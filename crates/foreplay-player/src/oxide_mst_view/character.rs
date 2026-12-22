@@ -1157,12 +1157,22 @@ mod tests {
                 }
             }
             let mut state = MotionState::default();
-            let ground = animation.remote_motion(&mut state, 1, 0.0, Vec3::ZERO, true, false, false);
-            let takeoff = animation.remote_motion(&mut state, 1, 0.07, Vec3::Y * 6.0, false, false, false);
-            let fall =
-                animation.remote_motion(&mut state, 1, 0.60, Vec3::NEG_Y * 6.0, false, false, false);
+            let ground =
+                animation.remote_motion(&mut state, 1, 0.0, Vec3::ZERO, true, false, false);
+            let takeoff =
+                animation.remote_motion(&mut state, 1, 0.07, Vec3::Y * 6.0, false, false, false);
+            let fall = animation.remote_motion(
+                &mut state,
+                1,
+                0.60,
+                Vec3::NEG_Y * 6.0,
+                false,
+                false,
+                false,
+            );
             animation.remote_motion(&mut state, 1, 0.65, Vec3::ZERO, true, false, false);
-            let recovery = animation.remote_motion(&mut state, 1, 0.75, Vec3::ZERO, true, false, false);
+            let recovery =
+                animation.remote_motion(&mut state, 1, 0.75, Vec3::ZERO, true, false, false);
             assert!(takeoff.airborne > 0.5 && takeoff.rising > fall.rising);
             assert!(recovery.landing > 0.5 && recovery.airborne < fall.airborne);
             let mut last_pose = animation.palette(&mesh.skeleton, ground);

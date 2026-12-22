@@ -472,7 +472,9 @@ pub enum MemoryFault {
         addr: u64,
         permissions: PagePermissions,
     },
-    #[error("guest memory pool limit exceeded: requested={requested_bytes} bytes, limit={limit_bytes} bytes")]
+    #[error(
+        "guest memory pool limit exceeded: requested={requested_bytes} bytes, limit={limit_bytes} bytes"
+    )]
     MemoryLimitExceeded {
         requested_bytes: u64,
         limit_bytes: u64,
@@ -751,7 +753,12 @@ impl GuestPagedMemory {
     }
 
     /// Non-mutating read across arbitrary page boundaries without modifying the fault log.
-    pub fn peek_bytes(&self, addr: u64, out: &mut [u8], access: MemoryAccessKind) -> Result<(), MemoryFault> {
+    pub fn peek_bytes(
+        &self,
+        addr: u64,
+        out: &mut [u8],
+        access: MemoryAccessKind,
+    ) -> Result<(), MemoryFault> {
         if out.is_empty() {
             return Ok(());
         }
@@ -800,7 +807,8 @@ impl GuestPagedMemory {
             while left > 0 {
                 let page_base = cursor & !mask;
                 let page_off = (cursor & mask) as usize;
-                if let Err(err) = self.check_page_access(page_base, cursor, MemoryAccessKind::Write) {
+                if let Err(err) = self.check_page_access(page_base, cursor, MemoryAccessKind::Write)
+                {
                     return Err(self.record_fault(err));
                 }
                 let chunk = left.min((self.page_size as usize) - page_off);
@@ -998,7 +1006,9 @@ pub struct UnliftedTargetRecord {
 /// Errors returned by [`AotDispatchTable`] resolution or invocation.
 #[derive(Clone, PartialEq, Eq, Debug, Error)]
 pub enum DispatchError {
-    #[error("guest PC {guest_pc:#x} is misaligned (required alignment: {required_alignment} bytes)")]
+    #[error(
+        "guest PC {guest_pc:#x} is misaligned (required alignment: {required_alignment} bytes)"
+    )]
     MisalignedTarget {
         guest_pc: u64,
         required_alignment: u64,
@@ -1478,8 +1488,8 @@ impl HleServiceRouter {
         }
 
         let input_frame = clock.input_frame();
-        let frame_ns = ((u128::from(input_frame) * 1_000_000_000_u128)
-            / u128::from(clock.input_hz())) as u64;
+        let frame_ns =
+            ((u128::from(input_frame) * 1_000_000_000_u128) / u128::from(clock.input_hz())) as u64;
         if frame_ns > self.virtual_clock_ns {
             self.virtual_clock_ns = frame_ns;
         }
@@ -1652,7 +1662,10 @@ mod tests {
             PagePermissions::WRITE_EXECUTE,
             MemoryRegionTag::Code,
         );
-        assert!(matches!(wx_err, Err(MemoryFault::WriteExecuteViolation { .. })));
+        assert!(matches!(
+            wx_err,
+            Err(MemoryFault::WriteExecuteViolation { .. })
+        ));
 
         // Fetching instruction from non-executable data page fails cleanly
         let exec_err = mem_be.fetch_instruction_u32(0x8000_0000);
@@ -1737,17 +1750,13 @@ mod tests {
         assert_eq!(mem.mapped_bytes(), 0x2000);
 
         // svc_wait_vsync yields deterministically to OracleClock (1 frame = 2x 120 Hz steps)
-        let y1 = router
-            .svc_wait_vsync(&mut clock)
-            .expect("vsync frame 1");
+        let y1 = router.svc_wait_vsync(&mut clock).expect("vsync frame 1");
         assert_eq!(y1.input_frame, 1);
         assert_eq!(y1.executed_physics_steps, 2);
         assert_eq!(y1.permits.len(), 2);
 
         // svc_sleep for 2 frames (~33.334 ms) advances OracleClock without OS sleep
-        let sleep_res = router
-            .svc_sleep(33_334_000, &mut clock)
-            .expect("svc sleep");
+        let sleep_res = router.svc_sleep(33_334_000, &mut clock).expect("svc sleep");
         assert_eq!(sleep_res.yielded_input_frames, 2);
         assert_eq!(clock.input_frame(), 3);
         assert_eq!(clock.executed_physics_steps(), 6);

@@ -606,7 +606,8 @@ impl Default for WorldcraftState {
             target_platform: TargetPlatformPreview::DesktopNative,
             world_settings_open: false,
             terrain_graph_open: false,
-            terrain_graph: crate::worldcraft::terrain_graph_panel::TerrainGraphPanelState::default(),
+            terrain_graph: crate::worldcraft::terrain_graph_panel::TerrainGraphPanelState::default(
+            ),
             world_gravity: -9.81,
             world_kill_z: -100.0,
             world_game_mode: "OpenWorldSandbox".to_string(),

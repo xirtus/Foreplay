@@ -600,13 +600,7 @@ mod tests {
         let authored_yaw = 0.0_f32;
 
         // Dynamic vault ledge is higher, further, and shifted laterally with a yaw turn
-        let target = WarpTarget::new(
-            "VaultLedge",
-            Vec3::new(0.35, 1.42, 2.85),
-            0.75,
-            0.0,
-            0.5,
-        );
+        let target = WarpTarget::new("VaultLedge", Vec3::new(0.35, 1.42, 2.85), 0.75, 0.0, 0.5);
 
         // At t = 0.0 (start of warp window): exact authored start, zero warp offset
         let (pos_start, yaw_start) = controller.evaluate_warped_root(
@@ -641,14 +635,12 @@ mod tests {
             let t = 0.5 * (i as f32 / steps as f32);
             let u = t / 0.5;
             let authored = authored_start.lerp(authored_end, u);
-            let (warped, _) = controller.evaluate_warped_root(
-                t,
-                authored,
-                authored_end,
-                authored_yaw,
-                &target,
+            let (warped, _) =
+                controller.evaluate_warped_root(t, authored, authored_end, authored_yaw, &target);
+            assert!(
+                warped.z > prev_z,
+                "warped trajectory must be strictly monotonic"
             );
-            assert!(warped.z > prev_z, "warped trajectory must be strictly monotonic");
             let warp_offset_z = (warped - authored).z;
             if i == 1 {
                 first_delta_warp = warp_offset_z;
@@ -673,13 +665,8 @@ mod tests {
         );
 
         // At t = 0.5 (end of warp window): lands exact millimeter-perfect (< 1e-5 m) on target
-        let (pos_end, yaw_end) = controller.evaluate_warped_root(
-            0.5,
-            authored_end,
-            authored_end,
-            authored_yaw,
-            &target,
-        );
+        let (pos_end, yaw_end) =
+            controller.evaluate_warped_root(0.5, authored_end, authored_end, authored_yaw, &target);
         assert!(
             (pos_end - target.target_position).length() < 1e-5,
             "expected exact landing {:?}, got {:?}",

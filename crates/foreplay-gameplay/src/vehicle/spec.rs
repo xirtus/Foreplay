@@ -210,7 +210,11 @@ impl VehicleSpec {
         let [x, y, z] = self.half_extents;
         let (w, h, l) = (2.0 * x, 2.0 * (y + self.cabin_height_m * 0.5), 2.0 * z);
         let m = self.mass_kg;
-        [m * (h * h + l * l) / 12.0, m * (w * w + l * l) / 12.0, m * (w * w + h * h) / 12.0]
+        [
+            m * (h * h + l * l) / 12.0,
+            m * (w * w + l * l) / 12.0,
+            m * (w * w + h * h) / 12.0,
+        ]
     }
 }
 

@@ -174,8 +174,8 @@ pub fn evaluate_causal_fluid_drag(
     let w_cohesive = evaluation.constitutive_weights[2];
     let w_fluid = evaluation.constitutive_weights[3];
     let liq = cell.liquid_fraction().clamp(0.0, 1.0);
-    let fluid_drag_multiplier = (0.35 + 1.15 * w_fluid + 2.40 * w_cohesive + 0.25 * evaluation.q_damp)
-        .clamp(0.1, 8.0);
+    let fluid_drag_multiplier =
+        (0.35 + 1.15 * w_fluid + 2.40 * w_cohesive + 0.25 * evaluation.q_damp).clamp(0.1, 8.0);
     let viscous_damping_scale = (0.5
         + 0.22 * evaluation.q_damp * (0.25 + 0.75 * w_cohesive)
         + 3.0 * w_cohesive * (1.0 - 0.35 * liq))
@@ -683,7 +683,8 @@ where
     };
 
     if submerged_fraction > 0.0 {
-        total_torque -= body.angular_velocity * (config.angular_drag * submerged_fraction * body.mass);
+        total_torque -=
+            body.angular_velocity * (config.angular_drag * submerged_fraction * body.mass);
     }
 
     let inv_count = 1.0 / (config.pontoons.len() as f32);
@@ -939,9 +940,21 @@ impl FloatingRigidBody {
             let (outcome, avg_surface_y, avg_vel_xz) =
                 evaluate_pontoon_buoyancy_with_fn(&self.config, &self.state, None, &mut |pos| {
                     let (sy, vxz) = sample_water(pos.x, pos.z);
-                    let surface_height = if sy.is_finite() { sy } else { fallback_surface_y };
-                    let vx = if vxz[0].is_finite() { vxz[0].clamp(-30.0, 30.0) } else { 0.0 };
-                    let vz = if vxz[1].is_finite() { vxz[1].clamp(-30.0, 30.0) } else { 0.0 };
+                    let surface_height = if sy.is_finite() {
+                        sy
+                    } else {
+                        fallback_surface_y
+                    };
+                    let vx = if vxz[0].is_finite() {
+                        vxz[0].clamp(-30.0, 30.0)
+                    } else {
+                        0.0
+                    };
+                    let vz = if vxz[1].is_finite() {
+                        vxz[1].clamp(-30.0, 30.0)
+                    } else {
+                        0.0
+                    };
                     FluidSample {
                         surface_height,
                         normal: Vec3::Y,
@@ -951,13 +964,14 @@ impl FloatingRigidBody {
                     }
                 });
 
-            let mut total_force = outcome.total_force
-                + Vec3::new(0.0, -self.state.mass * self.config.gravity, 0.0);
+            let mut total_force =
+                outcome.total_force + Vec3::new(0.0, -self.state.mass * self.config.gravity, 0.0);
             let mut total_torque = outcome.total_torque;
 
             // Stokes viscous damping relative to local water flow for smooth equilibrium settling
             if outcome.submerged_fraction > 0.0 {
-                let water_vel = Vec3::new(avg_vel_xz[0], 0.0, avg_vel_xz[1]) * self.config.current_scale;
+                let water_vel =
+                    Vec3::new(avg_vel_xz[0], 0.0, avg_vel_xz[1]) * self.config.current_scale;
                 let rel_lin = self.state.linear_velocity - water_vel;
                 let viscous = map_directional_resistance(
                     self.state.rotation,
@@ -989,8 +1003,8 @@ impl FloatingRigidBody {
                     let nz = dz / dist;
                     let radial_vel =
                         self.state.linear_velocity.x * nx + self.state.linear_velocity.z * nz;
-                    let pull =
-                        (excess * self.tether_stiffness + radial_vel.max(0.0) * 1.5) * self.state.mass;
+                    let pull = (excess * self.tether_stiffness + radial_vel.max(0.0) * 1.5)
+                        * self.state.mass;
                     total_force.x -= nx * pull;
                     total_force.z -= nz * pull;
                 }
@@ -1023,9 +1037,9 @@ impl FloatingRigidBody {
                 let clamped_omega = self.state.angular_velocity.length();
                 if clamped_omega > 1e-6 {
                     let axis = self.state.angular_velocity / clamped_omega;
-                    self.state.rotation =
-                        (Quat::from_axis_angle(axis, clamped_omega * h) * self.state.rotation)
-                            .normalize();
+                    self.state.rotation = (Quat::from_axis_angle(axis, clamped_omega * h)
+                        * self.state.rotation)
+                        .normalize();
                 }
             }
 
@@ -1101,9 +1115,21 @@ impl FloatingRigidBody {
 #[inline]
 fn sanitize_positive_scale(scale: Vec3) -> Vec3 {
     Vec3::new(
-        if scale.x.is_finite() && scale.x.abs() > 1e-3 { scale.x.abs() } else { 1.0 },
-        if scale.y.is_finite() && scale.y.abs() > 1e-3 { scale.y.abs() } else { 1.0 },
-        if scale.z.is_finite() && scale.z.abs() > 1e-3 { scale.z.abs() } else { 1.0 },
+        if scale.x.is_finite() && scale.x.abs() > 1e-3 {
+            scale.x.abs()
+        } else {
+            1.0
+        },
+        if scale.y.is_finite() && scale.y.abs() > 1e-3 {
+            scale.y.abs()
+        } else {
+            1.0
+        },
+        if scale.z.is_finite() && scale.z.abs() > 1e-3 {
+            scale.z.abs()
+        } else {
+            1.0
+        },
     )
 }
 
@@ -1290,7 +1316,9 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
             } else {
                 SwimmingMode::Diving
             }
-        } else if submersion >= config.diving_submersion_threshold || (input.swim_up < -0.1 && submersion > 0.0) {
+        } else if submersion >= config.diving_submersion_threshold
+            || (input.swim_up < -0.1 && submersion > 0.0)
+        {
             SwimmingMode::Diving
         } else {
             SwimmingMode::Swimming
@@ -1333,10 +1361,12 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
 
                 // Vertical floating spring + dive input (mirrors BP_FluxSwimmingComponent)
                 let spring_vy = actor_to_surface_dist * config.floating_force;
-                let damped_vy = state.velocity.y * (1.0 - (config.floating_damping * dt).clamp(0.0, 1.0));
+                let damped_vy =
+                    state.velocity.y * (1.0 - (config.floating_damping * dt).clamp(0.0, 1.0));
                 let target_vy = damped_vy + spring_vy * dt;
                 let dive_vy = input.swim_up.clamp(-1.0, 1.0) * config.vertical_swim_accel * dt;
-                let blend_v = target_vy * (1.0 - underwater_factor) + (state.velocity.y + dive_vy) * underwater_factor;
+                let blend_v = target_vy * (1.0 - underwater_factor)
+                    + (state.velocity.y + dive_vy) * underwater_factor;
                 state.velocity.y = if input.swim_up < 0.0 {
                     blend_v + dive_vy
                 } else {
@@ -1352,9 +1382,12 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
             }
             SwimmingMode::Wading => {
                 // Wading slows movement smoothly by depth fraction
-                let wading_drag = (water_depth / config.fluid_depth_to_activation.max(0.1)).clamp(0.0, 1.0) * 3.0;
-                state.velocity.x += (sample.flow_velocity.x * 0.35 - state.velocity.x * wading_drag) * dt;
-                state.velocity.z += (sample.flow_velocity.z * 0.35 - state.velocity.z * wading_drag) * dt;
+                let wading_drag =
+                    (water_depth / config.fluid_depth_to_activation.max(0.1)).clamp(0.0, 1.0) * 3.0;
+                state.velocity.x +=
+                    (sample.flow_velocity.x * 0.35 - state.velocity.x * wading_drag) * dt;
+                state.velocity.z +=
+                    (sample.flow_velocity.z * 0.35 - state.velocity.z * wading_drag) * dt;
                 state.position += state.velocity * dt;
             }
             SwimmingMode::Dry => {}
@@ -1370,7 +1403,6 @@ pub fn step_swimming<S: FluidSurfaceSampler + ?Sized>(
         surface_height: sample.surface_height,
     }
 }
-
 
 // ============================================================================
 // 5. Urban Storm-Drainage & Hydroplaning Runoff Grid (`raingame` + NASA Horne)
@@ -1458,7 +1490,13 @@ pub struct StormDrainageGrid {
 impl StormDrainageGrid {
     /// Construct a flat drainage grid of size `width x height`.
     #[must_use]
-    pub fn new(width: usize, height: usize, cell_size_m: f32, origin_x: f32, origin_z: f32) -> Self {
+    pub fn new(
+        width: usize,
+        height: usize,
+        cell_size_m: f32,
+        origin_x: f32,
+        origin_z: f32,
+    ) -> Self {
         let width = width.max(2);
         let height = height.max(2);
         let len = width * height;
@@ -1528,7 +1566,13 @@ impl StormDrainageGrid {
     }
 
     /// Install or update a storm grate sink at `(ix, iz)`.
-    pub fn set_grate(&mut self, ix: usize, iz: usize, max_drain_rate_m_per_s: f32, clog_factor: f32) {
+    pub fn set_grate(
+        &mut self,
+        ix: usize,
+        iz: usize,
+        max_drain_rate_m_per_s: f32,
+        clog_factor: f32,
+    ) {
         if ix < self.width && iz < self.height {
             self.grates[iz * self.width + ix] = Some(StormGrateCell {
                 max_drain_rate_m_per_s: max_drain_rate_m_per_s.max(0.0),
@@ -1539,7 +1583,8 @@ impl StormDrainageGrid {
 
     /// Update clogging factor (`0.0..=1.0`) of an existing storm grate.
     pub fn set_grate_clog(&mut self, ix: usize, iz: usize, clog_factor: f32) -> bool {
-        if ix < self.width && iz < self.height
+        if ix < self.width
+            && iz < self.height
             && let Some(grate) = &mut self.grates[iz * self.width + ix]
         {
             grate.clog_factor = clog_factor.clamp(0.0, 1.0);
@@ -1569,7 +1614,8 @@ impl StormDrainageGrid {
             for h in &mut self.water_depth_m {
                 *h += rain_add;
             }
-            self.total_rainfall_volume_m3 += rain_add * cell_area * (self.water_depth_m.len() as f32);
+            self.total_rainfall_volume_m3 +=
+                rain_add * cell_area * (self.water_depth_m.len() as f32);
         }
 
         // Shallow-water overland flux along negative hydraulic head gradients.
@@ -1720,10 +1766,9 @@ impl StormDrainageGrid {
                 let wz = self.origin_z + (iz as f32 + 0.5) * self.cell_size_m;
                 let elev = self.elevation_m[iz * self.width + ix];
                 let coord = field.world_to_cell(Vec3::new(wx, elev, wz));
-                let mut cell = field
-                    .get_cell(coord)
-                    .copied()
-                    .unwrap_or_else(|| WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 16.0));
+                let mut cell = field.get_cell(coord).copied().unwrap_or_else(|| {
+                    WorldFieldCell32::with_card(ResponseCardId::SeaFoamWater, 16.0)
+                });
                 cell.set_water_depth_m(depth);
                 cell.set_liquid_fraction((depth * 20.0).clamp(0.2, 1.0));
                 cell.set_moisture(1.0);
@@ -2216,7 +2261,8 @@ impl NiagaraGasGrid3D {
             if self.solid[cid] {
                 continue;
             }
-            if self.fuel[cid] > 0.0 && self.temperature[cid] >= self.config.combustion_ignition_temp {
+            if self.fuel[cid] > 0.0 && self.temperature[cid] >= self.config.combustion_ignition_temp
+            {
                 let burned = (self.fuel[cid] * self.config.combustion_burn_rate * dt_seconds)
                     .min(self.fuel[cid]);
                 self.fuel[cid] -= burned;
@@ -2356,9 +2402,12 @@ impl NiagaraGasGrid3D {
                         continue;
                     }
                     let grad = Vec3::new(
-                        omega_mag[self.cell_idx(i + 1, j, k)] - omega_mag[self.cell_idx(i - 1, j, k)],
-                        omega_mag[self.cell_idx(i, j + 1, k)] - omega_mag[self.cell_idx(i, j - 1, k)],
-                        omega_mag[self.cell_idx(i, j, k + 1)] - omega_mag[self.cell_idx(i, j, k - 1)],
+                        omega_mag[self.cell_idx(i + 1, j, k)]
+                            - omega_mag[self.cell_idx(i - 1, j, k)],
+                        omega_mag[self.cell_idx(i, j + 1, k)]
+                            - omega_mag[self.cell_idx(i, j - 1, k)],
+                        omega_mag[self.cell_idx(i, j, k + 1)]
+                            - omega_mag[self.cell_idx(i, j, k - 1)],
                     ) * inv_2h;
                     let n = grad.normalize_or_zero();
                     cell_forces[cid] = n.cross(omega[cid]) * eps * dt_seconds;
@@ -2370,7 +2419,9 @@ impl NiagaraGasGrid3D {
             for j in 0..ny {
                 for i in 1..nx {
                     let uid = self.u_idx(i, j, k);
-                    let f = 0.5 * (cell_forces[self.cell_idx(i - 1, j, k)].x + cell_forces[self.cell_idx(i, j, k)].x);
+                    let f = 0.5
+                        * (cell_forces[self.cell_idx(i - 1, j, k)].x
+                            + cell_forces[self.cell_idx(i, j, k)].x);
                     self.u[uid] += f;
                 }
             }
@@ -2379,7 +2430,9 @@ impl NiagaraGasGrid3D {
             for j in 1..ny {
                 for i in 0..nx {
                     let vid = self.v_idx(i, j, k);
-                    let f = 0.5 * (cell_forces[self.cell_idx(i, j - 1, k)].y + cell_forces[self.cell_idx(i, j, k)].y);
+                    let f = 0.5
+                        * (cell_forces[self.cell_idx(i, j - 1, k)].y
+                            + cell_forces[self.cell_idx(i, j, k)].y);
                     self.v[vid] += f;
                 }
             }
@@ -2388,7 +2441,9 @@ impl NiagaraGasGrid3D {
             for j in 0..ny {
                 for i in 0..nx {
                     let wid = self.w_idx(i, j, k);
-                    let f = 0.5 * (cell_forces[self.cell_idx(i, j, k - 1)].z + cell_forces[self.cell_idx(i, j, k)].z);
+                    let f = 0.5
+                        * (cell_forces[self.cell_idx(i, j, k - 1)].z
+                            + cell_forces[self.cell_idx(i, j, k)].z);
                     self.w[wid] += f;
                 }
             }
@@ -2472,7 +2527,12 @@ impl NiagaraGasGrid3D {
     }
 
     #[must_use]
-    fn advect_cell_scalar(&self, field: &[f32], dt_seconds: f32, clamp_non_negative: bool) -> Vec<f32> {
+    fn advect_cell_scalar(
+        &self,
+        field: &[f32],
+        dt_seconds: f32,
+        clamp_non_negative: bool,
+    ) -> Vec<f32> {
         let [nx, ny, nz] = self.config.dims;
         let mut phi_hat = vec![0.0_f32; field.len()];
         let mut back_coords = vec![Vec3::ZERO; field.len()];
@@ -2520,7 +2580,11 @@ impl NiagaraGasGrid3D {
                     let sample_pos = Vec3::new(src.x - 0.5, src.y - 0.5, src.z - 0.5);
                     let (min_v, max_v) = sample_stencil_minmax(field, [nx, ny, nz], sample_pos);
                     let clamped = corrected.clamp(min_v, max_v);
-                    out[cid] = if clamp_non_negative { clamped.max(0.0) } else { clamped };
+                    out[cid] = if clamp_non_negative {
+                        clamped.max(0.0)
+                    } else {
+                        clamped
+                    };
                 }
             }
         }
@@ -2601,7 +2665,6 @@ fn sample_stencil_minmax(data: &[f32], dims: [usize; 3], coord: Vec3) -> (f32, f
 // Unit Tests (>= 15 Verification Gates)
 // ============================================================================
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2651,7 +2714,13 @@ mod tests {
             ..Default::default()
         };
         for i in 0..1200 {
-            let out = step_pontoon_buoyancy(&boat_cfg, &mut boat, &sampler, i as f32 / 120.0, 1.0 / 120.0);
+            let out = step_pontoon_buoyancy(
+                &boat_cfg,
+                &mut boat,
+                &sampler,
+                i as f32 / 120.0,
+                1.0 / 120.0,
+            );
             assert!(out.total_force.is_finite() && boat.position.is_finite());
         }
         assert!(boat.position.y > -0.7 && boat.position.y < 0.5);
@@ -2670,7 +2739,13 @@ mod tests {
             ..Default::default()
         };
         for i in 0..480 {
-            step_pontoon_buoyancy(&crate_cfg, &mut crate_body, &sampler, i as f32 / 120.0, 1.0 / 120.0);
+            step_pontoon_buoyancy(
+                &crate_cfg,
+                &mut crate_body,
+                &sampler,
+                i as f32 / 120.0,
+                1.0 / 120.0,
+            );
         }
         assert!(crate_body.position.y > -0.4 && crate_body.position.y < 0.4);
 
@@ -2704,22 +2779,50 @@ mod tests {
         };
 
         // Entering from Dry at 1.40 m (< 1.45 m activation) -> Wading, NOT Swimming
-        let out1 = step_swimming(&cfg, &mut st, &SwimmingInput::default(), &sampler, 0.0, 1.0 / 60.0);
+        let out1 = step_swimming(
+            &cfg,
+            &mut st,
+            &SwimmingInput::default(),
+            &sampler,
+            0.0,
+            1.0 / 60.0,
+        );
         assert_eq!(out1.mode, SwimmingMode::Wading);
 
         // Deepen bed to 1.50 m (>= 1.45 m) -> activates Swimming
         st.ground_height = -1.50;
-        let out2 = step_swimming(&cfg, &mut st, &SwimmingInput::default(), &sampler, 0.0, 1.0 / 60.0);
+        let out2 = step_swimming(
+            &cfg,
+            &mut st,
+            &SwimmingInput::default(),
+            &sampler,
+            0.0,
+            1.0 / 60.0,
+        );
         assert_eq!(out2.mode, SwimmingMode::Swimming);
 
         // Return to 1.38 m (inside [1.30, 1.45]) -> remains Swimming due to hysteresis
         st.ground_height = -1.38;
-        let out3 = step_swimming(&cfg, &mut st, &SwimmingInput::default(), &sampler, 0.0, 1.0 / 60.0);
+        let out3 = step_swimming(
+            &cfg,
+            &mut st,
+            &SwimmingInput::default(),
+            &sampler,
+            0.0,
+            1.0 / 60.0,
+        );
         assert_eq!(out3.mode, SwimmingMode::Swimming);
 
         // Drop below 1.30 m deactivation -> returns to Wading
         st.ground_height = -1.25;
-        let out4 = step_swimming(&cfg, &mut st, &SwimmingInput::default(), &sampler, 0.0, 1.0 / 60.0);
+        let out4 = step_swimming(
+            &cfg,
+            &mut st,
+            &SwimmingInput::default(),
+            &sampler,
+            0.0,
+            1.0 / 60.0,
+        );
         assert_eq!(out4.mode, SwimmingMode::Wading);
 
         // Diving transition when deeply submerged
@@ -2779,12 +2882,14 @@ mod tests {
         for step in 0..600 {
             let t = step as f32 * dt;
             let m = boat.step_with_sampler(dt, |x, z| {
-                let h = water_y
-                    + 0.28 * (0.45 * x - 1.6 * t).sin()
-                    + 0.14 * (0.55 * z + 1.1 * t).cos();
+                let h =
+                    water_y + 0.28 * (0.45 * x - 1.6 * t).sin() + 0.14 * (0.55 * z + 1.1 * t).cos();
                 (h, [1.25, 0.35])
             });
-            assert!(m.is_finite(), "wave boat transform must remain finite at step {step}");
+            assert!(
+                m.is_finite(),
+                "wave boat transform must remain finite at step {step}"
+            );
             let (p, r) = boat.pitch_roll_rad();
             max_tilt = max_tilt.max(p.abs().max(r.abs()));
             assert!(
@@ -2796,14 +2901,20 @@ mod tests {
             max_wake = max_wake.max(strength);
         }
 
-        assert!(max_tilt > 0.02, "boat should tilt on sloped waves (max_tilt={max_tilt:.4})");
+        assert!(
+            max_tilt > 0.02,
+            "boat should tilt on sloped waves (max_tilt={max_tilt:.4})"
+        );
         assert!(
             boat.state.position.x - start_x > 1.0 && boat.state.position.z - start_z > 0.2,
             "boat should drift with current: dx={}, dz={}",
             boat.state.position.x - start_x,
             boat.state.position.z - start_z
         );
-        assert!(max_wake > 0.05, "moving/bobbing boat must emit non-zero wake (max_wake={max_wake:.4})");
+        assert!(
+            max_wake > 0.05,
+            "moving/bobbing boat must emit non-zero wake (max_wake={max_wake:.4})"
+        );
     }
 
     #[test]
@@ -2814,8 +2925,8 @@ mod tests {
             Quat::from_euler(EulerRot::YXZ, 0.4, 0.22, -0.18),
             Vec3::new(-3.0, water_y + 0.35, 6.0),
         );
-        let mut crate_body = FloatingRigidBody::crate_from_matrix(init_model, water_y)
-            .with_soft_tether(4.0, 1.5);
+        let mut crate_body =
+            FloatingRigidBody::crate_from_matrix(init_model, water_y).with_soft_tether(4.0, 1.5);
         assert_eq!(crate_body.config.pontoons.len(), 8);
 
         // 1. Calm flat water: settles upright and stops bouncing
@@ -2823,12 +2934,18 @@ mod tests {
         let mut initial_splash = 0.0_f32;
         for step in 0..600 {
             let m = crate_body.step_with_sampler(dt, |_x, _z| (water_y, [0.0, 0.0]));
-            assert!(m.is_finite(), "crate transform must remain finite at step {step}");
+            assert!(
+                m.is_finite(),
+                "crate transform must remain finite at step {step}"
+            );
             if step < 30 {
                 initial_splash = initial_splash.max(crate_body.wake_impulses().2);
             }
         }
-        assert!(initial_splash > 0.05, "dropping crate into water should emit splash wake");
+        assert!(
+            initial_splash > 0.05,
+            "dropping crate into water should emit splash wake"
+        );
         let (eq_pitch, eq_roll) = crate_body.pitch_roll_rad();
         assert!(
             eq_pitch.abs() < 0.06 && eq_roll.abs() < 0.06,
@@ -2847,12 +2964,14 @@ mod tests {
         for step in 0..600 {
             let t = step as f32 * dt;
             let m = crate_body.step_with_sampler(dt, |x, z| {
-                let h = water_y
-                    + 0.24 * (0.7 * x - 2.0 * t).sin()
-                    + 0.16 * (0.8 * z - 1.5 * t).cos();
+                let h =
+                    water_y + 0.24 * (0.7 * x - 2.0 * t).sin() + 0.16 * (0.8 * z - 1.5 * t).cos();
                 (h, [1.6, 0.0])
             });
-            assert!(m.is_finite(), "wave crate transform must remain finite at step {step}");
+            assert!(
+                m.is_finite(),
+                "wave crate transform must remain finite at step {step}"
+            );
             let (p, r) = crate_body.pitch_roll_rad();
             max_tilt = max_tilt.max(p.abs().max(r.abs()));
             assert!(
@@ -2866,13 +2985,22 @@ mod tests {
         let drifted_x = crate_body.state.position.x - start_x;
         let anchor_dist = (crate_body.state.position.x - crate_body.anchor_xz[0])
             .hypot(crate_body.state.position.z - crate_body.anchor_xz[1]);
-        assert!(max_tilt > 0.03, "crate should pitch/roll on sloped waves (max_tilt={max_tilt:.4})");
-        assert!(drifted_x > 1.0, "crate should drift with current (dx={drifted_x:.3})");
+        assert!(
+            max_tilt > 0.03,
+            "crate should pitch/roll on sloped waves (max_tilt={max_tilt:.4})"
+        );
+        assert!(
+            drifted_x > 1.0,
+            "crate should drift with current (dx={drifted_x:.3})"
+        );
         assert!(
             anchor_dist < 7.0,
             "soft tether should keep showcase crate bounded near anchor (dist={anchor_dist:.3})"
         );
-        assert!(max_wake > 0.05, "moving crate should emit non-zero wake (max_wake={max_wake:.4})");
+        assert!(
+            max_wake > 0.05,
+            "moving crate should emit non-zero wake (max_wake={max_wake:.4})"
+        );
 
         // 3. Dry crate above water emits zero wake
         let dry_m = crate_body.step_with_sampler(dt, |_x, _z| (water_y - 10.0, [0.0, 0.0]));
@@ -2932,7 +3060,6 @@ mod tests {
             "closed street water volume must match cumulative rainfall"
         );
     }
-
 
     #[test]
     fn niagara_gas_hot_smoke_plume_rises_with_non_negative_density() {
@@ -3022,9 +3149,18 @@ mod tests {
         let stats = grid.step(0.1);
         let fuel_after: f32 = grid.fuel.iter().sum();
         let temp_after_sum: f32 = grid.temperature.iter().sum();
-        assert!(fuel_after < fuel_before, "fuel must combust above ignition temperature");
-        assert!(stats.total_density > 0.0, "combustion must yield soot density");
-        assert!(temp_after_sum > temp_before_sum, "combustion must release heat");
+        assert!(
+            fuel_after < fuel_before,
+            "fuel must combust above ignition temperature"
+        );
+        assert!(
+            stats.total_density > 0.0,
+            "combustion must yield soot density"
+        );
+        assert!(
+            temp_after_sum > temp_before_sum,
+            "combustion must release heat"
+        );
     }
 
     #[test]
@@ -3037,7 +3173,14 @@ mod tests {
         });
         let solid_cid = grid.cell_idx(5, 6, 5);
         grid.solid[solid_cid] = true;
-        grid.inject_sphere_source(Vec3::new(5.0, 3.0, 5.0), 2.0, 1.0, 5.0, 0.0, Vec3::new(0.0, 3.0, 0.0));
+        grid.inject_sphere_source(
+            Vec3::new(5.0, 3.0, 5.0),
+            2.0,
+            1.0,
+            5.0,
+            0.0,
+            Vec3::new(0.0, 3.0, 0.0),
+        );
         for _ in 0..6 {
             let stats = grid.step(1.0 / 30.0);
             assert!(stats.final_divergence_l2 <= stats.initial_divergence_l2 + 1e-5);

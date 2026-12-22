@@ -123,7 +123,11 @@ impl GdType {
                     Self::Array(Box::new(Self::Any))
                 } else {
                     let first = Self::infer_from_value(&items[0]);
-                    if items.iter().skip(1).all(|it| Self::infer_from_value(it) == first) {
+                    if items
+                        .iter()
+                        .skip(1)
+                        .all(|it| Self::infer_from_value(it) == first)
+                    {
                         Self::Array(Box::new(first))
                     } else {
                         Self::Array(Box::new(Self::Any))
@@ -142,10 +146,7 @@ impl GdType {
                     Self::Dictionary(Box::new(Self::String), Box::new(Self::Any))
                 } else {
                     let mut iter = map.values();
-                    let first = iter
-                        .next()
-                        .map(Self::infer_from_value)
-                        .unwrap_or(Self::Any);
+                    let first = iter.next().map(Self::infer_from_value).unwrap_or(Self::Any);
                     if iter.all(|v| Self::infer_from_value(v) == first) {
                         Self::Dictionary(Box::new(Self::String), Box::new(first))
                     } else {
@@ -226,7 +227,9 @@ impl GdType {
             Self::Dictionary(key_ty, val_ty) => match val {
                 IrValue::Map(map) => map.iter().all(|(k, v)| {
                     let key_ok = match key_ty.as_ref() {
-                        Self::Any | Self::String | Self::Bool | Self::Void | Self::Custom(_) => true,
+                        Self::Any | Self::String | Self::Bool | Self::Void | Self::Custom(_) => {
+                            true
+                        }
                         Self::Int => k.trim().parse::<i64>().is_ok(),
                         Self::Float => k.trim().parse::<f64>().is_ok(),
                         _ => false,
@@ -247,7 +250,11 @@ impl GdType {
     }
 
     /// Enforces key and value types on a typed `Dictionary[K, V]` mutation (such as `dict[k] = v` or `merge`).
-    pub fn coerce_dict_entry(&self, key: IrValue, val: IrValue) -> Result<(String, IrValue), String> {
+    pub fn coerce_dict_entry(
+        &self,
+        key: IrValue,
+        val: IrValue,
+    ) -> Result<(String, IrValue), String> {
         match self {
             Self::Dictionary(key_ty, val_ty) => {
                 let coerced_key = coerce_dict_key(key_ty, key)?;
@@ -389,16 +396,16 @@ fn split_top_level_comma(s: &str) -> Vec<&str> {
 /// Godot 4 `typeof(...)` integer type code.
 pub fn typeof_code(val: &IrValue) -> i64 {
     match val {
-        IrValue::Nil => 0,             // TYPE_NIL
-        IrValue::Bool(_) => 1,         // TYPE_BOOL
-        IrValue::I64(_) => 2,          // TYPE_INT
-        IrValue::F64(_) => 3,          // TYPE_FLOAT
-        IrValue::String(_) => 4,       // TYPE_STRING
-        IrValue::Vec2(_) => 5,         // TYPE_VECTOR2
-        IrValue::Vec3(_) => 9,         // TYPE_VECTOR3
-        IrValue::Quat(_) => 15,        // TYPE_QUATERNION
-        IrValue::Color(_) => 20,       // TYPE_COLOR
-        IrValue::NodePath(_) => 22,    // TYPE_NODE_PATH
+        IrValue::Nil => 0,              // TYPE_NIL
+        IrValue::Bool(_) => 1,          // TYPE_BOOL
+        IrValue::I64(_) => 2,           // TYPE_INT
+        IrValue::F64(_) => 3,           // TYPE_FLOAT
+        IrValue::String(_) => 4,        // TYPE_STRING
+        IrValue::Vec2(_) => 5,          // TYPE_VECTOR2
+        IrValue::Vec3(_) => 9,          // TYPE_VECTOR3
+        IrValue::Quat(_) => 15,         // TYPE_QUATERNION
+        IrValue::Color(_) => 20,        // TYPE_COLOR
+        IrValue::NodePath(_) => 22,     // TYPE_NODE_PATH
         IrValue::ResourcePath(_) => 21, // TYPE_STRING_NAME
         IrValue::Map(m) => match map_type_tag(m) {
             Some("Callable") => 25, // TYPE_CALLABLE

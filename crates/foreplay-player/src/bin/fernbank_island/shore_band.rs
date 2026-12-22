@@ -387,8 +387,7 @@ impl ShoreBand {
                 let Some(flux) = parent.sample_flux_world(point.x, point.y) else {
                     continue;
                 };
-                let column = (((point.x - parent.origin_xz.x) / parent.cell_size).floor()
-                    as isize)
+                let column = (((point.x - parent.origin_xz.x) / parent.cell_size).floor() as isize)
                     .clamp(0, parent.width as isize - 1) as usize;
                 let row = (((point.y - parent.origin_xz.y) / parent.cell_size).floor() as isize)
                     .clamp(0, parent.height as isize - 1) as usize;
@@ -610,7 +609,8 @@ impl ShoreBand {
         self.ledger.parent_debit_m3 += debit;
         self.ledger.parent_credit_m3 += credit;
         self.ledger.exchanged_m3 = self.ledger.parent_debit_m3 + self.ledger.parent_credit_m3;
-        self.ledger.closure_residual_m3 = after - (self.ledger.parent_debit_m3 - self.ledger.parent_credit_m3);
+        self.ledger.closure_residual_m3 =
+            after - (self.ledger.parent_debit_m3 - self.ledger.parent_credit_m3);
         self.last_receipt = receipt;
         receipt
     }
@@ -628,7 +628,11 @@ impl ShoreBand {
             for x in 0..width {
                 let index = z * width + x;
                 let depth = self.grid.water_depth[index];
-                let depth = if depth.is_finite() { depth.max(0.0) } else { 0.0 };
+                let depth = if depth.is_finite() {
+                    depth.max(0.0)
+                } else {
+                    0.0
+                };
                 eta[index] = self.grid.effective_bed_height(x, z) + depth;
             }
         }
@@ -637,9 +641,8 @@ impl ShoreBand {
             for x in 0..width {
                 let index = z * width + x;
                 let depth = self.grid.water_depth[index];
-                let wet = depth.is_finite()
-                    && depth > BREAKING_WET_M
-                    && !self.grid.is_cell_solid(x, z);
+                let wet =
+                    depth.is_finite() && depth > BREAKING_WET_M && !self.grid.is_cell_solid(x, z);
                 let mut breaking = 0.0_f32;
                 if wet && self.has_prev_surface {
                     let was_wet = self.prev_depth[index] > BREAKING_WET_M;
@@ -658,7 +661,11 @@ impl ShoreBand {
                         } else {
                             eta[index]
                         };
-                        let up = if z > 0 { eta[index - width] } else { eta[index] };
+                        let up = if z > 0 {
+                            eta[index - width]
+                        } else {
+                            eta[index]
+                        };
                         let down = if z + 1 < height {
                             eta[index + width]
                         } else {
@@ -691,8 +698,7 @@ impl ShoreBand {
                         let divergence = (q_right - q_left + q_down - q_up) / cell;
                         let convergence = -divergence / depth.max(0.05);
                         let celerity = (gravity * depth).sqrt();
-                        let rise_potential =
-                            smooth01((rise - 0.02 * celerity) / (0.35 * celerity));
+                        let rise_potential = smooth01((rise - 0.02 * celerity) / (0.35 * celerity));
                         let steep_potential = smooth01((slope - 0.04) / 0.20);
                         let convergence_potential = smooth01((convergence - 0.05) / 0.65);
                         breaking = (rise_potential * steep_potential * convergence_potential)
@@ -718,7 +724,11 @@ impl ShoreBand {
         self.eta_prev.copy_from_slice(&eta);
         for index in 0..n {
             let depth = self.grid.water_depth[index];
-            self.prev_depth[index] = if depth.is_finite() { depth.max(0.0) } else { 0.0 };
+            self.prev_depth[index] = if depth.is_finite() {
+                depth.max(0.0)
+            } else {
+                0.0
+            };
         }
         self.has_prev_surface = true;
     }
@@ -738,10 +748,10 @@ impl ShoreBand {
         }
         let width = self.grid.width;
         let height = self.grid.height;
-        let fx = ((x - self.grid.origin_xz.x) / self.cell_size - 0.5)
-            .clamp(0.0, (width - 1) as f32);
-        let fz = ((z - self.grid.origin_xz.y) / self.cell_size - 0.5)
-            .clamp(0.0, (height - 1) as f32);
+        let fx =
+            ((x - self.grid.origin_xz.x) / self.cell_size - 0.5).clamp(0.0, (width - 1) as f32);
+        let fz =
+            ((z - self.grid.origin_xz.y) / self.cell_size - 0.5).clamp(0.0, (height - 1) as f32);
         let x0 = (fx.floor() as usize).min(width - 2);
         let z0 = (fz.floor() as usize).min(height - 2);
         let tx = (fx - x0 as f32).clamp(0.0, 1.0);
@@ -751,8 +761,7 @@ impl ShoreBand {
         let i01 = i00 + width;
         let i11 = i01 + 1;
         let bilinear = |v00: f32, v10: f32, v01: f32, v11: f32| -> f32 {
-            (v00 * (1.0 - tx) + v10 * tx) * (1.0 - tz)
-                + (v01 * (1.0 - tx) + v11 * tx) * tz
+            (v00 * (1.0 - tx) + v10 * tx) * (1.0 - tz) + (v01 * (1.0 - tx) + v11 * tx) * tz
         };
         let eta_at = |index: usize| -> f32 {
             let column = index % width;
@@ -784,9 +793,13 @@ impl ShoreBand {
             self.breaking[i11],
         )
         .clamp(0.0, 1.0);
-        let front =
-            bilinear(self.front[i00], self.front[i10], self.front[i01], self.front[i11])
-                .clamp(0.0, 1.0);
+        let front = bilinear(
+            self.front[i00],
+            self.front[i10],
+            self.front[i01],
+            self.front[i11],
+        )
+        .clamp(0.0, 1.0);
         let foam = bilinear(
             self.grid.foam[i00],
             self.grid.foam[i10],
@@ -806,10 +819,8 @@ impl ShoreBand {
         };
 
         // Staggered flux sampled like Neptune's `sample_flux_world`.
-        let qfx = ((x - self.grid.origin_xz.x) / self.cell_size)
-            .clamp(0.0, (width - 1) as f32);
-        let qfz = ((z - self.grid.origin_xz.y) / self.cell_size)
-            .clamp(0.0, (height - 1) as f32);
+        let qfx = ((x - self.grid.origin_xz.x) / self.cell_size).clamp(0.0, (width - 1) as f32);
+        let qfz = ((z - self.grid.origin_xz.y) / self.cell_size).clamp(0.0, (height - 1) as f32);
         let qx0 = (qfx.floor() as usize).min(width - 2);
         let qz0 = (qfz.floor() as usize).min(height - 2);
         let qtx = (qfx - qx0 as f32).clamp(0.0, 1.0);
@@ -819,8 +830,7 @@ impl ShoreBand {
             let a10 = field[qz0 * width + qx0 + 1];
             let a01 = field[(qz0 + 1) * width + qx0];
             let a11 = field[(qz0 + 1) * width + qx0 + 1];
-            (a00 * (1.0 - qtx) + a10 * qtx) * (1.0 - qtz)
-                + (a01 * (1.0 - qtx) + a11 * qtx) * qtz
+            (a00 * (1.0 - qtx) + a10 * qtx) * (1.0 - qtz) + (a01 * (1.0 - qtx) + a11 * qtx) * qtz
         };
         let qx = flux_bilinear(&self.grid.flux_x);
         let qz = flux_bilinear(&self.grid.flux_z);
@@ -1020,8 +1030,14 @@ impl ShoreBand {
         if !parent_cell_size.is_finite() || parent_cell_size <= 0.0 {
             return Err("shore band snapshot parent cell size is invalid".into());
         }
-        let (width, height) =
-            validate_geometry(rect_xz, cell_size, origin, parent_cell_size, parent_width, parent_height)?;
+        let (width, height) = validate_geometry(
+            rect_xz,
+            cell_size,
+            origin,
+            parent_cell_size,
+            parent_width,
+            parent_height,
+        )?;
         if grid.width != width || grid.height != height {
             return Err(format!(
                 "shore band snapshot grid is {}x{}, expected {}x{}",
@@ -1043,8 +1059,14 @@ impl ShoreBand {
         {
             return Err("shore band snapshot arrays do not match its grid".into());
         }
-        let topology =
-            build_topology(rect_xz, cell_size, origin, parent_cell_size, parent_width, parent_height)?;
+        let topology = build_topology(
+            rect_xz,
+            cell_size,
+            origin,
+            parent_cell_size,
+            parent_width,
+            parent_height,
+        )?;
         Ok(Self {
             rect_xz,
             cell_size,
@@ -1067,8 +1089,14 @@ impl ShoreBand {
     }
 
     fn assert_parent_geometry(&self, parent: &ShallowWaterGrid) {
-        assert_eq!(parent.width, self.parent_width, "shore band parent width changed");
-        assert_eq!(parent.height, self.parent_height, "shore band parent height changed");
+        assert_eq!(
+            parent.width, self.parent_width,
+            "shore band parent width changed"
+        );
+        assert_eq!(
+            parent.height, self.parent_height,
+            "shore band parent height changed"
+        );
         assert_eq!(
             parent.cell_size.to_bits(),
             self.parent_cell_size.to_bits(),
@@ -1095,7 +1123,13 @@ fn smooth01(value: f32) -> f32 {
 fn volume_m3(grid: &ShallowWaterGrid) -> f64 {
     grid.water_depth
         .iter()
-        .map(|&depth| if depth.is_finite() { f64::from(depth) } else { 0.0 })
+        .map(|&depth| {
+            if depth.is_finite() {
+                f64::from(depth)
+            } else {
+                0.0
+            }
+        })
         .sum::<f64>()
         * f64::from(grid.cell_size).powi(2)
 }
@@ -1493,9 +1527,16 @@ mod tests {
         assert_eq!(band.height(), 56);
         assert_eq!(band.cell_size(), 0.15);
         let seeded_total = band.total_volume_m3()
-            + parent.water_depth.iter().map(|&h| f64::from(h)).sum::<f64>()
+            + parent
+                .water_depth
+                .iter()
+                .map(|&h| f64::from(h))
+                .sum::<f64>()
                 * f64::from(P_CELL).powi(2);
-        assert!((seeded_total - initial_total).abs() < 1e-6, "seed moved {seeded_total} vs {initial_total}");
+        assert!(
+            (seeded_total - initial_total).abs() < 1e-6,
+            "seed moved {seeded_total} vs {initial_total}"
+        );
 
         let mut worst_tick_ratio = 0.0_f64;
         let mut max_breaking = 0.0_f32;
@@ -1511,7 +1552,11 @@ mod tests {
             assert!(receipt.closure_ratio.is_finite());
         }
         let final_total = band.total_volume_m3()
-            + parent.water_depth.iter().map(|&h| f64::from(h)).sum::<f64>()
+            + parent
+                .water_depth
+                .iter()
+                .map(|&h| f64::from(h))
+                .sum::<f64>()
                 * f64::from(P_CELL).powi(2);
         let drift = (final_total - initial_total).abs() / initial_total;
         let ledger = band.ledger();
@@ -1520,19 +1565,44 @@ mod tests {
             "CLOSED1200 drift={drift:.3e} ledger_ratio={ledger_ratio:.3e} exchange={:.4} m3 worst_tick={worst_tick_ratio:.3e} debit={:.4} credit={:.4} peak_breaking={max_breaking:.3}",
             ledger.exchanged_m3, ledger.parent_debit_m3, ledger.parent_credit_m3
         );
-        assert!(drift <= 0.0005, "closed 1200-tick drift {drift} exceeds 0.05%");
-        assert!(ledger_ratio <= 0.0005, "ledger closure {ledger_ratio} exceeds 0.05%");
-        assert!(worst_tick_ratio <= 0.002, "per-tick closure {worst_tick_ratio} exceeds 0.2%");
-        assert!(max_breaking > 0.0, "a dam-break-like crest must produce some breaking signal");
-        assert!(band.grid().water_depth.iter().all(|h| h.is_finite() && *h >= 0.0));
+        assert!(
+            drift <= 0.0005,
+            "closed 1200-tick drift {drift} exceeds 0.05%"
+        );
+        assert!(
+            ledger_ratio <= 0.0005,
+            "ledger closure {ledger_ratio} exceeds 0.05%"
+        );
+        assert!(
+            worst_tick_ratio <= 0.002,
+            "per-tick closure {worst_tick_ratio} exceeds 0.2%"
+        );
+        assert!(
+            max_breaking > 0.0,
+            "a dam-break-like crest must produce some breaking signal"
+        );
+        assert!(
+            band.grid()
+                .water_depth
+                .iter()
+                .all(|h| h.is_finite() && *h >= 0.0)
+        );
         // No gain at the boundary: total is conserved without any source.
-        assert!(band.ledger().parent_debit_m3 <= band.ledger().seed_parent_debit_m3 + band.ledger().band_to_parent_m3 + band.ledger().absorbed_from_parent_m3 + 1e-9);
+        assert!(
+            band.ledger().parent_debit_m3
+                <= band.ledger().seed_parent_debit_m3
+                    + band.ledger().band_to_parent_m3
+                    + band.ledger().absorbed_from_parent_m3
+                    + 1e-9
+        );
 
         // Determinism: rebuild and replay to 240 ticks; hashes must match.
         let mut replay_parent = synthetic_parent(0.10);
-        let mut replay = ShoreBand::new_with_bed(T_RECT, 0.15, &mut replay_parent, planted_bed).unwrap();
+        let mut replay =
+            ShoreBand::new_with_bed(T_RECT, 0.15, &mut replay_parent, planted_bed).unwrap();
         let mut other_parent = synthetic_parent(0.10);
-        let mut other = ShoreBand::new_with_bed(T_RECT, 0.15, &mut other_parent, planted_bed).unwrap();
+        let mut other =
+            ShoreBand::new_with_bed(T_RECT, 0.15, &mut other_parent, planted_bed).unwrap();
         let mut saved: Option<(ShoreBandSnapshot, ShallowWaterGrid)> = None;
         for tick in 0..240 {
             replay.prepare_parent_step(&mut replay_parent);
@@ -1550,7 +1620,10 @@ mod tests {
         let mut restored = ShoreBand::restore(snapshot.clone()).unwrap();
         // Snapshot round trip at the same tick is exactly the same state.
         assert_eq!(snapshot, restored.snapshot());
-        assert_eq!(restored.state_hash(), ShoreBand::restore(snapshot).unwrap().state_hash());
+        assert_eq!(
+            restored.state_hash(),
+            ShoreBand::restore(snapshot).unwrap().state_hash()
+        );
         // Restoring both band and parent at tick 120 and continuing must match
         // the uninterrupted replay exactly.
         for _ in 120..240 {
@@ -1575,8 +1648,16 @@ mod tests {
             let receipt = band.step(DT, &mut parent);
             assert_eq!(receipt.breaking_cells, 0);
             assert_eq!(receipt.front_cells, 0);
-            assert!(receipt.breaking_peak < 1e-4, "flat-water breaking {}", receipt.breaking_peak);
-            assert!(receipt.front_peak < 1e-4, "flat-water front {}", receipt.front_peak);
+            assert!(
+                receipt.breaking_peak < 1e-4,
+                "flat-water breaking {}",
+                receipt.breaking_peak
+            );
+            assert!(
+                receipt.front_peak < 1e-4,
+                "flat-water front {}",
+                receipt.front_peak
+            );
         }
         assert!(band.breaking_field().iter().all(|&v| v < 1e-4));
         assert!(band.front_field().iter().all(|&v| v < 1e-4));
@@ -1631,11 +1712,15 @@ mod tests {
         band.update_breaking(DT);
         let hit = band.breaking[center];
         println!("synthetic front: centre breaking={hit:.3}");
-        assert!(hit > 0.05, "converging rising steep front did not break: {hit}");
+        assert!(
+            hit > 0.05,
+            "converging rising steep front did not break: {hit}"
+        );
 
         // Same steep surface and rise but no converging flow: no false front.
         band.grid.flux_z.fill(0.0);
-        band.eta_prev[center] = band.grid.effective_bed_height(cx, cz) + band.grid.water_depth[center] - 0.02;
+        band.eta_prev[center] =
+            band.grid.effective_bed_height(cx, cz) + band.grid.water_depth[center] - 0.02;
         band.update_breaking(DT);
         assert_eq!(band.breaking[center], 0.0);
 
@@ -1675,10 +1760,8 @@ mod tests {
     fn coarse_depth_bilinear(grid: &ShallowWaterGrid, x: f32, z: f32) -> f32 {
         let width = grid.width;
         let height = grid.height;
-        let fx = ((x - grid.origin_xz.x) / grid.cell_size - 0.5)
-            .clamp(0.0, (width - 1) as f32);
-        let fz = ((z - grid.origin_xz.y) / grid.cell_size - 0.5)
-            .clamp(0.0, (height - 1) as f32);
+        let fx = ((x - grid.origin_xz.x) / grid.cell_size - 0.5).clamp(0.0, (width - 1) as f32);
+        let fz = ((z - grid.origin_xz.y) / grid.cell_size - 0.5).clamp(0.0, (height - 1) as f32);
         let x0 = (fx.floor() as usize).min(width - 2);
         let z0 = (fz.floor() as usize).min(height - 2);
         let tx = (fx - x0 as f32).clamp(0.0, 1.0);
@@ -1703,10 +1786,16 @@ mod tests {
         assert_eq!(rect, SURF_COVE_BAND_RECT_XZ);
         assert_eq!(enabled.micro_band().unwrap().width(), 160);
         assert_eq!(enabled.micro_band().unwrap().height(), 80);
-        assert_eq!(enabled.micro_band().unwrap().grid().water_depth.len(), 12_800);
+        assert_eq!(
+            enabled.micro_band().unwrap().grid().water_depth.len(),
+            12_800
+        );
         // Conservative seed: total water is unchanged by enabling the band.
         let seed_difference = (enabled.total_volume_m3() - plain.total_volume_m3()).abs();
-        assert!(seed_difference < 1e-4, "seed volume differs by {seed_difference} m3");
+        assert!(
+            seed_difference < 1e-4,
+            "seed volume differs by {seed_difference} m3"
+        );
         let seed = enabled.band_ledger().unwrap();
         assert!(seed.seed_parent_debit_m3 > 0.0);
         assert!((seed.closure_residual_m3.abs()) < seed.exchanged_m3 * 1e-3 + 1e-9);
@@ -1720,10 +1809,15 @@ mod tests {
         let ledger = enabled.band_ledger().unwrap();
         println!(
             "SWITCH90 receipt tick={} debit={:.5} credit={:.5} exchange={:.5} band_vol={:.4} ledger_resid={:.3e} ledger_rel={:.3e} total_err={:.3e} plain_err={:.3e}",
-            receipt.tick, receipt.parent_debit_m3, receipt.parent_credit_m3, receipt.exchanged_m3,
-            receipt.band_volume_after_m3, ledger.closure_residual_m3,
+            receipt.tick,
+            receipt.parent_debit_m3,
+            receipt.parent_credit_m3,
+            receipt.exchanged_m3,
+            receipt.band_volume_after_m3,
+            ledger.closure_residual_m3,
             ledger.closure_residual_m3.abs() / ledger.exchanged_m3.max(1e-12),
-            enabled.total_volume_error_m3(), plain.volume_error_m3()
+            enabled.total_volume_error_m3(),
+            plain.volume_error_m3()
         );
         assert!(ledger.closure_residual_m3.abs() / ledger.exchanged_m3.max(1e-12) < 0.0005 + 1e-9);
         assert!(enabled.total_volume_error_m3().abs() < 0.01);
@@ -1760,11 +1854,8 @@ mod tests {
                     |z| band.water_depth_at(0.0, z).unwrap_or(0.0),
                     threshold,
                 );
-                let coarse_reach = reach_from_depth(
-                    0.0,
-                    |z| coarse_depth_bilinear(&coarse, 0.0, z),
-                    threshold,
-                );
+                let coarse_reach =
+                    reach_from_depth(0.0, |z| coarse_depth_bilinear(&coarse, 0.0, z), threshold);
                 println!(
                     "RUNUP amplitude={amplitude:.2} threshold={threshold:.3} band={band_reach:.3} coarse_interp={coarse_reach:.3} diff={:.3}",
                     band_reach - coarse_reach

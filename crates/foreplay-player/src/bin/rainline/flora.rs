@@ -252,29 +252,48 @@ fn build_hero(
     control_height: f32,
     patch: Option<&FloraPatchRecipe>,
 ) -> Result<HeroTree, String> {
-    let mut tree = grow_hornbeam(recipe).map_err(|error| format!("Rainline hornbeam: {error:?}"))?;
+    let mut tree =
+        grow_hornbeam(recipe).map_err(|error| format!("Rainline hornbeam: {error:?}"))?;
     let placement = Affine3A::from_scale_rotation_translation(plant.scale, plant.frame, plant.root);
     let wind_rig = tree.wind_rig(placement);
     let focus = plant.local_point(REFERENCE_SHOOT.target);
-    let focus_index = tree.leaves.iter().enumerate()
+    let focus_index = tree
+        .leaves
+        .iter()
+        .enumerate()
         .min_by(|(_, a), (_, b)| {
-            let center = |leaf: &foreplay_flora::hornbeam::HornbeamLeaf| leaf.base + leaf.axis * leaf.length_m * 0.55;
-            center(a).distance_squared(focus).total_cmp(&center(b).distance_squared(focus))
-        }).map(|(i, _)| i).ok_or("Rainline hornbeam has no macro leaf")?;
-    let focus_anchor = tree.leaf_anchor(focus_index).ok_or("Rainline macro leaf has no growth anchor")?;
-    let patch_edit = patch.and_then(|p| p.leaf_edit).map(|edit| {
-        let index = tree.apply_leaf_edit(edit).map_err(|e| e.to_string())?;
-        Ok::<_, String>((index, tree.leaves[index].cup, tree.leaves[index].twist))
-    }).transpose()?;
+            let center = |leaf: &foreplay_flora::hornbeam::HornbeamLeaf| {
+                leaf.base + leaf.axis * leaf.length_m * 0.55
+            };
+            center(a)
+                .distance_squared(focus)
+                .total_cmp(&center(b).distance_squared(focus))
+        })
+        .map(|(i, _)| i)
+        .ok_or("Rainline hornbeam has no macro leaf")?;
+    let focus_anchor = tree
+        .leaf_anchor(focus_index)
+        .ok_or("Rainline macro leaf has no growth anchor")?;
+    let patch_edit = patch
+        .and_then(|p| p.leaf_edit)
+        .map(|edit| {
+            let index = tree.apply_leaf_edit(edit).map_err(|e| e.to_string())?;
+            Ok::<_, String>((index, tree.leaves[index].cup, tree.leaves[index].twist))
+        })
+        .transpose()?;
     if wind_rig.joint_count() > usize::from(u16::MAX) + 1 {
         return Err("Rainline hornbeam exceeded the 16-bit wind joint indices".into());
     }
     let (shoot_view, shoot_leaf_length_m) = shoot_view(&tree, plant)?;
     let closeups =
         [shoot_view.eye, REFERENCE_SHOOT.eye, PREVIOUS_SHOOT.eye].map(|p| plant.local_point(p));
-    let selected_eyes: &[Vec3] = if patch.is_some() { &closeups[1..2] }
-        else if *recipe == FloraRecipe::rainline_hero() { &closeups }
-        else { &closeups[..1] };
+    let selected_eyes: &[Vec3] = if patch.is_some() {
+        &closeups[1..2]
+    } else if *recipe == FloraRecipe::rainline_hero() {
+        &closeups
+    } else {
+        &closeups[..1]
+    };
     let procedural = tree.mesh_with_closeups(HornbeamLod::Close, selected_eyes);
     let mut flora = Mesh {
         vertices: Vec::with_capacity(procedural.vertices.len()),
@@ -328,17 +347,26 @@ fn build_hero(
         let cooked = foreplay_flora::patch::cook_flora_patch(recipe, plant.root);
         patch_triangles = [cooked.grass_triangles, cooked.flower_triangles];
         let rig_base = wind_rig.joint_count() as u32;
-        let mut mesh = Mesh { indices: cooked.indices.clone(), vertices: Vec::with_capacity(cooked.vertices.len()) };
+        let mut mesh = Mesh {
+            indices: cooked.indices.clone(),
+            vertices: Vec::with_capacity(cooked.vertices.len()),
+        };
         for entry in &cooked.vertices {
             let mut binding = entry.binding;
             binding.joints = binding.joints.map(|joint| joint + rig_base);
             if binding.joints[1] > u32::from(u16::MAX) {
                 return Err("Rainline companion planting exceeded the wind palette".into());
             }
-            mesh.vertices.push(Vertex::new(
-                entry.surface.position.into(), entry.surface.normal.into(), entry.surface.color,
-                if entry.is_petal { 39 } else { 38 },
-            ).with_uv(entry.uv[0], entry.uv[1]).with_wind(binding));
+            mesh.vertices.push(
+                Vertex::new(
+                    entry.surface.position.into(),
+                    entry.surface.normal.into(),
+                    entry.surface.color,
+                    if entry.is_petal { 39 } else { 38 },
+                )
+                .with_uv(entry.uv[0], entry.uv[1])
+                .with_wind(binding),
+            );
         }
         patch_rig = cooked.into_rig();
         flora.append(mesh);
@@ -923,29 +951,28 @@ pub fn build_with_patch(
     let route = road::route()?;
     let mut selected_hero = None;
     let mut cleared_triangles = 0;
-    let align_to_terrace =
-        |forest: &mut Mesh, old_len: (usize, usize), point: Vec2| -> usize {
-            if !with_mud_trail {
-                return 0;
-            }
-            let Some(y) = super::mud_trail::support_height(point) else {
-                return 0;
-            };
-            if super::mud_trail::clears_flora(point) {
-                let tris = (forest.indices.len() - old_len.1) / 3;
-                forest.vertices.truncate(old_len.0);
-                forest.indices.truncate(old_len.1);
-                return tris;
-            }
-            let dy = y - road::ground_height(point.x, point.y);
-            for vertex in &mut forest.vertices[old_len.0..] {
-                vertex.position[1] += dy;
-                if vertex.hinge_axis != 0 {
-                    vertex.hinge[1] += dy;
-                }
-            }
-            0
+    let align_to_terrace = |forest: &mut Mesh, old_len: (usize, usize), point: Vec2| -> usize {
+        if !with_mud_trail {
+            return 0;
+        }
+        let Some(y) = super::mud_trail::support_height(point) else {
+            return 0;
         };
+        if super::mud_trail::clears_flora(point) {
+            let tris = (forest.indices.len() - old_len.1) / 3;
+            forest.vertices.truncate(old_len.0);
+            forest.indices.truncate(old_len.1);
+            return tris;
+        }
+        let dy = y - road::ground_height(point.x, point.y);
+        for vertex in &mut forest.vertices[old_len.0..] {
+            vertex.position[1] += dy;
+            if vertex.hinge_axis != 0 {
+                vertex.hinge[1] += dy;
+            }
+        }
+        0
+    };
 
     for (index, (x, z, variant, size)) in HERO_TREES.into_iter().enumerate() {
         if in_cave_patch(x, z)
@@ -1293,4 +1320,3 @@ pub fn build_with_patch(
         build_hero(recipe, control, hero_plant, control_height, patch)?,
     ))
 }
-

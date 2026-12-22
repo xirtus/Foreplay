@@ -183,7 +183,12 @@ impl PgaMotor3D {
     #[inline]
     #[must_use]
     pub fn normalized(&self) -> Self {
-        if !self.real.iter().chain(self.dual.iter()).all(|v| v.is_finite()) {
+        if !self
+            .real
+            .iter()
+            .chain(self.dual.iter())
+            .all(|v| v.is_finite())
+        {
             return Self::IDENTITY;
         }
         let norm2 = self.real[0] * self.real[0]
@@ -207,12 +212,7 @@ impl PgaMotor3D {
         let d = s * e0123 - e23 * e01 - e31 * e02 - e12 * e03;
         Self {
             real: [s, e23, e31, e12],
-            dual: [
-                e01 + d * e23,
-                e02 + d * e31,
-                e03 + d * e12,
-                e0123 - d * s,
-            ],
+            dual: [e01 + d * e23, e02 + d * e31, e03 + d * e12, e0123 - d * s],
         }
     }
 
@@ -233,18 +233,13 @@ impl PgaMotor3D {
                 as_ * be12 - ae23 * be31 + ae31 * be23 + ae12 * bs,
             ],
             dual: [
-                as_ * be01 - ae23 * be0123 - ae31 * be03 + ae12 * be02
-                    + ae01 * bs
-                    - ae02 * be12
+                as_ * be01 - ae23 * be0123 - ae31 * be03 + ae12 * be02 + ae01 * bs - ae02 * be12
                     + ae03 * be31
                     - ae0123 * be23,
-                as_ * be02 + ae23 * be03 - ae31 * be0123 - ae12 * be01
-                    + ae01 * be12
-                    + ae02 * bs
+                as_ * be02 + ae23 * be03 - ae31 * be0123 - ae12 * be01 + ae01 * be12 + ae02 * bs
                     - ae03 * be23
                     - ae0123 * be31,
-                as_ * be03 - ae23 * be02 + ae31 * be01 - ae12 * be0123
-                    - ae01 * be31
+                as_ * be03 - ae23 * be02 + ae31 * be01 - ae12 * be0123 - ae01 * be31
                     + ae02 * be23
                     + ae03 * bs
                     - ae0123 * be12,
@@ -816,7 +811,12 @@ impl FourierHermiteGait448 {
 
     /// Synthesizes `7` compact rigid joint [`PgaMotor3D`] transforms for zero-clip crowd LODs.
     #[must_use]
-    pub fn synthesize_motors(&self, phase_rad: f32, speed_mps: f32, grade_rad: f32) -> [PgaMotor3D; 7] {
+    pub fn synthesize_motors(
+        &self,
+        phase_rad: f32,
+        speed_mps: f32,
+        grade_rad: f32,
+    ) -> [PgaMotor3D; 7] {
         let angles = self.eval_all_limbs(phase_rad, speed_mps, grade_rad);
         let pelvis_bob = angles[0];
         let leg_swing_avg = 0.5 * (angles[5] - angles[6]);
@@ -830,7 +830,12 @@ impl FourierHermiteGait448 {
             // Torso: sagittal lean + counter-twist
             PgaMotor3D::from_pos_quat(
                 Vec3::ZERO,
-                Quat::from_euler(bevy_math::EulerRot::XYZ, angles[1], -0.10 * leg_swing_avg, 0.0),
+                Quat::from_euler(
+                    bevy_math::EulerRot::XYZ,
+                    angles[1],
+                    -0.10 * leg_swing_avg,
+                    0.0,
+                ),
             ),
             // Head: stabilization counter-pitch
             PgaMotor3D::from_pos_quat(Vec3::ZERO, Quat::from_rotation_x(angles[2])),
@@ -866,22 +871,22 @@ impl FourierHermiteGait448 {
         let r_elbow = -(0.22 + 0.65 * speed_norm + 0.25 * a[4].max(0.0)).clamp(0.0, 1.55);
 
         let rots = [
-            Quat::from_rotation_y(pelvis_yaw),                     // 0: Pelvis
-            Quat::from_rotation_x(0.5 * a[1]),                     // 1: Spine
+            Quat::from_rotation_y(pelvis_yaw), // 0: Pelvis
+            Quat::from_rotation_x(0.5 * a[1]), // 1: Spine
             Quat::from_euler(bevy_math::EulerRot::XYZ, 0.5 * a[1], -pelvis_yaw, 0.0), // 2: Chest
-            Quat::from_rotation_x(a[2]),                           // 3: Head
-            Quat::from_rotation_x(a[3]),                           // 4: LeftUpperArm
-            Quat::from_rotation_x(l_elbow),                        // 5: LeftForearm
-            Quat::IDENTITY,                                        // 6: LeftHand
-            Quat::from_rotation_x(a[4]),                           // 7: RightUpperArm
-            Quat::from_rotation_x(r_elbow),                        // 8: RightForearm
-            Quat::IDENTITY,                                        // 9: RightHand
-            Quat::from_rotation_x(a[5]),                           // 10: LeftThigh
-            Quat::from_rotation_x(l_knee),                         // 11: LeftShin
-            Quat::from_rotation_x(-0.25 * l_knee),                 // 12: LeftFoot
-            Quat::from_rotation_x(a[6]),                           // 13: RightThigh
-            Quat::from_rotation_x(r_knee),                         // 14: RightShin
-            Quat::from_rotation_x(-0.25 * r_knee),                 // 15: RightFoot
+            Quat::from_rotation_x(a[2]),       // 3: Head
+            Quat::from_rotation_x(a[3]),       // 4: LeftUpperArm
+            Quat::from_rotation_x(l_elbow),    // 5: LeftForearm
+            Quat::IDENTITY,                    // 6: LeftHand
+            Quat::from_rotation_x(a[4]),       // 7: RightUpperArm
+            Quat::from_rotation_x(r_elbow),    // 8: RightForearm
+            Quat::IDENTITY,                    // 9: RightHand
+            Quat::from_rotation_x(a[5]),       // 10: LeftThigh
+            Quat::from_rotation_x(l_knee),     // 11: LeftShin
+            Quat::from_rotation_x(-0.25 * l_knee), // 12: LeftFoot
+            Quat::from_rotation_x(a[6]),       // 13: RightThigh
+            Quat::from_rotation_x(r_knee),     // 14: RightShin
+            Quat::from_rotation_x(-0.25 * r_knee), // 15: RightFoot
         ];
 
         let mut out = [PgaMotor3D::IDENTITY; HUMANOID_RIG_BONE_COUNT];
@@ -914,7 +919,11 @@ impl FourierHermiteGait448 {
             oc[2] = self.eval_limb(limb, pc[2], speed_mps, grade_rad);
             oc[3] = self.eval_limb(limb, pc[3], speed_mps, grade_rad);
         }
-        for (p, o) in p_chunks.remainder().iter().zip(o_chunks.into_remainder().iter_mut()) {
+        for (p, o) in p_chunks
+            .remainder()
+            .iter()
+            .zip(o_chunks.into_remainder().iter_mut())
+        {
             *o = self.eval_limb(limb, *p, speed_mps, grade_rad);
         }
     }
@@ -1049,7 +1058,12 @@ impl AnimationBudgetAllocator {
     /// Staggered tick check spreading crowd updates evenly across frames by `actor_slot`.
     #[inline]
     #[must_use]
-    pub fn should_tick_staggered(&self, lod: AnimLodTier, frame_index: u64, actor_slot: usize) -> bool {
+    pub fn should_tick_staggered(
+        &self,
+        lod: AnimLodTier,
+        frame_index: u64,
+        actor_slot: usize,
+    ) -> bool {
         frame_index
             .wrapping_add(actor_slot as u64)
             .is_multiple_of(self.frame_interval(lod))
@@ -1598,7 +1612,9 @@ impl UnifiedAnimRigPipeline {
         self.target_velocities.push(Vec3::ZERO);
         self.gait_phases.push(0.0);
         self.terrain_grades.push(0.0);
-        let gait_idx = desc.gait_index.min(self.gait_library.len().saturating_sub(1));
+        let gait_idx = desc
+            .gait_index
+            .min(self.gait_library.len().saturating_sub(1));
         self.actor_gait_indices.push(gait_idx);
         self.matched_sample_ids.push(None);
         self.matched_anim_times.push(0.0);
@@ -1933,8 +1949,9 @@ impl UnifiedAnimRigPipeline {
                         Vec3::ZERO,
                         Quat::from_euler(bevy_math::EulerRot::XYZ, pitch_comp, 0.0, roll_comp),
                     );
-                    self.joint_motors[base + 1] =
-                        self.joint_motors[base + 1].compose(&lean_motor).normalized();
+                    self.joint_motors[base + 1] = self.joint_motors[base + 1]
+                        .compose(&lean_motor)
+                        .normalized();
                 }
             }
 
@@ -2169,11 +2186,7 @@ impl UnifiedAnimRigPipeline {
 
     /// Composes procedural [`AirbornePoseOutput`] humanoid-16 deltas onto `actor_idx`'s local joints
     /// and refreshes world-space FK motors.
-    pub fn apply_actor_airborne_deltas(
-        &mut self,
-        actor_idx: usize,
-        airborne: &AirbornePoseOutput,
-    ) {
+    pub fn apply_actor_airborne_deltas(&mut self, actor_idx: usize, airborne: &AirbornePoseOutput) {
         let Some(range) = self.joint_ranges.get(actor_idx).copied() else {
             return;
         };
@@ -2244,22 +2257,22 @@ const fn canonical_humanoid16_parents() -> [i32; HUMANOID_RIG_BONE_COUNT] {
 
 const fn canonical_humanoid16_rest_locals() -> [Vec3; HUMANOID_RIG_BONE_COUNT] {
     [
-        Vec3::new(0.0, 0.95, 0.0),   // 0: Pelvis
-        Vec3::new(0.0, 0.20, 0.0),   // 1: Spine
-        Vec3::new(0.0, 0.23, 0.0),   // 2: Chest
-        Vec3::new(0.0, 0.28, 0.0),   // 3: Head
-        Vec3::new(-0.20, 0.04, 0.0), // 4: LeftUpperArm
-        Vec3::new(-0.26, 0.0, 0.0),  // 5: LeftForearm
-        Vec3::new(-0.24, 0.0, 0.0),  // 6: LeftHand
-        Vec3::new(0.20, 0.04, 0.0),  // 7: RightUpperArm
-        Vec3::new(0.26, 0.0, 0.0),   // 8: RightForearm
-        Vec3::new(0.24, 0.0, 0.0),   // 9: RightHand
+        Vec3::new(0.0, 0.95, 0.0),    // 0: Pelvis
+        Vec3::new(0.0, 0.20, 0.0),    // 1: Spine
+        Vec3::new(0.0, 0.23, 0.0),    // 2: Chest
+        Vec3::new(0.0, 0.28, 0.0),    // 3: Head
+        Vec3::new(-0.20, 0.04, 0.0),  // 4: LeftUpperArm
+        Vec3::new(-0.26, 0.0, 0.0),   // 5: LeftForearm
+        Vec3::new(-0.24, 0.0, 0.0),   // 6: LeftHand
+        Vec3::new(0.20, 0.04, 0.0),   // 7: RightUpperArm
+        Vec3::new(0.26, 0.0, 0.0),    // 8: RightForearm
+        Vec3::new(0.24, 0.0, 0.0),    // 9: RightHand
         Vec3::new(-0.12, -0.05, 0.0), // 10: LeftThigh
-        Vec3::new(0.0, -0.42, 0.0),  // 11: LeftShin
-        Vec3::new(0.0, -0.43, 0.0),  // 12: LeftFoot
-        Vec3::new(0.12, -0.05, 0.0), // 13: RightThigh
-        Vec3::new(0.0, -0.42, 0.0),  // 14: RightShin
-        Vec3::new(0.0, -0.43, 0.0),  // 15: RightFoot
+        Vec3::new(0.0, -0.42, 0.0),   // 11: LeftShin
+        Vec3::new(0.0, -0.43, 0.0),   // 12: LeftFoot
+        Vec3::new(0.12, -0.05, 0.0),  // 13: RightThigh
+        Vec3::new(0.0, -0.42, 0.0),   // 14: RightShin
+        Vec3::new(0.0, -0.43, 0.0),   // 15: RightFoot
     ]
 }
 
@@ -2602,13 +2615,19 @@ mod tests {
         assert!(f0.evaluate_pbik && f0.evaluate_cloth && f0.evaluate_hair && !f0.use_fourier_gait);
 
         let f1 = alloc.culling_flags(AnimLodTier::NearLod1);
-        assert!(f1.evaluate_pbik && !f1.evaluate_cloth && !f1.evaluate_hair && !f1.use_fourier_gait);
+        assert!(
+            f1.evaluate_pbik && !f1.evaluate_cloth && !f1.evaluate_hair && !f1.use_fourier_gait
+        );
 
         let f2 = alloc.culling_flags(AnimLodTier::CrowdLod2);
-        assert!(!f2.evaluate_pbik && !f2.evaluate_cloth && !f2.evaluate_hair && f2.use_fourier_gait);
+        assert!(
+            !f2.evaluate_pbik && !f2.evaluate_cloth && !f2.evaluate_hair && f2.use_fourier_gait
+        );
 
         let f3 = alloc.culling_flags(AnimLodTier::ImpostorLod3);
-        assert!(!f3.evaluate_pbik && !f3.evaluate_cloth && !f3.evaluate_hair && f3.use_fourier_gait);
+        assert!(
+            !f3.evaluate_pbik && !f3.evaluate_cloth && !f3.evaluate_hair && f3.use_fourier_gait
+        );
     }
 
     #[test]
@@ -2702,19 +2721,58 @@ mod tests {
             });
 
             // Actor 0: HeroLod0 with PBIK + Contextual binding + Koopman active-ragdoll balance.
-            let hero = pipe.add_humanoid_actor(1, AnimLodTier::HeroLod0, Vec3::new(0.0, 0.0, -1.6), Quat::IDENTITY, true);
+            let hero = pipe.add_humanoid_actor(
+                1,
+                AnimLodTier::HeroLod0,
+                Vec3::new(0.0, 0.0, -1.6),
+                Quat::IDENTITY,
+                true,
+            );
             // Actor 1: NearLod1 partner target.
-            let near = pipe.add_humanoid_actor(2, AnimLodTier::NearLod1, Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY, true);
+            let near = pipe.add_humanoid_actor(
+                2,
+                AnimLodTier::NearLod1,
+                Vec3::new(0.0, 0.0, 0.0),
+                Quat::IDENTITY,
+                true,
+            );
             // Actor 2: CrowdLod2 using FourierHermiteGait448 at 15 Hz.
-            let crowd = pipe.add_humanoid_actor(3, AnimLodTier::CrowdLod2, Vec3::new(25.0, 0.0, 10.0), Quat::IDENTITY, false);
+            let crowd = pipe.add_humanoid_actor(
+                3,
+                AnimLodTier::CrowdLod2,
+                Vec3::new(25.0, 0.0, 10.0),
+                Quat::IDENTITY,
+                false,
+            );
             // Actor 3: ImpostorLod3 using FourierHermiteGait448 at 5 Hz.
-            let impostor = pipe.add_humanoid_actor(4, AnimLodTier::ImpostorLod3, Vec3::new(90.0, 0.0, 30.0), Quat::IDENTITY, false);
+            let impostor = pipe.add_humanoid_actor(
+                4,
+                AnimLodTier::ImpostorLod3,
+                Vec3::new(90.0, 0.0, 30.0),
+                Quat::IDENTITY,
+                false,
+            );
 
-            pipe.set_actor_motion(hero, Vec3::new(0.0, 0.0, 1.6), Vec3::new(0.0, 0.0, 1.6), 0.0);
+            pipe.set_actor_motion(
+                hero,
+                Vec3::new(0.0, 0.0, 1.6),
+                Vec3::new(0.0, 0.0, 1.6),
+                0.0,
+            );
             pipe.set_actor_balance_state(hero, [0.08, -0.04, 0.15, -0.1, 0.05, -0.03], true);
             pipe.bind_contextual_scene(hero, scene_idx, ContextualRole::Initiator, Some(near));
-            pipe.set_actor_motion(crowd, Vec3::new(0.0, 0.0, 3.2), Vec3::new(0.0, 0.0, 3.2), 0.05);
-            pipe.set_actor_motion(impostor, Vec3::new(1.4, 0.0, 0.0), Vec3::new(1.4, 0.0, 0.0), 0.0);
+            pipe.set_actor_motion(
+                crowd,
+                Vec3::new(0.0, 0.0, 3.2),
+                Vec3::new(0.0, 0.0, 3.2),
+                0.05,
+            );
+            pipe.set_actor_motion(
+                impostor,
+                Vec3::new(1.4, 0.0, 0.0),
+                Vec3::new(1.4, 0.0, 0.0),
+                0.0,
+            );
 
             pipe
         };

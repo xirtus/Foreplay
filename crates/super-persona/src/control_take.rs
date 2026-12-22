@@ -113,7 +113,8 @@ impl ControlTake {
     /// Encode authoring changes with the same constraints as imported takes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|error| format!("Write Persona take: {error}"))?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|error| format!("Write Persona take: {error}"))?;
         if bytes.len() as u64 > MAX_TAKE_BYTES {
             return Err("Persona take exceeds 32 MiB.".into());
         }

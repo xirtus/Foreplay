@@ -357,12 +357,11 @@ impl TsTween {
     }
 
     fn consume_parallel_flag(&mut self) -> bool {
-        let flag = self.next_parallel_override.take().unwrap_or(self.default_parallel);
-        if self.steps.is_empty() {
-            false
-        } else {
-            flag
-        }
+        let flag = self
+            .next_parallel_override
+            .take()
+            .unwrap_or(self.default_parallel);
+        if self.steps.is_empty() { false } else { flag }
     }
 
     pub fn tween_property(&mut self, property: impl Into<String>, to: IrValue, duration: f64) {
@@ -546,19 +545,21 @@ impl TsTween {
             if group_done {
                 self.active_group_start = end;
                 remaining_dt = max_overshoot;
-                if self.active_group_start >= self.steps.len() && !self.infinite_loops
+                if self.active_group_start >= self.steps.len()
+                    && !self.infinite_loops
                     && self.loops_remaining.unwrap_or(1) <= 1
                 {
                     self.running = false;
                     break;
                 }
-                let next_is_instant = self.steps.get(self.active_group_start).is_some_and(|s| {
-                    match s {
-                        TsTweenerStep::Callback { .. } => true,
-                        TsTweenerStep::Property { duration, .. }
-                        | TsTweenerStep::Interval { duration, .. } => *duration <= 0.0,
-                    }
-                });
+                let next_is_instant =
+                    self.steps
+                        .get(self.active_group_start)
+                        .is_some_and(|s| match s {
+                            TsTweenerStep::Callback { .. } => true,
+                            TsTweenerStep::Property { duration, .. }
+                            | TsTweenerStep::Interval { duration, .. } => *duration <= 0.0,
+                        });
                 if remaining_dt <= 1e-12 && !next_is_instant {
                     break;
                 }
@@ -784,7 +785,10 @@ pub enum TsNoiseType {
 impl TsNoiseType {
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        if match_ci(name, &["simplex", "opensimplex2", "opensimplex2s", "type_simplex"]) {
+        if match_ci(
+            name,
+            &["simplex", "opensimplex2", "opensimplex2s", "type_simplex"],
+        ) {
             Some(Self::Simplex)
         } else if match_ci(name, &["perlin", "type_perlin"]) {
             Some(Self::Perlin)
@@ -935,11 +939,20 @@ impl TsRayHit3D {
     #[must_use]
     pub fn to_ir_value(&self) -> IrValue {
         IrValue::Map(BTreeMap::from([
-            ("collider_id".to_owned(), IrValue::I64(self.collider_id as i64)),
-            ("collider".to_owned(), IrValue::String(self.collider_name.clone())),
+            (
+                "collider_id".to_owned(),
+                IrValue::I64(self.collider_id as i64),
+            ),
+            (
+                "collider".to_owned(),
+                IrValue::String(self.collider_name.clone()),
+            ),
             ("position".to_owned(), IrValue::Vec3(self.position)),
             ("normal".to_owned(), IrValue::Vec3(self.normal)),
-            ("distance".to_owned(), IrValue::F64(f64::from(self.distance))),
+            (
+                "distance".to_owned(),
+                IrValue::F64(f64::from(self.distance)),
+            ),
         ]))
     }
 }
@@ -1349,7 +1362,11 @@ impl TsCharacterBody3D {
         }
 
         // Floor snap when previously grounded and moving downward/horizontally.
-        if was_on_floor && !self.on_floor && self.floor_snap_length > 0.0 && v3_dot(self.velocity, up) <= 0.0 {
+        if was_on_floor
+            && !self.on_floor
+            && self.floor_snap_length > 0.0
+            && v3_dot(self.velocity, up) <= 0.0
+        {
             let feet = v3_sub(self.position, v3_scale(up, self.half_extents[1]));
             let snap_to = v3_sub(feet, v3_scale(up, self.floor_snap_length));
             if let Some(hit) = world.intersect_ray(feet, snap_to, self.collision_mask, &[])
@@ -1400,16 +1417,9 @@ fn aabb_vs_collider_overlap(
             let n = v3_normalize_or(normal, [0.0, 1.0, 0.0]);
             let r = half[0] * n[0].abs() + half[1] * n[1].abs() + half[2] * n[2].abs();
             let dist = v3_dot(n, center) - d;
-            if dist < r {
-                Some((n, r - dist))
-            } else {
-                None
-            }
+            if dist < r { Some((n, r - dist)) } else { None }
         }
-        TsColliderShape3D::Sphere {
-            center: sc,
-            radius,
-        } => {
+        TsColliderShape3D::Sphere { center: sc, radius } => {
             let closest = [
                 sc[0].clamp(bmin[0], bmax[0]),
                 sc[1].clamp(bmin[1], bmax[1]),
@@ -1512,7 +1522,8 @@ impl TsNavigationWorld3D {
         let to_cell = |p: [f32; 3]| -> (i32, i32) {
             ((p[0] / cs).round() as i32, (p[2] / cs).round() as i32)
         };
-        let to_world = |(cx, cz): (i32, i32), y: f32| -> [f32; 3] { [cx as f32 * cs, y, cz as f32 * cs] };
+        let to_world =
+            |(cx, cz): (i32, i32), y: f32| -> [f32; 3] { [cx as f32 * cs, y, cz as f32 * cs] };
 
         let start = to_cell(from);
         let goal = to_cell(to);
@@ -1741,7 +1752,11 @@ impl TsNavigationAgent3D {
     }
 
     /// Computes avoidance-adjusted safe velocity repelling away from nearby peer agents.
-    pub fn set_velocity_with_avoidance(&mut self, desired: [f32; 3], peers: &[([f32; 3], f32)]) -> [f32; 3] {
+    pub fn set_velocity_with_avoidance(
+        &mut self,
+        desired: [f32; 3],
+        peers: &[([f32; 3], f32)],
+    ) -> [f32; 3] {
         self.desired_velocity = desired;
         if !self.avoidance_enabled {
             self.safe_velocity = desired;
@@ -2181,7 +2196,9 @@ impl TsAudioServerState {
 
     fn resolve_bus_index(&self, bus: &IrValue) -> Option<usize> {
         match bus {
-            IrValue::I64(i) if *i >= 0 => (*i as usize).lt(&self.buses.len()).then_some(*i as usize),
+            IrValue::I64(i) if *i >= 0 => {
+                (*i as usize).lt(&self.buses.len()).then_some(*i as usize)
+            }
             IrValue::F64(f) if *f >= 0.0 => {
                 let i = *f as usize;
                 (i < self.buses.len()).then_some(i)
@@ -2538,8 +2555,8 @@ impl TsMultiplayerState {
             TsRpcMode::AnyPeer => {}
         }
 
-        let executed_locally =
-            config.call_local && (target_peer_id == TARGET_PEER_BROADCAST || target_peer_id == self.local_peer_id);
+        let executed_locally = config.call_local
+            && (target_peer_id == TARGET_PEER_BROADCAST || target_peer_id == self.local_peer_id);
 
         self.rpc_outbox.push(TsRpcInvocation {
             sender_peer_id: self.local_peer_id,
@@ -2769,20 +2786,23 @@ impl GodotTsHost {
                     id,
                 )))
             }
-            "get_world_3d" | "getWorld3D" | "get_direct_space_state" | "PhysicsDirectSpaceState3D" => {
-                Some(Ok(IrValue::Map(BTreeMap::from([
-                    (
-                        HANDLE_KIND_KEY.to_owned(),
-                        IrValue::String(TsHandleKind::PhysicsDirectSpaceState3D.as_str().to_owned()),
-                    ),
-                    (HANDLE_ID_KEY.to_owned(), IrValue::I64(0)),
-                    (
-                        "direct_space_state".to_owned(),
-                        make_handle_value(TsHandleKind::PhysicsDirectSpaceState3D, 0),
-                    ),
-                ]))))
+            "get_world_3d"
+            | "getWorld3D"
+            | "get_direct_space_state"
+            | "PhysicsDirectSpaceState3D" => Some(Ok(IrValue::Map(BTreeMap::from([
+                (
+                    HANDLE_KIND_KEY.to_owned(),
+                    IrValue::String(TsHandleKind::PhysicsDirectSpaceState3D.as_str().to_owned()),
+                ),
+                (HANDLE_ID_KEY.to_owned(), IrValue::I64(0)),
+                (
+                    "direct_space_state".to_owned(),
+                    make_handle_value(TsHandleKind::PhysicsDirectSpaceState3D, 0),
+                ),
+            ])))),
+            "move_and_slide" | "moveAndSlide" => {
+                Some(self.step_node_move_and_slide(args, node_props))
             }
-            "move_and_slide" | "moveAndSlide" => Some(self.step_node_move_and_slide(args, node_props)),
             "rpc" => Some(self.handle_rpc_call(TARGET_PEER_BROADCAST, args)),
             "rpc_id" | "rpcId" => {
                 let Some(peer_id) = args.first().and_then(val_to_i64) else {
@@ -2850,17 +2870,10 @@ impl GodotTsHost {
                 .get("floor_normal")
                 .cloned()
                 .unwrap_or(IrValue::Vec3([0.0, 0.0, 0.0])))),
-            "move_and_slide"
-            | "moveAndSlide"
-            | "create_tween"
-            | "createTween"
-            | "get_world_3d"
-            | "getWorld3D"
-            | "rpc"
-            | "rpc_id"
-            | "rpcId"
-            | "rpc_config"
-            | "rpcConfig" => self.call_global(method, args, node_props),
+            "move_and_slide" | "moveAndSlide" | "create_tween" | "createTween" | "get_world_3d"
+            | "getWorld3D" | "rpc" | "rpc_id" | "rpcId" | "rpc_config" | "rpcConfig" => {
+                self.call_global(method, args, node_props)
+            }
             _ => None,
         }
     }
@@ -2880,7 +2893,9 @@ impl GodotTsHost {
             TsHandleKind::FastNoiseLite => self.dispatch_noise(id, method, args),
             TsHandleKind::PhysicsDirectSpaceState3D => self.dispatch_space_state(method, args),
             TsHandleKind::CharacterBody3D => self.dispatch_character_body(id, method, args),
-            TsHandleKind::NavigationAgent3D => self.dispatch_nav_agent(id, method, args, node_props),
+            TsHandleKind::NavigationAgent3D => {
+                self.dispatch_nav_agent(id, method, args, node_props)
+            }
             TsHandleKind::MultiplayerSynchronizer => {
                 self.dispatch_synchronizer(id, method, args, node_props)
             }
@@ -2896,7 +2911,10 @@ impl GodotTsHost {
     ) -> Result<IrValue, String> {
         match kind {
             TsHandleKind::Tween => {
-                let tw = self.tweens.get(&id).ok_or_else(|| format!("invalid Tween handle {id}"))?;
+                let tw = self
+                    .tweens
+                    .get(&id)
+                    .ok_or_else(|| format!("invalid Tween handle {id}"))?;
                 match prop {
                     "is_running" | "running" => Ok(IrValue::Bool(tw.is_running())),
                     "killed" => Ok(IrValue::Bool(tw.killed)),
@@ -2904,7 +2922,10 @@ impl GodotTsHost {
                 }
             }
             TsHandleKind::Curve3D => {
-                let c = self.curves.get(&id).ok_or_else(|| format!("invalid Curve3D handle {id}"))?;
+                let c = self
+                    .curves
+                    .get(&id)
+                    .ok_or_else(|| format!("invalid Curve3D handle {id}"))?;
                 match prop {
                     "bake_interval" => Ok(IrValue::F64(f64::from(c.bake_interval))),
                     "point_count" => Ok(IrValue::I64(c.point_count() as i64)),
@@ -2926,9 +2947,14 @@ impl GodotTsHost {
                 }
             }
             TsHandleKind::PhysicsDirectSpaceState3D => match prop {
-                "direct_space_state" => Ok(make_handle_value(TsHandleKind::PhysicsDirectSpaceState3D, id)),
+                "direct_space_state" => Ok(make_handle_value(
+                    TsHandleKind::PhysicsDirectSpaceState3D,
+                    id,
+                )),
                 "collider_count" => Ok(IrValue::I64(self.physics_world.colliders.len() as i64)),
-                _ => Err(format!("PhysicsDirectSpaceState3D has no property `{prop}`")),
+                _ => Err(format!(
+                    "PhysicsDirectSpaceState3D has no property `{prop}`"
+                )),
             },
             TsHandleKind::CharacterBody3D => {
                 let b = self
@@ -3020,8 +3046,9 @@ impl GodotTsHost {
                             .ok_or_else(|| format!("unknown fractal_type `{s}`"))?;
                     }
                     "fractal_octaves" => {
-                        n.fractal_octaves =
-                            val_to_i64(&value).ok_or("fractal_octaves expects int")?.max(1) as u32;
+                        n.fractal_octaves = val_to_i64(&value)
+                            .ok_or("fractal_octaves expects int")?
+                            .max(1) as u32;
                     }
                     "fractal_lacunarity" => {
                         n.fractal_lacunarity =
@@ -3040,10 +3067,15 @@ impl GodotTsHost {
                     .get_mut(&id)
                     .ok_or_else(|| format!("invalid CharacterBody3D handle {id}"))?;
                 match prop {
-                    "position" => b.position = val_to_vec3(&value).ok_or("position expects Vector3")?,
-                    "velocity" => b.velocity = val_to_vec3(&value).ok_or("velocity expects Vector3")?,
+                    "position" => {
+                        b.position = val_to_vec3(&value).ok_or("position expects Vector3")?
+                    }
+                    "velocity" => {
+                        b.velocity = val_to_vec3(&value).ok_or("velocity expects Vector3")?
+                    }
                     "up_direction" => {
-                        b.up_direction = val_to_vec3(&value).ok_or("up_direction expects Vector3")?;
+                        b.up_direction =
+                            val_to_vec3(&value).ok_or("up_direction expects Vector3")?;
                     }
                     "floor_snap_length" => {
                         b.floor_snap_length =
@@ -3065,7 +3097,8 @@ impl GodotTsHost {
                     .ok_or_else(|| format!("invalid NavigationAgent3D handle {id}"))?;
                 match prop {
                     "target_position" => {
-                        let target = val_to_vec3(&value).ok_or("target_position expects Vector3")?;
+                        let target =
+                            val_to_vec3(&value).ok_or("target_position expects Vector3")?;
                         a.set_target_position(target, world);
                     }
                     "current_position" => {
@@ -3082,7 +3115,11 @@ impl GodotTsHost {
                         a.avoidance_enabled =
                             val_to_bool(&value).ok_or("avoidance_enabled expects bool")?;
                     }
-                    _ => return Err(format!("NavigationAgent3D property `{prop}` is not writable")),
+                    _ => {
+                        return Err(format!(
+                            "NavigationAgent3D property `{prop}` is not writable"
+                        ));
+                    }
                 }
                 Ok(())
             }
@@ -3108,7 +3145,10 @@ impl GodotTsHost {
                 }
                 Ok(())
             }
-            _ => Err(format!("handle `{}` does not support property `{prop}`", kind.as_str())),
+            _ => Err(format!(
+                "handle `{}` does not support property `{prop}`",
+                kind.as_str()
+            )),
         }
     }
 
@@ -3171,7 +3211,9 @@ impl GodotTsHost {
                 let off = match args.len() {
                     4.. => 1,
                     3 => 0,
-                    _ => return Err("tween_property requires (property, final_val, duration)".into()),
+                    _ => {
+                        return Err("tween_property requires (property, final_val, duration)".into());
+                    }
                 };
                 let prop = arg_str(args, off, "tween_property expects property string")?;
                 let dur = args
@@ -3190,7 +3232,11 @@ impl GodotTsHost {
                 Ok(self_handle)
             }
             "tween_callback" | "tweenCallback" => {
-                tw.tween_callback(arg_str(args, 0, "tween_callback requires callback method name")?);
+                tw.tween_callback(arg_str(
+                    args,
+                    0,
+                    "tween_callback requires callback method name",
+                )?);
                 Ok(self_handle)
             }
             "set_trans" | "setTrans" => {
@@ -3279,7 +3325,9 @@ impl GodotTsHost {
             }
             "get_point_position" | "getPointPosition" => {
                 let idx = arg_usize(args, 0, "get_point_position requires integer index")?;
-                Ok(curve.get_point_position(idx).map_or(IrValue::Nil, IrValue::Vec3))
+                Ok(curve
+                    .get_point_position(idx)
+                    .map_or(IrValue::Nil, IrValue::Vec3))
             }
             "get_point_count" | "getPointCount" => Ok(IrValue::I64(curve.point_count() as i64)),
             "remove_point" | "removePoint" => {
@@ -3323,7 +3371,11 @@ impl GodotTsHost {
                 Ok(IrValue::Vec3(curve.get_closest_point(pt)))
             }
             "get_baked_points" | "getBakedPoints" => Ok(IrValue::Array(
-                curve.get_baked_points().into_iter().map(IrValue::Vec3).collect(),
+                curve
+                    .get_baked_points()
+                    .into_iter()
+                    .map(IrValue::Vec3)
+                    .collect(),
             )),
             _ => Err(format!("Curve3D has no method `{method}`")),
         }
@@ -3354,7 +3406,9 @@ impl GodotTsHost {
                     .first()
                     .and_then(val_to_vec2)
                     .ok_or("get_noise_2dv requires Vector2")?;
-                Ok(IrValue::F64(noise.get_noise_2d(f64::from(v[0]), f64::from(v[1]))))
+                Ok(IrValue::F64(
+                    noise.get_noise_2d(f64::from(v[0]), f64::from(v[1])),
+                ))
             }
             "get_noise_3dv" | "getNoise3Dv" => {
                 let v = arg_vec3(args, 0, "get_noise_3dv requires Vector3")?;
@@ -3385,7 +3439,8 @@ impl GodotTsHost {
                 Ok(IrValue::Nil)
             }
             "set_fractal_octaves" | "setFractalOctaves" => {
-                noise.fractal_octaves = args.first().and_then(val_to_i64).unwrap_or(5).max(1) as u32;
+                noise.fractal_octaves =
+                    args.first().and_then(val_to_i64).unwrap_or(5).max(1) as u32;
                 Ok(IrValue::Nil)
             }
             _ => Err(format!("FastNoiseLite has no method `{method}`")),
@@ -3413,7 +3468,10 @@ impl GodotTsHost {
                         .or_else(|| query.get("mask"))
                         .and_then(val_to_i64)
                         .map_or(u32::MAX, |m| m as u32);
-                    let exclude = query.get("exclude").map(val_to_u64_list).unwrap_or_default();
+                    let exclude = query
+                        .get("exclude")
+                        .map(val_to_u64_list)
+                        .unwrap_or_default();
                     (from, to, mask, exclude)
                 } else {
                     let from = arg_vec3(args, 0, "intersect_ray requires `from` Vector3")?;
@@ -3431,7 +3489,9 @@ impl GodotTsHost {
                     .intersect_ray(from, to, mask, &exclude)
                     .map_or(IrValue::Nil, |hit| hit.to_ir_value()))
             }
-            _ => Err(format!("PhysicsDirectSpaceState3D has no method `{method}`")),
+            _ => Err(format!(
+                "PhysicsDirectSpaceState3D has no method `{method}`"
+            )),
         }
     }
 
@@ -3485,7 +3545,9 @@ impl GodotTsHost {
                 .nav_agents
                 .get_mut(&id)
                 .ok_or_else(|| format!("invalid NavigationAgent3D handle {id}"))?;
-            return Ok(IrValue::Vec3(agent.set_velocity_with_avoidance(vel, &peers)));
+            return Ok(IrValue::Vec3(
+                agent.set_velocity_with_avoidance(vel, &peers),
+            ));
         }
         let world = &self.nav_world;
         let agent = self
@@ -3494,7 +3556,11 @@ impl GodotTsHost {
             .ok_or_else(|| format!("invalid NavigationAgent3D handle {id}"))?;
         match method {
             "set_target_position" | "setTargetPosition" => {
-                let target = arg_vec3(args, 0, "NavigationAgent3D.set_target_position requires Vector3")?;
+                let target = arg_vec3(
+                    args,
+                    0,
+                    "NavigationAgent3D.set_target_position requires Vector3",
+                )?;
                 if let Some(node_pos) = node_props.get("position").and_then(val_to_vec3)
                     && agent.current_position == [0.0, 0.0, 0.0]
                 {
@@ -3504,7 +3570,8 @@ impl GodotTsHost {
                 Ok(IrValue::Nil)
             }
             "set_current_position" | "setCurrentPosition" => {
-                agent.current_position = arg_vec3(args, 0, "set_current_position requires Vector3")?;
+                agent.current_position =
+                    arg_vec3(args, 0, "set_current_position requires Vector3")?;
                 Ok(IrValue::Nil)
             }
             "get_next_path_position" | "getNextPathPosition" => {
@@ -3540,7 +3607,9 @@ impl GodotTsHost {
                     .and_then(val_to_str)
                     .and_then(TsLoadPriority::from_name)
                     .unwrap_or(TsLoadPriority::Normal);
-                let canonical = self.resource_loader.load_threaded_request(req_path()?, prio)?;
+                let canonical = self
+                    .resource_loader
+                    .load_threaded_request(req_path()?, prio)?;
                 Ok(IrValue::Map(BTreeMap::from([
                     ("ok".to_owned(), IrValue::Bool(true)),
                     ("path".to_owned(), IrValue::String(canonical)),
@@ -3552,9 +3621,9 @@ impl GodotTsHost {
                     .as_str()
                     .to_owned(),
             )),
-            "load_threaded_get_progress" | "loadThreadedGetProgress" => Ok(IrValue::F64(f64::from(
-                self.resource_loader.load_threaded_get_progress(req_path()?),
-            ))),
+            "load_threaded_get_progress" | "loadThreadedGetProgress" => Ok(IrValue::F64(
+                f64::from(self.resource_loader.load_threaded_get_progress(req_path()?)),
+            )),
             "load_threaded_get" | "loadThreadedGet" => {
                 self.resource_loader.load_threaded_get(req_path()?)
             }
@@ -3587,7 +3656,9 @@ impl GodotTsHost {
             "get_bus_index" | "getBusIndex" => {
                 let name = arg_str(args, 0, "AudioServer.get_bus_index requires bus name")?;
                 Ok(IrValue::I64(
-                    self.audio_server.get_bus_index(name).map_or(-1, |i| i as i64),
+                    self.audio_server
+                        .get_bus_index(name)
+                        .map_or(-1, |i| i as i64),
                 ))
             }
             "get_bus_name" | "getBusName" => {
@@ -3607,7 +3678,9 @@ impl GodotTsHost {
             }
             "get_bus_volume_db" | "getBusVolumeDb" => {
                 let idx = self.resolve_bus_arg(args, method)?;
-                Ok(IrValue::F64(f64::from(self.audio_server.get_bus_volume_db(idx))))
+                Ok(IrValue::F64(f64::from(
+                    self.audio_server.get_bus_volume_db(idx),
+                )))
             }
             "set_bus_mute" | "setBusMute" => {
                 let idx = self.resolve_bus_arg(args, method)?;
@@ -3637,7 +3710,9 @@ impl GodotTsHost {
             }
             "get_bus_effect_count" | "getBusEffectCount" => {
                 let idx = self.resolve_bus_arg(args, method)?;
-                Ok(IrValue::I64(self.audio_server.buses[idx].effects.len() as i64))
+                Ok(IrValue::I64(
+                    self.audio_server.buses[idx].effects.len() as i64
+                ))
             }
             "play_stream" | "playStream" | "play_sfx" | "playSfx" => {
                 let path = arg_str(args, 0, "AudioServer.play_stream requires stream path")?;
@@ -3652,7 +3727,9 @@ impl GodotTsHost {
                 let pos = arg_vec3(args, 1, "AudioServer.play_3d requires Vector3 position")?;
                 let bus = args.get(2).and_then(val_to_str).unwrap_or("Master");
                 let vol = args.get(3).and_then(val_to_f32).unwrap_or(0.0);
-                let vid = self.audio_server.play_stream(path, bus, vol, 1.0, Some(pos));
+                let vid = self
+                    .audio_server
+                    .play_stream(path, bus, vol, 1.0, Some(pos));
                 Ok(IrValue::I64(vid as i64))
             }
             _ => Err(format!("AudioServer has no method `{method}`")),
@@ -3717,7 +3794,10 @@ impl GodotTsHost {
         if let Some(m) = v_mode.and_then(val_to_str).and_then(TsRpcMode::from_name) {
             cfg.mode = m;
         }
-        if let Some(tm) = v_tm.and_then(val_to_str).and_then(TsRpcTransferMode::from_name) {
+        if let Some(tm) = v_tm
+            .and_then(val_to_str)
+            .and_then(TsRpcTransferMode::from_name)
+        {
             cfg.transfer_mode = tm;
         }
         if let Some(cl) = v_local.and_then(val_to_bool) {
@@ -3788,8 +3868,14 @@ impl GodotTsHost {
                 let out = BTreeMap::from([
                     ("sync_id".to_owned(), IrValue::I64(packet.sync_id as i64)),
                     ("tick".to_owned(), IrValue::I64(packet.tick as i64)),
-                    ("changed_mask".to_owned(), IrValue::I64(packet.changed_mask as i64)),
-                    ("properties".to_owned(), IrValue::Map(packet.properties.clone())),
+                    (
+                        "changed_mask".to_owned(),
+                        IrValue::I64(packet.changed_mask as i64),
+                    ),
+                    (
+                        "properties".to_owned(),
+                        IrValue::Map(packet.properties.clone()),
+                    ),
                 ]);
                 self.multiplayer.sync_packets.push(packet);
                 Ok(IrValue::Map(out))
@@ -3988,9 +4074,11 @@ fn val_to_vec2(v: &IrValue) -> Option<[f32; 2]> {
 fn val_to_vec3(v: &IrValue) -> Option<[f32; 3]> {
     match v {
         IrValue::Vec3(arr) => Some(*arr),
-        IrValue::Array(arr) if arr.len() >= 3 => {
-            Some([val_to_f32(&arr[0])?, val_to_f32(&arr[1])?, val_to_f32(&arr[2])?])
-        }
+        IrValue::Array(arr) if arr.len() >= 3 => Some([
+            val_to_f32(&arr[0])?,
+            val_to_f32(&arr[1])?,
+            val_to_f32(&arr[2])?,
+        ]),
         _ => None,
     }
 }
@@ -4000,15 +4088,21 @@ fn val_to_usize(v: &IrValue) -> Option<usize> {
 }
 
 fn arg_str<'a>(args: &'a [IrValue], idx: usize, err: &str) -> Result<&'a str, String> {
-    args.get(idx).and_then(val_to_str).ok_or_else(|| err.to_owned())
+    args.get(idx)
+        .and_then(val_to_str)
+        .ok_or_else(|| err.to_owned())
 }
 
 fn arg_vec3(args: &[IrValue], idx: usize, err: &str) -> Result<[f32; 3], String> {
-    args.get(idx).and_then(val_to_vec3).ok_or_else(|| err.to_owned())
+    args.get(idx)
+        .and_then(val_to_vec3)
+        .ok_or_else(|| err.to_owned())
 }
 
 fn arg_usize(args: &[IrValue], idx: usize, err: &str) -> Result<usize, String> {
-    args.get(idx).and_then(val_to_usize).ok_or_else(|| err.to_owned())
+    args.get(idx)
+        .and_then(val_to_usize)
+        .ok_or_else(|| err.to_owned())
 }
 
 fn val_to_u64_list(v: &IrValue) -> Vec<u64> {
@@ -4142,21 +4236,39 @@ export class ProceduralMover {
             other => panic!("expected mid_speed f64, got {other:?}"),
         };
         assert!((mid_speed - 87.5).abs() < 1e-6, "got {mid_speed}");
-        assert_eq!(node.properties.get("mid_pos"), Some(&IrValue::Vec3([5.0, 10.0, 15.0])));
+        assert_eq!(
+            node.properties.get("mid_pos"),
+            Some(&IrValue::Vec3([5.0, 10.0, 15.0]))
+        );
         assert_eq!(node.properties.get("end_speed"), Some(&IrValue::F64(100.0)));
-        assert_eq!(node.properties.get("end_running"), Some(&IrValue::Bool(false)));
-        assert_eq!(node.properties.get("tween_done"), Some(&IrValue::Bool(true)));
-        assert_eq!(runner.instance_state.get("callback_count"), Some(&IrValue::I64(1)));
+        assert_eq!(
+            node.properties.get("end_running"),
+            Some(&IrValue::Bool(false))
+        );
+        assert_eq!(
+            node.properties.get("tween_done"),
+            Some(&IrValue::Bool(true))
+        );
+        assert_eq!(
+            runner.instance_state.get("callback_count"),
+            Some(&IrValue::I64(1))
+        );
 
         // Curve3D checks: curved arc from (0,0,0) to (10,0,10) is strictly longer than chord sqrt(200) ~ 14.142
         let curve_len = match node.properties.get("curve_len") {
             Some(IrValue::F64(v)) => *v,
             other => panic!("expected curve_len, got {other:?}"),
         };
-        assert!(curve_len > 14.2 && curve_len < 17.0, "unexpected curve length {curve_len}");
+        assert!(
+            curve_len > 14.2 && curve_len < 17.0,
+            "unexpected curve length {curve_len}"
+        );
         if let Some(IrValue::Vec3(fwd)) = node.properties.get("curve_forward") {
             let fwd_len = v3_len(*fwd);
-            assert!((fwd_len - 1.0).abs() < 1e-4, "forward not unit length: {fwd:?}");
+            assert!(
+                (fwd_len - 1.0).abs() < 1e-4,
+                "forward not unit length: {fwd:?}"
+            );
         } else {
             panic!("expected curve_forward Vec3");
         }
@@ -4168,7 +4280,10 @@ export class ProceduralMover {
 
         // FastNoiseLite checks
         assert_eq!(node.properties.get("noise_eq"), Some(&IrValue::Bool(true)));
-        assert_eq!(node.properties.get("noise_diff"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            node.properties.get("noise_diff"),
+            Some(&IrValue::Bool(true))
+        );
         for key in ["noise_2d", "noise_3d", "noise_cell"] {
             let v = match node.properties.get(key) {
                 Some(IrValue::F64(f)) => *f,
@@ -4223,7 +4338,9 @@ export class PhysicsActor {
 }
 "#;
         let mut host = GodotTsHost::new();
-        let floor_id = host.physics_world.add_plane("MovingFloor", [0.0, 1.0, 0.0], 0.0, 1);
+        let floor_id = host
+            .physics_world
+            .add_plane("MovingFloor", [0.0, 1.0, 0.0], 0.0, 1);
         host.physics_world
             .set_collider_velocity(floor_id, [4.0, 0.0, 0.0]);
         host.physics_world
@@ -4245,24 +4362,48 @@ export class PhysicsActor {
             Some(&IrValue::String("MovingFloor".into()))
         );
         assert_eq!(node.properties.get("floor_hit_y"), Some(&IrValue::F64(0.0)));
-        assert_eq!(node.properties.get("floor_hit_dist"), Some(&IrValue::F64(5.0)));
+        assert_eq!(
+            node.properties.get("floor_hit_dist"),
+            Some(&IrValue::F64(5.0))
+        );
         assert_eq!(
             node.properties.get("wall_hit_name"),
             Some(&IrValue::String("EastWall".into()))
         );
-        assert_eq!(node.properties.get("wall_hit_nx"), Some(&IrValue::F64(-1.0)));
-        assert_eq!(node.properties.get("layer_miss"), Some(&IrValue::Bool(true)));
-        assert_eq!(node.properties.get("did_collide"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            node.properties.get("wall_hit_nx"),
+            Some(&IrValue::F64(-1.0))
+        );
+        assert_eq!(
+            node.properties.get("layer_miss"),
+            Some(&IrValue::Bool(true))
+        );
+        assert_eq!(
+            node.properties.get("did_collide"),
+            Some(&IrValue::Bool(true))
+        );
         assert_eq!(node.properties.get("grounded"), Some(&IrValue::Bool(true)));
         // Carried +4.0 * 0.1 = +0.4 on X by moving platform!
         if let Some(IrValue::Vec3(pos)) = node.properties.get("position") {
-            assert!((pos[0] - 0.4).abs() < 1e-3, "expected platform carry X=0.4, got {pos:?}");
-            assert!(pos[1] >= 0.89, "expected feet resting on floor y=0, center>=0.9, got {pos:?}");
+            assert!(
+                (pos[0] - 0.4).abs() < 1e-3,
+                "expected platform carry X=0.4, got {pos:?}"
+            );
+            assert!(
+                pos[1] >= 0.89,
+                "expected feet resting on floor y=0, center>=0.9, got {pos:?}"
+            );
         } else {
             panic!("expected Vec3 position");
         }
-        assert_eq!(node.properties.get("standalone_wall"), Some(&IrValue::Bool(true)));
-        assert_eq!(node.properties.get("standalone_vx"), Some(&IrValue::F64(0.0)));
+        assert_eq!(
+            node.properties.get("standalone_wall"),
+            Some(&IrValue::Bool(true))
+        );
+        assert_eq!(
+            node.properties.get("standalone_vx"),
+            Some(&IrValue::F64(0.0))
+        );
     }
 
     #[test]
@@ -4351,9 +4492,16 @@ export class FullStackAgent {
 
         // Register virtual resources (with dependency + a 2-node cycle)
         let mut plaza = BTreeMap::new();
-        plaza.insert("title".to_owned(), IrValue::String("SanVanelonaPlaza".into()));
+        plaza.insert(
+            "title".to_owned(),
+            IrValue::String("SanVanelonaPlaza".into()),
+        );
         host.resource_loader
-            .register_virtual("res://textures/concrete.bin", IrValue::String("tex_ok".into()), vec![])
+            .register_virtual(
+                "res://textures/concrete.bin",
+                IrValue::String("tex_ok".into()),
+                vec![],
+            )
             .unwrap();
         host.resource_loader
             .register_virtual(
@@ -4363,10 +4511,18 @@ export class FullStackAgent {
             )
             .unwrap();
         host.resource_loader
-            .register_virtual("res://cyc/a.json", IrValue::Nil, vec!["res://cyc/b.json".into()])
+            .register_virtual(
+                "res://cyc/a.json",
+                IrValue::Nil,
+                vec!["res://cyc/b.json".into()],
+            )
             .unwrap();
         host.resource_loader
-            .register_virtual("res://cyc/b.json", IrValue::Nil, vec!["res://cyc/a.json".into()])
+            .register_virtual(
+                "res://cyc/b.json",
+                IrValue::Nil,
+                vec!["res://cyc/a.json".into()],
+            )
             .unwrap();
 
         let mut runner = QuickJsComponentRunner::from_source("fullstack", ts)
@@ -4398,32 +4554,50 @@ export class FullStackAgent {
         runner.call_method("runAll", &mut node, &[]).unwrap();
 
         // Navigation assertions
-        assert_eq!(node.properties.get("nav_reachable"), Some(&IrValue::Bool(true)));
-        assert_eq!(node.properties.get("nav_finished"), Some(&IrValue::Bool(false)));
+        assert_eq!(
+            node.properties.get("nav_reachable"),
+            Some(&IrValue::Bool(true))
+        );
+        assert_eq!(
+            node.properties.get("nav_finished"),
+            Some(&IrValue::Bool(false))
+        );
         assert_eq!(node.properties.get("nav_dist"), Some(&IrValue::F64(10.0)));
         let wp_count = match node.properties.get("nav_wp_count") {
             Some(IrValue::I64(c)) => *c,
             other => panic!("expected nav_wp_count, got {other:?}"),
         };
-        assert!(wp_count >= 3, "expected detour around obstacle (>=3 waypoints), got {wp_count}");
+        assert!(
+            wp_count >= 3,
+            "expected detour around obstacle (>=3 waypoints), got {wp_count}"
+        );
         // Avoidance pushed agent back from peer sitting at x=+0.8
         let safe_vx = match node.properties.get("safe_vx") {
             Some(IrValue::F64(v)) => *v,
             other => panic!("expected safe_vx, got {other:?}"),
         };
-        assert!(safe_vx < 5.0, "expected avoidance to reduce +X velocity toward peer, got {safe_vx}");
+        assert!(
+            safe_vx < 5.0,
+            "expected avoidance to reduce +X velocity toward peer, got {safe_vx}"
+        );
 
         // ResourceLoader assertions
         assert_eq!(
             node.properties.get("res_status"),
             Some(&IrValue::String("loaded".into()))
         );
-        assert_eq!(node.properties.get("res_progress"), Some(&IrValue::F64(1.0)));
+        assert_eq!(
+            node.properties.get("res_progress"),
+            Some(&IrValue::F64(1.0))
+        );
         assert_eq!(
             node.properties.get("res_title"),
             Some(&IrValue::String("SanVanelonaPlaza".into()))
         );
-        assert_eq!(node.properties.get("res_dep_cached"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            node.properties.get("res_dep_cached"),
+            Some(&IrValue::Bool(true))
+        );
         assert_eq!(
             node.properties.get("cyc_status"),
             Some(&IrValue::String("failed".into()))
@@ -4441,35 +4615,53 @@ export class FullStackAgent {
         );
 
         // @rpc assertions: call_local ran `applyDamage(30)` reducing health 100 -> 70
-        assert_eq!(node.properties.get("rpc_ran_local"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            node.properties.get("rpc_ran_local"),
+            Some(&IrValue::Bool(true))
+        );
         assert_eq!(node.properties.get("health"), Some(&IrValue::I64(70)));
-        assert_eq!(runner.instance_state.get("damage_events"), Some(&IrValue::I64(1)));
+        assert_eq!(
+            runner.instance_state.get("damage_events"),
+            Some(&IrValue::I64(1))
+        );
         assert_eq!(runner.host().multiplayer.rpc_outbox.len(), 2);
 
         // Non-authority peer must be rejected when calling an `Authority`-only @rpc!
         runner.host_mut().multiplayer.local_peer_id = 7;
-        let denied = runner
-            .host_mut()
-            .multiplayer
-            .dispatch_rpc(TARGET_PEER_BROADCAST, "applyDamage", vec![IrValue::I64(10)]);
+        let denied = runner.host_mut().multiplayer.dispatch_rpc(
+            TARGET_PEER_BROADCAST,
+            "applyDamage",
+            vec![IrValue::I64(10)],
+        );
         assert!(denied.is_err());
         // But `AnyPeer` @rpc succeeds for peer 7!
         assert!(
             runner
                 .host_mut()
                 .multiplayer
-                .dispatch_rpc(SERVER_PEER_ID, "pingEmote", vec![IrValue::String("hi".into())])
+                .dispatch_rpc(
+                    SERVER_PEER_ID,
+                    "pingEmote",
+                    vec![IrValue::String("hi".into())]
+                )
                 .is_ok()
         );
 
         // MultiplayerSynchronizer bitmask delta assertions
-        assert_eq!(node.properties.get("peer3_vis"), Some(&IrValue::Bool(false)));
+        assert_eq!(
+            node.properties.get("peer3_vis"),
+            Some(&IrValue::Bool(false))
+        );
         // Tick 1: bit 0 (position Always) + bit 1 (health OnChange) = 0b11 = 3 ("secret" Never omitted!)
         assert_eq!(node.properties.get("mask1"), Some(&IrValue::I64(0b11)));
         // Tick 2: health unchanged -> only bit 0 (position Always) = 0b01 = 1!
         assert_eq!(node.properties.get("mask2"), Some(&IrValue::I64(0b01)));
         assert_eq!(runner.host().multiplayer.sync_packets.len(), 2);
-        assert!(!runner.host().multiplayer.sync_packets[0].properties.contains_key("secret"));
+        assert!(
+            !runner.host().multiplayer.sync_packets[0]
+                .properties
+                .contains_key("secret")
+        );
     }
 
     #[test]
@@ -4549,7 +4741,10 @@ export class FullStackAgent {
                 ir_n.fractal_type = ir_ft;
                 ir_n.fractal_octaves = 4;
 
-                assert_eq!(ts_n.get_noise_2d(12.5, -7.25), f64::from(ir_n.get_noise_2d(12.5, -7.25)));
+                assert_eq!(
+                    ts_n.get_noise_2d(12.5, -7.25),
+                    f64::from(ir_n.get_noise_2d(12.5, -7.25))
+                );
                 assert_eq!(
                     ts_n.get_noise_3d(1.5, -2.5, 3.5),
                     f64::from(ir_n.get_noise_3d(1.5, -2.5, 3.5))

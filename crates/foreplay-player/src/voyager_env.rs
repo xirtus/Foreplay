@@ -26,11 +26,7 @@ use serde_json::Value;
 pub const DEFAULT_SCOPE_MAX_DIM: u32 = 2048;
 
 /// Canonical UE scope asset stems in `Content/Voyager/Demo/Textures/WeaponScopes/`.
-pub const SCOPE_TEXTURE_NAMES: [&str; 3] = [
-    "T_SniperScope",
-    "T_SniperScope2",
-    "T_SniperScope3",
-];
+pub const SCOPE_TEXTURE_NAMES: [&str; 3] = ["T_SniperScope", "T_SniperScope2", "T_SniperScope3"];
 
 const DEFAULT_SCOPE_FILENAMES: [&str; 3] = [
     "textures_extra/7816_T_SniperScope.png",
@@ -291,7 +287,9 @@ impl ScopeOverlayTextures {
 
     /// Returns `true` if all three `T_SniperScope*` PNG files were located on disk.
     pub fn has_all_scopes(&self) -> bool {
-        self.paths.iter().all(|p| p.as_ref().is_some_and(|f| f.is_file()))
+        self.paths
+            .iter()
+            .all(|p| p.as_ref().is_some_and(|f| f.is_file()))
     }
 
     /// Look up any crosshair / hitmarker / lens-mask PNG path indexed from
@@ -324,7 +322,11 @@ impl ScopeOverlayTextures {
     /// Lazily decode the PNG for `scope_index` via `image` into an
     /// [`egui::ColorImage`] and upload it to an [`egui::TextureHandle`] on first
     /// UI draw. Subsequent calls return the cached handle immediately.
-    pub fn ensure_loaded(&mut self, ctx: &egui::Context, scope_index: u8) -> Option<&TextureHandle> {
+    pub fn ensure_loaded(
+        &mut self,
+        ctx: &egui::Context,
+        scope_index: u8,
+    ) -> Option<&TextureHandle> {
         let slot = scope_slot_index(scope_index);
         if self.handles[slot].is_some() {
             return self.handles[slot].as_ref();
@@ -423,10 +425,7 @@ impl ScopeOverlayTextures {
         let left_w = (tex_rect.left() - screen_rect.left()).max(0.0);
         if left_w > 0.0 {
             painter.rect_filled(
-                Rect::from_min_max(
-                    screen_rect.min,
-                    pos2(tex_rect.left(), screen_rect.bottom()),
-                ),
+                Rect::from_min_max(screen_rect.min, pos2(tex_rect.left(), screen_rect.bottom())),
                 0.0,
                 matte,
             );
@@ -434,10 +433,7 @@ impl ScopeOverlayTextures {
         let right_w = (screen_rect.right() - tex_rect.right()).max(0.0);
         if right_w > 0.0 {
             painter.rect_filled(
-                Rect::from_min_max(
-                    pos2(tex_rect.right(), screen_rect.top()),
-                    screen_rect.max,
-                ),
+                Rect::from_min_max(pos2(tex_rect.right(), screen_rect.top()), screen_rect.max),
                 0.0,
                 matte,
             );
@@ -490,8 +486,8 @@ pub fn decode_scope_color_image_with_max_dim(
     path: &Path,
     max_dim: u32,
 ) -> Result<egui::ColorImage, String> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
     let reader = image::ImageReader::new(std::io::BufReader::new(file))
         .with_guessed_format()
         .map_err(|e| format!("Failed to probe {}: {e}", path.display()))?;
@@ -798,7 +794,10 @@ fn scope_slot_index(scope_index: u8) -> usize {
 }
 
 fn asset_stem(uasset_path: &str) -> &str {
-    let file = uasset_path.rsplit(['/', '\\']).next().unwrap_or(uasset_path);
+    let file = uasset_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(uasset_path);
     file.strip_suffix(".uasset").unwrap_or(file)
 }
 
@@ -901,11 +900,17 @@ fn paint_fallback_scope_reticle(
     let fine = Stroke::new(1.2, accent);
     painter.add(Shape::circle_stroke(center, radius, ring));
     painter.line_segment(
-        [pos2(center.x - radius, center.y), pos2(center.x + radius, center.y)],
+        [
+            pos2(center.x - radius, center.y),
+            pos2(center.x + radius, center.y),
+        ],
         fine,
     );
     painter.line_segment(
-        [pos2(center.x, center.y - radius), pos2(center.x, center.y + radius)],
+        [
+            pos2(center.x, center.y - radius),
+            pos2(center.x, center.y + radius),
+        ],
         fine,
     );
     painter.circle_filled(center, 2.0, accent);
@@ -944,7 +949,11 @@ mod tests {
     fn voyager_env_catalog_load_parses_all_22_maps() {
         let catalog = VoyagerEnvCatalog::load()
             .expect("VoyagerEnvCatalog::load() must succeed when scene/environment.json exists");
-        assert_eq!(catalog.map_count(), 22, "expected 22 maps in environment.json");
+        assert_eq!(
+            catalog.map_count(),
+            22,
+            "expected 22 maps in environment.json"
+        );
 
         for map_name in ALL_22_MAPS {
             assert!(
@@ -1018,7 +1027,10 @@ mod tests {
         assert_eq!(catalog.map_count(), 1);
         let spec = catalog.for_map("EmptyMap");
         assert_eq!(spec, MapEnvironmentSpec::default());
-        assert_eq!(catalog.for_map("NonExistentMap"), MapEnvironmentSpec::default());
+        assert_eq!(
+            catalog.for_map("NonExistentMap"),
+            MapEnvironmentSpec::default()
+        );
     }
 
     #[test]
@@ -1038,23 +1050,37 @@ mod tests {
         assert!(p2.to_string_lossy().ends_with("7818_T_SniperScope3.png"));
         for p in [p0, p1, p2] {
             let meta = std::fs::metadata(p).expect("scope PNG metadata");
-            assert!(meta.len() > 100_000, "scope PNG should be non-trivial: {}", p.display());
+            assert!(
+                meta.len() > 100_000,
+                "scope PNG should be non-trivial: {}",
+                p.display()
+            );
         }
         // Scope index >= 3 clamps safely to scope slot 2
         assert_eq!(scopes.scope_path(9), Some(p2));
 
         // Crosshair textures from textures_extra_manifest.json are also discovered
-        assert!(scopes.crosshair_path("T_BasicCrosshair1-1").is_some_and(|p| p.is_file()));
-        assert!(scopes.crosshair_path("T_Crosshair2").is_some_and(|p| p.is_file()));
-        assert!(scopes.crosshair_path("T_HitMarker").is_some_and(|p| p.is_file()));
+        assert!(
+            scopes
+                .crosshair_path("T_BasicCrosshair1-1")
+                .is_some_and(|p| p.is_file())
+        );
+        assert!(
+            scopes
+                .crosshair_path("T_Crosshair2")
+                .is_some_and(|p| p.is_file())
+        );
+        assert!(
+            scopes
+                .crosshair_path("T_HitMarker")
+                .is_some_and(|p| p.is_file())
+        );
     }
 
     #[test]
     fn scope_overlay_lazy_load_and_draw_letterbox_matte() {
-        let temp_root = std::env::temp_dir().join(format!(
-            "voyager_env_scope_test_{}",
-            std::process::id()
-        ));
+        let temp_root =
+            std::env::temp_dir().join(format!("voyager_env_scope_test_{}", std::process::id()));
         let extra_dir = temp_root.join("textures_extra");
         std::fs::create_dir_all(&extra_dir).expect("create temp textures_extra");
 
@@ -1080,7 +1106,10 @@ mod tests {
 
         let mut scopes = ScopeOverlayTextures::from_scene_dir(&temp_root);
         assert_eq!(scopes.scope_path(0), Some(png_path.as_path()));
-        assert!(scopes.texture(0).is_none(), "must remain unloaded before first UI draw");
+        assert!(
+            scopes.texture(0).is_none(),
+            "must remain unloaded before first UI draw"
+        );
 
         let ctx = egui::Context::default();
         let screen_16_10 = Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0));
@@ -1091,8 +1120,14 @@ mod tests {
         let mut out_hidden = ctx.run_ui(raw_a, |_ui| {
             scopes.draw(&ctx, screen_16_10, 0, 0.85);
         });
-        assert!(scopes.texture(0).is_none(), "zoom_alpha <= 0.85 should stay lazy");
-        assert!(out_hidden.shapes.is_empty(), "zoom_alpha <= 0.85 draws no shapes");
+        assert!(
+            scopes.texture(0).is_none(),
+            "zoom_alpha <= 0.85 should stay lazy"
+        );
+        assert!(
+            out_hidden.shapes.is_empty(),
+            "zoom_alpha <= 0.85 draws no shapes"
+        );
         out_hidden.textures_delta.clear();
 
         // 2. zoom_alpha > 0.85 lazily decodes PNG -> ColorImage -> TextureHandle and draws matte + image
@@ -1101,7 +1136,9 @@ mod tests {
         let mut out_shown = ctx.run_ui(raw_b, |_ui| {
             scopes.draw(&ctx, screen_16_10, 0, 0.96);
         });
-        let handle = scopes.texture(0).expect("lazy TextureHandle created on first draw");
+        let handle = scopes
+            .texture(0)
+            .expect("lazy TextureHandle created on first draw");
         assert_eq!(handle.size(), [32, 18]);
         assert!(
             !out_shown.textures_delta.set.is_empty(),
@@ -1122,8 +1159,14 @@ mod tests {
         let mut out_wide = ctx.run_ui(raw_c, |_ui| {
             scopes.draw(&ctx, screen_ultrawide, 0, 1.0);
         });
-        assert!(out_wide.textures_delta.set.is_empty(), "cached handle reused without re-upload");
-        assert!(out_wide.shapes.len() >= 3, "expected pillarbox matte + scope image shapes");
+        assert!(
+            out_wide.textures_delta.set.is_empty(),
+            "cached handle reused without re-upload"
+        );
+        assert!(
+            out_wide.shapes.len() >= 3,
+            "expected pillarbox matte + scope image shapes"
+        );
         out_wide.textures_delta.clear();
 
         // 4. Fallback path when tex == None still draws matte + reticle cleanly
@@ -1132,7 +1175,10 @@ mod tests {
         let mut out_fallback = ctx.run_ui(raw_d, |_ui| {
             ScopeOverlayTextures::draw_scope_overlay(&ctx, screen_16_10, 2, 0.95, None);
         });
-        assert!(out_fallback.shapes.len() >= 5, "expected matte + fallback reticle shapes");
+        assert!(
+            out_fallback.shapes.len() >= 5,
+            "expected matte + fallback reticle shapes"
+        );
         out_fallback.textures_delta.clear();
 
         let _ = std::fs::remove_dir_all(&temp_root);

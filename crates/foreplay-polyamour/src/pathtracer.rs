@@ -356,11 +356,7 @@ impl Aabb {
         let t_larger = t0.max(t1);
         let enter = t_min.max(t_smaller.x.max(t_smaller.y.max(t_smaller.z)));
         let exit = t_max.min(t_larger.x.min(t_larger.y.min(t_larger.z)));
-        if enter <= exit {
-            Some(enter)
-        } else {
-            None
-        }
+        if enter <= exit { Some(enter) } else { None }
     }
 }
 
@@ -429,7 +425,16 @@ impl TriPrimitive {
 
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn refresh_geometry(&mut self, p0: Vec3, p1: Vec3, p2: Vec3, n0: Vec3, n1: Vec3, n2: Vec3, slot: u16) {
+    fn refresh_geometry(
+        &mut self,
+        p0: Vec3,
+        p1: Vec3,
+        p2: Vec3,
+        n0: Vec3,
+        n1: Vec3,
+        n2: Vec3,
+        slot: u16,
+    ) {
         self.p0 = p0;
         self.p1 = p1;
         self.p2 = p2;
@@ -611,7 +616,10 @@ impl SahBvh {
             let i0 = mesh.indices[t * 3] as usize;
             let i1 = mesh.indices[t * 3 + 1] as usize;
             let i2 = mesh.indices[t * 3 + 2] as usize;
-            if i0 >= mesh.positions.len() || i1 >= mesh.positions.len() || i2 >= mesh.positions.len() {
+            if i0 >= mesh.positions.len()
+                || i1 >= mesh.positions.len()
+                || i2 >= mesh.positions.len()
+            {
                 continue;
             }
             let p0 = mesh.positions[i0];
@@ -827,7 +835,9 @@ impl SahBvh {
             let i0u = i0 as usize;
             let i1u = i1 as usize;
             let i2u = i2 as usize;
-            if i0u >= mesh.positions.len() || i1u >= mesh.positions.len() || i2u >= mesh.positions.len()
+            if i0u >= mesh.positions.len()
+                || i1u >= mesh.positions.len()
+                || i2u >= mesh.positions.len()
             {
                 return false;
             }
@@ -1059,7 +1069,11 @@ fn sample_cone(axis: Vec3, cos_theta_max: f32, u1: f32, u2: f32) -> Vec3 {
 #[inline]
 fn sample_ggx_vndf(v_world: Vec3, n_world: Vec3, alpha: f32, u1: f32, u2: f32) -> Vec3 {
     let (t, b) = build_onb(n_world);
-    let v_local = Vec3::new(v_world.dot(t), v_world.dot(b), v_world.dot(n_world).max(1e-4));
+    let v_local = Vec3::new(
+        v_world.dot(t),
+        v_world.dot(b),
+        v_world.dot(n_world).max(1e-4),
+    );
 
     let vh = Vec3::new(alpha * v_local.x, alpha * v_local.y, v_local.z).normalize();
     let lensq = vh.x * vh.x + vh.y * vh.y;
@@ -1159,11 +1173,7 @@ fn power_heuristic(pdf_a: f32, pdf_b: f32) -> f32 {
     let a2 = pdf_a * pdf_a;
     let b2 = pdf_b * pdf_b;
     let denom = a2 + b2;
-    if denom > 1e-12 {
-        a2 / denom
-    } else {
-        0.0
-    }
+    if denom > 1e-12 { a2 / denom } else { 0.0 }
 }
 
 /// Wyman–Sloan–Shirley 2013 analytic CIE 1931 XYZ color matching -> linear Rec.709 RGB weight.
@@ -1185,8 +1195,7 @@ fn cie_xyz_1931(lambda_nm: f32) -> Vec3 {
     let t1 = (lambda_nm - 442.0) * if lambda_nm < 442.0 { 0.0624 } else { 0.0374 };
     let t2 = (lambda_nm - 599.8) * if lambda_nm < 599.8 { 0.0264 } else { 0.0323 };
     let t3 = (lambda_nm - 501.1) * if lambda_nm < 501.1 { 0.0490 } else { 0.0382 };
-    let x = 0.362 * (-0.5 * t1 * t1).exp()
-        + 1.056 * (-0.5 * t2 * t2).exp()
+    let x = 0.362 * (-0.5 * t1 * t1).exp() + 1.056 * (-0.5 * t2 * t2).exp()
         - 0.065 * (-0.5 * t3 * t3).exp();
 
     let u1 = (lambda_nm - 568.8) * if lambda_nm < 568.8 { 0.0213 } else { 0.0247 };
@@ -1245,11 +1254,10 @@ impl EmissiveLightTable {
         for (idx, tri) in bvh.tris.iter().enumerate() {
             let mat = scene.material_for_slot(tri.material_slot);
             if mat.emissive_strength > 0.0 && tri.area > 1e-8 {
-                let lum = (mat.emissive.x * 0.2126
-                    + mat.emissive.y * 0.7152
-                    + mat.emissive.z * 0.0722)
-                    .max(0.0)
-                    * mat.emissive_strength;
+                let lum =
+                    (mat.emissive.x * 0.2126 + mat.emissive.y * 0.7152 + mat.emissive.z * 0.0722)
+                        .max(0.0)
+                        * mat.emissive_strength;
                 let power = lum * tri.area * PI;
                 if power > 1e-8 {
                     tri_indices.push(idx);
@@ -1281,7 +1289,10 @@ impl EmissiveLightTable {
             return None;
         }
         let target = u.clamp(0.0, 0.999_999);
-        let pos = self.cdf.partition_point(|&c| c < target).min(self.cdf.len() - 1);
+        let pos = self
+            .cdf
+            .partition_point(|&c| c < target)
+            .min(self.cdf.len() - 1);
         let prev = if pos == 0 { 0.0 } else { self.cdf[pos - 1] };
         let prob = (self.cdf[pos] - prev).max(1e-8);
         Some((self.tri_indices[pos], prob))
@@ -1304,9 +1315,17 @@ fn sky_background_radiance(dir: Vec3, scene: &PathTracerSceneSettings) -> Vec3 {
     if scene.environment == PathTracerEnvironment::Studio {
         let mut radiance = Vec3::new(0.13, 0.15, 0.18) * (0.76 + 0.24 * dir.y);
         for (axis, width, color) in [
-            (Vec3::new(-0.60, 0.78, 0.18), 0.075, Vec3::new(3.2, 2.9, 2.6)),
+            (
+                Vec3::new(-0.60, 0.78, 0.18),
+                0.075,
+                Vec3::new(3.2, 2.9, 2.6),
+            ),
             (Vec3::new(0.75, 0.48, 0.45), 0.055, Vec3::new(1.4, 1.6, 2.0)),
-            (Vec3::new(0.22, 0.35, -0.91), 0.030, Vec3::new(2.8, 3.1, 3.3)),
+            (
+                Vec3::new(0.22, 0.35, -0.91),
+                0.030,
+                Vec3::new(2.8, 3.1, 3.3),
+            ),
         ] {
             radiance += color * ((dir.dot(axis.normalize()) - 1.0) / width).exp();
         }
@@ -1410,12 +1429,14 @@ fn trace_path_reference(
         let mut material = *scene.material_for_slot(hit.material_slot);
         let mut n = hit.shading_normal;
         let gn = hit.geom_normal;
-        if let Some(sample) = surface.and_then(|surface| surface(PathTracerSurfaceHit {
-            triangle: bvh.tris[hit.tri_idx].src_tri_idx as usize,
-            barycentric: hit.barycentric,
-            position: hit_p,
-            normal: n,
-        })) {
+        if let Some(sample) = surface.and_then(|surface| {
+            surface(PathTracerSurfaceHit {
+                triangle: bvh.tris[hit.tri_idx].src_tri_idx as usize,
+                barycentric: hit.barycentric,
+                position: hit_p,
+                normal: n,
+            })
+        }) {
             material.base_color = sample.base_color;
             material.roughness = sample.roughness;
             if sample.normal.dot(gn) > 0.02 && sample.normal.dot(-ray.dir) > 0.001 {
@@ -1464,13 +1485,8 @@ fn trace_path_reference(
                 let u2 = rng.next_f32();
                 let sun_dir = sample_cone(sun.direction, cos_sun_max, u1, u2);
                 if n.dot(sun_dir) > 1e-4 && gn.dot(sun_dir) > 0.0 {
-                    let shadow_t = trace_shadow_transmittance(
-                        bvh,
-                        scene,
-                        shadow_origin,
-                        sun_dir,
-                        9_000.0,
-                    );
+                    let shadow_t =
+                        trace_shadow_transmittance(bvh, scene, shadow_origin, sun_dir, 9_000.0);
                     if shadow_t.max_element() > 0.0 {
                         let (f_cos, bsdf_pdf) = evaluate_pbr_bsdf_and_pdf(v, sun_dir, n, mat);
                         if bsdf_pdf > 1e-6 {
@@ -1502,7 +1518,10 @@ fn trace_path_reference(
                         let dist = dist_sq.sqrt();
                         let l_dir = to_light / dist;
                         let cos_surface = n.dot(l_dir);
-                        let cos_light = light_tri.geom_normal.dot(-l_dir).max(light_tri.geom_normal.dot(l_dir));
+                        let cos_light = light_tri
+                            .geom_normal
+                            .dot(-l_dir)
+                            .max(light_tri.geom_normal.dot(l_dir));
                         if cos_surface > 1e-4 && cos_light > 1e-4 && gn.dot(l_dir) > 0.0 {
                             let shadow_t = trace_shadow_transmittance(
                                 bvh,
@@ -1517,13 +1536,11 @@ fn trace_path_reference(
                                     (p_tri / light_tri.area.max(1e-8)) * (dist_sq / cos_light);
                                 if bsdf_pdf > 1e-6 && pdf_light_sa > 1e-6 {
                                     let w_mis = power_heuristic(pdf_light_sa, bsdf_pdf);
-                                    let light_mat = scene.material_for_slot(light_tri.material_slot);
+                                    let light_mat =
+                                        scene.material_for_slot(light_tri.material_slot);
                                     let le = light_mat.emissive * light_mat.emissive_strength;
-                                    radiance += throughput
-                                        * shadow_t
-                                        * le
-                                        * f_cos
-                                        * (w_mis / pdf_light_sa);
+                                    radiance +=
+                                        throughput * shadow_t * le * f_cos * (w_mis / pdf_light_sa);
                                 }
                             }
                         }
@@ -1581,7 +1598,11 @@ fn trace_path_reference(
                     let cos_t = (1.0 - sin2_t).max(0.0).sqrt();
                     next_dir = (-eta * v + (eta * v_dot_h - cos_t) * h).normalize();
                     next_origin = hit_p - gn * 0.001;
-                    let volume = scene.volumes.get(hit.material_slot as usize).copied().flatten();
+                    let volume = scene
+                        .volumes
+                        .get(hit.material_slot as usize)
+                        .copied()
+                        .flatten();
                     interior = if hit.front_face { volume } else { None };
                     if volume.is_none() {
                         throughput *= mat.base_color;
@@ -1675,17 +1696,20 @@ fn atrous_denoise_hdr(
                         let s_norm = normals[s_idx];
                         let s_alb = albedos[s_idx];
 
-                        let c_lum = (c_col.x * 0.2126 + c_col.y * 0.7152 + c_col.z * 0.0722).max(0.0);
-                        let s_lum = (s_col.x * 0.2126 + s_col.y * 0.7152 + s_col.z * 0.0722).max(0.0);
+                        let c_lum =
+                            (c_col.x * 0.2126 + c_col.y * 0.7152 + c_col.z * 0.0722).max(0.0);
+                        let s_lum =
+                            (s_col.x * 0.2126 + s_col.y * 0.7152 + s_col.z * 0.0722).max(0.0);
                         let lum_diff = (c_lum - s_lum) / (1.0 + c_lum.max(s_lum));
                         let w_color = (-(lum_diff * lum_diff) / color_phi).exp();
 
                         let n_dot = c_norm.dot(s_norm).max(0.0);
-                        let w_normal = if c_norm.length_squared() < 0.1 && s_norm.length_squared() < 0.1 {
-                            1.0
-                        } else {
-                            n_dot.powi(16)
-                        };
+                        let w_normal =
+                            if c_norm.length_squared() < 0.1 && s_norm.length_squared() < 0.1 {
+                                1.0
+                            } else {
+                                n_dot.powi(16)
+                            };
 
                         let alb_diff = (c_alb - s_alb).length_squared();
                         let w_alb = (-alb_diff * 8.0).exp();
@@ -1847,8 +1871,7 @@ pub fn bake_pathtraced_scene_hdr_with_surface(
                     (((x as f32 + 0.5 + jx) / w as f32) * 2.0 - 1.0) * aspect_ratio * half_fov_tan;
                 let ndc_y = (1.0 - ((y as f32 + 0.5 + jy) / h as f32) * 2.0) * half_fov_tan;
 
-                let ray_dir =
-                    (cam_forward + (cam_right * ndc_x) + (cam_up * ndc_y)).normalize();
+                let ray_dir = (cam_forward + (cam_right * ndc_x) + (cam_up * ndc_y)).normalize();
                 let ray = Ray {
                     origin: config.camera.eye,
                     dir: ray_dir,
@@ -1902,17 +1925,25 @@ pub fn bake_pathtraced_scene_hdr_with_surface(
         std::thread::available_parallelism().map_or(1, |n| n.get().min(h).min(6))
     };
     if workers == 1 {
-        shade_rows(0, &mut linear_radiance, &mut normal_buffer, &mut albedo_buffer);
+        shade_rows(
+            0,
+            &mut linear_radiance,
+            &mut normal_buffer,
+            &mut albedo_buffer,
+        );
     } else {
         let rows_per_worker = h.div_ceil(workers);
         let batch = rows_per_worker * w;
         std::thread::scope(|scope| {
-            for (worker, ((radiance, normals), albedos)) in linear_radiance.chunks_mut(batch)
+            for (worker, ((radiance, normals), albedos)) in linear_radiance
+                .chunks_mut(batch)
                 .zip(normal_buffer.chunks_mut(batch))
                 .zip(albedo_buffer.chunks_mut(batch))
                 .enumerate()
             {
-                scope.spawn(move || shade_rows(worker * rows_per_worker, radiance, normals, albedos));
+                scope.spawn(move || {
+                    shade_rows(worker * rows_per_worker, radiance, normals, albedos)
+                });
             }
         });
     }
@@ -1947,7 +1978,10 @@ pub fn bake_pathtraced_scene_hdr_with_surface(
 ///
 /// Uses the full GGX VNDF + NEE + MIS + Spectral/Dielectric path-tracing integrator.
 #[must_use]
-pub fn bake_pathtraced_hdr_f32(mesh: &TriangulatedMesh, config: &PathTracerConfig) -> Vec<[f32; 4]> {
+pub fn bake_pathtraced_hdr_f32(
+    mesh: &TriangulatedMesh,
+    config: &PathTracerConfig,
+) -> Vec<[f32; 4]> {
     let bvh = SahBvh::build(mesh);
     let scene = PathTracerSceneSettings::from_config(config);
     bake_pathtraced_scene_hdr_f32(&bvh, &scene, config)
@@ -2032,7 +2066,10 @@ mod tests {
             .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .fold(0.0_f32, f32::max);
-        assert!(peak > 1.0, "HDR linear radiance should exceed 1.0 under sun/sky lighting, got {peak}");
+        assert!(
+            peak > 1.0,
+            "HDR linear radiance should exceed 1.0 under sun/sky lighting, got {peak}"
+        );
     }
 
     #[test]
@@ -2104,7 +2141,10 @@ mod tests {
 
         let hdr = bake_pathtraced_scene_hdr_f32(&bvh, &scene, &config);
         assert_eq!(hdr.len(), 32 * 24);
-        assert!(hdr.iter().all(|px| px.iter().all(|v| v.is_finite() && *v >= 0.0)));
+        assert!(
+            hdr.iter()
+                .all(|px| px.iter().all(|v| v.is_finite() && *v >= 0.0))
+        );
         let rgba8 = tonemap_hdr_to_rgba8(&hdr, config.view_transform, scene.exposure_ev);
         assert_eq!(rgba8.len(), 32 * 24 * 4);
     }

@@ -13,20 +13,20 @@ mod icons;
 pub use icons::{icon, install_icons};
 pub mod inspector_card;
 pub mod outliner_peek;
-pub(crate) mod persona_sandbox;
 mod persona_clip;
 mod persona_library;
 pub(crate) mod persona_live;
-mod persona_take;
+pub(crate) mod persona_sandbox;
 mod persona_sculpt;
+mod persona_take;
 mod persona_wizard;
 pub mod quad_viewport;
+pub(crate) mod road_tool;
 pub mod spatial_agent;
 pub mod state;
 pub mod studio_tray;
 pub mod symbolic_widgets;
 pub mod terrain_graph_panel;
-pub(crate) mod road_tool;
 pub mod world_settings;
 
 pub use state::{
@@ -302,11 +302,7 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     }
 }
 
-fn render_terrain_graph_panel(
-    app: &mut ForeplayEditorApp,
-    ui: &mut Ui,
-    viewport_rect: egui::Rect,
-) {
+fn render_terrain_graph_panel(app: &mut ForeplayEditorApp, ui: &mut Ui, viewport_rect: egui::Rect) {
     if !app.worldcraft.terrain_graph_open {
         return;
     }

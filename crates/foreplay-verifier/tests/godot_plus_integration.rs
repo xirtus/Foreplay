@@ -93,8 +93,16 @@ fn arb_degenerate_tri() -> impl Strategy<Value = [[f32; 3]; 3]> {
     prop_oneof![
         // Zero-area or collinear triangle
         (
-            [arb_degenerate_scalar(), arb_degenerate_scalar(), arb_degenerate_scalar()],
-            [arb_degenerate_scalar(), arb_degenerate_scalar(), arb_degenerate_scalar()],
+            [
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar()
+            ],
+            [
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar()
+            ],
         )
             .prop_map(|(a, b)| {
                 let mid = [
@@ -106,9 +114,21 @@ fn arb_degenerate_tri() -> impl Strategy<Value = [[f32; 3]; 3]> {
             }),
         // Arbitrary triple
         [
-            [arb_degenerate_scalar(), arb_degenerate_scalar(), arb_degenerate_scalar()],
-            [arb_degenerate_scalar(), arb_degenerate_scalar(), arb_degenerate_scalar()],
-            [arb_degenerate_scalar(), arb_degenerate_scalar(), arb_degenerate_scalar()],
+            [
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar()
+            ],
+            [
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar()
+            ],
+            [
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar(),
+                arb_degenerate_scalar()
+            ],
         ],
     ]
 }

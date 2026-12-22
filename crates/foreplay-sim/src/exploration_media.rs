@@ -35,17 +35,39 @@ macro_rules! define_media_id {
     ($name:ident, $doc:expr) => {
         #[doc = $doc]
         #[derive(
-            Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+            Debug,
+            Clone,
+            Copy,
+            Default,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            Serialize,
+            Deserialize,
         )]
         pub struct $name(pub u32);
     };
 }
 
 define_media_id!(HotspotId, "Dense interned inspection hotspot identifier.");
-define_media_id!(InspectableId, "Dense interned inspectable object identifier.");
-define_media_id!(CodexEntryId, "Dense interned databank/codex entry identifier.");
-define_media_id!(VnBackgroundId, "Dense interned visual novel background CG identifier.");
-define_media_id!(MusicCueId, "Dense interned interactive music cue identifier.");
+define_media_id!(
+    InspectableId,
+    "Dense interned inspectable object identifier."
+);
+define_media_id!(
+    CodexEntryId,
+    "Dense interned databank/codex entry identifier."
+);
+define_media_id!(
+    VnBackgroundId,
+    "Dense interned visual novel background CG identifier."
+);
+define_media_id!(
+    MusicCueId,
+    "Dense interned interactive music cue identifier."
+);
 
 // ============================================================================
 // 1. Inspection
@@ -157,7 +179,12 @@ impl InspectionSession {
     /// Begins inspecting `def` at its default orbit and zoom angles.
     pub fn begin(&mut self, def: &InspectableDef) -> Vec<InspectionEvent> {
         self.active_inspectable = Some(def.id);
-        self.set_view(def, def.default_yaw_rad, def.default_pitch_rad, def.default_zoom);
+        self.set_view(
+            def,
+            def.default_yaw_rad,
+            def.default_pitch_rad,
+            def.default_zoom,
+        );
         vec![InspectionEvent::SessionStarted {
             inspectable: def.id,
         }]
@@ -369,9 +396,7 @@ fn is_hotspot_aligned(yaw_rad: f32, pitch_rad: f32, hotspot: &InspectHotspot) ->
 // ============================================================================
 
 /// High-level organizational category for databank / codex entries.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CodexCategory {
     Lore,
     Bestiary,
@@ -676,9 +701,7 @@ impl CodexJournal {
 // ============================================================================
 
 /// Screen-space portrait slot for visual novel stage direction.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum VnPortraitSlot {
     Left,
     Center,
@@ -713,9 +736,7 @@ pub struct VnCharacterLayer {
 }
 
 /// Policy controlling whether fast-skip may advance through unread dialogue nodes.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VnSkipPolicy {
     /// Skip only nodes already seen in `read_nodes`.
     #[default]
@@ -725,14 +746,15 @@ pub enum VnSkipPolicy {
 }
 
 /// Outcome returned by [`VnSceneState::step_tick`].
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VnStepOutcome {
     /// Scene idle or waiting for player input.
     Idle,
     /// Typewriter revealed one or more additional characters this tick.
-    RevealedChars { visible_chars: u32, total_chars: u32 },
+    RevealedChars {
+        visible_chars: u32,
+        total_chars: u32,
+    },
     /// Typewriter finished and auto-advance dwell timer expired.
     AutoAdvanceReady,
     /// Skip policy permits immediate advance to the next node.
@@ -1289,11 +1311,7 @@ impl MusicDirectorState {
         }
     }
 
-    fn compute_directive(
-        &self,
-        mood: MusicMood,
-        input: MusicDirectorInput,
-    ) -> MusicCueDirective {
+    fn compute_directive(&self, mood: MusicMood, input: MusicDirectorInput) -> MusicCueDirective {
         let (mut intensity, mut stems, quantize_bar): (f32, [f32; 4], bool) = match mood {
             MusicMood::Silent => (0.0, [0.0, 0.0, 0.0, 0.0], false),
             MusicMood::Town => (0.30, [0.90, 0.0, 0.0, 0.0], true),
@@ -1436,10 +1454,15 @@ mod tests {
 
         // Far away -> no alignment
         session.set_view(&def, 2.5, -0.5, 5.0);
-        assert!((session.zoom - 3.0).abs() < 1e-6, "zoom must clamp to max_zoom");
-        assert!(session
-            .probe_alignment(&def, Some(&mut codex), Some(&mut quest_journal))
-            .is_empty());
+        assert!(
+            (session.zoom - 3.0).abs() < 1e-6,
+            "zoom must clamp to max_zoom"
+        );
+        assert!(
+            session
+                .probe_alignment(&def, Some(&mut codex), Some(&mut quest_journal))
+                .is_empty()
+        );
 
         // Rotate near hotspot across 2pi wrap (0.05 rad is within 0.15 rad of 0.10 rad)
         session.set_view(&def, TAU + 0.05, 0.22, 1.5);
@@ -1459,7 +1482,8 @@ mod tests {
 
         // Re-probing at the exact same angle must NOT duplicate events or rewards
         codex.mark_read(CodexEntryId(7));
-        let repeat_events = session.probe_alignment(&def, Some(&mut codex), Some(&mut quest_journal));
+        let repeat_events =
+            session.probe_alignment(&def, Some(&mut codex), Some(&mut quest_journal));
         assert!(repeat_events.is_empty());
         assert!(!codex.is_unread(CodexEntryId(7)));
     }
@@ -1501,7 +1525,10 @@ mod tests {
 
         let mut journal = CodexJournal::new();
         assert!(journal.unlock(CodexEntryId(1)));
-        assert!(!journal.unlock(CodexEntryId(1)), "duplicate unlock returns false");
+        assert!(
+            !journal.unlock(CodexEntryId(1)),
+            "duplicate unlock returns false"
+        );
         assert!(journal.unlock(CodexEntryId(65)));
 
         // Unread bitset spanning >64 entries
@@ -1692,7 +1719,13 @@ mod tests {
         codex.unlock(CodexEntryId(5));
 
         let mut vn = VnSceneState::new();
-        vn.present_node(DialogueId(1), DialogueNodeId(2), SpeakerId(3), "Hello", None);
+        vn.present_node(
+            DialogueId(1),
+            DialogueNodeId(2),
+            SpeakerId(3),
+            "Hello",
+            None,
+        );
         let _ = vn.step_tick();
 
         let mut music = MusicDirectorState::default();
@@ -1715,8 +1748,7 @@ mod tests {
 
         let inspect_de: InspectionSession =
             serde_json::from_str(&inspect_json).expect("deserialize inspect");
-        let codex_de: CodexJournal =
-            serde_json::from_str(&codex_json).expect("deserialize codex");
+        let codex_de: CodexJournal = serde_json::from_str(&codex_json).expect("deserialize codex");
         let vn_de: VnSceneState = serde_json::from_str(&vn_json).expect("deserialize vn");
         let music_de: MusicDirectorState =
             serde_json::from_str(&music_json).expect("deserialize music");

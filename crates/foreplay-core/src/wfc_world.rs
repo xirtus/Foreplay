@@ -265,7 +265,13 @@ impl WfcTileSet {
             ("destructible_alley_cap_e", [O, W, O, O], 1.0, true, 1303),
             ("destructible_alley_cap_s", [O, O, W, O], 1.0, true, 1304),
             ("destructible_alley_cap_w", [O, O, O, W], 1.0, true, 1305),
-            ("destructible_alley_barricade", [O, O, O, O], 1.1, true, 1306),
+            (
+                "destructible_alley_barricade",
+                [O, O, O, O],
+                1.1,
+                true,
+                1306,
+            ),
             ("destructible_alley_gate_n", [D, O, O, O], 0.9, true, 1307),
             ("destructible_alley_gate_e", [O, D, O, O], 0.9, true, 1308),
             ("destructible_alley_gate_s", [O, O, D, O], 0.9, true, 1309),
@@ -275,14 +281,16 @@ impl WfcTileSet {
         let rules = specs
             .iter()
             .enumerate()
-            .map(|(i, &(name, sockets_nesw, weight, is_destructible, mesh_prefab_id))| WfcTileRule {
-                id: i as u16,
-                name,
-                sockets_nesw,
-                weight,
-                is_destructible,
-                mesh_prefab_id,
-            })
+            .map(
+                |(i, &(name, sockets_nesw, weight, is_destructible, mesh_prefab_id))| WfcTileRule {
+                    id: i as u16,
+                    name,
+                    sockets_nesw,
+                    weight,
+                    is_destructible,
+                    mesh_prefab_id,
+                },
+            )
             .collect();
 
         Self::new(rules).expect("urban_city_block preset must be valid")
@@ -351,14 +359,16 @@ impl WfcTileSet {
         let rules = specs
             .iter()
             .enumerate()
-            .map(|(i, &(name, sockets_nesw, weight, is_destructible, mesh_prefab_id))| WfcTileRule {
-                id: i as u16,
-                name,
-                sockets_nesw,
-                weight,
-                is_destructible,
-                mesh_prefab_id,
-            })
+            .map(
+                |(i, &(name, sockets_nesw, weight, is_destructible, mesh_prefab_id))| WfcTileRule {
+                    id: i as u16,
+                    name,
+                    sockets_nesw,
+                    weight,
+                    is_destructible,
+                    mesh_prefab_id,
+                },
+            )
             .collect();
 
         Self::new(rules).expect("dungeon_interior preset must be valid")
@@ -416,7 +426,12 @@ impl WfcGrid {
 
     /// Returns the resolved [`WfcTileRule`] at `(x, y)` for the given tileset.
     #[must_use]
-    pub fn tile_rule<'a>(&self, x: usize, y: usize, tileset: &'a WfcTileSet) -> Option<&'a WfcTileRule> {
+    pub fn tile_rule<'a>(
+        &self,
+        x: usize,
+        y: usize,
+        tileset: &'a WfcTileSet,
+    ) -> Option<&'a WfcTileRule> {
         let idx = self.get(x, y)? as usize;
         tileset.tile_by_index(idx)
     }
@@ -530,8 +545,7 @@ impl WfcWorldSynthesizer {
         let mut in_queue = vec![false; total_cells];
 
         for attempt in 0..max_attempts {
-            let mut rng_state =
-                splitmix64(seed ^ (attempt as u64).wrapping_mul(GOLDEN_RATIO_64));
+            let mut rng_state = splitmix64(seed ^ (attempt as u64).wrapping_mul(GOLDEN_RATIO_64));
             wave.fill(all_mask);
             in_queue.fill(false);
 
@@ -759,12 +773,10 @@ mod tests {
         assert!(tileset.len() <= WFC_MAX_TILES);
 
         let seed = 0x5EED_C17E_2026_0001u64;
-        let (grid_a, receipt_a) =
-            WfcWorldSynthesizer::synthesize(seed, 16, 16, &tileset, 64)
-                .expect("16x16 urban city block should synthesize");
-        let (grid_b, receipt_b) =
-            WfcWorldSynthesizer::synthesize(seed, 16, 16, &tileset, 64)
-                .expect("repeated 16x16 urban city block synthesis should succeed");
+        let (grid_a, receipt_a) = WfcWorldSynthesizer::synthesize(seed, 16, 16, &tileset, 64)
+            .expect("16x16 urban city block should synthesize");
+        let (grid_b, receipt_b) = WfcWorldSynthesizer::synthesize(seed, 16, 16, &tileset, 64)
+            .expect("repeated 16x16 urban city block synthesis should succeed");
 
         assert_eq!(receipt_a.width, 16);
         assert_eq!(receipt_a.height, 16);

@@ -9,8 +9,8 @@
 use crate::VerificationReceipt;
 use bevy_math::Vec3;
 use foreplay_audio::{
-    AudioEffect, AudioEffectChorus, AudioEffectEq3Band, AudioEffectLimiter, AudioEffectLowPassFilter,
-    AudioEffectReverb,
+    AudioEffect, AudioEffectChorus, AudioEffectEq3Band, AudioEffectLimiter,
+    AudioEffectLowPassFilter, AudioEffectReverb,
 };
 use foreplay_core::animation::{
     AnimationClip, AnimationNodeStateMachine, AnimationPlayer, AnimationTrack, BlendSpace1D,
@@ -60,12 +60,12 @@ pub fn verify_ui_layout_container_solver_suite() -> VerificationReceipt {
     ];
 
     let viewports = [
-        ControlRect::new(0.0, 0.0, 0.0, 0.0),             // 0x0 zero size
-        ControlRect::new(0.0, 0.0, 1.0, 1.0),             // 1x1 minimal
-        ControlRect::new(0.0, 0.0, 1920.0, 1080.0),       // FHD standard
-        ControlRect::new(0.0, 0.0, 7680.0, 4320.0),       // 8K UHD huge
-        ControlRect::new(-500.0, -250.0, 1280.0, 720.0),  // Negative screen origin
-        ControlRect::new(0.0, 0.0, -100.0, -100.0),       // Negative dimensions (clamped to 0.0)
+        ControlRect::new(0.0, 0.0, 0.0, 0.0),            // 0x0 zero size
+        ControlRect::new(0.0, 0.0, 1.0, 1.0),            // 1x1 minimal
+        ControlRect::new(0.0, 0.0, 1920.0, 1080.0),      // FHD standard
+        ControlRect::new(0.0, 0.0, 7680.0, 4320.0),      // 8K UHD huge
+        ControlRect::new(-500.0, -250.0, 1280.0, 720.0), // Negative screen origin
+        ControlRect::new(0.0, 0.0, -100.0, -100.0),      // Negative dimensions (clamped to 0.0)
         ControlRect::new(10_000.0, 10_000.0, 50_000.0, 50_000.0), // Massive viewport
     ];
 
@@ -118,10 +118,14 @@ pub fn verify_ui_layout_container_solver_suite() -> VerificationReceipt {
         ContainerKind::CenterContainer,
         ContainerKind::HBoxContainer { separation: 0.0 },
         ContainerKind::HBoxContainer { separation: 10.0 },
-        ContainerKind::HBoxContainer { separation: 10_000.0 },
+        ContainerKind::HBoxContainer {
+            separation: 10_000.0,
+        },
         ContainerKind::VBoxContainer { separation: 0.0 },
         ContainerKind::VBoxContainer { separation: 10.0 },
-        ContainerKind::VBoxContainer { separation: 10_000.0 },
+        ContainerKind::VBoxContainer {
+            separation: 10_000.0,
+        },
         ContainerKind::GridContainer {
             columns: 0, // Zero columns! Must not division-by-zero panic!
             h_separation: 0.0,
@@ -180,8 +184,7 @@ pub fn verify_ui_layout_container_solver_suite() -> VerificationReceipt {
         for c in 0..child_count {
             let child_id = NodeId::new(900 + c as u32, 1).unwrap();
             grid_node.add_child(
-                ControlLayoutNode::new(child_id, ContainerKind::Control)
-                    .with_min_size(20.0, 20.0),
+                ControlLayoutNode::new(child_id, ContainerKind::Control).with_min_size(20.0, 20.0),
             );
         }
 
@@ -239,8 +242,8 @@ pub fn verify_ui_layout_container_solver_suite() -> VerificationReceipt {
 
         for (i, sf) in size_flag_variants.iter().enumerate() {
             let child_id = NodeId::new(1300 + i as u32, 1).unwrap();
-            let mut child = ControlLayoutNode::new(child_id, ContainerKind::Control)
-                .with_min_size(15.0, 15.0);
+            let mut child =
+                ControlLayoutNode::new(child_id, ContainerKind::Control).with_min_size(15.0, 15.0);
             if is_vbox {
                 child.size_flags_v = *sf;
             } else {
@@ -318,7 +321,8 @@ pub fn verify_ui_layout_container_solver_suite() -> VerificationReceipt {
     .with_preset(AnchorPreset::FullRect);
     root_margin.add_child(vbox);
 
-    let solved_deep = solve_control_hierarchy(ControlRect::new(0.0, 0.0, 1920.0, 1080.0), &root_margin);
+    let solved_deep =
+        solve_control_hierarchy(ControlRect::new(0.0, 0.0, 1920.0, 1080.0), &root_margin);
     if solved_deep.len() != 7 {
         invariants_held = false;
     }
@@ -386,12 +390,12 @@ pub fn verify_animation_state_machine_fuzzer_suite() -> VerificationReceipt {
 
     // 1. Unsorted, duplicate, and extreme timestamp keyframes
     let timestamp_permutations = [
-        vec![5.0, 1.0, 8.0, 2.0, 0.5],             // Unsorted
-        vec![1.0, 1.0, 2.0, 2.0, 2.0, 3.0],        // Duplicate timestamps
-        vec![10.0, 8.0, 4.0, 1.0, 0.0],            // Strictly descending
-        vec![0.0],                                  // Single keyframe
-        vec![0.0, 1e-6, 1e2, 1e6],                 // Extreme delta range
-        vec![-5.0, -2.0, 0.0, 1.0],                 // Negative timestamps
+        vec![5.0, 1.0, 8.0, 2.0, 0.5],      // Unsorted
+        vec![1.0, 1.0, 2.0, 2.0, 2.0, 3.0], // Duplicate timestamps
+        vec![10.0, 8.0, 4.0, 1.0, 0.0],     // Strictly descending
+        vec![0.0],                          // Single keyframe
+        vec![0.0, 1e-6, 1e2, 1e6],          // Extreme delta range
+        vec![-5.0, -2.0, 0.0, 1.0],         // Negative timestamps
     ];
 
     for (p_idx, timestamps) in timestamp_permutations.iter().enumerate() {
@@ -753,7 +757,8 @@ pub fn verify_navigation_and_autotile_fuzzer_suite() -> VerificationReceipt {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 if dx != 0 || dy != 0 {
-                    walled_grid.set_point_solid([island_center[0] + dx, island_center[1] + dy], true);
+                    walled_grid
+                        .set_point_solid([island_center[0] + dx, island_center[1] + dy], true);
                 }
             }
         }
@@ -935,15 +940,9 @@ pub fn verify_physics_and_audio_dsp_fuzzer_suite() -> VerificationReceipt {
     // Build an acute perpendicular corner between two static AABBs and ground plane Y = 0
     let mut world3d = PhysicsWorldState::new();
     // Wall 1 at X in [1.0, 3.0], Z in [-5.0, 5.0]
-    world3d.add_static_aabb(
-        Vec3::new(1.0, 0.0, -5.0),
-        Vec3::new(3.0, 5.0, 5.0),
-    );
+    world3d.add_static_aabb(Vec3::new(1.0, 0.0, -5.0), Vec3::new(3.0, 5.0, 5.0));
     // Wall 2 at X in [-5.0, 5.0], Z in [1.0, 3.0]
-    world3d.add_static_aabb(
-        Vec3::new(-5.0, 0.0, 1.0),
-        Vec3::new(5.0, 5.0, 3.0),
-    );
+    world3d.add_static_aabb(Vec3::new(-5.0, 0.0, 1.0), Vec3::new(5.0, 5.0, 3.0));
 
     let char_id = NodeId::new(555, 1).unwrap();
     let collider = Collider3D::Sphere { radius: 0.5 };
@@ -1010,13 +1009,11 @@ pub fn verify_physics_and_audio_dsp_fuzzer_suite() -> VerificationReceipt {
     // 2. CharacterBody2D::move_and_slide Corner Trap & Velocity Fuzzing
     cases_executed += 1;
     let mut body2d = CharacterBody2D::new([0.0, 0.5]);
-    let obstacles2d = vec![
-        StaticRect2D {
-            min: [1.0, 0.0],
-            max: [3.0, 5.0],
-            collision_layer: 1,
-        },
-    ];
+    let obstacles2d = vec![StaticRect2D {
+        min: [1.0, 0.0],
+        max: [3.0, 5.0],
+        collision_layer: 1,
+    }];
 
     let vel_2d_cases = [
         [50.0, -20.0],
@@ -1096,9 +1093,7 @@ pub fn verify_physics_and_audio_dsp_fuzzer_suite() -> VerificationReceipt {
         cases_executed += 1;
         eff.reset();
         for &(sl, sr) in &spike_inputs {
-            let res = catch_unwind(std::panic::AssertUnwindSafe(|| {
-                eff.process_stereo(sl, sr)
-            }));
+            let res = catch_unwind(std::panic::AssertUnwindSafe(|| eff.process_stereo(sl, sr)));
             if res.is_err() {
                 invariants_held = false;
             }

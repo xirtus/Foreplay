@@ -327,10 +327,7 @@ fn extract_tagged_edge_splines(
 }
 
 /// Extracts vertices from faces tagged with `"collision_convex"`.
-fn extract_convex_hull_points(
-    mesh: &PolyMesh,
-    attrs: &PolyamourSemanticAttributes,
-) -> Vec<Vec3> {
+fn extract_convex_hull_points(mesh: &PolyMesh, attrs: &PolyamourSemanticAttributes) -> Vec<Vec3> {
     let convex_faces = attrs.get_faces_with_tag(TAG_COLLISION_CONVEX);
     if convex_faces.is_empty() {
         return Vec::new();
@@ -398,9 +395,21 @@ fn extract_trimesh_collider(
             let v1 = face.verts[i];
             let v2 = face.verts[i + 1];
 
-            let p0 = mesh.positions.get(v0 as usize).copied().unwrap_or(Vec3::ZERO);
-            let p1 = mesh.positions.get(v1 as usize).copied().unwrap_or(Vec3::ZERO);
-            let p2 = mesh.positions.get(v2 as usize).copied().unwrap_or(Vec3::ZERO);
+            let p0 = mesh
+                .positions
+                .get(v0 as usize)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
+            let p1 = mesh
+                .positions
+                .get(v1 as usize)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
+            let p2 = mesh
+                .positions
+                .get(v2 as usize)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
 
             let base = collider_positions.len() as u32;
             collider_positions.push(p0);
@@ -414,10 +423,7 @@ fn extract_trimesh_collider(
 }
 
 /// Identifies walkable navigation faces based on `"walkable_nav"` tags or upward normal.
-fn extract_walkable_nav_faces(
-    mesh: &PolyMesh,
-    attrs: &PolyamourSemanticAttributes,
-) -> Vec<u32> {
+fn extract_walkable_nav_faces(mesh: &PolyMesh, attrs: &PolyamourSemanticAttributes) -> Vec<u32> {
     let mut walkable = BTreeSet::new();
 
     for &f_idx in &attrs.get_faces_with_tag(TAG_WALKABLE_NAV) {
@@ -490,7 +496,11 @@ fn generate_smart_uv2_atlas(mesh: &PolyMesh) -> SmartUv2Atlas {
         let mut max_v = f32::NEG_INFINITY;
 
         for &v in &face.verts {
-            let pos = mesh.positions.get(v as usize).copied().unwrap_or(Vec3::ZERO);
+            let pos = mesh
+                .positions
+                .get(v as usize)
+                .copied()
+                .unwrap_or(Vec3::ZERO);
             let diff = pos - center;
             let u = diff.dot(tangent);
             let v_coord = diff.dot(bitangent);
@@ -523,7 +533,10 @@ fn generate_smart_uv2_atlas(mesh: &PolyMesh) -> SmartUv2Atlas {
     // Step 2: Shelf Bin-Packing into atlas
     // Compute shelf layout with padding
     let padding = 0.05; // 5% island padding
-    let total_area: f32 = islands.iter().map(|isl| (isl.width + padding) * (isl.height + padding)).sum();
+    let total_area: f32 = islands
+        .iter()
+        .map(|isl| (isl.width + padding) * (isl.height + padding))
+        .sum();
     let target_row_width = (total_area.sqrt() * 1.2).max(0.5);
 
     struct PlacedIsland {
@@ -660,7 +673,8 @@ fn extract_buoyant_log_hulls(
     if vertices.is_empty() {
         return Vec::new();
     }
-    let centroid = vertices.iter().copied().fold(Vec3::ZERO, |a, b| a + b) / (vertices.len() as f32);
+    let centroid =
+        vertices.iter().copied().fold(Vec3::ZERO, |a, b| a + b) / (vertices.len() as f32);
     vec![BuoyantLogHull {
         face_indices: valid_faces,
         vertices,

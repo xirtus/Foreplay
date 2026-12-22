@@ -33,10 +33,13 @@ pub const MAX_PREVIEW_BYTES: usize = 16_384;
 pub const MAX_SUMMARY_CHARS: usize = 256;
 
 /// Truncation marker appended to clipped Markdown previews.
-pub const MARKDOWN_TRUNCATION_MARKER: &str = "\n<!-- TRUNCATED: exceeded 16384-byte preview budget -->";
+pub const MARKDOWN_TRUNCATION_MARKER: &str =
+    "\n<!-- TRUNCATED: exceeded 16384-byte preview budget -->";
 
 /// Classification of a selected item in the editor selection context.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionItemKind {
     #[default]
@@ -129,10 +132,8 @@ impl HyperAiSelectionContext {
         }
         let total_selected_items = dedup_items.len();
         let selection_truncated = total_selected_items > MAX_SELECTED_ITEMS;
-        let selected_items: Vec<SelectedItem> = dedup_items
-            .into_values()
-            .take(MAX_SELECTED_ITEMS)
-            .collect();
+        let selected_items: Vec<SelectedItem> =
+            dedup_items.into_values().take(MAX_SELECTED_ITEMS).collect();
 
         let mut dedup_pins: BTreeMap<String, PinnedNode> = BTreeMap::new();
         for mut pin in pinned_nodes {
@@ -240,9 +241,8 @@ impl HyperAiSelectionContext {
 
         // Pass 3: if scene_name itself blew the budget, clip scene_name.
         trimmed.scene_name = clip_chars(&trimmed.scene_name, 64);
-        let final_json = serde_json::to_string(&trimmed).unwrap_or_else(|_| {
-            "{\"preview_truncated\":true}".to_string()
-        });
+        let final_json = serde_json::to_string(&trimmed)
+            .unwrap_or_else(|_| "{\"preview_truncated\":true}".to_string());
         let byte_len = final_json.len();
         BoundedPreview {
             payload: final_json,
@@ -363,9 +363,7 @@ impl McpClient {
     pub const fn root_container_key(self) -> &'static str {
         match self {
             Self::VSCode => "servers",
-            Self::ClaudeDesktop | Self::Cursor | Self::Windsurf | Self::Antigravity => {
-                "mcpServers"
-            }
+            Self::ClaudeDesktop | Self::Cursor | Self::Windsurf | Self::Antigravity => "mcpServers",
         }
     }
 
@@ -588,7 +586,12 @@ mod tests {
         let ctx = HyperAiSelectionContext::from_selection("HugeScene", items, pins);
         // Verify summary clipping to MAX_SUMMARY_CHARS (256 chars).
         assert_eq!(
-            ctx.selected_items[0].summary.as_ref().unwrap().chars().count(),
+            ctx.selected_items[0]
+                .summary
+                .as_ref()
+                .unwrap()
+                .chars()
+                .count(),
             MAX_SUMMARY_CHARS
         );
 
@@ -620,7 +623,10 @@ mod tests {
         let ctx_b = HyperAiSelectionContext::from_selection("Determinism", items_b, pins_b);
 
         assert_eq!(ctx_a, ctx_b);
-        assert_eq!(ctx_a.to_bounded_json().payload, ctx_b.to_bounded_json().payload);
+        assert_eq!(
+            ctx_a.to_bounded_json().payload,
+            ctx_b.to_bounded_json().payload
+        );
         assert_eq!(
             ctx_a.to_bounded_markdown().payload,
             ctx_b.to_bounded_markdown().payload
@@ -631,11 +637,23 @@ mod tests {
     fn all_five_mcp_client_configs_emit_valid_schemas() {
         let generator = McpClientConfigGenerator::new();
         let expected = [
-            (McpClient::ClaudeDesktop, "claude_desktop_config.json", "mcpServers"),
+            (
+                McpClient::ClaudeDesktop,
+                "claude_desktop_config.json",
+                "mcpServers",
+            ),
             (McpClient::Cursor, ".cursor/mcp.json", "mcpServers"),
-            (McpClient::Windsurf, ".codeium/windsurf/mcp_config.json", "mcpServers"),
+            (
+                McpClient::Windsurf,
+                ".codeium/windsurf/mcp_config.json",
+                "mcpServers",
+            ),
             (McpClient::VSCode, ".vscode/mcp.json", "servers"),
-            (McpClient::Antigravity, ".antigravity/mcp.json", "mcpServers"),
+            (
+                McpClient::Antigravity,
+                ".antigravity/mcp.json",
+                "mcpServers",
+            ),
         ];
 
         for (client, expected_path, expected_key) in expected {

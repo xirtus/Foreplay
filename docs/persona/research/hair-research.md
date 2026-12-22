@@ -924,3 +924,13 @@ changes were made by this research pass.
 *Licensing:* this engine's runtime crates are MPL-2.0. Do **not** copy
 Blender (GPL) or Unity Companion code or textures into them; re-implement the
 math/algorithm in original Rust. Papers/course slides are references.
+
+> **Round 41 G5 (partial):** G5-1 counts/guides/groups authenticated by
+> `scripts/verify_g5_groom_full_counts.py` (281,867 strands/3,380 guides/
+> 11,475,378 verts); Studio assembled full-body capture for MessyWavy at
+> 68,005 curves done. All-three source-groom full-follower clay assembly
+> (extended example) **now completed in Round 42** — all three full-follower
+> full-body clay renders written (`clay/g5-full-*-fullbody.png`, 640×960,
+> board 1920×960; subdiv=1 after the subdiv=2 Updo buffer hit the 1 GiB
+> binding limit). G5-2 still FAIL: packet has no cards/LOD/physics
+> fields. See [tina-hair-round41-g5-groom.md](../tina-hair-round41-g5-groom.md).

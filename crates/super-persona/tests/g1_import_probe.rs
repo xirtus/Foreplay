@@ -49,16 +49,21 @@ fn unsupported_dna_version_is_typed_error_through_from_inspection() {
     let root = repo_root();
     let inspection_path = root.join("port_mounts/persona-mc-tina-inspection.json");
     let face_path = root.join("port_mounts/persona-mc-tina-dna/SKM_Face_DNA.dna");
-    let (Ok(inspection_json), Ok(mut face)) =
-        (std::fs::read_to_string(&inspection_path), std::fs::read(&face_path))
-    else {
+    let (Ok(inspection_json), Ok(mut face)) = (
+        std::fs::read_to_string(&inspection_path),
+        std::fs::read(&face_path),
+    ) else {
         eprintln!("skipping G1 DNA negative probe: local MC Tina DNA/inspection inputs are absent");
         return;
     };
     let inspection: MhpkgInspection =
         serde_json::from_str(&inspection_json).expect("parse MC Tina inspection JSON");
     assert_eq!(&face[..4], b"DNA\0");
-    assert_eq!((face[4], face[6]), (2, 8), "fixture must be a DNA 2.8 header");
+    assert_eq!(
+        (face[4], face[6]),
+        (2, 8),
+        "fixture must be a DNA 2.8 header"
+    );
     face[6] = 9; // DNA 2.9: index remains valid, file version is unsupported
 
     assert_eq!(
@@ -81,22 +86,19 @@ fn missing_look_texture_override_is_reported_unresolved_and_report_is_explicit()
     let root = repo_root();
     let inspection_path = root.join("port_mounts/persona-mc-tina-inspection.json");
     let look_path = root.join("port_mounts/persona-mc-tina-look.json");
-    let (Ok(inspection_json), Ok(look_text)) =
-        (std::fs::read_to_string(&inspection_path), std::fs::read_to_string(&look_path))
-    else {
+    let (Ok(inspection_json), Ok(look_text)) = (
+        std::fs::read_to_string(&inspection_path),
+        std::fs::read_to_string(&look_path),
+    ) else {
         eprintln!("skipping G1 look-warning probe: local fixtures are absent");
         return;
     };
     let inspection: MhpkgInspection = serde_json::from_str(&inspection_json).unwrap();
     let look = MhpkgLookSpec::from_json_str(&look_text).unwrap();
 
-    let baseline = SuperPersonaProject::from_inspection(
-        inspection.clone(),
-        Some(look.clone()),
-        None,
-        None,
-    )
-    .unwrap();
+    let baseline =
+        SuperPersonaProject::from_inspection(inspection.clone(), Some(look.clone()), None, None)
+            .unwrap();
     assert!(
         baseline
             .warnings
@@ -108,7 +110,12 @@ fn missing_look_texture_override_is_reported_unresolved_and_report_is_explicit()
     );
     let report = look.import_report();
     assert_eq!(report.active_fields, vec!["skin_settings.freckles.density"]);
-    assert!(report.unsupported_fields.iter().any(|field| field == "eyes_settings"));
+    assert!(
+        report
+            .unsupported_fields
+            .iter()
+            .any(|field| field == "eyes_settings")
+    );
     assert_eq!(baseline.look_import_report.as_ref(), Some(&report));
 
     let mut changed = look;
@@ -133,10 +140,7 @@ fn missing_look_texture_override_is_reported_unresolved_and_report_is_explicit()
 /// exit before the test harness prints anything else.
 #[test]
 fn save_reopen_in_fresh_process_preserves_project_bytes() {
-    if let (Ok(input), Ok(output)) = (
-        std::env::var(REOPEN_INPUT),
-        std::env::var(REOPEN_OUTPUT),
-    ) {
+    if let (Ok(input), Ok(output)) = (std::env::var(REOPEN_INPUT), std::env::var(REOPEN_OUTPUT)) {
         let project = SuperPersonaProject::from_json_path(Path::new(&input))
             .expect("fresh process must reopen the saved project");
         std::fs::write(&output, project.to_json_pretty().unwrap()).unwrap();
@@ -178,7 +182,10 @@ fn save_reopen_in_fresh_process_preserves_project_bytes() {
         String::from_utf8_lossy(&child.stderr)
     );
     let after = std::fs::read(&child_output).unwrap();
-    assert_eq!(before, after, "fresh-process reopen must reserialize byte-identically");
+    assert_eq!(
+        before, after,
+        "fresh-process reopen must reserialize byte-identically"
+    );
 
     let reopened = SuperPersonaProject::from_json_path(&saved).unwrap();
     assert_eq!(reopened, project);
@@ -231,7 +238,10 @@ fn save_reopen_in_fresh_process_preserves_project_bytes() {
         "body_dna",
         "look_import_report",
     ] {
-        assert!(shown.get(field).is_some(), "open-project output lacks {field}");
+        assert!(
+            shown.get(field).is_some(),
+            "open-project output lacks {field}"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

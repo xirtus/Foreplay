@@ -1594,8 +1594,8 @@ mod tests {
             return;
         };
         let dna = std::fs::read(&path).unwrap();
-        let pack =
-            foreplay_assets::cook_persona_pack_from_dna_v28("fernbank_resident_2855", &dna).unwrap();
+        let pack = foreplay_assets::cook_persona_pack_from_dna_v28("fernbank_resident_2855", &dna)
+            .unwrap();
         assert_eq!(pack.dna_v28.as_deref(), Some(dna.as_slice()));
 
         let mut slot = PersonaResidentSlot::from_pack("2855", pack.clone());

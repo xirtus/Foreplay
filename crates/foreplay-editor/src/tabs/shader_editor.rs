@@ -20,14 +20,15 @@ use egui::{
 use foreplay_ir::{EditorCommand, IrValue};
 use foreplay_render::shader::{
     CompiledShader, ShaderCompileError, ShaderType, ShaderUniform, UniformHint, UniformType,
-    VisualShaderGraph, VisualShaderNode, compile_gdshader, gdshader::{lexer, parser, preprocessor},
+    VisualShaderGraph, VisualShaderNode, compile_gdshader,
+    gdshader::{lexer, parser, preprocessor},
 };
 
 use crate::ForeplayEditorApp;
 use crate::theme::{
     CHROMA_AMBER_AUDIO, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_VIOLET_ANIM,
-    COLOR_ACCENT_BLUE, COLOR_BG_DARK, COLOR_ERROR_RED, COLOR_PANEL_BG,
-    COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_WARN_YELLOW,
+    COLOR_ACCENT_BLUE, COLOR_BG_DARK, COLOR_ERROR_RED, COLOR_PANEL_BG, COLOR_SUCCESS_GREEN,
+    COLOR_TEXT_MUTED, COLOR_WARN_YELLOW,
 };
 use crate::worldcraft::{icon, studio_tray::StudioTools};
 
@@ -539,14 +540,16 @@ impl VisualGraphEditorState {
         if self.would_create_cycle(from.0, to.0) {
             return false;
         }
-        self.connections.retain(|&(_, existing_to)| existing_to != to);
+        self.connections
+            .retain(|&(_, existing_to)| existing_to != to);
         self.connections.push((from, to));
         true
     }
 
     /// Removes all connections terminating on `to` or involving a node index.
     pub fn disconnect_input(&mut self, to: (usize, usize)) {
-        self.connections.retain(|&(_, existing_to)| existing_to != to);
+        self.connections
+            .retain(|&(_, existing_to)| existing_to != to);
     }
 
     /// Converts this interactive state into `foreplay_render::shader::VisualShaderGraph`.
@@ -568,7 +571,9 @@ impl VisualGraphEditorState {
         let mut code = String::new();
         match self.shader_type {
             ShaderType::Spatial => {
-                code.push_str("shader_type spatial;\nrender_mode blend_mix, depth_draw_opaque;\n\n");
+                code.push_str(
+                    "shader_type spatial;\nrender_mode blend_mix, depth_draw_opaque;\n\n",
+                );
             }
             ShaderType::CanvasItem => {
                 code.push_str("shader_type canvas_item;\nrender_mode blend_mix;\n\n");
@@ -929,9 +934,7 @@ fn find_uniform_line(source: &str, name: &str) -> usize {
     source
         .lines()
         .enumerate()
-        .find(|(_, raw)| {
-            contains_ident_token(raw, "uniform") && contains_ident_token(raw, name)
-        })
+        .find(|(_, raw)| contains_ident_token(raw, "uniform") && contains_ident_token(raw, name))
         .map_or(1, |(idx, _)| idx + 1)
 }
 
@@ -956,7 +959,9 @@ pub fn parse_shader_uniforms(source: &str) -> Vec<ParsedShaderUniform> {
     if let Ok(compiled) = compile_gdshader(source) {
         return uniforms_from_compiled(source, &compiled);
     }
-    let Ok(preprocessed) = preprocessor::preprocess(source, &preprocessor::PreprocessOptions::default()) else {
+    let Ok(preprocessed) =
+        preprocessor::preprocess(source, &preprocessor::PreprocessOptions::default())
+    else {
         return Vec::new();
     };
     let Ok(tokens) = lexer::tokenize(&preprocessed) else {
@@ -1114,7 +1119,10 @@ fn parse_span_from_msg(msg: &str) -> Option<(usize, usize)> {
     let idx = msg.rfind(" at ")?;
     let tail = msg[idx + 4..].split([',', ' ', '\n']).next()?;
     let (l, c) = tail.split_once(':')?;
-    Some((l.parse::<usize>().ok()?.max(1), c.parse::<usize>().ok()?.max(1)))
+    Some((
+        l.parse::<usize>().ok()?.max(1),
+        c.parse::<usize>().ok()?.max(1),
+    ))
 }
 
 fn extract_error_location(source: &str, err: &ShaderCompileError) -> (usize, usize) {
@@ -1192,7 +1200,10 @@ fn analyze_structural_diagnostics(source: &str) -> Vec<ShaderDiagnostic> {
 }
 
 fn push_unique_diagnostic(list: &mut Vec<ShaderDiagnostic>, diag: ShaderDiagnostic) {
-    if !list.iter().any(|d| d.line == diag.line && d.message == diag.message) {
+    if !list
+        .iter()
+        .any(|d| d.line == diag.line && d.message == diag.message)
+    {
         list.push(diag);
     }
 }
@@ -1207,7 +1218,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.horizontal(|ui| {
         if !tools.in_drawer {
-            ui.label(RichText::new("Shader Editor").strong().color(COLOR_ACCENT_BLUE));
+            ui.label(
+                RichText::new("Shader Editor")
+                    .strong()
+                    .color(COLOR_ACCENT_BLUE),
+            );
         }
         let mode = &mut app.shader_editor_state.view_mode;
         tools.select(
@@ -1260,9 +1275,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                             compiled.ubo_layout.total_size_bytes
                         ),
                     ),
-                    CompileOutcome::Error { summary, .. } => {
-                        (icon("circle-alert"), COLOR_ERROR_RED, format!("WGSL error: {summary}"))
-                    }
+                    CompileOutcome::Error { summary, .. } => (
+                        icon("circle-alert"),
+                        COLOR_ERROR_RED,
+                        format!("WGSL error: {summary}"),
+                    ),
                 };
                 let caption = if tools.symbolic && compile_outcome.is_ok() {
                     glyph.to_owned()
@@ -1287,7 +1304,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         ),
                     );
                 }
-                CompileOutcome::Error { summary, diagnostics } => {
+                CompileOutcome::Error {
+                    summary,
+                    diagnostics,
+                } => {
                     ui.colored_label(
                         COLOR_ERROR_RED,
                         format!("{} err(s): {summary}", diagnostics.len()),
@@ -1388,14 +1408,14 @@ fn show_visual_shader(app: &mut ForeplayEditorApp, ui: &mut Ui, in_drawer: bool)
                 ui.separator();
                 if ui
                     .small_button("Sync -> .gdshader")
-                    .on_hover_text("Generate .gdshader code from the current VisualShader node graph")
+                    .on_hover_text(
+                        "Generate .gdshader code from the current VisualShader node graph",
+                    )
                     .clicked()
                 {
                     sync_to_code = Some(graph.generate_gdshader());
                 }
-                if graph.pending_output.is_some()
-                    && ui.small_button("Cancel Wire").clicked()
-                {
+                if graph.pending_output.is_some() && ui.small_button("Cancel Wire").clicked() {
                     graph.pending_output = None;
                 }
                 match graph.to_render_graph().compile_wgsl() {
@@ -1410,11 +1430,15 @@ fn show_visual_shader(app: &mut ForeplayEditorApp, ui: &mut Ui, in_drawer: bool)
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new(compile_status_text).small().color(if compile_status_ok {
-                    COLOR_SUCCESS_GREEN
-                } else {
-                    COLOR_ERROR_RED
-                }));
+                ui.label(
+                    RichText::new(compile_status_text)
+                        .small()
+                        .color(if compile_status_ok {
+                            COLOR_SUCCESS_GREEN
+                        } else {
+                            COLOR_ERROR_RED
+                        }),
+                );
                 if let Some(pending) = graph.pending_output {
                     ui.colored_label(
                         COLOR_WARN_YELLOW,
@@ -1485,7 +1509,9 @@ fn show_visual_shader(app: &mut ForeplayEditorApp, ui: &mut Ui, in_drawer: bool)
             let new_pos = graph.nodes[idx].pos + card_resp.drag_delta();
             graph.nodes[idx].pos = Pos2::new(
                 new_pos.x.clamp(8.0, (rect.width() - card_w - 8.0).max(8.0)),
-                new_pos.y.clamp(8.0, (rect.height() - card_h - 8.0).max(8.0)),
+                new_pos
+                    .y
+                    .clamp(8.0, (rect.height() - card_h - 8.0).max(8.0)),
             );
         }
 
@@ -1607,10 +1633,26 @@ fn draw_compact_visual_graph(painter: &egui::Painter, rect: Rect) {
         50.0
     };
     let nodes = [
-        ("Input: TIME", Pos2::new(rect.min.x + 80.0, rect.center().y - offset), COLOR_WARN_YELLOW),
-        ("Math: Sin", Pos2::new(rect.min.x + 240.0, rect.center().y - offset), COLOR_ACCENT_BLUE),
-        ("Vector: UV * 2", Pos2::new(rect.min.x + 160.0, rect.center().y + lower_offset), COLOR_SUCCESS_GREEN),
-        ("Output: Fragment", Pos2::new(rect.min.x + 440.0, rect.center().y), Color32::from_rgb(0xfc, 0x7f, 0x7f)),
+        (
+            "Input: TIME",
+            Pos2::new(rect.min.x + 80.0, rect.center().y - offset),
+            COLOR_WARN_YELLOW,
+        ),
+        (
+            "Math: Sin",
+            Pos2::new(rect.min.x + 240.0, rect.center().y - offset),
+            COLOR_ACCENT_BLUE,
+        ),
+        (
+            "Vector: UV * 2",
+            Pos2::new(rect.min.x + 160.0, rect.center().y + lower_offset),
+            COLOR_SUCCESS_GREEN,
+        ),
+        (
+            "Output: Fragment",
+            Pos2::new(rect.min.x + 440.0, rect.center().y),
+            Color32::from_rgb(0xfc, 0x7f, 0x7f),
+        ),
     ];
 
     let mut rects = Vec::new();
@@ -1619,7 +1661,13 @@ fn draw_compact_visual_graph(painter: &egui::Painter, rect: Rect) {
         rects.push(card);
         painter.rect_filled(card, 4.0, COLOR_PANEL_BG);
         painter.rect_stroke(card, 4.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);
-        painter.text(pos, Align2::CENTER_CENTER, name, FontId::proportional(11.0), Color32::WHITE);
+        painter.text(
+            pos,
+            Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(11.0),
+            Color32::WHITE,
+        );
         painter.circle_filled(card.right_center(), 4.0, color);
         painter.circle_filled(card.left_center(), 4.0, COLOR_TEXT_MUTED);
     }
@@ -1661,8 +1709,8 @@ fn show_gdshader(
     };
 
     ui.horizontal_top(|ui| {
-        let code_area_w = (available_w - uniform_panel_w - if show_uniforms { 12.0 } else { 0.0 })
-            .max(200.0);
+        let code_area_w =
+            (available_w - uniform_panel_w - if show_uniforms { 12.0 } else { 0.0 }).max(200.0);
         ui.allocate_ui_with_layout(
             Vec2::new(code_area_w, ui.available_height()),
             egui::Layout::top_down(egui::Align::Min),
@@ -1752,7 +1800,10 @@ fn render_code_editor_with_gutter(
                 };
                 ui.colored_label(
                     color,
-                    format!("Line {}:{} [{}] {}", diag.line, diag.column, diag.code, diag.message),
+                    format!(
+                        "Line {}:{} [{}] {}",
+                        diag.line, diag.column, diag.code, diag.message
+                    ),
                 );
             }
         });
@@ -1765,7 +1816,11 @@ fn render_live_uniform_controls(
     ui: &mut Ui,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Shader Params").strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("Shader Params")
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         if ui
             .small_button("Write Defaults")
             .on_hover_text("Write edited slider/color defaults back into .gdshader uniform lines")
@@ -1807,7 +1862,9 @@ fn render_live_uniform_controls(
                     ui.label(RichText::new(&u.name).strong());
                     let loc = match parsed.byte_offset {
                         Some(off) => format!("L{} @{off}", parsed.line),
-                        None if u.uniform_type.is_sampler() => format!("L{} b{}", parsed.line, parsed.binding),
+                        None if u.uniform_type.is_sampler() => {
+                            format!("L{} b{}", parsed.line, parsed.binding)
+                        }
                         None => format!("L{}", parsed.line),
                     };
                     ui.colored_label(COLOR_TEXT_MUTED, loc);
@@ -1823,8 +1880,12 @@ fn render_live_uniform_controls(
                     }
                     UniformLiveValue::Vec2(v) => {
                         ui.horizontal(|ui| {
-                            edited |= ui.add(egui::DragValue::new(&mut v[0]).speed(0.02)).changed();
-                            edited |= ui.add(egui::DragValue::new(&mut v[1]).speed(0.02)).changed();
+                            edited |= ui
+                                .add(egui::DragValue::new(&mut v[0]).speed(0.02))
+                                .changed();
+                            edited |= ui
+                                .add(egui::DragValue::new(&mut v[1]).speed(0.02))
+                                .changed();
                         });
                     }
                     UniformLiveValue::Vec3(v) => {
@@ -1832,9 +1893,15 @@ fn render_live_uniform_controls(
                             edited = ui.color_edit_button_rgb(v).changed();
                         } else {
                             ui.horizontal(|ui| {
-                                edited |= ui.add(egui::DragValue::new(&mut v[0]).speed(0.02)).changed();
-                                edited |= ui.add(egui::DragValue::new(&mut v[1]).speed(0.02)).changed();
-                                edited |= ui.add(egui::DragValue::new(&mut v[2]).speed(0.02)).changed();
+                                edited |= ui
+                                    .add(egui::DragValue::new(&mut v[0]).speed(0.02))
+                                    .changed();
+                                edited |= ui
+                                    .add(egui::DragValue::new(&mut v[1]).speed(0.02))
+                                    .changed();
+                                edited |= ui
+                                    .add(egui::DragValue::new(&mut v[2]).speed(0.02))
+                                    .changed();
                             });
                         }
                     }
@@ -1844,7 +1911,8 @@ fn render_live_uniform_controls(
                         } else {
                             ui.horizontal(|ui| {
                                 for item in c.iter_mut() {
-                                    edited |= ui.add(egui::DragValue::new(item).speed(0.02)).changed();
+                                    edited |=
+                                        ui.add(egui::DragValue::new(item).speed(0.02)).changed();
                                 }
                             });
                         }
@@ -2002,7 +2070,10 @@ mod tests {
             );
             assert!(outcome.wgsl().is_some());
             let compiled = outcome.compiled().expect("compiled reflection");
-            assert_eq!(ShaderDomain::from_shader_type(compiled.shader_type), *domain);
+            assert_eq!(
+                ShaderDomain::from_shader_type(compiled.shader_type),
+                *domain
+            );
             assert!(!compiled.entry_points.is_empty());
             assert!(compiled.ubo_layout.total_size_bytes >= 16);
         }

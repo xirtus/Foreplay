@@ -27,11 +27,7 @@ pub fn transpile_gdscript_to_ts(
     for line in gd_source.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("var ") {
-            let var_name = rest
-                .split([':', '=', ' '])
-                .next()
-                .unwrap_or("")
-                .trim();
+            let var_name = rest.split([':', '=', ' ']).next().unwrap_or("").trim();
             if !var_name.is_empty() {
                 member_vars.insert(var_name.to_string());
             }
@@ -41,7 +37,9 @@ pub fn transpile_gdscript_to_ts(
     member_vars.insert("time_since_grounded".to_string());
 
     let mut ts = String::new();
-    ts.push_str(&format!("export class {class_name} implements Behavior {{\n"));
+    ts.push_str(&format!(
+        "export class {class_name} implements Behavior {{\n"
+    ));
     ts.push_str(&format!("    nodeId: number = {};\n", node_id.index));
     ts.push_str("    object3d: THREE.Object3D;\n");
     ts.push_str("    ctx?: BehaviorContext;\n");
@@ -593,7 +591,13 @@ pub fn generate_behaviors_ts(
             \x20       const b = new {}({}, obj_{}, feel);\n\
             \x20       behaviors.push(b);\n\
             \x20   }}\n",
-            node_id.index, node_id.index, node_id.index, node_id.index, cname, node_id.index, node_id.index
+            node_id.index,
+            node_id.index,
+            node_id.index,
+            node_id.index,
+            cname,
+            node_id.index,
+            node_id.index
         ));
     }
 
@@ -634,7 +638,9 @@ mod tests {
         assert!(ts.contains("nodeId: number = 1;"));
         assert!(ts.contains("velocity: THREE.Vector3 = new THREE.Vector3();"));
         assert!(ts.contains("feel.subscribe(\"max_speed\", (val) => { this.max_speed = val; });"));
-        assert!(ts.contains("feel.subscribe(\"ollie_impulse\", (val) => { this.ollie_impulse = val; });"));
+        assert!(ts.contains(
+            "feel.subscribe(\"ollie_impulse\", (val) => { this.ollie_impulse = val; });"
+        ));
         assert!(ts.contains("ready(ctx: BehaviorContext): void"));
         assert!(ts.contains("physicsProcess(delta: number, ctx: BehaviorContext): void"));
         assert!(ts.contains("on_trick_landed(trick_name: any, score: any): void"));

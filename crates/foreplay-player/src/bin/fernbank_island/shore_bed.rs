@@ -316,7 +316,11 @@ impl ShoreBed {
         }
         let fx = (x - self.origin.x) / self.cell - 0.5;
         let fz = (z - self.origin.y) / self.cell - 0.5;
-        if fx < -0.5 || fz < -0.5 || fx > (self.width - 1) as f32 + 0.5 || fz > (self.height - 1) as f32 + 0.5 {
+        if fx < -0.5
+            || fz < -0.5
+            || fx > (self.width - 1) as f32 + 0.5
+            || fz > (self.height - 1) as f32 + 0.5
+        {
             return 0.0;
         }
         let fx = fx.clamp(0.0, (self.width - 1) as f32);
@@ -368,11 +372,7 @@ impl ShoreBed {
 
     /// Total height-delta volume currently stored in the field.
     pub(super) fn integrated_volume_m3(&self) -> f64 {
-        self.delta
-            .iter()
-            .map(|&d| f64::from(d))
-            .sum::<f64>()
-            * f64::from(self.cell).powi(2)
+        self.delta.iter().map(|&d| f64::from(d)).sum::<f64>() * f64::from(self.cell).powi(2)
     }
 
     /// Absolute volume disagreement between the stored field and the ledger.
@@ -634,10 +634,7 @@ impl ShoreBed {
             for dc in -3..=3 {
                 let column = centre_column + dc;
                 let row = centre_row + dr;
-                if column < 0
-                    || row < 0
-                    || column >= self.width as i32
-                    || row >= self.height as i32
+                if column < 0 || row < 0 || column >= self.width as i32 || row >= self.height as i32
                 {
                     continue;
                 }
@@ -738,7 +735,8 @@ impl ShoreBed {
                 cut_depth = cut_depth.max(value);
                 cut_cells += 1;
                 // Sinking loads compact the grains under the sole.
-                let pack = (self.packing[index] + (value / 0.020) * 0.30 * (1.0 - self.packing[index]))
+                let pack = (self.packing[index]
+                    + (value / 0.020) * 0.30 * (1.0 - self.packing[index]))
                     .clamp(0.0, 1.0);
                 self.packing[index] = pack;
                 self.packing_max = self.packing_max.max(pack);
@@ -823,14 +821,15 @@ impl ShoreBed {
                 let u_star_sq = GRAVITY * MANNING_N * MANNING_N * speed * speed / h.cbrt();
                 let tau = WATER_DENSITY * u_star_sq;
                 max_shear = max_shear.max(tau);
-                let excess = ((tau - TAU_CRITICAL_PA) / TAU_CRITICAL_PA).clamp(0.0, MAX_SHEAR_EXCESS);
+                let excess =
+                    ((tau - TAU_CRITICAL_PA) / TAU_CRITICAL_PA).clamp(0.0, MAX_SHEAR_EXCESS);
                 max_excess = max_excess.max(excess);
                 if excess <= 0.0 {
                     continue;
                 }
                 // Meyer–Peter–Müller-like: transport scales with excess^1.5.
-                let base_budget = (EROSION_RATE_MPS * excess.powf(1.5) * dt)
-                    .min(MAX_EROSION_PER_TICK_M);
+                let base_budget =
+                    (EROSION_RATE_MPS * excess.powf(1.5) * dt).min(MAX_EROSION_PER_TICK_M);
                 let budget = if self.rock_moat[index] {
                     base_budget * ROCK_MOAT_EROSION_GAIN
                 } else if self.coarse_has_footprint_cut(cx, cz, per) {
@@ -879,12 +878,7 @@ impl ShoreBed {
                 let mut valid_count = 0;
                 let mut weight_sum = 0.0_f32;
                 for (tx, tz, weight) in candidates {
-                    if weight <= 0.0
-                        || tx < 0
-                        || tz < 0
-                        || tx >= cw as i32
-                        || tz >= ch as i32
-                    {
+                    if weight <= 0.0 || tx < 0 || tz < 0 || tx >= cw as i32 || tz >= ch as i32 {
                         continue;
                     }
                     let tx = tx as usize;
@@ -905,13 +899,11 @@ impl ShoreBed {
                 for &(target, _) in &valid[..valid_count] {
                     headroom += self.coarse_headroom_m3(target % cw, target / cw, per);
                 }
-                let target_volume =
-                    (f64::from(budget_depth) * f64::from(cell_area)).min(headroom);
+                let target_volume = (f64::from(budget_depth) * f64::from(cell_area)).min(headroom);
                 if target_volume <= 0.0 {
                     continue;
                 }
-                let (eroded_cell, local_deposited) =
-                    self.erode_coarse(cx, cz, target_volume, per);
+                let (eroded_cell, local_deposited) = self.erode_coarse(cx, cz, target_volume, per);
                 if eroded_cell <= 0.0 {
                     continue;
                 }
@@ -951,7 +943,8 @@ impl ShoreBed {
                 }
                 let index = cz * cw + cx;
                 let point = grid.cell_world_center(cx, cz);
-                grid.bed_height[index] = self.grid_base_bed[index] + self.sample_delta(point.x, point.y);
+                grid.bed_height[index] =
+                    self.grid_base_bed[index] + self.sample_delta(point.x, point.y);
             }
         }
         Ok(())
@@ -978,13 +971,7 @@ impl ShoreBed {
     /// the real, volume-conserving washout of a boot cut. Only the material
     /// that no local low can take (plus uniform base-bed erosion once the
     /// anomaly is gone) leaves the cell. Returns `(eroded, deposited_local)`.
-    fn erode_coarse(
-        &mut self,
-        cx: usize,
-        cz: usize,
-        budget_m3: f64,
-        per: usize,
-    ) -> (f64, f64) {
+    fn erode_coarse(&mut self, cx: usize, cz: usize, budget_m3: f64, per: usize) -> (f64, f64) {
         let mut cells = [0_usize; 16];
         let mut count = 0_usize;
         for bz in 0..per {
@@ -1139,8 +1126,16 @@ impl ShoreBed {
                     continue;
                 }
                 let neighbours = [
-                    if column + 1 < self.width { Some(i + 1) } else { None },
-                    if row + 1 < self.height { Some(i + self.width) } else { None },
+                    if column + 1 < self.width {
+                        Some(i + 1)
+                    } else {
+                        None
+                    },
+                    if row + 1 < self.height {
+                        Some(i + self.width)
+                    } else {
+                        None
+                    },
                 ];
                 for j in neighbours {
                     let Some(j) = j else { continue };
@@ -1229,10 +1224,8 @@ mod tests {
     const H: usize = 80;
 
     fn bed() -> ShoreBed {
-        ShoreBed::new_for_shore(|x, z| {
-            super::super::rocky_shore_sim::bed_height(x, z)
-        })
-        .expect("shore bed fixture")
+        ShoreBed::new_for_shore(|x, z| super::super::rocky_shore_sim::bed_height(x, z))
+            .expect("shore bed fixture")
     }
 
     fn fixture_grid() -> ShallowWaterGrid {
@@ -1265,7 +1258,12 @@ mod tests {
         assert_eq!(bed.width(), 480);
         assert_eq!(bed.height(), 320);
         assert_eq!(bed.cell_size(), 0.10);
-        for &(x, z) in &[(0.0_f32, 0.0_f32), (-23.8, -23.8), (1.23, 2.71), (23.99, 7.99)] {
+        for &(x, z) in &[
+            (0.0_f32, 0.0_f32),
+            (-23.8, -23.8),
+            (1.23, 2.71),
+            (23.99, 7.99),
+        ] {
             assert_eq!(bed.sample_delta(x, z), 0.0);
             assert_eq!(bed.sample_surface(x, z), bed.sample_surface(x, z));
         }
@@ -1378,7 +1376,8 @@ mod tests {
 
         // 60 s at 60 Hz with no water: nothing should touch the field.
         for i in 1..=3600_u32 {
-            bed.step_water(&mut grid, 1.0 / 60.0, i).expect("quiet step");
+            bed.step_water(&mut grid, 1.0 / 60.0, i)
+                .expect("quiet step");
         }
         let cut_after = -bed.sample_delta(center.x, center.y);
         assert!(
@@ -1423,7 +1422,8 @@ mod tests {
 
         let mut saw_erosion = false;
         for tick in 1..=480_u32 {
-            bed.step_water(&mut grid, 1.0 / 60.0, tick).expect("flow step");
+            bed.step_water(&mut grid, 1.0 / 60.0, tick)
+                .expect("flow step");
             saw_erosion |= bed.ledger().flow_eroded_m3 > 0.0;
         }
         assert!(saw_erosion, "flow fixture never transported bed material");
@@ -1433,7 +1433,10 @@ mod tests {
             "water should begin washing the print within 8 s: {cut_after} vs {cut_before}"
         );
         let water_after: f64 = grid.water_depth.iter().map(|&d| f64::from(d)).sum();
-        assert_eq!(water_before, water_after, "bed edits must not touch water_depth");
+        assert_eq!(
+            water_before, water_after,
+            "bed edits must not touch water_depth"
+        );
         let ledger = bed.ledger();
         assert!(ledger.flow_eroded_m3 > 0.0);
         assert!(
@@ -1455,7 +1458,8 @@ mod tests {
         bed.bind_grid(&grid).expect("bind");
         let _ = wet_bed_stamp(&mut bed, Vec2::new(-2.05, 2.05), 0.9);
         for tick in 1..=1200_u32 {
-            bed.step_water(&mut grid, 1.0 / 60.0, tick).expect("sweep step");
+            bed.step_water(&mut grid, 1.0 / 60.0, tick)
+                .expect("sweep step");
             if tick % 60 == 0 {
                 assert!(bed.delta().iter().all(|d| d.is_finite()));
                 assert!(bed.validate().is_ok());
@@ -1520,7 +1524,8 @@ mod tests {
             }
         }
         for tick in 1..=600_u32 {
-            bed.step_water(&mut grid, 1.0 / 60.0, tick).expect("rock flow step");
+            bed.step_water(&mut grid, 1.0 / 60.0, tick)
+                .expect("rock flow step");
         }
         assert!(bed.ledger().flow_eroded_m3 > 0.0);
         for (index, &solid) in solid_mask.iter().enumerate() {
@@ -1624,13 +1629,15 @@ mod tests {
             grid.cell_world_center(column, row).x,
             grid.cell_world_center(column, row).y,
         );
-        assert!((grid.bed_height[index]
-            - (super::super::rocky_shore_sim::bed_height(
-                grid.cell_world_center(column, row).x,
-                grid.cell_world_center(column, row).y,
-            ) + expected))
-            .abs()
-            < 1e-6);
+        assert!(
+            (grid.bed_height[index]
+                - (super::super::rocky_shore_sim::bed_height(
+                    grid.cell_world_center(column, row).x,
+                    grid.cell_world_center(column, row).y,
+                ) + expected))
+                .abs()
+                < 1e-6
+        );
         assert!(expected < 0.0, "grid bed should see the cut");
     }
 }

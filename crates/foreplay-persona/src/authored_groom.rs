@@ -160,7 +160,6 @@ impl AuthoredGroomLook {
     };
 }
 
-
 impl AuthoredGroomLook {
     /// Applies the look's hue tint to per-strand tints in place (Round 14
     /// calibrated hue pass). `[1,1,1]` is a no-op. Studio applies this to the
@@ -425,11 +424,14 @@ mod tests {
         assert!((round15.melanin - 0.93).abs() < 1e-6);
         assert!((round15.dual_scatter_scale - 2.25).abs() < 1e-6);
         let round14 = AuthoredGroomLook::ROUND14;
-        assert_eq!(round14, AuthoredGroomLook {
-            melanin: 0.83,
-            dual_scatter_scale: 1.0,
-            ..AuthoredGroomLook::ROUND15
-        });
+        assert_eq!(
+            round14,
+            AuthoredGroomLook {
+                melanin: 0.83,
+                dual_scatter_scale: 1.0,
+                ..AuthoredGroomLook::ROUND15
+            }
+        );
         assert!((round14.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(round14.tint_rgb, [1.0, 0.85, 0.72]);
         let round12 = AuthoredGroomLook::ROUND12;
@@ -488,8 +490,19 @@ mod tests {
 
         let groom = AuthoredGroom::from_bytes(source, &binding, &packet).unwrap();
         // Budget semantics: 0 is the groomless reference, >= curve_count draws all.
-        assert!(groom.strands_at_pose(&[Vec3::ZERO, Vec3::X, Vec3::Y], 0).unwrap().is_empty());
-        assert_eq!(groom.strands_at_pose(&[Vec3::ZERO, Vec3::X, Vec3::Y], 99).unwrap().len(), 1);
+        assert!(
+            groom
+                .strands_at_pose(&[Vec3::ZERO, Vec3::X, Vec3::Y], 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            groom
+                .strands_at_pose(&[Vec3::ZERO, Vec3::X, Vec3::Y], 99)
+                .unwrap()
+                .len(),
+            1
+        );
         let before = groom
             .strands_at_pose(&[Vec3::ZERO, Vec3::X, Vec3::Y], 1)
             .unwrap();

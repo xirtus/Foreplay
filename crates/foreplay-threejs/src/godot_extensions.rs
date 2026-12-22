@@ -22,8 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::compiler::{
-    ThreeJsExportOptions, ThreeJsProjectBundle, ThreeJsRenderBackend,
-    compile_ir_to_threejs_project,
+    ThreeJsExportOptions, ThreeJsProjectBundle, ThreeJsRenderBackend, compile_ir_to_threejs_project,
 };
 use crate::error::ThreeJsError;
 use crate::importer::{
@@ -503,12 +502,16 @@ pub fn map_gdshader_to_threejs_material(
     let has_discard = source.contains("discard;");
     let is_spatial = shader_type == "spatial";
 
-    let target_material =
-        if is_spatial && !has_custom_vertex && !has_custom_light && !has_screen_or_depth && !has_discard {
-            ThreeMaterialTarget::MeshPhysicalMaterial
-        } else {
-            ThreeMaterialTarget::ShaderMaterial
-        };
+    let target_material = if is_spatial
+        && !has_custom_vertex
+        && !has_custom_light
+        && !has_screen_or_depth
+        && !has_discard
+    {
+        ThreeMaterialTarget::MeshPhysicalMaterial
+    } else {
+        ThreeMaterialTarget::ShaderMaterial
+    };
 
     let mut base_color = [1.0_f32, 1.0, 1.0, 1.0];
     let mut roughness = 0.5_f64;
@@ -523,7 +526,9 @@ pub fn map_gdshader_to_threejs_material(
     for u in &uniforms {
         let lower = u.name.to_ascii_lowercase();
         if let Some(default) = &u.default_expr {
-            if u.is_source_color && (lower.contains("albedo") || lower.contains("color") || lower.contains("tint")) {
+            if u.is_source_color
+                && (lower.contains("albedo") || lower.contains("color") || lower.contains("tint"))
+            {
                 if let Some(rgba) = parse_vec4_or_vec3_literal(default) {
                     base_color = rgba;
                 }
@@ -637,7 +642,9 @@ fn parse_gdshader_uniform_decl(rest: &str) -> Option<GdShaderUniformSpec> {
         "vec4" | "ivec4" | "uvec4" => GdShaderUniformKind::Vec4,
         "mat3" => GdShaderUniformKind::Mat3,
         "mat4" => GdShaderUniformKind::Mat4,
-        "sampler2D" | "isampler2D" | "usampler2D" | "sampler2DArray" => GdShaderUniformKind::Sampler2D,
+        "sampler2D" | "isampler2D" | "usampler2D" | "sampler2DArray" => {
+            GdShaderUniformKind::Sampler2D
+        }
         "samplerCube" => GdShaderUniformKind::SamplerCube,
         _ => return None,
     };
@@ -814,7 +821,11 @@ pub fn extract_godot_extensions_from_scene(scene: &IrScene) -> GodotThreeExtensi
                     max_distance: get_f64(&node.properties, "max_distance", 0.0),
                     box_projection: get_bool(&node.properties, "box_projection", true),
                     interior: get_bool(&node.properties, "interior", false),
-                    ambient_color: get_color(&node.properties, "ambient_color", [0.0, 0.0, 0.0, 1.0]),
+                    ambient_color: get_color(
+                        &node.properties,
+                        "ambient_color",
+                        [0.0, 0.0, 0.0, 1.0],
+                    ),
                     ambient_energy: get_f64(&node.properties, "ambient_color_energy", 1.0),
                     resolution: get_u32(&node.properties, "resolution", 256),
                 });
@@ -884,7 +895,8 @@ pub fn extract_godot_extensions_from_scene(scene: &IrScene) -> GodotThreeExtensi
             }
             "MultiMeshInstance3D" | "MultiMesh3D" => {
                 let instances = extract_multimesh_instances(&node.properties);
-                let declared_count = get_u32(&node.properties, "instance_count", instances.len() as u32) as usize;
+                let declared_count =
+                    get_u32(&node.properties, "instance_count", instances.len() as u32) as usize;
                 let instance_count = declared_count.max(instances.len());
                 let visible_instance_count = match node.properties.get("visible_instance_count") {
                     Some(IrValue::I64(v)) if *v >= 0 => Some(*v as usize),
@@ -916,7 +928,11 @@ pub fn extract_godot_extensions_from_scene(scene: &IrScene) -> GodotThreeExtensi
                         radius: get_f64(&node.properties, "emission_sphere_radius", 1.5),
                     },
                     "box" => ParticleEmissionShapeSpec::Box {
-                        half_extents: get_vec3(&node.properties, "emission_box_extents", [1.0, 1.0, 1.0]),
+                        half_extents: get_vec3(
+                            &node.properties,
+                            "emission_box_extents",
+                            [1.0, 1.0, 1.0],
+                        ),
                     },
                     "ring" => ParticleEmissionShapeSpec::Ring {
                         radius: get_f64(&node.properties, "emission_ring_radius", 2.0),
@@ -1187,7 +1203,8 @@ pub fn generate_godot_extensions_ts(
                 shadow_normal_bias,
                 ..
             } => {
-                let splits_json = serde_json::to_string(split_ratios).unwrap_or_else(|_| "[1]".into());
+                let splits_json =
+                    serde_json::to_string(split_ratios).unwrap_or_else(|_| "[1]".into());
                 ts.push_str(&format!(
                     "    // DirectionalLight CSM [{id}: {}] ({csm_cascades} cascades)\n\
                      \x20   {{\n\
@@ -1448,17 +1465,24 @@ pub fn generate_godot_extensions_ts(
     for mm in &bundle.multimeshes {
         let id = mm.node_id;
         let count = mm.instance_count.max(1);
-        let lods_json = serde_json::to_string(&mm.lod_distances).unwrap_or_else(|_| "[45,140,400]".into());
+        let lods_json =
+            serde_json::to_string(&mm.lod_distances).unwrap_or_else(|_| "[45,140,400]".into());
         let instances_json = serde_json::to_string(&mm.instances).unwrap_or_else(|_| "[]".into());
         let geom_expr = match mm.mesh_primitive.as_str() {
-            "sphere" => format!("new THREE.SphereGeometry({}, 16, 12)", mm.mesh_size[0] * 0.5),
+            "sphere" => format!(
+                "new THREE.SphereGeometry({}, 16, 12)",
+                mm.mesh_size[0] * 0.5
+            ),
             "cylinder" => format!(
                 "new THREE.CylinderGeometry({}, {}, {}, 16)",
                 mm.mesh_size[0] * 0.5,
                 mm.mesh_size[0] * 0.5,
                 mm.mesh_size[1]
             ),
-            "plane" => format!("new THREE.PlaneGeometry({}, {})", mm.mesh_size[0], mm.mesh_size[2]),
+            "plane" => format!(
+                "new THREE.PlaneGeometry({}, {})",
+                mm.mesh_size[0], mm.mesh_size[2]
+            ),
             _ => format!(
                 "new THREE.BoxGeometry({}, {}, {})",
                 mm.mesh_size[0], mm.mesh_size[1], mm.mesh_size[2]
@@ -1896,7 +1920,9 @@ pub fn compile_ir_with_godot_extensions_to_threejs_project(
     let ext_bundle = extract_godot_extensions_from_scene(scene);
     if !ext_bundle.is_empty() {
         let ext_ts = generate_godot_extensions_ts(&ext_bundle, opts.render_backend());
-        bundle.files.insert("src/godot_extensions.ts".into(), ext_ts);
+        bundle
+            .files
+            .insert("src/godot_extensions.ts".into(), ext_ts);
         if let Some(main_ts) = bundle.files.get_mut("src/main.ts") {
             let wired = main_ts
                 .replace(
@@ -1931,11 +1957,12 @@ pub fn export_ir_with_extensions_to_threejs_json(scene: &IrScene) -> String {
     let ext = extract_godot_extensions_from_scene(scene);
 
     if let Some(obj) = doc.get_mut("object").and_then(Value::as_object_mut) {
-        if let Some(fog) = ext
-            .fogs
-            .iter()
-            .find(|f| matches!(f.mode, FogExtensionMode::FogExp2 | FogExtensionMode::FogLinear))
-        {
+        if let Some(fog) = ext.fogs.iter().find(|f| {
+            matches!(
+                f.mode,
+                FogExtensionMode::FogExp2 | FogExtensionMode::FogLinear
+            )
+        }) {
             let fog_color = rgba_to_u32(fog.albedo);
             obj.insert(
                 "fog".into(),
@@ -2063,11 +2090,17 @@ pub fn export_ir_to_gltf_json(scene: &IrScene) -> String {
         let mut mat_ext = serde_json::Map::new();
         if mat.clearcoat > 0.0 {
             extensions_used.insert("KHR_materials_clearcoat");
-            mat_ext.insert("KHR_materials_clearcoat".into(), json!({ "clearcoatFactor": mat.clearcoat }));
+            mat_ext.insert(
+                "KHR_materials_clearcoat".into(),
+                json!({ "clearcoatFactor": mat.clearcoat }),
+            );
         }
         if mat.transmission > 0.0 {
             extensions_used.insert("KHR_materials_transmission");
-            mat_ext.insert("KHR_materials_transmission".into(), json!({ "transmissionFactor": mat.transmission }));
+            mat_ext.insert(
+                "KHR_materials_transmission".into(),
+                json!({ "transmissionFactor": mat.transmission }),
+            );
         }
         if (mat.ior - 1.5).abs() > 1e-4 {
             extensions_used.insert("KHR_materials_ior");
@@ -2242,7 +2275,10 @@ pub fn import_threejs_or_gltf_to_ir(json_str: &str) -> Result<IrScene, ThreeJsEr
             if let Some(fog_id) = NodeId::new(next_idx, 1) {
                 let mut props = BTreeMap::new();
                 props.insert("fog_enabled".into(), IrValue::Bool(true));
-                let fog_type = fog_val.get("type").and_then(Value::as_str).unwrap_or("FogExp2");
+                let fog_type = fog_val
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("FogExp2");
                 if fog_type == "FogExp2" {
                     props.insert("fog_mode".into(), IrValue::String("exp2".into()));
                     if let Some(d) = fog_val.get("density").and_then(Value::as_f64) {
@@ -2336,7 +2372,10 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
             .and_then(|f| f.get("id"))
             .and_then(|id_obj| {
                 let i = id_obj.get("index")?.as_u64()? as u32;
-                let g = id_obj.get("generation").and_then(Value::as_u64).unwrap_or(1) as u32;
+                let g = id_obj
+                    .get("generation")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as u32;
                 NodeId::new(i, g)
             });
         let nid = explicit_id.unwrap_or_else(|| {
@@ -2368,7 +2407,10 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
 
         let fp_meta = n_val.get("extras").and_then(|e| e.get("foreplay"));
         let mut properties = BTreeMap::new();
-        if let Some(props_obj) = fp_meta.and_then(|f| f.get("properties")).and_then(Value::as_object) {
+        if let Some(props_obj) = fp_meta
+            .and_then(|f| f.get("properties"))
+            .and_then(Value::as_object)
+        {
             for (k, v) in props_obj {
                 if let Ok(ir_v) = serde_json::from_value::<IrValue>(v.clone()) {
                     properties.insert(k.clone(), ir_v);
@@ -2390,10 +2432,14 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
             properties.insert("scale".into(), IrValue::Vec3([s.x, s.y, s.z]));
         } else {
             if let Some(t) = parse_f32_3(n_val.get("translation")) {
-                properties.entry("position".into()).or_insert(IrValue::Vec3(t));
+                properties
+                    .entry("position".into())
+                    .or_insert(IrValue::Vec3(t));
             }
             if let Some(q) = parse_f32_4(n_val.get("rotation")) {
-                properties.entry("quaternion".into()).or_insert(IrValue::Quat(q));
+                properties
+                    .entry("quaternion".into())
+                    .or_insert(IrValue::Quat(q));
             }
             if let Some(s) = parse_f32_3(n_val.get("scale")) {
                 properties.entry("scale".into()).or_insert(IrValue::Vec3(s));
@@ -2433,7 +2479,11 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
                     .or_insert(IrValue::F64(intensity));
             }
             if let Some(range) = l_def.get("range").and_then(Value::as_f64) {
-                let key = if l_type == "spot" { "spot_range" } else { "omni_range" };
+                let key = if l_type == "spot" {
+                    "spot_range"
+                } else {
+                    "omni_range"
+                };
                 properties.entry(key.into()).or_insert(IrValue::F64(range));
             }
             if let Some(spot) = l_def.get("spot")
@@ -2471,7 +2521,9 @@ fn import_gltf_document(root: &Value) -> Result<IrScene, ThreeJsError> {
             .and_then(|e| e.get("EXT_mesh_gpu_instancing"))
         {
             inferred_class = "MultiMeshInstance3D".into();
-            if let Some(mm_val) = inst_ext.get("extras").and_then(|e| e.get("foreplay_multimesh"))
+            if let Some(mm_val) = inst_ext
+                .get("extras")
+                .and_then(|e| e.get("foreplay_multimesh"))
                 && let Ok(mm_spec) = serde_json::from_value::<MultiMesh3DSpec>(mm_val.clone())
             {
                 properties
@@ -2675,9 +2727,18 @@ fn extract_multimesh_instances(props: &BTreeMap<String, IrValue>) -> Vec<MultiMe
                         Vec3::new(pos[0], pos[1], pos[2]),
                     );
                     rec.transform_3x4 = [
-                        mat.x_axis.x, mat.y_axis.x, mat.z_axis.x, mat.w_axis.x, //
-                        mat.x_axis.y, mat.y_axis.y, mat.z_axis.y, mat.w_axis.y, //
-                        mat.x_axis.z, mat.y_axis.z, mat.z_axis.z, mat.w_axis.z,
+                        mat.x_axis.x,
+                        mat.y_axis.x,
+                        mat.z_axis.x,
+                        mat.w_axis.x, //
+                        mat.x_axis.y,
+                        mat.y_axis.y,
+                        mat.z_axis.y,
+                        mat.w_axis.y, //
+                        mat.x_axis.z,
+                        mat.y_axis.z,
+                        mat.z_axis.z,
+                        mat.w_axis.z,
                     ];
                 }
                 if let Some(IrValue::Color(c)) = m.get("color") {
@@ -2802,7 +2863,10 @@ mod tests {
         sun_props.insert("light_color".into(), IrValue::Color([1.0, 0.96, 0.88, 1.0]));
         sun_props.insert("light_energy".into(), IrValue::F64(2.4));
         sun_props.insert("shadow_csm_cascades".into(), IrValue::I64(4));
-        sun_props.insert("directional_shadow_max_distance".into(), IrValue::F64(180.0));
+        sun_props.insert(
+            "directional_shadow_max_distance".into(),
+            IrValue::F64(180.0),
+        );
         scene.nodes.insert(
             sun_id,
             IrNode {
@@ -3157,7 +3221,10 @@ mod tests {
             .iter()
             .find(|m| m.node_name == "GlassCanopy")
             .unwrap();
-        assert_eq!(glass_mat.target_material, ThreeMaterialTarget::MeshPhysicalMaterial);
+        assert_eq!(
+            glass_mat.target_material,
+            ThreeMaterialTarget::MeshPhysicalMaterial
+        );
         assert!((glass_mat.clearcoat - 0.9).abs() < 1e-6);
         assert!((glass_mat.transmission - 0.8).abs() < 1e-6);
         assert!((glass_mat.ior - 1.45).abs() < 1e-6);
@@ -3168,7 +3235,10 @@ mod tests {
             .iter()
             .find(|m| m.node_name == "HologramScreen")
             .unwrap();
-        assert_eq!(holo_mat.target_material, ThreeMaterialTarget::ShaderMaterial);
+        assert_eq!(
+            holo_mat.target_material,
+            ThreeMaterialTarget::ShaderMaterial
+        );
         assert_eq!(holo_mat.blending, "THREE.AdditiveBlending");
         assert!(holo_mat.unshaded);
 
@@ -3241,8 +3311,8 @@ mod tests {
         assert!(gltf_json.contains("KHR_materials_transmission"));
         assert!(gltf_json.contains("KHR_materials_ior"));
 
-        let from_gltf = import_threejs_or_gltf_to_ir(&gltf_json)
-            .expect("glTF 2.0 JSON must re-import cleanly");
+        let from_gltf =
+            import_threejs_or_gltf_to_ir(&gltf_json).expect("glTF 2.0 JSON must re-import cleanly");
         assert_eq!(from_gltf.name, scene.name);
         assert_eq!(from_gltf.nodes.len(), scene.nodes.len());
         assert_eq!(from_gltf.feel_overrides.get("sun_intensity"), Some(&2.2));
@@ -3278,8 +3348,16 @@ mod tests {
         assert_eq!(ir.nodes.len(), 2);
         let ext = extract_godot_extensions_from_scene(&ir);
         assert_eq!(ext.lights.len(), 2);
-        assert!(matches!(ext.lights[0].kind, GodotLightKind::DirectionalCsm { csm_cascades: 4, .. }));
-        assert!(matches!(ext.lights[1].kind, GodotLightKind::Spot { range, .. } if (range - 30.0).abs() < 1e-6));
+        assert!(matches!(
+            ext.lights[0].kind,
+            GodotLightKind::DirectionalCsm {
+                csm_cascades: 4,
+                ..
+            }
+        ));
+        assert!(
+            matches!(ext.lights[1].kind, GodotLightKind::Spot { range, .. } if (range - 30.0).abs() < 1e-6)
+        );
 
         // Vanilla Three.js Object3D JSON with scene-level FogExp2 (no WorldEnvironment node).
         let vanilla_three = r#"{
@@ -3292,7 +3370,8 @@ mod tests {
                 "children": []
             }
         }"#;
-        let foggy_ir = import_threejs_or_gltf_to_ir(vanilla_three).expect("vanilla Three.js fog import");
+        let foggy_ir =
+            import_threejs_or_gltf_to_ir(vanilla_three).expect("vanilla Three.js fog import");
         let foggy_ext = extract_godot_extensions_from_scene(&foggy_ir);
         assert_eq!(foggy_ext.fogs.len(), 1);
         assert_eq!(foggy_ext.fogs[0].mode, FogExtensionMode::FogExp2);

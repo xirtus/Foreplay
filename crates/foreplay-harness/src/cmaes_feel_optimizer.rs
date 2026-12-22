@@ -432,8 +432,7 @@ pub fn simulate_vehicle_step_rollout(
     let steady_state_error = (y - 1.0).abs() as f32;
     let overshoot_excess = (peak_overshoot - target.max_overshoot).max(0.0);
     let overshoot_rel = overshoot_excess / target.max_overshoot.max(0.01);
-    let settle_rel =
-        (last_outside_t - target.settle_time_s).abs() / target.settle_time_s.max(0.01);
+    let settle_rel = (last_outside_t - target.settle_time_s).abs() / target.settle_time_s.max(0.01);
     let relative_error = overshoot_rel.max(settle_rel).max(steady_state_error);
 
     VehicleStepMetrics {
@@ -515,9 +514,8 @@ impl CmaEsFeelOptimizer {
         let dt = self.config.dt_secs;
         let result = self.optimize_with_rollout_batch(bounds, |params, _seed| {
             let m = simulate_vehicle_step_rollout(bounds, params, dt, target);
-            let overshoot_excess =
-                f64::from((m.peak_overshoot - target.max_overshoot).max(0.0))
-                    / f64::from(target.max_overshoot.max(0.01));
+            let overshoot_excess = f64::from((m.peak_overshoot - target.max_overshoot).max(0.0))
+                / f64::from(target.max_overshoot.max(0.01));
             let settle_err = f64::from(m.settle_time_s - target.settle_time_s)
                 / f64::from(target.settle_time_s.max(0.01));
             let steady_err = f64::from(m.steady_state_error);
@@ -554,8 +552,7 @@ impl CmaEsFeelOptimizer {
         let mut evaluate_vec = |vals: &[f32], cand_seed: u64| -> f64 {
             let mut loss_sum = 0.0f64;
             for r in 0..rollouts_per_cand {
-                let r_seed = cand_seed
-                    .wrapping_add((r as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                let r_seed = cand_seed.wrapping_add((r as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
                     ^ 0xBF58_476D_1CE4_E5B9;
                 let (loss, ticks) = eval_fn(vals, r_seed);
                 loss_sum += if loss.is_finite() { loss } else { 1e12 };
@@ -586,7 +583,10 @@ impl CmaEsFeelOptimizer {
             };
         }
 
-        let init_vals: Vec<f32> = bounds.iter().map(|b| b.initial.clamp(b.min, b.max)).collect();
+        let init_vals: Vec<f32> = bounds
+            .iter()
+            .map(|b| b.initial.clamp(b.min, b.max))
+            .collect();
         let initial_loss = evaluate_vec(&init_vals, self.config.seed);
 
         let mut mean: Vec<f64> = bounds
@@ -615,13 +615,11 @@ impl CmaEsFeelOptimizer {
 
         // Hansen (2016) strategy hyperparameters.
         let c_sigma = (mu_eff + 2.0) / (n_f + mu_eff + 5.0);
-        let d_sigma =
-            1.0 + 2.0 * (((mu_eff - 1.0) / (n_f + 1.0)).sqrt() - 1.0).max(0.0) + c_sigma;
+        let d_sigma = 1.0 + 2.0 * (((mu_eff - 1.0) / (n_f + 1.0)).sqrt() - 1.0).max(0.0) + c_sigma;
         let c_c = (4.0 + mu_eff / n_f) / (n_f + 4.0 + 2.0 * mu_eff / n_f);
         let c_1 = 2.0 / ((n_f + 1.3).powi(2) + mu_eff);
-        let c_mu = (1.0 - c_1).min(
-            2.0 * (mu_eff - 2.0 + 1.0 / mu_eff) / ((n_f + 2.0).powi(2) + mu_eff),
-        );
+        let c_mu =
+            (1.0 - c_1).min(2.0 * (mu_eff - 2.0 + 1.0 / mu_eff) / ((n_f + 2.0).powi(2) + mu_eff));
         let chi_n = n_f.sqrt() * (1.0 - 1.0 / (4.0 * n_f) + 1.0 / (21.0 * n_f * n_f));
 
         let mut sigma = self.config.initial_sigma.clamp(1e-4, 1.0);
@@ -685,10 +683,9 @@ impl CmaEsFeelOptimizer {
                     .map(|(b, &u)| b.decode_unit(u))
                     .collect();
 
-                let cand_seed = self
-                    .config
-                    .seed
-                    .wrapping_add(((gen_idx * lambda + k + 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let cand_seed = self.config.seed.wrapping_add(
+                    ((gen_idx * lambda + k + 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                );
                 let raw_loss = evaluate_vec(&decoded, cand_seed);
                 let fitness = raw_loss + 0.05 * box_penalty;
 
@@ -751,13 +748,12 @@ impl CmaEsFeelOptimizer {
             }
             let norm_p_sigma = norm_p_sigma2.sqrt();
             let gen_pow = 1.0 - (1.0 - c_sigma).powi((2 * (gen_idx + 1)) as i32);
-            let h_sigma = if norm_p_sigma / gen_pow.max(1e-12).sqrt()
-                < (1.4 + 2.0 / (n_f + 1.0)) * chi_n
-            {
-                1.0
-            } else {
-                0.0
-            };
+            let h_sigma =
+                if norm_p_sigma / gen_pow.max(1e-12).sqrt() < (1.4 + 2.0 / (n_f + 1.0)) * chi_n {
+                    1.0
+                } else {
+                    0.0
+                };
 
             // 4. Update evolution path p_c.
             let c_c_factor = h_sigma * (c_c * (2.0 - c_c) * mu_eff).sqrt();
@@ -773,7 +769,8 @@ impl CmaEsFeelOptimizer {
                     for (m_idx, &w) in weights.iter().enumerate() {
                         rank_mu_ij += w * pop[m_idx].y_step[i] * pop[m_idx].y_step[j];
                     }
-                    let updated = decay * cov[i * n + j] + c_1 * p_c[i] * p_c[j] + c_mu * rank_mu_ij;
+                    let updated =
+                        decay * cov[i * n + j] + c_1 * p_c[i] * p_c[j] + c_mu * rank_mu_ij;
                     cov[i * n + j] = updated;
                     cov[j * n + i] = updated;
                 }
@@ -1288,9 +1285,7 @@ pub fn prove_level_reachability_no_softlocks(
         }
     }
 
-    let has_exit_nodes = platforms
-        .iter()
-        .any(|p| p.kind == LevelPlatformKind::Exit);
+    let has_exit_nodes = platforms.iter().any(|p| p.kind == LevelPlatformKind::Exit);
 
     let mut softlock_sinks = Vec::new();
     for (scc_id, comp) in sccs.iter().enumerate() {
@@ -1345,9 +1340,7 @@ pub fn prove_level_reachability_no_softlocks(
         .map(|u| platforms[u].id)
         .collect();
 
-    let has_spawn = platforms
-        .iter()
-        .any(|p| p.kind == LevelPlatformKind::Spawn);
+    let has_spawn = platforms.iter().any(|p| p.kind == LevelPlatformKind::Spawn);
     let exit_reachable_from_spawn = platforms
         .iter()
         .enumerate()
@@ -1541,11 +1534,31 @@ fn simulate_platform_transition(
     // Candidate trajectory profiles: (takeoff_coyote_ext, init_vy, speed_cap, allow_abilities)
     let mut profiles = [
         (0.0, env.jump_velocity, opt_speed, false),
-        (max_coyote, env.jump_velocity, env.max_horizontal_speed, false),
+        (
+            max_coyote,
+            env.jump_velocity,
+            env.max_horizontal_speed,
+            false,
+        ),
         (0.0, env.jump_velocity, env.max_horizontal_speed, false),
-        (0.0, env.jump_velocity, env.max_horizontal_speed * 0.5, false),
-        (0.0, env.jump_velocity, env.max_horizontal_speed * 0.2, false),
-        (max_coyote, env.jump_velocity, env.max_horizontal_speed, has_abilities),
+        (
+            0.0,
+            env.jump_velocity,
+            env.max_horizontal_speed * 0.5,
+            false,
+        ),
+        (
+            0.0,
+            env.jump_velocity,
+            env.max_horizontal_speed * 0.2,
+            false,
+        ),
+        (
+            max_coyote,
+            env.jump_velocity,
+            env.max_horizontal_speed,
+            has_abilities,
+        ),
         (0.0, 0.0, opt_speed.min(env.max_horizontal_speed), false),
     ];
     if dy > env.step_up_height_m {
@@ -1606,8 +1619,7 @@ fn simulate_platform_transition(
                     && pos.x < obs.center.x + obs.half_extents.x - 0.05;
                 let in_z = pos.z > obs.center.z - obs.half_extents.z + 0.05
                     && pos.z < obs.center.z + obs.half_extents.z - 0.05;
-                let in_y = pos.y >= obs.center.y - obs.half_extents.y
-                    && pos.y < obs.top_y() - 0.05;
+                let in_y = pos.y >= obs.center.y - obs.half_extents.y && pos.y < obs.top_y() - 0.05;
                 in_x && in_z && in_y
             });
             if blocked {
@@ -1827,8 +1839,14 @@ mod tests {
             (d_apex_dg + 0.18).abs() < 0.02,
             "expected d(apex)/d(gravity) ~ -0.18, got {d_apex_dg}"
         );
-        assert!(d_range_ddrag < -0.5, "drag must strictly shrink horizontal range: {d_range_ddrag}");
-        assert!(d_range_da > 0.1, "air_accel must increase horizontal range: {d_range_da}");
+        assert!(
+            d_range_ddrag < -0.5,
+            "drag must strictly shrink horizontal range: {d_range_ddrag}"
+        );
+        assert!(
+            d_range_da > 0.1,
+            "air_accel must increase horizontal range: {d_range_da}"
+        );
 
         let (dom_knob, _) = jac.dominant_knob_for_metric("horizontal_range_m").unwrap();
         assert!(!dom_knob.is_empty());
@@ -1837,10 +1855,34 @@ mod tests {
     #[test]
     fn reachability_prover_certifies_clean_parkour_level() {
         let platforms = vec![
-            LevelPlatformNode::new(0, "SpawnPad", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(1, "Step1", LevelPlatformKind::Standard, Vec3::new(6.0, 1.0, 0.0), Vec3::new(1.5, 0.5, 2.0)),
-            LevelPlatformNode::new(2, "Checkpoint", LevelPlatformKind::Checkpoint, Vec3::new(12.0, 1.5, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(3, "ExitGoal", LevelPlatformKind::Exit, Vec3::new(18.0, 2.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                0,
+                "SpawnPad",
+                LevelPlatformKind::Spawn,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                1,
+                "Step1",
+                LevelPlatformKind::Standard,
+                Vec3::new(6.0, 1.0, 0.0),
+                Vec3::new(1.5, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                2,
+                "Checkpoint",
+                LevelPlatformKind::Checkpoint,
+                Vec3::new(12.0, 1.5, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                3,
+                "ExitGoal",
+                LevelPlatformKind::Exit,
+                Vec3::new(18.0, 2.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
         ];
         let env = JumpCapabilityEnvelope::default();
         let proof = prove_level_reachability_no_softlocks(&platforms, &env);
@@ -1856,10 +1898,28 @@ mod tests {
     #[test]
     fn reachability_prover_catches_impossible_20m_gap() {
         let platforms = vec![
-            LevelPlatformNode::new(0, "SpawnPad", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(1, "MidIsland", LevelPlatformKind::Standard, Vec3::new(6.0, 0.0, 0.0), Vec3::new(1.5, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                0,
+                "SpawnPad",
+                LevelPlatformKind::Spawn,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                1,
+                "MidIsland",
+                LevelPlatformKind::Standard,
+                Vec3::new(6.0, 0.0, 0.0),
+                Vec3::new(1.5, 0.5, 2.0),
+            ),
             // Edge at x = 7.5 -> next edge at x = 27.5 => 20m impossible gap!
-            LevelPlatformNode::new(2, "ImpossibleExit", LevelPlatformKind::Exit, Vec3::new(29.5, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                2,
+                "ImpossibleExit",
+                LevelPlatformKind::Exit,
+                Vec3::new(29.5, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
         ];
         let env = JumpCapabilityEnvelope::default();
         let proof = prove_level_reachability_no_softlocks(&platforms, &env);
@@ -1877,18 +1937,48 @@ mod tests {
     #[test]
     fn reachability_prover_catches_deep_pit_softlock_sink_even_when_exit_exists() {
         let platforms = vec![
-            LevelPlatformNode::new(0, "SpawnPad", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(1, "Bridge", LevelPlatformKind::Standard, Vec3::new(5.5, 0.0, 0.0), Vec3::new(1.5, 0.5, 2.0)),
-            LevelPlatformNode::new(2, "GoalExit", LevelPlatformKind::Exit, Vec3::new(11.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                0,
+                "SpawnPad",
+                LevelPlatformKind::Spawn,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                1,
+                "Bridge",
+                LevelPlatformKind::Standard,
+                Vec3::new(5.5, 0.0, 0.0),
+                Vec3::new(1.5, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                2,
+                "GoalExit",
+                LevelPlatformKind::Exit,
+                Vec3::new(11.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
             // Deep pit below Bridge: player can jump down 20m into it, but cannot climb 20m back out!
-            LevelPlatformNode::new(3, "DeepPitTrap", LevelPlatformKind::Standard, Vec3::new(5.5, -20.0, 4.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                3,
+                "DeepPitTrap",
+                LevelPlatformKind::Standard,
+                Vec3::new(5.5, -20.0, 4.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
         ];
         let env = JumpCapabilityEnvelope::default();
         let proof = prove_level_reachability_no_softlocks(&platforms, &env);
 
-        assert!(proof.exit_reachable_from_spawn, "exit is reachable via bridge");
+        assert!(
+            proof.exit_reachable_from_spawn,
+            "exit is reachable via bridge"
+        );
         assert!(proof.impossible_jump_gaps.is_empty());
-        assert!(!proof.is_softlock_free, "deep pit trap must be flagged as softlock");
+        assert!(
+            !proof.is_softlock_free,
+            "deep pit trap must be flagged as softlock"
+        );
         assert!(!proof.is_proven_clearable_without_softlocks);
         assert_eq!(proof.softlock_sinks.len(), 1);
         assert_eq!(proof.softlock_sinks[0].platform_ids, vec![3]);
@@ -1901,10 +1991,34 @@ mod tests {
         // PitA <-> PitB cycle 25m below Spawn: player can traverse between PitA and PitB forever,
         // yet has zero escape back up to Exit!
         let platforms = vec![
-            LevelPlatformNode::new(0, "Spawn", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(1, "Exit", LevelPlatformKind::Exit, Vec3::new(6.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
-            LevelPlatformNode::new(10, "PitA", LevelPlatformKind::Standard, Vec3::new(0.0, -25.0, 4.0), Vec3::new(1.5, 0.5, 1.5)),
-            LevelPlatformNode::new(11, "PitB", LevelPlatformKind::Standard, Vec3::new(5.0, -25.0, 4.0), Vec3::new(1.5, 0.5, 1.5)),
+            LevelPlatformNode::new(
+                0,
+                "Spawn",
+                LevelPlatformKind::Spawn,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                1,
+                "Exit",
+                LevelPlatformKind::Exit,
+                Vec3::new(6.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
+            LevelPlatformNode::new(
+                10,
+                "PitA",
+                LevelPlatformKind::Standard,
+                Vec3::new(0.0, -25.0, 4.0),
+                Vec3::new(1.5, 0.5, 1.5),
+            ),
+            LevelPlatformNode::new(
+                11,
+                "PitB",
+                LevelPlatformKind::Standard,
+                Vec3::new(5.0, -25.0, 4.0),
+                Vec3::new(1.5, 0.5, 1.5),
+            ),
         ];
         let env = JumpCapabilityEnvelope::default();
         let proof = prove_level_reachability_no_softlocks(&platforms, &env);
@@ -1918,9 +2032,21 @@ mod tests {
     #[test]
     fn reachability_prover_dash_and_coyote_unlock_chasm_traversal() {
         let platforms = vec![
-            LevelPlatformNode::new(0, "Spawn", LevelPlatformKind::Spawn, Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                0,
+                "Spawn",
+                LevelPlatformKind::Spawn,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
             // Edge-to-edge gap is 11.0m: too wide for normal jump (~8.8m), clearable with 3.5m dash!
-            LevelPlatformNode::new(1, "FarExit", LevelPlatformKind::Exit, Vec3::new(15.0, 0.0, 0.0), Vec3::new(2.0, 0.5, 2.0)),
+            LevelPlatformNode::new(
+                1,
+                "FarExit",
+                LevelPlatformKind::Exit,
+                Vec3::new(15.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.5, 2.0),
+            ),
         ];
         let base_env = JumpCapabilityEnvelope::default();
         let proof_no_dash = prove_level_reachability_no_softlocks(&platforms, &base_env);

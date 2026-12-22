@@ -2392,8 +2392,8 @@ impl HardwareCompressedVisBufRenderer {
         let payload_buf = make_storage_target("nanite_compressed_gpu_payload_atomic");
         let rgba8_buf = make_storage_target("nanite_compressed_gpu_rgba8_output");
 
-        let routing_bytes = (size_of::<GpuSwRoutingHeader>()
-            + (hw_capacity as usize) * size_of::<u32>()) as u64;
+        let routing_bytes =
+            (size_of::<GpuSwRoutingHeader>() + (hw_capacity as usize) * size_of::<u32>()) as u64;
         let routing_init = vec![0u8; routing_bytes as usize];
         let routing_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nanite_compressed_gpu_routing_and_hw_queue"),
@@ -2968,7 +2968,13 @@ impl HardwareCompressedVisBufRenderer {
         );
         encoder.copy_buffer_to_buffer(&self.depth_buf, 0, &staging_depth, 0, pixel_bytes);
         encoder.copy_buffer_to_buffer(&self.payload_buf, 0, &staging_payload, 0, pixel_bytes);
-        encoder.copy_buffer_to_buffer(&self.routing_buf, 0, &staging_routing, 0, self.routing_bytes);
+        encoder.copy_buffer_to_buffer(
+            &self.routing_buf,
+            0,
+            &staging_routing,
+            0,
+            self.routing_bytes,
+        );
         queue.submit(Some(encoder.finish()));
 
         let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
@@ -3649,9 +3655,18 @@ mod tests {
         let first = renderer
             .read_back_frame(device, queue)
             .expect("verification readback of GPU-resident frame");
-        assert_eq!(first.rgba8, legacy.rgba8, "texture path rgba8 differs from execute()");
-        assert_eq!(first.depth_bits, legacy.depth_bits, "depth differs from execute()");
-        assert_eq!(first.payloads, legacy.payloads, "payload differs from execute()");
+        assert_eq!(
+            first.rgba8, legacy.rgba8,
+            "texture path rgba8 differs from execute()"
+        );
+        assert_eq!(
+            first.depth_bits, legacy.depth_bits,
+            "depth differs from execute()"
+        );
+        assert_eq!(
+            first.payloads, legacy.payloads,
+            "payload differs from execute()"
+        );
         assert_eq!(first.routing_counters, legacy.routing_counters);
         assert_eq!(first.hw_cluster_queue, legacy.hw_cluster_queue);
 

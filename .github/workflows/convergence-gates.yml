@@ -1,8 +1,10 @@
 name: Convergence gates
 
-# Required-check candidate: mark the job "rea-evidence-ledger" as required in
-# branch protection. This workflow adds no GPU job; see
-# docs/ports/convergence/rea/README.md for the exact scope and caveats.
+# Required-check candidates: "rea-evidence-ledger" (always runs) and, once branch
+# protection is configured externally, "cargo-foreplay-ir-tests" (path-filtered).
+# There is no GPU job here: "gpu-gate-guard" only records skipped-unavailable.
+# See docs/design/continuum-ci-cargo-gates-v1/README.md and
+# docs/ports/convergence/rea/README.md for scope and caveats.
 
 on:
   pull_request:
@@ -43,4 +45,116 @@ jobs:
         with:
           name: rea-evidence-ledger-gate-receipt
           path: ${{ runner.temp }}/rea-gate-receipt.json
+          if-no-files-found: error
+
+  changes:
+    name: Classify changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      foreplay_ir: ${{ steps.filter.outputs.foreplay_ir }}
+    steps:
+      - name: Checkout history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether Cargo foreplay-ir tests are relevant
+        id: filter
+        shell: bash
+        run: |
+          set -u
+          event="${{ github.event_name }}"
+          if [ "$event" = "workflow_dispatch" ]; then
+            echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+            echo "workflow_dispatch: running Cargo foreplay-ir tests"
+            exit 0
+          fi
+          if [ "$event" = "pull_request" ]; then
+            changed="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")" || {
+              echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+              echo "diff failed: running Cargo foreplay-ir tests rather than skipping"
+              exit 0
+            }
+          elif [ "$event" = "push" ]; then
+            before="${{ github.event.before }}"
+            if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+              echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+              echo "no usable push base: running Cargo foreplay-ir tests rather than skipping"
+              exit 0
+            fi
+            changed="$(git diff --name-only "$before" "${{ github.sha }}")" || {
+              echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+              echo "diff failed: running Cargo foreplay-ir tests rather than skipping"
+              exit 0
+            }
+          else
+            echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed paths:"
+          printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -Eq '^(crates/foreplay-ir/|templates/|Cargo\.toml$|Cargo\.lock$|rust-toolchain|\.cargo/|scripts/run_convergence_ci\.sh$|\.github/workflows/convergence-gates\.yml$)'; then
+            echo "foreplay_ir=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "foreplay_ir=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  cargo-foreplay-ir-tests:
+    name: Cargo foreplay-ir tests (path-filtered)
+    needs: changes
+    if: needs.changes.outputs.foreplay_ir == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Rust 1.96.0
+        uses: dtolnay/rust-toolchain@1.96.0
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+      - name: Run foreplay-ir unit and integration tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p foreplay-ir --locked 2>&1 | tee "$RUNNER_TEMP/foreplay-ir-cargo-test.log"
+      - name: Upload Cargo test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: foreplay-ir-cargo-test-log
+          path: ${{ runner.temp }}/foreplay-ir-cargo-test.log
+          if-no-files-found: warn
+
+  gpu-gate-guard:
+    name: GPU gate guard (unavailable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record GPU gates as skipped-unavailable
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="none-detected"
+          if [ -e /dev/dri/renderD128 ]; then
+            device="/dev/dri/renderD128"
+          elif command -v nvidia-smi >/dev/null 2>&1; then
+            device="nvidia-smi"
+          fi
+          cat > "$RUNNER_TEMP/gpu-gate-guard.json" <<EOF
+          {
+            "schema": "foreplay.convergence-gpu-gate-guard",
+            "schema_version": "1.0.0",
+            "runner": "ubuntu-latest",
+            "detected_device": "${device}",
+            "gpu_checks_executed": false,
+            "status": "skipped-unavailable",
+            "reason": "No self-hosted GPU runner is provisioned. This guard records that GPU-required gates did not run; absence of a GPU is never recorded as a pass."
+          }
+          EOF
+          echo "GPU-required convergence gates: skipped-unavailable (gpu_checks_executed=false)."
+      - name: Upload GPU guard receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: convergence-gpu-guard-receipt
+          path: ${{ runner.temp }}/gpu-gate-guard.json
           if-no-files-found: error

@@ -17,8 +17,8 @@ fn hyper_archive_dir() -> PathBuf {
 
 fn collect_ext(dir: &Path, suffix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()));
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()));
     for entry in entries {
         let entry = entry.unwrap();
         let path = entry.path();
@@ -41,14 +41,25 @@ fn word_u32(bytes: &[u8], off: usize) -> u32 {
 
 fn verify_fpm(path: &Path) {
     let data = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    assert!(data.len() >= 20 && &data[..8] == b"FPUE5MSH", "bad fpm magic: {}", path.display());
+    assert!(
+        data.len() >= 20 && &data[..8] == b"FPUE5MSH",
+        "bad fpm magic: {}",
+        path.display()
+    );
     let v = word_u32(&data, 8);
     let i = word_u32(&data, 12);
     let s = word_u32(&data, 16);
-    assert!((1..=10_000_000).contains(&v) && (3..=30_000_000).contains(&i) && (1..=65536).contains(&s));
+    assert!(
+        (1..=10_000_000).contains(&v) && (3..=30_000_000).contains(&i) && (1..=65536).contains(&s)
+    );
     let start = 20 + 12 * s as usize;
     let end = start + 32 * v as usize;
-    assert_eq!(data.len(), end + 4 * i as usize, "fpm len mismatch {}", path.display());
+    assert_eq!(
+        data.len(),
+        end + 4 * i as usize,
+        "fpm len mismatch {}",
+        path.display()
+    );
     let mut covered = 0u32;
     for chunk in data[20..start].chunks_exact(12) {
         let n = word_u32(chunk, 8);
@@ -102,7 +113,11 @@ fn verify_fpa(path: &Path, allow_attached_bone: bool) {
         pos += 8;
     }
     assert_eq!(covered, ni);
-    let max_joints = if allow_attached_bone { joints + 1 } else { joints };
+    let max_joints = if allow_attached_bone {
+        joints + 1
+    } else {
+        joints
+    };
     for v in 0..nv {
         let voff = pos + v * stride;
         for f in 0..8 {
@@ -131,7 +146,11 @@ fn verify_fpa(path: &Path, allow_attached_bone: bool) {
 
 fn verify_fpt(path: &Path) {
     let raw = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    assert!(raw.len() >= 16 && &raw[..8] == b"FPUETEX1", "bad fpt {}", path.display());
+    assert!(
+        raw.len() >= 16 && &raw[..8] == b"FPUETEX1",
+        "bad fpt {}",
+        path.display()
+    );
     let w = word_u32(&raw, 8) as usize;
     let h = word_u32(&raw, 12) as usize;
     assert!(w > 0 && h > 0 && raw.len() == 16 + w * h * 4);
@@ -139,7 +158,11 @@ fn verify_fpt(path: &Path) {
 
 fn verify_fpl(path: &Path) -> (usize, usize) {
     let raw = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    assert!(raw.len() >= 64 && &raw[..8] == b"FPUE5LND", "bad fpl {}", path.display());
+    assert!(
+        raw.len() >= 64 && &raw[..8] == b"FPUE5LND",
+        "bad fpl {}",
+        path.display()
+    );
     let w = word_u32(&raw, 56) as usize;
     let h = word_u32(&raw, 60) as usize;
     assert!(w >= 2 && h >= 2 && raw.len() == 64 + w * h * 2);
@@ -176,7 +199,8 @@ fn verify_all_hyper_extracted_binary_packets_with_foreplay_core() {
             .unwrap_or_else(|e| panic!("MountedMotion::from_cooked({}): {e}", pkt_path.display()));
         let mut world = vec![Mat4::IDENTITY; clip.joint_names.len()];
         clip.sample_world(0.0, false, &mut world).unwrap();
-        clip.sample_world(0.5 * clip.duration, false, &mut world).unwrap();
+        clip.sample_world(0.5 * clip.duration, false, &mut world)
+            .unwrap();
         assert!(world.iter().all(|m| m.is_finite()));
     }
 
@@ -229,9 +253,10 @@ fn verify_all_hyper_extracted_binary_packets_with_foreplay_core() {
     for p in &mm_fpt {
         verify_fpt(p);
     }
-    let mp4_len = std::fs::metadata(mainmenu.join("main-menu-bg-05-loop-lightbeams-dust-30fps-6s.mp4"))
-        .unwrap()
-        .len();
+    let mp4_len =
+        std::fs::metadata(mainmenu.join("main-menu-bg-05-loop-lightbeams-dust-30fps-6s.mp4"))
+            .unwrap()
+            .len();
     assert_eq!(mp4_len, 10_749_985);
 
     // 5. All 3 landscape .fpl files & additive scene/world_gaps.json

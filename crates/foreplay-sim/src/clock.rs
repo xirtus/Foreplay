@@ -129,10 +129,7 @@ impl SimRng {
 }
 
 /// `SimPhase::Clock` system: clears previous tick outcomes and advances `SimClock`.
-pub fn advance_clock(
-    mut clock: ResMut<SimClock>,
-    mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
-) {
+pub fn advance_clock(mut clock: ResMut<SimClock>, mut outcomes: ResMut<SimEventQueue<SimOutcome>>) {
     outcomes.clear();
     clock.advance();
 }

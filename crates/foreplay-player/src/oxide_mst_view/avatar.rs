@@ -7,11 +7,11 @@ use foreplay_gameplay::{
     WaterSample, WorldQuery,
 };
 
+use super::watershed::BankFooting;
 use super::{
     GRAVITY_MPS2, MstMapId, OxideCollisionWorld, PLAYER_RADIUS_M, PlacedStructure,
     STEP_UP_HEIGHT_M, audio, ray_tri_down_xz, water,
 };
-use super::watershed::BankFooting;
 
 const YAW_OFFSET: f32 = std::f32::consts::PI;
 
@@ -72,7 +72,8 @@ impl OxideAvatar {
     }
 
     pub(super) fn exit_car(&mut self, position: Vec3, yaw: f32) {
-        self.body.exit_vehicle(position, yaw + YAW_OFFSET, Vec3::ZERO);
+        self.body
+            .exit_vehicle(position, yaw + YAW_OFFSET, Vec3::ZERO);
     }
 
     pub(super) fn new(pos: Vec3, yaw: f32) -> Self {
@@ -178,8 +179,10 @@ impl OxideAvatar {
                 self.body.vel.x = velocity.x;
                 self.body.vel.z = velocity.y;
             }
-            self.body.tuning.accel = ground_accel * footing.filter(|_| self.body.grounded)
-                .map_or(1.0, |bank| bank.acceleration_scale(world, self.body.pos, self.body.vel));
+            self.body.tuning.accel = ground_accel
+                * footing.filter(|_| self.body.grounded).map_or(1.0, |bank| {
+                    bank.acceleration_scale(world, self.body.pos, self.body.vel)
+                });
             self.body
                 .step_120hz(&intent, world, self.tick as f32 * SIM_DT);
             for event in self.body.events() {

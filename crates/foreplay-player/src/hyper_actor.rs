@@ -17,8 +17,6 @@ pub(crate) mod actions;
 mod body_view;
 #[path = "hyper_deer.rs"]
 mod deer;
-#[path = "hyper_trail_ride.rs"]
-mod trail_ride;
 #[path = "hyper_field_tools.rs"]
 mod field_tools;
 #[path = "hyper_gaits.rs"]
@@ -29,6 +27,8 @@ mod layers;
 mod residents;
 #[path = "hyper_support.rs"]
 mod support;
+#[path = "hyper_trail_ride.rs"]
+mod trail_ride;
 #[path = "hyper_treasure.rs"]
 mod treasure;
 #[path = "hyper_wardrobe.rs"]
@@ -1414,16 +1414,11 @@ impl HyperActor {
             } else {
                 self.rig.world[self.rig.parents[i] as usize]
             };
-            let pose = extra
-                .as_ref()
-                .map_or(*j, |a| blend(*j, a.joints[i], w));
+            let pose = extra.as_ref().map_or(*j, |a| blend(*j, a.joints[i], w));
             self.rig.world[i] = frame * trs(pose);
         }
         let mut palette = [0.0f32; 16 * MAX];
-        for (dst, (id, inverse)) in palette
-            .chunks_exact_mut(16)
-            .zip(&self.rig.bindings)
-        {
+        for (dst, (id, inverse)) in palette.chunks_exact_mut(16).zip(&self.rig.bindings) {
             dst.copy_from_slice(&(self.rig.world[*id] * *inverse).to_cols_array());
         }
         queue.write_buffer(
@@ -1441,11 +1436,7 @@ impl HyperActor {
         }
     }
 
-    pub(crate) fn draw_instance_shadow(
-        &self,
-        pass: &mut RenderPass<'_>,
-        instance: &ActorInstance,
-    ) {
+    pub(crate) fn draw_instance_shadow(&self, pass: &mut RenderPass<'_>, instance: &ActorInstance) {
         if instance.casts {
             self.draw_with(pass, &instance.depth, true);
         }

@@ -1099,7 +1099,10 @@ impl MultiScaleSpatialHash {
                             for &idx in indices {
                                 let existing = &self.stored[idx];
                                 let req = (r_cand + existing.bounds_radius.max(0.0)) * c_scale;
-                                if req > 1e-6 && self.dist_sq(candidate.position, existing.position) < req * req {
+                                if req > 1e-6
+                                    && self.dist_sq(candidate.position, existing.position)
+                                        < req * req
+                                {
                                     return true;
                                 }
                             }
@@ -1564,9 +1567,7 @@ where
         layer_stats.after_splines = pts.len();
 
         if layer.prune_against_parent_layers && !parent_points.is_empty() {
-            let space = layer
-                .self_prune
-                .map_or(PruneSpace::XzPlanar, |sp| sp.space);
+            let space = layer.self_prune.map_or(PruneSpace::XzPlanar, |sp| sp.space);
             pts = prune_points_against_blockers(
                 pts,
                 &parent_points,
@@ -1727,12 +1728,13 @@ mod tests {
         // Zero points may remain inside core |z| <= 3.0.
         assert!(carved.iter().all(|p| p.position.z.abs() > 3.0));
         // Embankment points (3.0 < |z| < 7.0) have reduced density < 1.0 and shoulder tag.
-        let bank_pts: Vec<&PcgPoint> = carved
-            .iter()
-            .filter(|p| p.position.z.abs() < 7.0)
-            .collect();
+        let bank_pts: Vec<&PcgPoint> = carved.iter().filter(|p| p.position.z.abs() < 7.0).collect();
         assert!(!bank_pts.is_empty());
-        assert!(bank_pts.iter().all(|p| p.density < 1.0 && p.biome_tag == "Biome.Road.Shoulder"));
+        assert!(
+            bank_pts
+                .iter()
+                .all(|p| p.density < 1.0 && p.biome_tag == "Biome.Road.Shoulder")
+        );
         // Far points (|z| >= 7.0) retain full density 1.0.
         assert!(
             carved
@@ -1908,7 +1910,10 @@ mod tests {
                         bf_t = t;
                     }
                 }
-                assert!((g_d2 - bf_d2).abs() < 1e-4, "dist mismatch at {q:?}: {g_d2} vs {bf_d2}");
+                assert!(
+                    (g_d2 - bf_d2).abs() < 1e-4,
+                    "dist mismatch at {q:?}: {g_d2} vs {bf_d2}"
+                );
                 if (g_idx, g_t) != (bf_idx, bf_t) {
                     assert!((g_d2 - bf_d2).abs() < 1e-4);
                 }

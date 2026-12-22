@@ -23,12 +23,12 @@ impl NodeCategory {
     /// Returns the canonical Godot badge accent color [R, G, B, A] in 0.0..1.0 range.
     pub const fn badge_color(self) -> [f32; 4] {
         match self {
-            Self::Plain => [0.65, 0.65, 0.65, 1.0],      // Godot base gray
-            Self::Node2D => [0.35, 0.65, 0.95, 1.0],     // Godot 2D blue
-            Self::Node3D => [0.95, 0.45, 0.40, 1.0],     // Godot 3D red/coral
-            Self::ControlUi => [0.40, 0.85, 0.45, 1.0],  // Godot UI green
-            Self::Animation => [0.85, 0.45, 0.85, 1.0],  // Godot Animation magenta
-            Self::Audio => [0.95, 0.75, 0.35, 1.0],      // Godot Audio amber
+            Self::Plain => [0.65, 0.65, 0.65, 1.0],     // Godot base gray
+            Self::Node2D => [0.35, 0.65, 0.95, 1.0],    // Godot 2D blue
+            Self::Node3D => [0.95, 0.45, 0.40, 1.0],    // Godot 3D red/coral
+            Self::ControlUi => [0.40, 0.85, 0.45, 1.0], // Godot UI green
+            Self::Animation => [0.85, 0.45, 0.85, 1.0], // Godot Animation magenta
+            Self::Audio => [0.95, 0.75, 0.35, 1.0],     // Godot Audio amber
         }
     }
 }
@@ -482,9 +482,18 @@ mod tests {
             cloth.default_properties.get("weave_preset"),
             Some(&IrValue::String("linen".into()))
         );
-        assert_eq!(cloth.default_properties.get("wetness"), Some(&IrValue::F64(0.0)));
-        assert_eq!(cloth.default_properties.get("stiffness"), Some(&IrValue::F64(0.95)));
-        assert_eq!(cloth.default_properties.get("stencil_layer"), Some(&IrValue::I64(1)));
+        assert_eq!(
+            cloth.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
+        assert_eq!(
+            cloth.default_properties.get("stiffness"),
+            Some(&IrValue::F64(0.95))
+        );
+        assert_eq!(
+            cloth.default_properties.get("stencil_layer"),
+            Some(&IrValue::I64(1))
+        );
         assert!(is_subclass_of("ClothMesh3D", "Node3D"));
         assert!(is_subclass_of("ClothMesh3D", "Node"));
 
@@ -493,13 +502,22 @@ mod tests {
         assert_eq!(bspline.category, NodeCategory::Node3D);
         assert_eq!(bspline.default_properties.get("nu"), Some(&IrValue::I64(6)));
         assert_eq!(bspline.default_properties.get("nv"), Some(&IrValue::I64(6)));
-        assert_eq!(bspline.default_properties.get("render_res_u"), Some(&IrValue::I64(24)));
-        assert_eq!(bspline.default_properties.get("render_res_v"), Some(&IrValue::I64(24)));
+        assert_eq!(
+            bspline.default_properties.get("render_res_u"),
+            Some(&IrValue::I64(24))
+        );
+        assert_eq!(
+            bspline.default_properties.get("render_res_v"),
+            Some(&IrValue::I64(24))
+        );
         assert_eq!(
             bspline.default_properties.get("weave_preset"),
             Some(&IrValue::String("silk".into()))
         );
-        assert_eq!(bspline.default_properties.get("wetness"), Some(&IrValue::F64(0.0)));
+        assert_eq!(
+            bspline.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
         assert!(is_subclass_of("BSplineCloth3D", "Node3D"));
         assert!(is_subclass_of("BSplineCloth3D", "Node"));
 
@@ -510,22 +528,41 @@ mod tests {
             fluid.default_properties.get("kinematic_viscosity"),
             Some(&IrValue::F64(0.01))
         );
-        assert_eq!(fluid.default_properties.get("surface_tension"), Some(&IrValue::F64(0.1)));
-        assert_eq!(fluid.default_properties.get("particle_radius"), Some(&IrValue::F64(0.025)));
-        assert_eq!(fluid.default_properties.get("brick_skip"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            fluid.default_properties.get("surface_tension"),
+            Some(&IrValue::F64(0.1))
+        );
+        assert_eq!(
+            fluid.default_properties.get("particle_radius"),
+            Some(&IrValue::F64(0.025))
+        );
+        assert_eq!(
+            fluid.default_properties.get("brick_skip"),
+            Some(&IrValue::Bool(true))
+        );
         assert!(is_subclass_of("VellumFluid3D", "Node3D"));
         assert!(is_subclass_of("VellumFluid3D", "Node"));
 
-        let mat = get_node_class("CharlieFabricMaterial").expect("CharlieFabricMaterial registered");
+        let mat =
+            get_node_class("CharlieFabricMaterial").expect("CharlieFabricMaterial registered");
         assert_eq!(mat.parent_class.as_deref(), Some("Node"));
         assert_eq!(mat.category, NodeCategory::Plain);
         assert_eq!(
             mat.default_properties.get("weave_preset"),
             Some(&IrValue::String("denim".into()))
         );
-        assert_eq!(mat.default_properties.get("wetness"), Some(&IrValue::F64(0.0)));
-        assert_eq!(mat.default_properties.get("sheen_roughness"), Some(&IrValue::F64(0.5)));
-        assert_eq!(mat.default_properties.get("wrinkle_intensity"), Some(&IrValue::F64(0.35)));
+        assert_eq!(
+            mat.default_properties.get("wetness"),
+            Some(&IrValue::F64(0.0))
+        );
+        assert_eq!(
+            mat.default_properties.get("sheen_roughness"),
+            Some(&IrValue::F64(0.5))
+        );
+        assert_eq!(
+            mat.default_properties.get("wrinkle_intensity"),
+            Some(&IrValue::F64(0.35))
+        );
         assert!(is_subclass_of("CharlieFabricMaterial", "Node"));
         assert!(!is_subclass_of("CharlieFabricMaterial", "Node3D"));
     }

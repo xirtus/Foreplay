@@ -128,7 +128,11 @@ impl BakedSoftwareOmm4State {
     #[must_use]
     pub fn get_state(&self, micro_idx: u32) -> BakedOmmMicroState {
         let idx = micro_idx.min(63);
-        let half = if idx < 32 { &self.state_lo } else { &self.state_hi };
+        let half = if idx < 32 {
+            &self.state_lo
+        } else {
+            &self.state_hi
+        };
         let local = idx & 31;
         let word = half[(local >> 4) as usize];
         let shift = (local & 15) * 2;
@@ -257,12 +261,7 @@ where
     let mut total_transparent = 0usize;
     let mut total_unknown = 0usize;
 
-    let jitter = [
-        [0.0_f32, 0.0],
-        [0.02, -0.01],
-        [-0.01, 0.02],
-        [0.01, 0.01],
-    ];
+    let jitter = [[0.0_f32, 0.0], [0.02, -0.01], [-0.01, 0.02], [0.01, 0.01]];
 
     for t in 0..num_tris {
         let i0 = mesh.indices[t * 3] as usize;
@@ -730,7 +729,9 @@ pub fn bake_holoprism_faces(
                             if tri_n.dot(base_n) <= 0.05 {
                                 continue;
                             }
-                            if let Some((t, _)) = ray_tri_intersect_signed(ray_orig, ray_dir, p0, p1, p2) {
+                            if let Some((t, _)) =
+                                ray_tri_intersect_signed(ray_orig, ray_dir, p0, p1, p2)
+                            {
                                 let hit_pt = ray_orig + ray_dir * t;
                                 let signed_h = (hit_pt - plane_pt).dot(base_n);
                                 if signed_h >= -slab_depth && t < best_front_t {
@@ -797,10 +798,7 @@ pub fn bake_holoprism_faces(
                     for sx in 0..sample_res {
                         let idx = sy * sample_res + sx;
                         if valid_mask[idx] {
-                            let pred = face.eval_height(
-                                (sx as f32 + 0.5) / (sample_res as f32),
-                                v,
-                            );
+                            let pred = face.eval_height((sx as f32 + 0.5) / (sample_res as f32), v);
                             let err = (pred - heights[idx]).abs();
                             err_sum += f64::from(err);
                             err_count += 1;
@@ -1127,7 +1125,11 @@ pub fn bake_unified_holobrick64(
         for by in 0..ny {
             for bx in 0..nx {
                 let origin = grid_origin
-                    + Vec3::new(bx as f32 * brick_m, by as f32 * brick_m, bz as f32 * brick_m);
+                    + Vec3::new(
+                        bx as f32 * brick_m,
+                        by as f32 * brick_m,
+                        bz as f32 * brick_m,
+                    );
                 let mut brick = BakedUnifiedHoloBrick64 {
                     voxel_size_mm,
                     albedo_rgb565,
@@ -1148,11 +1150,8 @@ pub fn bake_unified_holobrick64(
                     for iy in 0..4usize {
                         for ix in 0..4usize {
                             let p = origin
-                                + Vec3::new(
-                                    ix as f32 + 0.5,
-                                    iy as f32 + 0.5,
-                                    iz as f32 + 0.5,
-                                ) * voxel_m;
+                                + Vec3::new(ix as f32 + 0.5, iy as f32 + 0.5, iz as f32 + 0.5)
+                                    * voxel_m;
 
                             let mut min_d2 = f32::INFINITY;
                             let mut omega = 0.0_f32;
@@ -1335,10 +1334,7 @@ fn pack_6bit_indices(tris: &[[u8; 3]]) -> Vec<u8> {
 
 /// Partitions `mesh` into `<= 64`-triangle, `<= 64`-vertex DGF-quantized local-grid micro-clusters.
 #[must_use]
-pub fn bake_dgf_cluster_meshlets(
-    mesh: &TriangulatedMesh,
-    quant_bits: u8,
-) -> BakedDgfMeshletSet {
+pub fn bake_dgf_cluster_meshlets(mesh: &TriangulatedMesh, quant_bits: u8) -> BakedDgfMeshletSet {
     let bits = quant_bits.clamp(8, 16);
     let q_max = ((1u32 << bits) - 1) as f32;
     let indexed = QemIndexedMesh::from_triangulated_mesh(mesh, 1e-5);
@@ -1364,7 +1360,8 @@ pub fn bake_dgf_cluster_meshlets(
         vert_to_tris[i0].push(t);
         vert_to_tris[i1].push(t);
         vert_to_tris[i2].push(t);
-        tri_centroids.push((indexed.positions[i0] + indexed.positions[i1] + indexed.positions[i2]) / 3.0);
+        tri_centroids
+            .push((indexed.positions[i0] + indexed.positions[i1] + indexed.positions[i2]) / 3.0);
     }
 
     // Spatial seed order
@@ -1389,7 +1386,8 @@ pub fn bake_dgf_cluster_meshlets(
 
         let mut cluster_tris: Vec<usize> = Vec::with_capacity(DGF_MAX_CLUSTER_TRIS);
         let mut cluster_verts: Vec<u32> = Vec::with_capacity(DGF_MAX_CLUSTER_VERTS);
-        let mut vert_local_map: std::collections::BTreeMap<u32, u8> = std::collections::BTreeMap::new();
+        let mut vert_local_map: std::collections::BTreeMap<u32, u8> =
+            std::collections::BTreeMap::new();
         let mut frontier: Vec<usize> = vec![seed];
         let mut centroid_accum = Vec3::ZERO;
 
@@ -1522,7 +1520,8 @@ pub fn bake_dgf_cluster_meshlets(
         let sphere_center = (bmin + bmax) * 0.5;
         let mut sphere_radius = 0.0f32;
         for &gv in &cluster_verts {
-            sphere_radius = sphere_radius.max(indexed.positions[gv as usize].distance(sphere_center));
+            sphere_radius =
+                sphere_radius.max(indexed.positions[gv as usize].distance(sphere_center));
         }
 
         let packed_index_stream = pack_6bit_indices(&local_triangles);
@@ -1556,7 +1555,10 @@ pub fn bake_dgf_cluster_meshlets(
         });
     }
 
-    let total_quantized_bytes: usize = clusters.iter().map(DgfClusterMeshlet::quantized_byte_size).sum();
+    let total_quantized_bytes: usize = clusters
+        .iter()
+        .map(DgfClusterMeshlet::quantized_byte_size)
+        .sum();
     // Standard uncompressed float vertex (pos 12 + norm 12 + uv 8 = 32 B) + u32 indices (12 B/tri)
     let raw_float_bytes = indexed.positions.len() * 32 + num_tris * 12;
     let compression_ratio = if total_quantized_bytes > 0 {
@@ -2020,7 +2022,8 @@ pub fn bake_fntc_material_preview(maps: &FntcSurfaceMapsInput) -> BakedFntcPrevi
         }
     }
 
-    let mut fntc_bytes = Vec::with_capacity(FNTC_HEADER_BYTES + weight_bytes.len() + latent_payload.len());
+    let mut fntc_bytes =
+        Vec::with_capacity(FNTC_HEADER_BYTES + weight_bytes.len() + latent_payload.len());
     fntc_bytes.extend_from_slice(&prefix);
     fntc_bytes.extend_from_slice(&hash.to_le_bytes());
     fntc_bytes.extend_from_slice(&weight_bytes);
@@ -2079,12 +2082,8 @@ pub fn bake_fntc_material_preview(maps: &FntcSurfaceMapsInput) -> BakedFntcPrevi
                 out[3].clamp(0.0, 1.0),
             );
             let metal = out[7].clamp(0.0, 1.0);
-            let norm = Vec3::new(
-                out[8] * 2.0 - 1.0,
-                out[9] * 2.0 - 1.0,
-                out[10] * 2.0 - 1.0,
-            )
-            .normalize_or_zero();
+            let norm = Vec3::new(out[8] * 2.0 - 1.0, out[9] * 2.0 - 1.0, out[10] * 2.0 - 1.0)
+                .normalize_or_zero();
             let rough = out[11].clamp(0.04, 1.0);
 
             mean_acc[0] += albedo.x;
@@ -2100,7 +2099,11 @@ pub fn bake_fntc_material_preview(maps: &FntcSurfaceMapsInput) -> BakedFntcPrevi
             let spec_pow = (2.0 / (rough * rough).max(0.002)).min(256.0);
             let spec = ndh.powf(spec_pow) * (0.04 + 0.96 * metal) * 0.35;
             let lit = (albedo * (ndl * ao) + Vec3::splat(spec)).clamp(Vec3::ZERO, Vec3::ONE);
-            let srgb = Vec3::new(lit.x.powf(1.0 / 2.2), lit.y.powf(1.0 / 2.2), lit.z.powf(1.0 / 2.2));
+            let srgb = Vec3::new(
+                lit.x.powf(1.0 / 2.2),
+                lit.y.powf(1.0 / 2.2),
+                lit.z.powf(1.0 / 2.2),
+            );
 
             preview_rgba8.push((srgb.x * 255.0).round() as u8);
             preview_rgba8.push((srgb.y * 255.0).round() as u8);
@@ -2141,13 +2144,13 @@ mod tests {
     #[test]
     fn software_omm64_bit_layout_and_4state_classification() {
         let tri = primitive_cube(2.0).triangulate();
-        let report = bake_software_omm64(&tri, 0.5, |pos, _uv, _bary| {
-            if pos.x >= 0.0 {
-                1.0
-            } else {
-                0.0
-            }
-        });
+        let report = bake_software_omm64(
+            &tri,
+            0.5,
+            |pos, _uv, _bary| {
+                if pos.x >= 0.0 { 1.0 } else { 0.0 }
+            },
+        );
         assert_eq!(report.triangles.len(), 12);
         assert!(report.alpha_fetch_elimination_ratio > 0.5);
         for t in &report.triangles {
@@ -2188,8 +2191,14 @@ mod tests {
         let grid = bake_unified_holobrick64(&cube, &HoloBrickBakeConfig::default());
         assert!(!grid.bricks.is_empty());
         assert_eq!(grid.total_bytes, grid.bricks.len() * 64);
-        assert!(grid.interior_voxel_count > 0, "closed cube must have negative interior SDF voxels");
-        assert!(grid.surface_voxel_count > 0, "cube must have near-surface SDF voxels");
+        assert!(
+            grid.interior_voxel_count > 0,
+            "closed cube must have negative interior SDF voxels"
+        );
+        assert!(
+            grid.surface_voxel_count > 0,
+            "cube must have near-surface SDF voxels"
+        );
 
         // Verify signed voxel roundtrip
         let mut saw_negative = false;

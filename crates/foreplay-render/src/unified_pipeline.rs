@@ -58,7 +58,7 @@ use crate::clustered_lighting::{
 };
 use crate::gpu_particles_advanced::{
     AdvancedParticleSimInput, AdvancedParticleSimOutput, AdvancedParticlesGpuRunner,
-    ParticleResidencyMetrics,
+    ParticleCompactionMetrics, ParticleCompactionReadback, ParticleResidencyMetrics,
 };
 use crate::gpu_scratch::{
     CachedTexture2D, ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, Texture2DKey,
@@ -1171,6 +1171,8 @@ struct UnifiedParticleCamUniform {
     view_proj: [[f32; 4]; 4],
     cam_right: [f32; 4],
     cam_up: [f32; 4],
+    /// `[ribbon verts per particle (= sections * 6), sections, 0, 0]`.
+    params: [u32; 4],
 }
 
 /// 4-Target `Rgba16Float` G-Buffer MRT geometry shader (32 bytes/sample) with skeletal skinning
@@ -2433,6 +2435,7 @@ struct ParticleCam {
     view_proj: mat4x4<f32>,
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
+    params: vec4<u32>,
 };
 
 struct AdvancedGpuParticle {
@@ -2451,6 +2454,8 @@ struct TrailVertex {
 @group(0) @binding(0) var<uniform> u_pcam: ParticleCam;
 @group(0) @binding(1) var<storage, read> pt_particles: array<AdvancedGpuParticle>;
 @group(0) @binding(2) var<storage, read> pt_ribbons: array<TrailVertex>;
+@group(0) @binding(3) var<storage, read> pt_alive: array<u32>;
+@group(0) @binding(4) var<storage, read> pt_trail_alive: array<u32>;
 
 struct VOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -2460,20 +2465,23 @@ struct VOut {
 @vertex
 fn vs_particle_hdr(@builtin(vertex_index) vid: u32) -> VOut {
     var out: VOut;
-    let pi = vid / 6u;
+    let slot = vid / 6u;
     let corner = vid % 6u;
+    if (slot >= arrayLength(&pt_alive)) {
+        out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        out.color = vec4<f32>(0.0);
+        return out;
+    }
+    // GPU-compacted alive list: only slots the compaction pass appended are ever submitted by
+    // the indirect draw (vertex_count = alive_count * 6), so dead particles are not drawn.
+    let pi = pt_alive[slot];
     if (pi >= arrayLength(&pt_particles)) {
         out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
         out.color = vec4<f32>(0.0);
         return out;
     }
     let p = pt_particles[pi];
-    if ((p.state_meta.x & 1u) == 0u) {
-        out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
-        out.color = vec4<f32>(0.0);
-        return out;
-    }
-    let radius = max(clamp(p.color_size.w, 0.05, 1.5), 0.18);
+    let radius = clamp(p.color_size.w, 0.001, 1.5);
     var sx = -1.0;
     var sy = -1.0;
     if (corner == 1u) {
@@ -2497,17 +2505,21 @@ fn vs_particle_hdr(@builtin(vertex_index) vid: u32) -> VOut {
 @vertex
 fn vs_particle_ribbon_hdr(@builtin(vertex_index) vid: u32) -> VOut {
     var out: VOut;
-    if (vid >= arrayLength(&pt_ribbons)) {
+    let verts_per_particle = max(u_pcam.params.x, 1u);
+    let slot = vid / verts_per_particle;
+    if (slot >= arrayLength(&pt_trail_alive)) {
         out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
         out.color = vec4<f32>(0.0);
         return out;
     }
-    let tv = pt_ribbons[vid];
-    if (tv.color.a <= 1e-5) {
+    let pi = pt_trail_alive[slot];
+    let vertex = pi * verts_per_particle + (vid % verts_per_particle);
+    if (vertex >= arrayLength(&pt_ribbons)) {
         out.clip_pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
         out.color = vec4<f32>(0.0);
         return out;
     }
+    let tv = pt_ribbons[vertex];
     out.clip_pos = u_pcam.view_proj * vec4<f32>(tv.position_u.xyz, 1.0);
     out.color = tv.color;
     return out;
@@ -3083,6 +3095,28 @@ impl UnifiedSceneRenderer {
             .map(AdvancedParticlesGpuRunner::residency_metrics)
     }
 
+    /// Cumulative alive-compaction / indirect-argument counters of the cached particle runner.
+    #[must_use]
+    pub fn particle_compaction_metrics(&self) -> Option<ParticleCompactionMetrics> {
+        self.gpu
+            .particles_runner
+            .as_ref()
+            .map(AdvancedParticlesGpuRunner::compaction_metrics)
+    }
+
+    /// Verification-only readback of the GPU alive compaction (indirect argument blocks +
+    /// compacted alive / trail index lists). Maps a staging buffer; the steady-state frame path
+    /// never calls this.
+    pub fn particle_compaction_readback(
+        &mut self,
+        render_device: Option<&WgpuRenderDevice>,
+    ) -> Option<Result<ParticleCompactionReadback, RenderHardwareError>> {
+        let render_device = render_device?;
+        let (device, queue) = (render_device.device()?, render_device.queue()?);
+        let runner = self.gpu.particles_runner.as_mut()?;
+        Some(runner.read_compaction_state(device, queue))
+    }
+
     /// Borrow the GPU-resident cache holding G-buffer, depth, motion, and linear-HDR handles.
     #[inline]
     #[must_use]
@@ -3184,6 +3218,36 @@ impl UnifiedSceneRenderer {
             input,
             None,
             UnifiedReadbackMode::ZeroCopyGpuOnly,
+            Some(&mut profile),
+        )?;
+        let (commands, gpu_timeline_span_ms) = profile.resolve(device, queue)?;
+        Ok(UnifiedGpuProfileFrame {
+            frame,
+            commands,
+            gpu_timeline_span_ms,
+        })
+    }
+
+    /// Hardware-counter profile of the **offline capture** path (`BlockingCapture`): unlike
+    /// [`Self::profile_frame`] this records the blocking surface-overlay encoder (compiled
+    /// `.gdshader` + indirect particle/ribbon draws) and returns the captured pixels as well.
+    /// Timestamp queries are resolved after the frame; the per-frame readback is explicit.
+    pub fn profile_frame_blocking_capture(
+        &mut self,
+        render_device: &WgpuRenderDevice,
+        input: &UnifiedRenderFrameInput,
+    ) -> Result<UnifiedGpuProfileFrame, RenderHardwareError> {
+        let (Some(device), Some(queue)) = (render_device.device(), render_device.queue()) else {
+            return Err(RenderHardwareError::Execution(
+                "GPU profile requires hardware rendering".into(),
+            ));
+        };
+        let mut profile = UnifiedEncoderTimestamps::new(device)?;
+        let frame = self.render_frame_inner(
+            Some(render_device),
+            input,
+            None,
+            UnifiedReadbackMode::BlockingCapture,
             Some(&mut profile),
         )?;
         let (commands, gpu_timeline_span_ms) = profile.resolve(device, queue)?;
@@ -4963,6 +5027,16 @@ impl UnifiedSceneRenderer {
                     view_proj: active_vp.to_cols_array_2d(),
                     cam_right: [cam_right.x, cam_right.y, cam_right.z, 0.0],
                     cam_up: [cam_up.x, cam_up.y, cam_up.z, 0.0],
+                    params: [
+                        if gpu_particle_count > 0 {
+                            gpu_ribbon_vcount / gpu_particle_count
+                        } else {
+                            0
+                        },
+                        0,
+                        0,
+                        0,
+                    ],
                 };
                 self.gpu.pool.write_pod(
                     device,
@@ -4978,6 +5052,8 @@ impl UnifiedSceneRenderer {
                     .expect("particles_runner");
                 let pt_p = runner.particle_buffer().expect("pt_p");
                 let pt_ribbon = runner.ribbon_buffer().expect("pt_ribbon");
+                let pt_alive = runner.alive_index_buffer().expect("pt_alive");
+                let pt_trail_alive = runner.trail_index_buffer().expect("pt_trail_alive");
                 let pt_gen = self.gpu.pool.generation_hash(
                     &["u_part_cam"],
                     &[],
@@ -4985,6 +5061,8 @@ impl UnifiedSceneRenderer {
                         runner.metrics().buffers_created,
                         pt_p.size(),
                         pt_ribbon.size(),
+                        pt_alive.size(),
+                        pt_trail_alive.size(),
                     ],
                 );
                 let _ = self
@@ -5006,6 +5084,14 @@ impl UnifiedSceneRenderer {
                                 wgpu::BindGroupEntry {
                                     binding: 2,
                                     resource: pt_ribbon.as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 3,
+                                    resource: pt_alive.as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 4,
+                                    resource: pt_trail_alive.as_entire_binding(),
                                 },
                             ],
                         })
@@ -5065,18 +5151,32 @@ impl UnifiedSceneRenderer {
                     gdshader_draws_executed += 1;
                 }
                 if gpu_particle_count > 0 {
+                    let pt_runner = self
+                        .gpu
+                        .particles_runner
+                        .as_ref()
+                        .expect("particles_runner");
                     rpass.set_pipeline(&pipes.particle_hdr_pipeline);
                     rpass.set_bind_group(0, self.gpu.pool.bind_group("bg_particle"), &[]);
-                    rpass.draw(0..(gpu_particle_count * 6), 0..1);
+                    // GPU-driven indirect draw: the vertex count is the compacted alive count
+                    // (alive_count * 6) produced by `cs_compact_alive`; the CPU never reads it.
+                    rpass.draw_indirect(pt_runner.particle_indirect_buffer().expect("pt_args"), 0);
                     telemetry.draw_calls += 1;
-                    telemetry.triangles += gpu_particle_count * 2;
                 }
                 if gpu_ribbon_vcount > 0 {
+                    let pt_runner = self
+                        .gpu
+                        .particles_runner
+                        .as_ref()
+                        .expect("particles_runner");
                     rpass.set_pipeline(&pipes.particle_ribbon_hdr_pipeline);
                     rpass.set_bind_group(0, self.gpu.pool.bind_group("bg_particle"), &[]);
-                    rpass.draw(0..gpu_ribbon_vcount, 0..1);
+                    // Same for ribbon triangles: vertex count = trail_count * sections * 6.
+                    rpass.draw_indirect(
+                        pt_runner.ribbon_indirect_buffer().expect("pt_ribbon_args"),
+                        0,
+                    );
                     telemetry.draw_calls += 1;
-                    telemetry.triangles += gpu_ribbon_vcount / 3;
                 }
             }
 
@@ -6638,6 +6738,8 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
             bgl_buffer(0, vs, u_ty),
             bgl_buffer(1, vs, s_ro),
             bgl_buffer(2, vs, s_ro),
+            bgl_buffer(3, vs, s_ro),
+            bgl_buffer(4, vs, s_ro),
         ],
     );
     let rays_pack_bgl = create_compute_bgl(
@@ -9029,5 +9131,163 @@ void fragment() {
             lit_m3[0] > shad_m3[0] * 1.5 && lit_m3[0] > 0.2,
             "WgpuRenderDevice M3 lit={lit_m3:?} vs shad={shad_m3:?}"
         );
+    }
+
+    #[test]
+    fn unified_particles_indirect_alive_compaction_and_dead_control_metal() {
+        let device = WgpuRenderDevice::new_or_fallback();
+        let (Some(d), Some(q)) = (device.device(), device.queue()) else {
+            return;
+        };
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.55, 3.6), 45.0, 1.0);
+        cam.look_at(Vec3::new(0.0, 0.2, 0.0), Vec3::Y);
+
+        let mut off_input = UnifiedRenderFrameInput::new(64, 64, cam);
+        off_input.config = minimal_dark_config();
+        let mut renderer = UnifiedSceneRenderer::new(Some(&device));
+        let off = renderer
+            .render_frame(Some(&device), &off_input)
+            .expect("particle-off frame");
+
+        // 8 slots: 3 short-lived alive, 3 long-lived alive, 1 dead slot, 1 age-expired slot.
+        let mut particles = Vec::with_capacity(8);
+        for i in 0..8u32 {
+            let mut p = AdvancedGpuParticle::new(
+                Vec3::new(
+                    -0.45 + 0.3 * (i % 3) as f32,
+                    1.1 + 0.15 * (i / 3) as f32,
+                    0.0,
+                ),
+                Vec3::ZERO,
+                if i < 3 { 0.05 } else { 10.0 },
+                [2.0, 1.2, 0.3],
+                0.05,
+                500 + i,
+                i % 2 == 0,
+            );
+            if i == 6 {
+                p = AdvancedGpuParticle::dead();
+            }
+            if i == 7 {
+                p.pos_age[3] = 5.0;
+            }
+            particles.push(p);
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 4);
+        sim.dt = 1.0 / 60.0;
+        sim.gravity = Vec3::ZERO;
+        sim.resident_state = true;
+        sim.ribbon_mesh.sections = 1;
+        let mut on_input = UnifiedRenderFrameInput::new(64, 64, cam);
+        on_input.config = minimal_dark_config();
+        on_input.particles = Some(sim.clone());
+
+        let on = renderer
+            .render_frame(Some(&device), &on_input)
+            .expect("particle-on frame");
+        let rb = renderer
+            .particle_compaction_readback(Some(&device))
+            .expect("particle runner present")
+            .expect("compaction readback");
+        assert!(rb.args_consistent());
+        assert_eq!(rb.alive_count(), 6, "2 of 8 slots are not alive");
+        assert_eq!(rb.billboard_args, [6 * 6, 1, 0, 0]);
+        assert_eq!(rb.trail_count(), 3, "even alive indices emit trails");
+        assert_eq!(rb.ribbon_args, [3 * 6, 1, 0, 0]);
+        assert!(rb.alive_indices.iter().all(|&i| i < 8));
+
+        let changed = off
+            .hdr_rgba32f
+            .chunks_exact(4)
+            .zip(on.hdr_rgba32f.chunks_exact(4))
+            .filter(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 1e-5))
+            .count() as u64;
+        assert!(
+            changed > 0,
+            "the compacted indirect particle draw must produce visible pixels"
+        );
+        assert_eq!(
+            renderer
+                .particle_residency_metrics()
+                .expect("residency metrics")
+                .particle_state_uploads,
+            1
+        );
+
+        // Three more resident frames: the short-lived group expires -> GPU-counted alive set
+        // shrinks; no GPU allocation in the steady state.
+        let alloc_before = renderer.gpu_alloc_metrics();
+        let mut after = on;
+        for _ in 0..3 {
+            after = renderer
+                .render_frame(Some(&device), &on_input)
+                .expect("resident particle frame");
+        }
+        let rb2 = renderer
+            .particle_compaction_readback(Some(&device))
+            .expect("particle runner present")
+            .expect("compaction readback");
+        assert!(
+            rb2.alive_count() < rb.alive_count(),
+            "alive count must evolve on GPU: {} -> {}",
+            rb.alive_count(),
+            rb2.alive_count()
+        );
+        assert!(rb2.args_consistent());
+        assert_eq!(rb2.billboard_args[0], rb2.alive_count() * 6);
+        assert_ne!(after.rgba8, off.rgba8);
+        let alloc_delta = renderer.gpu_alloc_metrics().delta_since(alloc_before);
+        assert_eq!(
+            (
+                alloc_delta.buffers_created,
+                alloc_delta.textures_created,
+                alloc_delta.bind_groups_created,
+                alloc_delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "steady-state resident particle frames must allocate nothing: {alloc_delta:?}"
+        );
+        let resi = renderer
+            .particle_residency_metrics()
+            .expect("residency metrics");
+        assert_eq!(resi.particle_state_uploads, 1);
+        assert_eq!(resi.trail_ring_uploads, 1);
+        assert_eq!(resi.counter_resets, 1);
+        assert_eq!(resi.resident_seeds, 1);
+        assert_eq!(resi.resident_steps, 4);
+        let cm = renderer
+            .particle_compaction_metrics()
+            .expect("compaction metrics");
+        assert_eq!(cm.indirect_arg_cpu_uploads, 0);
+        assert_eq!(cm.alive_compaction_dispatches, 4);
+        assert_eq!(cm.indirect_arg_reset_dispatches, 4);
+
+        // All-dead seed on a fresh renderer: both indirect args have vertex_count 0, so
+        // draw_indirect submits no vertices at all and the frame must equal the off frame.
+        let mut dead_sim = sim.clone();
+        for p in &mut dead_sim.particles {
+            *p = AdvancedGpuParticle::dead();
+        }
+        let mut dead_input = UnifiedRenderFrameInput::new(64, 64, cam);
+        dead_input.config = minimal_dark_config();
+        dead_input.particles = Some(dead_sim);
+        let mut renderer_dead = UnifiedSceneRenderer::new(Some(&device));
+        let dead = renderer_dead
+            .render_frame(Some(&device), &dead_input)
+            .expect("all-dead frame");
+        let rbd = renderer_dead
+            .particle_compaction_readback(Some(&device))
+            .expect("particle runner present")
+            .expect("compaction readback");
+        assert_eq!(rbd.alive_count(), 0);
+        assert_eq!(rbd.billboard_args, [0, 1, 0, 0]);
+        assert_eq!(rbd.ribbon_args, [0, 1, 0, 0]);
+        assert!(rbd.args_consistent());
+        assert_eq!(
+            dead.hdr_rgba32f, off.hdr_rgba32f,
+            "zero alive count must draw nothing (dead-only on == off)"
+        );
+        assert_eq!(dead.rgba8, off.rgba8);
+        let _ = (d, q);
     }
 }

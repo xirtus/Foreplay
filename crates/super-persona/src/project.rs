@@ -13,7 +13,6 @@ use foreplay_persona::dna_v28::{
 };
 use foreplay_persona::dna_v28_eval::{DnaV28Capabilities, DnaV28ControlLayout, DnaV28Evaluator};
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
-use foreplay_persona::provider_jobs::ProviderJobLedger;
 use foreplay_persona::mhpkg::{
     MhpkgArchiveIndex, MhpkgDnaStream, MhpkgError, MhpkgInspection, inspect_mhpkg,
 };
@@ -21,6 +20,7 @@ use foreplay_persona::mhpkg_look::{LookImportReport, MhpkgLookError, MhpkgLookSp
 use foreplay_persona::mhpkg_plan::{
     MhpkgCharacterPlan, MhpkgDnaAssetPlan, MhpkgIdentityResolution,
 };
+use foreplay_persona::provider_jobs::ProviderJobLedger;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -587,7 +587,10 @@ pub(crate) fn unresolved_look_texture_warnings(
     plan: &MhpkgCharacterPlan,
     look: &MhpkgLookSpec,
 ) -> Vec<String> {
-    let overrides = &look.skin_settings.texture_material_overrides.texture_overrides;
+    let overrides = &look
+        .skin_settings
+        .texture_material_overrides
+        .texture_overrides;
     let mut warnings = Vec::new();
     for (side, entries) in [("face", &overrides.face), ("body", &overrides.body)] {
         for (slot, path) in entries {

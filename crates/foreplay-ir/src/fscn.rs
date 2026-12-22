@@ -28,17 +28,40 @@ pub enum FscnParseError {
 pub fn serialize_ir_value(val: &IrValue) -> String {
     match val {
         IrValue::Nil => "nil".to_string(),
-        IrValue::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+        IrValue::Bool(b) => {
+            if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
         IrValue::I64(n) => format!("{n}"),
         IrValue::F64(f) => format_f64(*f),
         IrValue::String(s) => format!("\"{}\"", escape_str(s)),
         IrValue::Vec2([x, y]) => format!("Vec2({}, {})", format_f32(*x), format_f32(*y)),
-        IrValue::Vec3([x, y, z]) => format!("Vec3({}, {}, {})", format_f32(*x), format_f32(*y), format_f32(*z)),
+        IrValue::Vec3([x, y, z]) => format!(
+            "Vec3({}, {}, {})",
+            format_f32(*x),
+            format_f32(*y),
+            format_f32(*z)
+        ),
         IrValue::Quat([x, y, z, w]) => {
-            format!("Quat({}, {}, {}, {})", format_f32(*x), format_f32(*y), format_f32(*z), format_f32(*w))
+            format!(
+                "Quat({}, {}, {}, {})",
+                format_f32(*x),
+                format_f32(*y),
+                format_f32(*z),
+                format_f32(*w)
+            )
         }
         IrValue::Color([r, g, b, a]) => {
-            format!("Color({}, {}, {}, {})", format_f32(*r), format_f32(*g), format_f32(*b), format_f32(*a))
+            format!(
+                "Color({}, {}, {}, {})",
+                format_f32(*r),
+                format_f32(*g),
+                format_f32(*b),
+                format_f32(*a)
+            )
         }
         IrValue::NodePath(s) => format!("NodePath(\"{}\")", escape_str(s)),
         IrValue::ResourcePath(s) => format!("ResourcePath(\"{}\")", escape_str(s)),
@@ -72,7 +95,11 @@ pub fn format_f64(v: f64) -> String {
     if v.is_nan() {
         "nan".to_string()
     } else if v.is_infinite() {
-        if v > 0.0 { "inf".to_string() } else { "-inf".to_string() }
+        if v > 0.0 {
+            "inf".to_string()
+        } else {
+            "-inf".to_string()
+        }
     } else {
         let s = format!("{v}");
         if !s.contains('.') && !s.contains('e') && !s.contains('E') {
@@ -88,7 +115,11 @@ pub fn format_f32(v: f32) -> String {
     if v.is_nan() {
         "nan".to_string()
     } else if v.is_infinite() {
-        if v > 0.0 { "inf".to_string() } else { "-inf".to_string() }
+        if v > 0.0 {
+            "inf".to_string()
+        } else {
+            "-inf".to_string()
+        }
     } else {
         let s = format!("{v}");
         if !s.contains('.') && !s.contains('e') && !s.contains('E') {
@@ -128,7 +159,11 @@ pub fn unescape_str(s: &str) -> Result<String, FscnParseError> {
                 Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
                 Some(other) => out.push(other),
-                None => return Err(FscnParseError::InvalidValue("unclosed escape sequence".into())),
+                None => {
+                    return Err(FscnParseError::InvalidValue(
+                        "unclosed escape sequence".into(),
+                    ));
+                }
             }
         } else {
             out.push(c);
@@ -266,7 +301,11 @@ fn parse_ir_value_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError
     }
     if cur.consume_tag("Vec3") {
         let nums = parse_parenthesized_floats(cur, 3)?;
-        return Ok(IrValue::Vec3([nums[0] as f32, nums[1] as f32, nums[2] as f32]));
+        return Ok(IrValue::Vec3([
+            nums[0] as f32,
+            nums[1] as f32,
+            nums[2] as f32,
+        ]));
     }
     if cur.consume_tag("Quat") {
         let nums = parse_parenthesized_floats(cur, 4)?;
@@ -289,26 +328,34 @@ fn parse_ir_value_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError
     if cur.consume_tag("NodePath") {
         cur.skip_whitespace();
         if cur.next() != Some('(') {
-            return Err(FscnParseError::InvalidValue("expected '(' after NodePath".into()));
+            return Err(FscnParseError::InvalidValue(
+                "expected '(' after NodePath".into(),
+            ));
         }
         cur.skip_whitespace();
         let s = parse_quoted_string_cursor(cur)?;
         cur.skip_whitespace();
         if cur.next() != Some(')') {
-            return Err(FscnParseError::InvalidValue("expected ')' after NodePath".into()));
+            return Err(FscnParseError::InvalidValue(
+                "expected ')' after NodePath".into(),
+            ));
         }
         return Ok(IrValue::NodePath(s));
     }
     if cur.consume_tag("ResourcePath") {
         cur.skip_whitespace();
         if cur.next() != Some('(') {
-            return Err(FscnParseError::InvalidValue("expected '(' after ResourcePath".into()));
+            return Err(FscnParseError::InvalidValue(
+                "expected '(' after ResourcePath".into(),
+            ));
         }
         cur.skip_whitespace();
         let s = parse_quoted_string_cursor(cur)?;
         cur.skip_whitespace();
         if cur.next() != Some(')') {
-            return Err(FscnParseError::InvalidValue("expected ')' after ResourcePath".into()));
+            return Err(FscnParseError::InvalidValue(
+                "expected ')' after ResourcePath".into(),
+            ));
         }
         return Ok(IrValue::ResourcePath(s));
     }
@@ -325,7 +372,9 @@ fn parse_ir_value_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError
                 cur.next();
                 cur.skip_whitespace();
             } else if cur.peek() != Some(']') {
-                return Err(FscnParseError::InvalidValue("expected ',' or ']' in array".into()));
+                return Err(FscnParseError::InvalidValue(
+                    "expected ',' or ']' in array".into(),
+                ));
             }
         }
         if cur.next() != Some(']') {
@@ -358,7 +407,9 @@ fn parse_ir_value_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError
             };
             cur.skip_whitespace();
             if cur.next() != Some(':') {
-                return Err(FscnParseError::InvalidValue("expected ':' after map key".into()));
+                return Err(FscnParseError::InvalidValue(
+                    "expected ':' after map key".into(),
+                ));
             }
             let val = parse_ir_value_cursor(cur)?;
             map.insert(key, val);
@@ -367,7 +418,9 @@ fn parse_ir_value_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError
                 cur.next();
                 cur.skip_whitespace();
             } else if cur.peek() != Some('}') {
-                return Err(FscnParseError::InvalidValue("expected ',' or '}' in map".into()));
+                return Err(FscnParseError::InvalidValue(
+                    "expected ',' or '}' in map".into(),
+                ));
             }
         }
         if cur.next() != Some('}') {
@@ -393,7 +446,9 @@ fn parse_quoted_string_cursor(cur: &mut Cursor<'_>) -> Result<String, FscnParseE
             if let Some(escaped) = cur.next() {
                 raw.push(escaped);
             } else {
-                return Err(FscnParseError::UnexpectedEof("unclosed escape in string".into()));
+                return Err(FscnParseError::UnexpectedEof(
+                    "unclosed escape in string".into(),
+                ));
             }
         } else if c == '"' {
             closed = true;
@@ -403,12 +458,17 @@ fn parse_quoted_string_cursor(cur: &mut Cursor<'_>) -> Result<String, FscnParseE
         }
     }
     if !closed {
-        return Err(FscnParseError::UnexpectedEof("unclosed string literal".into()));
+        return Err(FscnParseError::UnexpectedEof(
+            "unclosed string literal".into(),
+        ));
     }
     unescape_str(&raw)
 }
 
-fn parse_parenthesized_floats(cur: &mut Cursor<'_>, count: usize) -> Result<Vec<f64>, FscnParseError> {
+fn parse_parenthesized_floats(
+    cur: &mut Cursor<'_>,
+    count: usize,
+) -> Result<Vec<f64>, FscnParseError> {
     cur.skip_whitespace();
     if cur.next() != Some('(') {
         return Err(FscnParseError::InvalidValue("expected '('".into()));
@@ -420,12 +480,16 @@ fn parse_parenthesized_floats(cur: &mut Cursor<'_>, count: usize) -> Result<Vec<
         nums.push(val);
         cur.skip_whitespace();
         if i + 1 < count && cur.next() != Some(',') {
-            return Err(FscnParseError::InvalidValue("expected ',' separating floats".into()));
+            return Err(FscnParseError::InvalidValue(
+                "expected ',' separating floats".into(),
+            ));
         }
     }
     cur.skip_whitespace();
     if cur.next() != Some(')') {
-        return Err(FscnParseError::InvalidValue("expected ')' closing vector".into()));
+        return Err(FscnParseError::InvalidValue(
+            "expected ')' closing vector".into(),
+        ));
     }
     Ok(nums)
 }
@@ -508,9 +572,9 @@ fn parse_number_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError> 
     }
 
     if is_float {
-        let val = num_str
-            .parse::<f64>()
-            .map_err(|e| FscnParseError::InvalidValue(format!("failed to parse float '{num_str}': {e}")))?;
+        let val = num_str.parse::<f64>().map_err(|e| {
+            FscnParseError::InvalidValue(format!("failed to parse float '{num_str}': {e}"))
+        })?;
         Ok(IrValue::F64(val))
     } else {
         match num_str.parse::<i64>() {
@@ -518,7 +582,9 @@ fn parse_number_cursor(cur: &mut Cursor<'_>) -> Result<IrValue, FscnParseError> 
             Err(_) => {
                 // If exceeds i64, fall back to f64
                 let val = num_str.parse::<f64>().map_err(|e| {
-                    FscnParseError::InvalidValue(format!("failed to parse integer '{num_str}': {e}"))
+                    FscnParseError::InvalidValue(format!(
+                        "failed to parse integer '{num_str}': {e}"
+                    ))
                 })?;
                 Ok(IrValue::F64(val))
             }
@@ -609,7 +675,7 @@ fn parse_groups(s: &str) -> Result<Vec<String>, FscnParseError> {
                     other => {
                         return Err(FscnParseError::InvalidAttribute(format!(
                             "expected string in groups array, found {other:?}"
-                        )))
+                        )));
                     }
                 }
             }
@@ -655,45 +721,58 @@ pub fn parse_fscn(input: &str) -> Result<IrScene, FscnParseError> {
             match tag {
                 "foreplay_scene" => {
                     header_seen = true;
-                    let attrs = parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: format!("invalid foreplay_scene header: {e}"),
-                    })?;
+                    let attrs =
+                        parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: format!("invalid foreplay_scene header: {e}"),
+                        })?;
                     if let Some(name) = attrs.get("name") {
                         scene.name = name.clone();
                     }
                 }
                 "feel_spec" => {
-                    let attrs = parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: format!("invalid feel_spec section: {e}"),
-                    })?;
-                    let key = attrs.get("key").ok_or_else(|| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: "missing 'key' in feel_spec".into(),
-                    })?;
-                    let val_str = attrs.get("value").ok_or_else(|| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: "missing 'value' in feel_spec".into(),
-                    })?;
-                    let val = val_str.parse::<f64>().map_err(|e| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: format!("invalid float in feel_spec value '{val_str}': {e}"),
-                    })?;
+                    let attrs =
+                        parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: format!("invalid feel_spec section: {e}"),
+                        })?;
+                    let key = attrs
+                        .get("key")
+                        .ok_or_else(|| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: "missing 'key' in feel_spec".into(),
+                        })?;
+                    let val_str =
+                        attrs
+                            .get("value")
+                            .ok_or_else(|| FscnParseError::SyntaxError {
+                                line: line_num,
+                                message: "missing 'value' in feel_spec".into(),
+                            })?;
+                    let val = val_str
+                        .parse::<f64>()
+                        .map_err(|e| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: format!("invalid float in feel_spec value '{val_str}': {e}"),
+                        })?;
                     scene.feel_overrides.insert(key.clone(), val);
                 }
                 "node" => {
-                    let attrs = parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: format!("invalid node section: {e}"),
-                    })?;
+                    let attrs =
+                        parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: format!("invalid node section: {e}"),
+                        })?;
                     let id_str = attrs.get("id").ok_or_else(|| FscnParseError::SyntaxError {
                         line: line_num,
                         message: "missing 'id' attribute in node".into(),
                     })?;
                     let id = parse_node_id(id_str)?;
                     let name = attrs.get("name").cloned().unwrap_or_default();
-                    let class_name = attrs.get("type").cloned().unwrap_or_else(|| "Node".to_string());
+                    let class_name = attrs
+                        .get("type")
+                        .cloned()
+                        .unwrap_or_else(|| "Node".to_string());
                     let parent = if let Some(p_str) = attrs.get("parent") {
                         Some(parse_node_id(p_str)?)
                     } else {
@@ -720,26 +799,36 @@ pub fn parse_fscn(input: &str) -> Result<IrScene, FscnParseError> {
                     });
                 }
                 "connection" => {
-                    let attrs = parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: format!("invalid connection section: {e}"),
-                    })?;
-                    let signal_name = attrs.get("signal").ok_or_else(|| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: "missing 'signal' in connection".into(),
-                    })?;
-                    let from_str = attrs.get("from").ok_or_else(|| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: "missing 'from' in connection".into(),
-                    })?;
+                    let attrs =
+                        parse_attributes(rest).map_err(|e| FscnParseError::SyntaxError {
+                            line: line_num,
+                            message: format!("invalid connection section: {e}"),
+                        })?;
+                    let signal_name =
+                        attrs
+                            .get("signal")
+                            .ok_or_else(|| FscnParseError::SyntaxError {
+                                line: line_num,
+                                message: "missing 'signal' in connection".into(),
+                            })?;
+                    let from_str =
+                        attrs
+                            .get("from")
+                            .ok_or_else(|| FscnParseError::SyntaxError {
+                                line: line_num,
+                                message: "missing 'from' in connection".into(),
+                            })?;
                     let to_str = attrs.get("to").ok_or_else(|| FscnParseError::SyntaxError {
                         line: line_num,
                         message: "missing 'to' in connection".into(),
                     })?;
-                    let method_name = attrs.get("method").ok_or_else(|| FscnParseError::SyntaxError {
-                        line: line_num,
-                        message: "missing 'method' in connection".into(),
-                    })?;
+                    let method_name =
+                        attrs
+                            .get("method")
+                            .ok_or_else(|| FscnParseError::SyntaxError {
+                                line: line_num,
+                                message: "missing 'method' in connection".into(),
+                            })?;
 
                     scene.connections.push(SignalConnection {
                         from_node: parse_node_id(from_str)?,
@@ -759,10 +848,11 @@ pub fn parse_fscn(input: &str) -> Result<IrScene, FscnParseError> {
             // Property line: key = value
             if let Some((k_part, v_part)) = line.split_once('=') {
                 let key = k_part.trim().to_string();
-                let val = parse_ir_value(v_part.trim()).map_err(|e| FscnParseError::SyntaxError {
-                    line: line_num,
-                    message: format!("error parsing property '{key}': {e}"),
-                })?;
+                let val =
+                    parse_ir_value(v_part.trim()).map_err(|e| FscnParseError::SyntaxError {
+                        line: line_num,
+                        message: format!("error parsing property '{key}': {e}"),
+                    })?;
                 node.properties.insert(key, val);
             } else {
                 return Err(FscnParseError::SyntaxError {

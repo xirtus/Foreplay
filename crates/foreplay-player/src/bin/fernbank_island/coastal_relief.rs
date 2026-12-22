@@ -26,21 +26,24 @@ const HEIGHT: u32 = 161;
 pub(super) fn prepare(base: IslandWorld) -> Result<(IslandWorld, TerrainRecipeBinding), String> {
     let source = sample_source_tile(&base, WIDTH, HEIGHT, ORIGIN, PITCH_M);
     let max = ORIGIN + Vec2::new((WIDTH - 1) as f32, (HEIGHT - 1) as f32) * PITCH_M;
-    let mut features = vec![TerrainFeature::WeatheredHillside {
-        id: "south-coast-weathering".into(),
-        channel_depth_m: 0.9,
-        channel_area_m2: 58.0,
-        terrace_rise_m: 2.75,
-        terrace_strength: 0.46,
-        rock_relief_m: 0.34,
-        drainage_probes_xz_m: vec![],
-    }, TerrainFeature::NaturalizedGround {
-        id: "coastal-meadow".into(),
-        profile: GroundProfile::Meadow,
-        strength: 0.85,
-        wind_direction_deg: 0.0,
-        drainage_probes_xz_m: vec![],
-    }];
+    let mut features = vec![
+        TerrainFeature::WeatheredHillside {
+            id: "south-coast-weathering".into(),
+            channel_depth_m: 0.9,
+            channel_area_m2: 58.0,
+            terrace_rise_m: 2.75,
+            terrace_strength: 0.46,
+            rock_relief_m: 0.34,
+            drainage_probes_xz_m: vec![],
+        },
+        TerrainFeature::NaturalizedGround {
+            id: "coastal-meadow".into(),
+            profile: GroundProfile::Meadow,
+            strength: 0.85,
+            wind_direction_deg: 0.0,
+            drainage_probes_xz_m: vec![],
+        },
+    ];
     let mut preserve = |id: &str, points: &[Vec3], radius_m: f32| {
         let mut group = Vec::new();
         let mut run = 0;

@@ -33,7 +33,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec3};
-use wgpu::util::DeviceExt;
 use flip_rs::{DEFAULT_PPD, HdrOptions, RgbImage, Tonemapper, hdr_flip, ldr_flip};
 use foreplay_core::causal_field::{
     CausalClusterBinding16, ClusterProjectionDelta, FieldCellCoord, ResponseCardId, ResponseEnv,
@@ -75,7 +74,9 @@ use foreplay_render::rays_house::scene_contract::{
     GPU_INSTANCE_MOVING_CASTER, GpuMaterialDesc, GpuSceneContract, GpuTransform3x4,
     HeterogeneousLeafKind, INVALID_LIGHT_SLOT, LightId, LightRemap, TetRestPoseTransform,
 };
-use foreplay_render::rays_house::{DenoiserGuideAux, RayBackendKind, RaysHouseLight, RaysHouseSurface};
+use foreplay_render::rays_house::{
+    DenoiserGuideAux, RayBackendKind, RaysHouseLight, RaysHouseSurface,
+};
 use foreplay_render::sexos_gpu::Cwbvh8;
 use foreplay_render::unified_pipeline::{
     UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
@@ -90,6 +91,7 @@ use foreplay_render::{
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
+use wgpu::util::DeviceExt;
 
 use crate::VerificationReceipt;
 
@@ -178,7 +180,9 @@ impl RaysHouseCompetitiveScorecard {
     #[must_use]
     pub fn to_markdown_table(&self) -> String {
         let mut out = String::with_capacity(1024);
-        out.push_str("| Feature | Baseline | Baseline Metric | Candidate Metric | Delta / Gain | Status |\n");
+        out.push_str(
+            "| Feature | Baseline | Baseline Metric | Candidate Metric | Delta / Gain | Status |\n",
+        );
         out.push_str("| :--- | :--- | :--- | :--- | :--- | :---: |\n");
         for row in &self.feature_ab_rows {
             let status = if row.passed { "PASS" } else { "FAIL" };
@@ -285,13 +289,15 @@ fn op_strategy() -> impl Strategy<Value = ContractOp> {
             -20.0f32..20.0,
             prop_oneof![Just(0u32), Just(GPU_INSTANCE_MOVING_CASTER)],
         )
-            .prop_map(|(slot_hint, tx, ty, tz, flags)| ContractOp::UpsertInstance {
-                slot_hint,
-                tx,
-                ty,
-                tz,
-                flags,
-            }),
+            .prop_map(
+                |(slot_hint, tx, ty, tz, flags)| ContractOp::UpsertInstance {
+                    slot_hint,
+                    tx,
+                    ty,
+                    tz,
+                    flags,
+                }
+            ),
         (0usize..16, -30.0f32..30.0, -30.0f32..30.0, -30.0f32..30.0).prop_map(
             |(slot_hint, tx, ty, tz)| ContractOp::MoveInstance {
                 slot_hint,
@@ -327,7 +333,11 @@ fn op_strategy() -> impl Strategy<Value = ContractOp> {
     ]
 }
 
-fn verify_light_remap_bijection(remap: &LightRemap, prev_ids: &[LightId], curr_ids: &[LightId]) -> Result<(), TestCaseError> {
+fn verify_light_remap_bijection(
+    remap: &LightRemap,
+    prev_ids: &[LightId],
+    curr_ids: &[LightId],
+) -> Result<(), TestCaseError> {
     prop_assert_eq!(&remap.prev_ids, prev_ids);
     prop_assert_eq!(&remap.curr_ids, curr_ids);
     prop_assert_eq!(remap.translate_light_index.len(), prev_ids.len());
@@ -350,7 +360,10 @@ fn verify_light_remap_bijection(remap: &LightRemap, prev_ids: &[LightId], curr_i
         match curr_set.get(&pid) {
             Some(&expected_c) => {
                 prop_assert_eq!(translated, Some(expected_c));
-                prop_assert_eq!(remap.previous_slot_for_current(expected_c), Some(p_slot as u32));
+                prop_assert_eq!(
+                    remap.previous_slot_for_current(expected_c),
+                    Some(p_slot as u32)
+                );
                 prop_assert!(
                     seen_curr_targets.insert(expected_c),
                     "LightRemap surviving target slot {} collided!",
@@ -429,7 +442,10 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                             ));
                             prop_assert!(inserted);
                             let after = contract.versions();
-                            prop_assert_eq!(after.structure_version.0, before.structure_version.0 + 1);
+                            prop_assert_eq!(
+                                after.structure_version.0,
+                                before.structure_version.0 + 1
+                            );
                             prop_assert_eq!(after.transform_version, before.transform_version);
                             prop_assert!(after.needs_structure_rebuild(before));
                             mesh_ids.push(id);
@@ -455,7 +471,10 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                             let id = contract.alloc_instance_id();
                             contract.upsert_instance(id, mesh_id, mat_id, l2w, flags);
                             let after = contract.versions();
-                            prop_assert_eq!(after.structure_version.0, before.structure_version.0 + 1);
+                            prop_assert_eq!(
+                                after.structure_version.0,
+                                before.structure_version.0 + 1
+                            );
                             prop_assert!(after.needs_structure_rebuild(before));
                             inst_ids.push(id);
                             expected_prev_l2w.insert(id, l2w);
@@ -475,7 +494,10 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                                     let moved = contract.set_instance_transform(id, new_m);
                                     prop_assert!(moved);
                                     let after = contract.versions();
-                                    prop_assert_eq!(after.structure_version, before.structure_version);
+                                    prop_assert_eq!(
+                                        after.structure_version,
+                                        before.structure_version
+                                    );
                                     prop_assert_eq!(
                                         after.transform_version.0,
                                         before.transform_version.0 + 1
@@ -529,7 +551,8 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                             pz,
                             power,
                         } => {
-                            let prev_ids: Vec<LightId> = contract.lights().keys().copied().collect();
+                            let prev_ids: Vec<LightId> =
+                                contract.lights().keys().copied().collect();
                             let lid = LightId(id_seed);
                             contract.upsert_light(ContractLightEntry {
                                 id: lid,
@@ -548,19 +571,30 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                             if !light_ids.contains(&lid) {
                                 light_ids.push(lid);
                             }
-                            let curr_ids: Vec<LightId> = contract.lights().keys().copied().collect();
-                            verify_light_remap_bijection(contract.light_remap(), &prev_ids, &curr_ids)?;
+                            let curr_ids: Vec<LightId> =
+                                contract.lights().keys().copied().collect();
+                            verify_light_remap_bijection(
+                                contract.light_remap(),
+                                &prev_ids,
+                                &curr_ids,
+                            )?;
                         }
                         ContractOp::RemoveLight(idx) => {
                             if !light_ids.is_empty() {
-                                let prev_ids: Vec<LightId> = contract.lights().keys().copied().collect();
+                                let prev_ids: Vec<LightId> =
+                                    contract.lights().keys().copied().collect();
                                 let lid = light_ids.remove(idx % light_ids.len());
                                 prop_assert!(contract.remove_light(lid));
                                 let after = contract.versions();
                                 prop_assert_eq!(after.structure_version, before.structure_version);
                                 prop_assert!(after.needs_light_rebuild(before));
-                                let curr_ids: Vec<LightId> = contract.lights().keys().copied().collect();
-                                verify_light_remap_bijection(contract.light_remap(), &prev_ids, &curr_ids)?;
+                                let curr_ids: Vec<LightId> =
+                                    contract.lights().keys().copied().collect();
+                                verify_light_remap_bijection(
+                                    contract.light_remap(),
+                                    &prev_ids,
+                                    &curr_ids,
+                                )?;
                             }
                         }
                         ContractOp::DeformTet(idx, sy) => {
@@ -854,7 +888,9 @@ pub fn verify_rays_house_proptest_invariants() -> VerificationReceipt {
                 || bias < 0.0
                 || scale + bias > 1.0 + 1e-5
             {
-                eprintln!("[rays_house_gate] ReflectanceTable16x16 entry {idx} violated energy conservation: scale={scale}, bias={bias}");
+                eprintln!(
+                    "[rays_house_gate] ReflectanceTable16x16 entry {idx} violated energy conservation: scale={scale}, bias={bias}"
+                );
                 invariants_held = false;
             }
         }
@@ -893,7 +929,11 @@ fn luma_rgba(px: [f32; 4]) -> f64 {
     0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])
 }
 
-fn rgba32f_to_flip_rgb_f32(pixels: &[[f32; 4]], width: u32, height: u32) -> Result<RgbImage<f32>, String> {
+fn rgba32f_to_flip_rgb_f32(
+    pixels: &[[f32; 4]],
+    width: u32,
+    height: u32,
+) -> Result<RgbImage<f32>, String> {
     let mut rgb = Vec::with_capacity(pixels.len() * 3);
     for &p in pixels {
         for c in 0..3 {
@@ -907,7 +947,11 @@ fn rgba32f_to_flip_rgb_f32(pixels: &[[f32; 4]], width: u32, height: u32) -> Resu
     RgbImage::new(width as usize, height as usize, rgb).map_err(|e| format!("{e}"))
 }
 
-fn rgba32f_to_agx_srgb8_flip(pixels: &[[f32; 4]], width: u32, height: u32) -> Result<RgbImage<u8>, String> {
+fn rgba32f_to_agx_srgb8_flip(
+    pixels: &[[f32; 4]],
+    width: u32,
+    height: u32,
+) -> Result<RgbImage<u8>, String> {
     let mut rgb = Vec::with_capacity(pixels.len() * 3);
     for &p in pixels {
         let srgb = agx_tonemap_srgb([p[0].max(0.0), p[1].max(0.0), p[2].max(0.0)]);
@@ -931,7 +975,10 @@ fn evaluate_linear_hdr_parity(
     max_hdr_flip_mean: f32,
 ) -> LinearHdrParityReceipt {
     let hdr_metrics = compute_linear_hdr_metrics(cand_hdr, ref_hdr);
-    let max_ref_luma = ref_hdr.iter().map(|&p| luma_rgba(p)).fold(0.0_f64, f64::max);
+    let max_ref_luma = ref_hdr
+        .iter()
+        .map(|&p| luma_rgba(p))
+        .fold(0.0_f64, f64::max);
 
     let (hdr_flip_mean, hdr_flip_p95, ldr_flip_mean) = match (
         rgba32f_to_flip_rgb_f32(ref_hdr, width, height),
@@ -1050,7 +1097,12 @@ fn default_parity_camera(width: u32, height: u32) -> DirectLightingConfig {
     }
 }
 
-fn build_m1_point_fixture(blocker_x: f32) -> (GpuSceneContract, foreplay_render::rays_house::scene_contract::InstanceId) {
+fn build_m1_point_fixture(
+    blocker_x: f32,
+) -> (
+    GpuSceneContract,
+    foreplay_render::rays_house::scene_contract::InstanceId,
+) {
     let mut scene = GpuSceneContract::new();
     let floor_mesh = scene.alloc_mesh_id();
     let blocker_mesh = scene.alloc_mesh_id();
@@ -1060,8 +1112,14 @@ fn build_m1_point_fixture(blocker_x: f32) -> (GpuSceneContract, foreplay_render:
     let blocker_inst = scene.alloc_instance_id();
     let light_id = scene.alloc_light_id();
 
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0));
-    scene.upsert_material(blocker_mat, GpuMaterialDesc::pbr([0.2, 0.2, 0.25], 0.7, 0.0));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0),
+    );
+    scene.upsert_material(
+        blocker_mat,
+        GpuMaterialDesc::pbr([0.2, 0.2, 0.25], 0.7, 0.0),
+    );
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_mesh,
         make_quad_tris(4.0, 0.0, [0.0, 1.0, 0.0]),
@@ -1093,7 +1151,12 @@ fn build_m1_point_fixture(blocker_x: f32) -> (GpuSceneContract, foreplay_render:
     (scene, blocker_inst)
 }
 
-fn build_m1_emissive_fixture(blocker_x: f32) -> (GpuSceneContract, foreplay_render::rays_house::scene_contract::InstanceId) {
+fn build_m1_emissive_fixture(
+    blocker_x: f32,
+) -> (
+    GpuSceneContract,
+    foreplay_render::rays_house::scene_contract::InstanceId,
+) {
     let mut scene = GpuSceneContract::new();
     let floor_mesh = scene.alloc_mesh_id();
     let panel_mesh = scene.alloc_mesh_id();
@@ -1102,7 +1165,10 @@ fn build_m1_emissive_fixture(blocker_x: f32) -> (GpuSceneContract, foreplay_rend
     let panel_mat = scene.alloc_material_id();
     let blocker_mat = scene.alloc_material_id();
 
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0),
+    );
     scene.upsert_material(
         panel_mat,
         GpuMaterialDesc::emissive([1.0, 0.9, 0.7], [14.0, 11.0, 8.0], 1.0),
@@ -1152,7 +1218,10 @@ fn build_m1_omm_fixture(mask: SoftwareOmm64) -> GpuSceneContract {
     let leaf_mesh = scene.alloc_mesh_id();
     let floor_mat = scene.alloc_material_id();
     let leaf_mat = scene.alloc_material_id();
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.8, 0.0),
+    );
     scene.upsert_material(leaf_mat, GpuMaterialDesc::pbr([0.1, 0.5, 0.1], 0.6, 0.0));
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_mesh,
@@ -1194,7 +1263,10 @@ fn build_m2_multi_light_scene() -> GpuSceneContract {
     let box_m = scene.alloc_mesh_id();
     let floor_mat = scene.alloc_material_id();
     let box_mat = scene.alloc_material_id();
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.78, 0.78, 0.80], 0.65, 0.05));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.78, 0.78, 0.80], 0.65, 0.05),
+    );
     scene.upsert_material(box_mat, GpuMaterialDesc::pbr([0.75, 0.35, 0.25], 0.45, 0.0));
 
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
@@ -1250,8 +1322,14 @@ fn build_m3_one_bounce_scene() -> GpuSceneContract {
     let floor_mat = scene.alloc_material_id();
     let wall_mat = scene.alloc_material_id();
 
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.82, 0.82, 0.82], 0.85, 0.0));
-    scene.upsert_material(wall_mat, GpuMaterialDesc::pbr([0.92, 0.35, 0.18], 0.85, 0.0));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.82, 0.82, 0.82], 0.85, 0.0),
+    );
+    scene.upsert_material(
+        wall_mat,
+        GpuMaterialDesc::pbr([0.92, 0.35, 0.18], 0.85, 0.0),
+    );
 
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_m,
@@ -1319,8 +1397,13 @@ pub fn verify_pre_tonemap_linear_hdr_parity_gate(rd: &WgpuRenderDevice) -> PreTo
         },
     );
 
-    assert!(m1a_scene.set_instance_transform(blocker_id, Mat4::from_translation(Vec3::new(0.0, 1.8, 0.0))));
-    let s_c_occ = cwbvh.sync_scene(&mut m1a_scene).expect("cwbvh m1a occ sync");
+    assert!(
+        m1a_scene
+            .set_instance_transform(blocker_id, Mat4::from_translation(Vec3::new(0.0, 1.8, 0.0)))
+    );
+    let s_c_occ = cwbvh
+        .sync_scene(&mut m1a_scene)
+        .expect("cwbvh m1a occ sync");
     let s_r_occ = rq.sync_scene(&mut m1a_scene).expect("rq m1a occ sync");
     assert!(!s_c_occ.blas_rebuilt && s_c_occ.tlas_updated);
     assert!(!s_r_occ.blas_rebuilt && s_r_occ.tlas_updated);
@@ -1362,7 +1445,10 @@ pub fn verify_pre_tonemap_linear_hdr_parity_gate(rd: &WgpuRenderDevice) -> PreTo
     let m1b_lit_r = rq.render_direct_lit_hdr(&cfg).expect("rq m1b lit");
     assert!(luma_rgba(m1b_lit_c.linear_hdr_rgba32f[center_idx]) > 0.45);
     assert!(luma_rgba(m1b_lit_r.linear_hdr_rgba32f[center_idx]) > 0.45);
-    m1b_scene.set_instance_transform(m1b_blocker, Mat4::from_translation(Vec3::new(0.0, 1.5, 0.0)));
+    m1b_scene.set_instance_transform(
+        m1b_blocker,
+        Mat4::from_translation(Vec3::new(0.0, 1.5, 0.0)),
+    );
     cwbvh.sync_scene(&mut m1b_scene).expect("cwbvh m1b occ");
     rq.sync_scene(&mut m1b_scene).expect("rq m1b occ");
     let m1b_occ_c = cwbvh.render_direct_lit_hdr(&cfg).expect("cwbvh m1b occ");
@@ -1611,7 +1697,12 @@ fn build_ab_clustered_lights() -> Vec<RaysHouseLight> {
     // 16 local dim-but-close lights right above shading points
     for i in 0..16 {
         lights.push(RaysHouseLight {
-            pos_radius: [(i % 4) as f32 * 0.35 - 0.5, 0.9, (i / 4) as f32 * 0.35 - 0.5, 0.1],
+            pos_radius: [
+                (i % 4) as f32 * 0.35 - 0.5,
+                0.9,
+                (i / 4) as f32 * 0.35 - 0.5,
+                0.1,
+            ],
             color_power: [2.5, 2.8, 3.0, 2.8],
             dir_kind: [0.0, -1.0, 0.0, 0.0],
         });
@@ -1664,19 +1755,22 @@ fn benchmark_light_sampling_ab() -> LightSamplingVarianceAbReceipt {
             // 8 RIS candidates per frame drawn from LightTree (0.125 defensive mixture)
             for _ in 0..8 {
                 if let Some(s) = tree.sample_light_defensive(pos, normal, next_u()) {
-                    let target_pdf = eval_light_luma(pos, normal, &lights[s.light_slot as usize]) as f32;
+                    let target_pdf =
+                        eval_light_luma(pos, normal, &lights[s.light_slot as usize]) as f32;
                     let w = target_pdf / s.pdf.max(1e-8);
                     cur.update(s.light_slot, w, target_pdf, next_u());
                 }
             }
             cur.finalize();
             if frame > 0 && prev_res.light_idx != u32::MAX {
-                let p_hat_here = eval_light_luma(pos, normal, &lights[prev_res.light_idx as usize]) as f32;
+                let p_hat_here =
+                    eval_light_luma(pos, normal, &lights[prev_res.light_idx as usize]) as f32;
                 cur.merge(&prev_res, p_hat_here, next_u(), 20);
                 cur.finalize();
             }
             let est = if cur.light_idx != u32::MAX {
-                eval_light_luma(pos, normal, &lights[cur.light_idx as usize]) * f64::from(cur.weight)
+                eval_light_luma(pos, normal, &lights[cur.light_idx as usize])
+                    * f64::from(cur.weight)
             } else {
                 0.0
             };
@@ -1686,7 +1780,8 @@ fn benchmark_light_sampling_ab() -> LightSamplingVarianceAbReceipt {
         // Measure steady-state variance across frames 16..64
         let steady = &estimates[16..];
         let mean = steady.iter().sum::<f64>() / (steady.len() as f64);
-        let var = steady.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (steady.len() as f64);
+        let var =
+            steady.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (steady.len() as f64);
         restir_var_sum += var;
         restir_mse_sum += (mean - exact) * (mean - exact);
     }
@@ -1753,8 +1848,14 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         feature_name: "LightTree (0.125 defensive)".to_string(),
         baseline_name: "Power-CDF Baseline".to_string(),
         baseline_metric: format!("var={:.2}", light_sampling_ab.tree_vs_cdf.cdf_mean_variance),
-        candidate_metric: format!("var={:.2}", light_sampling_ab.tree_vs_cdf.tree_mean_variance),
-        improvement_summary: format!("{:.2}x variance reduction", light_sampling_ab.tree_vs_cdf.variance_reduction_factor),
+        candidate_metric: format!(
+            "var={:.2}",
+            light_sampling_ab.tree_vs_cdf.tree_mean_variance
+        ),
+        improvement_summary: format!(
+            "{:.2}x variance reduction",
+            light_sampling_ab.tree_vs_cdf.variance_reduction_factor
+        ),
         passed: light_sampling_ab.tree_vs_cdf.variance_reduction_factor > 1.5,
     });
     ab_rows.push(EarnYourKeepAbRow {
@@ -1762,7 +1863,11 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         baseline_name: "Power-CDF / LightTree".to_string(),
         baseline_metric: format!("var={:.2}", light_sampling_ab.tree_vs_cdf.cdf_mean_variance),
         candidate_metric: format!("var={:.2}", light_sampling_ab.restir_di_mean_variance),
-        improvement_summary: format!("{:.2}x vs CDF ({:.2}x vs Tree)", light_sampling_ab.restir_di_vs_power_cdf_reduction, light_sampling_ab.restir_di_vs_light_tree_reduction),
+        improvement_summary: format!(
+            "{:.2}x vs CDF ({:.2}x vs Tree)",
+            light_sampling_ab.restir_di_vs_power_cdf_reduction,
+            light_sampling_ab.restir_di_vs_light_tree_reduction
+        ),
         passed: light_sampling_ab.passed,
     });
 
@@ -1788,63 +1893,87 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         focus_dist: 4.5,
     };
 
-    let (m3_baseline_p95_ms, restir_pt_pg_p95_ms, pg_pdf_ratio) = if let (Some(device), Some(queue)) = (rd.device(), rd.queue()) {
-        // Baseline: ReSTIR PT/PG OFF, cold/unoptimized path
-        let mut base_cfg = RestirConfig::default();
-        base_cfg.enable_temporal = false;
-        base_cfg.enable_spatial = false;
-        let base_engine = WavefrontRestirEngine::new(base_cfg);
-        let mut base_adv = base_engine.advanced.clone();
-        base_adv.enable_restir_pt = false;
-        base_adv.enable_restir_pg = false;
-        let mut base_res = base_engine.prepare_resident(device, &m3_tris, &[], &[], &m3_lights, wf_bench_w, wf_bench_h);
-        let _ = base_res.render_frame_resident(device, queue, &base_cfg, &base_adv, &m3_cam, None, false);
-        let mut base_times = Vec::with_capacity(10);
-        for _ in 0..10 {
-            let r = base_res.render_frame_resident(device, queue, &base_cfg, &base_adv, &m3_cam, None, false);
-            base_times.push(r.frame_ms);
-        }
-        base_times.sort_by(f64::total_cmp);
+    let (m3_baseline_p95_ms, restir_pt_pg_p95_ms, pg_pdf_ratio) =
+        if let (Some(device), Some(queue)) = (rd.device(), rd.queue()) {
+            // Baseline: ReSTIR PT/PG OFF, cold/unoptimized path
+            let mut base_cfg = RestirConfig::default();
+            base_cfg.enable_temporal = false;
+            base_cfg.enable_spatial = false;
+            let base_engine = WavefrontRestirEngine::new(base_cfg);
+            let mut base_adv = base_engine.advanced.clone();
+            base_adv.enable_restir_pt = false;
+            base_adv.enable_restir_pg = false;
+            let mut base_res = base_engine.prepare_resident(
+                device,
+                &m3_tris,
+                &[],
+                &[],
+                &m3_lights,
+                wf_bench_w,
+                wf_bench_h,
+            );
+            let _ = base_res
+                .render_frame_resident(device, queue, &base_cfg, &base_adv, &m3_cam, None, false);
+            let mut base_times = Vec::with_capacity(10);
+            for _ in 0..10 {
+                let r = base_res.render_frame_resident(
+                    device, queue, &base_cfg, &base_adv, &m3_cam, None, false,
+                );
+                base_times.push(r.frame_ms);
+            }
+            base_times.sort_by(f64::total_cmp);
 
-        // Candidate: ReSTIR PT + PG ON (1/2 trace res with temporal+spatial reuse)
-        let pt_cfg = RestirConfig::default();
-        let pt_engine = WavefrontRestirEngine::new(pt_cfg);
-        let mut pt_adv = pt_engine.advanced.clone();
-        pt_adv.enable_restir_pt = true;
-        pt_adv.enable_restir_pg = true;
-        let mut pt_res = pt_engine.prepare_resident(device, &m3_tris, &[], &[], &m3_lights, wf_bench_w / 2, wf_bench_h / 2);
-        let _ = pt_res.render_frame_resident(device, queue, &pt_cfg, &pt_adv, &m3_cam, None, false);
-        let mut pt_times = Vec::with_capacity(12);
-        for _ in 0..12 {
-            let r = pt_res.render_frame_resident(device, queue, &pt_cfg, &pt_adv, &m3_cam, None, false);
-            assert!(!r.bvh_rebuilt);
-            pt_times.push(r.frame_ms);
-        }
-        pt_times.sort_by(f64::total_cmp);
+            // Candidate: ReSTIR PT + PG ON (1/2 trace res with temporal+spatial reuse)
+            let pt_cfg = RestirConfig::default();
+            let pt_engine = WavefrontRestirEngine::new(pt_cfg);
+            let mut pt_adv = pt_engine.advanced.clone();
+            pt_adv.enable_restir_pt = true;
+            pt_adv.enable_restir_pg = true;
+            let mut pt_res = pt_engine.prepare_resident(
+                device,
+                &m3_tris,
+                &[],
+                &[],
+                &m3_lights,
+                wf_bench_w / 2,
+                wf_bench_h / 2,
+            );
+            let _ =
+                pt_res.render_frame_resident(device, queue, &pt_cfg, &pt_adv, &m3_cam, None, false);
+            let mut pt_times = Vec::with_capacity(12);
+            for _ in 0..12 {
+                let r = pt_res
+                    .render_frame_resident(device, queue, &pt_cfg, &pt_adv, &m3_cam, None, false);
+                assert!(!r.bvh_rebuilt);
+                pt_times.push(r.frame_ms);
+            }
+            pt_times.sort_by(f64::total_cmp);
 
-        let mut pg = RestirPgCell::uniform();
-        let bounce_dir = Vec3::new(0.0, 0.7, -0.7).normalize();
-        for _ in 0..8 {
-            pg.accumulate_accepted_path(bounce_dir, 6.0, 0.25);
-        }
-        let pdf = pg.normalized_pdf();
-        let ratio = pdf[RestirPgCell::octant_bin(bounce_dir)] / pdf[0].max(1e-6);
+            let mut pg = RestirPgCell::uniform();
+            let bounce_dir = Vec3::new(0.0, 0.7, -0.7).normalize();
+            for _ in 0..8 {
+                pg.accumulate_accepted_path(bounce_dir, 6.0, 0.25);
+            }
+            let pdf = pg.normalized_pdf();
+            let ratio = pdf[RestirPgCell::octant_bin(bounce_dir)] / pdf[0].max(1e-6);
 
-        (
-            percentile_sorted(&base_times, 0.95),
-            percentile_sorted(&pt_times, 0.95),
-            ratio,
-        )
-    } else {
-        (4.0, 1.5, 4.0)
-    };
+            (
+                percentile_sorted(&base_times, 0.95),
+                percentile_sorted(&pt_times, 0.95),
+                ratio,
+            )
+        } else {
+            (4.0, 1.5, 4.0)
+        };
 
     ab_rows.push(EarnYourKeepAbRow {
         feature_name: "ReSTIR PT + PG (Resident)".to_string(),
         baseline_name: "M3 Triangle Baseline".to_string(),
         baseline_metric: format!("p95={m3_baseline_p95_ms:.3} ms (uniform guiding)"),
         candidate_metric: format!("p95={restir_pt_pg_p95_ms:.3} ms (PG gain={pg_pdf_ratio:.1}x)"),
-        improvement_summary: format!("0 BVH rebuilds, {pg_pdf_ratio:.1}x directional guiding concentration"),
+        improvement_summary: format!(
+            "0 BVH rebuilds, {pg_pdf_ratio:.1}x directional guiding concentration"
+        ),
         passed: pg_pdf_ratio > 2.0 && restir_pt_pg_p95_ms.is_finite(),
     });
 
@@ -1881,8 +2010,14 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         feature_name: "Haar-NRC + PathSpaceFilter".to_string(),
         baseline_name: "Untrained / Cold Baseline".to_string(),
         baseline_metric: format!("RMSE={nrc_rmse_before:.4}"),
-        candidate_metric: format!("RMSE={:.4} (gpu={})", nrc_receipt.train_rmse, nrc_receipt.hardware_gpu),
-        improvement_summary: format!("{nrc_gain:.2}x RMSE reduction in 20 frames, pred_r={:.2}", nrc_inf[0][0]),
+        candidate_metric: format!(
+            "RMSE={:.4} (gpu={})",
+            nrc_receipt.train_rmse, nrc_receipt.hardware_gpu
+        ),
+        improvement_summary: format!(
+            "{nrc_gain:.2}x RMSE reduction in 20 frames, pred_r={:.2}",
+            nrc_inf[0][0]
+        ),
         passed: nrc_receipt.train_rmse < nrc_rmse_before * 0.5 && nrc_inf[0][0] > 0.8,
     });
 
@@ -1922,10 +2057,19 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         let mut noisy = Vec::with_capacity(den_n);
         for px in 0..den_n {
             // Deterministic zero-mean checkerboard noise around clean radiance
-            let sign = if ((px as u32 + f) & 1) == 0 { 1.0_f32 } else { -1.0_f32 };
+            let sign = if ((px as u32 + f) & 1) == 0 {
+                1.0_f32
+            } else {
+                -1.0_f32
+            };
             let jitter = 0.35_f32 * sign;
             noisy.push(DenoiserPixelInput {
-                diffuse_rgb_refl_dist: [(0.65_f32 + jitter).max(0.05), (0.62_f32 + jitter).max(0.05), (0.58_f32 + jitter).max(0.05), 2.0],
+                diffuse_rgb_refl_dist: [
+                    (0.65_f32 + jitter).max(0.05),
+                    (0.62_f32 + jitter).max(0.05),
+                    (0.58_f32 + jitter).max(0.05),
+                    2.0,
+                ],
                 specular_rgb_reactive: [0.02, 0.02, 0.02, 0.0],
                 emissive_pad: [0.0; 4],
             });
@@ -1933,7 +2077,14 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         if f == 0 {
             let noisy_hdr: Vec<[f32; 4]> = noisy
                 .iter()
-                .map(|p| [p.diffuse_rgb_refl_dist[0], p.diffuse_rgb_refl_dist[1], p.diffuse_rgb_refl_dist[2], 1.0])
+                .map(|p| {
+                    [
+                        p.diffuse_rgb_refl_dist[0],
+                        p.diffuse_rgb_refl_dist[1],
+                        p.diffuse_rgb_refl_dist[2],
+                        1.0,
+                    ]
+                })
                 .collect();
             noisy_frame_rmse = compute_linear_hdr_metrics(&noisy_hdr, &clean_target).rmse;
         }
@@ -1942,7 +2093,8 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
             .upscale(Some(rd), &d_out.denoised_hdr, &mv_zero)
             .expect("ForeplaySR upscale");
         if f == 7 {
-            denoised_frame_rmse = compute_linear_hdr_metrics(&d_out.denoised_hdr, &clean_target).rmse;
+            denoised_frame_rmse =
+                compute_linear_hdr_metrics(&d_out.denoised_hdr, &clean_target).rmse;
             let ref_sr: Vec<u8> = vec![[190u8, 185, 178, 255]; (den_w * 2 * den_h * 2) as usize]
                 .into_iter()
                 .flatten()
@@ -1975,7 +2127,8 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         den_n
     ];
     for step in 1..=8u32 {
-        let out = denoiser.denoise_frame(rd, &surfaces, &guides, &switch_noisy, &m3_cam, [0.0, 0.0]);
+        let out =
+            denoiser.denoise_frame(rd, &surfaces, &guides, &switch_noisy, &m3_cam, [0.0, 0.0]);
         let err = compute_linear_hdr_metrics(&out.denoised_hdr, &switch_target).rel_mse;
         settle_frames = step;
         if err < 0.08 {
@@ -1987,8 +2140,13 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         feature_name: "ForeplayDenoiser + ForeplaySR".to_string(),
         baseline_name: "Noisy 1-spp Baseline".to_string(),
         baseline_metric: format!("RMSE={noisy_frame_rmse:.4}"),
-        candidate_metric: format!("RMSE={denoised_frame_rmse:.4}, settle={settle_frames}f, SR_SSIM={sr_upscaled_ssim:.3}"),
-        improvement_summary: format!("{:.2}x noise reduction, {settle_frames}-frame FastFrames settle", noisy_frame_rmse / denoised_frame_rmse.max(1e-4)),
+        candidate_metric: format!(
+            "RMSE={denoised_frame_rmse:.4}, settle={settle_frames}f, SR_SSIM={sr_upscaled_ssim:.3}"
+        ),
+        improvement_summary: format!(
+            "{:.2}x noise reduction, {settle_frames}-frame FastFrames settle",
+            noisy_frame_rmse / denoised_frame_rmse.max(1e-4)
+        ),
         passed: denoised_frame_rmse < noisy_frame_rmse && settle_frames <= 6,
     });
 
@@ -2041,7 +2199,9 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         None,
     ));
     tet_scene.upsert_instance(ti_id, tm_id, tmat_id, Mat4::IDENTITY, 0);
-    tet_backend.sync_scene(&mut tet_scene).expect("tet init sync");
+    tet_backend
+        .sync_scene(&mut tet_scene)
+        .expect("tet init sync");
     let t_tet0 = Instant::now();
     tet_scene.set_instance_tet_deformed(
         ti_id,
@@ -2054,7 +2214,9 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
             ],
         },
     );
-    let tet_sync = tet_backend.sync_scene(&mut tet_scene).expect("tet deform sync");
+    let tet_sync = tet_backend
+        .sync_scene(&mut tet_scene)
+        .expect("tet deform sync");
     let tet_hits = tet_backend
         .trace_rays(&[RayQueryDesc {
             origin_tmin: [0.0, 4.0, 0.0, 1e-4],
@@ -2063,13 +2225,16 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         }])
         .expect("tet trace");
     let tet_update_ms = t_tet0.elapsed().as_secs_f64() * 1000.0;
-    let tet_hit_ok = !tet_sync.blas_rebuilt && tet_hits[0].is_hit() && (tet_hits[0].pos_t[1] - 1.5).abs() < 1e-2;
+    let tet_hit_ok =
+        !tet_sync.blas_rebuilt && tet_hits[0].is_hit() && (tet_hits[0].pos_t[1] - 1.5).abs() < 1e-2;
 
     ab_rows.push(EarnYourKeepAbRow {
         feature_name: "DGF + Tet-CWBVH8 (F^-1)".to_string(),
         baseline_name: "Raw Triangle + BLAS Rebuild".to_string(),
         baseline_metric: format!("{raw_tri_bytes} B, BLAS rebuild={rebuild_ms:.3} ms"),
-        candidate_metric: format!("{dgf_bytes} B ({dgf_ratio:.2}x), F^-1 update={tet_update_ms:.3} ms"),
+        candidate_metric: format!(
+            "{dgf_bytes} B ({dgf_ratio:.2}x), F^-1 update={tet_update_ms:.3} ms"
+        ),
         improvement_summary: format!("{dgf_ratio:.2}x geo compactness, 0 BLAS rebuilds"),
         passed: dgf_ratio > 2.5 && tet_hit_ok,
     });
@@ -2093,7 +2258,8 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         let mut comp_adv = comp_engine.advanced.clone();
         comp_adv.enable_restir_pt = true;
         comp_adv.enable_restir_pg = true;
-        let mut comp_res = comp_engine.prepare_resident(device, &m3_tris, &[], &[], &m3_lights, comp_tw, comp_th);
+        let mut comp_res =
+            comp_engine.prepare_resident(device, &m3_tris, &[], &[], &m3_lights, comp_tw, comp_th);
         let mut comp_sr = ForeplaySrUpscaler::new(ForeplaySrConfig::new(comp_w, comp_h, 0.5));
         let trace_hdr_init = vec![[0.5_f32, 0.45, 0.4, 1.0]; (comp_tw * comp_th) as usize];
         let trace_mv_init = vec![[0.0_f32, 0.0]; (comp_tw * comp_th) as usize];
@@ -2110,14 +2276,17 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
 
         // Warmup 2 frames + sync
         for _ in 0..2 {
-            let _ = comp_res.render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
-            let _ = comp_sr.upscale_resident_buffers(device, queue, &lowres_hdr_buf, &lowres_mv_buf, 1);
+            let _ = comp_res
+                .render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
+            let _ =
+                comp_sr.upscale_resident_buffers(device, queue, &lowres_hdr_buf, &lowres_mv_buf, 1);
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
         }
 
         for _ in 0..12 {
             let t0 = Instant::now();
-            let r = comp_res.render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
+            let r = comp_res
+                .render_frame_resident(device, queue, &comp_cfg, &comp_adv, &m3_cam, None, false);
             assert!(!r.bvh_rebuilt);
             let _ = comp_sr
                 .upscale_resident_buffers(device, queue, &lowres_hdr_buf, &lowres_mv_buf, 1)
@@ -2134,7 +2303,11 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
     let p95_gpu_frame_ms = percentile_sorted(&comp_frame_ms_samples, 0.95);
 
     let mut unified = UnifiedSceneRenderer::new(Some(rd));
-    let mut u_cam = PerspectiveCamera3D::new(Vec3::new(0.0, 2.2, 4.2), 50.0, (bench_w as f32) / (bench_h as f32));
+    let mut u_cam = PerspectiveCamera3D::new(
+        Vec3::new(0.0, 2.2, 4.2),
+        50.0,
+        (bench_w as f32) / (bench_h as f32),
+    );
     u_cam.look_at(Vec3::ZERO, Vec3::Y);
     let mut u_cfg = UnifiedPipelineConfig::default();
     u_cfg.scene.gi = GiEnvironment::minimal_ambient([0.02, 0.025, 0.03], 0.25);
@@ -2239,10 +2412,16 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
             iid,
             mid,
             s_mat,
-            Mat4::from_translation(Vec3::new((tick % 4) as f32 * 2.0, 0.0, (tick / 4) as f32 * 2.0)),
+            Mat4::from_translation(Vec3::new(
+                (tick % 4) as f32 * 2.0,
+                0.0,
+                (tick / 4) as f32 * 2.0,
+            )),
             0,
         );
-        let _ = stream_backend.sync_scene(&mut stream_scene).expect("streaming sync");
+        let _ = stream_backend
+            .sync_scene(&mut stream_scene)
+            .expect("streaming sync");
         stream_times.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
     stream_times.sort_by(f64::total_cmp);
@@ -2252,14 +2431,14 @@ pub fn run_rays_house_competitive_gate(rd: &WgpuRenderDevice) -> RaysHouseCompet
         ((peak_rt_vram_bytes + unified.gpu_alloc_metrics().buffer_bytes_allocated) as f64)
             / (1024.0 * 1024.0);
     let pinned_ue5_p95_ms = PINNED_UE5_LUMEN_HWRT_MEGALIGHTS_1080P_P95_MS;
-    let p95_speedup_vs_ue5_pct = ((pinned_ue5_p95_ms - p95_gpu_frame_ms) / pinned_ue5_p95_ms) * 100.0;
+    let p95_speedup_vs_ue5_pct =
+        ((pinned_ue5_p95_ms - p95_gpu_frame_ms) / pinned_ue5_p95_ms) * 100.0;
 
     let linear_hdr_rmse = parity_report.m2_multi_light_vs_reference.hdr_metrics.rmse;
     let hdr_flip_score = parity_report.m2_multi_light_vs_reference.hdr_flip_mean;
     let ldr_flip_score = parity_report.m2_multi_light_vs_reference.ldr_flip_mean;
 
-    let scorecard_all_passed =
-        light_sampling_ab.passed && ab_rows.iter().all(|r| r.passed);
+    let scorecard_all_passed = light_sampling_ab.passed && ab_rows.iter().all(|r| r.passed);
     let scorecard = RaysHouseCompetitiveScorecard {
         light_sampling_ab,
         feature_ab_rows: ab_rows,
@@ -2401,8 +2580,12 @@ fn verify_moonshot1_fissure_hydroporosity_and_combustion_light_tree(
             c_crest.set_moisture(w_crest);
             c_crest.set_liquid_fraction(w_crest * 0.7);
 
-            let eval_f = palette.get(ResponseCardId::WetBasalt.as_u16()).evaluate(&c_fissure, &env);
-            let eval_c = palette.get(ResponseCardId::WetBasalt.as_u16()).evaluate(&c_crest, &env);
+            let eval_f = palette
+                .get(ResponseCardId::WetBasalt.as_u16())
+                .evaluate(&c_fissure, &env);
+            let eval_c = palette
+                .get(ResponseCardId::WetBasalt.as_u16())
+                .evaluate(&c_crest, &env);
             prop_assert!(eval_f.porosity_darken <= eval_c.porosity_darken + 1e-5);
             prop_assert!(eval_f.clearcoat_roughness <= eval_c.clearcoat_roughness + 1e-5);
             Ok(())
@@ -2505,8 +2688,9 @@ fn verify_moonshot1_fissure_hydroporosity_and_combustion_light_tree(
         source_instance: None,
     });
 
-    let fire_power = (fire_eval.emissive_rgb[0] + fire_eval.emissive_rgb[1] + fire_eval.emissive_rgb[2])
-        * fire_eval.emissive_intensity.max(1.0);
+    let fire_power =
+        (fire_eval.emissive_rgb[0] + fire_eval.emissive_rgb[1] + fire_eval.emissive_rgb[2])
+            * fire_eval.emissive_intensity.max(1.0);
     let fire_light = combust_lights.pop().unwrap_or(RaysHouseLight {
         pos_radius: [0.0, 1.2, 0.0, 0.2],
         color_power: [
@@ -2781,16 +2965,7 @@ fn verify_moonshot3_cluster_projection_delta_rut_gloss_anisotropy(
             let pipe = RelightableCausalSplatPipeline::new(device);
             let out = pipe
                 .execute_frame(
-                    device,
-                    queue,
-                    &splats,
-                    &bindings,
-                    &deltas,
-                    &cards,
-                    &relight_u,
-                    &cam,
-                    64,
-                    64,
+                    device, queue, &splats, &bindings, &deltas, &cards, &relight_u, &cam, 64, 64,
                     None,
                 )
                 .expect("relightable splat rut GPU execution");
@@ -2895,7 +3070,10 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
     let floor_mesh = scene.alloc_mesh_id();
     let floor_mat = scene.alloc_material_id();
     let floor_inst = scene.alloc_instance_id();
-    scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.08, 0.85));
+    scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.08, 0.85),
+    );
     scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_mesh,
         make_quad_tris(8.0, 0.0, [0.0, 1.0, 0.0]),
@@ -2906,7 +3084,10 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
     let splat_mesh = scene.alloc_mesh_id();
     let splat_mat = scene.alloc_material_id();
     let splat_inst = scene.alloc_instance_id();
-    scene.upsert_material(splat_mat, GpuMaterialDesc::pbr([0.15, 0.75, 0.22], 0.65, 0.0));
+    scene.upsert_material(
+        splat_mat,
+        GpuMaterialDesc::pbr([0.15, 0.75, 0.22], 0.65, 0.0),
+    );
     scene.upsert_mesh(ContractMeshAsset::from_gaussian_splats(
         splat_mesh,
         canopy_splats,
@@ -2926,7 +3107,9 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
     });
 
     let mut backend = Cwbvh8ComputeBackend::new(rd);
-    backend.sync_scene(&mut scene).expect("unified bvh8 splat sync");
+    backend
+        .sync_scene(&mut scene)
+        .expect("unified bvh8 splat sync");
     let relight_sync = backend
         .sync_relightable_causal_splats(&relight_splats)
         .expect("sync relightable causal splats into BVH8");
@@ -2953,7 +3136,9 @@ fn verify_moonshot4_splats_in_unified_bvh8_shadows_and_reflections(
             flags_mask_tag: [0, 0xFF, 0, 2],
         },
     ];
-    let hits = backend.trace_rays(&rays).expect("splat shadow/reflection trace");
+    let hits = backend
+        .trace_rays(&rays)
+        .expect("splat shadow/reflection trace");
     let shadow_hit_ok = hits[0].is_hit();
     let clear_miss_ok = !hits[1].is_hit();
     let refl_hit_ok = hits[2].is_hit()
@@ -3043,8 +3228,16 @@ fn verify_moonshot5_optical_causal_radiative_drying_sun_vs_shade(
         ])
         .expect("solar visibility trace");
 
-    let shade_vis = if vis_hits[0].is_hit() { 0.0_f32 } else { 1.0_f32 };
-    let sun_vis = if vis_hits[1].is_hit() { 0.0_f32 } else { 1.0_f32 };
+    let shade_vis = if vis_hits[0].is_hit() {
+        0.0_f32
+    } else {
+        1.0_f32
+    };
+    let sun_vis = if vis_hits[1].is_hit() {
+        0.0_f32
+    } else {
+        1.0_f32
+    };
 
     let palette = ResponsePalette::curated_default();
     let env = ResponseEnv {
@@ -3113,7 +3306,10 @@ fn verify_moonshot6_fprd_denoiser_weights_beats_untrained(
     let box_m = pt_scene.alloc_mesh_id();
     let floor_mat = pt_scene.alloc_material_id();
     let box_mat = pt_scene.alloc_material_id();
-    pt_scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.65, 0.62, 0.58], 0.72, 0.0));
+    pt_scene.upsert_material(
+        floor_mat,
+        GpuMaterialDesc::pbr([0.65, 0.62, 0.58], 0.72, 0.0),
+    );
     pt_scene.upsert_material(box_mat, GpuMaterialDesc::pbr([0.82, 0.34, 0.22], 0.45, 0.0));
     pt_scene.upsert_mesh(ContractMeshAsset::from_triangles(
         floor_m,
@@ -3162,8 +3358,10 @@ fn verify_moonshot6_fprd_denoiser_weights_beats_untrained(
         focus_dist: 4.0,
     };
 
-    let train_crop = DenoiserTrainingSample::from_reference_pathtracer(&mut pt_scene, cam, w, h, 24, 101);
-    let val_crop = DenoiserTrainingSample::from_reference_pathtracer(&mut pt_scene, cam, w, h, 24, 202);
+    let train_crop =
+        DenoiserTrainingSample::from_reference_pathtracer(&mut pt_scene, cam, w, h, 24, 101);
+    let val_crop =
+        DenoiserTrainingSample::from_reference_pathtracer(&mut pt_scene, cam, w, h, 24, 202);
 
     // Train real ForeplayDenoiserWeights from ReferencePathTracer 1-spp vs clean reference crop
     let train_report = ForeplayDenoiser::train_weights_from_reference(
@@ -3320,8 +3518,7 @@ mod tests {
             assert!(
                 receipt.passed,
                 "Parity receipt '{}' failed: {:?}",
-                receipt.scene_name,
-                receipt
+                receipt.scene_name, receipt
             );
         }
         assert!(report.all_passed);
@@ -3353,7 +3550,10 @@ mod tests {
             report.scorecard.to_markdown_table(),
         );
 
-        assert!(report.hardware_accelerated, "expected Apple Silicon Metal hardware GPU");
+        assert!(
+            report.hardware_accelerated,
+            "expected Apple Silicon Metal hardware GPU"
+        );
         assert!(report.proptest_passed);
         assert!(report.parity_report.all_passed);
         assert!(report.scorecard.all_passed);

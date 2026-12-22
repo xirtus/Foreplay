@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::SimError;
 use crate::events::{BuildCmd, SimEventQueue, SimOutcome};
-use crate::ids::{
-    BlueprintId, StableEntityIndex, StableIdAllocator, StableSimId, StringInterner,
-};
+use crate::ids::{BlueprintId, StableEntityIndex, StableIdAllocator, StableSimId, StringInterner};
 use crate::inventory::{DirtyInventory, SimInventory, SimItemCatalog};
 
 /// Headless terrain / obstacle query surface for slope, height, and AABB overlap checks.
@@ -156,9 +154,10 @@ fn find_inv_entity(
     inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
-        && inventories.contains(e) {
-            return Some(e);
-        }
+        && inventories.contains(e)
+    {
+        return Some(e);
+    }
     inventories
         .iter()
         .find(|(_, id, _)| **id == stable)
@@ -217,8 +216,8 @@ pub fn process_building_commands(
                     continue;
                 }
 
-                let placement = BuildPiecePlacement::new(kind, material, slot, is_grounded)
-                    .with_facing(facing);
+                let placement =
+                    BuildPiecePlacement::new(kind, material, slot, is_grounded).with_facing(facing);
                 match graph.place_piece(placement) {
                     Ok(piece_id) => {
                         let stable_id = allocator.alloc();
@@ -293,18 +292,19 @@ pub fn process_building_commands(
                     }
                     // Refund salvage items to actor's inventory if mapped in interner & catalog.
                     if let Some(actor_entity) = find_inv_entity(actor, &index, &inventories)
-                        && let Ok((_, _, mut inv)) = inventories.get_mut(actor_entity) {
-                            for stack in &report.total_salvage {
-                                if let Some(raw_id) = interner.get(&stack.item_id) {
-                                    let _ = inv.add(
-                                        crate::ids::ItemId(raw_id),
-                                        stack.quantity,
-                                        &item_catalog,
-                                    );
-                                }
+                        && let Ok((_, _, mut inv)) = inventories.get_mut(actor_entity)
+                    {
+                        for stack in &report.total_salvage {
+                            if let Some(raw_id) = interner.get(&stack.item_id) {
+                                let _ = inv.add(
+                                    crate::ids::ItemId(raw_id),
+                                    stack.quantity,
+                                    &item_catalog,
+                                );
                             }
-                            commands.entity(actor_entity).insert(DirtyInventory);
                         }
+                        commands.entity(actor_entity).insert(DirtyInventory);
+                    }
                     outcomes.push(SimOutcome::StructureDismantled {
                         piece_id,
                         collapsed_count,
@@ -381,12 +381,14 @@ mod tests {
         );
 
         // Configure steep slope and obstacle -> must reject both
-        world.world_mut().resource_mut::<BuildingSnapConfig>().surface =
-            Box::new(BoxObstacleSnapSurface {
-                height: 0.0,
-                slope_deg: 50.0,
-                obstacles: vec![(Vec3::new(4.0, 0.0, 0.0), Vec3::splat(1.0))],
-            });
+        world
+            .world_mut()
+            .resource_mut::<BuildingSnapConfig>()
+            .surface = Box::new(BoxObstacleSnapSurface {
+            height: 0.0,
+            slope_deg: 50.0,
+            obstacles: vec![(Vec3::new(4.0, 0.0, 0.0), Vec3::splat(1.0))],
+        });
         world.push_build_cmd(BuildCmd::Place {
             actor: player,
             blueprint: bp,
@@ -406,12 +408,14 @@ mod tests {
         ));
 
         // Lower slope below limit, keep obstacle -> must reject with PlacementOverlap
-        world.world_mut().resource_mut::<BuildingSnapConfig>().surface =
-            Box::new(BoxObstacleSnapSurface {
-                height: 0.0,
-                slope_deg: 10.0,
-                obstacles: vec![(Vec3::new(4.0, 0.0, 0.0), Vec3::splat(1.0))],
-            });
+        world
+            .world_mut()
+            .resource_mut::<BuildingSnapConfig>()
+            .surface = Box::new(BoxObstacleSnapSurface {
+            height: 0.0,
+            slope_deg: 10.0,
+            obstacles: vec![(Vec3::new(4.0, 0.0, 0.0), Vec3::splat(1.0))],
+        });
         world.push_build_cmd(BuildCmd::Place {
             actor: player,
             blueprint: bp,

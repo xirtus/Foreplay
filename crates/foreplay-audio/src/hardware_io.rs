@@ -7,8 +7,8 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use std::fmt;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Pack an interleaved stereo sample `[f32; 2]` into an atomic 64-bit integer.
 #[inline]
@@ -204,7 +204,9 @@ impl CpalAudioDriver {
         let ring_buffer = Arc::new(AudioRingBuffer::new(Self::DEFAULT_BUFFER_FRAMES));
 
         // Attempt CPAL hardware stream setup
-        if let Some(driver) = Self::try_init_cpal_hardware(target_sample_rate, Arc::clone(&ring_buffer)) {
+        if let Some(driver) =
+            Self::try_init_cpal_hardware(target_sample_rate, Arc::clone(&ring_buffer))
+        {
             return driver;
         }
 
@@ -287,8 +289,10 @@ impl CpalAudioDriver {
                 move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
                     for chunk in data.chunks_exact_mut(2) {
                         let frame = rb_clone.pop().unwrap_or([0.0, 0.0]);
-                        let l_u16 = (((frame[0].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
-                        let r_u16 = (((frame[1].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
+                        let l_u16 =
+                            (((frame[0].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
+                        let r_u16 =
+                            (((frame[1].clamp(-1.0, 1.0) + 1.0) * 0.5) * 65535.0).round() as u16;
                         chunk[0] = l_u16;
                         chunk[1] = r_u16;
                     }

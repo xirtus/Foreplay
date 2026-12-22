@@ -806,25 +806,40 @@ mod tests {
 
         // Actor starts in Tier3 at 40m -> promotes to Tier1 (40 <= 90, but > 35).
         director.step(&[obs_origin], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier1ThrottledAnim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier1ThrottledAnim
+        );
 
         // Move observer closer so distance is 34m (<= 35m promote_radius) -> promotes to Tier0.
         let obs_close = DirectorObserver::new(1, Vec3::new(0.0, 0.0, -6.0), -Vec3::Z);
         director.step(&[obs_close], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier0FullActive);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier0FullActive
+        );
 
         // Step back to 40m (inside hysteresis band [35, 45]) -> MUST stay Tier0 (no thrashing!).
         director.step(&[obs_origin], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier0FullActive);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier0FullActive
+        );
 
         // Step back to 46m (> 45m demote_radius) -> demotes to Tier1.
         let obs_farther = DirectorObserver::new(1, Vec3::new(0.0, 0.0, 6.0), -Vec3::Z);
         director.step(&[obs_farther], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier1ThrottledAnim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier1ThrottledAnim
+        );
 
         // Return to 40m -> MUST stay Tier1 (does not re-promote until <= 35m).
         director.step(&[obs_origin], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier1ThrottledAnim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier1ThrottledAnim
+        );
     }
 
     #[test]
@@ -836,17 +851,26 @@ mod tests {
         // scale (1.45) makes effective distance = 43.5m -> promotes only to Tier1, not Tier0.
         let obs1_away = DirectorObserver::new(1, Vec3::ZERO, Vec3::Z);
         director.step(&[obs1_away], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier1ThrottledAnim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier1ThrottledAnim
+        );
 
         // Add Observer 2 (co-op player) nearby looking at the guard -> promotes to Tier0!
         let obs2_looking = DirectorObserver::new(2, Vec3::new(0.0, 0.0, -10.0), -Vec3::Z);
         director.step(&[obs1_away, obs2_looking], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier0FullActive);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier0FullActive
+        );
 
         // Remove Observer 2 and move Observer 1 far away (300m) -> demotes to Tier3.
         let obs1_far = DirectorObserver::new(1, Vec3::new(0.0, 0.0, 270.0), -Vec3::Z);
         director.step(&[obs1_far], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier3BackgroundSim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier3BackgroundSim
+        );
     }
 
     #[test]
@@ -863,7 +887,11 @@ mod tests {
 
         let mut dir_a = WorldDirector::new(WorldDirectorConfig::default());
         let mut dir_b = WorldDirector::new(WorldDirectorConfig::default());
-        let id_a = dir_a.spawn_actor("caravan", Vec3::new(500.0, 0.0, 0.0), Some(schedule.clone()));
+        let id_a = dir_a.spawn_actor(
+            "caravan",
+            Vec3::new(500.0, 0.0, 0.0),
+            Some(schedule.clone()),
+        );
         let id_b = dir_b.spawn_actor("caravan", Vec3::new(500.0, 0.0, 0.0), Some(schedule));
 
         let observer = DirectorObserver::new(1, Vec3::ZERO, -Vec3::Z);
@@ -891,14 +919,18 @@ mod tests {
         {
             let actor = director.actor_mut(id).unwrap();
             actor.persistent_state.insert("hp".into(), IrValue::I64(87));
-            actor
-                .persistent_state
-                .insert("quest_stage".into(), IrValue::String("escort_complete".into()));
+            actor.persistent_state.insert(
+                "quest_stage".into(),
+                IrValue::String("escort_complete".into()),
+            );
         }
 
         let obs_near = DirectorObserver::new(1, Vec3::ZERO, -Vec3::Z);
         director.step(&[obs_near], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier0FullActive);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier0FullActive
+        );
 
         // Capture snapshot while in Tier0
         let snapshot = director.capture_snapshot();
@@ -906,7 +938,10 @@ mod tests {
         // Move observer 500m away -> demote to Tier3
         let obs_far = DirectorObserver::new(1, Vec3::new(0.0, 0.0, 500.0), -Vec3::Z);
         director.step(&[obs_far], 1.0 / 60.0);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier3BackgroundSim);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier3BackgroundSim
+        );
 
         // Persistent state must survive demotion intact!
         assert_eq!(
@@ -914,7 +949,11 @@ mod tests {
             Some(&IrValue::I64(87))
         );
         assert_eq!(
-            director.actor(id).unwrap().persistent_state.get("quest_stage"),
+            director
+                .actor(id)
+                .unwrap()
+                .persistent_state
+                .get("quest_stage"),
             Some(&IrValue::String("escort_complete".into()))
         );
 
@@ -929,7 +968,10 @@ mod tests {
 
         director.restore_snapshot(snapshot);
         assert_eq!(director.actor_count(), 1);
-        assert_eq!(director.actor(id).unwrap().tier, DirectorTier::Tier0FullActive);
+        assert_eq!(
+            director.actor(id).unwrap().tier,
+            DirectorTier::Tier0FullActive
+        );
         assert_eq!(
             director.actor(id).unwrap().persistent_state.get("hp"),
             Some(&IrValue::I64(87))
@@ -960,6 +1002,10 @@ mod tests {
 
         let knobs = director.to_feel_spec_knobs();
         assert!(knobs.len() >= 8);
-        assert!(knobs.iter().any(|k| k.key == "world_director.tier0_promote_radius"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "world_director.tier0_promote_radius")
+        );
     }
 }

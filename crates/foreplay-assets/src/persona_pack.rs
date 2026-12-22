@@ -125,7 +125,8 @@ impl PersonaCookedPack {
         }
         if !self.provenance.clean_room_verified || !self.provenance.zero_ue_eula {
             return Err(
-                "provenance must confirm clean_room_verified=true and zero_ue_eula=true".to_string(),
+                "provenance must confirm clean_room_verified=true and zero_ue_eula=true"
+                    .to_string(),
             );
         }
         if self.provenance.mhr_basis_license != "Apache-2.0" {
@@ -285,7 +286,10 @@ impl PersonaCookedPack {
 /// Parses raw DNA Gen 2 v5 bytes through `foreplay-persona`'s clean-room REA
 /// ingestor and full-layer codec, producing a zero-UE-EULA [`PersonaCookedPack`]
 /// ready for Fernbank `2855`–`2858` and MHR parametric character instantiation.
-pub fn cook_persona_pack_from_dna(name: &str, dna_bytes: &[u8]) -> Result<PersonaCookedPack, String> {
+pub fn cook_persona_pack_from_dna(
+    name: &str,
+    dna_bytes: &[u8],
+) -> Result<PersonaCookedPack, String> {
     if DnaV28Document::parse(dna_bytes).is_ok() {
         return cook_persona_pack_from_dna_v28(name, dna_bytes);
     }
@@ -294,8 +298,8 @@ pub fn cook_persona_pack_from_dna(name: &str, dna_bytes: &[u8]) -> Result<Person
     }
     check_no_forbidden_token("archetype_name", name)?;
 
-    let (parsed, spec) =
-        ingest_metahuman_dna_bytes(name, dna_bytes).map_err(|e| format!("REA DNA ingest failed: {e}"))?;
+    let (parsed, spec) = ingest_metahuman_dna_bytes(name, dna_bytes)
+        .map_err(|e| format!("REA DNA ingest failed: {e}"))?;
     if spec.status == ReaIngestStatus::RejectedEulaViolation {
         return Err(format!("character '{name}' rejected due to EULA violation"));
     }
@@ -429,7 +433,8 @@ pub fn cook_persona_pack_from_dna_v28(
     );
     let notes = vec![
         "canonical DNA 2.8 payload embedded for the Player DnaV28Rig".to_string(),
-        "legacy rig_solver is an empty placeholder; DNA 2.8 evaluation is authoritative".to_string(),
+        "legacy rig_solver is an empty placeholder; DNA 2.8 evaluation is authoritative"
+            .to_string(),
         "Fernbank resident replacement target IDs: 2855, 2856, 2857, 2858".to_string(),
     ];
     let pack = PersonaCookedPack {
@@ -848,7 +853,11 @@ fn read_rig_solver(r: &mut BinReader<'_>) -> Result<PersonaRigSolver, String> {
     if joint_channels.len() != joint_values.len() {
         return Err("rig joint_channels and joint_values length mismatch".to_string());
     }
-    validate_csr_offsets("joint_control_offsets", &joint_control_offsets, joint_channels.len())?;
+    validate_csr_offsets(
+        "joint_control_offsets",
+        &joint_control_offsets,
+        joint_channels.len(),
+    )?;
 
     if bs_channels.len() != bs_weights.len() {
         return Err("rig bs_channels and bs_weights length mismatch".to_string());
@@ -1244,12 +1253,14 @@ mod tests {
             lock_id: 7,
         });
         pack.garment_cache = GarmentBakeCache::new(vec![Vec3::new(0.0, 1.1, 0.15)], 60.0);
-        pack.garment_cache.encode_frame(&[Vec3::new(0.01, 1.05, 0.18)]);
+        pack.garment_cache
+            .encode_frame(&[Vec3::new(0.01, 1.05, 0.18)]);
 
         let encoded = pack.to_bytes();
         assert_eq!(&encoded[0..8], PERSONA_PACK_MAGIC);
 
-        let decoded = PersonaCookedPack::from_bytes(&encoded).expect("FPPERS01 decode must succeed");
+        let decoded =
+            PersonaCookedPack::from_bytes(&encoded).expect("FPPERS01 decode must succeed");
         assert_eq!(decoded, pack);
 
         // Verify the round-tripped RigLogic solver still evaluates accurately.
@@ -1363,7 +1374,8 @@ mod tests {
         assert_eq!(auto.dna_v28.as_deref(), Some(dna.as_slice()));
 
         assert!(cook_persona_pack_from_dna_v28("fernbank_resident_2855", b"not dna").is_err());
-        let legacy = cook_persona_pack_from_dna("fernbank_resident_2855", &sample_full_dna()).unwrap();
+        let legacy =
+            cook_persona_pack_from_dna("fernbank_resident_2855", &sample_full_dna()).unwrap();
         assert!(legacy.dna_v28.is_none());
         assert!(legacy.clone().with_dna_v28(b"not dna").is_err());
         let with_dna = legacy.with_dna_v28(&dna).unwrap();

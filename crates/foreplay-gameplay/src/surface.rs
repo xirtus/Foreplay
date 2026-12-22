@@ -108,8 +108,24 @@ pub struct MaterialProps {
 /// rock row matches our asphalt; road rows are ours.
 #[must_use]
 pub const fn props(m: Material) -> MaterialProps {
-    const fn p(mu: f32, lateral: f32, rolling: f32, strength: f32, loose: f32, wet_k: f32, tint: [f32; 3]) -> MaterialProps {
-        MaterialProps { mu, lateral, rolling, strength, loose, wet_k, tint }
+    const fn p(
+        mu: f32,
+        lateral: f32,
+        rolling: f32,
+        strength: f32,
+        loose: f32,
+        wet_k: f32,
+        tint: [f32; 3],
+    ) -> MaterialProps {
+        MaterialProps {
+            mu,
+            lateral,
+            rolling,
+            strength,
+            loose,
+            wet_k,
+            tint,
+        }
     }
     match m {
         Material::Soil => p(0.80, 0.78, 0.025, 95e3, 0.02, 0.24, [0.36, 0.27, 0.18]),
@@ -198,14 +214,26 @@ pub struct FieldState {
 
 impl Default for FieldState {
     fn default() -> Self {
-        Self { mix: MaterialMix::default(), moisture: 0.0, water_depth: 0.0, water_flow: Vec2::ZERO, compaction: 0.6, soft_depth: 0.0, rut_depth: 0.0, roughness: 0.1 }
+        Self {
+            mix: MaterialMix::default(),
+            moisture: 0.0,
+            water_depth: 0.0,
+            water_flow: Vec2::ZERO,
+            compaction: 0.6,
+            soft_depth: 0.0,
+            rut_depth: 0.0,
+            roughness: 0.1,
+        }
     }
 }
 
 impl FieldState {
     #[must_use]
     pub fn of(m: Material) -> Self {
-        Self { mix: MaterialMix::pure(m), ..Self::default() }
+        Self {
+            mix: MaterialMix::pure(m),
+            ..Self::default()
+        }
     }
     #[must_use]
     pub fn wet(mut self, moisture: f32) -> Self {
@@ -237,7 +265,14 @@ pub struct ContactPatch {
 impl ContactPatch {
     #[must_use]
     pub fn tire(center: Vec3, load_n: f32, area_m2: f32) -> Self {
-        Self { center, normal: Vec3::Y, area_m2, load_n, velocity: Vec3::ZERO, kind: ContactKind::Tire }
+        Self {
+            center,
+            normal: Vec3::Y,
+            area_m2,
+            load_n,
+            velocity: Vec3::ZERO,
+            kind: ContactKind::Tire,
+        }
     }
 }
 
@@ -302,7 +337,11 @@ pub struct SurfaceResponse {
 
 impl Default for SurfaceResponse {
     fn default() -> Self {
-        Self::from_legacy(Surface::Asphalt, None, &ContactPatch::tire(Vec3::ZERO, 0.0, 0.055))
+        Self::from_legacy(
+            Surface::Asphalt,
+            None,
+            &ContactPatch::tire(Vec3::ZERO, 0.0, 0.055),
+        )
     }
 }
 
@@ -391,7 +430,11 @@ impl SurfaceResponse {
             support_strength_pa: f32::INFINITY,
             sink_m: 0.0,
             loose: 0.0,
-            moisture: if matches!(s, Surface::Shallows) || depth > 0.0 { 1.0 } else { 0.0 },
+            moisture: if matches!(s, Surface::Shallows) || depth > 0.0 {
+                1.0
+            } else {
+                0.0
+            },
             water_depth_m: depth,
             water_flow: flow,
             viscous_drag: depth.min(1.5) * 850.0,
@@ -447,7 +490,11 @@ impl SurfaceResponse {
         let loose_dry = loose * (1.0 - moist);
         let dom = st.mix.dominant();
         // rubber on a sealed road keeps more of its grip sliding than on loose ground
-        let dyn_k = lerp(0.78, 0.92, st.mix.get(Material::Asphalt) + st.mix.get(Material::Cobble));
+        let dyn_k = lerp(
+            0.78,
+            0.92,
+            st.mix.get(Material::Asphalt) + st.mix.get(Material::Cobble),
+        );
         let legacy = if water > 0.25 {
             Surface::Shallows
         } else {
@@ -493,7 +540,10 @@ impl SurfaceResponse {
     pub fn mu_at(&self, slip_long: f32, slip_lat: f32) -> (f32, f32) {
         let bl = ((slip_long.abs() - 0.15) / 2.0).clamp(0.0, 1.0);
         let by = ((slip_lat.abs() - 0.15) / 2.0).clamp(0.0, 1.0);
-        (lerp(self.mu_static_long, self.mu_dyn_long, bl), lerp(self.mu_static_lat, self.mu_dyn_lat, by))
+        (
+            lerp(self.mu_static_long, self.mu_dyn_long, bl),
+            lerp(self.mu_static_lat, self.mu_dyn_lat, by),
+        )
     }
 
     /// Short label for telemetry: dominant material (+ "wet" / water depth).
@@ -566,7 +616,8 @@ impl SurfaceResponse {
         let water_film = (water_depth + u.liquid_fraction * 0.035).max(0.0);
         let hydro_speed = ((rel_speed - 6.0) / 18.0).clamp(0.0, 1.0);
         let hydro_film = (water_film / 0.06).clamp(0.0, 1.0);
-        let hydroplaning_factor = ((water_depth * 2.5 + u.liquid_fraction * 0.30).clamp(0.0, 0.75) * 0.5
+        let hydroplaning_factor = ((water_depth * 2.5 + u.liquid_fraction * 0.30).clamp(0.0, 0.75)
+            * 0.5
             + hydro_speed * hydro_film * 0.85)
             .clamp(0.0, 0.92);
         let hydro_mu_scale = (1.0 - 0.50 * hydro_speed * hydro_film).clamp(0.25, 1.0);
@@ -608,8 +659,13 @@ impl SurfaceResponse {
             let tread_width = (patch.area_m2 / 0.22).clamp(0.10, 0.45);
             let wet_face_area = tread_width * water_depth.min(0.08);
             let film_drag = 0.5 * 1000.0 * 0.22 * wet_face_area * rel_speed.min(55.0);
-            let water_drag = lerp(film_drag, deep_water_drag, smoothstep(0.08, 0.25, water_depth));
-            let hard_fraction: f32 = Material::ALL.iter()
+            let water_drag = lerp(
+                film_drag,
+                deep_water_drag,
+                smoothstep(0.08, 0.25, water_depth),
+            );
+            let hard_fraction: f32 = Material::ALL
+                .iter()
                 .filter(|m| m.hard())
                 .map(|&m| field_state.mix.get(m))
                 .sum();
@@ -618,7 +674,11 @@ impl SurfaceResponse {
             deep_water_drag + wet_mud_drag
         };
 
-        let rolling = (loose_depth * 0.22 + 0.012 + 0.06 * w[2] + 0.04 * w[1] * u.looseness + 0.6 * sinkage_m)
+        let rolling = (loose_depth * 0.22
+            + 0.012
+            + 0.06 * w[2]
+            + 0.04 * w[1] * u.looseness
+            + 0.6 * sinkage_m)
             .clamp(0.008, 1.2);
 
         // Particle / splat yields (0..1 on SurfaceResponse, contact-drive rates on CausalParticleRates).
@@ -633,7 +693,8 @@ impl SurfaceResponse {
             + thermal_ember * (0.3 + 0.7 * (u.fuel + u.carbonization).min(1.0)))
         .clamp(0.0, 1.0)
             * (1.0 - core_eval.wetness * 0.8);
-        let plume_norm = ((field_state.mix.get(Material::Sand) + field_state.mix.get(Material::Snow))
+        let plume_norm = ((field_state.mix.get(Material::Sand)
+            + field_state.mix.get(Material::Snow))
             * (1.0 - core_eval.wetness * 0.85))
             .clamp(0.0, 1.0);
 
@@ -832,26 +893,74 @@ impl CausalSurfaceEvaluation {
                 $($dst.$field = lerp($dst.$field, $src.$field, weight);)+
             };
         }
-        blend_fields!(self, sample,
-            mu_static, mu_dynamic, bearing_strength_pa, shear_limit_pa, sinkage_m,
-            hydroplaning_factor, hydroplaning_viscous_drag, temperature_c, liquid_fraction,
-            compaction, carbonization,
+        blend_fields!(
+            self,
+            sample,
+            mu_static,
+            mu_dynamic,
+            bearing_strength_pa,
+            shear_limit_pa,
+            sinkage_m,
+            hydroplaning_factor,
+            hydroplaning_viscous_drag,
+            temperature_c,
+            liquid_fraction,
+            compaction,
+            carbonization,
         );
-        blend_fields!(self.surface, sample.surface,
-            mu_static_long, mu_dyn_long, mu_static_lat, mu_dyn_lat, rolling,
-            shear_strength_pa, support_strength_pa, sink_m, loose, moisture, water_depth_m,
-            viscous_drag, rut_depth_m, roughness, dust, splash, mud, plume,
+        blend_fields!(
+            self.surface,
+            sample.surface,
+            mu_static_long,
+            mu_dyn_long,
+            mu_static_lat,
+            mu_dyn_lat,
+            rolling,
+            shear_strength_pa,
+            support_strength_pa,
+            sink_m,
+            loose,
+            moisture,
+            water_depth_m,
+            viscous_drag,
+            rut_depth_m,
+            roughness,
+            dust,
+            splash,
+            mud,
+            plume,
         );
-        blend_fields!(self.particle_rates, sample.particle_rates, dust, mud, splash, ember);
-        blend_fields!(self.acoustics, sample.acoustics, f0_scale, q_damp, crunch_rate, squelch);
-        self.surface.water_flow = self.surface.water_flow.lerp(sample.surface.water_flow, weight);
+        blend_fields!(
+            self.particle_rates,
+            sample.particle_rates,
+            dust,
+            mud,
+            splash,
+            ember
+        );
+        blend_fields!(
+            self.acoustics,
+            sample.acoustics,
+            f0_scale,
+            q_damp,
+            crunch_rate,
+            squelch
+        );
+        self.surface.water_flow = self
+            .surface
+            .water_flow
+            .lerp(sample.surface.water_flow, weight);
         for (dst, src) in self.surface.mix.w.iter_mut().zip(sample.surface.mix.w) {
             *dst = lerp(*dst, src, weight);
         }
         for (dst, src) in self.surface.tint.iter_mut().zip(sample.surface.tint) {
             *dst = lerp(*dst, src, weight);
         }
-        for (dst, src) in self.constitutive_weights.iter_mut().zip(sample.constitutive_weights) {
+        for (dst, src) in self
+            .constitutive_weights
+            .iter_mut()
+            .zip(sample.constitutive_weights)
+        {
             *dst = lerp(*dst, src, weight);
         }
     }
@@ -940,7 +1049,8 @@ pub fn field_state_to_world_cell(st: &FieldState) -> WorldFieldCell32 {
             ResponseCardId::MuddyLoam
         }
         Material::Mud => {
-            liquid_fraction = liquid_fraction.max((moist * 0.65 + st.soft_depth * 0.8).clamp(0.0, 1.0));
+            liquid_fraction =
+                liquid_fraction.max((moist * 0.65 + st.soft_depth * 0.8).clamp(0.0, 1.0));
             adj_loose = looseness.max(0.45);
             ResponseCardId::MuddyLoam
         }
@@ -985,7 +1095,11 @@ pub fn field_state_to_world_cell(st: &FieldState) -> WorldFieldCell32 {
         }
     };
 
-    let moisture_out = if dom == Material::Ice { moist.max(0.85) } else { moist };
+    let moisture_out = if dom == Material::Ice {
+        moist.max(0.85)
+    } else {
+        moist
+    };
 
     WorldFieldCell32::from_unpacked(&WorldFieldCellUnpacked {
         temperature_c,
@@ -1046,7 +1160,10 @@ pub fn world_cell_to_field_state(cell: &WorldFieldCell32) -> FieldState {
         }
         Some(ResponseCardId::PowderSnow) => {
             if liq > 0.1 {
-                MaterialMix::from_pairs(&[(Material::Snow, 1.0 - liq * 0.5), (Material::Mud, liq * 0.4)])
+                MaterialMix::from_pairs(&[
+                    (Material::Snow, 1.0 - liq * 0.5),
+                    (Material::Mud, liq * 0.4),
+                ])
             } else {
                 MaterialMix::pure(Material::Snow)
             }
@@ -1106,11 +1223,19 @@ fn surface_cell<T>(
     if let Some(cell) = read(c) {
         return (c, Some(cell));
     }
-    let above = FieldCellCoord { x: c.x, y: c.y + 1, z: c.z };
+    let above = FieldCellCoord {
+        x: c.x,
+        y: c.y + 1,
+        z: c.z,
+    };
     if let Some(cell) = read(above) {
         return (above, Some(cell));
     }
-    let below = FieldCellCoord { x: c.x, y: c.y - 1, z: c.z };
+    let below = FieldCellCoord {
+        x: c.x,
+        y: c.y - 1,
+        z: c.z,
+    };
     if let Some(cell) = read(below) {
         return (below, Some(cell));
     }
@@ -1143,7 +1268,15 @@ pub fn apply_contact_to_world_field_with_palette(
     palette: &ResponsePalette,
     dt: f32,
 ) -> ContactFeedback {
-    apply_contact_to_world_field_with_slip(field, cell_coord, patch, patch.velocity, None, palette, dt)
+    apply_contact_to_world_field_with_slip(
+        field,
+        cell_coord,
+        patch,
+        patch.velocity,
+        None,
+        palette,
+        dt,
+    )
 }
 
 /// Tires travel through water at chassis speed but shear the road at tread slip speed.
@@ -1196,7 +1329,8 @@ pub(crate) fn apply_contact_to_world_field_with_slip(
         let pack_drive = (pressure_ratio * 0.35 + 0.18).clamp(0.0, 2.5)
             * (1.0 - u.liquid_fraction * 0.40)
             * kind_scale;
-        let next_comp = (u.compaction + (max_comp - u.compaction).max(0.0) * pack_drive * 0.55 * dt)
+        let next_comp = (u.compaction
+            + (max_comp - u.compaction).max(0.0) * pack_drive * 0.55 * dt)
             .clamp(0.0, 1.0);
         comp_delta = next_comp - u.compaction;
         if comp_delta > 0.0 {
@@ -1243,9 +1377,12 @@ pub(crate) fn apply_contact_to_world_field_with_slip(
         let near_or_above_melt = u.temperature_c >= -3.0 || u.temperature_c + raw_dt_c >= -2.5;
         if has_frozen_water && near_or_above_melt {
             let melt_eff = ((u.temperature_c + 3.0) / 3.5).clamp(0.15, 1.0);
-            let melt_gain = (raw_dt_c * 0.065 * melt_eff + (pressure / 80_000.0).min(0.4) * 0.02 * dt)
+            let melt_gain = (raw_dt_c * 0.065 * melt_eff
+                + (pressure / 80_000.0).min(0.4) * 0.02 * dt)
                 .clamp(0.0, 0.5);
-            let next_liq = (u.liquid_fraction + melt_gain).min(u.moisture.max(0.05)).clamp(0.0, 1.0);
+            let next_liq = (u.liquid_fraction + melt_gain)
+                .min(u.moisture.max(0.05))
+                .clamp(0.0, 1.0);
             melted_liquid_delta = next_liq - u.liquid_fraction;
             if melted_liquid_delta > 0.0 {
                 u.liquid_fraction = next_liq;
@@ -1275,8 +1412,8 @@ pub(crate) fn apply_contact_to_world_field_with_slip(
         let base_loose = card.gpu.mech_params[3].max(0.0);
         let loose_cap = (base_loose * 2.5 + 0.35 * eval.constitutive_weights[1]).clamp(0.04, 0.92);
         if eval.constitutive_weights[0] < 0.80 && u.looseness < loose_cap && speed > 2.0 {
-            u.looseness = (u.looseness + (loose_cap - u.looseness) * shear_drive * 0.25 * dt)
-                .clamp(0.0, 1.0);
+            u.looseness =
+                (u.looseness + (loose_cap - u.looseness) * shear_drive * 0.25 * dt).clamp(0.0, 1.0);
             dirty |= DIRTY_MECH;
         }
         dust_stirred = (u.looseness * shear_drive * 0.8 * dt).clamp(0.0, 1.0);
@@ -1323,7 +1460,10 @@ pub(crate) struct CausalFootprintFeedback {
 
 impl CausalFootprintFeedback {
     fn add(&mut self, coord: FieldCellCoord, weight: f32) -> Option<()> {
-        if let Some((_, coverage)) = self.cells[..self.len].iter_mut().find(|(id, _)| *id == coord) {
+        if let Some((_, coverage)) = self.cells[..self.len]
+            .iter_mut()
+            .find(|(id, _)| *id == coord)
+        {
             *coverage += f64::from(weight);
         } else {
             *self.cells.get_mut(self.len)? = (coord, f64::from(weight));
@@ -1348,7 +1488,11 @@ impl CausalFootprintFeedback {
         let mut remaining_work = f64::from(work_j);
         let mut combined = ContactFeedback::default();
         for (index, &(coord, weight)) in cells.iter().enumerate() {
-            let fraction = if index + 1 == cells.len() { 1.0 } else { weight / remaining_weight };
+            let fraction = if index + 1 == cells.len() {
+                1.0
+            } else {
+                weight / remaining_weight
+            };
             // Pressure is load divided by the full patch area. A cell receives
             // its areal share of rate-based effects through reduced exposure time.
             // Solved work is partitioned separately and converted to heat once.
@@ -1356,7 +1500,13 @@ impl CausalFootprintFeedback {
             let local_work = take_contact_share(&mut remaining_work, fraction);
             remaining_weight -= weight;
             let local = apply_contact_to_world_field_with_slip(
-                field, coord, patch, slip_velocity, Some(local_work), palette, local_dt,
+                field,
+                coord,
+                patch,
+                slip_velocity,
+                Some(local_work),
+                palette,
+                local_dt,
             );
             combined.applied |= local.applied;
             combined.compaction_delta += local.compaction_delta;
@@ -1440,7 +1590,12 @@ impl CausalWorldOverlay<'_> {
         })
     }
 
-    fn evaluate_cell(&self, mut cell: WorldFieldCell32, patch: &ContactPatch, t: f32) -> CausalSurfaceEvaluation {
+    fn evaluate_cell(
+        &self,
+        mut cell: WorldFieldCell32,
+        patch: &ContactPatch,
+        t: f32,
+    ) -> CausalSurfaceEvaluation {
         if let Some(w) = self.inner.water_at(patch.center, t)
             && w.height > patch.center.y
         {
@@ -1496,7 +1651,11 @@ impl WorldQuery for CausalWorldOverlay<'_> {
     fn solid(&self, p: Vec3) -> bool {
         self.inner.solid(p)
     }
-    fn causal_surface_response(&self, patch: &ContactPatch, t: f32) -> Option<CausalSurfaceEvaluation> {
+    fn causal_surface_response(
+        &self,
+        patch: &ContactPatch,
+        t: f32,
+    ) -> Option<CausalSurfaceEvaluation> {
         let (_, cell) = self.read_surface_cell(patch.center);
         Some(self.evaluate_cell(cell?, patch, t))
     }
@@ -1512,8 +1671,20 @@ mod tests {
 
     #[test]
     fn legacy_matches_the_old_tables() {
-        for s in [Surface::Asphalt, Surface::Cobble, Surface::Rock, Surface::Dirt, Surface::Grass, Surface::Sand, Surface::Shallows] {
-            let r = SurfaceResponse::from_legacy(s, None, &ContactPatch::tire(Vec3::ZERO, 4000.0, 0.055));
+        for s in [
+            Surface::Asphalt,
+            Surface::Cobble,
+            Surface::Rock,
+            Surface::Dirt,
+            Surface::Grass,
+            Surface::Sand,
+            Surface::Shallows,
+        ] {
+            let r = SurfaceResponse::from_legacy(
+                s,
+                None,
+                &ContactPatch::tire(Vec3::ZERO, 4000.0, 0.055),
+            );
             assert_eq!(r.mu_static_long, legacy_grip(s));
             assert_eq!(r.mu_dyn_long, legacy_grip(s));
             assert_eq!(r.mu_dyn_lat, legacy_grip(s));
@@ -1529,7 +1700,11 @@ mod tests {
         let patch = ContactPatch::tire(Vec3::ZERO, 4000.0, 0.055);
         for k in 0..1000 {
             let a = k as f32 / 1000.0;
-            let f = |a: f32| FieldState { mix: MaterialMix::from_pairs(&[(Material::Rock, a), (Material::Mud, 1.0 - a)]), moisture: 0.5, ..FieldState::default() };
+            let f = |a: f32| FieldState {
+                mix: MaterialMix::from_pairs(&[(Material::Rock, a), (Material::Mud, 1.0 - a)]),
+                moisture: 0.5,
+                ..FieldState::default()
+            };
             let r0 = SurfaceResponse::evaluate(&f(a), &patch);
             let r1 = SurfaceResponse::evaluate(&f(a + 0.001), &patch);
             assert!((r0.mu_static_long - r1.mu_static_long).abs() < 0.001);
@@ -1543,17 +1718,33 @@ mod tests {
         let wet = SurfaceResponse::evaluate(&FieldState::of(Material::Rock).wet(1.0), &patch);
         let wet_soil = SurfaceResponse::evaluate(&FieldState::of(Material::Soil).wet(1.0), &patch);
         assert!(wet.mu_static_long < dry.mu_static_long * 0.45);
-        assert!(1.0 - wet.mu_static_long / dry.mu_static_long > 1.0 - wet_soil.mu_static_long / SurfaceResponse::evaluate(&FieldState::of(Material::Soil), &patch).mu_static_long);
+        assert!(
+            1.0 - wet.mu_static_long / dry.mu_static_long
+                > 1.0
+                    - wet_soil.mu_static_long
+                        / SurfaceResponse::evaluate(&FieldState::of(Material::Soil), &patch)
+                            .mu_static_long
+        );
         assert_eq!(dry.sink_m, 0.0);
-        let mud = SurfaceResponse::evaluate(&FieldState { soft_depth: 0.3, ..FieldState::of(Material::Mud).wet(0.8) }, &patch);
+        let mud = SurfaceResponse::evaluate(
+            &FieldState {
+                soft_depth: 0.3,
+                ..FieldState::of(Material::Mud).wet(0.8)
+            },
+            &patch,
+        );
         assert!(mud.sink_m > 0.1, "mud sink {}", mud.sink_m);
-        assert!(mud.shear_strength_pa * 0.07 < 0.5 * mud.mu_static_long * 5000.0, "shear limits traction");
+        assert!(
+            mud.shear_strength_pa * 0.07 < 0.5 * mud.mu_static_long * 5000.0,
+            "shear limits traction"
+        );
         assert!(mud.viscous_drag > 300.0 && mud.mud > 0.5);
         assert!(dry.mu_dyn_long < dry.mu_static_long);
     }
 
     #[test]
-    fn causal_cell_evaluation_covers_constitutive_experts_shear_hydroplaning_yields_and_acoustics() {
+    fn causal_cell_evaluation_covers_constitutive_experts_shear_hydroplaning_yields_and_acoustics()
+    {
         let palette = ResponsePalette::curated_default();
         let slow_tire = ContactPatch {
             center: Vec3::ZERO,
@@ -1572,7 +1763,11 @@ mod tests {
         let granite = WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0);
         let g_eval = SurfaceResponse::evaluate_from_causal_cell(&granite, &palette, &slow_tire);
         assert!((g_eval.constitutive_weights.iter().sum::<f32>() - 1.0).abs() < 1e-4);
-        assert!(g_eval.constitutive_weights[0] > 0.70, "granite elastic {:?}", g_eval.constitutive_weights);
+        assert!(
+            g_eval.constitutive_weights[0] > 0.70,
+            "granite elastic {:?}",
+            g_eval.constitutive_weights
+        );
         assert!((g_eval.shear_limit_pa - 0.32 * g_eval.bearing_strength_pa).abs() < 1.0);
         assert_eq!(g_eval.surface.shear_strength_pa, g_eval.shear_limit_pa);
         assert!(g_eval.mu_dynamic < g_eval.mu_static);
@@ -1584,7 +1779,10 @@ mod tests {
         assert!(m_eval.constitutive_weights[2] > m_eval.constitutive_weights[0]);
         assert!((m_eval.shear_limit_pa - 0.32 * m_eval.bearing_strength_pa).abs() < 1.0);
         assert!(m_eval.sinkage_m > 0.05, "mud sinkage {}", m_eval.sinkage_m);
-        assert!(m_eval.hydroplaning_viscous_drag > 80.0, "mud dampens tread motion");
+        assert!(
+            m_eval.hydroplaning_viscous_drag > 80.0,
+            "mud dampens tread motion"
+        );
         assert!(m_eval.particle_rates.mud > g_eval.particle_rates.mud + 0.3);
         assert!(m_eval.acoustics.squelch > g_eval.acoustics.squelch + 0.25);
 
@@ -1609,7 +1807,10 @@ mod tests {
         // Thin water displaces a limited tread volume. Deeper immersion and wet mud
         // can still produce substantial drag, while soaked rock without a film only loses grip.
         let film_force = p_fast.hydroplaning_viscous_drag * fast_tire.velocity.length();
-        assert!(film_force < 0.3 * fast_tire.load_n, "film force {film_force} N");
+        assert!(
+            film_force < 0.3 * fast_tire.load_n,
+            "film force {film_force} N"
+        );
         let mut submerged = puddled;
         submerged.set_water_depth_m(0.30);
         let deep = SurfaceResponse::evaluate_from_causal_cell(&submerged, &palette, &fast_tire);
@@ -1635,7 +1836,11 @@ mod tests {
             FieldState::of(Material::Rock),
             FieldState::of(Material::Rock).wet(0.8),
             FieldState::of(Material::Soil).wet(0.25),
-            FieldState { soft_depth: 0.25, rut_depth: 0.08, ..FieldState::of(Material::Mud).wet(0.85) },
+            FieldState {
+                soft_depth: 0.25,
+                rut_depth: 0.08,
+                ..FieldState::of(Material::Mud).wet(0.85)
+            },
             FieldState::of(Material::Snow),
             FieldState::of(Material::Leaves),
             FieldState::of(Material::Roots),
@@ -1645,16 +1850,31 @@ mod tests {
         for st in &samples {
             let cell = field_state_to_world_cell(st);
             let roundtrip = world_cell_to_field_state(&cell);
-            assert!((roundtrip.moisture - st.moisture.max(if st.mix.dominant() == Material::Ice { 0.85 } else { 0.0 })).abs() < 0.02);
+            assert!(
+                (roundtrip.moisture
+                    - st.moisture.max(if st.mix.dominant() == Material::Ice {
+                        0.85
+                    } else {
+                        0.0
+                    }))
+                .abs()
+                    < 0.02
+            );
             assert!((roundtrip.rut_depth - st.rut_depth).abs() < 0.01);
             assert!((roundtrip.water_depth - st.water_depth).abs() < 0.01);
         }
 
         // Verify mud & snow map to expected causal card regimes
         let mud_cell = field_state_to_world_cell(&FieldState::of(Material::Mud).wet(0.9));
-        assert_eq!(mud_cell.response_palette_id(), ResponseCardId::MuddyLoam.as_u16());
+        assert_eq!(
+            mud_cell.response_palette_id(),
+            ResponseCardId::MuddyLoam.as_u16()
+        );
         let snow_cell = field_state_to_world_cell(&FieldState::of(Material::Snow));
-        assert_eq!(snow_cell.response_palette_id(), ResponseCardId::PowderSnow.as_u16());
+        assert_eq!(
+            snow_cell.response_palette_id(),
+            ResponseCardId::PowderSnow.as_u16()
+        );
     }
 
     #[test]
@@ -1696,12 +1916,14 @@ mod tests {
             wind_speed_mps: 4.0,
             precip_rate: 1.5,
         };
-        field.apply_command(&foreplay_core::causal_field::PhysTalkCommand::InjectMoisture {
-            center: Vec3::new(0.5, 0.5, 0.5),
-            radius_m: 1.2,
-            delta_moisture: 0.35,
-            delta_water_depth_m: 0.02,
-        });
+        field.apply_command(
+            &foreplay_core::causal_field::PhysTalkCommand::InjectMoisture {
+                center: Vec3::new(0.5, 0.5, 0.5),
+                radius_m: 1.2,
+                delta_moisture: 0.35,
+                delta_water_depth_m: 0.02,
+            },
+        );
         for _ in 0..10 {
             field.step(1.0 / 30.0, &palette, &rain_env);
         }
@@ -1722,8 +1944,17 @@ mod tests {
             assert!(fb.applied);
         }
         let bog_cell = *field.get_cell(coord).unwrap();
-        assert!(bog_cell.rut_depth_m() > pre_bog.rut_depth_m() + 0.05, "rut {}", bog_cell.rut_depth_m());
-        assert!(bog_cell.compaction() > pre_bog.compaction(), "compaction {} -> {}", pre_bog.compaction(), bog_cell.compaction());
+        assert!(
+            bog_cell.rut_depth_m() > pre_bog.rut_depth_m() + 0.05,
+            "rut {}",
+            bog_cell.rut_depth_m()
+        );
+        assert!(
+            bog_cell.compaction() > pre_bog.compaction(),
+            "compaction {} -> {}",
+            pre_bog.compaction(),
+            bog_cell.compaction()
+        );
         let rutted_bog = SurfaceResponse::evaluate_from_causal_cell(&bog_cell, &palette, &patch);
         assert!(rutted_bog.sinkage_m > wet_mud.sinkage_m);
 
@@ -1743,7 +1974,8 @@ mod tests {
         }
         let crust_cell = *field.get_cell(coord).unwrap();
         assert!(crust_cell.temperature_c() < -2.0);
-        let frozen_crust = SurfaceResponse::evaluate_from_causal_cell(&crust_cell, &palette, &patch);
+        let frozen_crust =
+            SurfaceResponse::evaluate_from_causal_cell(&crust_cell, &palette, &patch);
         assert!(frozen_crust.bearing_strength_pa > rutted_bog.bearing_strength_pa);
         assert!(frozen_crust.constitutive_weights[0] > rutted_bog.constitutive_weights[0]);
         assert!(frozen_crust.acoustics.crunch_rate > rutted_bog.acoustics.crunch_rate);

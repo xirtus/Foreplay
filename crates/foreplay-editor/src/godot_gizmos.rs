@@ -21,8 +21,7 @@ use egui::{
     RichText, Sense, Stroke, TextureOptions, Ui, Vec2,
 };
 use foreplay_ir::curves_noise::{
-    Curve3D, FastNoiseLite, FractalType, Gradient1D, GradientStop, NoiseTextureGenerator,
-    NoiseType,
+    Curve3D, FastNoiseLite, FractalType, Gradient1D, GradientStop, NoiseTextureGenerator, NoiseType,
 };
 use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 
@@ -30,9 +29,8 @@ use crate::ForeplayEditorApp;
 use crate::camera::Camera3D;
 use crate::theme::{
     CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
-    CHROMA_VIOLET_ANIM, COLOR_ACCENT_BLUE, COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z,
-    COLOR_BG_DARK, COLOR_BORDER, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
-    COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
+    CHROMA_VIOLET_ANIM, COLOR_ACCENT_BLUE, COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z, COLOR_BG_DARK,
+    COLOR_BORDER, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
 };
 
 pub const CURVE_POINTS_KEY: &str = "curve_points";
@@ -930,13 +928,7 @@ fn draw_spatial_gizmo(
 
     let segs = compute_spatial_gizmo_segments(node);
     let width = if is_selected { 2.0 } else { 1.1 };
-    draw_world_segments(
-        painter,
-        camera,
-        rect,
-        &segs,
-        Stroke::new(width, base_color),
-    );
+    draw_world_segments(painter, camera, rect, &segs, Stroke::new(width, base_color));
 
     if !is_selected {
         return None;
@@ -1006,7 +998,10 @@ fn draw_curve3d_overlay(
     for pt in &tess {
         let screen = camera.project(local_to_world(*pt), rect);
         if let (Some(a), Some(b)) = (prev, screen) {
-            painter.line_segment([a, b], Stroke::new(if is_selected { 2.4 } else { 1.5 }, line_color));
+            painter.line_segment(
+                [a, b],
+                Stroke::new(if is_selected { 2.4 } else { 1.5 }, line_color),
+            );
         }
         prev = screen;
     }
@@ -1031,7 +1026,10 @@ fn draw_curve3d_overlay(
                     sample.position[1] + vec[1] * frame_len,
                     sample.position[2] + vec[2] * frame_len,
                 ]);
-                if let (Some(a), Some(b)) = (camera.project(origin, rect), camera.project(end_world, rect)) {
+                if let (Some(a), Some(b)) = (
+                    camera.project(origin, rect),
+                    camera.project(end_world, rect),
+                ) {
                     painter.line_segment([a, b], Stroke::new(1.4, col));
                 }
             }
@@ -1083,7 +1081,11 @@ fn draw_curve3d_overlay(
                 painter.rect_filled(
                     Rect::from_center_size(b, Vec2::splat(if active { 9.0 } else { 7.0 })),
                     1.0,
-                    if active { COLOR_WARN_YELLOW } else { CHROMA_AMBER_AUDIO },
+                    if active {
+                        COLOR_WARN_YELLOW
+                    } else {
+                        CHROMA_AMBER_AUDIO
+                    },
                 );
                 if clicked && pointer_pos.is_some_and(|mp| mp.distance(b) < 10.0) {
                     curve_state.selected_point = Some(idx);
@@ -1097,7 +1099,11 @@ fn draw_curve3d_overlay(
                 painter.rect_filled(
                     Rect::from_center_size(b, Vec2::splat(if active { 9.0 } else { 7.0 })),
                     1.0,
-                    if active { COLOR_WARN_YELLOW } else { COLOR_SUCCESS_GREEN },
+                    if active {
+                        COLOR_WARN_YELLOW
+                    } else {
+                        COLOR_SUCCESS_GREEN
+                    },
                 );
                 if clicked && pointer_pos.is_some_and(|mp| mp.distance(b) < 10.0) {
                     curve_state.selected_point = Some(idx);
@@ -1112,7 +1118,11 @@ fn draw_curve3d_overlay(
             painter.circle_filled(
                 p2,
                 if active { 6.5 } else { 5.0 },
-                if active { COLOR_WARN_YELLOW } else { CHROMA_CYAN_2D },
+                if active {
+                    COLOR_WARN_YELLOW
+                } else {
+                    CHROMA_CYAN_2D
+                },
             );
             if clicked && pointer_pos.is_some_and(|mp| mp.distance(p2) < 11.0) {
                 curve_state.selected_point = Some(idx);
@@ -1165,7 +1175,11 @@ pub fn show_inspector_godot_widgets(
 ) {
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Godot Gizmos & Live Previews").strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("Godot Gizmos & Live Previews")
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.checkbox(&mut app.godot_gizmos.enabled, "3D Gizmos");
     });
 
@@ -1201,7 +1215,10 @@ fn render_csg_inspector_card(app: &mut ForeplayEditorApp, ui: &mut Ui, node: &Ir
         ui.horizontal(|ui| {
             for op in CsgBooleanOp::ALL {
                 if ui
-                    .selectable_label(current_op == op, RichText::new(op.label()).color(op.gizmo_color()))
+                    .selectable_label(
+                        current_op == op,
+                        RichText::new(op.label()).color(op.gizmo_color()),
+                    )
                     .clicked()
                     && current_op != op
                 {
@@ -1210,7 +1227,10 @@ fn render_csg_inspector_card(app: &mut ForeplayEditorApp, ui: &mut Ui, node: &Ir
             }
         });
 
-        let mut use_collision = matches!(node.properties.get("use_collision"), Some(IrValue::Bool(true)));
+        let mut use_collision = matches!(
+            node.properties.get("use_collision"),
+            Some(IrValue::Bool(true))
+        );
         if ui.checkbox(&mut use_collision, "Use Collision").changed() {
             app.execute_command(set_csg_use_collision_command(node, use_collision));
         }
@@ -1347,22 +1367,34 @@ fn render_spatial_gadget_inspector_card(
             GodotSpatialGizmoKind::SpotLight3D => {
                 let mut range = read_f32(node, "spot_range", 5.0);
                 let mut angle = read_f32(node, "spot_angle", 45.0);
-                if ui.add(egui::Slider::new(&mut range, 0.5..=60.0).text("Spot Range")).changed() {
+                if ui
+                    .add(egui::Slider::new(&mut range, 0.5..=60.0).text("Spot Range"))
+                    .changed()
+                {
                     app.execute_command(set_f64_prop_cmd(node, "spot_range", f64::from(range)));
                 }
-                if ui.add(egui::Slider::new(&mut angle, 5.0..=170.0).text("Spot Angle")).changed() {
+                if ui
+                    .add(egui::Slider::new(&mut angle, 5.0..=170.0).text("Spot Angle"))
+                    .changed()
+                {
                     app.execute_command(set_f64_prop_cmd(node, "spot_angle", f64::from(angle)));
                 }
             }
             GodotSpatialGizmoKind::OmniLight3D => {
                 let mut range = read_f32(node, "omni_range", 5.0);
-                if ui.add(egui::Slider::new(&mut range, 0.5..=60.0).text("Omni Range")).changed() {
+                if ui
+                    .add(egui::Slider::new(&mut range, 0.5..=60.0).text("Omni Range"))
+                    .changed()
+                {
                     app.execute_command(set_f64_prop_cmd(node, "omni_range", f64::from(range)));
                 }
             }
             GodotSpatialGizmoKind::DirectionalLight3D => {
                 let mut energy = read_f32(node, "light_energy", 1.0);
-                if ui.add(egui::Slider::new(&mut energy, 0.0..=16.0).text("Light Energy")).changed() {
+                if ui
+                    .add(egui::Slider::new(&mut energy, 0.0..=16.0).text("Light Energy"))
+                    .changed()
+                {
                     app.execute_command(set_f64_prop_cmd(node, "light_energy", f64::from(energy)));
                 }
             }
@@ -1418,10 +1450,18 @@ fn render_tween_preview_widget(
         ui.ctx().request_repaint();
     }
 
-    let (plot_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(120.0), 86.0), Sense::hover());
+    let (plot_rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width().max(120.0), 86.0),
+        Sense::hover(),
+    );
     let painter = ui.painter_at(plot_rect);
     painter.rect_filled(plot_rect, 4.0, COLOR_BG_DARK);
-    painter.rect_stroke(plot_rect, 4.0, Stroke::new(1.0, COLOR_BORDER), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        plot_rect,
+        4.0,
+        Stroke::new(1.0, COLOR_BORDER),
+        egui::StrokeKind::Inside,
+    );
 
     let inner = plot_rect.shrink(10.0);
     let mut prev_pt = None;
@@ -1447,7 +1487,11 @@ fn render_tween_preview_widget(
 
     ui.horizontal(|ui| {
         if ui
-            .small_button(if previews.tween_playing { "Pause" } else { "Play" })
+            .small_button(if previews.tween_playing {
+                "Pause"
+            } else {
+                "Play"
+            })
             .clicked()
         {
             previews.tween_playing = !previews.tween_playing;
@@ -1535,13 +1579,19 @@ fn render_fast_noise_preview_widget(
     ui.horizontal(|ui| {
         ui.image((tex.id(), Vec2::splat(72.0)));
         ui.vertical(|ui| {
-            ui.label(RichText::new("Gradient1D Tint Ramp").small().color(COLOR_TEXT_MUTED));
+            ui.label(
+                RichText::new("Gradient1D Tint Ramp")
+                    .small()
+                    .color(COLOR_TEXT_MUTED),
+            );
             let (ramp_rect, _) = ui.allocate_exact_size(Vec2::new(120.0, 18.0), Sense::hover());
             let painter = ui.painter_at(ramp_rect);
             let slices = 24usize;
             let sw = ramp_rect.width() / slices as f32;
             for i in 0..slices {
-                let c = previews.noise_tint_ramp.sample(i as f32 / (slices - 1) as f32);
+                let c = previews
+                    .noise_tint_ramp
+                    .sample(i as f32 / (slices - 1) as f32);
                 let col = Color32::from_rgb(
                     (c[0] * 255.0) as u8,
                     (c[1] * 255.0) as u8,
@@ -1598,14 +1648,20 @@ fn render_stylebox_preview_widget(
     ui.add(egui::Slider::new(&mut sb.border_width, 0.0..=6.0).text("Border Width"));
     ui.add(egui::Slider::new(&mut sb.shadow_size, 0.0..=12.0).text("Shadow Size"));
 
-    let (box_rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width().max(120.0), 54.0), Sense::hover());
+    let (box_rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width().max(120.0), 54.0),
+        Sense::hover(),
+    );
     let painter = ui.painter_at(box_rect);
     let inner = box_rect.shrink(6.0);
     let radius = CornerRadius::same(sb.corner_radius.round().clamp(0.0, 255.0) as u8);
     if sb.shadow_size > 0.1 {
         let shadow_col = f32_rgba_to_color32(sb.shadow_color);
-        painter.rect_filled(inner.translate(Vec2::splat(sb.shadow_size * 0.4)), radius, shadow_col);
+        painter.rect_filled(
+            inner.translate(Vec2::splat(sb.shadow_size * 0.4)),
+            radius,
+            shadow_col,
+        );
     }
     painter.rect(
         inner,
@@ -1834,7 +1890,10 @@ mod tests {
         assert_eq!(read_csg_operation(&stored), CsgBooleanOp::Union);
 
         session
-            .execute(set_csg_operation_command(&stored, CsgBooleanOp::Subtraction))
+            .execute(set_csg_operation_command(
+                &stored,
+                CsgBooleanOp::Subtraction,
+            ))
             .unwrap();
         let after_sub = session.tree.active_scene.nodes.get(&id).unwrap().clone();
         assert_eq!(read_csg_operation(&after_sub), CsgBooleanOp::Subtraction);
@@ -1849,7 +1908,9 @@ mod tests {
         let mut session = HarnessSession::new(IrScene::new("PathTest"));
         let path = make_test_node(1, "Spline", "Path3D");
         let id = path.id;
-        session.execute(EditorCommand::InsertNode { node: path }).unwrap();
+        session
+            .execute(EditorCommand::InsertNode { node: path })
+            .unwrap();
 
         let node0 = session.tree.active_scene.nodes.get(&id).unwrap().clone();
         let add_cmd = add_curve3d_point_command(&node0, [6.0, 2.5, -1.0]);
@@ -1859,13 +1920,9 @@ mod tests {
         let curve1 = read_curve3d_from_node(&node1);
         assert_eq!(curve1.point_count(), 4);
 
-        let move_cmd = move_curve3d_handle_command(
-            &node1,
-            3,
-            CurveHandleKind::OutTangent,
-            [1.5, 0.25, 0.0],
-        )
-        .unwrap();
+        let move_cmd =
+            move_curve3d_handle_command(&node1, 3, CurveHandleKind::OutTangent, [1.5, 0.25, 0.0])
+                .unwrap();
         session.execute(move_cmd).unwrap();
 
         let node2 = session.tree.active_scene.nodes.get(&id).unwrap().clone();
@@ -1884,8 +1941,10 @@ mod tests {
     #[test]
     fn spatial_frustum_and_volume_gizmo_segments_cover_all_godot_gadgets() {
         let mut spot = make_test_node(1, "Spot", "SpotLight3D");
-        spot.properties.insert("spot_range".into(), IrValue::F64(10.0));
-        spot.properties.insert("spot_angle".into(), IrValue::F64(45.0));
+        spot.properties
+            .insert("spot_range".into(), IrValue::F64(10.0));
+        spot.properties
+            .insert("spot_angle".into(), IrValue::F64(45.0));
         let spot_segs = compute_spatial_gizmo_segments(&spot);
         assert!(spot_segs.len() >= 32, "expected spot cone + rim circle");
 
@@ -1930,8 +1989,10 @@ mod tests {
         let mut last_id = None;
         for (idx, (name, cls)) in classes.into_iter().enumerate() {
             let mut node = make_test_node(idx as u32 + 10, name, cls);
-            node.properties
-                .insert("position".into(), IrValue::Vec3([idx as f32 * 2.0, 0.5, 0.0]));
+            node.properties.insert(
+                "position".into(),
+                IrValue::Vec3([idx as f32 * 2.0, 0.5, 0.0]),
+            );
             let id = node.id;
             app.execute_command(EditorCommand::InsertNode { node });
             last_id = Some(id);

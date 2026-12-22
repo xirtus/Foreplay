@@ -217,8 +217,7 @@ pub(super) fn eelgrass_instances() -> Vec<GrassInstance> {
 
             let base_height =
                 HEIGHT_MIN + (HEIGHT_MAX - HEIGHT_MIN) * uniform(seed.rotate_left(23));
-            let target_height =
-                base_height * (1.0 - (1.0 - FOREGROUND_HEIGHT_SCALE) * near);
+            let target_height = base_height * (1.0 - (1.0 - FOREGROUND_HEIGHT_SCALE) * near);
             let height = target_height.min(max_height);
             if height < HEIGHT_MIN * FOREGROUND_HEIGHT_SCALE {
                 continue;
@@ -228,7 +227,8 @@ pub(super) fn eelgrass_instances() -> Vec<GrassInstance> {
             let h = 0.12;
             let slope_x = (bed_height(p.x + h, p.y) - bed_height(p.x - h, p.y)) / (2.0 * h);
             let slope_z = (bed_height(p.x, p.y + h) - bed_height(p.x, p.y - h)) / (2.0 * h);
-            let colour_seed = (cluster * 0.45 + uniform(seed.rotate_left(5)) * 0.55).clamp(0.0, 1.0);
+            let colour_seed =
+                (cluster * 0.45 + uniform(seed.rotate_left(5)) * 0.55).clamp(0.0, 1.0);
             instances.push(GrassInstance {
                 root_pos: (Vec3::new(p.x, floor - ROOT_SINK, p.y) + SURF_COVE_POS).to_array(),
                 scale,
@@ -280,7 +280,11 @@ mod tests {
             assert!(bed < -DRY_DEPTH, "root bed {bed} above the -0.12 m limit");
             assert!(bed > -DEEP_DEPTH, "root bed {bed} below the -1.5 m limit");
             assert!((local.y - (bed - ROOT_SINK)).abs() < 1e-4);
-            assert!(local.y < -0.10, "root y {} is not safely submerged", local.y);
+            assert!(
+                local.y < -0.10,
+                "root y {} is not safely submerged",
+                local.y
+            );
 
             let height = TALLEST_BLADE_UNITS * tuft.scale;
             let height_floor = HEIGHT_MIN * FOREGROUND_HEIGHT_SCALE;
@@ -310,7 +314,10 @@ mod tests {
                 near += 1;
             }
         }
-        assert!(near >= 100, "only {near} eelgrass tufts in the camera-4 band");
+        assert!(
+            near >= 100,
+            "only {near} eelgrass tufts in the camera-4 band"
+        );
         assert!(near < meadow.len(), "outer bed should keep sparse coverage");
     }
 

@@ -26,8 +26,8 @@ use foreplay_ir::{
     catalog::{NodeCategory, get_node_class, is_subclass_of},
 };
 use foreplay_persona::garment_cloth::{
-    GarmentLayerOrder, PatternPanel2D, SeamEdge, VertexColliderMargin,
-    build_graph_colored_batches, cut_along_edge_path, split_edges_for_cut,
+    GarmentLayerOrder, PatternPanel2D, SeamEdge, VertexColliderMargin, build_graph_colored_batches,
+    cut_along_edge_path, split_edges_for_cut,
 };
 use foreplay_physics::bspline_cloth::{
     BSplineClothPatch, build_open_uniform_knots, eval_cubic_basis_derivs,
@@ -115,7 +115,10 @@ pub fn verify_neural_deform_fp16_fixed64_dat_and_sdf_suite() -> VerificationRece
     let w = TinyNedoV3Weights::procedural_default(42);
     let f16_bytes = w.to_f16_bytes();
     if f16_bytes.len() != 26_768 || TinyNedoV3Weights::from_f16_bytes(&f16_bytes).is_err() {
-        eprintln!("Suite 1 check 2 (f16 bytes) failed: len={}", f16_bytes.len());
+        eprintln!(
+            "Suite 1 check 2 (f16 bytes) failed: len={}",
+            f16_bytes.len()
+        );
         invariants_held = false;
     }
     cases_executed += 1;
@@ -129,12 +132,20 @@ pub fn verify_neural_deform_fp16_fixed64_dat_and_sdf_suite() -> VerificationRece
         Vec3::new(0.0, 0.0, 1.0),
     ];
     let faces = vec![[1_u32, 2, 3]];
-    let mut deltas = vec![Vec3::new(0.0, -0.25, 0.0), Vec3::ZERO, Vec3::ZERO, Vec3::ZERO];
+    let mut deltas = vec![
+        Vec3::new(0.0, -0.25, 0.0),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        Vec3::ZERO,
+    ];
     let fracs =
         dat.truncate_displacements(&candidate, &mut deltas, &faces, &[(0, 0)], &[], &[], None);
     let end_y = candidate[0].y + deltas[0].y;
     if !(fracs[0] <= 0.25 && end_y >= -1.0e-4) {
-        eprintln!("Suite 1 check 3 (planar_dat) failed: frac={}, end_y={}", fracs[0], end_y);
+        eprintln!(
+            "Suite 1 check 3 (planar_dat) failed: frac={}, end_y={}",
+            fracs[0], end_y
+        );
         invariants_held = false;
     }
     cases_executed += 1;
@@ -146,7 +157,8 @@ pub fn verify_neural_deform_fp16_fixed64_dat_and_sdf_suite() -> VerificationRece
         Vec3::new(-0.25, 1.0, 0.25),
         Vec3::new(0.25, 1.0, 0.25),
     ];
-    let cloth = AnisotropicClothMembrane::from_rest_mesh(&rest, vec![[0, 2, 1], [1, 2, 3]], 40.0, 40.0);
+    let cloth =
+        AnisotropicClothMembrane::from_rest_mesh(&rest, vec![[0, 2, 1], [1, 2, 3]], 40.0, 40.0);
     let mut solver_a = TinyNedoDeformSolver::new(rest.clone(), &cloth.edges, w);
     solver_a.pin_vertex(0);
     solver_a.pin_vertex(1);
@@ -160,25 +172,76 @@ pub fn verify_neural_deform_fp16_fixed64_dat_and_sdf_suite() -> VerificationRece
         || !solver_a.pos_curr.iter().all(|p| p.is_finite())
         || solver_a.pos_curr[2].y >= 1.0
     {
-        eprintln!("Suite 1 check 4 (solver) failed: pos_a={:?}, pos_b={:?}", solver_a.pos_curr, solver_b.pos_curr);
+        eprintln!(
+            "Suite 1 check 4 (solver) failed: pos_a={:?}, pos_b={:?}",
+            solver_a.pos_curr, solver_b.pos_curr
+        );
         invariants_held = false;
     }
     cases_executed += 1;
 
     // Solid-angle closed unit cube SDF + coarse-to-fine cage upsampler
     let cube_tris = [
-        [Vec3::new(-1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, 1.0)],
-        [Vec3::new(-1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
-        [Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0)],
-        [Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0)],
-        [Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0)],
-        [Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0)],
-        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, 1.0)],
-        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, -1.0, 1.0)],
-        [Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, -1.0)],
-        [Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)],
-        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)],
-        [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, -1.0)],
+        [
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+        ],
+        [
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+        ],
+        [
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+        ],
+        [
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+        ],
+        [
+            Vec3::new(-1.0, 1.0, 1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+        ],
+        [
+            Vec3::new(-1.0, 1.0, 1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+        ],
+        [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(1.0, -1.0, 1.0),
+        ],
+        [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+        ],
+        [
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+        ],
+        [
+            Vec3::new(1.0, -1.0, 1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+        ],
+        [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+        ],
+        [
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(-1.0, 1.0, 1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+        ],
     ];
     let inside_s = SolidAngleMeshSdfBaker::query_point(Vec3::ZERO, &cube_tris);
     let outside_s = SolidAngleMeshSdfBaker::query_point(Vec3::new(2.0, 0.0, 0.0), &cube_tris);
@@ -220,7 +283,10 @@ pub fn verify_bspline_cloth_c1_compression_and_drape_suite() -> VerificationRece
         let (_span, b, db, _ddb) = eval_cubic_basis_derivs(n_ctrl, &knots, u);
         let sum_b: f32 = b.iter().sum();
         let sum_d1: f32 = db.iter().sum();
-        prop_assert!((sum_b - 1.0).abs() < 1.0e-5, "partition of unity violated: {sum_b}");
+        prop_assert!(
+            (sum_b - 1.0).abs() < 1.0e-5,
+            "partition of unity violated: {sum_b}"
+        );
         prop_assert!(sum_d1.abs() < 1.0e-4, "derivative sum must be 0: {sum_d1}");
         Ok(())
     });
@@ -243,7 +309,13 @@ pub fn verify_bspline_cloth_c1_compression_and_drape_suite() -> VerificationRece
     }
     let capsules = [(Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 0.6, 0.0), 0.25)];
     for _ in 0..20 {
-        patch.step(1.0 / 60.0, 2, Vec3::new(0.0, -9.81, 0.0), &capsules, Some(0.0));
+        patch.step(
+            1.0 / 60.0,
+            2,
+            Vec3::new(0.0, -9.81, 0.0),
+            &capsules,
+            Some(0.0),
+        );
     }
     let mesh = patch.sample_render_mesh(24, 24);
     let wrinkles = patch.strain_micro_wrinkle_field(24, 24);
@@ -420,7 +492,12 @@ pub fn verify_morton_vellum_multiphysics_and_surface_field_suite() -> Verificati
         ..SurfaceFieldConfig::default()
     };
     let sf = compute_surface_field_cpu(
-        &[GpuVellumParticle::new_fluid([0.0, 0.0, 0.0], [0.0; 3], 0.05, 0)],
+        &[GpuVellumParticle::new_fluid(
+            [0.0, 0.0, 0.0],
+            [0.0; 3],
+            0.05,
+            0,
+        )],
         &[],
         &sf_cfg,
     );
@@ -528,10 +605,15 @@ pub fn verify_fabric_optics_uv_tsl_and_license_suite() -> VerificationReceipt {
     let w = NeuralClothWeights::default_descent();
     let packed_u32 = w.to_packed_f16_u32();
     let unpacked = unpack_f16_weights_u32(&packed_u32, w.values.len());
-    let topo =
-        NeuralClothMeshTopology::build_grid(4, 4, 1.0, 1.0, Vec3::new(0.0, 1.0, 0.0), true, |_, j| {
-            j == 0
-        });
+    let topo = NeuralClothMeshTopology::build_grid(
+        4,
+        4,
+        1.0,
+        1.0,
+        Vec3::new(0.0, 1.0, 0.0),
+        true,
+        |_, j| j == 0,
+    );
     let _smoke_pack = pack_f16_weights_u32(&[0.5, -0.25]);
     if packed_u32.len() != 6_692 || unpacked.len() != 13_384 || topo.num_verts != 16 {
         invariants_held = false;
@@ -622,14 +704,18 @@ pub fn verify_wave28_ir_catalog_and_efficiency_gates_suite() -> VerificationRece
     let expected_fluid = get_node_class("VellumFluid3D");
     let expected_mat = get_node_class("CharlieFabricMaterial");
 
-    if let (Some(cloth), Some(bspline), Some(fluid), Some(mat)) =
-        (expected_cloth, expected_bspline, expected_fluid, expected_mat)
-    {
+    if let (Some(cloth), Some(bspline), Some(fluid), Some(mat)) = (
+        expected_cloth,
+        expected_bspline,
+        expected_fluid,
+        expected_mat,
+    ) {
         let cloth_ok = cloth.parent_class.as_deref() == Some("Node3D")
             && cloth.category == NodeCategory::Node3D
             && is_subclass_of("ClothMesh3D", "Node3D")
             && is_subclass_of("ClothMesh3D", "Node")
-            && cloth.default_properties.get("weave_preset") == Some(&IrValue::String("linen".into()))
+            && cloth.default_properties.get("weave_preset")
+                == Some(&IrValue::String("linen".into()))
             && cloth.default_properties.get("wetness") == Some(&IrValue::F64(0.0))
             && cloth.default_properties.get("stiffness") == Some(&IrValue::F64(0.95))
             && cloth.default_properties.get("stencil_layer") == Some(&IrValue::I64(1));
@@ -641,7 +727,8 @@ pub fn verify_wave28_ir_catalog_and_efficiency_gates_suite() -> VerificationRece
             && bspline.default_properties.get("nv") == Some(&IrValue::I64(6))
             && bspline.default_properties.get("render_res_u") == Some(&IrValue::I64(24))
             && bspline.default_properties.get("render_res_v") == Some(&IrValue::I64(24))
-            && bspline.default_properties.get("weave_preset") == Some(&IrValue::String("silk".into()))
+            && bspline.default_properties.get("weave_preset")
+                == Some(&IrValue::String("silk".into()))
             && bspline.default_properties.get("wetness") == Some(&IrValue::F64(0.0));
 
         let fluid_ok = fluid.parent_class.as_deref() == Some("Node3D")

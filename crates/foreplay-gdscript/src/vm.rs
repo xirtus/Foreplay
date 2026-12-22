@@ -457,10 +457,7 @@ impl GdVm {
         self.resource_resolver = ResourceResolverHandle(Some(resolver));
     }
 
-    fn compile_source(
-        source: &str,
-        resolver: ResourceResolverHandle,
-    ) -> Result<Self, VmError> {
+    fn compile_source(source: &str, resolver: ResourceResolverHandle) -> Result<Self, VmError> {
         let module = parse_gdscript(source).map_err(|e| VmError::ParseError {
             message: e.to_string(),
         })?;
@@ -522,7 +519,9 @@ impl GdVm {
                 vm.var_types
                     .insert(onready.name.clone(), GdType::parse(hint));
             }
-            vm.member_vars.entry(onready.name.clone()).or_insert(IrValue::Nil);
+            vm.member_vars
+                .entry(onready.name.clone())
+                .or_insert(IrValue::Nil);
         }
 
         // 5. Initialize plain top-level `var` declarations (skipping `@onready` vars).
@@ -574,7 +573,9 @@ impl GdVm {
                     };
                     vm.member_vars.insert(name.to_string(), final_val);
                 } else {
-                    vm.member_vars.entry(name.to_string()).or_insert(IrValue::Nil);
+                    vm.member_vars
+                        .entry(name.to_string())
+                        .or_insert(IrValue::Nil);
                 }
             } else {
                 prev_was_onready = false;
@@ -675,9 +676,11 @@ impl GdVm {
         callable: GdCallable,
     ) {
         let sig = signal_name.into();
-        if !self.signal_connections.iter().any(|c| {
-            c.emitter == emitter && c.signal_name == sig && c.callable == callable
-        }) {
+        if !self
+            .signal_connections
+            .iter()
+            .any(|c| c.emitter == emitter && c.signal_name == sig && c.callable == callable)
+        {
             self.signal_connections.push(GdSignalConnection {
                 emitter,
                 signal_name: sig,
@@ -710,7 +713,9 @@ impl GdVm {
         }
         let ast = self.functions.get(name)?;
         let arc = Arc::new(ast.clone());
-        self.compiled_funcs.0.insert(name.to_owned(), Arc::clone(&arc));
+        self.compiled_funcs
+            .0
+            .insert(name.to_owned(), Arc::clone(&arc));
         Some(arc)
     }
 
@@ -978,8 +983,7 @@ impl GdVm {
             .signal_connections
             .iter()
             .filter(|conn| {
-                conn.signal_name == signal_name
-                    && emitter_matches(conn.emitter.as_deref(), emitter)
+                conn.signal_name == signal_name && emitter_matches(conn.emitter.as_deref(), emitter)
             })
             .map(|c| c.callable.clone())
             .collect();
@@ -1328,13 +1332,8 @@ impl GdVm {
                 } => {
                     let cond_val = self.eval_expr(condition, locals, ctx)?;
                     if is_truthy(&cond_val) {
-                        let out = self.execute_block_suspendable(
-                            body,
-                            0,
-                            locals,
-                            local_types,
-                            ctx,
-                        )?;
+                        let out =
+                            self.execute_block_suspendable(body, 0, locals, local_types, ctx)?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -1357,9 +1356,7 @@ impl GdVm {
                                 break;
                             }
                         }
-                        if !executed_elif
-                            && let Some(else_b) = else_body
-                        {
+                        if !executed_elif && let Some(else_b) = else_body {
                             let out = self.execute_block_suspendable(
                                 else_b,
                                 0,
@@ -1377,13 +1374,8 @@ impl GdVm {
                 Stmt::While { condition, body } => {
                     while is_truthy(&self.eval_expr(condition, locals, ctx)?) {
                         ctx.tick()?;
-                        let out = self.execute_block_suspendable(
-                            body,
-                            0,
-                            locals,
-                            local_types,
-                            ctx,
-                        )?;
+                        let out =
+                            self.execute_block_suspendable(body, 0, locals, local_types, ctx)?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -1401,13 +1393,8 @@ impl GdVm {
                     for i in start..end {
                         ctx.tick()?;
                         set_map_value(locals, var_name, IrValue::I64(i));
-                        let out = self.execute_block_suspendable(
-                            body,
-                            0,
-                            locals,
-                            local_types,
-                            ctx,
-                        )?;
+                        let out =
+                            self.execute_block_suspendable(body, 0, locals, local_types, ctx)?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -1428,13 +1415,8 @@ impl GdVm {
                     for item in items {
                         ctx.tick()?;
                         set_map_value(locals, var_name, item);
-                        let out = self.execute_block_suspendable(
-                            body,
-                            0,
-                            locals,
-                            local_types,
-                            ctx,
-                        )?;
+                        let out =
+                            self.execute_block_suspendable(body, 0, locals, local_types, ctx)?;
                         if let BlockOutcome::Completed(Some(r)) = out {
                             return Ok(BlockOutcome::Completed(Some(r)));
                         }
@@ -1662,14 +1644,19 @@ impl GdVm {
                             let mut sig_map = BTreeMap::new();
                             sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
                             sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
-                            sig_map.insert("emitter".into(), IrValue::String(emitter_name.to_owned()));
+                            sig_map
+                                .insert("emitter".into(), IrValue::String(emitter_name.to_owned()));
                             return Ok(IrValue::Map(sig_map));
                         }
                         _ => {}
                     }
                 }
                 if let IrValue::NodePath(ref node_path) = base_val {
-                    let emitter_name = node_path.rsplit('/').next().unwrap_or(node_path).to_string();
+                    let emitter_name = node_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(node_path)
+                        .to_string();
                     let mut sig_map = BTreeMap::new();
                     sig_map.insert("__type__".into(), IrValue::String("Signal".into()));
                     sig_map.insert("signal_name".into(), IrValue::String(prop.clone()));
@@ -1954,12 +1941,8 @@ impl GdVm {
                 match &mut local_scope {
                     LocalScope::Mutable(mut_locals) => {
                         if let Some(slot) = mut_locals.get_mut(var_name)
-                            && let Some(res) = apply_inplace_method(
-                                slot,
-                                local_types.get(var_name),
-                                method,
-                                args,
-                            )
+                            && let Some(res) =
+                                apply_inplace_method(slot, local_types.get(var_name), method, args)
                         {
                             return res;
                         }
@@ -1981,12 +1964,8 @@ impl GdVm {
                 }
             } else if !ctx.is_static
                 && let Some(slot) = self.member_vars.get_mut(var_name)
-                && let Some(res) = apply_inplace_method(
-                    slot,
-                    self.var_types.get(var_name),
-                    method,
-                    args,
-                )
+                && let Some(res) =
+                    apply_inplace_method(slot, self.var_types.get(var_name), method, args)
             {
                 return res;
             }
@@ -2032,10 +2011,7 @@ impl GdVm {
                                 .iter()
                                 .filter(|c| {
                                     c.signal_name == sig_name
-                                        && emitter_matches(
-                                            c.emitter.as_deref(),
-                                            emitter.as_deref(),
-                                        )
+                                        && emitter_matches(c.emitter.as_deref(), emitter.as_deref())
                                 })
                                 .map(|c| c.callable.clone())
                                 .collect();
@@ -3378,8 +3354,7 @@ fn split_assignment(line: &str) -> Option<(AssignTarget, AssignOp, &str)> {
     for (op_str, op) in ops {
         if let Some(idx) = find_top_level_operator(line, op_str) {
             if op == AssignOp::Assign
-                && (line[..idx].ends_with(['!', '<', '>', '='])
-                    || line[idx + 1..].starts_with('='))
+                && (line[..idx].ends_with(['!', '<', '>', '=']) || line[idx + 1..].starts_with('='))
             {
                 continue;
             }
@@ -3669,7 +3644,10 @@ fn find_top_level_operator(s: &str, op: &str) -> Option<usize> {
     let op_bytes = op.as_bytes();
     let mut found = None;
     scan_unquoted_depth(s, |i, _, depth| {
-        if depth == 0 && i + op_bytes.len() <= bytes.len() && &bytes[i..i + op_bytes.len()] == op_bytes {
+        if depth == 0
+            && i + op_bytes.len() <= bytes.len()
+            && &bytes[i..i + op_bytes.len()] == op_bytes
+        {
             found = Some(i);
             false
         } else {
@@ -3793,7 +3771,9 @@ func _physics_process(delta: float) -> void:
             Some(&IrValue::Vec3([5.0, 0.0, 0.0]))
         );
 
-        let phys_res = vm.step_physics_process(1.0, &mut node).expect("physics step");
+        let phys_res = vm
+            .step_physics_process(1.0, &mut node)
+            .expect("physics step");
         assert_eq!(
             node.properties.get("position"),
             Some(&IrValue::Vec3([14.5, 0.0, 0.0]))

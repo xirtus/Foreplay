@@ -508,7 +508,10 @@ mod tests {
             assert_eq!(receipt.syscalls_invoked, 0);
             // Exact 18 bytes per entity wire density
             assert!(receipt.frames_encoded > 0);
-            assert_eq!(receipt.tx_bytes, receipt.frames_encoded * COMPACT_FRAME_V2_BYTES);
+            assert_eq!(
+                receipt.tx_bytes,
+                receipt.frames_encoded * COMPACT_FRAME_V2_BYTES
+            );
             assert!(receipt.tx_packets > 0);
 
             total_frames += receipt.frames_encoded;
@@ -543,7 +546,10 @@ mod tests {
 
         // Tick 1: player 0 advances +0.01 m on X, projectile falls under gravity
         let r1 = server.tick_1000hz(0.001);
-        assert_eq!(r1.syscalls_invoked, 1, "desktop host batches 1 flush syscall");
+        assert_eq!(
+            r1.syscalls_invoked, 1,
+            "desktop host batches 1 flush syscall"
+        );
         assert_eq!(r1.active_projectiles, 1);
         assert_eq!(r1.tx_bytes, r1.frames_encoded * COMPACT_FRAME_V2_BYTES);
 

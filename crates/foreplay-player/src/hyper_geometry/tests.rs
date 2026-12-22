@@ -337,10 +337,24 @@ fn shadow_casters_opaque_and_cutout_validate_with_identical_depth() {
         ],
     )
     .unwrap();
-    let mut opaque_only =
-        HyperGeometry::new(device, queue, FORMAT, 1, &dir, &[(1_000_001, scale, vec![1])]).unwrap();
-    let mut cutout_only =
-        HyperGeometry::new(device, queue, FORMAT, 1, &dir, &[(1_000_001, scale, vec![2])]).unwrap();
+    let mut opaque_only = HyperGeometry::new(
+        device,
+        queue,
+        FORMAT,
+        1,
+        &dir,
+        &[(1_000_001, scale, vec![1])],
+    )
+    .unwrap();
+    let mut cutout_only = HyperGeometry::new(
+        device,
+        queue,
+        FORMAT,
+        1,
+        &dir,
+        &[(1_000_001, scale, vec![2])],
+    )
+    .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!mixed.surfaces.entry(1).1);
     assert!(mixed.surfaces.entry(2).1);

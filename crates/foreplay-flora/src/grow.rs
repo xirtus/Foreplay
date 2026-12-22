@@ -144,8 +144,8 @@ pub(crate) fn clear_bud_direction(mut axis: Vec3, reserved: &[(Vec3, f32)]) -> V
             if axis.dot(other) <= cos + 1.0e-6 {
                 continue;
             }
-            let side = (axis - other * axis.dot(other))
-                .normalize_or(other.any_orthonormal_vector());
+            let side =
+                (axis - other * axis.dot(other)).normalize_or(other.any_orthonormal_vector());
             axis = (other * cos + side * sin).normalize_or(axis);
             moved = true;
         }
@@ -169,18 +169,18 @@ pub(crate) fn reserve_fork_growth(knots: &mut [WoodKnot]) {
         if children[i].len() < 2 {
             continue;
         }
-        children[i].sort_unstable_by(|&a, &b| {
-            knots[b].radius.total_cmp(&knots[a].radius).then(a.cmp(&b))
-        });
+        children[i]
+            .sort_unstable_by(|&a, &b| knots[b].radius.total_cmp(&knots[a].radius).then(a.cmp(&b)));
         if let Some(parent) = knots[i].parent.filter(|&p| children[p].len() > 1) {
             let stem = knots[i].point - knots[parent].point;
             let length = stem.length();
             let spacing = 1.20 * (knots[parent].radius + knots[i].radius);
             if length < spacing {
                 let direction = stem.normalize_or(Vec3::Y);
-                let max_advance = children[i].iter().map(|&child| {
-                    knots[i].point.distance(knots[child].point) * 0.46
-                }).fold(f32::INFINITY, f32::min);
+                let max_advance = children[i]
+                    .iter()
+                    .map(|&child| knots[i].point.distance(knots[child].point) * 0.46)
+                    .fold(f32::INFINITY, f32::min);
                 knots[i].point += direction * (spacing - length).min(max_advance);
             }
         }
@@ -193,11 +193,16 @@ pub(crate) fn reserve_fork_growth(knots: &mut [WoodKnot]) {
             let length = branch.length();
             let axis = branch.normalize_or(Vec3::Y);
             let radius = knots[child].radius;
-            let reserved: Vec<_> = accepted.iter().map(|&(other, other_length, other_radius)| {
-                let neck = length.min(other_length) * 0.46;
-                let angle = ((radius + other_radius) * 1.37).atan2(neck).clamp(0.33, 0.79);
-                (other, angle)
-            }).collect();
+            let reserved: Vec<_> = accepted
+                .iter()
+                .map(|&(other, other_length, other_radius)| {
+                    let neck = length.min(other_length) * 0.46;
+                    let angle = ((radius + other_radius) * 1.37)
+                        .atan2(neck)
+                        .clamp(0.33, 0.79);
+                    (other, angle)
+                })
+                .collect();
             let clear = clear_bud_direction(axis, &reserved);
             if axis.dot(clear) < 1.0 - 1.0e-6 {
                 let rotation = Quat::from_rotation_arc(axis, clear);
@@ -215,7 +220,16 @@ pub(crate) fn reserve_fork_growth(knots: &mut [WoodKnot]) {
 impl Skeleton {
     fn add(&mut self, pos: Vec3, parent: i32) -> u32 {
         let id = self.nodes.len() as u32;
-        self.nodes.push(Node { pos, parent, children: Vec::new(), radius: 0.0, pipe_r: 0.0, fixed: None, leafy: false, dead: false });
+        self.nodes.push(Node {
+            pos,
+            parent,
+            children: Vec::new(),
+            radius: 0.0,
+            pipe_r: 0.0,
+            fixed: None,
+            leafy: false,
+            dead: false,
+        });
         if parent >= 0 {
             self.nodes[parent as usize].children.push(id);
         }
@@ -270,7 +284,13 @@ pub(crate) struct BroadleafProfile {
     pub wind_lean: Vec3,
 }
 
-fn inside_crown(sp: &Species, p: Vec3, h: f32, wobble: &dyn Fn(Vec3) -> f32, profile: Option<BroadleafProfile>) -> bool {
+fn inside_crown(
+    sp: &Species,
+    p: Vec3,
+    h: f32,
+    wobble: &dyn Fn(Vec3) -> f32,
+    profile: Option<BroadleafProfile>,
+) -> bool {
     let base = h * sp.crown_base;
     let half = (h - base) * 0.5;
     let c = Vec3::new(0.0, base + half, 0.0);
@@ -298,7 +318,12 @@ fn inside_crown(sp: &Species, p: Vec3, h: f32, wobble: &dyn Fn(Vec3) -> f32, pro
     }
 }
 
-fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<BroadleafProfile>) -> Skeleton {
+fn grow_colonised(
+    sp: &Species,
+    h: f32,
+    rng: &mut Rng,
+    profile: Option<BroadleafProfile>,
+) -> Skeleton {
     let mut sk = Skeleton { nodes: Vec::new() };
     let step = sp.step * (h / 20.0).clamp(0.35, 1.3);
     let r_crown = sp.crown_radius * h;
@@ -306,7 +331,11 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
     let lobes: Vec<(Vec3, f32, f32)> = (0..9)
         .map(|_| {
             let d = rng.dir();
-            let c = Vec3::new(d.x * r_crown, h * (sp.crown_base + (1.0 - sp.crown_base) * rng.range(0.2, 0.95)), d.z * r_crown);
+            let c = Vec3::new(
+                d.x * r_crown,
+                h * (sp.crown_base + (1.0 - sp.crown_base) * rng.range(0.2, 0.95)),
+                d.z * r_crown,
+            );
             (c, r_crown * rng.range(0.35, 0.7), rng.range(-0.55, 0.35))
         })
         .collect();
@@ -327,15 +356,24 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
     let mut tries = 0;
     while pts.len() < sp.points && tries < sp.points * 60 {
         tries += 1;
-        let p = Vec3::new(rng.range(lo.x, hi.x), rng.range(lo.y, hi.y), rng.range(lo.z, hi.z));
+        let p = Vec3::new(
+            rng.range(lo.x, hi.x),
+            rng.range(lo.y, hi.y),
+            rng.range(lo.z, hi.z),
+        );
         if inside_crown(sp, p, h, &wobble, profile) {
             pts.push(p);
         }
     }
     // trunk (shrubs: several stems from the ground)
-    let stems = if sp.form == Form::Shrub { 3 + rng.below(4) } else { 1 };
+    let stems = if sp.form == Form::Shrub {
+        3 + rng.below(4)
+    } else {
+        1
+    };
     let lean = (Vec3::new(rng.gauss() * 0.03, 1.0, rng.gauss() * 0.03)
-        + profile.map_or(Vec3::ZERO, |profile| profile.wind_lean)).normalize();
+        + profile.map_or(Vec3::ZERO, |profile| profile.wind_lean))
+    .normalize();
     let trunk_top = h * sp.crown_base * if sp.form == Form::Shrub { 0.4 } else { 0.85 };
     for s in 0..stems {
         let mut dir = if stems > 1 {
@@ -344,7 +382,10 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
         } else {
             lean
         };
-        let mut id = sk.add(Vec3::new(0.0, -0.3, 0.0) + if stems > 1 { dir * 0.1 } else { Vec3::ZERO }, -1);
+        let mut id = sk.add(
+            Vec3::new(0.0, -0.3, 0.0) + if stems > 1 { dir * 0.1 } else { Vec3::ZERO },
+            -1,
+        );
         let mut y = -0.3;
         while y < trunk_top {
             dir = (dir + Vec3::new(rng.gauss() * 0.04, 0.0, rng.gauss() * 0.04)).normalize();
@@ -357,8 +398,15 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
     let di = step * 9.0;
     let dk = step * 1.6;
     let cell = di;
-    let key = |p: Vec3| ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32, (p.z / cell).floor() as i32);
-    let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+    let key = |p: Vec3| {
+        (
+            (p.x / cell).floor() as i32,
+            (p.y / cell).floor() as i32,
+            (p.z / cell).floor() as i32,
+        )
+    };
+    let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<u32>> =
+        std::collections::HashMap::new();
     for (i, n) in sk.nodes.iter().enumerate() {
         grid.entry(key(n.pos)).or_default().push(i as u32);
     }
@@ -422,7 +470,11 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
             }
             let p = n.pos + d * step;
             // don't stack a child on an existing child
-            if sk.nodes[ni as usize].children.iter().any(|&c| sk.nodes[c as usize].pos.distance_squared(p) < step * step * 0.04) {
+            if sk.nodes[ni as usize]
+                .children
+                .iter()
+                .any(|&c| sk.nodes[c as usize].pos.distance_squared(p) < step * step * 0.04)
+            {
                 continue;
             }
             let id = sk.add(p, ni as i32);
@@ -442,7 +494,9 @@ fn grow_colonised(sp: &Species, h: f32, rng: &mut Rng, profile: Option<Broadleaf
 fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     let mut sk = Skeleton { nodes: Vec::new() };
     let r0 = h * 0.011;
-    let trunk_r = |y: f32| r0 * (1.0 - y / h).max(0.0).powf(0.85) + 0.01 + r0 * 0.5 * (-(y + 0.3) / 0.7).exp();
+    let trunk_r = |y: f32| {
+        r0 * (1.0 - y / h).max(0.0).powf(0.85) + 0.01 + r0 * 0.5 * (-(y + 0.3) / 0.7).exp()
+    };
     // leader
     let mut trunk_ids = Vec::new();
     let mut id = sk.add(Vec3::new(0.0, -0.3, 0.0), -1);
@@ -467,9 +521,17 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
     while y < h - 0.25 {
         let t = ((y - crown_y) / (h - crown_y)).clamp(0.0, 1.0);
         let below = y < crown_y;
-        let profile = if pine { (std::f32::consts::PI * t).sin().powf(0.7) * (1.0 - 0.3 * t) } else { (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin()) };
+        let profile = if pine {
+            (std::f32::consts::PI * t).sin().powf(0.7) * (1.0 - 0.3 * t)
+        } else {
+            (1.0 - t).powf(0.95) * (0.85 + 0.15 * (t * 9.0).sin())
+        };
         let len = (r_max * profile + 0.35) * rng.range(0.8, 1.1);
-        let n_br = if below || pine { 3 + rng.below(3) } else { 5 + rng.below(3) };
+        let n_br = if below || pine {
+            3 + rng.below(3)
+        } else {
+            5 + rng.below(3)
+        };
         let parent = trunk_ids[(((y + 0.3) / seg) as usize).min(trunk_ids.len() - 1)];
         let base = sk.nodes[parent as usize].pos;
         let br_r = (trunk_r(y) * 0.14).min(0.05) * (len / (r_max + 0.3)).sqrt().max(0.3);
@@ -486,7 +548,11 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                 }
                 continue;
             }
-            let rise = if pine { rng.range(0.25, 0.6) } else { rng.range(-0.15, 0.15) - 0.25 * (1.0 - t) };
+            let rise = if pine {
+                rng.range(0.25, 0.6)
+            } else {
+                rng.range(-0.15, 0.15) - 0.25 * (1.0 - t)
+            };
             let out = Vec3::new(az.cos(), rise, az.sin()).normalize();
             let steps = ((len / 0.3).ceil() as usize).max(2);
             let mut prev = sk.add(base, parent as i32);
@@ -496,7 +562,8 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                 let f = s as f32 / steps as f32;
                 let droop = sp.droop * (1.0 - t * 0.6) * f * f * len * 0.6;
                 q += out * (len / steps as f32);
-                let qq = q - Vec3::Y * droop + Vec3::new(rng.gauss(), rng.gauss(), rng.gauss()) * 0.02;
+                let qq =
+                    q - Vec3::Y * droop + Vec3::new(rng.gauss(), rng.gauss(), rng.gauss()) * 0.02;
                 let n = sk.add(qq, prev as i32);
                 sk.nodes[n as usize].fixed = Some(br_r * (1.0 - f * 0.85) + 0.004);
                 sk.nodes[n as usize].leafy = true;
@@ -508,7 +575,9 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                             continue;
                         }
                         let sl = (len * (1.0 - f) * 0.45 + 0.15) * rng.range(0.7, 1.1);
-                        let sd = (out * 0.55 + side * sgn + Vec3::Y * if pine { 0.3 } else { -0.15 }).normalize();
+                        let sd =
+                            (out * 0.55 + side * sgn + Vec3::Y * if pine { 0.3 } else { -0.15 })
+                                .normalize();
                         let a = sk.add(qq, n as i32);
                         let tip = qq + sd * sl + Vec3::Y * (-sp.droop * sl * 0.3);
                         let mid = (qq + tip) * 0.5 + Vec3::Y * (-sp.droop * sl * 0.12);
@@ -523,7 +592,11 @@ fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
                 prev = n;
             }
         }
-        y += if pine { rng.range(0.45, 0.8) } else { rng.range(0.32, 0.5) };
+        y += if pine {
+            rng.range(0.45, 0.8)
+        } else {
+            rng.range(0.32, 0.5)
+        };
     }
     sk
 }
@@ -540,7 +613,10 @@ fn assign_radii(sk: &mut Skeleton, sp: &Species) {
         let r = if kids.is_empty() {
             sp.twig
         } else {
-            kids.iter().map(|&c| sk.nodes[c as usize].radius.powf(sp.pipe)).sum::<f32>().powf(1.0 / sp.pipe)
+            kids.iter()
+                .map(|&c| sk.nodes[c as usize].radius.powf(sp.pipe))
+                .sum::<f32>()
+                .powf(1.0 / sp.pipe)
         };
         sk.nodes[i].radius = r;
     }
@@ -551,7 +627,13 @@ fn assign_radii(sk: &mut Skeleton, sp: &Species) {
     // believable girth, thick limbs fully, twigs barely
     if sp.form != Form::Conifer && sp.form != Form::Fern {
         let h = sk.nodes.iter().map(|n| n.pos.y).fold(0.0, f32::max);
-        let raw = sk.nodes.iter().filter(|n| n.pos.y > 0.8 && n.pos.y < 1.6).map(|n| n.radius).fold(0.0, f32::max).max(1e-3);
+        let raw = sk
+            .nodes
+            .iter()
+            .filter(|n| n.pos.y > 0.8 && n.pos.y < 1.6)
+            .map(|n| n.radius)
+            .fold(0.0, f32::max)
+            .max(1e-3);
         let stems = sk.nodes.iter().filter(|n| n.parent < 0).count().max(1) as f32;
         let target = h * 0.017 * (sp.crown_radius / 0.3).sqrt() / stems.sqrt();
         let scale = (target / raw).max(1.0);
@@ -589,12 +671,19 @@ fn make_twigs(sk: &Skeleton, sp: &Species, rng: &mut Rng, reserve_forks: bool) -
         }
         let par = sk.nodes[n.parent as usize].pos;
         let fwd = (n.pos - par).normalize_or_zero();
-        let count = if n.children.is_empty() { 3 + rng.below(3) } else { 1 + rng.below(2) };
+        let count = if n.children.is_empty() {
+            3 + rng.below(3)
+        } else {
+            1 + rng.below(2)
+        };
         let mut reserved = Vec::new();
         if reserve_forks {
             reserved.push((-fwd, 0.46));
             reserved.extend(n.children.iter().map(|&child| {
-                ((sk.nodes[child as usize].pos - n.pos).normalize_or(fwd), 0.37)
+                (
+                    (sk.nodes[child as usize].pos - n.pos).normalize_or(fwd),
+                    0.37,
+                )
             }));
         }
         for _ in 0..count {
@@ -611,7 +700,11 @@ fn make_twigs(sk: &Skeleton, sp: &Species, rng: &mut Rng, reserve_forks: bool) -
                 p += d * len / 2.0;
                 *point = p;
             }
-            out.push(Twig { points, radius: sp.twig * 0.55, owner_branch: owner as u32 });
+            out.push(Twig {
+                points,
+                radius: sp.twig * 0.55,
+                owner_branch: owner as u32,
+            });
         }
     }
     out
@@ -633,10 +726,17 @@ struct RawLeaf {
 
 fn leaf_frame(sp: &Species, along: Vec3, outward: Vec3, k: usize, rng: &mut Rng) -> (Vec3, Vec3) {
     // phyllotaxis around the twig, then lean the blade forward and down
-    let perp = along.cross(if along.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize();
+    let perp = along
+        .cross(if along.y.abs() > 0.9 {
+            Vec3::X
+        } else {
+            Vec3::Y
+        })
+        .normalize();
     let rot = Quat::from_axis_angle(along, k as f32 * 2.39996 + rng.range(-0.3, 0.3));
     let side = rot * perp;
-    let mut axis = (side * 0.8 + along * 0.55 - Vec3::Y * (0.25 + sp.droop) + rng.dir() * 0.2).normalize();
+    let mut axis =
+        (side * 0.8 + along * 0.55 - Vec3::Y * (0.25 + sp.droop) + rng.dir() * 0.2).normalize();
     if sp.form == Form::Conifer {
         axis = (along + rng.dir() * 0.05).normalize();
     }
@@ -649,7 +749,13 @@ fn leaf_frame(sp: &Species, along: Vec3, outward: Vec3, k: usize, rng: &mut Rng)
     (axis, normal)
 }
 
-fn place_leaves(sk: &Skeleton, twigs: &[Twig], sp: &Species, h: f32, rng: &mut Rng) -> Vec<RawLeaf> {
+fn place_leaves(
+    sk: &Skeleton,
+    twigs: &[Twig],
+    sp: &Species,
+    h: f32,
+    rng: &mut Rng,
+) -> Vec<RawLeaf> {
     let mut out = Vec::new();
     let crown_c = Vec3::new(0.0, h * (sp.crown_base + (1.0 - sp.crown_base) * 0.5), 0.0);
     let mut segs: Vec<(Vec3, Vec3, f32)> = Vec::new();
@@ -663,7 +769,11 @@ fn place_leaves(sk: &Skeleton, twigs: &[Twig], sp: &Species, h: f32, rng: &mut R
         if n.parent < 0 || n.dead || !n.leafy {
             continue;
         }
-        let thin = if conifer { n.radius <= 0.0065 || n.children.is_empty() } else { n.pipe_r < sp.twig * 3.5 };
+        let thin = if conifer {
+            n.radius <= 0.0065 || n.children.is_empty()
+        } else {
+            n.pipe_r < sp.twig * 3.5
+        };
         if thin {
             segs.push((sk.nodes[n.parent as usize].pos, n.pos, 0.7));
         }
@@ -683,7 +793,11 @@ fn place_leaves(sk: &Skeleton, twigs: &[Twig], sp: &Species, h: f32, rng: &mut R
             count = if rng.f() < 0.8 { 3 + rng.below(3) } else { 0 };
         }
         for i in 0..count {
-            let t = if pine { 1.0 } else { (i as f32 + rng.f()) / count.max(1) as f32 };
+            let t = if pine {
+                1.0
+            } else {
+                (i as f32 + rng.f()) / count.max(1) as f32
+            };
             let p = a.lerp(b, t);
             let outward = (p - crown_c).normalize_or_zero();
             let (mut axis, mut normal) = leaf_frame(sp, along, outward, k, rng);
@@ -696,7 +810,8 @@ fn place_leaves(sk: &Skeleton, twigs: &[Twig], sp: &Species, h: f32, rng: &mut R
                     normal = axis.any_orthonormal_vector();
                 }
             }
-            let flex = ((p - Vec3::new(0.0, p.y, 0.0)).length() / (sp.crown_radius * h).max(0.5)).clamp(0.2, 1.0);
+            let flex = ((p - Vec3::new(0.0, p.y, 0.0)).length() / (sp.crown_radius * h).max(0.5))
+                .clamp(0.2, 1.0);
             out.push(RawLeaf {
                 pos: p + normal * 0.003,
                 normal,
@@ -765,8 +880,17 @@ impl Shade {
     fn new(lo: Vec3, hi: Vec3) -> Self {
         let ext = (hi - lo).max(Vec3::splat(0.5));
         let cell = (ext.x.max(ext.y).max(ext.z) / 28.0).max(0.12);
-        let n = [(ext.x / cell).ceil() as usize + 1, (ext.y / cell).ceil() as usize + 1, (ext.z / cell).ceil() as usize + 1];
-        Self { lo, cell, n, d: vec![0.0; n[0] * n[1] * n[2]] }
+        let n = [
+            (ext.x / cell).ceil() as usize + 1,
+            (ext.y / cell).ceil() as usize + 1,
+            (ext.z / cell).ceil() as usize + 1,
+        ];
+        Self {
+            lo,
+            cell,
+            n,
+            d: vec![0.0; n[0] * n[1] * n[2]],
+        }
     }
     fn idx(&self, p: Vec3) -> Option<usize> {
         let q = (p - self.lo) / self.cell;
@@ -774,7 +898,8 @@ impl Shade {
             return None;
         }
         let (x, y, z) = (q.x as usize, q.y as usize, q.z as usize);
-        (x < self.n[0] && y < self.n[1] && z < self.n[2]).then(|| x + self.n[0] * (y + self.n[1] * z))
+        (x < self.n[0] && y < self.n[1] && z < self.n[2])
+            .then(|| x + self.n[0] * (y + self.n[1] * z))
     }
     fn add(&mut self, p: Vec3, area: f32) {
         if let Some(i) = self.idx(p) {
@@ -852,10 +977,18 @@ fn chains(sk: &Skeleton, rng: &mut Rng, sculpted: bool) -> Vec<Chain> {
             let continuation = |index: u32| {
                 let next = &sk.nodes[index as usize];
                 let direction = (next.pos - n.pos).normalize_or(incoming);
-                let alignment = if sculpted { 0.75 + 0.25 * direction.dot(incoming) } else { 1.0 };
+                let alignment = if sculpted {
+                    0.75 + 0.25 * direction.dot(incoming)
+                } else {
+                    1.0
+                };
                 next.radius * alignment
             };
-            let main = *n.children.iter().max_by(|&&a, &&b| continuation(a).total_cmp(&continuation(b))).unwrap();
+            let main = *n
+                .children
+                .iter()
+                .max_by(|&&a, &&b| continuation(a).total_cmp(&continuation(b)))
+                .unwrap();
             for &c in &n.children {
                 if c != main {
                     let depth_flex = (flex0 + 0.25).min(1.0);
@@ -865,7 +998,12 @@ fn chains(sk: &Skeleton, rng: &mut Rng, sculpted: bool) -> Vec<Chain> {
             cur = main;
         }
         if pts.len() >= 2 {
-            out.push(Chain { pts, flex0, phase, parent_radius: from.map(|(_, radius)| radius) });
+            out.push(Chain {
+                pts,
+                flex0,
+                phase,
+                parent_radius: from.map(|(_, radius)| radius),
+            });
         }
     }
     out
@@ -874,7 +1012,11 @@ fn chains(sk: &Skeleton, rng: &mut Rng, sculpted: bool) -> Vec<Chain> {
 /// Positions stay on their growth nodes, while adjacent sections share a
 /// tangent direction. Limit the handles to the span so short forks stay seated.
 pub(crate) fn wood_span(
-    a: Vec3, b: Vec3, tangent_a: Vec3, tangent_b: Vec3, t: f32,
+    a: Vec3,
+    b: Vec3,
+    tangent_a: Vec3,
+    tangent_b: Vec3,
+    t: f32,
 ) -> (Vec3, Vec3) {
     let chord = b - a;
     let handle = chord.length() * 0.83;
@@ -901,7 +1043,13 @@ pub(crate) fn carry_normal(old: Vec3, new: Vec3, normal: Vec3) -> Vec3 {
 fn sculpt_branch(chain: &Chain) -> Vec<(Vec3, f32)> {
     let points = &chain.pts;
     let tangents: Vec<_> = (0..points.len())
-        .map(|i| wood_tangent(points[i.saturating_sub(1)].0, points[i].0, points[(i + 1).min(points.len() - 1)].0))
+        .map(|i| {
+            wood_tangent(
+                points[i.saturating_sub(1)].0,
+                points[i].0,
+                points[(i + 1).min(points.len() - 1)].0,
+            )
+        })
         .collect();
     let mut smooth = Vec::with_capacity(points.len() * 4);
     let first_span = points[0].0.distance(points[1].0);
@@ -923,12 +1071,26 @@ fn sculpt_branch(chain: &Chain) -> Vec<(Vec3, f32)> {
     }
     let (last, radius) = points[points.len() - 1];
     smooth.push((last, radius));
-    smooth.push((last + tangents[points.len() - 1] * radius * 0.83, radius * 0.035));
+    smooth.push((
+        last + tangents[points.len() - 1] * radius * 0.83,
+        radius * 0.035,
+    ));
     smooth
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tube(verts: &mut Vec<BarkVertex>, out: &mut Vec<u32>, pts: &[(Vec3, f32)], flex0: f32, phase: f32, shade: &Shade, dirs: &[Vec3], class: u32, trunk_r: f32, sculpted: bool) {
+fn tube(
+    verts: &mut Vec<BarkVertex>,
+    out: &mut Vec<u32>,
+    pts: &[(Vec3, f32)],
+    flex0: f32,
+    phase: f32,
+    shade: &Shade,
+    dirs: &[Vec3],
+    class: u32,
+    trunk_r: f32,
+    sculpted: bool,
+) {
     let r0 = pts[0].1;
     let sides = if sculpted {
         ((r0 * 55.0).round() as usize + 7).clamp(7, 23)
@@ -942,7 +1104,11 @@ fn tube(verts: &mut Vec<BarkVertex>, out: &mut Vec<u32>, pts: &[(Vec3, f32)], fl
     let mut prev = t0;
     for i in 0..pts.len() {
         let t = if sculpted {
-            wood_tangent(pts[i.saturating_sub(1)].0, pts[i].0, pts[(i + 1).min(pts.len() - 1)].0)
+            wood_tangent(
+                pts[i.saturating_sub(1)].0,
+                pts[i].0,
+                pts[(i + 1).min(pts.len() - 1)].0,
+            )
         } else if i + 1 < pts.len() {
             (pts[i + 1].0 - pts[i].0).normalize_or_zero()
         } else {
@@ -959,7 +1125,11 @@ fn tube(verts: &mut Vec<BarkVertex>, out: &mut Vec<u32>, pts: &[(Vec3, f32)], fl
     let circ = std::f32::consts::TAU * r0.max(0.01);
     let mut vlen = 0.0;
     let mut rings: Vec<u32> = Vec::with_capacity(pts.len());
-    let total: f32 = pts.windows(2).map(|w| w[0].0.distance(w[1].0)).sum::<f32>().max(1e-3);
+    let total: f32 = pts
+        .windows(2)
+        .map(|w| w[0].0.distance(w[1].0))
+        .sum::<f32>()
+        .max(1e-3);
     let mut acc = 0.0;
     for (i, &(p, r)) in pts.iter().enumerate() {
         if i > 0 {
@@ -984,7 +1154,10 @@ fn tube(verts: &mut Vec<BarkVertex>, out: &mut Vec<u32>, pts: &[(Vec3, f32)], fl
                 let (sn2, cs2) = (2.0 * a + roll).sin_cos();
                 let (sn3, cs3) = (3.0 * a - roll * 0.54).sin_cos();
                 let flare = 0.057 + 0.10 * (1.0 - (p.y * 0.55).clamp(0.0, 1.0));
-                (1.0 + flare * cs2 + 0.064 * cs3, -2.0 * flare * sn2 - 0.192 * sn3)
+                (
+                    1.0 + flare * cs2 + 0.064 * cs3,
+                    -2.0 * flare * sn2 - 0.192 * sn3,
+                )
             } else {
                 (1.0, 0.0)
             };
@@ -1000,7 +1173,12 @@ fn tube(verts: &mut Vec<BarkVertex>, out: &mut Vec<u32>, pts: &[(Vec3, f32)], fl
     }
     for i in 0..rings.len() - 1 {
         for s in 0..sides as u32 {
-            let (a, b, c, d) = (rings[i] + s, rings[i] + s + 1, rings[i + 1] + s, rings[i + 1] + s + 1);
+            let (a, b, c, d) = (
+                rings[i] + s,
+                rings[i] + s + 1,
+                rings[i + 1] + s,
+                rings[i + 1] + s + 1,
+            );
             if sculpted {
                 out.extend_from_slice(&[a, b, c, b, d, c]);
             } else {
@@ -1024,7 +1202,11 @@ pub fn grow(sp: &Species, seed: u64) -> TreeModel {
     grow_with_profile(sp, seed, None).0
 }
 
-pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<BroadleafProfile>) -> (TreeModel, Vec<Twig>, usize, Vec<WoodKnot>) {
+pub(crate) fn grow_with_profile(
+    sp: &Species,
+    seed: u64,
+    profile: Option<BroadleafProfile>,
+) -> (TreeModel, Vec<Twig>, usize, Vec<WoodKnot>) {
     let mut rng = Rng::new(seed);
     let h = rng.range(sp.height.0, sp.height.1);
     let mut sk = match sp.form {
@@ -1042,11 +1224,14 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
     };
     assign_radii(&mut sk, sp);
     let mut scaffold: Vec<_> = if profile.is_some() {
-        sk.nodes.iter().map(|n| WoodKnot {
-            point: n.pos,
-            radius: n.radius,
-            parent: usize::try_from(n.parent).ok(),
-        }).collect()
+        sk.nodes
+            .iter()
+            .map(|n| WoodKnot {
+                point: n.pos,
+                radius: n.radius,
+                parent: usize::try_from(n.parent).ok(),
+            })
+            .collect()
     } else {
         Vec::new()
     };
@@ -1057,7 +1242,11 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
         }
     }
     let twigs = make_twigs(&sk, sp, &mut rng, profile.is_some());
-    let raw = if sp.form == Form::Fern { fern_leaves(sp, h, &mut rng) } else { place_leaves(&sk, &twigs, sp, h, &mut rng) };
+    let raw = if sp.form == Form::Fern {
+        fern_leaves(sp, h, &mut rng)
+    } else {
+        place_leaves(&sk, &twigs, sp, h, &mut rng)
+    };
 
     // bounds and the shade grid
     let mut lo = Vec3::splat(f32::MAX);
@@ -1072,18 +1261,30 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
     }
     let mut shade = Shade::new(lo, hi);
     for l in &raw {
-        shade.add(l.pos + l.axis * l.size * 0.5, l.size * l.size * l.aspect * 0.7);
+        shade.add(
+            l.pos + l.axis * l.size * 0.5,
+            l.size * l.size * l.aspect * 0.7,
+        );
     }
     let dirs = sky_dirs();
 
     // bark tubes grouped by thickness so each level is a prefix
-    let trunk_r = sk.nodes.iter().filter(|n| n.pos.y > 1.0 && n.pos.y < 1.6).map(|n| n.radius).fold(0.0, f32::max).max(sp.twig * 3.0);
+    let trunk_r = sk
+        .nodes
+        .iter()
+        .filter(|n| n.pos.y > 1.0 && n.pos.y < 1.6)
+        .map(|n| n.radius)
+        .fold(0.0, f32::max)
+        .max(sp.twig * 3.0);
     let mut bark = Vec::new();
     let mut groups: [Vec<u32>; LEVELS] = Default::default();
     let sculpted = profile.is_some();
     for c in chains(&sk, &mut rng, sculpted) {
         let r = c.pts[0].1;
-        let class = (0..LEVELS).rev().find(|&k| r >= BARK_MIN_RADIUS[k]).unwrap_or(0);
+        let class = (0..LEVELS)
+            .rev()
+            .find(|&k| r >= BARK_MIN_RADIUS[k])
+            .unwrap_or(0);
         let smooth;
         let points = if sculpted {
             smooth = sculpt_branch(&c);
@@ -1091,12 +1292,44 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
         } else {
             c.pts.as_slice()
         };
-        tube(&mut bark, &mut groups[class], points, c.flex0, c.phase, &shade, &dirs, class as u32, trunk_r, sculpted);
+        tube(
+            &mut bark,
+            &mut groups[class],
+            points,
+            c.flex0,
+            c.phase,
+            &shade,
+            &dirs,
+            class as u32,
+            trunk_r,
+            sculpted,
+        );
     }
     let skeleton_index_count = groups.iter().map(Vec::len).sum();
     for tw in &twigs {
-        let pts: Vec<(Vec3, f32)> = tw.points.iter().enumerate().map(|(i, p)| (*p, tw.radius * (1.0 - i as f32 / tw.points.len() as f32 * 0.6))).collect();
-        tube(&mut bark, &mut groups[0], &pts, 1.0, rng.f(), &shade, &dirs, 0, trunk_r, false);
+        let pts: Vec<(Vec3, f32)> = tw
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                (
+                    *p,
+                    tw.radius * (1.0 - i as f32 / tw.points.len() as f32 * 0.6),
+                )
+            })
+            .collect();
+        tube(
+            &mut bark,
+            &mut groups[0],
+            &pts,
+            1.0,
+            rng.f(),
+            &shade,
+            &dirs,
+            0,
+            trunk_r,
+            false,
+        );
     }
     let mut bark_index = Vec::new();
     let mut bark_counts = [0u32; LEVELS];
@@ -1107,10 +1340,14 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
 
     // leaf ranks, spread evenly through space: round-robin over shuffled cells
     let cell = ((hi - lo).max_element() / 10.0).max(0.25);
-    let mut buckets: std::collections::BTreeMap<(i32, i32, i32), Vec<usize>> = std::collections::BTreeMap::new();
+    let mut buckets: std::collections::BTreeMap<(i32, i32, i32), Vec<usize>> =
+        std::collections::BTreeMap::new();
     for (i, l) in raw.iter().enumerate() {
         let q = ((l.pos - lo) / cell).floor();
-        buckets.entry((q.x as i32, q.y as i32, q.z as i32)).or_default().push(i);
+        buckets
+            .entry((q.x as i32, q.y as i32, q.z as i32))
+            .or_default()
+            .push(i);
     }
     let mut lists: Vec<Vec<usize>> = buckets.into_values().collect();
     for l in &mut lists {
@@ -1122,7 +1359,9 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
     let mut order = Vec::with_capacity(raw.len());
     let mut round = 0;
     while order.len() < raw.len() {
-        let mut idx: Vec<usize> = (0..lists.len()).filter(|&b| round < lists[b].len()).collect();
+        let mut idx: Vec<usize> = (0..lists.len())
+            .filter(|&b| round < lists[b].len())
+            .collect();
         for i in (1..idx.len()).rev() {
             let j = rng.below(i + 1);
             idx.swap(i, j);
@@ -1144,8 +1383,13 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
                 size: l.size,
                 normal: oct(l.normal),
                 axis: oct(l.axis),
-                rank_ao: (((rank as f32 + 0.5) / total * 65535.0) as u32 & 0xFFFF) | (u8n(ao) << 16) | (u8n(l.tint) << 24),
-                wind: u8n(l.flex) | (u8n(l.phase) << 8) | (((l.aspect * 127.0).clamp(0.0, 255.0) as u32) << 16) | (u8n(l.curl) << 24),
+                rank_ao: (((rank as f32 + 0.5) / total * 65535.0) as u32 & 0xFFFF)
+                    | (u8n(ao) << 16)
+                    | (u8n(l.tint) << 24),
+                wind: u8n(l.flex)
+                    | (u8n(l.phase) << 8)
+                    | (((l.aspect * 127.0).clamp(0.0, 255.0) as u32) << 16)
+                    | (u8n(l.curl) << 24),
             }
         })
         .collect();
@@ -1159,9 +1403,19 @@ pub(crate) fn grow_with_profile(sp: &Species, seed: u64, profile: Option<Broadle
         r2 = r2.max((l.pos + l.axis * l.size - centre).length_squared());
     }
     let radius = r2.sqrt() * 1.02;
-    let crown_radius = Vec3::new(lo.x.abs().max(hi.x.abs()), 0.0, lo.z.abs().max(hi.z.abs())).length() * 0.75;
+    let crown_radius =
+        Vec3::new(lo.x.abs().max(hi.x.abs()), 0.0, lo.z.abs().max(hi.z.abs())).length() * 0.75;
     (
-        TreeModel { bark, bark_index, bark_counts, leaves, height: hi.y.max(h), radius, trunk_radius: trunk_r, crown_radius },
+        TreeModel {
+            bark,
+            bark_index,
+            bark_counts,
+            leaves,
+            height: hi.y.max(h),
+            radius,
+            trunk_radius: trunk_r,
+            crown_radius,
+        },
         twigs,
         skeleton_index_count,
         scaffold,
@@ -1185,7 +1439,11 @@ mod tests {
     fn levels_are_prefixes() {
         for sp in species::ALL {
             let t = grow(&sp, 3);
-            assert!(t.bark_counts[0] as usize == t.bark_index.len(), "{}", sp.name);
+            assert!(
+                t.bark_counts[0] as usize == t.bark_index.len(),
+                "{}",
+                sp.name
+            );
             for k in 1..LEVELS {
                 assert!(t.bark_counts[k] <= t.bark_counts[k - 1]);
             }

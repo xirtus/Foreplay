@@ -21,8 +21,8 @@ use crate::flock::{FlockSimulation, FlockThreat};
 use crate::serde_math;
 use crate::statetree_smartobjects::{
     ClaimPriority, LaneDirection, LaneId, LaneLinkKind, SlotClaimHandle, SmartObjectClaimQuery,
-    SmartObjectDef, SmartObjectId, SmartObjectRegistry, SmartObjectSlotTemplate,
-    ZoneGraphTopology, ZoneLane,
+    SmartObjectDef, SmartObjectId, SmartObjectRegistry, SmartObjectSlotTemplate, ZoneGraphTopology,
+    ZoneLane,
 };
 
 // ============================================================================
@@ -119,7 +119,9 @@ impl FloraSmartObjectKind {
 }
 
 /// Phenological season governing flora SmartObject weights and bloom nectar availability.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum EcologySeason {
     #[default]
     Spring,
@@ -613,12 +615,8 @@ impl PollinatorEcologySystem {
 
     /// Step all pollinators with a per-agent [`ScentWindSample`] closure, updating
     /// anemotaxis state transitions, `FloraSmartObjectRegistry` claims, and positions.
-    pub fn step<F>(
-        &mut self,
-        dt: f32,
-        flora: &mut FloraSmartObjectRegistry,
-        mut sample_env: F,
-    ) where
+    pub fn step<F>(&mut self, dt: f32, flora: &mut FloraSmartObjectRegistry, mut sample_env: F)
+    where
         F: FnMut(&PollinatorAgent) -> ScentWindSample,
     {
         if dt <= 0.0 || !dt.is_finite() {
@@ -663,7 +661,9 @@ impl PollinatorEcologySystem {
 
             match agent.state {
                 PollinatorAnemotaxisState::Cruise => {
-                    if !winter_dormant && env.scent_concentration >= self.config.scent_detect_threshold {
+                    if !winter_dormant
+                        && env.scent_concentration >= self.config.scent_detect_threshold
+                    {
                         agent.state = PollinatorAnemotaxisState::UpwindZigzag;
                         agent.state_timer_s = 0.0;
                     } else {
@@ -673,7 +673,8 @@ impl PollinatorEcologySystem {
                             (agent.phase_rad * 0.7).sin(),
                         )
                         .normalize_or(Vec3::X);
-                        let desired = (wander * 0.7 + env.wind_velocity * 0.15).normalize_or(Vec3::X)
+                        let desired = (wander * 0.7 + env.wind_velocity * 0.15)
+                            .normalize_or(Vec3::X)
                             * self.config.cruise_speed_mps;
                         agent.velocity = agent.velocity.lerp(desired, (dt * 3.0).clamp(0.0, 1.0));
                         agent.position += agent.velocity * dt;
@@ -681,7 +682,9 @@ impl PollinatorEcologySystem {
                 }
                 PollinatorAnemotaxisState::CastPlume => {
                     agent.state_timer_s += dt;
-                    if !winter_dormant && env.scent_concentration >= self.config.scent_detect_threshold {
+                    if !winter_dormant
+                        && env.scent_concentration >= self.config.scent_detect_threshold
+                    {
                         agent.state = PollinatorAnemotaxisState::UpwindZigzag;
                         agent.state_timer_s = 0.0;
                     } else if agent.state_timer_s >= self.config.cast_timeout_s {
@@ -697,11 +700,13 @@ impl PollinatorEcologySystem {
                     }
                 }
                 PollinatorAnemotaxisState::UpwindZigzag => {
-                    if winter_dormant || env.scent_concentration < self.config.scent_loss_threshold {
+                    if winter_dormant || env.scent_concentration < self.config.scent_loss_threshold
+                    {
                         agent.state = PollinatorAnemotaxisState::CastPlume;
                         agent.state_timer_s = 0.0;
                     } else if let Some(bloom_pos) = env.visible_bloom_pos
-                        && agent.position.distance(bloom_pos) <= self.config.bloom_visual_land_radius_m
+                        && agent.position.distance(bloom_pos)
+                            <= self.config.bloom_visual_land_radius_m
                         && let Some(claim) = flora.claim_flora_slot(
                             agent.id,
                             FloraSmartObjectKind::NectarBloom,
@@ -746,7 +751,9 @@ impl PollinatorEcologySystem {
                 }
                 PollinatorAnemotaxisState::AcousticFlush => {
                     agent.state_timer_s -= dt;
-                    agent.velocity = agent.velocity.lerp(agent.flush_velocity, (dt * 6.0).clamp(0.0, 1.0));
+                    agent.velocity = agent
+                        .velocity
+                        .lerp(agent.flush_velocity, (dt * 6.0).clamp(0.0, 1.0));
                     agent.position += agent.velocity * dt;
                     if agent.state_timer_s <= 0.0 {
                         agent.state = PollinatorAnemotaxisState::Cruise;
@@ -842,7 +849,12 @@ mod tests {
 
         // Claimable in Spring.
         let claim = flora
-            .claim_flora_slot(EntityId(7), FloraSmartObjectKind::NectarBloom, Vec3::ZERO, Some(20.0))
+            .claim_flora_slot(
+                EntityId(7),
+                FloraSmartObjectKind::NectarBloom,
+                Vec3::ZERO,
+                Some(20.0),
+            )
             .expect("spring bloom claimable");
         assert_eq!(claim.object_id, bloom_id);
         assert!(flora.registry.release_slot(claim));
@@ -851,11 +863,21 @@ mod tests {
         flora.set_season(EcologySeason::Winter);
         assert!(
             flora
-                .claim_flora_slot(EntityId(7), FloraSmartObjectKind::NectarBloom, Vec3::ZERO, None)
+                .claim_flora_slot(
+                    EntityId(7),
+                    FloraSmartObjectKind::NectarBloom,
+                    Vec3::ZERO,
+                    None
+                )
                 .is_none()
         );
         let den_claim = flora
-            .claim_flora_slot(EntityId(7), FloraSmartObjectKind::HollowDen, Vec3::ZERO, None)
+            .claim_flora_slot(
+                EntityId(7),
+                FloraSmartObjectKind::HollowDen,
+                Vec3::ZERO,
+                None,
+            )
             .expect("winter den claimable");
         assert_eq!(den_claim.object_id, den_id);
 
@@ -953,15 +975,17 @@ mod tests {
         sys.step(0.2, &mut flora, |_| ScentWindSample::default());
         assert!(sys.agents[0].nectar_carried > 0.0);
 
-        let flushed = sys.trigger_acoustic_disturbance(
-            Vec3::new(1.0, 1.0, 0.0),
-            12.0,
-            1.5,
-            &mut flora,
-        );
+        let flushed =
+            sys.trigger_acoustic_disturbance(Vec3::new(1.0, 1.0, 0.0), 12.0, 1.5, &mut flora);
         assert_eq!(flushed, 1);
-        assert_eq!(sys.agents[0].state, PollinatorAnemotaxisState::AcousticFlush);
-        assert!(sys.agents[0].claimed_slot.is_none(), "flush must release claimed bloom slot");
+        assert_eq!(
+            sys.agents[0].state,
+            PollinatorAnemotaxisState::AcousticFlush
+        );
+        assert!(
+            sys.agents[0].claimed_slot.is_none(),
+            "flush must release claimed bloom slot"
+        );
 
         let sky_impulses = sys.drain_sky_flock_flushes();
         assert_eq!(sky_impulses.len(), 1);

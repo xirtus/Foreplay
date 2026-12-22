@@ -10,7 +10,7 @@
 //! the polar: parasitic drag 0.20 puts best L/D at 2.5:1.
 
 use super::{Avatar, AvatarEvent, AvatarInput, Pressed};
-use crate::math::{approach_exp, lerp, xz, G};
+use crate::math::{G, approach_exp, lerp, xz};
 use crate::{AvatarMode, WorldQuery};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::PI;
@@ -76,7 +76,11 @@ impl Polar {
         let induced = cl * cl / (PI * self.aspect_ratio * self.oswald);
         let e = (a - self.zero_lift_aoa).abs();
         let se = (self.stall_aoa - self.zero_lift_aoa).max(0.05);
-        let ps = if e > se { self.post_stall_cd * (e - se).sin().powi(2) } else { 0.0 };
+        let ps = if e > se {
+            self.post_stall_cd * (e - se).sin().powi(2)
+        } else {
+            0.0
+        };
         (self.cd0 + induced + ps).max(0.02)
     }
     /// AoA of best glide (induced drag = parasitic drag).
@@ -91,8 +95,20 @@ impl Avatar {
     pub(crate) fn open_wingsuit(&mut self) {
         let p = Polar::default();
         let sp = self.vel.length();
-        let gamma = if sp > 1.0 { (self.vel.y / sp).asin() } else { -0.5 };
-        self.wing = super::Wing { deploy: 0.0, aoa: p.best_aoa(), roll: 0.0, pitch: gamma + p.best_aoa(), glide_ratio: 0.0, canopy: 0.0, flare: 0.0 };
+        let gamma = if sp > 1.0 {
+            (self.vel.y / sp).asin()
+        } else {
+            -0.5
+        };
+        self.wing = super::Wing {
+            deploy: 0.0,
+            aoa: p.best_aoa(),
+            roll: 0.0,
+            pitch: gamma + p.best_aoa(),
+            glide_ratio: 0.0,
+            canopy: 0.0,
+            flare: 0.0,
+        };
         // Spreading the suit turns the fall into flight: like
         // `FernbankLocomotionExt::engage_wingsuit` the airspeed is clamped to a
         // flyable minimum and pointed along the facing, here on a shallow
@@ -121,7 +137,13 @@ impl Avatar {
         (inp.mv.dot(right), -inp.mv.dot(f))
     }
 
-    pub(crate) fn step_flight(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+    pub(crate) fn step_flight(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        dt: f32,
+    ) {
         if self.mode == AvatarMode::Wingsuit {
             if pr.wingsuit && self.agl(world) >= CHUTE_MIN_AGL {
                 self.open_parachute();
@@ -175,7 +197,8 @@ impl Avatar {
         let cl = polar.cl(self.wing.aoa);
         let cd = polar.cd(self.wing.aoa) * (1.0 - 0.3 * tuck);
         let q = 0.5 * RHO * sp * sp;
-        let acc = (lift_dir * (q * area * cl) - dir * (q * area * cd)) / PILOT_MASS + Vec3::new(0.0, -G, 0.0);
+        let acc = (lift_dir * (q * area * cl) - dir * (q * area * cd)) / PILOT_MASS
+            + Vec3::new(0.0, -G, 0.0);
         self.vel += acc * dt;
         self.wing.glide_ratio = cl / cd;
         let gamma = (self.vel.y / self.vel.length().max(0.1)).asin();
@@ -192,7 +215,11 @@ impl Avatar {
     fn step_parachute(&mut self, inp: &AvatarInput, dt: f32) {
         let (roll_in, pitch_in) = self.flight_stick(inp);
         self.wing.canopy = (self.wing.canopy + dt / 0.65).min(1.0);
-        let flare = if inp.jump && self.wing.canopy > 0.5 { 1.0 } else { 0.0 };
+        let flare = if inp.jump && self.wing.canopy > 0.5 {
+            1.0
+        } else {
+            0.0
+        };
         if flare > 0.5 && self.wing.flare < 0.1 {
             self.emit(AvatarEvent::Flare);
         }
@@ -201,7 +228,11 @@ impl Avatar {
         self.yaw = crate::math::wrap_pi(self.yaw + turn * dt);
         self.wing.roll = approach_exp(self.wing.roll, roll_in * 14f32.to_radians(), 4.5, dt);
         let sink = lerp(CHUTE_SINK, CHUTE_FLARE_SINK, self.wing.flare);
-        let fwd = self.fwd2() * (CHUTE_CRUISE * (1.0 - 0.55 * self.wing.flare) * (1.0 - 0.3 * pitch_in.clamp(-0.5, 1.0))).max(1.5);
+        let fwd = self.fwd2()
+            * (CHUTE_CRUISE
+                * (1.0 - 0.55 * self.wing.flare)
+                * (1.0 - 0.3 * pitch_in.clamp(-0.5, 1.0)))
+            .max(1.5);
         let ky = 1.8 + 5.2 * self.wing.canopy + 2.5 * self.wing.flare;
         let kx = 1.2 + 3.6 * self.wing.canopy;
         // freefall until the canopy bites
@@ -217,7 +248,10 @@ impl Avatar {
     /// Terrain / prop / water contact while flying: land, skid, or crash.
     fn flight_contacts(&mut self, world: &dyn WorldQuery) {
         let t = self.time;
-        if world.water_at(self.pos + Vec3::Y * 0.5, t).is_some_and(|w| w.height > self.pos.y + 0.6) {
+        if world
+            .water_at(self.pos + Vec3::Y * 0.5, t)
+            .is_some_and(|w| w.height > self.pos.y + 0.6)
+        {
             let sp = self.vel.length();
             self.emit(AvatarEvent::Splash { speed: sp });
             self.vel *= 0.25;
@@ -231,7 +265,11 @@ impl Avatar {
         }
         // judge the touchdown against the ground, not the horizon: skimming a
         // downhill slope is a soft landing even with a high vertical speed
-        let n = if (floor - world.height(self.pos.x, self.pos.z)).abs() < 0.05 { world.normal(self.pos.x, self.pos.z) } else { Vec3::Y };
+        let n = if (floor - world.height(self.pos.x, self.pos.z)).abs() < 0.05 {
+            world.normal(self.pos.x, self.pos.z)
+        } else {
+            Vec3::Y
+        };
         let sink = (-self.vel.dot(n)).max(0.0);
         let skid = (self.vel + n * sink).length();
         self.pos.y = floor.max(self.pos.y.min(floor + 0.01));
@@ -240,7 +278,11 @@ impl Avatar {
             self.pos.x += push.x;
             self.pos.z += push.y;
         }
-        let safe = if self.mode == AvatarMode::Parachute { sink <= 6.5 } else { sink <= SAFE_SINK && skid <= SAFE_SKID };
+        let safe = if self.mode == AvatarMode::Parachute {
+            sink <= 6.5
+        } else {
+            sink <= SAFE_SINK && skid <= SAFE_SKID
+        };
         self.vel.y = 0.0;
         self.grounded = true;
         if safe && !hit_prop {

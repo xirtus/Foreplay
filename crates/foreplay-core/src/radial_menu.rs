@@ -719,10 +719,7 @@ mod tests {
         SeqEnd,
         MapStart(usize),
         MapEnd,
-        Variant {
-            idx: u32,
-            name: &'static str,
-        },
+        Variant { idx: u32, name: &'static str },
         StructEnd,
     }
 
@@ -928,7 +925,10 @@ mod tests {
     impl serde::ser::SerializeSeq for &mut TapeSerializer {
         type Ok = ();
         type Error = TapeError;
-        fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        fn serialize_element<T: ?Sized + Serialize>(
+            &mut self,
+            value: &T,
+        ) -> Result<(), Self::Error> {
             value.serialize(&mut **self)
         }
         fn end(self) -> Result<(), Self::Error> {
@@ -940,7 +940,10 @@ mod tests {
     impl serde::ser::SerializeTuple for &mut TapeSerializer {
         type Ok = ();
         type Error = TapeError;
-        fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        fn serialize_element<T: ?Sized + Serialize>(
+            &mut self,
+            value: &T,
+        ) -> Result<(), Self::Error> {
             value.serialize(&mut **self)
         }
         fn end(self) -> Result<(), Self::Error> {
@@ -1063,22 +1066,40 @@ mod tests {
                 other => Err(TapeError(format!("expected bool, got {other:?}"))),
             }
         }
-        fn deserialize_i8<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_i8<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_i16<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_i16<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_i32<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_i32<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_i64<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_i64<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_u8<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_u8<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_u16<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_u16<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
         fn deserialize_u32<V: serde::de::Visitor<'de>>(
@@ -1108,10 +1129,16 @@ mod tests {
                 other => Err(TapeError(format!("expected f32, got {other:?}"))),
             }
         }
-        fn deserialize_f64<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_f64<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
-        fn deserialize_char<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_char<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
         fn deserialize_str<V: serde::de::Visitor<'de>>(
@@ -1129,7 +1156,10 @@ mod tests {
         ) -> Result<V::Value, Self::Error> {
             self.deserialize_str(visitor)
         }
-        fn deserialize_bytes<V: serde::de::Visitor<'de>>(self, _v: V) -> Result<V::Value, Self::Error> {
+        fn deserialize_bytes<V: serde::de::Visitor<'de>>(
+            self,
+            _v: V,
+        ) -> Result<V::Value, Self::Error> {
             Err(TapeError("unsupported".into()))
         }
         fn deserialize_byte_buf<V: serde::de::Visitor<'de>>(

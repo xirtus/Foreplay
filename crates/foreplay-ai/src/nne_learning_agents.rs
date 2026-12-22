@@ -254,11 +254,7 @@ impl NneScratchArena {
     }
 
     /// Pre-allocates scratch buffers with explicit capacities.
-    pub fn with_capacities(
-        max_width: usize,
-        max_gru_hidden: usize,
-        max_gru_concat: usize,
-    ) -> Self {
+    pub fn with_capacities(max_width: usize, max_gru_hidden: usize, max_gru_concat: usize) -> Self {
         Self {
             ping: vec![0.0; max_width],
             pong: vec![0.0; max_width],
@@ -975,7 +971,9 @@ impl NneSequentialModel {
             .layers
             .iter()
             .map(|l| match l {
-                NneLayer::Dense(d) => NneLayer::QuantizedDense(QuantizedInt8DenseLayer::from_dense(d)),
+                NneLayer::Dense(d) => {
+                    NneLayer::QuantizedDense(QuantizedInt8DenseLayer::from_dense(d))
+                }
                 other => other.clone(),
             })
             .collect();
@@ -1454,9 +1452,7 @@ pub fn encode_ego_planar_velocity(
 /// Encodes relative yaw as continuous `[sin(delta), cos(delta)]` (mirrors UE `MakeAngleObservationRadians`).
 #[inline]
 pub fn encode_relative_angle_sincos(agent_yaw: f32, target_yaw: f32) -> [f32; 2] {
-    let delta = wrap_angle_pi(
-        sanitize_finite(target_yaw, 0.0) - sanitize_finite(agent_yaw, 0.0),
-    );
+    let delta = wrap_angle_pi(sanitize_finite(target_yaw, 0.0) - sanitize_finite(agent_yaw, 0.0));
     [delta.sin(), delta.cos()]
 }
 
@@ -1662,12 +1658,18 @@ impl ObservationSchemaBuilder {
         for (spec, input) in self.fields.iter().zip(inputs.iter()) {
             let dst = &mut out[spec.offset..spec.offset + spec.width];
             match (spec.kind, *input) {
-                (ObservationFieldKind::PlanarPosition { max_range }, ObservationInput::PlanarPosition(p)) => {
+                (
+                    ObservationFieldKind::PlanarPosition { max_range },
+                    ObservationInput::PlanarPosition(p),
+                ) => {
                     let enc = encode_ego_planar_position(agent, p, max_range);
                     dst[0] = enc[0];
                     dst[1] = enc[1];
                 }
-                (ObservationFieldKind::PlanarVelocity { max_speed }, ObservationInput::PlanarVelocity(v)) => {
+                (
+                    ObservationFieldKind::PlanarVelocity { max_speed },
+                    ObservationInput::PlanarVelocity(v),
+                ) => {
                     let enc = encode_ego_planar_velocity(agent, v, max_speed);
                     dst[0] = enc[0];
                     dst[1] = enc[1];
@@ -1677,12 +1679,21 @@ impl ObservationSchemaBuilder {
                     dst[0] = enc[0];
                     dst[1] = enc[1];
                 }
-                (ObservationFieldKind::NormalizedScalar { min, max }, ObservationInput::Scalar(val)) => {
+                (
+                    ObservationFieldKind::NormalizedScalar { min, max },
+                    ObservationInput::Scalar(val),
+                ) => {
                     let span = (max - min).max(1e-6);
                     let norm = (sanitize_finite(val, min) - min) / span;
                     dst[0] = sanitize_clamped(norm, 0.0, 0.0, 1.0);
                 }
-                (ObservationFieldKind::RayDistances { count, max_distance }, ObservationInput::Rays(rays)) => {
+                (
+                    ObservationFieldKind::RayDistances {
+                        count,
+                        max_distance,
+                    },
+                    ObservationInput::Rays(rays),
+                ) => {
                     if rays.len() != count {
                         return Err(NneError::DimensionMismatch {
                             context: "observation rays",
@@ -1695,7 +1706,10 @@ impl ObservationSchemaBuilder {
                         *slot = 1.0 - ratio;
                     }
                 }
-                (ObservationFieldKind::OneHotTag { num_categories }, ObservationInput::OneHot(idx)) => {
+                (
+                    ObservationFieldKind::OneHotTag { num_categories },
+                    ObservationInput::OneHot(idx),
+                ) => {
                     dst.fill(0.0);
                     if idx < num_categories {
                         dst[idx] = 1.0;
@@ -2647,9 +2661,7 @@ pub fn train_ppo_minibatch_on_linear_head(
     }
     let grad_norm = sq_norm.sqrt();
     let clip_scale = match config.grad_norm_max {
-        Some(max_n) if max_n.is_finite() && max_n > 0.0 && grad_norm > max_n => {
-            max_n / grad_norm
-        }
+        Some(max_n) if max_n.is_finite() && max_n > 0.0 && grad_norm > max_n => max_n / grad_norm,
         _ => 1.0,
     };
 
@@ -2818,7 +2830,8 @@ impl PpoRolloutBuffer {
         self.features.extend_from_slice(step.features);
         self.discrete_actions.push(step.discrete_action);
         self.legal_masks.extend_from_slice(step.legal_mask);
-        self.old_log_probs.push(sanitize_finite(step.old_log_prob, 0.0));
+        self.old_log_probs
+            .push(sanitize_finite(step.old_log_prob, 0.0));
         self.rewards.push(sanitize_finite(step.reward, 0.0));
         self.values.push(sanitize_finite(step.value_pred, 0.0));
         self.terminated.push(step.terminated);
@@ -2971,10 +2984,10 @@ mod tests {
         // update_gate logit = -2.0 -> z = sigmoid(-2) ~= 0.119 (slowly retains previous memory)
         // remember_gate logit = 0.0 -> r = 0.5
         // candidate_gate = +3.0 * input -> drives state positive on threat input=1.0
-        let remember = NneDenseLayer::new(2, 1, vec![0.0, 0.0], vec![0.0], NneActivation::Identity)
-            .unwrap();
-        let update = NneDenseLayer::new(2, 1, vec![0.0, 0.0], vec![-2.0], NneActivation::Identity)
-            .unwrap();
+        let remember =
+            NneDenseLayer::new(2, 1, vec![0.0, 0.0], vec![0.0], NneActivation::Identity).unwrap();
+        let update =
+            NneDenseLayer::new(2, 1, vec![0.0, 0.0], vec![-2.0], NneActivation::Identity).unwrap();
         let candidate =
             NneDenseLayer::new(2, 1, vec![3.0, 0.0], vec![0.0], NneActivation::Identity).unwrap();
         let gru = NneGruCell::new(1, 1, remember, update, candidate).unwrap();
@@ -3297,7 +3310,9 @@ mod tests {
         assert!((out[0] - (-2.0)).abs() < 1e-5);
         assert!((out[1] - 10.0).abs() < 1e-5);
 
-        bounds.squash_mean(&[f32::NAN, f32::INFINITY], &mut out).unwrap();
+        bounds
+            .squash_mean(&[f32::NAN, f32::INFINITY], &mut out)
+            .unwrap();
         assert!(out[0].is_finite() && out[1].is_finite());
 
         let mut rng = 77u64;
@@ -3513,7 +3528,9 @@ mod tests {
                     .unwrap();
             }
 
-            let gae = buffer.compute_gae(0.0, config.gamma, config.gae_lambda).unwrap();
+            let gae = buffer
+                .compute_gae(0.0, config.gamma, config.gae_lambda)
+                .unwrap();
             // Train critic value head on empirical GAE returns (matches UE 5.9 PPOTrainer).
             for _ in 0..4 {
                 train_value_minibatch_on_linear_head(
@@ -3569,7 +3586,8 @@ mod tests {
         let targets = [3.0f32, -2.0, 3.0, -2.0];
 
         let initial_loss =
-            train_value_minibatch_on_linear_head(&mut value_head, &features, &targets, 0.2).unwrap();
+            train_value_minibatch_on_linear_head(&mut value_head, &features, &targets, 0.2)
+                .unwrap();
         let mut latest_loss = initial_loss;
         for _ in 0..20 {
             latest_loss =

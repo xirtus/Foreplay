@@ -528,7 +528,9 @@ pub fn vdb_from_polygons(
     // Precompute face normals and angle-weighted vertex/edge pseudo-normals for exact sign
     let mut tri_normals = Vec::with_capacity(tris.len());
     for tri in &tris {
-        let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or(Vec3::Y);
+        let n = (tri[1] - tri[0])
+            .cross(tri[2] - tri[0])
+            .normalize_or(Vec3::Y);
         tri_normals.push(n);
     }
 
@@ -821,10 +823,7 @@ pub fn vdb_advect(
 
 /// Converts a [`GpuSparseSdfTree`] back into a polygon [`GeoDetail`] via Surface Nets,
 /// optionally transferring attributes from `source_geo_for_attrs`.
-pub fn convert_vdb(
-    tree: &GpuSparseSdfTree,
-    source_geo_for_attrs: Option<&GeoDetail>,
-) -> GeoDetail {
+pub fn convert_vdb(tree: &GpuSparseSdfTree, source_geo_for_attrs: Option<&GeoDetail>) -> GeoDetail {
     let mut geo = GeoDetail::new();
     if tree.brick_coords.is_empty() {
         return geo;
@@ -1480,12 +1479,18 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
         let module = naga_wgsl::parse_str(HDDA_RAYMARCH_WGSL).unwrap_or_else(|e| {
-            panic!("HDDA WGSL parse failed:\n{}", e.emit_to_string(HDDA_RAYMARCH_WGSL));
+            panic!(
+                "HDDA WGSL parse failed:\n{}",
+                e.emit_to_string(HDDA_RAYMARCH_WGSL)
+            );
         });
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .unwrap_or_else(|e| {
-                panic!("HDDA WGSL validation failed:\n{}", e.emit_to_string(HDDA_RAYMARCH_WGSL));
+                panic!(
+                    "HDDA WGSL validation failed:\n{}",
+                    e.emit_to_string(HDDA_RAYMARCH_WGSL)
+                );
             });
     }
 }

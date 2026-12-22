@@ -30,25 +30,26 @@ use foreplay_ir::{IrValue, NodeId};
 use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice};
 use foreplay_polyamour::sop_dag::{
     CookReport, FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue,
-    MerkleHash as SopMerkleHash, SopCache, SopDag, SopNodeId, SopOp,
-    SopPrimitiveKind,
+    MerkleHash as SopMerkleHash, SopCache, SopDag, SopNodeId, SopOp, SopPrimitiveKind,
 };
-use foreplay_polyamour::wrangle_vm::{CompiledWrangle, Stmt, WrangleEvalContext, WrangleIr, parse_wrangle};
+use foreplay_polyamour::wrangle_vm::{
+    CompiledWrangle, Stmt, WrangleEvalContext, WrangleIr, parse_wrangle,
+};
 use foreplay_terrain::field::HeightField;
 use foreplay_terrain::graph::MerkleHash as CopMerkleHash;
 use foreplay_terrain::poly_cop::{
     CopCable, CopCableKind, CopInputConfig, CopNodeId, CopNodeKind, CurlWarpConfig,
-    HeightToNormalConfig, PbrAssembleConfig, PolyCopCache, PolyCopGpu, PolyCopGraph,
-    SlapCompState, StrataRampConfig, WorleyCellConfig, WorleyMode,
+    HeightToNormalConfig, PbrAssembleConfig, PolyCopCache, PolyCopGpu, PolyCopGraph, SlapCompState,
+    StrataRampConfig, WorleyCellConfig, WorleyMode,
 };
 
 use crate::ForeplayEditorApp;
 use crate::tabs::console::LogLevel;
 use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D,
-    CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM,
-    STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD,
-    STUDIO_OBSIDIAN_PANEL, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI,
+    CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER,
+    STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL,
+    STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
 use crate::widgets::rotary_arc_knob_f64;
 
@@ -487,7 +488,10 @@ fn build_default_cop_graph() -> (
         )
         .expect("curl warp node");
     let n_strata = g
-        .add_node("Strata_Ramp", CopNodeKind::StrataRamp(StrataRampConfig::default()))
+        .add_node(
+            "Strata_Ramp",
+            CopNodeKind::StrataRamp(StrataRampConfig::default()),
+        )
         .expect("strata ramp node");
     let n_norm = g
         .add_node(
@@ -501,7 +505,9 @@ fn build_default_cop_graph() -> (
             CopNodeKind::PbrAssemble(PbrAssembleConfig::default()),
         )
         .expect("pbr assemble node");
-    let n_out = g.add_node("Cop_Output", CopNodeKind::Output).expect("output node");
+    let n_out = g
+        .add_node("Cop_Output", CopNodeKind::Output)
+        .expect("output node");
 
     let _ = g.connect(n_worley, n_warp, 0);
     let _ = g.connect(n_warp, n_strata, 0);
@@ -604,7 +610,8 @@ fn extract_sop_ids_from_dag(dag: &SopDag) -> Vec<SopNodeId> {
     {
         for slot in slots {
             if let Some(node) = slot.get("node").filter(|n| !n.is_null())
-                && let Ok(id) = serde_json::from_value::<SopNodeId>(node.get("id").cloned().unwrap_or_default())
+                && let Ok(id) =
+                    serde_json::from_value::<SopNodeId>(node.get("id").cloned().unwrap_or_default())
                 && dag.get_node(id).is_some()
                 && seen.insert(id)
             {
@@ -636,7 +643,8 @@ fn extract_cop_ids_from_graph(graph: &PolyCopGraph, target: Option<CopNodeId>) -
     {
         for slot in slots {
             if let Some(node) = slot.get("node").filter(|n| !n.is_null())
-                && let Ok(id) = serde_json::from_value::<CopNodeId>(node.get("id").cloned().unwrap_or_default())
+                && let Ok(id) =
+                    serde_json::from_value::<CopNodeId>(node.get("id").cloned().unwrap_or_default())
                 && graph.get_node(id).is_ok()
                 && seen.insert(id)
             {
@@ -998,11 +1006,7 @@ pub fn dispatch_wrangle_compile_and_commit(
     app: &mut ForeplayEditorApp,
 ) -> Result<WrangleIr, String> {
     let ir = app.mandala_graph_state.compile_wrangle_preview()?;
-    let preview_geo = app
-        .mandala_graph_state
-        .last_cooked_geo
-        .as_deref()
-        .cloned();
+    let preview_geo = app.mandala_graph_state.last_cooked_geo.as_deref().cloned();
 
     let intent = InsideOutBubbleIntent::WrangleCompileAndRun {
         target_scene_node: app.selected_node,
@@ -1034,7 +1038,9 @@ pub fn dispatch_wrangle_compile_and_commit(
             params: app.mandala_graph_state.wrangle_params.clone(),
             seed: 42,
         };
-        compiled.execute(&mut geo, &ctx).map_err(|e| e.to_string())?;
+        compiled
+            .execute(&mut geo, &ctx)
+            .map_err(|e| e.to_string())?;
         app.mandala_graph_state.last_cooked_geo = Some(std::sync::Arc::new(geo));
     }
 
@@ -1095,8 +1101,10 @@ pub fn dispatch_fhda_tune_or_instantiate(
     let prims = geo.prim_count;
     app.mandala_graph_state.last_cooked_geo = Some(geo);
     app.mandala_graph_state.last_cook_report = Some(rep);
-    app.mandala_graph_state.fhda_cooked_summary =
-        format!("Cooked '{}' -> {} pts, {} prims", app.mandala_graph_state.fhda_asset.name, pts, prims);
+    app.mandala_graph_state.fhda_cooked_summary = format!(
+        "Cooked '{}' -> {} pts, {} prims",
+        app.mandala_graph_state.fhda_asset.name, pts, prims
+    );
     app.mandala_graph_state.last_batch_summary = Some(summary.clone());
     app.log(LogLevel::Command, format!("Mandala .fhda: {summary}"));
     Ok((pts, prims))
@@ -1239,8 +1247,10 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Node Canvas + Selected SOP Node Flag/Inspector Strip
     let avail = ui.available_size();
     let canvas_h = (avail.y - 120.0).max(200.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail.x, canvas_h), Sense::click_and_drag());
-    if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle)
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(avail.x, canvas_h), Sense::click_and_drag());
+    if resp.dragged_by(egui::PointerButton::Secondary)
+        || resp.dragged_by(egui::PointerButton::Middle)
     {
         app.mandala_graph_state.pan += resp.drag_delta();
     }
@@ -1281,7 +1291,12 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let end = to_r.left_center();
         let dx = ((end.x - start.x).abs() * 0.5).max(32.0);
         painter.add(CubicBezierShape::from_points_stroke(
-            [start, start + egui::vec2(dx, 0.0), end - egui::vec2(dx, 0.0), end],
+            [
+                start,
+                start + egui::vec2(dx, 0.0),
+                end - egui::vec2(dx, 0.0),
+                end,
+            ],
             false,
             Color32::TRANSPARENT,
             Stroke::new(2.2, CHROMA_CYAN_2D),
@@ -1325,7 +1340,14 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             c_rect,
             6.0,
             STUDIO_OBSIDIAN_CARD,
-            Stroke::new(if is_selected || node.flags.display { 2.0 } else { 1.0 }, border_col),
+            Stroke::new(
+                if is_selected || node.flags.display {
+                    2.0
+                } else {
+                    1.0
+                },
+                border_col,
+            ),
             egui::StrokeKind::Inside,
         );
 
@@ -1373,8 +1395,18 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         // D / T / B / L Flag Pills inside node bottom bar
         let flags_spec = [
-            (SopFlagKind::Display, "D", node.flags.display, CHROMA_GOLD_POLYAMOUR),
-            (SopFlagKind::Template, "T", node.flags.template, CHROMA_CYAN_2D),
+            (
+                SopFlagKind::Display,
+                "D",
+                node.flags.display,
+                CHROMA_GOLD_POLYAMOUR,
+            ),
+            (
+                SopFlagKind::Template,
+                "T",
+                node.flags.template,
+                CHROMA_CYAN_2D,
+            ),
             (SopFlagKind::Bypass, "B", node.flags.bypass, CHROMA_CORAL_3D),
             (SopFlagKind::Lock, "L", node.flags.lock, CHROMA_MAGENTA_AI),
         ];
@@ -1403,7 +1435,11 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 Align2::CENTER_CENTER,
                 f_lbl,
                 FontId::proportional(10.0 * zoom),
-                if active { col } else { STUDIO_OBSIDIAN_TEXT_MUTED },
+                if active {
+                    col
+                } else {
+                    STUDIO_OBSIDIAN_TEXT_MUTED
+                },
             );
             if clicked_primary && pointer_pos.is_some_and(|mp| pill_r.contains(mp)) {
                 pending_flag_toggle = Some((id, f_kind));
@@ -1429,13 +1465,22 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("Selected SOP: {}", node.name)).strong());
-            if ui.selectable_label(node.flags.display, "Display [D]").clicked() {
+            if ui
+                .selectable_label(node.flags.display, "Display [D]")
+                .clicked()
+            {
                 let _ = toggle_sop_flag(app, sel_id, SopFlagKind::Display);
             }
-            if ui.selectable_label(node.flags.template, "Template [T]").clicked() {
+            if ui
+                .selectable_label(node.flags.template, "Template [T]")
+                .clicked()
+            {
                 let _ = toggle_sop_flag(app, sel_id, SopFlagKind::Template);
             }
-            if ui.selectable_label(node.flags.bypass, "Bypass [B]").clicked() {
+            if ui
+                .selectable_label(node.flags.bypass, "Bypass [B]")
+                .clicked()
+            {
                 let _ = toggle_sop_flag(app, sel_id, SopFlagKind::Bypass);
             }
             if ui.selectable_label(node.flags.lock, "Lock [L]").clicked() {
@@ -1449,7 +1494,14 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn draw_rock_sop_controls(app: &mut ForeplayEditorApp, ui: &mut Ui, op: &SopOp, id: SopNodeId) {
     let base = match op {
         SopOp::RockRecipeSop { recipe } => recipe.clone(),
-        SopOp::RockForgeSop { archetype, radius_m, height_m, subdivisions, seed, fractured } => {
+        SopOp::RockForgeSop {
+            archetype,
+            radius_m,
+            height_m,
+            subdivisions,
+            seed,
+            fractured,
+        } => {
             let formation = match archetype {
                 RockArchetype::ColumnarBasalt => RockFormation::ColumnarBasalt,
                 RockArchetype::SlateSlabs => RockFormation::SlateSlabs,
@@ -1459,7 +1511,11 @@ fn draw_rock_sop_controls(app: &mut ForeplayEditorApp, ui: &mut Ui, op: &SopOp, 
             };
             RockRecipe {
                 subdivisions: (*subdivisions).clamp(4, 32) & !1,
-                output: if *fractured { RockOutput::FractureKit } else { RockOutput::SingleStone },
+                output: if *fractured {
+                    RockOutput::FractureKit
+                } else {
+                    RockOutput::SingleStone
+                },
                 ..RockRecipe::preset(formation, radius_m * 2.0, *height_m, *seed)
             }
         }
@@ -1478,18 +1534,26 @@ fn draw_rock_sop_controls(app: &mut ForeplayEditorApp, ui: &mut Ui, op: &SopOp, 
         if let Err(error) = &validation {
             ui.colored_label(crate::theme::COLOR_ERROR_RED, error);
         }
-        let apply = ui.add_enabled(draft != base && validation.is_ok(), egui::Button::new("Apply recipe")).clicked();
+        let apply = ui
+            .add_enabled(
+                draft != base && validation.is_ok(),
+                egui::Button::new("Apply recipe"),
+            )
+            .clicked();
         if apply {
             let action = SopPatchAction::UpdateOp {
                 target: SopPatchNodeRef::Existing(id),
-                new_op: SopOp::RockRecipeSop { recipe: draft.clone() },
+                new_op: SopOp::RockRecipeSop {
+                    recipe: draft.clone(),
+                },
             };
             match dispatch_sop_patch(app, vec![action]) {
                 Ok(_) => return,
                 Err(error) => app.log(LogLevel::Warn, error),
             }
         }
-        ui.ctx().data_mut(|data| data.insert_temp(key, (base, draft)));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(key, (base, draft)));
     });
 }
 
@@ -1497,7 +1561,11 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     app.mandala_graph_state.refresh_cop_layout();
 
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("PolyCopGpu Graph:").strong().color(CHROMA_GOLD_POLYAMOUR));
+        ui.label(
+            RichText::new("PolyCopGpu Graph:")
+                .strong()
+                .color(CHROMA_GOLD_POLYAMOUR),
+        );
         if ui.button("➕ Add CurvatureWear").clicked() {
             let mut actions = vec![CopPatchAction::AddNode {
                 temp_key: "curv".into(),
@@ -1533,7 +1601,11 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // Cable Color Legend
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("CopCable Legend:").small().color(STUDIO_OBSIDIAN_TEXT_MUTED));
+        ui.label(
+            RichText::new("CopCable Legend:")
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
         for kind in [
             CopCableKind::Mono,
             CopCableKind::Rgb,
@@ -1542,7 +1614,10 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             CopCableKind::SdfBrickSlice,
             CopCableKind::PbrBundle,
         ] {
-            ui.colored_label(cop_cable_color(kind), format!("● {}", cop_cable_label(kind)));
+            ui.colored_label(
+                cop_cable_color(kind),
+                format!("● {}", cop_cable_label(kind)),
+            );
         }
     });
 
@@ -1628,7 +1703,12 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 );
                 let dx = ((end.x - start.x).abs() * 0.5).max(28.0);
                 painter.add(CubicBezierShape::from_points_stroke(
-                    [start, start + egui::vec2(dx, 0.0), end - egui::vec2(dx, 0.0), end],
+                    [
+                        start,
+                        start + egui::vec2(dx, 0.0),
+                        end - egui::vec2(dx, 0.0),
+                        end,
+                    ],
                     false,
                     Color32::TRANSPARENT,
                     Stroke::new(2.4, wire_col),
@@ -1656,7 +1736,14 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 c_rect,
                 6.0,
                 STUDIO_OBSIDIAN_CARD,
-                Stroke::new(if is_sel { 2.0 } else { 1.0 }, if is_sel { out_col } else { STUDIO_OBSIDIAN_BORDER }),
+                Stroke::new(
+                    if is_sel { 2.0 } else { 1.0 },
+                    if is_sel {
+                        out_col
+                    } else {
+                        STUDIO_OBSIDIAN_BORDER
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
             let hdr = Rect::from_min_size(c_rect.min, egui::vec2(card_w, 22.0 * zoom));
@@ -1687,7 +1774,11 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 Align2::LEFT_TOP,
                 format!("{} #{hash_hex}", if cached { "CACHED" } else { "EVAL" }),
                 FontId::monospace(9.5 * zoom),
-                if cached { CHROMA_MINT_UI } else { CHROMA_AMBER_AUDIO },
+                if cached {
+                    CHROMA_MINT_UI
+                } else {
+                    CHROMA_AMBER_AUDIO
+                },
             );
             if clicked && pointer_pos.is_some_and(|mp| c_rect.contains(mp)) {
                 clicked_cop = Some(cid);
@@ -1699,7 +1790,11 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         // Right: Live COP Preview Raster + Selected Node Parameter Inspector
         cols[1].group(|ui| {
-            ui.label(RichText::new("Live PolyCopGpu Preview").strong().color(CHROMA_CYAN_2D));
+            ui.label(
+                RichText::new("Live PolyCopGpu Preview")
+                    .strong()
+                    .color(CHROMA_CYAN_2D),
+            );
             let w = app.mandala_graph_state.cop_graph.width as usize;
             let h = app.mandala_graph_state.cop_graph.height as usize;
             if app.mandala_graph_state.cop_preview_tex.is_none()
@@ -1725,7 +1820,11 @@ fn render_polycop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
 fn render_wrangle_editor_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("WrangleVM Domain:").strong().color(CHROMA_VIOLET_ANIM));
+        ui.label(
+            RichText::new("WrangleVM Domain:")
+                .strong()
+                .color(CHROMA_VIOLET_ANIM),
+        );
         for (dom, lbl) in [
             (AttrDomain::Point, "Point"),
             (AttrDomain::Vertex, "Vertex"),
@@ -1762,14 +1861,16 @@ fn render_wrangle_editor_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.columns(2, |cols| {
         cols[0].label(RichText::new("VEX Wrangle Source").strong());
-        ScrollArea::vertical().max_height(220.0).show(&mut cols[0], |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut app.mandala_graph_state.wrangle_source)
-                    .code_editor()
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(10),
-            );
-        });
+        ScrollArea::vertical()
+            .max_height(220.0)
+            .show(&mut cols[0], |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut app.mandala_graph_state.wrangle_source)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(10),
+                );
+            });
 
         cols[1].group(|ui| {
             ui.label(
@@ -1818,9 +1919,12 @@ fn render_wrangle_editor_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn render_fhda_knobs_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            RichText::new(format!(".fhda Proc3D Asset: {}", app.mandala_graph_state.fhda_asset.name))
-                .strong()
-                .color(CHROMA_GOLD_POLYAMOUR),
+            RichText::new(format!(
+                ".fhda Proc3D Asset: {}",
+                app.mandala_graph_state.fhda_asset.name
+            ))
+            .strong()
+            .color(CHROMA_GOLD_POLYAMOUR),
         );
         ui.separator();
         if ui.button("🚀 Instantiate .fhda Node").clicked() {
@@ -1928,8 +2032,7 @@ mod tests {
             .sop_node_ids
             .last()
             .expect("at least one SOP node");
-        toggle_sop_flag(&mut app, bypass_target, SopFlagKind::Bypass)
-            .expect("toggle bypass flag");
+        toggle_sop_flag(&mut app, bypass_target, SopFlagKind::Bypass).expect("toggle bypass flag");
         let h_bypassed = app
             .mandala_graph_state
             .last_cook_report
@@ -1974,7 +2077,14 @@ mod tests {
         );
         app.redo();
         sync_mandala_from_scene(&mut app);
-        assert!(app.mandala_graph_state.sop_dag.get_node(bypass_target).unwrap().flags.lock);
+        assert!(
+            app.mandala_graph_state
+                .sop_dag
+                .get_node(bypass_target)
+                .unwrap()
+                .flags
+                .lock
+        );
     }
 
     #[test]
@@ -1988,7 +2098,11 @@ mod tests {
             cop_cable_color(CopCableKind::PbrBundle),
         ];
         let unique: BTreeSet<[u8; 4]> = colors.iter().map(|c| c.to_array()).collect();
-        assert_eq!(unique.len(), 6, "each CopCableKind must have distinct wire color");
+        assert_eq!(
+            unique.len(),
+            6,
+            "each CopCableKind must have distinct wire color"
+        );
 
         let mut app = ForeplayEditorApp::new("MandalaCopTest");
         app.populate_starter_scene();
@@ -2019,8 +2133,7 @@ mod tests {
         app.populate_starter_scene();
         app.selected_node = app.session.tree.active_scene.nodes.keys().next().copied();
 
-        let _ir =
-            dispatch_wrangle_compile_and_commit(&mut app).expect("wrangle compile & commit");
+        let _ir = dispatch_wrangle_compile_and_commit(&mut app).expect("wrangle compile & commit");
         assert!(app.mandala_graph_state.last_wrangle_naga_ok);
         assert!(!app.mandala_graph_state.last_wrangle_wgsl.is_empty());
         assert!(app.mandala_graph_state.last_wrangle_diff.is_some());

@@ -70,8 +70,14 @@ struct ViewDef {
 }
 
 const VIEWS: [ViewDef; 2] = [
-    ViewDef { id: "front_right", offset: [0.85, 0.75, 1.35] },
-    ViewDef { id: "left_high", offset: [-1.0, 1.25, 1.10] },
+    ViewDef {
+        id: "front_right",
+        offset: [0.85, 0.75, 1.35],
+    },
+    ViewDef {
+        id: "left_high",
+        offset: [-1.0, 1.25, 1.10],
+    },
 ];
 
 #[derive(Clone, Debug)]
@@ -138,7 +144,11 @@ fn parse_args() -> Result<Args, String> {
     if render_width == 0 {
         return Err("--render-width must be positive".into());
     }
-    Ok(Args { fixture, out, render_width })
+    Ok(Args {
+        fixture,
+        out,
+        render_width,
+    })
 }
 
 fn region<'a>(spec: &'a TrimSheetSpec, id: &str) -> Result<&'a TrimSheetRegion, Box<dyn Error>> {
@@ -150,7 +160,13 @@ fn region<'a>(spec: &'a TrimSheetSpec, id: &str) -> Result<&'a TrimSheetRegion, 
 
 /// Region-local (a,b) in [0,1] (a = across the face u axis, b = down the face
 /// v axis) -> atlas UV. `rotated` swaps the region U/V axes on this face.
-fn face_uv(region: &TrimSheetRegion, spec: &TrimSheetSpec, a: f32, b: f32, rotated: bool) -> [f32; 2] {
+fn face_uv(
+    region: &TrimSheetRegion,
+    spec: &TrimSheetSpec,
+    a: f32,
+    b: f32,
+    rotated: bool,
+) -> [f32; 2] {
     let (ru, rv) = if rotated { (b, a) } else { (a, b) };
     let x = region.pixel_rect.x as f32;
     let y = region.pixel_rect.y as f32;
@@ -203,7 +219,8 @@ fn push_face(
                 });
             }
             let b0 = mesh.vertices.len() as u32 - 4;
-            mesh.indices.extend([b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
+            mesh.indices
+                .extend([b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3]);
         }
     }
     let vertex_count = mesh.vertices.len() as u32 - vertex_start;
@@ -255,12 +272,72 @@ fn add_box(
     let d = max.z - min.z;
     // Each `origin` is the (u=0,v=0) "top-left" corner of that face; du/dv are
     // the full face edge vectors. Winding is fixed by `push_face`.
-    push_face(mesh, spec, &format!("{name}.front"), faces.front.0, Vec3::new(min.x, max.y, max.z), Vec3::new(w, 0.0, 0.0), Vec3::new(0.0, -h, 0.0), Vec3::Z, faces.front.1)?;
-    push_face(mesh, spec, &format!("{name}.back"), faces.back.0, Vec3::new(max.x, max.y, min.z), Vec3::new(-w, 0.0, 0.0), Vec3::new(0.0, -h, 0.0), -Vec3::Z, faces.back.1)?;
-    push_face(mesh, spec, &format!("{name}.top"), faces.top.0, Vec3::new(min.x, max.y, min.z), Vec3::new(w, 0.0, 0.0), Vec3::new(0.0, 0.0, d), Vec3::Y, faces.top.1)?;
-    push_face(mesh, spec, &format!("{name}.bottom"), faces.bottom.0, Vec3::new(min.x, min.y, max.z), Vec3::new(w, 0.0, 0.0), Vec3::new(0.0, 0.0, -d), -Vec3::Y, faces.bottom.1)?;
-    push_face(mesh, spec, &format!("{name}.right"), faces.right.0, Vec3::new(max.x, max.y, max.z), Vec3::new(0.0, 0.0, -d), Vec3::new(0.0, -h, 0.0), Vec3::X, faces.right.1)?;
-    push_face(mesh, spec, &format!("{name}.left"), faces.left.0, Vec3::new(min.x, max.y, min.z), Vec3::new(0.0, 0.0, d), Vec3::new(0.0, -h, 0.0), -Vec3::X, faces.left.1)?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.front"),
+        faces.front.0,
+        Vec3::new(min.x, max.y, max.z),
+        Vec3::new(w, 0.0, 0.0),
+        Vec3::new(0.0, -h, 0.0),
+        Vec3::Z,
+        faces.front.1,
+    )?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.back"),
+        faces.back.0,
+        Vec3::new(max.x, max.y, min.z),
+        Vec3::new(-w, 0.0, 0.0),
+        Vec3::new(0.0, -h, 0.0),
+        -Vec3::Z,
+        faces.back.1,
+    )?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.top"),
+        faces.top.0,
+        Vec3::new(min.x, max.y, min.z),
+        Vec3::new(w, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, d),
+        Vec3::Y,
+        faces.top.1,
+    )?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.bottom"),
+        faces.bottom.0,
+        Vec3::new(min.x, min.y, max.z),
+        Vec3::new(w, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, -d),
+        -Vec3::Y,
+        faces.bottom.1,
+    )?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.right"),
+        faces.right.0,
+        Vec3::new(max.x, max.y, max.z),
+        Vec3::new(0.0, 0.0, -d),
+        Vec3::new(0.0, -h, 0.0),
+        Vec3::X,
+        faces.right.1,
+    )?;
+    push_face(
+        mesh,
+        spec,
+        &format!("{name}.left"),
+        faces.left.0,
+        Vec3::new(min.x, max.y, min.z),
+        Vec3::new(0.0, 0.0, d),
+        Vec3::new(0.0, -h, 0.0),
+        -Vec3::X,
+        faces.left.1,
+    )?;
     Ok(())
 }
 
@@ -474,7 +551,12 @@ fn ao_config() -> UnifiedPipelineConfig {
     cfg
 }
 
-fn camera_for_view(center: Vec3, radius: f32, offset: Vec3, aspect: f32) -> (PerspectiveCamera3D, Vec3) {
+fn camera_for_view(
+    center: Vec3,
+    radius: f32,
+    offset: Vec3,
+    aspect: f32,
+) -> (PerspectiveCamera3D, Vec3) {
     let fov_y_degrees = 30.0_f32;
     let fov_y = fov_y_degrees.to_radians();
     let fov_x = 2.0 * ((fov_y * 0.5).tan() * aspect).atan();
@@ -633,8 +715,14 @@ fn depth_stats(depth: &[f32], near: f32, far: f32) -> DepthStats {
     if n == 0 {
         DepthStats {
             covered_pixels: 0,
-            min: 0.0, max: 0.0, mean: 0.0, std: 0.0,
-            min_m: 0.0, max_m: 0.0, mean_m: 0.0, std_m: 0.0,
+            min: 0.0,
+            max: 0.0,
+            mean: 0.0,
+            std: 0.0,
+            min_m: 0.0,
+            max_m: 0.0,
+            mean_m: 0.0,
+            std_m: 0.0,
         }
     } else {
         DepthStats {

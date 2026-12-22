@@ -1,0 +1,3257 @@
+{
+  "schema": "foreplay.matsynth_trim_dense_truth_t3_readout",
+  "schema_version": 1,
+  "date": "2026-12-21",
+  "mode": "ENGINE R&D / Wave E G7b",
+  "status": "T3 own-asset displaced relief truth - executed, one region, two cameras",
+  "truth_class": "T3-displaced-mesh-ray-height",
+  "geometry_height_source": "T1-interpolation-defined (4x Catmull-Rom, a=-0.5, edge clamp)",
+  "t2_status": "NOT_AVAILABLE (MatSynth grow(n) is resolution-dependent; no analytic evaluator)",
+  "aaa_comparison": "NOT_MEASURED: owned procedural fixture, not an AAA asset or capture",
+  "command": "python3.14 scripts/matsynth_trim_dense_truth_t3.py --fixture docs/design/matsynth-trim-baseline-fixture --out docs/design/matsynth-trim-dense-truth-t3-v1 --region trim_mid_medieval_blocks_05 --px-per-m 768 --supersample 4 --views 35,60 --profile-sub 1",
+  "environment": {
+    "python": "3.14.6",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "numpy": "2.4.6",
+    "pillow": "12.3.0"
+  },
+  "inputs": {
+    "fixture_dir": "docs/design/matsynth-trim-baseline-fixture",
+    "region": "trim_mid_medieval_blocks_05",
+    "recipe": "medieval_blocks_05",
+    "seed": 128034743844866,
+    "pixel_rect": {
+      "x": 0,
+      "y": 384,
+      "width": 768,
+      "height": 384
+    },
+    "physical_rect": {
+      "x": 0.0,
+      "y": 0.5,
+      "width": 1.0,
+      "height": 0.5
+    },
+    "px_per_m_fixture": 768.0,
+    "texel_m": 0.0013020833333333333,
+    "ptv_h0_m": 0.02036989032153526,
+    "ptv_h0_mm": 20.36989032153526,
+    "dense_datum_min_m": -0.002253579121383196,
+    "dense_geometry_ptv_mm": 21.27006635429862,
+    "dense_overshoot_below_h0_min_mm": 0.9007819247956552,
+    "quantisation_step_mm": 0.003141077921593718,
+    "height_decode": "height_m = manifest.height.min_m + u16/65535 * manifest.height.range_m",
+    "sha256": {
+      "height16.png": "43c2ad8ffd9c72cd98bec357657b620108e9462471c7952d42d8baf01eb4c61b",
+      "albedo_srgb.png": "00ebe8c8025808ff402a83cd99413703a24d0f5d61faa1ce5533b0fe510b9fca",
+      "normal_gl.png": "e34a53b6b46e23b9eb166739218578f71ff7852e4109ff08c60552711a57ffd1",
+      "trim_sheet_manifest.json": "ca0750ec303d788a89751366c17ee3da91aae3649fd361473f002d3cda17f35d",
+      "trim_sheet_spec.json": "77ec8fbd40e9240228b3eee8e20fd36c440103798237c7a2a0c233020123fc6c"
+    }
+  },
+  "render_setup": {
+    "camera": "orthographic; polar theta from +Z surface normal; azimuth 90 deg (tilt along +V / world +Y); image x = world X; image y_down = -Y cos(theta) + z sin(theta)",
+    "polar_degrees": [
+      35.0,
+      60.0
+    ],
+    "px_per_m_output": 768.0,
+    "supersample": 4,
+    "supersample_px_per_m": 3072.0,
+    "margin_output_px": 16,
+    "profile_sampling": "exact kink positions of the piecewise-bilinear field along each column (dense row centres + candidate grid rows + endpoints); no z stepping",
+    "profile_subdivision": 1,
+    "mask_threshold_alpha": 0.5,
+    "depth_definition": "vertical height z (metres) above the geometry datum at the first surface hit along the orthographic view ray; view-ray length = z / cos(theta)",
+    "ptv_for_percent_gates_mm": 20.36989032153526,
+    "ptv_note": "plan PTV = max(H0)-min(H0) (20.3699 mm) used for every % gate; dense T1 Catmull-Rom overshoot makes the dense geometry range 21.2701 mm (reported separately)",
+    "boundary_definition": "mask XOR 4-neighbour erosion (8-connected boundary), Euclidean distance between boundary pixel centres, both directions pooled as one symmetric distribution",
+    "silhouette_mismatch_definition": "changed (XOR) output mask pixels / truth mask pixels; the 0.5%-of-area-at-0.5-m gate is applied to this fraction",
+    "solid_definition": "z in [0, H(x,y)] over the rectangle; top is the dense field, side walls are implicit where the datum slices the solid"
+  },
+  "thresholds": {
+    "silhouette_p95_px": {
+      "value": 1.0,
+      "source": "external review 4.3 / completion report 6.5"
+    },
+    "silhouette_area_mismatch_fraction": {
+      "value": 0.005,
+      "source": "external review 4.3: mismatch <= 0.5% area at 0.5 m (interpreted as XOR / truth-mask area)"
+    },
+    "depth_p95_mm": {
+      "value": 1.0,
+      "source": "4.3 M-09 + 6.5"
+    },
+    "depth_rms_fraction_of_ptv": {
+      "value": 0.01,
+      "source": "4.3 6.5"
+    },
+    "depth_max_fraction_of_ptv": {
+      "value": 0.05,
+      "source": "4.3 6.5"
+    },
+    "height_rms_fraction_of_ptv": {
+      "value": 0.01,
+      "source": "4.3 6.5"
+    },
+    "height_max_fraction_of_ptv": {
+      "value": 0.05,
+      "source": "4.3 6.5"
+    },
+    "coverage_zero_depth_holes": {
+      "value": 0,
+      "source": "4.3 M-09 zero holes: candidate mask pixels with non-finite depth"
+    },
+    "truth_pixels_not_covered": {
+      "value": "reported, not a gate",
+      "source": "part of the silhouette mismatch metrics above"
+    },
+    "pom_silhouette": {
+      "value": "NOT_MEASURED by policy",
+      "source": "4.3 / 6.5: POM is not a silhouette-capable path"
+    }
+  },
+  "candidate_definitions": {
+    "flat": {
+      "kind": "authored_flat",
+      "description": "authored level-0 trim face, zero relief (z=0); no displacement",
+      "grid_divisions": null,
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": -14.784466445948821,
+        "mean_abs_mm": 14.78446644594882,
+        "rms_mm": 16.01141504405231,
+        "p95_abs_mm": 19.737173520306232,
+        "p99_abs_mm": 20.222377283178854,
+        "max_abs_mm": 21.27006635429862
+      }
+    },
+    "grid_8tex": {
+      "kind": "sampled_displaced_grid",
+      "description": "displaced regular grid 96x48 cells (step 10.42 mm x 10.42 mm = 8 x 4 texels), heights sampled from the dense T1 field, bilinear",
+      "grid_divisions": [
+        96,
+        48
+      ],
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": 0.004500963479473323,
+        "mean_abs_mm": 0.8143159311337557,
+        "rms_mm": 1.761315835047136,
+        "p95_abs_mm": 4.421884746046471,
+        "p99_abs_mm": 7.413898565845172,
+        "max_abs_mm": 16.90314741908769
+      }
+    },
+    "grid_4tex": {
+      "kind": "sampled_displaced_grid",
+      "description": "displaced regular grid 192x96 cells (step 5.208 mm x 5.208 mm = 4 x 2 texels), heights sampled from the dense T1 field, bilinear",
+      "grid_divisions": [
+        192,
+        96
+      ],
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": -0.00242162546399931,
+        "mean_abs_mm": 0.35666752940831065,
+        "rms_mm": 0.8752458933482538,
+        "p95_abs_mm": 2.1632143082057382,
+        "p99_abs_mm": 3.951262012005685,
+        "max_abs_mm": 9.875921080762618
+      }
+    },
+    "grid_2tex": {
+      "kind": "sampled_displaced_grid",
+      "description": "displaced regular grid 384x192 cells (step 2.604 mm x 2.604 mm = 2 x 1 texels), heights sampled from the dense T1 field, bilinear",
+      "grid_divisions": [
+        384,
+        192
+      ],
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": -1.3560629156855314e-05,
+        "mean_abs_mm": 0.11963910037178953,
+        "rms_mm": 0.31848996492182774,
+        "p95_abs_mm": 0.765874988287862,
+        "p99_abs_mm": 1.4957306209079757,
+        "max_abs_mm": 4.576330147458299
+      }
+    },
+    "grid_1tex": {
+      "kind": "sampled_displaced_grid",
+      "description": "displaced regular grid 768x384 cells (step 1.302 mm x 1.302 mm = 1 x 0.5 texels), heights sampled from the dense T1 field, bilinear",
+      "grid_divisions": [
+        768,
+        384
+      ],
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": -4.02580743875715e-06,
+        "mean_abs_mm": 0.039498120680845274,
+        "rms_mm": 0.1137074343830226,
+        "p95_abs_mm": 0.24067374517059906,
+        "p99_abs_mm": 0.5655728124522598,
+        "max_abs_mm": 2.1258080080379766
+      }
+    },
+    "grid_half_tex": {
+      "kind": "sampled_displaced_grid",
+      "description": "displaced regular grid 1536x768 cells (step 0.651 mm x 0.651 mm = 0.5 x 0.25 texels), heights sampled from the dense T1 field, bilinear",
+      "grid_divisions": [
+        1536,
+        768
+      ],
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": -2.0688926791017407e-16,
+        "mean_abs_mm": 0.012582588647504504,
+        "rms_mm": 0.03462630095942524,
+        "p95_abs_mm": 0.08106230164105578,
+        "p99_abs_mm": 0.1662491608460189,
+        "max_abs_mm": 0.5709253291891385
+      }
+    },
+    "control_constant_mean": {
+      "kind": "negative_control",
+      "description": "negative control: constant height at the dense-field mean (no relief)",
+      "grid_divisions": null,
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": 1.1323889357070825e-15,
+        "mean_abs_mm": 5.396459037435968,
+        "rms_mm": 6.14694750437305,
+        "p95_abs_mm": 10.971068734426542,
+        "p99_abs_mm": 13.883684521153166,
+        "max_abs_mm": 14.784466445948821
+      }
+    },
+    "control_v_flipped": {
+      "kind": "negative_control",
+      "description": "negative control: dense height sampled with V flipped",
+      "grid_divisions": null,
+      "height_error_vs_dense": {
+        "sample_count": 4718592,
+        "mean_signed_mm": 9.637352644315594e-17,
+        "mean_abs_mm": 6.953475625434059,
+        "rms_mm": 9.441298516312399,
+        "p95_abs_mm": 16.045255152133358,
+        "p99_abs_mm": 18.05928417357155,
+        "max_abs_mm": 19.635572501865983
+      }
+    }
+  },
+  "views": {
+    "view_35deg": {
+      "polar_deg": 35.0,
+      "image_size_output_px": [
+        800,
+        356
+      ],
+      "image_size_supersample_px": [
+        3200,
+        1424
+      ],
+      "image_bbox_world_x_m": [
+        -0.020833333333333332,
+        1.0208333333333335
+      ],
+      "image_bbox_y_down_m": [
+        -0.4304093554778292,
+        0.03313231118883745
+      ],
+      "shift_per_mm_height_px": 440.50670311760337,
+      "height_shift_m_at_max_height_mm": 12.20000886044889,
+      "truth_mask_pixels": 247050,
+      "truth_mask_fraction_of_image": 0.8674508426966292,
+      "truth_mask_area_m2": 0.418853759765625,
+      "base_rectangle_projected_area_m2": 0.4095760221444959,
+      "silhouette_area_added_by_relief_m2": 0.0092777376211291,
+      "truth_zero_coverage_pixels": 0,
+      "solver_convergence": {
+        "coarser_profile_subdivision": 1,
+        "finer_profile_subdivision": 2,
+        "supersample_mask_diff_pixels": 0,
+        "supersample_depth_max_abs_diff_mm": 0.0,
+        "supersample_depth_diff_gt_001mm_pixels": 0
+      },
+      "brute_force_crosscheck": {
+        "rays_checked_inside": 400,
+        "random_seed": 20261256,
+        "z_scan_steps": 512,
+        "bisection_iterations": 40,
+        "max_abs_depth_delta_mm": 9.297973953270589e-07,
+        "inside_mask_disagreements": 0,
+        "outside_rays_disagreeing": 0
+      },
+      "truth_depth_mm": {
+        "mean": 14.803780657187186,
+        "p95": 19.721123948693275,
+        "max": 21.257836371660233
+      },
+      "candidates": {
+        "flat": {
+          "kind": "authored_flat",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2162,
+            "contour_distance_px": {
+              "count": 4355,
+              "mean": 2.3160027387207034,
+              "median": 0.0,
+              "p95": 8.0,
+              "p99": 8.0,
+              "max": 9.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2162,
+              "mean": 2.2313561180058574,
+              "median": 0.0,
+              "p95": 8.0,
+              "p99": 8.0,
+              "max": 8.94427190999916
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 2.399452804377565,
+              "median": 0.0,
+              "p95": 8.0,
+              "p99": 8.0,
+              "max": 9.0
+            },
+            "contour_p95_pooled_px": 8.0,
+            "contour_p95_worst_direction_px": 8.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 241920,
+            "intersection_pixels": 241920,
+            "union_pixels": 247050,
+            "iou": 0.9792349726775956,
+            "changed_silhouette_pixels": 5130,
+            "truth_only_pixels_missing_in_candidate": 5130,
+            "candidate_only_pixels_extra": 0,
+            "mismatch_fraction_of_truth_area": 0.020765027322404372,
+            "mismatch_fraction_of_image": 0.018012640449438202,
+            "iou_pass_equivalent": 0.9792349726775956
+          },
+          "depth_error_common": {
+            "count": 241920,
+            "mean_abs_mm": 14.74193285132623,
+            "mean_signed_mm": -14.74193285132623,
+            "median_abs_mm": 18.176943995058537,
+            "p95_abs_mm": 19.721689447760582,
+            "p99_abs_mm": 20.210230462253094,
+            "max_abs_mm": 21.257836371660233,
+            "rms_mm": 15.935256500373185,
+            "count_gt_1mm": 238531,
+            "fraction_gt_1mm": 0.9859912367724868
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 241152,
+            "mean_abs_mm": 14.738675940856558,
+            "mean_signed_mm": -14.738675940856558,
+            "median_abs_mm": 18.176554702222347,
+            "p95_abs_mm": 19.72249336540699,
+            "p99_abs_mm": 20.211107656359673,
+            "max_abs_mm": 21.257836371660233,
+            "rms_mm": 15.933101493372414,
+            "count_gt_1mm": 237774,
+            "fraction_gt_1mm": 0.9859922372611465
+          },
+          "depth_error_stated_border_subset": {
+            "count": 182811,
+            "mean_abs_mm": 15.576918658393271,
+            "mean_signed_mm": -15.576918658393271,
+            "median_abs_mm": 18.425099551677704,
+            "p95_abs_mm": 19.78410594165325,
+            "p99_abs_mm": 20.25325894355774,
+            "max_abs_mm": 21.257836371660233,
+            "rms_mm": 16.654925697865007,
+            "count_gt_1mm": 180198,
+            "fraction_gt_1mm": 0.9857065493870719
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 59109,
+            "kept_pixels": 182811,
+            "truth_depth_jump_pixels": 41182
+          },
+          "depth_rms_fraction_of_ptv": 0.7822946637825667,
+          "depth_max_fraction_of_ptv": 1.0435911060937932,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 5130,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 8.0,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.020765027322404372,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 19.721689447760582,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 78.22946637825667,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 104.35911060937933,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 19.78410594165325,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 81.76247115212617,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 104.35911060937933,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.459
+        },
+        "grid_8tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2178,
+            "contour_distance_px": {
+              "count": 4371,
+              "mean": 0.09148156064409561,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 2.0,
+              "max": 4.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2178,
+              "mean": 0.08339461042458618,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 1.5489444430272938,
+              "max": 3.1622776601683795
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.09951319656661799,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 2.0,
+              "max": 4.0
+            },
+            "contour_p95_pooled_px": 1.0,
+            "contour_p95_worst_direction_px": 1.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247081,
+            "intersection_pixels": 246956,
+            "union_pixels": 247175,
+            "iou": 0.9991139880651361,
+            "changed_silhouette_pixels": 219,
+            "truth_only_pixels_missing_in_candidate": 94,
+            "candidate_only_pixels_extra": 125,
+            "mismatch_fraction_of_truth_area": 0.0008864602307225258,
+            "mismatch_fraction_of_image": 0.0007689606741573034,
+            "iou_pass_equivalent": 0.9991139880651361
+          },
+          "depth_error_common": {
+            "count": 246956,
+            "mean_abs_mm": 0.7329500029623365,
+            "mean_signed_mm": -0.1421516136121329,
+            "median_abs_mm": 0.1967819407582283,
+            "p95_abs_mm": 3.602946177124977,
+            "p99_abs_mm": 7.860286347568056,
+            "max_abs_mm": 17.881139181554317,
+            "rms_mm": 1.7139885234089278,
+            "count_gt_1mm": 42396,
+            "fraction_gt_1mm": 0.17167430635416836
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 246451,
+            "mean_abs_mm": 0.7328239215435054,
+            "mean_signed_mm": -0.14231609853389376,
+            "median_abs_mm": 0.19683502614498138,
+            "p95_abs_mm": 3.599828341975808,
+            "p99_abs_mm": 7.857917342334986,
+            "max_abs_mm": 17.881139181554317,
+            "rms_mm": 1.7136871540841534,
+            "count_gt_1mm": 42310,
+            "fraction_gt_1mm": 0.1716771285164191
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186728,
+            "mean_abs_mm": 0.2676660263701426,
+            "mean_signed_mm": -0.03917798845911727,
+            "median_abs_mm": 0.1545073464512825,
+            "p95_abs_mm": 0.8217173744924363,
+            "p99_abs_mm": 2.3919541528448582,
+            "max_abs_mm": 15.562635846436024,
+            "rms_mm": 0.5454244955034261,
+            "count_gt_1mm": 7353,
+            "fraction_gt_1mm": 0.03937813289919027
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60228,
+            "kept_pixels": 186728,
+            "truth_depth_jump_pixels": 41851
+          },
+          "depth_rms_fraction_of_ptv": 0.08414323770790663,
+          "depth_max_fraction_of_ptv": 0.8778220647879578,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 94,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 1.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.0008864602307225258,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 3.602946177124977,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 8.414323770790663,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 87.78220647879577,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.8217173744924363,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 2.677601532919388,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 76.40019460479394,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.849
+        },
+        "grid_4tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2181,
+            "contour_distance_px": {
+              "count": 4374,
+              "mean": 0.033947252257484815,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 2.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2181,
+              "mean": 0.03083110531275529,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 1.4142135623730951
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.037046347782544134,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 2.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247043,
+            "intersection_pixels": 247008,
+            "union_pixels": 247085,
+            "iou": 0.9996883663516604,
+            "changed_silhouette_pixels": 77,
+            "truth_only_pixels_missing_in_candidate": 42,
+            "candidate_only_pixels_extra": 35,
+            "mismatch_fraction_of_truth_area": 0.00031167779801659584,
+            "mismatch_fraction_of_image": 0.00027036516853932584,
+            "iou_pass_equivalent": 0.9996883663516604
+          },
+          "depth_error_common": {
+            "count": 247008,
+            "mean_abs_mm": 0.3232895652950313,
+            "mean_signed_mm": -0.1021890469900451,
+            "median_abs_mm": 0.07499009370803833,
+            "p95_abs_mm": 1.5041783452033997,
+            "p99_abs_mm": 4.352580029517397,
+            "max_abs_mm": 19.242063572164625,
+            "rms_mm": 1.0098072384626606,
+            "count_gt_1mm": 20458,
+            "fraction_gt_1mm": 0.08282322839746081
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 246503,
+            "mean_abs_mm": 0.32326258721237155,
+            "mean_signed_mm": -0.10218101372399531,
+            "median_abs_mm": 0.07501058280467987,
+            "p95_abs_mm": 1.503625535406172,
+            "p99_abs_mm": 4.350340068340307,
+            "max_abs_mm": 19.242063572164625,
+            "rms_mm": 1.009816777232217,
+            "count_gt_1mm": 20413,
+            "fraction_gt_1mm": 0.08281035119248041
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186767,
+            "mean_abs_mm": 0.08022457593826315,
+            "mean_signed_mm": -0.005085199921045275,
+            "median_abs_mm": 0.05941838026046753,
+            "p95_abs_mm": 0.21735788322985153,
+            "p99_abs_mm": 0.40235642343759526,
+            "max_abs_mm": 1.6381237655878067,
+            "rms_mm": 0.11541408872751908,
+            "count_gt_1mm": 56,
+            "fraction_gt_1mm": 0.0002998388366253139
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60241,
+            "kept_pixels": 186767,
+            "truth_depth_jump_pixels": 41861
+          },
+          "depth_rms_fraction_of_ptv": 0.04957352359404124,
+          "depth_max_fraction_of_ptv": 0.9446326547876263,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 42,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.00031167779801659584,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 1.5041783452033997,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 4.957352359404124,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 94.46326547876262,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.21735788322985153,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.5665916060701717,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 8.041888001016703,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.583
+        },
+        "grid_2tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2189,
+            "contour_distance_px": {
+              "count": 4382,
+              "mean": 0.00730260155180283,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2189,
+              "mean": 0.006395614435815441,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.008207934336525308,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247046,
+            "intersection_pixels": 247040,
+            "union_pixels": 247056,
+            "iou": 0.9999352373550936,
+            "changed_silhouette_pixels": 16,
+            "truth_only_pixels_missing_in_candidate": 10,
+            "candidate_only_pixels_extra": 6,
+            "mismatch_fraction_of_truth_area": 6.476421776968226e-05,
+            "mismatch_fraction_of_image": 5.617977528089888e-05,
+            "iou_pass_equivalent": 0.9999352373550936
+          },
+          "depth_error_common": {
+            "count": 247040,
+            "mean_abs_mm": 0.11149154630107748,
+            "mean_signed_mm": -0.04506393402545448,
+            "median_abs_mm": 0.022782012820243835,
+            "p95_abs_mm": 0.48191822133958323,
+            "p99_abs_mm": 1.6055167280137417,
+            "max_abs_mm": 15.85063012316823,
+            "rms_mm": 0.44975292058095245,
+            "count_gt_1mm": 4086,
+            "fraction_gt_1mm": 0.016539831606217616
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 246539,
+            "mean_abs_mm": 0.11145455975467441,
+            "mean_signed_mm": -0.04500187757088318,
+            "median_abs_mm": 0.02277269959449768,
+            "p95_abs_mm": 0.48166364431381153,
+            "p99_abs_mm": 1.6036882996559112,
+            "max_abs_mm": 15.85063012316823,
+            "rms_mm": 0.44993748076480916,
+            "count_gt_1mm": 4072,
+            "fraction_gt_1mm": 0.016516656593885754
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186774,
+            "mean_abs_mm": 0.023448843021063346,
+            "mean_signed_mm": -0.0008543008790516329,
+            "median_abs_mm": 0.018615275621414185,
+            "p95_abs_mm": 0.06020069122314453,
+            "p99_abs_mm": 0.10415589436888693,
+            "max_abs_mm": 0.5971910431981087,
+            "rms_mm": 0.03221594096476611,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60266,
+            "kept_pixels": 186774,
+            "truth_depth_jump_pixels": 41876
+          },
+          "depth_rms_fraction_of_ptv": 0.022079300059140182,
+          "depth_max_fraction_of_ptv": 0.7781401800878024,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 10,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 6.476421776968226e-05,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.48191822133958323,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 2.2079300059140183,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 77.81401800878024,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.06020069122314453,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.15815470999717207,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 2.931734210501625,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.201
+        },
+        "grid_1tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2192,
+            "contour_distance_px": {
+              "count": 4385,
+              "mean": 0.002508551881413911,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2192,
+              "mean": 0.002281021897810219,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.0027359781121751026,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247051,
+            "intersection_pixels": 247048,
+            "union_pixels": 247053,
+            "iou": 0.9999797614277098,
+            "changed_silhouette_pixels": 5,
+            "truth_only_pixels_missing_in_candidate": 2,
+            "candidate_only_pixels_extra": 3,
+            "mismatch_fraction_of_truth_area": 2.0238818053025702e-05,
+            "mismatch_fraction_of_image": 1.75561797752809e-05,
+            "iou_pass_equivalent": 0.9999797614277098
+          },
+          "depth_error_common": {
+            "count": 247048,
+            "mean_abs_mm": 0.03843823804554031,
+            "mean_signed_mm": -0.017657107359268853,
+            "median_abs_mm": 0.006746500730514526,
+            "p95_abs_mm": 0.14187125489115707,
+            "p99_abs_mm": 0.5763590661808847,
+            "max_abs_mm": 6.9172922521829605,
+            "rms_mm": 0.19938543870990066,
+            "count_gt_1mm": 1515,
+            "fraction_gt_1mm": 0.006132411515171141
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 246546,
+            "mean_abs_mm": 0.03839015738097798,
+            "mean_signed_mm": -0.01760673257704775,
+            "median_abs_mm": 0.0067390501499176025,
+            "p95_abs_mm": 0.14156382530927658,
+            "p99_abs_mm": 0.5752007011324148,
+            "max_abs_mm": 6.9172922521829605,
+            "rms_mm": 0.1994031148844406,
+            "count_gt_1mm": 1510,
+            "fraction_gt_1mm": 0.006124617718397378
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186776,
+            "mean_abs_mm": 0.007115489049142906,
+            "mean_signed_mm": -0.00020628844734986006,
+            "median_abs_mm": 0.00554695725440979,
+            "p95_abs_mm": 0.01863064244389534,
+            "p99_abs_mm": 0.03354914952069521,
+            "max_abs_mm": 0.179387629032135,
+            "rms_mm": 0.010334204349397864,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60272,
+            "kept_pixels": 186776,
+            "truth_depth_jump_pixels": 41876
+          },
+          "depth_rms_fraction_of_ptv": 0.009788243115826123,
+          "depth_max_fraction_of_ptv": 0.33958416775911293,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 2,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 2.0238818053025702e-05,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.14187125489115707,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.9788243115826123,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 33.958416775911296,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.01863064244389534,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.050732744193877355,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 0.8806509323345966,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.264
+        },
+        "grid_half_tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2193,
+            "contour_distance_px": {
+              "count": 4386,
+              "mean": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2193,
+              "mean": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247050,
+            "intersection_pixels": 247050,
+            "union_pixels": 247050,
+            "iou": 1.0,
+            "changed_silhouette_pixels": 0,
+            "truth_only_pixels_missing_in_candidate": 0,
+            "candidate_only_pixels_extra": 0,
+            "mismatch_fraction_of_truth_area": 0.0,
+            "mismatch_fraction_of_image": 0.0,
+            "iou_pass_equivalent": 1.0
+          },
+          "depth_error_common": {
+            "count": 247050,
+            "mean_abs_mm": 0.010958893350876396,
+            "mean_signed_mm": -0.0048719840144814735,
+            "median_abs_mm": 0.0019953586161136627,
+            "p95_abs_mm": 0.03849021159112452,
+            "p99_abs_mm": 0.11292118579149263,
+            "max_abs_mm": 3.7082722410559654,
+            "rms_mm": 0.070535849067267,
+            "count_gt_1mm": 251,
+            "fraction_gt_1mm": 0.0010159886662618903
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 246547,
+            "mean_abs_mm": 0.010949853008132594,
+            "mean_signed_mm": -0.004861458613561303,
+            "median_abs_mm": 0.001993030309677124,
+            "p95_abs_mm": 0.03843000158667553,
+            "p99_abs_mm": 0.11242333799600651,
+            "max_abs_mm": 3.7082722410559654,
+            "rms_mm": 0.07057435225832892,
+            "count_gt_1mm": 251,
+            "fraction_gt_1mm": 0.0010180614649539438
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186776,
+            "mean_abs_mm": 0.002110685492141151,
+            "mean_signed_mm": -6.52344063055505e-05,
+            "median_abs_mm": 0.001646578311920166,
+            "p95_abs_mm": 0.005489797331392765,
+            "p99_abs_mm": 0.009792158380150795,
+            "max_abs_mm": 0.04782853648066521,
+            "rms_mm": 0.003055908881546164,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60274,
+            "kept_pixels": 186776,
+            "truth_depth_jump_pixels": 41878
+          },
+          "depth_rms_fraction_of_ptv": 0.0034627505575077037,
+          "depth_max_fraction_of_ptv": 0.18204674558976597,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 0,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.0,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.03849021159112452,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.3462750557507704,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 18.204674558976595,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.005489797331392765,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.015002088049121334,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 0.23480016694100891,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.775
+        },
+        "control_constant_mean": {
+          "kind": "negative_control",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2174,
+            "contour_distance_px": {
+              "count": 4367,
+              "mean": 0.7787485184521318,
+              "median": 0.0,
+              "p95": 3.1622776601683795,
+              "p99": 5.0,
+              "max": 6.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2174,
+              "mean": 0.7602551886294661,
+              "median": 0.0,
+              "p95": 3.0,
+              "p99": 5.0,
+              "max": 6.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.7970816233470133,
+              "median": 0.0,
+              "p95": 4.0,
+              "p99": 5.0,
+              "max": 6.0
+            },
+            "contour_p95_pooled_px": 3.1622776601683795,
+            "contour_p95_worst_direction_px": 4.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 246528,
+            "intersection_pixels": 245924,
+            "union_pixels": 247654,
+            "iou": 0.9930144475760537,
+            "changed_silhouette_pixels": 1730,
+            "truth_only_pixels_missing_in_candidate": 1126,
+            "candidate_only_pixels_extra": 604,
+            "mismatch_fraction_of_truth_area": 0.007002631046346893,
+            "mismatch_fraction_of_image": 0.006074438202247191,
+            "iou_pass_equivalent": 0.9930144475760537
+          },
+          "depth_error_common": {
+            "count": 245924,
+            "mean_abs_mm": 5.115459398951573,
+            "mean_signed_mm": -0.1520629330420144,
+            "median_abs_mm": 4.109776578843594,
+            "p95_abs_mm": 10.794161539524794,
+            "p99_abs_mm": 13.88368452899158,
+            "max_abs_mm": 14.07873973948881,
+            "rms_mm": 5.899417478274813,
+            "count_gt_1mm": 236417,
+            "fraction_gt_1mm": 0.9613417153266863
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 245812,
+            "mean_abs_mm": 5.114677816918991,
+            "mean_signed_mm": -0.15480200905794517,
+            "median_abs_mm": 4.109550267457962,
+            "p95_abs_mm": 10.794249223545192,
+            "p99_abs_mm": 13.88368452899158,
+            "max_abs_mm": 14.07873973948881,
+            "rms_mm": 5.898428793720877,
+            "count_gt_1mm": 236315,
+            "fraction_gt_1mm": 0.9613647828421721
+          },
+          "depth_error_stated_border_subset": {
+            "count": 185828,
+            "mean_abs_mm": 5.262038769430581,
+            "mean_signed_mm": -0.8354153870868074,
+            "median_abs_mm": 4.14685532450676,
+            "p95_abs_mm": 10.72307601571083,
+            "p99_abs_mm": 13.88368452899158,
+            "max_abs_mm": 13.912433641962707,
+            "rms_mm": 5.921688520003798,
+            "count_gt_1mm": 185828,
+            "fraction_gt_1mm": 1.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60096,
+            "kept_pixels": 185828,
+            "truth_depth_jump_pixels": 41840
+          },
+          "depth_rms_fraction_of_ptv": 0.28961459218255525,
+          "depth_max_fraction_of_ptv": 0.6911544204341945,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 1126,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 3.1622776601683795,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.007002631046346893,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 10.794161539524794,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 28.961459218255527,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 69.11544204341945,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 10.72307601571083,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 29.070792363291854,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 68.29901105188739,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 1.311
+        },
+        "control_v_flipped": {
+          "kind": "negative_control",
+          "silhouette": {
+            "truth_boundary_pixels": 2193,
+            "candidate_boundary_pixels": 2183,
+            "contour_distance_px": {
+              "count": 4376,
+              "mean": 0.65293585383003,
+              "median": 0.0,
+              "p95": 6.0,
+              "p99": 7.0,
+              "max": 8.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 2183,
+              "mean": 0.6325621449649496,
+              "median": 0.0,
+              "p95": 6.0,
+              "p99": 7.0,
+              "max": 8.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 2193,
+              "mean": 0.6732166593259126,
+              "median": 0.0,
+              "p95": 6.0,
+              "p99": 7.0,
+              "max": 8.0
+            },
+            "contour_p95_pooled_px": 6.0,
+            "contour_p95_worst_direction_px": 6.0,
+            "truth_mask_pixels": 247050,
+            "candidate_mask_pixels": 247508,
+            "intersection_pixels": 246535,
+            "union_pixels": 248023,
+            "iou": 0.9940005564000113,
+            "changed_silhouette_pixels": 1488,
+            "truth_only_pixels_missing_in_candidate": 515,
+            "candidate_only_pixels_extra": 973,
+            "mismatch_fraction_of_truth_area": 0.00602307225258045,
+            "mismatch_fraction_of_image": 0.005224719101123596,
+            "iou_pass_equivalent": 0.9940005564000113
+          },
+          "depth_error_common": {
+            "count": 246535,
+            "mean_abs_mm": 6.57569704846257,
+            "mean_signed_mm": -0.01824104025783653,
+            "median_abs_mm": 3.3615268766880035,
+            "p95_abs_mm": 15.740590356290339,
+            "p99_abs_mm": 17.906969332834706,
+            "max_abs_mm": 19.817716209217906,
+            "rms_mm": 9.053229803455913,
+            "count_gt_1mm": 168199,
+            "fraction_gt_1mm": 0.682252012898777
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 245974,
+            "mean_abs_mm": 6.583022951984159,
+            "mean_signed_mm": -0.020112411664122008,
+            "median_abs_mm": 3.3925394527614117,
+            "p95_abs_mm": 15.742856473661952,
+            "p99_abs_mm": 17.908152823220007,
+            "max_abs_mm": 19.817716209217906,
+            "rms_mm": 9.059048688014958,
+            "count_gt_1mm": 167953,
+            "fraction_gt_1mm": 0.6828079390504688
+          },
+          "depth_error_stated_border_subset": {
+            "count": 186241,
+            "mean_abs_mm": 6.745666824369477,
+            "mean_signed_mm": -0.9367808409800013,
+            "median_abs_mm": 2.3516006767749786,
+            "p95_abs_mm": 15.979309799149632,
+            "p99_abs_mm": 17.96036632731557,
+            "max_abs_mm": 19.374026800505817,
+            "rms_mm": 9.328493180948104,
+            "count_gt_1mm": 124230,
+            "fraction_gt_1mm": 0.6670389441637449
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 60294,
+            "kept_pixels": 186241,
+            "truth_depth_jump_pixels": 41858
+          },
+          "depth_rms_fraction_of_ptv": 0.4444417549899493,
+          "depth_max_fraction_of_ptv": 0.9728926320367279,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 515,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 6.0,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.00602307225258045,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 15.740590356290339,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 44.44417549899493,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 97.28926320367279,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 15.979309799149632,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 45.795500288413066,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 95.11110023024226,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 2.144
+        }
+      },
+      "seconds": 28.053
+    },
+    "view_60deg": {
+      "polar_deg": 60.0,
+      "image_size_output_px": [
+        800,
+        239
+      ],
+      "image_size_supersample_px": [
+        3200,
+        956
+      ],
+      "image_bbox_world_x_m": [
+        -0.020833333333333332,
+        1.0208333333333335
+      ],
+      "image_bbox_y_down_m": [
+        -0.27083333333333337,
+        0.040364583333333294
+      ],
+      "shift_per_mm_height_px": 665.1075101064489,
+      "height_shift_m_at_max_height_mm": 18.420417803003264,
+      "truth_mask_pixels": 155868,
+      "truth_mask_fraction_of_image": 0.8152092050209205,
+      "truth_mask_area_m2": 0.2642618815104167,
+      "base_rectangle_projected_area_m2": 0.25000000000000006,
+      "silhouette_area_added_by_relief_m2": 0.01426188151041663,
+      "truth_zero_coverage_pixels": 0,
+      "solver_convergence": {
+        "coarser_profile_subdivision": 1,
+        "finer_profile_subdivision": 2,
+        "supersample_mask_diff_pixels": 0,
+        "supersample_depth_max_abs_diff_mm": 0.0,
+        "supersample_depth_diff_gt_001mm_pixels": 0
+      },
+      "brute_force_crosscheck": {
+        "rays_checked_inside": 400,
+        "random_seed": 20261281,
+        "z_scan_steps": 512,
+        "bisection_iterations": 40,
+        "max_abs_depth_delta_mm": 9.224820560205238e-07,
+        "inside_mask_disagreements": 0,
+        "outside_rays_disagreeing": 0
+      },
+      "truth_depth_mm": {
+        "mean": 15.007081936830005,
+        "p95": 19.704280514270067,
+        "max": 21.21923491358757
+      },
+      "candidates": {
+        "flat": {
+          "kind": "authored_flat",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1916,
+            "contour_distance_px": {
+              "count": 3892,
+              "mean": 4.249811509333345,
+              "median": 0.0,
+              "p95": 13.0,
+              "p99": 13.0,
+              "max": 14.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1916,
+              "mean": 4.024669308103014,
+              "median": 0.0,
+              "p95": 13.0,
+              "p99": 13.0,
+              "max": 13.601470508735444
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 4.468117408906883,
+              "median": 0.0,
+              "p95": 13.0,
+              "p99": 13.0,
+              "max": 14.0
+            },
+            "contour_p95_pooled_px": 13.0,
+            "contour_p95_worst_direction_px": 13.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 147456,
+            "intersection_pixels": 147456,
+            "union_pixels": 155868,
+            "iou": 0.9460312572176457,
+            "changed_silhouette_pixels": 8412,
+            "truth_only_pixels_missing_in_candidate": 8412,
+            "candidate_only_pixels_extra": 0,
+            "mismatch_fraction_of_truth_area": 0.0539687427823543,
+            "mismatch_fraction_of_image": 0.04399581589958159,
+            "iou_pass_equivalent": 0.9460312572176457
+          },
+          "depth_error_common": {
+            "count": 147456,
+            "mean_abs_mm": 14.860698110426304,
+            "mean_signed_mm": -14.860698110426304,
+            "median_abs_mm": 18.11684388667345,
+            "p95_abs_mm": 19.714780617505312,
+            "p99_abs_mm": 20.203167479485284,
+            "max_abs_mm": 21.21923491358757,
+            "rms_mm": 15.967038194660198,
+            "count_gt_1mm": 145032,
+            "fraction_gt_1mm": 0.9835611979166666
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 147456,
+            "mean_abs_mm": 14.860698110426304,
+            "mean_signed_mm": -14.860698110426304,
+            "median_abs_mm": 18.11684388667345,
+            "p95_abs_mm": 19.714780617505312,
+            "p99_abs_mm": 20.203167479485284,
+            "max_abs_mm": 21.21923491358757,
+            "rms_mm": 15.967038194660198,
+            "count_gt_1mm": 145032,
+            "fraction_gt_1mm": 0.9835611979166666
+          },
+          "depth_error_stated_border_subset": {
+            "count": 96993,
+            "mean_abs_mm": 16.257710036944477,
+            "mean_signed_mm": -16.257710036944477,
+            "median_abs_mm": 18.50811392068863,
+            "p95_abs_mm": 19.809480756521225,
+            "p99_abs_mm": 20.264536291360855,
+            "max_abs_mm": 21.21923491358757,
+            "rms_mm": 17.13019284393542,
+            "count_gt_1mm": 95886,
+            "fraction_gt_1mm": 0.9885868052333674
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 50463,
+            "kept_pixels": 96993,
+            "truth_depth_jump_pixels": 37055
+          },
+          "depth_rms_fraction_of_ptv": 0.7838548928159755,
+          "depth_max_fraction_of_ptv": 1.0416960807665407,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 8412,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 13.0,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.0539687427823543,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 19.714780617505312,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 78.38548928159756,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 104.16960807665407,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 19.809480756521225,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 84.09565576219723,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 104.16960807665407,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.565
+        },
+        "grid_8tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1943,
+            "contour_distance_px": {
+              "count": 3919,
+              "mean": 0.19130876439896097,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 2.8284271247461903,
+              "max": 6.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1943,
+              "mean": 0.16687975543414507,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 2.23606797749979,
+              "max": 4.123105625617661
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 0.2153297990237774,
+              "median": 0.0,
+              "p95": 1.4142135623730951,
+              "p99": 3.0,
+              "max": 6.0
+            },
+            "contour_p95_pooled_px": 1.0,
+            "contour_p95_worst_direction_px": 1.4142135623730951,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155702,
+            "intersection_pixels": 155581,
+            "union_pixels": 155989,
+            "iou": 0.9973844309534646,
+            "changed_silhouette_pixels": 408,
+            "truth_only_pixels_missing_in_candidate": 287,
+            "candidate_only_pixels_extra": 121,
+            "mismatch_fraction_of_truth_area": 0.002617599507275387,
+            "mismatch_fraction_of_image": 0.002133891213389121,
+            "iou_pass_equivalent": 0.9973844309534646
+          },
+          "depth_error_common": {
+            "count": 155581,
+            "mean_abs_mm": 0.7143299403693111,
+            "mean_signed_mm": -0.3366413571948732,
+            "median_abs_mm": 0.18699653446674347,
+            "p95_abs_mm": 3.109557554125786,
+            "p99_abs_mm": 10.274591669440293,
+            "max_abs_mm": 17.833294812589884,
+            "rms_mm": 1.857289378872822,
+            "count_gt_1mm": 24890,
+            "fraction_gt_1mm": 0.159980974540593
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 155196,
+            "mean_abs_mm": 0.7134661574174582,
+            "mean_signed_mm": -0.3354920024112776,
+            "median_abs_mm": 0.18694624304771423,
+            "p95_abs_mm": 3.103543072938919,
+            "p99_abs_mm": 10.256463405676179,
+            "max_abs_mm": 17.833294812589884,
+            "rms_mm": 1.8555667589586835,
+            "count_gt_1mm": 24803,
+            "fraction_gt_1mm": 0.15981726333152915
+          },
+          "depth_error_stated_border_subset": {
+            "count": 103019,
+            "mean_abs_mm": 0.23022408852733783,
+            "mean_signed_mm": -0.043127910474582865,
+            "median_abs_mm": 0.1440495252609253,
+            "p95_abs_mm": 0.6176735740154972,
+            "p99_abs_mm": 1.7994150891899978,
+            "max_abs_mm": 15.452207531780005,
+            "rms_mm": 0.4882453827635178,
+            "count_gt_1mm": 2508,
+            "fraction_gt_1mm": 0.024345023733486057
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52562,
+            "kept_pixels": 103019,
+            "truth_depth_jump_pixels": 38392
+          },
+          "depth_rms_fraction_of_ptv": 0.09117817276165088,
+          "depth_max_fraction_of_ptv": 0.8754732858692096,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 287,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 1.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.002617599507275387,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 3.109557554125786,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 9.117817276165088,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 87.54732858692095,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.6176735740154972,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 2.3968974552962603,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 75.8580791936998,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.821
+        },
+        "grid_4tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1962,
+            "contour_distance_px": {
+              "count": 3938,
+              "mean": 0.06916082759251584,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 2.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1962,
+              "mean": 0.06501342975846282,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.4142135623730951
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 0.07327884102895917,
+              "median": 0.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 2.0
+            },
+            "contour_p95_pooled_px": 1.0,
+            "contour_p95_worst_direction_px": 1.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155773,
+            "intersection_pixels": 155749,
+            "union_pixels": 155892,
+            "iou": 0.9990826982782952,
+            "changed_silhouette_pixels": 143,
+            "truth_only_pixels_missing_in_candidate": 119,
+            "candidate_only_pixels_extra": 24,
+            "mismatch_fraction_of_truth_area": 0.0009174429645597557,
+            "mismatch_fraction_of_image": 0.000747907949790795,
+            "iou_pass_equivalent": 0.9990826982782952
+          },
+          "depth_error_common": {
+            "count": 155749,
+            "mean_abs_mm": 0.32531927737826066,
+            "mean_signed_mm": -0.18139922632327318,
+            "median_abs_mm": 0.071011483669281,
+            "p95_abs_mm": 1.1596924625337135,
+            "p99_abs_mm": 5.996931567788113,
+            "max_abs_mm": 17.828304204158485,
+            "rms_mm": 1.134321351761492,
+            "count_gt_1mm": 9372,
+            "fraction_gt_1mm": 0.060173741083409844
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 155334,
+            "mean_abs_mm": 0.3251268480230098,
+            "mean_signed_mm": -0.18116711076170566,
+            "median_abs_mm": 0.070969108492136,
+            "p95_abs_mm": 1.1574485804885641,
+            "p99_abs_mm": 5.998250460252182,
+            "max_abs_mm": 17.828304204158485,
+            "rms_mm": 1.1347178950529315,
+            "count_gt_1mm": 9323,
+            "fraction_gt_1mm": 0.060019055712207246
+          },
+          "depth_error_stated_border_subset": {
+            "count": 103093,
+            "mean_abs_mm": 0.07299173301570747,
+            "mean_signed_mm": -0.004169587859357396,
+            "median_abs_mm": 0.05574524402618408,
+            "p95_abs_mm": 0.19174106419086454,
+            "p99_abs_mm": 0.33409612253308313,
+            "max_abs_mm": 1.3255998492240906,
+            "rms_mm": 0.10236355457920723,
+            "count_gt_1mm": 14,
+            "fraction_gt_1mm": 0.00013579971482059888
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52656,
+            "kept_pixels": 103093,
+            "truth_depth_jump_pixels": 38423
+          },
+          "depth_rms_fraction_of_ptv": 0.0556861786615648,
+          "depth_max_fraction_of_ptv": 0.8752282865907343,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 119,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 1.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.0009174429645597557,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 1.1596924625337135,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 5.56861786615648,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 87.52282865907343,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.19174106419086454,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.5025238377007235,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 6.5076435282651115,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 1.03
+        },
+        "grid_2tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1969,
+            "contour_distance_px": {
+              "count": 3945,
+              "mean": 0.02458808618504436,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1969,
+              "mean": 0.0228542407313357,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 0.02631578947368421,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155825,
+            "intersection_pixels": 155821,
+            "union_pixels": 155872,
+            "iou": 0.9996728084582222,
+            "changed_silhouette_pixels": 51,
+            "truth_only_pixels_missing_in_candidate": 47,
+            "candidate_only_pixels_extra": 4,
+            "mismatch_fraction_of_truth_area": 0.0003271999384094234,
+            "mismatch_fraction_of_image": 0.00026673640167364015,
+            "iou_pass_equivalent": 0.9996728084582222
+          },
+          "depth_error_common": {
+            "count": 155821,
+            "mean_abs_mm": 0.11909620257323503,
+            "mean_signed_mm": -0.07658600428943187,
+            "median_abs_mm": 0.021325424313545227,
+            "p95_abs_mm": 0.3553386777639389,
+            "p99_abs_mm": 2.601545676588998,
+            "max_abs_mm": 12.964744120836258,
+            "rms_mm": 0.5509388271511642,
+            "count_gt_1mm": 3276,
+            "fraction_gt_1mm": 0.02102412383439973
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 155400,
+            "mean_abs_mm": 0.1190587444029547,
+            "mean_signed_mm": -0.07651462966766198,
+            "median_abs_mm": 0.021303072571754456,
+            "p95_abs_mm": 0.3550052642822257,
+            "p99_abs_mm": 2.605250459164385,
+            "max_abs_mm": 12.964744120836258,
+            "rms_mm": 0.5514111992054017,
+            "count_gt_1mm": 3267,
+            "fraction_gt_1mm": 0.021023166023166024
+          },
+          "depth_error_stated_border_subset": {
+            "count": 103121,
+            "mean_abs_mm": 0.021422970822332167,
+            "mean_signed_mm": -0.0006423852182789639,
+            "median_abs_mm": 0.017408281564712524,
+            "p95_abs_mm": 0.05266442894935608,
+            "p99_abs_mm": 0.08968068286776545,
+            "max_abs_mm": 0.3988891839981079,
+            "rms_mm": 0.029147268932803144,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52700,
+            "kept_pixels": 103121,
+            "truth_depth_jump_pixels": 38441
+          },
+          "depth_rms_fraction_of_ptv": 0.027046725262369526,
+          "depth_max_fraction_of_ptv": 0.6364660740038348,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 47,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.0003271999384094234,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.3553386777639389,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 2.7046725262369526,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 63.64660740038348,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.05266442894935608,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.14308996500579263,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 1.9582294146002255,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.722
+        },
+        "grid_1tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1970,
+            "contour_distance_px": {
+              "count": 3946,
+              "mean": 0.01013684744044602,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.5500000000001819,
+              "max": 1.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1970,
+              "mean": 0.008629441624365483,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 0.011639676113360324,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155850,
+            "intersection_pixels": 155848,
+            "union_pixels": 155870,
+            "iou": 0.9998588567395907,
+            "changed_silhouette_pixels": 22,
+            "truth_only_pixels_missing_in_candidate": 20,
+            "candidate_only_pixels_extra": 2,
+            "mismatch_fraction_of_truth_area": 0.00014114507147073164,
+            "mismatch_fraction_of_image": 0.00011506276150627615,
+            "iou_pass_equivalent": 0.9998588567395907
+          },
+          "depth_error_common": {
+            "count": 155848,
+            "mean_abs_mm": 0.04136846731591105,
+            "mean_signed_mm": -0.027945687256128955,
+            "median_abs_mm": 0.006224960088729858,
+            "p95_abs_mm": 0.10276553221046925,
+            "p99_abs_mm": 0.9063976537436245,
+            "max_abs_mm": 8.01085028797388,
+            "rms_mm": 0.23266876916002216,
+            "count_gt_1mm": 1399,
+            "fraction_gt_1mm": 0.008976695241517375
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 155426,
+            "mean_abs_mm": 0.041352962744243875,
+            "mean_signed_mm": -0.027930229518589592,
+            "median_abs_mm": 0.0062193721532821655,
+            "p95_abs_mm": 0.10247249156236649,
+            "p99_abs_mm": 0.9082029573619366,
+            "max_abs_mm": 8.01085028797388,
+            "rms_mm": 0.23287280592065882,
+            "count_gt_1mm": 1397,
+            "fraction_gt_1mm": 0.008988200172429323
+          },
+          "depth_error_stated_border_subset": {
+            "count": 103128,
+            "mean_abs_mm": 0.0064565930971173914,
+            "mean_signed_mm": -0.00015633374092499053,
+            "median_abs_mm": 0.005120411515235901,
+            "p95_abs_mm": 0.015924521721899506,
+            "p99_abs_mm": 0.029044779948890202,
+            "max_abs_mm": 0.22833608090877533,
+            "rms_mm": 0.009298102902490404,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52720,
+            "kept_pixels": 103128,
+            "truth_depth_jump_pixels": 38449
+          },
+          "depth_rms_fraction_of_ptv": 0.011422190570856552,
+          "depth_max_fraction_of_ptv": 0.3932691910228268,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 20,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.00014114507147073164,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.10276553221046925,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 1.1422190570856552,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 39.32691910228268,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.015924521721899506,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.04564630813284426,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 1.1209489953285416,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.034
+        },
+        "grid_half_tex": {
+          "kind": "sampled_displaced_grid",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1974,
+            "contour_distance_px": {
+              "count": 3950,
+              "mean": 0.0015189873417721519,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1974,
+              "mean": 0.0010131712259371835,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 0.0020242914979757085,
+              "median": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 1.0
+            },
+            "contour_p95_pooled_px": 0.0,
+            "contour_p95_worst_direction_px": 0.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155867,
+            "intersection_pixels": 155866,
+            "union_pixels": 155869,
+            "iou": 0.9999807530682817,
+            "changed_silhouette_pixels": 3,
+            "truth_only_pixels_missing_in_candidate": 2,
+            "candidate_only_pixels_extra": 1,
+            "mismatch_fraction_of_truth_area": 1.9247055200554316e-05,
+            "mismatch_fraction_of_image": 1.5690376569037658e-05,
+            "iou_pass_equivalent": 0.9999807530682817
+          },
+          "depth_error_common": {
+            "count": 155866,
+            "mean_abs_mm": 0.013681174412853419,
+            "mean_signed_mm": -0.00975771454017715,
+            "median_abs_mm": 0.0018496066331863403,
+            "p95_abs_mm": 0.025652931071817875,
+            "p99_abs_mm": 0.22843831684440682,
+            "max_abs_mm": 3.789489157497883,
+            "rms_mm": 0.1077245431474163,
+            "count_gt_1mm": 366,
+            "fraction_gt_1mm": 0.0023481708647171287
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 155434,
+            "mean_abs_mm": 0.01367217316346991,
+            "mean_signed_mm": -0.009746137443154793,
+            "median_abs_mm": 0.0018477439880371094,
+            "p95_abs_mm": 0.025565759278833873,
+            "p99_abs_mm": 0.22948397789150551,
+            "max_abs_mm": 3.789489157497883,
+            "rms_mm": 0.10778725445280506,
+            "count_gt_1mm": 365,
+            "fraction_gt_1mm": 0.0023482635716767244
+          },
+          "depth_error_stated_border_subset": {
+            "count": 103135,
+            "mean_abs_mm": 0.0019409675192422545,
+            "mean_signed_mm": -5.174737134062066e-05,
+            "median_abs_mm": 0.0015273690223693848,
+            "p95_abs_mm": 0.004849676042795171,
+            "p99_abs_mm": 0.008719963952898984,
+            "max_abs_mm": 0.07356330752372742,
+            "rms_mm": 0.002817738884195053,
+            "count_gt_1mm": 0,
+            "fraction_gt_1mm": 0.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52731,
+            "kept_pixels": 103135,
+            "truth_depth_jump_pixels": 38457
+          },
+          "depth_rms_fraction_of_ptv": 0.005288420381602586,
+          "depth_max_fraction_of_ptv": 0.18603385181173981,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 2,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 0.0,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 1.9247055200554316e-05,
+              "threshold": 0.005,
+              "verdict": "pass"
+            },
+            "depth_p95_mm": {
+              "value": 0.025652931071817875,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.5288420381602585,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 18.60338518117398,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 0.004849676042795171,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 0.013832862326293972,
+              "threshold": 1.0,
+              "verdict": "pass"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 0.3611374747852988,
+              "threshold": 5.0,
+              "verdict": "pass"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": true,
+          "seconds": 1.773
+        },
+        "control_constant_mean": {
+          "kind": "negative_control",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1936,
+            "contour_distance_px": {
+              "count": 3912,
+              "mean": 1.0888636558335212,
+              "median": 0.0,
+              "p95": 4.0,
+              "p99": 7.0,
+              "max": 9.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1936,
+              "mean": 1.0251211888536855,
+              "median": 0.0,
+              "p95": 3.1622776601683795,
+              "p99": 6.324555320336759,
+              "max": 7.615773105863909
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 1.1513157894736843,
+              "median": 0.0,
+              "p95": 4.0,
+              "p99": 7.0,
+              "max": 9.0
+            },
+            "contour_p95_pooled_px": 4.0,
+            "contour_p95_worst_direction_px": 4.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 155136,
+            "intersection_pixels": 154411,
+            "union_pixels": 156593,
+            "iou": 0.9860657883813453,
+            "changed_silhouette_pixels": 2182,
+            "truth_only_pixels_missing_in_candidate": 1457,
+            "candidate_only_pixels_extra": 725,
+            "mismatch_fraction_of_truth_area": 0.01399902481586984,
+            "mismatch_fraction_of_image": 0.01141213389121339,
+            "iou_pass_equivalent": 0.9860657883813453
+          },
+          "depth_error_common": {
+            "count": 154411,
+            "mean_abs_mm": 4.627280590477155,
+            "mean_signed_mm": -0.5491648294556927,
+            "median_abs_mm": 3.96166555583477,
+            "p95_abs_mm": 10.491207940503955,
+            "p99_abs_mm": 13.846091984305529,
+            "max_abs_mm": 13.973015476949513,
+            "rms_mm": 5.444160002426537,
+            "count_gt_1mm": 142853,
+            "fraction_gt_1mm": 0.9251478197796789
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 153696,
+            "mean_abs_mm": 4.630220128202919,
+            "mean_signed_mm": -0.5391598708040537,
+            "median_abs_mm": 3.9622439071536064,
+            "p95_abs_mm": 10.494201793335378,
+            "p99_abs_mm": 13.848101478652087,
+            "max_abs_mm": 13.973015476949513,
+            "rms_mm": 5.448539334221378,
+            "count_gt_1mm": 142161,
+            "fraction_gt_1mm": 0.9249492504684572
+          },
+          "depth_error_stated_border_subset": {
+            "count": 102000,
+            "mean_abs_mm": 4.9299609133883555,
+            "mean_signed_mm": -1.5728033337138327,
+            "median_abs_mm": 4.064653068780899,
+            "p95_abs_mm": 10.419744485989213,
+            "p99_abs_mm": 13.879346425528636,
+            "max_abs_mm": 13.897175434976816,
+            "rms_mm": 5.512332134973125,
+            "count_gt_1mm": 102000,
+            "fraction_gt_1mm": 1.0
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52411,
+            "kept_pixels": 102000,
+            "truth_depth_jump_pixels": 38387
+          },
+          "depth_rms_fraction_of_ptv": 0.2672650621329519,
+          "depth_max_fraction_of_ptv": 0.6859641979602167,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 1457,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 4.0,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.01399902481586984,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 10.491207940503955,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 26.726506213295192,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 68.59641979602166,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 10.419744485989213,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 27.06117729630302,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 68.22410536145391,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 0.297
+        },
+        "control_v_flipped": {
+          "kind": "negative_control",
+          "silhouette": {
+            "truth_boundary_pixels": 1976,
+            "candidate_boundary_pixels": 1954,
+            "contour_distance_px": {
+              "count": 3930,
+              "mean": 1.0015600356837504,
+              "median": 0.0,
+              "p95": 8.0,
+              "p99": 9.848857801796104,
+              "max": 12.0
+            },
+            "contour_candidate_to_truth_px": {
+              "count": 1954,
+              "mean": 0.9458538694686341,
+              "median": 0.0,
+              "p95": 7.211102550927978,
+              "p99": 9.026031014924587,
+              "max": 10.198039027185569
+            },
+            "contour_truth_to_candidate_px": {
+              "count": 1976,
+              "mean": 1.0566459915462691,
+              "median": 0.0,
+              "p95": 8.0,
+              "p99": 10.0,
+              "max": 12.0
+            },
+            "contour_p95_pooled_px": 8.0,
+            "contour_p95_worst_direction_px": 8.0,
+            "truth_mask_pixels": 155868,
+            "candidate_mask_pixels": 156380,
+            "intersection_pixels": 155100,
+            "union_pixels": 157148,
+            "iou": 0.986967699238934,
+            "changed_silhouette_pixels": 2048,
+            "truth_only_pixels_missing_in_candidate": 768,
+            "candidate_only_pixels_extra": 1280,
+            "mismatch_fraction_of_truth_area": 0.013139323016911746,
+            "mismatch_fraction_of_image": 0.010711297071129708,
+            "iou_pass_equivalent": 0.986967699238934
+          },
+          "depth_error_common": {
+            "count": 155100,
+            "mean_abs_mm": 5.824837149283896,
+            "mean_signed_mm": -0.03246987394718426,
+            "median_abs_mm": 2.3066140711307526,
+            "p95_abs_mm": 15.384937962517135,
+            "p99_abs_mm": 17.83820391981863,
+            "max_abs_mm": 19.343816442415118,
+            "rms_mm": 8.312308909617292,
+            "count_gt_1mm": 102494,
+            "fraction_gt_1mm": 0.6608252740167634
+          },
+          "depth_error_full_coverage_subset": {
+            "count": 154705,
+            "mean_abs_mm": 5.831143129586951,
+            "mean_signed_mm": -0.03415323001288665,
+            "median_abs_mm": 2.32060719281435,
+            "p95_abs_mm": 15.387807507067917,
+            "p99_abs_mm": 17.8381003369577,
+            "max_abs_mm": 19.343816442415118,
+            "rms_mm": 8.317581594533582,
+            "count_gt_1mm": 102302,
+            "fraction_gt_1mm": 0.6612714521185482
+          },
+          "depth_error_stated_border_subset": {
+            "count": 102358,
+            "mean_abs_mm": 6.050858771509471,
+            "mean_signed_mm": -1.3652332395801003,
+            "median_abs_mm": 1.8264790996909142,
+            "p95_abs_mm": 15.703938435763117,
+            "p99_abs_mm": 18.00050379824824,
+            "max_abs_mm": 19.343816442415118,
+            "rms_mm": 8.687316140790905,
+            "count_gt_1mm": 66221,
+            "fraction_gt_1mm": 0.646954805682018
+          },
+          "stated_border_subset": {
+            "definition": "common mask minus pixels within 1 output pixel (8-neighbour dilation) of: either mask's outer boundary, or a truth depth jump > 1 mm between 4-neighbours (occlusion fold)",
+            "excluded_pixels": 52742,
+            "kept_pixels": 102358,
+            "truth_depth_jump_pixels": 38447
+          },
+          "depth_rms_fraction_of_ptv": 0.4080684175716662,
+          "depth_max_fraction_of_ptv": 0.9496279134092654,
+          "depth_holes_pixels": 0,
+          "truth_pixels_not_covered": 768,
+          "gates": {
+            "silhouette_p95_px": {
+              "value": 8.0,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "silhouette_area_mismatch_fraction": {
+              "value": 0.013139323016911746,
+              "threshold": 0.005,
+              "verdict": "fail"
+            },
+            "depth_p95_mm": {
+              "value": 15.384937962517135,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 40.806841757166616,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 94.96279134092654,
+              "threshold": 5.0,
+              "verdict": "fail"
+            },
+            "coverage_zero_depth_holes": {
+              "value": 0,
+              "threshold": 0,
+              "verdict": "pass"
+            }
+          },
+          "gates_stated_border_subset": {
+            "depth_p95_mm": {
+              "value": 15.703938435763117,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_rms_fraction_of_ptv": {
+              "value": 42.64782973134904,
+              "threshold": 1.0,
+              "verdict": "fail"
+            },
+            "depth_max_fraction_of_ptv": {
+              "value": 94.96279134092654,
+              "threshold": 5.0,
+              "verdict": "fail"
+            }
+          },
+          "all_listed_gates_pass": false,
+          "all_depth_gates_pass_stated_border_subset": false,
+          "seconds": 1.901
+        }
+      },
+      "seconds": 24.965
+    }
+  },
+  "ao": {
+    "status": "NOT_MEASURED",
+    "reason": "not built in this readout; no T3 dense AO reference was produced (closure-board 'AO if feasible'). The T1 fixture AO map was not compared against a T3 AO reference."
+  },
+  "not_measured": [
+    "normal-angle gate vs T3 geometry (v1/v2 T1 normal readouts remain separate)",
+    "AO, GI/shadow, POM self-shadow, performance, temporal",
+    "second independent verifier run",
+    "external matched-peer / AAA asset or capture (T4)",
+    "T2 resolution-invariant procedural surface"
+  ],
+  "summary": {
+    "candidates": {
+      "flat": {
+        "kind": "authored_flat",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": -14.784466445948821,
+          "mean_abs_mm": 14.78446644594882,
+          "rms_mm": 16.01141504405231,
+          "p95_abs_mm": 19.737173520306232,
+          "p99_abs_mm": 20.222377283178854,
+          "max_abs_mm": 21.27006635429862
+        },
+        "height_rms_fraction_of_ptv": 0.7860334440350362,
+        "height_max_fraction_of_ptv": 1.0441915012086092,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.7860334440350362,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 1.0441915012086092,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 8.0,
+            "silhouette_mismatch_fraction": 0.020765027322404372,
+            "changed_silhouette_pixels": 5130,
+            "truth_only_pixels": 5130,
+            "candidate_only_pixels": 0,
+            "iou": 0.9792349726775956,
+            "depth_p95_mm": 19.721689447760582,
+            "depth_rms_fraction_of_ptv": 0.7822946637825667,
+            "depth_max_fraction_of_ptv": 1.0435911060937932,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 19.78410594165325,
+            "depth_stated_border_rms_fraction_of_ptv": 0.8176247115212617,
+            "depth_stated_border_max_fraction_of_ptv": 1.0435911060937932,
+            "stated_border_kept_pixels": 182811,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 13.0,
+            "silhouette_mismatch_fraction": 0.0539687427823543,
+            "changed_silhouette_pixels": 8412,
+            "truth_only_pixels": 8412,
+            "candidate_only_pixels": 0,
+            "iou": 0.9460312572176457,
+            "depth_p95_mm": 19.714780617505312,
+            "depth_rms_fraction_of_ptv": 0.7838548928159755,
+            "depth_max_fraction_of_ptv": 1.0416960807665407,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 19.809480756521225,
+            "depth_stated_border_rms_fraction_of_ptv": 0.8409565576219722,
+            "depth_stated_border_max_fraction_of_ptv": 1.0416960807665407,
+            "stated_border_kept_pixels": 96993,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          }
+        },
+        "worst_view_silhouette_p95_px": 13.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "grid_8tex": {
+        "kind": "sampled_displaced_grid",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": 0.004500963479473323,
+          "mean_abs_mm": 0.8143159311337557,
+          "rms_mm": 1.761315835047136,
+          "p95_abs_mm": 4.421884746046471,
+          "p99_abs_mm": 7.413898565845172,
+          "max_abs_mm": 16.90314741908769
+        },
+        "height_rms_fraction_of_ptv": 0.08646663321427189,
+        "height_max_fraction_of_ptv": 0.8298104286412141,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.08646663321427189,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.8298104286412141,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 1.0,
+            "silhouette_mismatch_fraction": 0.0008864602307225258,
+            "changed_silhouette_pixels": 219,
+            "truth_only_pixels": 94,
+            "candidate_only_pixels": 125,
+            "iou": 0.9991139880651361,
+            "depth_p95_mm": 3.602946177124977,
+            "depth_rms_fraction_of_ptv": 0.08414323770790663,
+            "depth_max_fraction_of_ptv": 0.8778220647879578,
+            "gates_failed": [
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.8217173744924363,
+            "depth_stated_border_rms_fraction_of_ptv": 0.026776015329193877,
+            "depth_stated_border_max_fraction_of_ptv": 0.7640019460479394,
+            "stated_border_kept_pixels": 186728,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 1.0,
+            "silhouette_mismatch_fraction": 0.002617599507275387,
+            "changed_silhouette_pixels": 408,
+            "truth_only_pixels": 287,
+            "candidate_only_pixels": 121,
+            "iou": 0.9973844309534646,
+            "depth_p95_mm": 3.109557554125786,
+            "depth_rms_fraction_of_ptv": 0.09117817276165088,
+            "depth_max_fraction_of_ptv": 0.8754732858692096,
+            "gates_failed": [
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.6176735740154972,
+            "depth_stated_border_rms_fraction_of_ptv": 0.023968974552962603,
+            "depth_stated_border_max_fraction_of_ptv": 0.7585807919369979,
+            "stated_border_kept_pixels": 103019,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          }
+        },
+        "worst_view_silhouette_p95_px": 1.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "grid_4tex": {
+        "kind": "sampled_displaced_grid",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": -0.00242162546399931,
+          "mean_abs_mm": 0.35666752940831065,
+          "rms_mm": 0.8752458933482538,
+          "p95_abs_mm": 2.1632143082057382,
+          "p99_abs_mm": 3.951262012005685,
+          "max_abs_mm": 9.875921080762618
+        },
+        "height_rms_fraction_of_ptv": 0.04296762915914843,
+        "height_max_fraction_of_ptv": 0.4848293694699815,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.04296762915914843,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.4848293694699815,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 0.00031167779801659584,
+            "changed_silhouette_pixels": 77,
+            "truth_only_pixels": 42,
+            "candidate_only_pixels": 35,
+            "iou": 0.9996883663516604,
+            "depth_p95_mm": 1.5041783452033997,
+            "depth_rms_fraction_of_ptv": 0.04957352359404124,
+            "depth_max_fraction_of_ptv": 0.9446326547876263,
+            "gates_failed": [
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.21735788322985153,
+            "depth_stated_border_rms_fraction_of_ptv": 0.005665916060701717,
+            "depth_stated_border_max_fraction_of_ptv": 0.08041888001016703,
+            "stated_border_kept_pixels": 186767,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 1.0,
+            "silhouette_mismatch_fraction": 0.0009174429645597557,
+            "changed_silhouette_pixels": 143,
+            "truth_only_pixels": 119,
+            "candidate_only_pixels": 24,
+            "iou": 0.9990826982782952,
+            "depth_p95_mm": 1.1596924625337135,
+            "depth_rms_fraction_of_ptv": 0.0556861786615648,
+            "depth_max_fraction_of_ptv": 0.8752282865907343,
+            "gates_failed": [
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.19174106419086454,
+            "depth_stated_border_rms_fraction_of_ptv": 0.005025238377007235,
+            "depth_stated_border_max_fraction_of_ptv": 0.06507643528265111,
+            "stated_border_kept_pixels": 103093,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          }
+        },
+        "worst_view_silhouette_p95_px": 1.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "grid_2tex": {
+        "kind": "sampled_displaced_grid",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": -1.3560629156855314e-05,
+          "mean_abs_mm": 0.11963910037178953,
+          "rms_mm": 0.31848996492182774,
+          "p95_abs_mm": 0.765874988287862,
+          "p99_abs_mm": 1.4957306209079757,
+          "max_abs_mm": 4.576330147458299
+        },
+        "height_rms_fraction_of_ptv": 0.015635330377067217,
+        "height_max_fraction_of_ptv": 0.22466150161938553,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.015635330377067217,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.22466150161938553,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 6.476421776968226e-05,
+            "changed_silhouette_pixels": 16,
+            "truth_only_pixels": 10,
+            "candidate_only_pixels": 6,
+            "iou": 0.9999352373550936,
+            "depth_p95_mm": 0.48191822133958323,
+            "depth_rms_fraction_of_ptv": 0.022079300059140182,
+            "depth_max_fraction_of_ptv": 0.7781401800878024,
+            "gates_failed": [
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.06020069122314453,
+            "depth_stated_border_rms_fraction_of_ptv": 0.0015815470999717208,
+            "depth_stated_border_max_fraction_of_ptv": 0.029317342105016252,
+            "stated_border_kept_pixels": 186774,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 0.0003271999384094234,
+            "changed_silhouette_pixels": 51,
+            "truth_only_pixels": 47,
+            "candidate_only_pixels": 4,
+            "iou": 0.9996728084582222,
+            "depth_p95_mm": 0.3553386777639389,
+            "depth_rms_fraction_of_ptv": 0.027046725262369526,
+            "depth_max_fraction_of_ptv": 0.6364660740038348,
+            "gates_failed": [
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.05266442894935608,
+            "depth_stated_border_rms_fraction_of_ptv": 0.0014308996500579263,
+            "depth_stated_border_max_fraction_of_ptv": 0.019582294146002256,
+            "stated_border_kept_pixels": 103121,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          }
+        },
+        "worst_view_silhouette_p95_px": 0.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "grid_1tex": {
+        "kind": "sampled_displaced_grid",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": -4.02580743875715e-06,
+          "mean_abs_mm": 0.039498120680845274,
+          "rms_mm": 0.1137074343830226,
+          "p95_abs_mm": 0.24067374517059906,
+          "p99_abs_mm": 0.5655728124522598,
+          "max_abs_mm": 2.1258080080379766
+        },
+        "height_rms_fraction_of_ptv": 0.0055821328729890075,
+        "height_max_fraction_of_ptv": 0.10436030702583364,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.0055821328729890075,
+            "threshold": 0.01,
+            "verdict": "pass"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.10436030702583364,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 2.0238818053025702e-05,
+            "changed_silhouette_pixels": 5,
+            "truth_only_pixels": 2,
+            "candidate_only_pixels": 3,
+            "iou": 0.9999797614277098,
+            "depth_p95_mm": 0.14187125489115707,
+            "depth_rms_fraction_of_ptv": 0.009788243115826123,
+            "depth_max_fraction_of_ptv": 0.33958416775911293,
+            "gates_failed": [
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.01863064244389534,
+            "depth_stated_border_rms_fraction_of_ptv": 0.0005073274419387736,
+            "depth_stated_border_max_fraction_of_ptv": 0.008806509323345965,
+            "stated_border_kept_pixels": 186776,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 0.00014114507147073164,
+            "changed_silhouette_pixels": 22,
+            "truth_only_pixels": 20,
+            "candidate_only_pixels": 2,
+            "iou": 0.9998588567395907,
+            "depth_p95_mm": 0.10276553221046925,
+            "depth_rms_fraction_of_ptv": 0.011422190570856552,
+            "depth_max_fraction_of_ptv": 0.3932691910228268,
+            "gates_failed": [
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.015924521721899506,
+            "depth_stated_border_rms_fraction_of_ptv": 0.00045646308132844257,
+            "depth_stated_border_max_fraction_of_ptv": 0.011209489953285417,
+            "stated_border_kept_pixels": 103128,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          }
+        },
+        "worst_view_silhouette_p95_px": 0.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "grid_half_tex": {
+        "kind": "sampled_displaced_grid",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": -2.0688926791017407e-16,
+          "mean_abs_mm": 0.012582588647504504,
+          "rms_mm": 0.03462630095942524,
+          "p95_abs_mm": 0.08106230164105578,
+          "p99_abs_mm": 0.1662491608460189,
+          "max_abs_mm": 0.5709253291891385
+        },
+        "height_rms_fraction_of_ptv": 0.0016998766519041074,
+        "height_max_fraction_of_ptv": 0.028027903939450788,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.0016998766519041074,
+            "threshold": 0.01,
+            "verdict": "pass"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.028027903939450788,
+            "threshold": 0.05,
+            "verdict": "pass"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 0.0,
+            "changed_silhouette_pixels": 0,
+            "truth_only_pixels": 0,
+            "candidate_only_pixels": 0,
+            "iou": 1.0,
+            "depth_p95_mm": 0.03849021159112452,
+            "depth_rms_fraction_of_ptv": 0.0034627505575077037,
+            "depth_max_fraction_of_ptv": 0.18204674558976597,
+            "gates_failed": [
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.005489797331392765,
+            "depth_stated_border_rms_fraction_of_ptv": 0.00015002088049121334,
+            "depth_stated_border_max_fraction_of_ptv": 0.002348001669410089,
+            "stated_border_kept_pixels": 186776,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 0.0,
+            "silhouette_mismatch_fraction": 1.9247055200554316e-05,
+            "changed_silhouette_pixels": 3,
+            "truth_only_pixels": 2,
+            "candidate_only_pixels": 1,
+            "iou": 0.9999807530682817,
+            "depth_p95_mm": 0.025652931071817875,
+            "depth_rms_fraction_of_ptv": 0.005288420381602586,
+            "depth_max_fraction_of_ptv": 0.18603385181173981,
+            "gates_failed": [
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 0.004849676042795171,
+            "depth_stated_border_rms_fraction_of_ptv": 0.00013832862326293972,
+            "depth_stated_border_max_fraction_of_ptv": 0.003611374747852988,
+            "stated_border_kept_pixels": 103135,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": true
+          }
+        },
+        "worst_view_silhouette_p95_px": 0.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "control_constant_mean": {
+        "kind": "negative_control",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": 1.1323889357070825e-15,
+          "mean_abs_mm": 5.396459037435968,
+          "rms_mm": 6.14694750437305,
+          "p95_abs_mm": 10.971068734426542,
+          "p99_abs_mm": 13.883684521153166,
+          "max_abs_mm": 14.784466445948821
+        },
+        "height_rms_fraction_of_ptv": 0.301766352559809,
+        "height_max_fraction_of_ptv": 0.7258000024830046,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.301766352559809,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.7258000024830046,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 3.1622776601683795,
+            "silhouette_mismatch_fraction": 0.007002631046346893,
+            "changed_silhouette_pixels": 1730,
+            "truth_only_pixels": 1126,
+            "candidate_only_pixels": 604,
+            "iou": 0.9930144475760537,
+            "depth_p95_mm": 10.794161539524794,
+            "depth_rms_fraction_of_ptv": 0.28961459218255525,
+            "depth_max_fraction_of_ptv": 0.6911544204341945,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 10.72307601571083,
+            "depth_stated_border_rms_fraction_of_ptv": 0.29070792363291853,
+            "depth_stated_border_max_fraction_of_ptv": 0.6829901105188739,
+            "stated_border_kept_pixels": 185828,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 4.0,
+            "silhouette_mismatch_fraction": 0.01399902481586984,
+            "changed_silhouette_pixels": 2182,
+            "truth_only_pixels": 1457,
+            "candidate_only_pixels": 725,
+            "iou": 0.9860657883813453,
+            "depth_p95_mm": 10.491207940503955,
+            "depth_rms_fraction_of_ptv": 0.2672650621329519,
+            "depth_max_fraction_of_ptv": 0.6859641979602167,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 10.419744485989213,
+            "depth_stated_border_rms_fraction_of_ptv": 0.2706117729630302,
+            "depth_stated_border_max_fraction_of_ptv": 0.682241053614539,
+            "stated_border_kept_pixels": 102000,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          }
+        },
+        "worst_view_silhouette_p95_px": 4.0,
+        "all_views_all_listed_gates_pass": false
+      },
+      "control_v_flipped": {
+        "kind": "negative_control",
+        "height_error_vs_dense": {
+          "sample_count": 4718592,
+          "mean_signed_mm": 9.637352644315594e-17,
+          "mean_abs_mm": 6.953475625434059,
+          "rms_mm": 9.441298516312399,
+          "p95_abs_mm": 16.045255152133358,
+          "p99_abs_mm": 18.05928417357155,
+          "max_abs_mm": 19.635572501865983
+        },
+        "height_rms_fraction_of_ptv": 0.4634928498525572,
+        "height_max_fraction_of_ptv": 0.9639508211346162,
+        "height_gates": {
+          "rms_fraction_of_ptv": {
+            "value": 0.4634928498525572,
+            "threshold": 0.01,
+            "verdict": "fail"
+          },
+          "max_fraction_of_ptv": {
+            "value": 0.9639508211346162,
+            "threshold": 0.05,
+            "verdict": "fail"
+          }
+        },
+        "views": {
+          "view_35deg": {
+            "silhouette_p95_px": 6.0,
+            "silhouette_mismatch_fraction": 0.00602307225258045,
+            "changed_silhouette_pixels": 1488,
+            "truth_only_pixels": 515,
+            "candidate_only_pixels": 973,
+            "iou": 0.9940005564000113,
+            "depth_p95_mm": 15.740590356290339,
+            "depth_rms_fraction_of_ptv": 0.4444417549899493,
+            "depth_max_fraction_of_ptv": 0.9728926320367279,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 15.979309799149632,
+            "depth_stated_border_rms_fraction_of_ptv": 0.45795500288413066,
+            "depth_stated_border_max_fraction_of_ptv": 0.9511110023024226,
+            "stated_border_kept_pixels": 186241,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          },
+          "view_60deg": {
+            "silhouette_p95_px": 8.0,
+            "silhouette_mismatch_fraction": 0.013139323016911746,
+            "changed_silhouette_pixels": 2048,
+            "truth_only_pixels": 768,
+            "candidate_only_pixels": 1280,
+            "iou": 0.986967699238934,
+            "depth_p95_mm": 15.384937962517135,
+            "depth_rms_fraction_of_ptv": 0.4080684175716662,
+            "depth_max_fraction_of_ptv": 0.9496279134092654,
+            "gates_failed": [
+              "silhouette_p95_px",
+              "silhouette_area_mismatch_fraction",
+              "depth_p95_mm",
+              "depth_rms_fraction_of_ptv",
+              "depth_max_fraction_of_ptv"
+            ],
+            "depth_stated_border_p95_mm": 15.703938435763117,
+            "depth_stated_border_rms_fraction_of_ptv": 0.4264782973134904,
+            "depth_stated_border_max_fraction_of_ptv": 0.9496279134092654,
+            "stated_border_kept_pixels": 102358,
+            "all_listed_gates_pass": false,
+            "all_depth_gates_pass_stated_border_subset": false
+          }
+        },
+        "worst_view_silhouette_p95_px": 8.0,
+        "all_views_all_listed_gates_pass": false
+      }
+    }
+  },
+  "gate_answer": {
+    "status": "T3 reference executed on ONE owned fixture region, two cameras; silhouette + depth measured at 768 px/m and 4x supersampling.",
+    "t3_label_vs_t1_t2": "Rendering is T3 (displaced solid + ray-height intersection, 4x SS). The height geometry it displaces is the T1 4x Catmull-Rom upsample of H0, so it inherits T1's interpolation ambiguity; no T2 (resolution-invariant) surface exists.",
+    "silhouette_gate": "measured for every candidate/view above; see summary; POM silhouette remains NOT_MEASURED by policy",
+    "not_a_full_gate_closure": "one owned procedural region, two views, one camera azimuth, no second independent verifier, no T4/AAA comparison, AO not measured; do not report as AAA or as a complete product gate closure"
+  },
+  "outputs": {
+    "json": "dense_truth_t3_report_v1.json",
+    "images": {
+      "depth_error_view_35deg_flat.png": "ffa44b004b077fe780fcd281825f62c96afb7a2c1709efd86a4f011d4bccfbae",
+      "depth_error_view_35deg_grid_1tex.png": "730dff964b93e077d38eaf3eb97163b0cce5beb6dcf0153640670bafb0228815",
+      "depth_error_view_60deg_flat.png": "68b0cc669346991ad63479f588b7b07fadb51c4fd408c93f8827901de6af8648",
+      "depth_error_view_60deg_grid_1tex.png": "792c2b9d3e6db6c85c9a6a048161301919bb16deae2b199f97853d138d4691e7",
+      "silhouette_diff_view_35deg_flat.png": "610457963edc7f17cc4d2846fa7ad2a82ff50354d9866c5613afc58c93ed3339",
+      "silhouette_diff_view_35deg_grid_1tex.png": "80f50c3e15fc573c2a8f178538ad581d7c6fad06fcafb750bf1d5d4da458a1a9",
+      "silhouette_diff_view_60deg_flat.png": "6b9cc38d43c49bc9e1401421d729086a021154c42903be8cc32e96dead430f3b",
+      "silhouette_diff_view_60deg_grid_1tex.png": "2ed7caf2a222204d8750f4c2090941ce9855d22a51e0333885b42caf664f2ab8",
+      "t3_overview.png": "485303d8e3c535cabd20821d78e68763c0662fff4b451dbc3ea650f6310d4546",
+      "truth_depth_view_35deg.png": "da5cd0aead30fe3d14d46ac5b60f57566a325a18c9a6ba6956436fa820a08eeb",
+      "truth_depth_view_60deg.png": "6946e1f2e250a36f57d85f6486f9a8c14da9edbf8ccf093303a676bb54ab2c71",
+      "truth_mask_view_35deg.png": "2b55f3bc4c96c73809e9cf9fc55d868e09058da7667c1d1450406faae4f41a85",
+      "truth_mask_view_60deg.png": "e923e2792859aae77bdaab60c105cd43e0332bff232c691991315c2a4872c600",
+      "truth_shaded_view_35deg.png": "698987b297a3b890b9b8142b296f0a21a616b7761f77f66c65d86f2b6d59dbcd",
+      "truth_shaded_view_60deg.png": "c8a4703993d3ba68f832b6be6b5e76f9e4d68f1dc96d03bb5795e790cb0985f8"
+    }
+  },
+  "runtime_seconds": 59.94
+}

@@ -1435,10 +1435,7 @@ impl CanvasWorkspace {
                         "canvas_asset_uri".into(),
                         IrValue::ResourcePath(asset_uri.clone()),
                     );
-                    properties.insert(
-                        "canvas_card_id".into(),
-                        IrValue::I64(card_id.0 as i64),
-                    );
+                    properties.insert("canvas_card_id".into(), IrValue::I64(card_id.0 as i64));
 
                     let node = IrNode {
                         id: new_node_id,
@@ -2467,7 +2464,9 @@ mod json_codec {
             JVal::Null => out.push_str("null"),
             JVal::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             JVal::Num(n) => {
-                if n.fract() == 0.0 && *n >= -9_007_199_254_740_991.0 && *n <= 9_007_199_254_740_991.0
+                if n.fract() == 0.0
+                    && *n >= -9_007_199_254_740_991.0
+                    && *n <= 9_007_199_254_740_991.0
                 {
                     out.push_str(&format!("{}", *n as i64));
                 } else {
@@ -2816,18 +2815,18 @@ mod json_codec {
             } => {
                 kind.insert("type".into(), JVal::Str("StandBiomeGraph".into()));
                 kind.insert("biome_id".into(), JVal::Str(biome_id.clone()));
+                kind.insert("sector_bounds_min".into(), j_f32_arr3(*sector_bounds_min));
+                kind.insert("sector_bounds_max".into(), j_f32_arr3(*sector_bounds_max));
                 kind.insert(
-                    "sector_bounds_min".into(),
-                    j_f32_arr3(*sector_bounds_min),
+                    "density_per_ha".into(),
+                    JVal::Num(f64::from(*density_per_ha)),
                 );
-                kind.insert(
-                    "sector_bounds_max".into(),
-                    j_f32_arr3(*sector_bounds_max),
-                );
-                kind.insert("density_per_ha".into(), JVal::Num(f64::from(*density_per_ha)));
                 kind.insert("canopy_layers".into(), JVal::Num(f64::from(*canopy_layers)));
                 kind.insert("soil_moisture".into(), JVal::Num(f64::from(*soil_moisture)));
-                kind.insert("slope_limit_deg".into(), JVal::Num(f64::from(*slope_limit_deg)));
+                kind.insert(
+                    "slope_limit_deg".into(),
+                    JVal::Num(f64::from(*slope_limit_deg)),
+                );
             }
             CanvasCardKind::NiagaraModuleGraph {
                 emitter_name,
@@ -2941,7 +2940,10 @@ mod json_codec {
         cam.insert("position".into(), j_f32_arr3(p.camera_pose.position));
         cam.insert("forward".into(), j_f32_arr3(p.camera_pose.forward));
         cam.insert("up".into(), j_f32_arr3(p.camera_pose.up));
-        cam.insert("fov_deg".into(), JVal::Num(f64::from(p.camera_pose.fov_deg)));
+        cam.insert(
+            "fov_deg".into(),
+            JVal::Num(f64::from(p.camera_pose.fov_deg)),
+        );
         m.insert("camera_pose".into(), JVal::Obj(cam));
         m.insert("pass_type".into(), JVal::Str(p.pass_type.as_str().into()));
         m.insert("target_node_id".into(), j_node_id(p.target_node_id));
@@ -3082,9 +3084,9 @@ mod json_codec {
             }
             let slice = std::str::from_utf8(&self.bytes[start..self.pos])
                 .map_err(|e| CanvasError::JsonParseError(e.to_string()))?;
-            let n: f64 = slice
-                .parse()
-                .map_err(|e: std::num::ParseFloatError| CanvasError::JsonParseError(e.to_string()))?;
+            let n: f64 = slice.parse().map_err(|e: std::num::ParseFloatError| {
+                CanvasError::JsonParseError(e.to_string())
+            })?;
             Ok(JVal::Num(n))
         }
 
@@ -3750,9 +3752,11 @@ mod tests {
         let digest_after_tx2 = ws.digest();
         assert_eq!(ws.board(root).unwrap().cards.len(), 1);
         assert!(ws.board(root).unwrap().links.is_empty());
-        assert!(ws.board(root).unwrap().decks[&CanvasDeckId(1)]
-            .card_ids
-            .is_empty());
+        assert!(
+            ws.board(root).unwrap().decks[&CanvasDeckId(1)]
+                .card_ids
+                .is_empty()
+        );
 
         // Undo tx2 -> bit-exact match with digest_after_tx1.
         ws.undo(None).expect("undo tx2");
@@ -4179,7 +4183,11 @@ mod tests {
                 .and_then(|t| t.local_model_hook.as_deref()),
             Some("depth-anything-3-onnx")
         );
-        assert!(!shelf.tools_in_category(CanvasToolCategory::Image).is_empty());
+        assert!(
+            !shelf
+                .tools_in_category(CanvasToolCategory::Image)
+                .is_empty()
+        );
 
         // Planning a transaction whose second action creates a cycle leaves workspace untouched.
         let ws = CanvasWorkspace::new("ws_err", "RollbackCheck");
@@ -4306,7 +4314,9 @@ mod tests {
             },
         ];
 
-        let tx = ws.plan_transaction("Add Arbor cards", &actions, None).unwrap();
+        let tx = ws
+            .plan_transaction("Add Arbor cards", &actions, None)
+            .unwrap();
         ws.commit_transaction(tx, None).unwrap();
 
         let json = ws.to_json();

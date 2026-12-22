@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Botanical meshes and original cutout textures for the Timber Camp woods.
 
-use super::scene_art::{
-    empty_mesh, end_section, insert_material_texture, material,
-};
+use super::scene_art::{empty_mesh, end_section, insert_material_texture, material};
 use super::{DecodedMap, MstInstanceJson, MstMaterialDefJson, ParsedFpmMesh};
 use bevy_math::{Vec2, Vec3};
-use foreplay_flora::{grow, species};
 use foreplay_core::seed_tree_pcg::SeedTreeRng;
+use foreplay_flora::{grow, species};
 use std::collections::HashMap;
 
 const BARK: &str = "Oxide Timber Camp Bark";
@@ -51,23 +49,33 @@ pub(super) fn mesh(
 
     // Fit Flora's seeded skeleton to the placed tree. The existing instance
     // transform and gameplay obstacle keep their authored size and location.
-    let max_crown = Vec3::new(tree.crown_radius * 2.0, tree.height, tree.crown_radius * 2.0);
+    let max_crown = Vec3::new(
+        tree.crown_radius * 2.0,
+        tree.height,
+        tree.crown_radius * 2.0,
+    );
     let scale = (max - min).max(Vec3::splat(0.02)) / max_crown.max(Vec3::splat(0.02));
     let offset = Vec3::new(0.0, min.y, 0.0);
     let mut mesh = empty_mesh();
     for bark in &tree.bark {
-        mesh.positions.push((Vec3::from_array(bark.pos) * scale + offset).to_array());
-        mesh.normals.push(fit_normal(oct_decode(bark.normal), scale));
-        mesh.uvs.push([unpack_half(bark.uv), unpack_half(bark.uv >> 16)]);
+        mesh.positions
+            .push((Vec3::from_array(bark.pos) * scale + offset).to_array());
+        mesh.normals
+            .push(fit_normal(oct_decode(bark.normal), scale));
+        mesh.uvs
+            .push([unpack_half(bark.uv), unpack_half(bark.uv >> 16)]);
     }
-    mesh.indices.extend_from_slice(&tree.bark_index[..tree.bark_counts[1] as usize]);
+    mesh.indices
+        .extend_from_slice(&tree.bark_index[..tree.bark_counts[1] as usize]);
     end_section(&mut mesh, 0);
 
     // Flora sorts blades by stochastic rank. Preserve their anchors and
     // orientation and compensate for the preview's fixed leaf budget.
     let start = mesh.indices.len();
     let leaf_count = tree.leaves.len().min(7_000);
-    let coverage = (tree.leaves.len() as f32 / leaf_count as f32).sqrt().min(4.0);
+    let coverage = (tree.leaves.len() as f32 / leaf_count as f32)
+        .sqrt()
+        .min(4.0);
     for (i, leaf) in tree.leaves.iter().take(leaf_count).enumerate() {
         let root = Vec3::from_array(leaf.pos);
         let n = oct_decode(leaf.normal);
@@ -82,16 +90,20 @@ pub(super) fn mesh(
             let p = root + axis * (v * size) + side * (cross * size * width * 0.5)
                 - n * (v * v * curl * size * 0.18);
             mesh.positions.push((p * scale + offset).to_array());
-            mesh.normals.push(fit_normal(n + side * cross * 0.18, scale));
+            mesh.normals
+                .push(fit_normal(n + side * cross * 0.18, scale));
             let uv = if broadleaf {
                 [u, v]
             } else {
-                [(i % 2) as f32 * 0.5 + 0.013 + u * 0.474,
-                 ((leaf.rank_ao >> 23) & 1) as f32 * 0.5 + 0.013 + v * 0.474]
+                [
+                    (i % 2) as f32 * 0.5 + 0.013 + u * 0.474,
+                    ((leaf.rank_ao >> 23) & 1) as f32 * 0.5 + 0.013 + v * 0.474,
+                ]
             };
             mesh.uvs.push(uv);
         }
-        mesh.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        mesh.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     end_section(&mut mesh, start);
     Some((mesh, vec![BARK, if broadleaf { LEAVES } else { NEEDLES }]))
@@ -106,7 +118,11 @@ fn oct_decode(packed: u32) -> Vec3 {
     let z = (((packed >> 16) as i16) as f32 / 32767.0).max(-1.0);
     let y = 1.0 - x.abs() - z.abs();
     let n = if y < 0.0 {
-        Vec3::new((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum())
+        Vec3::new(
+            (1.0 - z.abs()) * x.signum(),
+            y,
+            (1.0 - x.abs()) * z.signum(),
+        )
     } else {
         Vec3::new(x, y, z)
     };

@@ -121,7 +121,10 @@ pub fn ir_value_to_json_compact(val: &IrValue) -> String {
 }
 
 /// Parses an `IrValue` from either standard JSON or enum-tagged JSON, guided by optional expected property type.
-pub fn parse_ir_value_from_json(json_str: &str, expected_type: Option<RustPropertyType>) -> IrValue {
+pub fn parse_ir_value_from_json(
+    json_str: &str,
+    expected_type: Option<RustPropertyType>,
+) -> IrValue {
     let trimmed = json_str.trim();
     if trimmed.is_empty() || trimmed == "null" {
         return IrValue::Nil;
@@ -252,10 +255,24 @@ pub struct ForeplayRustPluginVTable {
     pub on_init: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
     pub on_ready: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
     pub on_update: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
-    pub on_physics_update: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
+    pub on_physics_update:
+        Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, dt: f64) -> i32>,
     pub on_unload: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext) -> i32>,
-    pub get_property_json: Option<unsafe extern "C" fn(ctx: *const RustScriptContext, key: *const c_char, out_buf: *mut c_char, max_len: usize) -> i32>,
-    pub set_property_json: Option<unsafe extern "C" fn(ctx: *mut RustScriptContext, key: *const c_char, val_json: *const c_char) -> i32>,
+    pub get_property_json: Option<
+        unsafe extern "C" fn(
+            ctx: *const RustScriptContext,
+            key: *const c_char,
+            out_buf: *mut c_char,
+            max_len: usize,
+        ) -> i32,
+    >,
+    pub set_property_json: Option<
+        unsafe extern "C" fn(
+            ctx: *mut RustScriptContext,
+            key: *const c_char,
+            val_json: *const c_char,
+        ) -> i32,
+    >,
 }
 
 // SAFETY: ForeplayRustPluginVTable contains raw function pointers intended for static export across C-ABI.
@@ -419,7 +436,9 @@ impl RustHotReloadHost {
             if let Some(set_prop) = vtable.set_property_json {
                 for (k, v) in &instance.properties {
                     let json_str = ir_value_to_json_compact(v);
-                    if let (Ok(c_key), Ok(c_val)) = (CString::new(k.as_str()), CString::new(json_str)) {
+                    if let (Ok(c_key), Ok(c_val)) =
+                        (CString::new(k.as_str()), CString::new(json_str))
+                    {
                         // SAFETY: Passing valid null-terminated strings and context to set_property_json.
                         unsafe {
                             let _ = set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr());
@@ -576,7 +595,9 @@ impl RustHotReloadHost {
             if let Some(set_prop) = vtable.set_property_json {
                 for (k, v) in &instance.properties {
                     let json_str = ir_value_to_json_compact(v);
-                    if let (Ok(c_key), Ok(c_val)) = (CString::new(k.as_str()), CString::new(json_str)) {
+                    if let (Ok(c_key), Ok(c_val)) =
+                        (CString::new(k.as_str()), CString::new(json_str))
+                    {
                         // SAFETY: Passing migrated property name and JSON value to plugin vtable.
                         unsafe {
                             let _ = set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr());
@@ -629,7 +650,11 @@ impl RustHotReloadHost {
                 // SAFETY: Buffer contains null-terminated JSON written by plugin.
                 let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                 if let Ok(json_str) = cstr.to_str() {
-                    let expected_type = self.schemas.iter().find(|s| s.name == key).map(|s| s.prop_type);
+                    let expected_type = self
+                        .schemas
+                        .iter()
+                        .find(|s| s.name == key)
+                        .map(|s| s.prop_type);
                     return Some(parse_ir_value_from_json(json_str, expected_type));
                 }
             }
@@ -656,9 +681,8 @@ impl RustHotReloadHost {
             let json_str = ir_value_to_json_compact(&value);
             if let Ok(c_val) = CString::new(json_str) {
                 // SAFETY: Calling set_property_json on live instance context.
-                let res = unsafe {
-                    set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr())
-                };
+                let res =
+                    unsafe { set_prop(&mut instance.context, c_key.as_ptr(), c_val.as_ptr()) };
                 if res != 0 {
                     return Err(RustHotReloadError::PropertyError(format!(
                         "plugin rejected property '{key}' with code {res}"
@@ -745,7 +769,11 @@ impl RustHotReloadHost {
                         // SAFETY: Buffer contains null-terminated JSON written by plugin.
                         let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
                         if let Ok(json_str) = cstr.to_str() {
-                            let expected_type = self.schemas.iter().find(|s| s.name == key).map(|s| s.prop_type);
+                            let expected_type = self
+                                .schemas
+                                .iter()
+                                .find(|s| s.name == key)
+                                .map(|s| s.prop_type);
                             let val = parse_ir_value_from_json(json_str, expected_type);
                             instance.properties.insert(key, val);
                         }
@@ -809,7 +837,8 @@ fn parse_descriptor_schemas(
             ))
         })?;
         // SAFETY: raw_schema.default_json is null-terminated C string if valid descriptor.
-        let default_json = unsafe { c_str_to_string(raw_schema.default_json) }.unwrap_or_else(|| "null".into());
+        let default_json =
+            unsafe { c_str_to_string(raw_schema.default_json) }.unwrap_or_else(|| "null".into());
         let default_value = parse_ir_value_from_json(&default_json, Some(prop_type));
 
         schemas.push(ParsedPropertySchema {

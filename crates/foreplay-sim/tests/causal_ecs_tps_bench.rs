@@ -73,7 +73,10 @@ fn causal_ecs_step_ticks_1000_repeated_verifier_scenario() {
         ecs_b.step_ticks(1_000);
         let db = ecs_b.digest();
         assert_eq!(da, db, "determinism digest mismatch on sample {i}");
-        assert_eq!(da, expected_digest, "digest changed vs warmup on sample {i}");
+        assert_eq!(
+            da, expected_digest,
+            "digest changed vs warmup on sample {i}"
+        );
         tpss.push(tps);
         println!(
             "sample {i:2}: {secs:.6}s  tps={tps:8.1}  digest=0x{da:016x}  loadavg={}",
@@ -199,7 +202,10 @@ fn causal_ecs_step_ticks_1000_breakdown() {
             "{label:34} min={min:9.1} median={:9.1} max={:9.1} tps  samples={:?}",
             median(samples),
             samples.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-            samples.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>()
+            samples
+                .iter()
+                .map(|v| format!("{v:.0}"))
+                .collect::<Vec<_>>()
         );
     }
     println!("loadavg after breakdown: {}", loadavg());

@@ -366,9 +366,8 @@ impl WaterBodyInteraction {
         splashes: &mut FixedQueue<SplashEvent, MAX_SPLASH_EVENTS_PER_TICK>,
     ) {
         let depth = input.water_depth_m.max(0.0);
-        let horiz_speed = (input.velocity[0] * input.velocity[0]
-            + input.velocity[2] * input.velocity[2])
-            .sqrt();
+        let horiz_speed =
+            (input.velocity[0] * input.velocity[0] + input.velocity[2] * input.velocity[2]).sqrt();
         let down_speed = (-input.velocity[1]).max(0.0);
 
         self.prev_depth_m = self.depth_m;
@@ -378,7 +377,11 @@ impl WaterBodyInteraction {
         self.buoyancy_lift_mps2 = Self::compute_buoyancy_lift(depth);
 
         let in_water = depth > 0.02;
-        let surface_pos = [input.position[0], input.position[1] + depth, input.position[2]];
+        let surface_pos = [
+            input.position[0],
+            input.position[1] + depth,
+            input.position[2],
+        ];
 
         // 1) Water-entry impact splash (dry -> submerged).
         if in_water && !self.was_in_water {
@@ -637,9 +640,8 @@ impl WetnessAndTracks {
         let rain = input.rain_intensity.clamp(0.0, 1.0);
         let sun = input.sun_exposure.clamp(0.0, 1.0);
         let waterfall = input.waterfall_proximity.clamp(0.0, 1.0);
-        let horiz_speed = (input.velocity[0] * input.velocity[0]
-            + input.velocity[2] * input.velocity[2])
-            .sqrt();
+        let horiz_speed =
+            (input.velocity[0] * input.velocity[0] + input.velocity[2] * input.velocity[2]).sqrt();
 
         // 1) Wetness rise: instant to submerged height, gradual from rain/waterfall/puddle.
         let submerge_target = depth.min(CHARACTER_HEIGHT_M);
@@ -830,9 +832,8 @@ impl GrassPartingState {
     /// Updates radial grass parting around the character's feet.
     pub fn update(&mut self, input: &MicroRealismInput) {
         let dt = input.dt;
-        let horiz_speed = (input.velocity[0] * input.velocity[0]
-            + input.velocity[2] * input.velocity[2])
-            .sqrt();
+        let horiz_speed =
+            (input.velocity[0] * input.velocity[0] + input.velocity[2] * input.velocity[2]).sqrt();
 
         if input.grounded && input.surface == SurfaceMaterial::Grass {
             self.grass_bend_origin = input.position;
@@ -947,10 +948,10 @@ impl RageBodyAndCameraPolish {
         let dt = input.dt;
         self.time_s += dt;
 
-        let horiz_speed = (input.velocity[0] * input.velocity[0]
-            + input.velocity[2] * input.velocity[2])
-            .sqrt();
-        let total_speed = (horiz_speed * horiz_speed + input.velocity[1] * input.velocity[1]).sqrt();
+        let horiz_speed =
+            (input.velocity[0] * input.velocity[0] + input.velocity[2] * input.velocity[2]).sqrt();
+        let total_speed =
+            (horiz_speed * horiz_speed + input.velocity[1] * input.velocity[1]).sqrt();
 
         if !self.initialized {
             self.prev_yaw_rad = input.yaw_rad;
@@ -1053,9 +1054,11 @@ impl RageBodyAndCameraPolish {
             }
         } else {
             // Droplets bead & clear smoothly; airspeed (sprinting/wingsuiting) blows them off faster.
-            let droplet_clear = 0.08 + total_speed * 0.018 + if input.wingsuiting { 0.14 } else { 0.0 };
+            let droplet_clear =
+                0.08 + total_speed * 0.018 + if input.wingsuiting { 0.14 } else { 0.0 };
             let mist_clear = 0.12 + total_speed * 0.022;
-            self.lens_droplet_intensity = (self.lens_droplet_intensity - droplet_clear * dt).max(0.0);
+            self.lens_droplet_intensity =
+                (self.lens_droplet_intensity - droplet_clear * dt).max(0.0);
             self.lens_mist_film = (self.lens_mist_film - mist_clear * dt).max(0.0);
         }
 
@@ -1187,9 +1190,8 @@ impl FernbankMicroRealism {
             return;
         }
 
-        let horiz_speed = (input.velocity[0] * input.velocity[0]
-            + input.velocity[2] * input.velocity[2])
-            .sqrt();
+        let horiz_speed =
+            (input.velocity[0] * input.velocity[0] + input.velocity[2] * input.velocity[2]).sqrt();
         let kick_dir = if horiz_speed > 0.25 {
             normalize3([-input.velocity[0], 0.55 * horiz_speed, -input.velocity[2]])
         } else {
@@ -1245,7 +1247,11 @@ impl FernbankMicroRealism {
                     self.surface_bursts.push(SurfaceReactionBurst {
                         kind: SurfaceBurstKind::DustMoteCloud,
                         surface: SurfaceMaterial::DrySand,
-                        position: [input.position[0], input.position[1] + 0.12, input.position[2]],
+                        position: [
+                            input.position[0],
+                            input.position[1] + 0.12,
+                            input.position[2],
+                        ],
                         direction: [0.0, 1.0, 0.0],
                         particle_count: (10.0 * trigger_strength).round().clamp(6.0, 24.0) as u16,
                         speed_mps: 0.55 + 0.4 * trigger_strength,
@@ -1387,7 +1393,11 @@ mod tests {
 
     #[test]
     fn wading_drag_matches_depth_anchors_and_buoyancy_scales() {
-        assert!(approx_eq(WaterBodyInteraction::compute_wading_drag(0.0), 1.0, 1e-5));
+        assert!(approx_eq(
+            WaterBodyInteraction::compute_wading_drag(0.0),
+            1.0,
+            1e-5
+        ));
         assert!(approx_eq(
             WaterBodyInteraction::compute_wading_drag(ANKLE_DEPTH_M),
             0.95,
@@ -1443,10 +1453,12 @@ mod tests {
             foot_plant: Some(FootSide::Left),
             ..Default::default()
         });
-        assert!(puddle_engine
-            .splash_events()
-            .iter()
-            .any(|e| e.kind == SplashKind::PuddleStep));
+        assert!(
+            puddle_engine
+                .splash_events()
+                .iter()
+                .any(|e| e.kind == SplashKind::PuddleStep)
+        );
     }
 
     #[test]
@@ -1460,7 +1472,11 @@ mod tests {
             surface: SurfaceMaterial::DeepWater,
             ..Default::default()
         });
-        assert!(approx_eq(engine.wetness.character_wetness_height_m, 0.95, 1e-4));
+        assert!(approx_eq(
+            engine.wetness.character_wetness_height_m,
+            0.95,
+            1e-4
+        ));
 
         // Walk out onto dry sunny sand for 5 seconds; expect drips and smooth evaporation.
         let mut total_drips = 0usize;
@@ -1475,7 +1491,10 @@ mod tests {
             });
             total_drips += engine.drip_events().len();
         }
-        assert!(total_drips > 5, "expected water drips off soaked boots, got {total_drips}");
+        assert!(
+            total_drips > 5,
+            "expected water drips off soaked boots, got {total_drips}"
+        );
         assert!(
             engine.wetness.character_wetness_height_m < 0.95
                 && engine.wetness.character_wetness_height_m > 0.3,
@@ -1546,7 +1565,10 @@ mod tests {
         let newest = *engine.wetness.newest_track().unwrap();
         assert!(oldest.age_s > newest.age_s);
         assert!(oldest.fade_alpha < newest.fade_alpha);
-        assert!(newest.wetness > 0.0, "wet boots should leave dark wet tracks on dry sand");
+        assert!(
+            newest.wetness > 0.0,
+            "wet boots should leave dark wet tracks on dry sand"
+        );
 
         // Advance time by 3 seconds and confirm the newest track visibly dries and fades.
         for _ in 0..30 {
@@ -1574,7 +1596,11 @@ mod tests {
                 ..Default::default()
             });
         }
-        assert!(approx_eq(engine.wetness.get_track(0).unwrap().fade_alpha, 0.0, 1e-4));
+        assert!(approx_eq(
+            engine.wetness.get_track(0).unwrap().fade_alpha,
+            0.0,
+            1e-4
+        ));
     }
 
     #[test]
@@ -1590,14 +1616,18 @@ mod tests {
             sprint_cut: true,
             ..Default::default()
         });
-        assert!(engine
-            .surface_bursts()
-            .iter()
-            .any(|b| b.kind == SurfaceBurstKind::SandSprayPuff));
-        assert!(engine
-            .surface_bursts()
-            .iter()
-            .any(|b| b.kind == SurfaceBurstKind::DustMoteCloud));
+        assert!(
+            engine
+                .surface_bursts()
+                .iter()
+                .any(|b| b.kind == SurfaceBurstKind::SandSprayPuff)
+        );
+        assert!(
+            engine
+                .surface_bursts()
+                .iter()
+                .any(|b| b.kind == SurfaceBurstKind::DustMoteCloud)
+        );
 
         // Rock sprint footstep emits gravel/pebble scatter.
         engine.step(&MicroRealismInput {
@@ -1608,10 +1638,12 @@ mod tests {
             foot_plant: Some(FootSide::Right),
             ..Default::default()
         });
-        assert!(engine
-            .surface_bursts()
-            .iter()
-            .any(|b| b.kind == SurfaceBurstKind::GravelPebbleScatter));
+        assert!(
+            engine
+                .surface_bursts()
+                .iter()
+                .any(|b| b.kind == SurfaceBurstKind::GravelPebbleScatter)
+        );
 
         // Moving through grass activates radial grass parting vector.
         for _ in 0..15 {
@@ -1676,7 +1708,10 @@ mod tests {
             min_dip = min_dip.min(engine.rage.landing_dip_m);
             max_overshoot = max_overshoot.max(engine.rage.landing_dip_m);
         }
-        assert!(min_dip < -0.04, "expected noticeable landing dip, got {min_dip}");
+        assert!(
+            min_dip < -0.04,
+            "expected noticeable landing dip, got {min_dip}"
+        );
         assert!(
             max_overshoot <= 1.0e-5,
             "critically damped spring must not overshoot above 0, got {max_overshoot}"

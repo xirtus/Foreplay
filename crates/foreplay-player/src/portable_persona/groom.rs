@@ -5,10 +5,10 @@
 use std::sync::Mutex;
 
 use bevy_math::{Mat4, Vec3};
+use foreplay_persona::HairVolumeVoxelGrid;
 use foreplay_persona::authored_groom::{
     AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook,
 };
-use foreplay_persona::HairVolumeVoxelGrid;
 use foreplay_render::{HardwareDrawItem3D, unified_pipeline::UnifiedAuthoredGroomDraw};
 
 use super::glb::Scalp;
@@ -182,13 +182,7 @@ impl PortableGroom {
         if self.self_shadow {
             // Round 19/20: same 32³ density grid the Studio hero pass builds;
             // fill/chroma come from the source-tint saturation rule.
-            let grid = HairVolumeVoxelGrid::from_strands(
-                &strands,
-                [32, 32, 32],
-                0.016,
-                2.0,
-                0.0,
-            );
+            let grid = HairVolumeVoxelGrid::from_strands(&strands, [32, 32, 32], 0.016, 2.0, 0.0);
             let mean_tint = strands
                 .iter()
                 .fold(Vec3::ZERO, |acc, strand| acc + strand.tint)

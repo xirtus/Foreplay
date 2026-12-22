@@ -139,7 +139,8 @@ impl SnowTools {
             return Err("Rainline snow carry contains an invalid mass".into());
         }
         let carried = inventory.loose_kg + inventory.packed_kg + inventory.flight_kg;
-        let accounted = carried + inventory.wall_kg + inventory.figure_feed_kg + inventory.landed_kg;
+        let accounted =
+            carried + inventory.wall_kg + inventory.figure_feed_kg + inventory.landed_kg;
         let drift = (accounted - inventory.scooped_kg).abs();
         if carried > CARRY_KG + MIN_KG || drift > (inventory.scooped_kg * 1e-10).max(MIN_KG) {
             return Err("Rainline snow carry does not match the scooped mass".into());
@@ -265,8 +266,7 @@ impl SnowTools {
             self.hint = Some("Aim at the snow bank");
             return false;
         }
-        let Some(compaction) =
-            field.pack_surface(point, PACK_RADIUS_M, PACK_LOAD_N, PACK_WORK_J)
+        let Some(compaction) = field.pack_surface(point, PACK_RADIUS_M, PACK_LOAD_N, PACK_WORK_J)
         else {
             self.hint = Some("No snow within reach");
             return false;

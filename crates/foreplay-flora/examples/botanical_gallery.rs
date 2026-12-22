@@ -6,13 +6,13 @@ mod gpu;
 
 use bevy_math::{Quat, Vec3};
 use foreplay_flora::{
+    RelightableFloraSplat48,
     flowers::{
-        grow_flower, FlowerLod, FlowerOrgan, FlowerRecipe, FlowerSpecies, FlowerStage, FlowerWind,
+        FlowerLod, FlowerOrgan, FlowerRecipe, FlowerSpecies, FlowerStage, FlowerWind, grow_flower,
     },
     grass::{GrassLod, GrassPatch, GrassPose, GrassSpecies},
-    plant_lod::{bake_plant_splats, PlantSurfaceVertex as Vertex},
+    plant_lod::{PlantSurfaceVertex as Vertex, bake_plant_splats},
     understory::{UnderstoryLod, UnderstoryPlant, UnderstorySpecies, UnderstoryWind},
-    RelightableFloraSplat48,
 };
 use gpu::{Gpu, View};
 use std::{error::Error, fmt::Write as _, fs, path::Path};

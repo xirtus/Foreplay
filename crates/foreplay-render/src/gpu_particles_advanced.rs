@@ -1541,6 +1541,123 @@ pub struct ParticleResidencyMetrics {
     pub resident_steps: u64,
 }
 
+/// GPU-side alive-compaction instrumentation, additive to [`ParticleResidencyMetrics`].
+///
+/// The compaction pass and the indirect-argument reset are **compute dispatches**, so they add
+/// no per-frame CPU upload. `indirect_arg_cpu_uploads` exists to make that check explicit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticleCompactionMetrics {
+    /// `cs_compact_alive` dispatches (one per simulation step).
+    pub alive_compaction_dispatches: u64,
+    /// `cs_reset_draw_args` dispatches (one per simulation step, GPU-side).
+    pub indirect_arg_reset_dispatches: u64,
+    /// CPU `queue.write_buffer` uploads into `pt_args` / `pt_ribbon_args` (always 0).
+    pub indirect_arg_cpu_uploads: u64,
+    /// Verification-only readbacks of the compacted index lists / indirect args.
+    pub compaction_readbacks: u64,
+}
+
+/// Snapshot of the GPU-side alive compaction for one simulation step.
+///
+/// `billboard_args` / `ribbon_args` are the raw non-indexed `draw_indirect` argument blocks
+/// (`[vertex_count, instance_count, first_vertex, first_instance]`) consumed by the unified
+/// renderer. `alive_indices` / `trail_indices` are the compacted particle-slot index lists the
+/// vertex shaders dereference; their order is atomic-scheduling order, not slot order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParticleCompactionReadback {
+    /// `[alive_count * 6, 1, 0, 0]`.
+    pub billboard_args: [u32; 4],
+    /// `[trail_count * sections * 6, 1, 0, 0]`.
+    pub ribbon_args: [u32; 4],
+    /// Compacted particle-slot indices (length == alive count).
+    pub alive_indices: Vec<u32>,
+    /// Compacted alive trail-emitter particle-slot indices (length == trail emitter count).
+    pub trail_indices: Vec<u32>,
+    /// Particle storage slot capacity the index lists were compacted from.
+    pub particle_slots: u32,
+    /// Ribbon sections used for the trail vertex stride.
+    pub sections: u32,
+}
+
+impl ParticleCompactionReadback {
+    #[inline]
+    #[must_use]
+    pub fn alive_count(&self) -> u32 {
+        self.alive_indices.len() as u32
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn trail_count(&self) -> u32 {
+        self.trail_indices.len() as u32
+    }
+
+    /// True when both indirect argument blocks exactly describe the compacted index lists.
+    #[must_use]
+    pub fn args_consistent(&self) -> bool {
+        self.billboard_args == [self.alive_count().saturating_mul(6), 1, 0, 0]
+            && self.ribbon_args
+                == [
+                    self.trail_count()
+                        .saturating_mul(self.sections.max(1))
+                        .saturating_mul(6),
+                    1,
+                    0,
+                    0,
+                ]
+    }
+}
+
+/// Per-step GPU timestamps around the four particle compute stages.
+///
+/// Captured with `wgpu::QueryType::Timestamp` (`TIMESTAMP_QUERY` +
+/// `TIMESTAMP_QUERY_INSIDE_ENCODERS`); the readback/wait is outside the measured span.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ParticleGpuStepTimings {
+    pub particle_step_ms: f64,
+    pub sub_emitter_ms: f64,
+    /// `cs_reset_draw_args` + `cs_compact_alive`.
+    pub alive_compaction_ms: f64,
+    pub trail_geometry_ms: f64,
+    /// Sum of all four compute stages.
+    pub total_ms: f64,
+}
+
+#[derive(Debug)]
+struct ParticleGpuTimers {
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    staging: wgpu::Buffer,
+}
+
+impl ParticleGpuTimers {
+    fn new(device: &wgpu::Device) -> Self {
+        let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("gpu_particles_adv_timing_queries"),
+            ty: wgpu::QueryType::Timestamp,
+            count: 5,
+        });
+        let size = 5 * std::mem::size_of::<u64>() as u64;
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_particles_adv_timing_resolve"),
+            size,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_particles_adv_timing_staging"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            queries,
+            resolve,
+            staging,
+        }
+    }
+}
+
 /// Reusable cached GPU runner for Advanced Particles + Sub-Emitters + Ribbon Trails (0 allocs in steady state).
 ///
 /// Two calling conventions share the same compiled pipelines and buffer pool:
@@ -1555,16 +1672,24 @@ pub struct ParticleResidencyMetrics {
 pub struct AdvancedParticlesGpuRunner {
     bgl: wgpu::BindGroupLayout,
     trail_bgl: wgpu::BindGroupLayout,
+    compact_bgl: wgpu::BindGroupLayout,
     step_pipe: wgpu::ComputePipeline,
     sub_pipe: wgpu::ComputePipeline,
     trail_pipe: wgpu::ComputePipeline,
+    compact_pipe: wgpu::ComputePipeline,
+    reset_args_pipe: wgpu::ComputePipeline,
     pool: GpuBufferPool,
     trail_ring_scratch: Vec<[f32; 4]>,
     empty_events_scratch: Vec<GpuSpawnEvent>,
     has_dispatched: bool,
     residency: ParticleResidencyMetrics,
+    compaction: ParticleCompactionMetrics,
     /// `(particle_count, trail_capacity, ribbon_sections)` of the seeded resident state.
     resident_layout: Option<(usize, u32, u32)>,
+    /// Layout of the most recent dispatch (not only resident seeds), for compaction readback.
+    last_particle_count: usize,
+    last_sections: u32,
+    timers: Option<ParticleGpuTimers>,
 }
 
 impl AdvancedParticlesGpuRunner {
@@ -1590,6 +1715,18 @@ impl AdvancedParticlesGpuRunner {
             "gpu_trail_bgl",
             &[B::Uniform, B::StorageRo, B::StorageRo, B::StorageRw],
         );
+        let compact_bgl = create_compute_bgl(
+            device,
+            "gpu_particles_compact_bgl",
+            &[
+                B::Uniform,
+                B::StorageRo,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+                B::StorageRw,
+            ],
+        );
         let mut step_pipes = create_compute_pipelines(
             device,
             "gpu_particles_advanced_wgsl",
@@ -1610,19 +1747,36 @@ impl AdvancedParticlesGpuRunner {
         )
         .pop()
         .expect("trail");
+        let mut compact_pipes = create_compute_pipelines(
+            device,
+            "gpu_particles_compact_wgsl",
+            GPU_PARTICLES_COMPACT_WGSL,
+            &compact_bgl,
+            &["cs_reset_draw_args", "cs_compact_alive"],
+            cache,
+        );
+        let compact_pipe = compact_pipes.pop().expect("compact");
+        let reset_args_pipe = compact_pipes.pop().expect("reset args");
 
         Self {
             bgl,
             trail_bgl,
+            compact_bgl,
             step_pipe,
             sub_pipe,
             trail_pipe,
+            compact_pipe,
+            reset_args_pipe,
             pool: GpuBufferPool::new(),
             trail_ring_scratch: Vec::new(),
             empty_events_scratch: Vec::new(),
             has_dispatched: false,
             residency: ParticleResidencyMetrics::default(),
+            compaction: ParticleCompactionMetrics::default(),
             resident_layout: None,
+            last_particle_count: 0,
+            last_sections: 1,
+            timers: None,
         }
     }
 
@@ -1634,6 +1788,12 @@ impl AdvancedParticlesGpuRunner {
     #[must_use]
     pub const fn residency_metrics(&self) -> ParticleResidencyMetrics {
         self.residency
+    }
+
+    /// Cumulative alive-compaction / indirect-argument counters.
+    #[must_use]
+    pub const fn compaction_metrics(&self) -> ParticleCompactionMetrics {
+        self.compaction
     }
 
     /// Direct read-only access to the GPU-resident particle storage buffer (`pt_p`).
@@ -1655,6 +1815,36 @@ impl AdvancedParticlesGpuRunner {
     #[must_use]
     pub(crate) fn counters_buffer(&self) -> Option<&wgpu::Buffer> {
         self.has_dispatched.then(|| self.pool.buffer("pt_cnt"))
+    }
+
+    /// GPU-resident compacted alive particle-slot index list (`pt_alive`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn alive_index_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("pt_alive"))
+    }
+
+    /// GPU-resident compacted alive trail-emitter index list (`pt_trail_alive`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn trail_index_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched
+            .then(|| self.pool.buffer("pt_trail_alive"))
+    }
+
+    /// GPU-resident billboard `draw_indirect` argument buffer (`pt_args`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn particle_indirect_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched.then(|| self.pool.buffer("pt_args"))
+    }
+
+    /// GPU-resident ribbon `draw_indirect` argument buffer (`pt_ribbon_args`).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn ribbon_indirect_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.has_dispatched
+            .then(|| self.pool.buffer("pt_ribbon_args"))
     }
 
     /// Dispatch the 3-pass advanced GPU particle pipeline with ZERO mandatory CPU readback stalls
@@ -1710,6 +1900,23 @@ impl AdvancedParticlesGpuRunner {
         self.step_resident_inner(device, queue, input, true)
     }
 
+    /// Stateful GPU-resident step that also records hardware timestamps around the four compute
+    /// stages (`cs_particles_step`, `cs_consume_sub_emitters`, reset+`cs_compact_alive`,
+    /// `cs_build_trail_geometry`).
+    ///
+    /// Returns `(output, None)` when the device lacks `TIMESTAMP_QUERY` /
+    /// `TIMESTAMP_QUERY_INSIDE_ENCODERS` (explicitly NOT_MEASURED, never a fabricated number).
+    /// Resolving the timestamps maps a small staging buffer after the step (harness-only).
+    pub fn step_resident_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+    ) -> Result<(AdvancedParticleSimOutput, Option<ParticleGpuStepTimings>), RenderHardwareError>
+    {
+        self.step_resident_inner_timed(device, queue, input, false, true)
+    }
+
     fn step_resident_inner(
         &mut self,
         device: &wgpu::Device,
@@ -1717,6 +1924,19 @@ impl AdvancedParticlesGpuRunner {
         input: &AdvancedParticleSimInput,
         readback: bool,
     ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.step_resident_inner_timed(device, queue, input, readback, false)
+            .map(|(out, _)| out)
+    }
+
+    fn step_resident_inner_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+        readback: bool,
+        timed: bool,
+    ) -> Result<(AdvancedParticleSimOutput, Option<ParticleGpuStepTimings>), RenderHardwareError>
+    {
         if input.sub_emitter.is_some() {
             return Err(RenderHardwareError::Execution(
                 "step_resident: persistent sub-emitter event consumption is not implemented; use the stateless oracle".into(),
@@ -1730,7 +1950,7 @@ impl AdvancedParticlesGpuRunner {
             self.resident_layout = Some(layout);
             self.residency.resident_seeds += 1;
         }
-        self.dispatch_inner(device, queue, input, readback, Some(seed))
+        self.dispatch_inner_timed(device, queue, input, readback, Some(seed), timed)
     }
 
     fn run_inner(
@@ -1753,7 +1973,31 @@ impl AdvancedParticlesGpuRunner {
         readback: bool,
         resident: Option<bool>,
     ) -> Result<AdvancedParticleSimOutput, RenderHardwareError> {
+        self.dispatch_inner_timed(device, queue, input, readback, resident, false)
+            .map(|(out, _)| out)
+    }
+
+    /// Shared encoder for the stateless oracle (`resident = None`) and the stateful path
+    /// (`resident = Some(seed_this_call)`), optionally recording hardware timestamp queries.
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_inner_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        input: &AdvancedParticleSimInput,
+        readback: bool,
+        resident: Option<bool>,
+        timed: bool,
+    ) -> Result<(AdvancedParticleSimOutput, Option<ParticleGpuStepTimings>), RenderHardwareError>
+    {
         let t0 = Instant::now();
+        let timing_active = timed
+            && device.features().contains(
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            );
+        if timing_active && self.timers.is_none() {
+            self.timers = Some(ParticleGpuTimers::new(device));
+        }
         let u = input.to_uniforms();
         let (gpu_att, vec_data, gpu_col, scalar_data) =
             pack_attractors_and_colliders(&input.attractors, &input.colliders);
@@ -1850,6 +2094,29 @@ impl AdvancedParticlesGpuRunner {
             ribbon_bytes,
             wgpu::BufferUsages::COPY_SRC,
         );
+        // GPU-side alive compaction outputs. These are never written from the CPU: the reset
+        // pass (`cs_reset_draw_args`) zeroes the args on the GPU every step, the compaction pass
+        // fills the index lists, and the renderer consumes the args via `draw_indirect`.
+        let alive_bytes = (p_count * std::mem::size_of::<u32>()).max(16) as u64;
+        self.pool.ensure_buffer(
+            device,
+            "pt_alive",
+            alive_bytes,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+        self.pool.ensure_buffer(
+            device,
+            "pt_trail_alive",
+            alive_bytes,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+        let indirect_usage = wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::INDIRECT
+            | wgpu::BufferUsages::COPY_SRC;
+        self.pool
+            .ensure_buffer(device, "pt_args", 16, indirect_usage);
+        self.pool
+            .ensure_buffer(device, "pt_ribbon_args", 16, indirect_usage);
 
         let _ = self.pool.ensure_buffer_bind_group(
             device,
@@ -1865,27 +2132,84 @@ impl AdvancedParticlesGpuRunner {
             &self.trail_bgl,
             &["pt_u", "pt_p", "pt_tr", "pt_ribbon"],
         );
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "pt_compact_bg",
+            &self.compact_bgl,
+            &[
+                "pt_u",
+                "pt_p",
+                "pt_alive",
+                "pt_trail_alive",
+                "pt_args",
+                "pt_ribbon_args",
+            ],
+        );
 
         let wg_p = (p_count as u32).div_ceil(64);
         let mut enc = ComputeEncoderHelper::new(device, "gpu_particles_adv_enc");
+        if timing_active {
+            if let Some(t) = &self.timers {
+                enc.encoder_mut().write_timestamp(&t.queries, 0);
+            }
+        }
         enc.dispatch(
             "cs_particles_step_pass",
             &self.step_pipe,
             self.pool.bind_group("pt_bg"),
             [wg_p, 1, 1],
         );
+        if timing_active {
+            if let Some(t) = &self.timers {
+                enc.encoder_mut().write_timestamp(&t.queries, 1);
+            }
+        }
         enc.dispatch(
             "cs_consume_sub_emitters_pass",
             &self.sub_pipe,
             self.pool.bind_group("pt_bg"),
             [(max_events as u32).div_ceil(64), 1, 1],
         );
+        if timing_active {
+            if let Some(t) = &self.timers {
+                enc.encoder_mut().write_timestamp(&t.queries, 2);
+            }
+        }
+        // Alive compaction runs after the step/sub-emitter updates and before trail geometry, so
+        // newly spawned particles are visible in the same frame and the compacted trail list
+        // matches the freshly built ribbon vertices.
+        enc.dispatch(
+            "cs_reset_draw_args_pass",
+            &self.reset_args_pipe,
+            self.pool.bind_group("pt_compact_bg"),
+            [1, 1, 1],
+        );
+        enc.dispatch(
+            "cs_compact_alive_pass",
+            &self.compact_pipe,
+            self.pool.bind_group("pt_compact_bg"),
+            [wg_p, 1, 1],
+        );
+        self.compaction.indirect_arg_reset_dispatches += 1;
+        self.compaction.alive_compaction_dispatches += 1;
+        self.last_particle_count = p_count;
+        self.last_sections = sections;
+        if timing_active {
+            if let Some(t) = &self.timers {
+                enc.encoder_mut().write_timestamp(&t.queries, 3);
+            }
+        }
         enc.dispatch(
             "cs_build_trail_geometry_pass",
             &self.trail_pipe,
             self.pool.bind_group("pt_trail_bg"),
             [wg_p, 1, 1],
         );
+        if timing_active {
+            if let Some(t) = &self.timers {
+                enc.encoder_mut().write_timestamp(&t.queries, 4);
+            }
+        }
 
         if readback {
             self.pool
@@ -1925,19 +2249,63 @@ impl AdvancedParticlesGpuRunner {
             self.residency.resident_steps += 1;
         }
 
+        // Resolve the hardware timestamps of this step (harness-only path; the frame path never
+        // enables `timed`). A zero tick means the backend did not record a usable timestamp.
+        let timings = if timing_active {
+            if let Some(t) = &self.timers {
+                let mut resolve_enc =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("gpu_particles_adv_timing_resolve"),
+                    });
+                resolve_enc.resolve_query_set(&t.queries, 0..5, &t.resolve, 0);
+                resolve_enc.copy_buffer_to_buffer(
+                    &t.resolve,
+                    0,
+                    &t.staging,
+                    0,
+                    5 * std::mem::size_of::<u64>() as u64,
+                );
+                queue.submit(Some(resolve_enc.finish()));
+                map_and_wait_read_buffers(device, &[&t.staging])?;
+                let mut ticks: Vec<u64> = Vec::with_capacity(5);
+                copy_mapped_pod_into(&t.staging, 5, &mut ticks)?;
+                if ticks.iter().all(|&tick| tick != 0) {
+                    let ns_per_tick = f64::from(queue.get_timestamp_period());
+                    let span_ms =
+                        |a: u64, b: u64| b.saturating_sub(a) as f64 * ns_per_tick / 1_000_000.0;
+                    Some(ParticleGpuStepTimings {
+                        particle_step_ms: span_ms(ticks[0], ticks[1]),
+                        sub_emitter_ms: span_ms(ticks[1], ticks[2]),
+                        alive_compaction_ms: span_ms(ticks[2], ticks[3]),
+                        trail_geometry_ms: span_ms(ticks[3], ticks[4]),
+                        total_ms: span_ms(ticks[0], ticks[4]),
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         if !readback {
-            return Ok(AdvancedParticleSimOutput {
-                particles: Vec::new(),
-                trail_ring: Vec::new(),
-                ribbon_vertices: Vec::new(),
-                queued_spawn_events: 0,
-                spawned_children: 0,
-                parent_collisions: 0,
-                parent_deaths: 0,
-                next_child_cursor: input.child_cursor,
-                dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                used_hardware_gpu: true,
-            });
+            return Ok((
+                AdvancedParticleSimOutput {
+                    particles: Vec::new(),
+                    trail_ring: Vec::new(),
+                    ribbon_vertices: Vec::new(),
+                    queued_spawn_events: 0,
+                    spawned_children: 0,
+                    parent_collisions: 0,
+                    parent_deaths: 0,
+                    next_child_cursor: input.child_cursor,
+                    dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    used_hardware_gpu: true,
+                },
+                timings,
+            ));
         }
 
         let (rb_p, rb_tr, rb_rib, rb_cnt) = (
@@ -1972,17 +2340,107 @@ impl AdvancedParticlesGpuRunner {
         copy_mapped_pod_into(rb_cnt, 1, &mut cnt_vec)?;
         let counters = cnt_vec[0];
 
-        Ok(AdvancedParticleSimOutput {
-            particles,
-            trail_ring,
-            ribbon_vertices,
-            queued_spawn_events: counters.queued_events,
-            spawned_children: counters.spawned_children,
-            parent_collisions: counters.parent_collisions,
-            parent_deaths: counters.parent_deaths,
-            next_child_cursor: input.child_cursor.wrapping_add(counters.spawned_children),
-            dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
-            used_hardware_gpu: true,
+        Ok((
+            AdvancedParticleSimOutput {
+                particles,
+                trail_ring,
+                ribbon_vertices,
+                queued_spawn_events: counters.queued_events,
+                spawned_children: counters.spawned_children,
+                parent_collisions: counters.parent_collisions,
+                parent_deaths: counters.parent_deaths,
+                next_child_cursor: input.child_cursor.wrapping_add(counters.spawned_children),
+                dispatch_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                used_hardware_gpu: true,
+            },
+            timings,
+        ))
+    }
+
+    /// Verification-only readback of the GPU compaction output: the two indirect-argument blocks
+    /// plus the compacted alive / trail-emitter index lists.
+    ///
+    /// This maps a staging buffer (harness-only); the unified frame path never calls it. The
+    /// values are the exact bytes the vertex shaders consume (`alive_indices[vid / 6]` etc.).
+    pub fn read_compaction_state(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<ParticleCompactionReadback, RenderHardwareError> {
+        if !self.has_dispatched {
+            return Err(RenderHardwareError::Execution(
+                "read_compaction_state: no particle dispatch has been recorded yet".into(),
+            ));
+        }
+        let p_count = self.last_particle_count.max(1);
+        let alive_bytes = (p_count * std::mem::size_of::<u32>()) as u64;
+        self.pool.ensure_readback(device, "pt_rb_args", 16);
+        self.pool.ensure_readback(device, "pt_rb_ribbon_args", 16);
+        self.pool
+            .ensure_readback(device, "pt_rb_alive", alive_bytes);
+        self.pool
+            .ensure_readback(device, "pt_rb_trail_alive", alive_bytes);
+        {
+            let mut enc = ComputeEncoderHelper::new(device, "gpu_particles_compact_readback");
+            enc.copy_buf(
+                self.pool.buffer("pt_args"),
+                self.pool.buffer("pt_rb_args"),
+                16,
+            );
+            enc.copy_buf(
+                self.pool.buffer("pt_ribbon_args"),
+                self.pool.buffer("pt_rb_ribbon_args"),
+                16,
+            );
+            enc.copy_buf(
+                self.pool.buffer("pt_alive"),
+                self.pool.buffer("pt_rb_alive"),
+                alive_bytes,
+            );
+            enc.copy_buf(
+                self.pool.buffer("pt_trail_alive"),
+                self.pool.buffer("pt_rb_trail_alive"),
+                alive_bytes,
+            );
+            enc.submit(queue);
+        }
+        map_and_wait_read_buffers(
+            device,
+            &[
+                self.pool.buffer("pt_rb_args"),
+                self.pool.buffer("pt_rb_ribbon_args"),
+                self.pool.buffer("pt_rb_alive"),
+                self.pool.buffer("pt_rb_trail_alive"),
+            ],
+        )?;
+
+        let mut billboard: Vec<u32> = Vec::with_capacity(4);
+        copy_mapped_pod_into(self.pool.buffer("pt_rb_args"), 4, &mut billboard)?;
+        let mut ribbon: Vec<u32> = Vec::with_capacity(4);
+        copy_mapped_pod_into(self.pool.buffer("pt_rb_ribbon_args"), 4, &mut ribbon)?;
+        let mut alive_all: Vec<u32> = Vec::with_capacity(p_count);
+        copy_mapped_pod_into(self.pool.buffer("pt_rb_alive"), p_count, &mut alive_all)?;
+        let mut trail_all: Vec<u32> = Vec::with_capacity(p_count);
+        copy_mapped_pod_into(
+            self.pool.buffer("pt_rb_trail_alive"),
+            p_count,
+            &mut trail_all,
+        )?;
+
+        let sections = self.last_sections.max(1);
+        let alive_slots = (billboard[0] / 6).min(p_count as u32) as usize;
+        let trail_stride = sections.saturating_mul(6).max(1);
+        let trail_slots = (ribbon[0] / trail_stride).min(p_count as u32) as usize;
+        alive_all.truncate(alive_slots);
+        trail_all.truncate(trail_slots);
+        self.compaction.compaction_readbacks += 1;
+        Ok(ParticleCompactionReadback {
+            billboard_args: [billboard[0], billboard[1], billboard[2], billboard[3]],
+            ribbon_args: [ribbon[0], ribbon[1], ribbon[2], ribbon[3]],
+            alive_indices: alive_all,
+            trail_indices: trail_all,
+            particle_slots: p_count as u32,
+            sections,
         })
     }
 }
@@ -2000,6 +2458,93 @@ pub fn step_advanced_particles_gpu(
     };
     AdvancedParticlesGpuRunner::new(device, None).run_with_readback(device, queue, input)
 }
+
+/// WGSL alive compaction + GPU-side indirect draw argument generation.
+///
+/// `cs_reset_draw_args` is a single-invocation pass that zeroes the atomic vertex counters and
+/// sets `instance_count = 1` **on the GPU** (no CPU upload). `cs_compact_alive` then scans the
+/// freshly stepped particle array: every alive slot index is appended to `alive_indices` and
+/// atomically adds 6 to the billboard `vertex_count`; every alive trail emitter is appended to
+/// `trail_indices` and adds `sections * 6` to the ribbon `vertex_count`. The unified renderer
+/// consumes the two `DrawArgs` blocks with `draw_indirect`, so neither the vertex count nor the
+/// alive set is computed on the CPU and dead particles are never submitted as vertices.
+pub const GPU_PARTICLES_COMPACT_WGSL: &str = r#"
+struct ParticleSimUniforms {
+    gravity_and_dt: vec4<f32>,
+    camera_and_damping: vec4<f32>,
+    counts: vec4<u32>,
+    trail_and_sub: vec4<u32>,
+    pool_and_frame: vec4<u32>,
+    sub_params: vec4<f32>,
+    sub_color_and_ribbon: vec4<f32>,
+};
+
+struct AdvancedGpuParticle {
+    pos_age: vec4<f32>,
+    vel_life: vec4<f32>,
+    color_size: vec4<f32>,
+    state_meta: vec4<u32>,
+};
+
+// Same 16-byte layout as the non-indexed `draw_indirect` argument block
+// `[vertex_count, instance_count, first_vertex, first_instance]`.
+struct DrawArgs {
+    vertex_count: atomic<u32>,
+    instance_count: atomic<u32>,
+    first_vertex: atomic<u32>,
+    first_instance: atomic<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: ParticleSimUniforms;
+@group(0) @binding(1) var<storage, read> particles: array<AdvancedGpuParticle>;
+@group(0) @binding(2) var<storage, read_write> alive_indices: array<u32>;
+@group(0) @binding(3) var<storage, read_write> trail_indices: array<u32>;
+@group(0) @binding(4) var<storage, read_write> billboard_args: DrawArgs;
+@group(0) @binding(5) var<storage, read_write> ribbon_args: DrawArgs;
+
+const FLAG_ALIVE: u32 = 1u;
+const FLAG_EMIT_TRAIL: u32 = 8u;
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_reset_draw_args(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x != 0u {
+        return;
+    }
+    atomicStore(&billboard_args.vertex_count, 0u);
+    atomicStore(&billboard_args.instance_count, 1u);
+    atomicStore(&billboard_args.first_vertex, 0u);
+    atomicStore(&billboard_args.first_instance, 0u);
+    atomicStore(&ribbon_args.vertex_count, 0u);
+    atomicStore(&ribbon_args.instance_count, 1u);
+    atomicStore(&ribbon_args.first_vertex, 0u);
+    atomicStore(&ribbon_args.first_instance, 0u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_compact_alive(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let pi = gid.x;
+    if pi >= u.counts.x {
+        return;
+    }
+    let p = particles[pi];
+    let alive = (p.state_meta.x & FLAG_ALIVE) != 0u
+        && p.vel_life.w > 0.0
+        && p.pos_age.w < p.vel_life.w;
+    if !alive {
+        return;
+    }
+    // Atomic slot order is scheduling order (the set and count are exact). Additive particle
+    // blending is order-independent, and the count/args are always consistent with the list.
+    let slot = atomicAdd(&billboard_args.vertex_count, 6u) / 6u;
+    alive_indices[slot] = pi;
+    if (p.state_meta.x & FLAG_EMIT_TRAIL) != 0u {
+        let sections = max(u.trail_and_sub.y, 1u);
+        let stride = sections * 6u;
+        let trail_slot = atomicAdd(&ribbon_args.vertex_count, stride) / stride;
+        trail_indices[trail_slot] = pi;
+    }
+}
+"#;
 
 /// 2-pass WGSL compute shader for attractors, SDF/heightfield colliders,
 /// and atomic sub-emitter spawn rings (`<= 8` storage buffers per stage).
@@ -3036,14 +3581,8 @@ mod tests {
             cpu_in.trail_ring = cpu_out.trail_ring.clone();
             cpu_in.child_cursor = cpu_out.next_child_cursor;
         }
-        assert!(
-            max_pos_err < 1e-3,
-            "8-step CPU/GPU pos err {max_pos_err}"
-        );
-        assert!(
-            max_vel_err < 1e-2,
-            "8-step CPU/GPU vel err {max_vel_err}"
-        );
+        assert!(max_pos_err < 1e-3, "8-step CPU/GPU pos err {max_pos_err}");
+        assert!(max_vel_err < 1e-2, "8-step CPU/GPU vel err {max_vel_err}");
 
         // Second fresh runner: identical per-step particle state.
         let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
@@ -3056,9 +3595,16 @@ mod tests {
 
         // Stateless oracle re-uploads from `input.particles` and restarts from the seed.
         let mut legacy = AdvancedParticlesGpuRunner::new(device, None);
-        let l1 = legacy.run_with_readback(device, queue, &sim).expect("oracle 1");
-        let l2 = legacy.run_with_readback(device, queue, &sim).expect("oracle 2");
-        assert_eq!(l1.particles, l2.particles, "stateless oracle restarts from input");
+        let l1 = legacy
+            .run_with_readback(device, queue, &sim)
+            .expect("oracle 1");
+        let l2 = legacy
+            .run_with_readback(device, queue, &sim)
+            .expect("oracle 2");
+        assert_eq!(
+            l1.particles, l2.particles,
+            "stateless oracle restarts from input"
+        );
         assert_eq!(
             l1.particles, gpu_steps[0].particles,
             "resident first step == stateless oracle step from the same seed"
@@ -3069,9 +3615,131 @@ mod tests {
         let mut sub = sim.clone();
         sub.sub_emitter = Some(SubEmitterConfig::default());
         assert!(
-            runner.step_resident_with_readback(device, queue, &sub).is_err(),
+            runner
+                .step_resident_with_readback(device, queue, &sub)
+                .is_err(),
             "step_resident rejects sub-emitters"
         );
+    }
+
+    #[test]
+    fn gpu_runner_alive_compaction_indirect_args_match_index_lists() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 64 slots: 16 dead slots, 16 flag-cleared, 16 age-expired, 16 alive (6 of which emit
+        // trails). Only the last group may appear in the compacted list / indirect args.
+        let mut particles = Vec::with_capacity(64);
+        for i in 0..64u32 {
+            let mut p = AdvancedGpuParticle::new(
+                Vec3::new(i as f32 * 0.01, 1.0, 0.0),
+                Vec3::ZERO,
+                1.0,
+                [1.0, 0.5, 0.2],
+                0.05,
+                100 + i,
+                i % 3 == 0,
+            );
+            match i % 4 {
+                0 => p = AdvancedGpuParticle::dead(),
+                1 => p.state_meta[0] &= !PARTICLE_FLAG_ALIVE,
+                2 => p.pos_age[3] = 2.0,
+                _ => {}
+            }
+            particles.push(p);
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 4);
+        sim.dt = 0.0;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.ribbon_mesh.sections = 2;
+        sim.resident_state = true;
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let out = runner
+            .step_resident_with_readback(device, queue, &sim)
+            .expect("resident compaction step");
+        let r = runner
+            .read_compaction_state(device, queue)
+            .expect("compaction readback");
+
+        let expected_alive: Vec<u32> = out
+            .particles
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_alive())
+            .map(|(i, _)| i as u32)
+            .collect();
+        let mut alive_sorted = r.alive_indices.clone();
+        alive_sorted.sort_unstable();
+        assert_eq!(alive_sorted, expected_alive, "compacted alive set");
+        assert_eq!(r.alive_count(), 16);
+        assert_eq!(r.alive_indices.len(), 16);
+        assert_eq!(r.billboard_args, [16 * 6, 1, 0, 0]);
+        assert!(r.args_consistent());
+        assert_eq!(r.sections, 2);
+        assert_eq!(r.particle_slots, 64);
+
+        let expected_trail: Vec<u32> = out
+            .particles
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_alive() && (p.state_meta[0] & PARTICLE_FLAG_EMIT_TRAIL) != 0)
+            .map(|(i, _)| i as u32)
+            .collect();
+        let mut trail_sorted = r.trail_indices.clone();
+        trail_sorted.sort_unstable();
+        assert_eq!(trail_sorted, expected_trail, "compacted trail-emitter set");
+        assert_eq!(r.ribbon_args, [r.trail_count() * 2 * 6, 1, 0, 0]);
+
+        let cm = runner.compaction_metrics();
+        assert_eq!(cm.alive_compaction_dispatches, 1);
+        assert_eq!(cm.indirect_arg_reset_dispatches, 1);
+        assert_eq!(cm.indirect_arg_cpu_uploads, 0);
+        assert_eq!(cm.compaction_readbacks, 1);
+
+        // The count evolves on the GPU: short-lived particles expire on the second step.
+        let mut evolving = sim.clone();
+        evolving.dt = 1.0 / 60.0;
+        for (i, p) in evolving.particles.iter_mut().enumerate() {
+            if i % 4 == 3 {
+                p.vel_life[3] = 0.02;
+            }
+        }
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        runner_b
+            .step_resident_with_readback(device, queue, &evolving)
+            .expect("evolving step 1");
+        let r0 = runner_b
+            .read_compaction_state(device, queue)
+            .expect("evolving readback 1");
+        runner_b
+            .step_resident_with_readback(device, queue, &evolving)
+            .expect("evolving step 2");
+        let r1 = runner_b
+            .read_compaction_state(device, queue)
+            .expect("evolving readback 2");
+        assert_eq!(r0.alive_count(), 16);
+        assert_eq!(r1.alive_count(), 0, "short lifetimes expire on the GPU");
+        assert_eq!(r1.billboard_args, [0, 1, 0, 0]);
+        assert_eq!(r1.ribbon_args, [0, 1, 0, 0]);
+        assert!(r1.alive_indices.is_empty() && r1.trail_indices.is_empty());
+        assert!(r1.args_consistent());
+
+        // Stateless oracle remains intact and now also compacts.
+        let mut legacy = AdvancedParticlesGpuRunner::new(device, None);
+        let legacy_out = legacy
+            .run_with_readback(device, queue, &sim)
+            .expect("stateless oracle");
+        assert_eq!(legacy_out.particles, out.particles);
+        let lr = legacy
+            .read_compaction_state(device, queue)
+            .expect("oracle compaction readback");
+        assert_eq!(lr.billboard_args, r.billboard_args);
+        assert_eq!(lr.trail_indices, r.trail_indices);
+        assert_eq!(legacy.residency_metrics().particle_state_uploads, 1);
     }
 }
 

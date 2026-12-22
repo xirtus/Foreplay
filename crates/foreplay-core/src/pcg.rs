@@ -179,10 +179,10 @@ impl CatmullRomSpline3D {
         let clamped_dist = distance.clamp(0.0, self.total_length);
 
         // Binary search in cumulative arc lengths
-        let idx = match self
-            .arc_lengths
-            .binary_search_by(|val| val.partial_cmp(&clamped_dist).unwrap_or(std::cmp::Ordering::Equal))
-        {
+        let idx = match self.arc_lengths.binary_search_by(|val| {
+            val.partial_cmp(&clamped_dist)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
             Ok(exact) => exact,
             Err(next) => next.saturating_sub(1),
         };
@@ -202,7 +202,10 @@ impl CatmullRomSpline3D {
         let step_size = 1.0 / self.subdivisions_per_segment as f32;
         let u = (step_within_seg as f32 * step_size) + (sub_t * step_size);
 
-        (seg_idx.min(self.segment_count().saturating_sub(1)), u.clamp(0.0, 1.0))
+        (
+            seg_idx.min(self.segment_count().saturating_sub(1)),
+            u.clamp(0.0, 1.0),
+        )
     }
 
     /// Samples the 3D position along the spline at world-unit distance `distance`.
@@ -368,7 +371,8 @@ impl PcgSplineExtruder {
             for (p_idx, &[px, py]) in profile_pts.iter().enumerate() {
                 // Transform 2D profile offset onto 3D frame (px -> binormal, py -> normal)
                 let world_pos = frame.position + (frame.binormal * px) + (frame.normal * py);
-                let local_normal = ((frame.binormal * px) + (frame.normal * py)).normalize_or_zero();
+                let local_normal =
+                    ((frame.binormal * px) + (frame.normal * py)).normalize_or_zero();
 
                 positions.push(world_pos);
                 normals.push(if local_normal.length_squared() > 1e-4 {
@@ -471,7 +475,11 @@ struct PcgRng {
 impl PcgRng {
     const fn new(seed: u64) -> Self {
         Self {
-            state: if seed == 0 { 0xdead_beef_cafe_babe } else { seed },
+            state: if seed == 0 {
+                0xdead_beef_cafe_babe
+            } else {
+                seed
+            },
         }
     }
 

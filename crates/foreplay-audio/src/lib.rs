@@ -19,8 +19,8 @@ pub use acoustic_raytrace::{
     AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
 };
 pub use codecs::{
-    decode_audio_bytes, decode_raw_pcm_i16, encode_pcm_wav_i16, resample_interleaved_stereo,
-    resample_interleaved_stereo_with_quality, AudioCodecError, DecodedAudioAsset, ResampleQuality,
+    AudioCodecError, DecodedAudioAsset, ResampleQuality, decode_audio_bytes, decode_raw_pcm_i16,
+    encode_pcm_wav_i16, resample_interleaved_stereo, resample_interleaved_stereo_with_quality,
 };
 pub use effects::{
     AudioEffect, AudioEffectAmplify, AudioEffectBandPassFilter, AudioEffectCapture,
@@ -42,10 +42,10 @@ pub use imuse::{
     StemRole, StingerClip, StingerQuantize, TransitionQuantize,
 };
 pub use interactive::{
-    AudioStreamInteractive, AudioStreamSynchronized, AutoAdvanceMode, ClipSelector,
-    FadeCurveShape, FadeMode, InteractiveClip, InteractiveClipSource, InteractiveMusicError,
-    InteractiveMusicEvent, MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode,
-    SynchronizedStem, TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
+    AudioStreamInteractive, AudioStreamSynchronized, AutoAdvanceMode, ClipSelector, FadeCurveShape,
+    FadeMode, InteractiveClip, InteractiveClipSource, InteractiveMusicError, InteractiveMusicEvent,
+    MAX_INTERACTIVE_CLIPS, MAX_SYNCHRONIZED_STREAMS, SyncLengthMode, SynchronizedStem,
+    TransitionFromTime, TransitionRule, TransitionSchedule, TransitionToTime,
 };
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
@@ -179,10 +179,22 @@ impl AudioServer {
     #[must_use]
     pub fn new() -> Self {
         let mut buses = BTreeMap::new();
-        buses.insert(AudioBusKind::Master, AudioBus::new(AudioBusKind::Master, None));
-        buses.insert(AudioBusKind::Music, AudioBus::new(AudioBusKind::Music, Some(AudioBusKind::Master)));
-        buses.insert(AudioBusKind::Sfx, AudioBus::new(AudioBusKind::Sfx, Some(AudioBusKind::Master)));
-        buses.insert(AudioBusKind::Voice, AudioBus::new(AudioBusKind::Voice, Some(AudioBusKind::Master)));
+        buses.insert(
+            AudioBusKind::Master,
+            AudioBus::new(AudioBusKind::Master, None),
+        );
+        buses.insert(
+            AudioBusKind::Music,
+            AudioBus::new(AudioBusKind::Music, Some(AudioBusKind::Master)),
+        );
+        buses.insert(
+            AudioBusKind::Sfx,
+            AudioBus::new(AudioBusKind::Sfx, Some(AudioBusKind::Master)),
+        );
+        buses.insert(
+            AudioBusKind::Voice,
+            AudioBus::new(AudioBusKind::Voice, Some(AudioBusKind::Master)),
+        );
 
         let mut bus_effects = BTreeMap::new();
         bus_effects.insert(AudioBusKind::Master, Vec::new());
@@ -265,7 +277,11 @@ impl AudioServer {
     }
 
     /// Process audio frames through bus DSP effects, apply gain, and calculate real-time stereo VU meter.
-    pub fn process_bus_frames(&mut self, kind: AudioBusKind, frames: &mut [[f32; 2]]) -> BusVuMeter {
+    pub fn process_bus_frames(
+        &mut self,
+        kind: AudioBusKind,
+        frames: &mut [[f32; 2]],
+    ) -> BusVuMeter {
         let gain = self.effective_bus_gain(kind);
         let (max_l, max_r, rms_l, rms_r) = run_bus_chain(
             self.bus_effects.get_mut(&kind).map(Vec::as_mut_slice),
@@ -358,7 +374,12 @@ impl AudioServer {
         }
 
         // Blend Area3D acoustic reverb zone bus sends onto the pre-Master spatial sum in one zero-alloc pass
-        reverb_zones.process_block(listener.position, dt_frame, &self.mix_scratch[0], out_master);
+        reverb_zones.process_block(
+            listener.position,
+            dt_frame,
+            &self.mix_scratch[0],
+            out_master,
+        );
 
         // Apply Master bus DSP effects, master gain/mute, and VU metering
         let master_vu = self.process_bus_frames(AudioBusKind::Master, out_master);
@@ -519,19 +540,25 @@ impl CodecRegistry {
     /// Create an empty codec registry.
     #[must_use]
     pub fn new() -> Self {
-        Self { decoders: Vec::new() }
+        Self {
+            decoders: Vec::new(),
+        }
     }
 
     /// Register a stream decoder.
     pub fn register_decoder(&mut self, decoder: Box<dyn AudioStreamDecoder>) {
-        self.decoders.retain(|d| d.format_name() != decoder.format_name());
+        self.decoders
+            .retain(|d| d.format_name() != decoder.format_name());
         self.decoders.push(decoder);
     }
 
     /// Find a registered decoder by format name (e.g. "WAV_PCM", "XMA2").
     #[must_use]
     pub fn get_decoder(&self, format_name: &str) -> Option<&dyn AudioStreamDecoder> {
-        self.decoders.iter().find(|d| d.format_name() == format_name).map(AsRef::as_ref)
+        self.decoders
+            .iter()
+            .find(|d| d.format_name() == format_name)
+            .map(AsRef::as_ref)
     }
 
     /// List all registered codec format names.
@@ -562,7 +589,10 @@ impl fmt::Display for WavParseError {
             Self::InvalidWaveFormat => write!(f, "Missing WAVE format identifier"),
             Self::MissingFmtChunk => write!(f, "Missing required 'fmt ' chunk in WAV file"),
             Self::MissingDataChunk => write!(f, "Missing required 'data' chunk in WAV file"),
-            Self::UnsupportedAudioFormat(code) => write!(f, "Unsupported WAV audio format code: {code} (expected 1 for PCM or 3 for IEEE float)"),
+            Self::UnsupportedAudioFormat(code) => write!(
+                f,
+                "Unsupported WAV audio format code: {code} (expected 1 for PCM or 3 for IEEE float)"
+            ),
             Self::InvalidChannelCount(ch) => write!(f, "Invalid channel count: {ch}"),
             Self::InvalidSampleRate(rate) => write!(f, "Invalid sample rate: {rate}"),
         }
@@ -642,10 +672,19 @@ impl WavHeader {
                     bytes[data_start + 10],
                     bytes[data_start + 11],
                 ]);
-                let block_align = u16::from_le_bytes([bytes[data_start + 12], bytes[data_start + 13]]);
-                let bits_per_sample = u16::from_le_bytes([bytes[data_start + 14], bytes[data_start + 15]]);
+                let block_align =
+                    u16::from_le_bytes([bytes[data_start + 12], bytes[data_start + 13]]);
+                let bits_per_sample =
+                    u16::from_le_bytes([bytes[data_start + 14], bytes[data_start + 15]]);
 
-                fmt_info = Some((audio_format, channels, sample_rate, byte_rate, block_align, bits_per_sample));
+                fmt_info = Some((
+                    audio_format,
+                    channels,
+                    sample_rate,
+                    byte_rate,
+                    block_align,
+                    bits_per_sample,
+                ));
             } else if chunk_id == b"data" {
                 let actual_size = chunk_size.min(bytes.len().saturating_sub(data_start));
                 data_info = Some((data_start, actual_size));
@@ -712,7 +751,12 @@ pub struct XmaStreamAdapter {
 impl XmaStreamAdapter {
     /// Create an XMA2 stream adapter descriptor.
     #[must_use]
-    pub const fn new(channels: u16, sample_rate: u32, block_size_bytes: u32, packet_count: u32) -> Self {
+    pub const fn new(
+        channels: u16,
+        sample_rate: u32,
+        block_size_bytes: u32,
+        packet_count: u32,
+    ) -> Self {
         Self {
             channels,
             sample_rate,
@@ -792,11 +836,11 @@ mod tests {
         // fmt chunk
         wav.extend_from_slice(b"fmt ");
         wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
-        wav.extend_from_slice(&1u16.to_le_bytes());  // PCM format
-        wav.extend_from_slice(&2u16.to_le_bytes());  // 2 channels
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+        wav.extend_from_slice(&2u16.to_le_bytes()); // 2 channels
         wav.extend_from_slice(&44100u32.to_le_bytes()); // Sample rate
         wav.extend_from_slice(&(44100u32 * 4).to_le_bytes()); // Byte rate
-        wav.extend_from_slice(&4u16.to_le_bytes());  // Block align
+        wav.extend_from_slice(&4u16.to_le_bytes()); // Block align
         wav.extend_from_slice(&16u16.to_le_bytes()); // Bits per sample
 
         // data chunk
@@ -863,14 +907,32 @@ mod tests {
         let capture = AudioEffectCapture::new(0.25, 48_000.0);
         let capture_reader = capture.ring_buffer();
 
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectHighPassFilter::new(40.0)));
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectCompressor::new(-10.0, 3.0)));
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectStereoEnhance::new(1.2, 4.0, 0.2)));
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectDelay::new(1.0, 120.0)));
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectHighPassFilter::new(40.0)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectCompressor::new(-10.0, 3.0)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectStereoEnhance::new(1.2, 4.0, 0.2)),
+        );
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectDelay::new(1.0, 120.0)),
+        );
         server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectAmplify::new(1.5)));
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectSpectrumAnalyzer::default()));
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectSpectrumAnalyzer::default()),
+        );
         server.add_bus_effect(AudioBusKind::Master, Box::new(capture));
-        server.add_bus_effect(AudioBusKind::Master, Box::new(AudioEffectLimiter::new(-0.5)));
+        server.add_bus_effect(
+            AudioBusKind::Master,
+            Box::new(AudioEffectLimiter::new(-0.5)),
+        );
 
         let mut frames: Vec<[f32; 2]> = (0..512)
             .map(|i| {
@@ -917,7 +979,9 @@ mod tests {
 
         // Spatial scene mixing: 3D emitter with Doppler + binaural ITD + Area3D reverb zone + Master limiter
         let mut mix_server = AudioServer::new();
-        assert!(mix_server.add_bus_effect_by_class_name(AudioBusKind::Master, "AudioEffectLimiter"));
+        assert!(
+            mix_server.add_bus_effect_by_class_name(AudioBusKind::Master, "AudioEffectLimiter")
+        );
 
         let listener = AudioListener3D::default();
         let mut sfx_player = AudioStreamPlayer3D::new();
@@ -928,14 +992,8 @@ mod tests {
         let mut zones = AcousticReverbZoneBlender::new(48_000.0);
         zones.smoothing_time_secs = 0.0;
         zones.add_zone(
-            AcousticReverbZone::sphere(
-                "Arena",
-                "ReverbArena",
-                bevy_math::Vec3::ZERO,
-                10.0,
-                2.0,
-            )
-            .with_reverb_params(1, 0.5, 0.8, 0.4),
+            AcousticReverbZone::sphere("Arena", "ReverbArena", bevy_math::Vec3::ZERO, 10.0, 2.0)
+                .with_reverb_params(1, 0.5, 0.8, 0.4),
         );
 
         let sfx_input: Vec<[f32; 2]> = (0..1024)
@@ -960,10 +1018,17 @@ mod tests {
         );
 
         assert_eq!(report.frames_mixed, 1024);
-        assert_eq!(report.reverb_state.primary_bus.as_deref(), Some("ReverbArena"));
+        assert_eq!(
+            report.reverb_state.primary_bus.as_deref(),
+            Some("ReverbArena")
+        );
         assert!(report.master_vu.peak_left_db <= 0.0 && report.master_vu.peak_right_db <= 0.0);
         assert!(report.master_vu.rms_right_db > report.master_vu.rms_left_db);
-        assert!(out_master.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+        assert!(
+            out_master
+                .iter()
+                .all(|f| f[0].is_finite() && f[1].is_finite())
+        );
 
         // Steady-state zero-reallocation proof over 32 consecutive blocks
         let scratch_ptrs: [(*const [f32; 2], usize); 4] = std::array::from_fn(|i| {

@@ -303,11 +303,41 @@ impl FernbankRaingameMode {
 
         // 2. 5 Enterable 1950s Greek Venues + Exterior Stone Stairs + Rooftop Radio Relays.
         let venue_specs: &[(&str, f32, f32, f32, [f32; 3])] = &[
-            ("Kafeneio Mariposa", ox + 22.0, oz + 44.0, 0.15, [0.93, 0.88, 0.78]),
-            ("Radio Atelier", ox - 28.0, oz + 46.0, -0.10, [0.86, 0.72, 0.56]),
-            ("Photo Studio Helios", ox + 4.0, oz - 18.0, 0.05, [0.89, 0.85, 0.76]),
-            ("Harbor Taverna", ox + 66.0, oz + 28.0, -0.55, [0.78, 0.52, 0.40]),
-            ("Agora Archive", ox - 44.0, oz - 24.0, 0.40, [0.92, 0.90, 0.84]),
+            (
+                "Kafeneio Mariposa",
+                ox + 22.0,
+                oz + 44.0,
+                0.15,
+                [0.93, 0.88, 0.78],
+            ),
+            (
+                "Radio Atelier",
+                ox - 28.0,
+                oz + 46.0,
+                -0.10,
+                [0.86, 0.72, 0.56],
+            ),
+            (
+                "Photo Studio Helios",
+                ox + 4.0,
+                oz - 18.0,
+                0.05,
+                [0.89, 0.85, 0.76],
+            ),
+            (
+                "Harbor Taverna",
+                ox + 66.0,
+                oz + 28.0,
+                -0.55,
+                [0.78, 0.52, 0.40],
+            ),
+            (
+                "Agora Archive",
+                ox - 44.0,
+                oz - 24.0,
+                0.40,
+                [0.92, 0.90, 0.84],
+            ),
         ];
 
         let mut buildings = Vec::new();
@@ -341,14 +371,70 @@ impl FernbankRaingameMode {
 
         // Additional 1950s Greek Old Town houses & minimal hilltop Doric colonnade.
         let extra_lots: &[(f32, f32, f32, f32, f32, [f32; 3], bool)] = &[
-            (ox - 64.0, oz + 44.0, 5.2, 4.8, 5.0, [0.94, 0.91, 0.84], false),
-            (ox - 54.0, oz + 8.0, 5.5, 4.6, 6.2, [0.87, 0.78, 0.64], false),
-            (ox + 38.0, oz + 10.0, 5.4, 4.4, 5.4, [0.92, 0.86, 0.75], false),
-            (ox + 56.0, oz - 16.0, 5.0, 4.6, 5.8, [0.84, 0.66, 0.52], false),
-            (ox - 18.0, oz - 44.0, 5.6, 4.4, 5.2, [0.95, 0.92, 0.86], false),
-            (ox + 16.0, oz - 48.0, 5.2, 4.4, 5.2, [0.88, 0.82, 0.72], false),
+            (
+                ox - 64.0,
+                oz + 44.0,
+                5.2,
+                4.8,
+                5.0,
+                [0.94, 0.91, 0.84],
+                false,
+            ),
+            (
+                ox - 54.0,
+                oz + 8.0,
+                5.5,
+                4.6,
+                6.2,
+                [0.87, 0.78, 0.64],
+                false,
+            ),
+            (
+                ox + 38.0,
+                oz + 10.0,
+                5.4,
+                4.4,
+                5.4,
+                [0.92, 0.86, 0.75],
+                false,
+            ),
+            (
+                ox + 56.0,
+                oz - 16.0,
+                5.0,
+                4.6,
+                5.8,
+                [0.84, 0.66, 0.52],
+                false,
+            ),
+            (
+                ox - 18.0,
+                oz - 44.0,
+                5.6,
+                4.4,
+                5.2,
+                [0.95, 0.92, 0.86],
+                false,
+            ),
+            (
+                ox + 16.0,
+                oz - 48.0,
+                5.2,
+                4.4,
+                5.2,
+                [0.88, 0.82, 0.72],
+                false,
+            ),
             // Minimal Athenaion inspiration: weathered limestone Doric colonnade on the upper ridge.
-            (ox + 36.0, oz - 92.0, 10.5, 6.5, 6.4, [0.86, 0.83, 0.77], true),
+            (
+                ox + 36.0,
+                oz - 92.0,
+                10.5,
+                6.5,
+                6.4,
+                [0.86, 0.83, 0.77],
+                true,
+            ),
         ];
         for &(bx, bz, hw, hd, h, wall_color, is_ruin) in extra_lots {
             let y = Self::island_ground_height(bx, bz);
@@ -451,7 +537,9 @@ impl FernbankRaingameMode {
             vfx_queue: Vec::new(),
             field_camera_open: false,
             casebook_open: false,
-            last_status_banner: "Aegean Harbor — Press [F] to drive, [G] weather, [H] flag car, [E] tune relay".into(),
+            last_status_banner:
+                "Aegean Harbor — Press [F] to drive, [G] weather, [H] flag car, [E] tune relay"
+                    .into(),
             static_meshes: Vec::new(),
         };
         mode.rebuild_static_meshes();
@@ -590,7 +678,8 @@ impl FernbankRaingameMode {
         }
         if let Some((idx, _)) = best {
             self.traffic[idx].flagged_timer_s = 24.0;
-            self.last_status_banner = "Flagged down island car — press [F] to take the wheel!".into();
+            self.last_status_banner =
+                "Flagged down island car — press [F] to take the wheel!".into();
         }
         best.map(|(i, _)| i)
     }
@@ -630,7 +719,8 @@ impl FernbankRaingameMode {
             }
             let d_door = (v.door_pos[0] - player_pos[0]).hypot(v.door_pos[2] - player_pos[2]);
             if d_door <= 4.0 {
-                self.last_status_banner = format!("{} — Climb exterior stone stairs to the roof", v.name);
+                self.last_status_banner =
+                    format!("{} — Climb exterior stone stairs to the roof", v.name);
                 return Some(v.name);
             }
         }
@@ -761,7 +851,11 @@ impl FernbankRaingameMode {
                 let h1 = hash2((self.time_s * 120.0) as i32 + i as i32, 11, 31) - 0.5;
                 let h2 = hash2((self.time_s * 120.0) as i32, i as i32 + 29, 47) - 0.5;
                 self.vfx_queue.push(RaingameVfxEvent {
-                    position: [player_pos[0] + h1 * 26.0, player_pos[1] + 9.0, player_pos[2] + h2 * 26.0],
+                    position: [
+                        player_pos[0] + h1 * 26.0,
+                        player_pos[1] + 9.0,
+                        player_pos[2] + h2 * 26.0,
+                    ],
                     velocity: [-1.4, -18.0, 0.8],
                     color: [0.75, 0.88, 1.05],
                     lifetime_s: 0.28,
@@ -804,7 +898,11 @@ impl FernbankRaingameMode {
                 p.yaw_rad,
                 c,
                 0.55,
-                if p.kind == IslandPropKind::WroughtStreetLamp { 0.75 } else { 0.05 },
+                if p.kind == IslandPropKind::WroughtStreetLamp {
+                    0.75
+                } else {
+                    0.05
+                },
             );
         }
         for s in &self.shards {
@@ -882,7 +980,9 @@ impl FernbankRaingameMode {
                 let h_x = Self::island_ground_height(x + 1.0, z) - y;
                 let h_z = Self::island_ground_height(x, z + 1.0) - y;
                 let norm = v3_norm([-h_x, 1.0, -h_z]);
-                let is_road = self.nearest_street_info(x, z).is_some_and(|(_, _, r)| r <= 1.1);
+                let is_road = self
+                    .nearest_street_info(x, z)
+                    .is_some_and(|(_, _, r)| r <= 1.1);
                 let col = if is_road {
                     [0.24, 0.24, 0.26]
                 } else {
@@ -927,7 +1027,11 @@ impl FernbankRaingameMode {
                 let y = Self::island_ground_height(cx, cz) + 0.08;
                 for side in [-1.0_f32, 1.0_f32] {
                     ground_v.push(SportPropVertex {
-                        position: [cx + nx * seg.half_width_m * side, y, cz + nz * seg.half_width_m * side],
+                        position: [
+                            cx + nx * seg.half_width_m * side,
+                            y,
+                            cz + nz * seg.half_width_m * side,
+                        ],
                         normal: [0.0, 1.0, 0.0],
                         uv: [t * 4.0, side * 0.5 + 0.5],
                         color: [road_col[0], road_col[1], road_col[2], 1.0],
@@ -986,7 +1090,11 @@ impl FernbankRaingameMode {
                 push_box_mesh(
                     &mut bldg_v,
                     &mut bldg_i,
-                    [b.center[0], b.center[1] + b.half_extents[1] + 0.35, b.center[2]],
+                    [
+                        b.center[0],
+                        b.center[1] + b.half_extents[1] + 0.35,
+                        b.center[2],
+                    ],
                     [b.half_extents[0] + 0.35, 0.35, b.half_extents[2] + 0.35],
                     b.yaw_rad,
                     b.roof_color,
@@ -1212,16 +1320,63 @@ fn push_box_mesh(
             center[2] - lx * sy + lz * cy,
         ]
     };
-    let nf = |nx: f32, ny: f32, nz: f32| -> [f32; 3] {
-        [nx * cy + nz * sy, ny, -nx * sy + nz * cy]
-    };
+    let nf =
+        |nx: f32, ny: f32, nz: f32| -> [f32; 3] { [nx * cy + nz * sy, ny, -nx * sy + nz * cy] };
     let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
-        ([0.0, 1.0, 0.0], [[-half[0], half[1], -half[2]], [half[0], half[1], -half[2]], [half[0], half[1], half[2]], [-half[0], half[1], half[2]]]),
-        ([0.0, -1.0, 0.0], [[-half[0], -half[1], half[2]], [half[0], -half[1], half[2]], [half[0], -half[1], -half[2]], [-half[0], -half[1], -half[2]]]),
-        ([0.0, 0.0, 1.0], [[-half[0], -half[1], half[2]], [-half[0], half[1], half[2]], [half[0], half[1], half[2]], [half[0], -half[1], half[2]]]),
-        ([0.0, 0.0, -1.0], [[half[0], -half[1], -half[2]], [half[0], half[1], -half[2]], [-half[0], half[1], -half[2]], [-half[0], -half[1], -half[2]]]),
-        ([1.0, 0.0, 0.0], [[half[0], -half[1], half[2]], [half[0], half[1], half[2]], [half[0], half[1], -half[2]], [half[0], -half[1], -half[2]]]),
-        ([-1.0, 0.0, 0.0], [[-half[0], -half[1], -half[2]], [-half[0], half[1], -half[2]], [-half[0], half[1], half[2]], [-half[0], -half[1], half[2]]]),
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [-half[0], half[1], -half[2]],
+                [half[0], half[1], -half[2]],
+                [half[0], half[1], half[2]],
+                [-half[0], half[1], half[2]],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [-half[0], -half[1], half[2]],
+                [half[0], -half[1], half[2]],
+                [half[0], -half[1], -half[2]],
+                [-half[0], -half[1], -half[2]],
+            ],
+        ),
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [-half[0], -half[1], half[2]],
+                [-half[0], half[1], half[2]],
+                [half[0], half[1], half[2]],
+                [half[0], -half[1], half[2]],
+            ],
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [half[0], -half[1], -half[2]],
+                [half[0], half[1], -half[2]],
+                [-half[0], half[1], -half[2]],
+                [-half[0], -half[1], -half[2]],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [half[0], -half[1], half[2]],
+                [half[0], half[1], half[2]],
+                [half[0], half[1], -half[2]],
+                [half[0], -half[1], -half[2]],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [-half[0], -half[1], -half[2]],
+                [-half[0], half[1], -half[2]],
+                [-half[0], half[1], half[2]],
+                [-half[0], -half[1], half[2]],
+            ],
+        ),
     ];
     for (n, corners) in faces {
         let base = verts.len() as u32;
@@ -1278,12 +1433,7 @@ mod tests {
         let mut mode = FernbankRaingameMode::new();
         let p0 = mode.props[0].pos;
         let initial_intact = mode.props.iter().filter(|p| p.intact).count();
-        let imp = mode.step_fixed_120hz(
-            1.0 / 60.0,
-            p0,
-            Some(p0),
-            Some([18.0, 0.0, 0.0]),
-        );
+        let imp = mode.step_fixed_120hz(1.0 / 60.0, p0, Some(p0), Some([18.0, 0.0, 0.0]));
         let after_intact = mode.props.iter().filter(|p| p.intact).count();
         assert!(imp > 0.0);
         assert!(after_intact < initial_intact);

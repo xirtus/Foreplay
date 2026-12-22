@@ -16,8 +16,7 @@ use super::arch_mesh::IslandGeometry;
 use super::types::{
     ALPINE_LAKE_POS, BUNKER_DOOR_POS, HARBOR_VILLAGE_POS, ISLAND_RADIUS_M, IslandVertex,
     LOOKOUT_SPIRE_POS, MAT_BASALT_CLIFF, MAT_FOLIAGE_PALM, MAT_FOLIAGE_PINE, MAT_TIMBER_DOCK,
-    MAT_WEATHERED_ROCK,
-    OLD_TOWN_POS, PLUNGE_POOL_POS, SURF_COVE_POS, TUNNEL_RING_RADIUS_M,
+    MAT_WEATHERED_ROCK, OLD_TOWN_POS, PLUNGE_POOL_POS, SURF_COVE_POS, TUNNEL_RING_RADIUS_M,
 };
 use super::world_gen::IslandWorld;
 
@@ -29,8 +28,8 @@ mod understory;
 #[path = "live_terrain_flora.rs"]
 mod live_terrain_flora;
 
-pub(super) use live_terrain_flora::{FloraCache, FloraUpdate};
 use live_terrain_flora::{FloraAnchors, GrassGrid};
+pub(super) use live_terrain_flora::{FloraCache, FloraUpdate};
 
 /// Per-instance data for Fernbank wind-sway grass tufts (32 bytes, GPU instance layout).
 #[repr(C)]
@@ -202,7 +201,11 @@ fn sample_grass(world: &IslandWorld, p2: Vec2, h: u64) -> Option<GrassInstance> 
     let highland_boost = if y > 33.0 { 0.07 } else { 0.0 };
     let river_boost = if z < -24.0 && z > -195.0 {
         let d_riv = distance_to_polyline_xz(world.river_spline(), p2);
-        if d_riv < 19.0 && d_riv > 8.0 { 0.14 } else { 0.0 }
+        if d_riv < 19.0 && d_riv > 8.0 {
+            0.14
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
@@ -211,8 +214,7 @@ fn sample_grass(world: &IslandWorld, p2: Vec2, h: u64) -> Option<GrassInstance> 
         // Let short grass give way to the fern colonies in shelter.
         (0.08 + 0.93 * macro_n * macro_n + 0.20 * micro_n + river_boost).min(1.0)
     } else {
-        (0.52 + 0.36 * macro_n + 0.14 * micro_n + highland_boost + river_boost)
-            .clamp(0.0, 1.0)
+        (0.52 + 0.36 * macro_n + 0.14 * micro_n + highland_boost + river_boost).clamp(0.0, 1.0)
     };
     if meadow.is_none() && keep_roll > density {
         return None;
@@ -335,9 +337,10 @@ fn build_dryad_conifer(g: &mut IslandGeometry, base: Vec3, height: f32, seed: u6
 
     for i in 0..=trunk_segs {
         let t = i as f32 / trunk_segs as f32;
-        let curve = (t * PI * 0.85).sin() * sway_amp * t
-            + (t * TAU + rng.range(0.0, 0.3)).sin() * 0.14 * t;
-        let lateral = Vec3::new(-wind_dir.z, 0.0, wind_dir.x) * ((t * PI).sin() * rng.range(-0.22, 0.22));
+        let curve =
+            (t * PI * 0.85).sin() * sway_amp * t + (t * TAU + rng.range(0.0, 0.3)).sin() * 0.14 * t;
+        let lateral =
+            Vec3::new(-wind_dir.z, 0.0, wind_dir.x) * ((t * PI).sin() * rng.range(-0.22, 0.22));
         let pt = base + Vec3::Y * (height * 0.92 * t) + wind_dir * curve + lateral;
         // Root flare at bottom, smooth allometric taper upward
         let flare = if t < 0.2 {
@@ -351,7 +354,16 @@ fn build_dryad_conifer(g: &mut IslandGeometry, base: Vec3, height: f32, seed: u6
         spine_r.push(r);
     }
 
-    push_tapered_tube(g, &spine_pts, &spine_r, 6, MAT_TIMBER_DOCK, 0.08, bark_tint, true);
+    push_tapered_tube(
+        g,
+        &spine_pts,
+        &spine_r,
+        6,
+        MAT_TIMBER_DOCK,
+        0.08,
+        bark_tint,
+        true,
+    );
 
     // Crown bounding center for 70% sphere-normal wrap + self-occlusion AO
     let crown_center = base + Vec3::Y * (height * 0.64) + wind_dir * (sway_amp * 0.45);
@@ -394,9 +406,7 @@ fn build_dryad_conifer(g: &mut IslandGeometry, base: Vec3, height: f32, seed: u6
             let mid = attach
                 + dir_xz * (b_len * 0.54)
                 + Vec3::Y * (b_len * (droop - 0.06) + rng.range(-0.15, 0.15));
-            let tip = attach
-                + dir_xz * b_len
-                + Vec3::Y * (b_len * droop + 0.18); // slight upward tip hook like real coastal pines
+            let tip = attach + dir_xz * b_len + Vec3::Y * (b_len * droop + 0.18); // slight upward tip hook like real coastal pines
 
             push_tapered_tube(
                 g,
@@ -552,7 +562,14 @@ fn place_coconut_palms(
         // corridor opts into the Flora understory and authored broadleaf.
         if !coastal_flora::replace_legacy_palm(world, p2) {
             let start = g.solid_vertices.len();
-            build_dryad_coconut_palm(g, Vec3::new(x, y - 0.28, z), height, lean_ang, lean_amt, seed);
+            build_dryad_coconut_palm(
+                g,
+                Vec3::new(x, y - 0.28, z),
+                height,
+                lean_ang,
+                lean_amt,
+                seed,
+            );
             anchors.record(g, start, p2, y);
         }
         occupied.push((p2, 4.6));
@@ -596,7 +613,11 @@ fn build_dryad_coconut_palm(
         } else {
             1.0
         };
-        let ring_bulge = if i % 2 == 1 && i > 0 && i < rings { 1.07 } else { 0.96 };
+        let ring_bulge = if i % 2 == 1 && i > 0 && i < rings {
+            1.07
+        } else {
+            0.96
+        };
         let r = lerp(0.28, 0.145, t.powf(0.8)) * root_swell * ring_bulge;
         centers.push(p);
         radii.push(r);
@@ -612,7 +633,8 @@ fn build_dryad_coconut_palm(
     let nut_count = 4 + (rng.next_u64() as usize % 2);
     for c in 0..nut_count {
         let a = lean_ang + (c as f32 / nut_count as f32) * TAU + rng.range(-0.2, 0.2);
-        let nut_pos = crown + Vec3::new(a.cos() * 0.26, -0.22 - rng.range(0.0, 0.14), a.sin() * 0.26);
+        let nut_pos =
+            crown + Vec3::new(a.cos() * 0.26, -0.22 - rng.range(0.0, 0.14), a.sin() * 0.26);
         let nut_tint = vary_tint([118, 84, 48, 255], rng.range(-10.0, 10.0));
         push_octahedron_cluster(
             g,
@@ -685,7 +707,11 @@ fn push_ringed_palm_trunk(
         } else {
             (centers[idx + 1] - centers[idx - 1]).normalize_or_zero()
         };
-        let tang = if tang.length_squared() < 1e-5 { Vec3::Y } else { tang };
+        let tang = if tang.length_squared() < 1e-5 {
+            Vec3::Y
+        } else {
+            tang
+        };
         let (right, fwd) = parallel_frame(tang, prev_right);
         prev_right = right;
 
@@ -785,7 +811,11 @@ fn push_pinnate_palm_frond(
 
         // Left leaflet blade (angled V-fold normal blended 70% with crown sphere-normal)
         let n_left_geom = (c1 - c0).cross(l0 - c0).normalize_or_zero();
-        let n_left_geom = if n_left_geom.y < 0.0 { -n_left_geom } else { n_left_geom };
+        let n_left_geom = if n_left_geom.y < 0.0 {
+            -n_left_geom
+        } else {
+            n_left_geom
+        };
         let n_left = blend_sphere_normal((l0 + l1) * 0.5, n_left_geom, crown_center, 0.65);
 
         push_lit_quad(
@@ -806,7 +836,11 @@ fn push_pinnate_palm_frond(
 
         // Right leaflet blade
         let n_right_geom = (r0 - c0).cross(c1 - c0).normalize_or_zero();
-        let n_right_geom = if n_right_geom.y < 0.0 { -n_right_geom } else { n_right_geom };
+        let n_right_geom = if n_right_geom.y < 0.0 {
+            -n_right_geom
+        } else {
+            n_right_geom
+        };
         let n_right = blend_sphere_normal((r0 + r1) * 0.5, n_right_geom, crown_center, 0.65);
 
         push_lit_quad(
@@ -1079,9 +1113,17 @@ fn place_pcg_boulders(
         let y = world.terrain_height(x, z);
         let is_hero = i % 3 == 0;
         let scale = if is_hero {
-            Vec3::new(rng.range(2.8, 4.1), rng.range(1.3, 2.25), rng.range(1.8, 2.8))
+            Vec3::new(
+                rng.range(2.8, 4.1),
+                rng.range(1.3, 2.25),
+                rng.range(1.8, 2.8),
+            )
         } else {
-            Vec3::new(rng.range(0.95, 2.0), rng.range(0.75, 1.5), rng.range(0.95, 1.9))
+            Vec3::new(
+                rng.range(0.95, 2.0),
+                rng.range(0.75, 1.5),
+                rng.range(0.95, 1.9),
+            )
         };
         let wetness = lerp(0.95, 0.55, ((r - 18.0) / 14.0).clamp(0.0, 1.0));
         let start = g.solid_vertices.len();
@@ -1133,9 +1175,17 @@ fn place_pcg_boulders(
 
             let is_hero = placed_river % 6 == 0;
             let scale = if is_hero {
-                Vec3::new(rng.range(1.9, 3.1), rng.range(1.2, 2.2), rng.range(1.7, 2.8))
+                Vec3::new(
+                    rng.range(1.9, 3.1),
+                    rng.range(1.2, 2.2),
+                    rng.range(1.7, 2.8),
+                )
             } else {
-                Vec3::new(rng.range(0.85, 1.75), rng.range(0.65, 1.35), rng.range(0.85, 1.65))
+                Vec3::new(
+                    rng.range(0.85, 1.75),
+                    rng.range(0.65, 1.35),
+                    rng.range(0.85, 1.65),
+                )
             };
             let wetness = lerp(0.92, 0.42, ((bank_off - 7.5) / 9.0).clamp(0.0, 1.0));
             let start = g.solid_vertices.len();
@@ -1187,9 +1237,17 @@ fn place_pcg_boulders(
 
         let is_hero = placed_cliff % 5 == 0;
         let scale = if is_hero {
-            Vec3::new(rng.range(2.6, 4.4), rng.range(2.0, 3.4), rng.range(2.2, 3.8))
+            Vec3::new(
+                rng.range(2.6, 4.4),
+                rng.range(2.0, 3.4),
+                rng.range(2.2, 3.8),
+            )
         } else {
-            Vec3::new(rng.range(1.1, 2.4), rng.range(0.85, 1.9), rng.range(1.0, 2.2))
+            Vec3::new(
+                rng.range(1.1, 2.4),
+                rng.range(0.85, 1.9),
+                rng.range(1.0, 2.2),
+            )
         };
         let mist_wet = if x.abs() < 32.0 { 0.80 } else { 0.22 };
         let start = g.solid_vertices.len();
@@ -1238,9 +1296,17 @@ fn place_pcg_boulders(
 
         let is_hero = placed_cove % 5 == 0;
         let scale = if is_hero {
-            Vec3::new(rng.range(2.4, 4.0), rng.range(1.5, 2.6), rng.range(2.2, 3.6))
+            Vec3::new(
+                rng.range(2.4, 4.0),
+                rng.range(1.5, 2.6),
+                rng.range(2.2, 3.6),
+            )
         } else {
-            Vec3::new(rng.range(1.0, 2.1), rng.range(0.75, 1.5), rng.range(1.0, 2.0))
+            Vec3::new(
+                rng.range(1.0, 2.1),
+                rng.range(0.75, 1.5),
+                rng.range(1.0, 2.0),
+            )
         };
         let wetness = smoothstep(3.5, 0.0, y).max(0.25);
         let start = g.solid_vertices.len();
@@ -1286,7 +1352,11 @@ fn place_pcg_boulders(
             continue;
         }
 
-        let scale = Vec3::new(rng.range(1.3, 2.6), rng.range(0.9, 1.8), rng.range(1.2, 2.5));
+        let scale = Vec3::new(
+            rng.range(1.3, 2.6),
+            rng.range(0.9, 1.8),
+            rng.range(1.2, 2.5),
+        );
         let near_lake = p2.distance(lake_xz) < 38.0;
         let start = g.solid_vertices.len();
         push_volcanic_boulder(
@@ -1327,7 +1397,11 @@ fn push_volcanic_boulder(
     };
     // Cook shape in a canonical volume, then fit it inside the authored placement envelope.
     let mut config = RockForgeConfig::preset(archetype, 1.0, 1.6, seed);
-    config.subdivisions = if subdiv > 1 || scale.max_element() >= 2.75 { 4 } else { 2 };
+    config.subdivisions = if subdiv > 1 || scale.max_element() >= 2.75 {
+        4
+    } else {
+        2
+    };
     let rock = RockForgeGenerator::build(&config).expect("valid Fernbank RockForge preset");
     let (min, max) = rock.vertices.iter().fold(
         (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
@@ -1351,10 +1425,8 @@ fn push_volcanic_boulder(
             * smoothstep(0.22, 0.80, vertex.moisture + wetness * 0.44)
             * moss_strength
             * moss_variation;
-        let stone = Vec3::new(165.0, 165.0, 163.0).lerp(
-            Vec3::new(210.0, 196.0, 172.0),
-            mineral + dust,
-        );
+        let stone =
+            Vec3::new(165.0, 165.0, 163.0).lerp(Vec3::new(210.0, 196.0, 172.0), mineral + dust);
         let rgb = stone.lerp(Vec3::new(135.0, 156.0, 111.0), moss);
         let tint = [rgb.x as u8, rgb.y as u8, rgb.z as u8, 255];
         let ao = (0.72 + 0.28 * vertex.crevice_ao)
@@ -1370,7 +1442,8 @@ fn push_volcanic_boulder(
             tint,
         ));
     }
-    g.solid_indices.extend(rock.indices.into_iter().map(|index| base + index));
+    g.solid_indices
+        .extend(rock.indices.into_iter().map(|index| base + index));
 }
 
 // =============================================================================
@@ -1497,7 +1570,11 @@ fn push_tapered_tube(
         } else {
             (pts[idx + 1] - pts[idx - 1]).normalize_or_zero()
         };
-        let tang = if tang.length_squared() < 1e-5 { Vec3::Y } else { tang };
+        let tang = if tang.length_squared() < 1e-5 {
+            Vec3::Y
+        } else {
+            tang
+        };
         let (right, fwd) = parallel_frame(tang, prev_right);
         prev_right = right;
 
@@ -1655,7 +1732,11 @@ fn push_octahedron_cluster(
     let base = g.solid_vertices.len() as u32;
     for u in unit {
         let local = Vec3::new(u.x * radii.x, u.y * radii.y, u.z * radii.z);
-        let rot = Vec3::new(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+        let rot = Vec3::new(
+            local.x * cy - local.z * sy,
+            local.y,
+            local.x * sy + local.z * cy,
+        );
         let p = center + rot;
         let n = blend_sphere_normal(p, rot.normalize_or_zero(), crown_center, 0.35);
         g.solid_vertices.push(IslandVertex::new(
@@ -1669,7 +1750,8 @@ fn push_octahedron_cluster(
         ));
     }
     for [a, b, c] in tris {
-        g.solid_indices.extend_from_slice(&[base + a, base + b, base + c]);
+        g.solid_indices
+            .extend_from_slice(&[base + a, base + b, base + c]);
     }
 }
 
@@ -1690,16 +1772,48 @@ fn push_lit_quad(
     tint: [u8; 4],
 ) {
     let n = normal.normalize_or_zero();
-    let n = if n.length_squared() < 1e-4 { Vec3::Y } else { n };
+    let n = if n.length_squared() < 1e-4 {
+        Vec3::Y
+    } else {
+        n
+    };
     let base = g.solid_vertices.len() as u32;
-    g.solid_vertices
-        .push(IslandVertex::new(p0, n, mat, Vec2::new(uv0.x, uv0.y), wetness, ao0, tint));
-    g.solid_vertices
-        .push(IslandVertex::new(p1, n, mat, Vec2::new(uv0.x, uv1.y), wetness, ao1, tint));
-    g.solid_vertices
-        .push(IslandVertex::new(p2, n, mat, Vec2::new(uv1.x, uv1.y), wetness, ao1, tint));
-    g.solid_vertices
-        .push(IslandVertex::new(p3, n, mat, Vec2::new(uv1.x, uv0.y), wetness, ao0, tint));
+    g.solid_vertices.push(IslandVertex::new(
+        p0,
+        n,
+        mat,
+        Vec2::new(uv0.x, uv0.y),
+        wetness,
+        ao0,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p1,
+        n,
+        mat,
+        Vec2::new(uv0.x, uv1.y),
+        wetness,
+        ao1,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p2,
+        n,
+        mat,
+        Vec2::new(uv1.x, uv1.y),
+        wetness,
+        ao1,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p3,
+        n,
+        mat,
+        Vec2::new(uv1.x, uv0.y),
+        wetness,
+        ao0,
+        tint,
+    ));
     g.solid_indices
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
@@ -1966,8 +2080,8 @@ fn fbm2(mut p: Vec2, octaves: usize) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::ISLAND_SEED;
+    use super::*;
 
     #[test]
     fn grass_instance_layout_is_32_bytes() {
@@ -2007,9 +2121,19 @@ mod tests {
         let mut geo = IslandGeometry::default();
         build_dryad_flora_and_rocks(&world, &mut geo);
 
-        assert!(!geo.solid_vertices.is_empty(), "Expected procedural flora & rock vertices");
-        assert!(!geo.solid_indices.is_empty(), "Expected procedural flora & rock indices");
-        assert_eq!(geo.solid_indices.len() % 3, 0, "Indices must form complete triangles");
+        assert!(
+            !geo.solid_vertices.is_empty(),
+            "Expected procedural flora & rock vertices"
+        );
+        assert!(
+            !geo.solid_indices.is_empty(),
+            "Expected procedural flora & rock indices"
+        );
+        assert_eq!(
+            geo.solid_indices.len() % 3,
+            0,
+            "Indices must form complete triangles"
+        );
 
         let tri_count = geo.solid_indices.len() / 3;
         assert!(

@@ -277,7 +277,9 @@ pub fn peek_causal_frame_header(bytes: &[u8]) -> Result<CausalFrameWireHeader, C
     }
     let flags = bytes[5];
     if (flags & !0b11) != 0 {
-        return Err(CausalSyncError::CorruptedPayload("unknown frame header flags"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "unknown frame header flags",
+        ));
     }
     let base_epoch = u16::from_le_bytes([bytes[6], bytes[7]]);
     let target_epoch = u16::from_le_bytes([bytes[8], bytes[9]]);
@@ -307,7 +309,9 @@ pub fn compress_causal_frame_with_baseline(
         return Err(CausalSyncError::NonFiniteFloat);
     }
     if frame.diff.diffs.len() > MAX_DIFF_ENTRIES {
-        return Err(CausalSyncError::CorruptedPayload("diff count exceeds limit"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "diff count exceeds limit",
+        ));
     }
 
     let mut writer = BitPackWriter::new();
@@ -375,12 +379,7 @@ pub fn compress_causal_frame_with_baseline(
                 prev = d.coord;
             }
         }
-        write_cell_word_payloads(
-            &mut writer,
-            diffs,
-            frame.diff.target_epoch,
-            baseline_field,
-        )?;
+        write_cell_word_payloads(&mut writer, diffs, frame.diff.target_epoch, baseline_field)?;
     }
 
     let bit_len = writer.bit_pos();
@@ -426,7 +425,9 @@ pub fn decompress_causal_frame_with_baseline(
     }
     let flags = bytes[5];
     if (flags & !0b11) != 0 {
-        return Err(CausalSyncError::CorruptedPayload("unknown compression flags"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "unknown compression flags",
+        ));
     }
     let use_rle = (flags & 0b01) != 0;
     let uses_baseline = (flags & 0b10) != 0;
@@ -444,7 +445,9 @@ pub fn decompress_causal_frame_with_baseline(
     let bit_len = decode_varint_usize(bytes, &mut cursor)?;
     let expected_raw_len = bit_len.div_ceil(8);
     if expected_raw_len > MAX_DECOMPRESSED_BYTES {
-        return Err(CausalSyncError::CorruptedPayload("bit length exceeds maximum"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "bit length exceeds maximum",
+        ));
     }
 
     let raw_storage: Vec<u8>;
@@ -476,7 +479,9 @@ pub fn decompress_causal_frame_with_baseline(
     if reader.read_bool()? {
         let cmd_count = reader.read_compact_u32()? as usize;
         if cmd_count > 16_384 {
-            return Err(CausalSyncError::CorruptedPayload("command count exceeds limit"));
+            return Err(CausalSyncError::CorruptedPayload(
+                "command count exceeds limit",
+            ));
         }
         commands.reserve(cmd_count);
         for _ in 0..cmd_count {
@@ -488,7 +493,9 @@ pub fn decompress_causal_frame_with_baseline(
     if reader.read_bool()? {
         let sw_count = reader.read_compact_u32()? as usize;
         if sw_count > 16_384 {
-            return Err(CausalSyncError::CorruptedPayload("shockwave count exceeds limit"));
+            return Err(CausalSyncError::CorruptedPayload(
+                "shockwave count exceeds limit",
+            ));
         }
         shockwaves.reserve(sw_count);
         for _ in 0..sw_count {
@@ -500,7 +507,9 @@ pub fn decompress_causal_frame_with_baseline(
     if reader.read_bool()? {
         let ev_count = reader.read_compact_u32()? as usize;
         if ev_count > MAX_DIFF_ENTRIES {
-            return Err(CausalSyncError::CorruptedPayload("evicted count exceeds limit"));
+            return Err(CausalSyncError::CorruptedPayload(
+                "evicted count exceeds limit",
+            ));
         }
         evicted_chunks.reserve(ev_count.min(4096));
         let mut prev = FieldChunkCoord::default();
@@ -516,7 +525,9 @@ pub fn decompress_causal_frame_with_baseline(
         } else {
             let count = reader.read_compact_u32()? as usize;
             if count > MAX_DIFF_ENTRIES {
-                return Err(CausalSyncError::CorruptedPayload("diff count exceeds limit"));
+                return Err(CausalSyncError::CorruptedPayload(
+                    "diff count exceeds limit",
+                ));
             }
             let mut list = Vec::with_capacity(count.min(4096));
             let mut prev = FieldCellCoord::default();
@@ -544,7 +555,9 @@ pub fn decompress_causal_frame_with_baseline(
     };
 
     if reader.bits_remaining() != 0 {
-        return Err(CausalSyncError::CorruptedPayload("unexpected trailing bits"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "unexpected trailing bits",
+        ));
     }
 
     Ok(CausalReplicationFrame {
@@ -652,7 +665,9 @@ fn read_chunk_grouped_coords(
 ) -> Result<Vec<FieldCellCoord>, CausalSyncError> {
     let chunk_count = reader.read_compact_u32()? as usize;
     if chunk_count > MAX_DIFF_ENTRIES {
-        return Err(CausalSyncError::CorruptedPayload("chunk count exceeds limit"));
+        return Err(CausalSyncError::CorruptedPayload(
+            "chunk count exceeds limit",
+        ));
     }
     let mut coords = Vec::with_capacity((chunk_count * 16).min(4096));
     let mut prev_chunk = FieldChunkCoord::default();
@@ -683,7 +698,9 @@ fn read_chunk_grouped_coords(
                         z: base_z + lz as i32,
                     });
                     if coords.len() > MAX_DIFF_ENTRIES {
-                        return Err(CausalSyncError::CorruptedPayload("coord count exceeds limit"));
+                        return Err(CausalSyncError::CorruptedPayload(
+                            "coord count exceeds limit",
+                        ));
                     }
                 }
             }
@@ -701,7 +718,9 @@ fn read_chunk_grouped_coords(
                     reader.read_bits(8)? as usize
                 };
                 if idx >= 256 || (i > 0 && idx <= prev_idx) {
-                    return Err(CausalSyncError::CorruptedPayload("invalid chunk local index"));
+                    return Err(CausalSyncError::CorruptedPayload(
+                        "invalid chunk local index",
+                    ));
                 }
                 prev_idx = idx;
                 let [lx, ly, lz] = FieldChunk3D::index_to_local(idx);
@@ -711,7 +730,9 @@ fn read_chunk_grouped_coords(
                     z: base_z + lz as i32,
                 });
                 if coords.len() > MAX_DIFF_ENTRIES {
-                    return Err(CausalSyncError::CorruptedPayload("coord count exceeds limit"));
+                    return Err(CausalSyncError::CorruptedPayload(
+                        "coord count exceeds limit",
+                    ));
                 }
             }
         }
@@ -1224,7 +1245,9 @@ fn read_phystalk_command(
             depth_m: read_f32_exact(reader)?,
             looseness_boost: read_f32_exact(reader)?,
         }),
-        _ => Err(CausalSyncError::CorruptedPayload("invalid PhysTalkCommand tag")),
+        _ => Err(CausalSyncError::CorruptedPayload(
+            "invalid PhysTalkCommand tag",
+        )),
     }
 }
 
@@ -1358,7 +1381,9 @@ fn decode_packbits_rle(src: &[u8], expected_len: usize) -> Result<Vec<u8>, Causa
             let b = src[pos];
             pos += 1;
             if out.len().saturating_add(run) > expected_len {
-                return Err(CausalSyncError::CorruptedPayload("RLE output exceeds bit length"));
+                return Err(CausalSyncError::CorruptedPayload(
+                    "RLE output exceeds bit length",
+                ));
             }
             out.resize(out.len() + run, b);
         } else {
@@ -1367,7 +1392,9 @@ fn decode_packbits_rle(src: &[u8], expected_len: usize) -> Result<Vec<u8>, Causa
                 return Err(CausalSyncError::TruncatedFrame);
             }
             if out.len().saturating_add(lit) > expected_len {
-                return Err(CausalSyncError::CorruptedPayload("RLE literal exceeds bit length"));
+                return Err(CausalSyncError::CorruptedPayload(
+                    "RLE literal exceeds bit length",
+                ));
             }
             out.extend_from_slice(&src[pos..pos + lit]);
             pos += lit;
@@ -1385,7 +1412,11 @@ fn chunk_world_aabb(coord: FieldChunkCoord, cell_size_m: f32) -> ([f32; 3], [f32
     let sx = FIELD_CHUNK_X as f32 * cell_size_m;
     let sy = FIELD_CHUNK_Y as f32 * cell_size_m;
     let sz = FIELD_CHUNK_Z as f32 * cell_size_m;
-    let min = [coord.x as f32 * sx, coord.y as f32 * sy, coord.z as f32 * sz];
+    let min = [
+        coord.x as f32 * sx,
+        coord.y as f32 * sy,
+        coord.z as f32 * sz,
+    ];
     let max = [min[0] + sx, min[1] + sy, min[2] + sz];
     (min, max)
 }
@@ -1447,7 +1478,12 @@ fn command_intersects_aoi(cmd: &PhysTalkCommand, view_pos: [f32; 3], aoi_radius_
         }
         | PhysTalkCommand::IgniteStimulus {
             center, radius_m, ..
-        } => sphere_intersects_sphere([center.x, center.y, center.z], radius_m, view_pos, aoi_radius_m),
+        } => sphere_intersects_sphere(
+            [center.x, center.y, center.z],
+            radius_m,
+            view_pos,
+            aoi_radius_m,
+        ),
         PhysTalkCommand::CarveTrench {
             start,
             end,
@@ -1616,7 +1652,8 @@ impl CausalNetReplicator {
         let radius = aoi_radius_m
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(self.config.default_aoi_radius_m.max(1.0));
-        let active_aoi_chunks: BTreeSet<FieldChunkCoord> = baseline.chunks.keys().copied().collect();
+        let active_aoi_chunks: BTreeSet<FieldChunkCoord> =
+            baseline.chunks.keys().copied().collect();
         let acked_epoch = baseline.epoch;
 
         self.clients.insert(
@@ -1687,11 +1724,13 @@ impl CausalNetReplicator {
                     let center = chunk_world_center(coord, field.cell_size_m);
                     self.rep_graph.register_causal_chunk(coord, center);
                     self.rep_graph.flush_causal_chunk(coord);
-                    self.chunk_last_epoch.insert(coord, chunk.last_touched_epoch);
+                    self.chunk_last_epoch
+                        .insert(coord, chunk.last_touched_epoch);
                 }
                 Some(prev_epoch) if prev_epoch != chunk.last_touched_epoch => {
                     self.rep_graph.flush_causal_chunk(coord);
-                    self.chunk_last_epoch.insert(coord, chunk.last_touched_epoch);
+                    self.chunk_last_epoch
+                        .insert(coord, chunk.last_touched_epoch);
                 }
                 Some(_) => {}
             }
@@ -1816,7 +1855,11 @@ impl CausalNetReplicator {
                 .enumerate()
                 .map(|(idx, (coord, diffs))| {
                     let est = estimate_chunk_wire_bytes(diffs);
-                    let starve = client.chunk_starvation_ticks.get(coord).copied().unwrap_or(0);
+                    let starve = client
+                        .chunk_starvation_ticks
+                        .get(coord)
+                        .copied()
+                        .unwrap_or(0);
                     PrioritizedEntityCandidate {
                         entity_id: idx as u32,
                         position: chunk_world_center(*coord, field.cell_size_m),
@@ -1833,9 +1876,9 @@ impl CausalNetReplicator {
             if total_est <= diff_budget {
                 (0..dirty_chunk_diffs.len()).collect()
             } else {
-                let mut chosen = self
-                    .prioritizer
-                    .select_within_budget(&view, &candidates, diff_budget);
+                let mut chosen =
+                    self.prioritizer
+                        .select_within_budget(&view, &candidates, diff_budget);
                 if chosen.is_empty() {
                     // Guarantee forward progress even if a single newly-entered 256-cell chunk exceeds diff_budget.
                     let all_chosen =
@@ -2099,7 +2142,8 @@ impl CausalClientReplicator {
             {
                 self.reorder_raw_buffer.remove(&oldest_t);
             }
-            self.reorder_raw_buffer.insert(hdr.tick, wire_bytes.to_vec());
+            self.reorder_raw_buffer
+                .insert(hdr.tick, wire_bytes.to_vec());
             self.stats.buffered_out_of_order += 1;
             return Ok(CausalReceiveOutcome::BufferedOutOfOrder {
                 tick: hdr.tick,
@@ -2188,21 +2232,22 @@ impl CausalClientReplicator {
                 continue;
             }
 
-            let next_raw = self
-                .reorder_raw_buffer
-                .iter()
-                .find_map(|(&t, bytes)| {
-                    peek_causal_frame_header(bytes)
-                        .ok()
-                        .filter(|h| h.base_epoch == self.field.epoch)
-                        .map(|h| (t, h.uses_baseline))
-                });
+            let next_raw = self.reorder_raw_buffer.iter().find_map(|(&t, bytes)| {
+                peek_causal_frame_header(bytes)
+                    .ok()
+                    .filter(|h| h.base_epoch == self.field.epoch)
+                    .map(|h| (t, h.uses_baseline))
+            });
             if let Some((t, uses_baseline)) = next_raw
                 && let Some(raw_bytes) = self.reorder_raw_buffer.remove(&t)
             {
                 let frame = decompress_causal_frame_with_baseline(
                     &raw_bytes,
-                    if uses_baseline { Some(&self.field) } else { None },
+                    if uses_baseline {
+                        Some(&self.field)
+                    } else {
+                        None
+                    },
                 )?;
                 self.apply_frame_exact(frame)?;
                 drained += 1;
@@ -2355,7 +2400,11 @@ mod tests {
             .unwrap();
         assert!(matches!(outcome, CausalReceiveOutcome::Applied { .. }));
         let (ack_t, ack_e) = client.ack_tuple();
-        assert!(replicator.acknowledge_client_epoch(1, ack_t, ack_e).unwrap());
+        assert!(
+            replicator
+                .acknowledge_client_epoch(1, ack_t, ack_e)
+                .unwrap()
+        );
         replicator.end_tick();
         assert_eq!(client.digest_fnv1a(), server_field.digest_fnv1a());
 
@@ -2419,7 +2468,8 @@ mod tests {
     fn codec_roundtrip_all_commands_shockwaves_evictions_and_malformed_rejection() {
         let mut diffs = Vec::new();
         for x in 0..40 {
-            let mut c = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, 0.5 + x as f32 * 0.1);
+            let mut c =
+                WorldFieldCell32::with_card(ResponseCardId::PowderSnow, 0.5 + x as f32 * 0.1);
             c.set_sim_epoch(77);
             diffs.push(CompactCellWordDiff {
                 coord: FieldCellCoord { x, y: 1, z: 2 },
@@ -2507,7 +2557,10 @@ mod tests {
         }
         let mut bad_magic = wire.clone();
         bad_magic[0] = b'X';
-        assert_eq!(decompress_causal_frame(&bad_magic), Err(CausalSyncError::InvalidMagic));
+        assert_eq!(
+            decompress_causal_frame(&bad_magic),
+            Err(CausalSyncError::InvalidMagic)
+        );
     }
 
     #[test]
@@ -2624,7 +2677,11 @@ mod tests {
                     WorldFieldCell32::with_card(ResponseCardId::Granite, 15.0),
                 );
                 server.set_cell(
-                    FieldCellCoord { x: 200 + x, y: 0, z },
+                    FieldCellCoord {
+                        x: 200 + x,
+                        y: 0,
+                        z,
+                    },
                     WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -4.0),
                 );
             }
@@ -2635,7 +2692,9 @@ mod tests {
             position: [2.0, 0.0, 2.0],
             forward: [1.0, 0.0, 0.0],
         };
-        replicator.register_client(1, near_view, Some(24.0)).unwrap();
+        replicator
+            .register_client(1, near_view, Some(24.0))
+            .unwrap();
         let mut client = CausalClientReplicator::from_empty(1.0);
 
         // Queue one near event and one out-of-AOI event
@@ -2680,7 +2739,12 @@ mod tests {
         let (t2, e2) = client.ack_tuple();
         replicator.acknowledge_client_epoch(1, t2, e2).unwrap();
         replicator.end_tick();
-        assert!(!client.field().chunks.contains_key(&FieldChunkCoord { x: 0, y: 0, z: 0 }));
+        assert!(
+            !client
+                .field()
+                .chunks
+                .contains_key(&FieldChunkCoord { x: 0, y: 0, z: 0 })
+        );
         assert_eq!(
             client.digest_fnv1a(),
             replicator.server_aoi_digest(1, &server).unwrap()

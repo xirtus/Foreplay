@@ -6,8 +6,8 @@
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
@@ -64,7 +64,8 @@ impl DecodedAudioAsset {
         if self.sample_rate == target_sample_rate || self.frames.is_empty() {
             return self.clone();
         }
-        let resampled_frames = resample_interleaved_stereo(&self.frames, self.sample_rate, target_sample_rate);
+        let resampled_frames =
+            resample_interleaved_stereo(&self.frames, self.sample_rate, target_sample_rate);
         let duration = if target_sample_rate > 0 {
             (resampled_frames.len() as f32) / (target_sample_rate as f32)
         } else {
@@ -87,7 +88,11 @@ impl DecodedAudioAsset {
 
 /// Resample interleaved stereo audio frames from `from_rate` to `to_rate` using cubic Hermite interpolation.
 #[must_use]
-pub fn resample_interleaved_stereo(frames: &[[f32; 2]], from_rate: u32, to_rate: u32) -> Vec<[f32; 2]> {
+pub fn resample_interleaved_stereo(
+    frames: &[[f32; 2]],
+    from_rate: u32,
+    to_rate: u32,
+) -> Vec<[f32; 2]> {
     resample_interleaved_stereo_with_quality(frames, from_rate, to_rate, ResampleQuality::Hermite)
 }
 
@@ -171,7 +176,7 @@ pub fn encode_pcm_wav_i16(frames: &[[f32; 2]], sample_rate: u32) -> Vec<u8> {
     // fmt subchunk
     wav.extend_from_slice(b"fmt ");
     wav.extend_from_slice(&16u32.to_le_bytes()); // Subchunk1Size for PCM
-    wav.extend_from_slice(&1u16.to_le_bytes());  // AudioFormat = 1 (PCM)
+    wav.extend_from_slice(&1u16.to_le_bytes()); // AudioFormat = 1 (PCM)
     wav.extend_from_slice(&num_channels.to_le_bytes());
     wav.extend_from_slice(&sample_rate.to_le_bytes());
     wav.extend_from_slice(&byte_rate.to_le_bytes());
@@ -253,7 +258,12 @@ pub fn decode_audio_bytes(
     }
 
     let mut format_reader = symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .map_err(|e| AudioCodecError::Symphonia(e.to_string()))?;
 
     // Find the first track with valid audio codec parameters
@@ -282,7 +292,9 @@ pub fn decode_audio_bytes(
     loop {
         let packet_opt = match format_reader.next_packet() {
             Ok(p) => p,
-            Err(SymphoniaError::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Err(SymphoniaError::IoError(ref e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
                 break;
             }
             Err(SymphoniaError::ResetRequired) => {
@@ -301,7 +313,9 @@ pub fn decode_audio_bytes(
 
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
-            Err(SymphoniaError::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Err(SymphoniaError::IoError(ref e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
                 break;
             }
             Err(SymphoniaError::DecodeError(_)) => {
@@ -368,7 +382,8 @@ mod tests {
         let wav_bytes = encode_pcm_wav_i16(&original_frames, sample_rate);
         assert!(wav_bytes.len() > 44);
 
-        let decoded = decode_audio_bytes(&wav_bytes, Some("wav")).expect("Decoding synthetic WAV must succeed");
+        let decoded = decode_audio_bytes(&wav_bytes, Some("wav"))
+            .expect("Decoding synthetic WAV must succeed");
         assert_eq!(decoded.sample_rate, sample_rate);
         assert_eq!(decoded.channels, 2);
         assert_eq!(decoded.frame_count(), num_frames);
@@ -396,7 +411,12 @@ mod tests {
         assert_eq!(resampled.len(), expected_len);
 
         // Resample with Linear quality
-        let resampled_lin = resample_interleaved_stereo_with_quality(&frames, from_rate, to_rate, ResampleQuality::Linear);
+        let resampled_lin = resample_interleaved_stereo_with_quality(
+            &frames,
+            from_rate,
+            to_rate,
+            ResampleQuality::Linear,
+        );
         assert_eq!(resampled_lin.len(), expected_len);
 
         // Downsampling
@@ -442,10 +462,10 @@ mod tests {
     #[test]
     fn test_decode_raw_pcm_i16() {
         // 2 stereo frames of 16-bit PCM (4 samples = 8 bytes)
-        let s0_l: i16 = 16384;  // ~0.5
+        let s0_l: i16 = 16384; // ~0.5
         let s0_r: i16 = -16384; // ~-0.5
-        let s1_l: i16 = 32767;  // ~1.0
-        let s1_r: i16 = 0;      // 0.0
+        let s1_l: i16 = 32767; // ~1.0
+        let s1_r: i16 = 0; // 0.0
 
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&s0_l.to_le_bytes());

@@ -14,12 +14,12 @@
 
 use foreplay_ir::{IrNode, IrScene, IrValue};
 use foreplay_player::foreplay_render::{
-    build_meshlets, fold_wgsl_template, BobbinLiveSpecializer, Cwbvh8, Cwbvh8Node, GpuPathTriangle,
-    Meshlet, ShaderSpecializationKey,
+    BobbinLiveSpecializer, Cwbvh8, Cwbvh8Node, GpuPathTriangle, Meshlet, ShaderSpecializationKey,
+    build_meshlets, fold_wgsl_template,
 };
 use foreplay_player::{
-    SceneEntitySoaRecord, ZeroParseBuildReceipt, ZeroParseImageBuilder, ZeroParseSlabKind,
-    PORTABLE_WGSL_SLAB_ID_OFFSET,
+    PORTABLE_WGSL_SLAB_ID_OFFSET, SceneEntitySoaRecord, ZeroParseBuildReceipt,
+    ZeroParseImageBuilder, ZeroParseSlabKind,
 };
 
 use crate::sexpkg_zero::{BakeMeshInput, CWBVH8_NODE_BYTES};
@@ -428,7 +428,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use foreplay_ir::NodeId;
-    use foreplay_player::foreplay_render::{ForeplaySatinStage, BOBBIN_SM86_MAGIC};
+    use foreplay_player::foreplay_render::{BOBBIN_SM86_MAGIC, ForeplaySatinStage};
     use foreplay_player::{BootMountStrategy, HostTarget, UniversalImageLoader};
 
     use super::*;
@@ -677,33 +677,49 @@ mod tests {
     fn release_optimization_profiles_emit_expected_cargo_env_flags() {
         let max_opt = ReleaseOptimizationProfile::max_1000fps();
         let max_flags = max_opt.cargo_env_flags();
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_LTO" && v == "fat"));
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" && v == "1"));
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "RUSTFLAGS" && v.contains("-C target-cpu=native")));
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "FOREPLAY_PGO_TRACE_TICKS" && v == "600"));
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "FOREPLAY_BOLT_POST_LINK" && v == "1"));
-        assert!(max_flags
-            .iter()
-            .any(|(k, v)| k == "FOREPLAY_AOT_GDSCRIPT_TO_RUST" && v == "1"));
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_LTO" && v == "fat")
+        );
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" && v == "1")
+        );
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "RUSTFLAGS" && v.contains("-C target-cpu=native"))
+        );
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "FOREPLAY_PGO_TRACE_TICKS" && v == "600")
+        );
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "FOREPLAY_BOLT_POST_LINK" && v == "1")
+        );
+        assert!(
+            max_flags
+                .iter()
+                .any(|(k, v)| k == "FOREPLAY_AOT_GDSCRIPT_TO_RUST" && v == "1")
+        );
 
         let portable_opt = ReleaseOptimizationProfile::portable_release();
         let portable_flags = portable_opt.cargo_env_flags();
-        assert!(portable_flags
-            .iter()
-            .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_LTO" && v == "thin"));
-        assert!(portable_flags
-            .iter()
-            .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" && v == "16"));
+        assert!(
+            portable_flags
+                .iter()
+                .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_LTO" && v == "thin")
+        );
+        assert!(
+            portable_flags
+                .iter()
+                .any(|(k, v)| k == "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" && v == "16")
+        );
         assert!(!portable_flags.iter().any(|(k, _)| k == "RUSTFLAGS"));
     }
 }

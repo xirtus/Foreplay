@@ -532,8 +532,7 @@ impl SuperPersonaProgram {
     ) -> Result<RedistributableExport, SuperPersonaError> {
         let Some(document) = self.project.character_document.as_ref() else {
             return Err(SuperPersonaError::RightsViolation(
-                "cannot gate redistributable export: no character document is attached"
-                    .to_string(),
+                "cannot gate redistributable export: no character document is attached".to_string(),
             ));
         };
         let Some(ledger) = document.rights_ledger() else {
@@ -586,9 +585,7 @@ impl SuperPersonaProgram {
                     "identity sculpt vertex order/triangles do not match the body topology"
                         .to_string(),
                 ),
-                other => {
-                    SuperPersonaError::Validation(format!("invalid identity sculpt: {other}"))
-                }
+                other => SuperPersonaError::Validation(format!("invalid identity sculpt: {other}")),
             },
         )
     }
@@ -607,7 +604,11 @@ impl SuperPersonaProgram {
         if report.active_fields.iter().any(|field| field == setting) {
             return Ok(());
         }
-        if report.unsupported_fields.iter().any(|field| field == setting) {
+        if report
+            .unsupported_fields
+            .iter()
+            .any(|field| field == setting)
+        {
             return Err(SuperPersonaError::UnsupportedCapability(format!(
                 "look setting '{setting}' is retained but not supported by the current Persona pipeline"
             )));
@@ -811,9 +812,7 @@ impl SuperPersonaProgram {
                 if let Some(plan) = self.project.plan.as_ref() {
                     let unresolved = unresolved_look_texture_warnings(plan, look);
                     if !unresolved.is_empty() {
-                        return Err(SuperPersonaError::UnresolvedRefs(
-                            unresolved.join("; "),
-                        ));
+                        return Err(SuperPersonaError::UnresolvedRefs(unresolved.join("; ")));
                     }
                 }
                 after.look = Some(look.clone());
@@ -1304,9 +1303,7 @@ fn super_persona_save_destination(path: &Path) -> Result<PathBuf, SuperPersonaEr
     }
 }
 
-fn lock_super_persona_publication(
-    project_file: &Path,
-) -> Result<std::fs::File, SuperPersonaError> {
+fn lock_super_persona_publication(project_file: &Path) -> Result<std::fs::File, SuperPersonaError> {
     let parent = project_file
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

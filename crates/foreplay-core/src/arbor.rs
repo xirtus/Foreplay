@@ -881,7 +881,12 @@ impl KdTree3D {
     /// Builds a balanced 3D k-d tree over `points`.
     #[must_use]
     pub fn build(points: &[Vec3]) -> Self {
-        let mut items: Vec<(Vec3, usize)> = points.iter().copied().enumerate().map(|(i, p)| (p, i)).collect();
+        let mut items: Vec<(Vec3, usize)> = points
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, p)| (p, i))
+            .collect();
         let mut nodes = Vec::with_capacity(items.len());
         let root = Self::build_recursive(&mut items, 0, &mut nodes);
         Self { nodes, root }
@@ -1094,7 +1099,8 @@ pub fn run_palubicki_growth(
             if pull_count[idx] == 0 {
                 continue;
             }
-            let dir = (pull_sum[idx] / pull_count[idx] as f32 + Vec3::Y * genome.phototropism * 0.35)
+            let dir = (pull_sum[idx] / pull_count[idx] as f32
+                + Vec3::Y * genome.phototropism * 0.35)
                 .normalize_or(Vec3::Y);
             let new_pos = nodes[idx].pos + dir * step;
             let new_idx = nodes.len();
@@ -1262,7 +1268,15 @@ pub fn run_palubicki_growth(
         nd.pos
     }
 
-    emit_chain(0, None, 0, BranchOrder::Trunk, &nodes, &mut skeleton, &mut rng);
+    emit_chain(
+        0,
+        None,
+        0,
+        BranchOrder::Trunk,
+        &nodes,
+        &mut skeleton,
+        &mut rng,
+    );
     apply_eloy_pipe_and_cantilever_droop(
         &mut skeleton,
         expressed.pipe_exponent,
@@ -1371,8 +1385,8 @@ pub fn build_dichotomous_or_pinnate_skeleton(
             for i in 0..stems {
                 let az = (i as f32) * GOLDEN_ANGLE_RAD + rng.range_f32(-0.15, 0.15);
                 let elev = rng.range_f32(0.45, 0.95);
-                let dir = Vec3::new(az.cos() * elev.cos(), elev.sin(), az.sin() * elev.cos())
-                    .normalize();
+                let dir =
+                    Vec3::new(az.cos() * elev.cos(), elev.sin(), az.sin() * elev.cos()).normalize();
                 let stem_id = skeleton.branches.len();
                 let stem = make_curved_stem(
                     stem_id,
@@ -1518,9 +1532,7 @@ pub fn build_dichotomous_or_pinnate_skeleton(
                     0.12,
                     &mut rng,
                 );
-                skeleton.branches[0].nodes[top_idx]
-                    .child_branches
-                    .push(fid);
+                skeleton.branches[0].nodes[top_idx].child_branches.push(fid);
                 skeleton.branches.push(frond);
             }
             apply_eloy_pipe_and_cantilever_droop(
@@ -1644,7 +1656,8 @@ pub fn emit_three_rib_needle_spray(
             mesh.positions.push(pos.to_array());
             mesh.normals.push(n.to_array());
             mesh.uvs.push([col_i as f32 * 0.5, t]);
-            mesh.colors.push([rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, ao]);
+            mesh.colors
+                .push([rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, ao]);
             mesh.wind_attribs.push(TreeWindVertexAttrib::for_canopy(
                 pivot_pos,
                 0.08 * (1.0 - flutter * 0.5),
@@ -1725,14 +1738,20 @@ pub fn generate_inflorescence_or_fruit(
         let (st, ct) = theta.sin_cos();
         let radial = tangent * ct + bitangent * st;
         // Gielis 5-lobed floral modulation
-        let gielis_scale = gielis_superformula(theta, 5.0, 1.8, 1.4, 1.4, 1.0, 1.0).clamp(0.45, 1.35);
+        let gielis_scale =
+            gielis_superformula(theta, 5.0, 1.8, 1.4, 1.4, 1.0, 1.0).clamp(0.45, 1.35);
         let petal_len = radius_m * 0.72 * gielis_scale;
         let petal_w = petal_len * 0.48;
         let lift = up * (radius_m * 0.14 * (1.0 - (i as f32 / count as f32) * 0.5));
 
         let mut p_base = anchor + radial * vogel_r + lift;
-        let mut p_left = anchor + radial * (vogel_r + petal_len * 0.55) - radial.cross(up) * petal_w + lift * 1.4;
-        let mut p_right = anchor + radial * (vogel_r + petal_len * 0.55) + radial.cross(up) * petal_w + lift * 1.4;
+        let mut p_left = anchor + radial * (vogel_r + petal_len * 0.55)
+            - radial.cross(up) * petal_w
+            + lift * 1.4;
+        let mut p_right = anchor
+            + radial * (vogel_r + petal_len * 0.55)
+            + radial.cross(up) * petal_w
+            + lift * 1.4;
         let mut p_tip = anchor + radial * (vogel_r + petal_len) + lift * 1.15;
 
         // Gravity anti-clipping: clamp above clearance floor.
@@ -1754,9 +1773,14 @@ pub fn generate_inflorescence_or_fruit(
             mesh.normals.push(up.to_array());
             mesh.uvs.push(uv);
             uv_nectar_guide.push(nectar_uv);
-            mesh.colors.push([petal_hue[0], petal_hue[1], petal_hue[2], 1.0]);
-            mesh.wind_attribs
-                .push(TreeWindVertexAttrib::for_canopy(pivot_pos, 0.10, phase_offset, 0.65));
+            mesh.colors
+                .push([petal_hue[0], petal_hue[1], petal_hue[2], 1.0]);
+            mesh.wind_attribs.push(TreeWindVertexAttrib::for_canopy(
+                pivot_pos,
+                0.10,
+                phase_offset,
+                0.65,
+            ));
         }
         mesh.indices.extend_from_slice(&[
             base_idx,
@@ -1857,9 +1881,8 @@ impl GrayScottMossEvaluator {
                     let uvv = u[i] * v[i] * v[i];
                     next_u[i] = (u[i] + (self.diff_u * lap_u - uvv + f * (1.0 - u[i])) * self.dt)
                         .clamp(0.0, 1.0);
-                    next_v[i] =
-                        (v[i] + (self.diff_v * lap_v + uvv - (f + k) * v[i]) * self.dt)
-                            .clamp(0.0, 1.0);
+                    next_v[i] = (v[i] + (self.diff_v * lap_v + uvv - (f + k) * v[i]) * self.dt)
+                        .clamp(0.0, 1.0);
                 }
             }
             std::mem::swap(&mut u, &mut next_u);
@@ -1908,16 +1931,17 @@ impl GrayScottMossEvaluator {
             let shade = ((1.0 - insol * 0.65) * 0.6 + (1.0 - ao * 0.5) * 0.4).clamp(0.0, 1.0);
             let crevice_bonus = (-curv).clamp(0.0, 1.0) * 0.35;
             let upward_factor = (ny * 0.65 + 0.35).clamp(0.05, 1.0);
-            let suit = ((moist * 0.58 + shade * 0.42 + crevice_bonus) * upward_factor
+            let suit = ((moist * 0.58 + shade * 0.42 + crevice_bonus)
+                * upward_factor
                 * (1.0 - (insol - 0.85).max(0.0) * 0.6))
                 .clamp(0.0, 1.0);
             suitability_grid[i] = suit;
             total_suitability += suit;
 
-            feed_grid[i] = (self.feed_rate * (0.72 + 0.62 * moist + crevice_bonus * 0.3))
-                .clamp(0.015, 0.085);
-            kill_grid[i] = (self.kill_rate * (1.18 - 0.42 * shade - 0.15 * upward_factor))
-                .clamp(0.038, 0.078);
+            feed_grid[i] =
+                (self.feed_rate * (0.72 + 0.62 * moist + crevice_bonus * 0.3)).clamp(0.015, 0.085);
+            kill_grid[i] =
+                (self.kill_rate * (1.18 - 0.42 * shade - 0.15 * upward_factor)).clamp(0.038, 0.078);
 
             // Nucleate proportionally to local microclimate suitability
             if suit > 0.18 && rng.next_f32() < suit * 0.18 {
@@ -2074,11 +2098,7 @@ pub fn generate_gill_fungus_mesh(
     for (p_idx, &(r, y)) in profile.iter().enumerate() {
         let v = p_idx as f32 / (profile.len() - 1) as f32;
         let is_cap = p_idx >= 3;
-        let col = if is_cap {
-            cap_rgb
-        } else {
-            [0.86, 0.82, 0.74]
-        };
+        let col = if is_cap { cap_rgb } else { [0.86, 0.82, 0.74] };
         for s in 0..=sides {
             let angle = (s % sides) as f32 / sides as f32 * TAU;
             let (sa, ca) = angle.sin_cos();
@@ -2092,8 +2112,12 @@ pub fn generate_gill_fungus_mesh(
             mesh.normals.push(n.to_array());
             mesh.uvs.push([s as f32 / sides as f32, v]);
             mesh.colors.push([col[0], col[1], col[2], 1.0]);
-            mesh.wind_attribs
-                .push(TreeWindVertexAttrib::for_bark([0.0, 0.0, 0.0], 0, 0.85, 0.0));
+            mesh.wind_attribs.push(TreeWindVertexAttrib::for_bark(
+                [0.0, 0.0, 0.0],
+                0,
+                0.85,
+                0.0,
+            ));
         }
     }
 
@@ -2129,7 +2153,8 @@ pub fn generate_gill_fungus_mesh(
             mesh.wind_attribs
                 .push(TreeWindVertexAttrib::for_bark([0.0, 0.0, 0.0], 0, 0.9, 0.0));
         }
-        mesh.indices.extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
+        mesh.indices
+            .extend_from_slice(&[base_idx, base_idx + 1, base_idx + 2]);
     }
 
     mesh
@@ -2234,7 +2259,10 @@ pub fn solve_stand_crown_shyness(
         .iter()
         .map(|t| t.crown_radius_m)
         .fold(1.0_f32, f32::max);
-    let cell_size = config.grid_cell_m.max(max_r * 2.0 + config.shyness_gap_m).max(2.0);
+    let cell_size = config
+        .grid_cell_m
+        .max(max_r * 2.0 + config.shyness_gap_m)
+        .max(2.0);
     let inv_cell = 1.0 / cell_size;
 
     let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::with_capacity(trees.len());
@@ -2277,7 +2305,8 @@ pub fn solve_stand_crown_shyness(
                         }
 
                         // Height dominance: taller neighbors claim more of the shared gap.
-                        let height_ratio = (other.height_m / tree.height_m.max(0.5)).clamp(0.35, 2.2);
+                        let height_ratio =
+                            (other.height_m / tree.height_m.max(0.5)).clamp(0.35, 2.2);
                         let self_share = 1.0 / (1.0 + height_ratio);
                         let max_allowed = ((dist - gap) * self_share).max(min_r);
 
@@ -2307,8 +2336,7 @@ pub fn solve_stand_crown_shyness(
             Vec2::ZERO
         };
         let solar_lean = Vec3::new(lean_xz.x, 1.0, lean_xz.y).normalize();
-        let sector_reach_q =
-            sectors.map(|s| (s.clamp(0.1, 650.0) * 100.0).round() as u16);
+        let sector_reach_q = sectors.map(|s| (s.clamp(0.1, 650.0) * 100.0).round() as u16);
 
         out.push(StandCrownEnvelope {
             sector_reach_q,
@@ -2723,25 +2751,25 @@ impl ArborGenerator {
                 }
 
                 // SpringBlossom or Wildflower generates Vogel + Gielis inflorescence accents.
-                let (flower_fruit_mesh, uv_nectar_guide) =
-                    if env.season_state() == TreeSeasonState::SpringBlossom
-                        && let Some(tip_branch) = tree.skeleton.branches.last()
-                        && let Some(tip_node) = tip_branch.nodes.last()
-                    {
-                        let (fl_mesh, nectar) = generate_inflorescence_or_fruit(
-                            Vec3::from_array(tip_node.pos),
-                            Vec3::Y,
-                            8,
-                            0.18,
-                            genome.flower_hue,
-                            cfg.min_crown_clearance_m,
-                            tip_branch.pivot_pos,
-                            tip_branch.phase_offset,
-                        );
-                        (Some(fl_mesh), nectar)
-                    } else {
-                        (None, Vec::new())
-                    };
+                let (flower_fruit_mesh, uv_nectar_guide) = if env.season_state()
+                    == TreeSeasonState::SpringBlossom
+                    && let Some(tip_branch) = tree.skeleton.branches.last()
+                    && let Some(tip_node) = tip_branch.nodes.last()
+                {
+                    let (fl_mesh, nectar) = generate_inflorescence_or_fruit(
+                        Vec3::from_array(tip_node.pos),
+                        Vec3::Y,
+                        8,
+                        0.18,
+                        genome.flower_hue,
+                        cfg.min_crown_clearance_m,
+                        tip_branch.pivot_pos,
+                        tip_branch.phase_offset,
+                    );
+                    (Some(fl_mesh), nectar)
+                } else {
+                    (None, Vec::new())
+                };
 
                 ArborMeshOutput {
                     genome: *genome,
@@ -2760,14 +2788,8 @@ impl ArborGenerator {
             FloraArchetype::GillFungus => {
                 let cap_r = (0.14 * (0.4 + 0.6 * maturity)).max(0.04);
                 let stem_h = (0.22 * (0.4 + 0.6 * maturity)).max(0.05);
-                let bark_mesh = generate_gill_fungus_mesh(
-                    cap_r,
-                    stem_h,
-                    12,
-                    16,
-                    genome.flower_hue,
-                    seed,
-                );
+                let bark_mesh =
+                    generate_gill_fungus_mesh(cap_r, stem_h, 12, 16, genome.flower_hue, seed);
                 let canopy_mesh = BotanicalMeshSurface {
                     is_open_surface: true,
                     ..Default::default()
@@ -2901,7 +2923,8 @@ fn mesh_skeleton_tubes(skeleton: &BranchSkeleton, bark_rgb: [f32; 3]) -> Botanic
                 mesh.positions.push((center + radial * r).to_array());
                 mesh.normals.push(radial.to_array());
                 mesh.uvs.push([s as f32 / SIDES as f32, nd.arc_len]);
-                mesh.colors.push([bark_rgb[0], bark_rgb[1], bark_rgb[2], 1.0]);
+                mesh.colors
+                    .push([bark_rgb[0], bark_rgb[1], bark_rgb[2], 1.0]);
                 mesh.wind_attribs.push(TreeWindVertexAttrib::for_bark(
                     branch.pivot_pos,
                     branch.order.as_u8(),
@@ -3022,7 +3045,8 @@ where
             0.0
         };
         // Downslope buttresses elongate for mechanical tension/compression bracing
-        let lobe_reach = reach * (1.0 + 0.32 * downslope_align.max(0.0)) * rng.range_f32(0.85, 1.15);
+        let lobe_reach =
+            reach * (1.0 + 0.32 * downslope_align.max(0.0)) * rng.range_f32(0.85, 1.15);
 
         let mut control_points = Vec::with_capacity(stations);
         let mut radii_m = Vec::with_capacity(stations);
@@ -3156,8 +3180,8 @@ impl Arbor {
 
         // 1. Hydration tracking & drought wilt
         let target_hydration = (moisture * 0.75 + (1.0 - env.aridity) * 0.25).clamp(0.0, 1.0);
-        self.hydration = (self.hydration + (target_hydration - self.hydration) * (1.5 * dt))
-            .clamp(0.0, 1.0);
+        self.hydration =
+            (self.hydration + (target_hydration - self.hydration) * (1.5 * dt)).clamp(0.0, 1.0);
 
         let drought_threshold = 0.35 * (1.0 - self.genome.drought_tolerance * 0.65);
         let drought_stress = if self.hydration < drought_threshold {
@@ -3181,7 +3205,8 @@ impl Arbor {
                 (self.foliage_health - fire_intensity * 0.85 * dt).clamp(0.0, 1.0);
             self.leaf_drop = (self.leaf_drop + fire_intensity * 0.9 * dt).clamp(0.0, 1.0);
             self.moss_coverage = (self.moss_coverage - fire_intensity * 1.2 * dt).clamp(0.0, 1.0);
-            self.emissive_glow = (eval.emissive_intensity.max(fire_intensity * 0.8)).clamp(0.0, 3.0);
+            self.emissive_glow =
+                (eval.emissive_intensity.max(fire_intensity * 0.8)).clamp(0.0, 3.0);
         } else {
             self.burn_fraction = (self.burn_fraction - 0.5 * dt).clamp(0.0, 1.0);
             self.char_fraction = self.char_fraction.max(cell_char).clamp(0.0, 1.0);
@@ -3189,8 +3214,8 @@ impl Arbor {
             // Slow foliage health / moss recovery when uncharred and hydrated
             if self.char_fraction < 0.5 && temp_c > -15.0 && temp_c < 45.0 {
                 let recover = (1.0 - drought_stress) * (1.0 - self.char_fraction) * 0.15 * dt;
-                self.foliage_health = (self.foliage_health + recover - drought_stress * 0.25 * dt)
-                    .clamp(0.0, 1.0);
+                self.foliage_health =
+                    (self.foliage_health + recover - drought_stress * 0.25 * dt).clamp(0.0, 1.0);
                 let target_moss = eval.moss_affinity * (1.0 - self.char_fraction);
                 self.moss_coverage = (self.moss_coverage
                     + (target_moss - self.moss_coverage) * 0.35 * dt)
@@ -3206,8 +3231,8 @@ impl Arbor {
         } else {
             0.0
         };
-        let target_droop = (snow_load + drought_stress * 0.35 + self.char_fraction * 0.25)
-            .clamp(0.0, 1.0);
+        let target_droop =
+            (snow_load + drought_stress * 0.35 + self.char_fraction * 0.25).clamp(0.0, 1.0);
         self.droop_factor =
             (self.droop_factor + (target_droop - self.droop_factor) * (2.0 * dt)).clamp(0.0, 1.0);
         self.koopman_modes.snow_droop = self.droop_factor;
@@ -3232,7 +3257,7 @@ impl Arbor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pcg_biome_assemblies::{BiomeBlendWeight};
+    use crate::pcg_biome_assemblies::BiomeBlendWeight;
     use std::time::Instant;
 
     #[test]
@@ -3276,13 +3301,8 @@ mod tests {
     fn palubicki_space_colonization_and_hermite_segments_valid() {
         let genome = FloraGenome::from_species(TreeSpeciesPreset::UrbanStreetOak);
         let env = PlanetEnvelope::earth_temperate();
-        let skel = run_palubicki_growth(
-            &genome,
-            &env,
-            None,
-            &PalubickiGrowthConfig::default(),
-            2026,
-        );
+        let skel =
+            run_palubicki_growth(&genome, &env, None, &PalubickiGrowthConfig::default(), 2026);
         assert!(skel.branches.len() >= 3);
         assert!((2.0..=2.3).contains(&skel.pipe_exponent));
 
@@ -3318,9 +3338,7 @@ mod tests {
             let out = ArborGenerator::generate(&genome, &env, 0.9, None, 42);
             assert!(out.bark_mesh.vertex_count() > 0);
             assert!(out.bark_mesh.triangle_count() > 0);
-            let disp = out
-                .koopman_modes
-                .evaluate_displacement(0.8, 4.0, 1.5, 8.0);
+            let disp = out.koopman_modes.evaluate_displacement(0.8, 4.0, 1.5, 8.0);
             assert!(disp.is_finite() && disp.length() > 0.0);
         }
 
@@ -3422,7 +3440,10 @@ mod tests {
             &env,
             3,
         );
-        assert_eq!(rip_sel.species_preset, Some(TreeSpeciesPreset::WeepingWillow));
+        assert_eq!(
+            rip_sel.species_preset,
+            Some(TreeSpeciesPreset::WeepingWillow)
+        );
     }
 
     #[test]

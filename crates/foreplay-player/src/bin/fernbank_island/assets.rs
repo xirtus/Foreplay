@@ -14,9 +14,9 @@ use std::path::Path;
 use bevy_math::{Mat4, Vec2, Vec3, Vec4};
 
 use super::types::{
-    IslandVertex, MAT_CHARACTER_SKIN, MAT_DARK_GUNMETAL, MAT_EMISSIVE_AMBER,
-    MAT_EMISSIVE_CRIMSON, MAT_EMISSIVE_CYAN, MAT_SPIDER_CHITIN, MAT_TIMBER_DOCK,
-    MAT_MOUNTED_VEHICLE, MAT_VEHICLE_PAINT, rgba_u8,
+    IslandVertex, MAT_CHARACTER_SKIN, MAT_DARK_GUNMETAL, MAT_EMISSIVE_AMBER, MAT_EMISSIVE_CRIMSON,
+    MAT_EMISSIVE_CYAN, MAT_MOUNTED_VEHICLE, MAT_SPIDER_CHITIN, MAT_TIMBER_DOCK, MAT_VEHICLE_PAINT,
+    rgba_u8,
 };
 
 const MAX_RECYCLED_TRIANGLES: usize = 20_000;
@@ -170,7 +170,11 @@ impl PropMeshBank {
             self.records.len().saturating_sub(recycled_count)
         );
         for rec in &self.records {
-            let tag = if rec.is_recycled { "RECYCLED" } else { "FALLBACK" };
+            let tag = if rec.is_recycled {
+                "RECYCLED"
+            } else {
+                "FALLBACK"
+            };
             out.push_str(&format!(
                 "  [{tag}] {:<16} | {:>6} verts | {:>6} tris | {}\n",
                 rec.kind.label(),
@@ -477,7 +481,15 @@ fn load_fpa_to_island_mesh(
         raw_indices.push(idx);
     }
 
-    normalize_and_pack_mesh(positions, normals, uvs, raw_indices, spec, whole_mesh_limit, None)
+    normalize_and_pack_mesh(
+        positions,
+        normals,
+        uvs,
+        raw_indices,
+        spec,
+        whole_mesh_limit,
+        None,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -505,9 +517,13 @@ pub(super) fn load_coastal_pachira(variant: &str) -> Option<(Vec<IslandVertex>, 
         tint: [255; 4],
         wetness: 0.0,
     };
-    local.into_iter().chain([mounted]).chain(donor).find_map(|path| {
-        load_glb_to_island_mesh_roots(&path, &spec, Some(24_000), true, Some(variant))
-    })
+    local
+        .into_iter()
+        .chain([mounted])
+        .chain(donor)
+        .find_map(|path| {
+            load_glb_to_island_mesh_roots(&path, &spec, Some(24_000), true, Some(variant))
+        })
 }
 
 fn load_glb_to_island_mesh(
@@ -546,9 +562,12 @@ fn load_glb_to_island_mesh_roots(
             let slot = &mut albedo_images[source.index()];
             if slot.is_none()
                 && let gltf::image::Source::View { view, .. } = source.source()
-                && let Some(encoded) = blob.get(view.offset()..view.offset().saturating_add(view.length()))
+                && let Some(encoded) =
+                    blob.get(view.offset()..view.offset().saturating_add(view.length()))
             {
-                *slot = image::load_from_memory(encoded).ok().map(|decoded| decoded.to_rgb8());
+                *slot = image::load_from_memory(encoded)
+                    .ok()
+                    .map(|decoded| decoded.to_rgb8());
             }
         }
     }
@@ -561,7 +580,9 @@ fn load_glb_to_island_mesh_roots(
 
     for scene in scenes {
         for node in scene.nodes() {
-            if root_suffix.is_some_and(|suffix| !node.name().is_some_and(|name| name.ends_with(suffix))) {
+            if root_suffix
+                .is_some_and(|suffix| !node.name().is_some_and(|name| name.ends_with(suffix)))
+            {
                 continue;
             }
             collect_gltf_node(
@@ -582,7 +603,15 @@ fn load_glb_to_island_mesh_roots(
         return None;
     }
 
-    normalize_and_pack_mesh(positions, normals, uvs, indices, spec, whole_mesh_limit, preserve_appearance.then_some(appearances.as_slice()))
+    normalize_and_pack_mesh(
+        positions,
+        normals,
+        uvs,
+        indices,
+        spec,
+        whole_mesh_limit,
+        preserve_appearance.then_some(appearances.as_slice()),
+    )
 }
 
 fn collect_gltf_node(
@@ -635,7 +664,9 @@ fn collect_gltf_node(
                 metallic: material.metallic_factor(),
             };
             let albedo = material.base_color_texture().and_then(|texture| {
-                albedo_images.get(texture.texture().source().index())?.as_ref()
+                albedo_images
+                    .get(texture.texture().source().index())?
+                    .as_ref()
             });
             for i in 0..raw_pos.len() {
                 let p = world.transform_point3(Vec3::from_array(raw_pos[i]));
@@ -657,10 +688,15 @@ fn collect_gltf_node(
                 {
                     let x = (uv.x.rem_euclid(1.0) * albedo.width() as f32) as u32;
                     let y = (uv.y.rem_euclid(1.0) * albedo.height() as f32) as u32;
-                    let texel = albedo.get_pixel(x.min(albedo.width() - 1), y.min(albedo.height() - 1));
+                    let texel =
+                        albedo.get_pixel(x.min(albedo.width() - 1), y.min(albedo.height() - 1));
                     for (channel, srgb) in vertex_appearance.rgb.iter_mut().zip(texel.0) {
                         let s = f32::from(srgb) / 255.0;
-                        *channel *= if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) };
+                        *channel *= if s <= 0.04045 {
+                            s / 12.92
+                        } else {
+                            ((s + 0.055) / 1.055).powf(2.4)
+                        };
                     }
                 }
                 appearances.push(vertex_appearance);
@@ -698,7 +734,11 @@ fn collect_gltf_node(
                     if prim_indices.len() >= 3 {
                         let root = prim_indices[0];
                         for w in 1..prim_indices.len() - 1 {
-                            indices.extend_from_slice(&[root, prim_indices[w], prim_indices[w + 1]]);
+                            indices.extend_from_slice(&[
+                                root,
+                                prim_indices[w],
+                                prim_indices[w + 1],
+                            ]);
                         }
                     }
                 }
@@ -708,7 +748,17 @@ fn collect_gltf_node(
     }
 
     for child in node.children() {
-        collect_gltf_node(&child, world, blob, positions, normals, uvs, indices, appearances, albedo_images);
+        collect_gltf_node(
+            &child,
+            world,
+            blob,
+            positions,
+            normals,
+            uvs,
+            indices,
+            appearances,
+            albedo_images,
+        );
     }
 }
 
@@ -753,7 +803,11 @@ fn normalize_and_pack_mesh(
     let mut remap = vec![u32::MAX; positions.len()];
 
     for t in (0..tri_count).step_by(step) {
-        let tri = [raw_indices[t * 3], raw_indices[t * 3 + 1], raw_indices[t * 3 + 2]];
+        let tri = [
+            raw_indices[t * 3],
+            raw_indices[t * 3 + 1],
+            raw_indices[t * 3 + 2],
+        ];
         if tri.iter().any(|&i| (i as usize) >= positions.len()) {
             continue;
         }
@@ -826,22 +880,47 @@ impl MeshBuilder {
     ) {
         let n = (b - a).cross(c - a).try_normalize().unwrap_or(Vec3::Y);
         let base = self.verts.len() as u32;
-        self.verts.push(IslandVertex::new(a, n, mat, Vec2::new(0.0, 0.0), wetness, 0.9, rgba));
-        self.verts.push(IslandVertex::new(b, n, mat, Vec2::new(1.0, 0.0), wetness, 0.9, rgba));
-        self.verts.push(IslandVertex::new(c, n, mat, Vec2::new(1.0, 1.0), wetness, 0.9, rgba));
-        self.verts.push(IslandVertex::new(d, n, mat, Vec2::new(0.0, 1.0), wetness, 0.9, rgba));
+        self.verts.push(IslandVertex::new(
+            a,
+            n,
+            mat,
+            Vec2::new(0.0, 0.0),
+            wetness,
+            0.9,
+            rgba,
+        ));
+        self.verts.push(IslandVertex::new(
+            b,
+            n,
+            mat,
+            Vec2::new(1.0, 0.0),
+            wetness,
+            0.9,
+            rgba,
+        ));
+        self.verts.push(IslandVertex::new(
+            c,
+            n,
+            mat,
+            Vec2::new(1.0, 1.0),
+            wetness,
+            0.9,
+            rgba,
+        ));
+        self.verts.push(IslandVertex::new(
+            d,
+            n,
+            mat,
+            Vec2::new(0.0, 1.0),
+            wetness,
+            0.9,
+            rgba,
+        ));
         self.indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    fn push_box(
-        &mut self,
-        center: Vec3,
-        half: Vec3,
-        mat: u32,
-        wetness: f32,
-        rgba: [u8; 4],
-    ) {
+    fn push_box(&mut self, center: Vec3, half: Vec3, mat: u32, wetness: f32, rgba: [u8; 4]) {
         let (x0, x1) = (center.x - half.x, center.x + half.x);
         let (y0, y1) = (center.y - half.y, center.y + half.y);
         let (z0, z1) = (center.z - half.z, center.z + half.z);
@@ -1030,15 +1109,57 @@ fn build_sports_car() -> (Vec<IslandVertex>, Vec<u32>) {
     let light_rear = rgba_u8(255, 40, 44, 255);
 
     // Lower body + front hood + rear deck (-Z is forward).
-    b.push_box(Vec3::new(0.0, 0.56, 0.0), Vec3::new(0.92, 0.28, 2.15), MAT_VEHICLE_PAINT, 0.15, paint);
-    b.push_box(Vec3::new(0.0, 0.94, 0.18), Vec3::new(0.74, 0.24, 1.05), MAT_DARK_GUNMETAL, 0.20, cabin);
+    b.push_box(
+        Vec3::new(0.0, 0.56, 0.0),
+        Vec3::new(0.92, 0.28, 2.15),
+        MAT_VEHICLE_PAINT,
+        0.15,
+        paint,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.94, 0.18),
+        Vec3::new(0.74, 0.24, 1.05),
+        MAT_DARK_GUNMETAL,
+        0.20,
+        cabin,
+    );
     // Rear wing spoiler.
-    b.push_box(Vec3::new(0.0, 0.98, 1.92), Vec3::new(0.88, 0.05, 0.22), MAT_DARK_GUNMETAL, 0.15, tire);
+    b.push_box(
+        Vec3::new(0.0, 0.98, 1.92),
+        Vec3::new(0.88, 0.05, 0.22),
+        MAT_DARK_GUNMETAL,
+        0.15,
+        tire,
+    );
     // Headlights & taillights.
-    b.push_box(Vec3::new(-0.62, 0.60, -2.16), Vec3::new(0.18, 0.08, 0.04), MAT_EMISSIVE_AMBER, 0.0, light_front);
-    b.push_box(Vec3::new(0.62, 0.60, -2.16), Vec3::new(0.18, 0.08, 0.04), MAT_EMISSIVE_AMBER, 0.0, light_front);
-    b.push_box(Vec3::new(-0.64, 0.64, 2.16), Vec3::new(0.20, 0.07, 0.04), MAT_EMISSIVE_CRIMSON, 0.0, light_rear);
-    b.push_box(Vec3::new(0.64, 0.64, 2.16), Vec3::new(0.20, 0.07, 0.04), MAT_EMISSIVE_CRIMSON, 0.0, light_rear);
+    b.push_box(
+        Vec3::new(-0.62, 0.60, -2.16),
+        Vec3::new(0.18, 0.08, 0.04),
+        MAT_EMISSIVE_AMBER,
+        0.0,
+        light_front,
+    );
+    b.push_box(
+        Vec3::new(0.62, 0.60, -2.16),
+        Vec3::new(0.18, 0.08, 0.04),
+        MAT_EMISSIVE_AMBER,
+        0.0,
+        light_front,
+    );
+    b.push_box(
+        Vec3::new(-0.64, 0.64, 2.16),
+        Vec3::new(0.20, 0.07, 0.04),
+        MAT_EMISSIVE_CRIMSON,
+        0.0,
+        light_rear,
+    );
+    b.push_box(
+        Vec3::new(0.64, 0.64, 2.16),
+        Vec3::new(0.20, 0.07, 0.04),
+        MAT_EMISSIVE_CRIMSON,
+        0.0,
+        light_rear,
+    );
 
     // 4 wheels.
     for &(wx, wz) in &[(-0.88, -1.32), (0.88, -1.32), (-0.88, 1.32), (0.88, 1.32)] {
@@ -1064,14 +1185,50 @@ fn build_speedboat() -> (Vec<IslandVertex>, Vec<u32>) {
     let glass = rgba_u8(36, 62, 82, 255);
 
     // Main hull + tapered bow (-Z forward).
-    b.push_box(Vec3::new(0.0, 0.15, 0.35), Vec3::new(1.05, 0.38, 2.0), MAT_VEHICLE_PAINT, 0.60, hull);
-    b.push_box(Vec3::new(0.0, 0.22, -1.75), Vec3::new(0.62, 0.30, 0.95), MAT_VEHICLE_PAINT, 0.60, hull);
-    b.push_box(Vec3::new(0.0, 0.28, -2.55), Vec3::new(0.26, 0.22, 0.45), MAT_VEHICLE_PAINT, 0.60, stripe);
+    b.push_box(
+        Vec3::new(0.0, 0.15, 0.35),
+        Vec3::new(1.05, 0.38, 2.0),
+        MAT_VEHICLE_PAINT,
+        0.60,
+        hull,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.22, -1.75),
+        Vec3::new(0.62, 0.30, 0.95),
+        MAT_VEHICLE_PAINT,
+        0.60,
+        hull,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.28, -2.55),
+        Vec3::new(0.26, 0.22, 0.45),
+        MAT_VEHICLE_PAINT,
+        0.60,
+        stripe,
+    );
     // Teak deck & windshield.
-    b.push_box(Vec3::new(0.0, 0.56, 0.55), Vec3::new(0.86, 0.08, 1.45), MAT_TIMBER_DOCK, 0.35, deck);
-    b.push_box(Vec3::new(0.0, 0.84, -0.35), Vec3::new(0.76, 0.24, 0.22), MAT_DARK_GUNMETAL, 0.45, glass);
+    b.push_box(
+        Vec3::new(0.0, 0.56, 0.55),
+        Vec3::new(0.86, 0.08, 1.45),
+        MAT_TIMBER_DOCK,
+        0.35,
+        deck,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.84, -0.35),
+        Vec3::new(0.76, 0.24, 0.22),
+        MAT_DARK_GUNMETAL,
+        0.45,
+        glass,
+    );
     // Outboard motor.
-    b.push_box(Vec3::new(0.0, 0.36, 2.48), Vec3::new(0.24, 0.42, 0.22), MAT_DARK_GUNMETAL, 0.50, glass);
+    b.push_box(
+        Vec3::new(0.0, 0.36, 2.48),
+        Vec3::new(0.24, 0.42, 0.22),
+        MAT_DARK_GUNMETAL,
+        0.50,
+        glass,
+    );
     b.finish()
 }
 
@@ -1082,12 +1239,48 @@ fn build_yacht() -> (Vec<IslandVertex>, Vec<u32>) {
     let teak = rgba_u8(176, 134, 86, 255);
     let cyan = rgba_u8(84, 224, 240, 255);
 
-    b.push_box(Vec3::new(0.0, 0.45, 0.4), Vec3::new(2.15, 0.95, 5.2), MAT_VEHICLE_PAINT, 0.50, white);
-    b.push_box(Vec3::new(0.0, 0.55, -5.2), Vec3::new(1.15, 0.78, 1.8), MAT_VEHICLE_PAINT, 0.50, white);
-    b.push_box(Vec3::new(0.0, 1.48, 0.8), Vec3::new(1.85, 0.12, 4.2), MAT_TIMBER_DOCK, 0.25, teak);
-    b.push_box(Vec3::new(0.0, 2.15, 0.6), Vec3::new(1.45, 0.65, 2.6), MAT_DARK_GUNMETAL, 0.20, navy);
-    b.push_box(Vec3::new(0.0, 2.95, 0.8), Vec3::new(1.10, 0.32, 1.6), MAT_VEHICLE_PAINT, 0.15, white);
-    b.push_box(Vec3::new(0.0, 1.35, -3.9), Vec3::new(0.42, 0.08, 0.25), MAT_EMISSIVE_CYAN, 0.0, cyan);
+    b.push_box(
+        Vec3::new(0.0, 0.45, 0.4),
+        Vec3::new(2.15, 0.95, 5.2),
+        MAT_VEHICLE_PAINT,
+        0.50,
+        white,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.55, -5.2),
+        Vec3::new(1.15, 0.78, 1.8),
+        MAT_VEHICLE_PAINT,
+        0.50,
+        white,
+    );
+    b.push_box(
+        Vec3::new(0.0, 1.48, 0.8),
+        Vec3::new(1.85, 0.12, 4.2),
+        MAT_TIMBER_DOCK,
+        0.25,
+        teak,
+    );
+    b.push_box(
+        Vec3::new(0.0, 2.15, 0.6),
+        Vec3::new(1.45, 0.65, 2.6),
+        MAT_DARK_GUNMETAL,
+        0.20,
+        navy,
+    );
+    b.push_box(
+        Vec3::new(0.0, 2.95, 0.8),
+        Vec3::new(1.10, 0.32, 1.6),
+        MAT_VEHICLE_PAINT,
+        0.15,
+        white,
+    );
+    b.push_box(
+        Vec3::new(0.0, 1.35, -3.9),
+        Vec3::new(0.42, 0.08, 0.25),
+        MAT_EMISSIVE_CYAN,
+        0.0,
+        cyan,
+    );
     b.finish()
 }
 
@@ -1097,12 +1290,44 @@ fn build_surfboard() -> (Vec<IslandVertex>, Vec<u32>) {
     let stripe = rgba_u8(250, 246, 232, 255);
     let fin = rgba_u8(32, 36, 44, 255);
 
-    b.push_ellipsoid(Vec3::new(0.0, 0.04, 0.0), Vec3::new(0.30, 0.045, 1.12), 12, 8, MAT_VEHICLE_PAINT, 0.80, aqua);
-    b.push_box(Vec3::new(0.0, 0.085, 0.0), Vec3::new(0.05, 0.012, 0.92), MAT_VEHICLE_PAINT, 0.75, stripe);
+    b.push_ellipsoid(
+        Vec3::new(0.0, 0.04, 0.0),
+        Vec3::new(0.30, 0.045, 1.12),
+        12,
+        8,
+        MAT_VEHICLE_PAINT,
+        0.80,
+        aqua,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.085, 0.0),
+        Vec3::new(0.05, 0.012, 0.92),
+        MAT_VEHICLE_PAINT,
+        0.75,
+        stripe,
+    );
     // Thruster tri-fin.
-    b.push_box(Vec3::new(0.0, -0.08, 0.86), Vec3::new(0.015, 0.10, 0.11), MAT_DARK_GUNMETAL, 0.90, fin);
-    b.push_box(Vec3::new(-0.14, -0.07, 0.74), Vec3::new(0.015, 0.08, 0.09), MAT_DARK_GUNMETAL, 0.90, fin);
-    b.push_box(Vec3::new(0.14, -0.07, 0.74), Vec3::new(0.015, 0.08, 0.09), MAT_DARK_GUNMETAL, 0.90, fin);
+    b.push_box(
+        Vec3::new(0.0, -0.08, 0.86),
+        Vec3::new(0.015, 0.10, 0.11),
+        MAT_DARK_GUNMETAL,
+        0.90,
+        fin,
+    );
+    b.push_box(
+        Vec3::new(-0.14, -0.07, 0.74),
+        Vec3::new(0.015, 0.08, 0.09),
+        MAT_DARK_GUNMETAL,
+        0.90,
+        fin,
+    );
+    b.push_box(
+        Vec3::new(0.14, -0.07, 0.74),
+        Vec3::new(0.015, 0.08, 0.09),
+        MAT_DARK_GUNMETAL,
+        0.90,
+        fin,
+    );
     b.finish()
 }
 
@@ -1114,17 +1339,81 @@ fn build_beach_npc() -> (Vec<IslandVertex>, Vec<u32>) {
     let hair = rgba_u8(48, 36, 28, 255);
 
     // Legs.
-    b.push_cylinder_axis(Vec3::new(-0.11, 0.0, 0.0), Vec3::new(-0.11, 0.82, 0.0), 0.075, 0.09, 8, MAT_CHARACTER_SKIN, 0.1, skin);
-    b.push_cylinder_axis(Vec3::new(0.11, 0.0, 0.0), Vec3::new(0.11, 0.82, 0.0), 0.075, 0.09, 8, MAT_CHARACTER_SKIN, 0.1, skin);
+    b.push_cylinder_axis(
+        Vec3::new(-0.11, 0.0, 0.0),
+        Vec3::new(-0.11, 0.82, 0.0),
+        0.075,
+        0.09,
+        8,
+        MAT_CHARACTER_SKIN,
+        0.1,
+        skin,
+    );
+    b.push_cylinder_axis(
+        Vec3::new(0.11, 0.0, 0.0),
+        Vec3::new(0.11, 0.82, 0.0),
+        0.075,
+        0.09,
+        8,
+        MAT_CHARACTER_SKIN,
+        0.1,
+        skin,
+    );
     // Shorts + Torso.
-    b.push_box(Vec3::new(0.0, 0.84, 0.0), Vec3::new(0.20, 0.16, 0.13), MAT_VEHICLE_PAINT, 0.1, shorts);
-    b.push_box(Vec3::new(0.0, 1.22, 0.0), Vec3::new(0.22, 0.25, 0.13), MAT_VEHICLE_PAINT, 0.1, shirt);
+    b.push_box(
+        Vec3::new(0.0, 0.84, 0.0),
+        Vec3::new(0.20, 0.16, 0.13),
+        MAT_VEHICLE_PAINT,
+        0.1,
+        shorts,
+    );
+    b.push_box(
+        Vec3::new(0.0, 1.22, 0.0),
+        Vec3::new(0.22, 0.25, 0.13),
+        MAT_VEHICLE_PAINT,
+        0.1,
+        shirt,
+    );
     // Arms.
-    b.push_cylinder_axis(Vec3::new(-0.27, 1.40, 0.0), Vec3::new(-0.31, 0.88, 0.04), 0.06, 0.05, 8, MAT_CHARACTER_SKIN, 0.1, skin);
-    b.push_cylinder_axis(Vec3::new(0.27, 1.40, 0.0), Vec3::new(0.31, 0.88, 0.04), 0.06, 0.05, 8, MAT_CHARACTER_SKIN, 0.1, skin);
+    b.push_cylinder_axis(
+        Vec3::new(-0.27, 1.40, 0.0),
+        Vec3::new(-0.31, 0.88, 0.04),
+        0.06,
+        0.05,
+        8,
+        MAT_CHARACTER_SKIN,
+        0.1,
+        skin,
+    );
+    b.push_cylinder_axis(
+        Vec3::new(0.27, 1.40, 0.0),
+        Vec3::new(0.31, 0.88, 0.04),
+        0.06,
+        0.05,
+        8,
+        MAT_CHARACTER_SKIN,
+        0.1,
+        skin,
+    );
     // Head + hair cap.
-    b.push_ellipsoid(Vec3::new(0.0, 1.62, 0.0), Vec3::new(0.125, 0.145, 0.13), 10, 8, MAT_CHARACTER_SKIN, 0.1, skin);
-    b.push_ellipsoid(Vec3::new(0.0, 1.68, 0.02), Vec3::new(0.132, 0.10, 0.135), 10, 6, MAT_DARK_GUNMETAL, 0.1, hair);
+    b.push_ellipsoid(
+        Vec3::new(0.0, 1.62, 0.0),
+        Vec3::new(0.125, 0.145, 0.13),
+        10,
+        8,
+        MAT_CHARACTER_SKIN,
+        0.1,
+        skin,
+    );
+    b.push_ellipsoid(
+        Vec3::new(0.0, 1.68, 0.02),
+        Vec3::new(0.132, 0.10, 0.135),
+        10,
+        6,
+        MAT_DARK_GUNMETAL,
+        0.1,
+        hair,
+    );
     b.finish()
 }
 
@@ -1134,17 +1423,63 @@ fn build_hammerhead_shark() -> (Vec<IslandVertex>, Vec<u32>) {
     let belly = rgba_u8(210, 220, 228, 255);
 
     // Torpedo body (-Z forward).
-    b.push_ellipsoid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.36, 0.34, 1.65), 12, 8, MAT_DARK_GUNMETAL, 0.95, grey);
-    b.push_ellipsoid(Vec3::new(0.0, -0.14, 0.0), Vec3::new(0.28, 0.18, 1.35), 10, 6, MAT_VEHICLE_PAINT, 0.95, belly);
+    b.push_ellipsoid(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.36, 0.34, 1.65),
+        12,
+        8,
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
+    b.push_ellipsoid(
+        Vec3::new(0.0, -0.14, 0.0),
+        Vec3::new(0.28, 0.18, 1.35),
+        10,
+        6,
+        MAT_VEHICLE_PAINT,
+        0.95,
+        belly,
+    );
     // Iconic cephalofoil hammer head.
-    b.push_box(Vec3::new(0.0, 0.02, -1.52), Vec3::new(0.72, 0.08, 0.22), MAT_DARK_GUNMETAL, 0.95, grey);
+    b.push_box(
+        Vec3::new(0.0, 0.02, -1.52),
+        Vec3::new(0.72, 0.08, 0.22),
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
     // Tall dorsal fin.
-    b.push_box(Vec3::new(0.0, 0.56, -0.05), Vec3::new(0.04, 0.38, 0.28), MAT_DARK_GUNMETAL, 0.95, grey);
+    b.push_box(
+        Vec3::new(0.0, 0.56, -0.05),
+        Vec3::new(0.04, 0.38, 0.28),
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
     // Pectoral fins.
-    b.push_box(Vec3::new(-0.62, -0.10, -0.45), Vec3::new(0.45, 0.04, 0.24), MAT_DARK_GUNMETAL, 0.95, grey);
-    b.push_box(Vec3::new(0.62, -0.10, -0.45), Vec3::new(0.45, 0.04, 0.24), MAT_DARK_GUNMETAL, 0.95, grey);
+    b.push_box(
+        Vec3::new(-0.62, -0.10, -0.45),
+        Vec3::new(0.45, 0.04, 0.24),
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
+    b.push_box(
+        Vec3::new(0.62, -0.10, -0.45),
+        Vec3::new(0.45, 0.04, 0.24),
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
     // Tail crescent.
-    b.push_box(Vec3::new(0.0, 0.26, 1.72), Vec3::new(0.04, 0.46, 0.20), MAT_DARK_GUNMETAL, 0.95, grey);
+    b.push_box(
+        Vec3::new(0.0, 0.26, 1.72),
+        Vec3::new(0.04, 0.46, 0.20),
+        MAT_DARK_GUNMETAL,
+        0.95,
+        grey,
+    );
     b.finish()
 }
 
@@ -1155,12 +1490,36 @@ fn build_spider_monster() -> (Vec<IslandVertex>, Vec<u32>) {
     let eye = rgba_u8(255, 42, 48, 255);
 
     // Cephalothorax + large armored abdomen.
-    b.push_ellipsoid(Vec3::new(0.0, 0.72, -0.35), Vec3::new(0.46, 0.32, 0.52), 10, 8, MAT_SPIDER_CHITIN, 0.45, chitin);
-    b.push_ellipsoid(Vec3::new(0.0, 0.92, 0.58), Vec3::new(0.66, 0.50, 0.76), 12, 8, MAT_SPIDER_CHITIN, 0.50, accent);
+    b.push_ellipsoid(
+        Vec3::new(0.0, 0.72, -0.35),
+        Vec3::new(0.46, 0.32, 0.52),
+        10,
+        8,
+        MAT_SPIDER_CHITIN,
+        0.45,
+        chitin,
+    );
+    b.push_ellipsoid(
+        Vec3::new(0.0, 0.92, 0.58),
+        Vec3::new(0.66, 0.50, 0.76),
+        12,
+        8,
+        MAT_SPIDER_CHITIN,
+        0.50,
+        accent,
+    );
 
     // Crimson glowing eye cluster.
     for &(ex, ey) in &[(-0.18, 0.80), (-0.07, 0.84), (0.07, 0.84), (0.18, 0.80)] {
-        b.push_ellipsoid(Vec3::new(ex, ey, -0.82), Vec3::new(0.055, 0.055, 0.055), 6, 4, MAT_EMISSIVE_CRIMSON, 0.0, eye);
+        b.push_ellipsoid(
+            Vec3::new(ex, ey, -0.82),
+            Vec3::new(0.055, 0.055, 0.055),
+            6,
+            4,
+            MAT_EMISSIVE_CRIMSON,
+            0.0,
+            eye,
+        );
     }
 
     // 8 articulated 2-segment arachnid legs (4 per side).
@@ -1185,11 +1544,44 @@ fn build_weapon_rifle() -> (Vec<IslandVertex>, Vec<u32>) {
     let optic_glow = rgba_u8(64, 240, 255, 255);
 
     // Receiver, barrel, stock, magazine, holo optic (-Z muzzle forward).
-    b.push_box(Vec3::new(0.0, 0.02, 0.0), Vec3::new(0.045, 0.065, 0.24), MAT_DARK_GUNMETAL, 0.1, gun);
-    b.push_cylinder_axis(Vec3::new(0.0, 0.03, -0.22), Vec3::new(0.0, 0.03, -0.58), 0.022, 0.018, 8, MAT_DARK_GUNMETAL, 0.1, rail);
-    b.push_box(Vec3::new(0.0, 0.00, 0.32), Vec3::new(0.038, 0.075, 0.14), MAT_DARK_GUNMETAL, 0.1, gun);
-    b.push_box(Vec3::new(0.0, -0.10, -0.04), Vec3::new(0.028, 0.10, 0.045), MAT_DARK_GUNMETAL, 0.1, rail);
-    b.push_box(Vec3::new(0.0, 0.11, -0.02), Vec3::new(0.030, 0.032, 0.075), MAT_EMISSIVE_CYAN, 0.0, optic_glow);
+    b.push_box(
+        Vec3::new(0.0, 0.02, 0.0),
+        Vec3::new(0.045, 0.065, 0.24),
+        MAT_DARK_GUNMETAL,
+        0.1,
+        gun,
+    );
+    b.push_cylinder_axis(
+        Vec3::new(0.0, 0.03, -0.22),
+        Vec3::new(0.0, 0.03, -0.58),
+        0.022,
+        0.018,
+        8,
+        MAT_DARK_GUNMETAL,
+        0.1,
+        rail,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.00, 0.32),
+        Vec3::new(0.038, 0.075, 0.14),
+        MAT_DARK_GUNMETAL,
+        0.1,
+        gun,
+    );
+    b.push_box(
+        Vec3::new(0.0, -0.10, -0.04),
+        Vec3::new(0.028, 0.10, 0.045),
+        MAT_DARK_GUNMETAL,
+        0.1,
+        rail,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.11, -0.02),
+        Vec3::new(0.030, 0.032, 0.075),
+        MAT_EMISSIVE_CYAN,
+        0.0,
+        optic_glow,
+    );
     b.finish()
 }
 
@@ -1200,13 +1592,45 @@ fn build_wingsuit_player() -> (Vec<IslandVertex>, Vec<u32>) {
     let visor = rgba_u8(78, 224, 244, 255);
 
     // Prone aerodynamic flyer (-Z forward, +Y up).
-    b.push_ellipsoid(Vec3::new(0.0, 0.04, -0.78), Vec3::new(0.14, 0.13, 0.16), 10, 6, MAT_EMISSIVE_CYAN, 0.2, visor);
-    b.push_box(Vec3::new(0.0, 0.0, -0.15), Vec3::new(0.24, 0.12, 0.52), MAT_VEHICLE_PAINT, 0.1, suit);
+    b.push_ellipsoid(
+        Vec3::new(0.0, 0.04, -0.78),
+        Vec3::new(0.14, 0.13, 0.16),
+        10,
+        6,
+        MAT_EMISSIVE_CYAN,
+        0.2,
+        visor,
+    );
+    b.push_box(
+        Vec3::new(0.0, 0.0, -0.15),
+        Vec3::new(0.24, 0.12, 0.52),
+        MAT_VEHICLE_PAINT,
+        0.1,
+        suit,
+    );
     // Swept arm-wing delta membranes.
-    b.push_box(Vec3::new(-0.62, -0.02, 0.02), Vec3::new(0.48, 0.035, 0.42), MAT_DARK_GUNMETAL, 0.1, wing);
-    b.push_box(Vec3::new(0.62, -0.02, 0.02), Vec3::new(0.48, 0.035, 0.42), MAT_DARK_GUNMETAL, 0.1, wing);
+    b.push_box(
+        Vec3::new(-0.62, -0.02, 0.02),
+        Vec3::new(0.48, 0.035, 0.42),
+        MAT_DARK_GUNMETAL,
+        0.1,
+        wing,
+    );
+    b.push_box(
+        Vec3::new(0.62, -0.02, 0.02),
+        Vec3::new(0.48, 0.035, 0.42),
+        MAT_DARK_GUNMETAL,
+        0.1,
+        wing,
+    );
     // Leg-wing tail membrane.
-    b.push_box(Vec3::new(0.0, -0.02, 0.58), Vec3::new(0.32, 0.04, 0.42), MAT_VEHICLE_PAINT, 0.1, suit);
+    b.push_box(
+        Vec3::new(0.0, -0.02, 0.58),
+        Vec3::new(0.32, 0.04, 0.42),
+        MAT_VEHICLE_PAINT,
+        0.1,
+        suit,
+    );
     b.finish()
 }
 
@@ -1236,9 +1660,15 @@ mod tests {
         for kind in PropKind::ALL {
             let (verts, indices) = bank.get(kind).expect("missing prop kind");
             assert!(!verts.is_empty(), "{kind:?} has no vertices");
-            assert!(indices.len() >= 3 && indices.len() % 3 == 0, "{kind:?} has invalid indices");
+            assert!(
+                indices.len() >= 3 && indices.len() % 3 == 0,
+                "{kind:?} has invalid indices"
+            );
             for &idx in indices {
-                assert!((idx as usize) < verts.len(), "{kind:?} out-of-bounds index {idx}");
+                assert!(
+                    (idx as usize) < verts.len(),
+                    "{kind:?} out-of-bounds index {idx}"
+                );
             }
         }
     }
@@ -1257,15 +1687,17 @@ mod tests {
     #[test]
     fn recycled_car_keeps_every_face_or_rejects_over_budget_mesh() {
         let spec = prop_spec(PropKind::SportsCar);
-        let pack = |triangles| normalize_and_pack_mesh(
-            vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-            vec![Vec3::Z; 3],
-            vec![Vec2::ZERO; 3],
-            [0, 1, 2].repeat(triangles),
-            &spec,
-            Some(MAX_RECYCLED_CAR_TRIANGLES),
-            None,
-        );
+        let pack = |triangles| {
+            normalize_and_pack_mesh(
+                vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+                vec![Vec3::Z; 3],
+                vec![Vec2::ZERO; 3],
+                [0, 1, 2].repeat(triangles),
+                &spec,
+                Some(MAX_RECYCLED_CAR_TRIANGLES),
+                None,
+            )
+        };
         let within = MAX_RECYCLED_TRIANGLES * 5;
         assert_eq!(pack(within).unwrap().1.len(), within * 3);
         assert!(pack(MAX_RECYCLED_CAR_TRIANGLES + 1).is_none());

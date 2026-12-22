@@ -1,13 +1,13 @@
 //! Godot 4 Editor Modals and Dialogs (`foreplay-editor`).
 
-pub mod project_manager;
-pub mod project_settings;
-pub mod export_modal;
 pub mod command_palette;
 pub mod create_node_dialog;
+pub mod export_modal;
+pub mod project_manager;
+pub mod project_settings;
 
-use egui::Ui;
 use crate::ForeplayEditorApp;
+use egui::Ui;
 
 /// The currently active modal dialog, if any.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

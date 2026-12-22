@@ -338,8 +338,8 @@ impl FlockSimulation {
                 }
                 if mate_count > 0 {
                     let inv = 1.0 / (mate_count as f32);
-                    let align = (avg_vel * inv).normalize_or_zero() * self.config.max_speed
-                        - cur.velocity;
+                    let align =
+                        (avg_vel * inv).normalize_or_zero() * self.config.max_speed - cur.velocity;
                     let cohesion = ((avg_pos * inv) - cur.position).normalize_or_zero()
                         * self.config.max_speed
                         - cur.velocity;

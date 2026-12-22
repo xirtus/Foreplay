@@ -13,11 +13,11 @@ pub mod fscn;
 pub mod project;
 pub mod rainline_bank;
 pub mod road;
-pub mod rock_recipe;
 pub mod rock_finish;
+pub mod rock_recipe;
 pub mod shore_recipe;
-pub mod tessera_recipe;
 pub mod terrain_recipe;
+pub mod tessera_recipe;
 pub mod trim_mip_tail;
 pub mod trim_sheet;
 
@@ -28,7 +28,15 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 
 pub use catalog::{
-    builtin_node_catalog, get_node_class, is_subclass_of, NodeCategory, NodeClassSpec, SignalSpec,
+    NodeCategory, NodeClassSpec, SignalSpec, builtin_node_catalog, get_node_class, is_subclass_of,
+};
+pub use continuum_recipe::{
+    AUTHORED_EFFECT_SCHEMA, CONTINUUM_CANONICAL_SOURCE_REVISION, CONTINUUM_PROOF_SOURCE_REVISION,
+    CONTINUUM_RECIPE_FORMAT_VERSION, CONTINUUM_RECIPE_KIND, CONTINUUM_RECIPE_SCHEMA,
+    ContinuumBudget, ContinuumBudgetTier, ContinuumCapability, ContinuumEmitterConfigValues,
+    ContinuumEmitterRecipe, ContinuumEmitterShape, ContinuumFallback, ContinuumForces,
+    ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError, ContinuumRibbonRecipe,
+    ContinuumTimeUnit, ContinuumUnits,
 };
 pub use curves_noise::{
     CellularDistanceFunction, CellularReturnType, Curve, Curve2D, Curve2DSample, Curve3D,
@@ -39,14 +47,6 @@ pub use curves_noise::{
 };
 pub use fscn::FscnParseError;
 pub use project::{InputBinding, InputMapIr, ProjectSettingsIr};
-pub use continuum_recipe::{
-    AUTHORED_EFFECT_SCHEMA, CONTINUUM_CANONICAL_SOURCE_REVISION, CONTINUUM_PROOF_SOURCE_REVISION,
-    CONTINUUM_RECIPE_FORMAT_VERSION, CONTINUUM_RECIPE_KIND, CONTINUUM_RECIPE_SCHEMA,
-    ContinuumBudget, ContinuumBudgetTier, ContinuumCapability, ContinuumEmitterConfigValues,
-    ContinuumEmitterRecipe, ContinuumEmitterShape, ContinuumFallback, ContinuumForces,
-    ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError, ContinuumRibbonRecipe,
-    ContinuumTimeUnit, ContinuumUnits,
-};
 pub use tessera_recipe::{
     TESSERA_CANONICAL_SOURCE_REVISION, TESSERA_GEOMETRY_RECIPE_FORMAT_VERSION,
     TESSERA_GEOMETRY_RECIPE_KIND, TESSERA_GEOMETRY_RECIPE_SCHEMA, TesseraCapability,
@@ -55,18 +55,18 @@ pub use tessera_recipe::{
     TesseraScreenUnit, TesseraSourceGeometry, TesseraUnits, TesseraVertexProfile,
     TesseraVramBudget,
 };
-pub use trim_sheet::{
-    MAX_TRIM_SHEET_REGIONS, TRIM_SHEET_DENSITY_TOLERANCE, TRIM_SHEET_FORMAT_VERSION,
-    TexelDensity, TexelDensityContract, TexelDensityException, TexelDensitySummary,
-    TexelDensityTriangle, TexelDensityValidation, TrimSheetCapPolicy, TrimSheetCoverage,
-    TrimSheetError, TrimSheetOrientation, TrimSheetPhysicalRect, TrimSheetPixelRect, TrimSheetRect,
-    TrimSheetRegion, TrimSheetSpec, triangle_texel_density_px_per_m,
-};
 pub use trim_mip_tail::{
     TRIM_MIP_TAIL_FORMAT_VERSION, TRIM_MIP_TAIL_MAX_MIP_LEVEL, TRIM_MIP_TAIL_SCHEMA,
     TrimMipTailArtifact, TrimMipTailError, TrimMipTailLevel, TrimMipTailManifest,
     TrimMipTailRegion, TrimMipTailRegionReport, TrimMipTailSampling, TrimMipTailSamplingScope,
     TrimMipTailValidationReport, trim_atlas_required_padding_px, trim_mip_tail_dimension,
+};
+pub use trim_sheet::{
+    MAX_TRIM_SHEET_REGIONS, TRIM_SHEET_DENSITY_TOLERANCE, TRIM_SHEET_FORMAT_VERSION, TexelDensity,
+    TexelDensityContract, TexelDensityException, TexelDensitySummary, TexelDensityTriangle,
+    TexelDensityValidation, TrimSheetCapPolicy, TrimSheetCoverage, TrimSheetError,
+    TrimSheetOrientation, TrimSheetPhysicalRect, TrimSheetPixelRect, TrimSheetRect,
+    TrimSheetRegion, TrimSheetSpec, triangle_texel_density_px_per_m,
 };
 
 /// Generational handle identifying a `Node` in a `SceneTree` or `IrScene`.
@@ -209,17 +209,30 @@ impl IrScene {
 
     /// Deterministic `.fscn` text emission (sorted keys guarantee clean git merges).
     pub fn to_fscn_string(&self) -> String {
-        let mut out = format!("[foreplay_scene name=\"{}\" format=1]\n", fscn::escape_str(&self.name));
+        let mut out = format!(
+            "[foreplay_scene name=\"{}\" format=1]\n",
+            fscn::escape_str(&self.name)
+        );
         for (key, val) in &self.feel_overrides {
-            out.push_str(&format!("[feel_spec key=\"{}\" value={}]\n", fscn::escape_str(key), fscn::format_f64(*val)));
+            out.push_str(&format!(
+                "[feel_spec key=\"{}\" value={}]\n",
+                fscn::escape_str(key),
+                fscn::format_f64(*val)
+            ));
         }
         for node in self.nodes.values() {
             out.push_str(&format!(
                 "\n[node id=\"{}:{}\" name=\"{}\" type=\"{}\"",
-                node.id.index, node.id.generation, fscn::escape_str(&node.name), fscn::escape_str(&node.class_name)
+                node.id.index,
+                node.id.generation,
+                fscn::escape_str(&node.name),
+                fscn::escape_str(&node.class_name)
             ));
             if let Some(parent) = node.parent {
-                out.push_str(&format!(" parent=\"{}:{}\"", parent.index, parent.generation));
+                out.push_str(&format!(
+                    " parent=\"{}:{}\"",
+                    parent.index, parent.generation
+                ));
             }
             if let Some(inst) = &node.instance_scene {
                 out.push_str(&format!(" instance=\"{}\"", fscn::escape_str(inst)));
@@ -314,7 +327,9 @@ impl fmt::Display for IrError {
             Self::NodeNotFound(id) => write!(f, "node not found: {id:?}"),
             Self::PropertyNotFound(prop) => write!(f, "property not found: {prop}"),
             Self::InvalidHierarchyCycle(id) => write!(f, "cycle detected reparenting {id:?}"),
-            Self::ConnectionAlreadyExists(c) => write!(f, "signal connection already exists: {c:?}"),
+            Self::ConnectionAlreadyExists(c) => {
+                write!(f, "signal connection already exists: {c:?}")
+            }
             Self::ConnectionNotFound(c) => write!(f, "signal connection not found: {c:?}"),
             Self::InvalidRoad(reason) => write!(f, "invalid road: {reason}"),
             Self::InvalidTerrainRecipe(reason) => write!(f, "invalid terrain recipe: {reason}"),
@@ -375,9 +390,10 @@ pub enum EditorCommand {
 }
 
 fn is_bound_terrain_cave_source(scene: &IrScene, source: NodeId) -> bool {
-    scene.nodes.values().any(|node| {
-        terrain_recipe::TerrainRockCaveBindings::contains_source(node, source)
-    })
+    scene
+        .nodes
+        .values()
+        .any(|node| terrain_recipe::TerrainRockCaveBindings::contains_source(node, source))
 }
 
 impl EditorCommand {
@@ -455,37 +471,58 @@ impl EditorCommand {
                 }
                 if node.class_name == road::ROAD_CLASS {
                     road::RoadSpec::from_node(node).map_err(IrError::InvalidRoad)?;
-                    let terrain = road::RoadTerrain::from_node(node).map_err(IrError::InvalidRoad)?;
+                    let terrain =
+                        road::RoadTerrain::from_node(node).map_err(IrError::InvalidRoad)?;
                     if let Some(value) = node.properties.get(road::ROAD_SURFACE_STATE_PROPERTY) {
                         if terrain.is_none() {
-                            return Err(IrError::InvalidRoad("road surface checkpoints require bound terrain".into()));
+                            return Err(IrError::InvalidRoad(
+                                "road surface checkpoints require bound terrain".into(),
+                            ));
                         }
                         road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
                     }
                     if let Some(value) = node.properties.get(road::ROAD_NEPTUNE_STATE_PROPERTY) {
-                        if !node.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY) {
-                            return Err(IrError::InvalidRoad("Neptune receiver checkpoint requires road surface state".into()));
+                        if !node
+                            .properties
+                            .contains_key(road::ROAD_SURFACE_STATE_PROPERTY)
+                        {
+                            return Err(IrError::InvalidRoad(
+                                "Neptune receiver checkpoint requires road surface state".into(),
+                            ));
                         }
                         road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
                     }
-                    if let Some(junction) = road::RoadTJunction::from_node(node).map_err(IrError::InvalidRoad)? {
-                        junction.validate_attachment(scene, node.id).map_err(IrError::InvalidRoad)?;
+                    if let Some(junction) =
+                        road::RoadTJunction::from_node(node).map_err(IrError::InvalidRoad)?
+                    {
+                        junction
+                            .validate_attachment(scene, node.id)
+                            .map_err(IrError::InvalidRoad)?;
                     }
                 }
                 if node.class_name == road::ROAD_CROSSING_CLASS {
                     road::RoadCrossingSpec::from_node(node).map_err(IrError::InvalidRoad)?;
-                    road::RoadTerrain::from_node(node).map_err(IrError::InvalidRoad)?
-                        .ok_or_else(|| IrError::InvalidRoad("road crossing requires bound terrain".into()))?;
+                    road::RoadTerrain::from_node(node)
+                        .map_err(IrError::InvalidRoad)?
+                        .ok_or_else(|| {
+                            IrError::InvalidRoad("road crossing requires bound terrain".into())
+                        })?;
                 }
                 if node.class_name == terrain_recipe::TERRAIN_RECIPE_CLASS {
                     terrain_recipe::TerrainRecipeBinding::from_node(node)
                         .map_err(IrError::InvalidTerrainRecipe)?;
                 }
-                if node.properties.contains_key(terrain_recipe::ROCK_TERRAIN_CAVES_PROPERTY) {
+                if node
+                    .properties
+                    .contains_key(terrain_recipe::ROCK_TERRAIN_CAVES_PROPERTY)
+                {
                     terrain_recipe::TerrainRockCaveBindings::from_node(node)
                         .map_err(IrError::InvalidTerrainRecipe)?;
                 }
-                if node.properties.contains_key(rock_recipe::ROCK_RECIPE_PROPERTY) {
+                if node
+                    .properties
+                    .contains_key(rock_recipe::ROCK_RECIPE_PROPERTY)
+                {
                     rock_recipe::RockRecipeBinding::from_node(node)
                         .map_err(IrError::InvalidRockRecipe)?;
                 }
@@ -494,15 +531,21 @@ impl EditorCommand {
                         .map_err(IrError::InvalidShoreRecipe)?;
                 }
                 flora_recipe::FloraRecipe::from_node(node).map_err(IrError::InvalidFloraRecipe)?;
-                flora_patch::FloraPatchRecipe::from_node(node).map_err(IrError::InvalidFloraRecipe)?;
+                flora_patch::FloraPatchRecipe::from_node(node)
+                    .map_err(IrError::InvalidFloraRecipe)?;
                 scene.nodes.insert(node.id, node.clone());
                 Ok(())
             }
             Self::RemoveNode { node } => {
-                if node.class_name == road::ROAD_CLASS && scene.nodes.values().any(|candidate| {
-                    road::RoadTJunction::from_node(candidate).is_ok_and(|junction| junction.is_some_and(|j| j.through == node.id))
-                }) {
-                    return Err(IrError::InvalidRoad("detach the branch before removing its through road".into()));
+                if node.class_name == road::ROAD_CLASS
+                    && scene.nodes.values().any(|candidate| {
+                        road::RoadTJunction::from_node(candidate)
+                            .is_ok_and(|junction| junction.is_some_and(|j| j.through == node.id))
+                    })
+                {
+                    return Err(IrError::InvalidRoad(
+                        "detach the branch before removing its through road".into(),
+                    ));
                 }
                 if is_bound_terrain_cave_source(scene, node.id) {
                     return Err(IrError::InvalidTerrainRecipe(
@@ -524,10 +567,14 @@ impl EditorCommand {
                 let is_cave_source = key == rock_recipe::ROCK_RECIPE_PROPERTY
                     && is_bound_terrain_cave_source(scene, *node_id);
                 if key == road::ROAD_JUNCTION_PROPERTY
-                    && scene.nodes.get(node_id).is_some_and(|node| node.class_name == road::ROAD_CLASS)
+                    && scene
+                        .nodes
+                        .get(node_id)
+                        .is_some_and(|node| node.class_name == road::ROAD_CLASS)
                     && let Some(value) = new_value
                 {
-                    road::RoadTJunction::from_value(value).and_then(|junction| junction.validate_attachment(scene, *node_id))
+                    road::RoadTJunction::from_value(value)
+                        .and_then(|junction| junction.validate_attachment(scene, *node_id))
                         .map_err(IrError::InvalidRoad)?;
                 }
                 let target = scene
@@ -538,10 +585,14 @@ impl EditorCommand {
                     && key == terrain_recipe::TERRAIN_RECIPE_PROPERTY
                 {
                     if target.properties.get(key) != old_value.as_ref() {
-                        return Err(IrError::InvalidTerrainRecipe("stale terrain recipe edit".into()));
+                        return Err(IrError::InvalidTerrainRecipe(
+                            "stale terrain recipe edit".into(),
+                        ));
                     }
                     let value = new_value.as_ref().ok_or_else(|| {
-                        IrError::InvalidTerrainRecipe("terrain recipe requires an accepted binding".into())
+                        IrError::InvalidTerrainRecipe(
+                            "terrain recipe requires an accepted binding".into(),
+                        )
                     })?;
                     terrain_recipe::TerrainRecipeBinding::from_value(value)
                         .map_err(IrError::InvalidTerrainRecipe)?;
@@ -550,7 +601,9 @@ impl EditorCommand {
                     if target.class_name != terrain_recipe::TERRAIN_RECIPE_CLASS
                         || target.properties.get(key) != old_value.as_ref()
                     {
-                        return Err(IrError::InvalidTerrainRecipe("stale or invalid terrain cave edit".into()));
+                        return Err(IrError::InvalidTerrainRecipe(
+                            "stale or invalid terrain cave edit".into(),
+                        ));
                     }
                     if let Some(value) = new_value {
                         terrain_recipe::TerrainRockCaveBindings::from_value(value)
@@ -559,7 +612,9 @@ impl EditorCommand {
                 }
                 if key == rock_recipe::ROCK_RECIPE_PROPERTY {
                     if target.properties.get(key) != old_value.as_ref() {
-                        return Err(IrError::InvalidRockRecipe("stale RockForge recipe edit".into()));
+                        return Err(IrError::InvalidRockRecipe(
+                            "stale RockForge recipe edit".into(),
+                        ));
                     }
                     if is_cave_source && new_value.is_none() {
                         return Err(IrError::InvalidRockRecipe(
@@ -570,14 +625,18 @@ impl EditorCommand {
                         if target.class_name != rock_recipe::ROCK_RECIPE_CLASS
                             && !target.properties.contains_key("rock_archetype")
                         {
-                            return Err(IrError::InvalidRockRecipe("expected a RockForge node".into()));
+                            return Err(IrError::InvalidRockRecipe(
+                                "expected a RockForge node".into(),
+                            ));
                         }
                         let binding = rock_recipe::RockRecipeBinding::from_value(value)
                             .map_err(IrError::InvalidRockRecipe)?;
-                        if is_cave_source && !matches!(
-                            binding.recipe.output,
-                            rock_recipe::RockOutput::Cave | rock_recipe::RockOutput::Tunnel
-                        ) {
+                        if is_cave_source
+                            && !matches!(
+                                binding.recipe.output,
+                                rock_recipe::RockOutput::Cave | rock_recipe::RockOutput::Tunnel
+                            )
+                        {
                             return Err(IrError::InvalidRockRecipe(
                                 "detach the terrain cave before changing its source to another output".into(),
                             ));
@@ -588,7 +647,9 @@ impl EditorCommand {
                     if target.class_name != flora_recipe::FLORA_TREE_CLASS
                         || target.properties.get(key) != old_value.as_ref()
                     {
-                        return Err(IrError::InvalidFloraRecipe("stale or invalid Flora recipe edit".into()));
+                        return Err(IrError::InvalidFloraRecipe(
+                            "stale or invalid Flora recipe edit".into(),
+                        ));
                     }
                     if let Some(value) = new_value {
                         flora_recipe::FloraRecipe::from_value(value)
@@ -599,9 +660,12 @@ impl EditorCommand {
                     if target.class_name != flora_recipe::FLORA_TREE_CLASS
                         || target.properties.get(key) != old_value.as_ref()
                         || flora_recipe::FloraRecipe::from_node(target)
-                            .map_err(IrError::InvalidFloraRecipe)?.is_none()
+                            .map_err(IrError::InvalidFloraRecipe)?
+                            .is_none()
                     {
-                        return Err(IrError::InvalidFloraRecipe("stale or invalid Flora patch edit".into()));
+                        return Err(IrError::InvalidFloraRecipe(
+                            "stale or invalid Flora patch edit".into(),
+                        ));
                     }
                     if let Some(value) = new_value {
                         flora_patch::FloraPatchRecipe::from_value(value)
@@ -626,14 +690,26 @@ impl EditorCommand {
                     road::RoadSpec::from_value(new_value.as_ref()).map_err(IrError::InvalidRoad)?;
                 }
                 if target.class_name == road::ROAD_CLASS
-                    && matches!(key.as_str(), road::ROAD_SPEC_PROPERTY | road::ROAD_TERRAIN_PROPERTY | road::ROAD_JUNCTION_PROPERTY)
+                    && matches!(
+                        key.as_str(),
+                        road::ROAD_SPEC_PROPERTY
+                            | road::ROAD_TERRAIN_PROPERTY
+                            | road::ROAD_JUNCTION_PROPERTY
+                    )
                     && new_value.as_ref() != old_value.as_ref()
-                    && target.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY)
+                    && target
+                        .properties
+                        .contains_key(road::ROAD_SURFACE_STATE_PROPERTY)
                 {
-                    return Err(IrError::InvalidRoad("clear the road surface checkpoint before changing its authored geometry".into()));
+                    return Err(IrError::InvalidRoad(
+                        "clear the road surface checkpoint before changing its authored geometry"
+                            .into(),
+                    ));
                 }
-                if matches!(target.class_name.as_str(), road::ROAD_CLASS | road::ROAD_CROSSING_CLASS)
-                    && key == road::ROAD_TERRAIN_PROPERTY
+                if matches!(
+                    target.class_name.as_str(),
+                    road::ROAD_CLASS | road::ROAD_CROSSING_CLASS
+                ) && key == road::ROAD_TERRAIN_PROPERTY
                 {
                     if target.properties.get(key) != old_value.as_ref() {
                         return Err(IrError::InvalidRoad("stale road terrain edit".into()));
@@ -643,40 +719,60 @@ impl EditorCommand {
                             road::RoadTerrain::from_value(value).map_err(IrError::InvalidRoad)?;
                         }
                     } else if target.class_name == road::ROAD_CROSSING_CLASS {
-                        return Err(IrError::InvalidRoad("road crossing requires bound terrain".into()));
+                        return Err(IrError::InvalidRoad(
+                            "road crossing requires bound terrain".into(),
+                        ));
                     }
                 }
-                if target.class_name == road::ROAD_CLASS && key == road::ROAD_JUNCTION_PROPERTY
+                if target.class_name == road::ROAD_CLASS
+                    && key == road::ROAD_JUNCTION_PROPERTY
                     && target.properties.get(key) != old_value.as_ref()
                 {
                     return Err(IrError::InvalidRoad("stale road junction edit".into()));
                 }
-                if target.class_name == road::ROAD_CROSSING_CLASS && key == road::ROAD_CROSSING_PROPERTY {
+                if target.class_name == road::ROAD_CROSSING_CLASS
+                    && key == road::ROAD_CROSSING_PROPERTY
+                {
                     if target.properties.get(key) != old_value.as_ref() {
                         return Err(IrError::InvalidRoad("stale crossing edit".into()));
                     }
-                    road::RoadCrossingSpec::from_value(new_value.as_ref()).map_err(IrError::InvalidRoad)?;
+                    road::RoadCrossingSpec::from_value(new_value.as_ref())
+                        .map_err(IrError::InvalidRoad)?;
                 }
-                if target.class_name == road::ROAD_CLASS && key == road::ROAD_SURFACE_STATE_PROPERTY {
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_SURFACE_STATE_PROPERTY
+                {
                     if target.properties.get(key) != old_value.as_ref() {
                         return Err(IrError::InvalidRoad("stale road surface edit".into()));
                     }
                     if let Some(value) = new_value {
                         if !target.properties.contains_key(road::ROAD_TERRAIN_PROPERTY) {
-                            return Err(IrError::InvalidRoad("road surface checkpoints require bound terrain".into()));
+                            return Err(IrError::InvalidRoad(
+                                "road surface checkpoints require bound terrain".into(),
+                            ));
                         }
                         road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
-                    } else if target.properties.contains_key(road::ROAD_NEPTUNE_STATE_PROPERTY) {
-                        return Err(IrError::InvalidRoad("clear the paired Neptune receiver before clearing road state".into()));
+                    } else if target
+                        .properties
+                        .contains_key(road::ROAD_NEPTUNE_STATE_PROPERTY)
+                    {
+                        return Err(IrError::InvalidRoad(
+                            "clear the paired Neptune receiver before clearing road state".into(),
+                        ));
                     }
                 }
-                if target.class_name == road::ROAD_CLASS && key == road::ROAD_NEPTUNE_STATE_PROPERTY {
+                if target.class_name == road::ROAD_CLASS && key == road::ROAD_NEPTUNE_STATE_PROPERTY
+                {
                     if target.properties.get(key) != old_value.as_ref() {
                         return Err(IrError::InvalidRoad("stale Neptune receiver edit".into()));
                     }
                     if let Some(value) = new_value {
-                        if !target.properties.contains_key(road::ROAD_SURFACE_STATE_PROPERTY) {
-                            return Err(IrError::InvalidRoad("Neptune receiver checkpoint requires road surface state".into()));
+                        if !target
+                            .properties
+                            .contains_key(road::ROAD_SURFACE_STATE_PROPERTY)
+                        {
+                            return Err(IrError::InvalidRoad(
+                                "Neptune receiver checkpoint requires road surface state".into(),
+                            ));
                         }
                         road::validate_surface_checkpoint(value).map_err(IrError::InvalidRoad)?;
                     }
@@ -800,7 +896,9 @@ mod tests {
 
     #[test]
     fn terrain_cave_source_requires_detach_before_deletion_or_output_conversion() {
-        use rock_recipe::{RockFormation, RockOutput, RockPassageSpec, RockRecipe, RockRecipeBinding};
+        use rock_recipe::{
+            RockFormation, RockOutput, RockPassageSpec, RockRecipe, RockRecipeBinding,
+        };
         use terrain_recipe::{
             TerrainFeature, TerrainRecipe, TerrainRecipeBinding, TerrainRockCaveBindings,
         };
@@ -972,18 +1070,30 @@ mod tests {
         root_props.insert("int_pos".into(), IrValue::I64(42));
         root_props.insert("int_neg".into(), IrValue::I64(-1337));
         root_props.insert("float_val".into(), IrValue::F64(123.456));
-        root_props.insert("escaped_str".into(), IrValue::String("hello \"world\"\nline2\ttab".into()));
+        root_props.insert(
+            "escaped_str".into(),
+            IrValue::String("hello \"world\"\nline2\ttab".into()),
+        );
         root_props.insert("vec2_val".into(), IrValue::Vec2([1.5, -2.5]));
         root_props.insert("vec3_val".into(), IrValue::Vec3([0.0, 10.0, -5.25]));
         root_props.insert("quat_val".into(), IrValue::Quat([0.0, 0.7, 0.0, 0.7]));
         root_props.insert("color_val".into(), IrValue::Color([1.0, 0.5, 0.25, 0.8]));
-        root_props.insert("nodepath_val".into(), IrValue::NodePath("SkaterRoot/Camera3D".into()));
-        root_props.insert("resourcepath_val".into(), IrValue::ResourcePath("res://models/skater.glb".into()));
+        root_props.insert(
+            "nodepath_val".into(),
+            IrValue::NodePath("SkaterRoot/Camera3D".into()),
+        );
+        root_props.insert(
+            "resourcepath_val".into(),
+            IrValue::ResourcePath("res://models/skater.glb".into()),
+        );
 
         let mut nested_map = BTreeMap::new();
         nested_map.insert("sub_bool".into(), IrValue::Bool(true));
         nested_map.insert("sub_vec3".into(), IrValue::Vec3([1.0, 2.0, 3.0]));
-        nested_map.insert("sub_arr".into(), IrValue::Array(vec![IrValue::I64(10), IrValue::Nil]));
+        nested_map.insert(
+            "sub_arr".into(),
+            IrValue::Array(vec![IrValue::I64(10), IrValue::Nil]),
+        );
 
         root_props.insert(
             "array_val".into(),
@@ -1112,7 +1222,11 @@ mod tests {
     #[test]
     fn builtin_catalog_covers_48_plus_classes_and_inheritance() {
         let catalog = builtin_node_catalog();
-        assert!(catalog.len() >= 48, "expected at least 48 classes, got {}", catalog.len());
+        assert!(
+            catalog.len() >= 48,
+            "expected at least 48 classes, got {}",
+            catalog.len()
+        );
 
         // Check essential Godot 4 classes exist
         assert!(catalog.contains_key("Node"));
@@ -1134,7 +1248,12 @@ mod tests {
 
         // Check signals
         let button_spec = get_node_class("Button").unwrap();
-        assert!(button_spec.built_in_signals.iter().any(|s| s.name == "pressed"));
+        assert!(
+            button_spec
+                .built_in_signals
+                .iter()
+                .any(|s| s.name == "pressed")
+        );
 
         // Check badge colors
         assert_eq!(NodeCategory::Node3D.badge_color(), [0.95, 0.45, 0.40, 1.0]);
@@ -1144,18 +1263,25 @@ mod tests {
     fn input_map_and_project_settings_roundtrip() {
         let mut settings = ProjectSettingsIr::default_project("SanVanelona");
         settings.physics_ticks_per_second = 120;
-        settings.input_map.bind("special_trick", InputBinding::key("F"));
-        settings.input_map.bind("special_trick", InputBinding::joy_button(4));
+        settings
+            .input_map
+            .bind("special_trick", InputBinding::key("F"));
+        settings
+            .input_map
+            .bind("special_trick", InputBinding::joy_button(4));
 
         let toml_str = settings.to_toml_string();
-        let parsed = ProjectSettingsIr::from_toml_str(&toml_str).expect("parse toml project settings");
+        let parsed =
+            ProjectSettingsIr::from_toml_str(&toml_str).expect("parse toml project settings");
 
         assert_eq!(parsed.name, "SanVanelona");
         assert_eq!(parsed.physics_ticks_per_second, 120);
         assert_eq!(parsed.input_map.bindings_for("special_trick").len(), 2);
         assert_eq!(
             parsed.input_map.bindings_for("special_trick")[0],
-            InputBinding::Key { keycode: "F".into() }
+            InputBinding::Key {
+                keycode: "F".into()
+            }
         );
     }
 }

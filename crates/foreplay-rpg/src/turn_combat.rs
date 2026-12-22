@@ -152,7 +152,18 @@ impl ElementalAffinityMatrix {
 
 /// Party formation row affecting melee vs. ranged/magic engagement.
 #[derive(
-    Component, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Component,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
 )]
 pub enum PartyRow {
     /// Frontline: deals `1.0x` melee and takes `1.0x` melee damage.
@@ -200,7 +211,9 @@ impl PartyRow {
         if !base_damage.is_finite() || base_damage <= 0.0 {
             return 0.0;
         }
-        base_damage * attacker_row.outgoing_multiplier(kind) * defender_row.incoming_multiplier(kind)
+        base_damage
+            * attacker_row.outgoing_multiplier(kind)
+            * defender_row.incoming_multiplier(kind)
     }
 }
 
@@ -655,36 +668,66 @@ mod tests {
     fn party_row_mitigates_melee_and_preserves_magic_and_ranged() {
         // Front vs Front melee -> 1.0x
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Front, PartyRow::Front, AttackKind::Melee, 100.0) - 100.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Front,
+                PartyRow::Front,
+                AttackKind::Melee,
+                100.0
+            ) - 100.0)
                 .abs()
                 < 1e-9
         );
         // Back attacker melee vs Front target -> 0.5x
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Back, PartyRow::Front, AttackKind::Melee, 100.0) - 50.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Back,
+                PartyRow::Front,
+                AttackKind::Melee,
+                100.0
+            ) - 50.0)
                 .abs()
                 < 1e-9
         );
         // Front attacker melee vs Back target -> 0.5x
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Front, PartyRow::Back, AttackKind::Melee, 100.0) - 50.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Front,
+                PartyRow::Back,
+                AttackKind::Melee,
+                100.0
+            ) - 50.0)
                 .abs()
                 < 1e-9
         );
         // Back vs Back melee -> 0.25x
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Back, PartyRow::Back, AttackKind::Melee, 100.0) - 25.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Back,
+                PartyRow::Back,
+                AttackKind::Melee,
+                100.0
+            ) - 25.0)
                 .abs()
                 < 1e-9
         );
         // Magic & Ranged remain 1.0x regardless of row
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Back, PartyRow::Back, AttackKind::Magic, 100.0) - 100.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Back,
+                PartyRow::Back,
+                AttackKind::Magic,
+                100.0
+            ) - 100.0)
                 .abs()
                 < 1e-9
         );
         assert!(
-            (PartyRow::apply_damage_modifiers(PartyRow::Back, PartyRow::Back, AttackKind::Ranged, 100.0) - 100.0)
+            (PartyRow::apply_damage_modifiers(
+                PartyRow::Back,
+                PartyRow::Back,
+                AttackKind::Ranged,
+                100.0
+            ) - 100.0)
                 .abs()
                 < 1e-9
         );
@@ -700,7 +743,10 @@ mod tests {
         // Fast actor (kira: 2.0, 4.0, 6.0, 8.0...) acts twice before argon (4.0) and demon (5.0).
         let predicted = ctb.predict_turns(6);
         let order: Vec<&str> = predicted.iter().map(|t| t.actor_id.as_str()).collect();
-        assert_eq!(order, vec!["kira", "kira", "argon", "demon", "kira", "kira"]);
+        assert_eq!(
+            order,
+            vec!["kira", "kira", "argon", "demon", "kira", "kira"]
+        );
 
         // Re-running predict_turns must be deterministic & non-mutating.
         assert_eq!(predicted, ctb.predict_turns(6));

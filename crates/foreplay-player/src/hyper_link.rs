@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Optional two-person Hyper presence sessions, confined to this machine.
 //! No socket or second skinned actor is created by the solo path.
+#[path = "hyper_link/chat.rs"]
+mod chat;
 #[path = "hyper_link/exhibit.rs"]
 mod exhibit;
 #[path = "hyper_link/ping.rs"]
 mod ping;
-#[path = "hyper_link/chat.rs"]
-mod chat;
 #[path = "hyper_link/room.rs"]
 mod room;
 use crate::hyper_actor::{ActorMode, HyperActor};
 use bevy_math::{Mat4, Vec3};
-use foreplay_physics::expedition::Mode;
 use foreplay_ir::NodeId;
-use foreplay_player::hyper_play::RoomQuestAction;
+use foreplay_physics::expedition::Mode;
 use foreplay_player::hyper::provider::{Operation, SUMMARY};
 use foreplay_player::hyper::session::{CONFIRM, Command, GUEST, MIRROR_CIRCUIT, PLATE_SHIFT};
 use foreplay_player::hyper::session::{CROUCH, Campaign, INTERACT, Replica, ReplicaTracker};
+use foreplay_player::hyper_play::RoomQuestAction;
 use room::ledger::{LIMIT, Ledger, Verdict};
 use room::{Phase, ROOMS, Room, State};
 use std::{
@@ -136,7 +136,9 @@ impl Link {
         self.ledger = Ledger::default();
         self.quest_inside.clear();
         self.begin = None;
-        if let Some(g) = &mut self.guest { g.clear_replica(); }
+        if let Some(g) = &mut self.guest {
+            g.clear_replica();
+        }
         self.guest = None;
         self.distance = None;
         self.notice = None;
@@ -265,11 +267,17 @@ impl Link {
             return;
         }
         cmd.buttons |= GUEST | MIRROR_CIRCUIT;
-        use foreplay_player::hyper::session::{ALTERNATE, BACK, BUILD, CRAFT, INVENTORY, NEXT, PREVIOUS, PROFILE, QUESTS};
+        use foreplay_player::hyper::session::{
+            ALTERNATE, BACK, BUILD, CRAFT, INVENTORY, NEXT, PREVIOUS, PROFILE, QUESTS,
+        };
         if (cmd.buttons & (INTERACT | CONFIRM | ALTERNATE) != 0 || (1..=9).contains(&cmd.slot))
             && cmd.buttons & (BACK | INVENTORY | QUESTS | CRAFT | BUILD | PROFILE) == 0
             && cmd.arrival.is_none()
-            && let Some(target) = game.play.room_quest_selection(cmd.buttons & PREVIOUS != 0, cmd.buttons & NEXT != 0, cmd.slot)
+            && let Some(target) = game.play.room_quest_selection(
+                cmd.buttons & PREVIOUS != 0,
+                cmd.buttons & NEXT != 0,
+                cmd.slot,
+            )
         {
             let action = if cmd.buttons & ALTERNATE != 0 {
                 Verdict::QuestAbandon
@@ -365,7 +373,9 @@ impl Link {
             && r.received() != self.received
             && let Some((_, s)) = r.latest()
         {
-            match game.play.check_room(&s.fixtures, &s.progress.taken)
+            match game
+                .play
+                .check_room(&s.fixtures, &s.progress.taken)
                 .and_then(|_| game.play.decode_room_quests(&s.quests))
             {
                 Ok(journal) => Some(journal),
@@ -399,7 +409,9 @@ impl Link {
             if r.phase == Phase::Host {
                 self.tracker.observe(game, position);
                 game.room_replica(None, Some((position, self.tracker.events)));
-            } else if r.phase == Phase::Guest && let Some([host, guest]) = remote.replicas {
+            } else if r.phase == Phase::Guest
+                && let Some([host, guest]) = remote.replicas
+            {
                 game.room_replica(Some(guest), Some((position, host)));
             }
             let progress = &remote.progress;
@@ -414,14 +426,23 @@ impl Link {
                     self.quest_inside = overlaps;
                     // World contacts are checked again against the host's own
                     // mounted objects and this peer's latest unfiltered feet.
-                    self.ledger.answer(progress.claim, |node, verdict| match verdict {
-                        Verdict::Toggle(expected) => game.room_control(position, node, expected).is_ok(),
-                        Verdict::Request => game.room_quest_pickup(position, node).is_ok(),
-                        Verdict::QuestContact => game.room_quest(position, node, RoomQuestAction::Contact).is_ok(),
-                        Verdict::QuestStart => game.room_quest(position, node, RoomQuestAction::Start).is_ok(),
-                        Verdict::QuestAbandon => game.room_quest(position, node, RoomQuestAction::Abandon).is_ok(),
-                        _ => false,
-                    });
+                    self.ledger
+                        .answer(progress.claim, |node, verdict| match verdict {
+                            Verdict::Toggle(expected) => {
+                                game.room_control(position, node, expected).is_ok()
+                            }
+                            Verdict::Request => game.room_quest_pickup(position, node).is_ok(),
+                            Verdict::QuestContact => game
+                                .room_quest(position, node, RoomQuestAction::Contact)
+                                .is_ok(),
+                            Verdict::QuestStart => game
+                                .room_quest(position, node, RoomQuestAction::Start)
+                                .is_ok(),
+                            Verdict::QuestAbandon => game
+                                .room_quest(position, node, RoomQuestAction::Abandon)
+                                .is_ok(),
+                            _ => false,
+                        });
                 }
                 Phase::Guest => {
                     if let Some(journal) = journal {
@@ -511,7 +532,9 @@ impl Link {
             g.sun(self.sun);
             g.mode(ROLES[(s.mode & 15) as usize]);
             g.peer_action(s.mode >> 4);
-            if let Some((_, events)) = remote_cues { g.replica(events); }
+            if let Some((_, events)) = remote_cues {
+                g.replica(events);
+            }
             g.equip_jetpack(s.pack);
             let speed = Vec3::from_array(s.frame.linear_velocity)
                 .with_y(0.)
@@ -521,7 +544,9 @@ impl Link {
         }
     }
     pub(crate) fn replica_cube(&self) -> Option<Mat4> {
-        if !self.peer_replica()?.1.spawned() { return None; }
+        if !self.peer_replica()?.1.spawned() {
+            return None;
+        }
         self.actor()?.head_socket()
     }
     fn actor(&self) -> Option<&HyperActor> {

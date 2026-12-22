@@ -42,12 +42,20 @@ enum CanonicalValue {
 
 #[inline]
 fn canonical_f64_bits(v: f64) -> u64 {
-    if v == 0.0 { 0.0f64.to_bits() } else { v.to_bits() }
+    if v == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        v.to_bits()
+    }
 }
 
 #[inline]
 fn canonical_f32_bits(v: f32) -> u32 {
-    if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
+    if v == 0.0 {
+        0.0f32.to_bits()
+    } else {
+        v.to_bits()
+    }
 }
 
 impl From<&BlackboardValue> for CanonicalValue {
@@ -803,8 +811,7 @@ mod tests {
         ];
 
         let ctx = GoapContext::with_agent_position(Vec3::ZERO);
-        let plan =
-            plan_goap_astar_with_context(&current, &goal, &actions, &ctx, None, 32).unwrap();
+        let plan = plan_goap_astar_with_context(&current, &goal, &actions, &ctx, None, 32).unwrap();
         assert_eq!(plan.action_ids(), vec!["move_to_chest", "open_chest"]);
         // 0.5 + 12.0 * 0.25 + 1.0 = 4.5
         assert!((plan.total_cost - 4.5).abs() < 1e-5);

@@ -337,8 +337,7 @@ impl WorldCalendar {
     /// Advances the calendar by one fixed simulation tick at `hz`, emitting calendar/alarm events.
     pub fn step_tick(&mut self, hz: u32, events: &mut Vec<WorldEnvEvent>) {
         self.sim_hz = hz.max(1);
-        let units_per_sec =
-            u64::from(self.sim_hz) * u64::from(self.tick_scale.denominator.max(1));
+        let units_per_sec = u64::from(self.sim_hz) * u64::from(self.tick_scale.denominator.max(1));
         self.subsecond_accum += u64::from(self.tick_scale.numerator);
         let whole_secs = self.subsecond_accum / units_per_sec;
         self.subsecond_accum %= units_per_sec;
@@ -1047,9 +1046,17 @@ impl RegionRegistry {
 pub enum WorldEnvCmd {
     SetTimeScale(TimeScale),
     AdvanceGameSeconds(u64),
-    ScheduleAlarm { tag: u32, schedule: AlarmSchedule },
-    CancelAlarm { alarm_id: u64 },
-    SetWeather { target: WeatherKind, transition_ticks: u32 },
+    ScheduleAlarm {
+        tag: u32,
+        schedule: AlarmSchedule,
+    },
+    CancelAlarm {
+        alarm_id: u64,
+    },
+    SetWeather {
+        target: WeatherKind,
+        transition_ticks: u32,
+    },
     SetActiveBiome(BiomeId),
     SetEntityPosition {
         entity: StableSimId,
@@ -1193,9 +1200,7 @@ pub fn step_world_env_system(
     }
 
     let default_profile = BiomeWeatherProfile::temperate(weather.active_biome);
-    let profile = biomes
-        .get(weather.active_biome)
-        .unwrap_or(&default_profile);
+    let profile = biomes.get(weather.active_biome).unwrap_or(&default_profile);
     weather.step_tick(profile, calendar.season, &mut rng, &mut emitted);
 
     events.extend(emitted);
@@ -1438,10 +1443,7 @@ mod tests {
 
         fn spawn_observer(&mut self, position: Vec3) -> StableSimId {
             let id = self.world.resource_mut::<StableIdAllocator>().alloc();
-            let entity = self
-                .world
-                .spawn((id, RegionMembership::at(position)))
-                .id();
+            let entity = self.world.spawn((id, RegionMembership::at(position))).id();
             self.world
                 .resource_mut::<StableEntityIndex>()
                 .register(id, entity);
@@ -1800,7 +1802,9 @@ mod tests {
     fn weather_sync_drives_causal_env_and_world_field_moisture() {
         use crate::causal_ecs::CausalEnvResource;
         use crate::{SimConfig, SimWorld};
-        use foreplay_core::causal_field::{ActiveTier, FieldCellCoord, ResponseCardId, WorldFieldCell32};
+        use foreplay_core::causal_field::{
+            ActiveTier, FieldCellCoord, ResponseCardId, WorldFieldCell32,
+        };
 
         let mut sim = SimWorld::with_advanced_systems(SimConfig::default());
         let coord = FieldCellCoord { x: 0, y: 0, z: 0 };
@@ -1820,7 +1824,10 @@ mod tests {
         sim.step_n(120);
 
         let env = sim.world().resource::<CausalEnvResource>().0;
-        assert!(env.precip_rate >= 0.9, "Storm must drive CausalEnv precip_rate");
+        assert!(
+            env.precip_rate >= 0.9,
+            "Storm must drive CausalEnv precip_rate"
+        );
         assert!(env.humidity >= 0.9);
         let after_moisture = sim.world_field().get_cell(coord).unwrap().moisture();
         assert!(

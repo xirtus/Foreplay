@@ -41,8 +41,7 @@ use foreplay_terrain::genesis_ecology::{GenesisEpochConfig, simulate_genesis_epo
 use foreplay_terrain::hydrology::SRiverConfig;
 use wgpu::util::DeviceExt;
 
-const OUT_DIR: &str =
-    "/Users/xmacbookm5/.gemini/antigravity/brain/f2ef446f-9b84-421c-9c61-6e34538e30d5/visual_renders";
+const OUT_DIR: &str = "/Users/xmacbookm5/.gemini/antigravity/brain/f2ef446f-9b84-421c-9c61-6e34538e30d5/visual_renders";
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -376,12 +375,18 @@ fn append_box_particle(
         });
     }
     let faces: [[u32; 3]; 12] = [
-        [0, 1, 2], [0, 2, 3],
-        [4, 6, 5], [4, 7, 6],
-        [0, 4, 5], [0, 5, 1],
-        [3, 2, 6], [3, 6, 7],
-        [1, 5, 6], [1, 6, 2],
-        [0, 3, 7], [0, 7, 4],
+        [0, 1, 2],
+        [0, 2, 3],
+        [4, 6, 5],
+        [4, 7, 6],
+        [0, 4, 5],
+        [0, 5, 1],
+        [3, 2, 6],
+        [3, 6, 7],
+        [1, 5, 6],
+        [1, 6, 2],
+        [0, 3, 7],
+        [0, 7, 4],
     ];
     for f in faces {
         indices.push(base + f[0]);
@@ -394,8 +399,8 @@ fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create visual_renders dir");
     }
-    let img = image::RgbaImage::from_raw(width, height, rgba.to_vec())
-        .expect("valid RgbaImage buffer");
+    let img =
+        image::RgbaImage::from_raw(width, height, rgba.to_vec()).expect("valid RgbaImage buffer");
     img.save(path).expect("save rendered PNG");
 }
 
@@ -527,7 +532,11 @@ fn render_arbor_golden_hour_forest_and_save_png() {
             let wy = genesis.water_surface_y.get(x, z).unwrap_or(0.0);
             let gh = genesis.height.get(x, z).unwrap_or(0.0);
             let in_channel = (riv > 0.15 || p.y.abs() < 3.6) && wy > gh + 0.02;
-            let y = if in_channel { wy.min(gh + 0.45) } else { gh - 0.8 };
+            let y = if in_channel {
+                wy.min(gh + 0.45)
+            } else {
+                gh - 0.8
+            };
             verts.push(ForestVertex {
                 position: [p.x, y, p.y],
                 normal: [0.0, 1.0, 0.0],
@@ -561,12 +570,48 @@ fn render_arbor_golden_hour_forest_and_save_png() {
 
     // Place multi-species trees along BOTH dry mossy riverbanks overlooking the stream
     let tree_specs = [
-        (TreeSpeciesPreset::UrbanStreetOak, Vec3::new(-8.0, 0.0, -7.0), 1.0_f32, TreeSeasonState::Summer, 101u64),
-        (TreeSpeciesPreset::JapaneseMaple, Vec3::new(-0.5, 0.0, -5.8), 0.92, TreeSeasonState::SpringBlossom, 202),
-        (TreeSpeciesPreset::AlpinePine, Vec3::new(7.5, 0.0, -7.5), 1.0, TreeSeasonState::Summer, 303),
-        (TreeSpeciesPreset::WeepingWillow, Vec3::new(-10.5, 0.0, 5.2), 0.92, TreeSeasonState::Summer, 404),
-        (TreeSpeciesPreset::JapaneseMaple, Vec3::new(5.5, 0.0, 5.6), 0.86, TreeSeasonState::Autumn, 505),
-        (TreeSpeciesPreset::CoastalPalm, Vec3::new(-2.2, 0.0, 7.2), 0.92, TreeSeasonState::Summer, 606),
+        (
+            TreeSpeciesPreset::UrbanStreetOak,
+            Vec3::new(-8.0, 0.0, -7.0),
+            1.0_f32,
+            TreeSeasonState::Summer,
+            101u64,
+        ),
+        (
+            TreeSpeciesPreset::JapaneseMaple,
+            Vec3::new(-0.5, 0.0, -5.8),
+            0.92,
+            TreeSeasonState::SpringBlossom,
+            202,
+        ),
+        (
+            TreeSpeciesPreset::AlpinePine,
+            Vec3::new(7.5, 0.0, -7.5),
+            1.0,
+            TreeSeasonState::Summer,
+            303,
+        ),
+        (
+            TreeSpeciesPreset::WeepingWillow,
+            Vec3::new(-10.5, 0.0, 5.2),
+            0.92,
+            TreeSeasonState::Summer,
+            404,
+        ),
+        (
+            TreeSpeciesPreset::JapaneseMaple,
+            Vec3::new(5.5, 0.0, 5.6),
+            0.86,
+            TreeSeasonState::Autumn,
+            505,
+        ),
+        (
+            TreeSpeciesPreset::CoastalPalm,
+            Vec3::new(-2.2, 0.0, 7.2),
+            0.92,
+            TreeSeasonState::Summer,
+            606,
+        ),
     ];
     let stand_inputs: Vec<StandTreeInput> = tree_specs
         .iter()
@@ -592,7 +637,17 @@ fn render_arbor_golden_hour_forest_and_save_png() {
         };
         let tree = ArborGenerator::generate(&genome, &env, *mat, Some(&envelopes[idx]), *seed);
         let base_pos = Vec3::new(pos.x, ground_y, pos.z);
-        append_botanical_surface(&mut verts, &mut indices, &tree.bark_mesh, base_pos, 1.0, idx as f32 * 0.6, 2.0, 0.0, [1.0, 1.0, 1.0]);
+        append_botanical_surface(
+            &mut verts,
+            &mut indices,
+            &tree.bark_mesh,
+            base_pos,
+            1.0,
+            idx as f32 * 0.6,
+            2.0,
+            0.0,
+            [1.0, 1.0, 1.0],
+        );
         let (tint, sss) = match season {
             TreeSeasonState::SpringBlossom => ([1.15, 0.78, 0.95], 0.72),
             TreeSeasonState::Autumn => ([1.25, 0.60, 0.26], 0.68),
@@ -602,7 +657,17 @@ fn render_arbor_golden_hour_forest_and_save_png() {
             TreeSpeciesPreset::AlpinePine | TreeSpeciesPreset::CoastalPalm => 4.0,
             _ => 3.0,
         };
-        append_botanical_surface(&mut verts, &mut indices, &tree.canopy_mesh, base_pos, 1.0, idx as f32 * 0.6, canopy_kind, sss, tint);
+        append_botanical_surface(
+            &mut verts,
+            &mut indices,
+            &tree.canopy_mesh,
+            base_pos,
+            1.0,
+            idx as f32 * 0.6,
+            canopy_kind,
+            sss,
+            tint,
+        );
     }
 
     // Foreground wildflower meadow along the south bank (visible and elevated above the river)
@@ -627,7 +692,17 @@ fn render_arbor_golden_hour_forest_and_save_png() {
             [fx, fy - 0.2, fz],
             fi as f32 * 0.5,
         );
-        append_botanical_surface(&mut verts, &mut indices, &flower, Vec3::ZERO, 1.0, 0.0, 5.0, 0.82, [1.0, 1.0, 1.0]);
+        append_botanical_surface(
+            &mut verts,
+            &mut indices,
+            &flower,
+            Vec3::ZERO,
+            1.0,
+            0.0,
+            5.0,
+            0.82,
+            [1.0, 1.0, 1.0],
+        );
     }
     let fungi = generate_gill_fungus_mesh(0.32, 0.42, 16, 18, [0.85, 0.35, 0.18], 888);
     append_botanical_surface(
@@ -657,7 +732,8 @@ fn render_arbor_golden_hour_forest_and_save_png() {
             )
         })
         .collect();
-    let stepped_leaves = step_continuum_particles_cpu(&leaves, &ContinuumEmitterConfig::default(), 0.25, 1.0);
+    let stepped_leaves =
+        step_continuum_particles_cpu(&leaves, &ContinuumEmitterConfig::default(), 0.25, 1.0);
     for p in &stepped_leaves.particles {
         append_box_particle(
             &mut verts,
@@ -684,8 +760,12 @@ fn render_arbor_golden_hour_forest_and_save_png() {
     let height = 720u32;
     let eye = Vec3::new(-1.5, 6.2, 17.5);
     let target = Vec3::new(-0.5, 4.8, -2.5);
-    let view_proj = perspective_reverse_z_less(50.0_f32.to_radians(), width as f32 / height as f32, 0.2, 200.0)
-        * look_at_rh(eye, target, Vec3::Y);
+    let view_proj = perspective_reverse_z_less(
+        50.0_f32.to_radians(),
+        width as f32 / height as f32,
+        0.2,
+        200.0,
+    ) * look_at_rh(eye, target, Vec3::Y);
     let uniforms = ForestUniforms {
         view_proj: view_proj.to_cols_array_2d(),
         cam_pos: [eye.x, eye.y, eye.z, 1.0],
@@ -695,7 +775,11 @@ fn render_arbor_golden_hour_forest_and_save_png() {
 
     let color_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("forest_showcase_color"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -705,7 +789,11 @@ fn render_arbor_golden_hour_forest_and_save_png() {
     });
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("forest_showcase_depth"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -748,7 +836,10 @@ fn render_arbor_golden_hour_forest_and_save_png() {
     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("forest_bg"),
         layout: &bgl,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }],
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: ubuf.as_entire_binding(),
+        }],
     });
     let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("forest_pl"),
@@ -807,10 +898,26 @@ fn render_arbor_golden_hour_forest_and_save_png() {
                 array_stride: std::mem::size_of::<ForestVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &[
-                    wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-                    wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
-                    wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 24, shader_location: 2 },
-                    wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 40, shader_location: 3 },
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x3,
+                        offset: 0,
+                        shader_location: 0,
+                    },
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x3,
+                        offset: 12,
+                        shader_location: 1,
+                    },
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x4,
+                        offset: 24,
+                        shader_location: 2,
+                    },
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x4,
+                        offset: 40,
+                        shader_location: 3,
+                    },
                 ],
             })],
         },
@@ -841,7 +948,9 @@ fn render_arbor_golden_hour_forest_and_save_png() {
         cache: None,
     });
 
-    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("forest_enc") });
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("forest_enc"),
+    });
     {
         let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("forest_pass"),
@@ -881,8 +990,14 @@ fn render_arbor_golden_hour_forest_and_save_png() {
     let out_path = PathBuf::from(OUT_DIR).join("01_arbor_golden_hour_forest.png");
     save_png(&out_path, width, height, &rgba);
 
-    let green_px = rgba.chunks_exact(4).filter(|p| p[1] > p[0] && p[1] > 45).count();
-    assert!(green_px > 40_000, "expected substantial foliage/terrain coverage, got {green_px}");
+    let green_px = rgba
+        .chunks_exact(4)
+        .filter(|p| p[1] > p[0] && p[1] > 45)
+        .count();
+    assert!(
+        green_px > 40_000,
+        "expected substantial foliage/terrain coverage, got {green_px}"
+    );
     println!("Saved {}", out_path.display());
 }
 
@@ -903,7 +1018,11 @@ fn push_botanical_surface_to_pool(
                 let next_idx = local_verts.len() as u8;
                 let li = *remap.entry(vi).or_insert_with(|| {
                     let p = surf.positions[vi as usize];
-                    let n = surf.normals.get(vi as usize).copied().unwrap_or([0.0, 1.0, 0.0]);
+                    let n = surf
+                        .normals
+                        .get(vi as usize)
+                        .copied()
+                        .unwrap_or([0.0, 1.0, 0.0]);
                     let uv = surf.uvs.get(vi as usize).copied().unwrap_or([0.0, 0.0]);
                     local_verts.push(GpuVisBufVertex {
                         position: p,
@@ -946,9 +1065,27 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
 
     let mut pool = PackedClusterPool::new();
     let env = PlanetEnvelope::default();
-    let oak = ArborGenerator::generate(&FloraGenome::from_species(TreeSpeciesPreset::UrbanStreetOak), &env, 1.0, None, 111);
-    let pine = ArborGenerator::generate(&FloraGenome::from_species(TreeSpeciesPreset::AlpinePine), &env, 1.0, None, 222);
-    let maple = ArborGenerator::generate(&FloraGenome::from_species(TreeSpeciesPreset::JapaneseMaple), &env, 0.95, None, 333);
+    let oak = ArborGenerator::generate(
+        &FloraGenome::from_species(TreeSpeciesPreset::UrbanStreetOak),
+        &env,
+        1.0,
+        None,
+        111,
+    );
+    let pine = ArborGenerator::generate(
+        &FloraGenome::from_species(TreeSpeciesPreset::AlpinePine),
+        &env,
+        1.0,
+        None,
+        222,
+    );
+    let maple = ArborGenerator::generate(
+        &FloraGenome::from_species(TreeSpeciesPreset::JapaneseMaple),
+        &env,
+        0.95,
+        None,
+        333,
+    );
 
     let oak_bark = push_botanical_surface_to_pool(&mut pool, &oak.bark_mesh);
     let oak_leaf = push_botanical_surface_to_pool(&mut pool, &oak.canopy_mesh);
@@ -989,7 +1126,10 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
             pool.push_cluster(
                 &ground_verts,
                 chunk,
-                ClusterEncodeOptions { profile: ClusterVertexProfile::Full12B, global_grid_snap: None },
+                ClusterEncodeOptions {
+                    profile: ClusterVertexProfile::Full12B,
+                    global_grid_snap: None,
+                },
             )
             .expect("ground cluster"),
         );
@@ -1042,12 +1182,27 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
 
     let leaf_omm = bake_botanical_leaf_omm64();
     let mut work_items = Vec::new();
-    for cid in oak_bark { work_items.push(GpuCompressedClusterWorkItem::new(0, cid as u32)); }
-    for cid in oak_leaf { work_items.push(GpuCompressedClusterWorkItem::new(1, cid as u32).with_software_omm(leaf_omm)); }
-    for cid in pine_bark { work_items.push(GpuCompressedClusterWorkItem::new(2, cid as u32)); }
-    for cid in pine_leaf { work_items.push(GpuCompressedClusterWorkItem::new(3, cid as u32).with_software_omm(leaf_omm)); }
-    for cid in maple_bark { work_items.push(GpuCompressedClusterWorkItem::new(4, cid as u32)); }
-    for cid in maple_leaf { work_items.push(GpuCompressedClusterWorkItem::new(5, cid as u32).with_software_omm(leaf_omm)); }
+    for cid in oak_bark {
+        work_items.push(GpuCompressedClusterWorkItem::new(0, cid as u32));
+    }
+    for cid in oak_leaf {
+        work_items
+            .push(GpuCompressedClusterWorkItem::new(1, cid as u32).with_software_omm(leaf_omm));
+    }
+    for cid in pine_bark {
+        work_items.push(GpuCompressedClusterWorkItem::new(2, cid as u32));
+    }
+    for cid in pine_leaf {
+        work_items
+            .push(GpuCompressedClusterWorkItem::new(3, cid as u32).with_software_omm(leaf_omm));
+    }
+    for cid in maple_bark {
+        work_items.push(GpuCompressedClusterWorkItem::new(4, cid as u32));
+    }
+    for cid in maple_leaf {
+        work_items
+            .push(GpuCompressedClusterWorkItem::new(5, cid as u32).with_software_omm(leaf_omm));
+    }
     work_items.truncate(2040);
     for cid in ground_clusters {
         work_items.push(GpuCompressedClusterWorkItem::new(6, cid as u32));
@@ -1057,8 +1212,12 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
     let height = 720u32;
     let eye = Vec3::new(0.0, 5.5, 22.0);
     let target = Vec3::new(0.0, 4.2, 0.0);
-    let view_proj = perspective_reverse_z_less(48.0_f32.to_radians(), width as f32 / height as f32, 0.2, 250.0)
-        * look_at_rh(eye, target, Vec3::Y);
+    let view_proj = perspective_reverse_z_less(
+        48.0_f32.to_radians(),
+        width as f32 / height as f32,
+        0.2,
+        250.0,
+    ) * look_at_rh(eye, target, Vec3::Y);
 
     let raster_cfg = SwRasterConfig {
         max_sw_raster_extent_px: 120.0,
@@ -1082,7 +1241,19 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
 
     let pipeline = HardwareCompressedVisBufPipeline::new(device);
     let out = pipeline
-        .execute(device, queue, width, height, view_proj, &raster_cfg, &shade_cfg, &pool, &work_items, &instances, &lights)
+        .execute(
+            device,
+            queue,
+            width,
+            height,
+            view_proj,
+            &raster_cfg,
+            &shade_cfg,
+            &pool,
+            &work_items,
+            &instances,
+            &lights,
+        )
         .expect("execute HardwareCompressedVisBufPipeline");
 
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
@@ -1094,7 +1265,11 @@ fn render_nanite_compressed_visbuf_omm_forest_and_save_png() {
     }
     let out_path = PathBuf::from(OUT_DIR).join("02_nanite_compressed_visbuf_omm.png");
     save_png(&out_path, width, height, &rgba);
-    assert!(out.covered_pixel_count() > 25_000, "expected substantial VisBuf coverage, got {}", out.covered_pixel_count());
+    assert!(
+        out.covered_pixel_count() > 25_000,
+        "expected substantial VisBuf coverage, got {}",
+        out.covered_pixel_count()
+    );
     println!(
         "Saved {} (covered={} px, ratio={:.2}x)",
         out_path.display(),
@@ -1126,8 +1301,8 @@ fn render_arbor_diagnostics_quad_and_save_png() {
 
     // Quadrant 1 (Top-Left): Genesis Epoch Hydrology + Log Dam + Crown Shyness Map
     let (hf, river_cfg) = build_watershed_for_visual();
-    let genesis = simulate_genesis_epoch(&hf, &river_cfg, &GenesisEpochConfig::default())
-        .expect("genesis");
+    let genesis =
+        simulate_genesis_epoch(&hf, &river_cfg, &GenesisEpochConfig::default()).expect("genesis");
     for py in 0..qh {
         for px in 0..qw {
             let gx = (px * 64) / qw;
@@ -1165,7 +1340,9 @@ fn render_arbor_diagnostics_quad_and_save_png() {
     lbm.inject_pad_sphere(0, [38.0, 12.0, 24.0], 6.5, 1.5);
     lbm.inject_floral_scent(0, [20.0, 8.0, 32.0], 5.5, 1.2);
     for _ in 0..8 {
-        let _ = lbm.step_gpu_tier(Some(&gpu), 0, 0.04, true).expect("lbm step_gpu_tier");
+        let _ = lbm
+            .step_gpu_tier(Some(&gpu), 0, 0.04, true)
+            .expect("lbm step_gpu_tier");
     }
     for py in 0..qh {
         for px in 0..qw {
@@ -1183,28 +1360,63 @@ fn render_arbor_diagnostics_quad_and_save_png() {
     }
 
     // Quadrant 3 (Bottom-Left): BakedOctahedralImpostorSheet (Left) vs LightFieldKan2KiB (Right)
-    let oak = ArborGenerator::generate(&FloraGenome::from_species(TreeSpeciesPreset::UrbanStreetOak), &PlanetEnvelope::default(), 1.0, None, 42);
-    let qem_tris: Vec<[u32; 3]> = oak.canopy_mesh.indices.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let oak = ArborGenerator::generate(
+        &FloraGenome::from_species(TreeSpeciesPreset::UrbanStreetOak),
+        &PlanetEnvelope::default(),
+        1.0,
+        None,
+        42,
+    );
+    let qem_tris: Vec<[u32; 3]> = oak
+        .canopy_mesh
+        .indices
+        .chunks_exact(3)
+        .map(|c| [c[0], c[1], c[2]])
+        .collect();
     let surf_in = BotanicalSurfaceInput {
         mesh: QemIndexedMesh {
-            positions: oak.canopy_mesh.positions.iter().copied().map(Vec3::from_array).collect(),
-            normals: oak.canopy_mesh.normals.iter().copied().map(Vec3::from_array).collect(),
+            positions: oak
+                .canopy_mesh
+                .positions
+                .iter()
+                .copied()
+                .map(Vec3::from_array)
+                .collect(),
+            normals: oak
+                .canopy_mesh
+                .normals
+                .iter()
+                .copied()
+                .map(Vec3::from_array)
+                .collect(),
             uvs: oak.canopy_mesh.uvs.clone(),
             indices: oak.canopy_mesh.indices.clone(),
             material_slots: vec![0; qem_tris.len()],
         },
-        vertex_colors_rgba: oak.canopy_mesh.colors.iter().map(|c| [
-            (c[0] * 255.0).clamp(0.0, 255.0) as u8,
-            (c[1] * 255.0).clamp(0.0, 255.0) as u8,
-            (c[2] * 255.0).clamp(0.0, 255.0) as u8,
-            255,
-        ]).collect(),
+        vertex_colors_rgba: oak
+            .canopy_mesh
+            .colors
+            .iter()
+            .map(|c| {
+                [
+                    (c[0] * 255.0).clamp(0.0, 255.0) as u8,
+                    (c[1] * 255.0).clamp(0.0, 255.0) as u8,
+                    (c[2] * 255.0).clamp(0.0, 255.0) as u8,
+                    255,
+                ]
+            })
+            .collect(),
         vertex_roughness: vec![0.45; oak.canopy_mesh.positions.len()],
         vertex_translucency: vec![0.75; oak.canopy_mesh.positions.len()],
         leaf_card_textures: BTreeMap::new(),
         alpha_mask_cutoff: 0.35,
     };
-    let sheet = bake_botanical_octahedral_impostor_sheet(&surf_in, 8, 24, OctahedralProjectionMode::UpperHemisphere);
+    let sheet = bake_botanical_octahedral_impostor_sheet(
+        &surf_in,
+        8,
+        24,
+        OctahedralProjectionMode::UpperHemisphere,
+    );
     let kan = distill_light_field_kan_from_sheet(&sheet, 48);
     let sun = Vec3::new(0.45, 0.72, 0.52).normalize();
     for py in 0..qh {
@@ -1262,8 +1474,12 @@ fn render_arbor_diagnostics_quad_and_save_png() {
         }
     }
 
-    for x in 0..width { set_px(&mut canvas, x, qh, [255, 255, 255]); }
-    for y in 0..height { set_px(&mut canvas, qw, y, [255, 255, 255]); }
+    for x in 0..width {
+        set_px(&mut canvas, x, qh, [255, 255, 255]);
+    }
+    for y in 0..height {
+        set_px(&mut canvas, qw, y, [255, 255, 255]);
+    }
 
     let out_path = PathBuf::from(OUT_DIR).join("03_arbor_diagnostics_quad.png");
     save_png(&out_path, width, height, &canvas);

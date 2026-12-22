@@ -107,10 +107,7 @@ impl CyberwareSlot {
     pub const fn default_slot_limit(self) -> usize {
         match self {
             Self::OperatingSystem | Self::Arms | Self::Legs => 1,
-            Self::FrontalCortex
-            | Self::Skeleton
-            | Self::NervousSystem
-            | Self::Integumentary => 3,
+            Self::FrontalCortex | Self::Skeleton | Self::NervousSystem | Self::Integumentary => 3,
         }
     }
 }
@@ -964,15 +961,12 @@ impl CyberdeckState {
             .filter(|d| d.daemon.id == daemon_id)
             .map(|d| d.stacks)
             .sum();
-        let target: u32 = self
-            .target_daemons
-            .get(&target_id)
-            .map_or(0, |list| {
-                list.iter()
-                    .filter(|d| d.daemon.id == daemon_id)
-                    .map(|d| d.stacks)
-                    .sum()
-            });
+        let target: u32 = self.target_daemons.get(&target_id).map_or(0, |list| {
+            list.iter()
+                .filter(|d| d.daemon.id == daemon_id)
+                .map(|d| d.stacks)
+                .sum()
+        });
         subnet.saturating_add(target)
     }
 
@@ -1055,7 +1049,8 @@ impl CyberdeckState {
             });
         }
 
-        let discount = (self.queue_upload_discount_per_item * existing_depth as f32).clamp(0.0, 0.75);
+        let discount =
+            (self.queue_upload_discount_per_item * existing_depth as f32).clamp(0.0, 0.75);
         let upload_ticks = if spec.upload_ticks == 0 {
             0
         } else {
@@ -1392,8 +1387,10 @@ impl SandevistanTimeGraph {
 
     /// Registers `entity_id` with default scaling policy for `category`.
     pub fn register_entity(&mut self, entity_id: u64, category: TimeScaleCategory) {
-        self.entities
-            .insert(entity_id, EntityTimeNode::with_category(entity_id, category));
+        self.entities.insert(
+            entity_id,
+            EntityTimeNode::with_category(entity_id, category),
+        );
     }
 
     /// Removes `entity_id` from the time graph.
@@ -1620,10 +1617,14 @@ mod tests {
         loadout.equip(sandevistan, &mut asc).unwrap();
         assert_eq!(loadout.allocated_capacity(), 20);
         assert_eq!(loadout.available_capacity(), 10);
-        assert_eq!(loadout.active_os_kind(), Some(OperatingSystemKind::Sandevistan));
-        assert!(asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new(TAG_OS_SANDEVISTAN)));
+        assert_eq!(
+            loadout.active_os_kind(),
+            Some(OperatingSystemKind::Sandevistan)
+        );
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new(TAG_OS_SANDEVISTAN))
+        );
         assert!((asc.attributes.current("CritChance").unwrap() - 0.20).abs() < 1e-6);
 
         // OS mutual exclusivity rejects Cyberdeck & Berserk while Sandevistan is equipped.
@@ -1665,12 +1666,14 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(removed_os.id, "militech_apogee");
-        assert!(!asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new(TAG_OS_SANDEVISTAN)));
-        assert!(asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new(TAG_OS_CYBERDECK)));
+        assert!(
+            !asc.effective_tags()
+                .has_tag(&GameplayTag::new(TAG_OS_SANDEVISTAN))
+        );
+        assert!(
+            asc.effective_tags()
+                .has_tag(&GameplayTag::new(TAG_OS_CYBERDECK))
+        );
         assert!((asc.attributes.current("CritChance").unwrap() - 0.05).abs() < 1e-6);
 
         loadout.equip(subdermal, &mut asc).unwrap();
@@ -1701,9 +1704,13 @@ mod tests {
         .with_tag(TAG_MOVEMENT_CHARGE_JUMP)
         .with_modifier("Armor", ModifierOp::Add, 45.0);
 
-        let hover_legs =
-            CyberwareImplant::new("hover_thrusters", "Hover Thrusters", CyberwareSlot::Legs, 12)
-                .with_tag(TAG_MOVEMENT_AIR_HOVER);
+        let hover_legs = CyberwareImplant::new(
+            "hover_thrusters",
+            "Hover Thrusters",
+            CyberwareSlot::Legs,
+            12,
+        )
+        .with_tag(TAG_MOVEMENT_AIR_HOVER);
 
         let mantis_blades =
             CyberwareImplant::new("mantis_blades", "Mantis Blades", CyberwareSlot::Arms, 20)
@@ -1738,9 +1745,10 @@ mod tests {
 
         // Unequip Mantis Blades; Melee.MantisLeap vanishes.
         loadout.unequip("mantis_blades", &mut asc).unwrap();
-        assert!(!asc
-            .effective_tags()
-            .has_tag(&GameplayTag::new(TAG_MELEE_MANTIS_LEAP)));
+        assert!(
+            !asc.effective_tags()
+                .has_tag(&GameplayTag::new(TAG_MELEE_MANTIS_LEAP))
+        );
     }
 
     #[test]
@@ -1759,15 +1767,22 @@ mod tests {
         );
 
         // Apply 2 stacks of Breach Daemon (-1 RAM each for Combat quickhacks).
-        let icepick = BreachDaemon::new("icepick", "ICEpick", 1.0, 3)
-            .with_target_tag("Quickhack.Combat");
+        let icepick =
+            BreachDaemon::new("icepick", "ICEpick", 1.0, 3).with_target_tag("Quickhack.Combat");
         assert_eq!(deck.apply_breach_daemon_to_target(42, icepick.clone()), 1);
         assert_eq!(deck.apply_breach_daemon_to_target(42, icepick), 2);
         assert_eq!(deck.daemon_stacks_on_target(42, "icepick"), 2);
 
         // Short Circuit discounted 5.0 -> 3.0; Cyberware Malfunction remains 4.0.
         assert!((deck.effective_ram_cost("short_circuit", 42).unwrap() - 3.0).abs() < 1e-6);
-        assert!((deck.effective_ram_cost("cyberware_malfunction", 42).unwrap() - 4.0).abs() < 1e-6);
+        assert!(
+            (deck
+                .effective_ram_cost("cyberware_malfunction", 42)
+                .unwrap()
+                - 4.0)
+                .abs()
+                < 1e-6
+        );
 
         // Queue Short Circuit then Cyberware Malfunction sequentially onto target 42.
         let paid_1 = deck.queue_quickhack(42, "short_circuit").unwrap();

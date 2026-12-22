@@ -316,7 +316,12 @@ impl FullBodyPbikSolver {
     }
 
     /// Updates a bone's input world transform in-place before calling [`Self::solve`].
-    pub fn set_bone_input_pose(&mut self, bone_index: usize, world_position: Vec3, world_rotation: Quat) {
+    pub fn set_bone_input_pose(
+        &mut self,
+        bone_index: usize,
+        world_position: Vec3,
+        world_rotation: Quat,
+    ) {
         if let Some(bone) = self.bones.get_mut(bone_index) {
             bone.world_position = world_position;
             bone.world_rotation = world_rotation.normalize();
@@ -345,10 +350,14 @@ impl FullBodyPbikSolver {
         let Some(bone) = self.bones.get(bone_index) else {
             return 0.0;
         };
-        let Some(parent_idx) = bone.parent.and_then(|p| (p < self.bones.len()).then_some(p)) else {
+        let Some(parent_idx) = bone
+            .parent
+            .and_then(|p| (p < self.bones.len()).then_some(p))
+        else {
             return 0.0;
         };
-        bone.world_position.distance(self.bones[parent_idx].world_position)
+        bone.world_position
+            .distance(self.bones[parent_idx].world_position)
     }
 
     /// Solves full-body IK for all provided `effectors` simultaneously and returns per-bone outputs.
@@ -375,7 +384,8 @@ impl FullBodyPbikSolver {
             let bone = &self.bones[idx];
             if let Some(p) = bone.parent.filter(|&p| p < n) {
                 let p_rot_inv = self.bones[p].world_rotation.inverse();
-                rest_local_pos[idx] = p_rot_inv * (bone.world_position - self.bones[p].world_position);
+                rest_local_pos[idx] =
+                    p_rot_inv * (bone.world_position - self.bones[p].world_position);
                 rest_local_rot[idx] = (p_rot_inv * bone.world_rotation).normalize();
                 bone_lengths[idx] = rest_local_pos[idx].length();
             } else {
@@ -490,7 +500,8 @@ impl FullBodyPbikSolver {
             let parent_body_idx = if idx == root_idx {
                 None
             } else {
-                bone.parent.and_then(|p| bone_to_body.get(p).copied().flatten())
+                bone.parent
+                    .and_then(|p| bone_to_body.get(p).copied().flatten())
             };
 
             let body_idx = bodies.len();
@@ -558,14 +569,20 @@ impl FullBodyPbikSolver {
 
             let orig_pos = eff_bone.world_position;
             let orig_rot = eff_bone.world_rotation;
-            let mut goal_pos = orig_pos.lerp(eff.target_position, eff.position_alpha.clamp(0.0, 1.0));
-            let goal_rot = orig_rot.slerp(eff.target_rotation.normalize(), eff.rotation_alpha.clamp(0.0, 1.0));
+            let mut goal_pos =
+                orig_pos.lerp(eff.target_position, eff.position_alpha.clamp(0.0, 1.0));
+            let goal_rot = orig_rot.slerp(
+                eff.target_rotation.normalize(),
+                eff.rotation_alpha.clamp(0.0, 1.0),
+            );
 
             if root_pos_locked && !solver_settings.allow_stretch {
-                let max_chain_len = chain_length_to_root(&self.bones, &bone_lengths, eff.bone_index, root_idx);
+                let max_chain_len =
+                    chain_length_to_root(&self.bones, &bone_lengths, eff.bone_index, root_idx);
                 let delta = goal_pos - self.bones[root_idx].world_position;
                 if delta.length() > max_chain_len && max_chain_len > 1e-5 {
-                    goal_pos = self.bones[root_idx].world_position + delta.normalize() * max_chain_len;
+                    goal_pos =
+                        self.bones[root_idx].world_position + delta.normalize() * max_chain_len;
                 }
             }
 
@@ -607,7 +624,11 @@ impl FullBodyPbikSolver {
             }
 
             let dist_to_chain_root_input = chain_root_body_idx
-                .map(|r_bi| self.bones[bodies[r_bi].bone_idx].world_position.distance(orig_pos))
+                .map(|r_bi| {
+                    self.bones[bodies[r_bi].bone_idx]
+                        .world_position
+                        .distance(orig_pos)
+                })
                 .unwrap_or(0.0);
 
             let pin_local = bodies[body_idx].rot.inverse() * (orig_pos - bodies[body_idx].pos);
@@ -893,8 +914,7 @@ fn clamp_joint_delta_rotation(q_delta: Quat, limit: PbikJointLimit, twist_axis: 
             let t_vec = Vec3::new(twist.x, twist.y, twist.z);
             let twist_angle = 2.0 * t_vec.dot(u).atan2(twist.w);
             let max_twist = twist_limit_rad.max(0.0);
-            let clamped_twist =
-                Quat::from_axis_angle(u, twist_angle.clamp(-max_twist, max_twist));
+            let clamped_twist = Quat::from_axis_angle(u, twist_angle.clamp(-max_twist, max_twist));
 
             // Clamp swing cone angle in [0, swing_limit_rad].
             let swing = hemisphere_positive(swing);
@@ -964,7 +984,9 @@ fn apply_root_pre_pull(
     let goal_pts: Vec<Vec3> = effectors.iter().map(|e| e.goal_pos).collect();
     let (rot_delta, c_init, c_curr) = best_fit_rotation_from_points(&init_pts, &goal_pts);
     let pos_offset = (c_curr - c_init) * pos_alpha.clamp(0.0, 1.0);
-    let rot_offset = Quat::IDENTITY.slerp(rot_delta, rot_alpha.clamp(0.0, 1.0)).normalize();
+    let rot_offset = Quat::IDENTITY
+        .slerp(rot_delta, rot_alpha.clamp(0.0, 1.0))
+        .normalize();
 
     let root_pos = bodies[root_body_idx].pos;
     let root_rot_inv = bodies[root_body_idx].rot.inverse();
@@ -991,12 +1013,14 @@ fn apply_preferred_angles(
         if eff.dist_to_chain_root_input <= 1e-5 {
             continue;
         }
-        let root_pos = bodies[root_bi].pos + bodies[root_bi].rot * bodies[root_bi].bone_local_offset;
+        let root_pos =
+            bodies[root_bi].pos + bodies[root_bi].rot * bodies[root_bi].bone_local_offset;
         let dist_curr = root_pos.distance(eff.goal_pos);
         if dist_curr >= eff.dist_to_chain_root_input {
             continue;
         }
-        let squash = ((eff.dist_to_chain_root_input - dist_curr) / eff.dist_to_chain_root_input).clamp(0.0, 1.0);
+        let squash = ((eff.dist_to_chain_root_input - dist_curr) / eff.dist_to_chain_root_input)
+            .clamp(0.0, 1.0);
         let ease = (1.0 - (squash - 1.0) * (squash - 1.0)).max(0.0).sqrt();
         if ease < 1e-5 {
             continue;
@@ -1027,13 +1051,15 @@ fn apply_pull_chain_alpha(
         if eff.dist_to_chain_root_along_bones < 1e-5 {
             continue;
         }
-        let alpha = (eff.effector.pull_chain_alpha * eff.effector.strength_alpha * global_pull_chain_alpha)
-            .clamp(0.0, 1.0);
+        let alpha =
+            (eff.effector.pull_chain_alpha * eff.effector.strength_alpha * global_pull_chain_alpha)
+                .clamp(0.0, 1.0);
         if alpha < 1e-5 {
             continue;
         }
 
-        let chain_start = bodies[root_bi].pos + bodies[root_bi].rot * bodies[root_bi].bone_local_offset;
+        let chain_start =
+            bodies[root_bi].pos + bodies[root_bi].rot * bodies[root_bi].bone_local_offset;
         let cur_pin = bodies[eff.body_idx].pos + bodies[eff.body_idx].rot * eff.pin_local;
         let cur_vec = (cur_pin - chain_start).normalize_or_zero();
         let new_vec = (eff.goal_pos - chain_start).normalize_or_zero();
@@ -1294,7 +1320,9 @@ fn enforce_joint_limit_pair(
     let frac_b = (flex_b / flex_sum).clamp(0.0, 1.0);
     let frac_a = (flex_a / flex_sum).clamp(0.0, 1.0);
     let step_b = Quat::IDENTITY.slerp(err_b, frac_b).normalize();
-    let step_a = Quat::IDENTITY.slerp(err_b.inverse(), frac_a * 0.5).normalize();
+    let step_a = Quat::IDENTITY
+        .slerp(err_b.inverse(), frac_a * 0.5)
+        .normalize();
     body_b.rot = (step_b * body_b.rot).normalize();
     if flex_a > 1e-5 {
         body_a.rot = (step_a * body_a.rot).normalize();
@@ -1540,11 +1568,14 @@ impl CatmullRomControlSpline {
         let b1 = ((t2 - t) / (t2 - t0)) * a1 + ((t - t0) / (t2 - t0)) * a2;
         let b2 = ((t3 - t) / (t3 - t1)) * a2 + ((t - t1) / (t3 - t1)) * a3;
 
-        let db1 = (a2 - a1) / (t2 - t0) + ((t2 - t) / (t2 - t0)) * da1 + ((t - t0) / (t2 - t0)) * da2;
-        let db2 = (a3 - a2) / (t3 - t1) + ((t3 - t) / (t3 - t1)) * da2 + ((t - t1) / (t3 - t1)) * da3;
+        let db1 =
+            (a2 - a1) / (t2 - t0) + ((t2 - t) / (t2 - t0)) * da1 + ((t - t0) / (t2 - t0)) * da2;
+        let db2 =
+            (a3 - a2) / (t3 - t1) + ((t3 - t) / (t3 - t1)) * da2 + ((t - t1) / (t3 - t1)) * da3;
 
         let pos = ((t2 - t) / (t2 - t1)) * b1 + ((t - t1) / (t2 - t1)) * b2;
-        let deriv = (b2 - b1) / (t2 - t1) + ((t2 - t) / (t2 - t1)) * db1 + ((t - t1) / (t2 - t1)) * db2;
+        let deriv =
+            (b2 - b1) / (t2 - t1) + ((t2 - t) / (t2 - t1)) * db1 + ((t - t1) / (t2 - t1)) * db2;
         let tangent = if deriv.length_squared() > 1e-10 {
             deriv.normalize()
         } else {
@@ -1752,33 +1783,36 @@ impl SplineIkChainSolver {
             let p_prev = *joint_positions.last().unwrap();
 
             // Advance monotonically along the spline until Euclidean distance >= target_len.
-            while idx_cursor + 1 < samples.len() && samples[idx_cursor].position.distance(p_prev) < target_len {
+            while idx_cursor + 1 < samples.len()
+                && samples[idx_cursor].position.distance(p_prev) < target_len
+            {
                 idx_cursor += 1;
             }
 
-            let next_s = if samples[idx_cursor].position.distance(p_prev) >= target_len && idx_cursor > 0 {
-                let mut lo = arc_lengths[idx_cursor - 1].max(s_cursor);
-                let mut hi = arc_lengths[idx_cursor];
-                for _ in 0..18 {
-                    let mid = 0.5 * (lo + hi);
-                    let pos_mid = spline.sample_at_distance(mid).position;
-                    if pos_mid.distance(p_prev) < target_len {
-                        lo = mid;
-                    } else {
-                        hi = mid;
+            let next_s =
+                if samples[idx_cursor].position.distance(p_prev) >= target_len && idx_cursor > 0 {
+                    let mut lo = arc_lengths[idx_cursor - 1].max(s_cursor);
+                    let mut hi = arc_lengths[idx_cursor];
+                    for _ in 0..18 {
+                        let mid = 0.5 * (lo + hi);
+                        let pos_mid = spline.sample_at_distance(mid).position;
+                        if pos_mid.distance(p_prev) < target_len {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
                     }
-                }
-                0.5 * (lo + hi)
-            } else {
-                // Past end of spline: exact ray-sphere intersection along end tangent.
-                let end = samples.last().unwrap();
-                let delta = end.position - p_prev;
-                let b = delta.dot(end.tangent);
-                let c = delta.length_squared() - target_len * target_len;
-                let disc = (b * b - c).max(0.0);
-                let extra = (-b + disc.sqrt()).max(0.0);
-                spline.total_length() + extra
-            };
+                    0.5 * (lo + hi)
+                } else {
+                    // Past end of spline: exact ray-sphere intersection along end tangent.
+                    let end = samples.last().unwrap();
+                    let delta = end.position - p_prev;
+                    let b = delta.dot(end.tangent);
+                    let c = delta.length_squared() - target_len * target_len;
+                    let disc = (b * b - c).max(0.0);
+                    let extra = (-b + disc.sqrt()).max(0.0);
+                    spline.total_length() + extra
+                };
 
             let next_sample = spline.sample_at_distance_unclamped(next_s);
             let dir = (next_sample.position - p_prev).normalize_or(next_sample.tangent);
@@ -1805,7 +1839,8 @@ impl SplineIkChainSolver {
                 .normalize_or(transported_normal);
 
             let t = (accum_chain / denom).clamp(0.0, 1.0);
-            let roll = settings.start_roll_rad + (settings.end_roll_rad - settings.start_roll_rad) * t;
+            let roll =
+                settings.start_roll_rad + (settings.end_roll_rad - settings.start_roll_rad) * t;
             let roll_quat = Quat::from_axis_angle(chord_dir, roll);
             let rolled_normal = (roll_quat * ortho_normal).normalize_or(ortho_normal);
 
@@ -1847,7 +1882,11 @@ fn orthonormal_frame_to_axes(
     let s_src_raw = secondary_axis.normalize_or(Vec3::Z);
     let s_src = (s_src_raw - p_src * s_src_raw.dot(p_src)).normalize_or_zero();
     let s_src = if s_src.length_squared() < 1e-6 {
-        let alt = if p_src.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+        let alt = if p_src.z.abs() < 0.9 {
+            Vec3::Z
+        } else {
+            Vec3::X
+        };
         p_src.cross(alt).normalize()
     } else {
         s_src
@@ -1857,7 +1896,11 @@ fn orthonormal_frame_to_axes(
     let p_dst = target_primary.normalize_or(Vec3::Y);
     let s_dst = (target_secondary - p_dst * target_secondary.dot(p_dst)).normalize_or_zero();
     let s_dst = if s_dst.length_squared() < 1e-6 {
-        let alt = if p_dst.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+        let alt = if p_dst.z.abs() < 0.9 {
+            Vec3::Z
+        } else {
+            Vec3::X
+        };
         p_dst.cross(alt).normalize()
     } else {
         s_dst
@@ -2057,8 +2100,8 @@ fn analytical_damped_spring_step(
         let c1 = x0;
         let c2 = (v0 + zeta * omega * x0) / wd;
         let x1 = e * (c1 * cos_wd + c2 * sin_wd);
-        let v1 = e
-            * ((wd * c2 - zeta * omega * c1) * cos_wd - (wd * c1 + zeta * omega * c2) * sin_wd);
+        let v1 =
+            e * ((wd * c2 - zeta * omega * c1) * cos_wd - (wd * c1 + zeta * omega * c2) * sin_wd);
         (x1, v1)
     } else {
         // Over-damped
@@ -2109,7 +2152,10 @@ impl DualQuatSkin {
         let q_r = rot.normalize();
         let t_quat = Quat::from_xyzw(translation.x, translation.y, translation.z, 0.0);
         let q_d = (t_quat * q_r) * 0.5;
-        Self { real: q_r, dual: q_d }
+        Self {
+            real: q_r,
+            dual: q_d,
+        }
     }
 
     /// Constructs a unit dual quaternion from a rigid `Mat4` (ignoring non-uniform scale).
@@ -2387,8 +2433,16 @@ impl PackedMorphDeltaTarget {
             }
         }
 
-        let pos_inv = if max_pos > 1e-8 { 32767.0 / max_pos } else { 0.0 };
-        let norm_inv = if max_norm > 1e-8 { 32767.0 / max_norm } else { 0.0 };
+        let pos_inv = if max_pos > 1e-8 {
+            32767.0 / max_pos
+        } else {
+            0.0
+        };
+        let norm_inv = if max_norm > 1e-8 {
+            32767.0 / max_norm
+        } else {
+            0.0
+        };
 
         let deltas = active_indices
             .into_iter()
@@ -2580,9 +2634,21 @@ impl FfdLatticeCage3D {
     pub fn deform_point(&self, p: Vec3) -> Vec3 {
         let span = self.bounds_max - self.bounds_min;
         let mut uvw = Vec3::new(
-            if span.x.abs() > 1e-6 { (p.x - self.bounds_min.x) / span.x } else { 0.0 },
-            if span.y.abs() > 1e-6 { (p.y - self.bounds_min.y) / span.y } else { 0.0 },
-            if span.z.abs() > 1e-6 { (p.z - self.bounds_min.z) / span.z } else { 0.0 },
+            if span.x.abs() > 1e-6 {
+                (p.x - self.bounds_min.x) / span.x
+            } else {
+                0.0
+            },
+            if span.y.abs() > 1e-6 {
+                (p.y - self.bounds_min.y) / span.y
+            } else {
+                0.0
+            },
+            if span.z.abs() > 1e-6 {
+                (p.z - self.bounds_min.z) / span.z
+            } else {
+                0.0
+            },
         );
         if self.clamp_uv {
             uvw = uvw.clamp(Vec3::ZERO, Vec3::ONE);
@@ -2599,9 +2665,12 @@ impl FfdLatticeCage3D {
         let out_p = self.deform_point(p);
         let span = (self.bounds_max - self.bounds_min).abs();
         let eps = (span.min_element() * 1e-3).max(1e-4);
-        let dx = (self.deform_point(p + Vec3::X * eps) - self.deform_point(p - Vec3::X * eps)) / (2.0 * eps);
-        let dy = (self.deform_point(p + Vec3::Y * eps) - self.deform_point(p - Vec3::Y * eps)) / (2.0 * eps);
-        let dz = (self.deform_point(p + Vec3::Z * eps) - self.deform_point(p - Vec3::Z * eps)) / (2.0 * eps);
+        let dx = (self.deform_point(p + Vec3::X * eps) - self.deform_point(p - Vec3::X * eps))
+            / (2.0 * eps);
+        let dy = (self.deform_point(p + Vec3::Y * eps) - self.deform_point(p - Vec3::Y * eps))
+            / (2.0 * eps);
+        let dz = (self.deform_point(p + Vec3::Z * eps) - self.deform_point(p - Vec3::Z * eps))
+            / (2.0 * eps);
         let jac = Mat3::from_cols(dx, dy, dz);
         let det = jac.determinant();
         let out_n = if det.abs() > 1e-8 {
@@ -2807,20 +2876,80 @@ mod tests {
         // 0: Pelvis (root)
         let pelvis = solver.add_bone("Pelvis", None, Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY);
         // Left leg: 1..=3
-        let l_thigh = solver.add_bone("LeftThigh", Some(pelvis), Vec3::new(-0.12, 0.92, 0.0), Quat::IDENTITY);
-        let l_shin = solver.add_bone("LeftShin", Some(l_thigh), Vec3::new(-0.12, 0.48, 0.0), Quat::IDENTITY);
-        let _l_foot = solver.add_bone("LeftFoot", Some(l_shin), Vec3::new(-0.12, 0.05, 0.0), Quat::IDENTITY);
+        let l_thigh = solver.add_bone(
+            "LeftThigh",
+            Some(pelvis),
+            Vec3::new(-0.12, 0.92, 0.0),
+            Quat::IDENTITY,
+        );
+        let l_shin = solver.add_bone(
+            "LeftShin",
+            Some(l_thigh),
+            Vec3::new(-0.12, 0.48, 0.0),
+            Quat::IDENTITY,
+        );
+        let _l_foot = solver.add_bone(
+            "LeftFoot",
+            Some(l_shin),
+            Vec3::new(-0.12, 0.05, 0.0),
+            Quat::IDENTITY,
+        );
         // Right leg: 4..=6
-        let r_thigh = solver.add_bone("RightThigh", Some(pelvis), Vec3::new(0.12, 0.92, 0.0), Quat::IDENTITY);
-        let r_shin = solver.add_bone("RightShin", Some(r_thigh), Vec3::new(0.12, 0.48, 0.0), Quat::IDENTITY);
-        let _r_foot = solver.add_bone("RightFoot", Some(r_shin), Vec3::new(0.12, 0.05, 0.0), Quat::IDENTITY);
+        let r_thigh = solver.add_bone(
+            "RightThigh",
+            Some(pelvis),
+            Vec3::new(0.12, 0.92, 0.0),
+            Quat::IDENTITY,
+        );
+        let r_shin = solver.add_bone(
+            "RightShin",
+            Some(r_thigh),
+            Vec3::new(0.12, 0.48, 0.0),
+            Quat::IDENTITY,
+        );
+        let _r_foot = solver.add_bone(
+            "RightFoot",
+            Some(r_shin),
+            Vec3::new(0.12, 0.05, 0.0),
+            Quat::IDENTITY,
+        );
         // Spine -> Chest -> Right Arm: 7..=12
-        let spine = solver.add_bone("Spine", Some(pelvis), Vec3::new(0.0, 1.15, 0.0), Quat::IDENTITY);
-        let chest = solver.add_bone("Chest", Some(spine), Vec3::new(0.0, 1.40, 0.0), Quat::IDENTITY);
-        let r_clav = solver.add_bone("RightClavicle", Some(chest), Vec3::new(0.08, 1.45, 0.0), Quat::IDENTITY);
-        let r_upper = solver.add_bone("RightUpperArm", Some(r_clav), Vec3::new(0.20, 1.45, 0.0), Quat::IDENTITY);
-        let r_fore = solver.add_bone("RightForearm", Some(r_upper), Vec3::new(0.48, 1.45, 0.0), Quat::IDENTITY);
-        let _r_hand = solver.add_bone("RightHand", Some(r_fore), Vec3::new(0.73, 1.45, 0.0), Quat::IDENTITY);
+        let spine = solver.add_bone(
+            "Spine",
+            Some(pelvis),
+            Vec3::new(0.0, 1.15, 0.0),
+            Quat::IDENTITY,
+        );
+        let chest = solver.add_bone(
+            "Chest",
+            Some(spine),
+            Vec3::new(0.0, 1.40, 0.0),
+            Quat::IDENTITY,
+        );
+        let r_clav = solver.add_bone(
+            "RightClavicle",
+            Some(chest),
+            Vec3::new(0.08, 1.45, 0.0),
+            Quat::IDENTITY,
+        );
+        let r_upper = solver.add_bone(
+            "RightUpperArm",
+            Some(r_clav),
+            Vec3::new(0.20, 1.45, 0.0),
+            Quat::IDENTITY,
+        );
+        let r_fore = solver.add_bone(
+            "RightForearm",
+            Some(r_upper),
+            Vec3::new(0.48, 1.45, 0.0),
+            Quat::IDENTITY,
+        );
+        let _r_hand = solver.add_bone(
+            "RightHand",
+            Some(r_fore),
+            Vec3::new(0.73, 1.45, 0.0),
+            Quat::IDENTITY,
+        );
 
         // Stiff torso, flexible limbs, knee hinges + preferred angles
         solver.set_joint_setting(
@@ -2890,23 +3019,43 @@ mod tests {
         assert_exact_bone_lengths(&solver, &out, 1e-3);
 
         // Feet must stay pinned near their targets.
-        let l_err = out[l_foot].world_position.distance(Vec3::new(-0.12, 0.05, 0.0));
-        let r_err = out[r_foot].world_position.distance(Vec3::new(0.12, 0.05, 0.0));
+        let l_err = out[l_foot]
+            .world_position
+            .distance(Vec3::new(-0.12, 0.05, 0.0));
+        let r_err = out[r_foot]
+            .world_position
+            .distance(Vec3::new(0.12, 0.05, 0.0));
         assert!(
             l_err < 0.06,
             "l_err={}\n{}",
             l_err,
             out.iter()
                 .enumerate()
-                .map(|(i, b)| format!("{}: pos={:?} lrot={:?}", solver.bones[i].name, b.world_position, b.local_rotation))
+                .map(|(i, b)| format!(
+                    "{}: pos={:?} lrot={:?}",
+                    solver.bones[i].name, b.world_position, b.local_rotation
+                ))
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        assert!(r_err < 0.06, "r_foot drifted {} -> {:?}", r_err, out[r_foot].world_position);
+        assert!(
+            r_err < 0.06,
+            "r_foot drifted {} -> {:?}",
+            r_err,
+            out[r_foot].world_position
+        );
 
         // Chest and clavicle must lean/shift significantly toward +X/+Z compared to rest pose.
-        assert!(out[chest].world_position.x > 0.10, "chest should lean toward reach: {:?}", out[chest].world_position);
-        assert!(out[r_clav].world_position.x > 0.20, "clavicle should lean toward reach: {:?}", out[r_clav].world_position);
+        assert!(
+            out[chest].world_position.x > 0.10,
+            "chest should lean toward reach: {:?}",
+            out[chest].world_position
+        );
+        assert!(
+            out[r_clav].world_position.x > 0.20,
+            "clavicle should lean toward reach: {:?}",
+            out[r_clav].world_position
+        );
 
         // Hand reaches close to distant target (much closer than initial 0.73 -> 1.12).
         let hand_err = out[r_hand].world_position.distance(target_hand);
@@ -2918,7 +3067,12 @@ mod tests {
         let mut solver = FullBodyPbikSolver::new();
         let hip = solver.add_bone("Hip", None, Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY);
         let thigh = solver.add_bone("Thigh", Some(hip), Vec3::new(0.0, 0.9, 0.0), Quat::IDENTITY);
-        let shin = solver.add_bone("Shin", Some(thigh), Vec3::new(0.0, 0.5, 0.0), Quat::IDENTITY);
+        let shin = solver.add_bone(
+            "Shin",
+            Some(thigh),
+            Vec3::new(0.0, 0.5, 0.0),
+            Quat::IDENTITY,
+        );
         let foot = solver.add_bone("Foot", Some(shin), Vec3::new(0.0, 0.1, 0.0), Quat::IDENTITY);
 
         // Hinge around X restricted strictly to [0.0, 1.6] radians (zero side sway, zero hyperextension).
@@ -2947,9 +3101,16 @@ mod tests {
         // Verify local rotation on `shin` lies strictly along +X and within [0, 1.6].
         let (swing, twist) = swing_twist_decompose(out[shin].local_rotation, Vec3::X);
         let swing_angle = 2.0 * Vec3::new(swing.x, swing.y, swing.z).length().atan2(swing.w);
-        assert!(swing_angle < 1e-3, "off-axis hinge swing leaked: {}", swing_angle);
+        assert!(
+            swing_angle < 1e-3,
+            "off-axis hinge swing leaked: {}",
+            swing_angle
+        );
 
-        let twist_angle = 2.0 * Vec3::new(twist.x, twist.y, twist.z).dot(Vec3::X).atan2(twist.w);
+        let twist_angle = 2.0
+            * Vec3::new(twist.x, twist.y, twist.z)
+                .dot(Vec3::X)
+                .atan2(twist.w);
         assert!(
             (-1e-3..=1.6 + 1e-3).contains(&twist_angle),
             "knee hinge exceeded [0, 1.6]: {}",
@@ -2961,8 +3122,18 @@ mod tests {
     fn pbik_cone_limit_clamps_shoulder_swing_and_twist() {
         let mut solver = FullBodyPbikSolver::new();
         let chest = solver.add_bone("Chest", None, Vec3::ZERO, Quat::IDENTITY);
-        let arm = solver.add_bone("UpperArm", Some(chest), Vec3::new(0.2, 0.0, 0.0), Quat::IDENTITY);
-        let fore = solver.add_bone("Forearm", Some(arm), Vec3::new(0.5, 0.0, 0.0), Quat::IDENTITY);
+        let arm = solver.add_bone(
+            "UpperArm",
+            Some(chest),
+            Vec3::new(0.2, 0.0, 0.0),
+            Quat::IDENTITY,
+        );
+        let fore = solver.add_bone(
+            "Forearm",
+            Some(arm),
+            Vec3::new(0.5, 0.0, 0.0),
+            Quat::IDENTITY,
+        );
         let hand = solver.add_bone("Hand", Some(fore), Vec3::new(0.8, 0.0, 0.0), Quat::IDENTITY);
 
         let swing_cap = 0.55_f32;
@@ -2994,17 +3165,41 @@ mod tests {
 
         let (swing, twist) = swing_twist_decompose(out[arm].local_rotation, Vec3::X);
         let swing_ang = 2.0 * Vec3::new(swing.x, swing.y, swing.z).length().atan2(swing.w);
-        let twist_ang = 2.0 * Vec3::new(twist.x, twist.y, twist.z).dot(Vec3::X).atan2(twist.w).abs();
-        assert!(swing_ang <= swing_cap + 1e-3, "swing {} > {}", swing_ang, swing_cap);
-        assert!(twist_ang <= twist_cap + 1e-3, "twist {} > {}", twist_ang, twist_cap);
+        let twist_ang = 2.0
+            * Vec3::new(twist.x, twist.y, twist.z)
+                .dot(Vec3::X)
+                .atan2(twist.w)
+                .abs();
+        assert!(
+            swing_ang <= swing_cap + 1e-3,
+            "swing {} > {}",
+            swing_ang,
+            swing_cap
+        );
+        assert!(
+            twist_ang <= twist_cap + 1e-3,
+            "twist {} > {}",
+            twist_ang,
+            twist_cap
+        );
     }
 
     #[test]
     fn pbik_locked_joint_preserves_reference_local_rotation() {
         let mut solver = FullBodyPbikSolver::new();
         let root = solver.add_bone("Root", None, Vec3::ZERO, Quat::IDENTITY);
-        let b1 = solver.add_bone("LockedSpine", Some(root), Vec3::new(0.0, 0.5, 0.0), Quat::IDENTITY);
-        let b2 = solver.add_bone("FreeNeck", Some(b1), Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY);
+        let b1 = solver.add_bone(
+            "LockedSpine",
+            Some(root),
+            Vec3::new(0.0, 0.5, 0.0),
+            Quat::IDENTITY,
+        );
+        let b2 = solver.add_bone(
+            "FreeNeck",
+            Some(b1),
+            Vec3::new(0.0, 1.0, 0.0),
+            Quat::IDENTITY,
+        );
         let tip = solver.add_bone("Head", Some(b2), Vec3::new(0.0, 1.4, 0.0), Quat::IDENTITY);
 
         solver.set_joint_setting(
@@ -3028,8 +3223,18 @@ mod tests {
     fn pbik_rotation_stiffness_concentrates_bend_in_flexible_bones() {
         let mut solver = FullBodyPbikSolver::new();
         let b0 = solver.add_bone("StiffBase", None, Vec3::ZERO, Quat::IDENTITY);
-        let b1 = solver.add_bone("StiffMid", Some(b0), Vec3::new(0.0, 0.5, 0.0), Quat::IDENTITY);
-        let b2 = solver.add_bone("FlexArm", Some(b1), Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY);
+        let b1 = solver.add_bone(
+            "StiffMid",
+            Some(b0),
+            Vec3::new(0.0, 0.5, 0.0),
+            Quat::IDENTITY,
+        );
+        let b2 = solver.add_bone(
+            "FlexArm",
+            Some(b1),
+            Vec3::new(0.0, 1.0, 0.0),
+            Quat::IDENTITY,
+        );
         let b3 = solver.add_bone("Tip", Some(b2), Vec3::new(0.0, 1.5, 0.0), Quat::IDENTITY);
 
         solver.set_joint_setting(
@@ -3061,8 +3266,14 @@ mod tests {
     fn pbik_from_skeleton_3d_roundtrip_extracts_valid_local_rotations() {
         let mut skel = Skeleton3D::new();
         let b0 = skel.add_bone(Bone3D::new("Root", None));
-        let b1 = skel.add_bone(Bone3D::new("Mid", Some(b0)).with_rest(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))));
-        let b2 = skel.add_bone(Bone3D::new("Tip", Some(b1)).with_rest(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))));
+        let b1 = skel.add_bone(
+            Bone3D::new("Mid", Some(b0))
+                .with_rest(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))),
+        );
+        let b2 = skel.add_bone(
+            Bone3D::new("Tip", Some(b1))
+                .with_rest(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))),
+        );
 
         let solver = FullBodyPbikSolver::from_skeleton_3d(&mut skel);
         let eff = PbikEffector::at_position(b2, Vec3::new(1.0, 1.5, 0.0));
@@ -3074,7 +3285,8 @@ mod tests {
             },
         );
         assert_exact_bone_lengths(&solver, &out, 1e-3);
-        let reconstructed_tip_rot = (out[b0].local_rotation * out[b1].local_rotation * out[b2].local_rotation).normalize();
+        let reconstructed_tip_rot =
+            (out[b0].local_rotation * out[b1].local_rotation * out[b2].local_rotation).normalize();
         assert!(reconstructed_tip_rot.angle_between(out[b2].world_rotation) < 1e-4);
     }
 
@@ -3247,7 +3459,12 @@ mod tests {
         for _ in 0..180 {
             chain.step(p0, Quat::IDENTITY, 1.0 / 60.0, Vec3::ZERO, Vec3::ZERO);
         }
-        assert!(chain.states()[0].world_position.distance(p0 + Vec3::new(0.0, -0.25, 0.0)) < 1e-3);
+        assert!(
+            chain.states()[0]
+                .world_position
+                .distance(p0 + Vec3::new(0.0, -0.25, 0.0))
+                < 1e-3
+        );
     }
 
     #[test]
@@ -3325,7 +3542,11 @@ mod tests {
         let p = Vec3::new(-0.8, 1.7, 0.45);
         let n = Vec3::new(0.3, 0.8, -0.5).normalize();
         assert!(dq.transform_point(p).distance(mat.transform_point3(p)) < 1e-5);
-        assert!(dq.transform_normal(n).distance(mat.transform_vector3(n).normalize()) < 1e-5);
+        assert!(
+            dq.transform_normal(n)
+                .distance(mat.transform_vector3(n).normalize())
+                < 1e-5
+        );
     }
 
     #[test]
@@ -3337,7 +3558,8 @@ mod tests {
         dense_pos[77] = Vec3::new(-0.08, 0.06, 0.03);
         dense_norm[77] = Vec3::new(-0.2, 0.1, 0.15);
 
-        let packed = PackedMorphDeltaTarget::compress_from_dense("Smile", &dense_pos, &dense_norm, 1e-5);
+        let packed =
+            PackedMorphDeltaTarget::compress_from_dense("Smile", &dense_pos, &dense_norm, 1e-5);
         assert_eq!(packed.deltas.len(), 2);
         assert!(packed.byte_size() < 100 * 24 / 10);
 
@@ -3364,7 +3586,10 @@ mod tests {
             Vec3::new(0.85, 1.75, -0.45),
         ];
 
-        for interp in [LatticeInterpolation::Trilinear, LatticeInterpolation::Bernstein] {
+        for interp in [
+            LatticeInterpolation::Trilinear,
+            LatticeInterpolation::Bernstein,
+        ] {
             let cage = FfdLatticeCage3D::identity(min, max, [3, 4, 3], interp);
             for &p in &test_pts {
                 let dp = cage.deform_point(p);
@@ -3379,14 +3604,17 @@ mod tests {
         }
 
         // Squash top plane downward and confirm interior point drops + normal remains unit length.
-        let mut squash_cage = FfdLatticeCage3D::identity(min, max, [2, 2, 2], LatticeInterpolation::Trilinear);
+        let mut squash_cage =
+            FfdLatticeCage3D::identity(min, max, [2, 2, 2], LatticeInterpolation::Trilinear);
         for k in 0..2 {
             for i in 0..2 {
                 squash_cage.offset_control_point(i, 1, k, Vec3::new(0.0, -0.5, 0.0));
             }
         }
-        let (deformed_p, deformed_n) =
-            squash_cage.deform_point_and_normal(Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0).normalize());
+        let (deformed_p, deformed_n) = squash_cage.deform_point_and_normal(
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0).normalize(),
+        );
         assert!((deformed_p.y - 0.75).abs() < 1e-4);
         assert!((deformed_n.length() - 1.0).abs() < 1e-4);
     }
@@ -3423,16 +3651,41 @@ mod tests {
 
         // Snap attachment quickly along +X then hold stationary.
         for _ in 0..3 {
-            under.step(Vec3::new(0.25, 0.0, 0.0), Quat::IDENTITY, 1.0 / 60.0, Vec3::ZERO, Vec3::ZERO);
-            crit.step(Vec3::new(0.25, 0.0, 0.0), Quat::IDENTITY, 1.0 / 60.0, Vec3::ZERO, Vec3::ZERO);
+            under.step(
+                Vec3::new(0.25, 0.0, 0.0),
+                Quat::IDENTITY,
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            );
+            crit.step(
+                Vec3::new(0.25, 0.0, 0.0),
+                Quat::IDENTITY,
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            );
         }
 
         let mut max_under_overshoot = 0.0_f32;
         let mut max_crit_overshoot = 0.0_f32;
         for _ in 0..45 {
-            under.step(Vec3::new(0.25, 0.0, 0.0), Quat::IDENTITY, 1.0 / 60.0, Vec3::ZERO, Vec3::ZERO);
-            crit.step(Vec3::new(0.25, 0.0, 0.0), Quat::IDENTITY, 1.0 / 60.0, Vec3::ZERO, Vec3::ZERO);
-            max_under_overshoot = max_under_overshoot.max(under.states()[0].world_position.x - 0.25);
+            under.step(
+                Vec3::new(0.25, 0.0, 0.0),
+                Quat::IDENTITY,
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            );
+            crit.step(
+                Vec3::new(0.25, 0.0, 0.0),
+                Quat::IDENTITY,
+                1.0 / 60.0,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            );
+            max_under_overshoot =
+                max_under_overshoot.max(under.states()[0].world_position.x - 0.25);
             max_crit_overshoot = max_crit_overshoot.max(crit.states()[0].world_position.x - 0.25);
         }
 

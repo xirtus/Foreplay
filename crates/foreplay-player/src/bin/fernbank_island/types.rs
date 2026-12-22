@@ -72,7 +72,15 @@ pub struct IslandVertex {
 }
 
 impl IslandVertex {
-    pub fn new(pos: Vec3, normal: Vec3, material_id: u32, uv: Vec2, wetness: f32, ao: f32, rgba: [u8; 4]) -> Self {
+    pub fn new(
+        pos: Vec3,
+        normal: Vec3,
+        material_id: u32,
+        uv: Vec2,
+        wetness: f32,
+        ao: f32,
+        rgba: [u8; 4],
+    ) -> Self {
         let tint_pack = u32::from_le_bytes(rgba);
         Self {
             position: pos.to_array(),

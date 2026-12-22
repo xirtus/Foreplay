@@ -18,9 +18,9 @@ use foreplay_atlas::diegetic_mcp_director::{
     resolve_langsplat_spatial_query,
 };
 use foreplay_core::causal_field::{
-    ActiveTier, DIRTY_ALL, FIELD_CHUNK_CELLS, FieldCellCoord, FieldChunk3D, LangSplatV2Dict, PhysTalkCommand, ResponseCardId,
-    ResponseEnv, ResponseEvaluation, ResponsePalette, WorldField, WorldFieldCell32,
-    WorldFieldCellUnpacked,
+    ActiveTier, DIRTY_ALL, FIELD_CHUNK_CELLS, FieldCellCoord, FieldChunk3D, LangSplatV2Dict,
+    PhysTalkCommand, ResponseCardId, ResponseEnv, ResponseEvaluation, ResponsePalette, WorldField,
+    WorldFieldCell32, WorldFieldCellUnpacked,
 };
 use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 use crate::ForeplayEditorApp;
 use crate::tabs::console::LogLevel;
 use crate::theme::{
-    CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR,
-    CHROMA_MAGENTA_AI, CHROMA_MINT_UI, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED,
+    CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI, CHROMA_MINT_UI,
+    STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_TEXT_MUTED,
 };
 
 /// Legacy region snapshot entry accepted when opening an older scene.
@@ -49,13 +49,21 @@ struct CausalFieldSnapshot {
 
 impl CausalFieldSnapshot {
     fn into_field(self) -> Option<WorldField> {
-        if !self.cell_size_m.is_finite() || self.cell_size_m <= 0.0
-            || self.chunks.iter().any(|chunk| chunk.cells.len() != FIELD_CHUNK_CELLS)
+        if !self.cell_size_m.is_finite()
+            || self.cell_size_m <= 0.0
+            || self
+                .chunks
+                .iter()
+                .any(|chunk| chunk.cells.len() != FIELD_CHUNK_CELLS)
         {
             return None;
         }
         let count = self.chunks.len();
-        let chunks: BTreeMap<_, _> = self.chunks.into_iter().map(|chunk| (chunk.coord, chunk)).collect();
+        let chunks: BTreeMap<_, _> = self
+            .chunks
+            .into_iter()
+            .map(|chunk| (chunk.coord, chunk))
+            .collect();
         (chunks.len() == count).then_some(WorldField {
             cell_size_m: self.cell_size_m,
             epoch: self.epoch,
@@ -112,7 +120,9 @@ impl Default for CausalFieldDirectorState {
         let (lang_dict, semantic_clusters) = build_default_causal_semantic_dict();
         let world_field = seed_world_field(&semantic_clusters);
         let origin_coord = FieldCellCoord { x: 0, y: 0, z: 0 };
-        let origin_cell = world_field.get_cell(origin_coord).expect("field origin is seeded");
+        let origin_cell = world_field
+            .get_cell(origin_coord)
+            .expect("field origin is seeded");
         let u = origin_cell.unpack_all();
         let digest = world_field.digest_fnv1a();
 
@@ -178,7 +188,8 @@ impl CausalFieldDirectorState {
             epoch: self.world_field.epoch,
             tick_count: self.world_field.tick_count,
             chunks: self.world_field.chunks.values().cloned().collect(),
-        }).expect("packed world field serializes to JSON")
+        })
+        .expect("packed world field serializes to JSON")
     }
 }
 
@@ -199,7 +210,8 @@ pub fn sync_causal_field_from_scene(app: &mut ForeplayEditorApp) {
 
     let Some(node) = causal_node else {
         if app.causal_field_state.last_causal_node_id.take().is_some() {
-            app.causal_field_state.world_field = seed_world_field(&app.causal_field_state.semantic_clusters);
+            app.causal_field_state.world_field =
+                seed_world_field(&app.causal_field_state.semantic_clusters);
             app.causal_field_state.last_synced_digest_prop = None;
         }
         return;
@@ -216,13 +228,17 @@ pub fn sync_causal_field_from_scene(app: &mut ForeplayEditorApp) {
 
     let field = match node.properties.get("causal_cells_snapshot_json") {
         Some(IrValue::String(json)) => serde_json::from_str::<CausalFieldSnapshot>(json)
-            .ok().and_then(CausalFieldSnapshot::into_field)
+            .ok()
+            .and_then(CausalFieldSnapshot::into_field)
             .or_else(|| {
                 let entries = serde_json::from_str::<Vec<CausalFieldSnapshotEntry>>(json).ok()?;
                 let mut field = seed_world_field(&app.causal_field_state.semantic_clusters);
                 for entry in entries {
                     let [x, y, z] = entry.coord;
-                    field.set_cell(FieldCellCoord { x, y, z }, WorldFieldCell32::from_unpacked(&entry.unpacked));
+                    field.set_cell(
+                        FieldCellCoord { x, y, z },
+                        WorldFieldCell32::from_unpacked(&entry.unpacked),
+                    );
                 }
                 Some(field)
             }),
@@ -502,7 +518,10 @@ pub fn dispatch_phystalk_intervention(
         digest_before,
         digest_after
     );
-    app.log(LogLevel::Command, app.causal_field_state.last_status.clone());
+    app.log(
+        LogLevel::Command,
+        app.causal_field_state.last_status.clone(),
+    );
     Ok(resolved)
 }
 
@@ -581,8 +600,11 @@ pub fn show_director_strip(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 let ry = ui.add(DragValue::new(&mut cy).speed(1).prefix("Y:"));
                 let rz = ui.add(DragValue::new(&mut cz).speed(1).prefix("Z:"));
                 if rx.changed() || ry.changed() || rz.changed() {
-                    app.causal_field_state.selected_coord =
-                        FieldCellCoord { x: cx, y: cy, z: cz };
+                    app.causal_field_state.selected_coord = FieldCellCoord {
+                        x: cx,
+                        y: cy,
+                        z: cz,
+                    };
                     app.causal_field_state.load_brush_from_selected_cell();
                 }
 
@@ -614,8 +636,11 @@ pub fn show_director_strip(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         }
                     });
                 ui.add(
-                    Slider::new(&mut app.causal_field_state.paint_temperature_c, -40.0..=900.0)
-                        .text("Temp°C"),
+                    Slider::new(
+                        &mut app.causal_field_state.paint_temperature_c,
+                        -40.0..=900.0,
+                    )
+                    .text("Temp°C"),
                 );
                 ui.add(
                     Slider::new(&mut app.causal_field_state.paint_moisture, 0.0..=1.0)
@@ -629,9 +654,7 @@ pub fn show_director_strip(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     Slider::new(&mut app.causal_field_state.paint_compaction, 0.0..=1.0)
                         .text("Comp"),
                 );
-                ui.add(
-                    Slider::new(&mut app.causal_field_state.paint_fuel, 0.0..=1.0).text("Fuel"),
-                );
+                ui.add(Slider::new(&mut app.causal_field_state.paint_fuel, 0.0..=1.0).text("Fuel"));
                 ui.add(
                     Slider::new(&mut app.causal_field_state.paint_carbonization, 0.0..=1.0)
                         .text("Char"),
@@ -853,7 +876,10 @@ mod tests {
         // Undo restores WorldField snapshot cleanly
         app.undo();
         sync_causal_field_from_scene(&mut app);
-        assert_eq!(app.causal_field_state.world_field.digest_fnv1a(), painted_digest);
+        assert_eq!(
+            app.causal_field_state.world_field.digest_fnv1a(),
+            painted_digest
+        );
         app.undo();
         sync_causal_field_from_scene(&mut app);
         assert_eq!(

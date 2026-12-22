@@ -125,16 +125,42 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let tools = StudioTools::for_app(app);
     ui.horizontal(|ui| {
         if !tools.in_drawer {
-            ui.label(RichText::new("Magnetic Director Timeline").strong().color(STUDIO_OBSIDIAN_ACCENT));
+            ui.label(
+                RichText::new("Magnetic Director Timeline")
+                    .strong()
+                    .color(STUDIO_OBSIDIAN_ACCENT),
+            );
         }
         let mode = &mut app.animation_state.view_mode;
-        tools.select(ui, mode, AnimationViewMode::Timeline, icon("list-video"), "Timeline", "⏱ FCP Magnetic Timeline");
-        tools.select(ui, mode, AnimationViewMode::FCurveEditor, icon("spline"), "F-curves", "📈 F-Curve Splines");
-        tools.select(ui, mode, AnimationViewMode::StateMachine, icon("workflow"), "States", "🕸 StateMachine Graph");
+        tools.select(
+            ui,
+            mode,
+            AnimationViewMode::Timeline,
+            icon("list-video"),
+            "Timeline",
+            "⏱ FCP Magnetic Timeline",
+        );
+        tools.select(
+            ui,
+            mode,
+            AnimationViewMode::FCurveEditor,
+            icon("spline"),
+            "F-curves",
+            "📈 F-Curve Splines",
+        );
+        tools.select(
+            ui,
+            mode,
+            AnimationViewMode::StateMachine,
+            icon("workflow"),
+            "States",
+            "🕸 StateMachine Graph",
+        );
         ui.separator();
         let name = &app.animation_state.active_animation;
         if tools.in_drawer {
-            ui.add(egui::Label::new(name).truncate()).on_hover_text(name);
+            ui.add(egui::Label::new(name).truncate())
+                .on_hover_text(name);
         } else {
             ui.label(format!("Active: '{name}'"));
         }
@@ -169,7 +195,16 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         if !tools.in_drawer {
             ui.checkbox(&mut app.animation_state.is_looping, "🔁 Loop");
-        } else if tools.toggle(ui, app.animation_state.is_looping, icon("repeat"), "Loop", "Loop").clicked() {
+        } else if tools
+            .toggle(
+                ui,
+                app.animation_state.is_looping,
+                icon("repeat"),
+                "Loop",
+                "Loop",
+            )
+            .clicked()
+        {
             app.animation_state.is_looping = !app.animation_state.is_looping;
         }
 
@@ -179,7 +214,16 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         } else {
             "⚪ Skimmer: OFF"
         };
-        if tools.toggle(ui, app.animation_state.skimmer_enabled, icon("scan-line"), "Skim", skimmer_label).clicked() {
+        if tools
+            .toggle(
+                ui,
+                app.animation_state.skimmer_enabled,
+                icon("scan-line"),
+                "Skim",
+                skimmer_label,
+            )
+            .clicked()
+        {
             app.animation_state.skimmer_enabled = !app.animation_state.skimmer_enabled;
         }
 
@@ -190,12 +234,18 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             ui.label("Playhead:");
         }
         ui.add(
-            Slider::new(&mut app.animation_state.playhead_secs, 0.0..=app.animation_state.duration_secs)
-                .step_by(0.01)
-                .suffix("s"),
+            Slider::new(
+                &mut app.animation_state.playhead_secs,
+                0.0..=app.animation_state.duration_secs,
+            )
+            .step_by(0.01)
+            .suffix("s"),
         );
 
-        if tools.button(ui, icon("diamond-plus"), "Keyframe", "➕ Insert Keyframe").on_hover_text("Insert property keyframe at playhead").clicked()
+        if tools
+            .button(ui, icon("diamond-plus"), "Keyframe", "➕ Insert Keyframe")
+            .on_hover_text("Insert property keyframe at playhead")
+            .clicked()
             && let Some(selected_id) = app.selected_node
         {
             let cmd = EditorCommand::SetProperty {
@@ -226,16 +276,16 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         );
 
         let duration = app.animation_state.duration_secs.max(0.1);
-        let time_to_x = |t: f32| -> f32 {
-            rect.min.x + 160.0 + (t / duration) * (rect.width() - 170.0)
-        };
+        let time_to_x =
+            |t: f32| -> f32 { rect.min.x + 160.0 + (t / duration) * (rect.width() - 170.0) };
         let x_to_time = |x: f32| -> f32 {
             let ratio = ((x - (rect.min.x + 160.0)) / (rect.width() - 170.0)).clamp(0.0, 1.0);
             ratio * duration
         };
 
         // Skimmer interaction
-        if app.animation_state.skimmer_enabled && response.hovered()
+        if app.animation_state.skimmer_enabled
+            && response.hovered()
             && let Some(hover_pos) = response.hover_pos()
         {
             app.animation_state.skimmer_time = x_to_time(hover_pos.x);
@@ -247,7 +297,10 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Draw Timecode Ruler Header
         let ruler_y = rect.min.y + 20.0;
         painter.line_segment(
-            [Pos2::new(rect.min.x + 160.0, ruler_y), Pos2::new(rect.max.x, ruler_y)],
+            [
+                Pos2::new(rect.min.x + 160.0, ruler_y),
+                Pos2::new(rect.max.x, ruler_y),
+            ],
             Stroke::new(1.0, STUDIO_OBSIDIAN_BORDER),
         );
         let tick_steps = 10;
@@ -269,16 +322,49 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
         // Lanes setup
         let lanes = [
-            (ClipLane::PrimaryStoryline, "Primary Storyline", CHROMA_VIOLET_ANIM, rect.min.y + 26.0, 38.0),
-            (ClipLane::ConnectedAudio, "Connected Audio", CHROMA_AMBER_AUDIO, rect.min.y + 70.0, 36.0),
-            (ClipLane::ConnectedCamera, "Camera Cut / Shake", CHROMA_CORAL_3D, rect.min.y + 112.0, 32.0),
-            (ClipLane::ConnectedSignals, "Signal Triggers", CHROMA_CYAN_2D, rect.min.y + 150.0, 26.0),
+            (
+                ClipLane::PrimaryStoryline,
+                "Primary Storyline",
+                CHROMA_VIOLET_ANIM,
+                rect.min.y + 26.0,
+                38.0,
+            ),
+            (
+                ClipLane::ConnectedAudio,
+                "Connected Audio",
+                CHROMA_AMBER_AUDIO,
+                rect.min.y + 70.0,
+                36.0,
+            ),
+            (
+                ClipLane::ConnectedCamera,
+                "Camera Cut / Shake",
+                CHROMA_CORAL_3D,
+                rect.min.y + 112.0,
+                32.0,
+            ),
+            (
+                ClipLane::ConnectedSignals,
+                "Signal Triggers",
+                CHROMA_CYAN_2D,
+                rect.min.y + 150.0,
+                26.0,
+            ),
         ];
 
         for (_lane_kind, lane_label, lane_color, lane_y, lane_h) in lanes {
             // Lane track header on left
-            let header_rect = Rect::from_min_size(Pos2::new(rect.min.x + 4.0, lane_y), Vec2::new(150.0, lane_h));
-            painter.rect(header_rect, 4.0, STUDIO_OBSIDIAN_CARD, Stroke::new(1.0, STUDIO_OBSIDIAN_BORDER), egui::StrokeKind::Inside);
+            let header_rect = Rect::from_min_size(
+                Pos2::new(rect.min.x + 4.0, lane_y),
+                Vec2::new(150.0, lane_h),
+            );
+            painter.rect(
+                header_rect,
+                4.0,
+                STUDIO_OBSIDIAN_CARD,
+                Stroke::new(1.0, STUDIO_OBSIDIAN_BORDER),
+                egui::StrokeKind::Inside,
+            );
             painter.text(
                 Pos2::new(header_rect.min.x + 8.0, header_rect.center().y),
                 Align2::LEFT_CENTER,
@@ -288,9 +374,17 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             );
 
             // Lane track background
-            let track_rect = Rect::from_min_max(Pos2::new(rect.min.x + 160.0, lane_y), Pos2::new(rect.max.x - 4.0, lane_y + lane_h));
+            let track_rect = Rect::from_min_max(
+                Pos2::new(rect.min.x + 160.0, lane_y),
+                Pos2::new(rect.max.x - 4.0, lane_y + lane_h),
+            );
             painter.rect_filled(track_rect, 4.0, Color32::from_rgb(0x11, 0x14, 0x1c));
-            painter.rect_stroke(track_rect, 4.0, Stroke::new(1.0, Color32::from_rgb(0x1e, 0x24, 0x33)), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                track_rect,
+                4.0,
+                Stroke::new(1.0, Color32::from_rgb(0x1e, 0x24, 0x33)),
+                egui::StrokeKind::Inside,
+            );
         }
 
         // Draw Magnetic Clips
@@ -305,14 +399,20 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
             let x1 = time_to_x(clip.start_secs);
             let x2 = time_to_x(clip.start_secs + clip.duration_secs);
-            let clip_rect = Rect::from_min_max(Pos2::new(x1, lane_y + 2.0), Pos2::new(x2, lane_y + lane_h - 2.0));
+            let clip_rect = Rect::from_min_max(
+                Pos2::new(x1, lane_y + 2.0),
+                Pos2::new(x2, lane_y + lane_h - 2.0),
+            );
 
             // Vertical magnetic anchor connector line to primary storyline
             if clip.connected_parent_id.is_some() {
                 let anchor_x = x1 + 8.0;
                 let primary_bottom = rect.min.y + 26.0 + 38.0;
                 painter.line_segment(
-                    [Pos2::new(anchor_x, primary_bottom), Pos2::new(anchor_x, clip_rect.min.y)],
+                    [
+                        Pos2::new(anchor_x, primary_bottom),
+                        Pos2::new(anchor_x, clip_rect.min.y),
+                    ],
                     Stroke::new(1.5, lane_color.linear_multiply(0.7)),
                 );
                 painter.circle_filled(Pos2::new(anchor_x, primary_bottom), 2.5, lane_color);
@@ -348,7 +448,11 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     // Diamond keyframe markers along clip
                     for &kf_t in &[0.0, 0.4, 0.8, 1.2, 1.6, 2.0] {
                         let kfx = time_to_x(kf_t);
-                        draw_keyframe_diamond(&painter, Pos2::new(kfx, clip_rect.center().y), Color32::WHITE);
+                        draw_keyframe_diamond(
+                            &painter,
+                            Pos2::new(kfx, clip_rect.center().y),
+                            Color32::WHITE,
+                        );
                     }
                 }
                 ClipLane::ConnectedAudio => {
@@ -358,7 +462,8 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     let cy = clip_rect.center().y;
                     for p in 0..num_peaks {
                         let px = clip_rect.min.x + p as f32 * step + 2.0;
-                        let ph = ((p as f32 * 0.7).sin().abs() * 0.8 + 0.2) * (clip_rect.height() * 0.4);
+                        let ph =
+                            ((p as f32 * 0.7).sin().abs() * 0.8 + 0.2) * (clip_rect.height() * 0.4);
                         painter.line_segment(
                             [Pos2::new(px, cy - ph), Pos2::new(px, cy + ph)],
                             Stroke::new(1.5, lane_color.linear_multiply(0.85)),
@@ -383,11 +488,13 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     // Shake amplitude envelope
                     let cy = clip_rect.center().y;
                     let w = clip_rect.width();
-                    let pts: Vec<Pos2> = (0..=12).map(|i| {
-                        let tx = clip_rect.min.x + (i as f32 / 12.0) * w;
-                        let env = (-(i as f32 - 4.0).abs() * 0.4).exp() * 8.0;
-                        Pos2::new(tx, cy + if i % 2 == 0 { env } else { -env })
-                    }).collect();
+                    let pts: Vec<Pos2> = (0..=12)
+                        .map(|i| {
+                            let tx = clip_rect.min.x + (i as f32 / 12.0) * w;
+                            let env = (-(i as f32 - 4.0).abs() * 0.4).exp() * 8.0;
+                            Pos2::new(tx, cy + if i % 2 == 0 { env } else { -env })
+                        })
+                        .collect();
                     for pair in pts.windows(2) {
                         painter.line_segment([pair[0], pair[1]], Stroke::new(1.2, Color32::WHITE));
                     }
@@ -407,7 +514,10 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Draw Playhead (Orange/White scrubber line)
         let playhead_x = time_to_x(app.animation_state.playhead_secs);
         painter.line_segment(
-            [Pos2::new(playhead_x, rect.min.y + 10.0), Pos2::new(playhead_x, rect.max.y - 4.0)],
+            [
+                Pos2::new(playhead_x, rect.min.y + 10.0),
+                Pos2::new(playhead_x, rect.max.y - 4.0),
+            ],
             Stroke::new(2.0, STUDIO_OBSIDIAN_ACCENT),
         );
         // Playhead head polygon
@@ -418,7 +528,11 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             Pos2::new(playhead_x, rect.min.y + 22.0),
             Pos2::new(playhead_x - 5.0, rect.min.y + 16.0),
         ];
-        painter.add(egui::Shape::convex_polygon(ph_pts, STUDIO_OBSIDIAN_ACCENT, Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(
+            ph_pts,
+            STUDIO_OBSIDIAN_ACCENT,
+            Stroke::NONE,
+        ));
 
         // Draw Final Cut Pro Signature Optical Skimmer (Red vertical blade with timecode badge)
         if app.animation_state.skimmer_enabled && response.hovered() {
@@ -426,7 +540,10 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             let skimmer_red = Color32::from_rgb(0xff, 0x3b, 0x30); // FCP signature red
 
             painter.line_segment(
-                [Pos2::new(skimmer_x, rect.min.y + 6.0), Pos2::new(skimmer_x, rect.max.y - 4.0)],
+                [
+                    Pos2::new(skimmer_x, rect.min.y + 6.0),
+                    Pos2::new(skimmer_x, rect.max.y - 4.0),
+                ],
                 Stroke::new(1.5, skimmer_red),
             );
 
@@ -449,8 +566,15 @@ fn show_magnetic_timeline(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn show_f_curve_editor(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if !StudioTools::for_app(app).in_drawer {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Cubic Bezier F-Curve Spline Editor").strong().color(CHROMA_MINT_UI));
-            ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "| Direct curve tangent tweaking for ultra-tactile game feel");
+            ui.label(
+                RichText::new("Cubic Bezier F-Curve Spline Editor")
+                    .strong()
+                    .color(CHROMA_MINT_UI),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                "| Direct curve tangent tweaking for ultra-tactile game feel",
+            );
         });
     }
 
@@ -467,7 +591,10 @@ fn show_f_curve_editor(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // Draw horizontal grid lines
     let zero_y = rect.center().y;
-    painter.line_segment([Pos2::new(rect.min.x, zero_y), Pos2::new(rect.max.x, zero_y)], Stroke::new(1.0, STUDIO_OBSIDIAN_BORDER));
+    painter.line_segment(
+        [Pos2::new(rect.min.x, zero_y), Pos2::new(rect.max.x, zero_y)],
+        Stroke::new(1.0, STUDIO_OBSIDIAN_BORDER),
+    );
 
     // Spline tracks (e.g. position.y in Cyan, rotation.z in Violet, scale in Amber)
     let curves = [
@@ -512,13 +639,23 @@ fn show_f_curve_editor(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         painter.circle(p0, 4.5, STUDIO_OBSIDIAN_CANVAS, Stroke::new(2.0, color));
         painter.circle(p1, 4.5, STUDIO_OBSIDIAN_CANVAS, Stroke::new(2.0, color));
 
-        painter.text(p0 + Vec2::new(8.0, -8.0), Align2::LEFT_BOTTOM, name, FontId::proportional(11.0), color);
+        painter.text(
+            p0 + Vec2::new(8.0, -8.0),
+            Align2::LEFT_BOTTOM,
+            name,
+            FontId::proportional(11.0),
+            color,
+        );
     }
 }
 
 fn show_state_machine(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if !StudioTools::for_app(app).in_drawer {
-        ui.label(RichText::new("AnimationTree StateMachine Graph").strong().color(STUDIO_OBSIDIAN_ACCENT));
+        ui.label(
+            RichText::new("AnimationTree StateMachine Graph")
+                .strong()
+                .color(STUDIO_OBSIDIAN_ACCENT),
+        );
         ui.colored_label(
             STUDIO_OBSIDIAN_TEXT_MUTED,
             "Character transitions driven by Bevy ECS physics queries",
@@ -532,17 +669,38 @@ fn show_state_machine(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let states = [
         ("Idle", Pos2::new(rect.min.x + 60.0, rect.center().y)),
         ("Run", Pos2::new(rect.min.x + 200.0, rect.center().y - 50.0)),
-        ("Ollie Pop", Pos2::new(rect.min.x + 360.0, rect.center().y - 80.0)),
-        ("Grind Slide", Pos2::new(rect.min.x + 520.0, rect.center().y)),
-        ("Landing", Pos2::new(rect.min.x + 360.0, rect.center().y + 60.0)),
+        (
+            "Ollie Pop",
+            Pos2::new(rect.min.x + 360.0, rect.center().y - 80.0),
+        ),
+        (
+            "Grind Slide",
+            Pos2::new(rect.min.x + 520.0, rect.center().y),
+        ),
+        (
+            "Landing",
+            Pos2::new(rect.min.x + 360.0, rect.center().y + 60.0),
+        ),
     ];
 
     let mut state_rects = Vec::new();
     for (name, pos) in states {
         let card_rect = Rect::from_center_size(pos, Vec2::new(110.0, 44.0));
         state_rects.push((name, card_rect));
-        painter.rect(card_rect, 6.0, STUDIO_OBSIDIAN_CARD, Stroke::new(1.5, STUDIO_OBSIDIAN_ACCENT), egui::StrokeKind::Inside);
-        painter.text(pos, Align2::CENTER_CENTER, name, FontId::proportional(12.0), Color32::WHITE);
+        painter.rect(
+            card_rect,
+            6.0,
+            STUDIO_OBSIDIAN_CARD,
+            Stroke::new(1.5, STUDIO_OBSIDIAN_ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            pos,
+            Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(12.0),
+            Color32::WHITE,
+        );
     }
 
     // Connect transitions: Idle -> Run -> Ollie -> Grind -> Landing -> Idle
@@ -571,7 +729,13 @@ fn show_state_machine(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         painter.add(shape);
 
         let mid = Pos2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
-        painter.text(mid, Align2::CENTER_CENTER, label, FontId::proportional(10.0), CHROMA_AMBER_AUDIO);
+        painter.text(
+            mid,
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(10.0),
+            CHROMA_AMBER_AUDIO,
+        );
     }
 }
 

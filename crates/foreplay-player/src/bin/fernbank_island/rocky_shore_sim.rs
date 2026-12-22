@@ -305,7 +305,8 @@ impl ShoreSim {
 
     /// Fine band surface elevation (metres) at a world position, if owned.
     pub(super) fn band_surface_at(&self, x: f32, z: f32) -> Option<f32> {
-        self.band_sample_at(x, z).map(|sample| sample.surface_height)
+        self.band_sample_at(x, z)
+            .map(|sample| sample.surface_height)
     }
 
     /// Fine band water depth (metres) at a world position, if owned.

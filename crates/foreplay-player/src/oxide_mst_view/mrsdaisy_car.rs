@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use super::{MstMapId, OxideCollisionWorld, PlacedStructure, avatar, mrsdaisy_road, road_climate::RoadClimate, water};
+use super::{
+    MstMapId, OxideCollisionWorld, PlacedStructure, avatar, mrsdaisy_road,
+    road_climate::RoadClimate, water,
+};
 use bevy_math::{Quat, Vec2, Vec3};
-use foreplay_audio::modal_graph::{AudioMaterialSurface, CausalScrapeContact, CausalScrapeMaterial};
-use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, ResponseEnv, ResponsePalette, WorldField, WorldFieldCell32};
+use foreplay_audio::modal_graph::{
+    AudioMaterialSurface, CausalScrapeContact, CausalScrapeMaterial,
+};
+use foreplay_core::causal_field::{
+    FieldCellCoord, ResponseCardId, ResponseEnv, ResponsePalette, WorldField, WorldFieldCell32,
+};
 use foreplay_gameplay::drift::{DriftFrame, DriftJudge, DriftSample};
 use foreplay_gameplay::surface::{CausalFootprintSampling, SurfaceSound, surface_cell_coord};
 use foreplay_gameplay::vehicle::VehicleDebris;
@@ -269,7 +276,11 @@ impl Garage {
 
     pub(super) fn bank_footing(&self) -> Option<BankFooting<'_>> {
         self.watershed_weather.as_ref()?;
-        Some(BankFooting { wetting: self.bank_wetting.as_ref()?, field: &self.field, palette: &self.palette })
+        Some(BankFooting {
+            wetting: self.bank_wetting.as_ref()?,
+            field: &self.field,
+            palette: &self.palette,
+        })
     }
 
     #[cfg(test)]
@@ -281,7 +292,10 @@ impl Garage {
     pub(super) fn bank_wetting_volume_m3(&self) -> f64 {
         self.bank_wetting.as_ref().map_or(0.0, |_| {
             let area_m2 = f64::from(self.field.cell_size_m).powi(2);
-            self.field.chunks.values().flat_map(|chunk| &chunk.cells)
+            self.field
+                .chunks
+                .values()
+                .flat_map(|chunk| &chunk.cells)
                 .map(|cell| f64::from(cell.water_depth_m()) * area_m2)
                 .sum()
         })
@@ -302,8 +316,10 @@ impl Garage {
             let surface = match response.acoustics.sound {
                 SurfaceSound::Water => AudioMaterialSurface::WaterSplash,
                 SurfaceSound::Mud => AudioMaterialSurface::WetAsphalt,
-                _ => ResponseCardId::from_u16(response.card_id)
-                    .map_or(AudioMaterialSurface::Stone, AudioMaterialSurface::from_response_card_id),
+                _ => ResponseCardId::from_u16(response.card_id).map_or(
+                    AudioMaterialSurface::Stone,
+                    AudioMaterialSurface::from_response_card_id,
+                ),
             };
             Some(CausalScrapeContact {
                 material: CausalScrapeMaterial {
@@ -331,14 +347,22 @@ impl Garage {
     }
 
     #[cfg(test)]
-    pub(super) fn stage_impact(&mut self, collision: &OxideCollisionWorld, at: Vec3, yaw: f32, speed: f32) {
+    pub(super) fn stage_impact(
+        &mut self,
+        collision: &OxideCollisionWorld,
+        at: Vec3,
+        yaw: f32,
+        speed: f32,
+    ) {
         let driver = self.driver;
         let epoch = self.epoch.wrapping_add(1);
         let tick = self.tick;
         let world = World::new(collision, &[], at.y);
         let mut car = Self::build(at, yaw, false, &world);
         let parked = VehicleInput::default();
-        for _ in 0..42 { car.step_120hz(&parked, &world); }
+        for _ in 0..42 {
+            car.step_120hz(&parked, &world);
+        }
         car.occupied = driver.is_some();
         car.vel = car.forward() * speed;
         *self = Self::from_car(car);
@@ -577,20 +601,34 @@ impl Garage {
             self.remainder -= SIM_DT;
             self.tick += 1;
             const ROAD_CLIMATE_PERIOD_TICKS: u64 = 4;
-            if self.tick.is_multiple_of(ROAD_CLIMATE_PERIOD_TICKS) && let Some(weather) = &road_weather {
-                let road = self.road_climate.get_or_insert_with(|| RoadClimate::new(collision, &self.field));
-                road.step(SIM_DT * ROAD_CLIMATE_PERIOD_TICKS as f32, &mut self.field, &self.palette, weather, collision, pieces);
+            if self.tick.is_multiple_of(ROAD_CLIMATE_PERIOD_TICKS)
+                && let Some(weather) = &road_weather
+            {
+                let road = self
+                    .road_climate
+                    .get_or_insert_with(|| RoadClimate::new(collision, &self.field));
+                road.step(
+                    SIM_DT * ROAD_CLIMATE_PERIOD_TICKS as f32,
+                    &mut self.field,
+                    &self.palette,
+                    weather,
+                    collision,
+                    pieces,
+                );
             }
             if (waterfall_bank_wetting || self.watershed_weather.is_some())
                 && self.tick.is_multiple_of(BANK_WETTING_PERIOD_TICKS)
             {
-                let source = self.bank_wetting.get_or_insert_with(|| water::WaterfallWetting::new(collision, &self.field));
+                let source = self
+                    .bank_wetting
+                    .get_or_insert_with(|| water::WaterfallWetting::new(collision, &self.field));
                 source.step(&mut self.field, SIM_DT * BANK_WETTING_PERIOD_TICKS as f32);
                 if self.watershed_weather.is_some() && self.watershed.is_none() {
                     self.watershed = Watershed::new(collision, &self.field, source);
                 }
             }
-            if let (Some(weather), Some(watershed)) = (&self.watershed_weather, &mut self.watershed) {
+            if let (Some(weather), Some(watershed)) = (&self.watershed_weather, &mut self.watershed)
+            {
                 let exposure = watershed.advance(&mut self.field, &self.palette, weather);
                 #[cfg(test)]
                 if let Some(exposure) = exposure {
@@ -668,15 +706,21 @@ impl Garage {
                 }
             }
             if active && tire_sampling == CausalFootprintSampling::Gaussian {
-                let pages = self.response_pages.get_or_insert_with(|| ActorResponsePages::new(RESIDENT_SLOTS));
+                let pages = self
+                    .response_pages
+                    .get_or_insert_with(|| ActorResponsePages::new(RESIDENT_SLOTS));
                 pages.prepare(&self.field, &self.car, &world);
                 let mut cached_world = World::new(collision, pieces, self.car.pos.y);
                 cached_world.1 = Some(pages);
-                self.car.step_120hz_causal(&input, &cached_world, &mut self.field, &self.palette);
+                self.car
+                    .step_120hz_causal(&input, &cached_world, &mut self.field, &self.palette);
             } else {
-                self.car.step_120hz_causal(&input, &world, &mut self.field, &self.palette);
+                self.car
+                    .step_120hz_causal(&input, &world, &mut self.field, &self.palette);
             }
-            if self.tick.is_multiple_of(BANK_WETTING_PERIOD_TICKS) && let Some(source) = &self.bank_wetting {
+            if self.tick.is_multiple_of(BANK_WETTING_PERIOD_TICKS)
+                && let Some(source) = &self.bank_wetting
+            {
                 self.bank_film = source.film_tile(&self.field);
             }
             let mut impulse_max = 0.0_f32;
@@ -858,12 +902,15 @@ impl<'a> World<'a> {
         pieces: &'a [PlacedStructure],
         reference_y: f32,
     ) -> Self {
-        Self(avatar::World {
-            collision,
-            pieces,
-            map: MstMapId::MstProIsland,
-            reference_y,
-        }, None)
+        Self(
+            avatar::World {
+                collision,
+                pieces,
+                map: MstMapId::MstProIsland,
+                reference_y,
+            },
+            None,
+        )
     }
 
     fn loose_road_gravel(&self, near: Vec3) -> Option<(Vec3, WorldFieldCell32)> {
@@ -1166,7 +1213,9 @@ mod tests {
         let map = &archive.maps[island.json_key()];
         let entire = OxideCollisionWorld::from_map(map, terrain.clone(), &archive.fpm_cache);
         let mut cliff_map = map.clone();
-        cliff_map.instances.retain(|inst| inst.actor_name == "SM_Boulder_05_Boulder_05_Low100");
+        cliff_map
+            .instances
+            .retain(|inst| inst.actor_name == "SM_Boulder_05_Boulder_05_Low100");
         assert_eq!(cliff_map.instances.len(), 1);
         let cliff = OxideCollisionWorld::from_map(&cliff_map, terrain.clone(), &archive.fpm_cache);
         let point = mrsdaisy_road::review_road_point;
@@ -1191,21 +1240,32 @@ mod tests {
         for step in 0..=40 {
             let station = 100.0 + step as f32 * 0.50;
             let clear = |collider: &OxideCollisionWorld| {
-                offsets.iter().copied().filter(|&offset| carries_601(collider, station, offset)).collect::<Vec<_>>()
+                offsets
+                    .iter()
+                    .copied()
+                    .filter(|&offset| carries_601(collider, station, offset))
+                    .collect::<Vec<_>>()
             };
             let full = clear(&entire);
             let cliff_only = clear(&cliff);
             if cliff_only.is_empty() {
                 blocked_by_cliff += 1;
             }
-            eprintln!("station {station:.2}: loaded map {full:?}; stock cliff alone {cliff_only:?}");
+            eprintln!(
+                "station {station:.2}: loaded map {full:?}; stock cliff alone {cliff_only:?}"
+            );
         }
         assert!(!carries_601(&cliff, 105.0, 0.0));
-        assert!(blocked_by_cliff > 0, "the stock cliff must span the 601 corridor somewhere");
+        assert!(
+            blocked_by_cliff > 0,
+            "the stock cliff must span the 601 corridor somewhere"
+        );
         if std::env::var_os("OXIDE_601_DETOUR_PROBE").is_some() {
             eprintln!("candidate,station_m,offset_m,terrain_height_m,clear");
             for station in 84..=126 {
-                for offset in [-14.0, -12.0, -10.0, -8.0, -6.0, -4.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0] {
+                for offset in [
+                    -14.0, -12.0, -10.0, -8.0, -6.0, -4.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0,
+                ] {
                     let s = station as f32;
                     let xz = point(s, offset);
                     let h = terrain.sample_height(xz.x, xz.y).unwrap();
@@ -1231,7 +1291,9 @@ mod tests {
                     }
                     let current = point(station as f32, offset);
                     let h = terrain.sample_height(current.x, current.y).unwrap();
-                    let predecessor = previous.iter().enumerate()
+                    let predecessor = previous
+                        .iter()
+                        .enumerate()
                         .filter_map(|(j, item)| {
                             let (cost, _) = (*item)?;
                             if i.abs_diff(j) > 2 {
@@ -1243,9 +1305,11 @@ mod tests {
                                 .then_some((cost + offset.abs() + i.abs_diff(j) as f32, j))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0));
-                    if predecessor.is_some() && [-1.65, 0.0, 1.65].into_iter().all(|side| {
-                        carries_601(&entire, station as f32, offset + side)
-                    }) {
+                    if predecessor.is_some()
+                        && [-1.65, 0.0, 1.65]
+                            .into_iter()
+                            .all(|side| carries_601(&entire, station as f32, offset + side))
+                    {
                         row[i] = predecessor;
                     }
                 }
@@ -1280,7 +1344,10 @@ mod tests {
 
         let export = std::env::var_os("OXIDE_ROAD_REVIEW_DIR").map(PathBuf::from);
         let Some(mount) = find_oxide_mst_archive_dir() else {
-            assert!(export.is_none(), "the exported replay requires the Oxide mount");
+            assert!(
+                export.is_none(),
+                "the exported replay requires the Oxide mount"
+            );
             return Ok(());
         };
         let island = MstMapId::MstProIsland;
@@ -1288,7 +1355,9 @@ mod tests {
         archive.preload_meshes_for_map(island);
         let heightfield = archive.get_or_load_heightfield(island).unwrap();
         let collider = OxideCollisionWorld::from_map(
-            &archive.maps[island.json_key()], heightfield, &archive.fpm_cache,
+            &archive.maps[island.json_key()],
+            heightfield,
+            &archive.fpm_cache,
         );
         let mut sim = OxideSim::new(true, true, true).unwrap();
         sim.setup_for_map(island, &archive.maps[island.json_key()], &collider);
@@ -1298,7 +1367,9 @@ mod tests {
         let (spawn, _) = mrsdaisy_road::garage_spawn(&collider).unwrap();
         let world = World::new(&collider, &[], spawn.y);
         let mut garage = Garage::new(&collider).expect("stock 601 spawn");
-        garage.command(driver, spawn, Command::Seat, &collider, &[]).unwrap();
+        garage
+            .command(driver, spawn, Command::Seat, &collider, &[])
+            .unwrap();
         let start = chart(garage.car.pos.xz()).unwrap().x;
         let length = mrsdaisy_road::review_road_length();
         let attempt_exit = std::env::var_os("OXIDE_601_TRY_EXIT").is_some();
@@ -1332,17 +1403,27 @@ mod tests {
             let target = point(target_station, offset);
             let aim = (target - garage.car.pos.xz()).normalize_or(forward);
             let fwd = garage.car.forward().xz().normalize_or(forward);
-            let error = Vec3::new(fwd.x, 0.0, fwd.y).cross(Vec3::new(aim.x, 0.0, aim.y)).y;
+            let error = Vec3::new(fwd.x, 0.0, fwd.y)
+                .cross(Vec3::new(aim.x, 0.0, aim.y))
+                .y;
             let steer = error - 0.09 * garage.car.ang.y;
-            garage.controls(driver, Controls {
-                gas: true,
-                left: steer > 0.048,
-                right: steer < -0.048,
-                low: true,
-                ..Default::default()
-            });
+            garage.controls(
+                driver,
+                Controls {
+                    gas: true,
+                    left: steer > 0.048,
+                    right: steer < -0.048,
+                    low: true,
+                    ..Default::default()
+                },
+            );
             garage.advance(
-                SIM_DT, &collider, &[], CausalFootprintSampling::Gaussian, false, None,
+                SIM_DT,
+                &collider,
+                &[],
+                CausalFootprintSampling::Gaussian,
+                false,
+                None,
             );
             let body = chart(garage.car.pos.xz()).expect("vehicle stays on the road chart");
             station_m = body.x;
@@ -1353,7 +1434,10 @@ mod tests {
             let mut gravel = 0;
             let mut compression = [f32::INFINITY, f32::NEG_INFINITY];
             let mut contact_work = [0.0; 4];
-            for (index, (wheel, contact)) in garage.car.wheels.iter()
+            for (index, (wheel, contact)) in garage
+                .car
+                .wheels
+                .iter()
                 .zip(garage.car.wheel_contact_telemetry())
                 .enumerate()
             {
@@ -1366,8 +1450,12 @@ mod tests {
                 support_contacts += 1;
                 road_contacts += usize::from((support - terrain).abs() <= 0.001);
                 loaded += 1;
-                gravel += usize::from(mrsdaisy_road::loose_gravel_at(p.x, p.z).is_some()
-                    && wheel.causal_response.is_some_and(|response| response.surface.loose > 0.0));
+                gravel += usize::from(
+                    mrsdaisy_road::loose_gravel_at(p.x, p.z).is_some()
+                        && wheel
+                            .causal_response
+                            .is_some_and(|response| response.surface.loose > 0.0),
+                );
                 compression[0] = compression[0].min(wheel.compression);
                 compression[1] = compression[1].max(wheel.compression);
             }
@@ -1379,8 +1467,13 @@ mod tests {
                 writeln!(
                     trace,
                     "{tick},{station_m:.4},{:.4},{speed:.4},{loaded},{gravel},{:.4},{:.4},{:.6},{:.6},{:.6},{:.6}",
-                    body.y, compression[0], compression[1],
-                    contact_work[0], contact_work[1], contact_work[2], contact_work[3],
+                    body.y,
+                    compression[0],
+                    compression[1],
+                    contact_work[0],
+                    contact_work[1],
+                    contact_work[2],
+                    contact_work[3],
                 )?;
             }
             if station_m >= finish {
@@ -1394,13 +1487,20 @@ mod tests {
         eprintln!("{receipt}");
         if let Some(directory) = export {
             std::fs::create_dir_all(&directory)?;
-            let stem = if attempt_exit { "601-full-exit-attempt" } else { "601-garage-to-cliff" };
+            let stem = if attempt_exit {
+                "601-full-exit-attempt"
+            } else {
+                "601-garage-to-cliff"
+            };
             std::fs::write(directory.join(format!("{stem}-wheels.csv")), trace)?;
             let mut receipt = receipt;
             receipt.push('\n');
             std::fs::write(directory.join(format!("{stem}-receipt.txt")), receipt)?;
         }
-        assert!(station_m >= finish, "601 stopped at station {station_m:.2} m");
+        assert!(
+            station_m >= finish,
+            "601 stopped at station {station_m:.2} m"
+        );
         assert!(road_contacts > 5000 && road_contacts * 100 >= support_contacts * 99);
         assert!(gravel_contacts > 50);
         assert!(compression_span[1] - compression_span[0] > 0.04);
@@ -1504,14 +1604,21 @@ mod tests {
                     let p = garage.field.cell_center(FieldCellCoord { x, y: 0, z });
                     let y = world.ground_below(Vec3::new(p.x, car.pos.y + 1.0, p.z));
                     let coord = garage.field.world_to_cell(p.with_y(y));
-                    let cell = if (p - anchor).dot(lateral) > 0.035 { shoulder } else { dry };
+                    let cell = if (p - anchor).dot(lateral) > 0.035 {
+                        shoulder
+                    } else {
+                        dry
+                    };
                     garage.field.set_cell(coord, cell);
                 }
             }
             sim.local_car = Some(garage.view());
             sim.garage = Some(Box::new(garage));
             sim.settings.tire_sampling = sampling;
-            let mut input = InputState { s: true, ..Default::default() };
+            let mut input = InputState {
+                s: true,
+                ..Default::default()
+            };
             assert!(sim.update_driving(SIM_DT, &mut input, &collider));
             let garage = sim.garage.as_ref().unwrap();
             let feedback = sim.tire_contact_frame.expect("routed local contact frame");
@@ -1548,7 +1655,9 @@ mod tests {
         let uniform = run(CausalFootprintSampling::Uniform, slush);
         let gaussian = run(CausalFootprintSampling::Gaussian, slush);
         let frozen = run(CausalFootprintSampling::Gaussian, crust);
-        eprintln!("Timber Camp at 18 m/s: center {center:?}; uniform {uniform:?}; gaussian {gaussian:?}; refrozen {frozen:?}");
+        eprintln!(
+            "Timber Camp at 18 m/s: center {center:?}; uniform {uniform:?}; gaussian {gaussian:?}; refrozen {frozen:?}"
+        );
         assert_eq!(center.contact, uniform.contact);
         assert_eq!(center.contact, gaussian.contact);
         assert_eq!(center.geometry_samples, uniform.geometry_samples);
@@ -1620,7 +1729,10 @@ mod tests {
         }
 
         let palette = ResponsePalette::curated_default();
-        let mut replay = |sampling, baseline: &WorldField, weather: &ResponseEnv, cache_capacity: Option<usize>| {
+        let mut replay = |sampling,
+                          baseline: &WorldField,
+                          weather: &ResponseEnv,
+                          cache_capacity: Option<usize>| {
             let mut garage = Garage::from_car(car.clone());
             garage.field = baseline.clone();
             garage.driver = Some(player);
@@ -1679,7 +1791,13 @@ mod tests {
                     });
                 }
             }
-            let receipt = sim.garage.as_ref().unwrap().response_pages.as_ref().map(ActorResponsePages::receipt);
+            let receipt = sim
+                .garage
+                .as_ref()
+                .unwrap()
+                .response_pages
+                .as_ref()
+                .map(ActorResponsePages::receipt);
             (trace, receipt)
         };
 
@@ -1781,7 +1899,9 @@ mod tests {
         let new_session = || {
             let mut sim = OxideSim::new(true, true, true).unwrap();
             sim.setup_for_map(map_id, map, &collider);
-            let super::super::SurvivalPeer::Local { host, .. } = &mut sim.survival else { unreachable!() };
+            let super::super::SurvivalPeer::Local { host, .. } = &mut sim.survival else {
+                unreachable!()
+            };
             host.set_test_weather(WeatherKind::Rain);
             sim
         };
@@ -1790,7 +1910,11 @@ mod tests {
         let behaviors = automatic.sandbox_behaviors();
         assert_eq!(behaviors.tire_sampling, CausalFootprintSampling::Gaussian);
         assert!(behaviors.road_climate && behaviors.watershed_response);
-        assert!(behaviors.waterfall_bank_wetting && behaviors.waterfall_rainbow && behaviors.impact_spray_rainbow);
+        assert!(
+            behaviors.waterfall_bank_wetting
+                && behaviors.waterfall_rainbow
+                && behaviors.impact_spray_rainbow
+        );
 
         let mut manual = new_session();
         manual.settings.set_manual_sandbox(behaviors);
@@ -1802,7 +1926,10 @@ mod tests {
         }
         let live = automatic.garage.as_deref().unwrap();
         let reference = manual.garage.as_deref().unwrap();
-        assert_eq!(live.causal_footprint_sampling(), CausalFootprintSampling::Gaussian);
+        assert_eq!(
+            live.causal_footprint_sampling(),
+            CausalFootprintSampling::Gaussian
+        );
         assert!(live.road_climate.is_some() && live.watershed.is_some());
         assert!(live.watershed_weather.is_some());
         let wet_volume = live.bank_wetting_volume_m3();
@@ -1814,10 +1941,15 @@ mod tests {
         automatic.settings.automatic_sandbox = false;
         automatic.update_driving(1.0 / 30.0, &mut InputState::default(), &collider);
         let live = automatic.garage.as_deref().unwrap();
-        assert_eq!(live.causal_footprint_sampling(), CausalFootprintSampling::Center);
+        assert_eq!(
+            live.causal_footprint_sampling(),
+            CausalFootprintSampling::Center
+        );
         assert!(live.watershed_weather.is_none());
         assert_eq!(live.bank_wetting_volume_m3(), wet_volume);
-        eprintln!("Automatic Oxide connected Gaussian tires, road and inlet weather with {wet_volume:.9} m³ bank film at digest {digest:016x}");
+        eprintln!(
+            "Automatic Oxide connected Gaussian tires, road and inlet weather with {wet_volume:.9} m³ bank film at digest {digest:016x}"
+        );
     }
 
     #[test]
@@ -1833,7 +1965,9 @@ mod tests {
         let collider = OxideCollisionWorld::from_map(map, heightfield, &archive.fpm_cache);
         let mut sim = OxideSim::new(true, true, true).unwrap();
         sim.setup_for_map(map_id, map, &collider);
-        let super::super::SurvivalPeer::Local { host, .. } = &mut sim.survival else { unreachable!() };
+        let super::super::SurvivalPeer::Local { host, .. } = &mut sim.survival else {
+            unreachable!()
+        };
         host.set_test_weather(WeatherKind::Clear);
         assert!(!sim.settings.watershed_response);
         sim.settings.watershed_response = true;
@@ -1843,38 +1977,74 @@ mod tests {
         let garage = sim.garage.as_deref_mut().unwrap();
         let initial_water = garage.bank_wetting_volume_m3();
         let weather = garage.watershed_weather.expect("active local weather");
-        let watershed = garage.watershed.as_mut().expect("authored pine profile and inlet receivers");
+        let watershed = garage
+            .watershed
+            .as_mut()
+            .expect("authored pine profile and inlet receivers");
         assert!(watershed.crown_count() >= 2);
         let exposure = &watershed.last_exposure;
-        let absorbed = exposure.iter().map(|row| row.absorbed_irradiance_w_m2).sum::<f64>();
+        let absorbed = exposure
+            .iter()
+            .map(|row| row.absorbed_irradiance_w_m2)
+            .sum::<f64>();
         let mut evaporated = 0.0_f64;
-        let minimum = exposure.iter().map(|row| row.canopy_transmittance).fold(1.0, f64::min);
+        let minimum = exposure
+            .iter()
+            .map(|row| row.canopy_transmittance)
+            .fold(1.0, f64::min);
         let crown_minimum = watershed.minimum_crown_transmittance(&collider);
         let receiver_count = exposure.len();
         // Isolate the subsequent drying budget on the exact wet film created
         // above. The same tick adapter continues without an active spray source.
-        let elapsed = (1..=90_000).find(|_| {
-            if let Some(receipts) = watershed.advance(&mut garage.field, &garage.palette, &weather) {
-                evaporated += receipts.iter().map(|row| row.evaporated_m3).sum::<f64>();
-            }
-            evaporated > 0.0
-        }).expect("finite solar input eventually crosses film precision");
-        assert!(absorbed > 0.0 && crown_minimum < 0.99,
-            "{receiver_count} inlet receivers, transmission {minimum:.6}, crown transmission {crown_minimum:.6}, absorbed {absorbed:.6}");
+        let elapsed = (1..=90_000)
+            .find(|_| {
+                if let Some(receipts) =
+                    watershed.advance(&mut garage.field, &garage.palette, &weather)
+                {
+                    evaporated += receipts.iter().map(|row| row.evaporated_m3).sum::<f64>();
+                }
+                evaporated > 0.0
+            })
+            .expect("finite solar input eventually crosses film precision");
+        assert!(
+            absorbed > 0.0 && crown_minimum < 0.99,
+            "{receiver_count} inlet receivers, transmission {minimum:.6}, crown transmission {crown_minimum:.6}, absorbed {absorbed:.6}"
+        );
         assert!((initial_water - garage.bank_wetting_volume_m3() - evaporated).abs() < 1e-12);
-        assert!(garage.bank_film().unwrap().pixels.iter().filter(|&&p| p > 0).count() > 8);
+        assert!(
+            garage
+                .bank_film()
+                .unwrap()
+                .pixels
+                .iter()
+                .filter(|&&p| p > 0)
+                .count()
+                > 8
+        );
         let footing = garage.bank_footing().unwrap();
-        let world = avatar::World { collision: &collider, pieces: &[], map: MstMapId::MstProIsland, reference_y: 0.0 };
-        let (scale, start) = footing.wetting.receivers().iter().filter_map(|&coord| {
-            let p = garage.field.cell_center(coord);
-            let p = p.with_y(collider.heightfield.sample_height(p.x, p.z)?);
-            if world.normal(p.x, p.z).y < 0.68 || world.blocked_span(p, 0.32, 1.50)
-                || p.y < collider.water_level_y + 0.11
-            {
-                return None;
-            }
-            Some((footing.acceleration_scale(&world, p, Vec3::ZERO), p))
-        }).min_by(|a, b| a.0.total_cmp(&b.0)).expect("walkable bank receiver");
+        let world = avatar::World {
+            collision: &collider,
+            pieces: &[],
+            map: MstMapId::MstProIsland,
+            reference_y: 0.0,
+        };
+        let (scale, start) = footing
+            .wetting
+            .receivers()
+            .iter()
+            .filter_map(|&coord| {
+                let p = garage.field.cell_center(coord);
+                let p = p.with_y(collider.heightfield.sample_height(p.x, p.z)?);
+                if world.normal(p.x, p.z).y < 0.68
+                    || world.blocked_span(p, 0.32, 1.50)
+                    || p.y < collider.water_level_y + 0.11
+                {
+                    return None;
+                }
+                Some((footing.acceleration_scale(&world, p, Vec3::ZERO), p))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("walkable bank receiver");
         assert!(scale < 0.99, "mounted foot acceleration scale {scale}");
 
         // Normal local F5 travel retains the lookout and makes the verified
@@ -1886,9 +2056,15 @@ mod tests {
         sim.warp_next_poi(&collider);
         assert_eq!(sim.poi_idx, poi_count);
         let start_delta = (sim.player_pos - start).length();
-        assert!(start_delta < 1e-4, "Waterfall Bank landing is not on verified footing: {start_delta} m");
+        assert!(
+            start_delta < 1e-4,
+            "Waterfall Bank landing is not on verified footing: {start_delta} m"
+        );
         let start = sim.player_pos;
-        assert!(water::locomotion_water(&collider, start).is_none_or(|water| water.surface_height < start.y));
+        assert!(
+            water::locomotion_water(&collider, start)
+                .is_none_or(|water| water.surface_height < start.y)
+        );
         sim.settings.watershed_response = false;
         sim.warp_next_poi(&collider);
         assert_eq!(sim.poi_idx, 0);
@@ -1903,7 +2079,14 @@ mod tests {
             sim.swimming = false;
             sim.avatar.reset_pose(start, 0.0);
             for _ in 0..12 {
-                sim.step(SIM_DT, &mut InputState { w: true, ..Default::default() }, &collider);
+                sim.step(
+                    SIM_DT,
+                    &mut InputState {
+                        w: true,
+                        ..Default::default()
+                    },
+                    &collider,
+                );
             }
             (sim.player_pos, sim.player_vel)
         };
@@ -1911,7 +2094,10 @@ mod tests {
         let (wet_pos, wet_vel) = walk(true);
         let dry_speed = dry_vel.with_y(0.0).length();
         let wet_speed = wet_vel.with_y(0.0).length();
-        assert!(dry_speed > wet_speed && dry_pos != wet_pos, "dry {dry_pos:?} {dry_vel:?}, wet {wet_pos:?} {wet_vel:?}");
+        assert!(
+            dry_speed > wet_speed && dry_pos != wet_pos,
+            "dry {dry_pos:?} {dry_vel:?}, wet {wet_pos:?} {wet_vel:?}"
+        );
         eprintln!(
             "mounted watershed: {} optical receivers, inlet/crown transmission {minimum:.6}/{crown_minimum:.6}, \
              evaporation {evaporated:.9} m³ after {elapsed} no-spray ticks, foot scale {scale:.6}, dry/wet speeds \
@@ -2080,7 +2266,13 @@ mod tests {
         use foreplay_core::causal_field::FieldCellCoord;
 
         let world = Wall { rear: false };
-        let mut settled = Vehicle::with_spec(VehicleArchetype::ApexGT, spec(false), Vec3::ZERO, 0.0, &world);
+        let mut settled = Vehicle::with_spec(
+            VehicleArchetype::ApexGT,
+            spec(false),
+            Vec3::ZERO,
+            0.0,
+            &world,
+        );
         for _ in 0..120 {
             settled.step_120hz(&VehicleInput::default(), &world);
         }
@@ -2089,7 +2281,10 @@ mod tests {
         wet.set_moisture(0.9);
         wet.set_liquid_fraction(0.85);
         wet.set_water_depth_m(0.09);
-        let brake = VehicleInput { brake: 1.0, ..Default::default() };
+        let brake = VehicleInput {
+            brake: 1.0,
+            ..Default::default()
+        };
 
         let solve = |cell| {
             let mut garage = Garage::from_car(settled.clone());
@@ -2103,8 +2298,12 @@ mod tests {
             for wheel in &mut garage.car.wheels {
                 wheel.omega = 8.0 / garage.car.spec.wheel_radius_m;
             }
-            garage.car.set_causal_footprint_sampling(CausalFootprintSampling::Gaussian);
-            garage.car.step_120hz_causal(&brake, &world, &mut garage.field, &garage.palette);
+            garage
+                .car
+                .set_causal_footprint_sampling(CausalFootprintSampling::Gaussian);
+            garage
+                .car
+                .step_120hz_causal(&brake, &world, &mut garage.field, &garage.palette);
             garage
         };
         let run = |contacts, repeated_update| {
@@ -2120,7 +2319,11 @@ mod tests {
                 audio.set_tire_scrapes(contacts);
             }
             audio.mix_frames(second);
-            assert_eq!(audio.stats().triggered_count, 0, "continuous sound adds no one-shots");
+            assert_eq!(
+                audio.stats().triggered_count,
+                0,
+                "continuous sound adds no one-shots"
+            );
             (audio, frames)
         };
 
@@ -2158,10 +2361,18 @@ mod tests {
         assert_eq!(bridge.pending_rumble_count(), 0);
 
         wet_garage.car.pos.y += 15.0;
-        wet_garage.car.step_120hz_causal(&brake, &world, &mut wet_garage.field, &wet_garage.palette);
+        wet_garage.car.step_120hz_causal(
+            &brake,
+            &world,
+            &mut wet_garage.field,
+            &wet_garage.palette,
+        );
         let unloaded = wet_garage.tire_contact_frame();
         assert_eq!(unloaded.scrapes(), [None; 4]);
-        assert_eq!(unloaded.rumble(2), foreplay_platform::RumbleEffect::new(2, 0.0, 0.0, 0));
+        assert_eq!(
+            unloaded.rumble(2),
+            foreplay_platform::RumbleEffect::new(2, 0.0, 0.0, 0)
+        );
         audio.set_tire_scrapes(unloaded.scrapes());
         let mut silence = [[1.0; 2]; 64];
         audio.mix_frames(&mut silence);

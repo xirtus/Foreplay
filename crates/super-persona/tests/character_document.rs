@@ -656,7 +656,10 @@ fn character_document_schema_golden_roundtrip_and_unknown_version_rejected() {
     let document = fixture.create();
     let bytes = fs::read(&fixture.document).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(value["schema"], serde_json::json!("foreplay.persona.character/1"));
+    assert_eq!(
+        value["schema"],
+        serde_json::json!("foreplay.persona.character/1")
+    );
     assert_eq!(value["schema"].as_str(), Some(CHARACTER_DOCUMENT_SCHEMA));
     assert_eq!(value["revision"], serde_json::json!(0));
 
@@ -677,7 +680,11 @@ fn character_document_schema_golden_roundtrip_and_unknown_version_rejected() {
         "foreplay.persona.character/999",
     ] {
         wrong["schema"] = serde_json::json!(bad);
-        fs::write(&fixture.document, serde_json::to_vec_pretty(&wrong).unwrap()).unwrap();
+        fs::write(
+            &fixture.document,
+            serde_json::to_vec_pretty(&wrong).unwrap(),
+        )
+        .unwrap();
         match CharacterDocument::open(&fixture.document).unwrap_err() {
             CharacterDocumentError::Schema(found) => assert_eq!(found, bad),
             other => panic!("expected Schema({bad}), got {other:?}"),
@@ -685,7 +692,10 @@ fn character_document_schema_golden_roundtrip_and_unknown_version_rejected() {
     }
     // The restored v1 bytes still reopen and equal the original document.
     fs::write(&fixture.document, &bytes).unwrap();
-    assert_eq!(CharacterDocument::open(&fixture.document).unwrap(), document);
+    assert_eq!(
+        CharacterDocument::open(&fixture.document).unwrap(),
+        document
+    );
 
     // An older additive v1 document without later optional fields still
     // opens: compatibility comes from serde defaults, not a version rewrite.

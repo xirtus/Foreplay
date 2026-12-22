@@ -250,7 +250,9 @@ pub fn check_assets_bvh_hostile_fuzz_and_mixamo_24_bounds(
     for (slot, bvh_opt) in mapping.mixamo_to_bvh_joint.iter().enumerate() {
         if let Some(bvh_idx) = *bvh_opt {
             if bvh_idx >= clip.joints.len() {
-                return Err(format!("mixamo_to_bvh_joint[{slot}] out of bounds: {bvh_idx}"));
+                return Err(format!(
+                    "mixamo_to_bvh_joint[{slot}] out of bounds: {bvh_idx}"
+                ));
             }
             if mapping.bvh_joint_to_mixamo[bvh_idx] != Some(slot) {
                 return Err("Reverse Mixamo mapping mismatch".into());
@@ -348,7 +350,10 @@ pub fn check_assets_mod_overlay_vfs_delta_patch_and_tombstones(
     }
     if resurrect_in_mod3 {
         let mut res_fields = BTreeMap::new();
-        res_fields.insert("damage".to_string(), IrValue::I64(patched_damage.saturating_add(10)));
+        res_fields.insert(
+            "damage".to_string(),
+            IrValue::I64(patched_damage.saturating_add(10)),
+        );
         res_fields.insert("material".to_string(), IrValue::String("mythril".into()));
         mod3.insert_record("sword_iron", "Weapon", res_fields);
         mod3.insert_file("res://weapons/sword.fscn", b"mythril_payload".to_vec())
@@ -597,10 +602,7 @@ fn build_hydrated_test_scene(wind_speed: f64, solar_hour: f64, pop_impulse: f64)
             class_name: "SkateController".into(),
             parent: Some(root_id),
             instance_scene: None,
-            properties: BTreeMap::from([(
-                "position".into(),
-                IrValue::Vec3([0.0, 0.5, 0.0]),
-            )]),
+            properties: BTreeMap::from([("position".into(), IrValue::Vec3([0.0, 0.5, 0.0]))]),
             groups: vec!["skaters".into()],
         },
     );
@@ -719,13 +721,17 @@ pub fn check_player_fscn_hydration_bit_determinism(
     match r1.water_height_at_origin {
         Some(wh) if wh.is_finite() => {}
         other => {
-            return Err(format!("Expected finite water_height_at_origin, got {other:?}"));
+            return Err(format!(
+                "Expected finite water_height_at_origin, got {other:?}"
+            ));
         }
     }
     match r1.sky_daylight_factor {
         Some(dl) if dl.is_finite() && (0.0..=1.0).contains(&dl) => {}
         other => {
-            return Err(format!("Expected sky_daylight_factor in [0,1], got {other:?}"));
+            return Err(format!(
+                "Expected sky_daylight_factor in [0,1], got {other:?}"
+            ));
         }
     }
 
@@ -804,7 +810,11 @@ pub fn check_fighter3d_guard_crush_sidestep_and_juggle_proration(
     }
 
     // 2. StandingGuard blocks Mid (and High / SpecialMid).
-    for height in [AttackHeight::Mid, AttackHeight::High, AttackHeight::SpecialMid] {
+    for height in [
+        AttackHeight::Mid,
+        AttackHeight::High,
+        AttackHeight::SpecialMid,
+    ] {
         let mut atk = Fighter3dState::new(1, [0.0, 0.0, 0.0], [1.0, 0.0], 175.0);
         let mut def = Fighter3dState::new(2, [1.2, 0.0, 0.0], [-1.0, 0.0], 175.0);
         def.set_guard(Some(GuardPosture::Standing))
@@ -962,17 +972,37 @@ pub fn check_tactical_hotswap_momentum_preservation_and_fatal_autoswap(
 ) -> Result<(), String> {
     let sanitize_vel = |v: [f32; 3]| -> Vec3 {
         Vec3::new(
-            if v[0].is_finite() { v[0].clamp(-40.0, 40.0) } else { 0.0 },
-            if v[1].is_finite() { v[1].clamp(-40.0, 40.0) } else { 0.0 },
-            if v[2].is_finite() { v[2].clamp(-40.0, 40.0) } else { 0.0 },
+            if v[0].is_finite() {
+                v[0].clamp(-40.0, 40.0)
+            } else {
+                0.0
+            },
+            if v[1].is_finite() {
+                v[1].clamp(-40.0, 40.0)
+            } else {
+                0.0
+            },
+            if v[2].is_finite() {
+                v[2].clamp(-40.0, 40.0)
+            } else {
+                0.0
+            },
         )
     };
 
     let va = sanitize_vel(vel_a);
     let vb = sanitize_vel(vel_b);
     let vc = sanitize_vel(vel_c);
-    let w_cd = if cd_b.0.is_finite() { cd_b.0.clamp(0.0, 10.0) } else { 0.5 };
-    let a_cd = if cd_b.1.is_finite() { cd_b.1.clamp(0.0, 20.0) } else { 1.0 };
+    let w_cd = if cd_b.0.is_finite() {
+        cd_b.0.clamp(0.0, 10.0)
+    } else {
+        0.5
+    };
+    let a_cd = if cd_b.1.is_finite() {
+        cd_b.1.clamp(0.0, 20.0)
+    } else {
+        1.0
+    };
 
     let mut director = UnitPossessionDirector::new(TacticalHotswapConfig {
         auto_swap_on_fatal: true,
@@ -1018,7 +1048,10 @@ pub fn check_tactical_hotswap_momentum_preservation_and_fatal_autoswap(
         return Err(format!("Unexpected hotswap outcome: {outcome:?}"));
     }
     if !(0.0..=1.0).contains(&outcome.camera_alpha) {
-        return Err(format!("camera_alpha out of [0,1]: {}", outcome.camera_alpha));
+        return Err(format!(
+            "camera_alpha out of [0,1]: {}",
+            outcome.camera_alpha
+        ));
     }
 
     let unit_b = director.unit(id_b).ok_or("unit_b missing")?;
@@ -1069,9 +1102,7 @@ pub fn check_tactical_hotswap_momentum_preservation_and_fatal_autoswap(
         .apply_damage(current_id, last_hp + 50.0)
         .map_err(|e| format!("final apply_damage failed: {e}"))?;
     if !final_out.destroyed || !final_out.squad_wiped || final_out.emergency_swapped_to.is_some() {
-        return Err(format!(
-            "Final squad wipe invariant failed: {final_out:?}"
-        ));
+        return Err(format!("Final squad wipe invariant failed: {final_out:?}"));
     }
 
     Ok(())
@@ -1148,8 +1179,12 @@ pub fn check_grandv_range_streamer_128kib_boot_and_pinned_lru(
     }
 
     let cfg = RangePartitionConfig::default();
-    let manifest_res =
-        ChunkedRangeManifest::from_slices("https://cdn.example.invalid/game.fpck", offset, slices.clone(), &cfg);
+    let manifest_res = ChunkedRangeManifest::from_slices(
+        "https://cdn.example.invalid/game.fpck",
+        offset,
+        slices.clone(),
+        &cfg,
+    );
 
     if total_boot > BOOT_CRITICAL_MAX_BYTES {
         if !matches!(
@@ -1179,7 +1214,8 @@ pub fn check_grandv_range_streamer_128kib_boot_and_pinned_lru(
         fnv1a_64: 0xDEAD_BEEF,
     };
     let slice_unit = 16 * 1024_u64;
-    let cache_budget = pinned_slice.byte_length + slice_unit * 2 + (extra_budget_bytes % (slice_unit * 2));
+    let cache_budget =
+        pinned_slice.byte_length + slice_unit * 2 + (extra_budget_bytes % (slice_unit * 2));
     let mut cache = BrowserStreamCache::new(cache_budget, true);
 
     cache

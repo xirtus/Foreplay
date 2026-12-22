@@ -13,36 +13,36 @@
 
 #![forbid(unsafe_code)]
 
-mod character;
-mod blade_art;
-mod ambient_wildlife;
-mod network;
-mod avatar;
-mod lan_combat;
-mod combat_view;
-mod rock;
-mod scene_art;
-mod systems;
-mod timber;
-mod shoreline;
-pub(crate) mod terrain_source;
-mod threadline_art;
 mod activity;
 mod activity_art;
-mod groundcover;
-mod impact_spray;
-mod mrsdaisy_road;
-mod mrsdaisy_car;
-mod road_climate;
-mod watershed;
-mod water;
-mod woodland;
-#[cfg(test)]
-mod network_tests;
-#[cfg(test)]
-mod mrsdaisy_tests;
 #[cfg(test)]
 mod activity_view_tests;
+mod ambient_wildlife;
+mod avatar;
+mod blade_art;
+mod character;
+mod combat_view;
+mod groundcover;
+mod impact_spray;
+mod lan_combat;
+mod mrsdaisy_car;
+mod mrsdaisy_road;
+#[cfg(test)]
+mod mrsdaisy_tests;
+mod network;
+#[cfg(test)]
+mod network_tests;
+mod road_climate;
+mod rock;
+mod scene_art;
+mod shoreline;
+mod systems;
+pub(crate) mod terrain_source;
+mod threadline_art;
+mod timber;
+mod water;
+mod watershed;
+mod woodland;
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
@@ -59,8 +59,8 @@ use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind
 use foreplay_core::ik_motion::InertialBlendState;
 use foreplay_core::{
     locomotion_crafter::{
-        BonePoseInertializer, HumanoidPoseTrs, JointTrs, JointVelocity,
-        compute_pose_velocities, evaluate_component_space_poses,
+        BonePoseInertializer, HumanoidPoseTrs, JointTrs, JointVelocity, compute_pose_velocities,
+        evaluate_component_space_poses,
     },
     motion_warping::{
         MotionWarpingController, PelvisFootLockSolver, TwoBoneIkSolution, WarpTarget,
@@ -70,7 +70,9 @@ use foreplay_core::{
 };
 use foreplay_gameplay::surface::CausalFootprintSampling;
 use foreplay_platform::{GilrsGamepadBridge, InputServer, RumbleEffect};
-use foreplay_player::oxide_mst::{audio, combat_ui, contact_feedback::TireContactFrame, vfx, weapons};
+use foreplay_player::oxide_mst::{
+    audio, combat_ui, contact_feedback::TireContactFrame, vfx, weapons,
+};
 use foreplay_player::sandbox_wiring::{SandboxAuthority, SandboxBehaviors, SandboxScene};
 use serde::Deserialize;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -114,13 +116,22 @@ const HERO_CROSSFADE_S: f32 = 0.14;
 pub(crate) fn host_lan(address: SocketAddr, save_path: Option<PathBuf>) -> Result<(), String> {
     use std::time::Duration;
 
-    let archive_dir = find_oxide_mst_archive_dir().ok_or("Could not locate the Oxide scene archive")?;
+    let archive_dir =
+        find_oxide_mst_archive_dir().ok_or("Could not locate the Oxide scene archive")?;
     let mut archive = OxideArchive::load_scene_from_dir(&archive_dir)?;
     archive.preload_meshes(MstMapId::MstProIsland, true);
     let heightfield = archive.get_or_load_heightfield(MstMapId::MstProIsland)?;
-    let scene = archive.maps.get(MstMapId::MstProIsland.json_key()).ok_or("island map missing")?;
-    let collider = Arc::new(OxideCollisionWorld::from_map(scene, heightfield, &archive.fpm_cache));
-    let mut host = network::Host::bind_saved(address, &island_interact_nodes(scene), collider, save_path)?;
+    let scene = archive
+        .maps
+        .get(MstMapId::MstProIsland.json_key())
+        .ok_or("island map missing")?;
+    let collider = Arc::new(OxideCollisionWorld::from_map(
+        scene,
+        heightfield,
+        &archive.fpm_cache,
+    ));
+    let mut host =
+        network::Host::bind_saved(address, &island_interact_nodes(scene), collider, save_path)?;
     eprintln!("Oxide LAN host listening on {}", host.address()?);
     let mut previous = Instant::now();
     loop {
@@ -209,7 +220,11 @@ fn scene_sun_direction(light: Option<&MstLightJson>) -> Vec3 {
     let fallback = Vec3::new(0.62, 0.66, 0.42).normalize();
     light.map_or(fallback, |light| {
         let direction = Vec3::from_array(light.direction_fp);
-        let to_light = if direction.y < 0.0 { -direction } else { direction };
+        let to_light = if direction.y < 0.0 {
+            -direction
+        } else {
+            direction
+        };
         to_light.normalize_or(fallback)
     })
 }
@@ -448,8 +463,7 @@ struct Heightfield {
 impl Heightfield {
     fn load(scene_dir: &Path, desc: &MstLandscapeJson) -> Result<Self, String> {
         let path = scene_dir.join(&desc.file);
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let expected = desc.width.saturating_mul(desc.height);
         if bytes.len() != expected * 4 || desc.width < 2 || desc.height < 2 {
             return Err(format!(
@@ -487,18 +501,18 @@ impl Heightfield {
     fn sample_height(&self, x: f32, z: f32) -> Option<f32> {
         let fx = (x - self.origin.x) / self.step_x;
         let fz = (z - self.origin.z) / self.step_z;
-        if fx < 0.0
-            || fz < 0.0
-            || fx > (self.width - 1) as f32
-            || fz > (self.height - 1) as f32
-        {
+        if fx < 0.0 || fz < 0.0 || fx > (self.width - 1) as f32 || fz > (self.height - 1) as f32 {
             return None;
         }
         let ix = (fx.floor() as usize).min(self.width - 2);
         let iz = (fz.floor() as usize).min(self.height - 2);
         let tx = (fx - ix as f32).clamp(0.0, 1.0);
         let tz = (fz - iz as f32).clamp(0.0, 1.0);
-        if let Some(tile) = self.road_detail.as_ref().and_then(|detail| detail.tile(ix, iz)) {
+        if let Some(tile) = self
+            .road_detail
+            .as_ref()
+            .and_then(|detail| detail.tile(ix, iz))
+        {
             return Some(tile.sample_height(tx, tz));
         }
         let h00 = self.height_at_grid(ix, iz);
@@ -508,7 +522,9 @@ impl Heightfield {
         if mrsdaisy_road::within_fit_bounds(x, z) {
             // Match the support triangles at the fitted road's crown and verge.
             return Some(foreplay_terrain::roads::support::triangle_height(
-                [h00, h10, h01, h11], tx, tz,
+                [h00, h10, h01, h11],
+                tx,
+                tz,
             ));
         }
         let hx0 = h00 + (h10 - h00) * tx;
@@ -538,12 +554,19 @@ impl Heightfield {
     fn road_normal(&self, x: f32, z: f32, y: f32) -> Vec3 {
         let h = |x, z| self.sample_height(x, z).unwrap_or(y);
         let spacing = 0.145;
-        Vec3::new(h(x - spacing, z) - h(x + spacing, z), 2.0 * spacing,
-            h(x, z - spacing) - h(x, z + spacing)).normalize_or(Vec3::Y)
+        Vec3::new(
+            h(x - spacing, z) - h(x + spacing, z),
+            2.0 * spacing,
+            h(x, z - spacing) - h(x, z + spacing),
+        )
+        .normalize_or(Vec3::Y)
     }
 
     fn build_mesh(
-        &self, stride: usize, island: bool, mut cell_starts: Option<&mut Vec<usize>>,
+        &self,
+        stride: usize,
+        island: bool,
+        mut cell_starts: Option<&mut Vec<usize>>,
     ) -> (Vec<TerrainVertex>, Vec<u32>) {
         let s = stride.max(1);
         let cols = (self.width - 1) / s + 1;
@@ -561,7 +584,11 @@ impl Heightfield {
                     pos: [wx, wy, wz],
                     normal: n.to_array(),
                     uv: [wx * 0.14, wz * 0.14],
-                    road: if island { mrsdaisy_road::material_sample(wx, wz) } else { [0.0; 4] },
+                    road: if island {
+                        mrsdaisy_road::material_sample(wx, wz)
+                    } else {
+                        [0.0; 4]
+                    },
                 });
             }
         }
@@ -571,8 +598,12 @@ impl Heightfield {
                 if let Some(starts) = cell_starts.as_deref_mut() {
                     starts.push(indices.len());
                 }
-                if s == 1 && island
-                    && let Some(tile) = self.road_detail.as_ref().and_then(|detail| detail.tile(cx, rz))
+                if s == 1
+                    && island
+                    && let Some(tile) = self
+                        .road_detail
+                        .as_ref()
+                        .and_then(|detail| detail.tile(cx, rz))
                 {
                     tile.mesh_into(self, cx, rz, &mut verts, &mut indices);
                     continue;
@@ -735,7 +766,9 @@ fn decimate_indexed_mesh(
         if out_tris <= (max_tris * 3) / 2 || grid <= 20.0 {
             return (c_pos, c_norm, c_uv, c_joints, kept_ix, kept_sections);
         }
-        grid *= (max_tris as f32 / out_tris.max(1) as f32).sqrt().clamp(0.45, 0.8);
+        grid *= (max_tris as f32 / out_tris.max(1) as f32)
+            .sqrt()
+            .clamp(0.45, 0.8);
     }
 
     (positions, normals, uvs, joints, raw_indices, raw_sections)
@@ -820,16 +853,15 @@ fn parse_fpm_mesh(bytes: &[u8], max_tris: usize) -> Option<ParsedFpmMesh> {
         raw_indices.push(idx);
     }
 
-    let (positions, normals, uvs, _, indices, sections) =
-        decimate_indexed_mesh(
-            positions,
-            normals,
-            uvs,
-            None,
-            raw_indices,
-            raw_sections,
-            max_tris,
-        );
+    let (positions, normals, uvs, _, indices, sections) = decimate_indexed_mesh(
+        positions,
+        normals,
+        uvs,
+        None,
+        raw_indices,
+        raw_sections,
+        max_tris,
+    );
 
     let col_tris = build_collision_tris(&positions, &normals, &uvs, &indices);
 
@@ -928,7 +960,9 @@ fn parse_fpa_mesh(bytes: &[u8]) -> Option<ParsedFpaMesh> {
         }
         let nb = take_bytes(&mut cur, 2)?;
         let nlen = u16::from_le_bytes([nb[0], nb[1]]) as usize;
-        let name = std::str::from_utf8(take_bytes(&mut cur, nlen)?).ok()?.to_owned();
+        let name = std::str::from_utf8(take_bytes(&mut cur, nlen)?)
+            .ok()?
+            .to_owned();
 
         let raw_rot = Quat::from_xyzw(-t[1], -t[2], t[0], t[3]);
         let rot = if raw_rot.is_finite() && raw_rot.length_squared() > 1e-8 {
@@ -1029,16 +1063,15 @@ fn parse_fpa_mesh(bytes: &[u8]) -> Option<ParsedFpaMesh> {
         raw_indices.push(idx);
     }
 
-    let (positions, normals, uvs, joints_opt, indices, sections) =
-        decimate_indexed_mesh(
-            positions,
-            normals,
-            uvs,
-            Some(joints),
-            raw_indices,
-            raw_sections,
-            MAX_SKINNED_TRIS,
-        );
+    let (positions, normals, uvs, joints_opt, indices, sections) = decimate_indexed_mesh(
+        positions,
+        normals,
+        uvs,
+        Some(joints),
+        raw_indices,
+        raw_sections,
+        MAX_SKINNED_TRIS,
+    );
 
     Some(ParsedFpaMesh {
         skeleton: FpaSkeleton {
@@ -1088,7 +1121,8 @@ impl OxideArchive {
         scene.motion_rigs = discover_optional_motion_rigs(&archive_dir);
         scene.echo_hair_rig = discover_optional_echo_hair(&archive_dir);
         scene.anim_clips = discover_optional_anim_clips(&archive_dir);
-        scene.weapon_rigs = weapons::WeaponRigBank::load_from_motion_dir(&archive_dir.join("motion"));
+        scene.weapon_rigs =
+            weapons::WeaponRigBank::load_from_motion_dir(&archive_dir.join("motion"));
         Ok(scene)
     }
 
@@ -1096,17 +1130,19 @@ impl OxideArchive {
         let scene_dir = archive_dir.join("scene");
         let world_bytes = std::fs::read(scene_dir.join("world.json"))
             .map_err(|e| format!("read world.json: {e}"))?;
-        let mut world: MstWorldJsonRoot = serde_json::from_slice(&world_bytes)
-            .map_err(|e| format!("parse world.json: {e}"))?;
+        let mut world: MstWorldJsonRoot =
+            serde_json::from_slice(&world_bytes).map_err(|e| format!("parse world.json: {e}"))?;
         if let Some(island) = world.maps.get_mut(MstMapId::MstProIsland.json_key()) {
             // Remove the old gray shelf from both island art and solid-prop collision.
-            island.instances.retain(|i| !(i.mesh_id == 59 && i.actor_name == "SM_coast_line_3"));
+            island
+                .instances
+                .retain(|i| !(i.mesh_id == 59 && i.actor_name == "SM_coast_line_3"));
         }
 
         let mi_bytes = std::fs::read(scene_dir.join("mesh-index.json"))
             .map_err(|e| format!("read mesh-index.json: {e}"))?;
-        let mi_raw: HashMap<String, MstMeshIndexEntry> = serde_json::from_slice(&mi_bytes)
-            .map_err(|e| format!("parse mesh-index.json: {e}"))?;
+        let mi_raw: HashMap<String, MstMeshIndexEntry> =
+            serde_json::from_slice(&mi_bytes).map_err(|e| format!("parse mesh-index.json: {e}"))?;
         let mesh_index = mi_raw
             .into_iter()
             .filter_map(|(k, v)| k.parse::<u32>().ok().map(|id| (id, v)))
@@ -1185,10 +1221,10 @@ impl OxideArchive {
                 continue;
             }
             if !self.fpm_cache.contains_key(&inst.mesh_id) && seen.insert(inst.mesh_id) {
-                let rel = self
-                    .mesh_index
-                    .get(&inst.mesh_id)
-                    .map_or_else(|| format!("meshes/{}.fpm", inst.mesh_id), |e| e.file.clone());
+                let rel = self.mesh_index.get(&inst.mesh_id).map_or_else(
+                    || format!("meshes/{}.fpm", inst.mesh_id),
+                    |e| e.file.clone(),
+                );
                 missing_ids.push((inst.mesh_id, self.scene_dir.join(rel)));
             }
         }
@@ -1260,7 +1296,9 @@ impl OxideArchive {
     }
 }
 
-fn discover_optional_motion_rigs(archive_dir: &Path) -> HashMap<CreatureArchetype, Arc<ParsedFpaMesh>> {
+fn discover_optional_motion_rigs(
+    archive_dir: &Path,
+) -> HashMap<CreatureArchetype, Arc<ParsedFpaMesh>> {
     let mut out = HashMap::new();
     let motion_dir = archive_dir.join("motion");
     if !motion_dir.is_dir() {
@@ -1278,7 +1316,10 @@ fn discover_optional_motion_rigs(archive_dir: &Path) -> HashMap<CreatureArchetyp
                 "SKM_red_deer.fpa",
             ],
         ),
-        (CreatureArchetype::Teuthisan, &["SKM_Teuthisan_rig_v001.fpa", "SKM_Teuthisan.fpa"]),
+        (
+            CreatureArchetype::Teuthisan,
+            &["SKM_Teuthisan_rig_v001.fpa", "SKM_Teuthisan.fpa"],
+        ),
         (CreatureArchetype::Khaimera, &["SKM_Khaimera.fpa"]),
     ];
 
@@ -1374,7 +1415,11 @@ fn load_cooked_clip_policy(
     MountedMotion::from_cooked(&idx_bytes, &pkt_bytes, looping).ok()
 }
 
-fn load_cooked_clip(motion_dir: &Path, index_name: &str, packet_name: &str) -> Option<MountedMotion> {
+fn load_cooked_clip(
+    motion_dir: &Path,
+    index_name: &str,
+    packet_name: &str,
+) -> Option<MountedMotion> {
     load_cooked_clip_policy(motion_dir, index_name, packet_name, true)
 }
 
@@ -1385,19 +1430,28 @@ fn discover_optional_anim_clips(archive_dir: &Path) -> HashMap<OxideAnimClip, Mo
         return clips;
     }
     let specs: &[(OxideAnimClip, &[(&str, &str)])] = &[
-        (OxideAnimClip::SittingIdle, &[("Anim_Sitting_Idle.fpclip", "Anim_Sitting_Idle.fpclip.fp")]),
+        (
+            OxideAnimClip::SittingIdle,
+            &[("Anim_Sitting_Idle.fpclip", "Anim_Sitting_Idle.fpclip.fp")],
+        ),
         (
             OxideAnimClip::EchoIdle,
             &[
                 ("Anim_MF_Idle.fpclip", "Anim_MF_Idle.fpclip.fp"),
-                ("MF_Unarmed_Idle_Ready.fpclip", "MF_Unarmed_Idle_Ready.fpclip.fp"),
+                (
+                    "MF_Unarmed_Idle_Ready.fpclip",
+                    "MF_Unarmed_Idle_Ready.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::EchoWalk,
             &[
                 ("Anim_MF_Walk_Fwd.fpclip", "Anim_MF_Walk_Fwd.fpclip.fp"),
-                ("MF_Unarmed_Walk_Fwd.fpclip", "MF_Unarmed_Walk_Fwd.fpclip.fp"),
+                (
+                    "MF_Unarmed_Walk_Fwd.fpclip",
+                    "MF_Unarmed_Walk_Fwd.fpclip.fp",
+                ),
             ],
         ),
         (
@@ -1411,14 +1465,20 @@ fn discover_optional_anim_clips(archive_dir: &Path) -> HashMap<OxideAnimClip, Mo
             OxideAnimClip::QuinnIdle,
             &[
                 ("Anim_MM_Idle.fpclip", "Anim_MM_Idle.fpclip.fp"),
-                ("MM_Unarmed_Idle_Ready.fpclip", "MM_Unarmed_Idle_Ready.fpclip.fp"),
+                (
+                    "MM_Unarmed_Idle_Ready.fpclip",
+                    "MM_Unarmed_Idle_Ready.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::QuinnWalk,
             &[
                 ("Anim_MM_Walk_Fwd.fpclip", "Anim_MM_Walk_Fwd.fpclip.fp"),
-                ("MM_Unarmed_Walk_Fwd.fpclip", "MM_Unarmed_Walk_Fwd.fpclip.fp"),
+                (
+                    "MM_Unarmed_Walk_Fwd.fpclip",
+                    "MM_Unarmed_Walk_Fwd.fpclip.fp",
+                ),
             ],
         ),
         (
@@ -1432,14 +1492,20 @@ fn discover_optional_anim_clips(archive_dir: &Path) -> HashMap<OxideAnimClip, Mo
             OxideAnimClip::Jump,
             &[
                 ("Anim_MM_Jump.fpclip", "Anim_MM_Jump.fpclip.fp"),
-                ("MM_Unarmed_Jump_Start.fpclip", "MM_Unarmed_Jump_Start.fpclip.fp"),
+                (
+                    "MM_Unarmed_Jump_Start.fpclip",
+                    "MM_Unarmed_Jump_Start.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::Fall,
             &[
                 ("Anim_MM_Fall_Loop.fpclip", "Anim_MM_Fall_Loop.fpclip.fp"),
-                ("MM_Unarmed_Jump_Fall_Loop.fpclip", "MM_Unarmed_Jump_Fall_Loop.fpclip.fp"),
+                (
+                    "MM_Unarmed_Jump_Fall_Loop.fpclip",
+                    "MM_Unarmed_Jump_Fall_Loop.fpclip.fp",
+                ),
             ],
         ),
         (
@@ -1450,66 +1516,135 @@ fn discover_optional_anim_clips(archive_dir: &Path) -> HashMap<OxideAnimClip, Mo
             OxideAnimClip::Swim,
             &[
                 ("Anim_Swim_Forward.fpclip", "Anim_Swim_Forward.fpclip.fp"),
-                ("Anim_Swimming_Forward_2.fpclip", "Anim_Swimming_Forward_2.fpclip.fp"),
+                (
+                    "Anim_Swimming_Forward_2.fpclip",
+                    "Anim_Swimming_Forward_2.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::Dodge,
             &[
                 ("A_Mover_DodgeRoll.fpclip", "A_Mover_DodgeRoll.fpclip.fp"),
-                ("Anim_Dodge_To_Idle_F.fpclip", "Anim_Dodge_To_Idle_F.fpclip.fp"),
+                (
+                    "Anim_Dodge_To_Idle_F.fpclip",
+                    "Anim_Dodge_To_Idle_F.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::MeleeAttack,
             &[
-                ("Anim_Sword_Attack_A_Med_NoRootMotion.fpclip", "Anim_Sword_Attack_A_Med_NoRootMotion.fpclip.fp"),
-                ("Anim_Sword_Light_Dual_Attack01_NoRootMotion.fpclip", "Anim_Sword_Light_Dual_Attack01_NoRootMotion.fpclip.fp"),
+                (
+                    "Anim_Sword_Attack_A_Med_NoRootMotion.fpclip",
+                    "Anim_Sword_Attack_A_Med_NoRootMotion.fpclip.fp",
+                ),
+                (
+                    "Anim_Sword_Light_Dual_Attack01_NoRootMotion.fpclip",
+                    "Anim_Sword_Light_Dual_Attack01_NoRootMotion.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::PistolAim,
             &[
-                ("Pose_Pistol2H_Stand_Aim_Idle.fpclip", "Pose_Pistol2H_Stand_Aim_Idle.fpclip.fp"),
-                ("Pose_Pistol2H_Stand_Ready_Idle.fpclip", "Pose_Pistol2H_Stand_Ready_Idle.fpclip.fp"),
+                (
+                    "Pose_Pistol2H_Stand_Aim_Idle.fpclip",
+                    "Pose_Pistol2H_Stand_Aim_Idle.fpclip.fp",
+                ),
+                (
+                    "Pose_Pistol2H_Stand_Ready_Idle.fpclip",
+                    "Pose_Pistol2H_Stand_Ready_Idle.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::RifleAim,
             &[
-                ("Pose_Rifle_Stand_Aim_Idle.fpclip", "Pose_Rifle_Stand_Aim_Idle.fpclip.fp"),
-                ("Pose_Rifle_Stand_Ready_Idle.fpclip", "Pose_Rifle_Stand_Ready_Idle.fpclip.fp"),
+                (
+                    "Pose_Rifle_Stand_Aim_Idle.fpclip",
+                    "Pose_Rifle_Stand_Aim_Idle.fpclip.fp",
+                ),
+                (
+                    "Pose_Rifle_Stand_Ready_Idle.fpclip",
+                    "Pose_Rifle_Stand_Ready_Idle.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::ShotgunAim,
             &[
                 ("MM_Shotgun_Fire.fpclip", "MM_Shotgun_Fire.fpclip.fp"),
-                ("Pose_Rifle_Stand_Aim_Idle.fpclip", "Pose_Rifle_Stand_Aim_Idle.fpclip.fp"),
+                (
+                    "Pose_Rifle_Stand_Aim_Idle.fpclip",
+                    "Pose_Rifle_Stand_Aim_Idle.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::BowDraw,
             &[
                 ("Anim_Bow_Draw.fpclip", "Anim_Bow_Draw.fpclip.fp"),
-                ("Anim_Bow_idle_Aiming.fpclip", "Anim_Bow_idle_Aiming.fpclip.fp"),
-                ("Pose_Bow_Stand_Aim_Idle.fpclip", "Pose_Bow_Stand_Aim_Idle.fpclip.fp"),
+                (
+                    "Anim_Bow_idle_Aiming.fpclip",
+                    "Anim_Bow_idle_Aiming.fpclip.fp",
+                ),
+                (
+                    "Pose_Bow_Stand_Aim_Idle.fpclip",
+                    "Pose_Bow_Stand_Aim_Idle.fpclip.fp",
+                ),
             ],
         ),
         (
             OxideAnimClip::HitReact,
             &[
-                ("Anim_HitReact_FromFront_01.fpclip", "Anim_HitReact_FromFront_01.fpclip.fp"),
-                ("Anim_Melee_Heavy_Dual_DoublePain_NoRootMotion.fpclip", "Anim_Melee_Heavy_Dual_DoublePain_NoRootMotion.fpclip.fp"),
+                (
+                    "Anim_HitReact_FromFront_01.fpclip",
+                    "Anim_HitReact_FromFront_01.fpclip.fp",
+                ),
+                (
+                    "Anim_Melee_Heavy_Dual_DoublePain_NoRootMotion.fpclip",
+                    "Anim_Melee_Heavy_Dual_DoublePain_NoRootMotion.fpclip.fp",
+                ),
             ],
         ),
-        (OxideAnimClip::DeerIdle, &[("Idle_A.fpclip", "Idle_A.fpclip.fp")]),
-        (OxideAnimClip::DeerGrazing, &[("Grazing_A.fpclip", "Grazing_A.fpclip.fp")]),
-        (OxideAnimClip::DeerWalk, &[("Walk_A.fpclip", "Walk_A.fpclip.fp")]),
-        (OxideAnimClip::DeerRun, &[("Run_A.fpclip", "Run_A.fpclip.fp")]),
-        (OxideAnimClip::TeuthisanIdle, &[("Anim_Teuthisan_Idle.fpclip", "Anim_Teuthisan_Idle.fpclip.fp")]),
-        (OxideAnimClip::TeuthisanCrawl, &[("Anim_Teuthisan_Crawl.fpclip", "Anim_Teuthisan_Crawl.fpclip.fp")]),
-        (OxideAnimClip::TeuthisanScream, &[("Anim_Teuthisan_Scream.fpclip", "Anim_Teuthisan_Scream.fpclip.fp")]),
+        (
+            OxideAnimClip::DeerIdle,
+            &[("Idle_A.fpclip", "Idle_A.fpclip.fp")],
+        ),
+        (
+            OxideAnimClip::DeerGrazing,
+            &[("Grazing_A.fpclip", "Grazing_A.fpclip.fp")],
+        ),
+        (
+            OxideAnimClip::DeerWalk,
+            &[("Walk_A.fpclip", "Walk_A.fpclip.fp")],
+        ),
+        (
+            OxideAnimClip::DeerRun,
+            &[("Run_A.fpclip", "Run_A.fpclip.fp")],
+        ),
+        (
+            OxideAnimClip::TeuthisanIdle,
+            &[(
+                "Anim_Teuthisan_Idle.fpclip",
+                "Anim_Teuthisan_Idle.fpclip.fp",
+            )],
+        ),
+        (
+            OxideAnimClip::TeuthisanCrawl,
+            &[(
+                "Anim_Teuthisan_Crawl.fpclip",
+                "Anim_Teuthisan_Crawl.fpclip.fp",
+            )],
+        ),
+        (
+            OxideAnimClip::TeuthisanScream,
+            &[(
+                "Anim_Teuthisan_Scream.fpclip",
+                "Anim_Teuthisan_Scream.fpclip.fp",
+            )],
+        ),
     ];
     for &(slot, candidates) in specs {
         let looping = !slot.is_one_shot();
@@ -1563,7 +1698,10 @@ fn classify_instance_surface(inst: &MstInstanceJson) -> audio::SurfaceKind {
 }
 
 fn solid_scene_role(role: &str) -> bool {
-    matches!(role, "terrain" | "cave" | "rock" | "buildable" | "prop" | "station" | "chest" | "farm")
+    matches!(
+        role,
+        "terrain" | "cave" | "rock" | "buildable" | "prop" | "station" | "chest" | "farm"
+    )
 }
 
 impl OxideCollisionWorld {
@@ -1634,11 +1772,15 @@ impl OxideCollisionWorld {
             hf_max_x.max(map.spawn_pos[0] + 45.0),
             hf_max_z.max(map.spawn_pos[2] + 45.0),
         );
-        let build_meshes = combat_ui::BuildCategory::ALL.into_iter().filter_map(|category| {
-            let mesh_id = PlacedStructure::mesh_for(category);
-            fpm_cache.get(&mesh_id)
-                .map(|mesh| (category, Arc::clone(mesh)))
-        }).collect();
+        let build_meshes = combat_ui::BuildCategory::ALL
+            .into_iter()
+            .filter_map(|category| {
+                let mesh_id = PlacedStructure::mesh_for(category);
+                fpm_cache
+                    .get(&mesh_id)
+                    .map(|mesh| (category, Arc::clone(mesh)))
+            })
+            .collect();
 
         Self {
             heightfield,
@@ -1705,7 +1847,15 @@ impl OxideCollisionWorld {
         }
     }
 
-    fn eval_ground_tri(&self, tid: u32, x: f32, z: f32, max_y: f32, min_y: f32, best: &mut Option<f32>) {
+    fn eval_ground_tri(
+        &self,
+        tid: u32,
+        x: f32,
+        z: f32,
+        max_y: f32,
+        min_y: f32,
+        best: &mut Option<f32>,
+    ) {
         let i = tid as usize;
         if self.normals[i].y < 0.45 {
             return;
@@ -1821,8 +1971,7 @@ impl OxideCollisionWorld {
             self.heightfield.sample_height(pos.x, pos.z - 1.0),
             self.heightfield.sample_height(pos.x, pos.z + 1.0),
         ) {
-            let normal =
-                Vec3::new((hx0 - hx1) * 0.5, 1.0, (hz0 - hz1) * 0.5).normalize_or(Vec3::Y);
+            let normal = Vec3::new((hx0 - hx1) * 0.5, 1.0, (hz0 - hz1) * 0.5).normalize_or(Vec3::Y);
             if 1.0 - normal.y >= 0.24 {
                 return audio::SurfaceKind::Rock;
             }
@@ -1835,7 +1984,14 @@ impl OxideCollisionWorld {
         Self::resolve_wall(self.tris[i], self.normals[i], foot_y, head_y, radius, pos);
     }
 
-    fn resolve_wall(tri: [Vec3; 3], n: Vec3, foot_y: f32, head_y: f32, radius: f32, pos: &mut Vec3) {
+    fn resolve_wall(
+        tri: [Vec3; 3],
+        n: Vec3,
+        foot_y: f32,
+        head_y: f32,
+        radius: f32,
+        pos: &mut Vec3,
+    ) {
         if n.y.abs() >= 0.48 {
             return;
         }
@@ -1867,7 +2023,9 @@ impl OxideCollisionWorld {
             if piece.pos.distance_squared(*pos) > 36.0 {
                 continue;
             }
-            let Some(mesh) = self.build_meshes.get(&piece.category) else { continue };
+            let Some(mesh) = self.build_meshes.get(&piece.category) else {
+                continue;
+            };
             let rotation = Quat::from_rotation_y(piece.yaw);
             let mut local = rotation.inverse() * (*pos - piece.pos);
             let top = max_y - piece.pos.y;
@@ -1879,7 +2037,8 @@ impl OxideCollisionWorld {
             }
             for &tri in &mesh.col_tris {
                 if let Some(y) = ray_tri_down_xz(local.x, local.z, tri)
-                    && y <= top && y >= local.y - 2.0
+                    && y <= top
+                    && y >= local.y - 2.0
                 {
                     best = Some(best.map_or(y + piece.pos.y, |h| h.max(y + piece.pos.y)));
                 }
@@ -1931,8 +2090,12 @@ impl OxideCollisionWorld {
         for &tid in &self.large_tris {
             visit(tid);
         }
-        pos.x = pos.x.clamp(self.bounds_min.x + 2.0, self.bounds_max.x - 2.0);
-        pos.z = pos.z.clamp(self.bounds_min.y + 2.0, self.bounds_max.y - 2.0);
+        pos.x = pos
+            .x
+            .clamp(self.bounds_min.x + 2.0, self.bounds_max.x - 2.0);
+        pos.z = pos
+            .z
+            .clamp(self.bounds_min.y + 2.0, self.bounds_max.y - 2.0);
     }
 
     fn camera_clip_dist(&self, focus: Vec3, dir_to_cam: Vec3, max_dist: f32) -> f32 {
@@ -2250,18 +2413,55 @@ fn island_creatures(collider: &OxideCollisionWorld) -> Vec<CreatureActor> {
     let forward = Vec3::new(-camp.yaw.sin(), 0.0, -camp.yaw.cos());
     let right = Vec3::new(camp.yaw.cos(), 0.0, -camp.yaw.sin());
     [
-        (CreatureArchetype::RedDeer, camp.pos + forward * 14.0 - right * 4.0, false, 80.0),
-        (CreatureArchetype::RedDeer, camp.pos + forward * 18.0 + right * 5.0, false, 80.0),
-        (CreatureArchetype::RedDeer, Vec3::new(10.0, 12.0, 74.0), false, 80.0),
-        (CreatureArchetype::RedDeer, Vec3::new(28.0, 12.0, 56.0), false, 80.0),
-        (CreatureArchetype::Teuthisan, camp.pos + forward * 30.0 + right * 8.0, true, 140.0),
-        (CreatureArchetype::Teuthisan, Vec3::new(-54.0, 2.0, 126.0), true, 140.0),
-        (CreatureArchetype::Khaimera, Vec3::new(8.0, 16.0, -28.0), true, 200.0),
+        (
+            CreatureArchetype::RedDeer,
+            camp.pos + forward * 14.0 - right * 4.0,
+            false,
+            80.0,
+        ),
+        (
+            CreatureArchetype::RedDeer,
+            camp.pos + forward * 18.0 + right * 5.0,
+            false,
+            80.0,
+        ),
+        (
+            CreatureArchetype::RedDeer,
+            Vec3::new(10.0, 12.0, 74.0),
+            false,
+            80.0,
+        ),
+        (
+            CreatureArchetype::RedDeer,
+            Vec3::new(28.0, 12.0, 56.0),
+            false,
+            80.0,
+        ),
+        (
+            CreatureArchetype::Teuthisan,
+            camp.pos + forward * 30.0 + right * 8.0,
+            true,
+            140.0,
+        ),
+        (
+            CreatureArchetype::Teuthisan,
+            Vec3::new(-54.0, 2.0, 126.0),
+            true,
+            140.0,
+        ),
+        (
+            CreatureArchetype::Khaimera,
+            Vec3::new(8.0, 16.0, -28.0),
+            true,
+            200.0,
+        ),
     ]
     .into_iter()
     .enumerate()
     .map(|(index, (archetype, p, hostile, health))| {
-        let y = collider.ground_height_at(p.x, p.z, 120.0, -50.0).unwrap_or(p.y);
+        let y = collider
+            .ground_height_at(p.x, p.z, 120.0, -50.0)
+            .unwrap_or(p.y);
         let ground = p.with_y(y);
         CreatureActor {
             id: index as u64 + 1,
@@ -2509,14 +2709,23 @@ fn island_interact_nodes(map: &MstMapJson) -> Vec<InteractNode> {
         };
         if let Some((kind, label)) = station {
             munitions_nodes.push(InteractNode {
-                pos: p, kind, label: label.to_owned(), remaining_hits: 1,
+                pos: p,
+                kind,
+                label: label.to_owned(),
+                remaining_hits: 1,
             });
         }
     }
-    if let Some(workbench) = nodes.iter().filter(|node| node.label == "Workbench").min_by(|a, b| {
-        let camp = ISLAND_POIS[1].pos;
-        a.pos.distance_squared(camp).total_cmp(&b.pos.distance_squared(camp))
-    }) {
+    if let Some(workbench) = nodes
+        .iter()
+        .filter(|node| node.label == "Workbench")
+        .min_by(|a, b| {
+            let camp = ISLAND_POIS[1].pos;
+            a.pos
+                .distance_squared(camp)
+                .total_cmp(&b.pos.distance_squared(camp))
+        })
+    {
         munitions_nodes.push(InteractNode {
             pos: workbench.pos + Vec3::new(1.25, 0.0, 0.0),
             kind: InteractNodeKind::Station,
@@ -2543,7 +2752,10 @@ struct HeroMotionWarp {
 
 #[derive(Debug)]
 enum SurvivalPeer {
-    Local { host: Box<systems::SurvivalHost>, player: oxide_mst::PlayerId },
+    Local {
+        host: Box<systems::SurvivalHost>,
+        player: oxide_mst::PlayerId,
+    },
     Remote(network::Client),
 }
 
@@ -2732,11 +2944,7 @@ impl OxideSim {
             reel_input: false,
             angling: Vec::new(),
             shared_catches: Vec::new(),
-            farm_plot: combat_ui::FarmPlotState::new(
-                1,
-                oxide_mst::farming::PlotSize::Medium,
-                true,
-            ),
+            farm_plot: combat_ui::FarmPlotState::new(1, oxide_mst::farming::PlotSize::Medium, true),
             lobby: combat_ui::LobbyPanelState::new(),
             crafting_open: false,
             jigsaw_open: false,
@@ -2882,10 +3090,14 @@ impl OxideSim {
             water::sandbox_cascade_support(collider, mrsdaisy_car::Garage::FIELD_CELL_SIZE_M);
         SandboxScene {
             vehicle_contact: garage,
-            exposed_pavement: garage && road_climate::RoadClimate::new(
-                collider,
-                &foreplay_core::causal_field::WorldField::new(mrsdaisy_car::Garage::FIELD_CELL_SIZE_M),
-            ).has_receivers(),
+            exposed_pavement: garage
+                && road_climate::RoadClimate::new(
+                    collider,
+                    &foreplay_core::causal_field::WorldField::new(
+                        mrsdaisy_car::Garage::FIELD_CELL_SIZE_M,
+                    ),
+                )
+                .has_receivers(),
             weather: true, // The local island host supplies the weather clock.
             cascade_spray,
             // In Oxide the garage currently owns the bank WorldField and its fixed schedule.
@@ -2949,7 +3161,8 @@ impl OxideSim {
                 water::locomotion_water(col, point)
                     .is_some_and(|sample| point.y < sample.surface_height)
             };
-            if underwater(focus) || (self.swimming && underwater(self.player_pos + Vec3::Y * 0.75)) {
+            if underwater(focus) || (self.swimming && underwater(self.player_pos + Vec3::Y * 0.75))
+            {
                 return true;
             }
             if self.first_person {
@@ -2962,8 +3175,8 @@ impl OxideSim {
                 self.cam_yaw.cos() * cp,
             )
             .normalize_or(Vec3::Z);
-            let cam_eye = focus
-                + dir_to_cam * col.camera_clip_dist(focus, dir_to_cam, self.cam_arm_dist);
+            let cam_eye =
+                focus + dir_to_cam * col.camera_clip_dist(focus, dir_to_cam, self.cam_arm_dist);
             return underwater(cam_eye);
         }
         focus.y < water_level_y || (self.swimming && self.player_pos.y <= water_level_y - 0.75)
@@ -2986,7 +3199,11 @@ impl OxideSim {
         self.sync_audio_muted();
         let submerged = self.is_submerged(water_level_y, collider);
         let bed_kind = self.current_ambient_bed(submerged);
-        let pause_mul = if self.phase == OxidePhase::Paused { 0.45 } else { 1.0 };
+        let pause_mul = if self.phase == OxidePhase::Paused {
+            0.45
+        } else {
+            1.0
+        };
         self.audio.set_ambient_bed(bed_kind, true, pause_mul);
 
         let listener = self.player_pos + Vec3::Y * 1.4;
@@ -3014,7 +3231,10 @@ impl OxideSim {
     }
 
     fn set_toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((foreplay_player::fernbank_brand::sanitize_oxide_label(&msg.into()), 3.2));
+        self.toast = Some((
+            foreplay_player::fernbank_brand::sanitize_oxide_label(&msg.into()),
+            3.2,
+        ));
     }
 
     fn item_count(&self, name: &str) -> u32 {
@@ -3055,34 +3275,51 @@ impl OxideSim {
 
     fn draw_car(&self) -> Option<&mrsdaisy_car::View> {
         #[cfg(test)]
-        { self.drive_view() }
+        {
+            self.drive_view()
+        }
         #[cfg(not(test))]
-        { self.smooth_car.as_ref().or_else(|| self.drive_view()) }
+        {
+            self.smooth_car.as_ref().or_else(|| self.drive_view())
+        }
     }
 
     fn advance_car_draw(&mut self, dt: f32) {
-        self.smooth_car = self.drive_view().map(|car| car.presentation(self.smooth_car.as_ref(), dt));
+        self.smooth_car = self
+            .drive_view()
+            .map(|car| car.presentation(self.smooth_car.as_ref(), dt));
     }
 
     fn driving(&self) -> bool {
-        self.local_player_id().is_some_and(|id| self.drive_view().is_some_and(|car| car.driver == Some(id)))
+        self.local_player_id()
+            .is_some_and(|id| self.drive_view().is_some_and(|car| car.driver == Some(id)))
     }
 
     fn update_car_feedback(&mut self) {
-        let Some(car) = self.drive_view() else { return; };
-        let Some((point, normal, impulse, impact_tick)) = car.crash else { return; };
+        let Some(car) = self.drive_view() else {
+            return;
+        };
+        let Some((point, normal, impulse, impact_tick)) = car.crash else {
+            return;
+        };
         let event = (car.epoch, impact_tick);
         if self.car_impact_seen == Some(event) || car.tick.saturating_sub(impact_tick) > 36 {
             return;
         }
         self.car_impact_seen = Some(event);
         let point: Vec3 = point.into();
-        self.vfx_sys.emit_burst(vfx::OxideVfxKind::HitSpark, point, normal.into(), (impulse / 260.).clamp(5., 28.) as u32);
+        self.vfx_sys.emit_burst(
+            vfx::OxideVfxKind::HitSpark,
+            point,
+            normal.into(),
+            (impulse / 260.).clamp(5., 28.) as u32,
+        );
         self.play_audio_spatial(audio::OxideAudioEvent::HitSpark, point, 60.0);
     }
 
     fn set_tire_contact_frame(&mut self, frame: Option<TireContactFrame>) {
-        self.audio.set_tire_scrapes(frame.map_or([None; 4], TireContactFrame::scrapes));
+        self.audio
+            .set_tire_scrapes(frame.map_or([None; 4], TireContactFrame::scrapes));
         self.tire_contact_frame = frame;
     }
 
@@ -3101,15 +3338,28 @@ impl OxideSim {
         None
     }
 
-    fn update_driving(&mut self, dt: f32, input: &mut InputState, collider: &OxideCollisionWorld) -> bool {
+    fn update_driving(
+        &mut self,
+        dt: f32,
+        input: &mut InputState,
+        collider: &OxideCollisionWorld,
+    ) -> bool {
         let sandbox = self.sandbox_behaviors();
         let started_seated = self.driving();
         let blocked = self.has_blocking_ui_open();
         let action = input.drive_action.take().filter(|_| !blocked);
         let controls = if !blocked && started_seated {
-            mrsdaisy_car::Controls { gas: input.w, brake: input.s, left: input.a, right: input.d,
-                handbrake: input.space_held, low: input.shift }
-        } else { mrsdaisy_car::Controls::default() };
+            mrsdaisy_car::Controls {
+                gas: input.w,
+                brake: input.s,
+                left: input.a,
+                right: input.d,
+                handbrake: input.space_held,
+                low: input.shift,
+            }
+        } else {
+            mrsdaisy_car::Controls::default()
+        };
         let mut notice = None;
         let mut exit = None;
         let mut tire_feedback = None;
@@ -3123,20 +3373,31 @@ impl OxideSim {
                     return false;
                 };
                 if let Some(action) = action {
-                    match garage.command(*player, self.player_pos, action, collider, host.structures()) {
+                    match garage.command(
+                        *player,
+                        self.player_pos,
+                        action,
+                        collider,
+                        host.structures(),
+                    ) {
                         Ok(p) => exit = p,
                         Err(message) => notice = Some(message),
                     }
                 }
-                if self.health <= 0.0 { garage.release(*player); }
+                if self.health <= 0.0 {
+                    garage.release(*player);
+                }
                 garage.controls(*player, controls);
                 let road_weather = if sandbox.road_climate {
                     mrsdaisy_road::garage_spawn(collider).map(|(road, _)| host.road_weather(road.y))
                 } else {
                     None
                 };
-                garage.set_watershed_weather(sandbox.watershed_response
-                    .then(|| host.road_weather(collider.water_level_y)));
+                garage.set_watershed_weather(
+                    sandbox
+                        .watershed_response
+                        .then(|| host.road_weather(collider.water_level_y)),
+                );
                 garage.advance(
                     dt,
                     collider,
@@ -3157,16 +3418,26 @@ impl OxideSim {
             SurvivalPeer::Remote(client) => {
                 client.driving = controls;
                 if let Some(action) = action {
-                    client.move_player(self.player_pos, self.player_yaw, self.player_vel, self.grounded, self.swimming);
+                    client.move_player(
+                        self.player_pos,
+                        self.player_yaw,
+                        self.player_vel,
+                        self.grounded,
+                        self.swimming,
+                    );
                     notice = client.car_command(action).err();
                 }
                 if started_seated {
-                    notice = notice.or_else(|| client.pump().err()).or_else(|| client.take_notice());
+                    notice = notice
+                        .or_else(|| client.pump().err())
+                        .or_else(|| client.take_notice());
                 }
             }
         }
         self.set_tire_contact_frame(tire_feedback);
-        if let Some(message) = notice { self.set_toast(message); }
+        if let Some(message) = notice {
+            self.set_toast(message);
+        }
         if let Some(p) = exit {
             self.player_pos = p;
             self.player_vel = Vec3::ZERO;
@@ -3188,8 +3459,15 @@ impl OxideSim {
             self.avatar.exit_car(self.player_pos, self.player_yaw);
         }
         if started_seated || self.driving() {
-            *input = InputState { w: input.w, s: input.s, a: input.a, d: input.d,
-                shift: input.shift, space_held: input.space_held, ..Default::default() };
+            *input = InputState {
+                w: input.w,
+                s: input.s,
+                a: input.a,
+                d: input.d,
+                shift: input.shift,
+                space_held: input.space_held,
+                ..Default::default()
+            };
             self.refresh_survival();
             self.update_car_feedback();
             self.advance_car_draw(dt);
@@ -3207,14 +3485,32 @@ impl OxideSim {
             self.apply_hosted_resume(pose);
         }
         let (snapshot, player, structures) = match &self.survival {
-            SurvivalPeer::Local { host, player } => (host.snapshot(*player), Some(*player), host.structures()),
-            SurvivalPeer::Remote(client) => (client.snapshot().cloned(), client.self_id(), client.structures()),
+            SurvivalPeer::Local { host, player } => {
+                (host.snapshot(*player), Some(*player), host.structures())
+            }
+            SurvivalPeer::Remote(client) => (
+                client.snapshot().cloned(),
+                client.self_id(),
+                client.structures(),
+            ),
         };
         if self.active_map == MstMapId::MstProIsland {
-            let removed: Vec<_> = self.placed_structures.iter().copied()
-                .filter(|piece| !structures.iter().any(|current| current.id == piece.id)).collect();
-            let incoming: Vec<_> = structures.iter().copied()
-                .filter(|piece| !self.placed_structures.iter().any(|known| known.id == piece.id)).collect();
+            let removed: Vec<_> = self
+                .placed_structures
+                .iter()
+                .copied()
+                .filter(|piece| !structures.iter().any(|current| current.id == piece.id))
+                .collect();
+            let incoming: Vec<_> = structures
+                .iter()
+                .copied()
+                .filter(|piece| {
+                    !self
+                        .placed_structures
+                        .iter()
+                        .any(|known| known.id == piece.id)
+                })
+                .collect();
             for piece in removed {
                 self.remove_committed_structure(piece);
             }
@@ -3250,13 +3546,15 @@ impl OxideSim {
                 node.remaining_hits = u8::from(!depleted.contains(&index));
             }
             if self.last_bag.as_ref() != Some(&snapshot.bag) {
-                self.jigsaw.sync_from_oxide_container(&snapshot.bag, systems::catalog());
+                self.jigsaw
+                    .sync_from_oxide_container(&snapshot.bag, systems::catalog());
                 self.last_bag = Some(snapshot.bag);
             }
             if let Some(index) = self.active_farm_node
                 && let Some((_, plot)) = snapshot.nearby_plots.iter().find(|(id, _)| *id == index)
             {
-                self.farm_plot.sync_from_oxide_plot(plot, systems::catalog());
+                self.farm_plot
+                    .sync_from_oxide_plot(plot, systems::catalog());
             }
             if self.active_map == MstMapId::MstProIsland {
                 self.refresh_angling(player, snapshot.angling, snapshot.catches);
@@ -3289,7 +3587,9 @@ impl OxideSim {
 
     fn can_equip_ranged(&self, kind: weapons::OxideWeaponKind) -> bool {
         matches!(self.survival, SurvivalPeer::Local { .. })
-            || systems::weapon_rows(kind).iter().any(|row| self.item_count(row) > 0)
+            || systems::weapon_rows(kind)
+                .iter()
+                .any(|row| self.item_count(row) > 0)
     }
 
     #[must_use]
@@ -3328,7 +3628,9 @@ impl OxideSim {
 
     #[must_use]
     fn aim_direction(&self) -> Vec3 {
-        let (aim_yaw, aim_pitch) = self.arsenal.apply_recoil_to_aim(self.cam_yaw, self.cam_pitch);
+        let (aim_yaw, aim_pitch) = self
+            .arsenal
+            .apply_recoil_to_aim(self.cam_yaw, self.cam_pitch);
         let cp = aim_pitch.cos();
         Vec3::new(-aim_yaw.sin() * cp, aim_pitch.sin(), -aim_yaw.cos() * cp)
             .normalize_or(Vec3::NEG_Z)
@@ -3359,7 +3661,13 @@ impl OxideSim {
                     .map(|piece| format!("Built {}", piece.category.label()))
             }
             SurvivalPeer::Remote(client) => {
-                client.move_player(self.player_pos, self.player_yaw, self.player_vel, self.grounded, self.swimming);
+                client.move_player(
+                    self.player_pos,
+                    self.player_yaw,
+                    self.player_vel,
+                    self.grounded,
+                    self.swimming,
+                );
                 client.build(intent)
             }
         };
@@ -3392,7 +3700,12 @@ impl OxideSim {
                 remaining_hits: 1,
             };
         }
-        self.vfx_sys.emit_burst(vfx::OxideVfxKind::HitSpark, piece.pos + Vec3::Y * 0.4, Vec3::Y, 8);
+        self.vfx_sys.emit_burst(
+            vfx::OxideVfxKind::HitSpark,
+            piece.pos + Vec3::Y * 0.4,
+            Vec3::Y,
+            8,
+        );
         self.play_audio(audio::OxideAudioEvent::Craft);
     }
 
@@ -3406,7 +3719,10 @@ impl OxideSim {
             node.remaining_hits = 0;
         }
         if piece.category == combat_ui::BuildCategory::Campfire
-            && let Some(index) = self.fire_emitters.iter().rposition(|&pos| pos == piece.pos + Vec3::Y * 0.32)
+            && let Some(index) = self
+                .fire_emitters
+                .iter()
+                .rposition(|&pos| pos == piece.pos + Vec3::Y * 0.32)
         {
             self.fire_emitters.remove(index);
         }
@@ -3414,7 +3730,9 @@ impl OxideSim {
 
     fn maintain_build(&mut self, intent: activity::BuildMaintenance) {
         let result = match &mut self.survival {
-            SurvivalPeer::Local { host, player } => host.maintain_build(*player, intent).map(|(message, _)| message),
+            SurvivalPeer::Local { host, player } => host
+                .maintain_build(*player, intent)
+                .map(|(message, _)| message),
             SurvivalPeer::Remote(client) => client.maintain_build(intent),
         };
         self.finish_survival_action(result);
@@ -3422,22 +3740,37 @@ impl OxideSim {
 
     fn aimed_structure(&self) -> Option<PlacedStructure> {
         let forward = Vec3::new(-self.cam_yaw.sin(), 0.0, -self.cam_yaw.cos());
-        self.placed_structures.iter().copied().filter_map(|piece| {
-            let offset = piece.pos - self.player_pos;
-            let distance = offset.length();
-            let alignment = offset.with_y(0.0).normalize_or(forward).dot(forward);
-            (distance <= 3.4 && alignment > 0.15).then_some((piece, distance - alignment))
-        }).min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(piece, _)| piece)
+        self.placed_structures
+            .iter()
+            .copied()
+            .filter_map(|piece| {
+                let offset = piece.pos - self.player_pos;
+                let distance = offset.length();
+                let alignment = offset.with_y(0.0).normalize_or(forward).dot(forward);
+                (distance <= 3.4 && alignment > 0.15).then_some((piece, distance - alignment))
+            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(piece, _)| piece)
     }
 
-    fn send_fishing(&mut self, intent: activity::FishingIntent, collider: Option<&OxideCollisionWorld>) -> bool {
+    fn send_fishing(
+        &mut self,
+        intent: activity::FishingIntent,
+        collider: Option<&OxideCollisionWorld>,
+    ) -> bool {
         let result = match &mut self.survival {
             SurvivalPeer::Local { host, player } => {
                 let _ = host.move_player(*player, self.player_pos, self.player_yaw);
                 host.fish(*player, intent, collider)
             }
             SurvivalPeer::Remote(client) => {
-                client.move_player(self.player_pos, self.player_yaw, self.player_vel, self.grounded, self.swimming);
+                client.move_player(
+                    self.player_pos,
+                    self.player_yaw,
+                    self.player_vel,
+                    self.grounded,
+                    self.swimming,
+                );
                 client.fish(intent)
             }
         };
@@ -3465,7 +3798,11 @@ impl OxideSim {
         self.finish_survival_action(result);
     }
 
-    fn handle_fishing_action(&mut self, action: combat_ui::FishingAction, collider: Option<&OxideCollisionWorld>) {
+    fn handle_fishing_action(
+        &mut self,
+        action: combat_ui::FishingAction,
+        collider: Option<&OxideCollisionWorld>,
+    ) {
         use activity::FishingIntent;
         match action {
             combat_ui::FishingAction::CastStarted => {
@@ -3474,7 +3811,12 @@ impl OxideSim {
                 }
             }
             combat_ui::FishingAction::CastReleased => {
-                self.send_fishing(FishingIntent::Release { aim_yaw: self.cam_yaw }, collider);
+                self.send_fishing(
+                    FishingIntent::Release {
+                        aim_yaw: self.cam_yaw,
+                    },
+                    collider,
+                );
             }
             combat_ui::FishingAction::Reeling(reeling) => {
                 if self.reel_input != reeling {
@@ -3483,7 +3825,8 @@ impl OxideSim {
                 }
             }
             combat_ui::FishingAction::Cancelled => self.close_fishing(),
-            combat_ui::FishingAction::CaughtFish { .. } | combat_ui::FishingAction::LineSnappedOrEscaped { .. } => {}
+            combat_ui::FishingAction::CaughtFish { .. }
+            | combat_ui::FishingAction::LineSnappedOrEscaped { .. } => {}
         }
     }
 
@@ -3498,13 +3841,24 @@ impl OxideSim {
 
         for view in &angling {
             if let Some(bobber) = view.bobber
-                && !self.angling.iter().any(|old| old.player == view.player && old.bobber == Some(bobber))
+                && !self
+                    .angling
+                    .iter()
+                    .any(|old| old.player == view.player && old.bobber == Some(bobber))
             {
-                self.vfx_sys.emit_burst(vfx::OxideVfxKind::WaterSplash, bobber, Vec3::Y, 12);
+                self.vfx_sys
+                    .emit_burst(vfx::OxideVfxKind::WaterSplash, bobber, Vec3::Y, 12);
             }
         }
-        if let Some(catch) = catches.iter().filter(|catch| Some(catch.player) == player)
-            .find(|catch| !self.shared_catches.iter().any(|old| old.sequence == catch.sequence))
+        if let Some(catch) = catches
+            .iter()
+            .filter(|catch| Some(catch.player) == player)
+            .find(|catch| {
+                !self
+                    .shared_catches
+                    .iter()
+                    .any(|old| old.sequence == catch.sequence)
+            })
         {
             if !catch.stored {
                 self.set_toast("Fish landed. Make room in your pack to collect it.");
@@ -3517,11 +3871,18 @@ impl OxideSim {
         if !self.fishing.open {
             return;
         }
-        let state = self.angling.iter().find(|view| Some(view.player) == player)
-            .map(|view| &view.state).unwrap_or(&CastState::Idle);
+        let state = self
+            .angling
+            .iter()
+            .find(|view| Some(view.player) == player)
+            .map(|view| &view.state)
+            .unwrap_or(&CastState::Idle);
         match state {
             CastState::Idle => {
-                if matches!(self.fishing.phase, FishingPhase::Charging | FishingPhase::WaitingBite | FishingPhase::Reeling) {
+                if matches!(
+                    self.fishing.phase,
+                    FishingPhase::Charging | FishingPhase::WaitingBite | FishingPhase::Reeling
+                ) {
                     self.fishing.phase = FishingPhase::Idle;
                 }
             }
@@ -3531,20 +3892,30 @@ impl OxideSim {
                 self.fishing.charge_rising = *rising;
             }
             CastState::BobberFlight { .. } => self.fishing.phase = FishingPhase::WaitingBite,
-            CastState::WaitingForBite { wait_remaining_s, .. } => {
+            CastState::WaitingForBite {
+                wait_remaining_s, ..
+            } => {
                 self.fishing.phase = FishingPhase::WaitingBite;
                 self.fishing.bite_timer_s = *wait_remaining_s;
             }
             CastState::HookedMinigame(hooked) => {
-                let name = systems::catalog().fish(hooked.fish)
+                let name = systems::catalog()
+                    .fish(hooked.fish)
                     .map_or("Fish on the line", |def| &def.name);
-                self.fishing = combat_ui::FishingMinigame::from_oxide_hooked(hooked, name, &self.fishing.water_name);
+                self.fishing = combat_ui::FishingMinigame::from_oxide_hooked(
+                    hooked,
+                    name,
+                    &self.fishing.water_name,
+                );
                 self.fishing.reeling = self.reel_input;
             }
             CastState::PostCatchWait { caught, .. } => {
                 self.fishing.phase = FishingPhase::Caught;
                 self.fishing.catch_progress = 1.0;
-                self.fishing.fish_name = systems::catalog().fish(caught.fish).map_or("Fish", |def| &def.name).into();
+                self.fishing.fish_name = systems::catalog()
+                    .fish(caught.fish)
+                    .map_or("Fish", |def| &def.name)
+                    .into();
                 self.fishing.last_catch = Some((self.fishing.fish_name.clone(), caught.quality));
             }
             CastState::FailWait { .. } => self.fishing.phase = FishingPhase::Escaped,
@@ -3555,14 +3926,22 @@ impl OxideSim {
     }
 
     fn handle_farm_action(&mut self, action: combat_ui::FarmUiAction) {
-        let Some(index) = self.active_farm_node else { return };
+        let Some(index) = self.active_farm_node else {
+            return;
+        };
         let result = match &mut self.survival {
             SurvivalPeer::Local { host, player } => {
                 let _ = host.move_player(*player, self.player_pos, self.player_yaw);
                 host.farm_action(*player, index, action)
             }
             SurvivalPeer::Remote(client) => {
-                client.move_player(self.player_pos, self.player_yaw, self.player_vel, self.grounded, self.swimming);
+                client.move_player(
+                    self.player_pos,
+                    self.player_yaw,
+                    self.player_vel,
+                    self.grounded,
+                    self.swimming,
+                );
                 client.farm(index, action)
             }
         };
@@ -3579,26 +3958,47 @@ impl OxideSim {
     }
 
     fn nearby_crafting_station(&self, station: &str) -> Option<usize> {
-        self.nodes.iter().enumerate().filter(|(_, node)| {
-            node.label == station && matches!(node.kind, InteractNodeKind::Station | InteractNodeKind::Campfire)
-        }).filter_map(|(index, node)| {
-            let distance = node.pos.distance_squared(self.player_pos);
-            (distance <= 3.4 * 3.4).then_some((index, distance))
-        }).min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(index, _)| index)
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| {
+                node.label == station
+                    && matches!(
+                        node.kind,
+                        InteractNodeKind::Station | InteractNodeKind::Campfire
+                    )
+            })
+            .filter_map(|(index, node)| {
+                let distance = node.pos.distance_squared(self.player_pos);
+                (distance <= 3.4 * 3.4).then_some((index, distance))
+            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(index, _)| index)
     }
 
     fn can_craft(&self, index: usize) -> bool {
-        let Some(&(row, station)) = systems::RECIPES.get(index) else { return false };
+        let Some(&(row, station)) = systems::RECIPES.get(index) else {
+            return false;
+        };
         let registry = systems::catalog();
         (station == "Handcraft" || self.nearby_crafting_station(station).is_some())
-            && registry.recipe_by_row.get(row).and_then(|&id| registry.recipe(id))
-                .is_some_and(|recipe| recipe.inputs.iter().all(|input| {
-                    registry.item(input.item).is_some_and(|item| self.item_count(&item.row_name) >= input.amount)
-                }))
+            && registry
+                .recipe_by_row
+                .get(row)
+                .and_then(|&id| registry.recipe(id))
+                .is_some_and(|recipe| {
+                    recipe.inputs.iter().all(|input| {
+                        registry
+                            .item(input.item)
+                            .is_some_and(|item| self.item_count(&item.row_name) >= input.amount)
+                    })
+                })
     }
 
     fn craft_recipe(&mut self, idx: usize) -> bool {
-        let Some(&(row, station_kind)) = systems::RECIPES.get(idx) else { return false };
+        let Some(&(row, station_kind)) = systems::RECIPES.get(idx) else {
+            return false;
+        };
         let station = self.nearby_crafting_station(station_kind);
         let result = match &mut self.survival {
             SurvivalPeer::Local { host, player } => host.craft(*player, idx, station),
@@ -3608,8 +4008,10 @@ impl OxideSim {
         if ok {
             self.play_audio(audio::OxideAudioEvent::Craft);
             let registry = systems::catalog();
-            if let Some(recipe) =
-                registry.recipe_by_row.get(row).and_then(|&id| registry.recipe(id))
+            if let Some(recipe) = registry
+                .recipe_by_row
+                .get(row)
+                .and_then(|&id| registry.recipe(id))
                 && let Some(out) = recipe.outputs.first()
                 && let Some(item) = registry.item(out.item)
             {
@@ -3656,16 +4058,12 @@ impl OxideSim {
         best
     }
 
-    fn step(
-        &mut self,
-        dt: f32,
-        input: &mut InputState,
-        collider: &OxideCollisionWorld,
-    ) {
+    fn step(&mut self, dt: f32, input: &mut InputState, collider: &OxideCollisionWorld) {
         let dt = dt.clamp(0.001, 0.05);
         self.time_s += dt;
         let sandbox = self.sandbox_behaviors();
-        self.impact_spray.advance(self.time_s, sandbox.impact_spray_rainbow);
+        self.impact_spray
+            .advance(self.time_s, sandbox.impact_spray_rainbow);
         self.sync_audio_muted();
         self.audio.step(dt);
         if let Some((_, ttl)) = &mut self.toast {
@@ -3688,11 +4086,25 @@ impl OxideSim {
             self.emit_ambient_and_step_vfx(dt);
             self.update_environment_audio(collider.water_level_y, Some(collider));
             if let SurvivalPeer::Remote(client) = &mut self.survival {
-                client.driving = mrsdaisy_car::Controls { handbrake: true, ..Default::default() };
-                client.move_player(self.player_pos, self.player_yaw, Vec3::ZERO, self.grounded, self.swimming);
+                client.driving = mrsdaisy_car::Controls {
+                    handbrake: true,
+                    ..Default::default()
+                };
+                client.move_player(
+                    self.player_pos,
+                    self.player_yaw,
+                    Vec3::ZERO,
+                    self.grounded,
+                    self.swimming,
+                );
                 let _ = client.set_combat_input(network::CombatInput {
-                    weapon: None, hunting_blade: false, trigger: false, guard: false, reload: false,
-                    aim_yaw: self.cam_yaw, aim_pitch: self.cam_pitch,
+                    weapon: None,
+                    hunting_blade: false,
+                    trigger: false,
+                    guard: false,
+                    reload: false,
+                    aim_yaw: self.cam_yaw,
+                    aim_pitch: self.cam_pitch,
                 });
                 if let Some(message) = client.pump().err().or_else(|| client.take_notice()) {
                     self.set_toast(message);
@@ -3702,7 +4114,9 @@ impl OxideSim {
             return;
         }
 
-        if self.update_driving(dt, input, collider) { return; }
+        if self.update_driving(dt, input, collider) {
+            return;
+        }
         let ui_freeze = self.crafting_open || self.lobby.open || self.hosted_combat.defeated;
         let block_combat = self.has_blocking_ui_open();
         if let Some((clip, rem)) = self.hero_action_clip {
@@ -3758,7 +4172,11 @@ impl OxideSim {
         }
         let mut dot_calls: Vec<(audio::CreatureArchetype, Vec3)> = Vec::new();
         for (cid, dot_dmg) in combat_report.creature_dot_damage {
-            if let Some(c) = self.creatures.iter_mut().find(|c| c.id == cid && c.hp > 0.0) {
+            if let Some(c) = self
+                .creatures
+                .iter_mut()
+                .find(|c| c.id == cid && c.hp > 0.0)
+            {
                 let was_alerted = c.alerted || c.aggro_timer > 0.0 || c.flee_timer > 0.0;
                 c.hp = (c.hp - dot_dmg).max(0.0);
                 if c.archetype == CreatureArchetype::RedDeer {
@@ -3793,7 +4211,11 @@ impl OxideSim {
         if input.a {
             wish -= right;
         }
-        let wish_dir = if ui_freeze { Vec3::ZERO } else { wish.normalize_or_zero() };
+        let wish_dir = if ui_freeze {
+            Vec3::ZERO
+        } else {
+            wish.normalize_or_zero()
+        };
         if input.dodge_just
             && !block_combat
             && (self.grounded || self.ground_grace > 0.0)
@@ -3877,7 +4299,10 @@ impl OxideSim {
             reference_y: self.player_pos.y,
         };
         let footing = match (&self.survival, sandbox.watershed_response) {
-            (SurvivalPeer::Local { .. }, true) => self.garage.as_deref().and_then(mrsdaisy_car::Garage::bank_footing),
+            (SurvivalPeer::Local { .. }, true) => self
+                .garage
+                .as_deref()
+                .and_then(mrsdaisy_car::Garage::bank_footing),
             _ => None,
         };
         let events = self.avatar.step(
@@ -3903,10 +4328,15 @@ impl OxideSim {
         input.space_just = false;
         input.wingsuit_just = false;
         input.jetpack_just = false;
-        self.ground_grace = if self.grounded { 0.085 } else { (self.ground_grace - dt).max(0.0) };
+        self.ground_grace = if self.grounded {
+            0.085
+        } else {
+            (self.ground_grace - dt).max(0.0)
+        };
 
         let pose = self.avatar.pose();
-        if pose.swimming && !self.swimming
+        if pose.swimming
+            && !self.swimming
             && let Some(surface) = water::locomotion_water(collider, pose.pos)
         {
             self.vfx_sys.emit_surface_entry(
@@ -3916,7 +4346,13 @@ impl OxideSim {
                 self.player_vel.length(),
             );
             if sandbox.impact_spray_rainbow {
-                self.impact_spray.emit(self.time_s, pose.pos, self.player_vel, events.splash_speed, surface);
+                self.impact_spray.emit(
+                    self.time_s,
+                    pose.pos,
+                    self.player_vel,
+                    events.splash_speed,
+                    surface,
+                );
             }
         }
         self.player_pos = pose.pos;
@@ -3935,16 +4371,17 @@ impl OxideSim {
             self.player_yaw = pose.yaw;
         }
 
-        let target_fov_offset = if sprinting && !self.swimming && (self.grounded || self.ground_grace > 0.0) {
-            4.0
-        } else if self.active_ranged_weapon() == Some(weapons::OxideWeaponKind::Bow)
-            && self.arsenal.is_bow_drawing()
-            && !self.arsenal.is_ads()
-        {
-            -4.0 * self.arsenal.bow_draw_charge()
-        } else {
-            0.0
-        };
+        let target_fov_offset =
+            if sprinting && !self.swimming && (self.grounded || self.ground_grace > 0.0) {
+                4.0
+            } else if self.active_ranged_weapon() == Some(weapons::OxideWeaponKind::Bow)
+                && self.arsenal.is_bow_drawing()
+                && !self.arsenal.is_ads()
+            {
+                -4.0 * self.arsenal.bow_draw_charge()
+            } else {
+                0.0
+            };
         self.sprint_fov_offset +=
             (target_fov_offset - self.sprint_fov_offset) * (1.0 - (-dt * 10.0).exp());
 
@@ -4011,7 +4448,10 @@ impl OxideSim {
         // Auto-close station overlays when walking well outside interact range.
         if self.farm_open
             && let Some(idx) = self.active_farm_node
-            && self.nodes.get(idx).is_some_and(|n| n.pos.distance(self.player_pos) > 6.5)
+            && self
+                .nodes
+                .get(idx)
+                .is_some_and(|n| n.pos.distance(self.player_pos) > 6.5)
         {
             self.farm_open = false;
             self.active_farm_node = None;
@@ -4021,13 +4461,21 @@ impl OxideSim {
         let notice = match &mut self.survival {
             SurvivalPeer::Local { host, player } => {
                 host.set_activity(*player, sprinting, self.swimming);
-                let notice = host.move_player(*player, self.player_pos, self.player_yaw).err();
+                let notice = host
+                    .move_player(*player, self.player_pos, self.player_yaw)
+                    .err();
                 host.tick(dt);
                 notice
             }
             SurvivalPeer::Remote(client) => {
                 client.set_look(self.settings.traveler);
-                client.move_player(self.player_pos, self.player_yaw, self.player_vel, self.grounded, self.swimming);
+                client.move_player(
+                    self.player_pos,
+                    self.player_yaw,
+                    self.player_vel,
+                    self.grounded,
+                    self.swimming,
+                );
                 client.set_wingsuit(wingsuit);
                 client.pump().err().or_else(|| client.take_notice())
             }
@@ -4038,7 +4486,6 @@ impl OxideSim {
         self.refresh_survival();
         self.update_car_feedback();
         self.advance_car_draw(dt);
-
 
         if input.interact_just {
             input.interact_just = false;
@@ -4126,7 +4573,10 @@ impl OxideSim {
             OxideAnimClip::MeleeAttack => 0.800 / self.hero_action_duration_s.max(0.35),
             OxideAnimClip::HitReact => 0.833 / self.hero_action_duration_s.max(0.35),
             OxideAnimClip::ShotgunAim => {
-                if self.hero_action_clip.is_some_and(|(c, _)| c == OxideAnimClip::ShotgunAim) {
+                if self
+                    .hero_action_clip
+                    .is_some_and(|(c, _)| c == OxideAnimClip::ShotgunAim)
+                {
                     0.667 / self.hero_action_duration_s.max(0.30)
                 } else {
                     0.0
@@ -4165,7 +4615,12 @@ impl OxideSim {
     }
 
     #[must_use]
-    fn hero_clip_blend(&self, curr_clip: OxideAnimClip, arch: CreatureArchetype, speed: f32) -> ClipBlend {
+    fn hero_clip_blend(
+        &self,
+        curr_clip: OxideAnimClip,
+        arch: CreatureArchetype,
+        speed: f32,
+    ) -> ClipBlend {
         let lower_locomotion = self
             .hero_lower_locomotion_clip(curr_clip, arch, speed)
             .map(|c| {
@@ -4286,7 +4741,9 @@ impl OxideSim {
         if curr_clip == OxideAnimClip::BowDraw {
             self.hero_clip_time_s = self.bow_clip_time_s();
         } else if curr_clip == OxideAnimClip::ShotgunAim
-            && self.hero_action_clip.is_none_or(|(c, _)| c != OxideAnimClip::ShotgunAim)
+            && self
+                .hero_action_clip
+                .is_none_or(|(c, _)| c != OxideAnimClip::ShotgunAim)
         {
             self.hero_clip_time_s = 0.0;
         } else {
@@ -4299,11 +4756,16 @@ impl OxideSim {
             self.prev_hero_time_s += dt * self.clip_playback_rate(pc, speed);
         }
         if let Some((plc, plt)) = &mut self.prev_hero_lower_clip {
-            *plt += dt * match plc {
-                OxideAnimClip::EchoWalk | OxideAnimClip::QuinnWalk => (speed / 4.6).clamp(0.75, 1.35),
-                OxideAnimClip::EchoRun | OxideAnimClip::QuinnRun => (speed / 7.4).clamp(0.80, 1.35),
-                _ => 1.0,
-            };
+            *plt += dt
+                * match plc {
+                    OxideAnimClip::EchoWalk | OxideAnimClip::QuinnWalk => {
+                        (speed / 4.6).clamp(0.75, 1.35)
+                    }
+                    OxideAnimClip::EchoRun | OxideAnimClip::QuinnRun => {
+                        (speed / 7.4).clamp(0.80, 1.35)
+                    }
+                    _ => 1.0,
+                };
         }
     }
 
@@ -4543,12 +5005,9 @@ impl OxideSim {
                             CreatureArchetype::Khaimera => Some(combat_ui::ElementalStatus::Burn),
                             _ => None,
                         };
-                        let outcome = self.combat.resolve_incoming_hit(
-                            c.id,
-                            c.archetype.label(),
-                            14.0,
-                            elem,
-                        );
+                        let outcome =
+                            self.combat
+                                .resolve_incoming_hit(c.id, c.archetype.label(), 14.0, elem);
                         match outcome {
                             combat_ui::IncomingAttackOutcome::Parried { .. } => {
                                 let mid = ppos.lerp(c.pos, 0.5) + Vec3::Y * 1.1;
@@ -4676,7 +5135,8 @@ impl OxideSim {
             if let Some(bobber) = view.bobber
                 && matches!(view.state, oxide_mst::fishing::CastState::HookedMinigame(_))
             {
-                self.vfx_sys.emit_continuous(vfx::OxideVfxKind::WaterSplash, bobber, 8.0, dt);
+                self.vfx_sys
+                    .emit_continuous(vfx::OxideVfxKind::WaterSplash, bobber, 8.0, dt);
             }
         }
 
@@ -4759,7 +5219,10 @@ impl OxideSim {
             SurvivalPeer::Remote(client) => client.interact(idx),
         };
         if self.finish_survival_action(result)
-            && !matches!(node_kind, InteractNodeKind::Station | InteractNodeKind::Campfire)
+            && !matches!(
+                node_kind,
+                InteractNodeKind::Station | InteractNodeKind::Campfire
+            )
         {
             self.play_audio(audio::OxideAudioEvent::Gather);
         }
@@ -4823,7 +5286,8 @@ impl OxideSim {
         } else {
             start_pos
         };
-        if let Some(hit_t) = collider.segment_hit_t(start_pos + Vec3::Y * 0.9, target_pos + Vec3::Y * 0.9)
+        if let Some(hit_t) =
+            collider.segment_hit_t(start_pos + Vec3::Y * 0.9, target_pos + Vec3::Y * 0.9)
             && hit_t < 1.0
         {
             target_pos = start_pos.lerp(target_pos, (hit_t * 0.85).clamp(0.0, 1.0));
@@ -4894,7 +5358,8 @@ impl OxideSim {
             }
         }
 
-        if let Some(hit_t) = collider.segment_hit_t(start_pos + Vec3::Y * 0.9, target_pos + Vec3::Y * 0.9)
+        if let Some(hit_t) =
+            collider.segment_hit_t(start_pos + Vec3::Y * 0.9, target_pos + Vec3::Y * 0.9)
             && hit_t < 1.0
         {
             target_pos = start_pos.lerp(target_pos, (hit_t * 0.85).clamp(0.0, 1.0));
@@ -4978,7 +5443,11 @@ impl OxideSim {
             };
             let bonus = match active_tool {
                 Some(HotbarTool::HuntingBlade) => {
-                    28.0 + if self.item_count("Basic_Wooden_Sword") > 0 { 12.0 } else { 0.0 }
+                    28.0 + if self.item_count("Basic_Wooden_Sword") > 0 {
+                        12.0
+                    } else {
+                        0.0
+                    }
                 }
                 _ => 18.0,
             };
@@ -5042,7 +5511,11 @@ impl OxideSim {
                 self.play_audio_spatial(audio::OxideAudioEvent::HitImpact, hit_pos, 32.0);
                 self.play_audio_spatial(audio::OxideAudioEvent::HitSpark, hit_pos, 32.0);
                 if c_alive && !was_alerted {
-                    self.play_audio_spatial(audio::OxideAudioEvent::CreatureCall(c_arch), c_pos, 45.0);
+                    self.play_audio_spatial(
+                        audio::OxideAudioEvent::CreatureCall(c_arch),
+                        c_pos,
+                        45.0,
+                    );
                 }
                 return;
             }
@@ -5114,11 +5587,18 @@ impl OxideSim {
             let st = Vec3::from_array(map.spawn_target);
             let sway_x = (self.time_s * 0.22).sin() * 0.75;
             let sway_y = (self.time_s * 0.31).cos() * 0.18;
-            let eye = sp + Vec3::new(sway_x - 0.6, sway_y + 0.55, (self.time_s * 0.17).cos() * 0.35);
+            let eye = sp
+                + Vec3::new(
+                    sway_x - 0.6,
+                    sway_y + 0.55,
+                    (self.time_s * 0.17).cos() * 0.35,
+                );
             let focus = st + Vec3::new(sway_x * 0.3 + 0.6, -1.2, 1.0);
             return (eye, focus, 58.0);
         }
-        if self.driving() && let Some(car) = self.draw_car() {
+        if self.driving()
+            && let Some(car) = self.draw_car()
+        {
             return car.camera(self.first_person, collider);
         }
         let focus = self.player_pos + Vec3::new(0.0, PLAYER_EYE_HEIGHT_M, 0.0);
@@ -5316,9 +5796,9 @@ struct MaterialUniforms {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct TerrainUniforms {
-    params: [f32; 4], // [water_level_y, snow_y, is_cave, macro_strength]
+    params: [f32; 4],         // [water_level_y, snow_y, is_cave, macro_strength]
     bank_film_grid: [f32; 4], // [origin_x, origin_z, inverse_extent, unused]
-    road: [f32; 4], // [wheel_offset_m, wear_strength, unused, unused]
+    road: [f32; 4],           // [wheel_offset_m, wear_strength, unused, unused]
 }
 
 #[repr(C)]
@@ -6256,7 +6736,12 @@ impl TerrainGpu {
                     depth_or_array_layers: 1,
                 },
             );
-            [film.origin_m[0], film.origin_m[1], film.inverse_extent_m, 0.0]
+            [
+                film.origin_m[0],
+                film.origin_m[1],
+                film.inverse_extent_m,
+                0.0,
+            ]
         } else {
             [0.0; 4]
         };
@@ -6391,7 +6876,8 @@ impl OxideMstRenderer {
         draws: &mut Vec<(SkinnedAssetKey, usize)>,
     ) {
         let players = sim.remote_players();
-        self.remote_travelers.retain(|id, _| players.iter().any(|p| p.id == *id));
+        self.remote_travelers
+            .retain(|id, _| players.iter().any(|p| p.id == *id));
         for player in players {
             let pose = player.pose;
             let target = Vec3::from_array(pose.position);
@@ -6399,11 +6885,17 @@ impl OxideMstRenderer {
             let traveler = pose.look();
             let arch = traveler.body();
             let initial = || RemoteTraveler {
-                position: target, yaw: pose.yaw, time: sim.time_s, epoch: sim.map_epoch,
+                position: target,
+                yaw: pose.yaw,
+                time: sim.time_s,
+                epoch: sim.map_epoch,
                 motion: character::MotionState::default(),
                 weapon_grip: character::weapon_grip_fallback(target, pose.yaw),
             };
-            let proxy = self.remote_travelers.entry(player.id).or_insert_with(initial);
+            let proxy = self
+                .remote_travelers
+                .entry(player.id)
+                .or_insert_with(initial);
             if proxy.position.distance_squared(target) > 8.0 * 8.0 || proxy.epoch != sim.map_epoch {
                 *proxy = initial();
             }
@@ -6411,18 +6903,34 @@ impl OxideMstRenderer {
             proxy.position = proxy.position.lerp(target, blend);
             proxy.yaw += wrap_angle(pose.yaw - proxy.yaw) * blend;
             proxy.time = sim.time_s;
-            if sim.drive_view().is_some_and(|car| car.driver == Some(player.id)) { continue; }
+            if sim
+                .drive_view()
+                .is_some_and(|car| car.driver == Some(player.id))
+            {
+                continue;
+            }
             let action_pose = sim.hosted_combat.motion(player.id, sim.time_s);
             let fishing_reach = activity_art::reach(sim, Some(player.id));
-            let motion = self.island_animation.remote_motion(
-                &mut proxy.motion, sim.map_epoch, sim.time_s, velocity, pose.grounded, pose.swimming,
-                pose.wingsuit,
-            ).with_reach(fishing_reach.max(action_pose.reach).max(if player.weapon.is_some() { 0.44 } else { 0.0 }))
+            let motion = self
+                .island_animation
+                .remote_motion(
+                    &mut proxy.motion,
+                    sim.map_epoch,
+                    sim.time_s,
+                    velocity,
+                    pose.grounded,
+                    pose.swimming,
+                    pose.wingsuit,
+                )
+                .with_reach(
+                    fishing_reach
+                        .max(action_pose.reach)
+                        .max(if player.weapon.is_some() { 0.44 } else { 0.0 }),
+                )
                 .with_combat_action(action_pose.strike, action_pose.hurt, action_pose.fall);
             let (position, yaw) = (proxy.position, proxy.yaw);
             let grip = self.stage_traveler(traveler, position, yaw, motion, draws);
-            if grip.is_none() && self.skinned_gpu.contains_key(&SkinnedAssetKey::Body(arch))
-            {
+            if grip.is_none() && self.skinned_gpu.contains_key(&SkinnedAssetKey::Body(arch)) {
                 let model = Mat4::from_translation(position)
                     * Mat4::from_rotation_y(yaw + std::f32::consts::FRAC_PI_2);
                 let clip = choose_hero_clip(
@@ -6447,7 +6955,8 @@ impl OxideMstRenderer {
                 );
             }
             if let Some(proxy) = self.remote_travelers.get_mut(&player.id) {
-                proxy.weapon_grip = grip.unwrap_or_else(|| character::weapon_grip_fallback(position, yaw));
+                proxy.weapon_grip =
+                    grip.unwrap_or_else(|| character::weapon_grip_fallback(position, yaw));
             }
         }
     }
@@ -6521,7 +7030,7 @@ impl OxideMstRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<FrameUniforms>() as u64,
+                            std::mem::size_of::<FrameUniforms>() as u64
                         ),
                     },
                     count: None,
@@ -6549,7 +7058,7 @@ impl OxideMstRenderer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<LocalLightGpu>() as u64,
+                            std::mem::size_of::<LocalLightGpu>() as u64
                         ),
                     },
                     count: None,
@@ -6621,7 +7130,7 @@ impl OxideMstRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<MaterialUniforms>() as u64,
+                            std::mem::size_of::<MaterialUniforms>() as u64
                         ),
                     },
                     count: None,
@@ -6660,7 +7169,7 @@ impl OxideMstRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<TerrainUniforms>() as u64,
+                            std::mem::size_of::<TerrainUniforms>() as u64
                         ),
                     },
                     count: None,
@@ -6670,8 +7179,10 @@ impl OxideMstRenderer {
 
         let min_align = device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
         let min_stor_align = device.limits().min_storage_buffer_offset_alignment.max(256) as usize;
-        let skin_inst_stride = std::mem::size_of::<SkinnedInstUniform>().div_ceil(min_align) * min_align;
-        let bone_stride = std::mem::size_of::<BonePaletteUniform>().div_ceil(min_stor_align) * min_stor_align;
+        let skin_inst_stride =
+            std::mem::size_of::<SkinnedInstUniform>().div_ceil(min_align) * min_align;
+        let bone_stride =
+            std::mem::size_of::<BonePaletteUniform>().div_ceil(min_stor_align) * min_stor_align;
 
         let skin_inst_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Oxide Skinned Inst BGL"),
@@ -6682,7 +7193,7 @@ impl OxideMstRenderer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
                     min_binding_size: NonZeroU64::new(
-                        std::mem::size_of::<SkinnedInstUniform>() as u64,
+                        std::mem::size_of::<SkinnedInstUniform>() as u64
                     ),
                 },
                 count: None,
@@ -6697,7 +7208,7 @@ impl OxideMstRenderer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: true,
                     min_binding_size: NonZeroU64::new(
-                        std::mem::size_of::<BonePaletteUniform>() as u64,
+                        std::mem::size_of::<BonePaletteUniform>() as u64
                     ),
                 },
                 count: None,
@@ -6987,7 +7498,7 @@ impl OxideMstRenderer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: NonZeroU64::new(
-                            std::mem::size_of::<GradeUniforms>() as u64,
+                            std::mem::size_of::<GradeUniforms>() as u64
                         ),
                     },
                     count: None,
@@ -7275,7 +7786,8 @@ impl OxideMstRenderer {
         self.width = w;
         self.height = h;
         let (hdr_tex, hdr_view, depth_tex, depth_view) = create_hdr_depth(device, w, h);
-        self.neptune.resize(device, &self.frame_buf, &hdr_tex, &depth_view);
+        self.neptune
+            .resize(device, &self.frame_buf, &hdr_tex, &depth_view);
         self._hdr_tex = hdr_tex;
         self.hdr_view = hdr_view;
         self._depth_tex = depth_tex;
@@ -7363,7 +7875,11 @@ impl OxideMstRenderer {
                 }
                 if let Some(mesh) = self.fpm_gpu.get(&mesh_id) {
                     for section in &mesh.submeshes {
-                        needed_mats.insert(archive.resolve_section_material_name(mesh_id, section.slot, None));
+                        needed_mats.insert(archive.resolve_section_material_name(
+                            mesh_id,
+                            section.slot,
+                            None,
+                        ));
                     }
                 }
             }
@@ -7528,12 +8044,15 @@ impl OxideMstRenderer {
 
         self.inst_cpu.clear();
         self.batches.clear();
-        let mut keys: Vec<BatchKey> = grouped.keys().map(|k| BatchKey {
-            mesh_id: k.mesh_id,
-            sub_idx: k.sub_idx,
-            mat_name: k.mat_name.clone(),
-            mirrored: k.mirrored,
-        }).collect();
+        let mut keys: Vec<BatchKey> = grouped
+            .keys()
+            .map(|k| BatchKey {
+                mesh_id: k.mesh_id,
+                sub_idx: k.sub_idx,
+                mat_name: k.mat_name.clone(),
+                mirrored: k.mirrored,
+            })
+            .collect();
         keys.sort_by(|a, b| {
             a.mesh_id
                 .cmp(&b.mesh_id)
@@ -7547,10 +8066,7 @@ impl OxideMstRenderer {
                 continue;
             };
             let sub = &mesh_gpu.submeshes[k.sub_idx];
-            let two_sided = self
-                .mat_cache
-                .get(&k.mat_name)
-                .is_some_and(|m| m.two_sided);
+            let two_sided = self.mat_cache.get(&k.mat_name).is_some_and(|m| m.two_sided);
             let list = grouped.remove(&k).unwrap_or_default();
             let offset = self.inst_cpu.len() as u32;
             let count = list.len() as u32;
@@ -7605,7 +8121,9 @@ impl OxideMstRenderer {
             && let Some(terrain) = self.terrain_gpu.get_mut(&sim.active_map)
         {
             let film = match &sim.survival {
-                SurvivalPeer::Local { .. } => sim.garage.as_ref().and_then(|garage| garage.bank_film()),
+                SurvivalPeer::Local { .. } => {
+                    sim.garage.as_ref().and_then(|garage| garage.bank_film())
+                }
                 SurvivalPeer::Remote(_) => None,
             };
             terrain.update_bank_film(queue, film);
@@ -7623,11 +8141,16 @@ impl OxideMstRenderer {
         let is_cave = sim.active_map != MstMapId::MstProIsland;
         let at_starter_cavern = !is_cave && scene_art::at_starter_cavern(sim.player_pos);
         let render_lights = if sim.active_map == MstMapId::MstProIsland {
-            archive.island_art_map.as_ref().map_or(&map.lights, |art| &art.lights)
+            archive
+                .island_art_map
+                .as_ref()
+                .map_or(&map.lights, |art| &art.lights)
         } else {
             &map.lights
         };
-        let map_sun = render_lights.iter().find(|l| l.light_type == "DirectionalLight");
+        let map_sun = render_lights
+            .iter()
+            .find(|l| l.light_type == "DirectionalLight");
         let sun_dir = scene_sun_direction(map_sun);
         let shadow_center = if is_cave {
             Vec3::from_array(map.spawn_target)
@@ -7664,11 +8187,19 @@ impl OxideMstRenderer {
                 1.0
             };
             let (col, rad, int) = if is_fire && at_starter_cavern {
-                ([1.0, 0.50, 0.22], ml.radius_m.unwrap_or(11.0) * 0.90, 22.0 * flicker)
+                (
+                    [1.0, 0.50, 0.22],
+                    ml.radius_m.unwrap_or(11.0) * 0.90,
+                    22.0 * flicker,
+                )
             } else if is_fire && is_cave {
                 ([1.0, 0.56, 0.18], 22.0, 26.0 * flicker)
             } else if is_fire {
-                ([1.0, 0.62, 0.24], ml.radius_m.unwrap_or(12.0).max(8.0), 14.0 * flicker)
+                (
+                    [1.0, 0.62, 0.24],
+                    ml.radius_m.unwrap_or(12.0).max(8.0),
+                    14.0 * flicker,
+                )
             } else {
                 (
                     ml.color,
@@ -7677,7 +8208,12 @@ impl OxideMstRenderer {
                 )
             };
             light_gpu[lcount] = LocalLightGpu {
-                pos_rad: [ml.world_pos[0], ml.world_pos[1] + 0.35, ml.world_pos[2], rad],
+                pos_rad: [
+                    ml.world_pos[0],
+                    ml.world_pos[1] + 0.35,
+                    ml.world_pos[2],
+                    rad,
+                ],
                 col_int: [col[0], col[1], col[2], int],
                 dir_spot: [0.0, -1.0, 0.0, 0.0],
                 cone_falloff: [1.0, 0.0, 0.0, 0.0],
@@ -7721,7 +8257,13 @@ impl OxideMstRenderer {
 
         let grade_u = GradeUniforms {
             params0: [
-                if at_starter_cavern { 1.20 } else if is_cave { 1.35 } else { 1.05 },
+                if at_starter_cavern {
+                    1.20
+                } else if is_cave {
+                    1.35
+                } else {
+                    1.05
+                },
                 0.18,
                 f32::from(self.surface_format.is_srgb()),
                 f32::from(clay),
@@ -7739,7 +8281,12 @@ impl OxideMstRenderer {
         let mut local_weapon_grip = None;
         stage_campfire_fx(&mut self.dyn_verts, &map, sim.time_s);
         if !is_cave && let Some(car) = sim.draw_car() {
-            self.car_art.stage(&mut self.dyn_verts, car, collider, sim.driving() && sim.first_person);
+            self.car_art.stage(
+                &mut self.dyn_verts,
+                car,
+                collider,
+                sim.driving() && sim.first_person,
+            );
         }
         let use_neptune = !is_cave
             && (scene_art::at_timber_camp(sim.player_pos) || water::near_waterfall(sim.player_pos));
@@ -7748,11 +8295,12 @@ impl OxideMstRenderer {
         }
 
         let traveler = sim.settings.traveler;
-        let hero_arch = if traveler == TravelerLook::Andreas && sim.active_map == MstMapId::MainMenuCave {
-            CreatureArchetype::Echo
-        } else {
-            traveler.body()
-        };
+        let hero_arch =
+            if traveler == TravelerLook::Andreas && sim.active_map == MstMapId::MainMenuCave {
+                CreatureArchetype::Echo
+            } else {
+                traveler.body()
+            };
         if sim.active_map == MstMapId::MstProIsland && !sim.first_person && !sim.driving() {
             let hero_speed = sim.player_vel.with_y(0.0).length();
             let hero_clip = sim.choose_hero_clip(hero_arch);
@@ -7770,15 +8318,30 @@ impl OxideMstRenderer {
             } else {
                 (sim.swing_timer * PI / 0.38).sin()
             };
-            let action_pose = sim.local_player_id().map_or_else(Default::default, |id| sim.hosted_combat.motion(id, sim.time_s));
-            let equipped_reach = if sim.active_ranged_weapon().is_some() { 0.44 } else { 0.0 };
-            let motion = self.island_animation.hero_motion(sim, reach.max(action_pose.reach).max(equipped_reach))
+            let action_pose = sim.local_player_id().map_or_else(Default::default, |id| {
+                sim.hosted_combat.motion(id, sim.time_s)
+            });
+            let equipped_reach = if sim.active_ranged_weapon().is_some() {
+                0.44
+            } else {
+                0.0
+            };
+            let motion = self
+                .island_animation
+                .hero_motion(sim, reach.max(action_pose.reach).max(equipped_reach))
                 .with_combat_action(action_pose.strike, action_pose.hurt, action_pose.fall);
             local_weapon_grip = self.stage_traveler(
-                traveler, sim.player_pos, sim.player_yaw, motion, &mut skinned_draws,
+                traveler,
+                sim.player_pos,
+                sim.player_yaw,
+                motion,
+                &mut skinned_draws,
             );
             if local_weapon_grip.is_none() {
-                if self.skinned_gpu.contains_key(&SkinnedAssetKey::Body(hero_arch)) {
+                if self
+                    .skinned_gpu
+                    .contains_key(&SkinnedAssetKey::Body(hero_arch))
+                {
                     let model = Mat4::from_translation(sim.player_pos)
                         * Mat4::from_rotation_y(sim.player_yaw + std::f32::consts::FRAC_PI_2);
                     let foot_ik = ((sim.grounded || sim.ground_grace > 0.0)
@@ -7812,7 +8375,6 @@ impl OxideMstRenderer {
                     stage_hero_capsule(&mut self.dyn_verts, sim);
                 }
             }
-
         }
         if sim.active_map == MstMapId::MstProIsland {
             if sim.first_person && !sim.driving() {
@@ -7855,7 +8417,9 @@ impl OxideMstRenderer {
                 }
             }
         } else if sim.active_map == MstMapId::MainMenuCave
-            && self.skinned_gpu.contains_key(&SkinnedAssetKey::Body(hero_arch))
+            && self
+                .skinned_gpu
+                .contains_key(&SkinnedAssetKey::Body(hero_arch))
         {
             let seat_x = 13.8_f32;
             let seat_z = -0.2_f32;
@@ -7922,14 +8486,21 @@ impl OxideMstRenderer {
             for player in sim.remote_players() {
                 if let Some(kind) = player.weapon
                     && let Some(traveler) = self.remote_travelers.get(&player.id)
-                    && sim.hosted_combat.motion(player.id, sim.time_s).fall.is_none()
+                    && sim
+                        .hosted_combat
+                        .motion(player.id, sim.time_s)
+                        .fall
+                        .is_none()
                 {
                     let forward = Quat::from_rotation_y(traveler.yaw) * Vec3::NEG_Z;
                     stage_weapon(kind, traveler.weapon_grip.position, forward);
                 }
             }
             if !sim.hosted_combat.defeated
-                && matches!(sim.active_slot(), ActiveHotbarSlot::Tool(HotbarTool::HuntingBlade))
+                && matches!(
+                    sim.active_slot(),
+                    ActiveHotbarSlot::Tool(HotbarTool::HuntingBlade)
+                )
                 && sim.item_count(systems::HUNTING_BLADE_ROW) > 0
                 && let Some(grip) = local_weapon_grip
             {
@@ -7938,7 +8509,11 @@ impl OxideMstRenderer {
             for player in sim.remote_players() {
                 if player.hunting_blade
                     && let Some(traveler) = self.remote_travelers.get(&player.id)
-                    && sim.hosted_combat.motion(player.id, sim.time_s).fall.is_none()
+                    && sim
+                        .hosted_combat
+                        .motion(player.id, sim.time_s)
+                        .fall
+                        .is_none()
                 {
                     blade_art::stage(&mut self.dyn_verts, traveler.weapon_grip);
                 }
@@ -8004,7 +8579,10 @@ impl OxideMstRenderer {
                 for (mid, batch) in &self.batches {
                     if let Some(mesh) = self.fpm_gpu.get(mid) {
                         if woodland::is_canopy_material(&batch.material_name) {
-                            let mat = self.mat_cache.get(&batch.material_name).unwrap_or(&self.fallback_mat);
+                            let mat = self
+                                .mat_cache
+                                .get(&batch.material_name)
+                                .unwrap_or(&self.fallback_mat);
                             pass.set_pipeline(&self.shadow_canopy_pipe);
                             pass.set_bind_group(1, mat.bg.as_ref(), &[]);
                         } else {
@@ -8165,7 +8743,9 @@ impl OxideMstRenderer {
                 if let Some(mesh) = self.skinned_gpu.get(asset_key) {
                     let inst_off = (slot * self.skin_inst_stride) as u32;
                     let bone_off = (slot * self.bone_stride) as u32;
-                    let pipe = if *asset_key == SkinnedAssetKey::EchoHair || mesh.material.as_ref().is_some_and(|m| m.two_sided) {
+                    let pipe = if *asset_key == SkinnedAssetKey::EchoHair
+                        || mesh.material.as_ref().is_some_and(|m| m.two_sided)
+                    {
                         &self.skinned_2s_pipe
                     } else {
                         &self.skinned_pipe
@@ -8179,7 +8759,11 @@ impl OxideMstRenderer {
                     pass.set_vertex_buffer(0, mesh.vb.slice(..));
                     pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                     for sub in &mesh.submeshes {
-                        pass.draw_indexed(sub.index_start..sub.index_start + sub.index_count, 0, 0..1);
+                        pass.draw_indexed(
+                            sub.index_start..sub.index_start + sub.index_count,
+                            0,
+                            0..1,
+                        );
                     }
                 }
             }
@@ -8200,7 +8784,8 @@ impl OxideMstRenderer {
         }
 
         if use_neptune {
-            self.neptune.draw(&mut encoder, queue, self, &map, sim.time_s);
+            self.neptune
+                .draw(&mut encoder, queue, self, &map, sim.time_s);
         }
         let sandbox = sim.sandbox_behaviors();
         let show_cascade = !is_cave && !at_starter_cavern && water::near_waterfall(sim.player_pos);
@@ -8222,12 +8807,13 @@ impl OxideMstRenderer {
                     sun: sun_dir,
                     time: sim.time_s,
                     rainbow_mist: sandbox.waterfall_rainbow,
-                    shadow: (sandbox.waterfall_rainbow && sim.settings.shadows_enabled)
-                        .then_some(water::FallShadow {
+                    shadow: (sandbox.waterfall_rainbow && sim.settings.shadows_enabled).then_some(
+                        water::FallShadow {
                             view: &self.shadow_view,
                             sampler: &self.shadow_sampler,
                             view_proj: light_vp,
-                        }),
+                        },
+                    ),
                 },
             );
         }
@@ -8235,7 +8821,11 @@ impl OxideMstRenderer {
         let cam_fwd = (cam_focus - cam_eye).normalize_or(Vec3::NEG_Z);
         let cam_right = cam_fwd.cross(Vec3::Y).normalize_or(Vec3::X);
         let cam_up = cam_right.cross(cam_fwd).normalize_or(Vec3::Y);
-        if sim.phase == OxidePhase::Playing && sandbox.impact_spray_rainbow && !is_cave && !at_starter_cavern {
+        if sim.phase == OxidePhase::Playing
+            && sandbox.impact_spray_rainbow
+            && !is_cave
+            && !at_starter_cavern
+        {
             self.impact_spray_pass.draw(
                 device,
                 queue,
@@ -8249,7 +8839,11 @@ impl OxideMstRenderer {
                     sun: sun_dir,
                     sun_rgb,
                     sky_rgb,
-                    extent: wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
+                    extent: wgpu::Extent3d {
+                        width: self.width,
+                        height: self.height,
+                        depth_or_array_layers: 1,
+                    },
                     depth: &self.depth_view,
                     target: &self.hdr_view,
                     shadow: sim.settings.shadows_enabled.then_some(water::FallShadow {
@@ -8314,14 +8908,17 @@ impl OxideMstRenderer {
         });
         for (id, changes) in &full_out.textures_delta.set {
             for change in changes {
-                self.egui_renderer.update_texture(device, queue, *id, change);
+                self.egui_renderer
+                    .update_texture(device, queue, *id, change);
             }
         }
         let desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.width, self.height],
             pixels_per_point: full_out.pixels_per_point,
         };
-        let jobs = self.egui_ctx.tessellate(full_out.shapes, full_out.pixels_per_point);
+        let jobs = self
+            .egui_ctx
+            .tessellate(full_out.shapes, full_out.pixels_per_point);
         let extra = self
             .egui_renderer
             .update_buffers(device, queue, &mut encoder, &jobs, &desc);
@@ -8409,7 +9006,9 @@ impl OxideMstRenderer {
         anim_clips: &mut HashMap<OxideAnimClip, MountedMotion>,
     ) {
         let tint = match key {
-            SkinnedAssetKey::Island(_) | SkinnedAssetKey::Andreas => unreachable!("island rigs use generated motion"),
+            SkinnedAssetKey::Island(_) | SkinnedAssetKey::Andreas => {
+                unreachable!("island rigs use generated motion")
+            }
             SkinnedAssetKey::Body(CreatureArchetype::Quinn) => [0.46, 0.58, 0.66, 1.0],
             SkinnedAssetKey::Body(CreatureArchetype::Echo) => [0.76, 0.56, 0.36, 1.0],
             SkinnedAssetKey::EchoHair => [0.86, 0.70, 0.40, 1.0],
@@ -8451,7 +9050,8 @@ impl OxideMstRenderer {
             tint_meta: tint,
         };
         let ib = bytemuck::bytes_of(&inst);
-        self.skin_inst_staging[slot * self.skin_inst_stride..slot * self.skin_inst_stride + ib.len()]
+        self.skin_inst_staging
+            [slot * self.skin_inst_stride..slot * self.skin_inst_stride + ib.len()]
             .copy_from_slice(ib);
 
         self.bone_staging.resize((slot + 1) * self.bone_stride, 0);
@@ -8519,11 +9119,7 @@ impl OxideMstRenderer {
                     let phase = sim.time_s * 6.5 + k as f32 * 2.1;
                     let bob = (phase.sin() * 0.5 + 0.5) * 0.14;
                     let pos = base
-                        + Vec3::new(
-                            (phase * 0.7).cos() * 0.08,
-                            bob,
-                            (phase * 0.9).sin() * 0.08,
-                        );
+                        + Vec3::new((phase * 0.7).cos() * 0.08, bob, (phase * 0.9).sin() * 0.08);
                     push_icosahedron(
                         &mut self.dyn_verts,
                         pos,
@@ -8668,12 +9264,7 @@ fn oxide_panel_frame() -> egui::Frame {
         .inner_margin(egui::Margin::same(22))
 }
 
-fn paint_main_menu(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    sim: &mut OxideSim,
-    actions: &mut Vec<UiAction>,
-) {
+fn paint_main_menu(ui: &mut egui::Ui, rect: Rect, sim: &mut OxideSim, actions: &mut Vec<UiAction>) {
     let panel_rect = Rect::from_min_size(
         pos2(rect.left() + 56.0, rect.center().y - 220.0),
         vec2(380.0, 440.0),
@@ -8725,7 +9316,10 @@ fn paint_main_menu(
 
     if sim.lobby.open {
         let lobby_rect = Rect::from_min_size(
-            pos2((rect.left() + 464.0).min(rect.right() - 460.0), rect.center().y - 210.0),
+            pos2(
+                (rect.left() + 464.0).min(rect.right() - 460.0),
+                rect.center().y - 210.0,
+            ),
             vec2(450.0, 420.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(lobby_rect), |ui| {
@@ -8913,28 +9507,58 @@ fn paint_survival_hud(
     actions: &mut Vec<UiAction>,
 ) {
     if let Some(car) = sim.drive_view()
-        && (sim.driving() || sim.player_pos.distance_squared(Vec3::from_array(car.position)) < 15.0 * 15.0)
+        && (sim.driving()
+            || sim
+                .player_pos
+                .distance_squared(Vec3::from_array(car.position))
+                < 15.0 * 15.0)
     {
-        let car_rect = Rect::from_min_size(pos2(rect.left() + 16.0, rect.top() + 15.0), vec2(345.0, 98.0));
+        let car_rect = Rect::from_min_size(
+            pos2(rect.left() + 16.0, rect.top() + 15.0),
+            vec2(345.0, 98.0),
+        );
         ui.scope_builder(egui::UiBuilder::new().max_rect(car_rect), |ui| {
             oxide_panel_frame().show(ui, |ui| {
-                ui.label(egui::RichText::new(format!("Timber Camp 601    {:.0} km/h    Gear {}",
-                    car.speed_mps * 3.6, car.gear)).strong());
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Timber Camp 601    {:.0} km/h    Gear {}",
+                        car.speed_mps * 3.6,
+                        car.gear
+                    ))
+                    .strong(),
+                );
                 if sim.driving() {
                     ui.label("WASD Drive · Space Handbrake · Shift Crawl · V Camera");
-                    ui.label(format!("{}    Drift +{}    Banked {}    Best {}",
-                        if car.drift_tune { "RWD drift tune" } else if car.low_range { "Crawl" } else { "FWD road tune" },
-                        car.pending_score, car.banked_score, car.best_score));
+                    ui.label(format!(
+                        "{}    Drift +{}    Banked {}    Best {}",
+                        if car.drift_tune {
+                            "RWD drift tune"
+                        } else if car.low_range {
+                            "Crawl"
+                        } else {
+                            "FWD road tune"
+                        },
+                        car.pending_score,
+                        car.banked_score,
+                        car.best_score
+                    ));
                 } else if car.driver.is_some() {
                     ui.label("Driver seated");
                 }
                 ui.label("K Seat / Exit · U Recover · O Change Tune");
-                ui.label(if car.assisted { "Y Countersteer Assist On" } else { "Y Countersteer Assist Off" });
+                ui.label(if car.assisted {
+                    "Y Countersteer Assist On"
+                } else {
+                    "Y Countersteer Assist Off"
+                });
             });
         });
     }
     // Top-right zone & controls pill
-    let top_rect = Rect::from_min_size(pos2(rect.right() - 332.0, rect.top() + 14.0), vec2(316.0, 108.0));
+    let top_rect = Rect::from_min_size(
+        pos2(rect.right() - 332.0, rect.top() + 14.0),
+        vec2(316.0, 108.0),
+    );
     ui.scope_builder(egui::UiBuilder::new().max_rect(top_rect), |ui| {
         egui::Frame::NONE
             .fill(Color32::from_rgba_premultiplied(14, 18, 22, 236))
@@ -8949,7 +9573,11 @@ fn paint_survival_hud(
                             .color(Color32::from_rgb(240, 236, 224)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mode_lbl = if has_motion { "Skinned Rig" } else { "Capsule Rig" };
+                        let mode_lbl = if has_motion {
+                            "Skinned Rig"
+                        } else {
+                            "Capsule Rig"
+                        };
                         ui.label(
                             egui::RichText::new(mode_lbl)
                                 .font(FontId::proportional(11.0))
@@ -8968,7 +9596,11 @@ fn paint_survival_hud(
                         } else {
                             "Click: Lock Camera"
                         },
-                        if sim.first_person { "First person" } else { "Third person" },
+                        if sim.first_person {
+                            "First person"
+                        } else {
+                            "Third person"
+                        },
                     ))
                     .font(FontId::proportional(11.0))
                     .color(Color32::from_rgb(168, 178, 176)),
@@ -9012,9 +9644,14 @@ fn paint_survival_hud(
             && creature.pos.distance_squared(sim.player_pos) < 30.0 * 30.0
     }) {
         let width = (rect.width() - 36.0).min(410.0);
-        let health_rect = Rect::from_center_size(pos2(rect.center().x, rect.top() + 44.0), vec2(width, 57.0));
+        let health_rect =
+            Rect::from_center_size(pos2(rect.center().x, rect.top() + 44.0), vec2(width, 57.0));
         let painter = ui.painter();
-        painter.rect_filled(health_rect, 7.0, Color32::from_rgba_premultiplied(20, 22, 23, 235));
+        painter.rect_filled(
+            health_rect,
+            7.0,
+            Color32::from_rgba_premultiplied(20, 22, 23, 235),
+        );
         let title = if giant.hp > 0.0 {
             format!("Island Giant  ·  {:.0} / {:.0}", giant.hp, giant.max_hp)
         } else {
@@ -9024,9 +9661,13 @@ fn paint_survival_hud(
             health_rect.center_top() + vec2(0.0, 15.0),
             Align2::CENTER_CENTER,
             title,
-            FontId::proportional(16.0), Color32::from_rgb(244, 232, 211),
+            FontId::proportional(16.0),
+            Color32::from_rgb(244, 232, 211),
         );
-        let track = Rect::from_min_size(health_rect.left_bottom() + vec2(16.0, -23.0), vec2(width - 32.0, 10.0));
+        let track = Rect::from_min_size(
+            health_rect.left_bottom() + vec2(16.0, -23.0),
+            vec2(width - 32.0, 10.0),
+        );
         painter.rect_filled(track, 3.0, Color32::from_rgb(69, 51, 48));
         let mut fill = track;
         fill.max.x = track.min.x + track.width() * (giant.hp / giant.max_hp).clamp(0.0, 1.0);
@@ -9088,95 +9729,103 @@ fn paint_survival_hud(
             .stroke(Stroke::new(1.0, Color32::from_rgb(56, 76, 74)))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                match sim.active_slot() {
-                    ActiveHotbarSlot::Ranged(kind) => {
-                        let spec = kind.spec();
-                        let hosted = sim.hosted_combat.weapon.filter(|weapon| weapon.kind == kind);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(kind.label())
-                                    .font(FontId::proportional(13.5))
-                                    .color(Color32::from_rgb(242, 240, 232)),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let badge = if sim.arsenal.is_ads() { "ADS" } else { "HIP" };
-                                ui.label(
-                                    egui::RichText::new(badge)
-                                        .font(FontId::proportional(10.5))
-                                        .color(if sim.arsenal.is_ads() {
-                                            Color32::from_rgb(245, 210, 128)
-                                        } else {
-                                            Color32::from_rgb(92, 212, 162)
-                                        }),
-                                );
-                            });
-                        });
-                        if !sim.can_equip_ranged(kind) {
-                            ui.label("Find or craft this weapon to equip it");
-                            return;
-                        }
-                        if matches!(sim.survival, SurvivalPeer::Remote(_)) && hosted.is_none() {
-                            ui.label("Equipping");
-                            return;
-                        }
+            .show(ui, |ui| match sim.active_slot() {
+                ActiveHotbarSlot::Ranged(kind) => {
+                    let spec = kind.spec();
+                    let hosted = sim
+                        .hosted_combat
+                        .weapon
+                        .filter(|weapon| weapon.kind == kind);
+                    ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{} / {}  |  {} {}",
-                                hosted.map_or_else(|| sim.arsenal.active_mag(), |state| state.magazine),
-                                spec.mag_capacity,
-                                hosted.map_or_else(|| sim.arsenal.active_reserve(), |state| state.reserve),
-                                kind.ammo_kind().short_label(),
-                            ))
-                            .font(FontId::proportional(16.0))
-                            .color(Color32::from_rgb(92, 212, 162)),
-                        );
-                        if hosted.map_or_else(|| sim.arsenal.is_reloading(), |state| state.reloading) {
-                            let progress = hosted.map_or_else(|| sim.arsenal.reload_progress(), |state| state.reload_progress);
-                            let pct = (progress * 100.0).round();
-                            ui.label(
-                                egui::RichText::new(format!("Reloading... {pct:.0}%"))
-                                    .font(FontId::proportional(11.0))
-                                    .color(Color32::from_rgb(245, 210, 128)),
-                            );
-                        } else if kind == weapons::OxideWeaponKind::Bow && sim.arsenal.is_bow_drawing() {
-                            let charge = sim.arsenal.bow_draw_charge() * 100.0;
-                            let dmg = sim.arsenal.bow_preview_damage();
-                            ui.label(
-                                egui::RichText::new(format!("Bow Draw {charge:.0}%  ({dmg:.0} DMG)"))
-                                    .font(FontId::proportional(11.0))
-                                    .color(Color32::from_rgb(245, 210, 128)),
-                            );
-                        } else {
-                            ui.label(
-                                egui::RichText::new("[LMB] Fire  •  [RMB] ADS  •  [R] Reload")
-                                    .font(FontId::proportional(10.0))
-                                    .color(Color32::from_rgb(168, 178, 176)),
-                            );
-                        }
-                    }
-                    ActiveHotbarSlot::Tool(tool) => {
-                        ui.label(
-                            egui::RichText::new(tool.label())
-                                .font(FontId::proportional(14.0))
+                            egui::RichText::new(kind.label())
+                                .font(FontId::proportional(13.5))
                                 .color(Color32::from_rgb(242, 240, 232)),
                         );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let badge = if sim.arsenal.is_ads() { "ADS" } else { "HIP" };
+                            ui.label(
+                                egui::RichText::new(badge)
+                                    .font(FontId::proportional(10.5))
+                                    .color(if sim.arsenal.is_ads() {
+                                        Color32::from_rgb(245, 210, 128)
+                                    } else {
+                                        Color32::from_rgb(92, 212, 162)
+                                    }),
+                            );
+                        });
+                    });
+                    if !sim.can_equip_ranged(kind) {
+                        ui.label("Find or craft this weapon to equip it");
+                        return;
+                    }
+                    if matches!(sim.survival, SurvivalPeer::Remote(_)) && hosted.is_none() {
+                        ui.label("Equipping");
+                        return;
+                    }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} / {}  |  {} {}",
+                            hosted.map_or_else(|| sim.arsenal.active_mag(), |state| state.magazine),
+                            spec.mag_capacity,
+                            hosted.map_or_else(
+                                || sim.arsenal.active_reserve(),
+                                |state| state.reserve
+                            ),
+                            kind.ammo_kind().short_label(),
+                        ))
+                        .font(FontId::proportional(16.0))
+                        .color(Color32::from_rgb(92, 212, 162)),
+                    );
+                    if hosted.map_or_else(|| sim.arsenal.is_reloading(), |state| state.reloading) {
+                        let progress = hosted.map_or_else(
+                            || sim.arsenal.reload_progress(),
+                            |state| state.reload_progress,
+                        );
+                        let pct = (progress * 100.0).round();
                         ui.label(
-                            egui::RichText::new("[LMB] Strike / Gather")
+                            egui::RichText::new(format!("Reloading... {pct:.0}%"))
                                 .font(FontId::proportional(11.0))
-                                .color(Color32::from_rgb(168, 178, 176)),
+                                .color(Color32::from_rgb(245, 210, 128)),
                         );
+                    } else if kind == weapons::OxideWeaponKind::Bow && sim.arsenal.is_bow_drawing()
+                    {
+                        let charge = sim.arsenal.bow_draw_charge() * 100.0;
+                        let dmg = sim.arsenal.bow_preview_damage();
                         ui.label(
-                            egui::RichText::new("[RMB] Guard / Parry  •  [C/Alt] Dodge")
-                                .font(FontId::proportional(10.5))
-                                .color(Color32::from_rgb(92, 212, 162)),
+                            egui::RichText::new(format!("Bow Draw {charge:.0}%  ({dmg:.0} DMG)"))
+                                .font(FontId::proportional(11.0))
+                                .color(Color32::from_rgb(245, 210, 128)),
                         );
+                    } else {
                         ui.label(
-                            egui::RichText::new("[T] Target Lock  •  [6–9] Weapons")
+                            egui::RichText::new("[LMB] Fire  •  [RMB] ADS  •  [R] Reload")
                                 .font(FontId::proportional(10.0))
                                 .color(Color32::from_rgb(168, 178, 176)),
                         );
                     }
+                }
+                ActiveHotbarSlot::Tool(tool) => {
+                    ui.label(
+                        egui::RichText::new(tool.label())
+                            .font(FontId::proportional(14.0))
+                            .color(Color32::from_rgb(242, 240, 232)),
+                    );
+                    ui.label(
+                        egui::RichText::new("[LMB] Strike / Gather")
+                            .font(FontId::proportional(11.0))
+                            .color(Color32::from_rgb(168, 178, 176)),
+                    );
+                    ui.label(
+                        egui::RichText::new("[RMB] Guard / Parry  •  [C/Alt] Dodge")
+                            .font(FontId::proportional(10.5))
+                            .color(Color32::from_rgb(92, 212, 162)),
+                    );
+                    ui.label(
+                        egui::RichText::new("[T] Target Lock  •  [6–9] Weapons")
+                            .font(FontId::proportional(10.0))
+                            .color(Color32::from_rgb(168, 178, 176)),
+                    );
                 }
             });
     });
@@ -9241,20 +9890,44 @@ fn paint_survival_hud(
                 pos2(rect.center().x, rect.top() + 44.0),
                 vec2((rect.width() - 30.0).min(358.0), 48.0),
             );
-            painter.rect_filled(banner, 8.0, Color32::from_rgba_premultiplied(12, 24, 26, 235));
-            painter.rect_stroke(banner, 8.0, Stroke::new(1.0, Color32::from_rgb(92, 173, 143)), StrokeKind::Inside);
-            painter.text(banner.center_top() + vec2(0.0, 13.0), Align2::CENTER_CENTER,
+            painter.rect_filled(
+                banner,
+                8.0,
+                Color32::from_rgba_premultiplied(12, 24, 26, 235),
+            );
+            painter.rect_stroke(
+                banner,
+                8.0,
+                Stroke::new(1.0, Color32::from_rgb(92, 173, 143)),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                banner.center_top() + vec2(0.0, 13.0),
+                Align2::CENTER_CENTER,
                 format!("{} landed {}", catch.angler_name, catch.name),
-                FontId::proportional(16.0), Color32::from_rgb(242, 240, 232));
-            painter.text(banner.center_bottom() - vec2(0.0, 13.0), Align2::CENTER_CENTER,
+                FontId::proportional(16.0),
+                Color32::from_rgb(242, 240, 232),
+            );
+            painter.text(
+                banner.center_bottom() - vec2(0.0, 13.0),
+                Align2::CENTER_CENTER,
                 format!("{:?} quality  •  Tidewater Pier", catch.fish.quality),
-                FontId::proportional(11.0), Color32::from_rgb(148, 215, 188));
+                FontId::proportional(11.0),
+                Color32::from_rgb(148, 215, 188),
+            );
         }
         if let Some((idx, _)) = sim.nearest_interactable() {
             let node = &sim.nodes[idx];
             let txt = format!("[E] {} — {}", node.kind.action_verb(), node.label);
-            let p_rect = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 88.0), vec2(340.0, 28.0));
-            painter.rect_filled(p_rect, 6.0, Color32::from_rgba_premultiplied(14, 20, 24, 218));
+            let p_rect = Rect::from_center_size(
+                pos2(rect.center().x, rect.bottom() - 88.0),
+                vec2(340.0, 28.0),
+            );
+            painter.rect_filled(
+                p_rect,
+                6.0,
+                Color32::from_rgba_premultiplied(14, 20, 24, 218),
+            );
             painter.rect_stroke(
                 p_rect,
                 6.0,
@@ -9271,8 +9944,15 @@ fn paint_survival_hud(
         }
 
         if let Some((msg, _)) = &sim.toast {
-            let t_rect = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 124.0), vec2(360.0, 28.0));
-            painter.rect_filled(t_rect, 6.0, Color32::from_rgba_premultiplied(14, 18, 22, 232));
+            let t_rect = Rect::from_center_size(
+                pos2(rect.center().x, rect.bottom() - 124.0),
+                vec2(360.0, 28.0),
+            );
+            painter.rect_filled(
+                t_rect,
+                6.0,
+                Color32::from_rgba_premultiplied(14, 18, 22, 232),
+            );
             painter.text(
                 t_rect.center(),
                 Align2::CENTER_CENTER,
@@ -9285,7 +9965,9 @@ fn paint_survival_hud(
         if cursor_captured {
             let (radius, col) = if sim.active_ranged_weapon().is_some() {
                 let spread = (sim.arsenal.current_spread_rad() * 340.0).clamp(3.0, 22.0);
-                let c = if sim.combat.locked_target_id().is_some() || sim.arsenal.bow_draw_charge() >= 0.95 {
+                let c = if sim.combat.locked_target_id().is_some()
+                    || sim.arsenal.bow_draw_charge() >= 0.95
+                {
                     Color32::from_rgb(245, 210, 128)
                 } else {
                     Color32::from_rgba_premultiplied(245, 242, 232, 220)
@@ -9300,7 +9982,10 @@ fn paint_survival_hud(
 
     // Toggleable Crafting & Inventory panel (`Tab`)
     if sim.crafting_open {
-        let craft_rect = Rect::from_min_size(pos2(rect.left() + 20.0, rect.top() + 20.0), vec2(330.0, 380.0));
+        let craft_rect = Rect::from_min_size(
+            pos2(rect.left() + 20.0, rect.top() + 20.0),
+            vec2(330.0, 380.0),
+        );
         ui.scope_builder(egui::UiBuilder::new().max_rect(craft_rect), |ui| {
             oxide_panel_frame().show(ui, |ui| {
                 ui.set_width(284.0);
@@ -9333,7 +10018,11 @@ fn paint_survival_hud(
                 ui.separator();
                 let registry = systems::catalog();
                 for (ridx, &(row, station)) in systems::RECIPES.iter().enumerate() {
-                    let Some(recipe) = registry.recipe_by_row.get(row).and_then(|&id| registry.recipe(id)) else {
+                    let Some(recipe) = registry
+                        .recipe_by_row
+                        .get(row)
+                        .and_then(|&id| registry.recipe(id))
+                    else {
                         continue;
                     };
                     let ready = sim.can_craft(ridx);
@@ -9344,9 +10033,20 @@ fn paint_survival_hud(
                         &systems::item_quantities(registry, &recipe.outputs),
                     );
                     ui.horizontal(|ui| {
-                        if let Some(def) = recipe.outputs.first().and_then(|output| registry.item(output.item)) {
-                            foreplay_player::oxide_mst::item_icons::for_item(Some(def), &def.row_name)
-                                .ui(ui, 23.0, Color32::from_rgb(216, 224, 207));
+                        if let Some(def) = recipe
+                            .outputs
+                            .first()
+                            .and_then(|output| registry.item(output.item))
+                        {
+                            foreplay_player::oxide_mst::item_icons::for_item(
+                                Some(def),
+                                &def.row_name,
+                            )
+                            .ui(
+                                ui,
+                                23.0,
+                                Color32::from_rgb(216, 224, 207),
+                            );
                         }
                         ui.vertical(|ui| {
                             ui.label(
@@ -9361,10 +10061,7 @@ fn paint_survival_hud(
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(ready, egui::Button::new("Craft"))
-                                .clicked()
-                            {
+                            if ui.add_enabled(ready, egui::Button::new("Craft")).clicked() {
                                 actions.push(UiAction::Craft(ridx));
                             }
                         });
@@ -9377,13 +10074,21 @@ fn paint_survival_hud(
 
     // 6x6 Jigsaw Spatial Backpack (`I`)
     if sim.jigsaw_open {
-        let bag_x = if sim.crafting_open { rect.left() + 364.0 } else { rect.left() + 20.0 };
+        let bag_x = if sim.crafting_open {
+            rect.left() + 364.0
+        } else {
+            rect.left() + 20.0
+        };
         let bag_rect = Rect::from_min_size(pos2(bag_x, rect.top() + 20.0), vec2(300.0, 340.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(bag_rect), |ui| {
             let response = sim.jigsaw.ui(ui, 40.0, systems::catalog());
             if response.changed {
-                let layout = sim.jigsaw.items.iter()
-                    .map(|item| activity::BagCell(item.uid, item.x, item.y, item.rotated)).collect();
+                let layout = sim
+                    .jigsaw
+                    .items
+                    .iter()
+                    .map(|item| activity::BagCell(item.uid, item.x, item.y, item.rotated))
+                    .collect();
                 actions.push(UiAction::ArrangeBackpack(layout));
             }
         });
@@ -9395,16 +10100,21 @@ fn paint_survival_hud(
             actions.push(UiAction::PlaceStructure(cat));
         }
         if let Some(piece) = sim.aimed_structure() {
-            let maintenance = Rect::from_center_size(rect.center() + vec2(0.0, 184.0), vec2(324.0, 54.0));
+            let maintenance =
+                Rect::from_center_size(rect.center() + vec2(0.0, 184.0), vec2(324.0, 54.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(maintenance), |ui| {
                 oxide_panel_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(piece.category.label());
                         if ui.button("Repair").clicked() {
-                            actions.push(UiAction::MaintainStructure(activity::BuildMaintenance::Repair(piece.id)));
+                            actions.push(UiAction::MaintainStructure(
+                                activity::BuildMaintenance::Repair(piece.id),
+                            ));
                         }
                         if ui.button("Dismantle").clicked() {
-                            actions.push(UiAction::MaintainStructure(activity::BuildMaintenance::Demolish(piece.id)));
+                            actions.push(UiAction::MaintainStructure(
+                                activity::BuildMaintenance::Demolish(piece.id),
+                            ));
                         }
                     });
                 });
@@ -9459,10 +10169,14 @@ fn menu_button(ui: &mut egui::Ui, text: &str, primary: bool) -> egui::Response {
     };
     ui.add_sized(
         vec2(328.0, 44.0),
-        egui::Button::new(egui::RichText::new(text).font(FontId::proportional(17.0)).color(fg))
-            .fill(fill)
-            .stroke(Stroke::new(1.0, Color32::from_rgb(82, 118, 108)))
-            .corner_radius(CornerRadius::same(7)),
+        egui::Button::new(
+            egui::RichText::new(text)
+                .font(FontId::proportional(17.0))
+                .color(fg),
+        )
+        .fill(fill)
+        .stroke(Stroke::new(1.0, Color32::from_rgb(82, 118, 108)))
+        .corner_radius(CornerRadius::same(7)),
     )
 }
 
@@ -9498,7 +10212,11 @@ fn stage_campfire_fx(out: &mut Vec<DynColorVertex>, map: &MstMapJson, time_s: f3
             push_icosahedron(
                 out,
                 pos,
-                Vec3::new(0.16 - k as f32 * 0.03, 0.26 - k as f32 * 0.04, 0.16 - k as f32 * 0.03),
+                Vec3::new(
+                    0.16 - k as f32 * 0.03,
+                    0.26 - k as f32 * 0.04,
+                    0.16 - k as f32 * 0.03,
+                ),
                 [1.0, 0.45 + k as f32 * 0.15, 0.10],
                 0.9,
                 0.0,
@@ -9522,9 +10240,21 @@ fn stage_water_geometry(out: &mut Vec<DynColorVertex>, map: &MstMapJson, is_cave
         );
     } else {
         // Full island surrounding ocean & inland lake surface at `water_level_y`
-        push_water_quad(out, Vec3::new(2.0, y, -2.0), 340.0, 340.0, [0.04, 0.22, 0.30]);
+        push_water_quad(
+            out,
+            Vec3::new(2.0, y, -2.0),
+            340.0,
+            340.0,
+            [0.04, 0.22, 0.30],
+        );
         // Cave grotto water pool
-        push_water_quad(out, Vec3::new(-87.1, -2.25, 214.0), 16.0, 12.0, [0.05, 0.18, 0.24]);
+        push_water_quad(
+            out,
+            Vec3::new(-87.1, -2.25, 214.0),
+            16.0,
+            12.0,
+            [0.05, 0.18, 0.24],
+        );
     }
 }
 
@@ -9640,7 +10370,8 @@ fn stage_creature_capsule(out: &mut Vec<DynColorVertex>, c: &CreatureActor) {
         0.0,
         1.0,
     );
-    let head_off = Quat::from_rotation_y(c.yaw) * Vec3::new(0.0, height_y + 0.42, -body_scale.z * 0.7);
+    let head_off =
+        Quat::from_rotation_y(c.yaw) * Vec3::new(0.0, height_y + 0.42, -body_scale.z * 0.7);
     push_icosahedron(
         out,
         c.pos + head_off,
@@ -9668,15 +10399,40 @@ fn push_icosahedron(
 ) {
     const T: f32 = 1.618_034;
     let raw_v: [[f32; 3]; 12] = [
-        [-1.0, T, 0.0], [1.0, T, 0.0], [-1.0, -T, 0.0], [1.0, -T, 0.0],
-        [0.0, -1.0, T], [0.0, 1.0, T], [0.0, -1.0, -T], [0.0, 1.0, -T],
-        [T, 0.0, -1.0], [T, 0.0, 1.0], [-T, 0.0, -1.0], [-T, 0.0, 1.0],
+        [-1.0, T, 0.0],
+        [1.0, T, 0.0],
+        [-1.0, -T, 0.0],
+        [1.0, -T, 0.0],
+        [0.0, -1.0, T],
+        [0.0, 1.0, T],
+        [0.0, -1.0, -T],
+        [0.0, 1.0, -T],
+        [T, 0.0, -1.0],
+        [T, 0.0, 1.0],
+        [-T, 0.0, -1.0],
+        [-T, 0.0, 1.0],
     ];
     const FACES: [[usize; 3]; 20] = [
-        [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
-        [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
-        [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
-        [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
     ];
     let norm = |p: [f32; 3]| Vec3::from_array(p).normalize();
     for f in FACES {
@@ -9744,7 +10500,12 @@ fn mat4_orthographic_rh(left: f32, right: f32, bottom: f32, top: f32, near: f32,
         Vec4::new(2.0 / rml, 0.0, 0.0, 0.0),
         Vec4::new(0.0, 2.0 / tmb, 0.0, 0.0),
         Vec4::new(0.0, 0.0, 1.0 / nmf, 0.0),
-        Vec4::new(-(right + left) / rml, -(top + bottom) / tmb, near / nmf, 1.0),
+        Vec4::new(
+            -(right + left) / rml,
+            -(top + bottom) / tmb,
+            near / nmf,
+            1.0,
+        ),
     )
 }
 
@@ -9817,7 +10578,12 @@ fn create_hdr_depth(
     device: &wgpu::Device,
     w: u32,
     h: u32,
-) -> (wgpu::Texture, wgpu::TextureView, wgpu::Texture, wgpu::TextureView) {
+) -> (
+    wgpu::Texture,
+    wgpu::TextureView,
+    wgpu::Texture,
+    wgpu::TextureView,
+) {
     let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Oxide HDR Color"),
         size: wgpu::Extent3d {
@@ -9920,7 +10686,11 @@ fn compute_tangents(
             let n = Vec3::from_array(normals[i]).normalize_or(Vec3::Y);
             let t = tan1[i] - n * n.dot(tan1[i]);
             if let Some(tn) = t.try_normalize() {
-                let sign = if n.cross(tn).dot(tan2[i]) < 0.0 { -1.0 } else { 1.0 };
+                let sign = if n.cross(tn).dot(tan2[i]) < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
                 [tn.x, tn.y, tn.z, sign]
             } else {
                 let up = if n.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
@@ -9931,11 +10701,7 @@ fn compute_tangents(
         .collect()
 }
 
-fn upload_fpm_to_gpu(
-    device: &wgpu::Device,
-    mesh: &ParsedFpmMesh,
-    mesh_id: u32,
-) -> StaticMeshGpu {
+fn upload_fpm_to_gpu(device: &wgpu::Device, mesh: &ParsedFpmMesh, mesh_id: u32) -> StaticMeshGpu {
     let clustered = if [scene_art::replacement_id(2), rock::CAVE_DETAIL_ID].contains(&mesh_id) {
         // The dense original cave replacements can reorder whole triangles within
         // a section. Keep material boundaries, winding and authored collision data.
@@ -10327,7 +11093,15 @@ fn sample_layered_local_trs(
     remap_cache: &mut HashMap<(SkinnedAssetKey, OxideAnimClip), Vec<Option<(usize, JointTrs)>>>,
     out_local: &mut [JointTrs],
 ) -> bool {
-    if !sample_clip_local_trs(key, skeleton, clip_id, anim_clips, remap_cache, time_s, out_local) {
+    if !sample_clip_local_trs(
+        key,
+        skeleton,
+        clip_id,
+        anim_clips,
+        remap_cache,
+        time_s,
+        out_local,
+    ) {
         return false;
     }
     if let Some((loco_cid, loco_t)) = lower_locomotion {
@@ -10578,10 +11352,10 @@ fn apply_terrain_foot_ik(
         Vec3::new((hx0 - hx1) / (2.0 * eps), 1.0, (hz0 - hz1) / (2.0 * eps)).normalize_or(Vec3::Y)
     };
 
-    let normal_l_local =
-        (inv_model_rot * sample_normal(foot_l_world.x, foot_l_world.z, ground_l)).normalize_or(Vec3::Y);
-    let normal_r_local =
-        (inv_model_rot * sample_normal(foot_r_world.x, foot_r_world.z, ground_r)).normalize_or(Vec3::Y);
+    let normal_l_local = (inv_model_rot * sample_normal(foot_l_world.x, foot_l_world.z, ground_l))
+        .normalize_or(Vec3::Y);
+    let normal_r_local = (inv_model_rot * sample_normal(foot_r_world.x, foot_r_world.z, ground_r))
+        .normalize_or(Vec3::Y);
 
     if offset_l.abs() < 1e-4
         && offset_r.abs() < 1e-4
@@ -10715,7 +11489,9 @@ fn evaluate_clip_palette(
                     (
                         cache.last_clip.unwrap_or(cid),
                         cache.last_time_s + dt,
-                        cache.last_lower.map(|lc| (lc, cache.last_lower_time_s + dt)),
+                        cache
+                            .last_lower
+                            .map(|lc| (lc, cache.last_lower_time_s + dt)),
                     )
                 };
                 if let Some((out_pose, out_vel)) = sample_layered_pose_and_vel(
@@ -10730,8 +11506,9 @@ fn evaluate_clip_palette(
                 ) {
                     if cache.inertializer.is_active() {
                         let _ = cache.inertializer.advance_and_apply(dt, &out_pose);
-                        let (eff_pose, eff_vel) =
-                            cache.inertializer.current_effective_state(&out_pose, &out_vel);
+                        let (eff_pose, eff_vel) = cache
+                            .inertializer
+                            .current_effective_state(&out_pose, &out_vel);
                         cache.inertializer.trigger_transition(
                             &eff_pose,
                             &eff_vel,
@@ -10836,14 +11613,34 @@ fn upload_terrain_gpu(
     });
 
     let paths: [Option<(&str, bool)>; 8] = [
-        lmats.forest_albedo.as_ref().map(|e| (e.file.as_str(), true)),
+        lmats
+            .forest_albedo
+            .as_ref()
+            .map(|e| (e.file.as_str(), true)),
         lmats.cliff_albedo.as_ref().map(|e| (e.file.as_str(), true)),
-        lmats.sand_albedo.as_ref().filter(|_| is_cave).map(|e| (e.file.as_str(), true)),
+        lmats
+            .sand_albedo
+            .as_ref()
+            .filter(|_| is_cave)
+            .map(|e| (e.file.as_str(), true)),
         lmats.snow_albedo.as_ref().map(|e| (e.file.as_str(), true)),
-        lmats.forest_normal.as_ref().map(|e| (e.file.as_str(), false)),
-        lmats.cliff_normal.as_ref().map(|e| (e.file.as_str(), false)),
-        lmats.sand_normal.as_ref().filter(|_| is_cave).map(|e| (e.file.as_str(), false)),
-        lmats.macro_variation.as_ref().map(|e| (e.file.as_str(), true)),
+        lmats
+            .forest_normal
+            .as_ref()
+            .map(|e| (e.file.as_str(), false)),
+        lmats
+            .cliff_normal
+            .as_ref()
+            .map(|e| (e.file.as_str(), false)),
+        lmats
+            .sand_normal
+            .as_ref()
+            .filter(|_| is_cave)
+            .map(|e| (e.file.as_str(), false)),
+        lmats
+            .macro_variation
+            .as_ref()
+            .map(|e| (e.file.as_str(), true)),
     ];
     let jobs: Vec<(String, bool)> = paths
         .iter()
@@ -10852,7 +11649,10 @@ fn upload_terrain_gpu(
         .map(|&(p, srgb)| (p.to_owned(), srgb))
         .collect();
     let decoded = parallel_decode_pngs(scene_dir, &jobs);
-    let get_tex = |opt: Option<(&str, bool)>, fb: &Arc<GpuTex>, cache: &mut HashMap<String, Arc<GpuTex>>| -> Arc<GpuTex> {
+    let get_tex = |opt: Option<(&str, bool)>,
+                   fb: &Arc<GpuTex>,
+                   cache: &mut HashMap<String, Arc<GpuTex>>|
+     -> Arc<GpuTex> {
         if let Some((p, srgb)) = opt {
             let fmt = if srgb {
                 wgpu::TextureFormat::Rgba8UnormSrgb
@@ -10872,22 +11672,39 @@ fn upload_terrain_gpu(
     let forest_nrm = get_tex(paths[4], flat_normal_tex, tex_cache);
     let cliff_nrm = get_tex(paths[5], flat_normal_tex, tex_cache);
     let (sand_alb, sand_nrm) = if is_cave {
-        (get_tex(paths[2], white_tex, tex_cache), get_tex(paths[6], flat_normal_tex, tex_cache))
+        (
+            get_tex(paths[2], white_tex, tex_cache),
+            get_tex(paths[6], flat_normal_tex, tex_cache),
+        )
     } else {
         let albedo_key = tex_key("generated/oxide/sand/albedo", true);
         let normal_key = tex_key("generated/oxide/sand/normal", false);
-        if let (Some(albedo), Some(normal)) = (tex_cache.get(&albedo_key), tex_cache.get(&normal_key)) {
+        if let (Some(albedo), Some(normal)) =
+            (tex_cache.get(&albedo_key), tex_cache.get(&normal_key))
+        {
             (Arc::clone(albedo), Arc::clone(normal))
         } else {
             let (albedo, normal) = shoreline::sand_maps();
             let side = shoreline::SAND_SIDE;
             let diffuse = Arc::new(upload_rgba8_mipmapped(
-                device, queue, "Oxide mineral sand albedo", side, side, &albedo,
-                wgpu::TextureFormat::Rgba8UnormSrgb, true,
+                device,
+                queue,
+                "Oxide mineral sand albedo",
+                side,
+                side,
+                &albedo,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                true,
             ));
             let normal = Arc::new(upload_rgba8_mipmapped(
-                device, queue, "Oxide mineral sand normal", side, side, &normal,
-                wgpu::TextureFormat::Rgba8Unorm, false,
+                device,
+                queue,
+                "Oxide mineral sand normal",
+                side,
+                side,
+                &normal,
+                wgpu::TextureFormat::Rgba8Unorm,
+                false,
             ));
             tex_cache.insert(albedo_key, Arc::clone(&diffuse));
             tex_cache.insert(normal_key, Arc::clone(&normal));
@@ -10896,7 +11713,15 @@ fn upload_terrain_gpu(
     };
     let macro_tex = get_tex(paths[7], white_tex, tex_cache);
     let trail = if is_cave {
-        [white_tex, flat_normal_tex, white_tex, flat_normal_tex, white_tex, flat_normal_tex].map(Arc::clone)
+        [
+            white_tex,
+            flat_normal_tex,
+            white_tex,
+            flat_normal_tex,
+            white_tex,
+            flat_normal_tex,
+        ]
+        .map(Arc::clone)
     } else {
         let [forest, forest_normal, mud, mud_normal] = threadline_art::ground_maps();
         let [road, road_normal] = threadline_art::road_maps();
@@ -10909,18 +11734,20 @@ fn upload_terrain_gpu(
                 wgpu::TextureFormat::Rgba8Unorm
             };
             Arc::new(upload_rgba8_mipmapped(
-                device, queue, "Oxide Matsynth ground PBR", *w, *h, data, format, true,
+                device,
+                queue,
+                "Oxide Matsynth ground PBR",
+                *w,
+                *h,
+                data,
+                format,
+                true,
             ))
         })
     };
 
     let tu = TerrainUniforms {
-        params: [
-            water_level_y,
-            42.0,
-            if is_cave { 1.0 } else { 0.0 },
-            0.35,
-        ],
+        params: [water_level_y, 42.0, if is_cave { 1.0 } else { 0.0 }, 0.35],
         bank_film_grid: [0.0; 4],
         road: [
             mrsdaisy_road::STYLE.wheel_offset_m,
@@ -10953,23 +11780,74 @@ fn upload_terrain_gpu(
         label: Some("Oxide Terrain BG"),
         layout,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&forest_alb.view) },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&cliff_alb.view) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&sand_alb.view) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&snow_alb.view) },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&forest_nrm.view) },
-            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&cliff_nrm.view) },
-            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&sand_nrm.view) },
-            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&macro_tex.view) },
-            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(sampler) },
-            wgpu::BindGroupEntry { binding: 9, resource: u_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&trail[0].view) },
-            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&trail[1].view) },
-            wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&trail[2].view) },
-            wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&trail[3].view) },
-            wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(&bank_film_view) },
-            wgpu::BindGroupEntry { binding: 15, resource: wgpu::BindingResource::TextureView(&trail[4].view) },
-            wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(&trail[5].view) },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&forest_alb.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&cliff_alb.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&sand_alb.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&snow_alb.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&forest_nrm.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&cliff_nrm.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&sand_nrm.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(&macro_tex.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: u_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(&trail[0].view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(&trail[1].view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 12,
+                resource: wgpu::BindingResource::TextureView(&trail[2].view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(&trail[3].view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: wgpu::BindingResource::TextureView(&bank_film_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: wgpu::BindingResource::TextureView(&trail[4].view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 16,
+                resource: wgpu::BindingResource::TextureView(&trail[5].view),
+            },
         ],
     });
     TerrainGpu {
@@ -11053,10 +11931,13 @@ fn downsample_rgba8_2x(w: u32, h: u32, src: &[u8], is_srgb: bool) -> (u32, u32, 
             let di = ((y * nw + x) * 4) as usize;
             if is_srgb {
                 for c in 0..3 {
-                    let sum: u32 = idx.iter().map(|&i| {
-                        let v = u32::from(src[i + c]);
-                        v * v
-                    }).sum();
+                    let sum: u32 = idx
+                        .iter()
+                        .map(|&i| {
+                            let v = u32::from(src[i + c]);
+                            v * v
+                        })
+                        .sum();
                     dst[di + c] = (((sum / 4) as f32).sqrt().round() as u32).min(255) as u8;
                 }
                 let a: u32 = idx.iter().map(|&i| u32::from(src[i + 3])).sum();
@@ -11369,7 +12250,11 @@ fn build_gpu_material(
         mat_name,
         &albedo_tex.as_ref().unwrap_or(white_tex).view,
         &normal_tex.as_ref().unwrap_or(flat_normal_tex).view,
-        &orm_tex.as_ref().or(fallback_orm.as_ref()).unwrap_or(default_orm_tex).view,
+        &orm_tex
+            .as_ref()
+            .or(fallback_orm.as_ref())
+            .unwrap_or(default_orm_tex)
+            .view,
         &em_tex.as_ref().unwrap_or(black_tex).view,
         MaterialUniforms {
             base_color,
@@ -11402,12 +12287,30 @@ fn create_gpu_material(
         label: Some(label),
         layout,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(albedo) },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(normal) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(orm) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(emissive) },
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
-            wgpu::BindGroupEntry { binding: 5, resource: ubuf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(albedo),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(normal),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(orm),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(emissive),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: ubuf.as_entire_binding(),
+            },
         ],
     }));
     GpuMaterial { bg, two_sided }
@@ -11454,7 +12357,9 @@ impl OxideMstView {
         name: String,
         profile_path: Option<&Path>,
     ) -> Result<(), String> {
-        let profile = profile_path.map(network::TravelerKey::from_file).transpose()?;
+        let profile = profile_path
+            .map(network::TravelerKey::from_file)
+            .transpose()?;
         self.sim.lobby.player_name = name.clone();
         let client = network::Client::connect_as(address, name, profile.map(|key| (key, false)))?;
         self.sim.lobby.begin_join(address.to_string());
@@ -11531,7 +12436,8 @@ impl OxideMstView {
         self.cursor_captured = false;
         self.input = InputState::default();
         self.sim.combat.end_block();
-        self.sim.handle_fishing_action(combat_ui::FishingAction::Reeling(false), None);
+        self.sim
+            .handle_fishing_action(combat_ui::FishingAction::Reeling(false), None);
         self.ui_events.push(egui::Event::PointerGone);
     }
 
@@ -11546,7 +12452,9 @@ impl OxideMstView {
             return;
         }
         gamepads.begin_frame_and_poll(input);
-        let request = gamepads.active_force_feedback_pad().and_then(|pad| self.sim.controller_tire_rumble(pad));
+        let request = gamepads
+            .active_force_feedback_pad()
+            .and_then(|pad| self.sim.controller_tire_rumble(pad));
         gamepads.update_active_rumble(request, Instant::now());
     }
 
@@ -11558,7 +12466,10 @@ impl OxideMstView {
     }
 
     pub(crate) fn cursor(&mut self, xy: [f32; 2]) {
-        let pos = pos2(xy[0] / self.last_scale.max(0.1), xy[1] / self.last_scale.max(0.1));
+        let pos = pos2(
+            xy[0] / self.last_scale.max(0.1),
+            xy[1] / self.last_scale.max(0.1),
+        );
         self.cursor_pos = Some(pos);
         self.ui_events.push(egui::Event::PointerMoved(pos));
     }
@@ -11702,8 +12613,11 @@ impl OxideMstView {
                 }
             }
             KeyCode::Space => {
-                if self.sim.fishing.open && self.sim.fishing.phase == combat_ui::FishingPhase::Reeling {
-                    self.sim.handle_fishing_action(combat_ui::FishingAction::Reeling(pressed), None);
+                if self.sim.fishing.open
+                    && self.sim.fishing.phase == combat_ui::FishingPhase::Reeling
+                {
+                    self.sim
+                        .handle_fishing_action(combat_ui::FishingAction::Reeling(pressed), None);
                     self.sim.fishing.reeling = pressed;
                 } else if pressed && !repeat {
                     if self.sim.phase == OxidePhase::MainMenu && !self.sim.lobby.open {
@@ -11744,10 +12658,18 @@ impl OxideMstView {
                 }
             }
             KeyCode::KeyE if pressed && !repeat => self.input.interact_just = true,
-            KeyCode::KeyK if pressed && !repeat => self.input.drive_action = Some(mrsdaisy_car::Command::Seat),
-            KeyCode::KeyU if pressed && !repeat => self.input.drive_action = Some(mrsdaisy_car::Command::Reset),
-            KeyCode::KeyO if pressed && !repeat => self.input.drive_action = Some(mrsdaisy_car::Command::DriftTune),
-            KeyCode::KeyY if pressed && !repeat => self.input.drive_action = Some(mrsdaisy_car::Command::Assist),
+            KeyCode::KeyK if pressed && !repeat => {
+                self.input.drive_action = Some(mrsdaisy_car::Command::Seat)
+            }
+            KeyCode::KeyU if pressed && !repeat => {
+                self.input.drive_action = Some(mrsdaisy_car::Command::Reset)
+            }
+            KeyCode::KeyO if pressed && !repeat => {
+                self.input.drive_action = Some(mrsdaisy_car::Command::DriftTune)
+            }
+            KeyCode::KeyY if pressed && !repeat => {
+                self.input.drive_action = Some(mrsdaisy_car::Command::Assist)
+            }
             KeyCode::Tab if pressed && !repeat => {
                 if self.sim.phase == OxidePhase::Playing {
                     self.sim.crafting_open = !self.sim.crafting_open;
@@ -11915,7 +12837,10 @@ impl OxideMstView {
         pixels_per_point: f32,
     ) -> Result<(), String> {
         let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f32().clamp(0.001, 0.05);
+        let dt = now
+            .duration_since(self.last_tick)
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
         self.last_tick = now;
         self.last_scale = pixels_per_point.clamp(0.5, 4.0);
 
@@ -12042,7 +12967,10 @@ impl OxideMstView {
     }
 
     fn begin_lobby_join(&mut self, address: SocketAddr, name: String) -> Result<(), String> {
-        let profile = self.lan_profiles.get(&(address, name.trim().to_owned())).cloned();
+        let profile = self
+            .lan_profiles
+            .get(&(address, name.trim().to_owned()))
+            .cloned();
         let client = network::Client::connect_as(address, name, profile)?;
         self.pending_lan = Some(client);
         self.sim.lobby.begin_join(address.to_string());
@@ -12050,7 +12978,9 @@ impl OxideMstView {
     }
 
     fn pump_lobby_join(&mut self) {
-        let Some(client) = self.pending_lan.as_mut() else { return };
+        let Some(client) = self.pending_lan.as_mut() else {
+            return;
+        };
         if let Err(error) = client.pump() {
             self.pending_lan = None;
             self.lan_host = None;
@@ -12067,21 +12997,32 @@ impl OxideMstView {
     }
 
     fn refresh_lobby_connection(&mut self) {
-        let SurvivalPeer::Remote(client) = &self.sim.survival else { return };
+        let SurvivalPeer::Remote(client) = &self.sim.survival else {
+            return;
+        };
         if let Some(error) = client.connection_error() {
             let error = error.to_owned();
             self.leave_lan(error);
             self.sim.lobby.open = true;
-        } else if (self.sim.lobby.open || matches!(self.sim.lobby.connection, combat_ui::LobbyConnection::Joining(_)))
+        } else if (self.sim.lobby.open
+            || matches!(
+                self.sim.lobby.connection,
+                combat_ui::LobbyConnection::Joining(_)
+            ))
             && let Some(session) = client.session().cloned()
         {
-            self.sim.lobby.show_admitted_session(session.name, session.max_players, session.callsigns);
+            self.sim.lobby.show_admitted_session(
+                session.name,
+                session.max_players,
+                session.callsigns,
+            );
         }
     }
 
     fn leave_lan(&mut self, message: String) {
         if let SurvivalPeer::Remote(client) = &self.sim.survival {
-            self.lan_profiles.insert(client.endpoint(), client.profile());
+            self.lan_profiles
+                .insert(client.endpoint(), client.profile());
         }
         self.pending_lan = None;
         self.lan_host = None;
@@ -12090,14 +13031,21 @@ impl OxideMstView {
             && let Ok(mut host) = systems::SurvivalHost::new()
             && let Ok(player) = host.connect(&self.sim.lobby.player_name)
         {
-            self.sim.survival = SurvivalPeer::Local { host: Box::new(host), player };
+            self.sim.survival = SurvivalPeer::Local {
+                host: Box::new(host),
+                player,
+            };
             self.transition_to_island();
         }
     }
 
     fn handle_lobby_action(&mut self, action: combat_ui::LobbyAction) {
         match action {
-            combat_ui::LobbyAction::HostSession { session_name, bind_addr, max_players } => {
+            combat_ui::LobbyAction::HostSession {
+                session_name,
+                bind_addr,
+                max_players,
+            } => {
                 let Ok(addr) = bind_addr.trim().parse::<SocketAddr>() else {
                     self.sim.lobby.status_message = "Enter a valid listen IP and port".to_owned();
                     return;
@@ -12113,8 +13061,14 @@ impl OxideMstView {
                     self.sim.lobby.status_message = "Island collision is unavailable".to_owned();
                     return;
                 };
-                let result = network::Host::bind_session(addr, &island_nodes, collider, &session_name, max_players)
-                    .and_then(|host| host.address().map(|bound_addr| (host, bound_addr)));
+                let result = network::Host::bind_session(
+                    addr,
+                    &island_nodes,
+                    collider,
+                    &session_name,
+                    max_players,
+                )
+                .and_then(|host| host.address().map(|bound_addr| (host, bound_addr)));
                 match result {
                     Ok((host, bound_addr)) => {
                         let local_connect = match bound_addr.ip() {
@@ -12126,18 +13080,28 @@ impl OxideMstView {
                             }
                             _ => bound_addr,
                         };
-                        match self.begin_lobby_join(local_connect, self.sim.lobby.player_name.clone()) {
+                        match self
+                            .begin_lobby_join(local_connect, self.sim.lobby.player_name.clone())
+                        {
                             Ok(()) => {
                                 self.sim.lobby.active_host_addr = Some(bound_addr.to_string());
                                 self.lan_host = Some(host);
                             }
-                            Err(error) => self.sim.lobby.status_message = format!("Host connect failed. {error}"),
+                            Err(error) => {
+                                self.sim.lobby.status_message =
+                                    format!("Host connect failed. {error}")
+                            }
                         }
                     }
-                    Err(error) => self.sim.lobby.status_message = format!("Host bind failed. {error}"),
+                    Err(error) => {
+                        self.sim.lobby.status_message = format!("Host bind failed. {error}")
+                    }
                 }
             }
-            combat_ui::LobbyAction::DirectJoin { address, player_name } => {
+            combat_ui::LobbyAction::DirectJoin {
+                address,
+                player_name,
+            } => {
                 let Ok(addr) = address.trim().parse::<SocketAddr>() else {
                     self.sim.lobby.status_message = "Enter a valid host IP and port".to_owned();
                     return;
@@ -12147,7 +13111,10 @@ impl OxideMstView {
                 }
             }
             combat_ui::LobbyAction::Disconnect => {
-                let message = if matches!(self.sim.lobby.connection, combat_ui::LobbyConnection::Joining(_)) {
+                let message = if matches!(
+                    self.sim.lobby.connection,
+                    combat_ui::LobbyConnection::Joining(_)
+                ) {
                     "Join canceled"
                 } else {
                     "Disconnected"
@@ -12393,7 +13360,12 @@ mod tests {
                 None,
             );
             let mut max_delta = 0.0_f32;
-            for (bi, mat) in pal.mats.iter().take(sk.names.len().min(MAX_BONES)).enumerate() {
+            for (bi, mat) in pal
+                .mats
+                .iter()
+                .take(sk.names.len().min(MAX_BONES))
+                .enumerate()
+            {
                 let m = Mat4::from_cols_array_2d(mat);
                 assert!(m.is_finite(), "bone {bi} non-finite for {cid:?}");
                 max_delta = max_delta.max(
@@ -12437,11 +13409,23 @@ mod tests {
             OxideAnimClip::BowDraw,
             OxideAnimClip::HitReact,
         ] {
-            assert_anim(SkinnedAssetKey::Body(CreatureArchetype::Quinn), quinn_sk, cid);
+            assert_anim(
+                SkinnedAssetKey::Body(CreatureArchetype::Quinn),
+                quinn_sk,
+                cid,
+            );
         }
         assert_anim(SkinnedAssetKey::EchoHair, hair_sk, OxideAnimClip::EchoRun);
-        assert_anim(SkinnedAssetKey::Body(CreatureArchetype::RedDeer), deer_sk, OxideAnimClip::DeerGrazing);
-        assert_anim(SkinnedAssetKey::Body(CreatureArchetype::Teuthisan), teuth_sk, OxideAnimClip::TeuthisanIdle);
+        assert_anim(
+            SkinnedAssetKey::Body(CreatureArchetype::RedDeer),
+            deer_sk,
+            OxideAnimClip::DeerGrazing,
+        );
+        assert_anim(
+            SkinnedAssetKey::Body(CreatureArchetype::Teuthisan),
+            teuth_sk,
+            OxideAnimClip::TeuthisanIdle,
+        );
 
         // Verify crossfade blending smoothly interpolates prev -> curr without snapping
         let pal_a = evaluate_clip_palette(
@@ -12506,24 +13490,53 @@ mod tests {
             let mm = Mat4::from_cols_array_2d(&pal_mid.mats[bi]);
             let ml = Mat4::from_cols_array_2d(&pal_layered.mats[bi]);
             assert!(mm.is_finite() && ml.is_finite());
-            diff_a = diff_a.max((mm.w_axis - ma.w_axis).length() + (mm.x_axis - ma.x_axis).length());
-            diff_b = diff_b.max((mm.w_axis - mb.w_axis).length() + (mm.x_axis - mb.x_axis).length());
+            diff_a =
+                diff_a.max((mm.w_axis - ma.w_axis).length() + (mm.x_axis - ma.x_axis).length());
+            diff_b =
+                diff_b.max((mm.w_axis - mb.w_axis).length() + (mm.x_axis - mb.x_axis).length());
         }
-        assert!(diff_a > 0.01 && diff_b > 0.01, "crossfade at 0.5 must blend strictly between clips");
+        assert!(
+            diff_a > 0.01 && diff_b > 0.01,
+            "crossfade at 0.5 must blend strictly between clips"
+        );
     }
 
     #[test]
     fn oxide_mst_locomotion_state_crossfade_and_camera_feel_verify() {
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Echo, 0.0, true, false, 0.0, Some(OxideAnimClip::Dodge), None),
+            choose_hero_clip(
+                CreatureArchetype::Echo,
+                0.0,
+                true,
+                false,
+                0.0,
+                Some(OxideAnimClip::Dodge),
+                None
+            ),
             OxideAnimClip::Dodge
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Echo, 6.0, true, false, 0.0, Some(OxideAnimClip::MeleeAttack), None),
+            choose_hero_clip(
+                CreatureArchetype::Echo,
+                6.0,
+                true,
+                false,
+                0.0,
+                Some(OxideAnimClip::MeleeAttack),
+                None
+            ),
             OxideAnimClip::MeleeAttack
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Echo, 0.0, true, false, 0.0, Some(OxideAnimClip::HitReact), None),
+            choose_hero_clip(
+                CreatureArchetype::Echo,
+                0.0,
+                true,
+                false,
+                0.0,
+                Some(OxideAnimClip::HitReact),
+                None
+            ),
             OxideAnimClip::HitReact
         );
         assert_eq!(
@@ -12543,19 +13556,51 @@ mod tests {
             OxideAnimClip::Fall
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Quinn, 3.0, true, false, 0.0, None, Some(weapons::OxideWeaponKind::Pistol)),
+            choose_hero_clip(
+                CreatureArchetype::Quinn,
+                3.0,
+                true,
+                false,
+                0.0,
+                None,
+                Some(weapons::OxideWeaponKind::Pistol)
+            ),
             OxideAnimClip::PistolAim
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Quinn, 3.0, true, false, 0.0, None, Some(weapons::OxideWeaponKind::Rifle)),
+            choose_hero_clip(
+                CreatureArchetype::Quinn,
+                3.0,
+                true,
+                false,
+                0.0,
+                None,
+                Some(weapons::OxideWeaponKind::Rifle)
+            ),
             OxideAnimClip::RifleAim
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Quinn, 3.0, true, false, 0.0, None, Some(weapons::OxideWeaponKind::Shotgun)),
+            choose_hero_clip(
+                CreatureArchetype::Quinn,
+                3.0,
+                true,
+                false,
+                0.0,
+                None,
+                Some(weapons::OxideWeaponKind::Shotgun)
+            ),
             OxideAnimClip::ShotgunAim
         );
         assert_eq!(
-            choose_hero_clip(CreatureArchetype::Quinn, 3.0, true, false, 0.0, None, Some(weapons::OxideWeaponKind::Bow)),
+            choose_hero_clip(
+                CreatureArchetype::Quinn,
+                3.0,
+                true,
+                false,
+                0.0,
+                None,
+                Some(weapons::OxideWeaponKind::Bow)
+            ),
             OxideAnimClip::BowDraw
         );
         assert_eq!(
@@ -12580,7 +13625,11 @@ mod tests {
         let base_fov = sim.settings.fov_deg;
 
         // Sprint increases FOV smoothly by ~+4 deg and switches clip -> Run with smooth crossfade
-        let mut input = InputState { w: true, shift: true, ..Default::default() };
+        let mut input = InputState {
+            w: true,
+            shift: true,
+            ..Default::default()
+        };
         for _ in 0..25 {
             sim.step(0.02, &mut input, &col);
         }
@@ -12595,27 +13644,47 @@ mod tests {
         input.dodge_just = true;
         sim.step(0.02, &mut input, &col);
         assert_eq!(sim.hero_clip, OxideAnimClip::Dodge);
-        assert!(sim.blend_alpha < 0.25, "fresh transition should start crossfade near 0");
+        assert!(
+            sim.blend_alpha < 0.25,
+            "fresh transition should start crossfade near 0"
+        );
         for _ in 0..7 {
             sim.step(0.02, &mut input, &col);
         }
-        assert!(sim.blend_alpha >= 0.99, "crossfade should settle within ~0.14s (got {})", sim.blend_alpha);
+        assert!(
+            sim.blend_alpha >= 0.99,
+            "crossfade should settle within ~0.14s (got {})",
+            sim.blend_alpha
+        );
 
         // ADS with Rifle turns player toward camera aim direction while strafing and zooms FOV
         sim.hotbar_idx = HotbarTool::ALL.len() + weapons::OxideWeaponKind::Rifle.index();
         sim.arsenal.equip(weapons::OxideWeaponKind::Rifle);
         sim.cam_yaw = 1.25;
         sim.player_yaw = -0.50;
-        let mut ads_input = InputState { a: true, guard_held: true, ..Default::default() };
+        let mut ads_input = InputState {
+            a: true,
+            guard_held: true,
+            ..Default::default()
+        };
         for _ in 0..20 {
             sim.step(0.02, &mut ads_input, &col);
         }
         let yaw_err = wrap_angle(sim.cam_yaw - sim.player_yaw).abs();
-        assert!(yaw_err < 0.12, "ADS strafing must turn hero smoothly toward aim yaw (err={yaw_err})");
+        assert!(
+            yaw_err < 0.12,
+            "ADS strafing must turn hero smoothly toward aim yaw (err={yaw_err})"
+        );
         let (_, _, ads_fov) = sim.camera_pose(&island_map, &col);
-        assert!(ads_fov < base_fov - 5.0, "Rifle ADS must zoom camera FOV (base={base_fov}, ads={ads_fov})");
+        assert!(
+            ads_fov < base_fov - 5.0,
+            "Rifle ADS must zoom camera FOV (base={base_fov}, ads={ads_fov})"
+        );
         assert_eq!(sim.hero_clip, OxideAnimClip::RifleAim);
-        assert!(sim.hero_lower_clip.is_some(), "moving while ADS should layer lower-body walk/run");
+        assert!(
+            sim.hero_lower_clip.is_some(),
+            "moving while ADS should layer lower-body walk/run"
+        );
     }
 
     #[test]
@@ -12848,7 +13917,8 @@ mod tests {
             let slope_hip_r = posed_pos(&pal_slope, sk, "thigh_r");
             let slope_knee_r = posed_pos(&pal_slope, sk, "calf_r");
 
-            let rot_m = Quat::from_rotation_y(foot_ik_slope.player_yaw + std::f32::consts::FRAC_PI_2);
+            let rot_m =
+                Quat::from_rotation_y(foot_ik_slope.player_yaw + std::f32::consts::FRAC_PI_2);
             let wl = foot_ik_slope.player_pos + rot_m * flat_foot_l;
             let wr = foot_ik_slope.player_pos + rot_m * flat_foot_r;
             let dl = sloped_col
@@ -12883,10 +13953,20 @@ mod tests {
                 slope_foot_r.y
             );
             assert!(
-                ((slope_knee_l - slope_hip_l).length() - (flat_knee_l - flat_hip_l).length()).abs() < 1e-3
-                    && ((slope_foot_l - slope_knee_l).length() - (flat_foot_l - flat_knee_l).length()).abs() < 1e-3
-                    && ((slope_knee_r - slope_hip_r).length() - (flat_knee_r - flat_hip_r).length()).abs() < 1e-3
-                    && ((slope_foot_r - slope_knee_r).length() - (flat_foot_r - flat_knee_r).length()).abs() < 1e-3,
+                ((slope_knee_l - slope_hip_l).length() - (flat_knee_l - flat_hip_l).length()).abs()
+                    < 1e-3
+                    && ((slope_foot_l - slope_knee_l).length()
+                        - (flat_foot_l - flat_knee_l).length())
+                    .abs()
+                        < 1e-3
+                    && ((slope_knee_r - slope_hip_r).length()
+                        - (flat_knee_r - flat_hip_r).length())
+                    .abs()
+                        < 1e-3
+                    && ((slope_foot_r - slope_knee_r).length()
+                        - (flat_foot_r - flat_knee_r).length())
+                    .abs()
+                        < 1e-3,
                 "{arch:?} TwoBoneIkSolution must preserve exact thigh/calf bone lengths"
             );
         }
@@ -13019,7 +14099,10 @@ mod tests {
         let dist_mid = pal_diff(&pal_mid, &pal_dodge_target);
         let dist_settled = pal_diff(&pal_settled, &pal_dodge_target);
         assert!(
-            dist_mid < dist_start && dist_mid > 0.01 && dist_settled < 1e-3 && !cache.inertializer.is_active(),
+            dist_mid < dist_start
+                && dist_mid > 0.01
+                && dist_settled < 1e-3
+                && !cache.inertializer.is_active(),
             "inertialized blend must decay smoothly and settle (start={dist_start}, mid={dist_mid}, end={dist_settled})"
         );
 
@@ -13102,22 +14185,23 @@ mod tests {
         );
 
         // 2) Step at 60Hz across Dodge -> MeleeAttack -> PistolAim and verify bounded per-frame joint motion
-        let max_joint_pos_delta = |a: &BonePaletteUniform, b: &BonePaletteUniform| -> (f32, usize) {
-            let mut max_p = 0.0_f32;
-            let mut max_bi = 0usize;
-            for bi in 0..echo_sk.names.len().min(MAX_BONES) {
-                let bind = echo_sk.inv_binds[bi].inverse().w_axis.truncate();
-                let pa = Mat4::from_cols_array_2d(&a.mats[bi]).transform_point3(bind);
-                let pb = Mat4::from_cols_array_2d(&b.mats[bi]).transform_point3(bind);
-                assert!(pa.is_finite() && pb.is_finite());
-                let d = pa.distance(pb);
-                if d > max_p {
-                    max_p = d;
-                    max_bi = bi;
+        let max_joint_pos_delta =
+            |a: &BonePaletteUniform, b: &BonePaletteUniform| -> (f32, usize) {
+                let mut max_p = 0.0_f32;
+                let mut max_bi = 0usize;
+                for bi in 0..echo_sk.names.len().min(MAX_BONES) {
+                    let bind = echo_sk.inv_binds[bi].inverse().w_axis.truncate();
+                    let pa = Mat4::from_cols_array_2d(&a.mats[bi]).transform_point3(bind);
+                    let pb = Mat4::from_cols_array_2d(&b.mats[bi]).transform_point3(bind);
+                    assert!(pa.is_finite() && pb.is_finite());
+                    let d = pa.distance(pb);
+                    if d > max_p {
+                        max_p = d;
+                        max_bi = bi;
+                    }
                 }
-            }
-            (max_p, max_bi)
-        };
+                (max_p, max_bi)
+            };
         let mut prev_pal = pal_interrupt_dodge;
         let dt_60 = 1.0_f32 / 60.0;
         let mut clock = 0.14_f32;
@@ -13216,11 +14300,13 @@ mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
-        })).expect("Oxide bank film render adapter");
+        }))
+        .expect("Oxide bank film render adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Oxide Bank Film Smoke"),
             ..Default::default()
-        })).expect("Oxide bank film render device");
+        }))
+        .expect("Oxide bank film render device");
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let (w, h) = (480, 270);
         let mut view = OxideMstView::new(&device, &queue, format, w, h, true, true)
@@ -13229,7 +14315,11 @@ mod tests {
         let collider = Arc::clone(&view.colliders[&map]);
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Oxide Bank Film Frame"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -13240,7 +14330,11 @@ mod tests {
         let render = |view: &mut OxideMstView| {
             render_graded_oxide_scene(view, &device, &queue, &collider, &target)
         };
-        view.sim.capture_camera = Some((Vec3::new(-55.5, 14.0, 53.0), Vec3::new(-61.0, 1.4, 48.2), 48.0));
+        view.sim.capture_camera = Some((
+            Vec3::new(-55.5, 14.0, 53.0),
+            Vec3::new(-61.0, 1.4, 48.2),
+            48.0,
+        ));
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let dry = render(&mut view);
         assert!(view.renderer.terrain_gpu[&map].uploaded_bank_film.is_none());
@@ -13249,33 +14343,64 @@ mod tests {
         for _ in 0..120 {
             view.sim.update_driving(1.0 / 30.0, &mut input, &collider);
         }
-        let garage = view.sim.garage.as_ref().expect("authoritative local bank field");
+        let garage = view
+            .sim
+            .garage
+            .as_ref()
+            .expect("authoritative local bank field");
         let digest = garage.bank_field_digest();
         let projected = garage.bank_film().expect("wet bank film").clone();
         let wet = render(&mut view);
-        assert_eq!(view.renderer.terrain_gpu[&map].uploaded_bank_film.as_ref(), Some(&projected));
+        assert_eq!(
+            view.renderer.terrain_gpu[&map].uploaded_bank_film.as_ref(),
+            Some(&projected)
+        );
 
-        let darker = dry.chunks_exact(4).zip(wet.chunks_exact(4)).filter(|(dry, wet)| {
-            let sum = |px: &[u8]| px[..3].iter().map(|&value| i32::from(value)).sum::<i32>();
-            sum(dry) - sum(wet) >= 18
-        }).count();
+        let darker = dry
+            .chunks_exact(4)
+            .zip(wet.chunks_exact(4))
+            .filter(|(dry, wet)| {
+                let sum = |px: &[u8]| px[..3].iter().map(|&value| i32::from(value)).sum::<i32>();
+                sum(dry) - sum(wet) >= 18
+            })
+            .count();
         save_bgra_if_requested(&dry, w, h, "oxide_waterfall_bank_dry.png");
         save_bgra_if_requested(&wet, w, h, "oxide_waterfall_bank_wet.png");
-        assert!(darker >= 40, "expected visible terrain darkening, got {darker} pixels");
+        assert!(
+            darker >= 40,
+            "expected visible terrain darkening, got {darker} pixels"
+        );
 
-        view.sim.capture_camera = Some((Vec3::new(-43.0, 10.0, 41.0), Vec3::new(-54.0, 1.0, 48.2), 48.0));
+        view.sim.capture_camera = Some((
+            Vec3::new(-43.0, 10.0, 41.0),
+            Vec3::new(-54.0, 1.0, 48.2),
+            48.0,
+        ));
         let _ = render(&mut view);
         let garage = view.sim.garage.as_ref().unwrap();
         assert_eq!(garage.bank_field_digest(), digest);
         assert_eq!(garage.bank_film(), Some(&projected));
-        assert_eq!(view.renderer.terrain_gpu[&map].uploaded_bank_film.as_ref(), Some(&projected));
+        assert_eq!(
+            view.renderer.terrain_gpu[&map].uploaded_bank_film.as_ref(),
+            Some(&projected)
+        );
         view.set_automatic_sandbox(true);
         let behavior = view.sim.sandbox_behaviors();
         assert!(behavior.waterfall_rainbow && behavior.watershed_response);
         let automatic = render(&mut view);
-        assert!(automatic.chunks_exact(4).any(|px| px[..3].iter().any(|&channel| channel > 30)));
-        assert_eq!(view.sim.garage.as_ref().unwrap().bank_field_digest(), digest);
-        assert!(pollster::block_on(guard.pop()).is_none(), "valid Oxide bank film GPU pipeline");
+        assert!(
+            automatic
+                .chunks_exact(4)
+                .any(|px| px[..3].iter().any(|&channel| channel > 30))
+        );
+        assert_eq!(
+            view.sim.garage.as_ref().unwrap().bank_field_digest(),
+            digest
+        );
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "valid Oxide bank film GPU pipeline"
+        );
         eprintln!("Oxide bank film visibly darkened {darker} pixels at 480×270");
     }
 
@@ -13287,8 +14412,17 @@ mod tests {
         target: &wgpu::Texture,
     ) -> Vec<u8> {
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        view.renderer.render_frame(device, queue, &target_view, &mut view.archive,
-            &mut view.sim, collider, 1.0, true, &mut Vec::new());
+        view.renderer.render_frame(
+            device,
+            queue,
+            &target_view,
+            &mut view.archive,
+            &mut view.sim,
+            collider,
+            1.0,
+            true,
+            &mut Vec::new(),
+        );
         // Read the graded scene before UI can obscure the comparison.
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -13315,15 +14449,18 @@ mod tests {
 
     #[test]
     fn oxide_mst_waterfall_rainbow_mist_follows_sun_angle_and_toggles() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
-        })).expect("Oxide mist render adapter");
+        }))
+        .expect("Oxide mist render adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Oxide Rainbow Mist"),
             ..Default::default()
-        })).expect("Oxide mist render device");
+        }))
+        .expect("Oxide mist render device");
         let (w, h) = (640, 360);
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         let mut view = OxideMstView::new(&device, &queue, format, w, h, true, true)
@@ -13332,7 +14469,11 @@ mod tests {
         let collider = Arc::clone(&view.colliders[&map_id]);
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Oxide Rainbow Mist Frame"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -13344,12 +14485,25 @@ mod tests {
         view.sim.player_pos = water::FALL_POOL;
         view.sim.time_s = 1.25;
         view.sim.settings.waterfall_bank_wetting = true;
-        view.sim.update_driving(1.0 / 30.0, &mut InputState::default(), &collider);
-        let digest = view.sim.garage.as_ref().expect("local bank field").bank_field_digest();
+        view.sim
+            .update_driving(1.0 / 30.0, &mut InputState::default(), &collider);
+        let digest = view
+            .sim
+            .garage
+            .as_ref()
+            .expect("local bank field")
+            .bank_field_digest();
 
-        let map = view.archive.island_art_map.as_ref()
+        let map = view
+            .archive
+            .island_art_map
+            .as_ref()
             .unwrap_or(&view.archive.maps[map_id.json_key()]);
-        let sun = scene_sun_direction(map.lights.iter().find(|light| light.light_type == "DirectionalLight"));
+        let sun = scene_sun_direction(
+            map.lights
+                .iter()
+                .find(|light| light.light_type == "DirectionalLight"),
+        );
         let side = Vec3::Y.cross(sun).normalize_or(Vec3::X);
         let up = sun.cross(side);
         let toward_eye = |angle_deg: f32, tilt: f32| {
@@ -13366,10 +14520,12 @@ mod tests {
             view.sim.settings.shadows_enabled = shadows;
             render_graded_oxide_scene(view, &device, &queue, &collider, &target)
         };
-        let changed_pixels = |base: &[u8], enhanced: &[u8]| base.chunks_exact(4)
-            .zip(enhanced.chunks_exact(4)).filter(|(a, b)| {
-                a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 4)
-            }).count();
+        let changed_pixels = |base: &[u8], enhanced: &[u8]| {
+            base.chunks_exact(4)
+                .zip(enhanced.chunks_exact(4))
+                .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 4))
+                .count()
+        };
 
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let baseline = render(&mut view, aligned_eye, false, false);
@@ -13379,25 +14535,55 @@ mod tests {
         let shadowed_baseline = render(&mut view, aligned_eye, false, true);
         let shadowed = render(&mut view, aligned_eye, true, true);
         let restored = render(&mut view, aligned_eye, false, false);
-        assert!(pollster::block_on(guard.pop()).is_none(), "valid scene shadow and mist pipeline");
+        assert!(
+            pollster::block_on(guard.pop()).is_none(),
+            "valid scene shadow and mist pipeline"
+        );
         let aligned_pixels = changed_pixels(&baseline, &enhanced);
         let off_pixels = changed_pixels(&off_baseline, &off_enhanced);
         let restored_pixels = changed_pixels(&baseline, &restored);
-        let shadow_darkened = shadowed_baseline.chunks_exact(4).zip(shadowed.chunks_exact(4))
-            .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.saturating_sub(*b) >= 4))
+        let shadow_darkened = shadowed_baseline
+            .chunks_exact(4)
+            .zip(shadowed.chunks_exact(4))
+            .filter(|(a, b)| {
+                a[..3]
+                    .iter()
+                    .zip(&b[..3])
+                    .any(|(a, b)| a.saturating_sub(*b) >= 4)
+            })
             .count();
-        eprintln!("Oxide waterfall rainbow on {:?}: {aligned_pixels} pixels at the bow, {off_pixels} off the bow, {shadow_darkened} darkened in cliff shadow, {restored_pixels} differed after restore. Sun {sun:?}, view {aligned_eye:?}", adapter.get_info().backend);
+        eprintln!(
+            "Oxide waterfall rainbow on {:?}: {aligned_pixels} pixels at the bow, {off_pixels} off the bow, {shadow_darkened} darkened in cliff shadow, {restored_pixels} differed after restore. Sun {sun:?}, view {aligned_eye:?}",
+            adapter.get_info().backend
+        );
         save_bgra_if_requested(&baseline, w, h, "oxide_rainbow_mist_base.png");
         save_bgra_if_requested(&enhanced, w, h, "oxide_rainbow_mist_enhanced.png");
         save_bgra_if_requested(&off_enhanced, w, h, "oxide_rainbow_mist_off_angle.png");
-        save_bgra_if_requested(&shadowed_baseline, w, h, "oxide_rainbow_mist_shadow_base.png");
+        save_bgra_if_requested(
+            &shadowed_baseline,
+            w,
+            h,
+            "oxide_rainbow_mist_shadow_base.png",
+        );
         save_bgra_if_requested(&shadowed, w, h, "oxide_rainbow_mist_shadowed.png");
-        assert!(aligned_pixels > 120, "the native camera shows a visible bow adjustment");
+        assert!(
+            aligned_pixels > 120,
+            "the native camera shows a visible bow adjustment"
+        );
         // Overlapping liquid packets can move a few graded pixels as blend order varies on GPU.
-        assert!(off_pixels <= 8 && off_pixels * 100 < aligned_pixels, "off-angle spray has no coherent bow");
-        assert!(shadow_darkened > 0, "scene shadow suppresses mist lighting at the bluff");
+        assert!(
+            off_pixels <= 8 && off_pixels * 100 < aligned_pixels,
+            "off-angle spray has no coherent bow"
+        );
+        assert!(
+            shadow_darkened > 0,
+            "scene shadow suppresses mist lighting at the bluff"
+        );
         assert!(restored_pixels <= 8, "disabling restores the original mist");
-        assert_eq!(view.sim.garage.as_ref().unwrap().bank_field_digest(), digest);
+        assert_eq!(
+            view.sim.garage.as_ref().unwrap().bank_field_digest(),
+            digest
+        );
     }
 
     #[test]
@@ -13452,14 +14638,8 @@ mod tests {
             pollster::block_on(guard.pop()).is_none(),
             "zero Metal validation errors expected on main_menu_cave"
         );
-        let lit_cave = readback_and_optionally_save(
-            &device,
-            &queue,
-            &tex,
-            w,
-            h,
-            "oxide_main_menu_cave.png",
-        );
+        let lit_cave =
+            readback_and_optionally_save(&device, &queue, &tex, w, h, "oxide_main_menu_cave.png");
         assert!(
             lit_cave > 500,
             "main_menu_cave rendered frame must not be blank (got {lit_cave} lit px)"
@@ -13470,14 +14650,24 @@ mod tests {
         assert_eq!(view.sim.active_map, MstMapId::MstProIsland);
         assert_eq!(view.sim.phase, OxidePhase::Playing);
         assert!(scene_art::at_timber_camp(view.sim.player_pos));
-        assert!(!view.sim.nodes.is_empty(), "mst_pro_island must populate survival nodes");
-        assert!(view.sim.craft_recipe(0), "Campfire should queue with starting inventory");
+        assert!(
+            !view.sim.nodes.is_empty(),
+            "mst_pro_island must populate survival nodes"
+        );
+        assert!(
+            view.sim.craft_recipe(0),
+            "Campfire should queue with starting inventory"
+        );
 
         let exterior_guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         view.draw(&device, &queue, &tex, 1.0)
             .expect("draw Timber Camp and Neptune shore");
         let baseline = &view.archive.maps[MstMapId::MstProIsland.json_key()];
-        let art = view.archive.island_art_map.as_ref().expect("Oxide art was mounted");
+        let art = view
+            .archive
+            .island_art_map
+            .as_ref()
+            .expect("Oxide art was mounted");
         let dressing = &art.instances[baseline.instances.len()..];
         let (understory, remainder) = dressing.split_first().expect("understory");
         let (cave, road_chunks) = remainder.split_last().expect("cave dressing");
@@ -13489,12 +14679,19 @@ mod tests {
             assert_eq!(chunk.mesh_id, id);
             let mesh = &view.archive.fpm_cache[&id];
             assert!(mesh.indices.len() >= 1000 && mesh.col_tris.is_empty());
-            assert_eq!(mesh.sections.len(), 3, "separate outcrop, gravel chip and plant materials");
+            assert_eq!(
+                mesh.sections.len(),
+                3,
+                "separate outcrop, gravel chip and plant materials"
+            );
         }
         let understory = &view.archive.fpm_cache[&groundcover::ID];
         assert!(understory.indices.len() > 1000 && understory.col_tris.is_empty());
-        assert!(view.archive.mesh_materials[&groundcover::ID]
-            .iter().any(|material| material == threadline_art::STONE));
+        assert!(
+            view.archive.mesh_materials[&groundcover::ID]
+                .iter()
+                .any(|material| material == threadline_art::STONE)
+        );
         let cavern_dressing = &view.archive.fpm_cache[&rock::CAVE_DETAIL_ID];
         assert_eq!(cavern_dressing.sections.len(), 2);
         assert!(cavern_dressing.col_tris.is_empty());
@@ -13507,19 +14704,37 @@ mod tests {
             }
         }
         for family in ["cave", "tree", "buildable", "station", "farm", "terrain"] {
-            assert!(families.contains(family), "replacement missing for {family}");
+            assert!(
+                families.contains(family),
+                "replacement missing for {family}"
+            );
         }
-        let camp_outcrop = baseline.instances.iter().zip(&art.instances).find(|(source, _)| {
-            source.mesh_id == 60
-                && Vec3::from_array(source.world_pos).distance(Vec3::new(28.16, 7.00, 101.68)) < 0.15
-        }).expect("oversized camp shoreline rock");
-        assert_eq!(view.archive.mesh_materials[&camp_outcrop.1.mesh_id], [threadline_art::BANK]);
+        let camp_outcrop = baseline
+            .instances
+            .iter()
+            .zip(&art.instances)
+            .find(|(source, _)| {
+                source.mesh_id == 60
+                    && Vec3::from_array(source.world_pos).distance(Vec3::new(28.16, 7.00, 101.68))
+                        < 0.15
+            })
+            .expect("oversized camp shoreline rock");
+        assert_eq!(
+            view.archive.mesh_materials[&camp_outcrop.1.mesh_id],
+            [threadline_art::BANK]
+        );
         if std::env::var_os("OXIDE_MST_CAPTURE_DIR").is_some() {
             for (source, replacement) in baseline.instances.iter().zip(&art.instances) {
                 if source.mesh_id == 2 && source.mesh_id != replacement.mesh_id {
-                    let (source_low, source_high) = scene_art::mesh_bounds(&view.archive.fpm_cache[&source.mesh_id]);
-                    let (remake_low, remake_high) = scene_art::mesh_bounds(&view.archive.fpm_cache[&replacement.mesh_id]);
-                    eprintln!("Starter Cavern source/visual size (m): {:?} / {:?}", source_high - source_low, remake_high - remake_low);
+                    let (source_low, source_high) =
+                        scene_art::mesh_bounds(&view.archive.fpm_cache[&source.mesh_id]);
+                    let (remake_low, remake_high) =
+                        scene_art::mesh_bounds(&view.archive.fpm_cache[&replacement.mesh_id]);
+                    eprintln!(
+                        "Starter Cavern source/visual size (m): {:?} / {:?}",
+                        source_high - source_low,
+                        remake_high - remake_low
+                    );
                 }
             }
         }
@@ -13536,15 +14751,23 @@ mod tests {
         if std::env::var_os("OXIDE_MST_CAPTURE_DIR").is_some() {
             let shore = Vec3::new(10.8, 2.0, 94.5);
             let collider = &view.colliders[&MstMapId::MstProIsland];
-            let y = collider.ground_height_at(shore.x, shore.z, 6.0, 0.0).unwrap_or(shore.y);
+            let y = collider
+                .ground_height_at(shore.x, shore.z, 6.0, 0.0)
+                .unwrap_or(shore.y);
             view.sim.player_pos = shore.with_y(y);
             view.sim.cam_yaw = 1.05;
             view.sim.player_yaw = 1.05;
             view.sim.cam_pitch = -0.28;
             view.sim.cam_arm_dist = 2.8;
-            view.draw(&device, &queue, &tex, 1.0).expect("draw Neptune at bank height");
+            view.draw(&device, &queue, &tex, 1.0)
+                .expect("draw Neptune at bank height");
             let lit = readback_and_optionally_save(
-                &device, &queue, &tex, w, h, "oxide_bank_waterline.png",
+                &device,
+                &queue,
+                &tex,
+                w,
+                h,
+                "oxide_bank_waterline.png",
             );
             assert!(lit > 500, "bank-height capture must not be blank");
         }
@@ -13553,28 +14776,45 @@ mod tests {
         {
             let position = Vec3::new(11.2, 12.3, 120.0);
             let collider = &view.colliders[&MstMapId::MstProIsland];
-            let y = collider.ground_height_at(position.x, position.z, 14.0, 8.0).unwrap_or(position.y);
+            let y = collider
+                .ground_height_at(position.x, position.z, 14.0, 8.0)
+                .unwrap_or(position.y);
             view.sim.player_pos = position.with_y(y);
             view.sim.cam_yaw = -1.60;
             view.sim.cam_pitch = -0.25;
             view.sim.cam_arm_dist = 7.2;
             view.sim.player_yaw = -1.60;
         }
-        view.draw(&device, &queue, &tex, 1.0).expect("draw cabin approach");
+        view.draw(&device, &queue, &tex, 1.0)
+            .expect("draw cabin approach");
         let lit_cabin = readback_and_optionally_save(
-            &device, &queue, &tex, w, h, "oxide_mst_crafting_cabin.png",
+            &device,
+            &queue,
+            &tex,
+            w,
+            h,
+            "oxide_mst_crafting_cabin.png",
         );
         assert!(lit_cabin > 500, "crafting cabin must not be blank");
         if std::env::var_os("OXIDE_MST_CAPTURE_DIR").is_some()
-            && view.renderer.skinned_gpu.contains_key(&SkinnedAssetKey::Andreas)
+            && view
+                .renderer
+                .skinned_gpu
+                .contains_key(&SkinnedAssetKey::Andreas)
         {
             view.sim.cam_arm_dist = 2.7;
             view.sim.cam_pitch = 0.0;
             view.sim.player_yaw = view.sim.cam_yaw + PI;
             let fov = std::mem::replace(&mut view.sim.settings.fov_deg, 48.0);
-            view.draw(&device, &queue, &tex, 1.0).expect("draw Andreas facing the camera");
+            view.draw(&device, &queue, &tex, 1.0)
+                .expect("draw Andreas facing the camera");
             let lit = readback_and_optionally_save(
-                &device, &queue, &tex, w, h, "oxide_andreas_floral.png",
+                &device,
+                &queue,
+                &tex,
+                w,
+                h,
+                "oxide_andreas_floral.png",
             );
             assert!(lit > 500, "Andreas capture must not be blank");
             view.sim.settings.fov_deg = fov;
@@ -13582,8 +14822,16 @@ mod tests {
         if std::env::var_os("OXIDE_MST_CAPTURE_DIR").is_some() {
             view.sim.crafting_open = true;
             view.sim.jigsaw_open = true;
-            view.draw(&device, &queue, &tex, 1.0).expect("draw original inventory and recipe icons");
-            readback_and_optionally_save(&device, &queue, &tex, w, h, "oxide_native_item_icons.png");
+            view.draw(&device, &queue, &tex, 1.0)
+                .expect("draw original inventory and recipe icons");
+            readback_and_optionally_save(
+                &device,
+                &queue,
+                &tex,
+                w,
+                h,
+                "oxide_native_item_icons.png",
+            );
             view.sim.crafting_open = false;
             view.sim.jigsaw_open = false;
         }
@@ -13594,11 +14842,13 @@ mod tests {
         // F5 cycles through the existing POIs. Set up the cycle to land on the cavern.
         let guard2 = device.push_error_scope(wgpu::ErrorFilter::Validation);
         view.sim.poi_idx = ISLAND_POIS.len() - 1;
-        view.sim.warp_next_poi(&view.colliders[&MstMapId::MstProIsland]);
+        view.sim
+            .warp_next_poi(&view.colliders[&MstMapId::MstProIsland]);
         view.sim.cam_arm_dist = 4.8;
         view.sim.cam_pitch = -0.18;
         assert!(scene_art::at_starter_cavern(view.sim.player_pos));
-        view.draw(&device, &queue, &tex, 1.0).expect("draw Starter Cavern");
+        view.draw(&device, &queue, &tex, 1.0)
+            .expect("draw Starter Cavern");
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         assert!(
             pollster::block_on(guard2.pop()).is_none(),
@@ -13652,15 +14902,23 @@ mod tests {
                 let p = p.with_y(floor);
                 view.sim.player_pos = p;
                 view.sim.first_person = true;
-                view.sim.capture_camera = Some((p + Vec3::Y * 1.58, p + forward * 8.5 - Vec3::Y * 0.65, 57.0));
+                view.sim.capture_camera =
+                    Some((p + Vec3::Y * 1.58, p + forward * 8.5 - Vec3::Y * 0.65, 57.0));
                 for (clay, name) in [
                     (false, "oxide_timber_camp_road_detail.png"),
                     (true, "oxide_timber_camp_road_clay.png"),
                 ] {
                     view.sim.capture_clay = clay;
                     view.renderer.render_frame(
-                        &device, &queue, &target_view, &mut view.archive, &mut view.sim,
-                        collider, 1.0, false, &mut view.ui_events,
+                        &device,
+                        &queue,
+                        &target_view,
+                        &mut view.archive,
+                        &mut view.sim,
+                        collider,
+                        1.0,
+                        false,
+                        &mut view.ui_events,
                     );
                     assert!(readback_and_optionally_save(&device, &queue, &tex, w, h, name) > 500);
                 }
@@ -13670,7 +14928,8 @@ mod tests {
             view.sim.cam_arm_dist = 3.3;
             view.sim.settings.fov_deg = 61.0;
             let trail = Vec2::new(24.4, 105.5);
-            let ground = collider.ground_height_at(trail.x, trail.y, 20.0, 2.0)
+            let ground = collider
+                .ground_height_at(trail.x, trail.y, 20.0, 2.0)
                 .expect("camera comparison starts on the trail");
             for (name, position, yaw, pitch) in [
                 ("trail", Vec3::new(trail.x, ground, trail.y), 2.29, -0.16),
@@ -13683,13 +14942,21 @@ mod tests {
                 for (first_person, perspective) in [(true, "first"), (false, "third")] {
                     view.sim.first_person = first_person;
                     view.renderer.render_frame(
-                        &device, &queue, &target_view, &mut view.archive, &mut view.sim, collider,
-                        1.0, false, &mut view.ui_events,
+                        &device,
+                        &queue,
+                        &target_view,
+                        &mut view.archive,
+                        &mut view.sim,
+                        collider,
+                        1.0,
+                        false,
+                        &mut view.ui_events,
                     );
                     let file = format!("oxide_threadline_{name}_{perspective}.png");
-                    assert!(readback_and_optionally_save(
-                        &device, &queue, &tex, w, h, &file,
-                    ) > 500, "{file} must not be blank");
+                    assert!(
+                        readback_and_optionally_save(&device, &queue, &tex, w, h, &file,) > 500,
+                        "{file} must not be blank"
+                    );
                 }
             }
             if let Some(error) = pollster::block_on(guard.pop()) {
@@ -13956,7 +15223,9 @@ mod tests {
             .expect("Metal render with weapons, VFX, and combat_ui overlays");
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         if let Some(err) = pollster::block_on(guard.pop()) {
-            panic!("zero Metal validation errors expected with OxideVfxPass and placed structures: {err}");
+            panic!(
+                "zero Metal validation errors expected with OxideVfxPass and placed structures: {err}"
+            );
         }
         assert!(
             view.sim.vfx_sys.active_count() > 0,
@@ -14026,7 +15295,10 @@ mod tests {
         let peak = mix_buf
             .iter()
             .fold(0.0_f32, |acc, f| acc.max(f[0].abs()).max(f[1].abs()));
-        assert!(peak > 0.001, "expected audible stereo frames from ambient/campfire");
+        assert!(
+            peak > 0.001,
+            "expected audible stereo frames from ambient/campfire"
+        );
 
         // 1. Jump emits Footstep push-off event
         for _ in 0..15 {
@@ -14056,7 +15328,10 @@ mod tests {
             sim.step(0.02, &mut input, &col);
         }
         let walk_events = sim.audio.stats().triggered_count - walk_before;
-        assert!(walk_events >= 2, "walking 1.2s must emit multiple footsteps");
+        assert!(
+            walk_events >= 2,
+            "walking 1.2s must emit multiple footsteps"
+        );
 
         input.w = false;
         for _ in 0..15 {
@@ -14118,7 +15393,10 @@ mod tests {
         let before_melee = sim.audio.stats().triggered_count;
         input.swing_just = true;
         sim.step(0.02, &mut input, &col);
-        assert!(sim.creatures[deer_idx].hp < 80.0, "melee strike must hit deer");
+        assert!(
+            sim.creatures[deer_idx].hp < 80.0,
+            "melee strike must hit deer"
+        );
         assert!(
             sim.audio.stats().triggered_count >= before_melee + 3,
             "melee hit on creature must emit MeleeSwing, HitImpact/HitSpark, and CreatureCall"
@@ -14206,7 +15484,8 @@ mod tests {
         assert!(!sim.is_submerged(col.water_level_y, Some(&col)));
         let mut water_bed = (*col.heightfield).clone();
         water_bed.heights.fill(-3.0);
-        let wet_col = OxideCollisionWorld::from_map(&synthetic_map, Arc::new(water_bed), &HashMap::new());
+        let wet_col =
+            OxideCollisionWorld::from_map(&synthetic_map, Arc::new(water_bed), &HashMap::new());
         assert!(sim.is_submerged(wet_col.water_level_y, Some(&wet_col)));
         assert_eq!(
             sim.current_ambient_bed(true),
@@ -14290,7 +15569,9 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         rx.recv().expect("recv").expect("map");
         let mapped = slice.get_mapped_range().expect("mapped");
         let mut bgra = Vec::with_capacity((w * h * 4) as usize);
@@ -14308,13 +15589,8 @@ mod tests {
             for px in bgra.chunks_exact(4) {
                 rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
             }
-            let _ = image::save_buffer(
-                out_dir.join(filename),
-                &rgba,
-                w,
-                h,
-                image::ColorType::Rgba8,
-            );
+            let _ =
+                image::save_buffer(out_dir.join(filename), &rgba, w, h, image::ColorType::Rgba8);
         }
     }
 
@@ -14328,6 +15604,8 @@ mod tests {
     ) -> usize {
         let bgra = readback_bgra(device, queue, tex, w, h);
         save_bgra_if_requested(&bgra, w, h, filename);
-        bgra.chunks_exact(4).filter(|px| px[0] > 8 || px[1] > 8 || px[2] > 8).count()
+        bgra.chunks_exact(4)
+            .filter(|px| px[0] > 8 || px[1] > 8 || px[2] > 8)
+            .count()
     }
 }

@@ -52,8 +52,8 @@ mod hyper_light;
 mod hyper_link;
 mod hyper_preferences;
 mod hyper_signs;
-mod hyper_story;
 mod hyper_starwheel;
+mod hyper_story;
 #[allow(dead_code)]
 mod hyper_survival_world;
 mod hyper_view;
@@ -85,13 +85,13 @@ mod temple_view;
 
 use bevy_math::Vec3;
 use foreplay_ir::{IrScene, IrValue, NodeId};
-use foreplay_player::runtime::create_ir_node;
 use foreplay_player::portable_persona::PortablePersonaScene;
+use foreplay_player::runtime::create_ir_node;
 use foreplay_player::showcase::Game;
 use foreplay_player::{
-    detect_current_exe_embedded_pack, embed_pack_trailer, extract_embedded_pack_from_bytes,
-    pack_node_id, DebugCommand, DebugEvent, DebugIpcClient, HydratedGameSession, PlayerBootMode,
-    PlayerRuntime, SessionTelemetryReceipt,
+    DebugCommand, DebugEvent, DebugIpcClient, HydratedGameSession, PlayerBootMode, PlayerRuntime,
+    SessionTelemetryReceipt, detect_current_exe_embedded_pack, embed_pack_trailer,
+    extract_embedded_pack_from_bytes, pack_node_id,
 };
 use foreplay_polyamour::{PolyLinkMessage, PolyamourLiveLinkClient};
 use foreplay_render::SurfaceSwapchainPresenter;
@@ -114,10 +114,20 @@ fn main() {
             || args.iter().any(|arg| {
                 matches!(
                     arg.as_str(),
-                    "--oxide" | "--mst" | "--oxide-join" | "--oxide-host" | "--hyper"
-                        | "--fernbank" | "--atheneon" | "--raingame" | "--showcase"
-                        | "--benchmark-showcase" | "--verify-gameplay" | "--self-test"
-                        | "--run-fscn-headless" | "--headless"
+                    "--oxide"
+                        | "--mst"
+                        | "--oxide-join"
+                        | "--oxide-host"
+                        | "--hyper"
+                        | "--fernbank"
+                        | "--atheneon"
+                        | "--raingame"
+                        | "--showcase"
+                        | "--benchmark-showcase"
+                        | "--verify-gameplay"
+                        | "--self-test"
+                        | "--run-fscn-headless"
+                        | "--headless"
                 )
             }))
     {
@@ -125,18 +135,26 @@ fn main() {
         std::process::exit(2);
     }
     // A locally packaged macOS trial app opens the course chooser on launch.
-    if std::path::Path::new(&args[0]).file_stem().is_some_and(|stem|stem=="coastal-trials")
-        && !args.iter().any(|s|s.starts_with("--") && !matches!(s.as_str(),"--mute"|"--frames")) {
+    if std::path::Path::new(&args[0])
+        .file_stem()
+        .is_some_and(|stem| stem == "coastal-trials")
+        && !args
+            .iter()
+            .any(|s| s.starts_with("--") && !matches!(s.as_str(), "--mute" | "--frames"))
+    {
         args.push("--showcase".into());
     }
 
-    if args.iter().any(|a| matches!(a.as_str(), "--atheneon" | "--raingame"))
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--atheneon" | "--raingame"))
         && !args.iter().any(|a| a == "--fernbank")
     {
         args.push("--fernbank".into());
     }
     if let Some(index) = args.iter().position(|arg| arg == "--oxide-export-terrain") {
-        let result = args.get(index + 1)
+        let result = args
+            .get(index + 1)
             .filter(|arg| !arg.starts_with("--"))
             .ok_or_else(|| "Usage: foreplay-player --oxide-export-terrain <directory>".to_owned())
             .and_then(|dir| oxide_mst_view::terrain_source::export(std::path::Path::new(dir)));
@@ -148,8 +166,11 @@ fn main() {
     }
     if let Some(index) = args.iter().position(|arg| arg == "--oxide-host") {
         let result = (|| {
-            let address = args.get(index + 1).ok_or("pass a socket address to --oxide-host")?
-                .parse().map_err(|_| "invalid Oxide host socket address")?;
+            let address = args
+                .get(index + 1)
+                .ok_or("pass a socket address to --oxide-host")?
+                .parse()
+                .map_err(|_| "invalid Oxide host socket address")?;
             let save_path = oxide_path_arg(&args, "--oxide-save")?;
             oxide_mst_view::host_lan(address, save_path)
         })();
@@ -159,7 +180,10 @@ fn main() {
         }
         return;
     }
-    if args.iter().any(|a| matches!(a.as_str(), "--oxide" | "--mst" | "--oxide-join")) {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--oxide" | "--mst" | "--oxide-join"))
+    {
         if let Err(error) = oxide_join_args(&args) {
             eprintln!("{error}");
             std::process::exit(2);
@@ -167,34 +191,60 @@ fn main() {
         run_windowed(IrScene::new("OxideFramework"), None, &args, None);
         return;
     }
-    if args.iter().any(|a| matches!(a.as_str(), "--hyper" | "--fernbank")) {
-        let options=hyper_view::Options::parse(&args).unwrap_or_else(|e|{eprintln!("{e}");std::process::exit(2);});
-        if let Some(i)=args.iter().position(|a|a=="--movie"){
-            let Some(out)=args.get(i+1).filter(|s|!s.starts_with("--"))else{eprintln!("Pass --movie NEW.mp4");std::process::exit(2)};
-            if args.iter().any(|s|s=="--gallery"){eprintln!("Choose --movie or --gallery");std::process::exit(2)}
-            if let Err(e)=hyper_view::movie::record(options,std::path::Path::new(out)){eprintln!("{e}");std::process::exit(1)}
-        }else if let Some(i)=args.iter().position(|a|a=="--gallery"){
-            let Some(dir)=args.get(i+1).filter(|s|!s.starts_with("--")) else{eprintln!("Pass --gallery NEW_DIR");std::process::exit(2)};
-            if let Err(e)=hyper_view::gallery(options,std::path::Path::new(dir)){eprintln!("{e}");std::process::exit(1)}
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--hyper" | "--fernbank"))
+    {
+        let options = hyper_view::Options::parse(&args).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2);
+        });
+        if let Some(i) = args.iter().position(|a| a == "--movie") {
+            let Some(out) = args.get(i + 1).filter(|s| !s.starts_with("--")) else {
+                eprintln!("Pass --movie NEW.mp4");
+                std::process::exit(2)
+            };
+            if args.iter().any(|s| s == "--gallery") {
+                eprintln!("Choose --movie or --gallery");
+                std::process::exit(2)
+            }
+            if let Err(e) = hyper_view::movie::record(options, std::path::Path::new(out)) {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
+        } else if let Some(i) = args.iter().position(|a| a == "--gallery") {
+            let Some(dir) = args.get(i + 1).filter(|s| !s.starts_with("--")) else {
+                eprintln!("Pass --gallery NEW_DIR");
+                std::process::exit(2)
+            };
+            if let Err(e) = hyper_view::gallery(options, std::path::Path::new(dir)) {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
         } else {
-            run_windowed(IrScene::new("MountedGame"),None,&args,None);
+            run_windowed(IrScene::new("MountedGame"), None, &args, None);
         }
         return;
     }
     if args.iter().any(|a| a == "--benchmark-showcase") {
-        let result=window_frame_limit(&args).map_err(str::to_owned).and_then(|n| {
-            showcase_draw::benchmark(n.unwrap_or(60))
-        });
-        if let Err(message)=result {eprintln!("{message}"); std::process::exit(1);}
+        let result = window_frame_limit(&args)
+            .map_err(str::to_owned)
+            .and_then(|n| showcase_draw::benchmark(n.unwrap_or(60)));
+        if let Err(message) = result {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
         return;
     }
     if args.iter().any(|a| a == "--verify-gameplay") {
         let gallery = args.iter().position(|a| a == "--gallery").map(|i| {
-            args.get(i+1).filter(|s| !s.starts_with("--")).map(std::path::Path::new)
-              .unwrap_or_else(|| {
-                  eprintln!("--gallery requires an unused directory path");
-                  std::process::exit(2);
-              })
+            args.get(i + 1)
+                .filter(|s| !s.starts_with("--"))
+                .map(std::path::Path::new)
+                .unwrap_or_else(|| {
+                    eprintln!("--gallery requires an unused directory path");
+                    std::process::exit(2);
+                })
         });
         if let Err(error) = showcase_view::verify(gallery) {
             eprintln!("Gameplay verification failed: {error}");
@@ -203,7 +253,10 @@ fn main() {
         return;
     }
     if let Some(i) = args.iter().position(|s| s == "--showcase") {
-        let name = args.get(i+1).filter(|s| !s.starts_with("--")).map_or("beacon", String::as_str);
+        let name = args
+            .get(i + 1)
+            .filter(|s| !s.starts_with("--"))
+            .map_or("beacon", String::as_str);
         let game = Game::parse(name).unwrap_or_else(|| {
             eprintln!("Choose --showcase beacon, adventure, drive, skate or fly");
             std::process::exit(2);
@@ -318,7 +371,13 @@ fn main() {
     if windowed {
         run_windowed_with_personas(scene, debug_ipc_addr.as_deref(), &args, None, personas);
     } else {
-        boot_runtime_with_ipc(scene, ticks.unwrap_or(60), debug_ipc_addr.as_deref(), mode, personas);
+        boot_runtime_with_ipc(
+            scene,
+            ticks.unwrap_or(60),
+            debug_ipc_addr.as_deref(),
+            mode,
+            personas,
+        );
     }
 }
 
@@ -334,7 +393,11 @@ fn boot_runtime_with_ipc(
     for (&id, instance) in personas.instances() {
         println!(
             "Persona node {} revision {}: {} controls, {} source skins, {} source clips",
-            id.index, instance.revision, instance.controls.len(), instance.source_skins, instance.source_clips,
+            id.index,
+            instance.revision,
+            instance.controls.len(),
+            instance.source_skins,
+            instance.source_clips,
         );
         if let Some(clip) = instance.selected_clip() {
             println!("Persona node {} playing clip '{clip}'", id.index);
@@ -373,7 +436,13 @@ fn boot_runtime(scene: IrScene, args: &[String], mode: PlayerBootMode) {
     if args.iter().any(|a| a == "--windowed") {
         run_windowed(scene, debug_ipc, args, None);
     } else {
-        boot_runtime_with_ipc(scene, ticks, debug_ipc, mode, PortablePersonaScene::default());
+        boot_runtime_with_ipc(
+            scene,
+            ticks,
+            debug_ipc,
+            mode,
+            PortablePersonaScene::default(),
+        );
     }
 }
 
@@ -396,7 +465,9 @@ fn run_self_test() {
         index: 1,
     };
     let mut player_node = create_ir_node(player_id, "Player", "RigidBody3D");
-    player_node.properties.insert("position".into(), IrValue::Vec3([0.0, 5.0, 0.0]));
+    player_node
+        .properties
+        .insert("position".into(), IrValue::Vec3([0.0, 5.0, 0.0]));
     player_node.properties.insert(
         "script_source".into(),
         IrValue::String(
@@ -408,7 +479,8 @@ fn run_self_test() {
             func _process(delta: float):\n\
                 step_count += 1\n\
             func _physics_process(delta: float):\n\
-                pass\n".into(),
+                pass\n"
+                .into(),
         ),
     );
     player_node.properties.insert(
@@ -422,26 +494,44 @@ fn run_self_test() {
         index: 2,
     };
     let mut ground_node = create_ir_node(ground_id, "Ground", "StaticBody3D");
-    ground_node.properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
-    ground_node.properties.insert("albedo_color".into(), IrValue::Color([0.1, 0.6, 0.2, 1.0]));
+    ground_node
+        .properties
+        .insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+    ground_node
+        .properties
+        .insert("albedo_color".into(), IrValue::Color([0.1, 0.6, 0.2, 1.0]));
     scene.nodes.insert(ground_id, ground_node);
 
     println!("[1/6] Booting PlayerRuntime with 3D physics + GDScript + GDExtension...");
     let mut runtime = PlayerRuntime::new(scene);
     assert_eq!(runtime.physics_space.bodies.len(), 2);
     assert!(runtime.gdext_host.class_db.class_count() > 100);
-    println!("      Physics bodies registered: {}", runtime.physics_space.bodies.len());
-    println!("      GDExtension classes synchronized: {}", runtime.gdext_host.class_db.class_count());
+    println!(
+        "      Physics bodies registered: {}",
+        runtime.physics_space.bodies.len()
+    );
+    println!(
+        "      GDExtension classes synchronized: {}",
+        runtime.gdext_host.class_db.class_count()
+    );
 
     println!("[2/6] Testing hardware offscreen wgpu PBR rendering...");
-    let frame = runtime.render_rgba(128, 128).expect("wgpu offscreen render succeeds");
+    let frame = runtime
+        .render_rgba(128, 128)
+        .expect("wgpu offscreen render succeeds");
     assert_eq!(frame.width, 128);
     assert_eq!(frame.height, 128);
     assert_eq!(frame.rgba8.len(), 128 * 128 * 4);
-    println!("      Hardware render output: 128x128 RGBA8 ({} bytes), adapter: {}", frame.rgba8.len(), frame.telemetry.adapter_name);
+    println!(
+        "      Hardware render output: 128x128 RGBA8 ({} bytes), adapter: {}",
+        frame.rgba8.len(),
+        frame.telemetry.adapter_name
+    );
 
     println!("[3/6] Starting Remote PIE TCP IPC Debug Server on loopback...");
-    let bind_addr = runtime.bind_debug_server("127.0.0.1:0").expect("server binds");
+    let bind_addr = runtime
+        .bind_debug_server("127.0.0.1:0")
+        .expect("server binds");
     let mut client = DebugIpcClient::connect(bind_addr).expect("debug client connects");
     println!("      Debug server listening on {bind_addr}, client connected");
 
@@ -454,7 +544,11 @@ fn run_self_test() {
     // GetSceneTree
     let tree = sync_request(&mut client, &mut runtime, &DebugCommand::GetSceneTree);
     match tree {
-        DebugEvent::SceneTreeSnapshot { node_count, ref nodes, .. } => {
+        DebugEvent::SceneTreeSnapshot {
+            node_count,
+            ref nodes,
+            ..
+        } => {
             assert!(node_count >= 2);
             assert!(nodes.iter().any(|n| n.name == "Player"));
             println!("      Verified: SceneTreeSnapshot with {node_count} nodes");
@@ -481,7 +575,9 @@ fn run_self_test() {
 
     let paused_event = client.read_event().expect("read breakpoint event");
     match paused_event {
-        DebugEvent::PausedAtBreakpoint { script_path, line, .. } => {
+        DebugEvent::PausedAtBreakpoint {
+            script_path, line, ..
+        } => {
             assert_eq!(script_path, "res://scripts/player.gd");
             assert_eq!(line, 7);
             println!("      Verified: PausedAtBreakpoint caught on {script_path}:{line}");
@@ -521,26 +617,36 @@ fn run_self_test() {
         .expect("extraction succeeds")
         .expect("pack found");
     assert_eq!(extracted, mock_pack);
-    println!("      Verified: Embedded FPCKEXEC binary trailer round-trip verified ({} bytes total)", embedded.len());
+    println!(
+        "      Verified: Embedded FPCKEXEC binary trailer round-trip verified ({} bytes total)",
+        embedded.len()
+    );
 
-    println!("[6/6] Testing live poly:// PLNK mid-gameplay mesh & RapierSpace3D collider hot-streaming...");
+    println!(
+        "[6/6] Testing live poly:// PLNK mid-gameplay mesh & RapierSpace3D collider hot-streaming..."
+    );
     let poly_addr = runtime
         .bind_polyamour_live_link("127.0.0.1:0")
         .expect("polyamour live-link server binds");
-    let mut link_client = PolyamourLiveLinkClient::connect_timeout(
-        poly_addr,
-        std::time::Duration::from_secs(2),
-    )
-    .expect("polyamour live-link client connects");
+    let mut link_client =
+        PolyamourLiveLinkClient::connect_timeout(poly_addr, std::time::Duration::from_secs(2))
+            .expect("polyamour live-link client connects");
 
     // Impart high dynamic velocity and momentum to the moving player body
     let moving_vel = Vec3::new(12.5, 0.0, 3.2);
     let moving_ang = Vec3::new(0.0, 1.5, 0.0);
-    runtime.physics_space.set_body_velocity(player_id, moving_vel);
-    runtime.physics_space.set_body_angular_velocity(player_id, moving_ang);
+    runtime
+        .physics_space
+        .set_body_velocity(player_id, moving_vel);
+    runtime
+        .physics_space
+        .set_body_angular_velocity(player_id, moving_ang);
 
     let pre_sync_vel = runtime.physics_space.get_body_velocity(player_id).unwrap();
-    let pre_sync_ang = runtime.physics_space.get_body_angular_velocity(player_id).unwrap();
+    let pre_sync_ang = runtime
+        .physics_space
+        .get_body_angular_velocity(player_id)
+        .unwrap();
     assert_eq!(pre_sync_vel, moving_vel);
     assert_eq!(pre_sync_ang, moving_ang);
 
@@ -555,20 +661,17 @@ fn run_self_test() {
             (2, [10.0, 1.5, 10.0]),
             (3, [0.0, 0.0, 10.0]),
         ],
-        replaced_faces: Some(vec![
-            vec![0, 1, 2],
-            vec![0, 2, 3],
-        ]),
-        edge_tags: vec![
-            ([1, 2], "grind_edge".to_string()),
-        ],
+        replaced_faces: Some(vec![vec![0, 1, 2], vec![0, 2, 3]]),
+        edge_tags: vec![([1, 2], "grind_edge".to_string())],
         face_tags: vec![
             (0, "collision_trimesh".to_string()),
             (1, "collision_trimesh".to_string()),
         ],
     };
 
-    link_client.send_message(&delta).expect("send delta succeeds");
+    link_client
+        .send_message(&delta)
+        .expect("send delta succeeds");
     let polled = runtime.poll_polyamour_live_link_timeout(std::time::Duration::from_millis(500));
     assert!(polled > 0, "Server must have polled at least 1 message");
 
@@ -585,7 +688,9 @@ fn run_self_test() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(
-        client_replies.iter().any(|m| matches!(m, PolyLinkMessage::Ack { revision: 42 })),
+        client_replies
+            .iter()
+            .any(|m| matches!(m, PolyLinkMessage::Ack { revision: 42 })),
         "Client must receive Ack for revision 42"
     );
 
@@ -595,22 +700,54 @@ fn run_self_test() {
         .get(&ground_id)
         .expect("ground state exists in live_polyamour_meshes");
     assert_eq!(ground_state.revision, 42);
-    assert_eq!(ground_state.compiled_bundle.grind_rail_splines.len(), 1, "Grind rail spline extracted");
-    assert!(!ground_state.compiled_bundle.trimesh_collider.0.is_empty(), "TriMesh vertices present");
+    assert_eq!(
+        ground_state.compiled_bundle.grind_rail_splines.len(),
+        1,
+        "Grind rail spline extracted"
+    );
+    assert!(
+        !ground_state.compiled_bundle.trimesh_collider.0.is_empty(),
+        "TriMesh vertices present"
+    );
 
     // Verify ground collider in RapierSpace3D was hot-rebuilt as TriMesh
-    let ground_collider_handle = runtime.physics_space.node_to_collider.get(&ground_id).copied().expect("ground collider handle");
-    let ground_collider = runtime.physics_space.colliders.get(ground_collider_handle).expect("ground collider in space");
-    assert!(ground_collider.shape().as_trimesh().is_some(), "Collider must be a TriMesh");
+    let ground_collider_handle = runtime
+        .physics_space
+        .node_to_collider
+        .get(&ground_id)
+        .copied()
+        .expect("ground collider handle");
+    let ground_collider = runtime
+        .physics_space
+        .colliders
+        .get(ground_collider_handle)
+        .expect("ground collider in space");
+    assert!(
+        ground_collider.shape().as_trimesh().is_some(),
+        "Collider must be a TriMesh"
+    );
 
     // Verify dynamic player body momentum was completely preserved (zero momentum loss)
     let post_sync_vel = runtime.physics_space.get_body_velocity(player_id).unwrap();
-    let post_sync_ang = runtime.physics_space.get_body_angular_velocity(player_id).unwrap();
-    assert_eq!(post_sync_vel, pre_sync_vel, "Dynamic player linear velocity preserved with zero momentum loss");
-    assert_eq!(post_sync_ang, pre_sync_ang, "Dynamic player angular velocity preserved with zero momentum loss");
-    println!("      Verified: Mid-gameplay poly:// live-link MeshDeltaSync hot-rebuilt collider & splines with zero player momentum loss");
+    let post_sync_ang = runtime
+        .physics_space
+        .get_body_angular_velocity(player_id)
+        .unwrap();
+    assert_eq!(
+        post_sync_vel, pre_sync_vel,
+        "Dynamic player linear velocity preserved with zero momentum loss"
+    );
+    assert_eq!(
+        post_sync_ang, pre_sync_ang,
+        "Dynamic player angular velocity preserved with zero momentum loss"
+    );
+    println!(
+        "      Verified: Mid-gameplay poly:// live-link MeshDeltaSync hot-rebuilt collider & splines with zero player momentum loss"
+    );
 
-    println!("[7/7] Verifying MegawaveWorldRuntime (WorldField + Continuum + Tessera + Clipmap + Flora + Zero-WAV Audio)...");
+    println!(
+        "[7/7] Verifying MegawaveWorldRuntime (WorldField + Continuum + Tessera + Clipmap + Flora + Zero-WAV Audio)..."
+    );
     let mut megawave = foreplay_player::MegawaveWorldRuntime::new(
         Some(&runtime.render_device),
         0x4D45_4741,
@@ -669,8 +806,8 @@ struct PlayerApp {
     baked_probe_launch: Option<baked_probe_view::Launch>,
     baked_probe_view: Option<baked_probe_view::View>,
     temple: Option<temple_view::TempleView>,
-    mounted:Option<hyper_view::Options>,
-    hyper:Option<hyper_view::View>,
+    mounted: Option<hyper_view::Options>,
+    hyper: Option<hyper_view::View>,
     oxide_mode: bool,
     oxide_island: bool,
     oxide_manual_sandbox: bool,
@@ -727,7 +864,10 @@ impl PlayerApp {
 impl ApplicationHandler for PlayerApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
-            let temple = self.scene.nodes.values()
+            let temple = self
+                .scene
+                .nodes
+                .values()
                 .any(|node| node.properties.contains_key("temple_route"))
                 .then(|| HydratedGameSession::from_ir_scene(self.scene.clone()))
                 .filter(|session| session.temple_walk.is_some());
@@ -759,8 +899,10 @@ impl ApplicationHandler for PlayerApp {
                 if let (Some(adapter), Some(device)) = (
                     runtime.render_device.adapter(),
                     runtime.render_device.device(),
-                )
-                    && let Ok(surface) = runtime.render_device.instance().create_surface(arc_win.clone())
+                ) && let Ok(surface) = runtime
+                    .render_device
+                    .instance()
+                    .create_surface(arc_win.clone())
                 {
                     let size = arc_win.inner_size();
                     let presenter = SurfaceSwapchainPresenter::new(
@@ -784,11 +926,19 @@ impl ApplicationHandler for PlayerApp {
                             presenter.format(),
                         ));
                     }
-                    if let Some(options)=self.mounted.clone(){
-                        let Some(queue)=runtime.render_device.queue() else{self.failure=Some("Missing level GPU queue".into());event_loop.exit();return};
-                        match hyper_view::View::new(device,queue,presenter.format(),options){
-                            Ok(view)=>self.hyper=Some(view),
-                            Err(e)=>{self.failure=Some(e);event_loop.exit();return;}
+                    if let Some(options) = self.mounted.clone() {
+                        let Some(queue) = runtime.render_device.queue() else {
+                            self.failure = Some("Missing level GPU queue".into());
+                            event_loop.exit();
+                            return;
+                        };
+                        match hyper_view::View::new(device, queue, presenter.format(), options) {
+                            Ok(view) => self.hyper = Some(view),
+                            Err(e) => {
+                                self.failure = Some(e);
+                                event_loop.exit();
+                                return;
+                            }
                         }
                     }
                     if self.oxide_mode {
@@ -810,7 +960,9 @@ impl ApplicationHandler for PlayerApp {
                                 view.set_automatic_sandbox(!self.oxide_manual_sandbox);
                                 if let Some(join) = &self.oxide_join
                                     && let Err(error) = view.connect_lan(
-                                        join.address, join.name.clone(), join.profile.as_deref(),
+                                        join.address,
+                                        join.name.clone(),
+                                        join.profile.as_deref(),
                                     )
                                 {
                                     self.failure = Some(error);
@@ -827,7 +979,12 @@ impl ApplicationHandler for PlayerApp {
                         }
                     }
                     if let Some(session) = temple {
-                        match temple_view::TempleView::new(device, presenter.format(), session, self.muted) {
+                        match temple_view::TempleView::new(
+                            device,
+                            presenter.format(),
+                            session,
+                            self.muted,
+                        ) {
                             Ok(view) => self.temple = Some(view),
                             Err(err) => {
                                 self.failure = Some(err);
@@ -836,13 +993,21 @@ impl ApplicationHandler for PlayerApp {
                             }
                         }
                     }
-                    if let Some((game,replay,chooser)) = self.trial {
+                    if let Some((game, replay, chooser)) = self.trial {
                         let Some(queue) = runtime.render_device.queue() else {
                             self.failure = Some("Missing GPU queue for showcase".into());
                             event_loop.exit();
                             return;
                         };
-                        match showcase_view::ShowcaseView::new(device,queue,presenter.format(),game,replay,chooser,self.muted) {
+                        match showcase_view::ShowcaseView::new(
+                            device,
+                            queue,
+                            presenter.format(),
+                            game,
+                            replay,
+                            chooser,
+                            self.muted,
+                        ) {
                             Ok(view) => self.showcase = Some(view),
                             Err(err) => {
                                 self.failure = Some(err);
@@ -852,7 +1017,14 @@ impl ApplicationHandler for PlayerApp {
                         }
                     }
                     self.presenter = Some(presenter);
-                } else if self.mounted.is_some() || self.oxide_mode || temple.is_some() || self.trial.is_some() || self.max_frames.is_some() || self.baked_probe_launch.is_some() || has_personas {
+                } else if self.mounted.is_some()
+                    || self.oxide_mode
+                    || temple.is_some()
+                    || self.trial.is_some()
+                    || self.max_frames.is_some()
+                    || self.baked_probe_launch.is_some()
+                    || has_personas
+                {
                     self.failure = Some("No hardware surface for windowed playback".into());
                     event_loop.exit();
                     return;
@@ -904,7 +1076,7 @@ impl ApplicationHandler for PlayerApp {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(view)=&mut self.hyper{
+                if let Some(view) = &mut self.hyper {
                     view.release_cursor_capture();
                     view.closing();
                 }
@@ -914,15 +1086,25 @@ impl ApplicationHandler for PlayerApp {
                 self.sync_cursor_capture();
                 event_loop.exit();
             }
-            WindowEvent::KeyboardInput { event, .. } if !event.repeat || self.hyper.is_some() || self.oxide.is_some() => {
+            WindowEvent::KeyboardInput { event, .. }
+                if !event.repeat || self.hyper.is_some() || self.oxide.is_some() =>
+            {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if let Some(view)=&mut self.hyper{
-                        if let Err(e)=view.keyboard(code,event.state.is_pressed(),event.repeat,event.text.as_deref()){
-                            self.failure=Some(e);event_loop.exit();
+                    if let Some(view) = &mut self.hyper {
+                        if let Err(e) = view.keyboard(
+                            code,
+                            event.state.is_pressed(),
+                            event.repeat,
+                            event.text.as_deref(),
+                        ) {
+                            self.failure = Some(e);
+                            event_loop.exit();
                         }
                         let quit = view.quit;
                         self.sync_cursor_capture();
-                        if quit{event_loop.exit();}
+                        if quit {
+                            event_loop.exit();
+                        }
                     } else if let Some(view) = &mut self.oxide {
                         view.keyboard(code, event.state.is_pressed(), event.repeat);
                         let quit = view.quit;
@@ -930,11 +1112,11 @@ impl ApplicationHandler for PlayerApp {
                         if quit {
                             event_loop.exit();
                         }
-                    }else if code == KeyCode::Escape && event.state.is_pressed() {
+                    } else if code == KeyCode::Escape && event.state.is_pressed() {
                         event_loop.exit();
                     } else if let Some(view) = &mut self.showcase {
                         if let Err(e) = view.key(code, event.state.is_pressed()) {
-                            self.failure=Some(e);
+                            self.failure = Some(e);
                             event_loop.exit();
                         }
                     } else if let Some(view) = &mut self.temple {
@@ -945,21 +1127,33 @@ impl ApplicationHandler for PlayerApp {
                     }
                 }
             }
-            WindowEvent::CursorMoved{position,..}=>{
-                if let (Some(v),Some(w))=(&mut self.hyper,&self.window){let s=w.inner_size();v.cursor([position.x as f32,position.y as f32],[s.width,s.height]);}
+            WindowEvent::CursorMoved { position, .. } => {
+                if let (Some(v), Some(w)) = (&mut self.hyper, &self.window) {
+                    let s = w.inner_size();
+                    v.cursor([position.x as f32, position.y as f32], [s.width, s.height]);
+                }
                 if let Some(v) = &mut self.oxide {
                     v.cursor([position.x as f32, position.y as f32]);
                 }
             }
-            WindowEvent::MouseInput{state,button,..}=>{
+            WindowEvent::MouseInput { state, button, .. } => {
                 use winit::event::MouseButton;
-                if let Some(v)=&mut self.hyper && matches!(button,MouseButton::Left|MouseButton::Right){
-                    if let Err(e)=v.click(button==MouseButton::Right,state.is_pressed()){self.failure=Some(e);event_loop.exit();}
+                if let Some(v) = &mut self.hyper
+                    && matches!(button, MouseButton::Left | MouseButton::Right)
+                {
+                    if let Err(e) = v.click(button == MouseButton::Right, state.is_pressed()) {
+                        self.failure = Some(e);
+                        event_loop.exit();
+                    }
                     let quit = v.quit;
                     self.sync_cursor_capture();
-                    if quit{event_loop.exit();}
+                    if quit {
+                        event_loop.exit();
+                    }
                 }
-                if let Some(v) = &mut self.oxide && matches!(button, MouseButton::Left | MouseButton::Right) {
+                if let Some(v) = &mut self.oxide
+                    && matches!(button, MouseButton::Left | MouseButton::Right)
+                {
                     v.click(button == MouseButton::Right, state.is_pressed());
                     let quit = v.quit;
                     self.sync_cursor_capture();
@@ -968,14 +1162,23 @@ impl ApplicationHandler for PlayerApp {
                     }
                 }
             }
-            WindowEvent::MouseWheel{delta,..}=>{
+            WindowEvent::MouseWheel { delta, .. } => {
                 use winit::event::MouseScrollDelta::*;
-                let dy = match delta{LineDelta(_,y)=>y,PixelDelta(p)=>p.y as f32/32.};
-                if let Some(v)=&mut self.hyper{v.scroll(dy);}
-                if let Some(v)=&mut self.oxide{v.scroll(dy);}
+                let dy = match delta {
+                    LineDelta(_, y) => y,
+                    PixelDelta(p) => p.y as f32 / 32.,
+                };
+                if let Some(v) = &mut self.hyper {
+                    v.scroll(dy);
+                }
+                if let Some(v) = &mut self.oxide {
+                    v.scroll(dy);
+                }
             }
             WindowEvent::Focused(false) => {
-                if let Some(v)=&mut self.hyper{v.focus_lost();}
+                if let Some(v) = &mut self.hyper {
+                    v.focus_lost();
+                }
                 if let Some(v) = &mut self.oxide {
                     v.focus_lost();
                     if let Some(runtime) = &mut self.runtime {
@@ -992,21 +1195,32 @@ impl ApplicationHandler for PlayerApp {
             }
             WindowEvent::Occluded(false) => {
                 self.retry.wake();
-                if let Some(win) = &self.window {win.request_redraw();}
+                if let Some(win) = &self.window {
+                    win.request_redraw();
+                }
             }
             WindowEvent::Resized(new_size) => {
-                if let (Some(presenter), Some(runtime)) = (self.presenter.as_mut(), self.runtime.as_mut())
+                if let (Some(presenter), Some(runtime)) =
+                    (self.presenter.as_mut(), self.runtime.as_mut())
                     && let Some(device) = runtime.render_device.device()
                 {
                     presenter.resize(device, new_size.width, new_size.height);
                 }
             }
             WindowEvent::RedrawRequested => {
-                if self.retry.retry_at().is_some_and(|at| std::time::Instant::now() < at) {
+                if self
+                    .retry
+                    .retry_at()
+                    .is_some_and(|at| std::time::Instant::now() < at)
+                {
                     return;
                 }
                 if let Some(runtime) = self.runtime.as_mut() {
-                    if self.hyper.is_some() || self.oxide.is_some() || self.temple.is_some() || self.showcase.is_some() {
+                    if self.hyper.is_some()
+                        || self.oxide.is_some()
+                        || self.temple.is_some()
+                        || self.showcase.is_some()
+                    {
                         runtime.poll_debug_ipc();
                         runtime.poll_polyamour_live_link();
                     } else {
@@ -1024,8 +1238,12 @@ impl ApplicationHandler for PlayerApp {
                         let frame = match presenter.acquire_frame(device) {
                             Ok(frame) => frame,
                             Err(err) => {
-                                if let Err(message) = self.retry.miss(std::time::Instant::now(),err,self.max_frames.is_some()) {
-                                    self.failure=Some(message);
+                                if let Err(message) = self.retry.miss(
+                                    std::time::Instant::now(),
+                                    err,
+                                    self.max_frames.is_some(),
+                                ) {
+                                    self.failure = Some(message);
                                     event_loop.exit();
                                 }
                                 return;
@@ -1045,19 +1263,34 @@ impl ApplicationHandler for PlayerApp {
                             event_loop.exit();
                             return;
                         }
-                        if let Some(v)=&mut self.hyper && let Err(e)=v.draw(device,queue,&frame.texture,&runtime.audio_driver){
-                            self.failure=Some(e);event_loop.exit();return;
+                        if let Some(v) = &mut self.hyper
+                            && let Err(e) =
+                                v.draw(device, queue, &frame.texture, &runtime.audio_driver)
+                        {
+                            self.failure = Some(e);
+                            event_loop.exit();
+                            return;
                         }
                         let mut oxide_quit = false;
                         if let Some(v) = &mut self.oxide {
-                            let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor() as f32);
+                            let scale = self
+                                .window
+                                .as_ref()
+                                .map_or(1.0, |w| w.scale_factor() as f32);
                             if let Err(e) = v.draw(device, queue, &frame.texture, scale) {
                                 self.failure = Some(e);
                                 event_loop.exit();
                                 return;
                             }
-                            let focused = self.window.as_ref().is_some_and(|window| window.has_focus());
-                            v.sync_tire_rumble(&mut runtime.gamepad_bridge, &mut runtime.input_server, focused);
+                            let focused = self
+                                .window
+                                .as_ref()
+                                .is_some_and(|window| window.has_focus());
+                            v.sync_tire_rumble(
+                                &mut runtime.gamepad_bridge,
+                                &mut runtime.input_server,
+                                focused,
+                            );
                             oxide_quit = v.quit;
                         }
                         if let Some(view) = &mut self.baked_probe_view
@@ -1067,7 +1300,10 @@ impl ApplicationHandler for PlayerApp {
                             event_loop.exit();
                             return;
                         }
-                        let queue = runtime.render_device.queue().expect("validated presenter queue");
+                        let queue = runtime
+                            .render_device
+                            .queue()
+                            .expect("validated presenter queue");
                         presenter.present(queue, frame);
                         self.retry.presented();
                         self.presented += 1;
@@ -1098,7 +1334,8 @@ fn window_frame_limit(args: &[String]) -> Result<Option<u64>, &'static str> {
             if limit.is_some() {
                 return Err("Only one --frames limit is allowed");
             }
-            let value = args.get(i + 1)
+            let value = args
+                .get(i + 1)
                 .and_then(|s| s.parse::<u64>().ok())
                 .filter(|&n| n > 0)
                 .ok_or("--frames requires a positive frame count")?;
@@ -1109,7 +1346,13 @@ fn window_frame_limit(args: &[String]) -> Result<Option<u64>, &'static str> {
 }
 
 fn run_windowed(scene: IrScene, debug_ipc_addr: Option<&str>, args: &[String], game: Option<Game>) {
-    run_windowed_with_personas(scene, debug_ipc_addr, args, game, PortablePersonaScene::default());
+    run_windowed_with_personas(
+        scene,
+        debug_ipc_addr,
+        args,
+        game,
+        PortablePersonaScene::default(),
+    );
 }
 
 fn run_windowed_with_personas(
@@ -1123,7 +1366,12 @@ fn run_windowed_with_personas(
         eprintln!("{error}");
         std::process::exit(2);
     });
-    if baked_probe_launch.is_some() && scene.nodes.values().any(|node| node.properties.contains_key("temple_route")) {
+    if baked_probe_launch.is_some()
+        && scene
+            .nodes
+            .values()
+            .any(|node| node.properties.contains_key("temple_route"))
+    {
         eprintln!("Baked probes require an ordinary scene without a custom renderer");
         std::process::exit(2);
     }
@@ -1145,8 +1393,12 @@ fn run_windowed_with_personas(
         baked_probe_view: None,
         temple: None,
         hyper: None,
-        oxide_mode: args.iter().any(|s| matches!(s.as_str(), "--oxide" | "--mst" | "--oxide-join")),
-        oxide_island: args.iter().any(|s| matches!(s.as_str(), "--island" | "--oxide-join")),
+        oxide_mode: args
+            .iter()
+            .any(|s| matches!(s.as_str(), "--oxide" | "--mst" | "--oxide-join")),
+        oxide_island: args
+            .iter()
+            .any(|s| matches!(s.as_str(), "--island" | "--oxide-join")),
         oxide_manual_sandbox: args.iter().any(|s| s == "--oxide-manual-sandbox"),
         oxide_join: oxide_join_args(args).expect("validated Oxide LAN arguments"),
         oxide: None,
@@ -1155,10 +1407,13 @@ fn run_windowed_with_personas(
             .any(|s| matches!(s.as_str(), "--hyper" | "--fernbank"))
             .then(|| hyper_view::Options::parse(args).expect("validated mount")),
         trial: game.map(|g| {
-            let replay=args.iter().any(|s|s=="--replay");
-            let chooser=!replay && args.iter().position(|s| s=="--showcase")
-                .is_some_and(|i|args.get(i+1).is_none_or(|s|s.starts_with("--")));
-            (g,replay,chooser)
+            let replay = args.iter().any(|s| s == "--replay");
+            let chooser = !replay
+                && args
+                    .iter()
+                    .position(|s| s == "--showcase")
+                    .is_some_and(|i| args.get(i + 1).is_none_or(|s| s.starts_with("--")));
+            (g, replay, chooser)
         }),
         showcase: None,
         max_frames,
@@ -1183,28 +1438,44 @@ struct OxideJoin {
 }
 
 fn oxide_path_arg(args: &[String], flag: &str) -> Result<Option<std::path::PathBuf>, String> {
-    args.iter().position(|arg| arg == flag).map(|index| {
-        args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
-            .map(std::path::PathBuf::from)
-            .ok_or_else(|| format!("pass a file path to {flag}"))
-    }).transpose()
+    args.iter()
+        .position(|arg| arg == flag)
+        .map(|index| {
+            args.get(index + 1)
+                .filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| format!("pass a file path to {flag}"))
+        })
+        .transpose()
 }
 
 fn oxide_join_args(args: &[String]) -> Result<Option<OxideJoin>, String> {
     let Some(join_index) = args.iter().position(|arg| arg == "--oxide-join") else {
         return Ok(None);
     };
-    let address = args.get(join_index + 1)
+    let address = args
+        .get(join_index + 1)
         .ok_or("pass a socket address to --oxide-join")?
-        .parse().map_err(|_| "invalid Oxide join socket address")?;
+        .parse()
+        .map_err(|_| "invalid Oxide join socket address")?;
     let name = match args.iter().position(|arg| arg == "--oxide-name") {
-        Some(index) => args.get(index + 1).ok_or("pass a name to --oxide-name")?.trim().to_owned(),
+        Some(index) => args
+            .get(index + 1)
+            .ok_or("pass a name to --oxide-name")?
+            .trim()
+            .to_owned(),
         None => "Traveler".to_owned(),
     };
     if name.is_empty() || name.len() > 32 || name.chars().any(char::is_control) {
-        return Err("Oxide traveler names must contain 1–32 bytes and no control characters".to_owned());
+        return Err(
+            "Oxide traveler names must contain 1–32 bytes and no control characters".to_owned(),
+        );
     }
-    Ok(Some(OxideJoin { address, name, profile: oxide_path_arg(args, "--oxide-traveler")? }))
+    Ok(Some(OxideJoin {
+        address,
+        name,
+        profile: oxide_path_arg(args, "--oxide-traveler")?,
+    }))
 }
 
 fn create_default_demo_scene() -> IrScene {
@@ -1214,13 +1485,17 @@ fn create_default_demo_scene() -> IrScene {
         index: 0,
     };
     let mut root = create_ir_node(root_id, "PlayerBox", "RigidBody3D");
-    root.properties.insert("position".into(), IrValue::Vec3([0.0, 5.0, 0.0]));
+    root.properties
+        .insert("position".into(), IrValue::Vec3([0.0, 5.0, 0.0]));
     scene.nodes.insert(root_id, root);
     scene
 }
 
 fn main_scene_path(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    if path.extension().is_none_or(|extension| extension != "foreplay") {
+    if path
+        .extension()
+        .is_none_or(|extension| extension != "foreplay")
+    {
         return Ok(path.to_owned());
     }
     let config = std::fs::read_to_string(path)
@@ -1278,11 +1553,21 @@ mod tests {
     #[test]
     fn windowed_smoke_cannot_silently_run_forever() {
         let parse = |input: &str| {
-            window_frame_limit(&input.split_whitespace().map(String::from).collect::<Vec<_>>())
+            window_frame_limit(
+                &input
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>(),
+            )
         };
         assert_eq!(parse("--windowed"), Ok(None));
         assert_eq!(parse("--frames 12 --mute"), Ok(Some(12)));
-        for bad in ["--frames", "--frames 0", "--frames --mute", "--frames 4 --frames 1"] {
+        for bad in [
+            "--frames",
+            "--frames 0",
+            "--frames --mute",
+            "--frames 4 --frames 1",
+        ] {
             assert!(parse(bad).is_err());
         }
     }

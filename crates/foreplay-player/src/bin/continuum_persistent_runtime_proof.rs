@@ -142,7 +142,10 @@ impl Recipe {
             ));
         }
         if self.particle_count == 0 || self.particle_count > 1_000_000 {
-            return Err(format!("particle_count {} out of range", self.particle_count));
+            return Err(format!(
+                "particle_count {} out of range",
+                self.particle_count
+            ));
         }
         if self.budget.particle_cap != self.particle_count {
             return Err(format!(
@@ -299,7 +302,8 @@ fn frame_input(camera: PerspectiveCamera3D, size: u32) -> UnifiedRenderFrameInpu
     // A dim slab + light so the particle billboards are composited into a non-trivial scene.
     input.draw_items.push(HardwareDrawItem3D::new_cube(
         2.6,
-        Mat4::from_translation(Vec3::new(0.0, -1.15, 0.0)) * Mat4::from_scale(Vec3::new(1.0, 0.12, 1.0)),
+        Mat4::from_translation(Vec3::new(0.0, -1.15, 0.0))
+            * Mat4::from_scale(Vec3::new(1.0, 0.12, 1.0)),
         [0.20, 0.22, 0.26, 1.0],
         0.7,
         0.0,
@@ -350,7 +354,10 @@ fn metrics_json(m: ParticleResidencyMetrics) -> Value {
     })
 }
 
-fn metric_delta(after: ParticleResidencyMetrics, before: ParticleResidencyMetrics) -> ParticleResidencyMetrics {
+fn metric_delta(
+    after: ParticleResidencyMetrics,
+    before: ParticleResidencyMetrics,
+) -> ParticleResidencyMetrics {
     ParticleResidencyMetrics {
         particle_state_uploads: after.particle_state_uploads - before.particle_state_uploads,
         particle_state_bytes_uploaded: after.particle_state_bytes_uploaded
@@ -385,11 +392,15 @@ fn compare_step(gpu: &AdvancedParticleSimOutput, cpu: &AdvancedParticleSimOutput
         for k in 0..3 {
             p.max_pos_err = p.max_pos_err.max((g.pos_age[k] - c.pos_age[k]).abs());
             p.max_vel_err = p.max_vel_err.max((g.vel_life[k] - c.vel_life[k]).abs());
-            p.max_color_err = p.max_color_err.max((g.color_size[k] - c.color_size[k]).abs());
+            p.max_color_err = p
+                .max_color_err
+                .max((g.color_size[k] - c.color_size[k]).abs());
         }
         p.max_age_err = p.max_age_err.max((g.pos_age[3] - c.pos_age[3]).abs());
         p.max_age_err = p.max_age_err.max((g.vel_life[3] - c.vel_life[3]).abs());
-        p.max_radius_err = p.max_radius_err.max((g.color_size[3] - c.color_size[3]).abs());
+        p.max_radius_err = p
+            .max_radius_err
+            .max((g.color_size[3] - c.color_size[3]).abs());
         if g.state_meta != c.state_meta {
             p.state_meta_mismatch += 1;
         }
@@ -401,7 +412,9 @@ fn compare_step(gpu: &AdvancedParticleSimOutput, cpu: &AdvancedParticleSimOutput
     }
     for (g, c) in gpu.ribbon_vertices.iter().zip(cpu.ribbon_vertices.iter()) {
         for k in 0..4 {
-            p.max_ribbon_err = p.max_ribbon_err.max((g.position_u[k] - c.position_u[k]).abs());
+            p.max_ribbon_err = p
+                .max_ribbon_err
+                .max((g.position_u[k] - c.position_u[k]).abs());
             p.max_ribbon_err = p.max_ribbon_err.max((g.normal_v[k] - c.normal_v[k]).abs());
             p.max_ribbon_err = p.max_ribbon_err.max((g.color[k] - c.color[k]).abs());
         }
@@ -433,7 +446,9 @@ struct Checks {
 
 impl Checks {
     fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     fn check(&mut self, name: &str, ok: bool, detail: impl Into<String>) {
@@ -445,11 +460,12 @@ impl Checks {
     }
 
     fn to_json(&self) -> Value {
-        json!(self
-            .entries
-            .iter()
-            .map(|(name, ok, detail)| json!({"name": name, "pass": ok, "detail": detail}))
-            .collect::<Vec<_>>())
+        json!(
+            self.entries
+                .iter()
+                .map(|(name, ok, detail)| json!({"name": name, "pass": ok, "detail": detail}))
+                .collect::<Vec<_>>()
+        )
     }
 }
 
@@ -497,7 +513,10 @@ fn run_resident_sequence(
     ))
 }
 
-fn run_cpu_sequence(base: &AdvancedParticleSimInput, steps: usize) -> Vec<AdvancedParticleSimOutput> {
+fn run_cpu_sequence(
+    base: &AdvancedParticleSimInput,
+    steps: usize,
+) -> Vec<AdvancedParticleSimOutput> {
     let mut input = base.clone();
     let mut outs = Vec::with_capacity(steps);
     for _ in 0..steps {
@@ -554,10 +573,17 @@ fn diff_hdr(off: &[f32], on: &[f32]) -> PixelDiff {
 fn save_png(path: &Path, width: u32, height: u32, rgba8: &[u8]) -> Result<(), String> {
     let img = image::RgbaImage::from_raw(width, height, rgba8.to_vec())
         .ok_or_else(|| "rgba8 buffer does not match width*height*4".to_string())?;
-    img.save(path).map_err(|e| format!("save {}: {e}", path.display()))
+    img.save(path)
+        .map_err(|e| format!("save {}: {e}", path.display()))
 }
 
-fn save_diff_png(path: &Path, width: u32, height: u32, off: &[f32], on: &[f32]) -> Result<(), String> {
+fn save_diff_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    off: &[f32],
+    on: &[f32],
+) -> Result<(), String> {
     let mut bytes = vec![0u8; (width * height * 4) as usize];
     for i in 0..(width * height) as usize {
         let mut peak = 0.0_f32;
@@ -574,7 +600,8 @@ fn save_diff_png(path: &Path, width: u32, height: u32, off: &[f32], on: &[f32]) 
     }
     let img = image::RgbaImage::from_raw(width, height, bytes)
         .ok_or_else(|| "diff buffer mismatch".to_string())?;
-    img.save(path).map_err(|e| format!("save {}: {e}", path.display()))
+    img.save(path)
+        .map_err(|e| format!("save {}: {e}", path.display()))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -599,7 +626,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out_dir = PathBuf::from(args.next().ok_or("--out needs a value")?),
-            "--recipe" => recipe_arg = Some(PathBuf::from(args.next().ok_or("--recipe needs a value")?)),
+            "--recipe" => {
+                recipe_arg = Some(PathBuf::from(args.next().ok_or("--recipe needs a value")?))
+            }
             "--steps" => steps = args.next().ok_or("--steps needs a value")?.parse()?,
             "--help" | "-h" => {
                 println!("{USAGE}");
@@ -662,10 +691,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         prev = *m;
     }
     let seed_delta = seed_upload_deltas.first().copied().unwrap_or_default();
-    let steady_uploads_ok = seed_upload_deltas
-        .iter()
-        .skip(1)
-        .all(|d| d.particle_state_uploads == 0 && d.trail_ring_uploads == 0 && d.counter_resets == 0);
+    let steady_uploads_ok = seed_upload_deltas.iter().skip(1).all(|d| {
+        d.particle_state_uploads == 0 && d.trail_ring_uploads == 0 && d.counter_resets == 0
+    });
     checks.check(
         "resident_seed_uploads_once",
         seed_delta.particle_state_uploads == 1
@@ -707,7 +735,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         mismatch_total += sp.state_meta_mismatch;
         parity_rows.push(parity_json(i + 1, sp));
     }
-    let cpu_parity_ok = worst_pos < 1e-3 && worst_vel < 1e-2 && worst_age < 1e-3 && mismatch_total == 0;
+    let cpu_parity_ok =
+        worst_pos < 1e-3 && worst_vel < 1e-2 && worst_age < 1e-3 && mismatch_total == 0;
     checks.check(
         "cpu_reference_n_step_parity",
         cpu_parity_ok,
@@ -737,7 +766,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.check(
         "legacy_stateless_first_step_matches_resident_first_step",
         legacy_one_step_equal,
-        format!("stateless step digest {} vs resident step 1 digest {}", legacy_digest, seq_a.digests[0]),
+        format!(
+            "stateless step digest {} vs resident step 1 digest {}",
+            legacy_digest, seq_a.digests[0]
+        ),
     );
     // A second stateless call re-uploads state and restarts from the seed (same digest again).
     let legacy_out_2 = legacy_runner.run_with_readback(d, q, &base)?;
@@ -766,7 +798,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _off_warmup = renderer.render_frame(Some(&device), &input)?;
     let alloc_after_off_warmup = renderer.gpu_alloc_metrics();
     let off = renderer.render_frame(Some(&device), &input)?;
-    let off_alloc_delta = renderer.gpu_alloc_metrics().delta_since(alloc_after_off_warmup);
+    let off_alloc_delta = renderer
+        .gpu_alloc_metrics()
+        .delta_since(alloc_after_off_warmup);
     let off_hdr_sha = hdr_digest(&off);
     let off_rgba8_sha = rgba8_digest(&off);
     let off_hdr = off.hdr_rgba32f.clone();
@@ -787,7 +821,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut on_input = input.clone();
     on_input.particles = Some(base.clone());
     let seed_frame = renderer.render_frame(Some(&device), &on_input)?;
-    let seed_residency = renderer.particle_residency_metrics().ok_or("no particle runner after seed")?;
+    let seed_residency = renderer
+        .particle_residency_metrics()
+        .ok_or("no particle runner after seed")?;
     let seed_alloc = renderer.gpu_alloc_metrics();
     let seed_residency_delta = seed_residency;
     checks.check(
@@ -807,7 +843,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     checks.check(
         "unified_seed_frame_draws_particles",
-        seed_frame.particles_output.is_some() && seed_frame.telemetry.draw_calls > off.telemetry.draw_calls,
+        seed_frame.particles_output.is_some()
+            && seed_frame.telemetry.draw_calls > off.telemetry.draw_calls,
         format!(
             "seed frame draw_calls={} vs off draw_calls={}; particles_output={}",
             seed_frame.telemetry.draw_calls,
@@ -871,7 +908,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.check(
         "unified_steady_state_zero_gpu_alloc",
         steady_zero_alloc,
-        format!("{} post-seed unified frames created 0 buffers/textures/bind groups", steps - 1),
+        format!(
+            "{} post-seed unified frames created 0 buffers/textures/bind groups",
+            steps - 1
+        ),
     );
     checks.check(
         "unified_steady_state_no_state_upload_or_counter_reset",
@@ -905,7 +945,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let diff_png = out_dir.join("capture-on-minus-off.png");
     save_png(&off_png, CAPTURE_SIZE, CAPTURE_SIZE, &off_rgba8)?;
     save_png(&on_png, CAPTURE_SIZE, CAPTURE_SIZE, &on.rgba8)?;
-    save_diff_png(&diff_png, CAPTURE_SIZE, CAPTURE_SIZE, &off_hdr, &on.hdr_rgba32f)?;
+    save_diff_png(
+        &diff_png,
+        CAPTURE_SIZE,
+        CAPTURE_SIZE,
+        &off_hdr,
+        &on.hdr_rgba32f,
+    )?;
 
     // Toggle the effect off again: the off image must return to the same hash.
     let mut off_again_input = input.clone();
@@ -915,7 +961,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.check(
         "effect_off_again_restores_off_frame",
         off_again_equal,
-        format!("off-again hdr sha {}{} off sha {}", hdr_digest(&off_again), if off_again_equal {"=="} else {"!="}, off_hdr_sha),
+        format!(
+            "off-again hdr sha {}{} off sha {}",
+            hdr_digest(&off_again),
+            if off_again_equal { "==" } else { "!=" },
+            off_hdr_sha
+        ),
     );
 
     // Unified renderer determinism: replay the same sequence on a fresh renderer and compare the
@@ -1037,12 +1088,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             "Tessera/ContinuumWorld/Tier 0-2 integration: untouched"
         ],
     });
-    fs::write(out_dir.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    fs::write(
+        out_dir.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
 
     println!("wrote {}", out_dir.join("receipt.json").display());
     println!(
         "frame delta: changed_pixels={}/{} mean|delta|={:.5} max|delta|={:.3}",
-        diff.changed_pixels, diff.total_pixels, diff.mean_abs_channel_delta, diff.max_abs_channel_delta
+        diff.changed_pixels,
+        diff.total_pixels,
+        diff.mean_abs_channel_delta,
+        diff.max_abs_channel_delta
     );
     for (name, ok, detail) in &checks.entries {
         println!("  [{}] {name}: {detail}", if *ok { "PASS" } else { "FAIL" });

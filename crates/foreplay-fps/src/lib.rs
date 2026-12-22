@@ -101,8 +101,8 @@ pub use locomotion::{
     TraversalPhase, TraversalProbe, VaultKind,
 };
 pub use weapon::{
-    ActivePerspective, HeatStatus, OpticSpec, PerspectiveMode, PerspectiveRig,
-    ProceduralWeaponRig, WeaponFeelConfig, WeaponRigInput,
+    ActivePerspective, HeatStatus, OpticSpec, PerspectiveMode, PerspectiveRig, ProceduralWeaponRig,
+    WeaponFeelConfig, WeaponRigInput,
 };
 
 use foreplay_ir::FeelSpecKnob;
@@ -147,10 +147,7 @@ mod tests {
         );
 
         let mut hybrid = PerspectiveRig::new(PerspectiveMode::FppToTpp);
-        assert_eq!(
-            hybrid.toggle(false),
-            Err(FpsError::TppObstructionBlocked)
-        );
+        assert_eq!(hybrid.toggle(false), Err(FpsError::TppObstructionBlocked));
         assert_eq!(hybrid.toggle(true), Ok(ActivePerspective::Tpp));
         assert!(!hybrid.hide_owner_head_mesh);
 
@@ -299,7 +296,11 @@ mod tests {
             material: SurfaceMaterial::Metal,
         };
         // Shallow 10-degree downward trajectory (well below Metal's 30-degree grazing limit).
-        let dir = Vec3::new(0.0, -10.0_f32.to_radians().sin(), 10.0_f32.to_radians().cos());
+        let dir = Vec3::new(
+            0.0,
+            -10.0_f32.to_radians().sin(),
+            10.0_f32.to_radians().cos(),
+        );
         let mut proj = Projectile::new(3, 0, Vec3::new(0.0, 0.85, 0.0), dir, 500.0, 30.0, 600.0);
 
         let events = solver.step_projectile(7, &mut proj, 1.0 / 60.0, &[metal_plate], &mut []);
@@ -382,8 +383,7 @@ mod tests {
         );
 
         // At current tick 12, shooting down X=1.0 misses the target at X=2.0.
-        let current_miss =
-            ring.rewind_raycast(12, Vec3::new(1.0, 1.7, 0.0), Vec3::Z, 50.0, 40.0);
+        let current_miss = ring.rewind_raycast(12, Vec3::new(1.0, 1.7, 0.0), Vec3::Z, 50.0, 40.0);
         assert!(current_miss.is_none());
 
         // Rewinding to interpolated tick 11 hits the head at X=1.0 for 40 * 2.5 = 100 >= 80 HP (Kill!).
@@ -470,7 +470,11 @@ mod tests {
         assert!(specs.len() >= 10);
         assert!(specs.iter().any(|k| k.key == "weapon.sway_stiffness"));
         assert!(specs.iter().any(|k| k.key == "weapon.optic_magnification"));
-        assert!(specs.iter().any(|k| k.key == "locomotion.slide_slope_accel"));
+        assert!(
+            specs
+                .iter()
+                .any(|k| k.key == "locomotion.slide_slope_accel")
+        );
 
         let mut rig = ProceduralWeaponRig::default();
         rig.apply_feel_knob("weapon.optic_magnification", 8.0)
@@ -490,7 +494,15 @@ mod tests {
         let mut persp = PerspectiveRig::new(PerspectiveMode::FppToTpp);
         let mut rig = ProceduralWeaponRig::default();
         let mut loco = TacticalLocomotion::default();
-        let mut projectiles = vec![Projectile::new(1, 0, Vec3::ZERO, Vec3::Z, 700.0, 35.0, 800.0)];
+        let mut projectiles = vec![Projectile::new(
+            1,
+            0,
+            Vec3::ZERO,
+            Vec3::Z,
+            700.0,
+            35.0,
+            800.0,
+        )];
         let mut feedback = Vec::new();
 
         // Advance 10 ticks to reach a non-trivial state.
@@ -523,43 +535,49 @@ mod tests {
         let hash10 = snap10.state_hash();
 
         // Simulate 15 more ticks forward.
-        let run_forward =
-            |persp: &mut PerspectiveRig,
-             rig: &mut ProceduralWeaponRig,
-             loco: &mut TacticalLocomotion,
-             projectiles: &mut Vec<Projectile>| {
-                for tick in 10..25_u64 {
-                    persp.tick(1.0 / 60.0, false);
-                    rig.tick(
-                        1.0 / 60.0,
-                        WeaponRigInput {
-                            look_delta: Vec2::new(-0.15, 0.05),
-                            local_move_vel: Vec2::new(0.0, 7.5),
-                            ads_held: false,
-                            hold_breath: false,
-                        },
-                    );
-                    if tick == 15 {
-                        rig.fire_shot(-0.5);
-                    }
-                    let mut lin = LocomotionInput::flat();
-                    lin.move_dir = Vec3::Z;
-                    lin.sprint_held = true;
-                    loco.tick(1.0 / 60.0, lin);
-                    for p in projectiles.iter_mut() {
-                        solver.step_projectile(tick, p, 1.0 / 60.0, &[], &mut []);
-                    }
+        let run_forward = |persp: &mut PerspectiveRig,
+                           rig: &mut ProceduralWeaponRig,
+                           loco: &mut TacticalLocomotion,
+                           projectiles: &mut Vec<Projectile>| {
+            for tick in 10..25_u64 {
+                persp.tick(1.0 / 60.0, false);
+                rig.tick(
+                    1.0 / 60.0,
+                    WeaponRigInput {
+                        look_delta: Vec2::new(-0.15, 0.05),
+                        local_move_vel: Vec2::new(0.0, 7.5),
+                        ads_held: false,
+                        hold_breath: false,
+                    },
+                );
+                if tick == 15 {
+                    rig.fire_shot(-0.5);
                 }
-            };
+                let mut lin = LocomotionInput::flat();
+                lin.move_dir = Vec3::Z;
+                lin.sprint_held = true;
+                loco.tick(1.0 / 60.0, lin);
+                for p in projectiles.iter_mut() {
+                    solver.step_projectile(tick, p, 1.0 / 60.0, &[], &mut []);
+                }
+            }
+        };
 
         run_forward(&mut persp, &mut rig, &mut loco, &mut projectiles);
         let snap25_first =
             FpsAgentSnapshot::capture(25, &persp, &rig, &loco, &projectiles, &feedback);
 
         // Restore tick 10 snapshot and re-simulate the exact same 15 ticks.
-        snap10.restore(&mut persp, &mut rig, &mut loco, &mut projectiles, &mut feedback);
+        snap10.restore(
+            &mut persp,
+            &mut rig,
+            &mut loco,
+            &mut projectiles,
+            &mut feedback,
+        );
         assert_eq!(
-            FpsAgentSnapshot::capture(10, &persp, &rig, &loco, &projectiles, &feedback).state_hash(),
+            FpsAgentSnapshot::capture(10, &persp, &rig, &loco, &projectiles, &feedback)
+                .state_hash(),
             hash10
         );
 

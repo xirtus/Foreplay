@@ -295,7 +295,9 @@ impl Residents {
         if let Some(d) = &mut self.doe {
             d.rig.age = game.play.ragdoll_age();
             if game.trail_steed().is_some() {
-                self.hart.get_or_insert_with(|| trail_ride::Hart::new(&self.device, d)).sync(game);
+                self.hart
+                    .get_or_insert_with(|| trail_ride::Hart::new(&self.device, d))
+                    .sync(game);
             } else {
                 self.hart = None;
             }
@@ -333,7 +335,9 @@ impl Residents {
             } else {
                 d.ready = false;
             }
-            if let Some(h) = &mut self.hart { h.prepare(d, q, clip, eye); }
+            if let Some(h) = &mut self.hart {
+                h.prepare(d, q, clip, eye);
+            }
             let mut any_demo_deer = false;
             for slot in &mut self.demo_deer {
                 let Some(pose) = slot.pose else {
@@ -355,23 +359,47 @@ impl Residents {
                     (seconds - slot.last_seconds).clamp(0.0, 0.25) as f32
                 };
                 slot.last_seconds = seconds;
-                let speed = if pose.speed_mps.is_finite() { pose.speed_mps.max(0.0) } else { 0.0 };
+                let speed = if pose.speed_mps.is_finite() {
+                    pose.speed_mps.max(0.0)
+                } else {
+                    0.0
+                };
                 slot.phase = (slot.phase + dt * speed * 0.58).fract();
                 let walk_strength = (speed / 4.2).clamp(0.0, 1.0);
                 let t = seconds as f32 + pose.seed * 3.7;
                 let (target_pitch, target_yaw, tail_amp) = match pose.behavior {
-                    DemoDeerBehavior::Grazing => (-0.74 + 0.10 * (t * 1.5).sin(), 0.18 * (t * 0.7).cos(), 0.14),
-                    DemoDeerBehavior::DrinkingAtPond => (-0.96 + 0.04 * (t * 2.1).sin(), 0.05 * (t * 0.9).sin(), 0.10),
+                    DemoDeerBehavior::Grazing => {
+                        (-0.74 + 0.10 * (t * 1.5).sin(), 0.18 * (t * 0.7).cos(), 0.14)
+                    }
+                    DemoDeerBehavior::DrinkingAtPond => {
+                        (-0.96 + 0.04 * (t * 2.1).sin(), 0.05 * (t * 0.9).sin(), 0.10)
+                    }
                     DemoDeerBehavior::Alert => (0.24, 0.28 * (t * 1.3).sin(), 0.38),
-                    DemoDeerBehavior::WalkingToPond => (0.04 * (std::f32::consts::TAU * slot.phase).cos(), 0.06 * (t * 0.8).sin(), 0.24),
-                    DemoDeerBehavior::Fleeing => (0.12 + 0.06 * (std::f32::consts::TAU * slot.phase).cos(), 0.0, 0.62),
+                    DemoDeerBehavior::WalkingToPond => (
+                        0.04 * (std::f32::consts::TAU * slot.phase).cos(),
+                        0.06 * (t * 0.8).sin(),
+                        0.24,
+                    ),
+                    DemoDeerBehavior::Fleeing => (
+                        0.12 + 0.06 * (std::f32::consts::TAU * slot.phase).cos(),
+                        0.0,
+                        0.62,
+                    ),
                 };
                 let blend_k = (dt * 7.5).min(1.0);
                 slot.head_pitch += (target_pitch - slot.head_pitch) * blend_k;
                 slot.head_yaw += (target_yaw - slot.head_yaw) * blend_k;
 
-                let fx = if pose.facing_xz[0].is_finite() { pose.facing_xz[0] } else { 1.0 };
-                let fz = if pose.facing_xz[1].is_finite() { pose.facing_xz[1] } else { 0.0 };
+                let fx = if pose.facing_xz[0].is_finite() {
+                    pose.facing_xz[0]
+                } else {
+                    1.0
+                };
+                let fz = if pose.facing_xz[1].is_finite() {
+                    pose.facing_xz[1]
+                } else {
+                    0.0
+                };
                 let (dir_x, dir_z) = if fx * fx + fz * fz > 1e-6 {
                     let len = (fx * fx + fz * fz).sqrt();
                     (fx / len, fz / len)
@@ -380,13 +408,17 @@ impl Residents {
                 };
                 let yaw = (-dir_z).atan2(dir_x);
                 let scale = 0.92 + ((pose.id % 4) as f32) * 0.04;
-                let bounce_m = 0.028 * walk_strength * (std::f32::consts::TAU * 2.0 * slot.phase).sin();
+                let bounce_m =
+                    0.028 * walk_strength * (std::f32::consts::TAU * 2.0 * slot.phase).sin();
                 let world = Mat4::from_rotation_translation(
                     Quat::from_rotation_y(yaw),
                     pose.position + Vec3::Y * bounce_m,
                 ) * Mat4::from_scale(Vec3::splat(scale));
-                let neck_rot = Quat::from_rotation_y(slot.head_yaw) * Quat::from_rotation_z(slot.head_pitch);
-                let tail_rot = Quat::from_rotation_y(tail_amp * (std::f32::consts::TAU * (slot.phase + 0.2 * t)).sin());
+                let neck_rot =
+                    Quat::from_rotation_y(slot.head_yaw) * Quat::from_rotation_z(slot.head_pitch);
+                let tail_rot = Quat::from_rotation_y(
+                    tail_amp * (std::f32::consts::TAU * (slot.phase + 0.2 * t)).sin(),
+                );
                 let skin = trail_ride::pose_deer_limbs(
                     &d.rig.bind,
                     world,
@@ -551,7 +583,9 @@ impl Residents {
             if self.doe_is_exhibit {
                 d.exhibit_draw(pass, false);
             }
-            if let Some(h) = &self.hart { h.draw(d, pass, false); }
+            if let Some(h) = &self.hart {
+                h.draw(d, pass, false);
+            }
             for slot in self.demo_deer.iter().filter(|s| s.visible) {
                 d.draw_parts(pass, &slot.color, false, d.parts.len());
             }
@@ -568,7 +602,9 @@ impl Residents {
             if self.doe_is_exhibit {
                 d.exhibit_draw(pass, true);
             }
-            if let Some(h) = &self.hart { h.draw(d, pass, true); }
+            if let Some(h) = &self.hart {
+                h.draw(d, pass, true);
+            }
             for slot in self.demo_deer.iter().filter(|s| s.casts) {
                 d.draw_parts(pass, &slot.depth, true, d.parts.len());
             }

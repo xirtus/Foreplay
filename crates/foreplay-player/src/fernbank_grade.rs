@@ -606,16 +606,8 @@ pub fn apply_agx_grade(rgb_in: [f32; 3], exposure: f32, wetness: f32) -> [f32; 3
     let luma_in = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let shadow_w = 1.0 - smoothstep(0.0, 0.34, luma_in);
     let hi_w = smoothstep(0.30, 0.95, luma_in);
-    let cool_shadow = [
-        mix(0.93, 0.90, w),
-        mix(0.98, 0.97, w),
-        mix(1.08, 1.11, w),
-    ];
-    let warm_hi = [
-        mix(1.07, 1.03, w),
-        mix(1.01, 1.00, w),
-        mix(0.93, 0.97, w),
-    ];
+    let cool_shadow = [mix(0.93, 0.90, w), mix(0.98, 0.97, w), mix(1.08, 1.11, w)];
+    let warm_hi = [mix(1.07, 1.03, w), mix(1.01, 1.00, w), mix(0.93, 0.97, w)];
     for i in 0..3 {
         c[i] *= mix(1.0, cool_shadow[i], shadow_w * 0.55);
         c[i] *= mix(1.0, warm_hi[i], hi_w * 0.50);
@@ -774,7 +766,11 @@ pub fn eval_lens_droplets_cpu(uv: [f32; 2], wetness: f32) -> [f32; 4] {
         a + (b - a) * t
     }
     fn hash22(px: f32, py: f32) -> [f32; 2] {
-        let mut p3 = [(px * 0.1031).fract(), (py * 0.1030).fract(), (px * 0.0973).fract()];
+        let mut p3 = [
+            (px * 0.1031).fract(),
+            (py * 0.1030).fract(),
+            (px * 0.0973).fract(),
+        ];
         let d = p3[0] * (p3[1] + 33.33) + p3[1] * (p3[2] + 33.33) + p3[2] * (p3[0] + 33.33);
         for v in &mut p3 {
             *v += d;
@@ -843,8 +839,14 @@ mod tests {
             "mid-to-shadow contrast ratio should lift: mid={mid:?}, shadow={shadow:?}"
         );
         // Cool sky shadow tint vs. warm highlight rolloff.
-        assert!(shadow[2] > shadow[0], "shadows should lean cool: {shadow:?}");
-        assert!(bright_sun[0] > bright_sun[2], "highlights should stay warm: {bright_sun:?}");
+        assert!(
+            shadow[2] > shadow[0],
+            "shadows should lean cool: {shadow:?}"
+        );
+        assert!(
+            bright_sun[0] > bright_sun[2],
+            "highlights should stay warm: {bright_sun:?}"
+        );
         // HDR highlights roll off smoothly without NaN or clipping inversion.
         assert!(luma(extreme_hdr) > luma(bright_sun));
         assert!(extreme_hdr.iter().all(|v| v.is_finite() && *v <= 1.05));
@@ -860,8 +862,14 @@ mod tests {
             // Corners must map onto the valid [0, 1] boundary with zero black border.
             for corner in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
                 let mapped = remap_fisheye_uv(corner, k1);
-                assert!((mapped[0] - corner[0]).abs() < 1e-5, "corner {corner:?} -> {mapped:?}");
-                assert!((mapped[1] - corner[1]).abs() < 1e-5, "corner {corner:?} -> {mapped:?}");
+                assert!(
+                    (mapped[0] - corner[0]).abs() < 1e-5,
+                    "corner {corner:?} -> {mapped:?}"
+                );
+                assert!(
+                    (mapped[1] - corner[1]).abs() < 1e-5,
+                    "corner {corner:?} -> {mapped:?}"
+                );
             }
 
             // Interior edge midpoints are pulled slightly inward (barrel magnification).
@@ -894,19 +902,34 @@ mod tests {
         let sky_peak = god_ray_threshold([1.15, 1.10, 1.02]);
         let sun_hdr = god_ray_threshold([2.40, 2.25, 1.95]);
         let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        assert!(luma(sky_soft) > 0.0, "bright sky above 0.82 should lift smoothly");
+        assert!(
+            luma(sky_soft) > 0.0,
+            "bright sky above 0.82 should lift smoothly"
+        );
         assert!(luma(sky_peak) > luma(sky_soft));
         assert!(luma(sun_hdr) > luma(sky_peak));
 
         let mid_taps = [[0.55, 0.50, 0.46]; 6];
-        assert_eq!(compute_god_ray_shafts(&mid_taps, [0.5, 0.4], 0.0), [0.0, 0.0, 0.0]);
+        assert_eq!(
+            compute_god_ray_shafts(&mid_taps, [0.5, 0.4], 0.0),
+            [0.0, 0.0, 0.0]
+        );
 
         let sky_taps = [[1.15, 1.12, 1.06]; 6];
         let dry_shaft = compute_god_ray_shafts(&sky_taps, [0.5, 0.32], 0.0);
         let wet_shaft = compute_god_ray_shafts(&sky_taps, [0.5, 0.32], 0.85);
-        assert!(dry_shaft[0] > dry_shaft[2], "sun shafts should carry warm golden tint: {dry_shaft:?}");
-        assert!(luma(dry_shaft) > 0.05 && luma(dry_shaft) < 0.25, "shaft lift should be atmospheric: {dry_shaft:?}");
-        assert!(luma(wet_shaft) < luma(dry_shaft), "rain wetness should soften direct sun shafts");
+        assert!(
+            dry_shaft[0] > dry_shaft[2],
+            "sun shafts should carry warm golden tint: {dry_shaft:?}"
+        );
+        assert!(
+            luma(dry_shaft) > 0.05 && luma(dry_shaft) < 0.25,
+            "shaft lift should be atmospheric: {dry_shaft:?}"
+        );
+        assert!(
+            luma(wet_shaft) < luma(dry_shaft),
+            "rain wetness should soften direct sun shafts"
+        );
     }
 
     #[test]
@@ -915,14 +938,21 @@ mod tests {
         assert_eq!(peripheral_softness_weight([0.5, 0.5]), 0.0);
         assert_eq!(peripheral_softness_weight([0.85, 0.5]), 0.0); // r = 0.70 <= 0.72
         let corner_soft = peripheral_softness_weight([0.0, 0.0]); // r = sqrt(2)
-        assert!(corner_soft > 0.10 && corner_soft <= 0.18, "corner softness should be subtle: {corner_soft}");
+        assert!(
+            corner_soft > 0.10 && corner_soft <= 0.18,
+            "corner softness should be subtle: {corner_soft}"
+        );
 
         // Film grain is deterministic and strictly sub-1% perceptual luminance.
         let g1 = film_grain_delta([320.0, 180.0], 0.55);
         let g2 = film_grain_delta([320.0, 180.0], 0.55);
         assert_eq!(g1, g2, "grain must be deterministic");
         assert!(g1.abs() < 0.01, "grain must remain sub-1%: {g1}");
-        assert_eq!(film_grain_delta([320.0, 180.0], 0.0), 0.0, "pure black should stay clean");
+        assert_eq!(
+            film_grain_delta([320.0, 180.0], 0.0),
+            0.0,
+            "pure black should stay clean"
+        );
 
         // Wetness > 0.2 adds subtle cool specular sheen on bright highlights and deepens contrast.
         let dry_hi = apply_agx_grade([1.4, 1.4, 1.4], DEFAULT_EXPOSURE, 0.15);
@@ -967,8 +997,12 @@ mod tests {
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             };
-            let src = device.create_texture(&desc).create_view(&Default::default());
-            let dst = device.create_texture(&desc).create_view(&Default::default());
+            let src = device
+                .create_texture(&desc)
+                .create_view(&Default::default());
+            let dst = device
+                .create_texture(&desc)
+                .create_view(&Default::default());
 
             let guard = device.push_error_scope(ErrorFilter::Validation);
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -1107,8 +1141,14 @@ mod tests {
                 }
             }
         }
-        assert!(active_hits > 0, "expected outer-rim lens droplets at wetness=0.85");
-        assert!(max_shimmer > 0.01, "expected sunlight rim shimmer on droplets");
+        assert!(
+            active_hits > 0,
+            "expected outer-rim lens droplets at wetness=0.85"
+        );
+        assert!(
+            max_shimmer > 0.01,
+            "expected sunlight rim shimmer on droplets"
+        );
     }
 
     #[test]
@@ -1143,9 +1183,15 @@ mod tests {
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         };
-        let src_a = device.create_texture(&desc).create_view(&Default::default());
-        let src_b = device.create_texture(&desc).create_view(&Default::default());
-        let dst = device.create_texture(&desc).create_view(&Default::default());
+        let src_a = device
+            .create_texture(&desc)
+            .create_view(&Default::default());
+        let src_b = device
+            .create_texture(&desc)
+            .create_view(&Default::default());
+        let dst = device
+            .create_texture(&desc)
+            .create_view(&Default::default());
 
         let guard = device.push_error_scope(ErrorFilter::Validation);
         let run_once = |src: &TextureView| {

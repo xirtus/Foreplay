@@ -10,6 +10,7 @@ use foreplay_core::metahuman_contextual::FacsControl;
 use foreplay_harness::persona_mcp::PersonaMcpSession;
 use foreplay_ir::{EditorCommand, IrValue, NodeId};
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
+use foreplay_persona::provider_jobs::ProviderJobLedger;
 use foreplay_persona::runtime_look::RuntimeLookPreviewSummary;
 use foreplay_persona::{
     BodyControlGroup, BodyControlId, BodyControlRegistry, BodyControlSide, BodyControlSpec,
@@ -20,7 +21,6 @@ use foreplay_persona::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
-use foreplay_persona::provider_jobs::ProviderJobLedger;
 use super_persona::{
     CharacterAnimationClip, CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt,
     CommitReceipt, RightsLedger, SuperPersonaIdentitySculpt,
@@ -115,11 +115,7 @@ fn animation_clip_summary(
     if clips.len() > parts.len() {
         parts.push(format!("+{} more", clips.len() - parts.len()));
     }
-    format!(
-        "Animation clips — {}: {}",
-        clips.len(),
-        parts.join("; ")
-    )
+    format!("Animation clips — {}: {}", clips.len(), parts.join("; "))
 }
 
 /// Concise Studio summary of the stored identity sculpt snapshot.
@@ -1712,15 +1708,14 @@ impl PersonaStudioPanel {
         let result = if input.starts_with('{') {
             self.super_persona.set_character_rights_ledger_json(input)
         } else {
-            self.super_persona.set_character_rights_ledger_from_path(input)
+            self.super_persona
+                .set_character_rights_ledger_from_path(input)
         };
         self.finish_super_persona_command(result)
     }
 
     /// Dispatches `SuperPersonaCommand::ClearCharacterRightsLedger`.
-    pub fn clear_super_persona_character_rights_ledger(
-        &mut self,
-    ) -> Result<CommitReceipt, String> {
+    pub fn clear_super_persona_character_rights_ledger(&mut self) -> Result<CommitReceipt, String> {
         let result = self.super_persona.clear_character_rights_ledger();
         self.finish_super_persona_command(result)
     }
@@ -1778,9 +1773,7 @@ impl PersonaStudioPanel {
         &mut self,
         clip_name: &str,
     ) -> Result<CommitReceipt, String> {
-        let result = self
-            .super_persona
-            .set_character_animation_clip(clip_name);
+        let result = self.super_persona.set_character_animation_clip(clip_name);
         self.finish_super_persona_command(result)
     }
 
@@ -1789,9 +1782,7 @@ impl PersonaStudioPanel {
         &mut self,
         clip_name: &str,
     ) -> Result<CommitReceipt, String> {
-        let result = self
-            .super_persona
-            .clear_character_animation_clip(clip_name);
+        let result = self.super_persona.clear_character_animation_clip(clip_name);
         self.finish_super_persona_command(result)
     }
 
@@ -1822,11 +1813,17 @@ impl PersonaStudioPanel {
     ) -> Result<CommitReceipt, String> {
         let ledger_input = ledger_input.trim();
         let result = if ledger_input.starts_with('{') {
-            self.super_persona
-                .begin_provider_job_submission_json(ledger_input, job_id, exact_request)
+            self.super_persona.begin_provider_job_submission_json(
+                ledger_input,
+                job_id,
+                exact_request,
+            )
         } else {
-            self.super_persona
-                .begin_provider_job_submission_from_path(ledger_input, job_id, exact_request)
+            self.super_persona.begin_provider_job_submission_from_path(
+                ledger_input,
+                job_id,
+                exact_request,
+            )
         };
         self.finish_super_persona_command(result)
     }
@@ -1988,15 +1985,17 @@ impl PersonaStudioPanel {
                     return Err(message);
                 };
                 match runtime_look_document.as_ref() {
-                    Some(document) => super_persona_preview::render_preview_rgba_look_from_runtime_look(
-                        base,
-                        preview,
-                        size,
-                        size,
-                        look,
-                        super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
-                        document,
-                    ),
+                    Some(document) => {
+                        super_persona_preview::render_preview_rgba_look_from_runtime_look(
+                            base,
+                            preview,
+                            size,
+                            size,
+                            look,
+                            super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                            document,
+                        )
+                    }
                     None => super_persona_preview::render_preview_rgba_look(
                         base,
                         preview,
@@ -2627,10 +2626,7 @@ impl PersonaStudioPanel {
                     }
                 });
             if ui
-                .add_enabled(
-                    current_pose.is_some(),
-                    egui::Button::new("Clear face pose"),
-                )
+                .add_enabled(current_pose.is_some(), egui::Button::new("Clear face pose"))
                 .clicked()
             {
                 let _ = self.clear_super_persona_character_face_pose();
@@ -2796,9 +2792,11 @@ impl PersonaStudioPanel {
             }
         });
         ui.label(
-            RichText::new(identity_sculpt_summary(self.super_persona.identity_sculpt()))
-                .small()
-                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            RichText::new(identity_sculpt_summary(
+                self.super_persona.identity_sculpt(),
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
         );
 
         ui.separator();
@@ -5251,7 +5249,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-
     #[test]
     fn studio_super_persona_face_pose_and_rights_ledger_ui_roundtrips_headlessly() {
         use super_persona::SuperPersonaProgram;
@@ -5311,9 +5308,8 @@ mod tests {
             panel.super_persona.character_rights_ledger().unwrap().len(),
             1
         );
-        let summary = character_rights_ledger_summary(
-            panel.super_persona.character_rights_ledger(),
-        );
+        let summary =
+            character_rights_ledger_summary(panel.super_persona.character_rights_ledger());
         assert!(summary.contains("1 record(s)"), "{summary}");
         assert!(summary.contains("assets/hero.glb"), "{summary}");
 
@@ -5345,9 +5341,7 @@ mod tests {
         let ledger_path = dir.join("rights-ledger.json");
         std::fs::write(&ledger_path, LEDGER).unwrap();
         let from_path = panel
-            .set_super_persona_character_rights_ledger(
-                ledger_path.to_string_lossy().as_ref(),
-            )
+            .set_super_persona_character_rights_ledger(ledger_path.to_string_lossy().as_ref())
             .unwrap();
         assert_eq!(from_path.new_revision, 5);
         assert_eq!(
@@ -5358,15 +5352,16 @@ mod tests {
         let cleared_pose = panel.clear_super_persona_character_face_pose().unwrap();
         assert_eq!(cleared_pose.new_revision, 6);
         assert!(panel.super_persona.character_face_pose().is_none());
-        let cleared_ledger = panel
-            .clear_super_persona_character_rights_ledger()
-            .unwrap();
+        let cleared_ledger = panel.clear_super_persona_character_rights_ledger().unwrap();
         assert_eq!(cleared_ledger.new_revision, 7);
         assert!(panel.super_persona.character_rights_ledger().is_none());
 
         // Legacy live session untouched, reload reflects the final state.
         assert!(!panel.session.can_undo());
-        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        assert_eq!(
+            panel.session.archetype.body.measurements.height_cm,
+            live_height
+        );
 
         let reloaded = SuperPersonaProgram::open(&file).unwrap();
         assert_eq!(reloaded.revision(), 7);
@@ -5376,7 +5371,6 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 
     /// The same fixed GLB digest as the Studio CharacterDocument fixture
     /// (`studio_character_document_fixture`).
@@ -5403,8 +5397,8 @@ mod tests {
             curves.extend(value.to_le_bytes());
         }
         for value in [
-            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
-            0.00003, 0.0, 0.0, 0.08, 0.00002,
+            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.00003,
+            0.0, 0.0, 0.08, 0.00002,
         ] {
             curves.extend(value.to_le_bytes());
         }
@@ -5453,7 +5447,10 @@ mod tests {
         let error = panel
             .set_super_persona_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
             .unwrap_err();
-        assert!(error.contains("could not validate authored groom"), "{error}");
+        assert!(
+            error.contains("could not validate authored groom"),
+            "{error}"
+        );
         assert_eq!(panel.super_persona.revision(), Some(1));
         assert!(
             panel
@@ -5475,7 +5472,11 @@ mod tests {
             .unwrap();
         assert_eq!(receipt.new_revision, 2);
         assert_eq!(receipt.changed_components, vec!["character".to_string()]);
-        let groom = panel.super_persona.character_authored_groom().unwrap().clone();
+        let groom = panel
+            .super_persona
+            .character_authored_groom()
+            .unwrap()
+            .clone();
         assert_eq!(groom.binding_relative_path(), "Hair.pgbind");
         assert_eq!(groom.curves_relative_path(), "Hair.pgdraw");
         let summary =
@@ -5522,12 +5523,7 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("under the document folder"), "{error}");
         assert_eq!(panel.super_persona.revision(), Some(2));
-        assert!(
-            panel
-                .super_persona
-                .character_authored_groom()
-                .is_some()
-        );
+        assert!(panel.super_persona.character_authored_groom().is_some());
         let _ = std::fs::remove_file(&outside);
 
         let cleared = panel
@@ -5542,10 +5538,12 @@ mod tests {
         );
 
         assert!(!panel.session.can_undo());
-        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        assert_eq!(
+            panel.session.archetype.body.measurements.height_cm,
+            live_height
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 
     /// A small, structurally valid, self-contained glTF 2.0 garment GLB with
     /// one skinned triangle (POSITION / JOINTS_0 / WEIGHTS_0 / indices in an
@@ -5687,13 +5685,20 @@ mod tests {
             .unwrap();
         assert_eq!(receipt.new_revision, 2);
         assert_eq!(receipt.changed_components, vec!["character".to_string()]);
-        let attachment = panel.super_persona.character_garment("coat").unwrap().clone();
+        let attachment = panel
+            .super_persona
+            .character_garment("coat")
+            .unwrap()
+            .clone();
         assert_eq!(attachment.relative_path, "Garments/Coat.glb");
         assert_eq!(attachment.bytes, glb_bytes.len() as u64);
         let summary = character_garment_summary(panel.super_persona.character_garments());
         assert!(summary.contains("coat"), "{summary}");
         assert!(summary.contains("Garments/Coat.glb"), "{summary}");
-        assert!(summary.contains(&format!("{} B", glb_bytes.len())), "{summary}");
+        assert!(
+            summary.contains(&format!("{} B", glb_bytes.len())),
+            "{summary}"
+        );
         assert!(summary.contains(&attachment.sha256), "{summary}");
 
         // Auto-save committed the revision and the attachment receipt.
@@ -5740,19 +5745,15 @@ mod tests {
         let _ = std::fs::remove_file(&outside);
 
         // Unknown id on clear is a typed error, not a silent no-op.
-        let error = panel.clear_super_persona_character_garment("unknown").unwrap_err();
+        let error = panel
+            .clear_super_persona_character_garment("unknown")
+            .unwrap_err();
         assert!(error.contains("is not attached"), "{error}");
         assert_eq!(panel.super_persona.revision(), Some(2));
 
         let cleared = panel.clear_super_persona_character_garment("coat").unwrap();
         assert_eq!(cleared.new_revision, 3);
-        assert!(
-            panel
-                .super_persona
-                .character_garments()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(panel.super_persona.character_garments().unwrap().is_empty());
         assert_eq!(
             character_garment_summary(panel.super_persona.character_garments()),
             "No garment attachments."
@@ -5762,13 +5763,18 @@ mod tests {
             3,
             "clear is auto-saved as well"
         );
-        assert!(glb_path.exists(), "clear does not delete the garment sidecar");
+        assert!(
+            glb_path.exists(),
+            "clear does not delete the garment sidecar"
+        );
 
         assert!(!panel.session.can_undo());
-        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        assert_eq!(
+            panel.session.archetype.body.measurements.height_cm,
+            live_height
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 
     /// Studio CharacterDocument fixture whose source GLB has one named animation
     /// clip ("Walk").
@@ -5976,19 +5982,14 @@ mod tests {
         let job_id = panel.super_persona_provider_job_id_input.clone();
         let exact_request = panel.super_persona_provider_request_input.clone();
         let submission = panel
-            .begin_super_persona_provider_job_submission(
-                &ledger_input,
-                &job_id,
-                &exact_request,
-            )
+            .begin_super_persona_provider_job_submission(&ledger_input, &job_id, &exact_request)
             .unwrap();
         assert_eq!(submission.new_revision, 6);
         assert_eq!(
             submission.changed_components,
             vec!["provider_job_ledger".to_string()]
         );
-        let summary =
-            provider_job_ledger_summary(panel.super_persona.provider_job_ledger());
+        let summary = provider_job_ledger_summary(panel.super_persona.provider_job_ledger());
         assert!(summary.contains("job-1"), "{summary}");
         assert!(summary.contains("Submitting"), "{summary}");
 
@@ -6046,7 +6047,10 @@ mod tests {
         );
 
         assert!(!panel.session.can_undo());
-        assert_eq!(panel.session.archetype.body.measurements.height_cm, live_height);
+        assert_eq!(
+            panel.session.archetype.body.measurements.height_cm,
+            live_height
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

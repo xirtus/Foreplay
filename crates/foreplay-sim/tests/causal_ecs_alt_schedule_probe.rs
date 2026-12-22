@@ -101,9 +101,7 @@ fn exclusive_schedule_matches_five_system_schedule_and_is_faster() {
         assert_eq!(da, db, "single-cell digest mismatch on round {round}");
         five_tps.push(tps_five);
         exclusive_tps.push(tps_exclusive);
-        println!(
-            "round {round}: five-system tps={tps_five:9.1} exclusive tps={tps_exclusive:9.1}"
-        );
+        println!("round {round}: five-system tps={tps_five:9.1} exclusive tps={tps_exclusive:9.1}");
     }
     println!(
         "single-cell median tps: five-system={:.1} exclusive={:.1} (min five={:.1} min exclusive={:.1})",

@@ -57,7 +57,12 @@ impl KineJoint {
 /// - `Primitive` polylines: `[parent_pt, child_pt]` for every joint with `parent >= 0`.
 pub fn skeleton_to_geo(joints: &[KineJoint]) -> GeoDetail {
     let mut geo = GeoDetail::new();
-    geo.ensure_attr(AttrDomain::Point, "parent", AttrType::I32, AttrInterpRule::CopyParent);
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "parent",
+        AttrType::I32,
+        AttrInterpRule::CopyParent,
+    );
     geo.ensure_attr(
         AttrDomain::Point,
         "name",

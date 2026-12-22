@@ -760,7 +760,11 @@ impl Default for AudioStreamInteractive {
 
 impl AudioStreamInteractive {
     /// Create a new interactive music stream with sample rate, tempo (`bpm`), and meter (`beats_per_bar`).
-    pub fn new(sample_rate: u32, bpm: f64, beats_per_bar: u32) -> Result<Self, InteractiveMusicError> {
+    pub fn new(
+        sample_rate: u32,
+        bpm: f64,
+        beats_per_bar: u32,
+    ) -> Result<Self, InteractiveMusicError> {
         if sample_rate == 0 {
             return Err(InteractiveMusicError::InvalidSampleRate(sample_rate));
         }
@@ -961,16 +965,17 @@ impl AudioStreamInteractive {
                 let target_local = snap_beat_to_sample(sub_idx + 1, sub_spb).max(cursor + 1);
                 target_local - cursor
             }
-            TransitionFromTime::End => {
-                (active.len_frames as u64).saturating_sub(cursor)
-            }
+            TransitionFromTime::End => (active.len_frames as u64).saturating_sub(cursor),
         };
 
         self.global_sample_pos + delta_samples
     }
 
     /// Schedule a transition to `to_clip` using the registered transition table (`switch_to_clip`).
-    pub fn switch_to_clip(&mut self, to_clip: usize) -> Result<TransitionSchedule, InteractiveMusicError> {
+    pub fn switch_to_clip(
+        &mut self,
+        to_clip: usize,
+    ) -> Result<TransitionSchedule, InteractiveMusicError> {
         if to_clip >= self.clips.len() {
             return Err(InteractiveMusicError::InvalidClipIndex(to_clip));
         }
@@ -991,7 +996,8 @@ impl AudioStreamInteractive {
 
         let rule = self.resolve_transition(from_clip, to_clip);
         let trigger_sample = self.compute_trigger_sample(rule.from_time);
-        let fade_samples = ((f64::from(rule.fade_beats.max(0.0)) * self.samples_per_beat()).round()) as u64;
+        let fade_samples =
+            ((f64::from(rule.fade_beats.max(0.0)) * self.samples_per_beat()).round()) as u64;
         let use_filler = rule
             .filler_clip
             .is_some_and(|f| f < self.clips.len() && f != to_clip);
@@ -1002,12 +1008,13 @@ impl AudioStreamInteractive {
             rule,
             use_filler,
         });
-        self.events.push_back(InteractiveMusicEvent::ClipTransitionScheduled {
-            from_clip: Some(from_clip),
-            to_clip,
-            trigger_sample,
-            from_time: rule.from_time,
-        });
+        self.events
+            .push_back(InteractiveMusicEvent::ClipTransitionScheduled {
+                from_clip: Some(from_clip),
+                to_clip,
+                trigger_sample,
+                from_time: rule.from_time,
+            });
 
         Ok(TransitionSchedule {
             to_clip,
@@ -1082,7 +1089,10 @@ impl AudioStreamInteractive {
 
             // 3. Apply active crossfade / fade-in / fade-out envelope with outgoing clip
             if let Some(fade) = &mut self.fade {
-                let (old_s, _) = fade.outgoing.source.sample_at(fade.outgoing.cursor, fade.outgoing.looping);
+                let (old_s, _) = fade
+                    .outgoing
+                    .source
+                    .sample_at(fade.outgoing.cursor, fade.outgoing.looping);
                 if fade.outgoing.looping {
                     fade.outgoing.cursor =
                         (fade.outgoing.cursor + 1) % fade.outgoing.len_frames.max(1);
@@ -1107,10 +1117,11 @@ impl AudioStreamInteractive {
                     if fade.pos >= fade.total {
                         let active_idx = self.active.as_ref().map_or(0, |a| a.clip_index);
                         self.fade = None;
-                        self.events.push_back(InteractiveMusicEvent::ClipCrossfadeCompleted {
-                            active_clip: active_idx,
-                            sample_pos: sample_idx + 1,
-                        });
+                        self.events
+                            .push_back(InteractiveMusicEvent::ClipCrossfadeCompleted {
+                                active_clip: active_idx,
+                                sample_pos: sample_idx + 1,
+                            });
                     }
                 }
             }
@@ -1141,11 +1152,12 @@ impl AudioStreamInteractive {
                         _ => None,
                     };
                     if let Some(next_idx) = next_target {
-                        self.events.push_back(InteractiveMusicEvent::AutoAdvanceTriggered {
-                            from_clip: ended_idx,
-                            to_clip: next_idx,
-                            sample_pos: sample_idx + 1,
-                        });
+                        self.events
+                            .push_back(InteractiveMusicEvent::AutoAdvanceTriggered {
+                                from_clip: ended_idx,
+                                to_clip: next_idx,
+                                sample_pos: sample_idx + 1,
+                            });
                         let rule = self.resolve_transition(ended_idx, next_idx);
                         let imm_rule = TransitionRule {
                             from_time: TransitionFromTime::Immediate,
@@ -1253,12 +1265,13 @@ impl AudioStreamInteractive {
         }
 
         self.active = Some(new_state);
-        self.events.push_back(InteractiveMusicEvent::ClipTransitionActivated {
-            from_clip: from_idx,
-            to_clip: target_idx,
-            sample_pos: sample_idx,
-            filler_used: pending.use_filler,
-        });
+        self.events
+            .push_back(InteractiveMusicEvent::ClipTransitionActivated {
+                from_clip: from_idx,
+                to_clip: target_idx,
+                sample_pos: sample_idx,
+                filler_used: pending.use_filler,
+            });
     }
 }
 
@@ -1285,9 +1298,13 @@ mod tests {
         sync.gain_slew_ms = 0.0; // Instant step for exact sample verification
 
         // Stem 0: sequential ramp 0.0..1.0; Stem 1: constant 0.25 (matching phase cursor)
-        let ramp: Vec<[f32; 2]> = (0..1000).map(|i| [i as f32 / 1000.0, i as f32 / 1000.0]).collect();
+        let ramp: Vec<[f32; 2]> = (0..1000)
+            .map(|i| [i as f32 / 1000.0, i as f32 / 1000.0])
+            .collect();
         let idx0 = sync.add_stream("Bass", Arc::new(ramp), 0.0).unwrap();
-        let idx1 = sync.add_stream("Drums", constant_buf(0.25, 1000), 0.0).unwrap();
+        let idx1 = sync
+            .add_stream("Drums", constant_buf(0.25, 1000), 0.0)
+            .unwrap();
 
         let mut block = vec![[0.0; 2]; 100];
         sync.render_block(&mut block);
@@ -1297,7 +1314,10 @@ mod tests {
         // Mute Drums while advancing 100 frames; Bass stays phase-locked at frame 100..200
         sync.set_sync_stream_mute(idx1, true);
         sync.render_block(&mut block);
-        assert!((block[50][0] - 0.150).abs() < 1e-4, "Bass must stay phase-locked at 150/1000");
+        assert!(
+            (block[50][0] - 0.150).abs() < 1e-4,
+            "Bass must stay phase-locked at 150/1000"
+        );
 
         // Unmute Drums + attenuate Bass by -6.02 dB (~0.5x)
         sync.set_sync_stream_mute(idx1, false);
@@ -1313,13 +1333,22 @@ mod tests {
         // 120 BPM @ 48,000 Hz => 24,000 samples/beat, 96,000 samples/bar (4/4)
         let mut music = AudioStreamInteractive::new(48_000, 120.0, 4).unwrap();
         let explore_idx = music
-            .add_clip(InteractiveClip::from_buffer("Explore", constant_buf(0.2, 192_000)))
+            .add_clip(InteractiveClip::from_buffer(
+                "Explore",
+                constant_buf(0.2, 192_000),
+            ))
             .unwrap();
         let combat_idx = music
-            .add_clip(InteractiveClip::from_buffer("Combat", constant_buf(0.8, 192_000)))
+            .add_clip(InteractiveClip::from_buffer(
+                "Combat",
+                constant_buf(0.8, 192_000),
+            ))
             .unwrap();
         let victory_idx = music
-            .add_clip(InteractiveClip::from_buffer("Victory", constant_buf(0.6, 48_000)))
+            .add_clip(InteractiveClip::from_buffer(
+                "Victory",
+                constant_buf(0.6, 48_000),
+            ))
             .unwrap();
 
         // Transition table: Explore -> Combat quantizes to NextBar with 0.5-beat EqualPower crossfade
@@ -1412,7 +1441,10 @@ mod tests {
     fn interactive_filler_clip_and_auto_advance_return_to_hold() {
         let mut music = AudioStreamInteractive::new(48_000, 120.0, 4).unwrap();
         let main_idx = music
-            .add_clip(InteractiveClip::from_buffer("Main", constant_buf(0.1, 48_000)))
+            .add_clip(InteractiveClip::from_buffer(
+                "Main",
+                constant_buf(0.1, 48_000),
+            ))
             .unwrap();
         let fill_idx = music
             .add_clip(InteractiveClip::from_buffer("Fill", constant_buf(0.5, 500)))
@@ -1458,9 +1490,21 @@ mod tests {
         let mut out = vec![[0.0; 2]; 2000];
         music.render_block(&mut out);
 
-        assert!((out[100][0] - 0.5).abs() < 1e-5, "Filler clip phase: {}", out[100][0]);
-        assert!((out[800][0] - 0.9).abs() < 1e-5, "Target Boss phase: {}", out[800][0]);
-        assert!((out[1700][0] - 0.1).abs() < 1e-5, "AutoAdvance ReturnToHold phase: {}", out[1700][0]);
+        assert!(
+            (out[100][0] - 0.5).abs() < 1e-5,
+            "Filler clip phase: {}",
+            out[100][0]
+        );
+        assert!(
+            (out[800][0] - 0.9).abs() < 1e-5,
+            "Target Boss phase: {}",
+            out[800][0]
+        );
+        assert!(
+            (out[1700][0] - 0.1).abs() < 1e-5,
+            "AutoAdvance ReturnToHold phase: {}",
+            out[1700][0]
+        );
         assert_eq!(music.current_clip_index(), Some(main_idx));
     }
 
@@ -1469,7 +1513,9 @@ mod tests {
         // 120 BPM @ 48,000 Hz => 24,000 samples/beat, 12,000 samples per 8th-note (Subdivision(2))
         let mut sync_a = AudioStreamSynchronized::new(48_000).unwrap();
         sync_a.gain_slew_ms = 0.0;
-        sync_a.add_stream("Pad", constant_buf(0.3, 48_000), 0.0).unwrap();
+        sync_a
+            .add_stream("Pad", constant_buf(0.3, 48_000), 0.0)
+            .unwrap();
         let perc_idx = sync_a
             .add_stream("Perc", constant_buf(0.2, 48_000), 0.0)
             .unwrap();
@@ -1480,7 +1526,10 @@ mod tests {
             .add_clip(InteractiveClip::from_synchronized("LayerA", sync_a))
             .unwrap();
         let idx_b = music
-            .add_clip(InteractiveClip::from_buffer("LayerB", constant_buf(0.9, 48_000)))
+            .add_clip(InteractiveClip::from_buffer(
+                "LayerB",
+                constant_buf(0.9, 48_000),
+            ))
             .unwrap();
 
         music.add_transition(
@@ -1511,7 +1560,11 @@ mod tests {
         music.render_block(&mut out);
         assert!((out[6_999][0] - 0.3).abs() < 1e-5); // sample 11,999
         // At sample 15,000 (midpoint of 6,000-sample SCurve fade): 0.5*0.9 + 0.5*0.3 = 0.6
-        assert!((out[10_000][0] - 0.6).abs() < 1e-4, "SCurve midpoint: {}", out[10_000][0]);
+        assert!(
+            (out[10_000][0] - 0.6).abs() < 1e-4,
+            "SCurve midpoint: {}",
+            out[10_000][0]
+        );
         assert!((out[13_500][0] - 0.9).abs() < 1e-5);
     }
 }

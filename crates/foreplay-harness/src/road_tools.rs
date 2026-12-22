@@ -7,9 +7,9 @@ use foreplay_core::surface_water::SurfaceWater;
 use foreplay_ir::{
     EditorCommand, IrNode, IrValue, NodeId,
     road::{
-        BmxTrailProfile, ROAD_CLASS, ROAD_CROSSING_CLASS, ROAD_JUNCTION_PROPERTY, ROAD_MARKINGS_PROPERTY,
-        ROAD_NEPTUNE_STATE_PROPERTY, ROAD_SURFACE_STATE_PROPERTY, ROAD_TERRAIN_PROPERTY,
-        RoadCrossingSpec, RoadSpec, RoadTJunction, RoadTerrain,
+        BmxTrailProfile, ROAD_CLASS, ROAD_CROSSING_CLASS, ROAD_JUNCTION_PROPERTY,
+        ROAD_MARKINGS_PROPERTY, ROAD_NEPTUNE_STATE_PROPERTY, ROAD_SURFACE_STATE_PROPERTY,
+        ROAD_TERRAIN_PROPERTY, RoadCrossingSpec, RoadSpec, RoadTJunction, RoadTerrain,
     },
 };
 use foreplay_player::road_neptune::{
@@ -178,7 +178,9 @@ fn plan_family(session: &mut HarnessSession, input: PlanFamily) -> Result<Value,
     if input.name.trim().is_empty() {
         return Err(RpcError::invalid_params("provide a corridor family name"));
     }
-    let plan = input.family.plan(input.corridor_key, &input.points_m, input.seed)
+    let plan = input
+        .family
+        .plan(input.corridor_key, &input.points_m, input.seed)
         .map_err(|error| RpcError::invalid_params(error.to_string()))?;
     let (first, _) = allocate_road_id(session)?;
     let terrain_value = input.terrain.to_value().map_err(RpcError::invalid_params)?;
@@ -188,32 +190,49 @@ fn plan_family(session: &mut HarnessSession, input: PlanFamily) -> Result<Value,
     let mut next = first.index;
     for road in &plan.carriageways {
         let id = NodeId::new(next, 1).expect("nonzero generation");
-        next = next.checked_add(1).ok_or_else(|| RpcError::invalid_params("scene node IDs are exhausted"))?;
+        next = next
+            .checked_add(1)
+            .ok_or_else(|| RpcError::invalid_params("scene node IDs are exhausted"))?;
         // Causeway and Foreplay share the serialized RoadSpec contract.
         let spec: RoadSpec = decode(&json!(road.spec))?;
         let side = json!(road.support_id.carriageway);
         let side = side.as_str().expect("serialized carriageway name");
         let support_key = IrValue::String(format!("{}:{side}", input.corridor_key));
-        if session.tree.active_scene.nodes.values().any(|node| {
-            node.properties.get(ROAD_FAMILY_SUPPORT_PROPERTY) == Some(&support_key)
-        }) {
-            return Err(RpcError::invalid_params("this corridor support is already bound in the scene"));
+        if session
+            .tree
+            .active_scene
+            .nodes
+            .values()
+            .any(|node| node.properties.get(ROAD_FAMILY_SUPPORT_PROPERTY) == Some(&support_key))
+        {
+            return Err(RpcError::invalid_params(
+                "this corridor support is already bound in the scene",
+            ));
         }
         let name = if plan.carriageways.len() == 1 {
             input.name.clone()
         } else {
             format!("{} ({side})", input.name)
         };
-        let mut command = spec.insert_command(id, name, None).map_err(RpcError::invalid_params)?;
+        let mut command = spec
+            .insert_command(id, name, None)
+            .map_err(RpcError::invalid_params)?;
         if let EditorCommand::InsertNode { node } = &mut command {
-            node.properties.insert(ROAD_TERRAIN_PROPERTY.into(), terrain_value.clone());
-            node.properties.insert(ROAD_FAMILY_SUPPORT_PROPERTY.into(), support_key);
+            node.properties
+                .insert(ROAD_TERRAIN_PROPERTY.into(), terrain_value.clone());
+            node.properties
+                .insert(ROAD_FAMILY_SUPPORT_PROPERTY.into(), support_key);
             let paint = serde_json::to_string(&road.markings)
                 .map_err(|error| RpcError::invalid_params(error.to_string()))?;
-            node.properties.insert(ROAD_MARKINGS_PROPERTY.into(), IrValue::String(paint));
+            node.properties
+                .insert(ROAD_MARKINGS_PROPERTY.into(), IrValue::String(paint));
         }
         commands.push(command);
-        pending.push(SceneRoad { id, spec, junction: None });
+        pending.push(SceneRoad {
+            id,
+            spec,
+            junction: None,
+        });
         bindings.push(json!({
             "support_id": road.support_id,
             "node_id": input.commit.then_some(id),
@@ -221,7 +240,13 @@ fn plan_family(session: &mut HarnessSession, input: PlanFamily) -> Result<Value,
     }
     bake_tile_with_roads(session, &input.terrain, pending)?;
     if input.commit {
-        commit(session, EditorCommand::Batch { label: "Create road family".into(), commands })?;
+        commit(
+            session,
+            EditorCommand::Batch {
+                label: "Create road family".into(),
+                commands,
+            },
+        )?;
         session.next_road_index = next;
     }
     Ok(json!({ "committed": input.commit, "plan": plan, "support_bindings": bindings }))
@@ -1179,7 +1204,13 @@ mod tests {
         request["commit"] = json!(true);
         let result = rpc(&mut session, "foreplay/road_plan_family", request.clone());
         assert_eq!(result["result"]["committed"], true, "{result}");
-        assert_eq!(result["result"]["support_bindings"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            result["result"]["support_bindings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         let saved = session.tree.active_scene.to_fscn_string();
         let reopened = IrScene::from_fscn_str(&saved).unwrap();
         for side in ["negative", "positive"] {

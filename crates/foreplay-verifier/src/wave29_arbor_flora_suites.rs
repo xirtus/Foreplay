@@ -66,7 +66,9 @@ use foreplay_physics::arbor_physics::{
     ArborFractureRig, DEFAULT_WOOD_DENSITY_KG_M3, ELOY_WOOD_MODULUS_PA, FelledLogBuoyancyBody,
     RiverDammingKernel, eloy_wood_yield_moment,
 };
-use foreplay_player::nanite_metropolis_runtime::{MetropolisRuntimeConfig, NaniteMetropolisRuntime};
+use foreplay_player::nanite_metropolis_runtime::{
+    MetropolisRuntimeConfig, NaniteMetropolisRuntime,
+};
 use foreplay_polyamour::arbor_geometry::{
     KoopmanWindModes64, LightFieldKan2KiB, PlaitedBarkConfig, PlaitedBranchForkSpec,
     build_plaited_branch_fork_mesh, distill_light_field_kan_from_sheet,
@@ -336,8 +338,10 @@ pub fn verify_wave29_arbor_biological_topological_invariants_suite() -> Verifica
                     species: TreeSpeciesPreset::UrbanStreetOak,
                 })
                 .collect();
-            let env_a = solve_stand_crown_shyness(&stand_inputs, &StandCompetitionConfig::default());
-            let env_b = solve_stand_crown_shyness(&stand_inputs, &StandCompetitionConfig::default());
+            let env_a =
+                solve_stand_crown_shyness(&stand_inputs, &StandCompetitionConfig::default());
+            let env_b =
+                solve_stand_crown_shyness(&stand_inputs, &StandCompetitionConfig::default());
             prop_assert_eq!(env_a.len(), env_b.len());
 
             let chunk_origin = Vec2::new(ox, oz);
@@ -452,7 +456,9 @@ pub fn verify_wave29_arbor_biological_topological_invariants_suite() -> Verifica
         let bary = microtri_index_to_bary_center_cpu(idx);
         let mapped = bary_to_microtri_index_cpu(bary);
         if mapped != idx {
-            eprintln!("Wave29 Suite 1 check 4 (SoftwareOmm64 bijection) failed at idx={idx} -> {mapped}");
+            eprintln!(
+                "Wave29 Suite 1 check 4 (SoftwareOmm64 bijection) failed at idx={idx} -> {mapped}"
+            );
             invariants_held = false;
         }
     }
@@ -477,8 +483,10 @@ pub fn verify_wave29_arbor_biological_topological_invariants_suite() -> Verifica
     }
 
     // Bake crisp leaf alpha masks and verify >= 85% alpha-fetch elimination on 4-state OMM
-    let omm_baked64 = bake_software_omm_64(0.5, |b| if b[1] + 0.5 * b[2] < 0.45 { 1.0 } else { 0.0 });
-    let omm_4state = bake_software_omm_4state(0.5, |b| if b[1] + 0.5 * b[2] < 0.45 { 1.0 } else { 0.0 });
+    let omm_baked64 =
+        bake_software_omm_64(0.5, |b| if b[1] + 0.5 * b[2] < 0.45 { 1.0 } else { 0.0 });
+    let omm_4state =
+        bake_software_omm_4state(0.5, |b| if b[1] + 0.5 * b[2] < 0.45 { 1.0 } else { 0.0 });
     let elim_ratio = omm_4state.alpha_fetch_elimination_ratio();
     if omm_baked64.to_u64() == 0 || elim_ratio < 0.85 {
         eprintln!(
@@ -577,17 +585,51 @@ pub fn verify_wave29_arbor_hardware_vram_zero_stall_budget_suite() -> Verificati
 
     // 1. Exact POD size gates
     let size_checks = [
-        ("SpeciesParamPool <= 52 KiB", size_of::<SpeciesParamPool>() <= 52 * 1024 && size_of::<SpeciesParamPool>() == SPECIES_PARAM_POOL_BYTES),
-        ("SeedToStandRecord == 20 B", size_of::<SeedToStandRecord>() == 20),
-        ("SeedToStandInstance == 32 B", size_of::<SeedToStandInstance>() == 32),
-        ("StandCrownEnvelope == 32 B", size_of::<StandCrownEnvelope>() == 32),
-        ("StandCrownEnvelopeGpu == 32 B", size_of::<StandCrownEnvelopeGpu>() == 32),
-        ("KoopmanFloraModes64 == 64 B", size_of::<KoopmanFloraModes64>() == 64),
-        ("KoopmanFloraModes64Gpu == 64 B", size_of::<KoopmanFloraModes64Gpu>() == 64),
-        ("KoopmanWindModes64 == 64 B", size_of::<KoopmanWindModes64>() == 64),
-        ("CanopyGaussianSplat48 == 48 B", size_of::<CanopyGaussianSplat48>() == 48),
-        ("LightFieldKanTableGpu <= 2048 B", size_of::<LightFieldKanTableGpu>() <= 2048),
-        ("GresPlantRecord == 16 B", size_of::<GresPlantRecord>() == 16),
+        (
+            "SpeciesParamPool <= 52 KiB",
+            size_of::<SpeciesParamPool>() <= 52 * 1024
+                && size_of::<SpeciesParamPool>() == SPECIES_PARAM_POOL_BYTES,
+        ),
+        (
+            "SeedToStandRecord == 20 B",
+            size_of::<SeedToStandRecord>() == 20,
+        ),
+        (
+            "SeedToStandInstance == 32 B",
+            size_of::<SeedToStandInstance>() == 32,
+        ),
+        (
+            "StandCrownEnvelope == 32 B",
+            size_of::<StandCrownEnvelope>() == 32,
+        ),
+        (
+            "StandCrownEnvelopeGpu == 32 B",
+            size_of::<StandCrownEnvelopeGpu>() == 32,
+        ),
+        (
+            "KoopmanFloraModes64 == 64 B",
+            size_of::<KoopmanFloraModes64>() == 64,
+        ),
+        (
+            "KoopmanFloraModes64Gpu == 64 B",
+            size_of::<KoopmanFloraModes64Gpu>() == 64,
+        ),
+        (
+            "KoopmanWindModes64 == 64 B",
+            size_of::<KoopmanWindModes64>() == 64,
+        ),
+        (
+            "CanopyGaussianSplat48 == 48 B",
+            size_of::<CanopyGaussianSplat48>() == 48,
+        ),
+        (
+            "LightFieldKanTableGpu <= 2048 B",
+            size_of::<LightFieldKanTableGpu>() <= 2048,
+        ),
+        (
+            "GresPlantRecord == 16 B",
+            size_of::<GresPlantRecord>() == 16,
+        ),
     ];
     for (label, ok) in size_checks {
         if !ok {
@@ -617,7 +659,8 @@ pub fn verify_wave29_arbor_hardware_vram_zero_stall_budget_suite() -> Verificati
     cases_executed += 1;
 
     // 2. TransientVramAliaser >= 45% savings across Arbor + Niagara-2 passes
-    let arbor_plan_1080p = register_arbor_transient_vram_plan(1920, 1080, ARBOR_DEFAULT_MESHLET_RING_BYTES);
+    let arbor_plan_1080p =
+        register_arbor_transient_vram_plan(1920, 1080, ARBOR_DEFAULT_MESHLET_RING_BYTES);
     if !arbor_plan_1080p.verify_no_lifetime_overlaps() || arbor_plan_1080p.savings_percent < 35.0 {
         eprintln!(
             "Wave29 Suite 2 register_arbor_transient_vram_plan(1080p) failed: overlap_ok={}, savings={:.2}%",
@@ -681,7 +724,9 @@ pub fn verify_wave29_arbor_hardware_vram_zero_stall_budget_suite() -> Verificati
     // 3. Zero mandatory CPU readback stalls in AdvancedParticleSimInput (used by AdvancedParticlesGpuRunner::run)
     let sim_default = AdvancedParticleSimInput::new(vec![AdvancedGpuParticle::dead(); 16], 4);
     if sim_default.debug_readback {
-        eprintln!("Wave29 Suite 2 zero-stall gate failed: AdvancedParticleSimInput::new defaulted debug_readback=true");
+        eprintln!(
+            "Wave29 Suite 2 zero-stall gate failed: AdvancedParticleSimInput::new defaulted debug_readback=true"
+        );
         invariants_held = false;
     }
     let sim_out = step_advanced_particles_cpu(&sim_default);
@@ -733,7 +778,8 @@ pub fn verify_wave29_arbor_hardware_vram_zero_stall_budget_suite() -> Verificati
     let (mx_open, ke_open, _) = total_momentum_x_and_ke(&lbm_open);
     let (mx_sparse, ke_sparse, _) = total_momentum_x_and_ke(&lbm_sparse);
     let (mx_dense, ke_dense, _) = total_momentum_x_and_ke(&lbm_dense);
-    if !(ke_dense < ke_sparse && ke_sparse < ke_open && mx_dense < mx_sparse && mx_sparse < mx_open) {
+    if !(ke_dense < ke_sparse && ke_sparse < ke_open && mx_dense < mx_sparse && mx_sparse < mx_open)
+    {
         eprintln!(
             "Wave29 Suite 2 LBM PAD monotonic damping failed: KE(dense={ke_dense}, sparse={ke_sparse}, open={ke_open}), momX(dense={mx_dense}, sparse={mx_sparse}, open={mx_open})"
         );
@@ -799,7 +845,10 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
                 invariants_held = false;
             }
             let last = a.snapshots.last().expect("snapshots");
-            if a.felled_dams.is_empty() || last.mean_water_rise_m <= 0.0 || last.wetland_pond_area_m2 <= 0.0 {
+            if a.felled_dams.is_empty()
+                || last.mean_water_rise_m <= 0.0
+                || last.wetland_pond_area_m2 <= 0.0
+            {
                 eprintln!(
                     "Wave29 Suite 3 genesis_ecology damming failed: dams={}, rise={}, pond={}",
                     a.felled_dams.len(),
@@ -840,9 +889,15 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
     );
     if let (Ok(arm), Ok(unarm)) = (armored, unarmored) {
         let e_arm = arm.snapshots.last().expect("armored").mean_bank_erosion_m;
-        let e_unarm = unarm.snapshots.last().expect("unarmored").mean_bank_erosion_m;
+        let e_unarm = unarm
+            .snapshots
+            .last()
+            .expect("unarmored")
+            .mean_bank_erosion_m;
         if !(e_arm < e_unarm) {
-            eprintln!("Wave29 Suite 3 root armor erosion gate failed: armored={e_arm} vs unarmored={e_unarm}");
+            eprintln!(
+                "Wave29 Suite 3 root armor erosion gate failed: armored={e_arm} vs unarmored={e_unarm}"
+            );
             invariants_held = false;
         }
     } else {
@@ -854,11 +909,15 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
     let m_r1 = eloy_wood_yield_moment(0.10, ELOY_WOOD_MODULUS_PA);
     let m_r2 = eloy_wood_yield_moment(0.20, ELOY_WOOD_MODULUS_PA);
     if (m_r2 / m_r1 - 8.0).abs() > 1e-4 {
-        eprintln!("Wave29 Suite 3 Eloy r^3 scaling failed: ratio={}", m_r2 / m_r1);
+        eprintln!(
+            "Wave29 Suite 3 Eloy r^3 scaling failed: ratio={}",
+            m_r2 / m_r1
+        );
         invariants_held = false;
     }
     let tree = BotanicalTreeGenerator::generate_preset(TreeSpeciesPreset::UrbanStreetOak, 77);
-    let mut rig = ArborFractureRig::from_skeleton(&tree.skeleton, Vec3::ZERO, DEFAULT_WOOD_DENSITY_KG_M3);
+    let mut rig =
+        ArborFractureRig::from_skeleton(&tree.skeleton, Vec3::ZERO, DEFAULT_WOOD_DENSITY_KG_M3);
     let trunk_pt = rig.branch_meta[0].root_pos + Vec3::Y * 0.5;
     let mut felled = false;
     for _ in 0..12 {
@@ -878,7 +937,8 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
     let mut prev_stage = f32::NEG_INFINITY;
     let mut prev_vel = f32::INFINITY;
     for &radius in &[0.0_f32, 0.22_f32, 0.42_f32] {
-        let mut river = RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
+        let mut river =
+            RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
         if radius > 0.0 {
             let log = FelledLogBuoyancyBody::new(
                 Vec3::new(12.75, 0.50, 0.0),
@@ -910,9 +970,26 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
 
     // 3. KlankCanopySynth 48 kHz finite samples with zero .wav buffers
     let proxies = vec![
-        AcousticCanopyProxy::leaf_canopy(1, Vec3::new(0.0, 6.0, 0.0), Vec3::new(8.0, 2.5, 8.0), 0.25, 0.5),
-        AcousticCanopyProxy::bark_segment(2, Vec3::new(-2.0, 0.0, 0.0), Vec3::new(-2.0, 6.0, 0.0), 0.4),
-        AcousticCanopyProxy::wet_cliff(3, Vec3::new(6.0, 0.0, -6.0), Vec3::new(8.0, 10.0, 6.0), 0.85, 0.8),
+        AcousticCanopyProxy::leaf_canopy(
+            1,
+            Vec3::new(0.0, 6.0, 0.0),
+            Vec3::new(8.0, 2.5, 8.0),
+            0.25,
+            0.5,
+        ),
+        AcousticCanopyProxy::bark_segment(
+            2,
+            Vec3::new(-2.0, 0.0, 0.0),
+            Vec3::new(-2.0, 6.0, 0.0),
+            0.4,
+        ),
+        AcousticCanopyProxy::wet_cliff(
+            3,
+            Vec3::new(6.0, 0.0, -6.0),
+            Vec3::new(8.0, 10.0, 6.0),
+            0.85,
+            0.8,
+        ),
     ];
     let bvh = CanopyCwbvh8::build(&proxies);
     let acoustics: CanopyAcousticFieldReport =
@@ -930,7 +1007,10 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
     let all_finite = stereo_buf
         .iter()
         .all(|f| f[0].is_finite() && f[1].is_finite() && f[0].abs() <= 1.0 && f[1].abs() <= 1.0);
-    let rms = (stereo_buf.iter().map(|f| 0.5 * (f[0] * f[0] + f[1] * f[1])).sum::<f32>()
+    let rms = (stereo_buf
+        .iter()
+        .map(|f| 0.5 * (f[0] * f[0] + f[1] * f[1]))
+        .sum::<f32>()
         / stereo_buf.len() as f32)
         .sqrt();
     if !all_finite || rms <= 1e-4 {
@@ -963,16 +1043,22 @@ pub fn verify_wave29_arbor_ecosystem_physics_audio_lease_suite() -> Verification
         );
     }
     let mut coord = ArborSectorLeaseCoordinator::new();
-    let west_b = SpatialSectorBounds::new("west", [0.0, 0.0, 0.0], [100.0, 50.0, 100.0]).expect("west");
-    let east_b = SpatialSectorBounds::new("east", [100.0, 0.0, 0.0], [200.0, 50.0, 100.0]).expect("east");
-    let overlap_b = SpatialSectorBounds::new("overlap", [50.0, 0.0, 0.0], [150.0, 50.0, 100.0]).expect("overlap");
+    let west_b =
+        SpatialSectorBounds::new("west", [0.0, 0.0, 0.0], [100.0, 50.0, 100.0]).expect("west");
+    let east_b =
+        SpatialSectorBounds::new("east", [100.0, 0.0, 0.0], [200.0, 50.0, 100.0]).expect("east");
+    let overlap_b = SpatialSectorBounds::new("overlap", [50.0, 0.0, 0.0], [150.0, 50.0, 100.0])
+        .expect("overlap");
 
     let lease_a = coord.acquire_sector_lease("agent_a", west, west_b, &scene);
     let lease_b = coord.acquire_sector_lease("agent_b", east, east_b, &scene);
     let overlap_res = coord.acquire_sector_lease("agent_c", east, overlap_b, &scene);
     if lease_a.is_err()
         || lease_b.is_err()
-        || !matches!(overlap_res, Err(ArborLeaseError::SpatialRegionConflict { .. }))
+        || !matches!(
+            overlap_res,
+            Err(ArborLeaseError::SpatialRegionConflict { .. })
+        )
     {
         eprintln!(
             "Wave29 Suite 3 ArborSectorLeaseCoordinator conflict test failed: a={lease_a:?}, b={lease_b:?}, overlap={overlap_res:?}"
@@ -1030,30 +1116,31 @@ fn botanical_surface_to_qem_input(
     let mut indices = Vec::with_capacity(bark.indices.len() + canopy.indices.len());
     let mut material_slots = Vec::with_capacity((bark.indices.len() + canopy.indices.len()) / 3);
 
-    let mut append_surface = |surf: &BotanicalMeshSurface, mat_slot: u16, rough: f32, trans: f32| {
-        let base = positions.len() as u32;
-        for i in 0..surf.positions.len() {
-            positions.push(Vec3::from_array(surf.positions[i]));
-            normals.push(
-                Vec3::from_array(surf.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]))
-                    .normalize_or(Vec3::Y),
-            );
-            uvs.push(surf.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
-            let c = surf.colors.get(i).copied().unwrap_or([0.2, 0.4, 0.15, 1.0]);
-            vertex_colors_rgba.push([
-                (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
-            ]);
-            vertex_roughness.push(rough);
-            vertex_translucency.push(trans);
-        }
-        for tri in surf.indices.chunks_exact(3) {
-            indices.extend_from_slice(&[base + tri[0], base + tri[1], base + tri[2]]);
-            material_slots.push(mat_slot);
-        }
-    };
+    let mut append_surface =
+        |surf: &BotanicalMeshSurface, mat_slot: u16, rough: f32, trans: f32| {
+            let base = positions.len() as u32;
+            for i in 0..surf.positions.len() {
+                positions.push(Vec3::from_array(surf.positions[i]));
+                normals.push(
+                    Vec3::from_array(surf.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]))
+                        .normalize_or(Vec3::Y),
+                );
+                uvs.push(surf.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+                let c = surf.colors.get(i).copied().unwrap_or([0.2, 0.4, 0.15, 1.0]);
+                vertex_colors_rgba.push([
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]);
+                vertex_roughness.push(rough);
+                vertex_translucency.push(trans);
+            }
+            for tri in surf.indices.chunks_exact(3) {
+                indices.extend_from_slice(&[base + tri[0], base + tri[1], base + tri[2]]);
+                material_slots.push(mat_slot);
+            }
+        };
 
     append_surface(bark, 0, 0.85, 0.0);
     append_surface(canopy, 1, 0.62, 0.35);
@@ -1149,7 +1236,9 @@ fn rasterize_botanical_meshlets_orthographic(
                         let n = (n0 * w0 + n1 * w1 + n2 * w2).normalize_or(Vec3::Y);
                         let ndl = (n.dot(sun_dir).max(0.0) * 0.72 + 0.28).clamp(0.0, 1.0);
                         for ch in 0..3 {
-                            let col = (f32::from(c0[ch]) * w0 + f32::from(c1[ch]) * w1 + f32::from(c2[ch]) * w2)
+                            let col = (f32::from(c0[ch]) * w0
+                                + f32::from(c1[ch]) * w1
+                                + f32::from(c2[ch]) * w2)
                                 * ndl;
                             rgb[idx * 3 + ch] = col.round().clamp(0.0, 255.0) as u8;
                         }
@@ -1313,7 +1402,10 @@ pub fn verify_wave29_arbor_visual_flip_and_license_gate_suite() -> VerificationR
     );
     let kan = distill_light_field_kan_from_sheet(&sheet, 160);
     if kan.weight_bytes() > 2048 {
-        eprintln!("Wave29 Suite 4 LightFieldKan2KiB exceeded 2048 B: {}", kan.weight_bytes());
+        eprintln!(
+            "Wave29 Suite 4 LightFieldKan2KiB exceeded 2048 B: {}",
+            kan.weight_bytes()
+        );
         invariants_held = false;
     }
 

@@ -77,8 +77,12 @@ pub type GDExtensionVariantFromTypeConstructorFunc = Option<
     ),
 >;
 
-pub type GDExtensionTypeFromVariantConstructorFunc =
-    Option<unsafe extern "C" fn(r_type_ptr: GDExtensionUninitializedTypePtr, p_variant: GDExtensionVariantPtr)>;
+pub type GDExtensionTypeFromVariantConstructorFunc = Option<
+    unsafe extern "C" fn(
+        r_type_ptr: GDExtensionUninitializedTypePtr,
+        p_variant: GDExtensionVariantPtr,
+    ),
+>;
 
 pub type GDExtensionPtrOperatorEvaluator = Option<
     unsafe extern "C" fn(
@@ -97,8 +101,12 @@ pub type GDExtensionPtrBuiltInMethod = Option<
     ),
 >;
 
-pub type GDExtensionPtrConstructor =
-    Option<unsafe extern "C" fn(p_base: GDExtensionUninitializedTypePtr, p_args: *const GDExtensionConstTypePtr)>;
+pub type GDExtensionPtrConstructor = Option<
+    unsafe extern "C" fn(
+        p_base: GDExtensionUninitializedTypePtr,
+        p_args: *const GDExtensionConstTypePtr,
+    ),
+>;
 
 pub type GDExtensionPtrDestructor = Option<unsafe extern "C" fn(p_base: GDExtensionTypePtr)>;
 
@@ -167,13 +175,44 @@ impl GDExtensionVariantType {
     pub fn from_u32(raw: u32) -> Option<Self> {
         use GDExtensionVariantType as V;
         const ALL: [GDExtensionVariantType; 39] = [
-            V::Nil, V::Bool, V::Int, V::Float, V::String, V::Vector2, V::Vector2i, V::Rect2,
-            V::Rect2i, V::Vector3, V::Vector3i, V::Transform2D, V::Vector4, V::Vector4i, V::Plane,
-            V::Quaternion, V::Aabb, V::Basis, V::Transform3D, V::Projection, V::Color,
-            V::StringName, V::NodePath, V::Rid, V::Object, V::Callable, V::Signal, V::Dictionary,
-            V::Array, V::PackedByteArray, V::PackedInt32Array, V::PackedInt64Array,
-            V::PackedFloat32Array, V::PackedFloat64Array, V::PackedStringArray,
-            V::PackedVector2Array, V::PackedVector3Array, V::PackedColorArray,
+            V::Nil,
+            V::Bool,
+            V::Int,
+            V::Float,
+            V::String,
+            V::Vector2,
+            V::Vector2i,
+            V::Rect2,
+            V::Rect2i,
+            V::Vector3,
+            V::Vector3i,
+            V::Transform2D,
+            V::Vector4,
+            V::Vector4i,
+            V::Plane,
+            V::Quaternion,
+            V::Aabb,
+            V::Basis,
+            V::Transform3D,
+            V::Projection,
+            V::Color,
+            V::StringName,
+            V::NodePath,
+            V::Rid,
+            V::Object,
+            V::Callable,
+            V::Signal,
+            V::Dictionary,
+            V::Array,
+            V::PackedByteArray,
+            V::PackedInt32Array,
+            V::PackedInt64Array,
+            V::PackedFloat32Array,
+            V::PackedFloat64Array,
+            V::PackedStringArray,
+            V::PackedVector2Array,
+            V::PackedVector3Array,
+            V::PackedColorArray,
             V::PackedVector4Array,
         ];
         ALL.get(raw as usize).copied()
@@ -216,10 +255,31 @@ impl GDExtensionVariantOperator {
     fn from_u32(raw: u32) -> Option<Self> {
         use GDExtensionVariantOperator as O;
         const ALL: [GDExtensionVariantOperator; 25] = [
-            O::Equal, O::NotEqual, O::Less, O::LessEqual, O::Greater, O::GreaterEqual, O::Add,
-            O::Subtract, O::Multiply, O::Divide, O::Negate, O::Positive, O::Module, O::Power,
-            O::ShiftLeft, O::ShiftRight, O::BitAnd, O::BitOr, O::BitXor, O::BitNegate, O::And,
-            O::Or, O::Xor, O::Not, O::In,
+            O::Equal,
+            O::NotEqual,
+            O::Less,
+            O::LessEqual,
+            O::Greater,
+            O::GreaterEqual,
+            O::Add,
+            O::Subtract,
+            O::Multiply,
+            O::Divide,
+            O::Negate,
+            O::Positive,
+            O::Module,
+            O::Power,
+            O::ShiftLeft,
+            O::ShiftRight,
+            O::BitAnd,
+            O::BitOr,
+            O::BitXor,
+            O::BitNegate,
+            O::And,
+            O::Or,
+            O::Xor,
+            O::Not,
+            O::In,
         ];
         ALL.get(raw as usize).copied()
     }
@@ -315,9 +375,8 @@ impl Default for GDExtensionInitialization {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GDExtensionInstanceBindingCallbacks {
-    pub create_callback: Option<
-        unsafe extern "C" fn(p_token: *mut c_void, p_instance: *mut c_void) -> *mut c_void,
-    >,
+    pub create_callback:
+        Option<unsafe extern "C" fn(p_token: *mut c_void, p_instance: *mut c_void) -> *mut c_void>,
     pub free_callback: Option<
         unsafe extern "C" fn(p_token: *mut c_void, p_instance: *mut c_void, p_binding: *mut c_void),
     >,
@@ -394,8 +453,9 @@ pub type GDExtensionClassCreateInstance2 = Option<
     ) -> GDExtensionObjectPtr,
 >;
 
-pub type GDExtensionClassFreeInstance =
-    Option<unsafe extern "C" fn(p_class_userdata: *mut c_void, p_instance: GDExtensionClassInstancePtr)>;
+pub type GDExtensionClassFreeInstance = Option<
+    unsafe extern "C" fn(p_class_userdata: *mut c_void, p_instance: GDExtensionClassInstancePtr),
+>;
 
 pub type GDExtensionClassRecreateInstance = Option<
     unsafe extern "C" fn(
@@ -1274,7 +1334,9 @@ define_diag_fns! {
 
 /// # Safety
 /// `p_name` must point to a valid `AbiStringName` or be null.
-pub unsafe extern "C" fn gdext_get_native_struct_size(p_name: GDExtensionConstStringNamePtr) -> u64 {
+pub unsafe extern "C" fn gdext_get_native_struct_size(
+    p_name: GDExtensionConstStringNamePtr,
+) -> u64 {
     if p_name.is_null() {
         return 0;
     }
@@ -1500,7 +1562,9 @@ pub unsafe extern "C" fn gdext_variant_evaluate(
 
 /// # Safety
 /// Valid `AbiVariant` pointer.
-pub unsafe extern "C" fn gdext_variant_booleanize(p_self: GDExtensionConstVariantPtr) -> GDExtensionBool {
+pub unsafe extern "C" fn gdext_variant_booleanize(
+    p_self: GDExtensionConstVariantPtr,
+) -> GDExtensionBool {
     if p_self.is_null() {
         return 0;
     }
@@ -1613,7 +1677,12 @@ pub unsafe extern "C" fn gdext_variant_hash_compare(
         return u8::from(p_self.is_null() && p_other.is_null());
     }
     // SAFETY: Both pointers verified non-null.
-    let (a, b) = unsafe { (&*(p_self as *const AbiVariant), &*(p_other as *const AbiVariant)) };
+    let (a, b) = unsafe {
+        (
+            &*(p_self as *const AbiVariant),
+            &*(p_other as *const AbiVariant),
+        )
+    };
     u8::from(a == b)
 }
 
@@ -1643,8 +1712,22 @@ pub unsafe extern "C" fn gdext_variant_can_convert(
             | (V::Vector4i, V::Vector4)
             | (V::Basis, V::Quaternion | V::Transform3D)
             | (V::Quaternion, V::Basis)
-            | (V::Array, V::PackedByteArray | V::PackedInt32Array | V::PackedFloat32Array | V::PackedStringArray | V::PackedVector3Array)
-            | (V::PackedByteArray | V::PackedInt32Array | V::PackedFloat32Array | V::PackedStringArray | V::PackedVector3Array, V::Array)
+            | (
+                V::Array,
+                V::PackedByteArray
+                    | V::PackedInt32Array
+                    | V::PackedFloat32Array
+                    | V::PackedStringArray
+                    | V::PackedVector3Array
+            )
+            | (
+                V::PackedByteArray
+                    | V::PackedInt32Array
+                    | V::PackedFloat32Array
+                    | V::PackedStringArray
+                    | V::PackedVector3Array,
+                V::Array
+            )
             | (V::Nil, V::Object)
     );
     u8::from(ok)
@@ -1757,10 +1840,16 @@ fn evaluate_variant_operator(
         Op::Positive => return Some(a.clone()),
         Op::Negate => {
             return match (&a.ext, &a.val) {
-                (VariantExt::None, IrValue::I64(i)) => Some(AbiVariant::new(IrValue::I64(i.wrapping_neg()))),
+                (VariantExt::None, IrValue::I64(i)) => {
+                    Some(AbiVariant::new(IrValue::I64(i.wrapping_neg())))
+                }
                 (VariantExt::None, IrValue::F64(f)) => Some(AbiVariant::new(IrValue::F64(-*f))),
-                (VariantExt::None, IrValue::Vec2(v)) => Some(AbiVariant::new(IrValue::Vec2([-v[0], -v[1]]))),
-                (VariantExt::None, IrValue::Vec3(v)) => Some(AbiVariant::new(IrValue::Vec3([-v[0], -v[1], -v[2]]))),
+                (VariantExt::None, IrValue::Vec2(v)) => {
+                    Some(AbiVariant::new(IrValue::Vec2([-v[0], -v[1]])))
+                }
+                (VariantExt::None, IrValue::Vec3(v)) => {
+                    Some(AbiVariant::new(IrValue::Vec3([-v[0], -v[1], -v[2]])))
+                }
                 _ => None,
             };
         }
@@ -1773,9 +1862,15 @@ fn evaluate_variant_operator(
     match op {
         Op::Equal => Some(AbiVariant::new(IrValue::Bool(a == b))),
         Op::NotEqual => Some(AbiVariant::new(IrValue::Bool(a != b))),
-        Op::And => Some(AbiVariant::new(IrValue::Bool(variant_truthy(a) && variant_truthy(b)))),
-        Op::Or => Some(AbiVariant::new(IrValue::Bool(variant_truthy(a) || variant_truthy(b)))),
-        Op::Xor => Some(AbiVariant::new(IrValue::Bool(variant_truthy(a) ^ variant_truthy(b)))),
+        Op::And => Some(AbiVariant::new(IrValue::Bool(
+            variant_truthy(a) && variant_truthy(b),
+        ))),
+        Op::Or => Some(AbiVariant::new(IrValue::Bool(
+            variant_truthy(a) || variant_truthy(b),
+        ))),
+        Op::Xor => Some(AbiVariant::new(IrValue::Bool(
+            variant_truthy(a) ^ variant_truthy(b),
+        ))),
         Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual => {
             let res = if let (Some(ia), Some(ib)) = (variant_as_i64(a), variant_as_i64(b)) {
                 cmp_partial(op, &ia, &ib)?
@@ -1809,26 +1904,39 @@ fn evaluate_variant_operator(
             (IrValue::String(x), IrValue::String(y)) if op == Op::Add => {
                 Some(AbiVariant::new(IrValue::String(format!("{x}{y}"))))
             }
-            (IrValue::Vec2(x), IrValue::Vec2(y)) => Some(AbiVariant::new(IrValue::Vec2(match op {
-                Op::Add => [x[0] + y[0], x[1] + y[1]],
-                Op::Subtract => [x[0] - y[0], x[1] - y[1]],
-                Op::Multiply => [x[0] * y[0], x[1] * y[1]],
-                Op::Divide if y[0] != 0.0 && y[1] != 0.0 => [x[0] / y[0], x[1] / y[1]],
-                _ => return None,
-            }))),
-            (IrValue::Vec3(x), IrValue::Vec3(y)) => Some(AbiVariant::new(IrValue::Vec3(match op {
-                Op::Add => [x[0] + y[0], x[1] + y[1], x[2] + y[2]],
-                Op::Subtract => [x[0] - y[0], x[1] - y[1], x[2] - y[2]],
-                Op::Multiply => [x[0] * y[0], x[1] * y[1], x[2] * y[2]],
-                Op::Divide if y[0] != 0.0 && y[1] != 0.0 && y[2] != 0.0 => [x[0] / y[0], x[1] / y[1], x[2] / y[2]],
-                _ => return None,
-            }))),
+            (IrValue::Vec2(x), IrValue::Vec2(y)) => {
+                Some(AbiVariant::new(IrValue::Vec2(match op {
+                    Op::Add => [x[0] + y[0], x[1] + y[1]],
+                    Op::Subtract => [x[0] - y[0], x[1] - y[1]],
+                    Op::Multiply => [x[0] * y[0], x[1] * y[1]],
+                    Op::Divide if y[0] != 0.0 && y[1] != 0.0 => [x[0] / y[0], x[1] / y[1]],
+                    _ => return None,
+                })))
+            }
+            (IrValue::Vec3(x), IrValue::Vec3(y)) => {
+                Some(AbiVariant::new(IrValue::Vec3(match op {
+                    Op::Add => [x[0] + y[0], x[1] + y[1], x[2] + y[2]],
+                    Op::Subtract => [x[0] - y[0], x[1] - y[1], x[2] - y[2]],
+                    Op::Multiply => [x[0] * y[0], x[1] * y[1], x[2] * y[2]],
+                    Op::Divide if y[0] != 0.0 && y[1] != 0.0 && y[2] != 0.0 => {
+                        [x[0] / y[0], x[1] / y[1], x[2] / y[2]]
+                    }
+                    _ => return None,
+                })))
+            }
             (IrValue::Color(x), IrValue::Color(y)) if op == Op::Add => {
-                Some(AbiVariant::new(IrValue::Color([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]])))
+                Some(AbiVariant::new(IrValue::Color([
+                    x[0] + y[0],
+                    x[1] + y[1],
+                    x[2] + y[2],
+                    x[3] + y[3],
+                ])))
             }
             _ => None,
         },
-        Op::Power => Some(AbiVariant::new(IrValue::F64(variant_as_f64(a)?.powf(variant_as_f64(b)?)))),
+        Op::Power => Some(AbiVariant::new(IrValue::F64(
+            variant_as_f64(a)?.powf(variant_as_f64(b)?),
+        ))),
         Op::Module | Op::ShiftLeft | Op::ShiftRight | Op::BitAnd | Op::BitOr | Op::BitXor => {
             let (ia, ib) = (variant_as_i64(a)?, variant_as_i64(b)?);
             Some(AbiVariant::new(IrValue::I64(match op {
@@ -1844,8 +1952,12 @@ fn evaluate_variant_operator(
         Op::In => {
             let found = match &b.val {
                 IrValue::Array(arr) => arr.contains(&abi_to_ir(a)),
-                IrValue::Map(map) => matches!(&a.val, IrValue::String(k) if map.contains_key(k.as_str())),
-                IrValue::String(h) => matches!(&a.val, IrValue::String(n) if h.contains(n.as_str())),
+                IrValue::Map(map) => {
+                    matches!(&a.val, IrValue::String(k) if map.contains_key(k.as_str()))
+                }
+                IrValue::String(h) => {
+                    matches!(&a.val, IrValue::String(n) if h.contains(n.as_str()))
+                }
                 _ => return None,
             };
             Some(AbiVariant::new(IrValue::Bool(found)))
@@ -1859,9 +1971,22 @@ fn dispatch_variant_builtin_method(
     method: &str,
     args: &[AbiVariant],
 ) -> Result<AbiVariant, GDExtensionCallError> {
-    let invalid = || GDExtensionCallError { error: GDExtensionCallErrorType::InvalidMethod, argument: 0, expected: 0 };
-    let few = || GDExtensionCallError { error: GDExtensionCallErrorType::TooFewArguments, argument: args.len() as i32, expected: 1 };
-    let str_arg = |i: usize| args.get(i).and_then(|v| match &v.val { IrValue::String(s) => Some(s.as_str()), _ => None });
+    let invalid = || GDExtensionCallError {
+        error: GDExtensionCallErrorType::InvalidMethod,
+        argument: 0,
+        expected: 0,
+    };
+    let few = || GDExtensionCallError {
+        error: GDExtensionCallErrorType::TooFewArguments,
+        argument: args.len() as i32,
+        expected: 1,
+    };
+    let str_arg = |i: usize| {
+        args.get(i).and_then(|v| match &v.val {
+            IrValue::String(s) => Some(s.as_str()),
+            _ => None,
+        })
+    };
 
     match (&mut target.ext, &mut target.val) {
         (VariantExt::None, IrValue::String(s)) => Ok(AbiVariant::new(match method {
@@ -1879,10 +2004,16 @@ fn dispatch_variant_builtin_method(
             "length" => IrValue::F64(f64::from((v[0] * v[0] + v[1] * v[1]).sqrt())),
             "normalized" => {
                 let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
-                IrValue::Vec2(if len > 1e-6 { [v[0] / len, v[1] / len] } else { [0.0; 2] })
+                IrValue::Vec2(if len > 1e-6 {
+                    [v[0] / len, v[1] / len]
+                } else {
+                    [0.0; 2]
+                })
             }
             "dot" => {
-                let Some(IrValue::Vec2(o)) = args.first().map(|a| &a.val) else { return Err(few()); };
+                let Some(IrValue::Vec2(o)) = args.first().map(|a| &a.val) else {
+                    return Err(few());
+                };
                 IrValue::F64(f64::from(v[0] * o[0] + v[1] * o[1]))
             }
             _ => return Err(invalid()),
@@ -1892,30 +2023,51 @@ fn dispatch_variant_builtin_method(
             "length" => IrValue::F64(f64::from((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())),
             "normalized" => {
                 let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                IrValue::Vec3(if len > 1e-6 { [v[0] / len, v[1] / len, v[2] / len] } else { [0.0; 3] })
+                IrValue::Vec3(if len > 1e-6 {
+                    [v[0] / len, v[1] / len, v[2] / len]
+                } else {
+                    [0.0; 3]
+                })
             }
             "dot" => {
-                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else { return Err(few()); };
+                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else {
+                    return Err(few());
+                };
                 IrValue::F64(f64::from(v[0] * o[0] + v[1] * o[1] + v[2] * o[2]))
             }
             "cross" => {
-                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else { return Err(few()); };
-                IrValue::Vec3([v[1] * o[2] - v[2] * o[1], v[2] * o[0] - v[0] * o[2], v[0] * o[1] - v[1] * o[0]])
+                let Some(IrValue::Vec3(o)) = args.first().map(|a| &a.val) else {
+                    return Err(few());
+                };
+                IrValue::Vec3([
+                    v[1] * o[2] - v[2] * o[1],
+                    v[2] * o[0] - v[0] * o[2],
+                    v[0] * o[1] - v[1] * o[0],
+                ])
             }
             _ => return Err(invalid()),
         })),
         (VariantExt::None, IrValue::Array(arr)) => Ok(AbiVariant::new(match method {
             "size" => IrValue::I64(arr.len() as i64),
             "is_empty" => IrValue::Bool(arr.is_empty()),
-            "push_back" | "append" => { arr.push(abi_to_ir(args.first().ok_or_else(few)?)); IrValue::Nil }
-            "clear" => { arr.clear(); IrValue::Nil }
+            "push_back" | "append" => {
+                arr.push(abi_to_ir(args.first().ok_or_else(few)?));
+                IrValue::Nil
+            }
+            "clear" => {
+                arr.clear();
+                IrValue::Nil
+            }
             "has" => IrValue::Bool(arr.contains(&abi_to_ir(args.first().ok_or_else(few)?))),
             _ => return Err(invalid()),
         })),
         (VariantExt::None, IrValue::Map(map)) => Ok(AbiVariant::new(match method {
             "size" => IrValue::I64(map.len() as i64),
             "is_empty" => IrValue::Bool(map.is_empty()),
-            "clear" => { map.clear(); IrValue::Nil }
+            "clear" => {
+                map.clear();
+                IrValue::Nil
+            }
             "has" => IrValue::Bool(map.contains_key(str_arg(0).ok_or_else(few)?)),
             "keys" => IrValue::Array(map.keys().cloned().map(IrValue::String).collect()),
             _ => return Err(invalid()),
@@ -1930,7 +2082,10 @@ fn dispatch_variant_builtin_method(
 
 /// # Safety
 /// `r_dest` and `p_src` must be valid.
-pub unsafe extern "C" fn gdext_bool_from_variant(r_dest: *mut GDExtensionBool, p_src: GDExtensionConstVariantPtr) {
+pub unsafe extern "C" fn gdext_bool_from_variant(
+    r_dest: *mut GDExtensionBool,
+    p_src: GDExtensionConstVariantPtr,
+) {
     if !r_dest.is_null() {
         // SAFETY: Variant booleanize checks null and reads valid AbiVariant.
         let val = unsafe { gdext_variant_booleanize(p_src) };
@@ -1941,22 +2096,40 @@ pub unsafe extern "C" fn gdext_bool_from_variant(r_dest: *mut GDExtensionBool, p
 
 /// # Safety
 /// `r_dest` must be valid for writing `AbiVariant`.
-pub unsafe extern "C" fn gdext_variant_from_bool(r_dest: GDExtensionUninitializedVariantPtr, p_val: GDExtensionBool) {
+pub unsafe extern "C" fn gdext_variant_from_bool(
+    r_dest: GDExtensionUninitializedVariantPtr,
+    p_val: GDExtensionBool,
+) {
     if !r_dest.is_null() {
         // SAFETY: r_dest is valid uninitialized AbiVariant storage.
-        unsafe { core::ptr::write(r_dest as *mut AbiVariant, AbiVariant::new(IrValue::Bool(p_val != 0))) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiVariant,
+                AbiVariant::new(IrValue::Bool(p_val != 0)),
+            )
+        };
     }
 }
 
 /// # Safety
 /// `r_dest` and `p_src` must be valid.
-pub unsafe extern "C" fn gdext_int_from_variant(r_dest: *mut GDExtensionInt, p_src: GDExtensionConstVariantPtr) {
+pub unsafe extern "C" fn gdext_int_from_variant(
+    r_dest: *mut GDExtensionInt,
+    p_src: GDExtensionConstVariantPtr,
+) {
     if !r_dest.is_null() {
         // SAFETY: Non-null p_src points to initialized AbiVariant.
-        let out = if p_src.is_null() { 0 } else { variant_as_i64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or_else(|| {
-            // SAFETY: Non-null p_src points to initialized AbiVariant.
-            match unsafe { &*(p_src as *const AbiVariant) }.val { IrValue::F64(f) => f as i64, _ => 0 }
-        }) };
+        let out = if p_src.is_null() {
+            0
+        } else {
+            variant_as_i64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or_else(|| {
+                // SAFETY: Non-null p_src points to initialized AbiVariant.
+                match unsafe { &*(p_src as *const AbiVariant) }.val {
+                    IrValue::F64(f) => f as i64,
+                    _ => 0,
+                }
+            })
+        };
         // SAFETY: r_dest points to i64 storage.
         unsafe { *r_dest = out };
     }
@@ -1964,19 +2137,34 @@ pub unsafe extern "C" fn gdext_int_from_variant(r_dest: *mut GDExtensionInt, p_s
 
 /// # Safety
 /// `r_dest` must be valid for writing `AbiVariant`.
-pub unsafe extern "C" fn gdext_variant_from_int(r_dest: GDExtensionUninitializedVariantPtr, p_val: GDExtensionInt) {
+pub unsafe extern "C" fn gdext_variant_from_int(
+    r_dest: GDExtensionUninitializedVariantPtr,
+    p_val: GDExtensionInt,
+) {
     if !r_dest.is_null() {
         // SAFETY: r_dest is valid uninitialized AbiVariant storage.
-        unsafe { core::ptr::write(r_dest as *mut AbiVariant, AbiVariant::new(IrValue::I64(p_val))) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiVariant,
+                AbiVariant::new(IrValue::I64(p_val)),
+            )
+        };
     }
 }
 
 /// # Safety
 /// `r_dest` and `p_src` must be valid.
-pub unsafe extern "C" fn gdext_float_from_variant(r_dest: *mut f64, p_src: GDExtensionConstVariantPtr) {
+pub unsafe extern "C" fn gdext_float_from_variant(
+    r_dest: *mut f64,
+    p_src: GDExtensionConstVariantPtr,
+) {
     if !r_dest.is_null() {
         // SAFETY: Non-null p_src points to initialized AbiVariant.
-        let out = if p_src.is_null() { 0.0 } else { variant_as_f64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or(0.0) };
+        let out = if p_src.is_null() {
+            0.0
+        } else {
+            variant_as_f64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or(0.0)
+        };
         // SAFETY: r_dest points to f64 storage.
         unsafe { *r_dest = out };
     }
@@ -1984,10 +2172,18 @@ pub unsafe extern "C" fn gdext_float_from_variant(r_dest: *mut f64, p_src: GDExt
 
 /// # Safety
 /// `r_dest` must be valid for writing `AbiVariant`.
-pub unsafe extern "C" fn gdext_variant_from_float(r_dest: GDExtensionUninitializedVariantPtr, p_val: f64) {
+pub unsafe extern "C" fn gdext_variant_from_float(
+    r_dest: GDExtensionUninitializedVariantPtr,
+    p_val: f64,
+) {
     if !r_dest.is_null() {
         // SAFETY: r_dest is valid uninitialized AbiVariant storage.
-        unsafe { core::ptr::write(r_dest as *mut AbiVariant, AbiVariant::new(IrValue::F64(p_val))) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiVariant,
+                AbiVariant::new(IrValue::F64(p_val)),
+            )
+        };
     }
 }
 
@@ -2145,7 +2341,12 @@ pub unsafe extern "C" fn gdext_object_from_variant(
         } else {
             // SAFETY: p_variant verified non-null AbiVariant.
             match unsafe { &(&*(p_variant as *const AbiVariant)).ext } {
-                VariantExt::Object(id) => access_registry(|reg| reg.objects.get(id).copied().unwrap_or(core::ptr::null_mut())),
+                VariantExt::Object(id) => access_registry(|reg| {
+                    reg.objects
+                        .get(id)
+                        .copied()
+                        .unwrap_or(core::ptr::null_mut())
+                }),
                 _ => core::ptr::null_mut(),
             }
         };
@@ -2168,7 +2369,12 @@ pub unsafe extern "C" fn gdext_variant_from_object(
             unsafe { gdext_object_get_instance_id(*(p_type_ptr as *const GDExtensionObjectPtr)) }
         };
         // SAFETY: r_variant is valid uninitialized AbiVariant.
-        unsafe { core::ptr::write(r_variant as *mut AbiVariant, AbiVariant::from_ext(VariantExt::Object(id))) };
+        unsafe {
+            core::ptr::write(
+                r_variant as *mut AbiVariant,
+                AbiVariant::from_ext(VariantExt::Object(id)),
+            )
+        };
     }
 }
 
@@ -2227,9 +2433,24 @@ fn key_as_string(v: &AbiVariant) -> String {
 
 fn variant_named_scalar_mut<'a>(val: &'a mut IrValue, field: &str) -> Option<&'a mut f32> {
     match val {
-        IrValue::Vec2(v) => match field { "x" => Some(&mut v[0]), "y" => Some(&mut v[1]), _ => None },
-        IrValue::Vec3(v) => match field { "x" => Some(&mut v[0]), "y" => Some(&mut v[1]), "z" => Some(&mut v[2]), _ => None },
-        IrValue::Color(c) => match field { "r" => Some(&mut c[0]), "g" => Some(&mut c[1]), "b" => Some(&mut c[2]), "a" => Some(&mut c[3]), _ => None },
+        IrValue::Vec2(v) => match field {
+            "x" => Some(&mut v[0]),
+            "y" => Some(&mut v[1]),
+            _ => None,
+        },
+        IrValue::Vec3(v) => match field {
+            "x" => Some(&mut v[0]),
+            "y" => Some(&mut v[1]),
+            "z" => Some(&mut v[2]),
+            _ => None,
+        },
+        IrValue::Color(c) => match field {
+            "r" => Some(&mut c[0]),
+            "g" => Some(&mut c[1]),
+            "b" => Some(&mut c[2]),
+            "a" => Some(&mut c[3]),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2245,7 +2466,13 @@ pub unsafe extern "C" fn gdext_variant_set_keyed(
     let mut valid = 0u8;
     if !p_self.is_null() && !p_key.is_null() && !p_value.is_null() {
         // SAFETY: Pointers checked non-null.
-        let (target, key, val) = unsafe { (&mut *(p_self as *mut AbiVariant), &*(p_key as *const AbiVariant), &*(p_value as *const AbiVariant)) };
+        let (target, key, val) = unsafe {
+            (
+                &mut *(p_self as *mut AbiVariant),
+                &*(p_key as *const AbiVariant),
+                &*(p_value as *const AbiVariant),
+            )
+        };
         if let IrValue::Map(map) = &mut target.val {
             map.insert(key_as_string(key), abi_to_ir(val));
             valid = 1;
@@ -2268,8 +2495,15 @@ pub unsafe extern "C" fn gdext_variant_get_keyed(
     let (mut valid, mut out) = (0u8, AbiVariant::new(IrValue::Nil));
     if !p_self.is_null() && !p_key.is_null() {
         // SAFETY: Pointers checked non-null.
-        let (target, key) = unsafe { (&*(p_self as *const AbiVariant), &*(p_key as *const AbiVariant)) };
-        if let IrValue::Map(map) = &target.val && let Some(found) = map.get(&key_as_string(key)) {
+        let (target, key) = unsafe {
+            (
+                &*(p_self as *const AbiVariant),
+                &*(p_key as *const AbiVariant),
+            )
+        };
+        if let IrValue::Map(map) = &target.val
+            && let Some(found) = map.get(&key_as_string(key))
+        {
             out = AbiVariant::new(found.clone());
             valid = 1;
         }
@@ -2296,10 +2530,24 @@ pub unsafe extern "C" fn gdext_variant_set_indexed(
     let (mut valid, mut oob) = (0u8, 0u8);
     if !p_self.is_null() && !p_value.is_null() {
         // SAFETY: Pointers checked non-null.
-        let (target, val) = unsafe { (&mut *(p_self as *mut AbiVariant), &*(p_value as *const AbiVariant)) };
+        let (target, val) = unsafe {
+            (
+                &mut *(p_self as *mut AbiVariant),
+                &*(p_value as *const AbiVariant),
+            )
+        };
         if let IrValue::Array(arr) = &mut target.val {
-            let idx = if p_index < 0 { (arr.len() as isize + p_index as isize) as usize } else { p_index as usize };
-            if idx < arr.len() { arr[idx] = abi_to_ir(val); valid = 1; } else { oob = 1; }
+            let idx = if p_index < 0 {
+                (arr.len() as isize + p_index as isize) as usize
+            } else {
+                p_index as usize
+            };
+            if idx < arr.len() {
+                arr[idx] = abi_to_ir(val);
+                valid = 1;
+            } else {
+                oob = 1;
+            }
         }
     }
     if !r_valid.is_null() {
@@ -2326,8 +2574,17 @@ pub unsafe extern "C" fn gdext_variant_get_indexed(
         // SAFETY: p_self checked non-null.
         let target = unsafe { &*(p_self as *const AbiVariant) };
         if let IrValue::Array(arr) = &target.val {
-            let idx = if p_index < 0 { (arr.len() as isize + p_index as isize) as usize } else { p_index as usize };
-            if let Some(found) = arr.get(idx) { out = AbiVariant::new(found.clone()); valid = 1; } else { oob = 1; }
+            let idx = if p_index < 0 {
+                (arr.len() as isize + p_index as isize) as usize
+            } else {
+                p_index as usize
+            };
+            if let Some(found) = arr.get(idx) {
+                out = AbiVariant::new(found.clone());
+                valid = 1;
+            } else {
+                oob = 1;
+            }
         }
     }
     if !r_ret.is_null() {
@@ -2353,7 +2610,9 @@ pub unsafe extern "C" fn gdext_variant_set(
     r_valid: *mut GDExtensionBool,
 ) {
     // SAFETY: Checking non-null p_key before forwarding to indexed/keyed setter.
-    if !p_key.is_null() && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val } {
+    if !p_key.is_null()
+        && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val }
+    {
         let mut oob = 0u8;
         // SAFETY: Forwarding integer index to variant_set_indexed.
         unsafe { gdext_variant_set_indexed(p_self, *idx, p_value, r_valid, &mut oob) };
@@ -2372,7 +2631,9 @@ pub unsafe extern "C" fn gdext_variant_get(
     r_valid: *mut GDExtensionBool,
 ) {
     // SAFETY: Checking non-null p_key before forwarding to indexed/keyed getter.
-    if !p_key.is_null() && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val } {
+    if !p_key.is_null()
+        && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val }
+    {
         let mut oob = 0u8;
         // SAFETY: Forwarding integer index to variant_get_indexed.
         unsafe { gdext_variant_get_indexed(p_self, *idx, r_ret, r_valid, &mut oob) };
@@ -2394,7 +2655,11 @@ pub unsafe extern "C" fn gdext_variant_set_named(
     if !p_self.is_null() && !p_key.is_null() && !p_value.is_null() {
         // SAFETY: Pointers verified non-null.
         let (target, field, val) = unsafe {
-            (&mut *(p_self as *mut AbiVariant), (&*(p_key as *const AbiStringName)).name.as_str(), &*(p_value as *const AbiVariant))
+            (
+                &mut *(p_self as *mut AbiVariant),
+                (&*(p_key as *const AbiStringName)).name.as_str(),
+                &*(p_value as *const AbiVariant),
+            )
         };
         if let Some(slot) = variant_named_scalar_mut(&mut target.val, field) {
             *slot = variant_as_f64(val).unwrap_or(0.0) as f32;
@@ -2421,11 +2686,18 @@ pub unsafe extern "C" fn gdext_variant_get_named(
     let (mut valid, mut out) = (0u8, AbiVariant::new(IrValue::Nil));
     if !p_self.is_null() && !p_key.is_null() {
         // SAFETY: Pointers checked non-null.
-        let (target, field) = unsafe { (&mut *(p_self as *mut AbiVariant), (&*(p_key as *const AbiStringName)).name.as_str()) };
+        let (target, field) = unsafe {
+            (
+                &mut *(p_self as *mut AbiVariant),
+                (&*(p_key as *const AbiStringName)).name.as_str(),
+            )
+        };
         if let Some(slot) = variant_named_scalar_mut(&mut target.val, field) {
             out = AbiVariant::new(IrValue::F64(f64::from(*slot)));
             valid = 1;
-        } else if let IrValue::Map(m) = &target.val && let Some(found) = m.get(field) {
+        } else if let IrValue::Map(m) = &target.val
+            && let Some(found) = m.get(field)
+        {
             out = AbiVariant::new(found.clone());
             valid = 1;
         }
@@ -2471,7 +2743,12 @@ pub unsafe extern "C" fn gdext_variant_has_method(
         return 0;
     }
     // SAFETY: Pointers checked non-null.
-    let (var, method) = unsafe { (&*(p_self as *const AbiVariant), (&*(p_method as *const AbiStringName)).name.as_str()) };
+    let (var, method) = unsafe {
+        (
+            &*(p_self as *const AbiVariant),
+            (&*(p_method as *const AbiStringName)).name.as_str(),
+        )
+    };
     let mut clone = var.clone();
     u8::from(
         dispatch_variant_builtin_method(&mut clone, method, &[]).is_ok()
@@ -2501,7 +2778,12 @@ pub unsafe extern "C" fn gdext_variant_has_key(
         return 0;
     }
     // SAFETY: Pointers checked non-null.
-    let (target, key) = unsafe { (&*(p_self as *const AbiVariant), &*(p_key as *const AbiVariant)) };
+    let (target, key) = unsafe {
+        (
+            &*(p_self as *const AbiVariant),
+            &*(p_key as *const AbiVariant),
+        )
+    };
     match &target.val {
         IrValue::Map(m) => u8::from(m.contains_key(&key_as_string(key))),
         _ => 0,
@@ -2510,12 +2792,17 @@ pub unsafe extern "C" fn gdext_variant_has_key(
 
 /// # Safety
 /// Returns object instance ID stored in variant, or 0.
-pub unsafe extern "C" fn gdext_variant_get_object_instance_id(p_self: GDExtensionConstVariantPtr) -> u64 {
+pub unsafe extern "C" fn gdext_variant_get_object_instance_id(
+    p_self: GDExtensionConstVariantPtr,
+) -> u64 {
     if p_self.is_null() {
         0
     } else {
         // SAFETY: p_self verified non-null AbiVariant.
-        match unsafe { &(&*(p_self as *const AbiVariant)).ext } { VariantExt::Object(id) => *id, _ => 0 }
+        match unsafe { &(&*(p_self as *const AbiVariant)).ext } {
+            VariantExt::Object(id) => *id,
+            _ => 0,
+        }
     }
 }
 
@@ -2683,7 +2970,8 @@ unsafe fn utf8_slice_or_empty(p_contents: *const c_char, p_size: GDExtensionInt)
         String::new()
     } else {
         // SAFETY: Caller passes valid byte slice of length p_size.
-        let bytes = unsafe { core::slice::from_raw_parts(p_contents as *const u8, p_size as usize) };
+        let bytes =
+            unsafe { core::slice::from_raw_parts(p_contents as *const u8, p_size as usize) };
         String::from_utf8_lossy(bytes).into_owned()
     }
 }
@@ -2696,7 +2984,12 @@ pub unsafe extern "C" fn gdext_string_new_with_latin1_chars(
 ) {
     if !r_dest.is_null() {
         // SAFETY: Writing AbiString into r_dest.
-        unsafe { core::ptr::write(r_dest as *mut AbiString, AbiString::new(cstr_or_empty(p_contents))) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiString,
+                AbiString::new(cstr_or_empty(p_contents)),
+            )
+        };
     }
 }
 
@@ -2782,7 +3075,12 @@ pub unsafe extern "C" fn gdext_string_name_new_with_latin1_chars(
 ) {
     if !r_dest.is_null() {
         // SAFETY: Writing AbiStringName into r_dest.
-        unsafe { core::ptr::write(r_dest as *mut AbiStringName, AbiStringName::new(cstr_or_empty(p_contents))) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiStringName,
+                AbiStringName::new(cstr_or_empty(p_contents)),
+            )
+        };
     }
 }
 
@@ -2819,7 +3117,14 @@ pub unsafe extern "C" fn gdext_node_path_new_with_utf8_chars(
 ) {
     if !r_dest.is_null() {
         // SAFETY: Writing AbiNodePath into r_dest.
-        unsafe { core::ptr::write(r_dest as *mut AbiNodePath, AbiNodePath { path: cstr_or_empty(p_contents) }) };
+        unsafe {
+            core::ptr::write(
+                r_dest as *mut AbiNodePath,
+                AbiNodePath {
+                    path: cstr_or_empty(p_contents),
+                },
+            )
+        };
     }
 }
 
@@ -2833,7 +3138,10 @@ pub unsafe extern "C" fn gdext_array_operator_index(
         return core::ptr::null_mut();
     }
     // SAFETY: p_self points to mutable AbiArray.
-    match unsafe { &mut *(p_self as *mut AbiArray) }.items.get_mut(p_index as usize) {
+    match unsafe { &mut *(p_self as *mut AbiArray) }
+        .items
+        .get_mut(p_index as usize)
+    {
         Some(item) => (item as *mut AbiVariant) as GDExtensionVariantPtr,
         None => core::ptr::null_mut(),
     }
@@ -2856,7 +3164,8 @@ pub unsafe extern "C" fn gdext_array_set_typed(
     _p_type: GDExtensionVariantType,
     _p_class_name: GDExtensionConstStringNamePtr,
     _p_script: GDExtensionConstVariantPtr,
-) {}
+) {
+}
 
 /// # Safety
 /// `p_self` points to `AbiPackedByteArray`.
@@ -2868,7 +3177,10 @@ pub unsafe extern "C" fn gdext_packed_byte_array_operator_index(
         return core::ptr::null_mut();
     }
     // SAFETY: p_self points to mutable AbiPackedByteArray.
-    match unsafe { &mut *(p_self as *mut AbiPackedByteArray) }.data.get_mut(p_index as usize) {
+    match unsafe { &mut *(p_self as *mut AbiPackedByteArray) }
+        .data
+        .get_mut(p_index as usize)
+    {
         Some(b) => b as *mut u8,
         None => core::ptr::null_mut(),
     }
@@ -2908,12 +3220,20 @@ unsafe fn register_class_common(
         return;
     }
     // SAFETY: StringName pointers checked inside helper.
-    let (class_name, parent_name) = unsafe { (read_string_name(p_class_name), read_string_name(p_parent_class_name)) };
+    let (class_name, parent_name) = unsafe {
+        (
+            read_string_name(p_class_name),
+            read_string_name(p_parent_class_name),
+        )
+    };
     access_registry(|reg| {
-        let entry = reg.classes.entry(class_name.clone()).or_insert_with(|| RegisteredExtensionClass {
-            name: class_name,
-            ..Default::default()
-        });
+        let entry =
+            reg.classes
+                .entry(class_name.clone())
+                .or_insert_with(|| RegisteredExtensionClass {
+                    name: class_name,
+                    ..Default::default()
+                });
         entry.parent_name = parent_name;
         entry.library_key = p_library as usize;
         entry.is_virtual = info.is_virtual != 0;
@@ -2955,7 +3275,15 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class3(
 ) {
     if !p_extension_funcs.is_null() {
         // SAFETY: Pointers checked non-null before delegating registration.
-        unsafe { register_class_common(p_library, p_class_name, p_parent_class_name, *p_extension_funcs, None) };
+        unsafe {
+            register_class_common(
+                p_library,
+                p_class_name,
+                p_parent_class_name,
+                *p_extension_funcs,
+                None,
+            )
+        };
     }
 }
 
@@ -2973,16 +3301,28 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class2(
     // SAFETY: p_extension_funcs checked non-null.
     let v2 = unsafe { *p_extension_funcs };
     let v3 = GDExtensionClassCreationInfo3 {
-        is_virtual: v2.is_virtual, is_abstract: v2.is_abstract, is_exposed: v2.is_exposed, is_runtime: 0,
-        set_func: v2.set_func, get_func: v2.get_func, get_property_list_func: v2.get_property_list_func,
-        free_property_list_func: v2.free_property_list_func, property_can_revert_func: v2.property_can_revert_func,
-        property_get_revert_func: v2.property_get_revert_func, validate_property_func: None,
-        notification_func: v2.notification_func, to_string_func: v2.to_string_func,
-        reference_func: v2.reference_func, unreference_func: v2.unreference_func,
-        create_instance_func: v2.create_instance_func, free_instance_func: v2.free_instance_func,
-        recreate_instance_func: v2.recreate_instance_func, get_virtual_func: v2.get_virtual_func,
+        is_virtual: v2.is_virtual,
+        is_abstract: v2.is_abstract,
+        is_exposed: v2.is_exposed,
+        is_runtime: 0,
+        set_func: v2.set_func,
+        get_func: v2.get_func,
+        get_property_list_func: v2.get_property_list_func,
+        free_property_list_func: v2.free_property_list_func,
+        property_can_revert_func: v2.property_can_revert_func,
+        property_get_revert_func: v2.property_get_revert_func,
+        validate_property_func: None,
+        notification_func: v2.notification_func,
+        to_string_func: v2.to_string_func,
+        reference_func: v2.reference_func,
+        unreference_func: v2.unreference_func,
+        create_instance_func: v2.create_instance_func,
+        free_instance_func: v2.free_instance_func,
+        recreate_instance_func: v2.recreate_instance_func,
+        get_virtual_func: v2.get_virtual_func,
         get_virtual_call_data_func: v2.get_virtual_call_data_func,
-        call_virtual_with_data_func: v2.call_virtual_with_data_func, class_userdata: v2.class_userdata,
+        call_virtual_with_data_func: v2.call_virtual_with_data_func,
+        class_userdata: v2.class_userdata,
     };
     // SAFETY: Delegating converted CreationInfo3 struct.
     unsafe { register_class_common(p_library, p_class_name, p_parent_class_name, v3, None) };
@@ -2997,7 +3337,14 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class(
     p_extension_funcs: *const GDExtensionClassCreationInfo2,
 ) {
     // SAFETY: Delegating to register_extension_class2.
-    unsafe { gdext_classdb_register_extension_class2(p_library, p_class_name, p_parent_class_name, p_extension_funcs) };
+    unsafe {
+        gdext_classdb_register_extension_class2(
+            p_library,
+            p_class_name,
+            p_parent_class_name,
+            p_extension_funcs,
+        )
+    };
 }
 
 /// # Safety
@@ -3014,14 +3361,24 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class4(
     // SAFETY: p_extension_funcs checked non-null.
     let v4 = unsafe { *p_extension_funcs };
     let v3 = GDExtensionClassCreationInfo3 {
-        is_virtual: v4.is_virtual, is_abstract: v4.is_abstract, is_exposed: v4.is_exposed,
-        is_runtime: v4.is_runtime, set_func: v4.set_func, get_func: v4.get_func,
-        get_property_list_func: v4.get_property_list_func, free_property_list_func: v4.free_property_list_func,
-        property_can_revert_func: v4.property_can_revert_func, property_get_revert_func: v4.property_get_revert_func,
-        validate_property_func: v4.validate_property_func, to_string_func: v4.to_string_func,
-        reference_func: v4.reference_func, unreference_func: v4.unreference_func,
-        free_instance_func: v4.free_instance_func, recreate_instance_func: v4.recreate_instance_func,
-        class_userdata: v4.class_userdata, ..Default::default()
+        is_virtual: v4.is_virtual,
+        is_abstract: v4.is_abstract,
+        is_exposed: v4.is_exposed,
+        is_runtime: v4.is_runtime,
+        set_func: v4.set_func,
+        get_func: v4.get_func,
+        get_property_list_func: v4.get_property_list_func,
+        free_property_list_func: v4.free_property_list_func,
+        property_can_revert_func: v4.property_can_revert_func,
+        property_get_revert_func: v4.property_get_revert_func,
+        validate_property_func: v4.validate_property_func,
+        to_string_func: v4.to_string_func,
+        reference_func: v4.reference_func,
+        unreference_func: v4.unreference_func,
+        free_instance_func: v4.free_instance_func,
+        recreate_instance_func: v4.recreate_instance_func,
+        class_userdata: v4.class_userdata,
+        ..Default::default()
     };
     // SAFETY: Registering class with v4 CreationInfo preserved.
     unsafe { register_class_common(p_library, p_class_name, p_parent_class_name, v3, Some(v4)) };
@@ -3082,7 +3439,11 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_virtual_method(
         if let Some(cls) = reg.classes.get_mut(&class_name) {
             cls.virtual_methods.insert(
                 name.clone(),
-                RegisteredVirtualMethod { name, flags: info.method_flags, argument_count: info.argument_count },
+                RegisteredVirtualMethod {
+                    name,
+                    flags: info.method_flags,
+                    argument_count: info.argument_count,
+                },
             );
         }
     });
@@ -3103,20 +3464,37 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property_indexed
     }
     // SAFETY: Pointers checked non-null.
     let (class_name, info, setter, getter) = unsafe {
-        (read_string_name(p_class_name), *p_info, read_string_name(p_setter), read_string_name(p_getter))
+        (
+            read_string_name(p_class_name),
+            *p_info,
+            read_string_name(p_setter),
+            read_string_name(p_getter),
+        )
     };
     // SAFETY: Null-safe StringName/AbiString dereference.
     let (prop_name, hint_string) = unsafe {
         (
             read_string_name(info.name as GDExtensionConstStringNamePtr),
-            if info.hint_string.is_null() { String::new() } else { (&*(info.hint_string as *const AbiString)).text.clone() },
+            if info.hint_string.is_null() {
+                String::new()
+            } else {
+                (&*(info.hint_string as *const AbiString)).text.clone()
+            },
         )
     };
     access_registry(|reg| {
         if let Some(cls) = reg.classes.get_mut(&class_name) {
             cls.properties.insert(
                 prop_name.clone(),
-                RegisteredProperty { name: prop_name, property_type: info.r#type, hint: info.hint, hint_string, usage: info.usage, setter, getter },
+                RegisteredProperty {
+                    name: prop_name,
+                    property_type: info.r#type,
+                    hint: info.hint,
+                    hint_string,
+                    usage: info.usage,
+                    setter,
+                    getter,
+                },
             );
         }
     });
@@ -3132,7 +3510,16 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property(
     p_getter: GDExtensionConstStringNamePtr,
 ) {
     // SAFETY: Delegating to indexed property hook.
-    unsafe { gdext_classdb_register_extension_class_property_indexed(p_library, p_class_name, p_info, p_setter, p_getter, -1) };
+    unsafe {
+        gdext_classdb_register_extension_class_property_indexed(
+            p_library,
+            p_class_name,
+            p_info,
+            p_setter,
+            p_getter,
+            -1,
+        )
+    };
 }
 
 /// # Safety
@@ -3150,8 +3537,16 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property_group(
     let (class_name, group, prefix) = unsafe {
         (
             read_string_name(p_class_name),
-            if p_group_name.is_null() { String::new() } else { (&*(p_group_name as *const AbiString)).text.clone() },
-            if p_prefix.is_null() { String::new() } else { (&*(p_prefix as *const AbiString)).text.clone() },
+            if p_group_name.is_null() {
+                String::new()
+            } else {
+                (&*(p_group_name as *const AbiString)).text.clone()
+            },
+            if p_prefix.is_null() {
+                String::new()
+            } else {
+                (&*(p_prefix as *const AbiString)).text.clone()
+            },
         )
     };
     access_registry(|reg| {
@@ -3170,7 +3565,14 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_property_subgrou
     p_prefix: GDExtensionConstStringPtr,
 ) {
     // SAFETY: Forwarding subgroup to property_group table.
-    unsafe { gdext_classdb_register_extension_class_property_group(p_library, p_class_name, p_subgroup_name, p_prefix) };
+    unsafe {
+        gdext_classdb_register_extension_class_property_group(
+            p_library,
+            p_class_name,
+            p_subgroup_name,
+            p_prefix,
+        )
+    };
 }
 
 /// # Safety
@@ -3186,18 +3588,31 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_signal(
         return;
     }
     // SAFETY: Pointers checked non-null.
-    let (class_name, signal_name) = unsafe { (read_string_name(p_class_name), read_string_name(p_signal_name)) };
+    let (class_name, signal_name) = unsafe {
+        (
+            read_string_name(p_class_name),
+            read_string_name(p_signal_name),
+        )
+    };
     let mut arg_names = Vec::new();
     if !p_argument_info.is_null() && p_argument_count > 0 {
         // SAFETY: Caller passes p_argument_count GDExtensionPropertyInfo entries.
-        for prop in unsafe { core::slice::from_raw_parts(p_argument_info, p_argument_count as usize) } {
+        for prop in
+            unsafe { core::slice::from_raw_parts(p_argument_info, p_argument_count as usize) }
+        {
             // SAFETY: prop.name is checked inside read_string_name.
             arg_names.push(unsafe { read_string_name(prop.name as GDExtensionConstStringNamePtr) });
         }
     }
     access_registry(|reg| {
         if let Some(cls) = reg.classes.get_mut(&class_name) {
-            cls.signals.insert(signal_name.clone(), RegisteredSignal { name: signal_name, argument_names: arg_names });
+            cls.signals.insert(
+                signal_name.clone(),
+                RegisteredSignal {
+                    name: signal_name,
+                    argument_names: arg_names,
+                },
+            );
         }
     });
 }
@@ -3216,7 +3631,12 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_integer_constant
         return;
     }
     // SAFETY: Pointers checked non-null.
-    let (class_name, const_name) = unsafe { (read_string_name(p_class_name), read_string_name(p_constant_name)) };
+    let (class_name, const_name) = unsafe {
+        (
+            read_string_name(p_class_name),
+            read_string_name(p_constant_name),
+        )
+    };
     access_registry(|reg| {
         if let Some(cls) = reg.classes.get_mut(&class_name) {
             cls.integer_constants.insert(const_name, p_constant_value);
@@ -3233,50 +3653,74 @@ pub unsafe extern "C" fn gdext_classdb_unregister_extension_class(
     if !p_class_name.is_null() {
         // SAFETY: p_class_name verified non-null.
         let class_name = unsafe { read_string_name(p_class_name) };
-        access_registry(|reg| { reg.classes.remove(&class_name); });
+        access_registry(|reg| {
+            reg.classes.remove(&class_name);
+        });
     }
 }
 
 /// # Safety
 /// `p_classname` must point to a valid `AbiStringName`.
-pub unsafe extern "C" fn gdext_classdb_construct_object2(p_classname: GDExtensionConstStringNamePtr) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn gdext_classdb_construct_object2(
+    p_classname: GDExtensionConstStringNamePtr,
+) -> GDExtensionObjectPtr {
     if p_classname.is_null() {
         return core::ptr::null_mut();
     }
     // SAFETY: p_classname verified non-null.
     let class_name = unsafe { read_string_name(p_classname) };
     let (create4, create3, userdata) = access_registry(|reg| {
-        reg.classes.get(&class_name)
-            .map(|c| (c.creation_info4.and_then(|i| i.create_instance_func), c.creation_info.create_instance_func, c.creation_info.class_userdata))
+        reg.classes
+            .get(&class_name)
+            .map(|c| {
+                (
+                    c.creation_info4.and_then(|i| i.create_instance_func),
+                    c.creation_info.create_instance_func,
+                    c.creation_info.class_userdata,
+                )
+            })
             .unwrap_or((None, None, core::ptr::null_mut()))
     });
     if let Some(f4) = create4 {
         // SAFETY: Calling Godot 4.4 create_instance_func2.
         let obj = unsafe { f4(userdata, 1) };
-        if !obj.is_null() { return obj; }
+        if !obj.is_null() {
+            return obj;
+        }
     } else if let Some(f3) = create3 {
         // SAFETY: Calling Godot 4.2/4.3 create_instance_func.
         let obj = unsafe { f3(userdata) };
-        if !obj.is_null() { return obj; }
+        if !obj.is_null() {
+            return obj;
+        }
     }
     let id = NEXT_OBJECT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
     let obj = Box::into_raw(Box::new(AbiObject {
-        class_name, instance_id: id, extension_instance: core::ptr::null_mut(), extension_userdata: core::ptr::null_mut(),
+        class_name,
+        instance_id: id,
+        extension_instance: core::ptr::null_mut(),
+        extension_userdata: core::ptr::null_mut(),
     })) as *mut c_void;
-    access_registry(|reg| { reg.objects.insert(id, obj); });
+    access_registry(|reg| {
+        reg.objects.insert(id, obj);
+    });
     obj
 }
 
 /// # Safety
 /// `p_classname` must point to a valid `AbiStringName`.
-pub unsafe extern "C" fn gdext_classdb_construct_object(p_classname: GDExtensionConstStringNamePtr) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn gdext_classdb_construct_object(
+    p_classname: GDExtensionConstStringNamePtr,
+) -> GDExtensionObjectPtr {
     // SAFETY: Delegating to construct_object2.
     unsafe { gdext_classdb_construct_object2(p_classname) }
 }
 
 /// # Safety
 /// `p_classname` must point to a valid `AbiStringName`.
-pub unsafe extern "C" fn gdext_classdb_get_class_tag(p_classname: GDExtensionConstStringNamePtr) -> *mut c_void {
+pub unsafe extern "C" fn gdext_classdb_get_class_tag(
+    p_classname: GDExtensionConstStringNamePtr,
+) -> *mut c_void {
     if p_classname.is_null() {
         return core::ptr::null_mut();
     }
@@ -3303,13 +3747,22 @@ pub unsafe extern "C" fn gdext_classdb_get_method_bind(
         return core::ptr::null_mut();
     }
     // SAFETY: Pointers verified non-null.
-    let (class_name, method_name) = unsafe { (read_string_name(p_classname), read_string_name(p_methodname)) };
+    let (class_name, method_name) = unsafe {
+        (
+            read_string_name(p_classname),
+            read_string_name(p_methodname),
+        )
+    };
     access_registry(|reg| {
         let key = (class_name.clone(), method_name.clone());
         if let Some(&bind) = reg.method_binds.get(&key) {
             return bind;
         }
-        let ptr = Box::into_raw(Box::new(MethodBindEntry { class_name, method_name, hash: p_hash })) as *mut c_void;
+        let ptr = Box::into_raw(Box::new(MethodBindEntry {
+            class_name,
+            method_name,
+            hash: p_hash,
+        })) as *mut c_void;
         reg.method_binds.insert(key, ptr);
         ptr
     })
@@ -3346,9 +3799,19 @@ pub unsafe extern "C" fn gdext_object_set_instance_binding(
         return;
     }
     // SAFETY: Reading free_callback when callbacks pointer is non-null.
-    let free_callback = if p_callbacks.is_null() { None } else { unsafe { (*p_callbacks).free_callback } };
+    let free_callback = if p_callbacks.is_null() {
+        None
+    } else {
+        unsafe { (*p_callbacks).free_callback }
+    };
     access_registry(|reg| {
-        reg.instance_bindings.insert((p_o as usize, p_token as usize), InstanceBindingEntry { binding: p_binding, free_callback });
+        reg.instance_bindings.insert(
+            (p_o as usize, p_token as usize),
+            InstanceBindingEntry {
+                binding: p_binding,
+                free_callback,
+            },
+        );
     });
 }
 
@@ -3362,7 +3825,11 @@ pub unsafe extern "C" fn gdext_object_get_instance_binding(
     if p_o.is_null() {
         return core::ptr::null_mut();
     }
-    if let Some(ptr) = access_registry(|reg| reg.instance_bindings.get(&(p_o as usize, p_token as usize)).map(|e| e.binding)) {
+    if let Some(ptr) = access_registry(|reg| {
+        reg.instance_bindings
+            .get(&(p_o as usize, p_token as usize))
+            .map(|e| e.binding)
+    }) {
         return ptr;
     }
     if !p_callbacks.is_null() {
@@ -3372,7 +3839,13 @@ pub unsafe extern "C" fn gdext_object_get_instance_binding(
             // SAFETY: Invoking registered instance-binding create_callback.
             let binding = unsafe { create_cb(p_token, p_o) };
             access_registry(|reg| {
-                reg.instance_bindings.insert((p_o as usize, p_token as usize), InstanceBindingEntry { binding, free_callback: cbs.free_callback });
+                reg.instance_bindings.insert(
+                    (p_o as usize, p_token as usize),
+                    InstanceBindingEntry {
+                        binding,
+                        free_callback: cbs.free_callback,
+                    },
+                );
             });
             return binding;
         }
@@ -3382,12 +3855,17 @@ pub unsafe extern "C" fn gdext_object_get_instance_binding(
 
 /// # Safety
 /// `p_o` and `p_token` identify the binding to free.
-pub unsafe extern "C" fn gdext_object_free_instance_binding(p_o: GDExtensionObjectPtr, p_token: *mut c_void) {
+pub unsafe extern "C" fn gdext_object_free_instance_binding(
+    p_o: GDExtensionObjectPtr,
+    p_token: *mut c_void,
+) {
     if p_o.is_null() {
         return;
     }
-    if let Some(entry) = access_registry(|reg| reg.instance_bindings.remove(&(p_o as usize, p_token as usize)))
-        && let Some(free_cb) = entry.free_callback
+    if let Some(entry) = access_registry(|reg| {
+        reg.instance_bindings
+            .remove(&(p_o as usize, p_token as usize))
+    }) && let Some(free_cb) = entry.free_callback
     {
         // SAFETY: Invoking stored free_callback for removed binding.
         unsafe { free_cb(p_token, p_o, entry.binding) };
@@ -3413,14 +3891,23 @@ pub unsafe extern "C" fn gdext_object_get_class_name(
 
 /// # Safety
 /// `p_object` and `p_class_tag` must be valid.
-pub unsafe extern "C" fn gdext_object_cast_to(p_object: GDExtensionConstObjectPtr, p_class_tag: *mut c_void) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn gdext_object_cast_to(
+    p_object: GDExtensionConstObjectPtr,
+    p_class_tag: *mut c_void,
+) -> GDExtensionObjectPtr {
     if p_object.is_null() || p_class_tag.is_null() {
         return core::ptr::null_mut();
     }
     // SAFETY: p_object checked non-null.
     let mut cursor = unsafe { (&*(p_object as *const AbiObject)).class_name.clone() };
     let Some(target) = access_registry(|reg| {
-        reg.class_tags.iter().find_map(|(name, &tag)| if tag == p_class_tag { Some(name.clone()) } else { None })
+        reg.class_tags.iter().find_map(|(name, &tag)| {
+            if tag == p_class_tag {
+                Some(name.clone())
+            } else {
+                None
+            }
+        })
     }) else {
         return core::ptr::null_mut();
     };
@@ -3429,7 +3916,9 @@ pub unsafe extern "C" fn gdext_object_cast_to(p_object: GDExtensionConstObjectPt
         if cursor == target {
             return p_object as GDExtensionObjectPtr;
         }
-        if let Some(parent) = access_registry(|reg| reg.classes.get(&cursor).map(|c| c.parent_name.clone())) {
+        if let Some(parent) =
+            access_registry(|reg| reg.classes.get(&cursor).map(|c| c.parent_name.clone()))
+        {
             cursor = parent;
         } else if builtin_db.inherits(&cursor, &target) {
             return p_object as GDExtensionObjectPtr;
@@ -3453,8 +3942,15 @@ pub unsafe extern "C" fn gdext_object_get_instance_id(p_o: GDExtensionConstObjec
 
 /// # Safety
 /// Looks up live `AbiObject` by numeric ID.
-pub unsafe extern "C" fn gdext_object_get_instance_from_id(p_instance_id: u64) -> GDExtensionObjectPtr {
-    access_registry(|reg| reg.objects.get(&p_instance_id).copied().unwrap_or(core::ptr::null_mut()))
+pub unsafe extern "C" fn gdext_object_get_instance_from_id(
+    p_instance_id: u64,
+) -> GDExtensionObjectPtr {
+    access_registry(|reg| {
+        reg.objects
+            .get(&p_instance_id)
+            .copied()
+            .unwrap_or(core::ptr::null_mut())
+    })
 }
 
 /// # Safety
@@ -3467,7 +3963,12 @@ pub unsafe extern "C" fn gdext_object_has_script_method(
         return 0;
     }
     // SAFETY: Pointers checked non-null.
-    let (cls, m) = unsafe { ((&*(p_object as *const AbiObject)).class_name.as_str(), read_string_name(p_method)) };
+    let (cls, m) = unsafe {
+        (
+            (&*(p_object as *const AbiObject)).class_name.as_str(),
+            read_string_name(p_method),
+        )
+    };
     u8::from(lookup_class_method(cls, &m, |_| ()).is_some())
 }
 
@@ -3484,20 +3985,44 @@ pub unsafe extern "C" fn gdext_object_call_script_method(
     if p_object.is_null() || p_method.is_null() {
         if !r_error.is_null() {
             // SAFETY: r_error checked non-null.
-            unsafe { *r_error = GDExtensionCallError { error: GDExtensionCallErrorType::InstanceIsNull, argument: 0, expected: 0 } };
+            unsafe {
+                *r_error = GDExtensionCallError {
+                    error: GDExtensionCallErrorType::InstanceIsNull,
+                    argument: 0,
+                    expected: 0,
+                }
+            };
         }
         return;
     }
     // SAFETY: Pointers checked non-null.
-    let (obj, method_name) = unsafe { (&*(p_object as *const AbiObject), read_string_name(p_method)) };
-    if let Some((userdata, Some(call_fn))) = lookup_class_method(&obj.class_name, &method_name, |m| (m.userdata, m.call_func)) {
+    let (obj, method_name) =
+        unsafe { (&*(p_object as *const AbiObject), read_string_name(p_method)) };
+    if let Some((userdata, Some(call_fn))) =
+        lookup_class_method(&obj.class_name, &method_name, |m| (m.userdata, m.call_func))
+    {
         // SAFETY: Registered extension method `call_func` invoked with stored userdata & instance.
-        unsafe { call_fn(userdata, obj.extension_instance, p_args, p_argument_count, r_return, r_error) };
+        unsafe {
+            call_fn(
+                userdata,
+                obj.extension_instance,
+                p_args,
+                p_argument_count,
+                r_return,
+                r_error,
+            )
+        };
         return;
     }
     if !r_error.is_null() {
         // SAFETY: r_error checked non-null.
-        unsafe { *r_error = GDExtensionCallError { error: GDExtensionCallErrorType::InvalidMethod, argument: 0, expected: 0 } };
+        unsafe {
+            *r_error = GDExtensionCallError {
+                error: GDExtensionCallErrorType::InvalidMethod,
+                argument: 0,
+                expected: 0,
+            }
+        };
     }
 }
 
@@ -3514,16 +4039,40 @@ pub unsafe extern "C" fn gdext_object_method_bind_call(
     if p_method_bind.is_null() || p_instance.is_null() {
         if !r_error.is_null() {
             // SAFETY: r_error checked non-null.
-            unsafe { *r_error = GDExtensionCallError { error: GDExtensionCallErrorType::InvalidMethod, argument: 0, expected: 0 } };
+            unsafe {
+                *r_error = GDExtensionCallError {
+                    error: GDExtensionCallErrorType::InvalidMethod,
+                    argument: 0,
+                    expected: 0,
+                }
+            };
         }
         return;
     }
     // SAFETY: `p_method_bind` and `p_instance` come from registry constructors.
-    let (entry, obj) = unsafe { (&*(p_method_bind as *const MethodBindEntry), &*(p_instance as *const AbiObject)) };
+    let (entry, obj) = unsafe {
+        (
+            &*(p_method_bind as *const MethodBindEntry),
+            &*(p_instance as *const AbiObject),
+        )
+    };
 
-    if let Some((userdata, Some(call_fn))) = lookup_class_method(&entry.class_name, &entry.method_name, |m| (m.userdata, m.call_func)) {
+    if let Some((userdata, Some(call_fn))) =
+        lookup_class_method(&entry.class_name, &entry.method_name, |m| {
+            (m.userdata, m.call_func)
+        })
+    {
         // SAFETY: Calling registered extension method through method bind.
-        unsafe { call_fn(userdata, obj.extension_instance, p_args, p_argument_count, r_ret, r_error) };
+        unsafe {
+            call_fn(
+                userdata,
+                obj.extension_instance,
+                p_args,
+                p_argument_count,
+                r_ret,
+                r_error,
+            )
+        };
         return;
     }
     if !r_error.is_null() {
@@ -3531,9 +4080,15 @@ pub unsafe extern "C" fn gdext_object_method_bind_call(
         unsafe { *r_error = GDExtensionCallError::default() };
     }
 
-    let server_name = if matches!(obj.class_name.as_str(), "RenderingServer" | "PhysicsServer3D" | "NavigationServer3D") {
+    let server_name = if matches!(
+        obj.class_name.as_str(),
+        "RenderingServer" | "PhysicsServer3D" | "NavigationServer3D"
+    ) {
         Some(obj.class_name.as_str())
-    } else if matches!(entry.class_name.as_str(), "RenderingServer" | "PhysicsServer3D" | "NavigationServer3D") {
+    } else if matches!(
+        entry.class_name.as_str(),
+        "RenderingServer" | "PhysicsServer3D" | "NavigationServer3D"
+    ) {
         Some(entry.class_name.as_str())
     } else {
         None
@@ -3562,7 +4117,10 @@ pub unsafe extern "C" fn gdext_object_method_bind_call(
             "get_class" => AbiVariant::new(IrValue::String(obj.class_name.clone())),
             "get_instance_id" => AbiVariant::new(IrValue::I64(obj.instance_id as i64)),
             "is_class" => {
-                let target = match args_abi.first().map(|a| &a.val) { Some(IrValue::String(s)) => s.as_str(), _ => "" };
+                let target = match args_abi.first().map(|a| &a.val) {
+                    Some(IrValue::String(s)) => s.as_str(),
+                    _ => "",
+                };
                 AbiVariant::new(IrValue::Bool(target == obj.class_name))
             }
             _ => AbiVariant::new(IrValue::Nil),
@@ -3584,8 +4142,17 @@ pub unsafe extern "C" fn gdext_object_method_bind_ptrcall(
         return;
     }
     // SAFETY: `p_method_bind` and `p_instance` come from registry constructors.
-    let (entry, obj) = unsafe { (&*(p_method_bind as *const MethodBindEntry), &*(p_instance as *const AbiObject)) };
-    if let Some((userdata, Some(ptrcall_fn))) = lookup_class_method(&entry.class_name, &entry.method_name, |m| (m.userdata, m.ptrcall_func)) {
+    let (entry, obj) = unsafe {
+        (
+            &*(p_method_bind as *const MethodBindEntry),
+            &*(p_instance as *const AbiObject),
+        )
+    };
+    if let Some((userdata, Some(ptrcall_fn))) =
+        lookup_class_method(&entry.class_name, &entry.method_name, |m| {
+            (m.userdata, m.ptrcall_func)
+        })
+    {
         // SAFETY: Invoking registered method `ptrcall_func` with valid instance pointer.
         unsafe { ptrcall_fn(userdata, obj.extension_instance, p_args, r_ret) };
     }
@@ -3604,12 +4171,31 @@ pub unsafe extern "C" fn gdext_object_destroy(p_o: GDExtensionObjectPtr) {
     };
     let (free_fn, userdata, removed_bindings) = access_registry(|reg| {
         reg.objects.remove(&id);
-        let free_tuple = reg.classes.get(&class_name)
-            .map(|c| (c.creation_info.free_instance_func, c.creation_info.class_userdata))
+        let free_tuple = reg
+            .classes
+            .get(&class_name)
+            .map(|c| {
+                (
+                    c.creation_info.free_instance_func,
+                    c.creation_info.class_userdata,
+                )
+            })
             .unwrap_or((None, core::ptr::null_mut()));
         let key_prefix = p_o as usize;
-        let keys: Vec<(usize, usize)> = reg.instance_bindings.keys().filter(|(obj, _)| *obj == key_prefix).copied().collect();
-        let bindings = keys.into_iter().filter_map(|k| reg.instance_bindings.remove(&k).map(|b| (k.1 as *mut c_void, b))).collect::<Vec<_>>();
+        let keys: Vec<(usize, usize)> = reg
+            .instance_bindings
+            .keys()
+            .filter(|(obj, _)| *obj == key_prefix)
+            .copied()
+            .collect();
+        let bindings = keys
+            .into_iter()
+            .filter_map(|k| {
+                reg.instance_bindings
+                    .remove(&k)
+                    .map(|b| (k.1 as *mut c_void, b))
+            })
+            .collect::<Vec<_>>();
         (free_tuple.0, free_tuple.1, bindings)
     });
     for (token, entry) in removed_bindings {
@@ -3618,7 +4204,9 @@ pub unsafe extern "C" fn gdext_object_destroy(p_o: GDExtensionObjectPtr) {
             unsafe { cb(token, p_o, entry.binding) };
         }
     }
-    if let Some(f) = free_fn && !ext_inst.is_null() {
+    if let Some(f) = free_fn
+        && !ext_inst.is_null()
+    {
         // SAFETY: Invoking extension free_instance_func before freeing wrapper.
         unsafe { f(userdata, ext_inst) };
     }
@@ -3628,13 +4216,20 @@ pub unsafe extern "C" fn gdext_object_destroy(p_o: GDExtensionObjectPtr) {
 
 /// # Safety
 /// `p_name` must point to a valid `AbiStringName`.
-pub unsafe extern "C" fn gdext_global_get_singleton(p_name: GDExtensionConstStringNamePtr) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn gdext_global_get_singleton(
+    p_name: GDExtensionConstStringNamePtr,
+) -> GDExtensionObjectPtr {
     if p_name.is_null() {
         return core::ptr::null_mut();
     }
     // SAFETY: p_name verified non-null.
     let name = unsafe { read_string_name(p_name) };
-    access_registry(|reg| reg.singletons.get(&name).copied().unwrap_or(core::ptr::null_mut()))
+    access_registry(|reg| {
+        reg.singletons
+            .get(&name)
+            .copied()
+            .unwrap_or(core::ptr::null_mut())
+    })
 }
 
 /// # Safety
@@ -3648,7 +4243,11 @@ pub unsafe extern "C" fn gdext_callable_custom_create2(
     }
     // SAFETY: Pointers checked non-null.
     let info = unsafe { *p_callable_custom_info };
-    let var = AbiVariant::from_ext(VariantExt::Callable { object_id: info.object_id, method: String::new(), userdata: info.callable_userdata as usize });
+    let var = AbiVariant::from_ext(VariantExt::Callable {
+        object_id: info.object_id,
+        method: String::new(),
+        userdata: info.callable_userdata as usize,
+    });
     // SAFETY: Writing AbiVariant into r_callable.
     unsafe { core::ptr::write(r_callable as *mut AbiVariant, var) };
 }
@@ -3665,18 +4264,26 @@ pub unsafe extern "C" fn gdext_callable_custom_create(
 
 /// # Safety
 /// Returns custom callable userdata stored inside variant callable slot.
-pub unsafe extern "C" fn gdext_callable_custom_get_userdata(p_callable: GDExtensionConstTypePtr, _p_token: *mut c_void) -> *mut c_void {
+pub unsafe extern "C" fn gdext_callable_custom_get_userdata(
+    p_callable: GDExtensionConstTypePtr,
+    _p_token: *mut c_void,
+) -> *mut c_void {
     if p_callable.is_null() {
         core::ptr::null_mut()
     } else {
         // SAFETY: p_callable points to initialized AbiVariant.
-        match unsafe { &(&*(p_callable as *const AbiVariant)).ext } { VariantExt::Callable { userdata, .. } => *userdata as *mut c_void, _ => core::ptr::null_mut() }
+        match unsafe { &(&*(p_callable as *const AbiVariant)).ext } {
+            VariantExt::Callable { userdata, .. } => *userdata as *mut c_void,
+            _ => core::ptr::null_mut(),
+        }
     }
 }
 
 /// # Safety
 /// `p_ref` points to a pointer slot storing `GDExtensionObjectPtr`.
-pub unsafe extern "C" fn gdext_ref_get_object(p_ref: GDExtensionConstTypePtr) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn gdext_ref_get_object(
+    p_ref: GDExtensionConstTypePtr,
+) -> GDExtensionObjectPtr {
     if p_ref.is_null() {
         core::ptr::null_mut()
     } else {
@@ -3687,7 +4294,10 @@ pub unsafe extern "C" fn gdext_ref_get_object(p_ref: GDExtensionConstTypePtr) ->
 
 /// # Safety
 /// `p_ref` points to writable `GDExtensionObjectPtr` slot.
-pub unsafe extern "C" fn gdext_ref_set_object(p_ref: GDExtensionTypePtr, p_object: GDExtensionObjectPtr) {
+pub unsafe extern "C" fn gdext_ref_set_object(
+    p_ref: GDExtensionTypePtr,
+    p_object: GDExtensionObjectPtr,
+) {
     if !p_ref.is_null() {
         // SAFETY: p_ref points to writable GDExtensionObjectPtr slot.
         unsafe { *(p_ref as *mut GDExtensionObjectPtr) = p_object };
@@ -3696,9 +4306,17 @@ pub unsafe extern "C" fn gdext_ref_set_object(p_ref: GDExtensionTypePtr, p_objec
 
 /// # Safety
 /// `r_path` points to uninitialized `AbiString`.
-pub unsafe extern "C" fn gdext_get_library_path(p_library: GDExtensionClassLibraryPtr, r_path: GDExtensionUninitializedStringPtr) {
+pub unsafe extern "C" fn gdext_get_library_path(
+    p_library: GDExtensionClassLibraryPtr,
+    r_path: GDExtensionUninitializedStringPtr,
+) {
     if !r_path.is_null() {
-        let path = access_registry(|reg| reg.library_paths.get(&(p_library as usize)).cloned().unwrap_or_default());
+        let path = access_registry(|reg| {
+            reg.library_paths
+                .get(&(p_library as usize))
+                .cloned()
+                .unwrap_or_default()
+        });
         // SAFETY: Writing AbiString into r_path.
         unsafe { core::ptr::write(r_path as *mut AbiString, AbiString::new(path)) };
     }

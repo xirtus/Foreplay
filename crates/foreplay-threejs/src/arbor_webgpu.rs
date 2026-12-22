@@ -154,7 +154,8 @@ impl LightFieldKan2KiBSpec {
         let knots: u8 = 8;
         let channels: u8 = 3;
         // 8 view knots * 8 sun knots * 3 RGB channels * 2 bytes (u16 quantized) = 384 bytes <= 2048 bytes.
-        let mut weights = Vec::with_capacity(usize::from(knots) * usize::from(knots) * usize::from(channels) * 2);
+        let mut weights =
+            Vec::with_capacity(usize::from(knots) * usize::from(knots) * usize::from(channels) * 2);
         for v_idx in 0..usize::from(knots) {
             let v_t = v_idx as f32 / f32::from(knots.saturating_sub(1).max(1));
             for s_idx in 0..usize::from(knots) {
@@ -163,8 +164,8 @@ impl LightFieldKan2KiBSpec {
                 let sss_blend = ((1.0 - s_t) * v_t).clamp(0.0, 1.0);
                 let direct_gain = 0.35 + 0.65 * s_t;
                 for c in 0..3 {
-                    let val = (base_rgb[c] * direct_gain + sss_rgb[c] * sss_blend * 0.5)
-                        .clamp(0.0, 1.0);
+                    let val =
+                        (base_rgb[c] * direct_gain + sss_rgb[c] * sss_blend * 0.5).clamp(0.0, 1.0);
                     let q = (val * 65535.0).round() as u16;
                     weights.extend_from_slice(&q.to_le_bytes());
                 }
@@ -201,8 +202,9 @@ impl LightFieldKan2KiBSpec {
         let k = usize::from(self.grid_knots.max(1));
         let ch = usize::from(self.channel_count.max(1));
         let v_dot = (view_dir[1]).clamp(self.domain_min, self.domain_max);
-        let s_dot = (view_dir[0] * sun_dir[0] + view_dir[1] * sun_dir[1] + view_dir[2] * sun_dir[2])
-            .clamp(self.domain_min, self.domain_max);
+        let s_dot =
+            (view_dir[0] * sun_dir[0] + view_dir[1] * sun_dir[1] + view_dir[2] * sun_dir[2])
+                .clamp(self.domain_min, self.domain_max);
 
         let span = (self.domain_max - self.domain_min).max(1e-5);
         let v_norm = ((v_dot - self.domain_min) / span).clamp(0.0, 1.0);
@@ -406,9 +408,8 @@ pub fn generate_seedthree_foliage_tsl_ts(
         let base_hex = rgba_to_hex(spec.base_color);
         let sss_hex = rgba_to_hex(spec.subsurface_color);
         let twig_repeat = if spec.twig_metadata.length_scaled {
-            (spec.twig_metadata.base_branch_length_m
-                / spec.twig_metadata.twig_spacing_m.max(1e-3))
-            .max(1.0)
+            (spec.twig_metadata.base_branch_length_m / spec.twig_metadata.twig_spacing_m.max(1e-3))
+                .max(1.0)
         } else {
             1.0
         };
@@ -522,8 +523,11 @@ pub fn extract_seedthree_specs_from_scene(
         }
         let species_id = extract_str(&node.properties, "species_id", "aegean_pine");
         let base_color = extract_color(&node.properties, "base_color", [0.18, 0.38, 0.16, 1.0]);
-        let subsurface_color =
-            extract_color(&node.properties, "subsurface_color", [0.46, 0.68, 0.24, 1.0]);
+        let subsurface_color = extract_color(
+            &node.properties,
+            "subsurface_color",
+            [0.46, 0.68, 0.24, 1.0],
+        );
         let dome_normal_blend = extract_f32(&node.properties, "seedthree_dome_normal_blend", 0.72);
         let twig_metadata = TwigLengthScaledMetadata {
             length_scaled: extract_bool(&node.properties, "seedthree_length_scaled", true),
@@ -547,7 +551,11 @@ pub fn extract_seedthree_specs_from_scene(
                 "seedthree_coverage_mip_enabled",
                 true,
             ),
-            alpha_test_cutoff: extract_f32(&node.properties, "seedthree_coverage_alpha_cutoff", 0.45),
+            alpha_test_cutoff: extract_f32(
+                &node.properties,
+                "seedthree_coverage_alpha_cutoff",
+                0.45,
+            ),
             mip_alpha_scale_bias: extract_f32(
                 &node.properties,
                 "seedthree_coverage_mip_scale_bias",
@@ -802,9 +810,12 @@ pub fn import_seedthree_gltf_to_ir(
             continue;
         };
 
-        let ext: SeedThreeImpostorExtension = serde_json::from_value(raw_ext.clone()).map_err(|e| {
-            ThreeJsError::InvalidScene(format!("Invalid {SEEDTHREE_IMPOSTOR_EXTENSION} payload: {e}"))
-        })?;
+        let ext: SeedThreeImpostorExtension =
+            serde_json::from_value(raw_ext.clone()).map_err(|e| {
+                ThreeJsError::InvalidScene(format!(
+                    "Invalid {SEEDTHREE_IMPOSTOR_EXTENSION} payload: {e}"
+                ))
+            })?;
         if ext.light_field_kan.byte_size() > LIGHT_FIELD_KAN_MAX_BYTES {
             return Err(ThreeJsError::InvalidScene(format!(
                 "LightFieldKan2KiB payload {} bytes exceeds {} byte cap",
@@ -858,10 +869,8 @@ fn hydrate_ir_node_seedthree_props(node: &mut IrNode, ext: &SeedThreeImpostorExt
         "octahedral_grid_size".into(),
         IrValue::I64(i64::from(ext.octahedral_grid_size)),
     );
-    node.properties.insert(
-        "hemi_octahedral".into(),
-        IrValue::Bool(ext.hemi_octahedral),
-    );
+    node.properties
+        .insert("hemi_octahedral".into(), IrValue::Bool(ext.hemi_octahedral));
     node.properties.insert(
         "billboard_radius_m".into(),
         IrValue::F64(f64::from(ext.billboard_radius_m)),
@@ -985,14 +994,8 @@ mod tests {
         props.insert("seedthree_length_scaled".into(), IrValue::Bool(true));
         props.insert("seedthree_twig_spacing_m".into(), IrValue::F64(0.22));
         props.insert("seedthree_dome_normal_blend".into(), IrValue::F64(0.8));
-        props.insert(
-            "seedthree_coverage_mip_enabled".into(),
-            IrValue::Bool(true),
-        );
-        props.insert(
-            "seedthree_coverage_alpha_cutoff".into(),
-            IrValue::F64(0.42),
-        );
+        props.insert("seedthree_coverage_mip_enabled".into(), IrValue::Bool(true));
+        props.insert("seedthree_coverage_alpha_cutoff".into(), IrValue::F64(0.42));
         props.insert(
             "impostor_normal_depth_uri".into(),
             IrValue::ResourcePath("seedthree://impostors/aegean_pine_nd.ktx2".into()),

@@ -15,32 +15,31 @@
 
 use crate::VerificationReceipt;
 use bevy_math::Vec3;
-use foreplay_export::wasm_webgpu::{
-    extract_and_verify_wasm_fpck_section, WasmWebGpuPackager, FPCK_WASM_MAGIC, WASM_MAGIC,
-    WASM_VERSION,
-};
 use foreplay_export::FpckArchive;
+use foreplay_export::wasm_webgpu::{
+    FPCK_WASM_MAGIC, WASM_MAGIC, WASM_VERSION, WasmWebGpuPackager,
+    extract_and_verify_wasm_fpck_section,
+};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_player::polyamour_runtime::{
-    pack_node_id, parse_parametric_modifiers, unpack_node_id, LivePolyamourNodeState,
+    LivePolyamourNodeState, pack_node_id, parse_parametric_modifiers, unpack_node_id,
 };
 use foreplay_player::runtime::PlayerRuntime;
 use foreplay_polyamour::{
-    apply_mesh_delta, apply_sculpt_stroke, canonical_edge, compile_polyamour_game_bundle,
-    compute_heat_bone_weights, decode_frame, emit_polyops_v2, encode_frame,
-    parse_polyops_v2, pick_edge_ray, pick_face_ray, pick_vertex_ray, primitive_cube,
-    primitive_cylinder, primitive_quarterpipe, primitive_uv_sphere,
-    replay_polyops_v2, transform_selection_proportional, LiveLinkError, PolyLinkMessage,
-    PolyMesh, PolyMeshSnapshot, PolyOpStep, PolyamourSemanticAttributes, ProportionalFalloff,
-    Ray3D, RigBoneSegment, SculptBrush, SculptStroke, ShapeKeySet,
-    SubObjectSelection, SymmetryAxes, MAX_FRAME_SIZE, TAG_COLLISION_CONVEX,
-    TAG_COLLISION_NONE, TAG_COLLISION_TRIMESH, TAG_GRIND_EDGE, TAG_WALKABLE_NAV,
+    LiveLinkError, MAX_FRAME_SIZE, PolyLinkMessage, PolyMesh, PolyMeshSnapshot, PolyOpStep,
+    PolyamourSemanticAttributes, ProportionalFalloff, Ray3D, RigBoneSegment, SculptBrush,
+    SculptStroke, ShapeKeySet, SubObjectSelection, SymmetryAxes, TAG_COLLISION_CONVEX,
+    TAG_COLLISION_NONE, TAG_COLLISION_TRIMESH, TAG_GRIND_EDGE, TAG_WALKABLE_NAV, apply_mesh_delta,
+    apply_sculpt_stroke, canonical_edge, compile_polyamour_game_bundle, compute_heat_bone_weights,
+    decode_frame, emit_polyops_v2, encode_frame, parse_polyops_v2, pick_edge_ray, pick_face_ray,
+    pick_vertex_ray, primitive_cube, primitive_cylinder, primitive_quarterpipe,
+    primitive_uv_sphere, replay_polyops_v2, transform_selection_proportional,
 };
 use foreplay_render::{
     GpuComputePathTracer, GpuEmitter, GpuPathCamera, GpuPathScene, GpuPathTriangle,
     GpuRadianceCascadesSolver, WgpuRenderDevice,
 };
-use foreplay_script::rust_hot_reload::{coerce_ir_value, ParsedPropertySchema, RustPropertyType};
+use foreplay_script::rust_hot_reload::{ParsedPropertySchema, RustPropertyType, coerce_ir_value};
 use foreplay_script::sexlife_bridge::{
     CameraKeyframe, CameraShotClip, MoanProjectStemLink, SplicyCutsceneEdl,
 };
@@ -202,7 +201,9 @@ pub fn verify_plnk_livelink_wire_protocol_fuzz_suite() -> VerificationReceipt {
             Ok(encoded) => match decode_frame(&encoded) {
                 Ok(Some((decoded_msg, consumed))) => {
                     if decoded_msg != *msg || consumed != encoded.len() {
-                        eprintln!("[Suite 1 Fail] roundtrip mismatch: orig={msg:?}, decoded={decoded_msg:?}");
+                        eprintln!(
+                            "[Suite 1 Fail] roundtrip mismatch: orig={msg:?}, decoded={decoded_msg:?}"
+                        );
                         invariants_held = false;
                     }
                 }
@@ -384,7 +385,9 @@ pub fn verify_polyops_v2_parser_and_replay_fuzz_suite() -> VerificationReceipt {
     match parse_polyops_v2(&emitted) {
         Ok(parsed_steps) => {
             if parsed_steps != steps {
-                eprintln!("[Suite 2 Fail] roundtrip steps mismatch!\nOrig: {steps:?}\nParsed: {parsed_steps:?}");
+                eprintln!(
+                    "[Suite 2 Fail] roundtrip steps mismatch!\nOrig: {steps:?}\nParsed: {parsed_steps:?}"
+                );
                 invariants_held = false;
             }
         }
@@ -499,7 +502,10 @@ pub fn verify_subobject_raycast_and_proportional_edit_suite() -> VerificationRec
     // 3. Precise Face ray hit validation
     cases_executed += 1;
     if let Some(hit) = pick_face_ray(&cube, normal_ray) {
-        if (hit.distance - 4.0).abs() > 1e-3 || !hit.hit_point.is_finite() || !hit.face_normal.is_finite() {
+        if (hit.distance - 4.0).abs() > 1e-3
+            || !hit.hit_point.is_finite()
+            || !hit.face_normal.is_finite()
+        {
             eprintln!("[Suite 3 Fail] face raycast hit parameters out of bounds: {hit:?}");
             invariants_held = false;
         }
@@ -521,7 +527,9 @@ pub fn verify_subobject_raycast_and_proportional_edit_suite() -> VerificationRec
         cases_executed += 1;
         let canon = canonical_edge(a, b);
         if canon[0] > canon[1] {
-            eprintln!("[Suite 3 Fail] canonical_edge({a}, {b}) produced uncanonical order: {canon:?}");
+            eprintln!(
+                "[Suite 3 Fail] canonical_edge({a}, {b}) produced uncanonical order: {canon:?}"
+            );
             invariants_held = false;
         }
     }
@@ -556,7 +564,9 @@ pub fn verify_subobject_raycast_and_proportional_edit_suite() -> VerificationRec
             cases_executed += 1;
             let weight = falloff.evaluate(t_sample);
             if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
-                eprintln!("[Suite 3 Fail] falloff {falloff:?} at t={t_sample} gave weight {weight}");
+                eprintln!(
+                    "[Suite 3 Fail] falloff {falloff:?} at t={t_sample} gave weight {weight}"
+                );
                 invariants_held = false;
             }
         }
@@ -650,7 +660,10 @@ pub fn verify_sculpt_symmetry_and_heat_bone_weights_suite() -> VerificationRecei
     for p in &cube.positions {
         cases_executed += 1;
         let mirrored = Vec3::new(-p.x, p.y, p.z);
-        let has_mirror = cube.positions.iter().any(|other| (other.distance(mirrored)) < 1e-3);
+        let has_mirror = cube
+            .positions
+            .iter()
+            .any(|other| (other.distance(mirrored)) < 1e-3);
         if !has_mirror {
             eprintln!("[Suite 4 Fail] X-symmetry violated for vertex {p:?}");
             invariants_held = false;
@@ -660,8 +673,18 @@ pub fn verify_sculpt_symmetry_and_heat_bone_weights_suite() -> VerificationRecei
     // 3. Geodesic heat-diffusion bone weights: degenerate cases
     let degen_bones = [
         vec![], // Empty bones
-        vec![RigBoneSegment::new("DegenerateZeroLen", Vec3::ZERO, Vec3::ZERO, 0.5)], // Head == Tail
-        vec![RigBoneSegment::new("ZeroRadius", Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 0.0)], // Radius = 0
+        vec![RigBoneSegment::new(
+            "DegenerateZeroLen",
+            Vec3::ZERO,
+            Vec3::ZERO,
+            0.5,
+        )], // Head == Tail
+        vec![RigBoneSegment::new(
+            "ZeroRadius",
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0.0,
+        )], // Radius = 0
         vec![
             RigBoneSegment::new("Bone1", Vec3::new(0.0, -1.0, 0.0), Vec3::ZERO, 0.5),
             RigBoneSegment::new("Bone2", Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), 0.5),
@@ -673,7 +696,11 @@ pub fn verify_sculpt_symmetry_and_heat_bone_weights_suite() -> VerificationRecei
         cases_executed += 1;
         let influences = compute_heat_bone_weights(&test_mesh, &bones);
         if influences.len() != test_mesh.positions.len() {
-            eprintln!("[Suite 4 Fail] influences count {} != vertex count {}", influences.len(), test_mesh.positions.len());
+            eprintln!(
+                "[Suite 4 Fail] influences count {} != vertex count {}",
+                influences.len(),
+                test_mesh.positions.len()
+            );
             invariants_held = false;
         }
 
@@ -759,7 +786,10 @@ pub fn verify_semantic_grind_splines_and_uv2_atlas_suite() -> VerificationReceip
         cases_executed += 1;
         let spline = &bundle.grind_rail_splines[0];
         if spline.len() != 4 {
-            eprintln!("[Suite 5 Fail] expected open grind rail with 4 points, got {}", spline.len());
+            eprintln!(
+                "[Suite 5 Fail] expected open grind rail with 4 points, got {}",
+                spline.len()
+            );
             invariants_held = false;
         }
     }
@@ -788,7 +818,13 @@ pub fn verify_semantic_grind_splines_and_uv2_atlas_suite() -> VerificationReceip
     // Invariant 5: All UV2 coordinates must lie strictly within [0.0, 1.0]^2 without NaNs
     for uv in &bundle.uv2_coords {
         cases_executed += 1;
-        if !uv[0].is_finite() || !uv[1].is_finite() || uv[0] < -1e-4 || uv[0] > 1.0001 || uv[1] < -1e-4 || uv[1] > 1.0001 {
+        if !uv[0].is_finite()
+            || !uv[1].is_finite()
+            || uv[0] < -1e-4
+            || uv[0] > 1.0001
+            || uv[1] < -1e-4
+            || uv[1] > 1.0001
+        {
             eprintln!("[Suite 5 Fail] UV2 coordinate {uv:?} outside [0, 1]^2 atlas bounds");
             invariants_held = false;
         }
@@ -862,7 +898,10 @@ pub fn verify_wasm_custom_section_adversarial_suite() -> VerificationReceipt {
     // 4. Valid packaging and bit-exact extraction roundtrip
     let mut files = BTreeMap::new();
     files.insert("main.fscn".into(), b"[scene] name=\"Test\"".to_vec());
-    files.insert("player.gd".into(), b"extends Node\nfunc _ready(): pass".to_vec());
+    files.insert(
+        "player.gd".into(),
+        b"extends Node\nfunc _ready(): pass".to_vec(),
+    );
     files.insert("audio/jump.wav".into(), vec![0x52, 0x49, 0x46, 0x46, 0x00]);
 
     cases_executed += 1;
@@ -950,26 +989,56 @@ pub fn verify_rust_hot_reload_schema_migration_suite() -> VerificationReceipt {
     // 2. Coercion Matrix
     let coercions: &[(IrValue, RustPropertyType, Option<IrValue>)] = &[
         // I64 -> F64
-        (IrValue::I64(42), RustPropertyType::F64, Some(IrValue::F64(42.0))),
+        (
+            IrValue::I64(42),
+            RustPropertyType::F64,
+            Some(IrValue::F64(42.0)),
+        ),
         // F64 -> I64
-        (IrValue::F64(14.8), RustPropertyType::I64, Some(IrValue::I64(14))),
+        (
+            IrValue::F64(14.8),
+            RustPropertyType::I64,
+            Some(IrValue::I64(14)),
+        ),
         // Bool -> I64
-        (IrValue::Bool(true), RustPropertyType::I64, Some(IrValue::I64(1))),
-        (IrValue::Bool(false), RustPropertyType::I64, Some(IrValue::I64(0))),
+        (
+            IrValue::Bool(true),
+            RustPropertyType::I64,
+            Some(IrValue::I64(1)),
+        ),
+        (
+            IrValue::Bool(false),
+            RustPropertyType::I64,
+            Some(IrValue::I64(0)),
+        ),
         // I64 -> Bool
-        (IrValue::I64(1), RustPropertyType::Bool, Some(IrValue::Bool(true))),
-        (IrValue::I64(0), RustPropertyType::Bool, Some(IrValue::Bool(false))),
+        (
+            IrValue::I64(1),
+            RustPropertyType::Bool,
+            Some(IrValue::Bool(true)),
+        ),
+        (
+            IrValue::I64(0),
+            RustPropertyType::Bool,
+            Some(IrValue::Bool(false)),
+        ),
         // Incompatible conversions must cleanly return None
         (IrValue::String("hello".into()), RustPropertyType::F64, None),
         (IrValue::Vec3([1.0, 2.0, 3.0]), RustPropertyType::I64, None),
-        (IrValue::Color([1.0, 0.0, 0.0, 1.0]), RustPropertyType::Bool, None),
+        (
+            IrValue::Color([1.0, 0.0, 0.0, 1.0]),
+            RustPropertyType::Bool,
+            None,
+        ),
     ];
 
     for (val, target_type, expected) in coercions {
         cases_executed += 1;
         let result = coerce_ir_value(val, *target_type);
         if result != *expected {
-            eprintln!("[Suite 7 Fail] coerce_ir_value({val:?}, {target_type:?}) -> {result:?}, expected {expected:?}");
+            eprintln!(
+                "[Suite 7 Fail] coerce_ir_value({val:?}, {target_type:?}) -> {result:?}, expected {expected:?}"
+            );
             invariants_held = false;
         }
     }
@@ -1097,8 +1166,18 @@ pub fn verify_sexlife_moan_and_splicy_edl_fuzz_suite() -> VerificationReceipt {
 
     // 2. Fuzz Moan adaptive mix evaluation with hostile intensities and beats
     let hostile_intensities = [
-        -100.0f32, -1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 100.0,
-        f32::NAN, f32::INFINITY, f32::NEG_INFINITY,
+        -100.0f32,
+        -1.0,
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.5,
+        100.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
     ];
     let hostile_beats = [-50.0f64, 0.0, 3.99, 4.0, 16.5, 128.0, 10000.0];
 
@@ -1127,7 +1206,10 @@ pub fn verify_sexlife_moan_and_splicy_edl_fuzz_suite() -> VerificationReceipt {
                 // For finite inputs, intensity and DSP sends must be clamped in [0.0, 1.0]
                 if intensity.is_finite() {
                     if !(0.0..=1.0).contains(&snapshot.intensity) {
-                        eprintln!("[Suite 8 Fail] snapshot intensity {} outside [0, 1]", snapshot.intensity);
+                        eprintln!(
+                            "[Suite 8 Fail] snapshot intensity {} outside [0, 1]",
+                            snapshot.intensity
+                        );
                         invariants_held = false;
                     }
 
@@ -1173,14 +1255,26 @@ pub fn verify_sexlife_moan_and_splicy_edl_fuzz_suite() -> VerificationReceipt {
 
     cases_executed += 1;
     let splicy_json = splicy.to_splicy_json().expect("serialize splicy");
-    let splicy_restored = SplicyCutsceneEdl::from_splicy_json(&splicy_json).expect("deserialize splicy");
+    let splicy_restored =
+        SplicyCutsceneEdl::from_splicy_json(&splicy_json).expect("deserialize splicy");
     if splicy != splicy_restored {
         eprintln!("[Suite 8 Fail] Splicy JSON roundtrip mismatch");
         invariants_held = false;
     }
 
     // 4. Fuzz Splicy timeline evaluation at scrub timestamps
-    let timestamps = [-100.0f64, 0.0, 0.25, 0.95, 1.0, 1.8, 2.5, 5.0, 100.0, f64::NAN];
+    let timestamps = [
+        -100.0f64,
+        0.0,
+        0.25,
+        0.95,
+        1.0,
+        1.8,
+        2.5,
+        5.0,
+        100.0,
+        f64::NAN,
+    ];
     for &t in &timestamps {
         cases_executed += 1;
         let snap = splicy.evaluate_at(t);
@@ -1254,9 +1348,10 @@ pub fn verify_gpu_bvh_pathtracer_and_radiance_cascades_suite() -> VerificationRe
     // Verify all BVH AABBs are non-inverted
     for node in &box_scene.bvh_nodes {
         cases_executed += 1;
-        if node.aabb_min[0] > node.aabb_max[0] ||
-           node.aabb_min[1] > node.aabb_max[1] ||
-           node.aabb_min[2] > node.aabb_max[2] {
+        if node.aabb_min[0] > node.aabb_max[0]
+            || node.aabb_min[1] > node.aabb_max[1]
+            || node.aabb_min[2] > node.aabb_max[2]
+        {
             eprintln!("[Suite 9 Fail] inverted AABB in BVH node: {node:?}");
             invariants_held = false;
         }
@@ -1268,20 +1363,16 @@ pub fn verify_gpu_bvh_pathtracer_and_radiance_cascades_suite() -> VerificationRe
     let camera = GpuPathCamera::default();
 
     cases_executed += 1;
-    let trace_result = path_tracer.trace_and_denoise_rgba(
-        &render_device,
-        &box_scene,
-        &camera,
-        16,
-        16,
-        1,
-        true,
-    );
+    let trace_result =
+        path_tracer.trace_and_denoise_rgba(&render_device, &box_scene, &camera, 16, 16, 1, true);
 
     match trace_result {
         Ok(output) => {
             if output.rgba8.len() != 16 * 16 * 4 {
-                eprintln!("[Suite 9 Fail] path trace RGBA buffer len {} != 1024", output.rgba8.len());
+                eprintln!(
+                    "[Suite 9 Fail] path trace RGBA buffer len {} != 1024",
+                    output.rgba8.len()
+                );
                 invariants_held = false;
             }
         }
@@ -1388,7 +1479,10 @@ pub fn verify_player_live_polyamour_and_threejs_parametric_suite() -> Verificati
     cases_executed += 1;
     let modifiers = parse_parametric_modifiers(modifier_script);
     if modifiers.len() != 9 {
-        eprintln!("[Suite 10 Fail] expected 9 parsed modifiers, got {}", modifiers.len());
+        eprintln!(
+            "[Suite 10 Fail] expected 9 parsed modifiers, got {}",
+            modifiers.len()
+        );
         invariants_held = false;
     }
 
@@ -1407,16 +1501,17 @@ pub fn verify_player_live_polyamour_and_threejs_parametric_suite() -> Verificati
         properties: BTreeMap::new(),
         groups: Vec::new(),
     };
-    test_node.properties.insert(
-        "polyamour_primitive".into(),
-        IrValue::String("Cube".into()),
-    );
+    test_node
+        .properties
+        .insert("polyamour_primitive".into(), IrValue::String("Cube".into()));
     scene.nodes.insert(test_node_id, test_node);
 
     let mut runtime = PlayerRuntime::new(scene);
     let cube = primitive_cube(2.0);
     let live_state = LivePolyamourNodeState::new(test_node_id, cube);
-    runtime.live_polyamour_meshes.insert(test_node_id, live_state);
+    runtime
+        .live_polyamour_meshes
+        .insert(test_node_id, live_state);
 
     cases_executed += 1;
     let mut morph_weights = BTreeMap::new();
@@ -1451,19 +1546,29 @@ pub fn verify_player_live_polyamour_and_threejs_parametric_suite() -> Verificati
         properties: BTreeMap::new(),
         groups: Vec::new(),
     };
-    p_node.properties.insert("polyamour_primitive".into(), IrValue::String("Cube".into()));
-    p_node.properties.insert("polyamour_ops".into(), IrValue::String("polyops 2\ntag_edge 0-1 tag=\"grind_edge\"\n".into()));
+    p_node
+        .properties
+        .insert("polyamour_primitive".into(), IrValue::String("Cube".into()));
+    p_node.properties.insert(
+        "polyamour_ops".into(),
+        IrValue::String("polyops 2\ntag_edge 0-1 tag=\"grind_edge\"\n".into()),
+    );
     threejs_scene.nodes.insert(test_node_id, p_node);
 
     cases_executed += 1;
     let assets = extract_polyamour_assets_from_scene(&threejs_scene);
     if assets.len() != 1 {
-        eprintln!("[Suite 10 Fail] expected 1 extracted asset, got {}", assets.len());
+        eprintln!(
+            "[Suite 10 Fail] expected 1 extracted asset, got {}",
+            assets.len()
+        );
         invariants_held = false;
     } else {
         cases_executed += 1;
         let ts_code = generate_polyamour_runtime_ts(&assets);
-        if !ts_code.contains("ParametricPolyamourController") || !ts_code.contains("BAKED_POLYAMOUR_ASSET_METAS") {
+        if !ts_code.contains("ParametricPolyamourController")
+            || !ts_code.contains("BAKED_POLYAMOUR_ASSET_METAS")
+        {
             eprintln!("[Suite 10 Fail] generated typescript code missing key controllers");
             invariants_held = false;
         }

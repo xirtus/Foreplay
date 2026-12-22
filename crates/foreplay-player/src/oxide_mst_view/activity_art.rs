@@ -23,10 +23,11 @@ pub(super) fn reach(sim: &OxideSim, player: Option<PlayerId>) -> f32 {
         Some(CastState::HookedMinigame(minigame)) => {
             0.79 + f32::from(minigame.reeling) * (0.13 + (sim.time_s * 10.0).sin() * 0.08)
         }
-        _ if near_pier(sim.player_pos) && sim
-            .shared_catches
-            .iter()
-            .any(|catch| catch.player == player) =>
+        _ if near_pier(sim.player_pos)
+            && sim
+                .shared_catches
+                .iter()
+                .any(|catch| catch.player == player) =>
         {
             0.65
         }

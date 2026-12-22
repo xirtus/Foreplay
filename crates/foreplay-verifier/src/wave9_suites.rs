@@ -142,7 +142,9 @@ pub fn check_fluidflux_river_and_obstacles_conserve_non_negative_depth(
     for step_idx in 0..12 {
         let delta_vol = river.apply(&mut grid, step_dt);
         if !delta_vol.is_finite() {
-            return Err(format!("RiverSplineEmitter::apply emitted non-finite delta_vol at step {step_idx}"));
+            return Err(format!(
+                "RiverSplineEmitter::apply emitted non-finite delta_vol at step {step_idx}"
+            ));
         }
         grid.step(step_dt);
 
@@ -250,7 +252,9 @@ pub fn check_parkour_climb_grapple_swim_invariants(
         };
         grapple.step(step_dt, &input, gravity);
         if !grapple.position.is_finite() || !grapple.velocity.is_finite() {
-            return Err(format!("GrapplePendulumSolver non-finite state at step {step_idx}"));
+            return Err(format!(
+                "GrapplePendulumSolver non-finite state at step {step_idx}"
+            ));
         }
         if let GrappleState::Swinging {
             anchor: a,
@@ -321,7 +325,9 @@ pub fn check_parkour_climb_grapple_swim_invariants(
             || !swim.position.is_finite()
             || !swim.velocity.is_finite()
         {
-            return Err(format!("SwimController invalid kinematics/telemetry at step {step_idx}"));
+            return Err(format!(
+                "SwimController invalid kinematics/telemetry at step {step_idx}"
+            ));
         }
     }
 
@@ -336,7 +342,10 @@ pub fn verify_parkour_climb_grapple_swim_suite() -> VerificationReceipt {
         let g_inputs: Vec<([f32; 3], f32)> = (0..25)
             .map(|k| {
                 let f = (k + i) as f32;
-                ([f.sin() * 2.0, (f * 0.5).cos(), (f * 0.3).sin()], ((k % 5) as f32 - 2.0) * 0.75)
+                (
+                    [f.sin() * 2.0, (f * 0.5).cos(), (f * 0.3).sin()],
+                    ((k % 5) as f32 - 2.0) * 0.75,
+                )
             })
             .collect();
         let s_inputs: Vec<(f32, f32, f32, f32, f32, bool)> = (0..35)
@@ -471,7 +480,9 @@ pub fn check_aerial_flight_and_tracked_tank_finite_dynamics(
             || !out.left_track_drive.is_finite()
             || !out.right_track_drive.is_finite()
         {
-            return Err(format!("TrackedTankDynamics invalid state at step {step_idx}"));
+            return Err(format!(
+                "TrackedTankDynamics invalid state at step {step_idx}"
+            ));
         }
     }
 
@@ -670,7 +681,9 @@ pub fn check_bullet_time_immunity_and_replicated_grab_tokens(
             || summary.focus_meter < 0.0
             || summary.focus_meter > ctrl.feel.max_focus_meter + 1e-5
         {
-            return Err(format!("TimeDilationController invalid summary at step {step_idx}"));
+            return Err(format!(
+                "TimeDilationController invalid summary at step {step_idx}"
+            ));
         }
 
         let hero_dt = ctrl.compute_player_dt(dt, pos);
@@ -722,7 +735,10 @@ pub fn check_bullet_time_immunity_and_replicated_grab_tokens(
                 arbiter
                     .release(&tok)
                     .map_err(|e| format!("failed to release held token: {e}"))?;
-                if !matches!(arbiter.validate_token(&tok), Err(GrabError::StaleToken { .. })) {
+                if !matches!(
+                    arbiter.validate_token(&tok),
+                    Err(GrabError::StaleToken { .. })
+                ) {
                     return Err("released grab token still validated cleanly".into());
                 }
             }
@@ -744,7 +760,9 @@ pub fn check_bullet_time_immunity_and_replicated_grab_tokens(
                 held_tokens.insert(body.id, tok);
             }
             Err(GrabError::AlreadyOwnedByOther { owner_client_id }) => {
-                let current = arbiter.owner_of(body.id).ok_or("missing owner on conflict")?;
+                let current = arbiter
+                    .owner_of(body.id)
+                    .ok_or("missing owner on conflict")?;
                 if current.owner_client_id != owner_client_id {
                     return Err("owner_of mismatch on AlreadyOwnedByOther".into());
                 }
@@ -805,12 +823,8 @@ pub fn check_weapon_attachments_cascade_detach_and_rail_clearance(
     )
     .with_rail_occupancy(RailOccupancy::span(RailZone::BottomHandguardRail, 20, 110));
 
-    let tac_laser = AttachmentPart::new(
-        "peq15",
-        "PEQ-15 Laser",
-        AttachmentSlotKind::TacticalRail,
-    )
-    .with_rail_occupancy(RailOccupancy::span(RailZone::LeftHandguardRail, 30, 100));
+    let tac_laser = AttachmentPart::new("peq15", "PEQ-15 Laser", AttachmentSlotKind::TacticalRail)
+        .with_rail_occupancy(RailOccupancy::span(RailZone::LeftHandguardRail, 30, 100));
 
     if !matches!(
         build.equip(underbarrel_grip.clone()),
@@ -832,11 +846,8 @@ pub fn check_weapon_attachments_cascade_detach_and_rail_clearance(
     }
 
     // Mount Handguard, Underbarrel, and TacticalRail, then unequip Handguard via inventory.
-    let handguard = AttachmentPart::new(
-        "mlok_hg",
-        "M-LOK Handguard",
-        AttachmentSlotKind::Handguard,
-    );
+    let handguard =
+        AttachmentPart::new("mlok_hg", "M-LOK Handguard", AttachmentSlotKind::Handguard);
     inventory.insert(handguard);
     inventory.insert(underbarrel_grip);
     inventory.insert(tac_laser);
@@ -1035,7 +1046,10 @@ pub fn check_factory_brownout_and_spatial_grid_item_conservation(
     let _ = dst.auto_place(&blocker, 1);
 
     let expected_total = qty;
-    let check_conserved = |s: &SpatialGridInventory, d: &SpatialGridInventory, phase: &str| -> Result<(), String> {
+    let check_conserved = |s: &SpatialGridInventory,
+                           d: &SpatialGridInventory,
+                           phase: &str|
+     -> Result<(), String> {
         let got = s.total_quantity_of("ammo_556") + d.total_quantity_of("ammo_556");
         if got != expected_total {
             return Err(format!(

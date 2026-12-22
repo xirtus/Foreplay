@@ -16,11 +16,12 @@ use super::{
     foot_play_review::{Review as FootReview, ReviewAction as FootReviewAction},
     interchange,
     player_save::{PlayerSave, PlayerState, VehicleState},
-    road, view,
-    snow_caps::{CapAnchor, Caps},
+    road,
     season_visual::{self, SeasonAtlas},
     seasonal_play::{self, RainlineSeason, Season, SnowContactWindow},
     seasonal_water::RiverFloes,
+    snow_caps::{CapAnchor, Caps},
+    view,
     walk::{WalkEvents, WalkInput, Walking},
 };
 use bevy_math::{Mat4, Vec2, Vec3, Vec3Swizzles, proj};
@@ -75,17 +76,20 @@ enum FrameLayers {
 }
 
 fn plunge_pool_emitters(lips: &[neptune::GpuLipSegment], pool: f32) -> Vec<FluidParticleEmitter> {
-    lips.iter().step_by(2).map(|lip| {
-        let impact = super::water::impact(lip);
-        // Keep the plume over the pool when a ballistic hit lands on a ledge.
-        let origin = impact.with_y(impact.y.clamp(pool, pool + 0.27) + 0.045);
-        FluidParticleEmitter::plunge_pool_boil(
-            origin.to_array(),
-            (lip.outward_meta[2] * 1.64).clamp(0.32, 0.65),
-            1.85,
-            0.67,
-        )
-    }).collect()
+    lips.iter()
+        .step_by(2)
+        .map(|lip| {
+            let impact = super::water::impact(lip);
+            // Keep the plume over the pool when a ballistic hit lands on a ledge.
+            let origin = impact.with_y(impact.y.clamp(pool, pool + 0.27) + 0.045);
+            FluidParticleEmitter::plunge_pool_boil(
+                origin.to_array(),
+                (lip.outward_meta[2] * 1.64).clamp(0.32, 0.65),
+                1.85,
+                0.67,
+            )
+        })
+        .collect()
 }
 
 fn environment_shader() -> String {
@@ -167,9 +171,15 @@ impl Uploaded {
         let mut low = u32::MAX;
         let mut high = 0;
         let mut upload = |low: u32, high: u32, first: usize, end: usize| {
-            let indices: Vec<_> = mesh.indices[first..end].iter().map(|index| index - low).collect();
+            let indices: Vec<_> = mesh.indices[first..end]
+                .iter()
+                .map(|index| index - low)
+                .collect();
             meshes.push(Self::buffers(
-                device, &mesh.vertices[low as usize..=high as usize], &indices, label,
+                device,
+                &mesh.vertices[low as usize..=high as usize],
+                &indices,
+                label,
             ));
         };
         for (triangle, indices) in mesh.indices.chunks_exact(3).enumerate() {
@@ -177,10 +187,14 @@ impl Uploaded {
             let a = indices[0].min(indices[1]).min(indices[2]);
             let b = indices[0].max(indices[1]).max(indices[2]);
             if (b - a) as usize + 1 > vertex_limit {
-                return Err(format!("{label} triangle exceeds the device vertex-buffer span"));
+                return Err(format!(
+                    "{label} triangle exceeds the device vertex-buffer span"
+                ));
             }
-            if end > first && ((high.max(b) - low.min(a)) as usize + 1 > vertex_limit
-                || end - first + 3 > index_limit) {
+            if end > first
+                && ((high.max(b) - low.min(a)) as usize + 1 > vertex_limit
+                    || end - first + 3 > index_limit)
+            {
                 upload(low, high, first, end);
                 first = end;
                 low = a;
@@ -204,12 +218,7 @@ impl Uploaded {
         Self::ordered_surfaces(device, mesh, &[7, 9, 8], "Neptune creek")
     }
 
-    fn ordered_surfaces(
-        device: &wgpu::Device,
-        mesh: &Mesh,
-        surfaces: &[u32],
-        label: &str,
-    ) -> Self {
+    fn ordered_surfaces(device: &wgpu::Device, mesh: &Mesh, surfaces: &[u32], label: &str) -> Self {
         let mut order = Vec::with_capacity(mesh.indices.len());
         for &surface in surfaces {
             for triangle in mesh.indices.chunks_exact(3) {
@@ -616,7 +625,12 @@ fn materials(
     scanned: &[(RgbaImage, RgbaImage)],
     cache: Option<&InterchangeAtlases>,
     bank_film: &BankFilm,
-) -> (wgpu::BindGroupLayout, wgpu::BindGroup, wgpu::Texture, wgpu::Texture) {
+) -> (
+    wgpu::BindGroupLayout,
+    wgpu::BindGroup,
+    wgpu::Texture,
+    wgpu::Texture,
+) {
     let local;
     let (colors, normals) = if let Some(cache) = cache {
         cache.0.get_or_init(|| cook_materials(scanned))
@@ -690,14 +704,20 @@ fn materials(
                 2,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             ),
-            entry(3, texture(
-                wgpu::TextureSampleType::Float { filterable: true },
-                wgpu::TextureViewDimension::D3,
-            )),
-            entry(4, texture(
-                wgpu::TextureSampleType::Float { filterable: false },
-                wgpu::TextureViewDimension::D2,
-            )),
+            entry(
+                3,
+                texture(
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D3,
+                ),
+            ),
+            entry(
+                4,
+                texture(
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2,
+                ),
+            ),
         ],
     });
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -801,7 +821,10 @@ fn pipeline(
     };
     let shadow = kind == PassKind::Shadow;
     let sky = matches!(kind, PassKind::Sky | PassKind::Composite);
-    let depth_only = matches!(kind, PassKind::Shadow | PassKind::SnowShadow | PassKind::CameraDepth);
+    let depth_only = matches!(
+        kind,
+        PassKind::Shadow | PassKind::SnowShadow | PassKind::CameraDepth
+    );
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -846,12 +869,14 @@ fn pipeline(
         }),
         multisample: Default::default(),
         fragment: match kind {
-            PassKind::CameraDepth | PassKind::Shadow | PassKind::SnowShadow => Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some("coverage_fragment"),
-                targets: &[],
-                compilation_options: Default::default(),
-            }),
+            PassKind::CameraDepth | PassKind::Shadow | PassKind::SnowShadow => {
+                Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("coverage_fragment"),
+                    targets: &[],
+                    compilation_options: Default::default(),
+                })
+            }
             PassKind::Sky => Some(fragment("sky_fragment")),
             PassKind::FoliageMask => Some(fragment("foliage_mask_fragment")),
             PassKind::Composite => Some(fragment("composite_fragment")),
@@ -890,11 +915,20 @@ impl Graphics {
     }
 
     pub(super) fn offscreen_interchange(
-        world: &World, width: u32, height: u32, creek_offset_y: f32, atlases: &InterchangeAtlases,
+        world: &World,
+        width: u32,
+        height: u32,
+        creek_offset_y: f32,
+        atlases: &InterchangeAtlases,
     ) -> Result<Self, String> {
         let (adapter, device, queue) = device(&wgpu::Instance::default(), None)?;
         Self::new(
-            adapter.get_info(), device, queue, (width, height), CAPTURE_FORMAT, world,
+            adapter.get_info(),
+            device,
+            queue,
+            (width, height),
+            CAPTURE_FORMAT,
+            world,
             Some((creek_offset_y, atlases)),
         )
     }
@@ -917,12 +951,21 @@ impl Graphics {
         let wind_rig = world.hero.wind_rig.clone();
         let wind_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Rainline hornbeam joint transforms"),
-            size: ((wind_rig.joint_count() + world.hero.patch_rig.joint_count()) * std::mem::size_of::<HornbeamWindPose>()) as u64,
+            size: ((wind_rig.joint_count() + world.hero.patch_rig.joint_count())
+                * std::mem::size_of::<HornbeamWindPose>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let season_map = seasonal_texture(&device, season_visual::SIDE as u32, "Rainline seasonal terrain");
-        let season_detail_map = seasonal_texture(&device, seasonal_play::DETAIL_SIDE, "Rainline seasonal footprints");
+        let season_map = seasonal_texture(
+            &device,
+            season_visual::SIDE as u32,
+            "Rainline seasonal terrain",
+        );
+        let season_detail_map = seasonal_texture(
+            &device,
+            seasonal_play::DETAIL_SIDE,
+            "Rainline seasonal footprints",
+        );
         let season_view = season_map.create_view(&Default::default());
         let season_detail_view = season_detail_map.create_view(&Default::default());
         let season_binding = |binding| wgpu::BindGroupLayoutEntry {
@@ -937,42 +980,52 @@ impl Graphics {
         };
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Rainline frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                count: None,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    count: None,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 },
-            }, wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX,
-                count: None,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    count: None,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 },
-            }, season_binding(2), season_binding(3)],
+                season_binding(2),
+                season_binding(3),
+            ],
         });
         let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rainline frame"),
             layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }, wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wind_buffer.as_entire_binding(),
-            }, wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&season_view),
-            }, wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&season_detail_view),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wind_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&season_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&season_detail_view),
+                },
+            ],
         });
         let shadow_view = depth(&device, SHADOW_SIZE, SHADOW_SIZE, true);
         let snow_shadow_view = depth(&device, SNOW_SHADOW_SIZE, SNOW_SHADOW_SIZE, true);
@@ -1148,10 +1201,16 @@ impl Graphics {
             let cover = reach.cover().mesh();
             (
                 Some(Uploaded::new(
-                    &device, rock, &rock.indices, "live RockForge boulder",
+                    &device,
+                    rock,
+                    &rock.indices,
+                    "live RockForge boulder",
                 )),
                 Some(Uploaded::new(
-                    &device, cover, &cover.indices, "live river Flora",
+                    &device,
+                    cover,
+                    &cover.indices,
+                    "live river Flora",
                 )),
             )
         });
@@ -1159,8 +1218,18 @@ impl Graphics {
             let ditch = reach.ditch().mesh();
             let cover = reach.ditch_cover().mesh();
             (
-                Some(Uploaded::new(&device, ditch, &ditch.indices, "live Causeway ditch")),
-                Some(Uploaded::new(&device, cover, &cover.indices, "live ditch Flora")),
+                Some(Uploaded::new(
+                    &device,
+                    ditch,
+                    &ditch.indices,
+                    "live Causeway ditch",
+                )),
+                Some(Uploaded::new(
+                    &device,
+                    cover,
+                    &cover.indices,
+                    "live ditch Flora",
+                )),
             )
         });
         let (reach_cave, cave_cover) = world.reach.as_ref().map_or((None, None), |reach| {
@@ -1214,7 +1283,8 @@ impl Graphics {
             "Rainline Neptune GPU · {lips} lip segments, {} configured streaks",
             falls.config().droplet_count
         );
-        let plunge_pool_y = super::river_surface(-19.5) + interchange.map_or(0.0, |(offset, _)| offset);
+        let plunge_pool_y =
+            super::river_surface(-19.5) + interchange.map_or(0.0, |(offset, _)| offset);
         let emitters = plunge_pool_emitters(&world.lips, plunge_pool_y);
         let mut particles = FluidParticlesGpu::new(
             &device,
@@ -1369,7 +1439,10 @@ impl Graphics {
 
     pub(super) fn set_interchange_vehicle(&mut self, mesh: &Mesh) {
         self.interchange_vehicle = Some(Uploaded::new(
-            &self.device, mesh, &mesh.indices, "RainGame Interstate replay vehicle",
+            &self.device,
+            mesh,
+            &mesh.indices,
+            "RainGame Interstate replay vehicle",
         ));
     }
 
@@ -1461,8 +1534,14 @@ impl Graphics {
     }
 
     pub(super) fn set_snow_impact(&mut self, mesh: &Mesh) {
-        self.snow_impact = (!mesh.indices.is_empty())
-            .then(|| Uploaded::new(&self.device, mesh, &mesh.indices, "Snow impact density surface"));
+        self.snow_impact = (!mesh.indices.is_empty()).then(|| {
+            Uploaded::new(
+                &self.device,
+                mesh,
+                &mesh.indices,
+                "Snow impact density surface",
+            )
+        });
     }
 
     pub(super) fn set_walk_body(&mut self, mesh: &Mesh) {
@@ -1479,23 +1558,33 @@ impl Graphics {
             return;
         }
         self.walk_body = Some(Uploaded {
-            vertex: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Rainline walk pose vertices"),
-                contents: vertices,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }),
-            index: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Rainline walk pose indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
+            vertex: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Rainline walk pose vertices"),
+                    contents: vertices,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                }),
+            index: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Rainline walk pose indices"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
             count: mesh.indices.len() as u32,
         });
     }
 
     fn set_snow_caps(&mut self, mesh: &Mesh) {
-        self.snow_caps = (!mesh.indices.is_empty())
-            .then(|| Uploaded::new(&self.device, mesh, &mesh.indices, "Winter branch and rock caps"));
+        self.snow_caps = (!mesh.indices.is_empty()).then(|| {
+            Uploaded::new(
+                &self.device,
+                mesh,
+                &mesh.indices,
+                "Winter branch and rock caps",
+            )
+        });
     }
 
     fn set_snow_ledge(&mut self, mesh: &Mesh, topology: u64) {
@@ -1539,8 +1628,18 @@ impl Graphics {
 
     pub(super) fn set_mud_vehicle(&mut self, model: Option<&Model>) {
         self.mud_vehicle = model.map(|model| MudVehicleGraphics {
-            solid: Uploaded::new(&self.device, &model.solid, &model.solid.indices, "Kotor K10 coach"),
-            glass: Uploaded::new(&self.device, &model.glass, &model.glass.indices, "Kotor K10 glass"),
+            solid: Uploaded::new(
+                &self.device,
+                &model.solid,
+                &model.solid.indices,
+                "Kotor K10 coach",
+            ),
+            glass: Uploaded::new(
+                &self.device,
+                &model.glass,
+                &model.glass.indices,
+                "Kotor K10 glass",
+            ),
             pose: [Mat4::IDENTITY.to_cols_array_2d(); POSE_COUNT],
             wetness: [0.0; 4],
             cake_m: [0.0; 4],
@@ -1561,8 +1660,18 @@ impl Graphics {
             let [front, rear] = pose.axles;
             let [left_wiper, right_wiper] =
                 [0, 1].map(|index| pose.body * super::mud_wiper::matrix(index, wiper_angle));
-            truck.pose = [pose.body, fl, fr, rl, rr, front, rear, left_wiper, right_wiper]
-                .map(|part| part.to_cols_array_2d());
+            truck.pose = [
+                pose.body,
+                fl,
+                fr,
+                rl,
+                rr,
+                front,
+                rear,
+                left_wiper,
+                right_wiper,
+            ]
+            .map(|part| part.to_cols_array_2d());
             truck.wetness = wetness;
             truck.cake_m = cake_m;
             truck.contacts = contacts;
@@ -1571,7 +1680,12 @@ impl Graphics {
 
     pub(super) fn set_mud_deposits(&mut self, mesh: &Mesh) {
         self.fresh_mud_deposits = (!mesh.indices.is_empty()).then(|| {
-            Uploaded::new(&self.device, mesh, &mesh.indices, "Rainline fresh tire deposits")
+            Uploaded::new(
+                &self.device,
+                mesh,
+                &mesh.indices,
+                "Rainline fresh tire deposits",
+            )
         });
     }
 
@@ -1598,8 +1712,16 @@ impl Graphics {
                 })
             };
             self.mud_spray = Some(Uploaded {
-                vertex: allocate(vertices.len(), wgpu::BufferUsages::VERTEX, "Mud Gaussian vertices"),
-                index: allocate(indices.len(), wgpu::BufferUsages::INDEX, "Mud Gaussian order"),
+                vertex: allocate(
+                    vertices.len(),
+                    wgpu::BufferUsages::VERTEX,
+                    "Mud Gaussian vertices",
+                ),
+                index: allocate(
+                    indices.len(),
+                    wgpu::BufferUsages::INDEX,
+                    "Mud Gaussian order",
+                ),
                 count: 0,
             });
         }
@@ -1646,13 +1768,33 @@ impl Graphics {
     }
 
     fn publish_boulder(&mut self, rock: &Mesh, flora: &Mesh) {
-        self.reach_rock = Some(Uploaded::new(&self.device, rock, &rock.indices, "live RockForge boulder"));
-        self.reach_cover = Some(Uploaded::new(&self.device, flora, &flora.indices, "live river Flora"));
+        self.reach_rock = Some(Uploaded::new(
+            &self.device,
+            rock,
+            &rock.indices,
+            "live RockForge boulder",
+        ));
+        self.reach_cover = Some(Uploaded::new(
+            &self.device,
+            flora,
+            &flora.indices,
+            "live river Flora",
+        ));
     }
 
     fn publish_ditch(&mut self, ditch: &Mesh, flora: &Mesh) {
-        self.reach_ditch = Some(Uploaded::new(&self.device, ditch, &ditch.indices, "live Causeway ditch"));
-        self.ditch_cover = Some(Uploaded::new(&self.device, flora, &flora.indices, "live ditch Flora"));
+        self.reach_ditch = Some(Uploaded::new(
+            &self.device,
+            ditch,
+            &ditch.indices,
+            "live Causeway ditch",
+        ));
+        self.ditch_cover = Some(Uploaded::new(
+            &self.device,
+            flora,
+            &flora.indices,
+            "live ditch Flora",
+        ));
     }
 
     fn publish_cave(&mut self, cave: &CaveAssets) {
@@ -1661,10 +1803,16 @@ impl Graphics {
         self.cave_cover = cover;
     }
 
-    pub(super) fn publish_water(&mut self, mesh: &Mesh, lips: &[neptune::GpuLipSegment], film: &BankFilm) {
+    pub(super) fn publish_water(
+        &mut self,
+        mesh: &Mesh,
+        lips: &[neptune::GpuLipSegment],
+        film: &BankFilm,
+    ) {
         self.liquid = Uploaded::water(&self.device, mesh);
         self.falls.upload_lip_segments(&self.queue, lips);
-        self.particles.update_emitters(&self.queue, &plunge_pool_emitters(lips, self.plunge_pool_y));
+        self.particles
+            .update_emitters(&self.queue, &plunge_pool_emitters(lips, self.plunge_pool_y));
         self.fall_acoustics = ambient::FallAcoustics::from_lips(lips);
         self.publish_bank_film(film);
     }
@@ -1680,7 +1828,16 @@ impl Graphics {
         if let Some(trail) = &self.contact_trail {
             trail.draw(pass);
         }
-        for seasonal in [&self.seasonal_ice, &self.river_floes, &self.snow_impact, &self.snow_caps, &self.walk_body].into_iter().flatten() {
+        for seasonal in [
+            &self.seasonal_ice,
+            &self.river_floes,
+            &self.snow_impact,
+            &self.snow_caps,
+            &self.walk_body,
+        ]
+        .into_iter()
+        .flatten()
+        {
             seasonal.draw(pass);
         }
         if let Some(ledge) = &self.snow_ledge {
@@ -1692,8 +1849,17 @@ impl Graphics {
         if let Some(vehicle) = &self.mud_vehicle {
             vehicle.solid.draw(pass);
         }
-        for mesh in [&self.reach_rock, &self.reach_cover, &self.reach_ditch, &self.ditch_cover, &self.reach_cave, &self.cave_cover]
-            .into_iter().flatten() {
+        for mesh in [
+            &self.reach_rock,
+            &self.reach_cover,
+            &self.reach_ditch,
+            &self.ditch_cover,
+            &self.reach_cave,
+            &self.cave_cover,
+        ]
+        .into_iter()
+        .flatten()
+        {
             mesh.draw(pass);
         }
     }
@@ -1709,8 +1875,10 @@ impl Graphics {
     ) {
         if !scan_control {
             self.wind_rig.sample(time, &mut self.wind_poses);
-            self.patch_rig.append_pose(self.patch_wind, time, &mut self.wind_poses);
-            self.queue.write_buffer(&self.wind_buffer, 0, bytemuck::cast_slice(&self.wind_poses));
+            self.patch_rig
+                .append_pose(self.patch_wind, time, &mut self.wind_poses);
+            self.queue
+                .write_buffer(&self.wind_buffer, 0, bytemuck::cast_slice(&self.wind_poses));
         }
         let hero = if scan_control {
             &self.scan_hero
@@ -1725,17 +1893,19 @@ impl Graphics {
                 } else {
                     view.eye + (view.target - view.eye).normalize_or_zero() * 42.
                 };
-                (
-                    shadow_focus,
-                    156., 87., 93., 288., 760.,
-                )
+                (shadow_focus, 156., 87., 93., 288., 760.)
             } else {
                 (Vec3::new(0., 5., -5.), 104., 57., 72., 180., 280.)
             };
         let mut light = PerspectiveCamera3D::new(pivot + sun * light_distance, 90., 1.);
         light.look_at(pivot, Vec3::Y);
         let sun_projection = proj::orthographic(
-            -shadow_width, shadow_width, -shadow_height, shadow_height, 18., shadow_far,
+            -shadow_width,
+            shadow_width,
+            -shadow_height,
+            shadow_height,
+            18.,
+            shadow_far,
         ) * light.view_matrix();
         let [detail_x, detail_z, scale_x, scale_z] = self.season_detail_coordinates;
         let local_snow_trail = self.contact_trail.as_ref().filter(|_| {
@@ -1774,7 +1944,9 @@ impl Graphics {
                 inverse_view_projection: view_projection.inverse().to_cols_array_2d(),
                 sun_projection: sun_projection.to_cols_array_2d(),
                 eye_time: view.eye.extend(time).to_array(),
-                sun: sun.extend(if self.wide_interchange { 1. } else { 0. }).to_array(),
+                sun: sun
+                    .extend(if self.wide_interchange { 1. } else { 0. })
+                    .to_array(),
                 settings: [
                     if self.format.is_srgb() { 0. } else { 1. },
                     self.lamina_material[0],
@@ -1782,13 +1954,24 @@ impl Graphics {
                     self.lamina_material[2],
                 ],
                 wind: [self.wind_rig.strength(), 0.0, 0.0, 0.0],
-                k10: self.mud_vehicle.as_ref().map_or(
-                    [Mat4::IDENTITY.to_cols_array_2d(); POSE_COUNT],
-                    |truck| truck.pose,
-                ),
-                k10_wet: self.mud_vehicle.as_ref().map_or([0.0; 4], |truck| truck.wetness),
-                k10_cake_m: self.mud_vehicle.as_ref().map_or([0.0; 4], |truck| truck.cake_m),
-                k10_contacts: self.mud_vehicle.as_ref().map_or([[0.0; 4]; 4], |truck| truck.contacts),
+                k10: self
+                    .mud_vehicle
+                    .as_ref()
+                    .map_or([Mat4::IDENTITY.to_cols_array_2d(); POSE_COUNT], |truck| {
+                        truck.pose
+                    }),
+                k10_wet: self
+                    .mud_vehicle
+                    .as_ref()
+                    .map_or([0.0; 4], |truck| truck.wetness),
+                k10_cake_m: self
+                    .mud_vehicle
+                    .as_ref()
+                    .map_or([0.0; 4], |truck| truck.cake_m),
+                k10_contacts: self
+                    .mud_vehicle
+                    .as_ref()
+                    .map_or([[0.0; 4]; 4], |truck| truck.contacts),
                 mud_wakes: self.mud_wakes,
                 k10_film: self.mud_film,
                 bank_film_coordinates: [
@@ -1957,8 +2140,8 @@ impl Graphics {
             &self.mud_liquid,
             &self.contact_trail_water,
         ]
-            .into_iter()
-            .flatten()
+        .into_iter()
+        .flatten()
         {
             mud.draw(&mut pass);
         }
@@ -2305,16 +2488,23 @@ impl ContactPlay {
         if (new_surface || new_water) && (force || self.projection_age >= 0.18) {
             if new_surface {
                 let (ground, marks_water) = match season {
-                    None => self.projection.meshes_with_feet(self.session.trail(), self.session.foot_trail()),
+                    None => self
+                        .projection
+                        .meshes_with_feet(self.session.trail(), self.session.foot_trail()),
                     Some(Season::Winter) => {
                         let started = Instant::now();
-                        let (ground, marks_water, receipt) = self.projection.winter_meshes(self.session.trail(), self.snow_contact_window);
+                        let (ground, marks_water, receipt) = self
+                            .projection
+                            .winter_meshes(self.session.trail(), self.snow_contact_window);
                         self.snow_refinement = receipt;
                         self.snow_projection_cpu_us = started.elapsed().as_micros() as u64;
                         (ground, marks_water)
                     }
                     Some(_) => self.projection.meshes_with_foot_patches(
-                        self.session.trail(), self.session.foot_trail(), false, true,
+                        self.session.trail(),
+                        self.session.foot_trail(),
+                        false,
+                        true,
                     ),
                 };
                 graphics.set_contact_trail(&ground, &marks_water);
@@ -2332,7 +2522,9 @@ impl ContactPlay {
     fn project_season(&mut self, graphics: &mut Graphics, focus: Vec2, dt: f32) -> bool {
         self.snow_ledge_upload_us = None;
         self.project_snow_ledge(graphics);
-        let Some(season) = &self.session.season else { return false };
+        let Some(season) = &self.session.season else {
+            return false;
+        };
         let clumps = season.clumps();
         let clump_revision = clumps.revision();
         if self.snow_clump_projection != Some(clump_revision) {
@@ -2344,7 +2536,9 @@ impl ContactPlay {
         self.floe_age += dt;
         self.detail_age += dt;
         let climate = season.season();
-        let changed = self.season_projection.is_none_or(|(previous, _)| previous != climate);
+        let changed = self
+            .season_projection
+            .is_none_or(|(previous, _)| previous != climate);
         let omitted = self.session.shed_snow_cap_ids();
         let cap_state = (climate == Season::Winter).then_some(omitted.len());
         if self.snow_caps_projection != cap_state {
@@ -2372,7 +2566,11 @@ impl ContactPlay {
         let key = (center, self.session.snow_contact_revision());
         if changed || self.detail_projection != Some(key) && self.detail_age >= 0.16 {
             let detail = seasonal_play::detail_atlas(self.session.foot_trail(), center);
-            graphics.set_season_detail(detail.as_ref().map(|atlas| (atlas.coordinates, atlas.texels.as_slice())));
+            graphics.set_season_detail(
+                detail
+                    .as_ref()
+                    .map(|atlas| (atlas.coordinates, atlas.texels.as_slice())),
+            );
             self.snow_contact_window = detail.map(|atlas| atlas.contact_window);
             self.detail_projection = Some(key);
             self.detail_age = 0.0;
@@ -2380,21 +2578,40 @@ impl ContactPlay {
         changed
     }
 
-    fn release_snow_cap(&mut self, rig: &HornbeamWindRig, cap: CapAnchor, time: f32, additional: Vec3) -> f64 {
+    fn release_snow_cap(
+        &mut self,
+        rig: &HornbeamWindRig,
+        cap: CapAnchor,
+        time: f32,
+        additional: Vec3,
+    ) -> f64 {
         let (position, velocity) = snow_anchor_motion(rig, cap, time);
-        self.session.shed_snow_cap(cap.id, position, velocity + additional, cap.mass_kg)
+        self.session
+            .shed_snow_cap(cap.id, position, velocity + additional, cap.mass_kg)
     }
 
     fn check_wind_shedding(&mut self, rig: &HornbeamWindRig, at: Vec2, time: f32) {
         if time - self.last_snow_shed_s < 3.5
-            || self.session.season.as_ref().is_none_or(|season| season.season() != Season::Winter)
+            || self
+                .session
+                .season
+                .as_ref()
+                .is_none_or(|season| season.season() != Season::Winter)
         {
             return;
         }
-        let candidates: Vec<_> = self.snow_caps.patches.iter().copied().filter(|cap| {
-            cap.branch && (0.12..7.5).contains(&cap.mass_kg) && cap.center.xz().distance_squared(at) < 36.0
-                && !self.session.shed_snow_cap_ids().contains(&cap.id)
-        }).collect();
+        let candidates: Vec<_> = self
+            .snow_caps
+            .patches
+            .iter()
+            .copied()
+            .filter(|cap| {
+                cap.branch
+                    && (0.12..7.5).contains(&cap.mass_kg)
+                    && cap.center.xz().distance_squared(at) < 36.0
+                    && !self.session.shed_snow_cap_ids().contains(&cap.id)
+            })
+            .collect();
         if candidates.is_empty() {
             return;
         }
@@ -2406,7 +2623,10 @@ impl ContactPlay {
             let position = cap.posed(&current);
             let velocity = (position - cap.posed(&previous)) / SNOW_WIND_SAMPLE_S;
             if velocity.length() > 0.26
-                && self.session.shed_snow_cap(cap.id, position, velocity, cap.mass_kg) > 0.0
+                && self
+                    .session
+                    .shed_snow_cap(cap.id, position, velocity, cap.mass_kg)
+                    > 0.0
             {
                 self.last_snow_shed_s = time;
                 break;
@@ -2534,7 +2754,10 @@ fn snow_rake_view(mark: Vec2, forward: Vec2, mark_y: f32) -> View {
     }
 }
 
-pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn capture_seasons(
+    mut world: World,
+    out: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(out)?;
     let journal = out.join("player-journal");
     let (mut play, _) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
@@ -2543,10 +2766,19 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     let camera = view(1);
     let time = 5.25;
     let mut climates = Vec::new();
-    for season in [Season::Summer, Season::Autumn, Season::Winter, Season::Spring] {
+    for season in [
+        Season::Summer,
+        Season::Autumn,
+        Season::Winter,
+        Season::Spring,
+    ] {
         play.session.select_season(season);
-        if season == Season::Spring && play.session.season.as_ref()
-            .is_none_or(|climate| climate.last_weather().runoff_kg <= 0.0)
+        if season == Season::Spring
+            && play
+                .session
+                .season
+                .as_ref()
+                .is_none_or(|climate| climate.last_weather().runoff_kg <= 0.0)
         {
             return Err("the spring preview did not transfer any meltwater to Neptune".into());
         }
@@ -2568,12 +2800,27 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     }
 
     play.session.select_season(Season::Winter);
-    let bog = play.session.drainage().bog_ice_probe().ok_or("winter did not freeze the bog")?;
-    let ice = play.session.drainage().ice_support_at(bog, 755.0, 0.034)
+    let bog = play
+        .session
+        .drainage()
+        .bog_ice_probe()
+        .ok_or("winter did not freeze the bog")?;
+    let ice = play
+        .session
+        .drainage()
+        .ice_support_at(bog, 755.0, 0.034)
         .ok_or("missing ice support")?;
     let river_probe = Vec2::new(super::ground::river_x(3.0), 3.0);
-    if !ice.carries_load || play.session.drainage().ice_support_at(river_probe, 755.0, 0.034).is_some() {
-        return Err("winter support must carry a walker on the bog and leave the river open".into());
+    if !ice.carries_load
+        || play
+            .session
+            .drainage()
+            .ice_support_at(river_probe, 755.0, 0.034)
+            .is_some()
+    {
+        return Err(
+            "winter support must carry a walker on the bog and leave the river open".into(),
+        );
     }
     let ice_view = View {
         eye: Vec3::new(bog.x - 4.4, ice.height_m + 2.05, bog.y - 4.6),
@@ -2582,24 +2829,35 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     };
     play.project_season(&mut graphics, ice_view.eye.xz(), 0.0);
     play.project(&mut graphics, 0.0, true)?;
-    graphics.capture(ice_view, time)?.save(out.join("standing-ice.png"))?;
-    graphics.capture(view(5), time)?.save(out.join("open-winter-creek.png"))?;
+    graphics
+        .capture(ice_view, time)?
+        .save(out.join("standing-ice.png"))?;
+    graphics
+        .capture(view(5), time)?
+        .save(out.join("open-winter-creek.png"))?;
 
     let trailheads = super::foot_surface::zones()?;
     let approach = &trailheads[0];
     let start = approach.point(0.4, 0.0);
     let forward = approach.forward;
-    let mut eye = Vec3::new(start.x, base_height(start) + super::walk::STANDING_EYE_M, start.y);
+    let mut eye = Vec3::new(
+        start.x,
+        base_height(start) + super::walk::STANDING_EYE_M,
+        start.y,
+    );
     let mut steps = 0_u32;
     let mut slides = 0_u32;
     let mut first = None;
     let mut first_slide = None;
     for tick in 0..310 {
-        let events = play.foot_tick(&mut eye, WalkInput {
-            direction: forward,
-            sprint: true,
-            slide: (112..).contains(&tick),
-        })?;
+        let events = play.foot_tick(
+            &mut eye,
+            WalkInput {
+                direction: forward,
+                sprint: true,
+                slide: (112..).contains(&tick),
+            },
+        )?;
         steps += u32::from(events.steps);
         slides += u32::from(events.slide_stamps);
         first = first.or(events.step_at);
@@ -2607,18 +2865,31 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     }
     let mark = first.ok_or("the winter walk left no boot prints")?;
     if slides == 0 {
-        return Err(format!("the winter sprint left no slide stamps (steps {steps}, point {})", eye.xz()).into());
+        return Err(format!(
+            "the winter sprint left no slide stamps (steps {steps}, point {})",
+            eye.xz()
+        )
+        .into());
     }
     let (before_cell, before_height) = {
-        let sample = play.session.foot_trail().sample(seasonal_play::SUPPORT_ID, mark.to_array());
-        let height = play.session.seasonal_contact(mark, seasonal_play::SeasonalContactKind::Boot, 1.0)
+        let sample = play
+            .session
+            .foot_trail()
+            .sample(seasonal_play::SUPPORT_ID, mark.to_array());
+        let height = play
+            .session
+            .seasonal_contact(mark, seasonal_play::SeasonalContactKind::Boot, 1.0)
             .ok_or("missing snow support after planting")?;
         (sample, height)
     };
     let mark_y = base_height(mark) + before_height.surface_height_m - before_height.bed_height_m;
     let across = forward.perp() * 0.48;
     let close = View {
-        eye: Vec3::new(mark.x - forward.x * 0.88 + across.x, mark_y + 0.67, mark.y - forward.y * 0.88 + across.y),
+        eye: Vec3::new(
+            mark.x - forward.x * 0.88 + across.x,
+            mark_y + 0.67,
+            mark.y - forward.y * 0.88 + across.y,
+        ),
         target: Vec3::new(mark.x + forward.x * 0.35, mark_y, mark.y + forward.y * 0.35),
         fov: 53.0,
     };
@@ -2626,23 +2897,35 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     let detail_window = play.snow_contact_window.take();
     play.project(&mut graphics, 0.0, true)?;
     let coarse_cpu_us = play.snow_projection_cpu_us;
-    graphics.capture(close, time)?.save(out.join("packed-print-coarse.png"))?;
+    graphics
+        .capture(close, time)?
+        .save(out.join("packed-print-coarse.png"))?;
     play.snow_contact_window = detail_window;
     play.project(&mut graphics, 0.0, true)?;
-    let refinement = play.snow_refinement.ok_or("winter contact patch was not refined")?;
+    let refinement = play
+        .snow_refinement
+        .ok_or("winter contact patch was not refined")?;
     let refined_cpu_us = play.snow_projection_cpu_us;
-    graphics.capture(close, time)?.save(out.join("packed-print.png"))?;
+    graphics
+        .capture(close, time)?
+        .save(out.join("packed-print.png"))?;
     let rake = snow_rake_view(mark, forward, mark_y);
-    graphics.capture(rake, time)?.save(out.join("snow-rake.png"))?;
+    graphics
+        .capture(rake, time)?
+        .save(out.join("snow-rake.png"))?;
     let mut contact_profile = String::from("across_m,along_m,cut_m,rim_m,compaction,liquid_m\n");
     use std::fmt::Write as _;
     for j in -26..=26 {
         for i in -22..=22 {
             let (x, z) = (i as f32 * 0.01, j as f32 * 0.01);
             let point = mark + forward.perp() * x + forward * z;
-            let sample = play.session.foot_trail().sample(seasonal_play::SUPPORT_ID, point.to_array());
+            let sample = play
+                .session
+                .foot_trail()
+                .sample(seasonal_play::SUPPORT_ID, point.to_array());
             writeln!(
-                contact_profile, "{x:.3},{z:.3},{:.6},{:.6},{:.6},{:.6}",
+                contact_profile,
+                "{x:.3},{z:.3},{:.6},{:.6},{:.6},{:.6}",
                 sample.depth_m, sample.rim_m, sample.compaction, sample.water_depth_m
             )?;
         }
@@ -2651,33 +2934,70 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
     if let Some(slide) = first_slide {
         let y = base_height(slide);
         let view = View {
-            eye: Vec3::new(slide.x - forward.x * 2.0, y + 1.8, slide.y - forward.y * 2.0),
-            target: Vec3::new(slide.x + forward.x * 0.7, y + 0.12, slide.y + forward.y * 0.7),
+            eye: Vec3::new(
+                slide.x - forward.x * 2.0,
+                y + 1.8,
+                slide.y - forward.y * 2.0,
+            ),
+            target: Vec3::new(
+                slide.x + forward.x * 0.7,
+                y + 0.12,
+                slide.y + forward.y * 0.7,
+            ),
             fov: 54.0,
         };
         play.project_season(&mut graphics, slide, 0.2);
         play.project(&mut graphics, 0.0, true)?;
-        graphics.capture(view, time)?.save(out.join("snow-slide.png"))?;
+        graphics
+            .capture(view, time)?
+            .save(out.join("snow-slide.png"))?;
     }
-    let saved_mass = play.session.season.as_ref().ok_or("missing winter pack")?.mass_kg();
+    let saved_mass = play
+        .session
+        .season
+        .as_ref()
+        .ok_or("missing winter pack")?
+        .mass_kg();
     let saved_ice = play.session.drainage().ice_support_at(bog, 755.0, 0.034);
     play.save(eye, forward.x.atan2(-forward.y), -0.40, 53.0)?;
     world.river_floes = play.river.take();
     drop(play);
     let (mut reopened, saved) = ContactPlay::prepare(&mut world, Some(&journal), None, false)?;
     let saved = saved.ok_or("winter journal did not reopen")?;
-    let after = reopened.session.foot_trail().sample(seasonal_play::SUPPORT_ID, mark.to_array());
-    let restored = reopened.session.season.as_ref().ok_or("winter state did not reopen")?;
-    if saved.player_xyz_m != eye.to_array() || after != before_cell
-        || restored.season() != Season::Winter || restored.mass_kg() != saved_mass
-        || reopened.session.drainage().ice_support_at(bog, 755.0, 0.034) != saved_ice
+    let after = reopened
+        .session
+        .foot_trail()
+        .sample(seasonal_play::SUPPORT_ID, mark.to_array());
+    let restored = reopened
+        .session
+        .season
+        .as_ref()
+        .ok_or("winter state did not reopen")?;
+    if saved.player_xyz_m != eye.to_array()
+        || after != before_cell
+        || restored.season() != Season::Winter
+        || restored.mass_kg() != saved_mass
+        || reopened
+            .session
+            .drainage()
+            .ice_support_at(bog, 755.0, 0.034)
+            != saved_ice
     {
-        return Err("winter journal reopened with a different player, snowpack, contact or ice surface".into());
+        return Err(
+            "winter journal reopened with a different player, snowpack, contact or ice surface"
+                .into(),
+        );
     }
     reopened.project_season(&mut graphics, mark, 0.9);
     reopened.project(&mut graphics, 0.0, true)?;
-    graphics.capture(close, time)?.save(out.join("packed-print-reopened.png"))?;
-    let restored = reopened.session.season.as_ref().ok_or("missing winter impact surface")?;
+    graphics
+        .capture(close, time)?
+        .save(out.join("packed-print-reopened.png"))?;
+    let restored = reopened
+        .session
+        .season
+        .as_ref()
+        .ok_or("missing winter impact surface")?;
     let impact = super::snow_impact::capture(&mut graphics, restored, out, time)?;
     let receipt = serde_json::json!({
         "adapter": graphics.adapter().name,
@@ -2699,7 +3019,10 @@ pub(super) fn capture_seasons(mut world: World, out: &Path) -> Result<(), Box<dy
             .map(|(_, sample)| sample.rim_m).fold(0.0_f32, f32::max),
         "save_reopened_exact": true,
     });
-    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
     println!("{receipt:#}");
     Ok(())
 }
@@ -2915,7 +3238,10 @@ pub(super) fn capture_precipitation(
         "shutter_s": PrecipitationWeather::default().shutter_s,
         "shots": receipts,
     });
-    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
     println!("{receipt:#}");
     Ok(())
 }
@@ -2976,10 +3302,7 @@ pub(super) fn capture_rain_lens(
     let base_forward = (base_view.target - base_view.eye).normalize();
     let base_right = base_forward.cross(Vec3::Y).normalize();
     let base_up = base_right.cross(base_forward).normalize();
-    let focus = (base_forward
-        + base_right * (32.0 / 965.0)
-        + base_up * (60.0 / 965.0))
-        .normalize();
+    let focus = (base_forward + base_right * (32.0 / 965.0) + base_up * (60.0 / 965.0)).normalize();
     let lens_view = View {
         eye: base_view.eye,
         target: base_view.eye + focus * (base_view.target - base_view.eye).length(),
@@ -3033,35 +3356,65 @@ pub(super) fn capture_rain_lens(
     let old_forward = (lens_view.target - lens_view.eye).normalize();
     let old_right = old_forward.cross(Vec3::Y).normalize();
     let old_up = old_right.cross(old_forward).normalize();
-    let look_dir = (old_forward
-        + old_right * (nx * tan_x_old)
-        + old_up * (ny * tan_y_old))
-        .normalize();
+    let look_dir =
+        (old_forward + old_right * (nx * tan_x_old) + old_up * (ny * tan_y_old)).normalize();
     let tan_y_new = (zoom_fov.to_radians() * 0.5).tan();
     let tan_x_new = tan_y_new * aspect;
     let mut zoom_forward = look_dir;
     for _ in 0..4 {
         let right = zoom_forward.cross(Vec3::Y).normalize();
         let up = right.cross(zoom_forward).normalize();
-        zoom_forward = (look_dir
-            - right * (nx * tan_x_new)
-            - up * (ny * tan_y_new))
-            .normalize();
+        zoom_forward = (look_dir - right * (nx * tan_x_new) - up * (ny * tan_y_new)).normalize();
     }
     let zoom_view = View {
         eye: lens_view.eye,
-        target: lens_view.eye
-            + zoom_forward * (lens_view.target - lens_view.eye).length(),
+        target: lens_view.eye + zoom_forward * (lens_view.target - lens_view.eye).length(),
         fov: zoom_fov,
     };
     let shots = [
-        ("shutter-control.png", lens_view, shutter_control, lens_off, "control"),
-        ("shutter-gate-closed.png", lens_view, shutter_gate_closed, lens_hero, "gate-closed-control"),
-        ("hero-control.png", lens_view, hero_weather, lens_off, "control"),
+        (
+            "shutter-control.png",
+            lens_view,
+            shutter_control,
+            lens_off,
+            "control",
+        ),
+        (
+            "shutter-gate-closed.png",
+            lens_view,
+            shutter_gate_closed,
+            lens_hero,
+            "gate-closed-control",
+        ),
+        (
+            "hero-control.png",
+            lens_view,
+            hero_weather,
+            lens_off,
+            "control",
+        ),
         ("hero.png", lens_view, hero_weather, lens_hero, "lens"),
-        ("field-control.png", lens_view, field_weather, lens_off, "control"),
-        ("field.png", lens_view, field_weather, lens_field, "lens-field"),
-        ("zoom-control.png", zoom_view, field_weather, lens_off, "control"),
+        (
+            "field-control.png",
+            lens_view,
+            field_weather,
+            lens_off,
+            "control",
+        ),
+        (
+            "field.png",
+            lens_view,
+            field_weather,
+            lens_field,
+            "lens-field",
+        ),
+        (
+            "zoom-control.png",
+            zoom_view,
+            field_weather,
+            lens_off,
+            "control",
+        ),
         ("zoom.png", zoom_view, field_weather, lens_zoom, "lens-zoom"),
     ];
     let mut receipts = Vec::new();
@@ -3131,7 +3484,11 @@ pub(super) fn capture_rain_lens(
         }));
     }
     let control_pairs = [
-        ("shutter-gate-closed-control", "shutter-control.png", "shutter-gate-closed.png"),
+        (
+            "shutter-gate-closed-control",
+            "shutter-control.png",
+            "shutter-gate-closed.png",
+        ),
         ("hero-lens", "hero-control.png", "hero.png"),
         ("field-lens", "field-control.png", "field.png"),
         ("zoom-lens", "zoom-control.png", "zoom.png"),
@@ -3172,7 +3529,10 @@ pub(super) fn capture_rain_lens(
         "comparisons": comparisons,
         "shots": receipts,
     });
-    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
     println!("{receipt:#}");
     Ok(())
 }
@@ -3211,10 +3571,7 @@ pub(super) fn capture_rain_lens_cinematic(
     let base_forward = (base_view.target - base_view.eye).normalize();
     let base_right = base_forward.cross(Vec3::Y).normalize();
     let base_up = base_right.cross(base_forward).normalize();
-    let focus = (base_forward
-        + base_right * (32.0 / 965.0)
-        + base_up * (60.0 / 965.0))
-        .normalize();
+    let focus = (base_forward + base_right * (32.0 / 965.0) + base_up * (60.0 / 965.0)).normalize();
     let lens_view = View {
         eye: base_view.eye,
         target: base_view.eye + focus * (base_view.target - base_view.eye).length(),
@@ -3253,25 +3610,19 @@ pub(super) fn capture_rain_lens_cinematic(
     let old_forward = (lens_view.target - lens_view.eye).normalize();
     let old_right = old_forward.cross(Vec3::Y).normalize();
     let old_up = old_right.cross(old_forward).normalize();
-    let look_dir = (old_forward
-        + old_right * (nx * tan_x_old)
-        + old_up * (ny * tan_y_old))
-        .normalize();
+    let look_dir =
+        (old_forward + old_right * (nx * tan_x_old) + old_up * (ny * tan_y_old)).normalize();
     let tan_y_new = (zoom_fov.to_radians() * 0.5).tan();
     let tan_x_new = tan_y_new * aspect;
     let mut zoom_forward = look_dir;
     for _ in 0..4 {
         let right = zoom_forward.cross(Vec3::Y).normalize();
         let up = right.cross(zoom_forward).normalize();
-        zoom_forward = (look_dir
-            - right * (nx * tan_x_new)
-            - up * (ny * tan_y_new))
-            .normalize();
+        zoom_forward = (look_dir - right * (nx * tan_x_new) - up * (ny * tan_y_new)).normalize();
     }
     let zoom_view = View {
         eye: lens_view.eye,
-        target: lens_view.eye
-            + zoom_forward * (lens_view.target - lens_view.eye).length(),
+        target: lens_view.eye + zoom_forward * (lens_view.target - lens_view.eye).length(),
         fov: zoom_fov,
     };
     let end_view = view(1);
@@ -3311,10 +3662,19 @@ pub(super) fn capture_rain_lens_cinematic(
             }));
         }
         if frame % 12 == 0 || frame + 1 == frame_count {
-            eprintln!("rain-lens cinematic {}/{} frames (fov {:.1}°, {:.1} px)",
-                frame + 1, frame_count, camera.fov,
-                rain_lens_candidate(hero_id, &precipitation_probe_frame(camera, resolution, time), &weather, &lens)
-                    .map_or(0.0, |c| c.diameter_px));
+            eprintln!(
+                "rain-lens cinematic {}/{} frames (fov {:.1}°, {:.1} px)",
+                frame + 1,
+                frame_count,
+                camera.fov,
+                rain_lens_candidate(
+                    hero_id,
+                    &precipitation_probe_frame(camera, resolution, time),
+                    &weather,
+                    &lens
+                )
+                .map_or(0.0, |c| c.diameter_px)
+            );
         }
     }
     let receipt = serde_json::json!({
@@ -3360,19 +3720,34 @@ pub(super) fn capture_rain_lens_cinematic(
         },
         "note": "The FOV and eye/target path are a deliberate cinematic preview framing, not a new physical drop, density or gameplay camera. The 45,600-drop field and hero diameter/speed sample are unchanged; the hero lens is presentation-only and camera-locked.",
     });
-    std::fs::write(out.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    std::fs::write(
+        out.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
     std::fs::copy(frames_dir.join("frame-000.png"), out.join("poster.png"))?;
     let mp4 = out.join("macro-pullback.mp4");
     let encode = std::process::Command::new("ffmpeg")
         .args([
-            "-y", "-hide_banner", "-loglevel", "error",
-            "-framerate", "24",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-framerate",
+            "24",
             "-i",
         ])
         .arg(frames_dir.join("frame-%03d.png"))
         .args([
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-            "-preset", "medium", "-movflags", "+faststart",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "18",
+            "-preset",
+            "medium",
+            "-movflags",
+            "+faststart",
         ])
         .arg(&mp4)
         .status()?;
@@ -3380,15 +3755,15 @@ pub(super) fn capture_rain_lens_cinematic(
         return Err("ffmpeg failed to encode macro-pullback.mp4".into());
     }
     let contact = std::process::Command::new("ffmpeg")
-        .args([
-            "-y", "-hide_banner", "-loglevel", "error",
-            "-i",
-        ])
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(&mp4)
         .args([
             "-vf",
             "select='eq(n,0)+eq(n,12)+eq(n,24)+eq(n,36)+eq(n,48)+eq(n,71)',scale=480:-1,tile=3x2",
-            "-frames:v", "1", "-q:v", "2",
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
         ])
         .arg(out.join("contact-sheet.jpg"))
         .status()?;
@@ -3396,7 +3771,11 @@ pub(super) fn capture_rain_lens_cinematic(
         return Err("ffmpeg failed to render the contact sheet".into());
     }
     println!("rain-lens cinematic: {}", receipt["source"]);
-    println!("{}{}", out.join("macro-pullback.mp4").display(), " · 72 frames @24 fps");
+    println!(
+        "{}{}",
+        out.join("macro-pullback.mp4").display(),
+        " · 72 frames @24 fps"
+    );
     Ok(())
 }
 
@@ -3459,7 +3838,9 @@ pub(super) fn cave_portal_view(cave: &LiveCave) -> View {
     }
     let route = cave.route();
     let portal = cave.portal();
-    let forward = (route[route.len() - 2] - portal).with_y(0.0).normalize_or(Vec3::X);
+    let forward = (route[route.len() - 2] - portal)
+        .with_y(0.0)
+        .normalize_or(Vec3::X);
     View {
         eye: portal - forward * 2.5 + Vec3::Y * 1.85,
         target: portal + forward * 2.0 + Vec3::Y * 0.85,
@@ -3471,7 +3852,12 @@ fn upload_cave(device: &wgpu::Device, cave: &CaveAssets) -> (Uploaded, Option<Up
     let terrain = cave.terrain.mesh();
     let cover = cave.cover.mesh();
     (
-        Uploaded::new(device, terrain, &terrain.indices, "live RockForge cave tiles"),
+        Uploaded::new(
+            device,
+            terrain,
+            &terrain.indices,
+            "live RockForge cave tiles",
+        ),
         (!cover.indices.is_empty())
             .then(|| Uploaded::new(device, cover, &cover.indices, "live cave portal Flora")),
     )
@@ -3479,8 +3865,18 @@ fn upload_cave(device: &wgpu::Device, cave: &CaveAssets) -> (Uploaded, Option<Up
 
 impl Live {
     fn submit_frame(&mut self, target: &wgpu::TextureView, view: View, time: f32) {
-        let mut encoder = self.graphics.device.create_command_encoder(&Default::default());
-        self.graphics.draw(&mut encoder, target, view, time, self.scan_control, FrameLayers::Full);
+        let mut encoder = self
+            .graphics
+            .device
+            .create_command_encoder(&Default::default());
+        self.graphics.draw(
+            &mut encoder,
+            target,
+            view,
+            time,
+            self.scan_control,
+            FrameLayers::Full,
+        );
         self.graphics.queue.submit([encoder.finish()]);
         self.frames += 1;
     }
@@ -3525,7 +3921,8 @@ impl Live {
     fn leave_mud_drive(&mut self) {
         if self.mud_drive.take().is_some() {
             self.graphics.set_mud_vehicle(None);
-            self.graphics.set_mud_motion(&Mesh::default(), [[0.0; 4]; 24]);
+            self.graphics
+                .set_mud_motion(&Mesh::default(), [[0.0; 4]; 24]);
         }
     }
 
@@ -3570,7 +3967,9 @@ impl Live {
     fn update_drive_title(&self) {
         if let Some(snow) = &self.deep_snow {
             if snow.in_truck() {
-                self.window.set_title("Rainline Deep Snow · K10 · WASD Drive · Space Brake · V Walk · F5 Save");
+                self.window.set_title(
+                    "Rainline Deep Snow · K10 · WASD Drive · Space Brake · V Walk · F5 Save",
+                );
             } else {
                 self.window.set_title(&format!(
                     "Rainline Snow · F5 Save · V K10 · C Camera · G Dig · P Pack · R Throw · Q Wall · {} · {}",
@@ -3583,10 +3982,21 @@ impl Live {
         let Some(play) = &self.contact_play else {
             return;
         };
-        let season = play.session.season.as_ref().map_or_else(String::new, |season| {
-            let automatic = if season.automatically_cycles() { "Auto on" } else { "Auto off" };
-            format!(" · {} · F7 Season · F8 {automatic} · F9 Winter/Summer", season.season().name())
-        });
+        let season = play
+            .session
+            .season
+            .as_ref()
+            .map_or_else(String::new, |season| {
+                let automatic = if season.automatically_cycles() {
+                    "Auto on"
+                } else {
+                    "Auto off"
+                };
+                format!(
+                    " · {} · F7 Season · F8 {automatic} · F9 Winter/Summer",
+                    season.season().name()
+                )
+            });
         if play.session.occupied() {
             let rain = if play.session.is_raining() {
                 "Rain on"
@@ -3621,7 +4031,11 @@ impl Live {
         let zone = &zones[0];
         let p = zone.point(0.22, 0.0);
         let soil = zone.height(p)
-            + play.session.trail().sample(SUPPORT_ID, p.to_array()).height_delta_m()
+            + play
+                .session
+                .trail()
+                .sample(SUPPORT_ID, p.to_array())
+                .height_delta_m()
             + play
                 .session
                 .foot_trail()
@@ -3795,7 +4209,11 @@ impl Live {
         if self.foot_review.is_some() {
             return self.foot_review_frame();
         }
-        if self.contact_play.as_ref().is_some_and(|play| play.review.is_some()) {
+        if self
+            .contact_play
+            .as_ref()
+            .is_some_and(|play| play.review.is_some())
+        {
             return self.review_frame();
         }
         let dt = self.last.elapsed().as_secs_f32().min(0.06);
@@ -3808,47 +4226,78 @@ impl Live {
             if let Some(edit) = link.next(self.eye) {
                 self.graphics.publish_reach(&edit);
                 authoring_commit = true;
-                let target = if frame.is_some() { "surface" } else { "offscreen" };
+                let target = if frame.is_some() {
+                    "surface"
+                } else {
+                    "offscreen"
+                };
                 match &edit.change {
                     ReachChange::Rock(rock) => eprintln!(
                         "Rainline revision {} staged on frame {} at Neptune tick {}: {} cells, {} flow faces, {} Flora plants ({target})",
-                        edit.revision, self.frames, rock.creek.tick, rock.creek.changed_cells,
-                        rock.creek.flow_changed_faces, rock.changed_plants,
+                        edit.revision,
+                        self.frames,
+                        rock.creek.tick,
+                        rock.creek.changed_cells,
+                        rock.creek.flow_changed_faces,
+                        rock.changed_plants,
                     ),
                     ReachChange::Ditch(ditch) => eprintln!(
                         "Rainline ditch revision {} staged on frame {} at Neptune tick {}: {:?} → {:?}, {} flow faces, {} Flora plants ({target})",
-                        edit.revision, self.frames, ditch.creek.tick, ditch.creek.old_cell,
-                        ditch.creek.new_cell, ditch.creek.flow_changed_faces, ditch.changed_plants,
+                        edit.revision,
+                        self.frames,
+                        ditch.creek.tick,
+                        ditch.creek.old_cell,
+                        ditch.creek.new_cell,
+                        ditch.creek.flow_changed_faces,
+                        ditch.changed_plants,
                     ),
                     ReachChange::CavePortal(cave) => {
                         let receivers = match &cave.water.receipts {
-                            CaveWaterReceipts::Single { original, redirected } => {
+                            CaveWaterReceipts::Single {
+                                original,
+                                redirected,
+                            } => {
                                 format!("{:?} → {:?}", original.outlet_cell, redirected.outlet_cell)
                             }
-                            CaveWaterReceipts::Stacked { original, redirected, .. } => {
+                            CaveWaterReceipts::Stacked {
+                                original,
+                                redirected,
+                                ..
+                            } => {
                                 let outlets = |step: &super::water::StackedCaveStep| {
-                                    step.routes.iter().filter_map(|route| route.surface_cell).collect::<Vec<_>>()
+                                    step.routes
+                                        .iter()
+                                        .filter_map(|route| route.surface_cell)
+                                        .collect::<Vec<_>>()
                                 };
                                 format!("{:?} → {:?}", outlets(original), outlets(redirected))
                             }
                         };
                         eprintln!(
                             "Rainline cave revision {} staged on frame {} at Neptune tick {} ({target}), {receivers}, {} underground flow faces, {} Flora plants",
-                            edit.revision, self.frames, cave.water.tick,
-                            cave.water.changed_cave_faces, cave.changed_plants,
+                            edit.revision,
+                            self.frames,
+                            cave.water.tick,
+                            cave.water.changed_cave_faces,
+                            cave.changed_plants,
                         );
                     }
                     ReachChange::CaveSelected(cave) => eprintln!(
                         "Rainline portal selection {:?} staged in revision {} on frame {} ({target})",
-                        cave.terrain.selected_endpoint(), edit.revision, self.frames,
+                        cave.terrain.selected_endpoint(),
+                        edit.revision,
+                        self.frames,
                     ),
                     ReachChange::Reload(_) => eprintln!(
                         "Rainline project revision {} staged on frame {} ({target})",
                         edit.revision, self.frames,
                     ),
                 }
-            } else if frame.is_some() && let Some(water) = link.refreshed_water() {
-                self.graphics.publish_water(&water.mesh, &water.lips, &water.bank_film);
+            } else if frame.is_some()
+                && let Some(water) = link.refreshed_water()
+            {
+                self.graphics
+                    .publish_water(&water.mesh, &water.lips, &water.bank_film);
             }
         }
         let look = |k| self.keys.contains(&k);
@@ -3931,24 +4380,37 @@ impl Live {
         } else if let Some(drive) = &mut self.mud_drive {
             let deposit_revision = drive.deposit_revision();
             let reverse = forward < 0.0 && drive.speed_mps() <= 0.45;
-            drive.step(dt, foreplay_physics::vehicle::VehicleInput {
-                throttle: if reverse { -0.38 } else if look(KeyCode::ShiftLeft) {
-                    forward.max(0.0)
-                } else {
-                    forward.max(0.0)*0.55
+            drive.step(
+                dt,
+                foreplay_physics::vehicle::VehicleInput {
+                    throttle: if reverse {
+                        -0.38
+                    } else if look(KeyCode::ShiftLeft) {
+                        forward.max(0.0)
+                    } else {
+                        forward.max(0.0) * 0.55
+                    },
+                    brake: if reverse { 0.0 } else { (-forward).max(0.0) },
+                    steer: -sideways,
+                    ..Default::default()
                 },
-                brake: if reverse { 0.0 } else { (-forward).max(0.0) },
-                steer: -sideways,
-                ..Default::default()
-            });
+            );
             let camera = if self.mud_driver_eye {
                 super::mud_wiper::cabin(drive.pose().body)
             } else {
                 drive.view()
             };
-            self.graphics.update_mud_pose(drive.pose(), drive.wetness(), drive.tread_cake_m(), drive.contact_shadows(), drive.wiper_angle());
-            self.graphics.set_mud_motion(&drive.spray_mesh(camera), drive.wakes());
-            self.graphics.set_mud_coating(drive.body_coating(), drive.mud_film());
+            self.graphics.update_mud_pose(
+                drive.pose(),
+                drive.wetness(),
+                drive.tread_cake_m(),
+                drive.contact_shadows(),
+                drive.wiper_angle(),
+            );
+            self.graphics
+                .set_mud_motion(&drive.spray_mesh(camera), drive.wakes());
+            self.graphics
+                .set_mud_coating(drive.body_coating(), drive.mud_film());
             if drive.deposit_revision() != deposit_revision {
                 self.graphics.set_mud_deposits(&drive.deposit_mesh());
             }
@@ -3965,10 +4427,16 @@ impl Live {
             let support = |x, z| {
                 let point = Vec2::new(x, z);
                 super::mud_trail::support_height(point)
-                    .map(|height| self.contact_play.as_ref().map_or(height, |play| {
-                        base_height(point)
-                            + play.session.trail().sample(SUPPORT_ID, point.to_array()).height_delta_m()
-                    }))
+                    .map(|height| {
+                        self.contact_play.as_ref().map_or(height, |play| {
+                            base_height(point)
+                                + play
+                                    .session
+                                    .trail()
+                                    .sample(SUPPORT_ID, point.to_array())
+                                    .height_delta_m()
+                        })
+                    })
                     .unwrap_or_else(|| walking_support(boulder, ditch, x, z, self.eye.y))
             };
             let before = support(self.eye.x, self.eye.z);
@@ -3982,26 +4450,36 @@ impl Live {
         }
         let heading = Vec3::new(self.yaw.sin(), 0., -self.yaw.cos());
         let orientation = heading * self.pitch.cos() + Vec3::Y * self.pitch.sin();
-        let first_person = View { eye: self.eye, target: self.eye + orientation, fov: self.fov };
-        let camera = self.deep_snow.as_ref().map_or(first_person, |snow| snow.render_camera(first_person));
+        let first_person = View {
+            eye: self.eye,
+            target: self.eye + orientation,
+            fov: self.fov,
+        };
+        let camera = self
+            .deep_snow
+            .as_ref()
+            .map_or(first_person, |snow| snow.render_camera(first_person));
         let precipitation_weather = self.live_precipitation_weather();
-        self.graphics.set_precipitation_weather(precipitation_weather);
+        self.graphics
+            .set_precipitation_weather(precipitation_weather);
         if let Some(frame) = frame {
             let target = frame.texture.create_view(&Default::default());
             self.submit_frame(&target, camera, time);
             self.viewport.present(&self.graphics.queue, frame);
         } else if authoring_commit {
             let texture = self.authoring_target.get_or_insert_with(|| {
-                self.graphics.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Rainline authoring commit"),
-                    size: extent(self.graphics.size.0, self.graphics.size.1, 1),
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: self.graphics.format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
+                self.graphics
+                    .device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Rainline authoring commit"),
+                        size: extent(self.graphics.size.0, self.graphics.size.1, 1),
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: self.graphics.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    })
             });
             let target = texture.create_view(&Default::default());
             self.submit_frame(&target, camera, time);
@@ -4016,9 +4494,13 @@ impl Live {
                 self.eye,
                 heading.cross(Vec3::Y),
                 time,
-                self.mud_drive.is_none() && contact_camera.is_none() && (forward != 0. || sideways != 0.),
+                self.mud_drive.is_none()
+                    && contact_camera.is_none()
+                    && (forward != 0. || sideways != 0.),
                 self.graphics.fall_acoustics,
-                self.mud_drive.as_ref().map(|drive| (drive, self.mud_driver_eye, dt)),
+                self.mud_drive
+                    .as_ref()
+                    .map(|drive| (drive, self.mud_driver_eye, dt)),
             );
         }
         self.window.request_redraw();
@@ -4176,8 +4658,8 @@ impl App {
             live.pitch = state.view_pitch_rad;
             live.fov = state.view_fov_deg;
         } else if let Some(eye) = live.foot_review.as_ref().and_then(FootReview::initial_eye) {
-            let forward = super::foot_surface::support_at(eye.xz())
-                .map_or(Vec2::Y, |zone| zone.forward);
+            let forward =
+                super::foot_surface::support_at(eye.xz()).map_or(Vec2::Y, |zone| zone.forward);
             live.set_view(View {
                 eye,
                 target: eye + Vec3::new(forward.x, 0.0, forward.y),
@@ -4230,18 +4712,16 @@ impl ApplicationHandler for App {
         };
         match event {
             WindowEvent::CloseRequested => self.save_and_exit(event_loop),
-            WindowEvent::RedrawRequested => {
-                match live.draw() {
-                    Ok(quit) if quit || self.frame_limit.is_some_and(|limit| live.frames >= limit) => {
-                        self.save_and_exit(event_loop);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        self.error = Some(error);
-                        event_loop.exit();
-                    }
+            WindowEvent::RedrawRequested => match live.draw() {
+                Ok(quit) if quit || self.frame_limit.is_some_and(|limit| live.frames >= limit) => {
+                    self.save_and_exit(event_loop);
                 }
-            }
+                Ok(_) => {}
+                Err(error) => {
+                    self.error = Some(error);
+                    event_loop.exit();
+                }
+            },
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 live.authoring_target = None;
                 live.viewport
@@ -4286,9 +4766,17 @@ impl ApplicationHandler for App {
                         if !event.repeat {
                             if matches!(
                                 code,
-                                KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 |
-                                KeyCode::Digit5 | KeyCode::Digit6 | KeyCode::Digit7 | KeyCode::Digit8 |
-                                KeyCode::Digit9 | KeyCode::Digit0 | KeyCode::KeyM
+                                KeyCode::Digit1
+                                    | KeyCode::Digit2
+                                    | KeyCode::Digit3
+                                    | KeyCode::Digit4
+                                    | KeyCode::Digit5
+                                    | KeyCode::Digit6
+                                    | KeyCode::Digit7
+                                    | KeyCode::Digit8
+                                    | KeyCode::Digit9
+                                    | KeyCode::Digit0
+                                    | KeyCode::KeyM
                             ) {
                                 live.leave_mud_drive();
                                 live.leave_601();
@@ -4312,10 +4800,18 @@ impl ApplicationHandler for App {
                                     }
                                     live.set_view(live.hornbeam_shoot);
                                 }
-                                KeyCode::Digit8 if live.authoring.is_some() => live.set_view(reach_view()),
-                                KeyCode::Digit9 if live.authoring.is_some() => live.set_view(ditch_view()),
+                                KeyCode::Digit8 if live.authoring.is_some() => {
+                                    live.set_view(reach_view())
+                                }
+                                KeyCode::Digit9 if live.authoring.is_some() => {
+                                    live.set_view(ditch_view())
+                                }
                                 KeyCode::Digit0 if live.authoring.is_some() => {
-                                    let view = live.authoring.as_ref().map(|link| cave_portal_view(&link.cave().terrain)).unwrap_or_else(cave_view);
+                                    let view = live
+                                        .authoring
+                                        .as_ref()
+                                        .map(|link| cave_portal_view(&link.cave().terrain))
+                                        .unwrap_or_else(cave_view);
                                     live.set_view(view);
                                 }
                                 KeyCode::KeyB => live.toggle_hornbeam(),
@@ -4350,7 +4846,8 @@ impl ApplicationHandler for App {
                                         _ => SnowAction::Wall,
                                     };
                                     let heading = Vec3::new(live.yaw.sin(), 0.0, -live.yaw.cos());
-                                    let direction = heading * live.pitch.cos() + Vec3::Y * live.pitch.sin();
+                                    let direction =
+                                        heading * live.pitch.cos() + Vec3::Y * live.pitch.sin();
                                     if let Some(snow) = &mut live.deep_snow {
                                         snow.snow_action(action, live.eye, direction);
                                     }
@@ -4366,7 +4863,9 @@ impl ApplicationHandler for App {
                                     }
                                 }
                                 KeyCode::KeyT => live.toggle_601(),
-                                KeyCode::F6 if live.contact_play.is_some() => live.visit_foot_trails(),
+                                KeyCode::F6 if live.contact_play.is_some() => {
+                                    live.visit_foot_trails()
+                                }
                                 KeyCode::F7 | KeyCode::F9 => {
                                     if let Some(play) = &mut live.contact_play
                                         && let Some(season) = &play.session.season
@@ -4381,7 +4880,11 @@ impl ApplicationHandler for App {
                                     }
                                 }
                                 KeyCode::F8 => {
-                                    if let Some(season) = live.contact_play.as_mut().and_then(|play| play.session.season.as_mut()) {
+                                    if let Some(season) = live
+                                        .contact_play
+                                        .as_mut()
+                                        .and_then(|play| play.session.season.as_mut())
+                                    {
                                         season.toggle_automatic();
                                         live.update_drive_title();
                                     }
@@ -4419,7 +4922,9 @@ impl ApplicationHandler for App {
                                                 range.label(),
                                             ));
                                         } else {
-                                            eprintln!("Release the throttle and stop to shift the K10 range");
+                                            eprintln!(
+                                                "Release the throttle and stop to shift the K10 range"
+                                            );
                                         }
                                     }
                                 }
@@ -4472,7 +4977,15 @@ pub(super) fn windowed_foot_review(
     directory: &Path,
     review: FootReview,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    start_window(world, true, None, Some(directory), None, Some(review), false)
+    start_window(
+        world,
+        true,
+        None,
+        Some(directory),
+        None,
+        Some(review),
+        false,
+    )
 }
 
 pub(super) fn windowed_deep_snow(

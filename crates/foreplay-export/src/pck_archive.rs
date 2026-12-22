@@ -136,10 +136,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 }
 
 #[inline]
-fn finish_digest_tail<const BE_LEN: bool>(
-    input: &[u8],
-    mut compress_block: impl FnMut(&[u8]),
-) {
+fn finish_digest_tail<const BE_LEN: bool>(input: &[u8], mut compress_block: impl FnMut(&[u8])) {
     let mut chunks = input.chunks_exact(64);
     for chunk in &mut chunks {
         compress_block(chunk);
@@ -172,15 +169,69 @@ pub fn md5_digest(input: &[u8]) -> [u8; 16] {
         15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
     const K: [u32; 64] = [
-        0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee, 0xf57c_0faf, 0x4787_c62a, 0xa830_4613,
-        0xfd46_9501, 0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be, 0x6b90_1122, 0xfd98_7193,
-        0xa679_438e, 0x49b4_0821, 0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa, 0xd62f_105d,
-        0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8, 0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed,
-        0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a, 0xfffa_3942, 0x8771_f681, 0x6d9d_6122,
-        0xfde5_380c, 0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70, 0x289b_7ec6, 0xeaa1_27fa,
-        0xd4ef_3085, 0x0488_1d05, 0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665, 0xf429_2244,
-        0x432a_ff97, 0xab94_23a7, 0xfc93_a039, 0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
-        0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1, 0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb,
+        0xd76a_a478,
+        0xe8c7_b756,
+        0x2420_70db,
+        0xc1bd_ceee,
+        0xf57c_0faf,
+        0x4787_c62a,
+        0xa830_4613,
+        0xfd46_9501,
+        0x6980_98d8,
+        0x8b44_f7af,
+        0xffff_5bb1,
+        0x895c_d7be,
+        0x6b90_1122,
+        0xfd98_7193,
+        0xa679_438e,
+        0x49b4_0821,
+        0xf61e_2562,
+        0xc040_b340,
+        0x265e_5a51,
+        0xe9b6_c7aa,
+        0xd62f_105d,
+        0x0244_1453,
+        0xd8a1_e681,
+        0xe7d3_fbc8,
+        0x21e1_cde6,
+        0xc337_07d6,
+        0xf4d5_0d87,
+        0x455a_14ed,
+        0xa9e3_e905,
+        0xfcef_a3f8,
+        0x676f_02d9,
+        0x8d2a_4c8a,
+        0xfffa_3942,
+        0x8771_f681,
+        0x6d9d_6122,
+        0xfde5_380c,
+        0xa4be_ea44,
+        0x4bde_cfa9,
+        0xf6bb_4b60,
+        0xbebf_bc70,
+        0x289b_7ec6,
+        0xeaa1_27fa,
+        0xd4ef_3085,
+        0x0488_1d05,
+        0xd9d4_d039,
+        0xe6db_99e5,
+        0x1fa2_7cf8,
+        0xc4ac_5665,
+        0xf429_2244,
+        0x432a_ff97,
+        0xab94_23a7,
+        0xfc93_a039,
+        0x655b_59c3,
+        0x8f0c_cc92,
+        0xffef_f47d,
+        0x8584_5dd1,
+        0x6fa8_7e4f,
+        0xfe2c_e6e0,
+        0xa301_4314,
+        0x4e08_11a1,
+        0xf753_7e82,
+        0xbd3a_f235,
+        0x2ad7_d2bb,
         0xeb86_d391,
     ];
 
@@ -207,10 +258,7 @@ pub fn md5_digest(input: &[u8]) -> [u8; 16] {
                 32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | (!d)), (7 * i) % 16),
             };
-            let f = f
-                .wrapping_add(a)
-                .wrapping_add(K[i])
-                .wrapping_add(m[g]);
+            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
             a = d;
             d = c;
             c = b;
@@ -235,15 +283,69 @@ pub fn md5_digest(input: &[u8]) -> [u8; 16] {
 #[must_use]
 pub fn sha256_digest(input: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
-        0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
-        0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
-        0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
-        0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
-        0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
-        0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-        0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
-        0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-        0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
         0xc671_78f2,
     ];
 
@@ -487,11 +589,7 @@ impl PckPacker {
         let align = self.options.alignment.max(1);
         let align_up = |val: u64| -> u64 {
             let rem = val % align;
-            if rem == 0 {
-                val
-            } else {
-                val + (align - rem)
-            }
+            if rem == 0 { val } else { val + (align - rem) }
         };
 
         let mut flags = 0u32;
@@ -641,8 +739,9 @@ impl PckPacker {
         trailer_magic: EmbeddedTrailerMagic,
     ) -> Result<Vec<u8>, PckError> {
         let pck_bytes = self.flush_to_bytes()?;
-        let mut combined =
-            Vec::with_capacity(executable_bytes.len() + pck_bytes.len() + PCK_EMBEDDED_TRAILER_SIZE);
+        let mut combined = Vec::with_capacity(
+            executable_bytes.len() + pck_bytes.len() + PCK_EMBEDDED_TRAILER_SIZE,
+        );
         combined.extend_from_slice(executable_bytes);
         combined.extend_from_slice(&pck_bytes);
         combined.extend_from_slice(&(pck_bytes.len() as u64).to_le_bytes());
@@ -1233,7 +1332,11 @@ impl ConfigVariant {
             Self::StringName(s) => format!("&\"{}\"", escape_godot_string(s)),
             Self::NodePath(s) => format!("NodePath(\"{}\")", escape_godot_string(s)),
             Self::Vector2(x, y) => {
-                format!("Vector2({}, {})", format_godot_f32(*x), format_godot_f32(*y))
+                format!(
+                    "Vector2({}, {})",
+                    format_godot_f32(*x),
+                    format_godot_f32(*y)
+                )
             }
             Self::Vector2i(x, y) => format!("Vector2i({x}, {y})"),
             Self::Vector3(x, y, z) => format!(
@@ -1441,7 +1544,10 @@ impl GodotConfigFile {
                     });
                 }
                 let sec_name = header[1..header.len() - 1].trim();
-                let sec_unquoted = if sec_name.starts_with('"') && sec_name.ends_with('"') && sec_name.len() >= 2 {
+                let sec_unquoted = if sec_name.starts_with('"')
+                    && sec_name.ends_with('"')
+                    && sec_name.len() >= 2
+                {
                     unescape_godot_string(&sec_name[1..sec_name.len() - 1], line_no)?
                 } else {
                     sec_name.to_string()
@@ -1453,10 +1559,11 @@ impl GodotConfigFile {
             }
 
             // Key = Value (supports multi-line brackets/braces/parens/strings)
-            let eq_pos = find_key_value_equals(trimmed).ok_or_else(|| ConfigFileError::ParseError {
-                line: line_no,
-                message: format!("expected 'key=value' assignment, got '{trimmed}'"),
-            })?;
+            let eq_pos =
+                find_key_value_equals(trimmed).ok_or_else(|| ConfigFileError::ParseError {
+                    line: line_no,
+                    message: format!("expected 'key=value' assignment, got '{trimmed}'"),
+                })?;
             let raw_key = trimmed[..eq_pos].trim();
             let key = if raw_key.starts_with('"') && raw_key.ends_with('"') && raw_key.len() >= 2 {
                 unescape_godot_string(&raw_key[1..raw_key.len() - 1], line_no)?
@@ -1613,7 +1720,10 @@ impl ExportPresetRecord {
             Some(ConfigVariant::String(s)) => s.clone(),
             _ => String::new(),
         };
-        let runnable = matches!(cfg.get_value(&sec, "runnable"), Some(ConfigVariant::Bool(true)));
+        let runnable = matches!(
+            cfg.get_value(&sec, "runnable"),
+            Some(ConfigVariant::Bool(true))
+        );
         let custom_features = match cfg.get_value(&sec, "custom_features") {
             Some(ConfigVariant::PackedStringArray(v)) => v.clone(),
             _ => Vec::new(),
@@ -1750,16 +1860,16 @@ fn unescape_godot_string(raw: &str, line: usize) -> Result<String, ConfigFileErr
                             hex.push(h);
                         }
                     }
-                    let code = u32::from_str_radix(&hex, 16).map_err(|_| {
-                        ConfigFileError::ParseError {
+                    let code =
+                        u32::from_str_radix(&hex, 16).map_err(|_| ConfigFileError::ParseError {
                             line,
                             message: format!("invalid \\u escape '\\u{hex}'"),
-                        }
-                    })?;
-                    let decoded = char::from_u32(code).ok_or_else(|| ConfigFileError::ParseError {
-                        line,
-                        message: format!("invalid unicode scalar U+{code:04X}"),
-                    })?;
+                        })?;
+                    let decoded =
+                        char::from_u32(code).ok_or_else(|| ConfigFileError::ParseError {
+                            line,
+                            message: format!("invalid unicode scalar U+{code:04X}"),
+                        })?;
                     out.push(decoded);
                 }
                 Some(other) => out.push(other),
@@ -1983,7 +2093,9 @@ impl<'a> VariantParser<'a> {
 
     fn parse_value(&mut self) -> Result<ConfigVariant, ConfigFileError> {
         self.skip_ws();
-        let ch = self.peek().ok_or_else(|| self.err("unexpected end of value"))?;
+        let ch = self
+            .peek()
+            .ok_or_else(|| self.err("unexpected end of value"))?;
         match ch {
             '"' => Ok(ConfigVariant::String(self.parse_quoted_string()?)),
             '&' => {
@@ -2086,7 +2198,9 @@ impl<'a> VariantParser<'a> {
                                 b: a[2],
                                 a: a[3],
                             }),
-                            other => Err(self.err(format!("Color expects 3 or 4 args, got {other}"))),
+                            other => {
+                                Err(self.err(format!("Color expects 3 or 4 args, got {other}")))
+                            }
                         }
                     }
                     "NodePath" => {
@@ -2140,9 +2254,18 @@ mod tests {
     #[test]
     fn md5_and_sha256_match_rfc1321_and_nist_test_vectors() {
         // RFC 1321 MD5 test vectors
-        assert_eq!(hex_encode(&md5_digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(hex_encode(&md5_digest(b"a")), "0cc175b9c0f1b6a831c399e269772661");
-        assert_eq!(hex_encode(&md5_digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            hex_encode(&md5_digest(b"")),
+            "d41d8cd98f00b204e9800998ecf8427e"
+        );
+        assert_eq!(
+            hex_encode(&md5_digest(b"a")),
+            "0cc175b9c0f1b6a831c399e269772661"
+        );
+        assert_eq!(
+            hex_encode(&md5_digest(b"abc")),
+            "900150983cd24fb0d6963f7d28e17f72"
+        );
         assert_eq!(
             hex_encode(&md5_digest(b"message digest")),
             "f96b697d7cb7938d525a2f31aaf161d0"
@@ -2189,13 +2312,20 @@ mod tests {
 
             let bytes_a = packer.flush_to_bytes().unwrap();
             let bytes_b = packer.flush_to_bytes().unwrap();
-            assert_eq!(bytes_a, bytes_b, "reproducible builds must be byte-identical");
+            assert_eq!(
+                bytes_a, bytes_b,
+                "reproducible builds must be byte-identical"
+            );
             assert_eq!(&bytes_a[0..4], GDPC_MAGIC);
 
             let archive = PckArchive::from_bytes(bytes_a.clone(), 0).unwrap();
             assert_eq!(archive.header.format_version, version);
             assert_eq!(archive.header.engine_version, [4, 5, 1]);
-            assert_eq!(archive.header.file_base % 64, 0, "file_base must respect 64B alignment");
+            assert_eq!(
+                archive.header.file_base % 64,
+                0,
+                "file_base must respect 64B alignment"
+            );
             assert_eq!(archive.verify_all_entries().unwrap(), 3);
             assert_eq!(
                 archive.read_file("scenes/main.tscn").unwrap(),
@@ -2217,13 +2347,18 @@ mod tests {
             tampered[byte_pos] ^= 0xFF;
             let tampered_arch = PckArchive::from_bytes(tampered, 0).unwrap();
             let err = tampered_arch.read_file("scenes/main.tscn").unwrap_err();
-            assert!(matches!(err, PckError::Md5Mismatch { .. }), "expected Md5Mismatch, got {err:?}");
+            assert!(
+                matches!(err, PckError::Md5Mismatch { .. }),
+                "expected Md5Mismatch, got {err:?}"
+            );
         }
     }
 
     #[test]
     fn self_contained_embedded_executable_pack_and_gdpc_footer_detection() {
-        let fake_elf = vec![0x7F, b'E', b'L', b'F', 0x02, 0x01, 0x01, 0x00, 0xAA, 0xBB, 0xCC, 0xDD];
+        let fake_elf = vec![
+            0x7F, b'E', b'L', b'F', 0x02, 0x01, 0x01, 0x00, 0xAA, 0xBB, 0xCC, 0xDD,
+        ];
         let mut packer = PckPacker::new(PckPackOptions {
             format_version: PckFormatVersion::V3,
             ..Default::default()
@@ -2238,10 +2373,16 @@ mod tests {
                 detect_embedded_pck_trailer(&embedded).expect("trailer detected");
             assert_eq!(start, fake_elf.len() as u64);
             assert_eq!(detected_magic, footer);
-            assert_eq!(start + size + PCK_EMBEDDED_TRAILER_SIZE as u64, embedded.len() as u64);
+            assert_eq!(
+                start + size + PCK_EMBEDDED_TRAILER_SIZE as u64,
+                embedded.len() as u64
+            );
 
             let archive = PckArchive::from_bytes(embedded, 0).unwrap();
-            assert_eq!(archive.read_file("project.godot").unwrap(), b"config_version=5\n");
+            assert_eq!(
+                archive.read_file("project.godot").unwrap(),
+                b"config_version=5\n"
+            );
         }
     }
 
@@ -2267,7 +2408,8 @@ mod tests {
             .unwrap();
         dlc.add_file_bytes("res://dlc/island.tscn", b"dlc_island".to_vec())
             .unwrap();
-        dlc.add_removal_tombstone("res://data/obsolete.bin").unwrap();
+        dlc.add_removal_tombstone("res://data/obsolete.bin")
+            .unwrap();
         dlc.add_sparse_directory("res://dlc/screenshots").unwrap();
         let dlc_bytes = dlc.flush_to_bytes().unwrap();
 
@@ -2302,8 +2444,14 @@ mod tests {
         assert_eq!(s2.files_added, 1);
 
         // Verify resolution
-        assert_eq!(vfs.read_file("res://data/config.cfg").unwrap(), b"version=2_dlc");
-        assert_eq!(vfs.entry_source_pack("data/config.cfg"), Some("dlc_patch.pck"));
+        assert_eq!(
+            vfs.read_file("res://data/config.cfg").unwrap(),
+            b"version=2_dlc"
+        );
+        assert_eq!(
+            vfs.entry_source_pack("data/config.cfg"),
+            Some("dlc_patch.pck")
+        );
         assert!(!vfs.file_exists("res://data/obsolete.bin"));
         assert_eq!(vfs.read_file("data/shared.txt").unwrap(), b"base_shared");
         assert_eq!(vfs.read_file("mods/extra.txt").unwrap(), b"mod_extra");
@@ -2409,10 +2557,7 @@ meta/tags={
             "codesign/entitlements/allow_jit".to_string(),
             ConfigVariant::Bool(true),
         );
-        opts.insert(
-            "texture_format/bptc".to_string(),
-            ConfigVariant::Bool(true),
-        );
+        opts.insert("texture_format/bptc".to_string(), ConfigVariant::Bool(true));
         let preset = ExportPresetRecord {
             index: 0,
             name: "macOS".into(),

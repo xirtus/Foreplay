@@ -22,9 +22,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
 use bevy_ecs::prelude::{Component, Entity, Query, Res, ResMut, Resource, Schedule, World};
-use foreplay_abilities::{
-    AbilitySystemComponent, EffectContext, GameplayEffect, ModifierOp,
-};
+use foreplay_abilities::{AbilitySystemComponent, EffectContext, GameplayEffect, ModifierOp};
 use foreplay_rpg::inventory::EquipSlot;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -71,14 +69,20 @@ macro_rules! define_progression_id {
 }
 
 define_progression_id!(AbilitySpecId, "Interned ability specification identifier.");
-define_progression_id!(AbilityResourceId, "Interned ability resource pool identifier.");
+define_progression_id!(
+    AbilityResourceId,
+    "Interned ability resource pool identifier."
+);
 define_progression_id!(UnlockId, "Interned unlock registry entry identifier.");
 define_progression_id!(SkillTreeId, "Interned skill tree identifier.");
 define_progression_id!(SkillNodeId, "Interned skill tree node identifier.");
 define_progression_id!(SkillId, "Interned character skill level identifier.");
 define_progression_id!(FactionId, "Interned faction reputation identifier.");
 define_progression_id!(ClassId, "Interned character class identifier.");
-define_progression_id!(CharacterSlotId, "Interned character roster slot identifier.");
+define_progression_id!(
+    CharacterSlotId,
+    "Interned character roster slot identifier."
+);
 
 /// Canonical `source_id` namespace tag for skill-tree-granted `StatModifier`s.
 const SKILL_TREE_SOURCE_NAMESPACE: u64 = 0x534B_4C00_0000_0000;
@@ -90,7 +94,9 @@ const SOURCE_NAMESPACE_MASK: u64 = 0xFF00_0000_0000_0000;
 /// Computes the deterministic [`StatModifier::source_id`] for a `(SkillTreeId, SkillNodeId)` pair.
 #[must_use]
 pub const fn skill_node_source_id(tree: SkillTreeId, node: SkillNodeId) -> u64 {
-    SKILL_TREE_SOURCE_NAMESPACE | ((tree.0 as u64 & 0x00FF_FFFF) << 24) | (node.0 as u64 & 0x00FF_FFFF)
+    SKILL_TREE_SOURCE_NAMESPACE
+        | ((tree.0 as u64 & 0x00FF_FFFF) << 24)
+        | (node.0 as u64 & 0x00FF_FFFF)
 }
 
 /// Returns `true` if `source_id` belongs to the skill tree modifier namespace.
@@ -262,11 +268,20 @@ pub enum ProgressionError {
     #[error("unknown skill tree {0:?}")]
     UnknownSkillTree(SkillTreeId),
     #[error("unknown skill node {node:?} in tree {tree:?}")]
-    UnknownSkillNode { tree: SkillTreeId, node: SkillNodeId },
+    UnknownSkillNode {
+        tree: SkillTreeId,
+        node: SkillNodeId,
+    },
     #[error("duplicate skill node {node:?} in tree {tree:?}")]
-    DuplicateSkillNode { tree: SkillTreeId, node: SkillNodeId },
+    DuplicateSkillNode {
+        tree: SkillTreeId,
+        node: SkillNodeId,
+    },
     #[error("skill node {node:?} in tree {tree:?} has invalid max_rank 0")]
-    InvalidNodeMaxRank { tree: SkillTreeId, node: SkillNodeId },
+    InvalidNodeMaxRank {
+        tree: SkillTreeId,
+        node: SkillNodeId,
+    },
     #[error("skill node {node:?} in tree {tree:?} references missing node {referenced:?}")]
     MissingNodeReference {
         tree: SkillTreeId,
@@ -274,9 +289,15 @@ pub enum ProgressionError {
         referenced: SkillNodeId,
     },
     #[error("skill node {node:?} in tree {tree:?} cannot be mutually exclusive with itself")]
-    SelfMutualExclusion { tree: SkillTreeId, node: SkillNodeId },
+    SelfMutualExclusion {
+        tree: SkillTreeId,
+        node: SkillNodeId,
+    },
     #[error("cycle detected in skill tree {tree:?} involving node {node:?}")]
-    SkillTreeCycle { tree: SkillTreeId, node: SkillNodeId },
+    SkillTreeCycle {
+        tree: SkillTreeId,
+        node: SkillNodeId,
+    },
     #[error("skill node {node:?} in tree {tree:?} is already at max rank {max_rank}")]
     MaxRankReached {
         tree: SkillTreeId,
@@ -289,7 +310,9 @@ pub enum ProgressionError {
         node: SkillNodeId,
         prerequisite: SkillNodeId,
     },
-    #[error("skill node {node:?} in tree {tree:?} is mutually exclusive with invested node {conflict:?}")]
+    #[error(
+        "skill node {node:?} in tree {tree:?} is mutually exclusive with invested node {conflict:?}"
+    )]
     MutuallyExclusiveActive {
         tree: SkillTreeId,
         node: SkillNodeId,
@@ -386,13 +409,7 @@ impl AbilityResourcePool {
     }
 
     /// Defines or replaces a resource slot, clamping `current` into `[0.0, max]`.
-    pub fn set_slot(
-        &mut self,
-        id: AbilityResourceId,
-        current: f64,
-        max: f64,
-        regen_per_sec: f64,
-    ) {
+    pub fn set_slot(&mut self, id: AbilityResourceId, current: f64, max: f64, regen_per_sec: f64) {
         let clamped_max = max.max(0.0);
         self.slots.insert(
             id,
@@ -433,11 +450,7 @@ impl AbilityResourcePool {
     }
 
     /// Consumes `amount`, returning [`ProgressionError::InsufficientResource`] if lacking.
-    pub fn consume(
-        &mut self,
-        id: AbilityResourceId,
-        amount: f64,
-    ) -> Result<f64, ProgressionError> {
+    pub fn consume(&mut self, id: AbilityResourceId, amount: f64) -> Result<f64, ProgressionError> {
         let slot = self
             .slots
             .get_mut(&id)
@@ -486,10 +499,7 @@ pub enum AbilityEffectPayload {
         source_id: u64,
     },
     /// Direct vital meter delta applied to `SurvivalMeters`.
-    MeterDelta {
-        meter: MeterId,
-        delta: f64,
-    },
+    MeterDelta { meter: MeterId, delta: f64 },
     /// Direct resource pool delta applied to `AbilityResourcePool`.
     ResourceDelta {
         resource: AbilityResourceId,
@@ -1358,25 +1368,16 @@ impl UnlockPredicate {
             Self::Always => true,
             Self::All(preds) => preds.iter().all(|p| p.evaluate(state, ctx)),
             Self::Any(preds) => preds.iter().any(|p| p.evaluate(state, ctx)),
-            Self::MinLevel { skill, level } => ctx
-                .skill_levels
-                .get(skill)
-                .copied()
-                .unwrap_or(0)
-                >= *level,
+            Self::MinLevel { skill, level } => {
+                ctx.skill_levels.get(skill).copied().unwrap_or(0) >= *level
+            }
             Self::HasUnlock(id) => state.is_unlocked(*id),
-            Self::HasNode { tree, node } => ctx
-                .node_ranks
-                .get(&(*tree, *node))
-                .copied()
-                .unwrap_or(0)
-                >= 1,
-            Self::MinReputation { faction, score } => ctx
-                .faction_reputations
-                .get(faction)
-                .copied()
-                .unwrap_or(0)
-                >= *score,
+            Self::HasNode { tree, node } => {
+                ctx.node_ranks.get(&(*tree, *node)).copied().unwrap_or(0) >= 1
+            }
+            Self::MinReputation { faction, score } => {
+                ctx.faction_reputations.get(faction).copied().unwrap_or(0) >= *score
+            }
         }
     }
 }
@@ -1732,8 +1733,7 @@ impl SkillTreeDef {
         }
 
         // 3-color DFS over prerequisite edges to detect any cycle in deterministic node order.
-        let mut color: BTreeMap<SkillNodeId, u8> =
-            by_id.keys().map(|&id| (id, 0u8)).collect();
+        let mut color: BTreeMap<SkillNodeId, u8> = by_id.keys().map(|&id| (id, 0u8)).collect();
         for &node_id in by_id.keys() {
             if color.get(&node_id).copied() == Some(0) {
                 dfs_check_cycle(self.id, node_id, &by_id, &mut color)?;
@@ -1956,7 +1956,9 @@ impl SkillTreeProgress {
         self.node_ranks.clear();
 
         if let Some(stack) = stats {
-            stack.modifiers.retain(|m| !is_skill_tree_source_id(m.source_id));
+            stack
+                .modifiers
+                .retain(|m| !is_skill_tree_source_id(m.source_id));
         }
 
         if let Some(caster) = abilities {
@@ -2778,7 +2780,12 @@ pub fn process_progression_commands_system(
         let found_entity = index
             .get(target_id)
             .filter(|&e| query.contains(e))
-            .or_else(|| query.iter().find(|(_, id, ..)| **id == target_id).map(|(e, ..)| e));
+            .or_else(|| {
+                query
+                    .iter()
+                    .find(|(_, id, ..)| **id == target_id)
+                    .map(|(e, ..)| e)
+            });
 
         let Some(entity) = found_entity else {
             outcomes.push(SimOutcome::CommandRejected {
@@ -2952,15 +2959,17 @@ pub fn compute_progression_digest(world: &mut World) -> u64 {
     let mut q = world.query::<ProgressionDigestQueryItem<'_>>();
     let mut rows: Vec<ProgressionDigestRow> = q
         .iter(world)
-        .map(|(id, caster, pool, unlock, skill, class, prev)| ProgressionDigestRow {
-            id: *id,
-            caster: caster.cloned(),
-            pool: pool.cloned(),
-            unlock: unlock.cloned(),
-            skill: skill.cloned(),
-            class: class.cloned(),
-            preview: prev.cloned(),
-        })
+        .map(
+            |(id, caster, pool, unlock, skill, class, prev)| ProgressionDigestRow {
+                id: *id,
+                caster: caster.cloned(),
+                pool: pool.cloned(),
+                unlock: unlock.cloned(),
+                skill: skill.cloned(),
+                class: class.cloned(),
+                preview: prev.cloned(),
+            },
+        )
         .collect();
     rows.sort_by_key(|row| row.id);
 
@@ -3145,7 +3154,14 @@ mod tests {
                 outcomes: &mut outcomes,
             };
             assert_eq!(
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues),
+                try_cast_ability(
+                    &catalog,
+                    &mut caster,
+                    ability_id,
+                    None,
+                    &mut targets,
+                    &mut cues
+                ),
                 Err(ProgressionError::AbilityNotGranted(ability_id))
             );
         }
@@ -3164,7 +3180,14 @@ mod tests {
                 outcomes: &mut outcomes,
             };
             assert_eq!(
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues),
+                try_cast_ability(
+                    &catalog,
+                    &mut caster,
+                    ability_id,
+                    None,
+                    &mut targets,
+                    &mut cues
+                ),
                 Err(ProgressionError::MissingRequiredTags(ability_id))
             );
         }
@@ -3184,7 +3207,14 @@ mod tests {
                 outcomes: &mut outcomes,
             };
             assert_eq!(
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues),
+                try_cast_ability(
+                    &catalog,
+                    &mut caster,
+                    ability_id,
+                    None,
+                    &mut targets,
+                    &mut cues
+                ),
                 Err(ProgressionError::BlockedByTags(ability_id))
             );
         }
@@ -3203,7 +3233,14 @@ mod tests {
                 outcomes: &mut outcomes,
             };
             assert_eq!(
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues),
+                try_cast_ability(
+                    &catalog,
+                    &mut caster,
+                    ability_id,
+                    None,
+                    &mut targets,
+                    &mut cues
+                ),
                 Err(ProgressionError::InsufficientResource {
                     resource: mana,
                     needed: 50.0,
@@ -3226,9 +3263,15 @@ mod tests {
                 asc: Some(&mut asc),
                 outcomes: &mut outcomes,
             };
-            let stage =
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues)
-                    .expect("cast should start in windup");
+            let stage = try_cast_ability(
+                &catalog,
+                &mut caster,
+                ability_id,
+                None,
+                &mut targets,
+                &mut cues,
+            )
+            .expect("cast should start in windup");
             assert_eq!(stage, AbilityCastStage::Windup);
             assert_eq!(meters.get(stamina), Some(30.0));
             assert_eq!(pool.get(mana), Some(10.0));
@@ -3247,8 +3290,14 @@ mod tests {
                 asc: Some(&mut asc),
                 outcomes: &mut outcomes,
             };
-            step_entity_abilities(&catalog, DEFAULT_SIM_HZ, &mut caster, &mut targets, &mut cues)
-                .unwrap();
+            step_entity_abilities(
+                &catalog,
+                DEFAULT_SIM_HZ,
+                &mut caster,
+                &mut targets,
+                &mut cues,
+            )
+            .unwrap();
             observed_stages.push(caster.current_stage());
         }
         assert_eq!(
@@ -3282,16 +3331,35 @@ mod tests {
                 outcomes: &mut outcomes,
             };
             assert_eq!(
-                try_cast_ability(&catalog, &mut caster, ability_id, None, &mut targets, &mut cues),
+                try_cast_ability(
+                    &catalog,
+                    &mut caster,
+                    ability_id,
+                    None,
+                    &mut targets,
+                    &mut cues
+                ),
                 Err(ProgressionError::AbilityOnCooldown(ability_id, 2))
             );
         }
 
         // Verify all 3 presentation cue kinds were emitted.
         let cue_slice = cues.as_slice();
-        assert!(cue_slice.iter().any(|c| matches!(c, AbilityCueEvent::Montage { .. })));
-        assert!(cue_slice.iter().any(|c| matches!(c, AbilityCueEvent::Vfx { .. })));
-        assert!(cue_slice.iter().any(|c| matches!(c, AbilityCueEvent::Audio { .. })));
+        assert!(
+            cue_slice
+                .iter()
+                .any(|c| matches!(c, AbilityCueEvent::Montage { .. }))
+        );
+        assert!(
+            cue_slice
+                .iter()
+                .any(|c| matches!(c, AbilityCueEvent::Vfx { .. }))
+        );
+        assert!(
+            cue_slice
+                .iter()
+                .any(|c| matches!(c, AbilityCueEvent::Audio { .. }))
+        );
     }
 
     #[test]
@@ -3515,7 +3583,10 @@ mod tests {
         state.mark_dirty();
         let second = state.evaluate_unlocks(&catalog, &ctx);
         assert_eq!(second, vec![u_level_or_rep, u_chained]);
-        assert_eq!(state.unlocked_ids(), vec![u_always, u_level_or_rep, u_chained]);
+        assert_eq!(
+            state.unlocked_ids(),
+            vec![u_always, u_level_or_rep, u_chained]
+        );
     }
 
     #[test]
@@ -3659,7 +3730,9 @@ mod tests {
             roster.create_character("   ", app1, None),
             Err(ProgressionError::EmptyCharacterName)
         );
-        let s1 = roster.create_character("Aria", app1, Some(ClassId(1))).unwrap();
+        let s1 = roster
+            .create_character("Aria", app1, Some(ClassId(1)))
+            .unwrap();
         let s2 = roster.create_character("Bram", app2, None).unwrap();
         assert_eq!(
             roster.create_character("CapExceeded", app1, None),
@@ -3765,7 +3838,10 @@ mod tests {
                 AbilitySpecId(2),
                 UnlockId(0),
             );
-            world.resource_mut::<SkillTreeCatalog>().register(tree).unwrap();
+            world
+                .resource_mut::<SkillTreeCatalog>()
+                .register(tree)
+                .unwrap();
 
             let stable = world.resource_mut::<StableIdAllocator>().alloc();
             let mut caster = AbilityCasterState::new();
@@ -3787,7 +3863,9 @@ mod tests {
                     SelectedClass::default(),
                 ))
                 .id();
-            world.resource_mut::<StableEntityIndex>().register(stable, entity);
+            world
+                .resource_mut::<StableEntityIndex>()
+                .register(stable, entity);
 
             let mut schedule = Schedule::default();
             register_progression_systems(&mut schedule);

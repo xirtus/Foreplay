@@ -261,15 +261,19 @@ fn value_from_json(value: &Value) -> Option<RuntimeLookValue> {
             {
                 return Some(RuntimeLookValue::Integer(integer));
             }
-            number.as_f64().map(|float| RuntimeLookValue::Scalar(float as f32))
+            number
+                .as_f64()
+                .map(|float| RuntimeLookValue::Scalar(float as f32))
         }
         Value::String(text) => Some(RuntimeLookValue::Text(text.clone())),
-        Value::Object(object) if is_color_object(object) => Some(RuntimeLookValue::Color(RgbaColor {
-            r: object["r"].as_f64()? as f32,
-            g: object["g"].as_f64()? as f32,
-            b: object["b"].as_f64()? as f32,
-            a: object["a"].as_f64()? as f32,
-        })),
+        Value::Object(object) if is_color_object(object) => {
+            Some(RuntimeLookValue::Color(RgbaColor {
+                r: object["r"].as_f64()? as f32,
+                g: object["g"].as_f64()? as f32,
+                b: object["b"].as_f64()? as f32,
+                a: object["a"].as_f64()? as f32,
+            }))
+        }
         _ => None,
     }
 }
@@ -446,10 +450,7 @@ impl RuntimeLookDocument {
             "skin_settings.skin",
             &surface_json,
         ));
-        let fingernail = skip_object_keys(
-            &as_value(&spec.skin_settings.skin),
-            &nail_keys[4..],
-        );
+        let fingernail = skip_object_keys(&as_value(&spec.skin_settings.skin), &nail_keys[4..]);
         let mut fingernail_layer = make_layer(
             "nails.fingernail",
             RuntimeLookFamily::Nails,
@@ -545,7 +546,12 @@ impl RuntimeLookDocument {
             let Some(value) = makeup_json.get(key) else {
                 continue;
             };
-            let mut layer = make_layer(id, RuntimeLookFamily::Makeup, &format!("makeup_settings.{key}"), value);
+            let mut layer = make_layer(
+                id,
+                RuntimeLookFamily::Makeup,
+                &format!("makeup_settings.{key}"),
+                value,
+            );
             if let Some(Value::String(label)) = value.get("type") {
                 layer.mask = Some(RuntimeLookMask {
                     kind: "makeup_type".to_string(),
@@ -559,24 +565,40 @@ impl RuntimeLookDocument {
         // --- eyes ------------------------------------------------------------
         let eyes_json = as_value(&spec.eyes_settings);
         for (side_label, side_key) in [("left", "eye_left"), ("right", "eye_right")] {
-            if let Some(layer) =
-                eye_layers(&eyes_json, side_key, side_label, RuntimeLookFamily::EyeIris, "iris")
-            {
+            if let Some(layer) = eye_layers(
+                &eyes_json,
+                side_key,
+                side_label,
+                RuntimeLookFamily::EyeIris,
+                "iris",
+            ) {
                 layers.push(layer);
             }
-            if let Some(layer) =
-                eye_layers(&eyes_json, side_key, side_label, RuntimeLookFamily::EyePupil, "pupil")
-            {
+            if let Some(layer) = eye_layers(
+                &eyes_json,
+                side_key,
+                side_label,
+                RuntimeLookFamily::EyePupil,
+                "pupil",
+            ) {
                 layers.push(layer);
             }
-            if let Some(layer) =
-                eye_layers(&eyes_json, side_key, side_label, RuntimeLookFamily::EyeCornea, "cornea")
-            {
+            if let Some(layer) = eye_layers(
+                &eyes_json,
+                side_key,
+                side_label,
+                RuntimeLookFamily::EyeCornea,
+                "cornea",
+            ) {
                 layers.push(layer);
             }
-            if let Some(layer) =
-                eye_layers(&eyes_json, side_key, side_label, RuntimeLookFamily::EyeSclera, "sclera")
-            {
+            if let Some(layer) = eye_layers(
+                &eyes_json,
+                side_key,
+                side_label,
+                RuntimeLookFamily::EyeSclera,
+                "sclera",
+            ) {
                 layers.push(layer);
             }
         }
@@ -634,7 +656,12 @@ impl RuntimeLookDocument {
                 )],
             });
         }
-        let overrides = as_value(&spec.skin_settings.texture_material_overrides.texture_overrides);
+        let overrides = as_value(
+            &spec
+                .skin_settings
+                .texture_material_overrides
+                .texture_overrides,
+        );
         let overrides_enabled = spec
             .skin_settings
             .texture_material_overrides
@@ -804,7 +831,9 @@ mod tests {
         );
         assert_eq!(
             skin.values.get("show_top_underwear"),
-            Some(&RuntimeLookValue::Bool(look.skin_settings.skin.show_top_underwear))
+            Some(&RuntimeLookValue::Bool(
+                look.skin_settings.skin.show_top_underwear
+            ))
         );
         let fingernail = document.layer("nails.fingernail").unwrap();
         assert_eq!(
@@ -836,7 +865,9 @@ mod tests {
         assert_eq!(freckles.mask.as_ref().unwrap().kind, "freckle_mask");
         assert_eq!(
             freckles.values.get("density"),
-            Some(&RuntimeLookValue::Scalar(look.skin_settings.freckles.density))
+            Some(&RuntimeLookValue::Scalar(
+                look.skin_settings.freckles.density
+            ))
         );
         let nose = document.layer("accents.nose").unwrap();
         assert_eq!(nose.mask.as_ref().unwrap().selector, "nose");
@@ -861,14 +892,28 @@ mod tests {
             iris.values.get("pattern"),
             Some(&RuntimeLookValue::Text("Iris006".to_string()))
         );
-        assert_eq!(document.layer("eye_right.sclera").unwrap().mask.as_ref().unwrap().selector, "right");
-        assert_eq!(document.layer("eyelashes").unwrap().mask.as_ref().unwrap().selector, "LongCurl");
         assert_eq!(
             document
-                .layer("teeth")
+                .layer("eye_right.sclera")
                 .unwrap()
-                .values
-                .get("teeth_color"),
+                .mask
+                .as_ref()
+                .unwrap()
+                .selector,
+            "right"
+        );
+        assert_eq!(
+            document
+                .layer("eyelashes")
+                .unwrap()
+                .mask
+                .as_ref()
+                .unwrap()
+                .selector,
+            "LongCurl"
+        );
+        assert_eq!(
+            document.layer("teeth").unwrap().values.get("teeth_color"),
             Some(&RuntimeLookValue::Color(
                 look.head_model_settings.teeth.teeth_color
             ))
@@ -880,14 +925,20 @@ mod tests {
             .iter()
             .find(|role| role.id == "face.albedo")
             .unwrap();
-        assert_eq!(face_albedo.kind, RuntimeLookTextureRoleKind::RequestedResolution);
+        assert_eq!(
+            face_albedo.kind,
+            RuntimeLookTextureRoleKind::RequestedResolution
+        );
         assert_eq!(face_albedo.value.as_deref(), Some("Res4k"));
         let chest_normal = document
             .texture_roles
             .iter()
             .find(|role| role.id == "body.override.Chest_Normal")
             .unwrap();
-        assert_eq!(chest_normal.kind, RuntimeLookTextureRoleKind::ExplicitOverride);
+        assert_eq!(
+            chest_normal.kind,
+            RuntimeLookTextureRoleKind::ExplicitOverride
+        );
         assert_eq!(
             chest_normal.value.as_deref(),
             Some("/Game/Tina/Tex/Body/2.2")
@@ -898,7 +949,10 @@ mod tests {
             .iter()
             .find(|role| role.id == "face.override.Basecolor")
             .unwrap();
-        assert_eq!(head_override.value.as_deref(), Some("/Game/Tina/Tex/head/Head.Head"));
+        assert_eq!(
+            head_override.value.as_deref(),
+            Some("/Game/Tina/Tex/head/Head.Head")
+        );
 
         // active report: representative fields from every required family
         for path in [
@@ -933,7 +987,10 @@ mod tests {
         assert_eq!(document.coverage.active_fields, active.len());
         assert_eq!(document.coverage.inactive_fields, inactive.len());
         assert_eq!(document.coverage.layers, document.layers.len());
-        assert_eq!(document.coverage.texture_roles, document.texture_roles.len());
+        assert_eq!(
+            document.coverage.texture_roles,
+            document.texture_roles.len()
+        );
         assert!(active.len() > 150, "only {} active fields", active.len());
 
         // unavailable families are explicit, never defaulted
@@ -979,7 +1036,10 @@ mod tests {
         // The old shortcut still leaves everything but freckle density at
         // defaults; the production runtime document carries the full set.
         let legacy = look.to_skin_complexion_params();
-        assert!((legacy.freckle_density - look.skin_settings.freckles.density.clamp(0.0, 1.0)).abs() < 1e-7);
+        assert!(
+            (legacy.freckle_density - look.skin_settings.freckles.density.clamp(0.0, 1.0)).abs()
+                < 1e-7
+        );
         assert_eq!(legacy.melanin, 0.25);
         assert!(document.is_active("skin_settings.skin.roughness"));
         assert!(document.is_active("makeup_settings.lips.opacity"));
@@ -993,8 +1053,14 @@ mod tests {
         };
         let document = look.to_runtime_look();
         let params = document.preview_params();
-        assert_eq!(params.skin_roughness, Some(look.skin_settings.skin.roughness));
-        assert_eq!(params.freckle_density, Some(look.skin_settings.freckles.density));
+        assert_eq!(
+            params.skin_roughness,
+            Some(look.skin_settings.skin.roughness)
+        );
+        assert_eq!(
+            params.freckle_density,
+            Some(look.skin_settings.freckles.density)
+        );
         let accents = &look.skin_settings.accents;
         let mean = (accents.scalp.redness
             + accents.forehead.redness
@@ -1027,21 +1093,46 @@ mod tests {
         assert_eq!(summary.applied.len(), 4);
         assert_eq!(summary.active_fields, 158);
         assert_eq!(summary.unsupported_source_fields.len(), 146);
-        assert_eq!(
-            summary.unsupported_by_family.values().sum::<usize>(),
-            146
+        assert_eq!(summary.unsupported_by_family.values().sum::<usize>(), 146);
+        assert!(
+            summary
+                .applied_source_fields
+                .iter()
+                .any(|field| field == "skin_settings.skin.roughness")
         );
-        assert!(summary.applied_source_fields.iter().any(|field| field == "skin_settings.skin.roughness"));
-        assert!(summary.applied_source_fields.iter().any(|field| field == "skin_settings.freckles.density"));
-        assert!(summary.applied_source_fields.iter().any(|field| field == "makeup_settings.foundation.color"));
-        assert!(summary.applied_source_fields.iter().filter(|field| field.ends_with(".redness")).count() == 8);
-        assert!(!summary.unsupported_source_fields.contains(&"skin_settings.skin.roughness".to_string()));
+        assert!(
+            summary
+                .applied_source_fields
+                .iter()
+                .any(|field| field == "skin_settings.freckles.density")
+        );
+        assert!(
+            summary
+                .applied_source_fields
+                .iter()
+                .any(|field| field == "makeup_settings.foundation.color")
+        );
+        assert!(
+            summary
+                .applied_source_fields
+                .iter()
+                .filter(|field| field.ends_with(".redness"))
+                .count()
+                == 8
+        );
+        assert!(
+            !summary
+                .unsupported_source_fields
+                .contains(&"skin_settings.skin.roughness".to_string())
+        );
         assert_eq!(summary.unavailable_groups, ["tears", "wetness"]);
         assert!(summary.summary_line().contains("applied 4/158"));
         assert!(summary.unsupported_by_family.contains_key("texture_roles"));
-        eprintln!("RUNTIME_LOOK_PREVIEW_SUMMARY {:?}", summary.unsupported_by_family);
+        eprintln!(
+            "RUNTIME_LOOK_PREVIEW_SUMMARY {:?}",
+            summary.unsupported_by_family
+        );
     }
-
 }
 
 /// Preview-applicable subset derived from active [`RuntimeLookDocument`] layers.
@@ -1088,7 +1179,12 @@ impl RuntimeLookPreviewParams {
             .layers
             .iter()
             .filter(|layer| layer.family == RuntimeLookFamily::Accents)
-            .filter_map(|layer| layer.values.get("redness").and_then(RuntimeLookValue::as_f32))
+            .filter_map(|layer| {
+                layer
+                    .values
+                    .get("redness")
+                    .and_then(RuntimeLookValue::as_f32)
+            })
             .collect();
         let accent_redness_mean = if accent_redness.is_empty() {
             None
@@ -1185,8 +1281,7 @@ impl RuntimeLookDocument {
         if params.skin_roughness.is_some() {
             applied_sources.insert("skin_settings.skin.roughness".to_string());
             applied.push(
-                "skin_settings.skin.roughness -> PersonaSkinSurfaceSpec.base_roughness"
-                    .to_string(),
+                "skin_settings.skin.roughness -> PersonaSkinSurfaceSpec.base_roughness".to_string(),
             );
         }
         if params.freckle_density.is_some() {
@@ -1269,6 +1364,4 @@ impl RuntimeLookDocument {
             active_fields: self.active_fields.len(),
         }
     }
-
-
 }

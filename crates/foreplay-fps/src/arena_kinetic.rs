@@ -47,13 +47,7 @@ const EPS_ZERO: f32 = 1e-6;
 /// `current_proj ≈ 0`, allowing authentic emergent horizontal speed gain without
 /// straight-line mid-air acceleration above `wish_speed`.
 #[must_use]
-pub fn accelerate_wishdir(
-    vel: Vec3,
-    wish_dir: Vec3,
-    wish_speed: f32,
-    accel: f32,
-    dt: f32,
-) -> Vec3 {
+pub fn accelerate_wishdir(vel: Vec3, wish_dir: Vec3, wish_speed: f32, accel: f32, dt: f32) -> Vec3 {
     let wish = wish_dir.normalize_or_zero();
     if wish.length_squared() < EPS_ZERO || wish_speed <= 0.0 || accel <= 0.0 || dt <= 0.0 {
         return vel;
@@ -271,7 +265,8 @@ impl KineticAirController {
                 if input.crouch_held {
                     let horiz = Vec3::new(self.velocity.x, 0.0, self.velocity.z);
                     let speed = horiz.length();
-                    if speed >= self.config.ground_wish_speed * 0.9 && self.config.slide_hop_boost > 0.0
+                    if speed >= self.config.ground_wish_speed * 0.9
+                        && self.config.slide_hop_boost > 0.0
                     {
                         let dir = horiz / speed;
                         let new_speed = (speed + self.config.slide_hop_boost)
@@ -381,7 +376,8 @@ impl KineticAirController {
             },
             FeelSpecKnob {
                 key: "arena.bhop_grace_ticks".into(),
-                intent: "Grounded landing ticks where friction is bypassed for bhop/slide-hop".into(),
+                intent: "Grounded landing ticks where friction is bypassed for bhop/slide-hop"
+                    .into(),
                 unit: "ticks".into(),
                 min: 0.0,
                 max: 12.0,
@@ -589,12 +585,7 @@ impl WallRunState {
     }
 
     /// Advances the wall-run state machine and mutates `velocity` during active wall-run / jump-off.
-    pub fn step(
-        &mut self,
-        dt: f32,
-        input: WallRunInput,
-        velocity: &mut Vec3,
-    ) -> WallRunTickOutput {
+    pub fn step(&mut self, dt: f32, input: WallRunInput, velocity: &mut Vec3) -> WallRunTickOutput {
         let dt = dt.clamp(0.0, 0.1);
         if dt <= 0.0 {
             return WallRunTickOutput {
@@ -783,7 +774,8 @@ impl WallRunState {
         {
             return false;
         }
-        let normal_xz = Vec3::new(contact.wall_normal.x, 0.0, contact.wall_normal.z).normalize_or_zero();
+        let normal_xz =
+            Vec3::new(contact.wall_normal.x, 0.0, contact.wall_normal.z).normalize_or_zero();
         if normal_xz.length_squared() < 0.5 {
             return false;
         }
@@ -810,8 +802,7 @@ impl WallRunState {
         velocity: &mut Vec3,
         dt: f32,
     ) -> WallRunTickOutput {
-        let normal_xz =
-            Vec3::new(self.wall_normal.x, 0.0, self.wall_normal.z).normalize_or_zero();
+        let normal_xz = Vec3::new(self.wall_normal.x, 0.0, self.wall_normal.z).normalize_or_zero();
         let horiz = Vec3::new(velocity.x, 0.0, velocity.z);
         let tangent = wall_tangent_aligned(normal_xz, horiz, look_dir);
 
@@ -826,9 +817,7 @@ impl WallRunState {
         };
 
         let boost_mag = self.config.jump_off_look_boost_speed * (0.25 + 0.75 * look_away_dot);
-        let kick_xz = horiz
-            + normal_xz * self.config.jump_off_normal_speed
-            + safe_look * boost_mag;
+        let kick_xz = horiz + normal_xz * self.config.jump_off_normal_speed + safe_look * boost_mag;
         velocity.x = kick_xz.x;
         velocity.z = kick_xz.z;
         velocity.y = velocity.y.max(0.0) + self.config.jump_off_up_speed;
@@ -909,7 +898,9 @@ impl WallRunState {
         match key {
             "arena.wallrun_max_duration" => self.config.max_duration_sec = v.clamp(0.5, 6.0),
             "arena.wallrun_camera_bank_deg" => self.config.camera_bank_deg = v.clamp(0.0, 25.0),
-            "arena.wallrun_jump_boost" => self.config.jump_off_look_boost_speed = v.clamp(0.0, 12.0),
+            "arena.wallrun_jump_boost" => {
+                self.config.jump_off_look_boost_speed = v.clamp(0.0, 12.0)
+            }
             other => return Err(FpsError::UnknownFeelKnob(other.to_string())),
         }
         Ok(())
@@ -1096,14 +1087,14 @@ impl DualRecoilRig {
     pub fn compensate_aim_input(&mut self, pull_deg: Vec2) {
         self.aim_residual_deg += pull_deg * 0.5;
         self.aim_spring_deg += pull_deg * 0.5;
-        self.aim_residual_deg.y = self
-            .aim_residual_deg
-            .y
-            .clamp(-self.config.aim_pitch_limit_deg, self.config.aim_pitch_limit_deg);
-        self.aim_spring_deg.y = self
-            .aim_spring_deg
-            .y
-            .clamp(-self.config.aim_pitch_limit_deg, self.config.aim_pitch_limit_deg);
+        self.aim_residual_deg.y = self.aim_residual_deg.y.clamp(
+            -self.config.aim_pitch_limit_deg,
+            self.config.aim_pitch_limit_deg,
+        );
+        self.aim_spring_deg.y = self.aim_spring_deg.y.clamp(
+            -self.config.aim_pitch_limit_deg,
+            self.config.aim_pitch_limit_deg,
+        );
     }
 
     /// Fires one shot, injecting deterministic pattern climb into Layer 1 (`aim_kick`) and
@@ -1123,7 +1114,8 @@ impl DualRecoilRig {
             self.config.aim_climb_curve[i]
         };
         let aim_scale = (1.0 - (1.0 - self.config.ads_aim_scale) * ads) * stance;
-        let phase = (self.pattern_seed as f32) * 0.001 + (shot_idx as f32) * self.config.aim_yaw_pattern_freq;
+        let phase = (self.pattern_seed as f32) * 0.001
+            + (shot_idx as f32) * self.config.aim_yaw_pattern_freq;
         let yaw_wave = phase.sin() * 0.75 + (phase * 1.93 + 1.1).sin() * 0.25;
 
         let aim_pitch = self.config.aim_pitch_kick_deg * curve_mult * aim_scale;
@@ -1139,7 +1131,11 @@ impl DualRecoilRig {
 
         // Layer 2: High-frequency punchy optic/receiver bounce (`visual_weapon_kick`).
         let vis_scale = (1.0 - (1.0 - self.config.ads_visual_scale) * ads) * stance;
-        let sign = if shot_idx.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let sign = if shot_idx.is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
         let wp = core::f32::consts::TAU * self.config.visual_pos_freq_hz.max(1.0);
         let wr = core::f32::consts::TAU * self.config.visual_rot_freq_hz.max(1.0);
 
@@ -1493,8 +1489,9 @@ impl TacSprintState {
                 self.was_canceled_by_slide = true;
             }
             self.tier = SprintTier::Walk;
-            self.raise_gate_remaining_ms =
-                self.raise_gate_remaining_ms.min(self.config.slide_cancel_to_fire_ms);
+            self.raise_gate_remaining_ms = self
+                .raise_gate_remaining_ms
+                .min(self.config.slide_cancel_to_fire_ms);
             self.regen_delay_remaining = self.regen_delay_remaining.max(0.25);
             return TacSprintOutput {
                 tier: self.tier,
@@ -1827,7 +1824,9 @@ impl AimAssistEnvelope {
         targets: &[AimAssistTarget],
     ) -> BulletMagnetismOutput {
         let dir = shot_dir.normalize_or_zero();
-        if device == InputDeviceKind::MouseKeyboard || !self.config.enabled || dir.length_squared() < 0.5
+        if device == InputDeviceKind::MouseKeyboard
+            || !self.config.enabled
+            || dir.length_squared() < 0.5
         {
             return BulletMagnetismOutput {
                 adjusted_dir: dir,
@@ -1854,10 +1853,9 @@ impl AimAssistEnvelope {
         };
 
         let cone_weight = (1.0 - (sample.angle_deg / cone)).clamp(0.0, 1.0);
-        let blend = (self.config.magnetism_strength.clamp(0.0, 1.0)
-            * sample.range_weight
-            * cone_weight)
-            .clamp(0.0, 1.0);
+        let blend =
+            (self.config.magnetism_strength.clamp(0.0, 1.0) * sample.range_weight * cone_weight)
+                .clamp(0.0, 1.0);
         if blend <= 1e-5 || sample.angle_deg <= 1e-5 {
             return BulletMagnetismOutput {
                 adjusted_dir: dir,
@@ -1879,11 +1877,7 @@ impl AimAssistEnvelope {
         let bend_rad = (angle_rad * blend).min(max_rad);
         let rot = Quat::from_axis_angle(axis.normalize(), bend_rad);
         let adjusted_dir = (rot * dir).normalize_or(dir);
-        let deflection_deg = dir
-            .dot(adjusted_dir)
-            .clamp(-1.0, 1.0)
-            .acos()
-            .to_degrees();
+        let deflection_deg = dir.dot(adjusted_dir).clamp(-1.0, 1.0).acos().to_degrees();
 
         BulletMagnetismOutput {
             adjusted_dir,
@@ -1921,7 +1915,10 @@ impl AimAssistEnvelope {
             let to_target = delta / dist;
             let center_angle_deg = fwd.dot(to_target).clamp(-1.0, 1.0).acos().to_degrees();
             // Include target hitbox angular radius only up to half of cone so huge targets don't hijack aim.
-            let ang_radius_deg = (target.radius.max(0.0) / dist).atan().to_degrees().min(cone_deg * 0.5);
+            let ang_radius_deg = (target.radius.max(0.0) / dist)
+                .atan()
+                .to_degrees()
+                .min(cone_deg * 0.5);
             let effective_angle = (center_angle_deg - ang_radius_deg).max(0.0);
             if effective_angle > cone_deg {
                 continue;
@@ -1950,8 +1947,9 @@ impl AimAssistEnvelope {
         vec![
             FeelSpecKnob {
                 key: "arena.aim_assist.adhesion_friction".into(),
-                intent: "Gamepad reticle slowdown strength inside target friction cone (0 on mouse)"
-                    .into(),
+                intent:
+                    "Gamepad reticle slowdown strength inside target friction cone (0 on mouse)"
+                        .into(),
                 unit: "0..1".into(),
                 min: 0.0,
                 max: 0.9,
@@ -1968,8 +1966,9 @@ impl AimAssistEnvelope {
             },
             FeelSpecKnob {
                 key: "arena.aim_assist.magnetism_cone_deg".into(),
-                intent: "Gamepad bullet-magnetism cone half-angle within optimal range (0 on mouse)"
-                    .into(),
+                intent:
+                    "Gamepad bullet-magnetism cone half-angle within optimal range (0 on mouse)"
+                        .into(),
                 unit: "deg".into(),
                 min: 0.0,
                 max: 6.0,
@@ -2805,14 +2804,13 @@ mod tests {
         assert!(gp_reticle.friction_scale < 1.0 && gp_reticle.friction_scale >= 0.1);
         assert!(gp_reticle.rotational_nudge_deg.x > 0.0);
 
-        let gp_mag = assist.apply_bullet_magnetism(
-            InputDeviceKind::Gamepad,
-            Vec3::ZERO,
-            shot_dir,
-            &targets,
-        );
+        let gp_mag =
+            assist.apply_bullet_magnetism(InputDeviceKind::Gamepad, Vec3::ZERO, shot_dir, &targets);
         assert_eq!(gp_mag.target_id, Some(7));
-        assert!(gp_mag.deflection_deg > 0.0 && gp_mag.deflection_deg <= assist.config.magnetism_cone_deg);
+        assert!(
+            gp_mag.deflection_deg > 0.0
+                && gp_mag.deflection_deg <= assist.config.magnetism_cone_deg
+        );
         assert!(gp_mag.adjusted_dir.x > 0.0);
     }
 
@@ -2901,10 +2899,22 @@ mod tests {
 
         let specs = crate::default_fps_feel_specs();
         assert!(specs.iter().any(|k| k.key == "arena.air_accel"));
-        assert!(specs.iter().any(|k| k.key == "arena.wallrun_camera_bank_deg"));
-        assert!(specs.iter().any(|k| k.key == "arena.recoil_visual_pitch_deg"));
+        assert!(
+            specs
+                .iter()
+                .any(|k| k.key == "arena.wallrun_camera_bank_deg")
+        );
+        assert!(
+            specs
+                .iter()
+                .any(|k| k.key == "arena.recoil_visual_pitch_deg")
+        );
         assert!(specs.iter().any(|k| k.key == "arena.tac_sprint_to_fire_ms"));
-        assert!(specs.iter().any(|k| k.key == "arena.aim_assist.adhesion_friction"));
+        assert!(
+            specs
+                .iter()
+                .any(|k| k.key == "arena.aim_assist.adhesion_friction")
+        );
         assert!(specs.iter().any(|k| k.key == "arena.glory.base_armor_drop"));
     }
 

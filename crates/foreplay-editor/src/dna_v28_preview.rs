@@ -168,7 +168,14 @@ pub fn evaluate_dna_v28_preview(
     let neutral = character
         .skin(&neutral_raw, lod)
         .map_err(|error| format!("DnaV28Character::skin neutral: {error}"))?;
-    assemble_preview_frame(document, &evaluation, &posed, &neutral, lod, raw_controls.len())
+    assemble_preview_frame(
+        document,
+        &evaluation,
+        &posed,
+        &neutral,
+        lod,
+        raw_controls.len(),
+    )
 }
 
 fn assemble_preview_frame(
@@ -223,9 +230,9 @@ fn assemble_preview_frame(
         let base = positions.len();
         for (layout_index, layout) in mesh.vertex_layouts.iter().enumerate() {
             let position_index = layout.position_index as usize;
-            let position = *posed_m
-                .get(position_index)
-                .ok_or_else(|| format!("mesh {mesh_index} layout {layout_index} position out of range"))?;
+            let position = *posed_m.get(position_index).ok_or_else(|| {
+                format!("mesh {mesh_index} layout {layout_index} position out of range")
+            })?;
             let neutral_position = *neutral_m
                 .get(position_index)
                 .ok_or_else(|| format!("mesh {mesh_index} neutral layout position out of range"))?;
@@ -277,7 +284,8 @@ fn assemble_preview_frame(
                     let authored = triangle
                         .iter()
                         .filter_map(|&index| {
-                            mesh.normals.get(mesh.vertex_layouts.get(index as usize)?.normal_index as usize)
+                            mesh.normals
+                                .get(mesh.vertex_layouts.get(index as usize)?.normal_index as usize)
                         })
                         .map(|normal| Vec3::from_array(*normal))
                         .sum::<Vec3>();

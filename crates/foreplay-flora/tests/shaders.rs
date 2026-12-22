@@ -2,10 +2,14 @@
 fn check(name: &str, src: &str) {
     let common = include_str!("../src/shaders/common.wgsl");
     let full = format!("{common}\n{src}");
-    let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
-    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-        .validate(&module)
+    let module = naga::front::wgsl::parse_str(&full)
         .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
 }
 
 #[test]

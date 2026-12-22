@@ -113,8 +113,8 @@ fn write_valid_authored_groom(document_path: &Path) {
         curves.extend_from_slice(&word.to_le_bytes());
     }
     for value in [
-        0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
-        0.00003, 0.0, 0.0, 0.08, 0.00002,
+        0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.00003,
+        0.0, 0.0, 0.08, 0.00002,
     ] {
         curves.extend_from_slice(&value.to_le_bytes());
     }
@@ -123,13 +123,10 @@ fn write_valid_authored_groom(document_path: &Path) {
     fs::write(directory.join("Hair.pgdraw"), curves).expect("write curves");
 }
 
-
 fn garment_glb() -> Vec<u8> {
     let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
     let joints: Vec<u16> = vec![0; 12];
-    let weights: Vec<f32> = vec![
-        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-    ];
+    let weights: Vec<f32> = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let indices: Vec<u16> = vec![0, 1, 2];
     let mut bin = Vec::new();
     for value in &positions {
@@ -490,8 +487,14 @@ fn program_full_command_family_cli_roundtrip() {
         "2",
         "--json",
     ]));
-    assert_eq!(cleared_character["command"], "program-clear-character-document");
-    assert_eq!(cleared_character["receipt"]["new_revision"].as_u64(), Some(3));
+    assert_eq!(
+        cleared_character["command"],
+        "program-clear-character-document"
+    );
+    assert_eq!(
+        cleared_character["receipt"]["new_revision"].as_u64(),
+        Some(3)
+    );
     assert!(cleared_character["program"]["character_document"].is_null());
 
     let reattached = succeed_json(&strings(&[
@@ -559,7 +562,10 @@ fn program_full_command_family_cli_roundtrip() {
     ]));
     assert_eq!(reset_body["command"], "program-reset-body-controls");
     assert_eq!(reset_body["receipt"]["new_revision"].as_u64(), Some(7));
-    assert_eq!(reset_body["program"]["body_control_override_count"].as_u64(), Some(0));
+    assert_eq!(
+        reset_body["program"]["body_control_override_count"].as_u64(),
+        Some(0)
+    );
     assert!(reset_body["program"]["body_controls"].is_object());
     assert_eq!(
         reset_body["program"]["character_document"]["body_controls"]["values"]
@@ -660,7 +666,10 @@ fn program_full_command_family_cli_roundtrip() {
         r#"{"schema":"foreplay.persona.humanoit-body-macro/1","values":{"frame":30.0}}"#,
         "--json",
     ]));
-    assert_eq!(macro_set_serialized["receipt"]["new_revision"].as_u64(), Some(12));
+    assert_eq!(
+        macro_set_serialized["receipt"]["new_revision"].as_u64(),
+        Some(12)
+    );
 
     let published_macro = succeed_json(&strings(&[
         "program-publish-humanoit-macro-to-character-document",
@@ -672,11 +681,16 @@ fn program_full_command_family_cli_roundtrip() {
         published_macro["command"],
         "program-publish-humanoit-macro-to-character-document"
     );
-    assert_eq!(published_macro["receipt"]["new_revision"].as_u64(), Some(13));
-    assert_eq!(published_macro["receipt"]["changed_components"][0], "character");
     assert_eq!(
-        published_macro["program"]["character_document"]["humanoit_macro"]["values"]
-            ["frame"]
+        published_macro["receipt"]["new_revision"].as_u64(),
+        Some(13)
+    );
+    assert_eq!(
+        published_macro["receipt"]["changed_components"][0],
+        "character"
+    );
+    assert_eq!(
+        published_macro["program"]["character_document"]["humanoit_macro"]["values"]["frame"]
             .as_f64(),
         Some(30.0)
     );
@@ -735,9 +749,7 @@ fn program_full_command_family_cli_roundtrip() {
         "--json",
     ]));
     assert!(!invalid_macro.status.success());
-    assert!(
-        String::from_utf8_lossy(&invalid_macro.stderr).contains("invalid humanoit macro")
-    );
+    assert!(String::from_utf8_lossy(&invalid_macro.stderr).contains("invalid humanoit macro"));
     assert_eq!(fs::read(&path).unwrap(), bytes_before_stale);
 
     let reopened = SuperPersonaProgram::open(&path).unwrap();
@@ -755,8 +767,8 @@ fn program_full_command_family_cli_roundtrip() {
 
 #[test]
 fn program_replace_look_cli_accepts_typed_file_and_replays() {
-    let look_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../port_mounts/persona-mc-tina-look.json");
+    let look_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/persona-mc-tina-look.json");
     let Ok(_look_json) = fs::read_to_string(&look_path) else {
         eprintln!(
             "skipping CLI ReplaceLook test: {} is absent",
@@ -783,7 +795,10 @@ fn program_replace_look_cli_accepts_typed_file_and_replays() {
     assert_eq!(replaced["command"], "program-replace-look");
     assert_eq!(replaced["receipt"]["new_revision"].as_u64(), Some(1));
     assert_eq!(replaced["receipt"]["changed_components"][0], "look");
-    assert_eq!(replaced["program"]["look"]["schema"], "foreplay.mhpkg-look/1");
+    assert_eq!(
+        replaced["program"]["look"]["schema"],
+        "foreplay.mhpkg-look/1"
+    );
 
     let replay = succeed_json(&strings(&[
         "program-replace-look",
@@ -896,9 +911,7 @@ fn program_cli_help_lists_all_program_subcommands_and_parses_usage() {
         r#"{"notARealMacro":1.0}"#,
     ]));
     assert!(!bad_macro.status.success());
-    assert!(
-        String::from_utf8_lossy(&bad_macro.stderr).contains("unknown humanoit macro")
-    );
+    assert!(String::from_utf8_lossy(&bad_macro.stderr).contains("unknown humanoit macro"));
     assert_eq!(SuperPersonaProgram::open(&path).unwrap().revision(), 0);
 }
 
@@ -965,10 +978,7 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
     ]));
     assert_eq!(pose["command"], "program-set-character-face-pose");
     assert_eq!(pose["receipt"]["new_revision"].as_u64(), Some(2));
-    assert_eq!(
-        pose["program"]["character_document"]["face_pose"],
-        "smile"
-    );
+    assert_eq!(pose["program"]["character_document"]["face_pose"], "smile");
 
     let pose_replay = succeed_json(&strings(&[
         "program-set-character-face-pose",
@@ -1005,8 +1015,7 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
     assert_eq!(rights["command"], "program-set-character-rights-ledger");
     assert_eq!(rights["receipt"]["new_revision"].as_u64(), Some(4));
     assert_eq!(
-        rights["program"]["character_document"]["rights_ledger"]["entries"]
-            ["assets/hero.glb"]["asset_id"],
+        rights["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]["asset_id"],
         "assets/hero.glb"
     );
 
@@ -1031,8 +1040,7 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
     assert_eq!(groom["command"], "program-set-character-authored-groom");
     assert_eq!(groom["receipt"]["new_revision"].as_u64(), Some(6));
     assert_eq!(
-        groom["program"]["character_document"]["authored_groom"]["binding"]
-            ["relative_path"],
+        groom["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
         "Hair.pgbind"
     );
     assert_eq!(
@@ -1079,10 +1087,7 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
         "--json",
     ]));
     assert!(!invalid_pose.status.success());
-    assert!(
-        String::from_utf8_lossy(&invalid_pose.stderr)
-            .contains("invalid character face pose")
-    );
+    assert!(String::from_utf8_lossy(&invalid_pose.stderr).contains("invalid character face pose"));
     assert_eq!(fs::read(&path).unwrap(), before_invalid);
 
     let cleared_groom = succeed_json(&strings(&[
@@ -1097,8 +1102,7 @@ fn program_round24_to_26_character_commands_cli_roundtrip() {
     let undo = succeed_json(&strings(&["program-undo", path_str, "7", "--json"]));
     assert_eq!(undo["receipt"]["new_revision"].as_u64(), Some(8));
     assert_eq!(
-        undo["program"]["character_document"]["authored_groom"]["binding"]
-            ["relative_path"],
+        undo["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
         "Hair.pgbind"
     );
 

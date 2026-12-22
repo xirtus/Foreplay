@@ -47,9 +47,7 @@ pub enum TacticalHotswapError {
 }
 
 /// *Battalion Wars 2* tactical unit archetypes across infantry, armor, air, and artillery.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TacticalUnitClass {
     RifleGrunt,
     BazookaVet,
@@ -166,7 +164,10 @@ const fn matches_unit_class(a: TacticalUnitClass, b: TacticalUnitClass) -> bool 
         (TacticalUnitClass::RifleGrunt, TacticalUnitClass::RifleGrunt)
             | (TacticalUnitClass::BazookaVet, TacticalUnitClass::BazookaVet)
             | (TacticalUnitClass::HeavyTank, TacticalUnitClass::HeavyTank)
-            | (TacticalUnitClass::GunshipHeli, TacticalUnitClass::GunshipHeli)
+            | (
+                TacticalUnitClass::GunshipHeli,
+                TacticalUnitClass::GunshipHeli
+            )
             | (TacticalUnitClass::FighterJet, TacticalUnitClass::FighterJet)
             | (TacticalUnitClass::Artillery, TacticalUnitClass::Artillery)
     )
@@ -322,7 +323,12 @@ pub struct TacticalUnitState {
 
 impl TacticalUnitState {
     /// Creates a living unit with class defaults at `position` facing `heading`.
-    pub fn new(id: EntityId, class: TacticalUnitClass, faction: UnitFaction, position: Vec3) -> Self {
+    pub fn new(
+        id: EntityId,
+        class: TacticalUnitClass,
+        faction: UnitFaction,
+        position: Vec3,
+    ) -> Self {
         let max_health = class.default_max_health();
         Self {
             id,
@@ -541,8 +547,11 @@ impl UnitPossessionDirector {
             target.control_mode = UnitControlMode::PlayerPossessed;
         }
         self.possessed_unit = Some(target_id);
-        self.camera_warp
-            .begin(start_cam_pos, target_pos, self.config.camera_warp_duration_secs);
+        self.camera_warp.begin(
+            start_cam_pos,
+            target_pos,
+            self.config.camera_warp_duration_secs,
+        );
 
         Ok(HotswapOutcome {
             vacated_unit: vacated,
@@ -796,8 +805,11 @@ impl UnitPossessionDirector {
                             if let Some(cmd_pos) = commander_pos {
                                 // Deterministic lateral escort slot around commander by EntityId.
                                 let angle = ((unit.id.0 % 8) as f32) * std::f32::consts::FRAC_PI_4;
-                                let escort_offset =
-                                    Vec3::new(angle.cos() * follow_dist, 0.0, angle.sin() * follow_dist);
+                                let escort_offset = Vec3::new(
+                                    angle.cos() * follow_dist,
+                                    0.0,
+                                    angle.sin() * follow_dist,
+                                );
                                 let slot_pos = if unit.class.is_airborne() {
                                     Vec3::new(
                                         cmd_pos.x + escort_offset.x,
@@ -805,7 +817,11 @@ impl UnitPossessionDirector {
                                         cmd_pos.z + escort_offset.z,
                                     )
                                 } else {
-                                    Vec3::new(cmd_pos.x + escort_offset.x, unit.position.y, cmd_pos.z + escort_offset.z)
+                                    Vec3::new(
+                                        cmd_pos.x + escort_offset.x,
+                                        unit.position.y,
+                                        cmd_pos.z + escort_offset.z,
+                                    )
                                 };
                                 let delta = slot_pos - unit.position;
                                 let dist = delta.length();
@@ -834,7 +850,11 @@ impl UnitPossessionDirector {
                         }
                         SquadOrder::CaptureOrGuardZone(zone_pos) => {
                             let goal = if unit.class.is_airborne() {
-                                Vec3::new(zone_pos.x, unit.position.y.max(zone_pos.y + 8.0), zone_pos.z)
+                                Vec3::new(
+                                    zone_pos.x,
+                                    unit.position.y.max(zone_pos.y + 8.0),
+                                    zone_pos.z,
+                                )
                             } else {
                                 Vec3::new(zone_pos.x, unit.position.y, zone_pos.z)
                             };
@@ -1120,7 +1140,10 @@ mod tests {
         }
         assert!(director.unit(EntityId(3)).unwrap().velocity.x > 0.1);
         assert!(director.unit(EntityId(4)).unwrap().velocity.x > 0.1);
-        assert_eq!(director.unit(EntityId(5)).unwrap().ai_desired_velocity, Vec3::ZERO);
+        assert_eq!(
+            director.unit(EntityId(5)).unwrap().ai_desired_velocity,
+            Vec3::ZERO
+        );
 
         // Issue AllUnits order via direct filter -> updates all 5 friendly units (not hostile boss).
         assert_eq!(
@@ -1207,7 +1230,11 @@ mod tests {
 
         let knobs = director.to_feel_spec_knobs("bw2");
         assert_eq!(knobs.len(), 3);
-        assert!(knobs.iter().any(|k| k.key == "bw2.camera_warp_duration_secs"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "bw2.camera_warp_duration_secs")
+        );
 
         let snap = director.snapshot();
         director.step_tick(0.1);

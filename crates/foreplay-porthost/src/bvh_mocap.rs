@@ -90,9 +90,7 @@ pub enum BvhError {
     InvalidFloat { line: usize, value: String },
     #[error("truncated MOTION data: declared {expected} frames, found {found}")]
     TruncatedMotion { expected: usize, found: usize },
-    #[error(
-        "frame {frame} at line {line} has {found} channel values, expected {expected}"
-    )]
+    #[error("frame {frame} at line {line} has {found} channel values, expected {expected}")]
     FrameChannelMismatch {
         frame: usize,
         line: usize,
@@ -163,10 +161,11 @@ pub struct BvhClip {
 impl BvhClip {
     /// Looks up a joint index by exact name, falling back to ASCII case-insensitive match.
     pub fn find_joint_index(&self, name: &str) -> Option<usize> {
-        self.joints
-            .iter()
-            .position(|j| j.name == name)
-            .or_else(|| self.joints.iter().position(|j| j.name.eq_ignore_ascii_case(name)))
+        self.joints.iter().position(|j| j.name == name).or_else(|| {
+            self.joints
+                .iter()
+                .position(|j| j.name.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Duration of the clip in seconds.
@@ -212,10 +211,12 @@ fn parse_channels_tokens(tokens: &[&str], line: usize) -> Result<Vec<BvhChannel>
             reason: "missing channel count".to_owned(),
         });
     }
-    let count = tokens[0].parse::<usize>().map_err(|_| BvhError::InvalidChannels {
-        line,
-        reason: format!("invalid channel count `{}`", tokens[0]),
-    })?;
+    let count = tokens[0]
+        .parse::<usize>()
+        .map_err(|_| BvhError::InvalidChannels {
+            line,
+            reason: format!("invalid channel count `{}`", tokens[0]),
+        })?;
     if count != tokens.len() - 1 {
         return Err(BvhError::InvalidChannels {
             line,
@@ -328,7 +329,9 @@ pub fn parse_bvh(text: &str) -> Result<BvhClip, BvhError> {
         }
 
         if trimmed == "}" {
-            let popped = stack.pop().ok_or(BvhError::UnexpectedClosingBrace { line: line_no })?;
+            let popped = stack
+                .pop()
+                .ok_or(BvhError::UnexpectedClosingBrace { line: line_no })?;
             match popped {
                 BlockFrame::Joint {
                     joint_idx,
@@ -730,10 +733,7 @@ fn evaluate_frame_local_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec
 /// Evaluates world-space `(position, rotation_quat)` for every joint at `frame_idx`.
 ///
 /// Returns an empty `Vec` if `frame_idx >= clip.frames.len()` (never panics).
-pub fn evaluate_frame_world_transforms(
-    clip: &BvhClip,
-    frame_idx: usize,
-) -> Vec<(Vec3, Quat)> {
+pub fn evaluate_frame_world_transforms(clip: &BvhClip, frame_idx: usize) -> Vec<(Vec3, Quat)> {
     let locals = evaluate_frame_local_transforms(clip, frame_idx);
     if locals.is_empty() {
         return Vec::new();
@@ -1008,7 +1008,11 @@ pub fn extract_motion_matching_database_with_config(
 
     let root_positions: Vec<Vec3> = world_frames
         .iter()
-        .map(|pose| pose.get(root_idx).map(|(p, _)| *p * scale).unwrap_or(Vec3::ZERO))
+        .map(|pose| {
+            pose.get(root_idx)
+                .map(|(p, _)| *p * scale)
+                .unwrap_or(Vec3::ZERO)
+        })
         .collect();
     let left_foot_positions: Vec<Vec3> = world_frames
         .iter()
@@ -1077,23 +1081,19 @@ pub fn extract_motion_matching_database_with_config(
                 ([0.0; 3], [0.0; 3], 0.0, 0.0)
             };
 
-        let (
-            right_foot_local_pos,
-            right_foot_local_velocity,
-            right_foot_world_y,
-            right_foot_speed,
-        ) = if right_foot_idx.is_some() {
-            let rf_pos = right_foot_positions[frame_idx];
-            let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, dt);
-            (
-                world_to_root_local_3d(rf_pos - root_pos, facing),
-                world_to_root_local_3d(rf_vel, facing),
-                rf_pos.y,
-                rf_vel.length(),
-            )
-        } else {
-            ([0.0; 3], [0.0; 3], 0.0, 0.0)
-        };
+        let (right_foot_local_pos, right_foot_local_velocity, right_foot_world_y, right_foot_speed) =
+            if right_foot_idx.is_some() {
+                let rf_pos = right_foot_positions[frame_idx];
+                let rf_vel = compute_velocity_3d(&right_foot_positions, frame_idx, dt);
+                (
+                    world_to_root_local_3d(rf_pos - root_pos, facing),
+                    world_to_root_local_3d(rf_vel, facing),
+                    rf_pos.y,
+                    rf_vel.length(),
+                )
+            } else {
+                ([0.0; 3], [0.0; 3], 0.0, 0.0)
+            };
 
         let left_foot_locked = left_foot_idx.is_some()
             && left_foot_world_y < config.foot_lock_height_threshold
@@ -1140,7 +1140,10 @@ pub struct Mixamo24Mapping {
 impl Mixamo24Mapping {
     /// Returns the number of Mixamo 24-bone slots matched to a BVH joint.
     pub fn mapped_count(&self) -> usize {
-        self.mixamo_to_bvh_joint.iter().filter(|m| m.is_some()).count()
+        self.mixamo_to_bvh_joint
+            .iter()
+            .filter(|m| m.is_some())
+            .count()
     }
 
     /// Looks up the BVH joint index mapped to a canonical Mixamo bone name.
@@ -1180,10 +1183,16 @@ fn split_side_and_stem(raw: &str) -> (Option<Side>, String) {
     let lower = without_ns.to_ascii_lowercase();
 
     // Check explicit suffix `.l` / `_l` / `.r` / `_r` before stripping delimiters.
-    if let Some(stem) = lower.strip_suffix(".l").or_else(|| lower.strip_suffix("_l")) {
+    if let Some(stem) = lower
+        .strip_suffix(".l")
+        .or_else(|| lower.strip_suffix("_l"))
+    {
         return (Some(Side::Left), normalize_joint_stem(stem));
     }
-    if let Some(stem) = lower.strip_suffix(".r").or_else(|| lower.strip_suffix("_r")) {
+    if let Some(stem) = lower
+        .strip_suffix(".r")
+        .or_else(|| lower.strip_suffix("_r"))
+    {
         return (Some(Side::Right), normalize_joint_stem(stem));
     }
     if let Some(stem) = lower.strip_prefix("l_") {
@@ -1749,7 +1758,9 @@ Frame Time: 0.0333333
         );
 
         // 3. Full 24-bone Mixamo rig (including numbered `mixamorig2:` prefix).
-        let mut mixamo_bvh = String::from("HIERARCHY\nROOT mixamorig2:Hips\n{\n  OFFSET 0 1 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Yrotation Xrotation\n");
+        let mut mixamo_bvh = String::from(
+            "HIERARCHY\nROOT mixamorig2:Hips\n{\n  OFFSET 0 1 0\n  CHANNELS 6 Xposition Yposition Zposition Zrotation Yrotation Xrotation\n",
+        );
         for bone in &MIXAMO_24_BONE_NAMES[1..] {
             let renamed = bone.replace("mixamorig:", "mixamorig2:");
             mixamo_bvh.push_str(&format!(

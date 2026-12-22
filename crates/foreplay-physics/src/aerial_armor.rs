@@ -403,7 +403,8 @@ impl AerialFlightController {
         // Update boost energy & afterburner activation.
         let afterburner_active = input.afterburner && self.boost_energy > 0.5;
         if afterburner_active {
-            self.boost_energy = (self.boost_energy - self.feel.boost_drain_per_s * dt_seconds).max(0.0);
+            self.boost_energy =
+                (self.boost_energy - self.feel.boost_drain_per_s * dt_seconds).max(0.0);
         } else {
             self.boost_energy =
                 (self.boost_energy + self.feel.boost_regen_per_s * dt_seconds).min(100.0);
@@ -424,8 +425,10 @@ impl AerialFlightController {
 
         // Apply pilot rotational inputs in body-local coordinates:
         // +pitch => nose up (+X), +roll => bank right (-Z), +yaw => turn right (-Y).
-        let d_pitch = input.pitch.clamp(-1.0, 1.0) * self.feel.pitch_rate_deg_s.to_radians() * dt_seconds;
-        let d_roll = input.roll.clamp(-1.0, 1.0) * self.feel.roll_rate_deg_s.to_radians() * dt_seconds;
+        let d_pitch =
+            input.pitch.clamp(-1.0, 1.0) * self.feel.pitch_rate_deg_s.to_radians() * dt_seconds;
+        let d_roll =
+            input.roll.clamp(-1.0, 1.0) * self.feel.roll_rate_deg_s.to_radians() * dt_seconds;
         let d_yaw = input.yaw.clamp(-1.0, 1.0) * self.feel.yaw_rate_deg_s.to_radians() * dt_seconds;
         let local_delta = Quat::from_axis_angle(Vec3::Y, -d_yaw)
             * Quat::from_axis_angle(Vec3::X, d_pitch)
@@ -479,7 +482,8 @@ impl AerialFlightController {
                     Vec3::ZERO
                 };
 
-                let accel = (thrust_force + hover_anti_gravity + drag_force) / self.feel.mass_kg.max(1.0);
+                let accel =
+                    (thrust_force + hover_anti_gravity + drag_force) / self.feel.mass_kg.max(1.0);
                 self.linear_velocity += accel * dt_seconds;
 
                 // Damping keeps hover crisp when sticks are neutral.
@@ -502,9 +506,9 @@ impl AerialFlightController {
                     let coord_yaw = (env.gravity.length() * bank_rad.sin()
                         / (airspeed * bank_rad.cos().abs().max(0.25)))
                         * self.feel.coordinated_turn_gain;
-                    self.rotation =
-                        (Quat::from_axis_angle(Vec3::Y, -coord_yaw * dt_seconds) * self.rotation)
-                            .normalize();
+                    self.rotation = (Quat::from_axis_angle(Vec3::Y, -coord_yaw * dt_seconds)
+                        * self.rotation)
+                        .normalize();
                 }
             }
             FlightMode::FixedWing => {
@@ -513,22 +517,24 @@ impl AerialFlightController {
                     let coord_yaw = (env.gravity.length() * bank_rad.sin()
                         / (airspeed.max(15.0) * bank_rad.cos().abs().max(0.25)))
                         * self.feel.coordinated_turn_gain;
-                    self.rotation =
-                        (Quat::from_axis_angle(Vec3::Y, -coord_yaw * dt_seconds) * self.rotation)
-                            .normalize();
+                    self.rotation = (Quat::from_axis_angle(Vec3::Y, -coord_yaw * dt_seconds)
+                        * self.rotation)
+                        .normalize();
                 }
 
                 // Stall pitch-down aerodynamic restoring tendency.
                 if is_stalled {
                     let nose_drop = 0.45 * dt_seconds;
-                    self.rotation = (self.rotation * Quat::from_axis_angle(Vec3::X, -nose_drop)).normalize();
+                    self.rotation =
+                        (self.rotation * Quat::from_axis_angle(Vec3::X, -nose_drop)).normalize();
                 }
 
                 let body_forward = self.rotation * Vec3::NEG_Z;
                 let body_right = self.rotation * Vec3::X;
                 let body_up = self.rotation * Vec3::Y;
 
-                let thrust = body_forward * (input.throttle.clamp(0.0, 1.0) * self.feel.max_thrust_n * thrust_mul);
+                let thrust = body_forward
+                    * (input.throttle.clamp(0.0, 1.0) * self.feel.max_thrust_n * thrust_mul);
                 let q = 0.5 * env.air_density * airspeed * airspeed;
 
                 let (lift, drag, side_force) = if airspeed > 0.5 {
@@ -536,7 +542,8 @@ impl AerialFlightController {
                     let lift_dir = (body_up - air_dir * body_up.dot(air_dir)).normalize_or_zero();
                     let lift_vec = lift_dir * (q * self.feel.wing_area_m2 * cl);
                     let drag_vec = -air_dir * (q * self.feel.wing_area_m2 * cd);
-                    let side_vec = -body_right * (q * self.feel.wing_area_m2 * self.feel.sideslip_stability * beta_rad);
+                    let side_vec = -body_right
+                        * (q * self.feel.wing_area_m2 * self.feel.sideslip_stability * beta_rad);
                     (lift_vec, drag_vec, side_vec)
                 } else {
                     (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO)
@@ -556,8 +563,8 @@ impl AerialFlightController {
         self.position += self.linear_velocity * dt_seconds;
 
         // Edge-triggered sonic boom detection with Mach hysteresis (enter >= 1.0, reset < 0.92).
-        let post_mach = (self.linear_velocity - env.wind_velocity).length()
-            / env.speed_of_sound_mps.max(50.0);
+        let post_mach =
+            (self.linear_velocity - env.wind_velocity).length() / env.speed_of_sound_mps.max(50.0);
         let mut sonic_boom = false;
         if post_mach >= 1.0 && !self.supersonic_latched {
             self.supersonic_latched = true;
@@ -571,7 +578,11 @@ impl AerialFlightController {
     }
 
     #[must_use]
-    fn sample_telemetry(&self, env: &FlightEnvironment, sonic_boom_triggered: bool) -> FlightTelemetry {
+    fn sample_telemetry(
+        &self,
+        env: &FlightEnvironment,
+        sonic_boom_triggered: bool,
+    ) -> FlightTelemetry {
         let body_forward = self.rotation * Vec3::NEG_Z;
         let body_right = self.rotation * Vec3::X;
         let body_up = self.rotation * Vec3::Y;
@@ -860,8 +871,8 @@ impl TrackedTankDynamics {
     /// World-space unit direction along the main gun barrel bore.
     #[must_use]
     pub fn barrel_world_dir(&self) -> Vec3 {
-        let turret_local =
-            Quat::from_rotation_y(self.turret_yaw_rad) * Quat::from_rotation_x(self.barrel_pitch_rad);
+        let turret_local = Quat::from_rotation_y(self.turret_yaw_rad)
+            * Quat::from_rotation_x(self.barrel_pitch_rad);
         (self.hull_rotation() * turret_local * Vec3::NEG_Z).normalize_or_zero()
     }
 
@@ -904,8 +915,7 @@ impl TrackedTankDynamics {
         }
 
         if self.cannon_cooldown_remaining > 0.0 {
-            self.cannon_cooldown_remaining =
-                (self.cannon_cooldown_remaining - dt_seconds).max(0.0);
+            self.cannon_cooldown_remaining = (self.cannon_cooldown_remaining - dt_seconds).max(0.0);
         }
 
         // 1. Differential Track Mixer
@@ -945,8 +955,7 @@ impl TrackedTankDynamics {
         // Differential yaw torque around world +Y:
         // Left track (-X arm, -Z force) => -W * F_L; Right track (+X arm, -Z force) => +W * F_R.
         // Turning right requires F_L > F_R => negative yaw torque around +Y.
-        let yaw_torque =
-            (force_right - force_left) * self.feel.track_half_width_m * pivot_mul;
+        let yaw_torque = (force_right - force_left) * self.feel.track_half_width_m * pivot_mul;
 
         let forward_accel = net_forward_force / self.feel.hull_mass_kg.max(1.0);
         self.linear_velocity += flat_forward * (forward_accel * dt_seconds);
@@ -958,7 +967,8 @@ impl TrackedTankDynamics {
         let fwd_damp = (1.0 - self.feel.longitudinal_drag * dt_seconds).clamp(0.0, 1.0);
         let new_v_fwd = (v_fwd * fwd_damp).clamp(-self.feel.max_speed_mps, self.feel.max_speed_mps);
         let new_v_lat = v_lat * lat_damp;
-        self.linear_velocity = flat_forward * new_v_fwd + flat_right * new_v_lat + Vec3::Y * self.linear_velocity.y;
+        self.linear_velocity =
+            flat_forward * new_v_fwd + flat_right * new_v_lat + Vec3::Y * self.linear_velocity.y;
 
         // Integrate hull yaw rate with track scrub damping.
         self.hull_yaw_rate += (yaw_torque / self.feel.yaw_inertia_kg_m2.max(1.0)) * dt_seconds;
@@ -1016,9 +1026,8 @@ impl TrackedTankDynamics {
             let target_turret_yaw = (-local_aim.x).atan2(-local_aim.z);
             let yaw_err = wrap_angle_pi(target_turret_yaw - self.turret_yaw_rad);
             let max_yaw_step = self.feel.turret_slew_rate_deg_s.to_radians() * dt_seconds;
-            self.turret_yaw_rad = wrap_angle_pi(
-                self.turret_yaw_rad + yaw_err.clamp(-max_yaw_step, max_yaw_step),
-            );
+            self.turret_yaw_rad =
+                wrap_angle_pi(self.turret_yaw_rad + yaw_err.clamp(-max_yaw_step, max_yaw_step));
 
             let horiz = (local_aim.x * local_aim.x + local_aim.z * local_aim.z)
                 .sqrt()
@@ -1086,8 +1095,14 @@ mod tests {
             max_mach = max_mach.max(tel.mach_number);
         }
 
-        assert!(max_mach >= 1.05, "expected supersonic Mach >= 1.05, got {max_mach}");
-        assert_eq!(boom_count, 1, "expected exactly 1 one-shot sonic boom event");
+        assert!(
+            max_mach >= 1.05,
+            "expected supersonic Mach >= 1.05, got {max_mach}"
+        );
+        assert_eq!(
+            boom_count, 1,
+            "expected exactly 1 one-shot sonic boom event"
+        );
     }
 
     #[test]
@@ -1099,12 +1114,19 @@ mod tests {
         assert!(!stalled_pre);
         assert!(stalled_post);
         assert!(cl_pre > 0.8);
-        assert!(cl_post < cl_pre, "expected post-stall lift drop: {cl_post} < {cl_pre}");
-        assert!(cd_post > cd_pre * 2.0, "expected stall drag spike: {cd_post} vs {cd_pre}");
+        assert!(
+            cl_post < cl_pre,
+            "expected post-stall lift drop: {cl_post} < {cl_pre}"
+        );
+        assert!(
+            cd_post > cd_pre * 2.0,
+            "expected stall drag spike: {cd_post} vs {cd_pre}"
+        );
 
         // Verify bank-turn coordinated roll/yaw turns smoothly rightward along +X when rolling right.
         let env = FlightEnvironment::default();
-        let mut jet = AerialFlightController::new(Vec3::new(0.0, 500.0, 0.0), FlightMode::FixedWing, feel);
+        let mut jet =
+            AerialFlightController::new(Vec3::new(0.0, 500.0, 0.0), FlightMode::FixedWing, feel);
         jet.linear_velocity = Vec3::new(0.0, 0.0, -140.0);
 
         let dt = 1.0 / 60.0;
@@ -1124,8 +1146,15 @@ mod tests {
         }
 
         let fwd = jet.rotation * Vec3::NEG_Z;
-        assert!(fwd.x > 0.35, "expected coordinated right turn toward +X, got fwd={fwd:?}");
-        assert!(jet.position.x > 60.0, "expected rightward arc travel, got x={}", jet.position.x);
+        assert!(
+            fwd.x > 0.35,
+            "expected coordinated right turn toward +X, got fwd={fwd:?}"
+        );
+        assert!(
+            jet.position.x > 60.0,
+            "expected rightward arc travel, got x={}",
+            jet.position.x
+        );
     }
 
     #[test]

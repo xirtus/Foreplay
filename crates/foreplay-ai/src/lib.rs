@@ -864,14 +864,8 @@ mod tests {
 
         let mut perception = SensoryPerception::default();
         let target = EyeTargetObservation::new(EntityId(77), Vec3::new(0.0, 0.0, -10.0));
-        let res = perception.process_eyes_observation(
-            &eyes_cfg,
-            Vec3::ZERO,
-            Vec3::NEG_Z,
-            5,
-            3,
-            &target,
-        );
+        let res =
+            perception.process_eyes_observation(&eyes_cfg, Vec3::ZERO, Vec3::NEG_Z, 5, 3, &target);
         assert!(res.detected);
         assert_eq!(res.zone, Some(VisionZone::Foveal));
         let mem = perception.memory.get(EntityId(77)).unwrap();

@@ -4,7 +4,9 @@ use crate::SIM_DT;
 use bevy_math::{Vec2, Vec3};
 
 mod gaussian_guidance;
-pub use gaussian_guidance::{GaussianFlowAnchor, GaussianFlowGuide, GaussianFlowMatch, GuidanceState};
+pub use gaussian_guidance::{
+    GaussianFlowAnchor, GaussianFlowGuide, GaussianFlowMatch, GuidanceState,
+};
 
 /// Bounded steering input correction after releasing the handbrake.
 ///

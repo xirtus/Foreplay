@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
 
 /// Checks that `SceneTree::from_ir` spawns the exact bijective set of `bevy_ecs` entities.
-pub fn verify_bijective_ecs_entities(tree: &mut SceneTree, expected_scene: &IrScene) -> Result<(), String> {
+pub fn verify_bijective_ecs_entities(
+    tree: &mut SceneTree,
+    expected_scene: &IrScene,
+) -> Result<(), String> {
     if tree.ir_to_entity.len() != expected_scene.nodes.len() {
         return Err(format!(
             "Bijectivity error: tree.ir_to_entity has {} entries, but scene has {} nodes",
@@ -39,7 +42,8 @@ pub fn verify_bijective_ecs_entities(tree: &mut SceneTree, expected_scene: &IrSc
             ));
         };
 
-        let expected_packed = (u64::from(node_id.generation.get()) << 32) | u64::from(node_id.index);
+        let expected_packed =
+            (u64::from(node_id.generation.get()) << 32) | u64::from(node_id.index);
         if meta.ir_id != expected_packed {
             return Err(format!(
                 "ForeplayNodeMeta.ir_id ({}) != expected packed id ({}) for NodeId {node_id:?}",
@@ -306,8 +310,12 @@ pub fn build_sample_tree_scene(chain_depth: usize, fan_out: usize) -> IrScene {
         });
     }
 
-    scene.feel_overrides.insert("skater_speed_mult".into(), 1.25);
-    scene.feel_overrides.insert("air_control_decay".into(), 0.05);
+    scene
+        .feel_overrides
+        .insert("skater_speed_mult".into(), 1.25);
+    scene
+        .feel_overrides
+        .insert("air_control_decay".into(), 0.05);
 
     scene
 }
@@ -322,9 +330,7 @@ pub fn arb_tree_scene() -> impl proptest::strategy::Strategy<Value = IrScene> {
             .map(|i| {
                 prop_oneof![
                     Just(None),
-                    (0..i).prop_map(move |p| {
-                        Some(NodeId::new(p as u32, 1).expect("valid ID"))
-                    })
+                    (0..i).prop_map(move |p| { Some(NodeId::new(p as u32, 1).expect("valid ID")) })
                 ]
             })
             .collect::<Vec<_>>();
@@ -399,4 +405,3 @@ pub fn arb_tree_scene() -> impl proptest::strategy::Strategy<Value = IrScene> {
             })
     })
 }
-

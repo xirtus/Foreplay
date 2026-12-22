@@ -548,12 +548,17 @@ fn convergence_gate_full_gaea_3_0_pipeline_outputs_all_fields_and_masks() {
     assert_eq!(out.heightfield.height, 256);
     assert!(out.heightfield.data.iter().all(|h| h.is_finite()));
     let (min_h, max_h) = out.heightfield.min_max();
-    assert!(max_h > min_h + 20.0, "expected substantial relief: [{min_h}, {max_h}]");
+    assert!(
+        max_h > min_h + 20.0,
+        "expected substantial relief: [{min_h}, {max_h}]"
+    );
 
     // Non-empty scatter points respecting road exclusion
     assert!(!out.scatter_points.is_empty());
     for pt in &out.scatter_points {
-        assert!(pt.position.x.is_finite() && pt.position.y.is_finite() && pt.position.z.is_finite());
+        assert!(
+            pt.position.x.is_finite() && pt.position.y.is_finite() && pt.position.z.is_finite()
+        );
         assert!(pt.normal.is_normalized());
         assert!(pt.density_weight >= 0.45);
     }
@@ -570,10 +575,11 @@ fn convergence_gate_full_gaea_3_0_pipeline_outputs_all_fields_and_masks() {
 
     // River flow velocity populated & finite
     assert_eq!(out.flow_velocity.len(), 256 * 256);
-    assert!(out
-        .flow_velocity
-        .iter()
-        .all(|v| v.x.is_finite() && v.y.is_finite()));
+    assert!(
+        out.flow_velocity
+            .iter()
+            .all(|v| v.x.is_finite() && v.y.is_finite())
+    );
     assert!(out.flow_velocity.iter().any(|v| v.length() > 0.5));
 
     // All expected analytical, hydrological, cliff, and biome masks present & valid
@@ -722,7 +728,13 @@ fn convergence_gate_aeolian_glaciation_and_crack_free_cliff_skirts() {
         "sand mass not conserved: in={mass_in}, out={mass_out}, diff={}, tol={mass_tol}",
         (mass_out - mass_in).abs()
     );
-    assert!(aeo_out.sand_depth.data.iter().all(|&s| s.is_finite() && s >= 0.0));
+    assert!(
+        aeo_out
+            .sand_depth
+            .data
+            .iter()
+            .all(|&s| s.is_finite() && s >= 0.0)
+    );
     for z in 1..35 {
         for x in 1..35 {
             if aeo_out.sand_depth.get(x, z).unwrap() > 0.05 {
@@ -761,11 +773,18 @@ fn convergence_gate_aeolian_glaciation_and_crack_free_cliff_skirts() {
 
     let upper_carve = valley.get(24, 14).unwrap() - glac_out.bedrock.get(24, 14).unwrap();
     let lower_carve = (valley.get(24, 56).unwrap() - glac_out.bedrock.get(24, 56).unwrap()).abs();
-    assert!(upper_carve > 0.5, "expected glacial carving above ELA: {upper_carve}");
-    assert!(lower_carve < 0.05, "expected negligible carving below ELA: {lower_carve}");
+    assert!(
+        upper_carve > 0.5,
+        "expected glacial carving above ELA: {upper_carve}"
+    );
+    assert!(
+        lower_carve < 0.05,
+        "expected negligible carving below ELA: {lower_carve}"
+    );
 
     let v_step_before = valley.get(25, 14).unwrap() - valley.get(24, 14).unwrap();
-    let u_step_after = glac_out.bedrock.get(25, 14).unwrap() - glac_out.bedrock.get(24, 14).unwrap();
+    let u_step_after =
+        glac_out.bedrock.get(25, 14).unwrap() - glac_out.bedrock.get(24, 14).unwrap();
     assert!(
         u_step_after < v_step_before - 0.15,
         "V-valley keel must widen into U-trough: before={v_step_before}, after={u_step_after}"
@@ -774,7 +793,10 @@ fn convergence_gate_aeolian_glaciation_and_crack_free_cliff_skirts() {
     // 3. extract_cliff_skirts: detects steep tiles and snaps border vertices crack-free to HeightField
     let summary_cliff =
         validate_wgsl_naga("triplanar_cliff_displace", TRIPLANAR_CLIFF_DISPLACE_WGSL).unwrap();
-    assert_eq!(summary_cliff.entry_points, vec!["cs_triplanar_cliff_displace"]);
+    assert_eq!(
+        summary_cliff.entry_points,
+        vec!["cs_triplanar_cliff_displace"]
+    );
 
     let mut cliff_hf = HeightField::new(32, 32, Vec2::ZERO, 2.0).unwrap();
     for gz in 0..32 {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Offscreen and interactive presentation share the same game and rendering code.
-use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::Land};
 use crate::{
     fernbank_grade::{FernbankGradeParams, FernbankGradePass},
     fernbank_vfx_pass::{FernbankVfxPass, sun_tint_for_sky},
@@ -19,6 +18,7 @@ use crate::{
     hyper_signs::Signs,
     showcase_draw::look_at,
 };
+use crate::{hyper_actor::HyperActor, hyper_geometry::HyperGeometry, hyper_land::Land};
 use bevy_math::{Mat3, Mat4, Quat, Vec3, proj};
 use foreplay_core::causal_field::{
     CausalClusterBinding16, ClusterProjectionDelta, ResponseCardGpu128, ResponsePalette,
@@ -26,18 +26,18 @@ use foreplay_core::causal_field::{
 use foreplay_core::rea_living_ecosystems::{
     BirdSpecies, OceanGpuTransform, OceanSpecies, SkyFlockOutput,
 };
+use foreplay_player::{
+    asset_profile::{AssetProfile, AssetResolver},
+    hyper::session::Campaign,
+};
 use foreplay_render::PerspectiveCamera3D;
 use foreplay_render::gaussian_causal_splats::{
     CausalFieldUniforms, CausalGaussianSplat, CausalGaussianSplatPipeline, CausalMaterialKind,
     CausalShockwave, CausalSplatAnchor, MAX_CAUSAL_SHOCKWAVES, RelightableCausalSplat48,
     RelightableCausalSplatPipeline, SplatRelightUniforms,
 };
-use wgpu::util::DeviceExt;
-use foreplay_player::{
-    asset_profile::{AssetProfile, AssetResolver},
-    hyper::session::Campaign,
-};
 use std::path::Path;
+use wgpu::util::DeviceExt;
 use wgpu::*;
 
 #[path = "hyper_cable.rs"]
@@ -185,8 +185,8 @@ fn discover_fernbank_props_dir(overrides: &AssetResolver) -> Option<std::path::P
             }
         }
     }
-    let manifest_cand = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../port_mounts/fernbank/props");
+    let manifest_cand =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
     manifest_cand.is_dir().then_some(manifest_cand)
 }
 
@@ -234,7 +234,9 @@ fn default_extra_roughness() -> f32 {
 type ExtraCookedMeshMap = std::collections::HashMap<CookedPropKind, CookedPropMesh>;
 
 static EXTRA_COOKED_MESH_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, std::sync::Arc<ExtraCookedMeshMap>>>,
+    std::sync::Mutex<
+        std::collections::BTreeMap<std::path::PathBuf, std::sync::Arc<ExtraCookedMeshMap>>,
+    >,
 > = std::sync::OnceLock::new();
 
 fn extra_prop_tri_budget(kind: CookedPropKind) -> usize {
@@ -355,16 +357,12 @@ fn decimate_and_normalize_extra_prop(
             Quat::from_rotation_y(std::f32::consts::PI),
             target / span.z.max(span.x),
         ),
-        CookedPropKind::VoyagerRpg7Launcher => (
-            center_xyz,
-            Quat::IDENTITY,
-            target / span.z.max(span.x),
-        ),
-        _ if kind.category() == PopulationCategory::CharacterCrowd => (
-            center_xz,
-            Quat::IDENTITY,
-            target / span.y.max(0.5),
-        ),
+        CookedPropKind::VoyagerRpg7Launcher => {
+            (center_xyz, Quat::IDENTITY, target / span.z.max(span.x))
+        }
+        _ if kind.category() == PopulationCategory::CharacterCrowd => {
+            (center_xz, Quat::IDENTITY, target / span.y.max(0.5))
+        }
         _ => (
             center_xz,
             Quat::IDENTITY,
@@ -497,13 +495,8 @@ fn load_or_get_extra_cooked_meshes(props_dir: &Path) -> std::sync::Arc<ExtraCook
         let Some(parsed) = parse_fpskin01_static(&bytes) else {
             continue;
         };
-        let processed = decimate_and_normalize_extra_prop(
-            kind,
-            parsed,
-            props_dir,
-            &materials,
-            &mut tex_cache,
-        );
+        let processed =
+            decimate_and_normalize_extra_prop(kind, parsed, props_dir, &materials, &mut tex_cache);
         if !processed.positions.is_empty() && processed.indices.len() >= 3 {
             map.insert(kind, processed);
         }
@@ -580,14 +573,13 @@ fn fernbank_fluid_flux_waterfall_rock_placements() -> Vec<(CookedMeshId, Mat4, O
     let pool_w = (site.plunge_pool_pos[0] - site.cliff_lip_pos[0]) * site.outward_dir[0]
         + (site.plunge_pool_pos[2] - site.cliff_lip_pos[2]) * site.outward_dir[2];
 
-    let local_mat =
-        |u: f32, y: f32, w: f32, yaw: f32, pitch: f32, roll: f32, scale: f32| -> Mat4 {
-            let pos = (lip + right * u + outward * w).with_y(y);
-            let rot = Quat::from_rotation_y(gorge_yaw + yaw)
-                * Quat::from_rotation_x(pitch)
-                * Quat::from_rotation_z(roll);
-            Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, pos)
-        };
+    let local_mat = |u: f32, y: f32, w: f32, yaw: f32, pitch: f32, roll: f32, scale: f32| -> Mat4 {
+        let pos = (lip + right * u + outward * w).with_y(y);
+        let rot = Quat::from_rotation_y(gorge_yaw + yaw)
+            * Quat::from_rotation_x(pitch)
+            * Quat::from_rotation_z(roll);
+        Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, pos)
+    };
 
     let wet_dark = Some([0.66, 0.70, 0.74]);
     let wet_slate = Some([0.62, 0.68, 0.73]);
@@ -682,14 +674,86 @@ fn fernbank_fluid_flux_waterfall_rock_placements() -> Vec<(CookedMeshId, Mat4, O
     // 3. Plunge-Pool Rim ([148.72, 2.5, -78.56]): jagged cliff-base outcrops & wet river boulders.
     // Seated around y=3.8..4.5 so tilted outcrops anchor into the 2.5m basin and rise above the 4.8m shore.
     const RIM_SPECS: [(CookedMeshId, f32, f32, f32, f32, f32, f32, bool); 8] = [
-        (CookedMeshId::FluidFluxRevealRock2, -2.55, 11.4, 4.1, 0.52, -0.38, 3.8, true),
-        (CookedMeshId::FluidFluxRevealRock1, -1.95, 11.0, 4.0, 0.65, -0.45, 4.8, false),
-        (CookedMeshId::FluidFluxRevealRock2, -1.25, 11.8, 4.2, 0.48, -0.52, 4.0, true),
-        (CookedMeshId::FluidFluxRevealRock1, -0.68, 12.6, 4.3, 0.44, -0.36, 4.5, false),
-        (CookedMeshId::FluidFluxRevealRock1, 0.68, 12.4, 4.3, 0.46, 0.38, 4.5, false),
-        (CookedMeshId::FluidFluxRevealRock2, 1.25, 11.6, 4.2, 0.50, 0.50, 4.1, true),
-        (CookedMeshId::FluidFluxRevealRock1, 1.95, 11.2, 4.0, 0.62, 0.44, 4.7, false),
-        (CookedMeshId::FluidFluxRevealRock2, 2.55, 11.5, 4.1, 0.54, 0.36, 3.7, true),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            -2.55,
+            11.4,
+            4.1,
+            0.52,
+            -0.38,
+            3.8,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            -1.95,
+            11.0,
+            4.0,
+            0.65,
+            -0.45,
+            4.8,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            -1.25,
+            11.8,
+            4.2,
+            0.48,
+            -0.52,
+            4.0,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            -0.68,
+            12.6,
+            4.3,
+            0.44,
+            -0.36,
+            4.5,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            0.68,
+            12.4,
+            4.3,
+            0.46,
+            0.38,
+            4.5,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            1.25,
+            11.6,
+            4.2,
+            0.50,
+            0.50,
+            4.1,
+            true,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock1,
+            1.95,
+            11.2,
+            4.0,
+            0.62,
+            0.44,
+            4.7,
+            false,
+        ),
+        (
+            CookedMeshId::FluidFluxRevealRock2,
+            2.55,
+            11.5,
+            4.1,
+            0.54,
+            0.36,
+            3.7,
+            true,
+        ),
     ];
     for (idx, (cid, theta, ring_r, base_y, pitch, roll, scale, damp)) in
         RIM_SPECS.into_iter().enumerate()
@@ -765,7 +829,14 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         ([226.5, -72.0], 0.45, 0.04, -0.05, 0.72, [0.96, 1.03, 0.92]),
         ([225.0, -54.0], -1.10, -0.03, 0.06, 0.78, [1.02, 1.05, 0.94]),
         ([223.8, -36.0], 2.15, 0.05, 0.03, 0.68, [0.94, 1.00, 0.90]),
-        ([223.5, -18.0], -2.40, -0.04, -0.05, 0.82, [1.00, 1.04, 0.95]),
+        (
+            [223.5, -18.0],
+            -2.40,
+            -0.04,
+            -0.05,
+            0.82,
+            [1.00, 1.04, 0.95],
+        ),
         ([224.0, 2.0], 0.90, 0.03, 0.04, 0.74, [0.97, 1.02, 0.91]),
         ([223.8, 22.0], -0.65, -0.05, -0.03, 0.79, [1.01, 1.05, 0.93]),
         ([223.5, 44.0], 1.75, 0.04, 0.05, 0.70, [0.95, 1.01, 0.90]),
@@ -776,7 +847,14 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         ([266.5, -84.0], 0.25, 0.06, 0.03, 0.62, [0.94, 0.99, 0.88]),
         // North-West Coastal Bay shoreline dunes.
         ([-44.0, -166.0], 1.15, 0.04, -0.04, 0.74, [0.98, 1.03, 0.93]),
-        ([156.0, -196.0], -0.85, -0.03, 0.05, 0.77, [1.01, 1.04, 0.94]),
+        (
+            [156.0, -196.0],
+            -0.85,
+            -0.03,
+            0.05,
+            0.77,
+            [1.01, 1.04, 0.94],
+        ),
         ([186.0, -186.0], 2.20, 0.05, 0.03, 0.72, [0.96, 1.01, 0.91]),
         // Plunge Lagoon coastal hillside framing.
         ([164.0, -72.0], -1.45, 0.04, -0.04, 0.76, [0.95, 1.03, 0.92]),
@@ -792,14 +870,10 @@ fn append_fernbank_fluid_flux_lagoon_palms(
         if !y.is_finite() || y < water_y + 0.25 {
             continue;
         }
-        let rot = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(pitch)
-            * Quat::from_rotation_z(roll);
-        let model = Mat4::from_scale_rotation_translation(
-            Vec3::splat(scale),
-            rot,
-            Vec3::new(px, y, pz),
-        );
+        let rot =
+            Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+        let model =
+            Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, Vec3::new(px, y, pz));
         out.push((CookedMeshId::FluidFluxPalm, model, Some(tint)));
     }
 }
@@ -1184,42 +1258,41 @@ impl FernbankCausalFieldPass {
                 source: ShaderSource::Wgsl(FERNBANK_CAUSAL_COMPOSITE_WGSL.into()),
             });
 
-            let bgl_depth_to_visbuf =
-                device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-                    label: Some("Fernbank depth->visbuf BGL"),
-                    entries: &[
-                        BindGroupLayoutEntry {
-                            binding: 0,
-                            visibility: ShaderStages::COMPUTE,
-                            ty: BindingType::Buffer {
-                                ty: BufferBindingType::Uniform,
-                                has_dynamic_offset: false,
-                                min_binding_size: None,
-                            },
-                            count: None,
+            let bgl_depth_to_visbuf = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("Fernbank depth->visbuf BGL"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
                         },
-                        BindGroupLayoutEntry {
-                            binding: 1,
-                            visibility: ShaderStages::COMPUTE,
-                            ty: BindingType::Texture {
-                                sample_type: TextureSampleType::Depth,
-                                view_dimension: TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Depth,
+                            view_dimension: TextureViewDimension::D2,
+                            multisampled: false,
                         },
-                        BindGroupLayoutEntry {
-                            binding: 2,
-                            visibility: ShaderStages::COMPUTE,
-                            ty: BindingType::Buffer {
-                                ty: BufferBindingType::Storage { read_only: false },
-                                has_dynamic_offset: false,
-                                min_binding_size: None,
-                            },
-                            count: None,
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::COMPUTE,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
                         },
-                    ],
-                });
+                        count: None,
+                    },
+                ],
+            });
             let pipe_depth_to_visbuf = {
                 let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
                     label: Some("Fernbank depth->visbuf layout"),
@@ -1378,8 +1451,7 @@ impl FernbankCausalFieldPass {
                 return Err(err.to_string());
             }
 
-            let apply_srgb =
-                !color_format.is_srgb() && color_format != TextureFormat::Rgba16Float;
+            let apply_srgb = !color_format.is_srgb() && color_format != TextureFormat::Rgba16Float;
             let comp_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Fernbank causal composite uniform"),
                 contents: bytemuck::bytes_of(&SplatCompositeUniform {
@@ -1952,7 +2024,11 @@ impl FernbankCausalFieldPass {
             } else {
                 queue.write_buffer(&gpu.splat_buf, 0, bytemuck::cast_slice(&self.cpu_splats));
                 queue.write_buffer(&gpu.anchor_buf, 0, bytemuck::cast_slice(&self.cpu_anchors));
-                queue.write_buffer(&gpu.max_ages_buf, 0, bytemuck::cast_slice(&self.cpu_max_ages));
+                queue.write_buffer(
+                    &gpu.max_ages_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_max_ages),
+                );
                 queue.write_buffer(
                     &gpu.base_opacities_buf,
                     0,
@@ -1964,9 +2040,21 @@ impl FernbankCausalFieldPass {
         } else if !self.pending_spawns.is_empty() {
             if self.pending_spawns.len() > 256 {
                 let n = self.active_span;
-                queue.write_buffer(&gpu.splat_buf, 0, bytemuck::cast_slice(&self.cpu_splats[..n]));
-                queue.write_buffer(&gpu.anchor_buf, 0, bytemuck::cast_slice(&self.cpu_anchors[..n]));
-                queue.write_buffer(&gpu.max_ages_buf, 0, bytemuck::cast_slice(&self.cpu_max_ages[..n]));
+                queue.write_buffer(
+                    &gpu.splat_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_splats[..n]),
+                );
+                queue.write_buffer(
+                    &gpu.anchor_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_anchors[..n]),
+                );
+                queue.write_buffer(
+                    &gpu.max_ages_buf,
+                    0,
+                    bytemuck::cast_slice(&self.cpu_max_ages[..n]),
+                );
                 queue.write_buffer(
                     &gpu.base_opacities_buf,
                     0,
@@ -1977,8 +2065,16 @@ impl FernbankCausalFieldPass {
                     let s_off = (idx * std::mem::size_of::<CausalGaussianSplat>()) as u64;
                     let a_off = (idx * std::mem::size_of::<CausalSplatAnchor>()) as u64;
                     let f_off = (idx * std::mem::size_of::<f32>()) as u64;
-                    queue.write_buffer(&gpu.splat_buf, s_off, bytemuck::bytes_of(&self.cpu_splats[idx]));
-                    queue.write_buffer(&gpu.anchor_buf, a_off, bytemuck::bytes_of(&self.cpu_anchors[idx]));
+                    queue.write_buffer(
+                        &gpu.splat_buf,
+                        s_off,
+                        bytemuck::bytes_of(&self.cpu_splats[idx]),
+                    );
+                    queue.write_buffer(
+                        &gpu.anchor_buf,
+                        a_off,
+                        bytemuck::bytes_of(&self.cpu_anchors[idx]),
+                    );
                     queue.write_buffer(
                         &gpu.max_ages_buf,
                         f_off,
@@ -2254,7 +2350,11 @@ impl FernbankCausalFieldPass {
                         eye.x,
                         eye.y,
                         eye.z,
-                        if !self.color_format.is_srgb() { 1.0 } else { 0.0 },
+                        if !self.color_format.is_srgb() {
+                            1.0
+                        } else {
+                            0.0
+                        },
                     ],
                 };
                 queue.write_buffer(&fb.cam_uniform_buf, 0, bytemuck::bytes_of(&cam_u));
@@ -2666,7 +2766,11 @@ impl Renderer {
                     if !props_pass.has_cooked_mesh(cid) {
                         return None;
                     }
-                    Some((cid, Mat4::from_cols_array_2d(&p.to_col_major_mat4()), p.tint_rgb))
+                    Some((
+                        cid,
+                        Mat4::from_cols_array_2d(&p.to_col_major_mat4()),
+                        p.tint_rgb,
+                    ))
                 })
                 .collect();
             if props_pass.has_cooked_mesh(CookedMeshId::FluidFluxPalm) {
@@ -2676,14 +2780,15 @@ impl Renderer {
                     terrain_height_at,
                 );
             }
-            let wf_site = crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
+            let wf_site =
+                crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
             let beacons: Vec<([f32; 2], f32, [f32; 3])> = FernbankZone::ALL
                 .iter()
                 .map(|&zone| {
                     let wp = zone.waypoint();
-                    let base = game
-                        .floor
-                        .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 24.0);
+                    let base =
+                        game.floor
+                            .floor(wp.spawn_pos[0], wp.spawn_pos[2], wp.spawn_pos[1] + 24.0);
                     let wf = wf_site
                         .cliff_floor_height_at(wp.spawn_pos[0], wp.spawn_pos[2])
                         .filter(|&h| h <= wp.spawn_pos[1] + 8.0);
@@ -2725,7 +2830,17 @@ impl Renderer {
                 beacons,
             )
         } else {
-            (None, None, None, None, None, None, Vec::new(), None, Vec::new())
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Vec::new(),
+                None,
+                Vec::new(),
+            )
         };
         let residents = Residents::new(
             d,
@@ -3001,12 +3116,8 @@ impl Renderer {
         flood_surge: f32,
     ) {
         if self.profile == AssetProfile::Fernbank {
-            self.land.inject_waterfall_plunge(
-                plunge_xz,
-                cliff_lip_xz,
-                discharge_m3_s,
-                flood_surge,
-            );
+            self.land
+                .inject_waterfall_plunge(plunge_xz, cliff_lip_xz, discharge_m3_s, flood_surge);
         }
     }
     pub(crate) fn clear_fernbank_world_props(&mut self) {
@@ -3071,57 +3182,57 @@ impl Renderer {
             0.0
         };
 
-        let push_vehicle_indexed =
-            |props: &mut FernbankWorldPropsPass,
-             verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
-             indices: &[u32],
-             mat_kind: f32| {
-                for tri in indices.chunks_exact(3) {
-                    let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                    if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
-                        continue;
-                    }
-                    let mk = |v: &crate::fernbank_vehicles::VehicleRenderVertex| {
-                        PropVertex::new(
-                            Vec3::from_array(v.position),
-                            Vec3::from_array(v.normal),
-                            [v.position[0] * 0.25, v.position[2] * 0.25],
-                            [v.color[0], v.color[1], v.color[2]],
-                            v.roughness,
-                            v.metallic,
-                            0.0,
-                            mat_kind,
-                            v.color[3],
-                        )
-                    };
-                    props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
+        let push_vehicle_indexed = |props: &mut FernbankWorldPropsPass,
+                                    verts: &[crate::fernbank_vehicles::VehicleRenderVertex],
+                                    indices: &[u32],
+                                    mat_kind: f32| {
+            for tri in indices.chunks_exact(3) {
+                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if i0 >= verts.len() || i1 >= verts.len() || i2 >= verts.len() {
+                    continue;
                 }
-            };
-
-        let push_arena_box = |props: &mut FernbankWorldPropsPass, b: &crate::fernbank_zones::ArenaPropBox| {
-            use crate::fernbank_zones::ArenaPropKind;
-            let mat = match b.kind {
-                ArenaPropKind::RangeFloorPad
-                | ArenaPropKind::CoverWall
-                | ArenaPropKind::BarrierLow => material_kind::CONCRETE,
-                ArenaPropKind::TargetStand
-                | ArenaPropKind::TargetPlate
-                | ArenaPropKind::TargetHeadPlate
-                | ArenaPropKind::ArmoredDrone => material_kind::BRUSHED_STEEL,
-                ArenaPropKind::DroneCore => material_kind::EMISSIVE_TECH,
-            };
-            let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
-            props.push_box(
-                Vec3::from_array(b.center),
-                Vec3::from_array(b.half_extents),
-                rot,
-                [b.color_rgba[0], b.color_rgba[1], b.color_rgba[2]],
-                b.roughness,
-                b.metallic,
-                b.emissive_strength,
-                mat,
-            );
+                let mk = |v: &crate::fernbank_vehicles::VehicleRenderVertex| {
+                    PropVertex::new(
+                        Vec3::from_array(v.position),
+                        Vec3::from_array(v.normal),
+                        [v.position[0] * 0.25, v.position[2] * 0.25],
+                        [v.color[0], v.color[1], v.color[2]],
+                        v.roughness,
+                        v.metallic,
+                        0.0,
+                        mat_kind,
+                        v.color[3],
+                    )
+                };
+                props.push_opaque_triangle(mk(&verts[i0]), mk(&verts[i1]), mk(&verts[i2]));
+            }
         };
+
+        let push_arena_box =
+            |props: &mut FernbankWorldPropsPass, b: &crate::fernbank_zones::ArenaPropBox| {
+                use crate::fernbank_zones::ArenaPropKind;
+                let mat = match b.kind {
+                    ArenaPropKind::RangeFloorPad
+                    | ArenaPropKind::CoverWall
+                    | ArenaPropKind::BarrierLow => material_kind::CONCRETE,
+                    ArenaPropKind::TargetStand
+                    | ArenaPropKind::TargetPlate
+                    | ArenaPropKind::TargetHeadPlate
+                    | ArenaPropKind::ArmoredDrone => material_kind::BRUSHED_STEEL,
+                    ArenaPropKind::DroneCore => material_kind::EMISSIVE_TECH,
+                };
+                let rot = Quat::from_rotation_y(b.yaw_rad) * Quat::from_rotation_x(b.pitch_rad);
+                props.push_box(
+                    Vec3::from_array(b.center),
+                    Vec3::from_array(b.half_extents),
+                    rot,
+                    [b.color_rgba[0], b.color_rgba[1], b.color_rgba[2]],
+                    b.roughness,
+                    b.metallic,
+                    b.emissive_strength,
+                    mat,
+                );
+            };
 
         let push_sport_mesh =
             |props: &mut FernbankWorldPropsPass, mesh: &crate::fernbank_sports::SportPropMesh| {
@@ -3301,7 +3412,8 @@ impl Renderer {
             let snow_rot = Quat::from_rotation_y(-poses.snowboard_yaw_rad)
                 * Quat::from_rotation_x(poses.snowboard_pitch_rad)
                 * Quat::from_rotation_z(poses.snowboard_roll_rad);
-            let snow_pos = Vec3::from_array(poses.snowboard_pos) + snow_rot * Vec3::new(0.0, 0.03, 0.0);
+            let snow_pos =
+                Vec3::from_array(poses.snowboard_pos) + snow_rot * Vec3::new(0.0, 0.03, 0.0);
             props.push_cooked_instance(
                 CookedMeshId::SportSnowboard,
                 Mat4::from_rotation_translation(snow_rot, snow_pos),
@@ -3351,13 +3463,7 @@ impl Renderer {
             };
             let facing_yaw = (-enemy.facing.x).atan2(-enemy.facing.z);
             if enemy.archetype != EnemyArchetype::WildWolf && self.fernbank_enemy_actor.is_some() {
-                props.push_ground_telegraph_ring(
-                    enemy.position,
-                    facing_yaw,
-                    arch,
-                    state,
-                    time_s,
-                );
+                props.push_ground_telegraph_ring(enemy.position, facing_yaw, arch, state, time_s);
             } else {
                 props.push_articulated_enemy(
                     enemy.position,
@@ -3442,7 +3548,10 @@ impl Renderer {
             let yacht_rot = Quat::from_rotation_y(-0.55) * Quat::from_rotation_z(yacht_roll);
             props.push_cooked_instance(
                 CookedMeshId::CoastalYacht,
-                Mat4::from_rotation_translation(yacht_rot, Vec3::new(26.0, water_y + yacht_heave, 38.0)),
+                Mat4::from_rotation_translation(
+                    yacht_rot,
+                    Vec3::new(26.0, water_y + yacht_heave, 38.0),
+                ),
                 None,
                 None,
             );
@@ -3697,9 +3806,9 @@ impl Renderer {
             if self.profile == AssetProfile::Fernbank
                 && let Some(fp) = &mut self.fluid_particles
             {
-                let fp_dt = self
-                    .fluid_last_time
-                    .map_or(1.0 / 60.0, |prev| (time - prev).clamp(1.0 / 240.0, 0.1) as f32);
+                let fp_dt = self.fluid_last_time.map_or(1.0 / 60.0, |prev| {
+                    (time - prev).clamp(1.0 / 240.0, 0.1) as f32
+                });
                 self.fluid_last_time = Some(time);
                 fp.config_mut().mist_updraft = 2.2 + 2.8 * self.fernbank_flood_surge;
                 fp.config_mut().impact_radial_expand = 3.6 + 3.4 * self.fernbank_flood_surge;
@@ -3731,13 +3840,14 @@ impl Renderer {
                 .or_else(|| conversation(game, ratio).map(|(e, l, f)| (e, l, f, false)))
                 .or_else(|| {
                     if self.profile == AssetProfile::Fernbank {
-                        self.fernbank_camera_override.map(|(ov_eye, ov_look, ov_vfov)| {
-                            let horiz = 2.0
-                                * ((ov_vfov.to_radians() * 0.5).tan() * ratio)
-                                    .atan()
-                                    .to_degrees();
-                            (ov_eye, ov_look, horiz.clamp(22.0, 112.0), true)
-                        })
+                        self.fernbank_camera_override
+                            .map(|(ov_eye, ov_look, ov_vfov)| {
+                                let horiz = 2.0
+                                    * ((ov_vfov.to_radians() * 0.5).tan() * ratio)
+                                        .atan()
+                                        .to_degrees();
+                                (ov_eye, ov_look, horiz.clamp(22.0, 112.0), true)
+                            })
                     } else {
                         None
                     }
@@ -4157,16 +4267,7 @@ impl Renderer {
                         (&self.hyper_demo_snapshot, &mut self.demo_props)
                 {
                     stage_hyper_demo_props(props, snap, time as f32);
-                    props.upload_and_draw(
-                        d,
-                        q,
-                        &mut pass,
-                        clip,
-                        eye,
-                        sky.light,
-                        time as f32,
-                        0.0,
-                    );
+                    props.upload_and_draw(d, q, &mut pass, clip, eye, sky.light, time as f32, 0.0);
                 }
             }
             if self.land.has_water() {
@@ -4281,9 +4382,7 @@ impl Renderer {
                         }),
                         ..Default::default()
                     });
-                    if draw_waterfall
-                        && let Some(props) = &mut self.world_props
-                    {
+                    if draw_waterfall && let Some(props) = &mut self.world_props {
                         props.upload_and_draw(
                             d,
                             q,
@@ -4340,7 +4439,11 @@ impl Renderer {
             );
             let vfx_depth = self.vfx.as_ref().map(|_| scene.depth.clone());
             if let Some(grade) = &self.grade {
-                if self.grade_target.as_ref().is_none_or(|(sz, _)| *sz != [w, h]) {
+                if self
+                    .grade_target
+                    .as_ref()
+                    .is_none_or(|(sz, _)| *sz != [w, h])
+                {
                     let intermediate = d
                         .create_texture(&TextureDescriptor {
                             label: Some("Fernbank pre-grade scene"),
@@ -4374,13 +4477,18 @@ impl Renderer {
                     self.vfx_last_buttons = cur_buttons;
                     if self.lens.is_none() {
                         use foreplay_player::hyper::session::{ALTERNATE, VAULT};
-                        let (muzzle_origin, aim_dir) =
-                            fernbank_muzzle_ray(eye, look, game.player.position, game.player.first_person);
+                        let (muzzle_origin, aim_dir) = fernbank_muzzle_ray(
+                            eye,
+                            look,
+                            game.player.position,
+                            game.player.first_person,
+                        );
                         if pressed & ALTERNATE != 0 {
                             vfx.spawn_muzzle_flash(muzzle_origin.to_array(), aim_dir.to_array());
                         }
                         if pressed & VAULT != 0 {
-                            let guard_origin = game.player.position + Vec3::Y * 1.25 + aim_dir * 0.55;
+                            let guard_origin =
+                                game.player.position + Vec3::Y * 1.25 + aim_dir * 0.55;
                             vfx.spawn_parry_sparks(guard_origin.to_array(), (-aim_dir).to_array());
                         }
                         if self.fluid_particles.is_some() && vfx_dt > 0.0 {
@@ -4399,11 +4507,7 @@ impl Renderer {
                                         2.75,
                                         -78.56 + s * (2.4 + 2.2 * surge),
                                     ];
-                                    let lip = [
-                                        142.0 + s * 2.1,
-                                        36.5,
-                                        -88.0 + c * 1.5,
-                                    ];
+                                    let lip = [142.0 + s * 2.1, 36.5, -88.0 + c * 1.5];
                                     vfx.spawn_tracer_with_lifetime(
                                         plunge,
                                         [c * 0.55, 0.82 + 0.25 * surge, s * 0.55],
@@ -4837,8 +4941,16 @@ fn stage_demo_pond(props: &mut FernbankWorldPropsPass, pond: HyperDemoPondVisual
 }
 
 fn demo_boss_yaw(facing_xz: [f32; 2]) -> f32 {
-    let fx = if facing_xz[0].is_finite() { facing_xz[0] } else { 0.0 };
-    let fz = if facing_xz[1].is_finite() { facing_xz[1] } else { -1.0 };
+    let fx = if facing_xz[0].is_finite() {
+        facing_xz[0]
+    } else {
+        0.0
+    };
+    let fz = if facing_xz[1].is_finite() {
+        facing_xz[1]
+    } else {
+        -1.0
+    };
     if fx * fx + fz * fz > 1e-6 {
         (-fx).atan2(-fz)
     } else {
@@ -4846,11 +4958,7 @@ fn demo_boss_yaw(facing_xz: [f32; 2]) -> f32 {
     }
 }
 
-fn stage_demo_boss(
-    props: &mut FernbankWorldPropsPass,
-    boss: HyperDemoBossVisual,
-    time_s: f32,
-) {
+fn stage_demo_boss(props: &mut FernbankWorldPropsPass, boss: HyperDemoBossVisual, time_s: f32) {
     use foreplay_sim::hyper_demo::{MonsterAttackKind, MonsterState};
 
     let yaw = demo_boss_yaw(boss.facing_xz);
@@ -4862,9 +4970,21 @@ fn stage_demo_boss(
     if !boss.alive || boss.state == MonsterState::Defeated {
         // Collapsed obsidian ruin slabs resting quietly on the ground.
         for (offset, ext, rot_x) in [
-            (Vec3::new(-0.5, 0.24, 0.2), Vec3::new(0.65, 0.24, 0.48), 0.14_f32),
-            (Vec3::new(0.55, 0.20, -0.3), Vec3::new(0.52, 0.20, 0.42), -0.18_f32),
-            (Vec3::new(0.0, 0.28, -0.1), Vec3::new(0.42, 0.28, 0.35), 0.22_f32),
+            (
+                Vec3::new(-0.5, 0.24, 0.2),
+                Vec3::new(0.65, 0.24, 0.48),
+                0.14_f32,
+            ),
+            (
+                Vec3::new(0.55, 0.20, -0.3),
+                Vec3::new(0.52, 0.20, 0.42),
+                -0.18_f32,
+            ),
+            (
+                Vec3::new(0.0, 0.28, -0.1),
+                Vec3::new(0.42, 0.28, 0.35),
+                0.22_f32,
+            ),
         ] {
             props.push_box(
                 boss.position + offset,
@@ -4881,18 +5001,8 @@ fn stage_demo_boss(
     }
 
     let (ring_color, ring_emissive, rune_color, mut rune_emissive) = match boss.state {
-        MonsterState::Patrol => (
-            [0.84, 0.54, 0.16],
-            1.1,
-            [0.90, 0.46, 0.12],
-            1.4,
-        ),
-        MonsterState::Chasing => (
-            [0.98, 0.58, 0.12],
-            1.6,
-            [1.0, 0.52, 0.10],
-            2.1,
-        ),
+        MonsterState::Patrol => ([0.84, 0.54, 0.16], 1.1, [0.90, 0.46, 0.12], 1.4),
+        MonsterState::Chasing => ([0.98, 0.58, 0.12], 1.6, [1.0, 0.52, 0.10], 2.1),
         MonsterState::Windup | MonsterState::MeleeSlam | MonsterState::Charge => {
             let pulse = 0.5 + 0.5 * (t * 14.0).sin();
             let col = if matches!(boss.state, MonsterState::MeleeSlam | MonsterState::Charge) {
@@ -4919,8 +5029,28 @@ fn stage_demo_boss(
     let tip = ring_pos + fwd * (ring_r + 0.55);
     let wing_l = ring_pos + fwd * (ring_r - 0.1) - right * 0.38;
     let wing_r = ring_pos + fwd * (ring_r - 0.1) + right * 0.38;
-    props.push_rail(wing_l, tip, 0.042, 6, ring_color, 0.25, 0.2, ring_emissive, material_kind::EMISSIVE_TECH);
-    props.push_rail(wing_r, tip, 0.042, 6, ring_color, 0.25, 0.2, ring_emissive, material_kind::EMISSIVE_TECH);
+    props.push_rail(
+        wing_l,
+        tip,
+        0.042,
+        6,
+        ring_color,
+        0.25,
+        0.2,
+        ring_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_rail(
+        wing_r,
+        tip,
+        0.042,
+        6,
+        ring_color,
+        0.25,
+        0.2,
+        ring_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
 
     if matches!(
         boss.state,
@@ -4931,12 +5061,29 @@ fn stage_demo_boss(
                 for side in [-1.15_f32, 1.15_f32] {
                     let s = ring_pos + right * side + fwd * 0.6;
                     let e = s + fwd * 9.5;
-                    props.push_rail(s, e, 0.04, 6, ring_color, 0.2, 0.2, ring_emissive, material_kind::EMISSIVE_TECH);
+                    props.push_rail(
+                        s,
+                        e,
+                        0.04,
+                        6,
+                        ring_color,
+                        0.2,
+                        0.2,
+                        ring_emissive,
+                        material_kind::EMISSIVE_TECH,
+                    );
                 }
             }
             Some(MonsterAttackKind::MeleeSlam) => {
                 let sweep_r = 2.7 + boss.telegraph_progress.clamp(0.0, 1.0) * 1.9;
-                props.push_ground_ring(ring_pos, sweep_r, 0.045, 24, [1.0, 0.38, 0.08], ring_emissive * 0.9);
+                props.push_ground_ring(
+                    ring_pos,
+                    sweep_r,
+                    0.045,
+                    24,
+                    [1.0, 0.38, 0.08],
+                    ring_emissive * 0.9,
+                );
             }
             None => {}
         }
@@ -4944,14 +5091,17 @@ fn stage_demo_boss(
 
     // Articulated scaled Ruin Behemoth silhouette (~3.8 m tall armored obsidian golem).
     let hp_burn = 1.0 - boss.hp_ratio.clamp(0.0, 1.0);
-    let stone_dark = [
-        0.14 + hp_burn * 0.08,
-        0.15,
-        0.19 - hp_burn * 0.04,
-    ];
+    let stone_dark = [0.14 + hp_burn * 0.08, 0.15, 0.19 - hp_burn * 0.04];
     let bronze_trim = [0.56, 0.43, 0.22];
-    let stride = if matches!(boss.state, MonsterState::Patrol | MonsterState::Chasing | MonsterState::Charge) {
-        let rate = if boss.state == MonsterState::Charge { 11.0 } else { 5.2 };
+    let stride = if matches!(
+        boss.state,
+        MonsterState::Patrol | MonsterState::Chasing | MonsterState::Charge
+    ) {
+        let rate = if boss.state == MonsterState::Charge {
+            11.0
+        } else {
+            5.2
+        };
         (t * rate).sin() * 0.28
     } else {
         0.0
@@ -4963,7 +5113,11 @@ fn stage_demo_boss(
         MonsterState::Staggered => -0.34,
         _ => 0.04 * (t * 2.4).sin(),
     };
-    let slump = if boss.state == MonsterState::Staggered { -0.24 } else { 0.0 };
+    let slump = if boss.state == MonsterState::Staggered {
+        -0.24
+    } else {
+        0.0
+    };
     let pelvis_center = boss.position + Vec3::Y * (1.58 + slump + 0.06 * stride.abs());
     let torso_rot = base_rot * Quat::from_rotation_x(lean);
 
@@ -4971,22 +5125,85 @@ fn stage_demo_boss(
     for (side, phase) in [(-0.52_f32, 1.0_f32), (0.52_f32, -1.0_f32)] {
         let hip = boss.position + Vec3::Y * (1.42 + slump) + right * side;
         let leg_rot = base_rot * Quat::from_rotation_x(stride * phase);
-        props.push_box(hip - Vec3::Y * 0.45, Vec3::new(0.26, 0.48, 0.28), leg_rot, stone_dark, 0.72, 0.18, 0.0, material_kind::CONCRETE);
+        props.push_box(
+            hip - Vec3::Y * 0.45,
+            Vec3::new(0.26, 0.48, 0.28),
+            leg_rot,
+            stone_dark,
+            0.72,
+            0.18,
+            0.0,
+            material_kind::CONCRETE,
+        );
         let foot = boss.position + right * side + fwd * (stride * phase * 0.45) + Vec3::Y * 0.24;
-        props.push_box(foot, Vec3::new(0.30, 0.24, 0.38), base_rot, bronze_trim, 0.38, 0.78, 0.0, material_kind::BRUSHED_STEEL);
+        props.push_box(
+            foot,
+            Vec3::new(0.30, 0.24, 0.38),
+            base_rot,
+            bronze_trim,
+            0.38,
+            0.78,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
     }
 
     // Broad torso, horned boulder pauldrons, glowing rune core & visor head.
     let chest = pelvis_center + (torso_rot * Vec3::Y) * 0.78;
-    props.push_box(chest, Vec3::new(0.86, 0.74, 0.56), torso_rot, stone_dark, 0.68, 0.22, 0.0, material_kind::CONCRETE);
-    props.push_box(chest + (torso_rot * Vec3::NEG_Z) * 0.58, Vec3::new(0.26, 0.26, 0.06), torso_rot, rune_color, 0.18, 0.1, rune_emissive, material_kind::EMISSIVE_TECH);
+    props.push_box(
+        chest,
+        Vec3::new(0.86, 0.74, 0.56),
+        torso_rot,
+        stone_dark,
+        0.68,
+        0.22,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        chest + (torso_rot * Vec3::NEG_Z) * 0.58,
+        Vec3::new(0.26, 0.26, 0.06),
+        torso_rot,
+        rune_color,
+        0.18,
+        0.1,
+        rune_emissive,
+        material_kind::EMISSIVE_TECH,
+    );
     for side in [-1.06_f32, 1.06_f32] {
         let pauldron = chest + (torso_rot * Vec3::new(side, 0.48, 0.0));
-        props.push_box(pauldron, Vec3::new(0.42, 0.36, 0.46), torso_rot * Quat::from_rotation_z(-side * 0.22), bronze_trim, 0.36, 0.80, 0.0, material_kind::BRUSHED_STEEL);
+        props.push_box(
+            pauldron,
+            Vec3::new(0.42, 0.36, 0.46),
+            torso_rot * Quat::from_rotation_z(-side * 0.22),
+            bronze_trim,
+            0.36,
+            0.80,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
     }
     let head = chest + (torso_rot * Vec3::Y) * 0.96;
-    props.push_box(head, Vec3::new(0.34, 0.34, 0.36), torso_rot, stone_dark, 0.64, 0.25, 0.0, material_kind::CONCRETE);
-    props.push_box(head + (torso_rot * Vec3::NEG_Z) * 0.36 + (torso_rot * Vec3::Y) * 0.04, Vec3::new(0.22, 0.07, 0.04), torso_rot, rune_color, 0.15, 0.1, rune_emissive * 1.2, material_kind::EMISSIVE_TECH);
+    props.push_box(
+        head,
+        Vec3::new(0.34, 0.34, 0.36),
+        torso_rot,
+        stone_dark,
+        0.64,
+        0.25,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        head + (torso_rot * Vec3::NEG_Z) * 0.36 + (torso_rot * Vec3::Y) * 0.04,
+        Vec3::new(0.22, 0.07, 0.04),
+        torso_rot,
+        rune_color,
+        0.15,
+        0.1,
+        rune_emissive * 1.2,
+        material_kind::EMISSIVE_TECH,
+    );
 
     // Arms & Great-Cleaver Stone Maul.
     let arm_raise = match boss.state {
@@ -4999,15 +5216,57 @@ fn stage_demo_boss(
     let arm_rot_r = torso_rot * Quat::from_rotation_x(-arm_raise);
     let arm_r = chest + (torso_rot * Vec3::new(1.08, 0.18, 0.0));
     let hand_r = arm_r + (arm_rot_r * Vec3::new(0.0, -0.92, -0.12));
-    props.push_box(arm_r + (arm_rot_r * Vec3::NEG_Y) * 0.45, Vec3::new(0.24, 0.56, 0.24), arm_rot_r, stone_dark, 0.7, 0.2, 0.0, material_kind::CONCRETE);
+    props.push_box(
+        arm_r + (arm_rot_r * Vec3::NEG_Y) * 0.45,
+        Vec3::new(0.24, 0.56, 0.24),
+        arm_rot_r,
+        stone_dark,
+        0.7,
+        0.2,
+        0.0,
+        material_kind::CONCRETE,
+    );
     let maul_rot = arm_rot_r * Quat::from_rotation_x(0.8);
     let maul_tip = hand_r + (maul_rot * Vec3::Y) * 2.15;
-    props.push_rail(hand_r - (maul_rot * Vec3::Y) * 0.45, maul_tip, 0.075, 8, bronze_trim, 0.32, 0.84, 0.0, material_kind::BRUSHED_STEEL);
-    props.push_box(maul_tip, Vec3::new(0.26, 0.36, 0.46), maul_rot, rune_color, 0.28, 0.4, rune_emissive * 0.85, material_kind::EMISSIVE_TECH);
+    props.push_rail(
+        hand_r - (maul_rot * Vec3::Y) * 0.45,
+        maul_tip,
+        0.075,
+        8,
+        bronze_trim,
+        0.32,
+        0.84,
+        0.0,
+        material_kind::BRUSHED_STEEL,
+    );
+    props.push_box(
+        maul_tip,
+        Vec3::new(0.26, 0.36, 0.46),
+        maul_rot,
+        rune_color,
+        0.28,
+        0.4,
+        rune_emissive * 0.85,
+        material_kind::EMISSIVE_TECH,
+    );
 
     let arm_l = chest + (torso_rot * Vec3::new(-1.08, 0.12, 0.0));
-    let arm_rot_l = torso_rot * Quat::from_rotation_x(if boss.state == MonsterState::Staggered { -0.8 } else { 0.22 - stride * 0.5 });
-    props.push_box(arm_l + (arm_rot_l * Vec3::NEG_Y) * 0.45, Vec3::new(0.24, 0.52, 0.24), arm_rot_l, stone_dark, 0.7, 0.2, 0.0, material_kind::CONCRETE);
+    let arm_rot_l = torso_rot
+        * Quat::from_rotation_x(if boss.state == MonsterState::Staggered {
+            -0.8
+        } else {
+            0.22 - stride * 0.5
+        });
+    props.push_box(
+        arm_l + (arm_rot_l * Vec3::NEG_Y) * 0.45,
+        Vec3::new(0.24, 0.52, 0.24),
+        arm_rot_l,
+        stone_dark,
+        0.7,
+        0.2,
+        0.0,
+        material_kind::CONCRETE,
+    );
 }
 
 fn stage_demo_gather_spot(
@@ -5018,13 +5277,32 @@ fn stage_demo_gather_spot(
     use foreplay_sim::hyper_demo::GatherResourceKind;
     let ready = spot.charges_remaining > 0;
     let scale = if ready { 1.0 } else { 0.42 };
-    let pulse = if ready { 0.75 + 0.25 * (time_s * 3.2).sin() } else { 0.0 };
+    let pulse = if ready {
+        0.75 + 0.25 * (time_s * 3.2).sin()
+    } else {
+        0.0
+    };
     let pos = spot.position;
 
     match spot.kind {
         GatherResourceKind::Wood => {
-            let bark = if ready { [0.42, 0.25, 0.13] } else { [0.22, 0.18, 0.14] };
-            props.push_cylinder(pos + Vec3::Y * (0.28 * scale), 0.34 * scale, 0.28 * scale, Quat::IDENTITY, 12, bark, 0.88, 0.0, 0.0, material_kind::CONCRETE);
+            let bark = if ready {
+                [0.42, 0.25, 0.13]
+            } else {
+                [0.22, 0.18, 0.14]
+            };
+            props.push_cylinder(
+                pos + Vec3::Y * (0.28 * scale),
+                0.34 * scale,
+                0.28 * scale,
+                Quat::IDENTITY,
+                12,
+                bark,
+                0.88,
+                0.0,
+                0.0,
+                material_kind::CONCRETE,
+            );
             for (dx, dz, yaw) in [(-0.42, 0.28, 0.35), (0.45, -0.22, -0.55)] {
                 props.push_cylinder(
                     pos + Vec3::new(dx * scale, 0.14 * scale, dz * scale),
@@ -5040,48 +5318,147 @@ fn stage_demo_gather_spot(
                 );
             }
             if ready {
-                props.push_ground_ring(pos + Vec3::Y * 0.04, 0.88, 0.02, 16, [0.85, 0.62, 0.22], 0.9 * pulse);
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.88,
+                    0.02,
+                    16,
+                    [0.85, 0.62, 0.22],
+                    0.9 * pulse,
+                );
             }
         }
         GatherResourceKind::Stone => {
-            let rock = if ready { [0.46, 0.48, 0.50] } else { [0.25, 0.26, 0.28] };
+            let rock = if ready {
+                [0.46, 0.48, 0.50]
+            } else {
+                [0.25, 0.26, 0.28]
+            };
             for (off, ext, rot_y) in [
                 (Vec3::new(0.0, 0.26, 0.0), Vec3::new(0.42, 0.28, 0.36), 0.2),
-                (Vec3::new(0.36, 0.18, 0.24), Vec3::new(0.28, 0.20, 0.26), 1.1),
-                (Vec3::new(-0.32, 0.16, -0.20), Vec3::new(0.26, 0.18, 0.24), -0.7),
+                (
+                    Vec3::new(0.36, 0.18, 0.24),
+                    Vec3::new(0.28, 0.20, 0.26),
+                    1.1,
+                ),
+                (
+                    Vec3::new(-0.32, 0.16, -0.20),
+                    Vec3::new(0.26, 0.18, 0.24),
+                    -0.7,
+                ),
             ] {
-                props.push_box(pos + off * scale, ext * scale, Quat::from_rotation_y(rot_y) * Quat::from_rotation_x(0.15), rock, 0.84, 0.04, 0.0, material_kind::CONCRETE);
+                props.push_box(
+                    pos + off * scale,
+                    ext * scale,
+                    Quat::from_rotation_y(rot_y) * Quat::from_rotation_x(0.15),
+                    rock,
+                    0.84,
+                    0.04,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
             }
             if ready {
-                props.push_ground_ring(pos + Vec3::Y * 0.04, 0.85, 0.02, 16, [0.74, 0.80, 0.88], 0.75 * pulse);
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.85,
+                    0.02,
+                    16,
+                    [0.74, 0.80, 0.88],
+                    0.75 * pulse,
+                );
             }
         }
         GatherResourceKind::Herbs => {
-            let leaf = if ready { [0.16, 0.68, 0.30] } else { [0.20, 0.28, 0.18] };
-            let blossom = if ready { [0.95, 0.82, 0.26] } else { [0.35, 0.32, 0.22] };
+            let leaf = if ready {
+                [0.16, 0.68, 0.30]
+            } else {
+                [0.20, 0.28, 0.18]
+            };
+            let blossom = if ready {
+                [0.95, 0.82, 0.26]
+            } else {
+                [0.35, 0.32, 0.22]
+            };
             for i in 0..5u32 {
                 let a = (i as f32 / 5.0) * std::f32::consts::TAU;
                 let lean = Quat::from_rotation_y(a) * Quat::from_rotation_x(0.36);
-                props.push_box(pos + Vec3::new(a.cos() * 0.18, 0.22 * scale, a.sin() * 0.18), Vec3::new(0.08 * scale, 0.26 * scale, 0.04 * scale), lean, leaf, 0.55, 0.0, 0.25 * pulse, material_kind::GENERIC_PBR);
+                props.push_box(
+                    pos + Vec3::new(a.cos() * 0.18, 0.22 * scale, a.sin() * 0.18),
+                    Vec3::new(0.08 * scale, 0.26 * scale, 0.04 * scale),
+                    lean,
+                    leaf,
+                    0.55,
+                    0.0,
+                    0.25 * pulse,
+                    material_kind::GENERIC_PBR,
+                );
             }
-            props.push_cylinder(pos + Vec3::Y * (0.42 * scale), 0.14 * scale, 0.10 * scale, Quat::IDENTITY, 10, blossom, 0.32, 0.0, 1.3 * pulse, material_kind::EMISSIVE_TECH);
+            props.push_cylinder(
+                pos + Vec3::Y * (0.42 * scale),
+                0.14 * scale,
+                0.10 * scale,
+                Quat::IDENTITY,
+                10,
+                blossom,
+                0.32,
+                0.0,
+                1.3 * pulse,
+                material_kind::EMISSIVE_TECH,
+            );
             if ready {
-                props.push_ground_ring(pos + Vec3::Y * 0.04, 0.72, 0.02, 16, [0.24, 0.90, 0.44], 1.1 * pulse);
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.72,
+                    0.02,
+                    16,
+                    [0.24, 0.90, 0.44],
+                    1.1 * pulse,
+                );
             }
         }
         GatherResourceKind::IronOre => {
             let basalt = [0.20, 0.21, 0.25];
-            let vein = if ready { [0.34, 0.72, 0.92] } else { [0.24, 0.26, 0.30] };
-            props.push_box(pos + Vec3::Y * (0.24 * scale), Vec3::new(0.46, 0.26, 0.40) * scale, Quat::from_rotation_y(0.4), basalt, 0.78, 0.12, 0.0, material_kind::CONCRETE);
+            let vein = if ready {
+                [0.34, 0.72, 0.92]
+            } else {
+                [0.24, 0.26, 0.30]
+            };
+            props.push_box(
+                pos + Vec3::Y * (0.24 * scale),
+                Vec3::new(0.46, 0.26, 0.40) * scale,
+                Quat::from_rotation_y(0.4),
+                basalt,
+                0.78,
+                0.12,
+                0.0,
+                material_kind::CONCRETE,
+            );
             for (off, rot) in [
                 (Vec3::new(-0.14, 0.48, 0.08), Quat::from_rotation_z(0.28)),
                 (Vec3::new(0.18, 0.44, -0.10), Quat::from_rotation_x(-0.34)),
                 (Vec3::new(0.02, 0.56, 0.02), Quat::from_rotation_z(-0.14)),
             ] {
-                props.push_box(pos + off * scale, Vec3::new(0.10, 0.26, 0.10) * scale, rot, vein, 0.22, 0.85, 1.4 * pulse, material_kind::EMISSIVE_TECH);
+                props.push_box(
+                    pos + off * scale,
+                    Vec3::new(0.10, 0.26, 0.10) * scale,
+                    rot,
+                    vein,
+                    0.22,
+                    0.85,
+                    1.4 * pulse,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
             if ready {
-                props.push_ground_ring(pos + Vec3::Y * 0.04, 0.86, 0.02, 16, [0.32, 0.78, 1.0], 1.2 * pulse);
+                props.push_ground_ring(
+                    pos + Vec3::Y * 0.04,
+                    0.86,
+                    0.02,
+                    16,
+                    [0.32, 0.78, 1.0],
+                    1.2 * pulse,
+                );
             }
         }
     }
@@ -5098,14 +5475,57 @@ fn stage_demo_station(
         CraftingStationKind::Workbench => {
             let timber = [0.44, 0.28, 0.16];
             let iron = [0.36, 0.38, 0.44];
-            props.push_box(pos + Vec3::Y * 0.82, Vec3::new(0.82, 0.09, 0.48), Quat::IDENTITY, timber, 0.72, 0.02, 0.0, material_kind::CONCRETE);
+            props.push_box(
+                pos + Vec3::Y * 0.82,
+                Vec3::new(0.82, 0.09, 0.48),
+                Quat::IDENTITY,
+                timber,
+                0.72,
+                0.02,
+                0.0,
+                material_kind::CONCRETE,
+            );
             for (dx, dz) in [(-0.68, -0.36), (0.68, -0.36), (-0.68, 0.36), (0.68, 0.36)] {
-                props.push_box(pos + Vec3::new(dx, 0.38, dz), Vec3::new(0.07, 0.38, 0.07), Quat::IDENTITY, timber, 0.78, 0.02, 0.0, material_kind::CONCRETE);
+                props.push_box(
+                    pos + Vec3::new(dx, 0.38, dz),
+                    Vec3::new(0.07, 0.38, 0.07),
+                    Quat::IDENTITY,
+                    timber,
+                    0.78,
+                    0.02,
+                    0.0,
+                    material_kind::CONCRETE,
+                );
             }
             // Anvil + glowing craft lantern.
-            props.push_box(pos + Vec3::new(-0.26, 1.02, 0.0), Vec3::new(0.24, 0.12, 0.14), Quat::IDENTITY, iron, 0.30, 0.88, 0.0, material_kind::BRUSHED_STEEL);
-            props.push_box(pos + Vec3::new(0.45, 1.06, -0.18), Vec3::new(0.11, 0.16, 0.11), Quat::IDENTITY, [1.0, 0.74, 0.24], 0.18, 0.1, 2.2, material_kind::EMISSIVE_TECH);
-            props.push_ground_ring(pos + Vec3::Y * 0.04, 1.15, 0.024, 20, [0.95, 0.72, 0.24], 1.1);
+            props.push_box(
+                pos + Vec3::new(-0.26, 1.02, 0.0),
+                Vec3::new(0.24, 0.12, 0.14),
+                Quat::IDENTITY,
+                iron,
+                0.30,
+                0.88,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
+            props.push_box(
+                pos + Vec3::new(0.45, 1.06, -0.18),
+                Vec3::new(0.11, 0.16, 0.11),
+                Quat::IDENTITY,
+                [1.0, 0.74, 0.24],
+                0.18,
+                0.1,
+                2.2,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_ground_ring(
+                pos + Vec3::Y * 0.04,
+                1.15,
+                0.024,
+                20,
+                [0.95, 0.72, 0.24],
+                1.1,
+            );
         }
         CraftingStationKind::Campfire => {
             for i in 0..8u32 {
@@ -5126,7 +5546,8 @@ fn stage_demo_station(
                     pos + Vec3::Y * 0.12,
                     0.075,
                     0.42,
-                    Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - 0.18),
+                    Quat::from_rotation_y(yaw)
+                        * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 - 0.18),
                     8,
                     [0.24, 0.15, 0.09],
                     0.90,
@@ -5136,9 +5557,36 @@ fn stage_demo_station(
                 );
             }
             let flicker = 0.85 + 0.25 * (time_s * 11.0).sin();
-            props.push_cylinder(pos + Vec3::Y * 0.08, 0.34, 0.05, Quat::IDENTITY, 12, [1.0, 0.36, 0.08], 0.3, 0.0, 2.4 * flicker, material_kind::EMISSIVE_TECH);
-            props.push_box(pos + Vec3::Y * (0.34 * flicker), Vec3::new(0.14, 0.24 * flicker, 0.14), Quat::from_rotation_y(time_s * 1.8), [1.0, 0.72, 0.18], 0.2, 0.0, 3.6 * flicker, material_kind::EMISSIVE_TECH);
-            props.push_ground_ring(pos + Vec3::Y * 0.04, 0.78, 0.02, 16, [1.0, 0.56, 0.16], 1.2 * flicker);
+            props.push_cylinder(
+                pos + Vec3::Y * 0.08,
+                0.34,
+                0.05,
+                Quat::IDENTITY,
+                12,
+                [1.0, 0.36, 0.08],
+                0.3,
+                0.0,
+                2.4 * flicker,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_box(
+                pos + Vec3::Y * (0.34 * flicker),
+                Vec3::new(0.14, 0.24 * flicker, 0.14),
+                Quat::from_rotation_y(time_s * 1.8),
+                [1.0, 0.72, 0.18],
+                0.2,
+                0.0,
+                3.6 * flicker,
+                material_kind::EMISSIVE_TECH,
+            );
+            props.push_ground_ring(
+                pos + Vec3::Y * 0.04,
+                0.78,
+                0.02,
+                16,
+                [1.0, 0.56, 0.16],
+                1.2 * flicker,
+            );
         }
     }
 }
@@ -5151,7 +5599,17 @@ fn stage_demo_arrow(props: &mut FernbankWorldPropsPass, arrow: HyperDemoArrowVis
     };
     let tail = arrow.position - dir * 0.42;
     let tip = arrow.position + dir * 0.42;
-    props.push_rail(tail, tip, 0.024, 6, [0.78, 0.62, 0.34], 0.48, 0.1, 0.0, material_kind::CONCRETE);
+    props.push_rail(
+        tail,
+        tip,
+        0.024,
+        6,
+        [0.78, 0.62, 0.34],
+        0.48,
+        0.1,
+        0.0,
+        material_kind::CONCRETE,
+    );
     props.push_box(
         tip,
         Vec3::new(0.045, 0.045, 0.09),
@@ -5168,10 +5626,46 @@ fn stage_demo_loot(props: &mut FernbankWorldPropsPass, loot: HyperDemoLootVisual
     let bob = 0.08 * (time_s * 2.6).sin();
     let base = loot.position + Vec3::Y * (0.28 + bob);
     let rot = Quat::from_rotation_y(time_s * 0.8);
-    props.push_box(base, Vec3::new(0.38, 0.22, 0.26), rot, [0.36, 0.24, 0.14], 0.48, 0.3, 0.0, material_kind::CONCRETE);
-    props.push_box(base + Vec3::Y * 0.18, Vec3::new(0.40, 0.07, 0.28), rot, [0.92, 0.74, 0.24], 0.24, 0.88, 1.4, material_kind::EMISSIVE_TECH);
-    props.push_cylinder(loot.position + Vec3::Y * 1.4, 0.04, 1.15, Quat::IDENTITY, 10, [1.0, 0.86, 0.34], 0.2, 0.1, 2.8, material_kind::EMISSIVE_TECH);
-    props.push_ground_ring(loot.position + Vec3::Y * 0.05, 1.05, 0.03, 20, [1.0, 0.84, 0.28], 2.2);
+    props.push_box(
+        base,
+        Vec3::new(0.38, 0.22, 0.26),
+        rot,
+        [0.36, 0.24, 0.14],
+        0.48,
+        0.3,
+        0.0,
+        material_kind::CONCRETE,
+    );
+    props.push_box(
+        base + Vec3::Y * 0.18,
+        Vec3::new(0.40, 0.07, 0.28),
+        rot,
+        [0.92, 0.74, 0.24],
+        0.24,
+        0.88,
+        1.4,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_cylinder(
+        loot.position + Vec3::Y * 1.4,
+        0.04,
+        1.15,
+        Quat::IDENTITY,
+        10,
+        [1.0, 0.86, 0.34],
+        0.2,
+        0.1,
+        2.8,
+        material_kind::EMISSIVE_TECH,
+    );
+    props.push_ground_ring(
+        loot.position + Vec3::Y * 0.05,
+        1.05,
+        0.03,
+        20,
+        [1.0, 0.84, 0.28],
+        2.2,
+    );
 }
 
 #[cfg(test)]
@@ -5206,7 +5700,10 @@ mod tests {
     #[test]
     fn fernbank_fluid_flux_placements_and_emitters_cover_waterfall_and_lagoon() {
         let rocks = fernbank_fluid_flux_waterfall_rock_placements();
-        assert!(rocks.len() >= 25, "expected crest, ledge & plunge-pool rocks");
+        assert!(
+            rocks.len() >= 25,
+            "expected crest, ledge & plunge-pool rocks"
+        );
 
         let mut saw_rock1 = false;
         let mut saw_rock2 = false;
@@ -5266,7 +5763,10 @@ mod tests {
         for ((m0, _), (m1, _)) in boats_t0.iter().zip(&boats_t1) {
             assert!(m0.is_finite() && m1.is_finite());
             assert!((m0.w_axis.y - (-0.08)).abs() < 0.25);
-            assert!((m0.w_axis.y - m1.w_axis.y).abs() > 1e-4, "boats must heave over time");
+            assert!(
+                (m0.w_axis.y - m1.w_axis.y).abs() > 1e-4,
+                "boats must heave over time"
+            );
         }
 
         let mut palms = Vec::new();
@@ -5316,7 +5816,11 @@ mod tests {
             ..Default::default()
         };
         let mut fp = FluidParticlesGpu::new(&device, cfg, &emitters);
-        fp.init_render_pipeline(&device, TextureFormat::Rgba16Float, TextureFormat::Depth32Float);
+        fp.init_render_pipeline(
+            &device,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        );
         assert!(fp.has_render_pipeline());
 
         let mut props = FernbankWorldPropsPass::new(
@@ -5685,8 +6189,14 @@ mod tests {
             "FernbankCausalFieldPass GPU LSD-radix + VisBuffer + RelightableCausalSplat48 must validate cleanly"
         );
         if let CausalFieldBackend::GpuStorage(gpu) = &pass_state.backend {
-            assert!(gpu.encoded_causal, "must dispatch CausalGaussianSplatPipeline");
-            assert!(gpu.encoded_relight, "must dispatch RelightableCausalSplatPipeline");
+            assert!(
+                gpu.encoded_causal,
+                "must dispatch CausalGaussianSplatPipeline"
+            );
+            assert!(
+                gpu.encoded_relight,
+                "must dispatch RelightableCausalSplatPipeline"
+            );
             assert_eq!(gpu.relight_count as usize, mw.relight_splats.len());
             assert!(gpu.gpu_capacity >= TEST_SPLATS);
         }

@@ -12,12 +12,14 @@ pub mod vm;
 
 pub use builtins_catalog::{GdBuiltinDoc, builtin_catalog};
 pub use callable::GdCallable;
-pub use coroutines::{AwaitTarget, CoroutineId, GdCoroutineFrame, GdCoroutineOutcome, GdStackFrame};
+pub use coroutines::{
+    AwaitTarget, CoroutineId, GdCoroutineFrame, GdCoroutineOutcome, GdStackFrame,
+};
 pub use lsp::{
     GdCompletionItem, GdCompletionKind, GdDiagnostic, GdDiagnosticSeverity, GdDocumentAnalysis,
-    GdHoverInfo, GdLocation, GdLspAnalyzer, GdParameterInfo, GdPosition, GdRange,
-    GdSemanticToken, GdSemanticTokenModifier, GdSemanticTokenType, GdSignatureHelp,
-    GdSignatureInfo, GdSymbol, GdSymbolKind, GdSymbolRef, encode_semantic_tokens_delta,
+    GdHoverInfo, GdLocation, GdLspAnalyzer, GdParameterInfo, GdPosition, GdRange, GdSemanticToken,
+    GdSemanticTokenModifier, GdSemanticTokenType, GdSignatureHelp, GdSignatureInfo, GdSymbol,
+    GdSymbolKind, GdSymbolRef, encode_semantic_tokens_delta,
 };
 pub use types::{GdType, type_string, typeof_code};
 pub use vm::{
@@ -54,7 +56,9 @@ pub enum GdExportHint {
     /// `@export_flags("Fire", "Water:2", "Earth:4")` -> `(label, optional_bit_value)`.
     Flags(Vec<(String, Option<u64>)>),
     /// `@export_file` or `@export_file("*.tscn", "*.tres")`.
-    File { filters: Vec<String> },
+    File {
+        filters: Vec<String>,
+    },
     /// `@export_dir`.
     Dir,
     /// `@export_multiline`.
@@ -273,10 +277,11 @@ pub fn parse_gdscript(source: &str) -> Result<GdScriptModule, GdParseError> {
 
         // 6. @export_enum(...)
         if let Some(rest) = line.strip_prefix("@export_enum(") {
-            let close_paren = find_closing_paren(rest).ok_or_else(|| GdParseError::SyntaxError {
-                line: line_num,
-                message: "unclosed @export_enum(".into(),
-            })?;
+            let close_paren =
+                find_closing_paren(rest).ok_or_else(|| GdParseError::SyntaxError {
+                    line: line_num,
+                    message: "unclosed @export_enum(".into(),
+                })?;
             let entries = parse_enum_hint_args(&rest[..close_paren], line_num)?;
             let hint = GdExportHint::Enum(entries);
             let remaining = rest[close_paren + 1..].trim();
@@ -295,10 +300,11 @@ pub fn parse_gdscript(source: &str) -> Result<GdScriptModule, GdParseError> {
 
         // 7. @export_flags(...)
         if let Some(rest) = line.strip_prefix("@export_flags(") {
-            let close_paren = find_closing_paren(rest).ok_or_else(|| GdParseError::SyntaxError {
-                line: line_num,
-                message: "unclosed @export_flags(".into(),
-            })?;
+            let close_paren =
+                find_closing_paren(rest).ok_or_else(|| GdParseError::SyntaxError {
+                    line: line_num,
+                    message: "unclosed @export_flags(".into(),
+                })?;
             let entries = parse_flags_hint_args(&rest[..close_paren], line_num)?;
             let hint = GdExportHint::Flags(entries);
             let remaining = rest[close_paren + 1..].trim();
@@ -534,7 +540,10 @@ fn parse_string_list_args(args_str: &str) -> Vec<String> {
                 in_quote = false;
             }
         } else if !in_quote && b == b',' {
-            let item = args_str[start..idx].trim().trim_matches('"').trim_matches('\'');
+            let item = args_str[start..idx]
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'');
             if !item.is_empty() {
                 items.push(item.to_string());
             }
@@ -542,7 +551,10 @@ fn parse_string_list_args(args_str: &str) -> Vec<String> {
         }
     }
     if start <= args_str.len() {
-        let item = args_str[start..].trim().trim_matches('"').trim_matches('\'');
+        let item = args_str[start..]
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
         if !item.is_empty() {
             items.push(item.to_string());
         }
@@ -844,12 +856,14 @@ fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdPa
         let inner = &s["Vector3(".len()..s.len() - 1];
         let mut nums = Vec::new();
         for p in inner.split(',') {
-            nums.push(p.trim().parse::<f32>().map_err(|_| {
-                GdParseError::InvalidNumber {
-                    line: line_num,
-                    literal: p.trim().to_string(),
-                }
-            })?);
+            nums.push(
+                p.trim()
+                    .parse::<f32>()
+                    .map_err(|_| GdParseError::InvalidNumber {
+                        line: line_num,
+                        literal: p.trim().to_string(),
+                    })?,
+            );
         }
         if nums.len() == 3 {
             return Ok(IrValue::Vec3([nums[0], nums[1], nums[2]]));
@@ -860,12 +874,14 @@ fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdPa
         let inner = &s["Vector2(".len()..s.len() - 1];
         let mut nums = Vec::new();
         for p in inner.split(',') {
-            nums.push(p.trim().parse::<f32>().map_err(|_| {
-                GdParseError::InvalidNumber {
-                    line: line_num,
-                    literal: p.trim().to_string(),
-                }
-            })?);
+            nums.push(
+                p.trim()
+                    .parse::<f32>()
+                    .map_err(|_| GdParseError::InvalidNumber {
+                        line: line_num,
+                        literal: p.trim().to_string(),
+                    })?,
+            );
         }
         if nums.len() == 2 {
             return Ok(IrValue::Vec2([nums[0], nums[1]]));
@@ -876,12 +892,14 @@ fn parse_simple_gd_value(val_str: &str, line_num: usize) -> Result<IrValue, GdPa
         let inner = &s["Color(".len()..s.len() - 1];
         let mut nums = Vec::new();
         for p in inner.split(',') {
-            nums.push(p.trim().parse::<f32>().map_err(|_| {
-                GdParseError::InvalidNumber {
-                    line: line_num,
-                    literal: p.trim().to_string(),
-                }
-            })?);
+            nums.push(
+                p.trim()
+                    .parse::<f32>()
+                    .map_err(|_| GdParseError::InvalidNumber {
+                        line: line_num,
+                        literal: p.trim().to_string(),
+                    })?,
+            );
         }
         if nums.len() == 3 {
             return Ok(IrValue::Color([nums[0], nums[1], nums[2], 1.0]));
@@ -1152,7 +1170,12 @@ func _on_trick_landed(trick_name: String, score: int):
         assert_eq!(module.feel_knobs.len(), 3);
         assert!(module.feel_knobs.iter().any(|k| k.key == "max_speed"));
         assert!(module.feel_knobs.iter().any(|k| k.key == "ollie_impulse"));
-        assert!(module.feel_knobs.iter().any(|k| k.key == "grind_balance_damping"));
+        assert!(
+            module
+                .feel_knobs
+                .iter()
+                .any(|k| k.key == "grind_balance_damping")
+        );
         assert!(module.signals.iter().any(|s| s.name == "trick_landed"));
         assert!(module.signals.iter().any(|s| s.name == "bailed"));
     }
@@ -1189,13 +1212,32 @@ func _on_trick_landed(trick_name: String, score: int):
     #[test]
     fn test_builtin_catalog_has_over_400_entries() {
         let cat = builtin_catalog();
-        assert!(cat.len() >= 400, "Catalog must have at least 400 entries, found {}", cat.len());
+        assert!(
+            cat.len() >= 400,
+            "Catalog must have at least 400 entries, found {}",
+            cat.len()
+        );
         assert!(cat.iter().any(|d| d.name == "sin" && d.receiver.is_none()));
-        assert!(cat.iter().any(|d| d.name == "to_upper" && d.receiver.as_deref() == Some("String")));
-        assert!(cat.iter().any(|d| d.name == "map" && d.receiver.as_deref() == Some("Array")));
-        assert!(cat.iter().any(|d| d.name == "merge" && d.receiver.as_deref() == Some("Dictionary")));
-        assert!(cat.iter().any(|d| d.name == "normalized" && d.receiver.as_deref() == Some("Vector3")));
-        assert!(cat.iter().any(|d| d.name == "create_timer" && d.receiver.as_deref() == Some("Node")));
+        assert!(
+            cat.iter()
+                .any(|d| d.name == "to_upper" && d.receiver.as_deref() == Some("String"))
+        );
+        assert!(
+            cat.iter()
+                .any(|d| d.name == "map" && d.receiver.as_deref() == Some("Array"))
+        );
+        assert!(
+            cat.iter()
+                .any(|d| d.name == "merge" && d.receiver.as_deref() == Some("Dictionary"))
+        );
+        assert!(
+            cat.iter()
+                .any(|d| d.name == "normalized" && d.receiver.as_deref() == Some("Vector3"))
+        );
+        assert!(
+            cat.iter()
+                .any(|d| d.name == "create_timer" && d.receiver.as_deref() == Some("Node"))
+        );
     }
 
     // 2. Global Math Builtins Execution
@@ -1254,8 +1296,14 @@ func _ready():
         let mut node = make_test_node("UtilTest");
         vm.ready(&mut node).expect("ready");
         assert_eq!(vm.member_vars.get("type_code"), Some(&IrValue::I64(4))); // TYPE_STRING = 4
-        assert_eq!(vm.member_vars.get("type_name"), Some(&IrValue::String("String".into())));
-        assert_eq!(vm.member_vars.get("stringified"), Some(&IrValue::String("42".into())));
+        assert_eq!(
+            vm.member_vars.get("type_name"),
+            Some(&IrValue::String("String".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("stringified"),
+            Some(&IrValue::String("42".into()))
+        );
         assert_eq!(vm.member_vars.get("cast_int"), Some(&IrValue::I64(123)));
         assert_eq!(vm.member_vars.get("cast_float"), Some(&IrValue::F64(3.25)));
         assert_eq!(vm.member_vars.get("arr_len"), Some(&IrValue::I64(3)));
@@ -1294,11 +1342,26 @@ func _ready():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("StrTest");
         vm.ready(&mut node).expect("ready");
-        assert_eq!(vm.member_vars.get("upper"), Some(&IrValue::String("GODOT_ENGINE".into())));
-        assert_eq!(vm.member_vars.get("snake"), Some(&IrValue::String("player_controller".into())));
-        assert_eq!(vm.member_vars.get("sub"), Some(&IrValue::String("godot".into())));
-        assert_eq!(vm.member_vars.get("joined"), Some(&IrValue::String("a,b,c".into())));
-        assert_eq!(vm.member_vars.get("path"), Some(&IrValue::String("res://scenes/player.tscn".into())));
+        assert_eq!(
+            vm.member_vars.get("upper"),
+            Some(&IrValue::String("GODOT_ENGINE".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("snake"),
+            Some(&IrValue::String("player_controller".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("sub"),
+            Some(&IrValue::String("godot".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("joined"),
+            Some(&IrValue::String("a,b,c".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("path"),
+            Some(&IrValue::String("res://scenes/player.tscn".into()))
+        );
         assert_eq!(vm.member_vars.get("is_beg"), Some(&IrValue::Bool(true)));
     }
 
@@ -1364,14 +1427,14 @@ func _ready():
         );
         assert_eq!(
             vm.member_vars.get("evens"),
-            Some(&IrValue::Array(vec![
-                IrValue::I64(2),
-                IrValue::I64(4),
-            ]))
+            Some(&IrValue::Array(vec![IrValue::I64(2), IrValue::I64(4),]))
         );
         assert_eq!(vm.member_vars.get("sum"), Some(&IrValue::I64(10)));
         assert_eq!(vm.member_vars.get("has_large"), Some(&IrValue::Bool(true)));
-        assert_eq!(vm.member_vars.get("all_positive"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            vm.member_vars.get("all_positive"),
+            Some(&IrValue::Bool(true))
+        );
     }
 
     // 7. Dictionary Methods
@@ -1417,7 +1480,10 @@ func _ready():
         let mut node = make_test_node("Vec2Test");
         vm.ready(&mut node).expect("ready");
         assert_eq!(vm.member_vars.get("len"), Some(&IrValue::F64(5.0)));
-        assert_eq!(vm.member_vars.get("normalized_v"), Some(&IrValue::Vec2([0.6, 0.8])));
+        assert_eq!(
+            vm.member_vars.get("normalized_v"),
+            Some(&IrValue::Vec2([0.6, 0.8]))
+        );
         assert_eq!(vm.member_vars.get("dist"), Some(&IrValue::F64(4.0)));
         assert_eq!(vm.member_vars.get("dot_prod"), Some(&IrValue::F64(9.0)));
     }
@@ -1439,7 +1505,10 @@ func _ready():
         let mut node = make_test_node("Vec3Test");
         vm.ready(&mut node).expect("ready");
         assert_eq!(vm.member_vars.get("len"), Some(&IrValue::F64(1.0)));
-        assert_eq!(vm.member_vars.get("cross_res"), Some(&IrValue::Vec3([0.0, 0.0, 1.0])));
+        assert_eq!(
+            vm.member_vars.get("cross_res"),
+            Some(&IrValue::Vec3([0.0, 0.0, 1.0]))
+        );
     }
 
     // 10. Color Methods
@@ -1457,8 +1526,14 @@ func _ready():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("ColorTest");
         vm.ready(&mut node).expect("ready");
-        assert_eq!(vm.member_vars.get("html"), Some(&IrValue::String("ff0000ff".into())));
-        assert_eq!(vm.member_vars.get("inv"), Some(&IrValue::Color([0.0, 1.0, 1.0, 1.0])));
+        assert_eq!(
+            vm.member_vars.get("html"),
+            Some(&IrValue::String("ff0000ff".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("inv"),
+            Some(&IrValue::Color([0.0, 1.0, 1.0, 1.0]))
+        );
     }
 
     // 11. First-Class Callable: Callable(self, name), bind(), call(), callv()
@@ -1526,7 +1601,10 @@ func _ready():
 
         let mut node = make_test_node("SuperTest");
         derived_vm.ready(&mut node).expect("ready");
-        assert_eq!(derived_vm.member_vars.get("final_score"), Some(&IrValue::I64(155)));
+        assert_eq!(
+            derived_vm.member_vars.get("final_score"),
+            Some(&IrValue::I64(155))
+        );
     }
 
     // 14. `super` Direct Invocation
@@ -1552,8 +1630,14 @@ func _ready():
 
         let mut node = make_test_node("SuperDirectTest");
         derived_vm.ready(&mut node).expect("ready");
-        assert_eq!(derived_vm.member_vars.get("ready_called"), Some(&IrValue::Bool(true)));
-        assert_eq!(derived_vm.member_vars.get("initialized"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            derived_vm.member_vars.get("ready_called"),
+            Some(&IrValue::Bool(true))
+        );
+        assert_eq!(
+            derived_vm.member_vars.get("initialized"),
+            Some(&IrValue::Bool(true))
+        );
     }
 
     // 15. Godot 4 `match` Statements: Literals & Wildcard
@@ -1579,8 +1663,14 @@ func _ready():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("MatchLitTest");
         vm.ready(&mut node).expect("ready");
-        assert_eq!(vm.member_vars.get("result1"), Some(&IrValue::String("one".into())));
-        assert_eq!(vm.member_vars.get("result2"), Some(&IrValue::String("unknown".into())));
+        assert_eq!(
+            vm.member_vars.get("result1"),
+            Some(&IrValue::String("one".into()))
+        );
+        assert_eq!(
+            vm.member_vars.get("result2"),
+            Some(&IrValue::String("unknown".into()))
+        );
     }
 
     // 16. Godot 4 `match` Statements: Multiple Comma-Separated Patterns
@@ -1604,7 +1694,10 @@ func _ready():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("MatchCommaTest");
         vm.ready(&mut node).expect("ready");
-        assert_eq!(vm.member_vars.get("matched_group"), Some(&IrValue::String("low".into())));
+        assert_eq!(
+            vm.member_vars.get("matched_group"),
+            Some(&IrValue::String("low".into()))
+        );
     }
 
     // 17. Godot 4 `match` Statements: Variable Binding & `when` Guards
@@ -1628,7 +1721,10 @@ func _ready():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("MatchGuardTest");
         vm.ready(&mut node).expect("ready");
-        assert_eq!(vm.member_vars.get("category"), Some(&IrValue::String("medium".into())));
+        assert_eq!(
+            vm.member_vars.get("category"),
+            Some(&IrValue::String("medium".into()))
+        );
     }
 
     // 18. Godot 4 `match` Statements: Array Destructuring with `..` Rest
@@ -1685,10 +1781,7 @@ func _ready():
         vm.ready(&mut node).expect("ready");
         assert_eq!(
             vm.member_vars.get("numbers"),
-            Some(&IrValue::Array(vec![
-                IrValue::I64(1),
-                IrValue::I64(2),
-            ]))
+            Some(&IrValue::Array(vec![IrValue::I64(1), IrValue::I64(2),]))
         );
     }
 
@@ -1731,9 +1824,14 @@ func _ready():
         // 1. Initial call suspends
         let outcome = vm.call_or_suspend("_ready", &[], &mut node).expect("call");
         match outcome {
-            GdCoroutineOutcome::Suspended { coroutine_id, target } => {
+            GdCoroutineOutcome::Suspended {
+                coroutine_id,
+                target,
+            } => {
                 assert_eq!(coroutine_id, 1);
-                assert!(matches!(target, AwaitTarget::Timer { remaining_sec } if remaining_sec == 0.5));
+                assert!(
+                    matches!(target, AwaitTarget::Timer { remaining_sec } if remaining_sec == 0.5)
+                );
             }
             _ => panic!("Expected coroutine suspension on timer"),
         }
@@ -1793,10 +1891,26 @@ func _ready() -> void:
         let doc = analyzer.analyze_document("file:///hero.gd", src);
 
         assert_eq!(doc.uri, "file:///hero.gd");
-        assert!(doc.symbols.iter().any(|s| s.name == "TestHero" && s.kind == GdSymbolKind::Class));
-        assert!(doc.symbols.iter().any(|s| s.name == "hero_spawned" && s.kind == GdSymbolKind::Signal));
-        assert!(doc.symbols.iter().any(|s| s.name == "max_health" && s.kind == GdSymbolKind::Property));
-        assert!(doc.symbols.iter().any(|s| s.name == "_ready" && s.kind == GdSymbolKind::Function));
+        assert!(
+            doc.symbols
+                .iter()
+                .any(|s| s.name == "TestHero" && s.kind == GdSymbolKind::Class)
+        );
+        assert!(
+            doc.symbols
+                .iter()
+                .any(|s| s.name == "hero_spawned" && s.kind == GdSymbolKind::Signal)
+        );
+        assert!(
+            doc.symbols
+                .iter()
+                .any(|s| s.name == "max_health" && s.kind == GdSymbolKind::Property)
+        );
+        assert!(
+            doc.symbols
+                .iter()
+                .any(|s| s.name == "_ready" && s.kind == GdSymbolKind::Function)
+        );
         assert!(doc.executable_lines.contains(&11)); // current_health = max_health
         assert!(!doc.executable_lines.contains(&12)); // pass is excluded
     }
@@ -1836,7 +1950,9 @@ func _ready() -> void:
         assert!(hover.contents.contains("sin(angle_rad: float) -> float"));
 
         // Goto definition of `Player`
-        let loc = analyzer.goto_definition(src, 1, 13).expect("definition found");
+        let loc = analyzer
+            .goto_definition(src, 1, 13)
+            .expect("definition found");
         assert_eq!(loc.range.start.line, 1);
     }
 
@@ -1934,12 +2050,14 @@ static func bad_self_access():
         let res = util_vm
             .call_static_method("compute_impulse", &[IrValue::F64(3.0)])
             .expect("static call");
-        assert!((match res.return_value {
-            Some(IrValue::F64(v)) => v,
-            _ => panic!("expected f64"),
-        } - 58.8)
-            .abs()
-            < 1e-6);
+        assert!(
+            (match res.return_value {
+                Some(IrValue::F64(v)) => v,
+                _ => panic!("expected f64"),
+            } - 58.8)
+                .abs()
+                < 1e-6
+        );
 
         // Accessing `self` inside static func must fail with TypeError
         let err = util_vm
@@ -1962,12 +2080,14 @@ func try_mutate_const():
         caller_vm.register_base_class("MathHelper", util_vm);
         let mut node = make_test_node("Caller");
         caller_vm.ready(&mut node).expect("ready");
-        assert!((match caller_vm.member_vars.get("impulse") {
-            Some(IrValue::F64(v)) => *v,
-            _ => panic!("expected f64"),
-        } - 39.2)
-            .abs()
-            < 1e-6);
+        assert!(
+            (match caller_vm.member_vars.get("impulse") {
+                Some(IrValue::F64(v)) => *v,
+                _ => panic!("expected f64"),
+            } - 39.2)
+                .abs()
+                < 1e-6
+        );
 
         let mut_err = caller_vm
             .call_method("try_mutate_const", &[], &mut node)
@@ -2006,7 +2126,9 @@ func bad_local_array():
         let mut vm = GdVm::from_source(src).expect("compile");
         let mut node = make_test_node("TypedColTest");
 
-        let ok_res = vm.call_method("good_ops", &[], &mut node).expect("good_ops");
+        let ok_res = vm
+            .call_method("good_ops", &[], &mut node)
+            .expect("good_ops");
         assert_eq!(ok_res.return_value, Some(IrValue::I64(3)));
         assert_eq!(
             vm.member_vars.get("scores"),
@@ -2098,10 +2220,17 @@ func classify_code(c):
         ev.insert("bonus".into(), IrValue::I64(10));
         ev.insert("extra".into(), IrValue::Bool(true));
         let r2 = vm
-            .call_method("classify_event", &[IrValue::Map(ev), IrValue::Bool(false)], &mut node)
+            .call_method(
+                "classify_event",
+                &[IrValue::Map(ev), IrValue::Bool(false)],
+                &mut node,
+            )
             .expect("classify_event");
         assert_eq!(r2.return_value, Some(IrValue::String("crit_bonus".into())));
-        assert_eq!(vm.member_vars.get("out_dict_hit"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            vm.member_vars.get("out_dict_hit"),
+            Some(&IrValue::Bool(true))
+        );
 
         vm.call_method("classify_code", &[IrValue::I64(99)], &mut node)
             .expect("classify_code");
@@ -2147,7 +2276,10 @@ func wait_for_boss():
 "#;
         let mut vm = GdVm::from_source_with_resolver(src, resolver).expect("compile with resolver");
         // Compile-time preload cache already populated!
-        assert!(vm.preloaded_resources.contains_key("res://scenes/bullet.tscn"));
+        assert!(
+            vm.preloaded_resources
+                .contains_key("res://scenes/bullet.tscn")
+        );
 
         let mut node = make_test_node("Arena");
         vm.ready(&mut node).expect("ready");
@@ -2230,8 +2362,16 @@ func other_fn(amount: int) -> int:
 
         // 1. Semantic tokens + LSP delta encoding
         let tokens = analyzer.semantic_tokens(src);
-        assert!(tokens.iter().any(|t| t.token_type == GdSemanticTokenType::Annotation));
-        assert!(tokens.iter().any(|t| t.token_type == GdSemanticTokenType::Class));
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.token_type == GdSemanticTokenType::Annotation)
+        );
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.token_type == GdSemanticTokenType::Class)
+        );
         assert!(tokens.iter().any(|t| {
             t.token_type == GdSemanticTokenType::Function
                 && (t.modifiers & GdSemanticTokenModifier::Static.bit()) != 0
@@ -2240,7 +2380,11 @@ func other_fn(amount: int) -> int:
             t.token_type == GdSemanticTokenType::Constant
                 && (t.modifiers & GdSemanticTokenModifier::Readonly.bit()) != 0
         }));
-        assert!(tokens.iter().any(|t| t.token_type == GdSemanticTokenType::Comment));
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.token_type == GdSemanticTokenType::Comment)
+        );
         let delta = encode_semantic_tokens_delta(&tokens);
         assert_eq!(delta.len(), tokens.len() * 5);
 
@@ -2265,15 +2409,33 @@ func other_fn(amount: int) -> int:
         assert_eq!(loc.range.start.line, 9);
 
         // 3. Find-references (respects local scope and ignores comments)
-        let amount_refs = analyzer.find_references("file:///arena_hero.gd", src, 16, amount_col, true);
-        assert_eq!(amount_refs.len(), 2, "only apply_hit param decl (line 13) + usage (line 16)");
-        assert!(amount_refs.iter().all(|r| r.range.start.line == 13 || r.range.start.line == 16));
+        let amount_refs =
+            analyzer.find_references("file:///arena_hero.gd", src, 16, amount_col, true);
+        assert_eq!(
+            amount_refs.len(),
+            2,
+            "only apply_hit param decl (line 13) + usage (line 16)"
+        );
+        assert!(
+            amount_refs
+                .iter()
+                .all(|r| r.range.start.line == 13 || r.range.start.line == 16)
+        );
 
         let line6 = src.lines().nth(5).unwrap();
         let hp_col = line6.find("BASE_HP").unwrap() + 1;
-        let hp_refs_no_decl = analyzer.find_references("file:///arena_hero.gd", src, 6, hp_col, false);
-        assert_eq!(hp_refs_no_decl.len(), 2, "line 17 + line 22, excluding line 18 comment & line 6 decl");
-        assert!(hp_refs_no_decl.iter().all(|r| r.range.start.line == 17 || r.range.start.line == 22));
+        let hp_refs_no_decl =
+            analyzer.find_references("file:///arena_hero.gd", src, 6, hp_col, false);
+        assert_eq!(
+            hp_refs_no_decl.len(),
+            2,
+            "line 17 + line 22, excluding line 18 comment & line 6 decl"
+        );
+        assert!(
+            hp_refs_no_decl
+                .iter()
+                .all(|r| r.range.start.line == 17 || r.range.start.line == 22)
+        );
 
         // 4. Signature help: user static func, global builtin, receiver method, and signal.emit
         let sig_user = analyzer
@@ -2295,14 +2457,24 @@ func other_fn(amount: int) -> int:
             .signature_help_at(src, 15, line15.find(", 2").unwrap() + 3)
             .expect("String.substr method signature help");
         assert_eq!(sig_method.active_parameter, 1);
-        assert!(sig_method.signatures.iter().any(|s| s.label.starts_with("String.substr")));
+        assert!(
+            sig_method
+                .signatures
+                .iter()
+                .any(|s| s.label.starts_with("String.substr"))
+        );
 
         let line19 = src.lines().nth(18).unwrap();
         let sig_signal = analyzer
             .signature_help_at(src, 19, line19.find("upper").unwrap() + 1)
             .expect("signal.emit signature help");
         assert_eq!(sig_signal.active_parameter, 1);
-        assert!(sig_signal.signatures.iter().any(|s| s.label.contains("damaged")));
+        assert!(
+            sig_signal
+                .signatures
+                .iter()
+                .any(|s| s.label.contains("damaged"))
+        );
     }
 
     #[test]
@@ -2341,9 +2513,15 @@ func run_hot() -> int:
         let res = vm.call_method("run_hot", &[], &mut node).expect("run_hot");
         // Sum of 1..=200 is 20100; when cur == 200 we add bump(200) = 201 -> +1 => 20101.
         assert_eq!(res.return_value, Some(IrValue::I64(20_101)));
-        assert_eq!(vm.member_vars.get("outer_preserved"), Some(&IrValue::I64(777)));
+        assert_eq!(
+            vm.member_vars.get("outer_preserved"),
+            Some(&IrValue::I64(777))
+        );
         assert_eq!(vm.member_vars.get("array_len"), Some(&IrValue::I64(200)));
-        assert_eq!(vm.member_vars.get("dict_has_last"), Some(&IrValue::Bool(true)));
+        assert_eq!(
+            vm.member_vars.get("dict_has_last"),
+            Some(&IrValue::Bool(true))
+        );
     }
 
     #[test]
@@ -2361,7 +2539,11 @@ func greet(tag: String) -> int:
         let line3 = src.lines().nth(2).unwrap();
         let tag_byte = line3.find("tag").unwrap();
         let tag_char_col = line3[..tag_byte].chars().count() + 1;
-        assert_ne!(tag_byte + 1, tag_char_col, "multi-byte UTF-8 must make byte offset != char col");
+        assert_ne!(
+            tag_byte + 1,
+            tag_char_col,
+            "multi-byte UTF-8 must make byte offset != char col"
+        );
 
         let (tag_ref, tag_decl) = analyzer
             .resolve_symbol_ref(src, 3, tag_char_col)
@@ -2386,11 +2568,19 @@ func greet(tag: String) -> int:
         let bonus_col = line4[..line4.find("BONUS").unwrap()].chars().count() + 1;
         let bonus_refs = analyzer.find_references("file:///utf8.gd", src, 4, bonus_col, true);
         assert_eq!(bonus_refs.len(), 2);
-        assert!(bonus_refs.iter().any(|r| r.range.start.line == 4 && r.range.start.col == bonus_col));
+        assert!(
+            bonus_refs
+                .iter()
+                .any(|r| r.range.start.line == 4 && r.range.start.col == bonus_col)
+        );
 
         // Hover & signature help at UTF-8 char column on line 4
         let hover_clamp = analyzer
-            .hover_at(src, 4, line4[..line4.find("clamp").unwrap()].chars().count() + 1)
+            .hover_at(
+                src,
+                4,
+                line4[..line4.find("clamp").unwrap()].chars().count() + 1,
+            )
             .expect("builtin hover");
         assert!(hover_clamp.contents.contains("clamp("));
 
@@ -2401,4 +2591,3 @@ func greet(tag: String) -> int:
         assert!(sig.signatures[0].label.contains("clamp("));
     }
 }
-

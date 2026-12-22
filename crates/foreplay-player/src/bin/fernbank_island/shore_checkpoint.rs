@@ -284,16 +284,9 @@ mod tests {
         );
         for changes in [&[901, 900, 901][..], &[800, 800, 901], &[902], &[100, 200]] {
             assert_eq!(
-                save_to(
-                    &slot,
-                    901,
-                    false,
-                    CampId::HarborHearth,
-                    changes,
-                    &memory
-                )
-                .unwrap_err()
-                .kind(),
+                save_to(&slot, 901, false, CampId::HarborHearth, changes, &memory)
+                    .unwrap_err()
+                    .kind(),
                 io::ErrorKind::InvalidInput
             );
         }
@@ -336,7 +329,15 @@ mod tests {
             })
         );
 
-        save_to(&slot, 901, false, CampId::Windbreak, &[0, 150, 901], &memory).unwrap();
+        save_to(
+            &slot,
+            901,
+            false,
+            CampId::Windbreak,
+            &[0, 150, 901],
+            &memory,
+        )
+        .unwrap();
         let loaded = load_from(&slot).unwrap().unwrap();
         assert_eq!(loaded.tick, 901);
         assert!(!loaded.fuel);

@@ -8,13 +8,11 @@
 //! requiring GPU hardware.
 
 use bevy_math::{Quat, Vec2, Vec3};
-use foreplay_audio::{
-    AudioListener3D, FluidAudioCellSample, FluidFluxSpatialAudio,
-};
+use foreplay_audio::{AudioListener3D, FluidAudioCellSample, FluidFluxSpatialAudio};
 use foreplay_physics::fluid_buoyancy::{
     BuoyancyConfig, FlatFluidSurface, FluidDomainKind, RigidBuoyancyState, SwimmingConfig,
-    SwimmingInput, SwimmingMode, SwimmingState, sphere_cap_submerged_volume,
-    step_pontoon_buoyancy, step_swimming,
+    SwimmingInput, SwimmingMode, SwimmingState, sphere_cap_submerged_volume, step_pontoon_buoyancy,
+    step_swimming,
 };
 use foreplay_render::fluid_surface::{OceanCascade6, SampleFluidSurface, UnifiedFluidWorld};
 use foreplay_render::water::{
@@ -114,9 +112,17 @@ impl CpuFluidReferenceStepper {
             for x in 0..self.width {
                 let i = self.idx(x, z);
                 let out_r = self.u_flux[i].max(0.0);
-                let out_l = if x > 0 { (-self.u_flux[self.idx(x - 1, z)]).max(0.0) } else { 0.0 };
+                let out_l = if x > 0 {
+                    (-self.u_flux[self.idx(x - 1, z)]).max(0.0)
+                } else {
+                    0.0
+                };
                 let out_b = self.v_flux[i].max(0.0);
-                let out_t = if z > 0 { (-self.v_flux[self.idx(x, z - 1)]).max(0.0) } else { 0.0 };
+                let out_t = if z > 0 {
+                    (-self.v_flux[self.idx(x, z - 1)]).max(0.0)
+                } else {
+                    0.0
+                };
                 let total_out_vol = (out_r + out_l + out_b + out_t) * self.cell_size * dt;
                 let avail_vol = self.depth[i] * cell_area;
                 if total_out_vol > avail_vol && total_out_vol > 1e-9 {
@@ -144,9 +150,17 @@ impl CpuFluidReferenceStepper {
             for x in 0..self.width {
                 let i = self.idx(x, z);
                 let fx_r = self.u_flux[i];
-                let fx_l = if x > 0 { self.u_flux[self.idx(x - 1, z)] } else { 0.0 };
+                let fx_l = if x > 0 {
+                    self.u_flux[self.idx(x - 1, z)]
+                } else {
+                    0.0
+                };
                 let fz_b = self.v_flux[i];
-                let fz_t = if z > 0 { self.v_flux[self.idx(x, z - 1)] } else { 0.0 };
+                let fz_t = if z > 0 {
+                    self.v_flux[self.idx(x, z - 1)]
+                } else {
+                    0.0
+                };
                 let div = ((fx_r - fx_l) + (fz_b - fz_t)) * inv_dx;
                 next_depth[i] = (self.depth[i] - dt * div).max(0.0);
             }
@@ -166,7 +180,12 @@ impl CpuFluidReferenceStepper {
     #[must_use]
     pub fn digest(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325_u64;
-        for &v in self.depth.iter().chain(self.u_flux.iter()).chain(self.v_flux.iter()) {
+        for &v in self
+            .depth
+            .iter()
+            .chain(self.u_flux.iter())
+            .chain(self.v_flux.iter())
+        {
             let bits = if v == 0.0 { 0u32 } else { v.to_bits() };
             for b in bits.to_le_bytes() {
                 h ^= u64::from(b);
@@ -233,7 +252,11 @@ pub fn verify_fluid_cpu_reference_crosscheck_suite() -> VerificationReceipt {
         grid_b.add_water_splat(w / 2, h / 2, 1.8, 0.25);
 
         let mut cpu_ref = CpuFluidReferenceStepper::from_shallow_grid(&grid_a);
-        let init_vol_grid: f64 = grid_a.water_depth.iter().map(|&d| f64::from(d)).sum::<f64>()
+        let init_vol_grid: f64 = grid_a
+            .water_depth
+            .iter()
+            .map(|&d| f64::from(d))
+            .sum::<f64>()
             * f64::from(cell_size * cell_size);
         let init_vol_ref = cpu_ref.total_volume();
 
@@ -248,7 +271,11 @@ pub fn verify_fluid_cpu_reference_crosscheck_suite() -> VerificationReceipt {
         prop_assert_eq!(cpu_ref.digest(), cpu_ref.digest());
 
         // Non-negative, finite depths and mass conservation
-        let final_vol_grid: f64 = grid_a.water_depth.iter().map(|&d| f64::from(d)).sum::<f64>()
+        let final_vol_grid: f64 = grid_a
+            .water_depth
+            .iter()
+            .map(|&d| f64::from(d))
+            .sum::<f64>()
             * f64::from(cell_size * cell_size);
         let final_vol_ref = cpu_ref.total_volume();
         for &d in &grid_a.water_depth {
@@ -315,14 +342,25 @@ pub fn verify_fluid_cpu_reference_crosscheck_suite() -> VerificationReceipt {
         ..Default::default()
     };
     let mut ecs = FluidEcsWorld::new(120, Box::new(flat));
-    let ecs_boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(0.0, -0.35, 0.0)));
+    let ecs_boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(
+        0.0, -0.35, 0.0,
+    )));
     for tick in 0..120 {
-        step_pontoon_buoyancy(&boat_cfg, &mut direct_boat, &flat, tick as f32 / 120.0, 1.0 / 120.0);
+        step_pontoon_buoyancy(
+            &boat_cfg,
+            &mut direct_boat,
+            &flat,
+            tick as f32 / 120.0,
+            1.0 / 120.0,
+        );
     }
     ecs.step_ticks(120);
     let ecs_pos = ecs.body(ecs_boat).unwrap().state.position;
     let ecs_diff = (direct_boat.position - ecs_pos).length();
-    assert!(ecs_diff < 1e-5, "ECS vs direct buoyancy mismatch: {ecs_diff}");
+    assert!(
+        ecs_diff < 1e-5,
+        "ECS vs direct buoyancy mismatch: {ecs_diff}"
+    );
 
     // Swimming hysteresis & spatial audio check
     let mut swim = SwimmingState {
@@ -330,12 +368,22 @@ pub fn verify_fluid_cpu_reference_crosscheck_suite() -> VerificationReceipt {
         ground_height: -1.5,
         ..Default::default()
     };
-    let sw_out = step_swimming(&SwimmingConfig::default(), &mut swim, &SwimmingInput::default(), &flat, 0.0, 1.0 / 60.0);
+    let sw_out = step_swimming(
+        &SwimmingConfig::default(),
+        &mut swim,
+        &SwimmingInput::default(),
+        &flat,
+        0.0,
+        1.0 / 60.0,
+    );
     assert_eq!(sw_out.mode, SwimmingMode::Swimming);
     let mut swim_ecs = FluidEcsWorld::new(60, Box::new(flat));
     let sw_e = swim_ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(0.0, -0.2, 0.0), -1.5));
     swim_ecs.tick();
-    assert_eq!(swim_ecs.swimmer(sw_e).unwrap().mode(), SwimmingMode::Swimming);
+    assert_eq!(
+        swim_ecs.swimmer(sw_e).unwrap().mode(),
+        SwimmingMode::Swimming
+    );
 
     let mut audio = FluidFluxSpatialAudio::with_default_bank();
     audio.set_listener(AudioListener3D::default(), 1.0);
@@ -348,7 +396,9 @@ pub fn verify_fluid_cpu_reference_crosscheck_suite() -> VerificationReceipt {
     }]);
     let mut pcm = vec![[0.0_f32; 2]; 512];
     audio.render_stereo(&mut pcm);
-    let audio_ok = pcm.iter().all(|f| f[0].is_finite() && f[1].is_finite() && f[0].abs() <= 1.0 && f[1].abs() <= 1.0);
+    let audio_ok = pcm
+        .iter()
+        .all(|f| f[0].is_finite() && f[1].is_finite() && f[0].abs() <= 1.0 && f[1].abs() <= 1.0);
 
     // Also cross-check OceanWaveField direct buoyancy vs unified surface
     let _ = OceanWaveField::flat(0.0);

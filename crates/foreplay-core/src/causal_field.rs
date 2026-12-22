@@ -161,7 +161,9 @@ fn get_f16_lane(word: u32, lane: usize) -> f32 {
 // ============================================================================
 
 /// Active simulation frequency tier for sparse [`WorldField`] chunks/cells.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[repr(u8)]
 pub enum ActiveTier {
     /// Dormant / static equilibrium (polled only on intervention).
@@ -209,7 +211,8 @@ pub const DIRTY_HYDRO: u8 = 1 << 1;
 pub const DIRTY_MECH: u8 = 1 << 2;
 pub const DIRTY_COMBUSTION: u8 = 1 << 3;
 pub const DIRTY_SEMANTIC: u8 = 1 << 4;
-pub const DIRTY_ALL: u8 = DIRTY_THERMO | DIRTY_HYDRO | DIRTY_MECH | DIRTY_COMBUSTION | DIRTY_SEMANTIC;
+pub const DIRTY_ALL: u8 =
+    DIRTY_THERMO | DIRTY_HYDRO | DIRTY_MECH | DIRTY_COMBUSTION | DIRTY_SEMANTIC;
 
 /// Unpacked `f32` representation of [`WorldFieldCell32`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -260,7 +263,9 @@ impl Default for WorldFieldCellUnpacked {
 /// Authoritative `32 B` GPU/CPU CausalField cell storing quantized `fp16` physical,
 /// thermodynamic, hydrological, combustion, mechanical, and semantic state.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize,
+)]
 pub struct WorldFieldCell32 {
     /// `fp16x4(temperature_c, moisture, liquid_fraction, compaction)`
     pub temp_moist_liq_comp_fp16: [u32; 2],
@@ -284,7 +289,10 @@ impl WorldFieldCell32 {
         Self {
             temp_moist_liq_comp_fp16: [
                 pack_f16x2(u.temperature_c, u.moisture.clamp(0.0, 1.0)),
-                pack_f16x2(u.liquid_fraction.clamp(0.0, 1.0), u.compaction.clamp(0.0, 1.0)),
+                pack_f16x2(
+                    u.liquid_fraction.clamp(0.0, 1.0),
+                    u.compaction.clamp(0.0, 1.0),
+                ),
             ],
             fuel_char_loose_rut_fp16: [
                 pack_f16x2(u.fuel.clamp(0.0, 1.0), u.carbonization.clamp(0.0, 1.0)),
@@ -322,9 +330,17 @@ impl WorldFieldCell32 {
             liquid_fraction,
             compaction,
             fuel,
-            carbonization: if card == ResponseCardId::CharredWood { 0.92 } else { 0.0 },
+            carbonization: if card == ResponseCardId::CharredWood {
+                0.92
+            } else {
+                0.0
+            },
             looseness,
-            water_depth_m: if card == ResponseCardId::SeaFoamWater { 1.5 } else { 0.0 },
+            water_depth_m: if card == ResponseCardId::SeaFoamWater {
+                1.5
+            } else {
+                0.0
+            },
             response_palette_id: card.as_u16(),
             semantic_dict_id: card.as_u16(),
             ..Default::default()
@@ -369,8 +385,11 @@ impl WorldFieldCell32 {
 
     #[inline]
     pub fn set_temperature_c(&mut self, val: f32) {
-        self.temp_moist_liq_comp_fp16[0] =
-            set_f16_lane(self.temp_moist_liq_comp_fp16[0], 0, val.clamp(-200.0, 3500.0));
+        self.temp_moist_liq_comp_fp16[0] = set_f16_lane(
+            self.temp_moist_liq_comp_fp16[0],
+            0,
+            val.clamp(-200.0, 3500.0),
+        );
     }
 
     #[inline]
@@ -506,8 +525,7 @@ impl WorldFieldCell32 {
 
     #[inline]
     pub fn set_response_palette_id(&mut self, id: u16) {
-        self.response_semantic_ids =
-            (self.response_semantic_ids & 0xFFFF_0000) | u32::from(id);
+        self.response_semantic_ids = (self.response_semantic_ids & 0xFFFF_0000) | u32::from(id);
     }
 
     #[inline]
@@ -725,14 +743,14 @@ impl ResponseCardGpu128 {
     #[must_use]
     pub fn evaluate(&self, cell: &WorldFieldCell32, env: &ResponseEnv) -> ResponseEvaluation {
         let u = cell.unpack_all();
-        let wetness = (u.moisture * 0.72 + u.liquid_fraction * 0.55 + (u.water_depth_m * 2.0).min(0.4))
-            .clamp(0.0, 1.0);
+        let wetness =
+            (u.moisture * 0.72 + u.liquid_fraction * 0.55 + (u.water_depth_m * 2.0).min(0.4))
+                .clamp(0.0, 1.0);
         let melt_temp = self.thermo_hydro[3];
         let melt_drive = ((u.temperature_c - melt_temp) * 0.12).clamp(0.0, 1.0);
 
         // 1. 4-expert constitutive logits -> normalized weights [elastic, granular, wet_cohesive, fluid_like]
-        let raw_elastic = (self.expert_bias[0]
-            + u.compaction * 0.65
+        let raw_elastic = (self.expert_bias[0] + u.compaction * 0.65
             - u.looseness * 0.55
             - u.liquid_fraction * 0.90
             - melt_drive * self.expert_temp_moist_mtx[0])
@@ -748,7 +766,7 @@ impl ResponseCardGpu128 {
         let raw_fluid = (self.expert_bias[3]
             + u.liquid_fraction * (1.25 + self.expert_temp_moist_mtx[2])
             + (u.water_depth_m * 1.5).clamp(0.0, 2.0))
-            .max(0.01);
+        .max(0.01);
 
         let sum = (raw_elastic + raw_granular + raw_wet_cohesive + raw_fluid).max(1e-6);
         let w = [
@@ -781,11 +799,12 @@ impl ResponseCardGpu128 {
             .clamp(0.0, 1.5);
 
         // 3. Optical wetness & blackbody combustion
-        let porosity_darken = (1.0 - self.optical_wet[0] * wetness)
-            .max(self.combustion[3].clamp(0.02, 1.0) * u.carbonization + (1.0 - u.carbonization) * 0.2);
+        let porosity_darken = (1.0 - self.optical_wet[0] * wetness).max(
+            self.combustion[3].clamp(0.02, 1.0) * u.carbonization + (1.0 - u.carbonization) * 0.2,
+        );
         let clearcoat_strength = (wetness * (1.0 - 0.6 * u.carbonization)).clamp(0.0, 1.0);
-        let clearcoat_roughness = (self.optical_wet[1] * (1.0 - 0.75 * u.liquid_fraction))
-            .clamp(0.02, 0.95);
+        let clearcoat_roughness =
+            (self.optical_wet[1] * (1.0 - 0.75 * u.liquid_fraction)).clamp(0.02, 0.95);
 
         let burn_temp = (u.temperature_c - self.combustion[0]).max(0.0);
         let is_burning = u.fuel > 0.01 && burn_temp > 0.0;
@@ -825,10 +844,9 @@ impl ResponseCardGpu128 {
         let drought_stress =
             ((1.0 - u.moisture) * (1.0 - env.humidity * 0.4) * self.eco_flora[1]).clamp(0.0, 1.0);
         let ecological_stress = (temp_stress.max(drought_stress) + u.carbonization).clamp(0.0, 1.0);
-        let moss_affinity = (self.eco_flora[0]
-            * (0.3 + 0.7 * wetness)
-            * (1.0 - ecological_stress * 0.85))
-            .clamp(0.0, 1.0);
+        let moss_affinity =
+            (self.eco_flora[0] * (0.3 + 0.7 * wetness) * (1.0 - ecological_stress * 0.85))
+                .clamp(0.0, 1.0);
 
         ResponseEvaluation {
             constitutive_weights: w,
@@ -1019,9 +1037,7 @@ impl ResponsePalette {
     /// Looks up a card by palette index, falling back to `Granite` (`0`) if out of range.
     #[must_use]
     pub fn get(&self, id: u16) -> &ResponseCard {
-        self.cards
-            .get(usize::from(id))
-            .unwrap_or(&self.cards[0])
+        self.cards.get(usize::from(id)).unwrap_or(&self.cards[0])
     }
 
     /// Looks up a card by canonical name (case-sensitive).
@@ -1044,7 +1060,9 @@ impl ResponsePalette {
 /// `16 B` GPU binding coupling a `RelightableCausalSplat48` / cluster to one coarse
 /// [`WorldFieldCell32`] plus its [`ResponseCard`] and [`LangSplatV2Dict`] code index.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize,
+)]
 pub struct CausalClusterBinding16 {
     /// Index into the active coarse [`WorldFieldCell32`] GPU buffer.
     pub cell_index: u32,
@@ -1099,7 +1117,9 @@ impl CausalClusterBinding16 {
 /// gradient $\mathbf{F} = \mathbf{I} + \sum w_k \mathbf{C}_k \Delta t$, fracture signal,
 /// and live thermal/wetness/rut shifts onto `10M+` fine splats.
 #[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize,
+)]
 pub struct ClusterProjectionDelta {
     /// `fp16x4(F00, F10, F20, det_F)`
     pub f_col0_det_fp16: [u32; 2],
@@ -1124,11 +1144,7 @@ impl ClusterProjectionDelta {
     /// Builds a `32 B` [`ClusterProjectionDelta`] from a 3×3 deformation gradient `F`,
     /// critical volume-expansion threshold `j_crit`, and authoritative [`WorldFieldCell32`].
     #[must_use]
-    pub fn from_deformation_gradient(
-        f: Mat3,
-        j_crit: f32,
-        cell: &WorldFieldCell32,
-    ) -> Self {
+    pub fn from_deformation_gradient(f: Mat3, j_crit: f32, cell: &WorldFieldCell32) -> Self {
         let det = f.determinant();
         let j_crit = j_crit.max(1.01);
         let fracture = if det > j_crit || det < (1.0 / j_crit) {
@@ -1215,7 +1231,9 @@ pub const FIELD_CHUNK_Z: usize = 8;
 pub const FIELD_CHUNK_CELLS: usize = FIELD_CHUNK_X * FIELD_CHUNK_Y * FIELD_CHUNK_Z;
 
 /// Global integer cell coordinate in [`WorldField`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct FieldCellCoord {
     pub x: i32,
     pub y: i32,
@@ -1232,7 +1250,14 @@ impl FieldCellCoord {
         let lx = self.x.rem_euclid(FIELD_CHUNK_X as i32) as usize;
         let ly = self.y.rem_euclid(FIELD_CHUNK_Y as i32) as usize;
         let lz = self.z.rem_euclid(FIELD_CHUNK_Z as i32) as usize;
-        (FieldChunkCoord { x: cx, y: cy, z: cz }, [lx, ly, lz])
+        (
+            FieldChunkCoord {
+                x: cx,
+                y: cy,
+                z: cz,
+            },
+            [lx, ly, lz],
+        )
     }
 }
 
@@ -1256,7 +1281,9 @@ pub struct WaterDepositReceipt {
 }
 
 /// Chunk coordinate in the sparse [`WorldField`] pool.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct FieldChunkCoord {
     pub x: i32,
     pub y: i32,
@@ -1391,7 +1418,10 @@ impl WorldField {
     /// Total number of populated cells across all sparse chunks.
     #[must_use]
     pub fn populated_cell_count(&self) -> usize {
-        self.chunks.values().map(FieldChunk3D::populated_count).sum()
+        self.chunks
+            .values()
+            .map(FieldChunk3D::populated_count)
+            .sum()
     }
 
     /// Fetches a populated cell at `coord` if present.
@@ -1465,7 +1495,9 @@ impl WorldField {
                 if !depth.is_finite() || depth < 0.0 {
                     return None;
                 }
-                kernel.weight_within_three_sigma(self.cell_center(coord)).map(|weight| (coord, weight))
+                kernel
+                    .weight_within_three_sigma(self.cell_center(coord))
+                    .map(|weight| (coord, weight))
             })
             .collect();
         weighted_receivers.sort_unstable_by_key(|(coord, _)| *coord);
@@ -1475,7 +1507,9 @@ impl WorldField {
         let area_m2 = f64::from(self.cell_size_m).powi(2);
         let max_depth_m = f64::from(deposit.max_depth_m.min(500.0));
         for (coord, weight) in weighted_receivers {
-            let mut cell = *self.get_cell(coord).expect("receiver was already populated");
+            let mut cell = *self
+                .get_cell(coord)
+                .expect("receiver was already populated");
             let previous_depth = f64::from(cell.water_depth_m());
             let share = (deposit.volume_m3 * (weight / weight_sum)).min(receipt.remaining_m3);
             let target_depth = (previous_depth + share / area_m2).min(max_depth_m);
@@ -1582,10 +1616,7 @@ impl WorldField {
         for &(coord, mut cell) in &active_coords {
             let mut u = cell.unpack_all();
             let card = palette.get(u.response_palette_id);
-            let interval_scale = cell
-                .active_tier()
-                .tick_interval_at_30hz()
-                .unwrap_or(1) as f32;
+            let interval_scale = cell.active_tier().tick_interval_at_30hz().unwrap_or(1) as f32;
             let eff_dt = (dt * interval_scale).min(1.0);
 
             // 1. 6-neighbor thermal & moisture diffusion
@@ -1761,7 +1792,8 @@ impl WorldField {
                 let r = radius_m.clamp(0.1, 100.0);
                 self.for_cells_in_sphere(center, r, |falloff, cell| {
                     let m = (cell.moisture() + delta_moisture * falloff).clamp(0.0, 1.0);
-                    let wd = (cell.water_depth_m() + delta_water_depth_m * falloff).clamp(0.0, 50.0);
+                    let wd =
+                        (cell.water_depth_m() + delta_water_depth_m * falloff).clamp(0.0, 50.0);
                     cell.set_moisture(m);
                     cell.set_water_depth_m(wd);
                     if wd > 0.02 {
@@ -1852,7 +1884,11 @@ impl WorldField {
                 for cy in min_c.y..=max_c.y {
                     for cz in min_c.z..=max_c.z {
                         for cx in min_c.x..=max_c.x {
-                            let coord = FieldCellCoord { x: cx, y: cy, z: cz };
+                            let coord = FieldCellCoord {
+                                x: cx,
+                                y: cy,
+                                z: cz,
+                            };
                             let p = self.cell_center(coord);
                             let t = ((p - start).dot(ab) / ab_len_sq).clamp(0.0, 1.0);
                             let closest = start + ab * t;
@@ -1865,7 +1901,9 @@ impl WorldField {
                                     (cell.looseness() + looseness_boost.max(0.0) * falloff)
                                         .clamp(0.0, 1.0),
                                 );
-                                cell.set_compaction((cell.compaction() - 0.3 * falloff).clamp(0.0, 1.0));
+                                cell.set_compaction(
+                                    (cell.compaction() - 0.3 * falloff).clamp(0.0, 1.0),
+                                );
                                 cell.set_active_tier(ActiveTier::Hz15);
                                 cell.mark_dirty(DIRTY_MECH, epoch);
                                 self.set_cell(coord, cell);
@@ -1889,7 +1927,11 @@ impl WorldField {
         for cy in min_c.y..=max_c.y {
             for cz in min_c.z..=max_c.z {
                 for cx in min_c.x..=max_c.x {
-                    let coord = FieldCellCoord { x: cx, y: cy, z: cz };
+                    let coord = FieldCellCoord {
+                        x: cx,
+                        y: cy,
+                        z: cz,
+                    };
                     let p = self.cell_center(coord);
                     let d2 = p.distance_squared(center);
                     if d2 <= r2 {
@@ -2332,7 +2374,9 @@ pub const LANGSPLAT_MAX_DIM: usize = 512;
 
 /// `12 B` `K = 4` sparse semantic code referencing [`LangSplatV2Dict`] (`4 × u8 + 4 × fp16`).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable, Serialize, Deserialize,
+)]
 pub struct SemanticSparseCode12 {
     pub atom_indices: [u8; 4],
     pub atom_weights_fp16: [u16; 4],
@@ -2392,14 +2436,21 @@ impl LangSplatV2Dict {
             let mut vec = vec![0.0_f32; dim];
             let mut norm_sq = 0.0_f32;
             // Deterministic quasi-orthogonal basis using splitmix64 + Hadamard-like mixing
-            let mut s = seed ^ ((a as u64).wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut s = seed
+                ^ ((a as u64)
+                    .wrapping_add(1)
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15));
             for (d, val) in vec.iter_mut().enumerate() {
                 s = splitmix64_local(s ^ (d as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
                 let raw = ((s >> 40) as f32 / 8_388_608.0) - 1.0;
                 *val = raw;
                 norm_sq += raw * raw;
             }
-            let inv_norm = if norm_sq > 1e-8 { 1.0 / norm_sq.sqrt() } else { 1.0 };
+            let inv_norm = if norm_sq > 1e-8 {
+                1.0 / norm_sq.sqrt()
+            } else {
+                1.0
+            };
             for val in vec {
                 atoms_fp16.push(f32_to_f16_bits(val * inv_norm));
             }
@@ -2418,9 +2469,16 @@ impl LangSplatV2Dict {
         let idx = usize::from(atom_idx);
         let len = embedding.len().min(self.dim);
         let norm_sq: f32 = embedding[..len].iter().map(|v| v * v).sum();
-        let inv = if norm_sq > 1e-8 { 1.0 / norm_sq.sqrt() } else { 1.0 };
+        let inv = if norm_sq > 1e-8 {
+            1.0 / norm_sq.sqrt()
+        } else {
+            1.0
+        };
         let base = idx * self.dim;
-        for (d, slot) in self.atoms_fp16[base..base + self.dim].iter_mut().enumerate() {
+        for (d, slot) in self.atoms_fp16[base..base + self.dim]
+            .iter_mut()
+            .enumerate()
+        {
             let v = if d < len { embedding[d] * inv } else { 0.0 };
             *slot = f32_to_f16_bits(v);
         }
@@ -2648,7 +2706,10 @@ mod tests {
         assert_eq!(field.get_cell(upper_deck).unwrap().water_depth_m(), 0.0);
         let depth = |coord| f64::from(field.get_cell(coord).unwrap().water_depth_m());
         assert!(depth(center) > depth(along) && depth(along) > depth(across));
-        assert_eq!(receipt.deposited_m3, (depth(center) + depth(along) + depth(across)) * 0.25);
+        assert_eq!(
+            receipt.deposited_m3,
+            (depth(center) + depth(along) + depth(across)) * 0.25
+        );
         assert!(receipt.remaining_m3 >= 0.0 && receipt.remaining_m3 < 0.00002);
         assert!((receipt.deposited_m3 + receipt.remaining_m3 - deposit.volume_m3).abs() < 1e-12);
 
@@ -2670,13 +2731,18 @@ mod tests {
             client.set_cell(cell, dry);
         }
         let mut server = client.clone();
-        let receipt = server.deposit_gaussian_water(GaussianWaterDeposit {
-            center: Vec3::new(0.0, 0.25, 0.25),
-            sigma_m: Vec3::splat(0.5),
-            yaw_rad: 0.0,
-            volume_m3: 0.01,
-            max_depth_m: 0.1,
-        }, &[far_side, near_side]).unwrap();
+        let receipt = server
+            .deposit_gaussian_water(
+                GaussianWaterDeposit {
+                    center: Vec3::new(0.0, 0.25, 0.25),
+                    sigma_m: Vec3::splat(0.5),
+                    yaw_rad: 0.0,
+                    volume_m3: 0.01,
+                    max_depth_m: 0.1,
+                },
+                &[far_side, near_side],
+            )
+            .unwrap();
         assert_eq!(receipt.changed_cells, 2);
         assert_eq!(server.tick_count, client.tick_count);
         let bytes = server.extract_delta_since(client.epoch).encode_bytes();
@@ -2741,7 +2807,10 @@ mod tests {
     fn gaussian_water_deposit_returns_capacity_and_quantization_remainders() {
         let coord = FieldCellCoord::default();
         let mut field = WorldField::new(1.0);
-        field.set_cell(coord, WorldFieldCell32::with_card(ResponseCardId::WetBasalt, 15.0));
+        field.set_cell(
+            coord,
+            WorldFieldCell32::with_card(ResponseCardId::WetBasalt, 15.0),
+        );
         let deposit = GaussianWaterDeposit {
             center: field.cell_center(coord),
             sigma_m: Vec3::ONE,
@@ -2753,7 +2822,17 @@ mod tests {
         let empty = field.deposit_gaussian_water(deposit, &[]).unwrap();
         assert_eq!(empty.remaining_m3, deposit.volume_m3);
         assert_eq!(field.digest_fnv1a(), before);
-        assert!(field.deposit_gaussian_water(GaussianWaterDeposit { volume_m3: f64::NAN, ..deposit }, &[coord]).is_none());
+        assert!(
+            field
+                .deposit_gaussian_water(
+                    GaussianWaterDeposit {
+                        volume_m3: f64::NAN,
+                        ..deposit
+                    },
+                    &[coord]
+                )
+                .is_none()
+        );
         assert_eq!(field.digest_fnv1a(), before);
 
         let first = field.deposit_gaussian_water(deposit, &[coord]).unwrap();
@@ -2787,7 +2866,10 @@ mod tests {
         for &v in &[0.0_f32, -0.0, 1.0, -12.5, 0.0005, 420.25, 1024.0] {
             let h = f32_to_f16_bits(v);
             let back = f16_bits_to_f32(h);
-            assert!((back - v).abs() <= v.abs() * 0.002 + 1e-4, "v={v} back={back}");
+            assert!(
+                (back - v).abs() <= v.abs() * 0.002 + 1e-4,
+                "v={v} back={back}"
+            );
         }
 
         let mut cell = WorldFieldCell32::default();
@@ -2820,7 +2902,10 @@ mod tests {
         let [fx, fz] = cell.flow_xz();
         assert!((fx + 2.5).abs() < 0.01 && (fz - 1.75).abs() < 0.01);
         assert!((cell.strain_or_damage() - 3.5).abs() < 0.01);
-        assert_eq!(cell.response_palette_id(), ResponseCardId::MuddyLoam.as_u16());
+        assert_eq!(
+            cell.response_palette_id(),
+            ResponseCardId::MuddyLoam.as_u16()
+        );
         assert_eq!(cell.semantic_dict_id(), 42);
         assert_eq!(cell.active_tier(), ActiveTier::Hz30);
         assert_eq!(cell.dirty_bits(), DIRTY_THERMO | DIRTY_HYDRO);
@@ -2841,7 +2926,9 @@ mod tests {
         assert!(granite_eval.sinkage_m < 0.01);
 
         let mud_cell = WorldFieldCell32::with_card(ResponseCardId::MuddyLoam, 18.0);
-        let mud_eval = palette.get(ResponseCardId::MuddyLoam.as_u16()).evaluate(&mud_cell, &env);
+        let mud_eval = palette
+            .get(ResponseCardId::MuddyLoam.as_u16())
+            .evaluate(&mud_cell, &env);
         // Wet cohesive expert dominates mud, higher sinkage, wet clearcoat
         assert!(mud_eval.constitutive_weights[2] > mud_eval.constitutive_weights[0]);
         assert!(mud_eval.sinkage_m > granite_eval.sinkage_m);
@@ -2856,10 +2943,8 @@ mod tests {
         assert!(water_eval.constitutive_weights[3] > 0.80);
 
         for card in &palette.cards {
-            let cell = WorldFieldCell32::with_card(
-                ResponseCardId::from_u16(card.id).unwrap(),
-                20.0,
-            );
+            let cell =
+                WorldFieldCell32::with_card(ResponseCardId::from_u16(card.id).unwrap(), 20.0);
             let ev = card.evaluate(&cell, &env);
             let sum: f32 = ev.constitutive_weights.iter().sum();
             assert!((sum - 1.0).abs() < 1e-4);
@@ -2886,7 +2971,10 @@ mod tests {
             field.step(1.0 / 30.0, &palette, &warm_env);
         }
         let melted = field.get_cell(snow_coord).unwrap();
-        assert_eq!(melted.response_palette_id(), ResponseCardId::WetSlush.as_u16());
+        assert_eq!(
+            melted.response_palette_id(),
+            ResponseCardId::WetSlush.as_u16()
+        );
         assert!(melted.liquid_fraction() >= 0.35);
 
         let cold_env = ResponseEnv {

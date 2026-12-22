@@ -6,9 +6,7 @@
 //!
 //! Mirrors Godot / QuickJS component evaluation patterns in pure safe Rust.
 
-use crate::godot_ts_api::{
-    GodotTsHost, TsRpcConfig, parse_handle_value, parse_rpc_decorator_args,
-};
+use crate::godot_ts_api::{GodotTsHost, TsRpcConfig, parse_handle_value, parse_rpc_decorator_args};
 use foreplay_ir::{IrNode, IrValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -164,10 +162,7 @@ pub struct QuickJsComponentRunner {
 
 impl QuickJsComponentRunner {
     /// Creates a new runner from TypeScript / JavaScript source code.
-    pub fn from_source(
-        module_name: impl Into<String>,
-        source: &str,
-    ) -> Result<Self, JsEvalError> {
+    pub fn from_source(module_name: impl Into<String>, source: &str) -> Result<Self, JsEvalError> {
         let module_name = module_name.into();
         let (functions, initial_state) = parse_ts_source(source)?;
         let mut host = GodotTsHost::new();
@@ -377,13 +372,13 @@ impl QuickJsComponentRunner {
             }
         }
 
-        let func = self
-            .functions
-            .get(method)
-            .cloned()
-            .ok_or_else(|| JsEvalError::MethodNotFound {
-                name: method.to_string(),
-            })?;
+        let func =
+            self.functions
+                .get(method)
+                .cloned()
+                .ok_or_else(|| JsEvalError::MethodNotFound {
+                    name: method.to_string(),
+                })?;
 
         let mut exec = ExecutionContext {
             budget: self.step_budget,
@@ -472,13 +467,13 @@ impl ExecutionContext<'_> {
         args: &[IrValue],
     ) -> Result<IrValue, JsEvalError> {
         self.tick()?;
-        let func = self
-            .functions
-            .get(name)
-            .cloned()
-            .ok_or_else(|| JsEvalError::MethodNotFound {
-                name: name.to_owned(),
-            })?;
+        let func =
+            self.functions
+                .get(name)
+                .cloned()
+                .ok_or_else(|| JsEvalError::MethodNotFound {
+                    name: name.to_owned(),
+                })?;
         let saved_locals = std::mem::take(&mut self.locals);
         self.bind_function_params(&func, args);
         let result = self.run_block(&func.body);
@@ -669,7 +664,9 @@ impl ExecutionContext<'_> {
                             self.node_properties.insert(inner_prop.clone(), inner_val);
                         } else {
                             return Err(JsEvalError::TypeError {
-                                message: format!("unsupported nested property assignment on {base:?}"),
+                                message: format!(
+                                    "unsupported nested property assignment on {base:?}"
+                                ),
                             });
                         }
                     }
@@ -1015,9 +1012,9 @@ impl ExecutionContext<'_> {
                 Ok(IrValue::Nil)
             }
             _ => {
-                if let Some(res) =
-                    self.host
-                        .call_global(callee, args, &mut self.node_properties)
+                if let Some(res) = self
+                    .host
+                    .call_global(callee, args, &mut self.node_properties)
                 {
                     let val = res.map_err(|message| JsEvalError::TypeError { message })?;
                     self.drain_pending_callbacks()?;
@@ -1219,12 +1216,14 @@ fn eval_bin_op(l: &IrValue, op: &BinOp, r: &IrValue) -> Result<IrValue, JsEvalEr
             (IrValue::F64(a), IrValue::I64(b)) => Ok(IrValue::F64(a + *b as f64)),
             (IrValue::F64(a), IrValue::F64(b)) => Ok(IrValue::F64(a + b)),
             (IrValue::String(a), IrValue::String(b)) => Ok(IrValue::String(format!("{a}{b}"))),
-            (IrValue::String(a), other) => {
-                Ok(IrValue::String(format!("{a}{}", ir_val_to_display_string(other))))
-            }
-            (other, IrValue::String(b)) => {
-                Ok(IrValue::String(format!("{}{b}", ir_val_to_display_string(other))))
-            }
+            (IrValue::String(a), other) => Ok(IrValue::String(format!(
+                "{a}{}",
+                ir_val_to_display_string(other)
+            ))),
+            (other, IrValue::String(b)) => Ok(IrValue::String(format!(
+                "{}{b}",
+                ir_val_to_display_string(other)
+            ))),
             _ => Err(JsEvalError::TypeError {
                 message: format!("cannot add {l:?} and {r:?}"),
             }),
@@ -1687,11 +1686,9 @@ fn parse_single_function(
     };
 
     let after_kw = &remaining[fn_keyword.len()..];
-    let paren_pos = after_kw
-        .find('(')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' in function declaration".into(),
-        })?;
+    let paren_pos = after_kw.find('(').ok_or_else(|| JsEvalError::ParseError {
+        message: "expected '(' in function declaration".into(),
+    })?;
     let name = after_kw[..paren_pos].trim().to_string();
 
     let close_paren = after_kw[paren_pos..]
@@ -1937,11 +1934,9 @@ fn parse_statements(body: &str) -> Result<Vec<Stmt>, JsEvalError> {
 
 fn parse_if_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
     let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining
-        .find('(')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' in if condition".into(),
-        })?;
+    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
+        message: "expected '(' in if condition".into(),
+    })?;
     let paren_close = remaining[paren_open..]
         .find(')')
         .ok_or_else(|| JsEvalError::ParseError {
@@ -1981,11 +1976,9 @@ fn parse_if_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalEr
 
 fn parse_while_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
     let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining
-        .find('(')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' in while condition".into(),
-        })?;
+    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
+        message: "expected '(' in while condition".into(),
+    })?;
     let paren_close = remaining[paren_open..]
         .find(')')
         .ok_or_else(|| JsEvalError::ParseError {
@@ -2002,11 +1995,9 @@ fn parse_while_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEva
 
 fn parse_for_stmt(chars: &[char], start: usize) -> Result<(Stmt, usize), JsEvalError> {
     let remaining: String = chars[start..].iter().collect();
-    let paren_open = remaining
-        .find('(')
-        .ok_or_else(|| JsEvalError::ParseError {
-            message: "expected '(' in for loop".into(),
-        })?;
+    let paren_open = remaining.find('(').ok_or_else(|| JsEvalError::ParseError {
+        message: "expected '(' in for loop".into(),
+    })?;
     let paren_close = remaining[paren_open..]
         .find(')')
         .ok_or_else(|| JsEvalError::ParseError {
@@ -2371,7 +2362,10 @@ fn parse_expression(s: &str) -> Result<Expr, JsEvalError> {
     }
 
     // Object literal: { key: value, ... }
-    if trimmed.starts_with('{') && trimmed.ends_with('}') && has_balanced_braces(&trimmed[1..trimmed.len() - 1]) {
+    if trimmed.starts_with('{')
+        && trimmed.ends_with('}')
+        && has_balanced_braces(&trimmed[1..trimmed.len() - 1])
+    {
         let inner = &trimmed[1..trimmed.len() - 1];
         if inner.trim().is_empty() {
             return Ok(Expr::Object(Vec::new()));
@@ -2919,7 +2913,9 @@ function loopForever(node) {
             .with_step_budget(50);
         let mut node = make_test_node();
 
-        let err = runner.call_method("loopForever", &mut node, &[]).unwrap_err();
+        let err = runner
+            .call_method("loopForever", &mut node, &[])
+            .unwrap_err();
         assert!(matches!(err, JsEvalError::BudgetExceeded { budget: 50 }));
     }
 }

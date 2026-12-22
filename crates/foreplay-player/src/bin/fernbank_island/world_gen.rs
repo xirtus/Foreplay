@@ -13,12 +13,15 @@ use std::f32::consts::{PI, TAU};
 use bevy_math::{Vec2, Vec3};
 use foreplay_terrain::{
     HeightField,
-    roads::{crossing::{CrossingSupport, RoadCrossingSpan}, support::triangle_height},
+    roads::{
+        crossing::{CrossingSupport, RoadCrossingSpan},
+        support::triangle_height,
+    },
 };
 use neptune::ShallowWaterGrid;
 use std::sync::{Arc, OnceLock};
 
-use super::ford::{AlpineFord, alpine_sample, bake_alpine_water, ALPINE_WATER_RADIUS_M};
+use super::ford::{ALPINE_WATER_RADIUS_M, AlpineFord, alpine_sample, bake_alpine_water};
 use super::habitat_trail::HabitatTrail;
 use super::paved_causeway::PavedCauseway;
 
@@ -27,11 +30,11 @@ pub const COASTAL_ROAD_HALF_WIDTH_M: f32 = 4.5;
 pub(super) const TERRAIN_NORMAL_RADIUS_M: f32 = 0.65;
 
 use super::types::{
-    ALPINE_LAKE_POS, BUNKER_DOOR_POS, FluidSample, HARBOR_VILLAGE_POS,
-    ISLAND_RADIUS_M, LOOKOUT_SPIRE_POS, MAT_ASPHALT_ROAD, MAT_BASALT_CLIFF, MAT_COBBLESTONE,
-    MAT_GRASS_MOSS, MAT_SAND, OBS_DOME_SE_POS, OBS_DOME_SW_POS, OLD_TOWN_POS, PLATEAU_HEIGHT_M,
-    PLUNGE_POOL_POS, SDF_CAVE_POS, SEA_LEVEL_M, SURF_COVE_POS, TUNNEL_RADIUS_M,
-    TUNNEL_RING_RADIUS_M, TUNNEL_RING_Y_M,
+    ALPINE_LAKE_POS, BUNKER_DOOR_POS, FluidSample, HARBOR_VILLAGE_POS, ISLAND_RADIUS_M,
+    LOOKOUT_SPIRE_POS, MAT_ASPHALT_ROAD, MAT_BASALT_CLIFF, MAT_COBBLESTONE, MAT_GRASS_MOSS,
+    MAT_SAND, OBS_DOME_SE_POS, OBS_DOME_SW_POS, OLD_TOWN_POS, PLATEAU_HEIGHT_M, PLUNGE_POOL_POS,
+    SDF_CAVE_POS, SEA_LEVEL_M, SURF_COVE_POS, TUNNEL_RADIUS_M, TUNNEL_RING_RADIUS_M,
+    TUNNEL_RING_Y_M,
 };
 
 /// Procedural mathematical representation of Fernbank Island.
@@ -114,7 +117,9 @@ impl IslandWorld {
     }
 
     pub(super) fn on_habitat_trail(&self, point: Vec2, clearance: f32) -> bool {
-        self.habitat_trail.as_ref().is_some_and(|trail| trail.contains(point, clearance))
+        self.habitat_trail
+            .as_ref()
+            .is_some_and(|trail| trail.contains(point, clearance))
     }
 
     pub(super) fn with_terrain_delta(mut self, delta: HeightField) -> Self {
@@ -123,7 +128,9 @@ impl IslandWorld {
     }
 
     pub(super) fn terrain_delta_bounds(&self) -> Option<(Vec2, Vec2)> {
-        self.terrain_delta.as_ref().map(|delta| (delta.bounds_min, delta.bounds_max()))
+        self.terrain_delta
+            .as_ref()
+            .map(|delta| (delta.bounds_min, delta.bounds_max()))
     }
 
     /// Closed coastal perimeter highway spline (`R ≈ 185..205 m`, `y ≈ 4.5..6.0 m`).
@@ -148,7 +155,9 @@ impl IslandWorld {
     }
 
     pub(super) fn alpine_ford(&self) -> Option<&AlpineFord> {
-        self.alpine_ford.get_or_init(|| AlpineFord::prepare(self)).as_ref()
+        self.alpine_ford
+            .get_or_init(|| AlpineFord::prepare(self))
+            .as_ref()
     }
 
     pub(super) fn alpine_neptune(&self) -> &ShallowWaterGrid {
@@ -219,11 +228,15 @@ impl IslandWorld {
         let base = self.terrain_height_impl(x, z, true);
         let offset = self.terrain_weathering_offset(x, z);
         let ground = if offset == 0.0 { base } else { base + offset };
-        self.habitat_trail.as_ref().map_or(ground, |trail| trail.support(Vec2::new(x, z), ground))
+        self.habitat_trail
+            .as_ref()
+            .map_or(ground, |trail| trail.support(Vec2::new(x, z), ground))
     }
 
     pub(super) fn terrain_weathering_offset(&self, x: f32, z: f32) -> f32 {
-        let Some(delta) = &self.terrain_delta else { return 0.0 };
+        let Some(delta) = &self.terrain_delta else {
+            return 0.0;
+        };
         let p = Vec2::new(x, z);
         if !p.cmpge(delta.bounds_min).all() || !p.cmple(delta.bounds_max()).all() {
             return 0.0;
@@ -234,7 +247,12 @@ impl IslandWorld {
         let stride = delta.width as usize;
         let a = row * stride + col;
         triangle_height(
-            [delta.data[a], delta.data[a + 1], delta.data[a + stride], delta.data[a + stride + 1]],
+            [
+                delta.data[a],
+                delta.data[a + 1],
+                delta.data[a + stride],
+                delta.data[a + stride + 1],
+            ],
             (grid.x - col as f32).clamp(0.0, 1.0),
             (grid.y - row as f32).clamp(0.0, 1.0),
         )
@@ -311,7 +329,8 @@ impl IslandWorld {
             - smoothstep(26.0, 14.0, x.abs())
                 * smoothstep(-26.0, -8.0, z)
                 * smoothstep(20.0, 6.0, z);
-        let cliff_z_craggy = cliff_z + ((n_ridge - 0.5) * 3.2 + (n_fissure - 0.5) * 1.1) * wf_zone_clear;
+        let cliff_z_craggy =
+            cliff_z + ((n_ridge - 0.5) * 3.2 + (n_fissure - 0.5) * 1.1) * wf_zone_clear;
         let north_rise = smoothstep(cliff_z_craggy - 10.0, cliff_z_craggy + 10.0, z);
         // Drop back down toward the northern coastal perimeter road bench (r ~ 172..184 m)
         let plateau_rim_r = (coast_r - 48.0).clamp(152.0, 178.0);
@@ -331,8 +350,11 @@ impl IslandWorld {
             let knoll_boost =
                 (lake_rim_knoll * 2.2 + spire_rim_knoll * 2.6) * (0.35 + 0.65 * n_ridge);
 
-            let plateau_undulation =
-                1.75 * n_macro + 1.35 * n_hills + 0.50 * n_detail + (n_ridge - 0.45) * 1.2 + knoll_boost;
+            let plateau_undulation = 1.75 * n_macro
+                + 1.35 * n_hills
+                + 0.50 * n_detail
+                + (n_ridge - 0.45) * 1.2
+                + knoll_boost;
             let plateau_y = PLATEAU_HEIGHT_M + plateau_undulation;
             h = lerp(h, plateau_y, plateau_mask);
 
@@ -341,8 +363,11 @@ impl IslandWorld {
             let rim_face_band = (4.0 * plateau_radial * (1.0 - plateau_radial)) * north_rise;
             let any_cliff_band = cliff_face_band.max(rim_face_band * 0.72);
             if any_cliff_band > 0.001 {
-                let bunker_clear =
-                    smoothstep(10.0, 22.0, p.distance(Vec2::new(BUNKER_DOOR_POS.x, BUNKER_DOOR_POS.z)));
+                let bunker_clear = smoothstep(
+                    10.0,
+                    22.0,
+                    p.distance(Vec2::new(BUNKER_DOOR_POS.x, BUNKER_DOOR_POS.z)),
+                );
                 let strata = (north_rise * PI * 5.0).sin() * 0.85;
                 let crags = (n_ridge - 0.35) * 4.8 + (n_fissure - 0.5) * 1.9 + strata;
                 h += any_cliff_band * crags * wf_zone_clear * bunker_clear;
@@ -398,7 +423,8 @@ impl IslandWorld {
         // Subtle natural rocky riverbank ledges flanking the carved river gorge
         if river_dist > 11.5 && river_dist < 25.0 && z < -36.0 && z > -172.0 {
             let bank_band = smoothstep(11.5, 16.5, river_dist) * smoothstep(25.0, 18.0, river_dist);
-            let bank_ledge = bank_band * (0.65 + 1.15 * n_ridge) * smoothstep(26.0, 38.0, pool_dist);
+            let bank_ledge =
+                bank_band * (0.65 + 1.15 * n_ridge) * smoothstep(26.0, 38.0, pool_dist);
             h += bank_ledge;
         }
         if river_dist < 17.5 {
@@ -455,21 +481,29 @@ impl IslandWorld {
                 let lower_height = 0.33 + 0.30 * n_ridge;
                 let stepped_rise = lerp(upper_face, lower_face, lower_height);
                 let face = (4.0 * north_rise * (1.0 - north_rise)).clamp(0.0, 1.0);
-                let crest = smoothstep(4.0, 11.0, cliff_offset) * smoothstep(23.0, 14.0, cliff_offset);
+                let crest =
+                    smoothstep(4.0, 11.0, cliff_offset) * smoothstep(23.0, 14.0, cliff_offset);
                 let relief = (stepped_rise - north_rise) * 25.0
                     + (joints - 0.48) * face * 3.6
                     + (n_ridge - 0.42) * crest * 3.9;
                 // Cross-bedded shelves are broken by joint gullies, with talus spreading below.
                 // The detail is part of the habitat view; it stays off the immutable survey.
                 let bedding = if self.habitat_trail.is_some() {
-                    let phase = (cliff_offset * 0.22 + 1.4 * n_hills + 0.48 * joints).rem_euclid(1.0);
+                    let phase =
+                        (cliff_offset * 0.22 + 1.4 * n_hills + 0.48 * joints).rem_euclid(1.0);
                     let shelf = (smoothstep(0.12, 0.35, phase) - smoothstep(0.58, 0.92, phase))
-                        * smoothstep(0.30, 0.68, n_hills) * face * 2.7;
-                    let chute = smoothstep(0.53, 0.81, joints) * smoothstep(0.35, 0.78, n_fissure) * face;
-                    let talus = smoothstep(-21.0, -13.0, cliff_offset) * smoothstep(-2.0, -10.0, cliff_offset)
+                        * smoothstep(0.30, 0.68, n_hills)
+                        * face
+                        * 2.7;
+                    let chute =
+                        smoothstep(0.53, 0.81, joints) * smoothstep(0.35, 0.78, n_fissure) * face;
+                    let talus = smoothstep(-21.0, -13.0, cliff_offset)
+                        * smoothstep(-2.0, -10.0, cliff_offset)
                         * smoothstep(0.29, 0.78, n_ridge);
                     shelf - 2.55 * chute + 2.2 * talus
-                } else { 0.0 };
+                } else {
+                    0.0
+                };
                 h += (relief + bedding)
                     * dry
                     * access_clearance
@@ -496,12 +530,21 @@ impl IslandWorld {
 
     /// The original terrain support keeps the established vegetation scatter sequence stable.
     pub(super) fn flora_placement_support(&self, x: f32, z: f32) -> (f32, Vec3) {
-        (self.terrain_height_impl(x, z, false), self.terrain_normal_impl(x, z, false))
+        (
+            self.terrain_height_impl(x, z, false),
+            self.terrain_normal_impl(x, z, false),
+        )
     }
 
     fn terrain_normal_impl(&self, x: f32, z: f32, escarpment: bool) -> Vec3 {
         let eps = TERRAIN_NORMAL_RADIUS_M;
-        let height = |x, z| if escarpment { self.terrain_height(x, z) } else { self.terrain_height_impl(x, z, false) };
+        let height = |x, z| {
+            if escarpment {
+                self.terrain_height(x, z)
+            } else {
+                self.terrain_height_impl(x, z, false)
+            }
+        };
         let h_l = height(x - eps, z);
         let h_r = height(x + eps, z);
         let h_d = height(x, z - eps);
@@ -529,10 +572,17 @@ impl IslandWorld {
 
     /// Returns the terrain surface material ID at `(x, z)`.
     pub fn surface_material(&self, x: f32, z: f32) -> u32 {
-        self.surface_material_at(x, z, || (self.terrain_height(x, z), self.terrain_normal(x, z)))
+        self.surface_material_at(x, z, || {
+            (self.terrain_height(x, z), self.terrain_normal(x, z))
+        })
     }
 
-    pub(super) fn surface_material_at(&self, x: f32, z: f32, sample: impl FnOnce() -> (f32, Vec3)) -> u32 {
+    pub(super) fn surface_material_at(
+        &self,
+        x: f32,
+        z: f32,
+        sample: impl FnOnce() -> (f32, Vec3),
+    ) -> u32 {
         let p = Vec2::new(x, z);
         if self.alpine_ford().is_some_and(|ford| ford.contains(p)) {
             return MAT_SAND;
@@ -578,7 +628,8 @@ impl IslandWorld {
     pub fn is_inside_dry_tunnel(&self, pos: Vec3) -> bool {
         // 1. Full circular underwater glass tunnel ring (R = 272 m, y = -7.5 m)
         let radial = Vec2::new(pos.x, pos.z).length();
-        let ring_tube_dist = Vec2::new(radial - TUNNEL_RING_RADIUS_M, pos.y - TUNNEL_RING_Y_M).length();
+        let ring_tube_dist =
+            Vec2::new(radial - TUNNEL_RING_RADIUS_M, pos.y - TUNNEL_RING_Y_M).length();
         if ring_tube_dist <= TUNNEL_RADIUS_M - 0.12 {
             return true;
         }
@@ -605,14 +656,26 @@ impl IslandWorld {
     /// and Tartarus 3D SDF Cavern chambers inside the Great Basalt Cliff.
     pub fn is_inside_bunker(&self, pos: Vec3) -> bool {
         // 1. Entry corridor from BUNKER_DOOR_POS (38, 3.5, -14) north & west into DARK_OPS_CORE_POS (18, 4.0, 26)
-        let in_entry_corridor =
-            pos.x >= 32.0 && pos.x <= 44.0 && pos.z >= -14.0 && pos.z <= 28.0 && pos.y >= 1.0 && pos.y <= 9.5;
-        let in_core_chamber =
-            pos.x >= 6.0 && pos.x <= 36.0 && pos.z >= 14.0 && pos.z <= 38.0 && pos.y >= 1.0 && pos.y <= 11.0;
+        let in_entry_corridor = pos.x >= 32.0
+            && pos.x <= 44.0
+            && pos.z >= -14.0
+            && pos.z <= 28.0
+            && pos.y >= 1.0
+            && pos.y <= 9.5;
+        let in_core_chamber = pos.x >= 6.0
+            && pos.x <= 36.0
+            && pos.z >= 14.0
+            && pos.z <= 38.0
+            && pos.y >= 1.0
+            && pos.y <= 11.0;
 
         // 2. Connecting tunnel between Dark-Ops Core and Tartarus SDF Cave
-        let in_cave_passage =
-            pos.x >= -20.0 && pos.x <= 10.0 && pos.z >= 22.0 && pos.z <= 32.0 && pos.y >= 1.0 && pos.y <= 8.5;
+        let in_cave_passage = pos.x >= -20.0
+            && pos.x <= 10.0
+            && pos.z >= 22.0
+            && pos.z <= 32.0
+            && pos.y >= 1.0
+            && pos.y <= 8.5;
 
         // 3. Tartarus 3D SDF Cavern chamber around SDF_CAVE_POS (-32, 3.0, 28)
         let cave_rel = pos - Vec3::new(SDF_CAVE_POS.x, SDF_CAVE_POS.y + 3.5, SDF_CAVE_POS.z);
@@ -632,7 +695,8 @@ impl IslandWorld {
 
         // 1. The renderer and ford query the same Neptune lake stage.
         if pos.y > 22.0
-            && p.distance_squared(Vec2::new(ALPINE_LAKE_POS.x, ALPINE_LAKE_POS.z)) < ALPINE_WATER_RADIUS_M.powi(2)
+            && p.distance_squared(Vec2::new(ALPINE_LAKE_POS.x, ALPINE_LAKE_POS.z))
+                < ALPINE_WATER_RADIUS_M.powi(2)
             && let Some(mut sample) = alpine_sample(self.alpine_neptune(), p, ground_y)
         {
             sample.in_dry_tunnel = in_dry_tunnel;
@@ -649,14 +713,19 @@ impl IslandWorld {
             let chop = 0.14 * (pool_dist * 0.7 - time_s * 4.2).sin()
                 + 0.06 * (pos.x * 0.8 + time_s * 3.1).cos();
             let height = PLUNGE_POOL_POS.y + chop;
-            let radial_dir = (p - Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z))
-                .normalize_or_zero();
+            let radial_dir =
+                (p - Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z)).normalize_or_zero();
             let flow = Vec3::new(radial_dir.x * 1.4, 0.0, radial_dir.y * 1.4 - 1.2);
             let foam = (0.95 - pool_dist * 0.025).clamp(0.25, 1.0);
-            let depth = if in_dry_tunnel { 0.0 } else { (height - ground_y).max(0.0) };
+            let depth = if in_dry_tunnel {
+                0.0
+            } else {
+                (height - ground_y).max(0.0)
+            };
             return FluidSample {
                 height,
-                normal: Vec3::new(radial_dir.x * 0.12, 1.0, radial_dir.y * 0.12).normalize_or_zero(),
+                normal: Vec3::new(radial_dir.x * 0.12, 1.0, radial_dir.y * 0.12)
+                    .normalize_or_zero(),
                 flow_velocity: flow,
                 foam_density: foam,
                 depth,
@@ -669,11 +738,18 @@ impl IslandWorld {
         if river_dist < 11.0 && pos.z < -26.0 && pos.z > -202.0 && pos.y < 10.0 {
             let base_y = lerp(PLUNGE_POOL_POS.y, SEA_LEVEL_M, river_t);
             let ripple = 0.05 * (river_t * 48.0 - time_s * 5.0).sin();
-            let receiver_delta = self.paved.as_ref().map_or(0.0, |road| road.outfall_height_delta(p));
+            let receiver_delta = self
+                .paved
+                .as_ref()
+                .map_or(0.0, |road| road.outfall_height_delta(p));
             let height = base_y + ripple + receiver_delta;
             let tangent = polyline_tangent_xz(&self.river_spline, river_t);
             let foam = (0.35 + 0.35 * (1.0 - river_t) + 0.2 * (river_dist / 11.0)).clamp(0.0, 1.0);
-            let depth = if in_dry_tunnel { 0.0 } else { (height - ground_y).max(0.0) };
+            let depth = if in_dry_tunnel {
+                0.0
+            } else {
+                (height - ground_y).max(0.0)
+            };
             return FluidSample {
                 height,
                 normal: Vec3::new(-tangent.y * 0.05, 1.0, tangent.x * 0.05).normalize_or_zero(),
@@ -689,10 +765,8 @@ impl IslandWorld {
         let w2_phase = -pos.x * 0.092 + pos.z * 0.048 - time_s * 1.95;
         let w3_phase = pos.x * 0.16 - pos.z * 0.13 + time_s * 2.4;
 
-        let mut h = SEA_LEVEL_M
-            + 0.32 * w1_phase.sin()
-            + 0.18 * w2_phase.sin()
-            + 0.07 * w3_phase.cos();
+        let mut h =
+            SEA_LEVEL_M + 0.32 * w1_phase.sin() + 0.18 * w2_phase.sin() + 0.07 * w3_phase.cos();
 
         let mut dh_dx = 0.32 * 0.055 * w1_phase.cos()
             - 0.18 * 0.092 * w2_phase.cos()
@@ -723,11 +797,16 @@ impl IslandWorld {
             foam_density = (foam_density + surf_w * (0.25 + 0.7 * wave_crest)).clamp(0.0, 1.0);
         }
 
-        let depth = if in_dry_tunnel { 0.0 } else { (h - ground_y).max(0.0) };
+        let depth = if in_dry_tunnel {
+            0.0
+        } else {
+            (h - ground_y).max(0.0)
+        };
 
         // Shoreline whitewater foam in shallow water (< 1.8 m)
         if !in_dry_tunnel && depth > 0.0 && depth < 1.8 {
-            let shore_foam = smoothstep(1.8, 0.15, depth) * (0.55 + 0.45 * (time_s * 2.2 + pos.x * 0.15).sin());
+            let shore_foam =
+                smoothstep(1.8, 0.15, depth) * (0.55 + 0.45 * (time_s * 2.2 + pos.x * 0.15).sin());
             foam_density = foam_density.max(shore_foam.clamp(0.0, 1.0));
         }
 
@@ -769,7 +848,9 @@ impl IslandWorld {
             if p.distance(Vec2::new(OLD_TOWN_POS.x, OLD_TOWN_POS.z)) < 68.0 {
                 return "Old Town Citadel";
             }
-            if pos.x > 35.0 || p.distance(Vec2::new(LOOKOUT_SPIRE_POS.x, LOOKOUT_SPIRE_POS.z)) < 85.0 {
+            if pos.x > 35.0
+                || p.distance(Vec2::new(LOOKOUT_SPIRE_POS.x, LOOKOUT_SPIRE_POS.z)) < 85.0
+            {
                 return "Highland Lookout & Weather Spire";
             }
             return "Great Waterfall Cliff";
@@ -787,10 +868,14 @@ impl IslandWorld {
         }
 
         // 6. SW Surf Cove & SE Timber Harbor Village
-        if p.distance(Vec2::new(SURF_COVE_POS.x, SURF_COVE_POS.z)) < 92.0 || (pos.x < -30.0 && pos.z < -40.0) {
+        if p.distance(Vec2::new(SURF_COVE_POS.x, SURF_COVE_POS.z)) < 92.0
+            || (pos.x < -30.0 && pos.z < -40.0)
+        {
             return "Fernbank Surf Cove";
         }
-        if p.distance(Vec2::new(HARBOR_VILLAGE_POS.x, HARBOR_VILLAGE_POS.z)) < 92.0 || (pos.x >= -30.0 && pos.z < -40.0) {
+        if p.distance(Vec2::new(HARBOR_VILLAGE_POS.x, HARBOR_VILLAGE_POS.z)) < 92.0
+            || (pos.x >= -30.0 && pos.z < -40.0)
+        {
             return "Timber Harbor Village";
         }
 
@@ -851,11 +936,11 @@ fn build_switchback_spline() -> Vec<Vec3> {
         Vec3::new(168.0, 5.0, -52.0),
         Vec3::new(165.0, 5.2, -45.0),
         Vec3::new(152.0, 9.5, -24.0),
-        Vec3::new(172.0, 14.0, -4.0),   // Hairpin 1 (east outer turn)
+        Vec3::new(172.0, 14.0, -4.0), // Hairpin 1 (east outer turn)
         Vec3::new(146.0, 19.5, 10.0),
-        Vec3::new(124.0, 24.5, 2.0),    // Hairpin 2 (west inner turn)
+        Vec3::new(124.0, 24.5, 2.0), // Hairpin 2 (west inner turn)
         Vec3::new(144.0, 30.0, 24.0),
-        Vec3::new(158.0, 35.0, 42.0),   // Hairpin 3 (east upper turn)
+        Vec3::new(158.0, 35.0, 42.0), // Hairpin 3 (east upper turn)
         Vec3::new(132.0, 39.2, 54.0),
         Vec3::new(110.0, 40.5, 52.0),
         Vec3::new(102.0, 40.6, 56.0),
@@ -1129,7 +1214,11 @@ fn ridged_fbm2(mut p: Vec2, octaves: u32) -> f32 {
         p = Vec2::new(p.x * 2.02 - p.y * 0.34, p.x * 0.34 + p.y * 2.02);
         amp *= 0.5;
     }
-    if norm > 0.0 { (sum / norm).clamp(0.0, 1.0) } else { 0.0 }
+    if norm > 0.0 {
+        (sum / norm).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1138,9 +1227,9 @@ fn ridged_fbm2(mut p: Vec2, octaves: u32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::DARK_OPS_CORE_POS;
     use super::super::types::ISLAND_SEED;
+    use super::*;
 
     #[test]
     fn dry_escarpment_has_signed_relief_and_keeps_authored_water_and_access_heights() {
@@ -1186,8 +1275,14 @@ mod tests {
                 max_delta = max_delta.max(delta);
             }
         }
-        assert!((-15.0..-1.0).contains(&min_delta), "min relief {min_delta:.3} m");
-        assert!((1.0..15.0).contains(&max_delta), "max relief {max_delta:.3} m");
+        assert!(
+            (-15.0..-1.0).contains(&min_delta),
+            "min relief {min_delta:.3} m"
+        );
+        assert!(
+            (1.0..15.0).contains(&max_delta),
+            "max relief {max_delta:.3} m"
+        );
         println!("Escarpment relief spans {min_delta:.3} m to {max_delta:.3} m");
     }
 
@@ -1270,7 +1365,11 @@ mod tests {
             let b = road[(i + 1) % road.len()];
             let seg_len = a.distance(b);
             assert!(seg_len < 15.0, "Road segment jump too large: {seg_len:.2}");
-            assert!(a.y >= 3.5 && a.y <= 7.0, "Road elevation out of range: {:.2}", a.y);
+            assert!(
+                a.y >= 3.5 && a.y <= 7.0,
+                "Road elevation out of range: {:.2}",
+                a.y
+            );
             assert!(world.is_on_road(a.x, a.z));
             assert_eq!(world.surface_material(a.x, a.z), MAT_ASPHALT_ROAD);
         }
@@ -1295,13 +1394,22 @@ mod tests {
             "Underwater Glass Ring Tunnel"
         );
         assert!(world.is_inside_bunker(DARK_OPS_CORE_POS));
-        assert_eq!(world.zone_name_at(DARK_OPS_CORE_POS), "Subterranean Dark-Ops Core");
+        assert_eq!(
+            world.zone_name_at(DARK_OPS_CORE_POS),
+            "Subterranean Dark-Ops Core"
+        );
         assert!(world.is_inside_bunker(SDF_CAVE_POS));
         assert_eq!(world.zone_name_at(SDF_CAVE_POS), "Deep-Sea SDF Caverns");
         assert_eq!(world.zone_name_at(OLD_TOWN_POS), "Old Town Citadel");
-        assert_eq!(world.zone_name_at(LOOKOUT_SPIRE_POS), "Highland Lookout & Weather Spire");
+        assert_eq!(
+            world.zone_name_at(LOOKOUT_SPIRE_POS),
+            "Highland Lookout & Weather Spire"
+        );
         assert_eq!(world.zone_name_at(SURF_COVE_POS), "Fernbank Surf Cove");
-        assert_eq!(world.zone_name_at(HARBOR_VILLAGE_POS), "Timber Harbor Village");
+        assert_eq!(
+            world.zone_name_at(HARBOR_VILLAGE_POS),
+            "Timber Harbor Village"
+        );
         assert_eq!(world.zone_name_at(Vec3::new(350.0, 2.0, 0.0)), "Open Ocean");
     }
 

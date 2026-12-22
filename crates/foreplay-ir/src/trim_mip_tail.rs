@@ -259,10 +259,7 @@ impl TrimMipTailManifest {
         if self.schema != TRIM_MIP_TAIL_SCHEMA {
             return Err(TrimMipTailError::InvalidField {
                 field: "schema",
-                reason: format!(
-                    "expected {TRIM_MIP_TAIL_SCHEMA:?}, found {:?}",
-                    self.schema
-                ),
+                reason: format!("expected {TRIM_MIP_TAIL_SCHEMA:?}, found {:?}", self.schema),
             });
         }
         if self.format_version != TRIM_MIP_TAIL_FORMAT_VERSION {
@@ -321,12 +318,13 @@ impl TrimMipTailManifest {
             });
         }
 
-        let expected_levels = self.max_mip_level.checked_add(1).ok_or_else(|| {
-            TrimMipTailError::InvalidField {
-                field: "max_mip_level",
-                reason: "level count overflows u32".into(),
-            }
-        })? as usize;
+        let expected_levels =
+            self.max_mip_level
+                .checked_add(1)
+                .ok_or_else(|| TrimMipTailError::InvalidField {
+                    field: "max_mip_level",
+                    reason: "level count overflows u32".into(),
+                })? as usize;
 
         let mut region_ids: BTreeSet<&str> = BTreeSet::new();
         let mut artifact_paths: BTreeSet<&str> = BTreeSet::new();
@@ -434,9 +432,8 @@ impl TrimMipTailManifest {
                     ("roughness", &level.roughness),
                     ("ao", &level.ao),
                 ] {
-                    validate_artifact(artifact).map_err(|reason| {
-                        level_fail(format!("{channel} artifact: {reason}"))
-                    })?;
+                    validate_artifact(artifact)
+                        .map_err(|reason| level_fail(format!("{channel} artifact: {reason}")))?;
                     if !artifact_paths.insert(artifact.path.as_str()) {
                         return Err(level_fail(format!(
                             "artifact path {:?} is used more than once",
@@ -742,7 +739,10 @@ mod tests {
         assert_eq!(report.max_mip_level, 3);
         assert!(!report.cross_region_gutter_proof_required);
         assert_eq!(report.atlas_gutter_required_px, 0);
-        assert_eq!(report.sampling_scope, TrimMipTailSamplingScope::RegionIsolated);
+        assert_eq!(
+            report.sampling_scope,
+            TrimMipTailSamplingScope::RegionIsolated
+        );
         assert_eq!(report.regions[0].base_width, 8);
         assert_eq!(report.regions[0].base_height, 4);
         assert_eq!(report.regions[0].final_width, 1);
@@ -914,12 +914,20 @@ mod tests {
         let mut manifest = manifest_fixture();
         manifest.sampling.cross_region_gutter_proof_required = true;
         let error = manifest.validate_against_spec(&spec).unwrap_err();
-        assert!(error.to_string().contains("cross_region_gutter_proof_required"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("cross_region_gutter_proof_required"),
+            "{error}"
+        );
 
         let mut manifest = manifest_fixture();
         manifest.sampling.separate_texture_per_region = false;
         let error = manifest.validate_against_spec(&spec).unwrap_err();
-        assert!(error.to_string().contains("separate_texture_per_region"), "{error}");
+        assert!(
+            error.to_string().contains("separate_texture_per_region"),
+            "{error}"
+        );
     }
 
     #[test]

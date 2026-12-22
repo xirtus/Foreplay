@@ -13,11 +13,11 @@ use foreplay_net::{
     RpcTransferMode, SERVER_PEER_ID, UdpConnectionStatus, UdpMultiplayerPeer, UdpPeerEvent,
     UdpTransportConfig,
 };
-use foreplay_player::oxide_mst::weapons::OxideWeaponKind;
 use foreplay_player::oxide_mst::combat_ui::{DEFAULT_LAN_PLAYERS, MAX_LAN_PLAYERS};
+use foreplay_player::oxide_mst::weapons::OxideWeaponKind;
+use oxide_mst::MstClient;
 use oxide_mst::ids::{PlayerId, SimTick};
 use oxide_mst::replication::DeltaSnapshot;
-use oxide_mst::MstClient;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -37,17 +37,19 @@ const RELIABLE_BACKLOG_LIMIT: usize = 32;
 const CHECKPOINT_INTERVAL_S: f32 = 2.0;
 
 fn lock_checkpoint(path: &Path) -> Result<File, String> {
-    let lock_path = path.with_extension(
-        path.extension().map_or_else(
-            || std::ffi::OsString::from("lock"),
-            |ext| {
-                let mut name = ext.to_os_string();
-                name.push(".lock");
-                name
-            },
-        ),
-    );
-    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+    let lock_path = path.with_extension(path.extension().map_or_else(
+        || std::ffi::OsString::from("lock"),
+        |ext| {
+            let mut name = ext.to_os_string();
+            name.push(".lock");
+            name
+        },
+    ));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(&lock_path)
         .map_err(|error| format!("Open checkpoint lock {}: {error}", lock_path.display()))?;
     lock.try_lock()
@@ -104,12 +106,18 @@ impl TravelerKey {
         }
         match options.open(path) {
             Ok(mut file) => {
-                file.write_all(key.0.as_bytes()).and_then(|()| file.sync_all())
-                    .map_err(|error| format!("Save traveler profile at {}: {error}", path.display()))?;
+                file.write_all(key.0.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| {
+                        format!("Save traveler profile at {}: {error}", path.display())
+                    })?;
                 Ok(key)
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read(),
-            Err(error) => Err(format!("Create traveler profile at {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "Create traveler profile at {}: {error}",
+                path.display()
+            )),
         }
     }
 }
@@ -215,7 +223,10 @@ enum Request {
         #[serde(default)]
         returning: bool,
     },
-    Move { pose: TravelerPose, driving: CarControls },
+    Move {
+        pose: TravelerPose,
+        driving: CarControls,
+    },
     Act {
         action: Action,
         pose: TravelerPose,
@@ -426,7 +437,10 @@ struct HostCheckpoint {
 impl Host {
     #[cfg(test)]
     pub(super) fn stage_vehicle_impact(&mut self, at: Vec3, yaw: f32, speed: f32) {
-        self.garage.as_mut().expect("Timber Camp 601").stage_impact(&self.collider, at, yaw, speed);
+        self.garage
+            .as_mut()
+            .expect("Timber Camp 601")
+            .stage_impact(&self.collider, at, yaw, speed);
     }
 
     pub(super) fn bind(
@@ -443,7 +457,14 @@ impl Host {
         collider: Arc<OxideCollisionWorld>,
         save_path: Option<PathBuf>,
     ) -> Result<Self, String> {
-        Self::open_session(address, nodes, collider, "Oxide Island", DEFAULT_LAN_PLAYERS, save_path)
+        Self::open_session(
+            address,
+            nodes,
+            collider,
+            "Oxide Island",
+            DEFAULT_LAN_PLAYERS,
+            save_path,
+        )
     }
 
     pub(super) fn bind_session(
@@ -481,7 +502,9 @@ impl Host {
         let mut survival = match restored {
             Some((survival, checkpoint)) => {
                 combat.restore_checkpoint(checkpoint.combat);
-                if let Some(garage) = &mut garage && let Some(car) = checkpoint.car {
+                if let Some(garage) = &mut garage
+                    && let Some(car) = checkpoint.car
+                {
                     garage.restore(car, &collider, survival.structures());
                 }
                 survival
@@ -491,8 +514,8 @@ impl Host {
         for (key, node) in nodes.iter().enumerate() {
             survival.register_node(key, node)?;
         }
-        let socket =
-            UdpMultiplayerPeer::create_server(address, config(max_players)).map_err(|e| e.to_string())?;
+        let socket = UdpMultiplayerPeer::create_server(address, config(max_players))
+            .map_err(|e| e.to_string())?;
         let host = Self {
             socket,
             survival,
@@ -523,10 +546,13 @@ impl Host {
 
     pub(super) fn checkpoint(&self) -> Result<(), String> {
         if let Some(path) = &self.save_path {
-            self.survival.write_checkpoint(path, &HostCheckpoint {
-                combat: self.combat.checkpoint(),
-                car: self.garage.as_ref().map(mrsdaisy_car::Garage::view),
-            })?;
+            self.survival.write_checkpoint(
+                path,
+                &HostCheckpoint {
+                    combat: self.combat.checkpoint(),
+                    car: self.garage.as_ref().map(mrsdaisy_car::Garage::view),
+                },
+            )?;
         }
         Ok(())
     }
@@ -586,7 +612,9 @@ impl Host {
                 && let Some(player) = self.players.remove(&peer_id)
             {
                 let _ = self.survival.disconnect(player.id);
-                if let Some(garage) = &mut self.garage { garage.release(player.id); }
+                if let Some(garage) = &mut self.garage {
+                    garage.release(player.id);
+                }
                 self.callsigns.remove(&peer_id);
                 self.combat.disconnect(player.id);
                 self.world_baselines.remove(&peer_id);
@@ -604,7 +632,12 @@ impl Host {
                 continue;
             };
             match request {
-                Request::Join { name, protocol, traveler_key, returning } if packet.channel == CONTROL => {
+                Request::Join {
+                    name,
+                    protocol,
+                    traveler_key,
+                    returning,
+                } if packet.channel == CONTROL => {
                     if self.players.contains_key(&peer) {
                         continue;
                     }
@@ -627,7 +660,10 @@ impl Host {
                             peer,
                             CONTROL,
                             RpcTransferMode::Reliable,
-                            &Reply::JoinRejected("Callsigns must contain 1–32 bytes and no control characters".to_owned()),
+                            &Reply::JoinRejected(
+                                "Callsigns must contain 1–32 bytes and no control characters"
+                                    .to_owned(),
+                            ),
                         );
                         continue;
                     }
@@ -658,8 +694,14 @@ impl Host {
                             // Commit the new profile before acknowledging admission.
                             self.checkpoint()?;
                             send(
-                                &mut self.socket, peer, CONTROL, RpcTransferMode::Reliable,
-                                &Reply::Admission { self_id: id, resume },
+                                &mut self.socket,
+                                peer,
+                                CONTROL,
+                                RpcTransferMode::Reliable,
+                                &Reply::Admission {
+                                    self_id: id,
+                                    resume,
+                                },
                             )?;
                             self.since_frame = SAMPLE_TIME.as_secs_f32();
                         }
@@ -677,7 +719,8 @@ impl Host {
                 Request::Move { pose, driving } if packet.channel == POSES => {
                     if let Some(id) = self.update_pose(peer, pose)
                         && self.survival.combat_is_alive(id)
-                        && let Some(garage) = &mut self.garage {
+                        && let Some(garage) = &mut self.garage
+                    {
                         garage.controls(id, driving);
                     }
                 }
@@ -689,23 +732,40 @@ impl Host {
                     let result = match action {
                         Action::Car(command) if alive => {
                             let at = Vec3::from_array(self.players[&peer].pose.position);
-                            self.garage.as_mut().ok_or_else(|| "Timber Camp garage unavailable".into())
-                                .and_then(|garage| garage.command(id, at, command, &self.collider, self.survival.structures()))
+                            self.garage
+                                .as_mut()
+                                .ok_or_else(|| "Timber Camp garage unavailable".into())
+                                .and_then(|garage| {
+                                    garage.command(
+                                        id,
+                                        at,
+                                        command,
+                                        &self.collider,
+                                        self.survival.structures(),
+                                    )
+                                })
                                 .map(|exit| {
                                     if let Some(position) = exit {
                                         self.spawn_sequence += 1;
-                                        self.awaiting_spawn_pose.insert(peer, (position, self.spawn_sequence));
+                                        self.awaiting_spawn_pose
+                                            .insert(peer, (position, self.spawn_sequence));
                                         if let Some(remote) = self.players.get_mut(&peer) {
                                             remote.pose.position = position.to_array();
                                             remote.pose.velocity = [0.; 3];
                                         }
-                                        let _ = self.survival.move_player(id, position, self.players[&peer].pose.yaw);
+                                        let _ = self.survival.move_player(
+                                            id,
+                                            position,
+                                            self.players[&peer].pose.yaw,
+                                        );
                                     }
                                     String::new()
                                 })
                         }
                         Action::Car(_) => Err("Return to camp before using the car".into()),
-                        _ if self.garage.as_ref().is_some_and(|g| g.driver == Some(id)) => Ok(String::new()),
+                        _ if self.garage.as_ref().is_some_and(|g| g.driver == Some(id)) => {
+                            Ok(String::new())
+                        }
                         Action::Combat(intent) => {
                             let respawning = matches!(&intent, CombatIntent::Respawn);
                             self.combat
@@ -768,7 +828,10 @@ impl Host {
         self.combat
             .step(dt, &self.players, &mut self.survival, &self.collider);
         if let Some(garage) = &mut self.garage {
-            if let Some(id) = garage.driver.filter(|&id| !self.survival.combat_is_alive(id)) {
+            if let Some(id) = garage
+                .driver
+                .filter(|&id| !self.survival.combat_is_alive(id))
+            {
                 garage.release(id);
             }
             garage.advance(
@@ -779,7 +842,9 @@ impl Host {
                 false,
                 None,
             );
-            if let Some(id) = garage.driver && let Some(player) = self.players.values_mut().find(|p| p.id == id) {
+            if let Some(id) = garage.driver
+                && let Some(player) = self.players.values_mut().find(|p| p.id == id)
+            {
                 let (position, velocity, yaw) = garage.seat();
                 player.pose.position = position.to_array();
                 player.pose.velocity = velocity.to_array();
@@ -850,7 +915,10 @@ impl Host {
                         peer,
                         CONTROL,
                         RpcTransferMode::Reliable,
-                        &Reply::World { self_id: player.id, delta },
+                        &Reply::World {
+                            self_id: player.id,
+                            delta,
+                        },
                     )
                     .is_ok()
                 {
@@ -950,8 +1018,12 @@ impl Client {
         } else {
             "[::]:0"
         };
-        let socket = UdpMultiplayerPeer::create_client(bind.parse().unwrap(), address, config(DEFAULT_LAN_PLAYERS))
-            .map_err(|e| e.to_string())?;
+        let socket = UdpMultiplayerPeer::create_client(
+            bind.parse().unwrap(),
+            address,
+            config(DEFAULT_LAN_PLAYERS),
+        )
+        .map_err(|e| e.to_string())?;
         let (traveler_key, returning) = match profile {
             Some(profile) => profile,
             None => (TravelerKey::generate()?, false),
@@ -993,9 +1065,13 @@ impl Client {
             return self.fail_connection(error.to_string());
         }
         match self.socket.connection_status() {
-            UdpConnectionStatus::Connecting if self.join_started.elapsed() < JOIN_TIMEOUT => return Ok(()),
+            UdpConnectionStatus::Connecting if self.join_started.elapsed() < JOIN_TIMEOUT => {
+                return Ok(());
+            }
             UdpConnectionStatus::Connecting => {
-                return self.fail_connection("No session response. Check the address and available player slots");
+                return self.fail_connection(
+                    "No session response. Check the address and available player slots",
+                );
             }
             UdpConnectionStatus::Disconnected => {
                 let message = if self.self_id.is_some() {
@@ -1081,7 +1157,9 @@ impl Client {
             }
         }
         if self.self_id.is_none() && self.join_started.elapsed() >= JOIN_TIMEOUT {
-            return self.fail_connection("The host did not admit this player. Check the session and game version");
+            return self.fail_connection(
+                "The host did not admit this player. Check the session and game version",
+            );
         }
         if self.self_id.is_some() && self.last_send.elapsed() >= SAMPLE_TIME {
             send(
@@ -1089,7 +1167,10 @@ impl Client {
                 SERVER_PEER_ID,
                 POSES,
                 RpcTransferMode::UnreliableOrdered,
-                &Request::Move { pose: self.pose, driving: self.driving },
+                &Request::Move {
+                    pose: self.pose,
+                    driving: self.driving,
+                },
             )?;
             self.last_send = Instant::now();
         }
@@ -1317,26 +1398,43 @@ mod construction_tests {
 
     #[test]
     fn mrsdaisy_host_checkpoint_parks_the_crushed_car_without_restoring_its_driver() {
-        use super::super::{find_oxide_mst_archive_dir, MstMapId, OxideArchive};
+        use super::super::{MstMapId, OxideArchive, find_oxide_mst_archive_dir};
         let archive_path = find_oxide_mst_archive_dir().expect("Oxide terrain archive");
         let mut archive = OxideArchive::load_scene_from_dir(&archive_path).unwrap();
         let map = MstMapId::MstProIsland;
         let height = archive.get_or_load_heightfield(map).unwrap();
         archive.preload_meshes(map, true);
-        let collider = Arc::new(OxideCollisionWorld::from_map(&archive.maps[map.json_key()], height, &archive.fpm_cache));
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let directory = std::env::temp_dir().join(format!("mrsdaisy-checkpoint-{}-{nonce}", std::process::id()));
+        let collider = Arc::new(OxideCollisionWorld::from_map(
+            &archive.maps[map.json_key()],
+            height,
+            &archive.fpm_cache,
+        ));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "mrsdaisy-checkpoint-{}-{nonce}",
+            std::process::id()
+        ));
         std::fs::create_dir(&directory).unwrap();
         let file = directory.join("island.json");
         let address = "127.0.0.1:0".parse().unwrap();
-        let mut host = Host::bind_saved(address, &[], Arc::clone(&collider), Some(file.clone())).unwrap();
+        let mut host =
+            Host::bind_saved(address, &[], Arc::clone(&collider), Some(file.clone())).unwrap();
         let garage = host.garage.as_mut().expect("loaded Timber Camp garage");
         let mut hit = garage.view();
         hit.zones[1] = 0.82;
         hit.detached = 1 << 4;
         hit.impact = 1;
-        hit.drops.push(mrsdaisy_car::Loose { id: 4, assembly: None, position: hit.position, rotation: hit.rotation,
-            center: [0.0, -0.2, 1.2], zones: hit.zones });
+        hit.drops.push(mrsdaisy_car::Loose {
+            id: 4,
+            assembly: None,
+            position: hit.position,
+            rotation: hit.rotation,
+            center: [0.0, -0.2, 1.2],
+            zones: hit.zones,
+        });
         garage.restore(hit.clone(), &collider, &[]);
         garage.driver = Some(PlayerId(99));
         host.checkpoint().unwrap();
@@ -1386,7 +1484,9 @@ mod construction_tests {
             true
         });
         assert_eq!(mirror.standing, modified.pieces);
-        replay.send_next(&modified, |_| panic!("a settled revision should not be retransmitted"));
+        replay.send_next(&modified, |_| {
+            panic!("a settled revision should not be retransmitted")
+        });
         let empty = Arc::new(ConstructionSnapshot {
             revision: 3,
             pieces: Vec::new(),
@@ -1423,6 +1523,8 @@ mod construction_tests {
             true
         });
         assert_eq!(mirror.standing, snapshot.pieces);
-        replay.send_next(&snapshot, |_| panic!("a settled revision should not be retransmitted"));
+        replay.send_next(&snapshot, |_| {
+            panic!("a settled revision should not be retransmitted")
+        });
     }
 }

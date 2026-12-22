@@ -34,15 +34,6 @@ mod voyager_motion;
 #[path = "../voyager_vfx.rs"]
 mod voyager_vfx;
 
-use voyager_audio::{VoyagerAudioCue, VoyagerAudioEngine};
-use voyager_env::{ScopeOverlayTextures, VoyagerEnvCatalog};
-use voyager_motion::{
-    AnimClipSlot, FpaSkeleton, MAX_BONES, MontagePlayback, SKEL_HERO_ID,
-    SKEL_MANNEQUIN_MAIN_ID, SKEL_MANNY_ID, SKEL_MINIBOT_ID, SKEL_MURDOCK_ID, SKEL_QUINN_ID,
-    SKEL_SHADOW_OPS_ID, SKEL_SPIDER_ID, SKEL_TROOPER_ID, VoyagerMotionBank,
-    viewmodel_reload_transform,
-};
-use voyager_vfx::{VoyagerVfxGpu, VoyagerVfxSim};
 use foreplay_fps::voyager_port::{
     EnergyAbilityEvent, EnergyAbilityKind, EnergyAbilityState, EnergyCastContext, VOYAGER_DT,
     VOYAGER_MAIN_CHAR_MAX_HEALTH, VoyagerBallisticSolver, VoyagerBarrelKind, VoyagerBurnState,
@@ -60,6 +51,14 @@ use foreplay_fps::{
 };
 use foreplay_player::fernbank_brand::{FernbankBrandTokens, sanitize_fernbank_label};
 use serde::Deserialize;
+use voyager_audio::{VoyagerAudioCue, VoyagerAudioEngine};
+use voyager_env::{ScopeOverlayTextures, VoyagerEnvCatalog};
+use voyager_motion::{
+    AnimClipSlot, FpaSkeleton, MAX_BONES, MontagePlayback, SKEL_HERO_ID, SKEL_MANNEQUIN_MAIN_ID,
+    SKEL_MANNY_ID, SKEL_MINIBOT_ID, SKEL_MURDOCK_ID, SKEL_QUINN_ID, SKEL_SHADOW_OPS_ID,
+    SKEL_SPIDER_ID, SKEL_TROOPER_ID, VoyagerMotionBank, viewmodel_reload_transform,
+};
+use voyager_vfx::{VoyagerVfxGpu, VoyagerVfxSim};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
@@ -535,16 +534,15 @@ fn parse_fpm_mesh(bytes: &[u8]) -> Option<ParsedFpmMesh> {
         }
     }
 
-    let (positions, normals, uvs, _, indices, sections, aabb_min, aabb_max) =
-        decimate_indexed_mesh(
-            positions,
-            normals,
-            uvs,
-            None,
-            raw_indices,
-            raw_sections,
-            MAX_COOKED_TRIS,
-        );
+    let (positions, normals, uvs, _, indices, sections, aabb_min, aabb_max) = decimate_indexed_mesh(
+        positions,
+        normals,
+        uvs,
+        None,
+        raw_indices,
+        raw_sections,
+        MAX_COOKED_TRIS,
+    );
 
     Some(ParsedFpmMesh {
         positions,
@@ -622,7 +620,8 @@ fn parse_fpa_mesh(bytes: &[u8]) -> Option<ParsedFpaMesh> {
             rotation: rot,
             scale: safe_scale,
         };
-        let local = Mat4::from_scale_rotation_translation(j_trs.scale, j_trs.rotation, j_trs.translation);
+        let local =
+            Mat4::from_scale_rotation_translation(j_trs.scale, j_trs.rotation, j_trs.translation);
         let world = if parent < 0 {
             local
         } else {
@@ -1067,8 +1066,8 @@ impl VoyagerSceneArchive {
         let ue_root = find_voyager_ue_root();
         let motion_bank = VoyagerMotionBank::load(&archive_dir, ue_root.as_deref());
         let materials = MaterialCatalog::load(&scene_dir);
-        let env_catalog =
-            VoyagerEnvCatalog::load_from_path(scene_dir.join("environment.json")).unwrap_or_default();
+        let env_catalog = VoyagerEnvCatalog::load_from_path(scene_dir.join("environment.json"))
+            .unwrap_or_default();
 
         let mut archive = Self {
             archive_dir,
@@ -1093,20 +1092,22 @@ impl VoyagerSceneArchive {
         self.fpm_cache
             .insert(SYNTH_ENGINE_PLANE_ID, Arc::new(build_unit_plane_fpm()));
         // `/engine/basicshapes/cylinder` -> 1m tall, r=0.5m cylinder
-        self.fpm_cache
-            .insert(SYNTH_ENGINE_CYLINDER_ID, Arc::new(build_unit_cylinder_fpm()));
+        self.fpm_cache.insert(
+            SYNTH_ENGINE_CYLINDER_ID,
+            Arc::new(build_unit_cylinder_fpm()),
+        );
         // `/engine/maptemplates/sm_template_map_floor` -> 10m x 10m x 0.2m floor
-        self.fpm_cache
-            .insert(SYNTH_TEMPLATE_FLOOR_ID, Arc::new(build_template_floor_fpm()));
+        self.fpm_cache.insert(
+            SYNTH_TEMPLATE_FLOOR_ID,
+            Arc::new(build_template_floor_fpm()),
+        );
     }
 
     fn get_or_load_fpm(&mut self, mesh_id: u32) -> Option<Arc<ParsedFpmMesh>> {
         if let Some(cached) = self.fpm_cache.get(&mesh_id) {
             return Some(Arc::clone(cached));
         }
-        let path = self
-            .archive_dir
-            .join(format!("scene/meshes/{mesh_id}.fpm"));
+        let path = self.archive_dir.join(format!("scene/meshes/{mesh_id}.fpm"));
         let bytes = std::fs::read(path).ok()?;
         let parsed = Arc::new(parse_fpm_mesh(&bytes)?);
         self.fpm_cache.insert(mesh_id, Arc::clone(&parsed));
@@ -1138,12 +1139,60 @@ fn build_unit_cube_fpm(half: f32) -> ParsedFpmMesh {
     let mut indices = Vec::new();
     let mut col_tris = Vec::new();
     let faces = [
-        ([Vec3::new(-half,-half,half), Vec3::new(half,-half,half), Vec3::new(half,half,half), Vec3::new(-half,half,half)], Vec3::Z),
-        ([Vec3::new(half,-half,-half), Vec3::new(-half,-half,-half), Vec3::new(-half,half,-half), Vec3::new(half,half,-half)], Vec3::NEG_Z),
-        ([Vec3::new(half,-half,half), Vec3::new(half,-half,-half), Vec3::new(half,half,-half), Vec3::new(half,half,half)], Vec3::X),
-        ([Vec3::new(-half,-half,-half), Vec3::new(-half,-half,half), Vec3::new(-half,half,half), Vec3::new(-half,half,-half)], Vec3::NEG_X),
-        ([Vec3::new(-half,half,half), Vec3::new(half,half,half), Vec3::new(half,half,-half), Vec3::new(-half,half,-half)], Vec3::Y),
-        ([Vec3::new(-half,-half,-half), Vec3::new(half,-half,-half), Vec3::new(half,-half,half), Vec3::new(-half,-half,half)], Vec3::NEG_Y),
+        (
+            [
+                Vec3::new(-half, -half, half),
+                Vec3::new(half, -half, half),
+                Vec3::new(half, half, half),
+                Vec3::new(-half, half, half),
+            ],
+            Vec3::Z,
+        ),
+        (
+            [
+                Vec3::new(half, -half, -half),
+                Vec3::new(-half, -half, -half),
+                Vec3::new(-half, half, -half),
+                Vec3::new(half, half, -half),
+            ],
+            Vec3::NEG_Z,
+        ),
+        (
+            [
+                Vec3::new(half, -half, half),
+                Vec3::new(half, -half, -half),
+                Vec3::new(half, half, -half),
+                Vec3::new(half, half, half),
+            ],
+            Vec3::X,
+        ),
+        (
+            [
+                Vec3::new(-half, -half, -half),
+                Vec3::new(-half, -half, half),
+                Vec3::new(-half, half, half),
+                Vec3::new(-half, half, -half),
+            ],
+            Vec3::NEG_X,
+        ),
+        (
+            [
+                Vec3::new(-half, half, half),
+                Vec3::new(half, half, half),
+                Vec3::new(half, half, -half),
+                Vec3::new(-half, half, -half),
+            ],
+            Vec3::Y,
+        ),
+        (
+            [
+                Vec3::new(-half, -half, -half),
+                Vec3::new(half, -half, -half),
+                Vec3::new(half, -half, half),
+                Vec3::new(-half, -half, half),
+            ],
+            Vec3::NEG_Y,
+        ),
     ];
     let uv_c = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for (pts, n) in faces {
@@ -1478,7 +1527,8 @@ impl WorldCollider {
                     };
                     for &tidx in list {
                         let tri = &self.tris[tidx as usize];
-                        if let Some(t) = ray_triangle_intersect(origin, dir_n, tri.v0, tri.v1, tri.v2)
+                        if let Some(t) =
+                            ray_triangle_intersect(origin, dir_n, tri.v0, tri.v1, tri.v2)
                         {
                             if t > 0.02 && t < best_t {
                                 best_t = t;
@@ -1993,11 +2043,11 @@ impl VoyagerSandbox {
         self.has_mounted_gun = false;
         self.collider = WorldCollider::new();
 
-        let Some(map_idx) = self
-            .archive
-            .as_ref()
-            .and_then(|a| a.maps.iter().position(|m| m.name.eq_ignore_ascii_case(requested_name)))
-        else {
+        let Some(map_idx) = self.archive.as_ref().and_then(|a| {
+            a.maps
+                .iter()
+                .position(|m| m.name.eq_ignore_ascii_case(requested_name))
+        }) else {
             // Fallback only if archive missing on disk
             self.active_map_name = "LevelWeapons (Offline)".to_owned();
             self.collider.push_floor_slab(Vec3::ZERO, 40.0);
@@ -2074,7 +2124,8 @@ impl VoyagerSandbox {
                             }
                         }
                         let sun_scale = (l.intensity.unwrap_or(1.5) * 1.45).clamp(0.70, 3.20);
-                        self.sun_color = [col[0] * sun_scale, col[1] * sun_scale, col[2] * sun_scale];
+                        self.sun_color =
+                            [col[0] * sun_scale, col[1] * sun_scale, col[2] * sun_scale];
                         continue;
                     }
                     if ltype == "SkyLight" && !is_indoor_map {
@@ -2126,12 +2177,9 @@ impl VoyagerSandbox {
                     if p.hidden {
                         continue;
                     }
-                    let src_lower = p
-                        .mesh_source
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if src_lower.contains("simplelightbeam") || src_lower.contains("colorcalibrator")
+                    let src_lower = p.mesh_source.as_deref().unwrap_or("").to_ascii_lowercase();
+                    if src_lower.contains("simplelightbeam")
+                        || src_lower.contains("colorcalibrator")
                     {
                         continue;
                     }
@@ -2151,7 +2199,10 @@ impl VoyagerSandbox {
                     let mats: Vec<Mat4> = if let Some(insts) = &p.instances
                         && !insts.is_empty()
                     {
-                        insts.iter().map(|i| Mat4::from_cols_array(&i.matrix_fp)).collect()
+                        insts
+                            .iter()
+                            .map(|i| Mat4::from_cols_array(&i.matrix_fp))
+                            .collect()
                     } else {
                         vec![Mat4::from_cols_array(&p.transform.matrix_fp)]
                     };
@@ -2170,9 +2221,10 @@ impl VoyagerSandbox {
                         );
                         let world_span = span * scale_est;
                         // Skip directional shadow casting on enclosing shell rooms/ceilings so interiors stay well-lit
-                        let is_enclosing_shell = (world_span.x > 18.0 && world_span.z > 18.0 && world_span.y > 4.0)
-                            || src_lower.contains("ceiling")
-                            || src_lower.contains("sm_room_01");
+                        let is_enclosing_shell =
+                            (world_span.x > 18.0 && world_span.z > 18.0 && world_span.y > 4.0)
+                                || src_lower.contains("ceiling")
+                                || src_lower.contains("sm_room_01");
 
                         self.placed_meshes.push(PlacedWorldMesh {
                             mesh_id: resolved_id,
@@ -2189,7 +2241,9 @@ impl VoyagerSandbox {
                                 && world_span.x <= 12.0
                                 && world_span.z <= 12.0
                             {
-                                let c = model.transform_point3((fpm_mesh.aabb_min + fpm_mesh.aabb_max) * 0.5);
+                                let c = model.transform_point3(
+                                    (fpm_mesh.aabb_min + fpm_mesh.aabb_max) * 0.5,
+                                );
                                 self.obstacles.push(BallisticObstacle {
                                     center: c,
                                     normal: Vec3::Z,
@@ -2197,7 +2251,9 @@ impl VoyagerSandbox {
                                     thickness: world_span.x.min(world_span.z).max(0.25),
                                     material: if src_lower.contains("wood") {
                                         SurfaceMaterial::Wood
-                                    } else if src_lower.contains("metal") || src_lower.contains("turret") {
+                                    } else if src_lower.contains("metal")
+                                        || src_lower.contains("turret")
+                                    {
                                         SurfaceMaterial::Metal
                                     } else {
                                         SurfaceMaterial::Concrete
@@ -2213,13 +2269,19 @@ impl VoyagerSandbox {
         // Ensure every map has walkable ground beneath PlayerStart even if Blueprint ISMs omitted a floor mesh
         let start_ground = self
             .collider
-            .ground_height_at(player_start_pos.x, player_start_pos.z, player_start_pos.y + 0.5, player_start_pos.y - 6.0)
+            .ground_height_at(
+                player_start_pos.x,
+                player_start_pos.z,
+                player_start_pos.y + 0.5,
+                player_start_pos.y - 6.0,
+            )
             .map(|(y, _)| y);
         let fallback_floor_y = if let Some(gy) = start_ground {
             gy
         } else {
             let fy = (player_start_pos.y - 0.95).max(-2.0);
-            self.collider.push_floor_slab(Vec3::new(player_start_pos.x, fy, player_start_pos.z), 80.0);
+            self.collider
+                .push_floor_slab(Vec3::new(player_start_pos.x, fy, player_start_pos.z), 80.0);
             fy
         };
 
@@ -2296,8 +2358,12 @@ impl VoyagerSandbox {
                             .skeletal_ids
                             .first()
                             .copied()
-                            .or_else(|| weapon_slot.and_then(|s| weapon_skeletal_id(PLAYABLE_FIREARMS[s])))
-                            .or_else(|| melee_slot.map(|m| melee_skeletal_id(VoyagerMeleeKind::ALL[m])));
+                            .or_else(|| {
+                                weapon_slot.and_then(|s| weapon_skeletal_id(PLAYABLE_FIREARMS[s]))
+                            })
+                            .or_else(|| {
+                                melee_slot.map(|m| melee_skeletal_id(VoyagerMeleeKind::ALL[m]))
+                            });
 
                         if let Some(mid) = pedestal_id {
                             if let Some(archive) = self.archive.as_mut() {
@@ -2359,10 +2425,26 @@ impl VoyagerSandbox {
                         });
 
                         let target = if sc.contains("spiderboss") {
-                            Self::make_spider_target(tid, &actor.label, Vec3::new(pos.x, ground_y, pos.z), yaw, true)
+                            Self::make_spider_target(
+                                tid,
+                                &actor.label,
+                                Vec3::new(pos.x, ground_y, pos.z),
+                                yaw,
+                                true,
+                            )
                         } else if sc.contains("spider") {
-                            Self::make_spider_target(tid, &actor.label, Vec3::new(pos.x, ground_y, pos.z), yaw, false)
-                        } else if !armored_assigned || sc.contains("heavy") || sc.contains("boss") || sc.contains("guardian") {
+                            Self::make_spider_target(
+                                tid,
+                                &actor.label,
+                                Vec3::new(pos.x, ground_y, pos.z),
+                                yaw,
+                                false,
+                            )
+                        } else if !armored_assigned
+                            || sc.contains("heavy")
+                            || sc.contains("boss")
+                            || sc.contains("guardian")
+                        {
                             armored_assigned = true;
                             Self::make_armored_target(
                                 tid,
@@ -2396,8 +2478,9 @@ impl VoyagerSandbox {
                         .transform
                         .as_ref()
                         .map_or(pos, |t| Vec3::from_array(t.position_m));
-                    let is_vase =
-                        mid == MESH_VASE1_ID || mid == MESH_VASE2_ID || actor.class.contains("Vase");
+                    let is_vase = mid == MESH_VASE1_ID
+                        || mid == MESH_VASE2_ID
+                        || actor.class.contains("Vase");
                     let hp = if is_vase {
                         60.0
                     } else {
@@ -2564,7 +2647,11 @@ impl VoyagerSandbox {
                 best.label = "Armored Target (20x HMG)".to_owned();
             }
             // Add 1 hovering `SK_Minibot` patrol target + 1 `BP_BarrelPlasma` downrange if none in LevelWeapons
-            if !self.targets.iter().any(|t| t.kind == ArenaTargetKind::NighthawkDrone) {
+            if !self
+                .targets
+                .iter()
+                .any(|t| t.kind == ArenaTargetKind::NighthawkDrone)
+            {
                 let tid = next_target_id;
                 next_target_id += 1;
                 self.targets.push(Self::make_drone(
@@ -2579,7 +2666,10 @@ impl VoyagerSandbox {
                 ));
             }
             let _ = next_target_id;
-        } else if !self.targets.iter().any(|t| t.kind == ArenaTargetKind::ArmoredHeavy)
+        } else if !self
+            .targets
+            .iter()
+            .any(|t| t.kind == ArenaTargetKind::ArmoredHeavy)
             && let Some(first) = self.targets.first_mut()
         {
             first.kind = ArenaTargetKind::ArmoredHeavy;
@@ -2593,7 +2683,8 @@ impl VoyagerSandbox {
             self.mounted_gun.max_yaw_deg = VoyagerMountedGun::DEFAULT_MAX_YAW_DEG;
             self.has_mounted_gun = true;
         } else {
-            self.mounted_gun = VoyagerMountedGun::new(self.player_pos + Vec3::new(3.0, 0.0, -2.0), Vec3::NEG_Z);
+            self.mounted_gun =
+                VoyagerMountedGun::new(self.player_pos + Vec3::new(3.0, 0.0, -2.0), Vec3::NEG_Z);
             self.has_mounted_gun = false;
         }
 
@@ -2915,9 +3006,7 @@ impl VoyagerSandbox {
             * Quat::from_rotation_x(eff_pitch)
             * Quat::from_rotation_z(lean_roll_rad);
 
-        let head = self.player_pos
-            + Vec3::new(0.0, modifiers.eye_height_m, 0.0)
-            + right * lean_lat;
+        let head = self.player_pos + Vec3::new(0.0, modifiers.eye_height_m, 0.0) + right * lean_lat;
 
         if self.mounted {
             let muzzle = self.mounted_gun.muzzle_position();
@@ -2939,9 +3028,9 @@ impl VoyagerSandbox {
         let arm_pivot = head + right * 0.55 + Vec3::new(0.0, 0.25, 0.0);
         let target_arm_len = SPRING_ARM_3P_M * (1.0 - 0.45 * self.active_weapon().ads_alpha);
         let ray_dir = (-cam_dir).normalize_or(-flat_fwd);
-        let pulled_arm = if let Some((hit_t, _)) = self
-            .collider
-            .raycast(arm_pivot, ray_dir, target_arm_len + 0.25)
+        let pulled_arm = if let Some((hit_t, _)) =
+            self.collider
+                .raycast(arm_pivot, ray_dir, target_arm_len + 0.25)
         {
             (hit_t - 0.22).clamp(0.45, target_arm_len)
         } else {
@@ -3040,7 +3129,8 @@ impl VoyagerSandbox {
             });
         }
         let target_persp = if self.first_person { 1.0 } else { 0.0 };
-        self.perspective_blend += (target_persp - self.perspective_blend) * (1.0 - (-12.0 * dt).exp());
+        self.perspective_blend +=
+            (target_persp - self.perspective_blend) * (1.0 - (-12.0 * dt).exp());
         if (target_persp - self.perspective_blend).abs() < 1e-3 {
             self.perspective_blend = target_persp;
         }
@@ -3078,7 +3168,8 @@ impl VoyagerSandbox {
             .sensitivity_multiplier(self.active_weapon().ads_alpha);
         let look_sens = 0.0022 * sens_mult;
         self.yaw_rad -= input.mouse_dx * look_sens;
-        self.pitch_rad = (self.pitch_rad - input.mouse_dy * look_sens).clamp(PITCH_MIN_RAD, PITCH_MAX_RAD);
+        self.pitch_rad =
+            (self.pitch_rad - input.mouse_dy * look_sens).clamp(PITCH_MIN_RAD, PITCH_MAX_RAD);
 
         // 3. Locomotion, Z/C peek lean, vault probe, `DefaultGravityZ = -18.0 m/s²`, exact mesh floor/wall collision
         let (flat_fwd, right) = self.flat_forward_right();
@@ -3152,7 +3243,11 @@ impl VoyagerSandbox {
 
                 // Resolve walls first with step clearance, then snap/land onto real `.umap` floors & stairs
                 let resolved_xz = self.resolve_arena_collisions(next_pos, dash_dir);
-                let step_allow = if self.grounded { STEP_UP_HEIGHT_M } else { 0.16 };
+                let step_allow = if self.grounded {
+                    STEP_UP_HEIGHT_M
+                } else {
+                    0.16
+                };
                 if let Some((ground_y, _)) = self.collider.ground_height_at(
                     resolved_xz.x,
                     resolved_xz.z,
@@ -3181,9 +3276,11 @@ impl VoyagerSandbox {
                 self.stance.locomotion.position = next_pos;
             }
 
-            let horiz_speed =
-                Vec2::new(self.stance.locomotion.velocity.x, self.stance.locomotion.velocity.z)
-                    .length();
+            let horiz_speed = Vec2::new(
+                self.stance.locomotion.velocity.x,
+                self.stance.locomotion.velocity.z,
+            )
+            .length();
             if self.grounded && horiz_speed > 0.25 {
                 self.walk_phase += horiz_speed * dt * 2.1;
             }
@@ -3192,7 +3289,8 @@ impl VoyagerSandbox {
             } else {
                 0.0
             };
-            self.move_speed_blend += (target_move - self.move_speed_blend) * (1.0 - (-10.0 * dt).exp());
+            self.move_speed_blend +=
+                (target_move - self.move_speed_blend) * (1.0 - (-10.0 * dt).exp());
             let sprinting_now = matches!(
                 self.stance.locomotion.mode,
                 LocomotionMode::Grounded {
@@ -3492,7 +3590,8 @@ impl VoyagerSandbox {
                 }
                 _ => [1.0, 0.78, 0.34],
             };
-            self.vfx_sim.spawn_muzzle_flash(muzzle, aim_dir, flash_col, 0.32);
+            self.vfx_sim
+                .spawn_muzzle_flash(muzzle, aim_dir, flash_col, 0.32);
         }
 
         match spec.spawn_kind {
@@ -3562,27 +3661,21 @@ impl VoyagerSandbox {
                         "FLAME CONE",
                     );
                 }
-                let spawned = self
-                    .solver
-                    .spawn_shot_projectiles(&spec, origin, shot_sequence, spread_deg);
+                let spawned =
+                    self.solver
+                        .spawn_shot_projectiles(&spec, origin, shot_sequence, spread_deg);
                 self.projectiles.extend(spawned);
             }
             _ => {
-                let spawned = self
-                    .solver
-                    .spawn_shot_projectiles(&spec, origin, shot_sequence, spread_deg);
+                let spawned =
+                    self.solver
+                        .spawn_shot_projectiles(&spec, origin, shot_sequence, spread_deg);
                 self.projectiles.extend(spawned);
             }
         }
     }
 
-    fn step_abilities(
-        &mut self,
-        dt: f32,
-        input: &LiveInputState,
-        flat_fwd: Vec3,
-        move_dir: Vec3,
-    ) {
+    fn step_abilities(&mut self, dt: f32, input: &LiveInputState, flat_fwd: Vec3, move_dir: Vec3) {
         let dash_dir = if move_dir.length_squared() > 1e-4 {
             move_dir
         } else {
@@ -3631,11 +3724,8 @@ impl VoyagerSandbox {
                                 self.set_banner("ABILITY: DASH");
                             }
                             EnergyAbilityEvent::BarrierDeployed { center, .. } => {
-                                self.vfx_sim.spawn_shockwave_ring(
-                                    center,
-                                    1.6,
-                                    [0.22, 0.86, 1.0],
-                                );
+                                self.vfx_sim
+                                    .spawn_shockwave_ring(center, 1.6, [0.22, 0.86, 1.0]);
                                 self.set_banner("ABILITY: ENERGY BARRIER DEPLOYED (1500 HP)");
                             }
                             EnergyAbilityEvent::HealingProbeDeployed { .. } => {
@@ -3748,8 +3838,7 @@ impl VoyagerSandbox {
                     self.set_banner(format!("STICKY GRENADE THROWN ({remaining_fuse_s:.1}s)"));
                 }
                 VoyagerGadgetEvent::Stuck {
-                    attached_target_id,
-                    ..
+                    attached_target_id, ..
                 } => {
                     if attached_target_id.is_some() {
                         self.set_banner("STICKY GRENADE ATTACHED TO TARGET!");
@@ -3758,9 +3847,7 @@ impl VoyagerSandbox {
                     }
                 }
                 VoyagerGadgetEvent::Detonated {
-                    position,
-                    radius_m,
-                    ..
+                    position, radius_m, ..
                 } => {
                     self.audio.play(VoyagerAudioCue::Explosion, 0.90);
                     self.vfx_sim.spawn_explosion(position, radius_m, false);
@@ -4120,11 +4207,8 @@ impl VoyagerSandbox {
         if damage > 0.0 {
             if let Some((bkind, bpos)) = barrel_blast {
                 self.audio.play(VoyagerAudioCue::Explosion, 0.85);
-                self.vfx_sim.spawn_explosion(
-                    bpos,
-                    5.5,
-                    matches!(bkind, VoyagerBarrelKind::Plasma),
-                );
+                self.vfx_sim
+                    .spawn_explosion(bpos, 5.5, matches!(bkind, VoyagerBarrelKind::Plasma));
             } else if source_tag.contains("METAL") || source_tag.contains("ROBOT") {
                 self.audio.play(VoyagerAudioCue::ImpactMetal, 0.58);
             } else {
@@ -4206,7 +4290,11 @@ impl VoyagerSandbox {
         self.bursts.retain(|b| b.remaining_s > 0.0);
 
         for burn in &self.burns {
-            if let Some(t) = self.targets.iter().find(|x| x.id == burn.target_id && x.alive) {
+            if let Some(t) = self
+                .targets
+                .iter()
+                .find(|x| x.id == burn.target_id && x.alive)
+            {
                 self.vfx_sim.spawn_char_burn(t.pos, dt);
             }
         }
@@ -4233,22 +4321,18 @@ impl VoyagerSandbox {
                 ArenaTargetKind::NighthawkDrone => {
                     (HitZone::Vulnerable, HitZone::Torso, SurfaceMaterial::Metal)
                 }
-                ArenaTargetKind::SpiderEnemy | ArenaTargetKind::SpiderBoss => (
-                    HitZone::Vulnerable,
-                    HitZone::Torso,
-                    SurfaceMaterial::Flesh,
-                ),
+                ArenaTargetKind::SpiderEnemy | ArenaTargetKind::SpiderBoss => {
+                    (HitZone::Vulnerable, HitZone::Torso, SurfaceMaterial::Flesh)
+                }
                 ArenaTargetKind::TrooperEnemy => {
                     (HitZone::Head, HitZone::Torso, SurfaceMaterial::Flesh)
                 }
                 ArenaTargetKind::DestructibleCrate => {
                     (HitZone::Torso, HitZone::Torso, SurfaceMaterial::Wood)
                 }
-                ArenaTargetKind::ExplosiveBarrel | ArenaTargetKind::PlasmaBarrel => (
-                    HitZone::Vulnerable,
-                    HitZone::Torso,
-                    SurfaceMaterial::Metal,
-                ),
+                ArenaTargetKind::ExplosiveBarrel | ArenaTargetKind::PlasmaBarrel => {
+                    (HitZone::Vulnerable, HitZone::Torso, SurfaceMaterial::Metal)
+                }
             };
             out.push(BallisticTarget {
                 entity_id: t.id * 2,
@@ -4308,10 +4392,12 @@ impl VoyagerSandbox {
             && self.collider.raycast(head, fwd, 1.35).is_none()
         {
             let ahead = self.player_pos + fwd * (hit_d + 0.65);
-            if let Some((top_y, _)) = self
-                .collider
-                .ground_height_at(ahead.x, ahead.z, self.player_pos.y + 1.8, self.player_pos.y + 0.4)
-            {
+            if let Some((top_y, _)) = self.collider.ground_height_at(
+                ahead.x,
+                ahead.z,
+                self.player_pos.y + 1.8,
+                self.player_pos.y + 0.4,
+            ) {
                 let h = top_y - self.player_pos.y;
                 if (0.40..=1.75).contains(&h) {
                     return Some(TraversalProbe {
@@ -4327,7 +4413,11 @@ impl VoyagerSandbox {
     }
 
     fn resolve_arena_collisions(&self, pos: Vec3, _move_dir: Vec3) -> Vec3 {
-        let step_up = if self.grounded { STEP_UP_HEIGHT_M } else { 0.16 };
+        let step_up = if self.grounded {
+            STEP_UP_HEIGHT_M
+        } else {
+            0.16
+        };
         self.collider
             .resolve_capsule_walls(pos, PLAYER_RADIUS_M, PLAYER_HEIGHT_M, step_up)
     }
@@ -6126,8 +6216,13 @@ impl VoyagerRenderer {
         self.width = w;
         self.height = h;
         let (hdr_tex, hdr_view, depth_tex, depth_view) = create_hdr_targets(device, w, h);
-        self.grade_bg =
-            create_grade_bg(device, &self.grade_bgl, &self.grade_buf, &hdr_view, &self.grade_samp);
+        self.grade_bg = create_grade_bg(
+            device,
+            &self.grade_bgl,
+            &self.grade_buf,
+            &hdr_view,
+            &self.grade_samp,
+        );
         self._hdr_tex = hdr_tex;
         self.hdr_view = hdr_view;
         self._depth_tex = depth_tex;
@@ -6328,7 +6423,9 @@ impl VoyagerRenderer {
                 if let Some(mat) = archive_ref.materials.materials_by_id.get(mat_id) {
                     if let Some(p) = &mat.albedo_tex {
                         let k = tex_cache_key(p, *max_dim, true, false);
-                        if !self.tex_cache.contains_key(&k) && seen_jobs.insert((p.clone(), *max_dim, true, false)) {
+                        if !self.tex_cache.contains_key(&k)
+                            && seen_jobs.insert((p.clone(), *max_dim, true, false))
+                        {
                             decode_jobs.push((p.clone(), *max_dim, true, false));
                         }
                     }
@@ -6336,7 +6433,9 @@ impl VoyagerRenderer {
                         let low = p.to_ascii_lowercase();
                         let is_gl = low.contains("opengl") || low.contains("normalgl");
                         let k = tex_cache_key(p, *max_dim, false, is_gl);
-                        if !self.tex_cache.contains_key(&k) && seen_jobs.insert((p.clone(), *max_dim, false, is_gl)) {
+                        if !self.tex_cache.contains_key(&k)
+                            && seen_jobs.insert((p.clone(), *max_dim, false, is_gl))
+                        {
                             decode_jobs.push((p.clone(), *max_dim, false, is_gl));
                         }
                     }
@@ -6344,7 +6443,9 @@ impl VoyagerRenderer {
                         && is_genuine_emissive_tex(p, &archive_ref.materials)
                     {
                         let k = tex_cache_key(p, *max_dim, true, false);
-                        if !self.tex_cache.contains_key(&k) && seen_jobs.insert((p.clone(), *max_dim, true, false)) {
+                        if !self.tex_cache.contains_key(&k)
+                            && seen_jobs.insert((p.clone(), *max_dim, true, false))
+                        {
                             decode_jobs.push((p.clone(), *max_dim, true, false));
                         }
                     }
@@ -6466,8 +6567,12 @@ impl VoyagerRenderer {
 
         let vfx_lights = sandbox.vfx_sim.dynamic_lights();
         let has_flashlight = usize::from(sandbox.flashlight_on);
-        let n_vfx = vfx_lights.len().min((MAX_LOCAL_LIGHTS / 2).saturating_sub(has_flashlight));
-        let n_map = sorted_lights.len().min(MAX_LOCAL_LIGHTS - n_vfx - has_flashlight);
+        let n_vfx = vfx_lights
+            .len()
+            .min((MAX_LOCAL_LIGHTS / 2).saturating_sub(has_flashlight));
+        let n_map = sorted_lights
+            .len()
+            .min(MAX_LOCAL_LIGHTS - n_vfx - has_flashlight);
         let n_lights = has_flashlight + n_map + n_vfx;
         let mut light_gpu = [LocalLightGpu {
             pos_rad: [0.0; 4],
@@ -6484,7 +6589,10 @@ impl VoyagerRenderer {
                 cone_falloff: [0.95, 0.78, 1.0, 1.0],
             };
         }
-        for (dst, (_, l)) in light_gpu[has_flashlight..].iter_mut().zip(sorted_lights.iter().take(n_map)) {
+        for (dst, (_, l)) in light_gpu[has_flashlight..]
+            .iter_mut()
+            .zip(sorted_lights.iter().take(n_map))
+        {
             *dst = LocalLightGpu {
                 pos_rad: [l.pos.x, l.pos.y, l.pos.z, l.radius],
                 col_int: [l.color[0], l.color[1], l.color[2], l.intensity],
@@ -6624,10 +6732,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.cast_shadow {
                                     pass.draw_indexed(
                                         sub.index_start..sub.index_start + sub.index_count,
@@ -6646,10 +6752,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.cast_shadow {
                                     pass.draw_indexed(
                                         sub.index_start..sub.index_start + sub.index_count,
@@ -6671,10 +6775,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.cast_shadow {
                                     pass.draw_indexed(
                                         sub.index_start..sub.index_start + sub.index_count,
@@ -6743,10 +6845,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.blend_kind != MatBlendKind::Opaque {
                                     has_blended_world_subs = true;
                                     continue;
@@ -6768,10 +6868,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.blend_kind != MatBlendKind::Opaque {
                                     has_blended_world_subs = true;
                                     continue;
@@ -6795,10 +6893,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.blend_kind != MatBlendKind::Opaque {
                                     has_blended_world_subs = true;
                                     continue;
@@ -6828,16 +6924,16 @@ impl VoyagerRenderer {
                     };
                     let Some(mesh) = mesh_opt else { continue };
                     for sub in &mesh.submeshes {
-                        let mat = self.resolve_submesh_material(
-                            sub,
-                            d.material_overrides.as_deref(),
-                        );
+                        let mat =
+                            self.resolve_submesh_material(sub, d.material_overrides.as_deref());
                         if mat.blend_kind == MatBlendKind::Opaque {
                             continue;
                         }
                         pass.set_pipeline(match mat.blend_kind {
                             MatBlendKind::Additive => &self.cooked_add_pipe,
-                            MatBlendKind::AlphaBlend | MatBlendKind::Opaque => &self.cooked_alpha_pipe,
+                            MatBlendKind::AlphaBlend | MatBlendKind::Opaque => {
+                                &self.cooked_alpha_pipe
+                            }
                         });
                         pass.set_bind_group(0, &self.frame_bg, &[]);
                         pass.set_bind_group(1, &self.inst_bg, &[dyn_off]);
@@ -6863,7 +6959,8 @@ impl VoyagerRenderer {
 
         // Pass 2v: Soft-Depth Particle & Ribbon HDR VFX Pass
         if sandbox.vfx_sim.particle_count() > 0 {
-            self.vfx_gpu.copy_scene_depth(&mut encoder, &self._depth_tex);
+            self.vfx_gpu
+                .copy_scene_depth(&mut encoder, &self._depth_tex);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Voyager Soft VFX Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -6943,10 +7040,8 @@ impl VoyagerRenderer {
                         pass.set_vertex_buffer(0, mesh.vb.slice(..));
                         pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                         for sub in &mesh.submeshes {
-                            let mat = self.resolve_submesh_material(
-                                sub,
-                                d.material_overrides.as_deref(),
-                            );
+                            let mat =
+                                self.resolve_submesh_material(sub, d.material_overrides.as_deref());
                             if mat.blend_kind != MatBlendKind::Opaque {
                                 has_vm_blended = true;
                                 continue;
@@ -6975,10 +7070,8 @@ impl VoyagerRenderer {
                             pass.set_vertex_buffer(0, mesh.vb.slice(..));
                             pass.set_index_buffer(mesh.ib.slice(..), wgpu::IndexFormat::Uint32);
                             for sub in &mesh.submeshes {
-                                let mat = self.resolve_submesh_material(
-                                    sub,
-                                    d.material_overrides.as_deref(),
-                                );
+                                let mat = self
+                                    .resolve_submesh_material(sub, d.material_overrides.as_deref());
                                 if mat.blend_kind == MatBlendKind::Opaque {
                                     continue;
                                 }
@@ -7041,14 +7134,17 @@ impl VoyagerRenderer {
         });
         for (id, changes) in &full_out.textures_delta.set {
             for change in changes {
-                self.egui_renderer.update_texture(device, queue, *id, change);
+                self.egui_renderer
+                    .update_texture(device, queue, *id, change);
             }
         }
         let desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [self.width, self.height],
             pixels_per_point: full_out.pixels_per_point,
         };
-        let jobs = self.egui_ctx.tessellate(full_out.shapes, full_out.pixels_per_point);
+        let jobs = self
+            .egui_ctx
+            .tessellate(full_out.shapes, full_out.pixels_per_point);
         let extra = self
             .egui_renderer
             .update_buffers(device, queue, &mut encoder, &jobs, &desc);
@@ -7271,16 +7367,14 @@ impl VoyagerRenderer {
                         1.0
                     };
                     let rot = Quat::from_rotation_y(t.yaw_rad + FRAC_PI_2);
-                    let model = Mat4::from_scale_rotation_translation(
-                        Vec3::splat(scale),
-                        rot,
-                        feet_pos,
-                    );
-                    let armor_tint = if t.kind == ArenaTargetKind::ArmoredHeavy && t.hit_flash_s <= 0.0 {
-                        [0.42, 0.56, 0.72, -1.0]
-                    } else {
-                        hit_tint
-                    };
+                    let model =
+                        Mat4::from_scale_rotation_translation(Vec3::splat(scale), rot, feet_pos);
+                    let armor_tint =
+                        if t.kind == ArenaTargetKind::ArmoredHeavy && t.hit_flash_s <= 0.0 {
+                            [0.42, 0.56, 0.72, -1.0]
+                        } else {
+                            hit_tint
+                        };
                     self.draws.push(InstanceDrawCmd {
                         kind: DrawKind::SkinnedFpa(sid, pal),
                         uniform: CookedInstUniform {
@@ -7568,7 +7662,8 @@ impl VoyagerRenderer {
         let lean_q = Quat::from_rotation_z(-mods.camera_roll_deg.to_radians() * 0.65);
         let right = yaw_q * Vec3::X;
         let crouch_drop = (PLAYER_EYE_STANDING_M - mods.eye_height_m).max(0.0);
-        let feet_pos = base + right * mods.lateral_offset_m - Vec3::new(0.0, crouch_drop * 0.35, 0.0);
+        let feet_pos =
+            base + right * mods.lateral_offset_m - Vec3::new(0.0, crouch_drop * 0.35, 0.0);
         let speed = Vec2::new(
             sandbox.stance.locomotion.velocity.x,
             sandbox.stance.locomotion.velocity.z,
@@ -7652,7 +7747,11 @@ impl VoyagerRenderer {
         let optic = sandbox.active_optic();
         let ads = weapon.ads_alpha.clamp(0.0, 1.0);
         // Only fade out when full Sniper 8x black scope aperture completely covers viewport
-        if matches!(optic, VoyagerOpticSpec::Sniper8x | VoyagerOpticSpec::Variable6x) && ads >= 0.94 {
+        if matches!(
+            optic,
+            VoyagerOpticSpec::Sniper8x | VoyagerOpticSpec::Variable6x
+        ) && ads >= 0.94
+        {
             return;
         }
 
@@ -7673,7 +7772,9 @@ impl VoyagerRenderer {
                 elapsed_s,
                 duration_s,
                 ..
-            } => viewmodel_reload_transform(arch, (elapsed_s / duration_s.max(0.1)).clamp(0.0, 1.0)),
+            } => {
+                viewmodel_reload_transform(arch, (elapsed_s / duration_s.max(0.1)).clamp(0.0, 1.0))
+            }
             VoyagerReloadState::Idle => (Vec3::ZERO, Quat::IDENTITY),
         };
 
@@ -7985,7 +8086,9 @@ fn compute_vertex_tangents(
 
     (0..nv)
         .map(|i| {
-            let n = Vec3::from_array(normals[i]).try_normalize().unwrap_or(Vec3::Y);
+            let n = Vec3::from_array(normals[i])
+                .try_normalize()
+                .unwrap_or(Vec3::Y);
             let t_raw = tan1[i] - n * n.dot(tan1[i]);
             if let Some(t) = t_raw.try_normalize() {
                 let w = if n.cross(t).dot(tan2[i]) < 0.0 {
@@ -8009,7 +8112,8 @@ fn upload_fpm_to_gpu(
     materials: &MaterialCatalog,
 ) -> StaticMeshGpu {
     let nv = mesh.positions.len();
-    let tangents = compute_vertex_tangents(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices);
+    let tangents =
+        compute_vertex_tangents(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices);
     let verts: Vec<PropVertex> = (0..nv)
         .map(|vi| {
             PropVertex::with_tangent(
@@ -8044,7 +8148,12 @@ fn upload_fpm_to_gpu(
         .filter(|s| !s.index_range.is_empty())
         .map(|s| GpuSubmesh {
             slot: s.slot,
-            default_material_id: materials.resolve_slot_material_id(mesh_id, s.slot, s.material_id, None),
+            default_material_id: materials.resolve_slot_material_id(
+                mesh_id,
+                s.slot,
+                s.material_id,
+                None,
+            ),
             index_start: s.index_range.start as u32,
             index_count: s.index_range.len() as u32,
         })
@@ -8065,7 +8174,11 @@ fn weapon_normalization_matrix(skel_id: u32, aabb_min: Vec3, aabb_max: Vec3) -> 
         _ => 0.65,
     };
     let scale = target_len / span.x;
-    let center_yz = Vec3::new(0.0, (aabb_min.y + aabb_max.y) * 0.5, (aabb_min.z + aabb_max.z) * 0.5);
+    let center_yz = Vec3::new(
+        0.0,
+        (aabb_min.y + aabb_max.y) * 0.5,
+        (aabb_min.z + aabb_max.z) * 0.5,
+    );
     // Keep rear stock <= 0.22m behind weapon pivot so ADS z=-0.32 never clips near=0.02
     let rear_scaled = (-aabb_min.x) * scale;
     let x_shift = if rear_scaled > 0.20 {
@@ -8136,7 +8249,12 @@ fn upload_normalized_weapon_fpa(
         .filter(|s| !s.index_range.is_empty())
         .map(|s| GpuSubmesh {
             slot: s.slot,
-            default_material_id: materials.resolve_slot_material_id(skel_id, s.slot, s.material_id, None),
+            default_material_id: materials.resolve_slot_material_id(
+                skel_id,
+                s.slot,
+                s.material_id,
+                None,
+            ),
             index_start: s.index_range.start as u32,
             index_count: s.index_range.len() as u32,
         })
@@ -8152,7 +8270,8 @@ fn upload_skinned_fpa_to_gpu(
     materials: &MaterialCatalog,
 ) -> SkinnedMeshGpu {
     let nv = mesh.positions.len();
-    let tangents = compute_vertex_tangents(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices);
+    let tangents =
+        compute_vertex_tangents(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices);
     let verts: Vec<SkinnedPropVertex> = (0..nv)
         .map(|vi| {
             let j = mesh.joints[vi];
@@ -8187,7 +8306,12 @@ fn upload_skinned_fpa_to_gpu(
         .filter(|s| !s.index_range.is_empty())
         .map(|s| GpuSubmesh {
             slot: s.slot,
-            default_material_id: materials.resolve_slot_material_id(skel_id, s.slot, s.material_id, None),
+            default_material_id: materials.resolve_slot_material_id(
+                skel_id,
+                s.slot,
+                s.material_id,
+                None,
+            ),
             index_start: s.index_range.start as u32,
             index_count: s.index_range.len() as u32,
         })
@@ -8394,13 +8518,10 @@ fn parallel_decode_png_batch(
             s.spawn(move || {
                 for (rel_path, max_dim, is_srgb, flip_green) in chunk {
                     let full = sd.join(rel_path);
-                    if let Some(decoded) =
-                        decode_png_rgba8(&full, *max_dim, *is_srgb, *flip_green)
+                    if let Some(decoded) = decode_png_rgba8(&full, *max_dim, *is_srgb, *flip_green)
                     {
-                        out_slot.push((
-                            (rel_path.clone(), *max_dim, *is_srgb, *flip_green),
-                            decoded,
-                        ));
+                        out_slot
+                            .push(((rel_path.clone(), *max_dim, *is_srgb, *flip_green), decoded));
                     }
                 }
             });
@@ -8433,9 +8554,12 @@ fn load_or_get_texture(
         return Some(Arc::clone(cached));
     }
     let decoded_owned;
-    let (w, h, data, has_cutout) = if let Some(d) =
-        decoded_map.get(&(rel_path.to_owned(), max_dim, format.is_srgb(), flip_green_gl_to_dx))
-    {
+    let (w, h, data, has_cutout) = if let Some(d) = decoded_map.get(&(
+        rel_path.to_owned(),
+        max_dim,
+        format.is_srgb(),
+        flip_green_gl_to_dx,
+    )) {
         (d.0, d.1, d.2.as_slice(), d.3)
     } else {
         let full_path = archive_dir.join("scene").join(rel_path);
@@ -8457,17 +8581,17 @@ fn load_or_get_texture(
 
 #[derive(Debug, Clone, Copy)]
 enum OrmChannelLayout {
-    Mrs,      // R=Metallic, G=Roughness, B=Specular
-    MsrMsk,   // R=Metallic, G=Specular, B=Roughness
-    Rsm,      // R=Roughness, G=Specular, B=Metallic
-    Orm,      // R=AO, G=Roughness, B=Metallic
-    Rm,       // G=Roughness, B=Metallic
-    Mr,       // R=Metallic, G=Roughness
-    Sr,       // R=Roughness
-    AoOnly,   // R=AO
-    MetalOnly,// R=Metallic
-    RoughOnly,// R=Roughness
-    AsAoMask, // G=AO
+    Mrs,       // R=Metallic, G=Roughness, B=Specular
+    MsrMsk,    // R=Metallic, G=Specular, B=Roughness
+    Rsm,       // R=Roughness, G=Specular, B=Metallic
+    Orm,       // R=AO, G=Roughness, B=Metallic
+    Rm,        // G=Roughness, B=Metallic
+    Mr,        // R=Metallic, G=Roughness
+    Sr,        // R=Roughness
+    AoOnly,    // R=AO
+    MetalOnly, // R=Metallic
+    RoughOnly, // R=Roughness
+    AsAoMask,  // G=AO
     Ignore,
 }
 
@@ -8726,7 +8850,11 @@ fn is_genuine_emissive_tex(rel_path: &str, catalog: &MaterialCatalog) -> bool {
     if is_non_emissive_vfx_mask(rel_path) {
         return false;
     }
-    if catalog.texture_roles.get(rel_path).is_some_and(|r| r == "emissive") {
+    if catalog
+        .texture_roles
+        .get(rel_path)
+        .is_some_and(|r| r == "emissive")
+    {
         return true;
     }
     let low = rel_path.to_ascii_lowercase();
@@ -8950,10 +9078,7 @@ fn build_gpu_material_from_catalog(
     if mat.unlit || blend_kind == MatBlendKind::Additive {
         flags |= MAT_FLAG_UNLIT;
     }
-    if mat.masked
-        && is_cutout_surface
-        && albedo_gpu.as_ref().is_some_and(|t| t.has_alpha_cutout)
-    {
+    if mat.masked && is_cutout_surface && albedo_gpu.as_ref().is_some_and(|t| t.has_alpha_cutout) {
         flags |= MAT_FLAG_MASKED;
     }
     if blend_kind != MatBlendKind::Opaque {
@@ -8985,9 +9110,7 @@ fn build_gpu_material_from_catalog(
         MatBlendKind::Opaque => 1.0,
     };
 
-    let alb_view = albedo_gpu
-        .as_ref()
-        .map_or(&white_tex.view, |t| &t.view);
+    let alb_view = albedo_gpu.as_ref().map_or(&white_tex.view, |t| &t.view);
     let nrm_view = normal_gpu
         .as_ref()
         .map_or(&flat_normal_tex.view, |t| &t.view);
@@ -9134,19 +9257,75 @@ fn push_box_to(
     let q = rot.normalize();
     let p = |x: f32, y: f32, z: f32| center + q * Vec3::new(x, y, z);
     let faces = [
-        ([p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)], q * Vec3::Z),
-        ([p(hx, -hy, -hz), p(-hx, -hy, -hz), p(-hx, hy, -hz), p(hx, hy, -hz)], q * Vec3::NEG_Z),
-        ([p(hx, -hy, hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(hx, hy, hz)], q * Vec3::X),
-        ([p(-hx, -hy, -hz), p(-hx, -hy, hz), p(-hx, hy, hz), p(-hx, hy, -hz)], q * Vec3::NEG_X),
-        ([p(-hx, hy, hz), p(hx, hy, hz), p(hx, hy, -hz), p(-hx, hy, -hz)], q * Vec3::Y),
-        ([p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, -hy, hz), p(-hx, -hy, hz)], q * Vec3::NEG_Y),
+        (
+            [
+                p(-hx, -hy, hz),
+                p(hx, -hy, hz),
+                p(hx, hy, hz),
+                p(-hx, hy, hz),
+            ],
+            q * Vec3::Z,
+        ),
+        (
+            [
+                p(hx, -hy, -hz),
+                p(-hx, -hy, -hz),
+                p(-hx, hy, -hz),
+                p(hx, hy, -hz),
+            ],
+            q * Vec3::NEG_Z,
+        ),
+        (
+            [
+                p(hx, -hy, hz),
+                p(hx, -hy, -hz),
+                p(hx, hy, -hz),
+                p(hx, hy, hz),
+            ],
+            q * Vec3::X,
+        ),
+        (
+            [
+                p(-hx, -hy, -hz),
+                p(-hx, -hy, hz),
+                p(-hx, hy, hz),
+                p(-hx, hy, -hz),
+            ],
+            q * Vec3::NEG_X,
+        ),
+        (
+            [
+                p(-hx, hy, hz),
+                p(hx, hy, hz),
+                p(hx, hy, -hz),
+                p(-hx, hy, -hz),
+            ],
+            q * Vec3::Y,
+        ),
+        (
+            [
+                p(-hx, -hy, -hz),
+                p(hx, -hy, -hz),
+                p(hx, -hy, hz),
+                p(-hx, -hy, hz),
+            ],
+            q * Vec3::NEG_Y,
+        ),
     ];
     const UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for (c, n) in faces {
-        let v0 = PropVertex::new(c[0], n, UVS[0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let v1 = PropVertex::new(c[1], n, UVS[1], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let v2 = PropVertex::new(c[2], n, UVS[2], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let v3 = PropVertex::new(c[3], n, UVS[3], color, roughness, metallic, emissive, mat_kind, 1.0);
+        let v0 = PropVertex::new(
+            c[0], n, UVS[0], color, roughness, metallic, emissive, mat_kind, 1.0,
+        );
+        let v1 = PropVertex::new(
+            c[1], n, UVS[1], color, roughness, metallic, emissive, mat_kind, 1.0,
+        );
+        let v2 = PropVertex::new(
+            c[2], n, UVS[2], color, roughness, metallic, emissive, mat_kind, 1.0,
+        );
+        let v3 = PropVertex::new(
+            c[3], n, UVS[3], color, roughness, metallic, emissive, mat_kind, 1.0,
+        );
         verts.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
     }
 }
@@ -9186,18 +9365,118 @@ fn push_cylinder_to(
         let b1 = center + q * (r1 * r + Vec3::new(0.0, -hl, 0.0));
         let t0 = center + q * (r0 * r + Vec3::new(0.0, hl, 0.0));
         let t1 = center + q * (r1 * r + Vec3::new(0.0, hl, 0.0));
-        let vb0 = PropVertex::new(b0, n0, [u0, 0.0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let vb1 = PropVertex::new(b1, n1, [u1, 0.0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let vt1 = PropVertex::new(t1, n1, [u1, 1.0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let vt0 = PropVertex::new(t0, n0, [u0, 1.0], color, roughness, metallic, emissive, mat_kind, 1.0);
+        let vb0 = PropVertex::new(
+            b0,
+            n0,
+            [u0, 0.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let vb1 = PropVertex::new(
+            b1,
+            n1,
+            [u1, 0.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let vt1 = PropVertex::new(
+            t1,
+            n1,
+            [u1, 1.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let vt0 = PropVertex::new(
+            t0,
+            n0,
+            [u0, 1.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
         verts.extend_from_slice(&[vb0, vb1, vt1, vb0, vt1, vt0]);
-        let tc = PropVertex::new(top_c, top_n, [0.5, 0.5], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let tp0 = PropVertex::new(t0, top_n, [u0, 1.0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let tp1 = PropVertex::new(t1, top_n, [u1, 1.0], color, roughness, metallic, emissive, mat_kind, 1.0);
+        let tc = PropVertex::new(
+            top_c,
+            top_n,
+            [0.5, 0.5],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let tp0 = PropVertex::new(
+            t0,
+            top_n,
+            [u0, 1.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let tp1 = PropVertex::new(
+            t1,
+            top_n,
+            [u1, 1.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
         verts.extend_from_slice(&[tc, tp0, tp1]);
-        let bc = PropVertex::new(bot_c, bot_n, [0.5, 0.5], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let bp1 = PropVertex::new(b1, bot_n, [u1, 0.0], color, roughness, metallic, emissive, mat_kind, 1.0);
-        let bp0 = PropVertex::new(b0, bot_n, [u0, 0.0], color, roughness, metallic, emissive, mat_kind, 1.0);
+        let bc = PropVertex::new(
+            bot_c,
+            bot_n,
+            [0.5, 0.5],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let bp1 = PropVertex::new(
+            b1,
+            bot_n,
+            [u1, 0.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
+        let bp0 = PropVertex::new(
+            b0,
+            bot_n,
+            [u0, 0.0],
+            color,
+            roughness,
+            metallic,
+            emissive,
+            mat_kind,
+            1.0,
+        );
         verts.extend_from_slice(&[bc, bp1, bp0]);
     }
 }
@@ -9309,8 +9588,7 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
         );
     }
     if ads < 0.45 {
-        let spread_px =
-            (w.current_spread_deg(&sandbox.stance.modifiers()) * 7.5).clamp(6.0, 44.0);
+        let spread_px = (w.current_spread_deg(&sandbox.stance.modifiers()) * 7.5).clamp(6.0, 44.0);
         paint_hip_crosshair(
             p,
             rect.center(),
@@ -9348,7 +9626,10 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
     }
 
     // Top-Left Vitals + Energy + Stance + Active Map
-    let tl = Rect::from_min_size(pos2(rect.left() + 16.0, rect.top() + 14.0), vec2(276.0, 128.0));
+    let tl = Rect::from_min_size(
+        pos2(rect.left() + 16.0, rect.top() + 14.0),
+        vec2(276.0, 128.0),
+    );
     p.rect_filled(tl, 8.0, tokens.surface_glass);
     p.rect_stroke(
         tl,
@@ -9416,7 +9697,11 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
         Align2::LEFT_TOP,
         format!(
             "MELEE [K]: {}",
-            melee_display_name(sandbox.melee_controllers[sandbox.active_melee_idx].spec.kind)
+            melee_display_name(
+                sandbox.melee_controllers[sandbox.active_melee_idx]
+                    .spec
+                    .kind
+            )
         ),
         FontId::monospace(10.0),
         tokens.text_muted,
@@ -9460,7 +9745,10 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
     }
 
     // Top-Right 10-Weapon Quick Strip
-    let tr = Rect::from_min_size(pos2(rect.right() - 236.0, rect.top() + 14.0), vec2(220.0, 174.0));
+    let tr = Rect::from_min_size(
+        pos2(rect.right() - 236.0, rect.top() + 14.0),
+        vec2(220.0, 174.0),
+    );
     p.rect_filled(tr, 8.0, tokens.surface_glass);
     p.rect_stroke(
         tr,
@@ -9480,14 +9768,21 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
         p.text(
             pos2(tr.left() + 10.0, y),
             Align2::LEFT_TOP,
-            format!("{} [{key_num}] {}", if active { "▸" } else { " " }, arch.display_name()),
+            format!(
+                "{} [{key_num}] {}",
+                if active { "▸" } else { " " },
+                arch.display_name()
+            ),
             FontId::monospace(10.5),
             col,
         );
     }
 
     // Bottom-Right Active Weapon, Fire Mode, Ammo (+1), Optic
-    let br = Rect::from_min_size(pos2(rect.right() - 310.0, rect.bottom() - 122.0), vec2(294.0, 106.0));
+    let br = Rect::from_min_size(
+        pos2(rect.right() - 310.0, rect.bottom() - 122.0),
+        vec2(294.0, 106.0),
+    );
     p.rect_filled(br, 8.0, tokens.surface_glass);
     p.rect_stroke(
         br,
@@ -9578,7 +9873,10 @@ fn paint_voyager_hud(ui: &egui::Ui, sandbox: &VoyagerSandbox, cursor_grabbed: bo
     }
 
     // Bottom-Left Abilities + StickyGrenade
-    let bl = Rect::from_min_size(pos2(rect.left() + 16.0, rect.bottom() - 116.0), vec2(438.0, 100.0));
+    let bl = Rect::from_min_size(
+        pos2(rect.left() + 16.0, rect.bottom() - 116.0),
+        vec2(438.0, 100.0),
+    );
     p.rect_filled(bl, 8.0, tokens.surface_glass);
     p.rect_stroke(
         bl,
@@ -9822,7 +10120,11 @@ fn paint_optic_reticle(
                 r,
                 Stroke::new(2.6, with_alpha(tokens.bg_obsidian, (blend * 195.0) as u8)),
             );
-            p.circle_stroke(center, r, Stroke::new(1.2, with_alpha(tokens.text_muted, alpha)));
+            p.circle_stroke(
+                center,
+                r,
+                Stroke::new(1.2, with_alpha(tokens.text_muted, alpha)),
+            );
             for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                 p.line_segment(
                     [
@@ -9897,18 +10199,28 @@ fn paint_optic_reticle(
             let th = (center.y - scope_r).max(0.0);
             let bh = (rect.bottom() - (center.y + scope_r)).max(0.0);
             if lw > 0.0 {
-                p.rect_filled(Rect::from_min_size(rect.min, vec2(lw, rect.height())), 0.0, vig);
+                p.rect_filled(
+                    Rect::from_min_size(rect.min, vec2(lw, rect.height())),
+                    0.0,
+                    vig,
+                );
             }
             if rw > 0.0 {
                 p.rect_filled(
-                    Rect::from_min_size(pos2(center.x + scope_r, rect.top()), vec2(rw, rect.height())),
+                    Rect::from_min_size(
+                        pos2(center.x + scope_r, rect.top()),
+                        vec2(rw, rect.height()),
+                    ),
                     0.0,
                     vig,
                 );
             }
             if th > 0.0 {
                 p.rect_filled(
-                    Rect::from_min_size(pos2(center.x - scope_r, rect.top()), vec2(scope_r * 2.0, th)),
+                    Rect::from_min_size(
+                        pos2(center.x - scope_r, rect.top()),
+                        vec2(scope_r * 2.0, th),
+                    ),
                     0.0,
                     vig,
                 );
@@ -10215,12 +10527,9 @@ impl ApplicationHandler for VoyagerApp {
                     .window
                     .as_ref()
                     .map_or(1.0, |w| w.scale_factor() as f32);
-                if let (Some(surface), Some(device), Some(queue), Some(renderer)) = (
-                    &self.surface,
-                    &self.device,
-                    &self.queue,
-                    &mut self.renderer,
-                ) {
+                if let (Some(surface), Some(device), Some(queue), Some(renderer)) =
+                    (&self.surface, &self.device, &self.queue, &mut self.renderer)
+                {
                     match surface.get_current_texture() {
                         wgpu::CurrentSurfaceTexture::Success(frame)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -10238,7 +10547,8 @@ impl ApplicationHandler for VoyagerApp {
                             queue.present(frame);
                             self.presented_frames += 1;
                         }
-                        wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                        wgpu::CurrentSurfaceTexture::Lost
+                        | wgpu::CurrentSurfaceTexture::Outdated => {
                             if let Some(cfg) = &self.config {
                                 surface.configure(device, cfg);
                             }
@@ -10256,7 +10566,9 @@ impl ApplicationHandler for VoyagerApp {
                         self.sandbox.active_map_name,
                         self.renderer.as_ref().map_or(0, |r| r.fpm_gpu.len()),
                         self.renderer.as_ref().map_or(0, |r| r.weapon_fpa_gpu.len()),
-                        self.renderer.as_ref().map_or(0, |r| r.skinned_fpa_gpu.len()),
+                        self.renderer
+                            .as_ref()
+                            .map_or(0, |r| r.skinned_fpa_gpu.len()),
                         self.renderer.as_ref().map_or(0, |r| r.tex_cache.len()),
                         self.renderer.as_ref().map_or(0, |r| r.mat_cache.len()),
                         self.sandbox.map_lights.len(),
@@ -10319,7 +10631,9 @@ fn save_offscreen_bgra_png(
     rx.recv()
         .map_err(|e| format!("recv failed: {e}"))?
         .map_err(|e| format!("map failed: {e}"))?;
-    let mapped = slice.get_mapped_range().map_err(|e| format!("range: {e}"))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| format!("range: {e}"))?;
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for y in 0..h as usize {
         let src_row = &mapped[y * padded as usize..y * padded as usize + (w * 4) as usize];
@@ -10381,11 +10695,51 @@ fn run_headless_verify(map_name: &str, capture_dir: Option<&Path>) -> Result<(),
 
     if let Some(dir) = capture_dir {
         let shots = [
-            ("LevelWeapons", 0usize, 1usize, false, 0.0_f32, -0.05_f32, "level_weapons_hip.png"),
-            ("LevelWeapons", 0usize, 2usize, true, 0.35_f32, -0.04_f32, "level_weapons_ads.png"),
-            ("LevelWeapons", 8usize, 2usize, false, -0.25_f32, -0.04_f32, "level_weapons_sniper.png"),
-            ("LevelScifiHallway", 0usize, 2usize, false, 0.0_f32, -0.04_f32, "level_scifi_hallway.png"),
-            ("LevelCity", 7usize, 2usize, false, 0.2_f32, -0.02_f32, "level_city.png"),
+            (
+                "LevelWeapons",
+                0usize,
+                1usize,
+                false,
+                0.0_f32,
+                -0.05_f32,
+                "level_weapons_hip.png",
+            ),
+            (
+                "LevelWeapons",
+                0usize,
+                2usize,
+                true,
+                0.35_f32,
+                -0.04_f32,
+                "level_weapons_ads.png",
+            ),
+            (
+                "LevelWeapons",
+                8usize,
+                2usize,
+                false,
+                -0.25_f32,
+                -0.04_f32,
+                "level_weapons_sniper.png",
+            ),
+            (
+                "LevelScifiHallway",
+                0usize,
+                2usize,
+                false,
+                0.0_f32,
+                -0.04_f32,
+                "level_scifi_hallway.png",
+            ),
+            (
+                "LevelCity",
+                7usize,
+                2usize,
+                false,
+                0.2_f32,
+                -0.02_f32,
+                "level_city.png",
+            ),
         ];
         for (mname, wslot, oidx, ads, dyaw, dpitch, fname) in shots {
             sandbox.load_map(mname);
@@ -10449,7 +10803,9 @@ fn run_headless_verify(map_name: &str, capture_dir: Option<&Path>) -> Result<(),
             timeout: Some(std::time::Duration::from_secs(5)),
         });
         if let Some(err) = pollster::block_on(guard.pop()) {
-            return Err(format!("GPU validation error on LevelScifiHallway combat: {err}"));
+            return Err(format!(
+                "GPU validation error on LevelScifiHallway combat: {err}"
+            ));
         }
         let combat_path = dir.join("level_scifi_combat.png");
         save_offscreen_bgra_png(&device, &queue, &offscreen, w, h, &combat_path)?;
@@ -10697,7 +11053,9 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
         rx.recv().expect("recv").expect("map");
         let mapped = slice.get_mapped_range().expect("mapped");
         let non_zero_pixels = mapped
@@ -10723,7 +11081,11 @@ mod tests {
         let Some(mut archive) = archive_opt else {
             return;
         };
-        assert_eq!(archive.maps.len(), 22, "expected all 22 extracted .umap maps");
+        assert_eq!(
+            archive.maps.len(),
+            22,
+            "expected all 22 extracted .umap maps"
+        );
         assert!(
             archive.mesh_index.len() >= 436,
             "expected >= 436 static meshes in mesh-index.json (got {})",
@@ -10757,7 +11119,10 @@ mod tests {
             let parsed = archive
                 .get_or_load_fpa(sid)
                 .unwrap_or_else(|| panic!("skeletal/{sid}.fpa must parse cleanly"));
-            assert_eq!(parsed.is_fpskin02, expect_skin02, "FPSKIN format check for {sid}");
+            assert_eq!(
+                parsed.is_fpskin02, expect_skin02,
+                "FPSKIN format check for {sid}"
+            );
             assert!(!parsed.positions.is_empty());
             assert!(!parsed.indices.is_empty());
             assert!(!parsed.skeleton.names.is_empty());
@@ -10806,9 +11171,14 @@ mod tests {
             );
             let manny = archive.get_or_load_fpa(SKEL_MANNY_ID).unwrap();
             let mut out = [Mat4::IDENTITY; MAX_BONES];
-            archive
-                .motion_bank
-                .evaluate_bone_palette(SKEL_MANNY_ID, &manny.skeleton, 3.0, false, 0.5, &mut out);
+            archive.motion_bank.evaluate_bone_palette(
+                SKEL_MANNY_ID,
+                &manny.skeleton,
+                3.0,
+                false,
+                0.5,
+                &mut out,
+            );
             assert!(out.iter().all(|m| m.is_finite()));
         }
 
@@ -10817,10 +11187,18 @@ mod tests {
         for mname in SHOWCASE_MAPS {
             sb.load_map(mname);
             assert_eq!(sb.active_map_name, mname);
-            assert!(!sb.placed_meshes.is_empty(), "{mname} must load placed .fpm meshes");
+            assert!(
+                !sb.placed_meshes.is_empty(),
+                "{mname} must load placed .fpm meshes"
+            );
             assert!(
                 sb.collider
-                    .ground_height_at(sb.player_pos.x, sb.player_pos.z, sb.player_pos.y + 0.5, sb.player_pos.y - 2.0)
+                    .ground_height_at(
+                        sb.player_pos.x,
+                        sb.player_pos.z,
+                        sb.player_pos.y + 0.5,
+                        sb.player_pos.y - 2.0
+                    )
                     .is_some(),
                 "{mname} must have solid floor collision under PlayerStart"
             );
@@ -10950,7 +11328,10 @@ mod tests {
             seen_optics.push(sb.active_optic());
         }
         for expected in PLAYABLE_OPTICS {
-            assert!(seen_optics.contains(&expected), "missing optic {expected:?}");
+            assert!(
+                seen_optics.contains(&expected),
+                "missing optic {expected:?}"
+            );
         }
 
         sb.select_weapon(0);

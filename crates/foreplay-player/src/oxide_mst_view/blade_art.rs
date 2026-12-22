@@ -50,15 +50,21 @@ pub(super) fn stage(vertices: &mut Vec<DynColorVertex>, grip: WeaponGrip) {
     grip_ring(0.045, 0.059, 0.039, 0.012, GUARD, 0.39, 0.75);
 
     // Ring profiles leave a crisp bevel and a slightly hooked clip point.
-    let section = |z, width, ridge| [
-        point(width, 0.0, z),
-        point(width * 0.57, ridge, z),
-        point(-width * 0.55, ridge, z),
-        point(-width, 0.0, z),
-        point(-width * 0.55, -ridge, z),
-        point(width * 0.57, -ridge, z),
+    let section = |z, width, ridge| {
+        [
+            point(width, 0.0, z),
+            point(width * 0.57, ridge, z),
+            point(-width * 0.55, ridge, z),
+            point(-width, 0.0, z),
+            point(-width * 0.55, -ridge, z),
+            point(width * 0.57, -ridge, z),
+        ]
+    };
+    let sections = [
+        section(0.052, 0.026, 0.004),
+        section(0.160, 0.021, 0.0035),
+        section(0.229, 0.012, 0.0025),
     ];
-    let sections = [section(0.052, 0.026, 0.004), section(0.160, 0.021, 0.0035), section(0.229, 0.012, 0.0025)];
     let tip = point(-0.006, 0.0, 0.278);
     for i in 0..6 {
         let j = (i + 1) % 6;

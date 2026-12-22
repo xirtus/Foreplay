@@ -930,12 +930,7 @@ impl AgentLifespan {
     }
 
     /// Records a bounded life event (evicting oldest non-birth event when at capacity).
-    pub fn record_event(
-        &mut self,
-        tick: u64,
-        kind: LifeEventKind,
-        description: impl Into<String>,
-    ) {
+    pub fn record_event(&mut self, tick: u64, kind: LifeEventKind, description: impl Into<String>) {
         if self.events.len() >= self.max_events && !self.events.is_empty() {
             let remove_idx = if self.events.len() > 1 { 1 } else { 0 };
             self.events.remove(remove_idx);
@@ -1007,13 +1002,7 @@ pub struct MemeToken {
 }
 
 impl MemeToken {
-    pub fn new(
-        id: u64,
-        topic: impl Into<String>,
-        valence: f32,
-        salience: f32,
-        tick: u64,
-    ) -> Self {
+    pub fn new(id: u64, topic: impl Into<String>, valence: f32, salience: f32, tick: u64) -> Self {
         Self {
             id,
             origin_id: id,
@@ -1027,12 +1016,7 @@ impl MemeToken {
     }
 
     /// Deterministically derives a mutated variant of this meme.
-    pub fn mutate(
-        &self,
-        carrier: EntityId,
-        current_tick: u64,
-        valence_delta: f32,
-    ) -> Self {
+    pub fn mutate(&self, carrier: EntityId, current_tick: u64, valence_delta: f32) -> Self {
         let next_gen = self.generation.saturating_add(1);
         let mut h = FNV1A_OFFSET_BASIS;
         h = fnv1a_update(h, &self.id.to_le_bytes());
@@ -1107,8 +1091,7 @@ impl AgentMemeBank {
     pub fn adopt(&mut self, incoming: MemeToken, current_tick: u64) -> bool {
         if let Some(existing) = self.memes.iter_mut().find(|m| m.id == incoming.id) {
             existing.salience = (existing.salience + incoming.salience * 0.35).clamp(0.0, 1.0);
-            existing.valence =
-                (existing.valence * 0.7 + incoming.valence * 0.3).clamp(-1.0, 1.0);
+            existing.valence = (existing.valence * 0.7 + incoming.valence * 0.3).clamp(-1.0, 1.0);
             existing.last_reinforced_tick = current_tick;
             return true;
         }
@@ -1171,7 +1154,13 @@ pub struct SocialEdge {
 }
 
 impl SocialEdge {
-    pub fn new(from: EntityId, to: EntityId, trust: f32, faction_affinity: f32, reputation: f32) -> Self {
+    pub fn new(
+        from: EntityId,
+        to: EntityId,
+        trust: f32,
+        faction_affinity: f32,
+        reputation: f32,
+    ) -> Self {
         Self {
             from,
             to,
@@ -1751,7 +1740,11 @@ mod tests {
         graph.add_edge(SocialEdge::new(b, c, 0.95, 0.90, 0.80));
         graph.add_edge(SocialEdge::new(c, a, 0.90, 0.85, 0.75));
 
-        graph.seed_meme(a, MemeToken::new(777, "wolf_pack_spotted", -0.6, 0.98, 0), 0);
+        graph.seed_meme(
+            a,
+            MemeToken::new(777, "wolf_pack_spotted", -0.6, 0.98, 0),
+            0,
+        );
 
         let mut total_transmissions = 0usize;
         let mut total_mutations = 0usize;
@@ -1763,7 +1756,10 @@ mod tests {
                 assert!(graph.bank(id).unwrap().len() <= DEFAULT_MAX_MEMES_PER_AGENT);
             }
         }
-        assert!(total_transmissions > 0, "expected memes to diffuse across edges");
+        assert!(
+            total_transmissions > 0,
+            "expected memes to diffuse across edges"
+        );
         assert!(total_mutations > 0, "expected deterministic meme mutations");
         assert!(!graph.bank(b).unwrap().is_empty());
         assert!(!graph.bank(c).unwrap().is_empty());

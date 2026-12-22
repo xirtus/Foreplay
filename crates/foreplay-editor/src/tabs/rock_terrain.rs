@@ -171,7 +171,9 @@ pub(crate) fn committed_mesh(node: &IrNode) -> Option<foreplay_polyamour::Triang
     terrain_mesh(&approved)
 }
 
-pub(crate) fn terrain_mesh(approved: &foreplay_ir::road::RoadTerrain) -> Option<foreplay_polyamour::TriangulatedMesh> {
+pub(crate) fn terrain_mesh(
+    approved: &foreplay_ir::road::RoadTerrain,
+) -> Option<foreplay_polyamour::TriangulatedMesh> {
     use bevy_math::{Vec2, Vec3};
     let field = foreplay_terrain::HeightField::from_data(
         approved.width,

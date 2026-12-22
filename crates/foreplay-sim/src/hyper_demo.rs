@@ -1663,7 +1663,10 @@ impl HyperDemoWorld {
             return Err(HyperDemoError::NoActivePlayer);
         };
         let tick = self.clock().tick;
-        let require_drawn = self.world.resource::<HyperDemoConfig>().require_drawn_for_combat;
+        let require_drawn = self
+            .world
+            .resource::<HyperDemoConfig>()
+            .require_drawn_for_combat;
         let Some(mut combat) = self.world.get_mut::<PlayerCombatState>(e) else {
             return Err(HyperDemoError::NoActivePlayer);
         };
@@ -1684,7 +1687,10 @@ impl HyperDemoWorld {
     }
 
     /// Initiates a dodge roll with invulnerability frames in `dir_xz` (defaults to facing).
-    pub fn player_dodge_roll(&mut self, dir_xz: Option<[f32; 2]>) -> Result<DemoEvent, HyperDemoError> {
+    pub fn player_dodge_roll(
+        &mut self,
+        dir_xz: Option<[f32; 2]>,
+    ) -> Result<DemoEvent, HyperDemoError> {
         execute_player_dodge(&mut self.world, dir_xz)
     }
 
@@ -1714,8 +1720,8 @@ impl HyperDemoWorld {
         let Some(pos) = self.player_position() else {
             return Err(HyperDemoError::NoActivePlayer);
         };
-        let spot_id = find_nearest_ready_spot(&self.world, pos)
-            .ok_or(HyperDemoError::OutOfRange {
+        let spot_id =
+            find_nearest_ready_spot(&self.world, pos).ok_or(HyperDemoError::OutOfRange {
                 distance_m: f32::MAX,
                 max_range_m: 3.2,
             })?;
@@ -1723,7 +1729,11 @@ impl HyperDemoWorld {
     }
 
     /// Enqueues a personal hand-crafting job onto the player's portable [`CraftingQueue`].
-    pub fn craft_personal(&mut self, recipe: RecipeId, batches: u32) -> Result<u64, HyperDemoError> {
+    pub fn craft_personal(
+        &mut self,
+        recipe: RecipeId,
+        batches: u32,
+    ) -> Result<u64, HyperDemoError> {
         let session = *self.world.resource::<DemoSession>();
         let Some(player_id) = session.player_id else {
             return Err(HyperDemoError::NoActivePlayer);
@@ -1742,8 +1752,11 @@ impl HyperDemoWorld {
         let Some(player_id) = session.player_id else {
             return Err(HyperDemoError::NoActivePlayer);
         };
-        let player_pos = self.player_position().ok_or(HyperDemoError::NoActivePlayer)?;
-        let Some(station_entity) = self.world.resource::<StableEntityIndex>().get(station_id) else {
+        let player_pos = self
+            .player_position()
+            .ok_or(HyperDemoError::NoActivePlayer)?;
+        let Some(station_entity) = self.world.resource::<StableEntityIndex>().get(station_id)
+        else {
             return Err(HyperDemoError::UnknownCraftingStation(station_id));
         };
         let Some(station) = self.world.get::<CraftingStation>(station_entity) else {
@@ -1945,7 +1958,10 @@ impl HyperDemoWorld {
 // World Hydration & Entity Spawning
 // ============================================================================
 
-fn spawn_tracked_entity<B: bevy_ecs::bundle::Bundle>(world: &mut World, bundle: B) -> (StableSimId, Entity) {
+fn spawn_tracked_entity<B: bevy_ecs::bundle::Bundle>(
+    world: &mut World,
+    bundle: B,
+) -> (StableSimId, Entity) {
     let stable_id = world.resource_mut::<StableIdAllocator>().alloc();
     let entity = world.spawn((stable_id, bundle)).id();
     world
@@ -1973,7 +1989,9 @@ fn spawn_station_in_world(
     let entity = world
         .spawn((id, station, CraftingQueue::bench(station_id)))
         .id();
-    world.resource_mut::<StableEntityIndex>().register(id, entity);
+    world
+        .resource_mut::<StableEntityIndex>()
+        .register(id, entity);
     id
 }
 
@@ -2051,14 +2069,14 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
         ([2.0, 0.0, -10.5], 82.0, -std::f32::consts::FRAC_PI_2, 420),
     ];
     for (idx, (offset, hydration, drink_angle, timer)) in deer_specs.into_iter().enumerate() {
-        let pos = [
-            pond.center[0] + offset[0],
-            0.0,
-            pond.center[2] + offset[2],
-        ];
+        let pos = [pond.center[0] + offset[0], 0.0, pond.center[2] + offset[2]];
         let deer_id = world.resource_mut::<StableIdAllocator>().alloc();
         let facing = normalize3_or(sub3(pond.center, pos), [1.0, 0.0, 0.0]);
-        let wander_offset = if idx % 2 == 0 { [2.0, 0.0, 1.5] } else { [-2.0, 0.0, 1.5] };
+        let wander_offset = if idx % 2 == 0 {
+            [2.0, 0.0, 1.5]
+        } else {
+            [-2.0, 0.0, 1.5]
+        };
         let deer = DeerActor {
             id: deer_id,
             position: pos,
@@ -2078,7 +2096,9 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
             drink_spot_angle_rad: drink_angle,
         };
         let e = world.spawn((deer_id, deer)).id();
-        world.resource_mut::<StableEntityIndex>().register(deer_id, e);
+        world
+            .resource_mut::<StableEntityIndex>()
+            .register(deer_id, e);
     }
 
     // Big monster boss patrolling the forest clearing / ruin ([42.0, 0.0, 28.0]).
@@ -2128,7 +2148,13 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
 
     // Gatherable Wood, Stone, Herbs, and IronOre spots near forest camp & pond.
     let gather_defs = [
-        (GatherResourceKind::Wood, [3.0, 0.0, 1.5], ids.item_wood, 2, 10.0),
+        (
+            GatherResourceKind::Wood,
+            [3.0, 0.0, 1.5],
+            ids.item_wood,
+            2,
+            10.0,
+        ),
         (
             GatherResourceKind::Wood,
             [pond.center[0] - 7.5, 0.0, pond.center[2] - 6.0],
@@ -2136,7 +2162,13 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
             2,
             10.0,
         ),
-        (GatherResourceKind::Stone, [2.5, 0.0, -2.5], ids.item_stone, 2, 12.0),
+        (
+            GatherResourceKind::Stone,
+            [2.5, 0.0, -2.5],
+            ids.item_stone,
+            2,
+            12.0,
+        ),
         (
             GatherResourceKind::Stone,
             [pond.center[0] + 8.5, 0.0, pond.center[2] - 5.5],
@@ -2144,7 +2176,13 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
             2,
             12.0,
         ),
-        (GatherResourceKind::Herbs, [5.5, 0.0, 4.0], ids.item_herbs, 2, 6.0),
+        (
+            GatherResourceKind::Herbs,
+            [5.5, 0.0, 4.0],
+            ids.item_herbs,
+            2,
+            6.0,
+        ),
         (
             GatherResourceKind::Herbs,
             [pond.center[0] - 5.5, 0.0, pond.center[2] + 8.0],
@@ -2152,7 +2190,13 @@ fn start_demo_in_world(world: &mut World, hero: HeroKind) -> Result<(), HyperDem
             2,
             6.0,
         ),
-        (GatherResourceKind::IronOre, [6.0, 0.0, -2.0], ids.item_iron_ore, 2, 14.0),
+        (
+            GatherResourceKind::IronOre,
+            [6.0, 0.0, -2.0],
+            ids.item_iron_ore,
+            2,
+            14.0,
+        ),
         (
             GatherResourceKind::IronOre,
             [ba[0] - 10.0, 0.0, ba[2] - 6.0],
@@ -2321,7 +2365,13 @@ fn step_player_combat_input_system(
             let speed = if can_sprint {
                 let drain = (14.0 * dt_f64).min(combat.defense.stamina);
                 combat.defense.stamina = (combat.defense.stamina - drain).max(0.0);
-                let _ = meters.apply_delta(player_id, ids.meter_stamina, -drain, &schema, &mut outcomes);
+                let _ = meters.apply_delta(
+                    player_id,
+                    ids.meter_stamina,
+                    -drain,
+                    &schema,
+                    &mut outcomes,
+                );
                 profile.sprint_speed_mps
             } else {
                 profile.walk_speed_mps
@@ -2350,7 +2400,16 @@ fn step_player_combat_input_system(
         } else {
             tf.facing
         };
-        match try_start_dodge(&mut combat, &mut meters, player_id, *ids, &schema, &mut outcomes, dir, tick) {
+        match try_start_dodge(
+            &mut combat,
+            &mut meters,
+            player_id,
+            *ids,
+            &schema,
+            &mut outcomes,
+            dir,
+            tick,
+        ) {
             Ok(ev) => events.push(ev),
             Err(error) => events.push(DemoEvent::CommandRejected { error, tick }),
         }
@@ -2583,7 +2642,9 @@ fn step_deer_ecosystem_system(
         if scare_hit {
             deer.behavior = DeerBehavior::Fleeing;
             deer.state_ticks_remaining = deer.state_ticks_remaining.max(360);
-        } else if dist_to_player <= deer.perception_radius_m && deer.behavior != DeerBehavior::Fleeing {
+        } else if dist_to_player <= deer.perception_radius_m
+            && deer.behavior != DeerBehavior::Fleeing
+        {
             deer.behavior = DeerBehavior::Alert;
             deer.state_ticks_remaining = deer.state_ticks_remaining.max(90);
         }
@@ -2673,7 +2734,11 @@ fn step_deer_ecosystem_system(
                 if len3_xz(from_pond) < pond.radius_m + 0.5 {
                     let radial = normalize3_or(sub3(deer.position, pond.center), [0.0, 0.0, 1.0]);
                     let tangent = [-radial[2], 0.0, radial[0]];
-                    let sign = if dot3(tangent, flee_dir) >= 0.0 { 1.0 } else { -1.0 };
+                    let sign = if dot3(tangent, flee_dir) >= 0.0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
                     flee_dir = normalize3_or(
                         [
                             radial[0] * 0.45 + tangent[0] * sign * 0.9,
@@ -2760,7 +2825,14 @@ fn step_arrow_projectiles_system(
                 can_defend: false,
                 ..DefenseAttributes::default()
             };
-            let hit = resolve_attack_hit(&attrs, boss.armor, &mut dummy_def, &dummy_attrs, tick, crit_roll);
+            let hit = resolve_attack_hit(
+                &attrs,
+                boss.armor,
+                &mut dummy_def,
+                &dummy_attrs,
+                tick,
+                crit_roll,
+            );
             boss.health = (boss.health - hit.final_damage).max(0.0);
             boss.poise = (boss.poise - hit.stun_damage).max(0.0);
             boss.aggroed = true;
@@ -2846,7 +2918,8 @@ fn step_monster_boss_system(
     if !boss.is_alive() {
         return;
     }
-    let Ok((&player_id, player_tf, mut player_combat, mut player_meters)) = player_q.single_mut() else {
+    let Ok((&player_id, player_tf, mut player_combat, mut player_meters)) = player_q.single_mut()
+    else {
         return;
     };
 
@@ -3117,8 +3190,7 @@ fn try_start_dodge(
     dir: [f32; 3],
     tick: u64,
 ) -> Result<DemoEvent, HyperDemoError> {
-    if combat.defense.stagger_remaining_ticks > 0
-        || combat.defense.guard_broken_remaining_ticks > 0
+    if combat.defense.stagger_remaining_ticks > 0 || combat.defense.guard_broken_remaining_ticks > 0
     {
         return Err(HyperDemoError::PlayerStaggered);
     }
@@ -3134,7 +3206,13 @@ fn try_start_dodge(
     }
     combat.defense.lower_guard();
     combat.defense.stamina = (combat.defense.stamina - stamina_cost).max(0.0);
-    let _ = meters.apply_delta(player_id, ids.meter_stamina, -stamina_cost, schema, outcomes);
+    let _ = meters.apply_delta(
+        player_id,
+        ids.meter_stamina,
+        -stamina_cost,
+        schema,
+        outcomes,
+    );
 
     let norm = normalize3_or([dir[0], 0.0, dir[2]], [0.0, 0.0, 1.0]);
     combat.dodge_dir = norm;
@@ -3178,7 +3256,16 @@ fn execute_player_dodge(
         .ok_or(HyperDemoError::NoActivePlayer)?;
     let mut outcomes = SimEventQueue::<SimOutcome>::new();
 
-    let ev = try_start_dodge(&mut combat, &mut meters, player_id, ids, &schema, &mut outcomes, dir, tick)?;
+    let ev = try_start_dodge(
+        &mut combat,
+        &mut meters,
+        player_id,
+        ids,
+        &schema,
+        &mut outcomes,
+        dir,
+        tick,
+    )?;
     if let Some(mut c) = world.get_mut::<PlayerCombatState>(player_entity) {
         *c = combat;
     }
@@ -3211,8 +3298,7 @@ fn apply_player_melee_strike(
     strike: MeleeStrikeKind,
     tick: u64,
 ) -> Result<(DemoEvent, Option<BossLootDrop>), HyperDemoError> {
-    if combat.defense.stagger_remaining_ticks > 0
-        || combat.defense.guard_broken_remaining_ticks > 0
+    if combat.defense.stagger_remaining_ticks > 0 || combat.defense.guard_broken_remaining_ticks > 0
     {
         return Err(HyperDemoError::PlayerStaggered);
     }
@@ -3279,8 +3365,14 @@ fn apply_player_melee_strike(
                     can_defend: false,
                     ..DefenseAttributes::default()
                 };
-                let hit =
-                    resolve_attack_hit(&attrs, boss.armor, &mut dummy_def, &dummy_attrs, tick, crit_roll);
+                let hit = resolve_attack_hit(
+                    &attrs,
+                    boss.armor,
+                    &mut dummy_def,
+                    &dummy_attrs,
+                    tick,
+                    crit_roll,
+                );
                 hit_boss = true;
                 damage = hit.final_damage;
                 is_crit = hit.is_crit;
@@ -3404,7 +3496,9 @@ fn execute_player_melee_strike(
         let drop_id = world.resource_mut::<StableIdAllocator>().alloc();
         drop.id = drop_id;
         let e = world.spawn((drop_id, drop)).id();
-        world.resource_mut::<StableEntityIndex>().register(drop_id, e);
+        world
+            .resource_mut::<StableEntityIndex>()
+            .register(drop_id, e);
     }
 
     *world.resource_mut::<SimRng>() = rng;
@@ -3434,8 +3528,7 @@ fn apply_player_bow_shot(
     aim_dir: Option<[f32; 3]>,
     tick: u64,
 ) -> Result<(DemoEvent, ArrowProjectile), HyperDemoError> {
-    if combat.defense.stagger_remaining_ticks > 0
-        || combat.defense.guard_broken_remaining_ticks > 0
+    if combat.defense.stagger_remaining_ticks > 0 || combat.defense.guard_broken_remaining_ticks > 0
     {
         return Err(HyperDemoError::PlayerStaggered);
     }
@@ -3463,7 +3556,11 @@ fn apply_player_bow_shot(
     let dir = normalize3_or(aim_dir.unwrap_or(tf.facing), tf.facing);
     let proj = ArrowProjectile {
         id: proj_id,
-        position: [tf.position[0] + dir[0] * 0.6, 1.3, tf.position[2] + dir[2] * 0.6],
+        position: [
+            tf.position[0] + dir[0] * 0.6,
+            1.3,
+            tf.position[2] + dir[2] * 0.6,
+        ],
         velocity: [dir[0] * 42.0, dir[1] * 42.0, dir[2] * 42.0],
         attributes: combat.bow_spec.attributes,
         ttl_ticks: 180,
@@ -3603,7 +3700,8 @@ fn resolve_boss_strike_against_player(
     );
     let stam_delta = player_combat.defense.stamina - before_stam;
     if stam_delta != 0.0 {
-        let _ = player_meters.apply_delta(player_id, ids.meter_stamina, stam_delta, schema, outcomes);
+        let _ =
+            player_meters.apply_delta(player_id, ids.meter_stamina, stam_delta, schema, outcomes);
     }
     if hit.final_damage > 0.0 {
         let _ = player_meters.apply_delta(
@@ -3784,7 +3882,13 @@ fn harvest_spot_components(
     }
     inv.add(spot.yield_item, spot.yield_qty, item_catalog)?;
     combat.defense.stamina = (combat.defense.stamina - spot.stamina_cost).max(0.0);
-    let _ = meters.apply_delta(player_id, ids.meter_stamina, -spot.stamina_cost, schema, outcomes);
+    let _ = meters.apply_delta(
+        player_id,
+        ids.meter_stamina,
+        -spot.stamina_cost,
+        schema,
+        outcomes,
+    );
 
     spot.charges -= 1;
     if spot.charges == 0 {
@@ -3802,7 +3906,10 @@ fn harvest_spot_components(
     })
 }
 
-fn execute_gather_spot(world: &mut World, spot_id: StableSimId) -> Result<DemoEvent, HyperDemoError> {
+fn execute_gather_spot(
+    world: &mut World,
+    spot_id: StableSimId,
+) -> Result<DemoEvent, HyperDemoError> {
     let session_copy = *world.resource::<DemoSession>();
     let Some(player_id) = session_copy.player_id else {
         return Err(HyperDemoError::NoActivePlayer);
@@ -4202,7 +4309,11 @@ fn steer_with_dir(
     turn_rate: f32,
     dt: f32,
 ) {
-    let desired_vel = [desired_dir[0] * target_speed, 0.0, desired_dir[2] * target_speed];
+    let desired_vel = [
+        desired_dir[0] * target_speed,
+        0.0,
+        desired_dir[2] * target_speed,
+    ];
     let diff = sub3(desired_vel, deer.velocity);
     let diff_len = len3_xz(diff);
     let max_dv = accel * dt;
@@ -4307,7 +4418,8 @@ mod tests {
         assert_eq!(sim.selected_hero(), HeroKind::Quinn);
 
         // start_demo(HeroKind::Quinn) transitions CaveMenu -> Playing and spawns all demo actors.
-        sim.start_demo(HeroKind::Quinn).expect("start demo as Quinn");
+        sim.start_demo(HeroKind::Quinn)
+            .expect("start demo as Quinn");
         assert_eq!(sim.phase(), DemoPhase::Playing);
         assert_eq!(sim.selected_hero(), HeroKind::Quinn);
         assert!(sim.player_entity().is_some());
@@ -4359,14 +4471,18 @@ mod tests {
                 if deer.behavior == DeerBehavior::DrinkingAtPond {
                     saw_drinking = true;
                 }
-                if saw_drinking && deer.behavior == DeerBehavior::Grazing && deer.hydration >= 95.0 {
+                if saw_drinking && deer.behavior == DeerBehavior::Grazing && deer.hydration >= 95.0
+                {
                     saw_returned_grazing = true;
                 }
             }
         }
         assert!(saw_walking_to_pond, "thirsty deer should walk to pond");
         assert!(saw_drinking, "deer should drink at pond shoreline");
-        assert!(saw_returned_grazing, "deer should resume grazing after drinking");
+        assert!(
+            saw_returned_grazing,
+            "deer should resume grazing after drinking"
+        );
         assert!(sim.session().deer_observed_drinking);
 
         // Move near the west pond edge slowly (walk, not sprint) -> deer enters Alert.
@@ -4379,7 +4495,9 @@ mod tests {
             ..DemoInput::default()
         });
         assert!(
-            sim.deer_herd().iter().any(|d| d.behavior == DeerBehavior::Alert),
+            sim.deer_herd()
+                .iter()
+                .any(|d| d.behavior == DeerBehavior::Alert),
             "slow approach inside perception radius should make deer Alert"
         );
 
@@ -4427,7 +4545,13 @@ mod tests {
         sim.set_player_position([boss_pos[0] - 14.0, 0.0, boss_pos[2]])
             .unwrap();
         let bow_ev = sim.player_bow_shot(Some([1.0, 0.0, 0.0])).unwrap();
-        assert!(matches!(bow_ev, DemoEvent::BowShotFired { arrows_remaining: 5, .. }));
+        assert!(matches!(
+            bow_ev,
+            DemoEvent::BowShotFired {
+                arrows_remaining: 5,
+                ..
+            }
+        ));
         let boss_hp_before_bow = sim.boss().unwrap().health;
         let mut saw_chasing = false;
         let mut saw_windup = false;
@@ -4445,7 +4569,10 @@ mod tests {
             sim.boss().unwrap().health < boss_hp_before_bow,
             "bow arrow projectile must hit and damage boss"
         );
-        assert!(saw_chasing && saw_windup && saw_charge, "boss should transition Chasing -> Windup -> Charge");
+        assert!(
+            saw_chasing && saw_windup && saw_charge,
+            "boss should transition Chasing -> Windup -> Charge"
+        );
 
         // 3. Test dodge roll i-frames evading a boss windup attack.
         let mut dodged_attack = false;
@@ -4455,7 +4582,8 @@ mod tests {
                 sim.set_player_position([boss.position[0] - 2.5, 0.0, boss.position[2]])
                     .unwrap();
             }
-            let trigger_dodge = boss.state == MonsterState::Windup && boss.telegraph_ticks_remaining <= 3;
+            let trigger_dodge =
+                boss.state == MonsterState::Windup && boss.telegraph_ticks_remaining <= 3;
             let events = sim.step_with_input(DemoInput {
                 dodge_roll: trigger_dodge,
                 move_xz: [0.0, 1.0],
@@ -4469,7 +4597,10 @@ mod tests {
                 break;
             }
         }
-        assert!(dodged_attack, "dodge roll i-frames must evade incoming boss attack");
+        assert!(
+            dodged_attack,
+            "dodge roll i-frames must evade incoming boss attack"
+        );
 
         // Finish the dodge roll cleanly before setting up the timed parry test.
         while sim.player_combat().unwrap().dodge_ticks_remaining > 0 {
@@ -4505,7 +4636,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_parry, "timed guard must trigger PerfectParry with stagger bonus");
+        assert!(
+            saw_parry,
+            "timed guard must trigger PerfectParry with stagger bonus"
+        );
         assert_eq!(sim.boss().unwrap().state, MonsterState::Staggered);
 
         // 4b. Test light 3-hit melee strike combo while boss is staggered.
@@ -4514,20 +4648,40 @@ mod tests {
             let boss_p = sim.boss().unwrap().position;
             sim.set_player_position([boss_p[0] - 2.0, 0.0, boss_p[2]])
                 .unwrap();
-            let can_swing = sim.player_combat().unwrap().melee_state.cooldown_remaining_ticks == 0
-                && sim.player_combat().unwrap().melee_state.attack_elapsed_ticks.is_none();
+            let can_swing = sim
+                .player_combat()
+                .unwrap()
+                .melee_state
+                .cooldown_remaining_ticks
+                == 0
+                && sim
+                    .player_combat()
+                    .unwrap()
+                    .melee_state
+                    .attack_elapsed_ticks
+                    .is_none();
             let evs = sim.step_with_input(DemoInput {
                 aim_dir: Some([1.0, 0.0, 0.0]),
                 melee_strike: can_swing.then_some(MeleeStrikeKind::Light),
                 ..DemoInput::default()
             });
             for ev in evs {
-                if matches!(ev, DemoEvent::PlayerMeleeAttack { strike: MeleeStrikeKind::Light, hit_boss: true, .. }) {
+                if matches!(
+                    ev,
+                    DemoEvent::PlayerMeleeAttack {
+                        strike: MeleeStrikeKind::Light,
+                        hit_boss: true,
+                        ..
+                    }
+                ) {
                     light_hits += 1;
                 }
             }
         }
-        assert!(light_hits >= 2, "light combo strikes should connect on staggered boss");
+        assert!(
+            light_hits >= 2,
+            "light combo strikes should connect on staggered boss"
+        );
 
         // 5. Strike staggered boss until defeated, check Victory + boss trophy/material drop!
         let mut defeated = false;
@@ -4539,8 +4693,18 @@ mod tests {
             let boss_p = sim.boss().unwrap().position;
             sim.set_player_position([boss_p[0] - 2.0, 0.0, boss_p[2]])
                 .unwrap();
-            let can_swing = sim.player_combat().unwrap().melee_state.cooldown_remaining_ticks == 0
-                && sim.player_combat().unwrap().melee_state.attack_elapsed_ticks.is_none();
+            let can_swing = sim
+                .player_combat()
+                .unwrap()
+                .melee_state
+                .cooldown_remaining_ticks
+                == 0
+                && sim
+                    .player_combat()
+                    .unwrap()
+                    .melee_state
+                    .attack_elapsed_ticks
+                    .is_none();
             sim.step_with_input(DemoInput {
                 aim_dir: Some([1.0, 0.0, 0.0]),
                 melee_strike: can_swing.then_some(MeleeStrikeKind::Heavy),
@@ -4556,7 +4720,10 @@ mod tests {
         let boss_p = sim.boss().unwrap().position;
         sim.set_player_position(boss_p).unwrap();
         let collected = sim.collect_nearby_loot();
-        assert!(!collected.is_empty(), "boss defeat must drop collectible loot");
+        assert!(
+            !collected.is_empty(),
+            "boss defeat must drop collectible loot"
+        );
         let ids = sim.ids();
         let inv = sim.player_inventory().unwrap();
         assert_eq!(inv.count(ids.item_boss_trophy), 1);
@@ -4572,10 +4739,22 @@ mod tests {
 
         // Gather all 4 resources: Wood, Stone, Herbs, IronOre.
         let spots = sim.gather_spots();
-        let wood_spot = spots.iter().find(|s| s.kind == GatherResourceKind::Wood).unwrap();
-        let stone_spot = spots.iter().find(|s| s.kind == GatherResourceKind::Stone).unwrap();
-        let herb_spot = spots.iter().find(|s| s.kind == GatherResourceKind::Herbs).unwrap();
-        let ore_spot = spots.iter().find(|s| s.kind == GatherResourceKind::IronOre).unwrap();
+        let wood_spot = spots
+            .iter()
+            .find(|s| s.kind == GatherResourceKind::Wood)
+            .unwrap();
+        let stone_spot = spots
+            .iter()
+            .find(|s| s.kind == GatherResourceKind::Stone)
+            .unwrap();
+        let herb_spot = spots
+            .iter()
+            .find(|s| s.kind == GatherResourceKind::Herbs)
+            .unwrap();
+        let ore_spot = spots
+            .iter()
+            .find(|s| s.kind == GatherResourceKind::IronOre)
+            .unwrap();
 
         // Gather Wood (4 units across 2 harvests)
         sim.set_player_position(wood_spot.position).unwrap();
@@ -4609,7 +4788,12 @@ mod tests {
         sim.craft_personal(ids.recipe_healing_tonic, 1).unwrap();
         sim.craft_personal(ids.recipe_arrows, 1).unwrap();
         sim.step_n(60);
-        assert_eq!(sim.player_inventory().unwrap().count(ids.item_healing_tonic), 1);
+        assert_eq!(
+            sim.player_inventory()
+                .unwrap()
+                .count(ids.item_healing_tonic),
+            1
+        );
         assert_eq!(sim.player_inventory().unwrap().count(ids.item_arrows), 12);
 
         // Also craft Campfire personally (requires 3 wood + 2 stone; we currently have 3 wood + 3 stone).
@@ -4632,13 +4816,26 @@ mod tests {
         sim.craft_at_station(bench.id, ids.recipe_iron_blade, 1)
             .unwrap();
         sim.step_n(65);
-        assert_eq!(sim.player_inventory().unwrap().count(ids.item_iron_blade), 1);
+        assert_eq!(
+            sim.player_inventory().unwrap().count(ids.item_iron_blade),
+            1
+        );
 
         // Equip Iron Blade and verify melee damage boost via ECS equipment sync.
-        let dmg_before = sim.player_combat().unwrap().melee_spec.attributes.base_damage;
+        let dmg_before = sim
+            .player_combat()
+            .unwrap()
+            .melee_spec
+            .attributes
+            .base_damage;
         sim.equip_item(EquipSlot::MainHand, ids.item_iron_blade)
             .unwrap();
-        let dmg_after = sim.player_combat().unwrap().melee_spec.attributes.base_damage;
+        let dmg_after = sim
+            .player_combat()
+            .unwrap()
+            .melee_spec
+            .attributes
+            .base_damage;
         assert!(
             dmg_after >= dmg_before + 20.0,
             "iron blade must boost melee damage ({dmg_before} -> {dmg_after})"
@@ -4683,7 +4880,10 @@ mod tests {
             let start = Instant::now();
             for t in 0..ticks {
                 let input = DemoInput {
-                    move_xz: [((t % 360) as f32 * 0.01745).cos(), ((t % 360) as f32 * 0.01745).sin()],
+                    move_xz: [
+                        ((t % 360) as f32 * 0.01745).cos(),
+                        ((t % 360) as f32 * 0.01745).sin(),
+                    ],
                     sprint: t % 240 < 60,
                     guard_held: t % 100 > 82,
                     dodge_roll: t % 300 == 10,
@@ -4703,9 +4903,14 @@ mod tests {
 
         let (digest_a, tps_a) = run_scenario();
         let (digest_b, tps_b) = run_scenario();
-        assert_eq!(digest_a, digest_b, "10,000-tick simulation must be bit-exact deterministic");
+        assert_eq!(
+            digest_a, digest_b,
+            "10,000-tick simulation must be bit-exact deterministic"
+        );
         assert_ne!(digest_a, 0);
-        println!("hyper_demo 10,000-tick benchmark: run_a={tps_a} ticks/s, run_b={tps_b} ticks/s, digest=0x{digest_a:016x}");
+        println!(
+            "hyper_demo 10,000-tick benchmark: run_a={tps_a} ticks/s, run_b={tps_b} ticks/s, digest=0x{digest_a:016x}"
+        );
         assert!(
             tps_a >= 10_000 && tps_b >= 10_000,
             "expected >= 10,000 ticks/sec headless throughput, got {tps_a} and {tps_b}"
@@ -4763,7 +4968,10 @@ mod tests {
                 break;
             }
         }
-        assert!(respawned, "depleted gather spot must respawn after cooldown");
+        assert!(
+            respawned,
+            "depleted gather spot must respawn after cooldown"
+        );
         let after_respawn = sim
             .gather_spots()
             .into_iter()
@@ -4800,7 +5008,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_blocked, "holding guard > parry window must produce DefenseOutcome::Blocked");
+        assert!(
+            saw_blocked,
+            "holding guard > parry window must produce DefenseOutcome::Blocked"
+        );
 
         // 4. Exhaust arrows and confirm OutOfArrows error.
         for _ in 0..6 {

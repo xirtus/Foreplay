@@ -29,7 +29,18 @@ pub struct Env {
 
 impl Default for Env {
     fn default() -> Self {
-        Self { hour: 10.0, season: 0.28, rain: 0.0, snow_weather: false, wetness: 0.0, snow_pack: 0.0, wind_dir: 0.6, wind: 1.0, time: 0.0, latitude: 49.0 }
+        Self {
+            hour: 10.0,
+            season: 0.28,
+            rain: 0.0,
+            snow_weather: false,
+            wetness: 0.0,
+            snow_pack: 0.0,
+            wind_dir: 0.6,
+            wind: 1.0,
+            time: 0.0,
+            latitude: 49.0,
+        }
     }
 }
 
@@ -76,7 +87,11 @@ impl Env {
     #[must_use]
     pub fn leaf_share(ph: f32) -> f32 {
         let ph = ph.rem_euclid(1.0);
-        let bud = if ph > 0.97 { smooth(0.97, 1.08, ph) } else { smooth(-0.03, 0.08, ph) };
+        let bud = if ph > 0.97 {
+            smooth(0.97, 1.08, ph)
+        } else {
+            smooth(-0.03, 0.08, ph)
+        };
         bud * (1.0 - smooth(0.55, 0.70, ph))
     }
 
@@ -109,7 +124,9 @@ impl Env {
         let az = (-ha.sin()).atan2(decl.tan() * lat.cos() - lat.sin() * ha.cos());
         let mut sun = Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos()).normalize();
         let cold = self.cold();
-        let cloud = (self.rain * 1.1 + if self.snow_weather { 0.5 } else { 0.0 }).clamp(0.0, 1.0).max(0.15);
+        let cloud = (self.rain * 1.1 + if self.snow_weather { 0.5 } else { 0.0 })
+            .clamp(0.0, 1.0)
+            .max(0.15);
         let day = smooth(-0.08, 0.12, sun.y);
         let mut sun_i = 3.4 * smooth(-0.04, 0.10, sun.y) * (1.0 - cloud * 0.82);
         let warm = smooth(0.0, 0.35, sun.y);
@@ -123,7 +140,8 @@ impl Env {
         let clear_zenith = Vec3::new(0.10, 0.24, 0.62);
         let grey = Vec3::new(0.32, 0.35, 0.40);
         let mut sky = clear_zenith.lerp(grey, cloud) * (0.25 + 0.75 * day);
-        let mut horizon = Vec3::new(0.62, 0.72, 0.85).lerp(Vec3::new(0.55, 0.58, 0.62), cloud) * (0.2 + 0.8 * day);
+        let mut horizon = Vec3::new(0.62, 0.72, 0.85).lerp(Vec3::new(0.55, 0.58, 0.62), cloud)
+            * (0.2 + 0.8 * day);
         let dusk = smooth(0.25, 0.0, sun.y.abs()) * day * (1.0 - cloud);
         horizon = horizon.lerp(Vec3::new(0.95, 0.55, 0.30), dusk * 0.6);
         let night = 1.0 - smooth(-0.15, 0.05, sun.y);
@@ -132,18 +150,39 @@ impl Env {
         if cold {
             horizon = horizon.lerp(Vec3::new(0.70, 0.74, 0.80) * (0.2 + 0.8 * day), 0.3);
         }
-        let mist = smooth(0.25, 0.0, sun.y) * 0.4 + if (self.hour - 7.0).abs() < 2.0 { 0.6 } else { 0.0 };
-        let fog_density = 0.00018 + self.rain * 0.0011 + mist * 0.00035 + if self.snow_weather { 0.0008 } else { 0.0 };
+        let mist = smooth(0.25, 0.0, sun.y) * 0.4
+            + if (self.hour - 7.0).abs() < 2.0 {
+                0.6
+            } else {
+                0.0
+            };
+        let fog_density = 0.00018
+            + self.rain * 0.0011
+            + mist * 0.00035
+            + if self.snow_weather { 0.0008 } else { 0.0 };
         let leaf = Self::leaf_share(ph);
-        let autumn = if ph > 0.3 && ph < 0.75 { smooth(0.40, 0.60, ph) } else { 0.0 };
+        let autumn = if ph > 0.3 && ph < 0.75 {
+            smooth(0.40, 0.60, ph)
+        } else {
+            0.0
+        };
         let snow_season = smooth(0.74, 0.80, ph) * (1.0 - smooth(0.93, 0.99, ph));
         let snow = snow_season.max(self.snow_pack);
-        let litter = if ph > 0.5 { smooth(0.54, 0.68, ph) * (1.0 - smooth(0.85, 1.0, ph) * 0.4) } else { (1.0 - smooth(0.0, 0.2, ph)) * 0.5 };
+        let litter = if ph > 0.5 {
+            smooth(0.54, 0.68, ph) * (1.0 - smooth(0.85, 1.0, ph) * 0.4)
+        } else {
+            (1.0 - smooth(0.0, 0.2, ph)) * 0.5
+        };
         let leaf_fall = smooth(0.52, 0.58, ph) * (1.0 - smooth(0.66, 0.71, ph));
         let gust = 1.0 + 0.4 * (self.time * 0.11).sin() * (self.time * 0.037).sin();
-        let wind_s = self.wind * gust * (1.0 + self.rain * 1.8 + if self.snow_weather { 0.6 } else { 0.0 });
+        let wind_s =
+            self.wind * gust * (1.0 + self.rain * 1.8 + if self.snow_weather { 0.6 } else { 0.0 });
         let rainfall = if cold { 0.0 } else { self.rain };
-        let snowfall = if cold { self.rain.max(if self.snow_weather { 0.6 } else { 0.0 }) } else { 0.0 };
+        let snowfall = if cold {
+            self.rain.max(if self.snow_weather { 0.6 } else { 0.0 })
+        } else {
+            0.0
+        };
         let puddles = smooth(0.3, 0.9, self.wetness);
         let exposure = 0.75 / (0.25 + 0.75 * sun_i / 3.4).max(0.12).powf(0.6);
         Light {

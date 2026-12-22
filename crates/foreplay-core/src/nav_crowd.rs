@@ -207,7 +207,11 @@ impl<'a> NavMapQuery<'a> {
         self.links.clear();
     }
 
-    fn closest_matching_polygon(&self, point: Vec3, agent_layers: NavigationLayers) -> Option<usize> {
+    fn closest_matching_polygon(
+        &self,
+        point: Vec3,
+        agent_layers: NavigationLayers,
+    ) -> Option<usize> {
         let p_arr = [point.x, point.y, point.z];
         if let Some(exact) = self.mesh.find_closest_polygon(p_arr)
             && self
@@ -282,10 +286,7 @@ impl<'a> NavMapQuery<'a> {
     }
 
     fn push_walkable_segment(&self, out: &mut Vec<NavWaypoint>, a: Vec3, b: Vec3) {
-        if let Some(pts) = self
-            .query
-            .find_path([a.x, a.y, a.z], [b.x, b.y, b.z])
-        {
+        if let Some(pts) = self.query.find_path([a.x, a.y, a.z], [b.x, b.y, b.z]) {
             for p in pts {
                 push_walkable_point_dedup(out, Vec3::from(p));
             }
@@ -300,7 +301,8 @@ impl<'a> NavMapQuery<'a> {
 
 #[inline]
 fn push_walkable_point_dedup(out: &mut Vec<NavWaypoint>, pt: Vec3) {
-    if !matches!(out.last(), Some(NavWaypoint::Walkable(prev)) if prev.distance_squared(pt) < 1e-6) {
+    if !matches!(out.last(), Some(NavWaypoint::Walkable(prev)) if prev.distance_squared(pt) < 1e-6)
+    {
         out.push(NavWaypoint::Walkable(pt));
     }
 }
@@ -356,8 +358,7 @@ impl<'a> NavMapQuery<'a> {
             else {
                 continue;
             };
-            let Some(p_end) = self.closest_matching_polygon(link.end_position, agent_layers)
-            else {
+            let Some(p_end) = self.closest_matching_polygon(link.end_position, agent_layers) else {
                 continue;
             };
             if poly_min_dist_sq(self.mesh, p_start, link.start_position) > snap_sq * 9.0
@@ -365,8 +366,8 @@ impl<'a> NavMapQuery<'a> {
             {
                 continue;
             }
-            let cost =
-                link.enter_cost + link.start_position.distance(link.end_position) * link.travel_cost;
+            let cost = link.enter_cost
+                + link.start_position.distance(link.end_position) * link.travel_cost;
             adj_links[p_start].push((p_end, li, true, cost));
             if link.bidirectional {
                 adj_links[p_end].push((p_start, li, false, cost));
@@ -682,11 +683,15 @@ impl CrowdSoaScratch {
             let prio = sanitize_pos_f32(agent.avoidance_priority, 0.5).clamp(0.01, 0.99);
 
             self.ids.push(agent.id);
-            self.pos_xz.push(Vec2::new(agent.position.x, agent.position.z));
+            self.pos_xz
+                .push(Vec2::new(agent.position.x, agent.position.z));
             self.pos_y.push(agent.position.y);
-            self.vel_xz.push(Vec2::new(agent.velocity.x, agent.velocity.z));
-            self.pref_vel_xz
-                .push(Vec2::new(agent.preferred_velocity.x, agent.preferred_velocity.z));
+            self.vel_xz
+                .push(Vec2::new(agent.velocity.x, agent.velocity.z));
+            self.pref_vel_xz.push(Vec2::new(
+                agent.preferred_velocity.x,
+                agent.preferred_velocity.z,
+            ));
             self.pref_vel_y.push(agent.preferred_velocity.y);
             self.radius.push(agent.radius);
             self.height.push(agent.height);
@@ -1469,7 +1474,11 @@ mod tests {
 
         for i in 0..count {
             let angle = (i as f32 / count as f32) * TAU;
-            let pos = Vec3::new(circle_radius * angle.cos(), 0.0, circle_radius * angle.sin());
+            let pos = Vec3::new(
+                circle_radius * angle.cos(),
+                0.0,
+                circle_radius * angle.sin(),
+            );
             let goal = Vec3::new(-pos.x, 0.0, -pos.z);
             let mut agent = CrowdAgent::new(i as u64, pos, 0.30, 2.5);
             agent.neighbor_dist = 10.0;
@@ -1585,8 +1594,9 @@ mod tests {
             crowd.step(dt);
             let obst_vel = crowd.obstacles[0].velocity;
             crowd.obstacles[0].position += obst_vel * dt;
-            let d = Vec2::new(crowd.agents[0].position.x, crowd.agents[0].position.z)
-                .distance(Vec2::new(crowd.obstacles[0].position.x, crowd.obstacles[0].position.z));
+            let d = Vec2::new(crowd.agents[0].position.x, crowd.agents[0].position.z).distance(
+                Vec2::new(crowd.obstacles[0].position.x, crowd.obstacles[0].position.z),
+            );
             min_clearance = min_clearance.min(d - (0.4 + 0.8));
         }
 
@@ -1680,8 +1690,16 @@ mod tests {
         crowd.step(0.05);
 
         for agent in &crowd.agents {
-            assert!(agent.position.is_finite(), "position must stay finite: {:?}", agent.position);
-            assert!(agent.velocity.is_finite(), "velocity must stay finite: {:?}", agent.velocity);
+            assert!(
+                agent.position.is_finite(),
+                "position must stay finite: {:?}",
+                agent.position
+            );
+            assert!(
+                agent.velocity.is_finite(),
+                "velocity must stay finite: {:?}",
+                agent.velocity
+            );
             assert!(
                 agent.preferred_velocity.is_finite(),
                 "preferred_velocity must stay finite"

@@ -4,8 +4,8 @@
 
 use crate::waves::{SeaState, SurfSet};
 use crate::{
-    surface_cell_coord, CausalSurfaceEvaluation, ContactPatch, FieldState, Surface,
-    SurfaceResponse, WaterSample, WorldQuery,
+    CausalSurfaceEvaluation, ContactPatch, FieldState, Surface, SurfaceResponse, WaterSample,
+    WorldQuery, surface_cell_coord,
 };
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::causal_field::{ResponsePalette, WorldField};
@@ -63,7 +63,17 @@ impl TestWorld {
 
     #[must_use]
     pub fn with_ground(ground: fn(f32, f32) -> f32) -> Self {
-        Self { ground, boxes: Vec::new(), decks: Vec::new(), pools: Vec::new(), sea: false, swell: None, surf: None, surface: Surface::Asphalt, field: None }
+        Self {
+            ground,
+            boxes: Vec::new(),
+            decks: Vec::new(),
+            pools: Vec::new(),
+            sea: false,
+            swell: None,
+            surf: None,
+            surface: Surface::Asphalt,
+            field: None,
+        }
     }
 
     fn box_push(b: &SolidBox, p: Vec3, r: f32, h: f32) -> Vec2 {
@@ -128,7 +138,11 @@ impl WorldQuery for TestWorld {
     }
     fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
         let Some(f) = self.field else {
-            return SurfaceResponse::from_legacy(self.surface, self.water_at(patch.center, t), patch);
+            return SurfaceResponse::from_legacy(
+                self.surface,
+                self.water_at(patch.center, t),
+                patch,
+            );
         };
         let mut st = f(patch.center.x, patch.center.z);
         if let Some(w) = self.water_at(patch.center, t)
@@ -146,12 +160,22 @@ impl WorldQuery for TestWorld {
     fn ground_below(&self, p: Vec3) -> f32 {
         let mut g = (self.ground)(p.x, p.z);
         for b in &self.boxes {
-            if p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z && p.y + 0.05 >= b.max.y {
+            if p.x >= b.min.x
+                && p.x <= b.max.x
+                && p.z >= b.min.z
+                && p.z <= b.max.z
+                && p.y + 0.05 >= b.max.y
+            {
                 g = g.max(b.max.y);
             }
         }
         for d in &self.decks {
-            if p.x >= d.min.x && p.x <= d.max.x && p.z >= d.min.y && p.z <= d.max.y && p.y + 0.05 >= d.y {
+            if p.x >= d.min.x
+                && p.x <= d.max.x
+                && p.z >= d.min.y
+                && p.z <= d.max.y
+                && p.y + 0.05 >= d.y
+            {
                 g = g.max(d.y);
             }
         }
@@ -160,8 +184,18 @@ impl WorldQuery for TestWorld {
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         let g = (self.ground)(p.x, p.z);
         for pl in &self.pools {
-            if p.x >= pl.min.x && p.x <= pl.max.x && p.z >= pl.min.y && p.z <= pl.max.y && g < pl.level {
-                return Some(WaterSample { height: pl.level, normal: Vec3::Y, flow: pl.flow, breaking: 0.0 });
+            if p.x >= pl.min.x
+                && p.x <= pl.max.x
+                && p.z >= pl.min.y
+                && p.z <= pl.max.y
+                && g < pl.level
+            {
+                return Some(WaterSample {
+                    height: pl.level,
+                    normal: Vec3::Y,
+                    flow: pl.flow,
+                    breaking: 0.0,
+                });
             }
         }
         if self.sea && g < 0.0 {
@@ -174,7 +208,12 @@ impl WorldQuery for TestWorld {
                 s = s.add(sf.sample(p.x, p.z, t, depth));
             }
             let normal = Vec3::new(-s.grad.x, 1.0, -s.grad.y).normalize();
-            return Some(WaterSample { height: s.height, normal, flow: s.flow, breaking: s.breaking });
+            return Some(WaterSample {
+                height: s.height,
+                normal,
+                flow: s.flow,
+                breaking: s.breaking,
+            });
         }
         None
     }
@@ -229,7 +268,11 @@ impl WorldQuery for CausalFieldWorld {
     fn water_at(&self, p: Vec3, t: f32) -> Option<WaterSample> {
         self.base.water_at(p, t)
     }
-    fn causal_surface_response(&self, patch: &ContactPatch, t: f32) -> Option<CausalSurfaceEvaluation> {
+    fn causal_surface_response(
+        &self,
+        patch: &ContactPatch,
+        t: f32,
+    ) -> Option<CausalSurfaceEvaluation> {
         let coord = surface_cell_coord(&self.field, patch.center);
         let mut cell = *self.field.get_cell(coord)?;
         if let Some(w) = self.water_at(patch.center, t)
@@ -240,7 +283,11 @@ impl WorldQuery for CausalFieldWorld {
             cell.set_flow_xz(w.flow.x, w.flow.y);
             cell.set_moisture(1.0);
         }
-        Some(SurfaceResponse::evaluate_from_causal_cell(&cell, &self.palette, patch))
+        Some(SurfaceResponse::evaluate_from_causal_cell(
+            &cell,
+            &self.palette,
+            patch,
+        ))
     }
     fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
         self.causal_surface_response(patch, t)

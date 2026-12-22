@@ -12,8 +12,8 @@
 //!   zero-NaN brickwall [`AudioNodeKind::MasterLimiter`].
 
 use crate::physical_metasound::{
-    AcousticOcclusionFilter, AcousticOcclusionState, ModalModeSpec, ModalResonatorBank,
-    SurfaceMaterialModalPreset, MODAL_MODE_COUNT,
+    AcousticOcclusionFilter, AcousticOcclusionState, MODAL_MODE_COUNT, ModalModeSpec,
+    ModalResonatorBank, SurfaceMaterialModalPreset,
 };
 use crate::spatial3d::AudioListener3D;
 use bevy_math::Vec3;
@@ -39,11 +39,7 @@ const DOPPLER_DELAY_MASK: usize = DOPPLER_DELAY_CAPACITY - 1;
 /// Sanitize a floating-point value, mapping `NaN` / `±Inf` to `fallback`.
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
-    if val.is_finite() {
-        val
-    } else {
-        fallback
-    }
+    if val.is_finite() { val } else { fallback }
 }
 
 /// Deterministic XorShift64 PRNG for zero-allocation, bit-exact continuous scrape excitation.
@@ -211,34 +207,130 @@ impl AudioMaterialSurface {
             Self::Steel => SurfaceMaterialModalPreset::TemperedSteel.modes(),
             Self::Glass => SurfaceMaterialModalPreset::ShatteredGlass.modes(),
             Self::WaterSplash => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 18.0, amplitude: 0.46 },
-                ModalModeSpec { freq_ratio: 1.38, quality_factor: 16.0, amplitude: 0.38 },
-                ModalModeSpec { freq_ratio: 1.94, quality_factor: 14.0, amplitude: 0.30 },
-                ModalModeSpec { freq_ratio: 2.62, quality_factor: 12.0, amplitude: 0.22 },
-                ModalModeSpec { freq_ratio: 3.45, quality_factor: 10.5, amplitude: 0.16 },
-                ModalModeSpec { freq_ratio: 4.30, quality_factor: 9.0, amplitude: 0.11 },
-                ModalModeSpec { freq_ratio: 5.55, quality_factor: 7.5, amplitude: 0.08 },
-                ModalModeSpec { freq_ratio: 7.10, quality_factor: 6.5, amplitude: 0.05 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 18.0,
+                    amplitude: 0.46,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.38,
+                    quality_factor: 16.0,
+                    amplitude: 0.38,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.94,
+                    quality_factor: 14.0,
+                    amplitude: 0.30,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.62,
+                    quality_factor: 12.0,
+                    amplitude: 0.22,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.45,
+                    quality_factor: 10.5,
+                    amplitude: 0.16,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.30,
+                    quality_factor: 9.0,
+                    amplitude: 0.11,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.55,
+                    quality_factor: 7.5,
+                    amplitude: 0.08,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.10,
+                    quality_factor: 6.5,
+                    amplitude: 0.05,
+                },
             ],
             Self::WetAsphalt => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 7.0, amplitude: 0.50 },
-                ModalModeSpec { freq_ratio: 1.48, quality_factor: 6.2, amplitude: 0.35 },
-                ModalModeSpec { freq_ratio: 2.12, quality_factor: 5.6, amplitude: 0.24 },
-                ModalModeSpec { freq_ratio: 2.95, quality_factor: 5.0, amplitude: 0.17 },
-                ModalModeSpec { freq_ratio: 4.05, quality_factor: 4.5, amplitude: 0.12 },
-                ModalModeSpec { freq_ratio: 5.35, quality_factor: 4.0, amplitude: 0.08 },
-                ModalModeSpec { freq_ratio: 7.20, quality_factor: 3.6, amplitude: 0.05 },
-                ModalModeSpec { freq_ratio: 9.40, quality_factor: 3.2, amplitude: 0.03 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 7.0,
+                    amplitude: 0.50,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.48,
+                    quality_factor: 6.2,
+                    amplitude: 0.35,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.12,
+                    quality_factor: 5.6,
+                    amplitude: 0.24,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.95,
+                    quality_factor: 5.0,
+                    amplitude: 0.17,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.05,
+                    quality_factor: 4.5,
+                    amplitude: 0.12,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.35,
+                    quality_factor: 4.0,
+                    amplitude: 0.08,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.20,
+                    quality_factor: 3.6,
+                    amplitude: 0.05,
+                },
+                ModalModeSpec {
+                    freq_ratio: 9.40,
+                    quality_factor: 3.2,
+                    amplitude: 0.03,
+                },
             ],
             Self::Foliage => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 4.5, amplitude: 0.44 },
-                ModalModeSpec { freq_ratio: 1.63, quality_factor: 4.0, amplitude: 0.36 },
-                ModalModeSpec { freq_ratio: 2.48, quality_factor: 3.6, amplitude: 0.28 },
-                ModalModeSpec { freq_ratio: 3.71, quality_factor: 3.3, amplitude: 0.22 },
-                ModalModeSpec { freq_ratio: 5.15, quality_factor: 3.0, amplitude: 0.16 },
-                ModalModeSpec { freq_ratio: 6.80, quality_factor: 2.8, amplitude: 0.12 },
-                ModalModeSpec { freq_ratio: 8.95, quality_factor: 2.5, amplitude: 0.08 },
-                ModalModeSpec { freq_ratio: 11.40, quality_factor: 2.2, amplitude: 0.05 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 4.5,
+                    amplitude: 0.44,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.63,
+                    quality_factor: 4.0,
+                    amplitude: 0.36,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.48,
+                    quality_factor: 3.6,
+                    amplitude: 0.28,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.71,
+                    quality_factor: 3.3,
+                    amplitude: 0.22,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.15,
+                    quality_factor: 3.0,
+                    amplitude: 0.16,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.80,
+                    quality_factor: 2.8,
+                    amplitude: 0.12,
+                },
+                ModalModeSpec {
+                    freq_ratio: 8.95,
+                    quality_factor: 2.5,
+                    amplitude: 0.08,
+                },
+                ModalModeSpec {
+                    freq_ratio: 11.40,
+                    quality_factor: 2.2,
+                    amplitude: 0.05,
+                },
             ],
         }
     }
@@ -299,34 +391,130 @@ impl AudioMaterialSurface {
     pub fn modal_modes_for_card(self, card_id: u16) -> [ModalModeSpec; MODAL_MODE_COUNT] {
         match ResponseCardId::from_u16(card_id) {
             Some(ResponseCardId::PowderSnow) => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 11.0, amplitude: 0.44 },
-                ModalModeSpec { freq_ratio: 1.54, quality_factor: 9.8, amplitude: 0.36 },
-                ModalModeSpec { freq_ratio: 2.32, quality_factor: 8.6, amplitude: 0.28 },
-                ModalModeSpec { freq_ratio: 3.38, quality_factor: 7.4, amplitude: 0.22 },
-                ModalModeSpec { freq_ratio: 4.75, quality_factor: 6.4, amplitude: 0.16 },
-                ModalModeSpec { freq_ratio: 6.40, quality_factor: 5.5, amplitude: 0.12 },
-                ModalModeSpec { freq_ratio: 8.30, quality_factor: 4.8, amplitude: 0.08 },
-                ModalModeSpec { freq_ratio: 10.60, quality_factor: 4.2, amplitude: 0.05 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 11.0,
+                    amplitude: 0.44,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.54,
+                    quality_factor: 9.8,
+                    amplitude: 0.36,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.32,
+                    quality_factor: 8.6,
+                    amplitude: 0.28,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.38,
+                    quality_factor: 7.4,
+                    amplitude: 0.22,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.75,
+                    quality_factor: 6.4,
+                    amplitude: 0.16,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.40,
+                    quality_factor: 5.5,
+                    amplitude: 0.12,
+                },
+                ModalModeSpec {
+                    freq_ratio: 8.30,
+                    quality_factor: 4.8,
+                    amplitude: 0.08,
+                },
+                ModalModeSpec {
+                    freq_ratio: 10.60,
+                    quality_factor: 4.2,
+                    amplitude: 0.05,
+                },
             ],
             Some(ResponseCardId::WetSlush) | Some(ResponseCardId::MuddyLoam) => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 8.5, amplitude: 0.50 },
-                ModalModeSpec { freq_ratio: 1.44, quality_factor: 7.2, amplitude: 0.34 },
-                ModalModeSpec { freq_ratio: 2.08, quality_factor: 6.2, amplitude: 0.24 },
-                ModalModeSpec { freq_ratio: 2.90, quality_factor: 5.4, amplitude: 0.17 },
-                ModalModeSpec { freq_ratio: 3.92, quality_factor: 4.6, amplitude: 0.11 },
-                ModalModeSpec { freq_ratio: 5.20, quality_factor: 4.0, amplitude: 0.07 },
-                ModalModeSpec { freq_ratio: 6.80, quality_factor: 3.5, amplitude: 0.04 },
-                ModalModeSpec { freq_ratio: 8.70, quality_factor: 3.0, amplitude: 0.02 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 8.5,
+                    amplitude: 0.50,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.44,
+                    quality_factor: 7.2,
+                    amplitude: 0.34,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.08,
+                    quality_factor: 6.2,
+                    amplitude: 0.24,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.90,
+                    quality_factor: 5.4,
+                    amplitude: 0.17,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.92,
+                    quality_factor: 4.6,
+                    amplitude: 0.11,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.20,
+                    quality_factor: 4.0,
+                    amplitude: 0.07,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.80,
+                    quality_factor: 3.5,
+                    amplitude: 0.04,
+                },
+                ModalModeSpec {
+                    freq_ratio: 8.70,
+                    quality_factor: 3.0,
+                    amplitude: 0.02,
+                },
             ],
             Some(ResponseCardId::CharredWood) => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 22.0, amplitude: 0.44 },
-                ModalModeSpec { freq_ratio: 1.78, quality_factor: 19.0, amplitude: 0.36 },
-                ModalModeSpec { freq_ratio: 2.84, quality_factor: 16.0, amplitude: 0.28 },
-                ModalModeSpec { freq_ratio: 4.12, quality_factor: 13.5, amplitude: 0.21 },
-                ModalModeSpec { freq_ratio: 5.65, quality_factor: 11.5, amplitude: 0.15 },
-                ModalModeSpec { freq_ratio: 7.35, quality_factor: 9.8, amplitude: 0.10 },
-                ModalModeSpec { freq_ratio: 9.10, quality_factor: 8.4, amplitude: 0.07 },
-                ModalModeSpec { freq_ratio: 11.20, quality_factor: 7.2, amplitude: 0.04 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 22.0,
+                    amplitude: 0.44,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.78,
+                    quality_factor: 19.0,
+                    amplitude: 0.36,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.84,
+                    quality_factor: 16.0,
+                    amplitude: 0.28,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.12,
+                    quality_factor: 13.5,
+                    amplitude: 0.21,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.65,
+                    quality_factor: 11.5,
+                    amplitude: 0.15,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.35,
+                    quality_factor: 9.8,
+                    amplitude: 0.10,
+                },
+                ModalModeSpec {
+                    freq_ratio: 9.10,
+                    quality_factor: 8.4,
+                    amplitude: 0.07,
+                },
+                ModalModeSpec {
+                    freq_ratio: 11.20,
+                    quality_factor: 7.2,
+                    amplitude: 0.04,
+                },
             ],
             _ => self.modal_modes(),
         }
@@ -341,8 +529,9 @@ impl AudioMaterialSurface {
         card: &ResponseCard,
         env: &ResponseEnv,
     ) -> CausalModalSurfaceParams {
-        let reference_f0_hz =
-            (self.base_frequency_hz() * (0.65 + 0.35 * card.gpu.acoustic_modal[0])).clamp(35.0, 2400.0);
+        let reference_f0_hz = (self.base_frequency_hz()
+            * (0.65 + 0.35 * card.gpu.acoustic_modal[0]))
+            .clamp(35.0, 2400.0);
         build_causal_modal_params(self, reference_f0_hz, cell, card, env)
     }
 
@@ -422,12 +611,11 @@ fn build_causal_modal_params(
 
     let shifted_f0_hz = reference_f0_hz * (0.75 + 0.55 * comp) * (1.0 + 0.35 * frost);
     let crunch_grain_rate = card.gpu.acoustic_modal[3].max(0.0);
-    let hardness =
-        (surface.hardness() * (0.65 + 0.35 * comp + 0.25 * frost) * (1.0 - 0.55 * liq)
-            + 0.20 * char_f)
-            .clamp(0.05, 1.0);
-    let roughness = (surface.contact_roll_roughness() * (0.55 + 0.65 * loose) + 0.25 * char_f)
+    let hardness = (surface.hardness() * (0.65 + 0.35 * comp + 0.25 * frost) * (1.0 - 0.55 * liq)
+        + 0.20 * char_f)
         .clamp(0.05, 1.0);
+    let roughness =
+        (surface.contact_roll_roughness() * (0.55 + 0.65 * loose) + 0.25 * char_f).clamp(0.05, 1.0);
 
     CausalModalSurfaceParams {
         surface,
@@ -518,7 +706,10 @@ impl ModalImpactVoiceState {
     fn new(sample_rate: f32) -> Self {
         Self {
             bank_a: ModalResonatorBank::new(sample_rate, AudioMaterialSurface::Wood.modal_preset()),
-            bank_b: ModalResonatorBank::new(sample_rate, AudioMaterialSurface::Stone.modal_preset()),
+            bank_b: ModalResonatorBank::new(
+                sample_rate,
+                AudioMaterialSurface::Stone.modal_preset(),
+            ),
             surface_a: AudioMaterialSurface::Wood,
             surface_b: AudioMaterialSurface::Stone,
         }
@@ -548,8 +739,10 @@ impl ModalImpactVoiceState {
             self.bank_b.set_preset(preset_b);
         }
 
-        let scale_a = sanitize_f32(size_scale_a, 1.0).clamp(0.2, 5.0) * surface_a.preset_size_scale();
-        let scale_b = sanitize_f32(size_scale_b, 1.0).clamp(0.2, 5.0) * surface_b.preset_size_scale();
+        let scale_a =
+            sanitize_f32(size_scale_a, 1.0).clamp(0.2, 5.0) * surface_a.preset_size_scale();
+        let scale_b =
+            sanitize_f32(size_scale_b, 1.0).clamp(0.2, 5.0) * surface_b.preset_size_scale();
 
         self.bank_a.trigger_impact(vel, scale_a);
         self.bank_b.trigger_impact(vel * 0.65, scale_b);
@@ -731,7 +924,10 @@ impl ContinuousScrapeState {
             grain_phase: 0.0,
             mode_lo: BandpassMode::default(),
             mode_hi: BandpassMode::default(),
-            causal_bank: ModalResonatorBank::new(sample_rate, SurfaceMaterialModalPreset::HollowWood),
+            causal_bank: ModalResonatorBank::new(
+                sample_rate,
+                SurfaceMaterialModalPreset::HollowWood,
+            ),
             causal_mode: false,
             causal_params: None,
             rng: DeterministicRng::new(0x5343_5241_5045_5F31),
@@ -790,7 +986,8 @@ impl ContinuousScrapeState {
         );
 
         let frost = ((-params.temperature_c) / 15.0).clamp(0.0, 1.0);
-        let f_lo = params.reference_f0_hz * (0.75 + 0.55 * params.compaction) * (1.0 + 0.35 * frost);
+        let f_lo =
+            params.reference_f0_hz * (0.75 + 0.55 * params.compaction) * (1.0 + 0.35 * frost);
         let f_hi = f_lo * specs[2].freq_ratio;
         let q_scale = 1.0 / (1.0 + 2.8 * params.liquid_fraction);
         let q_lo = (specs[0].quality_factor * 0.25 * q_scale).clamp(1.2, 18.0);
@@ -849,7 +1046,9 @@ impl ContinuousScrapeState {
                     let formant_hi = self.mode_hi.process(exc);
                     let slush_sheen = (0.55 * formant_lo + 0.45 * formant_hi)
                         * (0.15 + 0.35 * params.liquid_fraction);
-                    (0.82 * modal_8 + 0.30 * slush_sheen).tanh().clamp(-1.0, 1.0)
+                    (0.82 * modal_8 + 0.30 * slush_sheen)
+                        .tanh()
+                        .clamp(-1.0, 1.0)
                 } else {
                     // Monotonic saturating velocity drive in (0.0, 1.0)
                     let grain_rate_hz = 25.0 + self.smoothed_speed * (35.0 + 90.0 * roughness);
@@ -870,11 +1069,7 @@ impl ContinuousScrapeState {
                 }
             } else if self.causal_mode {
                 let tail = self.causal_bank.process_sample_with_excitation(0.0);
-                if tail.abs() < 1e-6 {
-                    0.0
-                } else {
-                    tail
-                }
+                if tail.abs() < 1e-6 { 0.0 } else { tail }
             } else {
                 0.0
             };
@@ -907,8 +1102,10 @@ impl CausalScrapeContact {
     /// Whether this solved contact can excite continuous feedback.
     #[must_use]
     pub fn is_excited(&self) -> bool {
-        self.slip_speed_mps.is_finite() && self.slip_speed_mps > 0.005
-            && self.gain.is_finite() && self.gain > 0.0
+        self.slip_speed_mps.is_finite()
+            && self.slip_speed_mps > 0.005
+            && self.gain.is_finite()
+            && self.gain > 0.0
     }
 }
 
@@ -924,14 +1121,18 @@ impl CausalScrapeVoice {
     pub fn new(sample_rate: u32, seed: u64) -> Self {
         let mut state = ContinuousScrapeState::new(sample_rate.max(8_000) as f32);
         state.rng = DeterministicRng::new(seed);
-        Self { state, contact: None }
+        Self {
+            state,
+            contact: None,
+        }
     }
 
     pub fn set_contact(&mut self, contact: Option<CausalScrapeContact>) {
         let contact = contact.filter(CausalScrapeContact::is_excited);
         if contact != self.contact {
             if let Some(contact) = contact {
-                self.state.set_scrape_material(contact.material, contact.slip_speed_mps);
+                self.state
+                    .set_scrape_material(contact.material, contact.slip_speed_mps);
             } else {
                 self.state.reset();
             }
@@ -940,7 +1141,9 @@ impl CausalScrapeVoice {
     }
 
     pub fn next_sample(&mut self) -> f32 {
-        let Some(contact) = self.contact else { return 0.0; };
+        let Some(contact) = self.contact else {
+            return 0.0;
+        };
         let mut left = [0.0];
         let mut right = [0.0];
         self.state.process(&[0.0], &[0.0], &mut left, &mut right);
@@ -982,11 +1185,7 @@ impl LowPassOcclusionState {
             AcousticOcclusionState {
                 direct_occluded: true,
                 occlusion_factor: occ,
-                wall_count: if occ > 0.65 {
-                    2
-                } else {
-                    u8::from(occ > 0.25)
-                },
+                wall_count: if occ > 0.65 { 2 } else { u8::from(occ > 0.25) },
                 wall_thickness_m: occ * 0.8,
                 diffraction_angle_rad: occ * 1.8,
                 diffraction_detour_m: occ * 3.5,
@@ -1184,7 +1383,8 @@ impl MasterLimiterState {
             let peak = l.abs().max(r.abs());
 
             if peak > self.envelope {
-                self.envelope = self.attack_coeff * self.envelope + (1.0 - self.attack_coeff) * peak;
+                self.envelope =
+                    self.attack_coeff * self.envelope + (1.0 - self.attack_coeff) * peak;
             } else {
                 self.envelope =
                     self.release_coeff * self.envelope + (1.0 - self.release_coeff) * peak;
@@ -1538,7 +1738,13 @@ impl ModalAudioGraph {
         let surface = AudioMaterialSurface::from_causal_cell(cell);
         let reference_f0_hz = (280.0 * card.gpu.acoustic_modal[0]).clamp(35.0, 2400.0);
         let params = build_causal_modal_params(surface, reference_f0_hz, cell, card, env);
-        self.apply_causal_contact_params(&params, impulse_ns, slide_speed_mps, world_pos, occlusion_factor);
+        self.apply_causal_contact_params(
+            &params,
+            impulse_ns,
+            slide_speed_mps,
+            world_pos,
+            occlusion_factor,
+        );
         params
     }
 
@@ -1556,7 +1762,13 @@ impl ModalAudioGraph {
         occlusion_factor: f32,
     ) -> CausalModalSurfaceParams {
         let params = AudioMaterialSurface::causal_params_from_cell(cell, palette, env);
-        self.apply_causal_contact_params(&params, impulse_ns, slide_speed_mps, world_pos, occlusion_factor);
+        self.apply_causal_contact_params(
+            &params,
+            impulse_ns,
+            slide_speed_mps,
+            world_pos,
+            occlusion_factor,
+        );
         params
     }
 
@@ -1573,7 +1785,8 @@ impl ModalAudioGraph {
         let surface = AudioMaterialSurface::from_causal_cell(cell);
         let reference_f0_hz = (280.0 * card.gpu.acoustic_modal[0]).clamp(35.0, 2400.0);
         let params = build_causal_modal_params(surface, reference_f0_hz, cell, card, env);
-        let vel_norm = (1.0 - (-sanitize_f32(slide_speed_mps, 0.0).max(0.0) / 8.0).exp()).clamp(0.2, 1.0);
+        let vel_norm =
+            (1.0 - (-sanitize_f32(slide_speed_mps, 0.0).max(0.0) / 8.0).exp()).clamp(0.2, 1.0);
         for node in &mut self.nodes {
             match &mut node.runtime {
                 NodeRuntime::ModalImpactVoice(voice) => voice.update_causal(&params, vel_norm),
@@ -1663,11 +1876,13 @@ impl ModalAudioGraph {
     pub fn node_poisson_crunch_rate_hz(&self, id: AudioNodeId) -> Option<f32> {
         let node = self.nodes.get(id.0)?;
         match &node.runtime {
-            NodeRuntime::ContinuousScrapeNode(s) => s
-                .causal_params
-                .map(|p| ContinuousScrapeState::compute_poisson_crunch_rate_hz(
-                    s.target_speed_mps, p.looseness, p.crunch_grain_rate,
-                )),
+            NodeRuntime::ContinuousScrapeNode(s) => s.causal_params.map(|p| {
+                ContinuousScrapeState::compute_poisson_crunch_rate_hz(
+                    s.target_speed_mps,
+                    p.looseness,
+                    p.crunch_grain_rate,
+                )
+            }),
             _ => None,
         }
     }
@@ -2028,9 +2243,18 @@ mod tests {
             mono
         };
 
-        let wood_c = spectral_centroid_hz(&render_surface(AudioMaterialSurface::Wood), DEFAULT_SAMPLE_RATE_HZ);
-        let steel_c = spectral_centroid_hz(&render_surface(AudioMaterialSurface::Steel), DEFAULT_SAMPLE_RATE_HZ);
-        let glass_c = spectral_centroid_hz(&render_surface(AudioMaterialSurface::Glass), DEFAULT_SAMPLE_RATE_HZ);
+        let wood_c = spectral_centroid_hz(
+            &render_surface(AudioMaterialSurface::Wood),
+            DEFAULT_SAMPLE_RATE_HZ,
+        );
+        let steel_c = spectral_centroid_hz(
+            &render_surface(AudioMaterialSurface::Steel),
+            DEFAULT_SAMPLE_RATE_HZ,
+        );
+        let glass_c = spectral_centroid_hz(
+            &render_surface(AudioMaterialSurface::Glass),
+            DEFAULT_SAMPLE_RATE_HZ,
+        );
 
         assert!(
             wood_c > 150.0 && wood_c < steel_c && steel_c < glass_c,
@@ -2044,38 +2268,43 @@ mod tests {
 
     #[test]
     fn continuous_scrape_velocity_and_roughness_scaling() {
-        let measure_scrape_rms = |surf_a: AudioMaterialSurface,
-                                  surf_b: AudioMaterialSurface,
-                                  speed_mps: f32|
-         -> f32 {
-            let mut graph =
-                ModalAudioGraph::default_collision_graph(DEFAULT_SAMPLE_RATE_HZ, 512).unwrap();
-            graph.dispatch_collision(&CollisionAudioEvent {
-                surface_a: surf_a,
-                surface_b: surf_b,
-                impulse_ns: 0.0,
-                slide_speed_mps: speed_mps,
-                world_pos: [0.0, 0.0, -1.0],
-                occlusion_factor: 0.0,
-            });
-            let mut l = vec![0.0_f32; 512];
-            let mut r = vec![0.0_f32; 512];
-            // Warm up smoother for 2 blocks, measure over next 4 blocks.
-            for _ in 0..2 {
-                graph.process_block(&mut l, &mut r).unwrap();
-            }
-            let mut captured = Vec::with_capacity(2048);
-            for _ in 0..4 {
-                graph.process_block(&mut l, &mut r).unwrap();
-                captured.extend_from_slice(&l);
-            }
-            rms(&captured)
-        };
+        let measure_scrape_rms =
+            |surf_a: AudioMaterialSurface, surf_b: AudioMaterialSurface, speed_mps: f32| -> f32 {
+                let mut graph =
+                    ModalAudioGraph::default_collision_graph(DEFAULT_SAMPLE_RATE_HZ, 512).unwrap();
+                graph.dispatch_collision(&CollisionAudioEvent {
+                    surface_a: surf_a,
+                    surface_b: surf_b,
+                    impulse_ns: 0.0,
+                    slide_speed_mps: speed_mps,
+                    world_pos: [0.0, 0.0, -1.0],
+                    occlusion_factor: 0.0,
+                });
+                let mut l = vec![0.0_f32; 512];
+                let mut r = vec![0.0_f32; 512];
+                // Warm up smoother for 2 blocks, measure over next 4 blocks.
+                for _ in 0..2 {
+                    graph.process_block(&mut l, &mut r).unwrap();
+                }
+                let mut captured = Vec::with_capacity(2048);
+                for _ in 0..4 {
+                    graph.process_block(&mut l, &mut r).unwrap();
+                    captured.extend_from_slice(&l);
+                }
+                rms(&captured)
+            };
 
-        let rms_zero = measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 0.0);
-        let rms_slow = measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 1.0);
-        let rms_med = measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 6.0);
-        let rms_fast = measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 16.0);
+        let rms_zero =
+            measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 0.0);
+        let rms_slow =
+            measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 1.0);
+        let rms_med =
+            measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Wood, 6.0);
+        let rms_fast = measure_scrape_rms(
+            AudioMaterialSurface::Stone,
+            AudioMaterialSurface::Wood,
+            16.0,
+        );
 
         assert_eq!(rms_zero, 0.0, "stationary contact must be silent");
         assert!(
@@ -2083,8 +2312,16 @@ mod tests {
             "scrape energy must scale monotonically with velocity: slow={rms_slow}, med={rms_med}, fast={rms_fast}"
         );
 
-        let rms_glass = measure_scrape_rms(AudioMaterialSurface::Glass, AudioMaterialSurface::Glass, 8.0);
-        let rms_stone = measure_scrape_rms(AudioMaterialSurface::Stone, AudioMaterialSurface::Stone, 8.0);
+        let rms_glass = measure_scrape_rms(
+            AudioMaterialSurface::Glass,
+            AudioMaterialSurface::Glass,
+            8.0,
+        );
+        let rms_stone = measure_scrape_rms(
+            AudioMaterialSurface::Stone,
+            AudioMaterialSurface::Stone,
+            8.0,
+        );
         assert!(
             rms_stone > rms_glass * 2.0,
             "rough stone scrape should exceed smooth glass scrape: stone={rms_stone}, glass={rms_glass}"
@@ -2185,15 +2422,35 @@ mod tests {
         graph.set_limiter_ceiling(lim, 0.90).unwrap();
         graph.compile().unwrap();
 
-        let mut test_l = vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1000.0, -500.0, 0.5];
-        let mut test_r = vec![-1000.0, f32::NAN, 250.0, f32::NEG_INFINITY, f32::INFINITY, -0.5];
+        let mut test_l = vec![
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            1000.0,
+            -500.0,
+            0.5,
+        ];
+        let mut test_r = vec![
+            -1000.0,
+            f32::NAN,
+            250.0,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            -0.5,
+        ];
         graph
             .sanitize_and_limit_stereo(lim, &mut test_l, &mut test_r)
             .unwrap();
 
         for (&l, &r) in test_l.iter().zip(test_r.iter()) {
-            assert!(l.is_finite() && (-0.90..=0.90).contains(&l), "bad L sample: {l}");
-            assert!(r.is_finite() && (-0.90..=0.90).contains(&r), "bad R sample: {r}");
+            assert!(
+                l.is_finite() && (-0.90..=0.90).contains(&l),
+                "bad L sample: {l}"
+            );
+            assert!(
+                r.is_finite() && (-0.90..=0.90).contains(&r),
+                "bad R sample: {r}"
+            );
         }
     }
 
@@ -2306,10 +2563,14 @@ mod tests {
             field.step(0.15, &palette, &warm_env);
         }
         let slush_cell = *field.get_cell(coord).unwrap();
-        assert_eq!(slush_cell.response_palette_id(), ResponseCardId::WetSlush.as_u16());
+        assert_eq!(
+            slush_cell.response_palette_id(),
+            ResponseCardId::WetSlush.as_u16()
+        );
         assert!(slush_cell.liquid_fraction() >= 0.35);
 
-        let p_slush = graph.update_causal_surface_from_palette(&slush_cell, &palette, &warm_env, 6.5);
+        let p_slush =
+            graph.update_causal_surface_from_palette(&slush_cell, &palette, &warm_env, 6.5);
         let freqs_slush = graph.node_modal_frequencies_hz(scrape).unwrap();
         let q_slush = graph.node_modal_quality_factors(scrape).unwrap();
 
@@ -2381,11 +2642,23 @@ mod tests {
         frozen_crust.set_looseness(0.22);
 
         let regimes = [
-            ("powder_crunch", WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -6.0)),
-            ("wet_slush_squelch", WorldFieldCell32::with_card(ResponseCardId::WetSlush, 2.0)),
+            (
+                "powder_crunch",
+                WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -6.0),
+            ),
+            (
+                "wet_slush_squelch",
+                WorldFieldCell32::with_card(ResponseCardId::WetSlush, 2.0),
+            ),
             ("frozen_crust_crack", frozen_crust),
-            ("charred_timber_snap", WorldFieldCell32::with_card(ResponseCardId::CharredWood, 35.0)),
-            ("bare_rock_click", WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0)),
+            (
+                "charred_timber_snap",
+                WorldFieldCell32::with_card(ResponseCardId::CharredWood, 35.0),
+            ),
+            (
+                "bare_rock_click",
+                WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0),
+            ),
         ];
 
         for (label, cell) in regimes {

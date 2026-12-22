@@ -287,10 +287,46 @@ impl MeshBuilder {
         let t3 = [b3[0], y1, b3[2]];
 
         // Outward-facing sides (CCW from outside)
-        self.push_quad_flat(b0, t0, t1, b1, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed); // -Z
-        self.push_quad_flat(b1, t1, t2, b2, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed); // +X
-        self.push_quad_flat(b2, t2, t3, b3, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed); // +Z
-        self.push_quad_flat(b3, t3, t0, b0, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed); // -X
+        self.push_quad_flat(
+            b0,
+            t0,
+            t1,
+            b1,
+            rgb,
+            mat,
+            [ao_bot, ao_top, ao_top, ao_bot],
+            seed,
+        ); // -Z
+        self.push_quad_flat(
+            b1,
+            t1,
+            t2,
+            b2,
+            rgb,
+            mat,
+            [ao_bot, ao_top, ao_top, ao_bot],
+            seed,
+        ); // +X
+        self.push_quad_flat(
+            b2,
+            t2,
+            t3,
+            b3,
+            rgb,
+            mat,
+            [ao_bot, ao_top, ao_top, ao_bot],
+            seed,
+        ); // +Z
+        self.push_quad_flat(
+            b3,
+            t3,
+            t0,
+            b0,
+            rgb,
+            mat,
+            [ao_bot, ao_top, ao_top, ao_bot],
+            seed,
+        ); // -X
         // Top (+Y)
         self.push_quad_flat(t0, t3, t2, t1, rgb, mat, [ao_top; 4], seed);
         if cap_bottom {
@@ -510,9 +546,27 @@ impl MeshBuilder {
             let it1 = [cx + c1 * r_inner, y1, cz + s1 * r_inner];
 
             // Outer wall
-            self.push_quad_flat(ob0, ot0, ot1, ob1, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed);
+            self.push_quad_flat(
+                ob0,
+                ot0,
+                ot1,
+                ob1,
+                rgb,
+                mat,
+                [ao_bot, ao_top, ao_top, ao_bot],
+                seed,
+            );
             // Inner wall
-            self.push_quad_flat(ib1, it1, it0, ib0, rgb, mat, [ao_bot, ao_top, ao_top, ao_bot], seed);
+            self.push_quad_flat(
+                ib1,
+                it1,
+                it0,
+                ib0,
+                rgb,
+                mat,
+                [ao_bot, ao_top, ao_top, ao_bot],
+                seed,
+            );
             // Top coping rim
             self.push_quad_flat(ot0, it0, it1, ot1, rgb, mat, [ao_top; 4], seed);
         }
@@ -660,13 +714,19 @@ fn terrain_vertex(terrain: &AegeanTerrain, x: f32, z: f32, step: f32) -> WorldVe
         let snow_t = ((h - 125.0) / 45.0).clamp(0.0, 1.0) * (1.0 - slope * 1.4).clamp(0.0, 1.0);
         let rock = [0.56, 0.54, 0.50];
         let snow = [0.91, 0.94, 0.97];
-        (tint_rgb(lerp_rgb(rock, snow, snow_t), 0.96 + 0.08 * noise), MAT_TERRAIN)
+        (
+            tint_rgb(lerp_rgb(rock, snow, snow_t), 0.96 + 0.08 * noise),
+            MAT_TERRAIN,
+        )
     } else if h < 2.6 && slope < 0.30 {
         // Golden Aegean sandy beach & shallow lagoon seabed
         let wet_t = ((h + 0.5) / 1.4).clamp(0.0, 1.0);
         let wet_sand = [0.56, 0.51, 0.38];
         let dry_sand = [0.85, 0.77, 0.58];
-        (tint_rgb(lerp_rgb(wet_sand, dry_sand, wet_t), micro), MAT_TERRAIN)
+        (
+            tint_rgb(lerp_rgb(wet_sand, dry_sand, wet_t), micro),
+            MAT_TERRAIN,
+        )
     } else {
         match biome {
             Biome::AcropolisMassif => (tint_rgb([0.78, 0.74, 0.65], micro), MAT_LIMESTONE),
@@ -765,7 +825,16 @@ fn emit_terrain_patch(
             let p3 = [va.pos[0], va.pos[1] - skirt_depth, va.pos[2]];
             let rgb = [va.color_mat[0], va.color_mat[1], va.color_mat[2]];
             let mat = va.color_mat[3] as u32;
-            mb.push_quad_flat(p0, p1, p2, p3, rgb, mat, [va.ao, vb.ao, 0.55, 0.55], va.seed);
+            mb.push_quad_flat(
+                p0,
+                p1,
+                p2,
+                p3,
+                rgb,
+                mat,
+                [va.ao, vb.ao, 0.55, 0.55],
+                va.seed,
+            );
         };
         for ix in 0..nx {
             emit_edge(ix, ix + 1); // -Z edge
@@ -936,7 +1005,16 @@ fn emit_terrain_patch_rect(
             let p3 = [va.pos[0], va.pos[1] - skirt_depth, va.pos[2]];
             let rgb = [va.color_mat[0], va.color_mat[1], va.color_mat[2]];
             let mat = va.color_mat[3] as u32;
-            mb.push_quad_flat(p0, p1, p2, p3, rgb, mat, [va.ao, vb.ao, 0.55, 0.55], va.seed);
+            mb.push_quad_flat(
+                p0,
+                p1,
+                p2,
+                p3,
+                rgb,
+                mat,
+                [va.ao, vb.ao, 0.55, 0.55],
+                va.seed,
+            );
         };
         for ix in 0..nx {
             emit_edge(ix, ix + 1);
@@ -1407,11 +1485,45 @@ fn build_acropolis_citadel(grid: &mut ChunkGrid, terrain: &AegeanTerrain) {
     let e_top = pt_oriented(p_cx, eave_y + ridge_h, p_cz, half_l, 0.0, pc, ps);
 
     // West & East pediment tympanum triangles
-    mb.push_tri_flat(w_s, w_top, w_n, marble_warm, MAT_MARBLE, [0.76, 0.96, 0.76], 5.1);
-    mb.push_tri_flat(e_n, e_top, e_s, marble_warm, MAT_MARBLE, [0.76, 0.96, 0.76], 5.2);
+    mb.push_tri_flat(
+        w_s,
+        w_top,
+        w_n,
+        marble_warm,
+        MAT_MARBLE,
+        [0.76, 0.96, 0.76],
+        5.1,
+    );
+    mb.push_tri_flat(
+        e_n,
+        e_top,
+        e_s,
+        marble_warm,
+        MAT_MARBLE,
+        [0.76, 0.96, 0.76],
+        5.2,
+    );
     // Pitched terracotta roof planes
-    mb.push_quad_flat(w_n, w_top, e_top, e_n, terracotta, MAT_TERRACOTTA, [0.82, 0.98, 0.98, 0.82], 5.3);
-    mb.push_quad_flat(e_s, e_top, w_top, w_s, terracotta, MAT_TERRACOTTA, [0.82, 0.98, 0.98, 0.82], 5.4);
+    mb.push_quad_flat(
+        w_n,
+        w_top,
+        e_top,
+        e_n,
+        terracotta,
+        MAT_TERRACOTTA,
+        [0.82, 0.98, 0.98, 0.82],
+        5.3,
+    );
+    mb.push_quad_flat(
+        e_s,
+        e_top,
+        w_top,
+        w_s,
+        terracotta,
+        MAT_TERRACOTTA,
+        [0.82, 0.98, 0.98, 0.82],
+        5.4,
+    );
     // Marble ridge beam
     mb.push_box_oriented(
         p_cx,
@@ -1446,34 +1558,229 @@ fn build_acropolis_citadel(grid: &mut ChunkGrid, terrain: &AegeanTerrain) {
     // --- 2d. Colossal Stylized Athena Promachos Statue ---
     let (st_x, st_z) = rot_xz(acrop_x, acrop_z, -34.0, 12.0, rot_c, rot_s);
     // Stepped marble pedestal
-    mb.push_box_oriented(st_x, y_plateau, y_plateau + 1.2, st_z, 6.2, 6.2, 1.0, 0.0, marble_warm, MAT_MARBLE, 0.72, 0.92, 6.0, false);
-    mb.push_box_oriented(st_x, y_plateau + 1.2, y_plateau + 4.4, st_z, 4.4, 4.4, 1.0, 0.0, marble, MAT_MARBLE, 0.78, 0.96, 6.1, false);
-    mb.push_box_oriented(st_x, y_plateau + 4.4, y_plateau + 4.9, st_z, 4.9, 4.9, 1.0, 0.0, gold, MAT_GOLD, 0.85, 0.98, 6.2, false);
+    mb.push_box_oriented(
+        st_x,
+        y_plateau,
+        y_plateau + 1.2,
+        st_z,
+        6.2,
+        6.2,
+        1.0,
+        0.0,
+        marble_warm,
+        MAT_MARBLE,
+        0.72,
+        0.92,
+        6.0,
+        false,
+    );
+    mb.push_box_oriented(
+        st_x,
+        y_plateau + 1.2,
+        y_plateau + 4.4,
+        st_z,
+        4.4,
+        4.4,
+        1.0,
+        0.0,
+        marble,
+        MAT_MARBLE,
+        0.78,
+        0.96,
+        6.1,
+        false,
+    );
+    mb.push_box_oriented(
+        st_x,
+        y_plateau + 4.4,
+        y_plateau + 4.9,
+        st_z,
+        4.9,
+        4.9,
+        1.0,
+        0.0,
+        gold,
+        MAT_GOLD,
+        0.85,
+        0.98,
+        6.2,
+        false,
+    );
 
     let foot_y = y_plateau + 4.9;
     // Draped chiton skirt (fluted tapered cylinder)
-    mb.push_cylinder(st_x, foot_y, foot_y + 6.4, st_z, 1.75, 1.12, 10, marble, MAT_MARBLE, 0.72, 0.94, 6.3, true, false);
+    mb.push_cylinder(
+        st_x,
+        foot_y,
+        foot_y + 6.4,
+        st_z,
+        1.75,
+        1.12,
+        10,
+        marble,
+        MAT_MARBLE,
+        0.72,
+        0.94,
+        6.3,
+        true,
+        false,
+    );
     // Gilded waist belt & aegis breastplate
-    mb.push_cylinder(st_x, foot_y + 6.3, foot_y + 6.8, st_z, 1.18, 1.15, 10, gold, MAT_GOLD, 0.85, 0.98, 6.4, false, false);
+    mb.push_cylinder(
+        st_x,
+        foot_y + 6.3,
+        foot_y + 6.8,
+        st_z,
+        1.18,
+        1.15,
+        10,
+        gold,
+        MAT_GOLD,
+        0.85,
+        0.98,
+        6.4,
+        false,
+        false,
+    );
     // Upper torso & shoulders
-    mb.push_cylinder(st_x, foot_y + 6.8, foot_y + 10.2, st_z, 1.12, 1.48, 10, marble, MAT_MARBLE, 0.80, 0.97, 6.5, true, false);
-    mb.push_box_oriented(st_x, foot_y + 9.2, foot_y + 10.4, st_z, 1.7, 3.6, 1.0, 0.0, marble, MAT_MARBLE, 0.82, 0.98, 6.6, true);
+    mb.push_cylinder(
+        st_x,
+        foot_y + 6.8,
+        foot_y + 10.2,
+        st_z,
+        1.12,
+        1.48,
+        10,
+        marble,
+        MAT_MARBLE,
+        0.80,
+        0.97,
+        6.5,
+        true,
+        false,
+    );
+    mb.push_box_oriented(
+        st_x,
+        foot_y + 9.2,
+        foot_y + 10.4,
+        st_z,
+        1.7,
+        3.6,
+        1.0,
+        0.0,
+        marble,
+        MAT_MARBLE,
+        0.82,
+        0.98,
+        6.6,
+        true,
+    );
     // Head + Corinthian helmet + sweeping gilded crest
-    mb.push_ellipsoid(st_x, foot_y + 11.4, st_z, 0.85, 1.05, 0.85, 5, 8, marble, MAT_MARBLE, 6.7);
-    mb.push_ellipsoid(st_x, foot_y + 11.8, st_z, 0.94, 0.95, 1.02, 5, 8, gold, MAT_GOLD, 6.8);
-    mb.push_box_oriented(st_x + 0.35, foot_y + 12.2, foot_y + 14.2, st_z, 2.3, 0.38, 1.0, 0.0, gold, MAT_GOLD, 0.88, 1.0, 6.9, true);
+    mb.push_ellipsoid(
+        st_x,
+        foot_y + 11.4,
+        st_z,
+        0.85,
+        1.05,
+        0.85,
+        5,
+        8,
+        marble,
+        MAT_MARBLE,
+        6.7,
+    );
+    mb.push_ellipsoid(
+        st_x,
+        foot_y + 11.8,
+        st_z,
+        0.94,
+        0.95,
+        1.02,
+        5,
+        8,
+        gold,
+        MAT_GOLD,
+        6.8,
+    );
+    mb.push_box_oriented(
+        st_x + 0.35,
+        foot_y + 12.2,
+        foot_y + 14.2,
+        st_z,
+        2.3,
+        0.38,
+        1.0,
+        0.0,
+        gold,
+        MAT_GOLD,
+        0.88,
+        1.0,
+        6.9,
+        true,
+    );
 
     // Towering gilded spear held in right hand (south-west side)
     let spear_x = st_x - 1.0;
     let spear_z = st_z - 2.2;
-    mb.push_cylinder(spear_x, foot_y, foot_y + 16.5, spear_z, 0.16, 0.13, 6, gold, MAT_GOLD, 0.82, 1.0, 7.0, false, false);
-    mb.push_cone(spear_x, foot_y + 16.5, 2.4, spear_z, 0.42, 6, gold, MAT_GOLD, 0.90, 1.0, 7.1);
+    mb.push_cylinder(
+        spear_x,
+        foot_y,
+        foot_y + 16.5,
+        spear_z,
+        0.16,
+        0.13,
+        6,
+        gold,
+        MAT_GOLD,
+        0.82,
+        1.0,
+        7.0,
+        false,
+        false,
+    );
+    mb.push_cone(
+        spear_x,
+        foot_y + 16.5,
+        2.4,
+        spear_z,
+        0.42,
+        6,
+        gold,
+        MAT_GOLD,
+        0.90,
+        1.0,
+        7.1,
+    );
 
     // Grand bronze-gold round shield resting at left side (facing harbor)
     let sh_x = st_x - 1.3;
     let sh_z = st_z + 2.3;
-    mb.push_ellipsoid(sh_x, foot_y + 3.4, sh_z, 0.42, 2.35, 2.35, 5, 10, gold, MAT_GOLD, 7.2);
-    mb.push_ellipsoid(sh_x - 0.28, foot_y + 3.4, sh_z, 0.25, 0.72, 0.72, 4, 8, marble, MAT_MARBLE, 7.3);
+    mb.push_ellipsoid(
+        sh_x,
+        foot_y + 3.4,
+        sh_z,
+        0.42,
+        2.35,
+        2.35,
+        5,
+        10,
+        gold,
+        MAT_GOLD,
+        7.2,
+    );
+    mb.push_ellipsoid(
+        sh_x - 0.28,
+        foot_y + 3.4,
+        sh_z,
+        0.25,
+        0.72,
+        0.72,
+        4,
+        8,
+        marble,
+        MAT_MARBLE,
+        7.3,
+    );
 }
 
 // ============================================================================
@@ -1493,12 +1800,42 @@ fn build_island_tholos(grid: &mut ChunkGrid, terrain: &AegeanTerrain) {
     let gold = [0.95, 0.77, 0.28];
 
     // Deep foundation drum anchored into the island peak
-    mb.push_cylinder(tx, ty - 8.0, ty, tz, 13.8, 13.2, 16, limestone, MAT_LIMESTONE, 0.58, 0.90, 8.0, true, false);
+    mb.push_cylinder(
+        tx,
+        ty - 8.0,
+        ty,
+        tz,
+        13.8,
+        13.2,
+        16,
+        limestone,
+        MAT_LIMESTONE,
+        0.58,
+        0.90,
+        8.0,
+        true,
+        false,
+    );
     // 3-step circular marble podium
     let mut y = ty;
     for s in 0..3 {
         let r = 12.6 - s as f32 * 0.75;
-        mb.push_cylinder(tx, y, y + 0.55, tz, r, r, 16, marble_warm, MAT_MARBLE, 0.76, 0.96, 8.1 + s as f32 * 0.1, true, false);
+        mb.push_cylinder(
+            tx,
+            y,
+            y + 0.55,
+            tz,
+            r,
+            r,
+            16,
+            marble_warm,
+            MAT_MARBLE,
+            0.76,
+            0.96,
+            8.1 + s as f32 * 0.1,
+            true,
+            false,
+        );
         y += 0.55;
     }
 
@@ -1509,19 +1846,88 @@ fn build_island_tholos(grid: &mut ChunkGrid, terrain: &AegeanTerrain) {
         let a = (i as f32 / 16.0) * TAU;
         let cx = tx + a.cos() * col_r;
         let cz = tz + a.sin() * col_r;
-        mb.push_cylinder(cx, y, y + col_h, cz, 0.52, 0.42, 8, marble, MAT_MARBLE, 0.74, 0.96, 8.3 + i as f32 * 0.05, true, false);
+        mb.push_cylinder(
+            cx,
+            y,
+            y + col_h,
+            cz,
+            0.52,
+            0.42,
+            8,
+            marble,
+            MAT_MARBLE,
+            0.74,
+            0.96,
+            8.3 + i as f32 * 0.05,
+            true,
+            false,
+        );
     }
 
     // Circular inner cella drum
-    mb.push_cylinder(tx, y, y + col_h - 0.2, tz, 6.2, 6.2, 16, marble_warm, MAT_MARBLE, 0.62, 0.88, 8.6, true, false);
+    mb.push_cylinder(
+        tx,
+        y,
+        y + col_h - 0.2,
+        tz,
+        6.2,
+        6.2,
+        16,
+        marble_warm,
+        MAT_MARBLE,
+        0.62,
+        0.88,
+        8.6,
+        true,
+        false,
+    );
 
     // Circular entablature ring
     let ent_y = y + col_h;
-    mb.push_cylinder(tx, ent_y, ent_y + 1.55, tz, 10.6, 11.0, 16, marble, MAT_MARBLE, 0.82, 0.98, 8.7, true, true);
+    mb.push_cylinder(
+        tx,
+        ent_y,
+        ent_y + 1.55,
+        tz,
+        10.6,
+        11.0,
+        16,
+        marble,
+        MAT_MARBLE,
+        0.82,
+        0.98,
+        8.7,
+        true,
+        true,
+    );
 
     // Conical terracotta roof + gilded finial
-    mb.push_cone(tx, ent_y + 1.55, 4.4, tz, 11.8, 16, terracotta, MAT_TERRACOTTA, 0.82, 0.98, 8.8);
-    mb.push_cone(tx, ent_y + 5.85, 2.0, tz, 0.65, 6, gold, MAT_GOLD, 0.88, 1.0, 8.9);
+    mb.push_cone(
+        tx,
+        ent_y + 1.55,
+        4.4,
+        tz,
+        11.8,
+        16,
+        terracotta,
+        MAT_TERRACOTTA,
+        0.82,
+        0.98,
+        8.8,
+    );
+    mb.push_cone(
+        tx,
+        ent_y + 5.85,
+        2.0,
+        tz,
+        0.65,
+        6,
+        gold,
+        MAT_GOLD,
+        0.88,
+        1.0,
+        8.9,
+    );
 }
 
 // ============================================================================
@@ -1723,20 +2129,12 @@ fn pick_plaster_palette(district: u8, seed: u32) -> [f32; 3] {
         }
         2 => {
             // Hillside Villa: crisp whitewash & warm travertine
-            const PAL: [[f32; 3]; 3] = [
-                [0.95, 0.93, 0.90],
-                [0.92, 0.89, 0.82],
-                [0.89, 0.83, 0.72],
-            ];
+            const PAL: [[f32; 3]; 3] = [[0.95, 0.93, 0.90], [0.92, 0.89, 0.82], [0.89, 0.83, 0.72]];
             PAL[(h as usize) % PAL.len()]
         }
         _ => {
             // Countryside farm: rustic warm stone-plaster
-            const PAL: [[f32; 3]; 3] = [
-                [0.86, 0.81, 0.70],
-                [0.83, 0.74, 0.59],
-                [0.88, 0.84, 0.75],
-            ];
+            const PAL: [[f32; 3]; 3] = [[0.86, 0.81, 0.70], [0.83, 0.74, 0.59], [0.88, 0.84, 0.75]];
             PAL[(h as usize) % PAL.len()]
         }
     }
@@ -2058,10 +2456,9 @@ fn build_building_lot(grid: &mut ChunkGrid, terrain: &AegeanTerrain, lot: &Build
                 // Parallax 3D room interior window quad (`MAT_WINDOW_INTERIOR`)
                 let win_z = side * (hd + 0.085);
                 let win_hw = 0.44f32;
-                let win_seed = hash_f32(
-                    lot.style_seed
-                        .wrapping_add((f as u32) * 31 + (c as u32) * 7 + if side > 0.0 { 1 } else { 2 }),
-                ) * 97.0
+                let win_seed = hash_f32(lot.style_seed.wrapping_add(
+                    (f as u32) * 31 + (c as u32) * 7 + if side > 0.0 { 1 } else { 2 },
+                )) * 97.0
                     + (f as f32) * 3.1
                     + 0.25;
                 let win_tint = [0.92, 0.90, 0.86];
@@ -2070,13 +2467,31 @@ fn build_building_lot(grid: &mut ChunkGrid, terrain: &AegeanTerrain, lot: &Build
                     let p1 = pt_oriented(lot.x, wy0, lot.z, lx + win_hw, win_z, cos_r, sin_r);
                     let p2 = pt_oriented(lot.x, wy1, lot.z, lx + win_hw, win_z, cos_r, sin_r);
                     let p3 = pt_oriented(lot.x, wy1, lot.z, lx - win_hw, win_z, cos_r, sin_r);
-                    mb.push_quad_flat(p0, p1, p2, p3, win_tint, MAT_WINDOW_INTERIOR, [0.85; 4], win_seed);
+                    mb.push_quad_flat(
+                        p0,
+                        p1,
+                        p2,
+                        p3,
+                        win_tint,
+                        MAT_WINDOW_INTERIOR,
+                        [0.85; 4],
+                        win_seed,
+                    );
                 } else {
                     let p0 = pt_oriented(lot.x, wy0, lot.z, lx + win_hw, win_z, cos_r, sin_r);
                     let p1 = pt_oriented(lot.x, wy0, lot.z, lx - win_hw, win_z, cos_r, sin_r);
                     let p2 = pt_oriented(lot.x, wy1, lot.z, lx - win_hw, win_z, cos_r, sin_r);
                     let p3 = pt_oriented(lot.x, wy1, lot.z, lx + win_hw, win_z, cos_r, sin_r);
-                    mb.push_quad_flat(p0, p1, p2, p3, win_tint, MAT_WINDOW_INTERIOR, [0.85; 4], win_seed);
+                    mb.push_quad_flat(
+                        p0,
+                        p1,
+                        p2,
+                        p3,
+                        win_tint,
+                        MAT_WINDOW_INTERIOR,
+                        [0.85; 4],
+                        win_seed,
+                    );
                 }
                 let _ = glass_dark;
                 // Flanking painted shutters
@@ -2186,12 +2601,55 @@ fn build_building_lot(grid: &mut ChunkGrid, terrain: &AegeanTerrain, lot: &Build
         // Cascading bougainvillea vine clusters on Old Town / Harbor balconies
         if lot.district <= 1 && (hash_u32(lot.style_seed + 137) % 10) < 5 {
             let vine_side = if (lot.style_seed & 1) == 0 { -1.0 } else { 1.0 };
-            let (vx, vz) = rot_xz(lot.x, lot.z, vine_side * bal_w * 0.34, hd + bal_d + 0.06, cos_r, sin_r);
+            let (vx, vz) = rot_xz(
+                lot.x,
+                lot.z,
+                vine_side * bal_w * 0.34,
+                hd + bal_d + 0.06,
+                cos_r,
+                sin_r,
+            );
             let blossom_rgb = [0.82, 0.16, 0.42];
             let leaf_rgb = [0.22, 0.40, 0.19];
-            mb.push_ellipsoid(vx, bal_y + 0.55, vz, 0.48, 0.42, 0.36, 2, 5, leaf_rgb, MAT_FOLIAGE_OLIVE, seed_f + 0.71);
-            mb.push_ellipsoid(vx, bal_y + 0.25, vz, 0.40, 0.52, 0.32, 2, 5, blossom_rgb, MAT_TERRACOTTA, seed_f + 0.73);
-            mb.push_ellipsoid(vx + 0.22 * vine_side, bal_y + 0.72, vz, 0.32, 0.28, 0.28, 2, 5, blossom_rgb, MAT_TERRACOTTA, seed_f + 0.75);
+            mb.push_ellipsoid(
+                vx,
+                bal_y + 0.55,
+                vz,
+                0.48,
+                0.42,
+                0.36,
+                2,
+                5,
+                leaf_rgb,
+                MAT_FOLIAGE_OLIVE,
+                seed_f + 0.71,
+            );
+            mb.push_ellipsoid(
+                vx,
+                bal_y + 0.25,
+                vz,
+                0.40,
+                0.52,
+                0.32,
+                2,
+                5,
+                blossom_rgb,
+                MAT_TERRACOTTA,
+                seed_f + 0.73,
+            );
+            mb.push_ellipsoid(
+                vx + 0.22 * vine_side,
+                bal_y + 0.72,
+                vz,
+                0.32,
+                0.28,
+                0.28,
+                2,
+                5,
+                blossom_rgb,
+                MAT_TERRACOTTA,
+                seed_f + 0.75,
+            );
         }
     }
 
@@ -2208,7 +2666,11 @@ fn build_building_lot(grid: &mut ChunkGrid, terrain: &AegeanTerrain, lot: &Build
             if terrain.road_sdf(awn_fx, awn_fz) >= 3.5 {
                 let stripes = 5usize;
                 let stripe_w = awn_w / stripes as f32;
-                let cloth_a = if clutter_h % 2 == 0 { [0.78, 0.28, 0.18] } else { [0.18, 0.38, 0.62] };
+                let cloth_a = if clutter_h % 2 == 0 {
+                    [0.78, 0.28, 0.18]
+                } else {
+                    [0.18, 0.38, 0.62]
+                };
                 let cloth_b = [0.92, 0.89, 0.82];
                 for st in 0..stripes {
                     let sx = -awn_w * 0.5 + (st as f32 + 0.5) * stripe_w;
@@ -2242,19 +2704,91 @@ fn build_building_lot(grid: &mut ChunkGrid, terrain: &AegeanTerrain, lot: &Build
             let (px, pz) = rot_xz(lot.x, lot.z, side_x, hd + 0.42, cos_r, sin_r);
             if terrain.road_sdf(px, pz) >= 3.5 {
                 let pot_rgb = [0.72, 0.36, 0.22];
-                mb.push_cylinder(px, y_ground + 0.04, y_ground + 0.68, pz, 0.20, 0.26, 6, pot_rgb, MAT_TERRACOTTA, 0.72, 0.92, seed_f, true, false);
-                mb.push_ellipsoid(px, y_ground + 0.82, pz, 0.30, 0.24, 0.30, 2, 5, [0.24, 0.42, 0.20], MAT_FOLIAGE_OLIVE, seed_f + 0.8);
+                mb.push_cylinder(
+                    px,
+                    y_ground + 0.04,
+                    y_ground + 0.68,
+                    pz,
+                    0.20,
+                    0.26,
+                    6,
+                    pot_rgb,
+                    MAT_TERRACOTTA,
+                    0.72,
+                    0.92,
+                    seed_f,
+                    true,
+                    false,
+                );
+                mb.push_ellipsoid(
+                    px,
+                    y_ground + 0.82,
+                    pz,
+                    0.30,
+                    0.24,
+                    0.30,
+                    2,
+                    5,
+                    [0.24, 0.42, 0.20],
+                    MAT_FOLIAGE_OLIVE,
+                    seed_f + 0.8,
+                );
             }
         } else if clutter_h % 5 == 2 && w >= 7.0 {
             // Small wooden taverna table + 2 chairs on sidewalk apron
             let (tx, tz) = rot_xz(lot.x, lot.z, 1.35, hd + 0.95, cos_r, sin_r);
             if terrain.road_sdf(tx, tz) >= 3.5 {
-                mb.push_cylinder(tx, y_ground + 0.04, y_ground + 0.72, tz, 0.07, 0.07, 5, wood_rgb, MAT_WOOD, 0.72, 0.88, seed_f, false, false);
-                mb.push_cylinder(tx, y_ground + 0.72, y_ground + 0.78, tz, 0.42, 0.42, 6, wood_rgb, MAT_WOOD, 0.80, 0.94, seed_f, true, false);
+                mb.push_cylinder(
+                    tx,
+                    y_ground + 0.04,
+                    y_ground + 0.72,
+                    tz,
+                    0.07,
+                    0.07,
+                    5,
+                    wood_rgb,
+                    MAT_WOOD,
+                    0.72,
+                    0.88,
+                    seed_f,
+                    false,
+                    false,
+                );
+                mb.push_cylinder(
+                    tx,
+                    y_ground + 0.72,
+                    y_ground + 0.78,
+                    tz,
+                    0.42,
+                    0.42,
+                    6,
+                    wood_rgb,
+                    MAT_WOOD,
+                    0.80,
+                    0.94,
+                    seed_f,
+                    true,
+                    false,
+                );
                 for &cx_off in &[-0.62f32, 0.62] {
                     let (chx, chz) = rot_xz(lot.x, lot.z, 1.35 + cx_off, hd + 0.95, cos_r, sin_r);
                     if terrain.road_sdf(chx, chz) >= 3.5 {
-                        mb.push_box_oriented(chx, y_ground + 0.04, y_ground + 0.46, chz, 0.34, 0.34, cos_r, sin_r, wood_rgb, MAT_WOOD, 0.70, 0.88, seed_f, true);
+                        mb.push_box_oriented(
+                            chx,
+                            y_ground + 0.04,
+                            y_ground + 0.46,
+                            chz,
+                            0.34,
+                            0.34,
+                            cos_r,
+                            sin_r,
+                            wood_rgb,
+                            MAT_WOOD,
+                            0.70,
+                            0.88,
+                            seed_f,
+                            true,
+                        );
                     }
                 }
             }
@@ -2335,26 +2869,128 @@ fn emit_building_roof(
         if w >= d {
             let r0 = pt_oriented(cx, y_eave + ridge_h, cz, -ridge_half, 0.0, cos_r, sin_r);
             let r1 = pt_oriented(cx, y_eave + ridge_h, cz, ridge_half, 0.0, cos_r, sin_r);
-            mb.push_quad_flat(c0, r0, r1, c1, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-            mb.push_quad_flat(c2, r1, r0, c3, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-            mb.push_tri_flat(c1, r1, c2, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.80], seed_f);
-            mb.push_tri_flat(c3, r0, c0, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.80], seed_f);
+            mb.push_quad_flat(
+                c0,
+                r0,
+                r1,
+                c1,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_quad_flat(
+                c2,
+                r1,
+                r0,
+                c3,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_tri_flat(
+                c1,
+                r1,
+                c2,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_tri_flat(
+                c3,
+                r0,
+                c0,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.80],
+                seed_f,
+            );
         } else {
             let r0 = pt_oriented(cx, y_eave + ridge_h, cz, 0.0, -ridge_half, cos_r, sin_r);
             let r1 = pt_oriented(cx, y_eave + ridge_h, cz, 0.0, ridge_half, cos_r, sin_r);
-            mb.push_quad_flat(c1, r0, r1, c2, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-            mb.push_quad_flat(c3, r1, r0, c0, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-            mb.push_tri_flat(c0, r0, c1, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.80], seed_f);
-            mb.push_tri_flat(c2, r1, c3, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.80], seed_f);
+            mb.push_quad_flat(
+                c1,
+                r0,
+                r1,
+                c2,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_quad_flat(
+                c3,
+                r1,
+                r0,
+                c0,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_tri_flat(
+                c0,
+                r0,
+                c1,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.80],
+                seed_f,
+            );
+            mb.push_tri_flat(
+                c2,
+                r1,
+                c3,
+                roof_rgb,
+                MAT_TERRACOTTA,
+                [0.80, 0.98, 0.80],
+                seed_f,
+            );
         }
     } else {
         // Gabled terracotta roof with plastered gable ends & ridge cap
         let r0 = pt_oriented(cx, y_eave + ridge_h, cz, -hw, 0.0, cos_r, sin_r);
         let r1 = pt_oriented(cx, y_eave + ridge_h, cz, hw, 0.0, cos_r, sin_r);
-        mb.push_quad_flat(c0, r0, r1, c1, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-        mb.push_quad_flat(c2, r1, r0, c3, roof_rgb, MAT_TERRACOTTA, [0.80, 0.98, 0.98, 0.80], seed_f);
-        mb.push_tri_flat(c3, r0, c0, wall_rgb, MAT_PLASTER, [0.82, 0.96, 0.82], seed_f);
-        mb.push_tri_flat(c1, r1, c2, wall_rgb, MAT_PLASTER, [0.82, 0.96, 0.82], seed_f);
+        mb.push_quad_flat(
+            c0,
+            r0,
+            r1,
+            c1,
+            roof_rgb,
+            MAT_TERRACOTTA,
+            [0.80, 0.98, 0.98, 0.80],
+            seed_f,
+        );
+        mb.push_quad_flat(
+            c2,
+            r1,
+            r0,
+            c3,
+            roof_rgb,
+            MAT_TERRACOTTA,
+            [0.80, 0.98, 0.98, 0.80],
+            seed_f,
+        );
+        mb.push_tri_flat(
+            c3,
+            r0,
+            c0,
+            wall_rgb,
+            MAT_PLASTER,
+            [0.82, 0.96, 0.82],
+            seed_f,
+        );
+        mb.push_tri_flat(
+            c1,
+            r1,
+            c2,
+            wall_rgb,
+            MAT_PLASTER,
+            [0.82, 0.96, 0.82],
+            seed_f,
+        );
         // Ridge tile cap
         mb.push_box_oriented(
             cx,
@@ -2406,10 +3042,38 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
     }
 
     let (mat, rgb, lift, has_curbs, hw, resample_m) = match street.kind {
-        StreetKind::CoastalHighway => (MAT_ASPHALT, [0.08, 0.085, 0.095], 0.52f32, true, 7.0f32, 4.0f32),
-        StreetKind::ContourStreet => (MAT_COBBLE, [0.58, 0.53, 0.45], 0.28, true, street.half_width.max(1.2), 10.0),
-        StreetKind::SteppedAlley => (MAT_COBBLE, [0.62, 0.57, 0.49], 0.28, false, street.half_width.max(1.2), 10.0),
-        StreetKind::CountryRoad => (MAT_ASPHALT, [0.09, 0.095, 0.105], 0.52, false, 4.5f32, 4.0f32),
+        StreetKind::CoastalHighway => (
+            MAT_ASPHALT,
+            [0.08, 0.085, 0.095],
+            0.52f32,
+            true,
+            7.0f32,
+            4.0f32,
+        ),
+        StreetKind::ContourStreet => (
+            MAT_COBBLE,
+            [0.58, 0.53, 0.45],
+            0.28,
+            true,
+            street.half_width.max(1.2),
+            10.0,
+        ),
+        StreetKind::SteppedAlley => (
+            MAT_COBBLE,
+            [0.62, 0.57, 0.49],
+            0.28,
+            false,
+            street.half_width.max(1.2),
+            10.0,
+        ),
+        StreetKind::CountryRoad => (
+            MAT_ASPHALT,
+            [0.09, 0.095, 0.105],
+            0.52,
+            false,
+            4.5f32,
+            4.0f32,
+        ),
     };
     let curb_rgb = [0.79, 0.75, 0.67];
     let yellow_paint = [0.95, 0.76, 0.14];
@@ -2498,19 +3162,20 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
         );
 
         // Helper to emit a crisp road-paint stripe between lateral offsets [off_a, off_b]
-        let emit_stripe = |mb: &mut MeshBuilder, off_a: f32, off_b: f32, col: [f32; 3], paint_mat: u32| {
-            let ua = ((off_a + hw) / (2.0 * hw)).clamp(0.0, 1.0);
-            let ub = ((off_b + hw) / (2.0 * hw)).clamp(0.0, 1.0);
-            let ya0 = y_l0 + (y_r0 - y_l0) * ua + 0.015;
-            let yb0 = y_l0 + (y_r0 - y_l0) * ub + 0.015;
-            let ya1 = y_l1 + (y_r1 - y_l1) * ua + 0.015;
-            let yb1 = y_l1 + (y_r1 - y_l1) * ub + 0.015;
-            let sa0 = [p0[0] + rx * off_a, ya0, p0[2] + rz * off_a];
-            let sb0 = [p0[0] + rx * off_b, yb0, p0[2] + rz * off_b];
-            let sb1 = [p1[0] + rx * off_b, yb1, p1[2] + rz * off_b];
-            let sa1 = [p1[0] + rx * off_a, ya1, p1[2] + rz * off_a];
-            mb.push_quad_flat(sa0, sb0, sb1, sa1, col, paint_mat, [0.98; 4], 0.5);
-        };
+        let emit_stripe =
+            |mb: &mut MeshBuilder, off_a: f32, off_b: f32, col: [f32; 3], paint_mat: u32| {
+                let ua = ((off_a + hw) / (2.0 * hw)).clamp(0.0, 1.0);
+                let ub = ((off_b + hw) / (2.0 * hw)).clamp(0.0, 1.0);
+                let ya0 = y_l0 + (y_r0 - y_l0) * ua + 0.015;
+                let yb0 = y_l0 + (y_r0 - y_l0) * ub + 0.015;
+                let ya1 = y_l1 + (y_r1 - y_l1) * ua + 0.015;
+                let yb1 = y_l1 + (y_r1 - y_l1) * ub + 0.015;
+                let sa0 = [p0[0] + rx * off_a, ya0, p0[2] + rz * off_a];
+                let sb0 = [p0[0] + rx * off_b, yb0, p0[2] + rz * off_b];
+                let sb1 = [p1[0] + rx * off_b, yb1, p1[2] + rz * off_b];
+                let sa1 = [p1[0] + rx * off_a, ya1, p1[2] + rz * off_a];
+                mb.push_quad_flat(sa0, sb0, sb1, sa1, col, paint_mat, [0.98; 4], 0.5);
+            };
 
         if street.kind == StreetKind::CoastalHighway {
             // Crisp double-yellow centerline: two 0.14 m stripes separated by 0.18 m
@@ -2541,17 +3206,47 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
             let gravel_rgb = [0.64, 0.60, 0.52];
             let sl0 = [l0_x - rx * sh_w, y_l0 - sh_drop, l0_z - rz * sh_w];
             let sl1 = [l1_x - rx * sh_w, y_l1 - sh_drop, l1_z - rz * sh_w];
-            mb.push_quad_flat(sl0, v_l0, v_l1, sl1, gravel_rgb, MAT_LIMESTONE, [0.72, 0.88, 0.88, 0.72], 0.42);
+            mb.push_quad_flat(
+                sl0,
+                v_l0,
+                v_l1,
+                sl1,
+                gravel_rgb,
+                MAT_LIMESTONE,
+                [0.72, 0.88, 0.88, 0.72],
+                0.42,
+            );
             let sr0 = [r0_x + rx * sh_w, y_r0 - sh_drop, r0_z + rz * sh_w];
             let sr1 = [r1_x + rx * sh_w, y_r1 - sh_drop, r1_z + rz * sh_w];
-            mb.push_quad_flat(v_r0, sr0, sr1, v_r1, gravel_rgb, MAT_LIMESTONE, [0.88, 0.72, 0.72, 0.88], 0.42);
+            mb.push_quad_flat(
+                v_r0,
+                sr0,
+                sr1,
+                v_r1,
+                gravel_rgb,
+                MAT_LIMESTONE,
+                [0.88, 0.72, 0.72, 0.88],
+                0.42,
+            );
         }
 
         // Raised limestone curbs, sidewalk aprons, and roadbed skirts on CoastalHighway and ContourStreet
         if has_curbs {
-            let cw = if street.kind == StreetKind::CoastalHighway { 0.35 } else { 0.24 };
-            let ch = if street.kind == StreetKind::CoastalHighway { 0.18 } else { 0.14 };
-            let sw_apron = if street.kind == StreetKind::CoastalHighway { 2.60 } else { 0.85 };
+            let cw = if street.kind == StreetKind::CoastalHighway {
+                0.35
+            } else {
+                0.24
+            };
+            let ch = if street.kind == StreetKind::CoastalHighway {
+                0.18
+            } else {
+                0.14
+            };
+            let sw_apron = if street.kind == StreetKind::CoastalHighway {
+                2.60
+            } else {
+                0.85
+            };
             let skirt_drop = 0.48f32;
             let apron_rgb = [0.68, 0.64, 0.57];
             let skirt_rgb = [0.52, 0.48, 0.42];
@@ -2560,28 +3255,98 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
             let cl1 = [l1_x - rx * cw, y_l1 + ch, l1_z - rz * cw];
             let cl0_in = [l0_x, y_l0 + ch, l0_z];
             let cl1_in = [l1_x, y_l1 + ch, l1_z];
-            mb.push_quad_flat(cl0, cl0_in, cl1_in, cl1, curb_rgb, MAT_LIMESTONE, [0.92; 4], 0.4);
-            mb.push_quad_flat(v_l0, cl0_in, cl1_in, v_l1, curb_rgb, MAT_LIMESTONE, [0.76, 0.90, 0.90, 0.76], 0.4);
-            let al0 = [l0_x - rx * (cw + sw_apron), y_l0 + ch - 0.02, l0_z - rz * (cw + sw_apron)];
-            let al1 = [l1_x - rx * (cw + sw_apron), y_l1 + ch - 0.02, l1_z - rz * (cw + sw_apron)];
+            mb.push_quad_flat(
+                cl0,
+                cl0_in,
+                cl1_in,
+                cl1,
+                curb_rgb,
+                MAT_LIMESTONE,
+                [0.92; 4],
+                0.4,
+            );
+            mb.push_quad_flat(
+                v_l0,
+                cl0_in,
+                cl1_in,
+                v_l1,
+                curb_rgb,
+                MAT_LIMESTONE,
+                [0.76, 0.90, 0.90, 0.76],
+                0.4,
+            );
+            let al0 = [
+                l0_x - rx * (cw + sw_apron),
+                y_l0 + ch - 0.02,
+                l0_z - rz * (cw + sw_apron),
+            ];
+            let al1 = [
+                l1_x - rx * (cw + sw_apron),
+                y_l1 + ch - 0.02,
+                l1_z - rz * (cw + sw_apron),
+            ];
             mb.push_quad_flat(al0, cl0, cl1, al1, apron_rgb, MAT_COBBLE, [0.86; 4], 0.45);
             let sl0_bot = [al0[0], al0[1] - skirt_drop, al0[2]];
             let sl1_bot = [al1[0], al1[1] - skirt_drop, al1[2]];
-            mb.push_quad_flat(sl0_bot, al0, al1, sl1_bot, skirt_rgb, MAT_LIMESTONE, [0.64, 0.82, 0.82, 0.64], 0.48);
+            mb.push_quad_flat(
+                sl0_bot,
+                al0,
+                al1,
+                sl1_bot,
+                skirt_rgb,
+                MAT_LIMESTONE,
+                [0.64, 0.82, 0.82, 0.64],
+                0.48,
+            );
 
             // Right curb + sidewalk apron + roadbed skirt
             let cr0 = [r0_x + rx * cw, y_r0 + ch, r0_z + rz * cw];
             let cr1 = [r1_x + rx * cw, y_r1 + ch, r1_z + rz * cw];
             let cr0_in = [r0_x, y_r0 + ch, r0_z];
             let cr1_in = [r1_x, y_r1 + ch, r1_z];
-            mb.push_quad_flat(cr0_in, cr0, cr1, cr1_in, curb_rgb, MAT_LIMESTONE, [0.92; 4], 0.4);
-            mb.push_quad_flat(v_r1, cr1_in, cr0_in, v_r0, curb_rgb, MAT_LIMESTONE, [0.76, 0.90, 0.90, 0.76], 0.4);
-            let ar0 = [r0_x + rx * (cw + sw_apron), y_r0 + ch - 0.02, r0_z + rz * (cw + sw_apron)];
-            let ar1 = [r1_x + rx * (cw + sw_apron), y_r1 + ch - 0.02, r1_z + rz * (cw + sw_apron)];
+            mb.push_quad_flat(
+                cr0_in,
+                cr0,
+                cr1,
+                cr1_in,
+                curb_rgb,
+                MAT_LIMESTONE,
+                [0.92; 4],
+                0.4,
+            );
+            mb.push_quad_flat(
+                v_r1,
+                cr1_in,
+                cr0_in,
+                v_r0,
+                curb_rgb,
+                MAT_LIMESTONE,
+                [0.76, 0.90, 0.90, 0.76],
+                0.4,
+            );
+            let ar0 = [
+                r0_x + rx * (cw + sw_apron),
+                y_r0 + ch - 0.02,
+                r0_z + rz * (cw + sw_apron),
+            ];
+            let ar1 = [
+                r1_x + rx * (cw + sw_apron),
+                y_r1 + ch - 0.02,
+                r1_z + rz * (cw + sw_apron),
+            ];
             mb.push_quad_flat(cr0, ar0, ar1, cr1, apron_rgb, MAT_COBBLE, [0.86; 4], 0.45);
             let sr0_bot = [ar0[0], ar0[1] - skirt_drop, ar0[2]];
             let sr1_bot = [ar1[0], ar1[1] - skirt_drop, ar1[2]];
-            mb.push_quad_flat(ar0, sr0_bot, sr1_bot, ar1, skirt_rgb, MAT_LIMESTONE, [0.82, 0.64, 0.64, 0.82], 0.48);
+            mb.push_quad_flat(
+                ar0,
+                sr0_bot,
+                sr1_bot,
+                ar1,
+                skirt_rgb,
+                MAT_LIMESTONE,
+                [0.82, 0.64, 0.64, 0.82],
+                0.48,
+            );
 
             // Tall Mediterranean streetlights every 32 m along CoastalHighway
             if street.kind == StreetKind::CoastalHighway && cum_s >= next_lamp_s {
@@ -2599,8 +3364,38 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
                 let iron_rgb = [0.18, 0.20, 0.22];
                 let lantern_rgb = [0.98, 0.86, 0.48];
                 // Limestone base plinth + tall tapered iron post
-                mb.push_cylinder(px, y_sw, y_sw + 0.45, pz, 0.24, 0.18, 6, curb_rgb, MAT_LIMESTONE, 0.78, 0.94, 0.6, true, false);
-                mb.push_cylinder(px, y_sw + 0.45, y_sw + 5.80, pz, 0.10, 0.065, 6, iron_rgb, MAT_CAR_METAL, 0.76, 0.96, 0.6, true, false);
+                mb.push_cylinder(
+                    px,
+                    y_sw,
+                    y_sw + 0.45,
+                    pz,
+                    0.24,
+                    0.18,
+                    6,
+                    curb_rgb,
+                    MAT_LIMESTONE,
+                    0.78,
+                    0.94,
+                    0.6,
+                    true,
+                    false,
+                );
+                mb.push_cylinder(
+                    px,
+                    y_sw + 0.45,
+                    y_sw + 5.80,
+                    pz,
+                    0.10,
+                    0.065,
+                    6,
+                    iron_rgb,
+                    MAT_CAR_METAL,
+                    0.76,
+                    0.96,
+                    0.6,
+                    true,
+                    false,
+                );
                 // Cantilever arm reaching over the curb toward the road
                 let arm_len = 1.25f32;
                 let arm_cx = px - rx * side * (arm_len * 0.5);
@@ -2625,13 +3420,27 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
                 // Warm Mediterranean luminaire head
                 let head_x = px - rx * side * arm_len;
                 let head_z = pz - rz * side * arm_len;
-                mb.push_ellipsoid(head_x, y_sw + 5.56, head_z, 0.22, 0.15, 0.22, 2, 6, lantern_rgb, MAT_GOLD, 0.9);
+                mb.push_ellipsoid(
+                    head_x,
+                    y_sw + 5.56,
+                    head_z,
+                    0.22,
+                    0.15,
+                    0.22,
+                    2,
+                    6,
+                    lantern_rgb,
+                    MAT_GOLD,
+                    0.9,
+                );
             }
         }
 
         // Overhead laundry & festoon lines across narrow Old Town alleys
-        if matches!(street.kind, StreetKind::ContourStreet | StreetKind::SteppedAlley)
-            && hw <= 2.4
+        if matches!(
+            street.kind,
+            StreetKind::ContourStreet | StreetKind::SteppedAlley
+        ) && hw <= 2.4
             && i % 5 == 2
         {
             let span = hw * 2.0 + 1.4;
@@ -2687,7 +3496,11 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
         }
 
         // Roadside grass tufts & coastal limestone boulders along highway and country roads
-        if matches!(street.kind, StreetKind::CoastalHighway | StreetKind::CountryRoad) && i % 3 == 1 {
+        if matches!(
+            street.kind,
+            StreetKind::CoastalHighway | StreetKind::CountryRoad
+        ) && i % 3 == 1
+        {
             let h_seg = hash_2d(mid_x as i32, mid_z as i32);
             let side = if h_seg > 0.5 { 1.0 } else { -1.0 };
             let verge_off = hw + 3.4 + h_seg * 1.8;
@@ -2713,8 +3526,32 @@ fn build_street_ribbon(grid: &mut ChunkGrid, terrain: &AegeanTerrain, street: &S
                 } else {
                     // Roadside Mediterranean grass tuft
                     let grass_rgb = [0.36, 0.46, 0.24];
-                    mb.push_cone(gx, gy - 0.05, 0.52, gz, 0.28, 5, grass_rgb, MAT_FOLIAGE_OLIVE, 0.72, 0.94, h_seg);
-                    mb.push_cone(gx + 0.22, gy - 0.05, 0.42, gz - 0.14, 0.22, 5, tint_rgb(grass_rgb, 1.1), MAT_FOLIAGE_OLIVE, 0.74, 0.95, h_seg + 0.1);
+                    mb.push_cone(
+                        gx,
+                        gy - 0.05,
+                        0.52,
+                        gz,
+                        0.28,
+                        5,
+                        grass_rgb,
+                        MAT_FOLIAGE_OLIVE,
+                        0.72,
+                        0.94,
+                        h_seg,
+                    );
+                    mb.push_cone(
+                        gx + 0.22,
+                        gy - 0.05,
+                        0.42,
+                        gz - 0.14,
+                        0.22,
+                        5,
+                        tint_rgb(grass_rgb, 1.1),
+                        MAT_FOLIAGE_OLIVE,
+                        0.74,
+                        0.95,
+                        h_seg + 0.1,
+                    );
                 }
             }
         }
@@ -2883,7 +3720,19 @@ fn build_fountain_plaza(
     }
     // Gilded bronze spout finial at top
     let spout_y = tier_y + 0.65;
-    mb.push_cone(plaza.x, tier_y, 0.72, plaza.z, 0.24, 6, gold, MAT_GOLD, 0.88, 1.0, seed_f + 0.9);
+    mb.push_cone(
+        plaza.x,
+        tier_y,
+        0.72,
+        plaza.z,
+        0.24,
+        6,
+        gold,
+        MAT_GOLD,
+        0.88,
+        1.0,
+        seed_f + 0.9,
+    );
 
     // 4. Surrounding stone benches (4) + corner lantern columns (4)
     let bench_r = r_piazza * 0.72;
@@ -2894,10 +3743,40 @@ fn build_fountain_plaza(
         let tangent = a + PI * 0.5;
         let (tc, ts) = (tangent.cos(), tangent.sin());
         // Bench seat + two carved stone legs
-        mb.push_box_oriented(bx, y0 + 0.52, y0 + 0.66, bz, 2.3, 0.62, tc, ts, marble, MAT_MARBLE, 0.80, 0.96, seed_f, true);
+        mb.push_box_oriented(
+            bx,
+            y0 + 0.52,
+            y0 + 0.66,
+            bz,
+            2.3,
+            0.62,
+            tc,
+            ts,
+            marble,
+            MAT_MARBLE,
+            0.80,
+            0.96,
+            seed_f,
+            true,
+        );
         for &lx in &[-0.85f32, 0.85] {
             let (px, pz) = rot_xz(bx, bz, lx, 0.0, tc, ts);
-            mb.push_box_oriented(px, y0 + 0.14, y0 + 0.52, pz, 0.28, 0.52, tc, ts, marble_warm, MAT_MARBLE, 0.72, 0.88, seed_f, false);
+            mb.push_box_oriented(
+                px,
+                y0 + 0.14,
+                y0 + 0.52,
+                pz,
+                0.28,
+                0.52,
+                tc,
+                ts,
+                marble_warm,
+                MAT_MARBLE,
+                0.72,
+                0.88,
+                seed_f,
+                false,
+            );
         }
     }
     let lamp_r = r_piazza * 0.84;
@@ -2905,8 +3784,35 @@ fn build_fountain_plaza(
         let a = (i as f32) * (PI * 0.5);
         let lx = plaza.x + a.cos() * lamp_r;
         let lz = plaza.z + a.sin() * lamp_r;
-        mb.push_cylinder(lx, y0 + 0.14, y0 + 3.2, lz, 0.20, 0.14, 6, marble_warm, MAT_MARBLE, 0.78, 0.96, seed_f, true, false);
-        mb.push_ellipsoid(lx, y0 + 3.45, lz, 0.26, 0.34, 0.26, 4, 6, gold, MAT_GOLD, seed_f + 0.8);
+        mb.push_cylinder(
+            lx,
+            y0 + 0.14,
+            y0 + 3.2,
+            lz,
+            0.20,
+            0.14,
+            6,
+            marble_warm,
+            MAT_MARBLE,
+            0.78,
+            0.96,
+            seed_f,
+            true,
+            false,
+        );
+        mb.push_ellipsoid(
+            lx,
+            y0 + 3.45,
+            lz,
+            0.26,
+            0.34,
+            0.26,
+            4,
+            6,
+            gold,
+            MAT_GOLD,
+            seed_f + 0.8,
+        );
     }
 
     // 4b. Street-level plaza clutter: stone bollards, terracotta amphora planters, taverna tables & umbrellas
@@ -2915,7 +3821,22 @@ fn build_fountain_plaza(
         let a = (i as f32 / 12.0) * TAU + 0.12;
         let bx = plaza.x + a.cos() * bollard_r;
         let bz = plaza.z + a.sin() * bollard_r;
-        mb.push_cylinder(bx, y0 + 0.14, y0 + 0.82, bz, 0.15, 0.12, 6, marble_warm, MAT_LIMESTONE, 0.76, 0.94, seed_f + 0.1, true, false);
+        mb.push_cylinder(
+            bx,
+            y0 + 0.14,
+            y0 + 0.82,
+            bz,
+            0.15,
+            0.12,
+            6,
+            marble_warm,
+            MAT_LIMESTONE,
+            0.76,
+            0.94,
+            seed_f + 0.1,
+            true,
+            false,
+        );
     }
     let pot_rgb = [0.73, 0.37, 0.22];
     let wood_rgb = [0.38, 0.26, 0.16];
@@ -2923,24 +3844,121 @@ fn build_fountain_plaza(
         let a = (i as f32) * (PI * 0.5) + 0.18;
         let px = plaza.x + a.cos() * (r_piazza * 0.62);
         let pz = plaza.z + a.sin() * (r_piazza * 0.62);
-        mb.push_cylinder(px, y0 + 0.14, y0 + 0.76, pz, 0.22, 0.28, 6, pot_rgb, MAT_TERRACOTTA, 0.74, 0.94, seed_f + i as f32 * 0.1, true, false);
-        mb.push_ellipsoid(px, y0 + 0.92, pz, 0.34, 0.26, 0.34, 2, 5, [0.24, 0.42, 0.20], MAT_FOLIAGE_OLIVE, seed_f + 0.4);
+        mb.push_cylinder(
+            px,
+            y0 + 0.14,
+            y0 + 0.76,
+            pz,
+            0.22,
+            0.28,
+            6,
+            pot_rgb,
+            MAT_TERRACOTTA,
+            0.74,
+            0.94,
+            seed_f + i as f32 * 0.1,
+            true,
+            false,
+        );
+        mb.push_ellipsoid(
+            px,
+            y0 + 0.92,
+            pz,
+            0.34,
+            0.26,
+            0.34,
+            2,
+            5,
+            [0.24, 0.42, 0.20],
+            MAT_FOLIAGE_OLIVE,
+            seed_f + 0.4,
+        );
     }
     for i in 0..2 {
         let a = (i as f32) * PI + 0.65;
         let tx = plaza.x + a.cos() * (r_piazza * 0.76);
         let tz = plaza.z + a.sin() * (r_piazza * 0.76);
-        mb.push_cylinder(tx, y0 + 0.14, y0 + 0.84, tz, 0.08, 0.08, 5, wood_rgb, MAT_WOOD, 0.74, 0.90, seed_f, false, false);
-        mb.push_cylinder(tx, y0 + 0.84, y0 + 0.90, tz, 0.54, 0.54, 8, wood_rgb, MAT_WOOD, 0.80, 0.95, seed_f, true, false);
+        mb.push_cylinder(
+            tx,
+            y0 + 0.14,
+            y0 + 0.84,
+            tz,
+            0.08,
+            0.08,
+            5,
+            wood_rgb,
+            MAT_WOOD,
+            0.74,
+            0.90,
+            seed_f,
+            false,
+            false,
+        );
+        mb.push_cylinder(
+            tx,
+            y0 + 0.84,
+            y0 + 0.90,
+            tz,
+            0.54,
+            0.54,
+            8,
+            wood_rgb,
+            MAT_WOOD,
+            0.80,
+            0.95,
+            seed_f,
+            true,
+            false,
+        );
         // Sun umbrella pole + terracotta/cream canopy
-        mb.push_cylinder(tx, y0 + 0.90, y0 + 2.55, tz, 0.04, 0.04, 5, wood_rgb, MAT_WOOD, 0.76, 0.90, seed_f, false, false);
-        mb.push_cone(tx, y0 + 2.28, 0.52, tz, 1.32, 8, if i % 2 == 0 { [0.80, 0.32, 0.20] } else { [0.92, 0.88, 0.78] }, MAT_TERRACOTTA, 0.82, 0.98, seed_f + 0.6);
+        mb.push_cylinder(
+            tx,
+            y0 + 0.90,
+            y0 + 2.55,
+            tz,
+            0.04,
+            0.04,
+            5,
+            wood_rgb,
+            MAT_WOOD,
+            0.76,
+            0.90,
+            seed_f,
+            false,
+            false,
+        );
+        mb.push_cone(
+            tx,
+            y0 + 2.28,
+            0.52,
+            tz,
+            1.32,
+            8,
+            if i % 2 == 0 {
+                [0.80, 0.32, 0.20]
+            } else {
+                [0.92, 0.88, 0.78]
+            },
+            MAT_TERRACOTTA,
+            0.82,
+            0.98,
+            seed_f + 0.6,
+        );
     }
 
     // 5. Animated Water Disks + 8 Parabolic Water Jet Arcs -> `fountain_water_chunk`
     let basin_water_y = y0 + 1.02;
     // Main basin water surface disk
-    emit_water_disk(water, plaza.x, basin_water_y, plaza.z, r_basin - 0.34, 12, water_rgb, seed_f);
+    emit_water_disk(
+        water,
+        plaza.x,
+        basin_water_y,
+        plaza.z,
+        r_basin - 0.34,
+        12,
+        water_rgb,
+        seed_f,
+    );
     // Upper bowl water disks
     for &(by, br) in &bowl_rims {
         emit_water_disk(water, plaza.x, by, plaza.z, br, 10, water_rgb, seed_f + 0.2);
@@ -2952,7 +3970,11 @@ fn build_fountain_plaza(
         let ang = (j as f32 / 8.0) * TAU + seed_f;
         let (ca, sa) = (ang.cos(), ang.sin());
         let p_start = [plaza.x + ca * 0.14, spout_y, plaza.z + sa * 0.14];
-        let p_end = [plaza.x + ca * jet_r_land, basin_water_y, plaza.z + sa * jet_r_land];
+        let p_end = [
+            plaza.x + ca * jet_r_land,
+            basin_water_y,
+            plaza.z + sa * jet_r_land,
+        ];
         let apex_boost = 0.85 + 0.20 * ((j % 2) as f32);
         emit_parabolic_water_jet(water, p_start, p_end, apex_boost, 0.085, 8, water_rgb);
     }
@@ -3042,12 +4064,7 @@ fn emit_parabolic_water_jet(
         let r1 = ring_starts[s + 1];
         for k in 0..sides {
             let nk = (k + 1) % sides;
-            water.push_quad_idx(
-                r0 + k as u32,
-                r1 + k as u32,
-                r1 + nk as u32,
-                r0 + nk as u32,
-            );
+            water.push_quad_idx(r0 + k as u32, r1 + k as u32, r1 + nk as u32, r0 + nk as u32);
         }
     }
 }
@@ -3068,7 +4085,22 @@ fn build_tree(grid: &mut ChunkGrid, tree: &TreeInstance) {
             let h_total = 10.8 * s;
             let foliage = tint_rgb([0.11, 0.25, 0.13], 0.88 + 0.24 * seed);
             // Tapered trunk
-            mb.push_cylinder(tree.x, tree.y - 0.5, tree.y + h_total * 0.34, tree.z, 0.28 * s, 0.15 * s, 5, bark, MAT_WOOD, 0.62, 0.84, seed, false, false);
+            mb.push_cylinder(
+                tree.x,
+                tree.y - 0.5,
+                tree.y + h_total * 0.34,
+                tree.z,
+                0.28 * s,
+                0.15 * s,
+                5,
+                bark,
+                MAT_WOOD,
+                0.62,
+                0.84,
+                seed,
+                false,
+                false,
+            );
             // 6 organic overlapping foliage tufts + spire tip
             let tufts = 6usize;
             for t in 0..tufts {
@@ -3092,21 +4124,63 @@ fn build_tree(grid: &mut ChunkGrid, tree: &TreeInstance) {
                     seed + t as f32 * 0.11,
                 );
             }
-            mb.push_cone(tree.x, tree.y + h_total * 0.76, h_total * 0.28, tree.z, 0.52 * s, 6, tint_rgb(foliage, 1.14), MAT_FOLIAGE_CYPRESS, 0.80, 1.0, seed + 0.7);
+            mb.push_cone(
+                tree.x,
+                tree.y + h_total * 0.76,
+                h_total * 0.28,
+                tree.z,
+                0.52 * s,
+                6,
+                tint_rgb(foliage, 1.14),
+                MAT_FOLIAGE_CYPRESS,
+                0.80,
+                1.0,
+                seed + 0.7,
+            );
         }
         TreeKind::Olive => {
             // Gnarled branching trunk + 8 organic overlapping silvery-green canopy clusters
             let h_trunk = 2.4 * s;
             let olive_rgb = tint_rgb([0.38, 0.47, 0.31], 0.88 + 0.24 * seed);
             let olive_hi = tint_rgb([0.46, 0.54, 0.38], 0.90 + 0.20 * seed);
-            mb.push_cylinder(tree.x, tree.y - 0.5, tree.y + h_trunk, tree.z, 0.50 * s, 0.30 * s, 6, bark, MAT_WOOD, 0.60, 0.84, seed, false, false);
+            mb.push_cylinder(
+                tree.x,
+                tree.y - 0.5,
+                tree.y + h_trunk,
+                tree.z,
+                0.50 * s,
+                0.30 * s,
+                6,
+                bark,
+                MAT_WOOD,
+                0.60,
+                0.84,
+                seed,
+                false,
+                false,
+            );
             let (rc, rs) = (tree.rot_y.cos(), tree.rot_y.sin());
             // 3 gnarled primary boughs
             for b in 0..3 {
                 let a = (b as f32 / 3.0) * TAU + tree.rot_y;
                 let bx = tree.x + (a.cos() * rc - a.sin() * rs) * 0.85 * s;
                 let bz = tree.z + (a.cos() * rs + a.sin() * rc) * 0.85 * s;
-                mb.push_cylinder(bx, tree.y + h_trunk * 0.65, tree.y + h_trunk + 1.05 * s, bz, 0.20 * s, 0.12 * s, 5, bark, MAT_WOOD, 0.64, 0.86, seed + b as f32 * 0.1, false, false);
+                mb.push_cylinder(
+                    bx,
+                    tree.y + h_trunk * 0.65,
+                    tree.y + h_trunk + 1.05 * s,
+                    bz,
+                    0.20 * s,
+                    0.12 * s,
+                    5,
+                    bark,
+                    MAT_WOOD,
+                    0.64,
+                    0.86,
+                    seed + b as f32 * 0.1,
+                    false,
+                    false,
+                );
             }
             // Central crown puff + 7 surrounding organic bough clusters
             mb.push_ellipsoid(
@@ -3151,12 +4225,42 @@ fn build_tree(grid: &mut ChunkGrid, tree: &TreeInstance) {
             let h_trunk = 6.2 * s;
             let pine_rgb = tint_rgb([0.16, 0.31, 0.16], 0.88 + 0.24 * seed);
             let red_bark = tint_rgb([0.44, 0.28, 0.18], 0.90 + 0.20 * seed);
-            mb.push_cylinder(tree.x, tree.y - 0.5, tree.y + h_trunk, tree.z, 0.44 * s, 0.24 * s, 6, red_bark, MAT_WOOD, 0.62, 0.88, seed, false, false);
+            mb.push_cylinder(
+                tree.x,
+                tree.y - 0.5,
+                tree.y + h_trunk,
+                tree.z,
+                0.44 * s,
+                0.24 * s,
+                6,
+                red_bark,
+                MAT_WOOD,
+                0.62,
+                0.88,
+                seed,
+                false,
+                false,
+            );
             for b in 0..4 {
                 let a = (b as f32 / 4.0) * TAU + tree.rot_y;
                 let bx = tree.x + a.cos() * 1.15 * s;
                 let bz = tree.z + a.sin() * 1.15 * s;
-                mb.push_cylinder(bx, tree.y + h_trunk * 0.78, tree.y + h_trunk + 0.4 * s, bz, 0.16 * s, 0.10 * s, 5, red_bark, MAT_WOOD, 0.66, 0.88, seed + b as f32 * 0.1, false, false);
+                mb.push_cylinder(
+                    bx,
+                    tree.y + h_trunk * 0.78,
+                    tree.y + h_trunk + 0.4 * s,
+                    bz,
+                    0.16 * s,
+                    0.10 * s,
+                    5,
+                    red_bark,
+                    MAT_WOOD,
+                    0.66,
+                    0.88,
+                    seed + b as f32 * 0.1,
+                    false,
+                    false,
+                );
             }
             // Layered stone-pine umbrella puffs (central dome + 4 flanking umbrella lobes)
             mb.push_ellipsoid(
@@ -3185,7 +4289,11 @@ fn build_tree(grid: &mut ChunkGrid, tree: &TreeInstance) {
                     2.45 * s,
                     3,
                     7,
-                    if l % 2 == 0 { pine_rgb } else { tint_rgb(pine_rgb, 1.06) },
+                    if l % 2 == 0 {
+                        pine_rgb
+                    } else {
+                        tint_rgb(pine_rgb, 1.06)
+                    },
                     MAT_FOLIAGE_CYPRESS,
                     seed + l as f32 * 0.18,
                 );
@@ -3305,7 +4413,22 @@ fn build_harbor_quays_and_piers(
                 let along = 6.0 + b as f32 * 7.5;
                 for &side in &[-2.1f32, 2.1] {
                     let (bx, bz) = rot_xz(ax, az, along, side, pc, ps);
-                    mb.push_cylinder(bx, 1.35, 2.05, bz, 0.24, 0.20, 6, stone, MAT_LIMESTONE, 0.80, 0.98, 10.7, true, false);
+                    mb.push_cylinder(
+                        bx,
+                        1.35,
+                        2.05,
+                        bz,
+                        0.24,
+                        0.20,
+                        6,
+                        stone,
+                        MAT_LIMESTONE,
+                        0.80,
+                        0.98,
+                        10.7,
+                        true,
+                        false,
+                    );
                 }
             }
         }
@@ -3360,8 +4483,26 @@ fn build_boat(grid: &mut ChunkGrid, boat: &BoatPlacement) {
 
         let hull_mat = if is_trireme { MAT_WOOD } else { MAT_PLASTER };
         // Port & Starboard hull planks
-        mb.push_quad_flat(k0, p0, p1, k1, hull_wood, hull_mat, [0.62, 0.92, 0.92, 0.62], boat.seed);
-        mb.push_quad_flat(k1, s1, s0, k0, hull_wood, hull_mat, [0.62, 0.92, 0.92, 0.62], boat.seed);
+        mb.push_quad_flat(
+            k0,
+            p0,
+            p1,
+            k1,
+            hull_wood,
+            hull_mat,
+            [0.62, 0.92, 0.92, 0.62],
+            boat.seed,
+        );
+        mb.push_quad_flat(
+            k1,
+            s1,
+            s0,
+            k0,
+            hull_wood,
+            hull_mat,
+            [0.62, 0.92, 0.92, 0.62],
+            boat.seed,
+        );
         // Deck top
         let d_y0 = y0 - 0.16 * s;
         let d_y1 = y1 - 0.16 * s;
@@ -3369,7 +4510,9 @@ fn build_boat(grid: &mut ChunkGrid, boat: &BoatPlacement) {
         let dp1 = [p1[0], d_y1, p1[2]];
         let ds0 = [s0[0], d_y0, s0[2]];
         let ds1 = [s1[0], d_y1, s1[2]];
-        mb.push_quad_flat(dp0, dp1, ds1, ds0, deck_wood, MAT_WOOD, [0.84; 4], boat.seed);
+        mb.push_quad_flat(
+            dp0, dp1, ds1, ds0, deck_wood, MAT_WOOD, [0.84; 4], boat.seed,
+        );
     }
 
     // Gunwale trim stripe / cabin
@@ -3414,7 +4557,22 @@ fn build_boat(grid: &mut ChunkGrid, boat: &BoatPlacement) {
     // Mast & billowing Mediterranean sail
     let mast_h = (if is_trireme { 8.5 } else { 5.4 }) * s;
     let (mx, mz) = rot_xz(boat.x, boat.z, len * 0.06, 0.0, cos_r, sin_r);
-    mb.push_cylinder(mx, gunwale - 0.2 * s, gunwale + mast_h, mz, 0.12 * s, 0.07 * s, 5, deck_wood, MAT_WOOD, 0.78, 0.96, boat.seed + 0.3, false, false);
+    mb.push_cylinder(
+        mx,
+        gunwale - 0.2 * s,
+        gunwale + mast_h,
+        mz,
+        0.12 * s,
+        0.07 * s,
+        5,
+        deck_wood,
+        MAT_WOOD,
+        0.78,
+        0.96,
+        boat.seed + 0.3,
+        false,
+        false,
+    );
 
     // Sail quad (billowed slightly forward along local +X)
     let sail_w = (if is_trireme { 4.8 } else { 2.8 }) * s;
@@ -3428,10 +4586,46 @@ fn build_boat(grid: &mut ChunkGrid, boat: &BoatPlacement) {
     let sl_top = pt_oriented(mx, sy_top, mz, 0.10 * s, -sail_w * 0.44, cos_r, sin_r);
     let sr_top = pt_oriented(mx, sy_top, mz, 0.10 * s, sail_w * 0.44, cos_r, sin_r);
     // Double-sided billowing sail
-    mb.push_quad_flat(sl_bot, sl_mid, sr_mid, sr_bot, sail_cream, MAT_PLASTER, [0.84, 0.96, 0.96, 0.84], boat.seed + 0.4);
-    mb.push_quad_flat(sl_mid, sl_top, sr_top, sr_mid, sail_cream, MAT_PLASTER, [0.92, 0.98, 0.98, 0.92], boat.seed + 0.4);
-    mb.push_quad_flat(sr_bot, sr_mid, sl_mid, sl_bot, sail_cream, MAT_PLASTER, [0.80, 0.92, 0.92, 0.80], boat.seed + 0.4);
-    mb.push_quad_flat(sr_mid, sr_top, sl_top, sl_mid, sail_cream, MAT_PLASTER, [0.88, 0.94, 0.94, 0.88], boat.seed + 0.4);
+    mb.push_quad_flat(
+        sl_bot,
+        sl_mid,
+        sr_mid,
+        sr_bot,
+        sail_cream,
+        MAT_PLASTER,
+        [0.84, 0.96, 0.96, 0.84],
+        boat.seed + 0.4,
+    );
+    mb.push_quad_flat(
+        sl_mid,
+        sl_top,
+        sr_top,
+        sr_mid,
+        sail_cream,
+        MAT_PLASTER,
+        [0.92, 0.98, 0.98, 0.92],
+        boat.seed + 0.4,
+    );
+    mb.push_quad_flat(
+        sr_bot,
+        sr_mid,
+        sl_mid,
+        sl_bot,
+        sail_cream,
+        MAT_PLASTER,
+        [0.80, 0.92, 0.92, 0.80],
+        boat.seed + 0.4,
+    );
+    mb.push_quad_flat(
+        sr_mid,
+        sr_top,
+        sl_top,
+        sl_mid,
+        sail_cream,
+        MAT_PLASTER,
+        [0.88, 0.94, 0.94, 0.88],
+        boat.seed + 0.4,
+    );
 }
 
 // ============================================================================

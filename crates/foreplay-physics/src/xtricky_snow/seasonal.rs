@@ -713,7 +713,11 @@ impl SeasonalSnowpack {
         let [x, z] = grid.round().to_array().map(|value| value as usize);
         let cell = &mut self.cells[z * self.dimensions[0] + x];
         let mut remaining_kg = kg;
-        let first = if break_crust { &mut cell.crust } else { &mut cell.snow };
+        let first = if break_crust {
+            &mut cell.crust
+        } else {
+            &mut cell.snow
+        };
         let old = *first;
         let target = (f64::from(old) - remaining_kg / area).max(0.0);
         *first = target as f32;
@@ -754,8 +758,8 @@ impl SeasonalSnowpack {
         let density = density_kg_m3.clamp(MIN_DENSITY, MAX_DENSITY);
         let added = after - before;
         if added > 0.0 {
-            cell.density = (after / (before / cell.density + added / density))
-                .clamp(MIN_DENSITY, MAX_DENSITY);
+            cell.density =
+                (after / (before / cell.density + added / density)).clamp(MIN_DENSITY, MAX_DENSITY);
             cell.snow = after;
         }
         (f64::from(after) - f64::from(before)) * area
@@ -995,7 +999,9 @@ impl SeasonalSnowpack {
     /// Replace authored columns. A `None` sample retains the current terrain column.
     pub fn author_columns(&mut self, mut sample: impl FnMut(Vec2) -> Option<SnowColumn>) {
         for index in 0..self.cells.len() {
-            let Some(input) = sample(self.point(index)) else { continue };
+            let Some(input) = sample(self.point(index)) else {
+                continue;
+            };
             let cell = Cell {
                 snow: input.powder_depth_m * input.powder_density_kg_m3,
                 density: input.powder_density_kg_m3,
@@ -1012,9 +1018,16 @@ impl SeasonalSnowpack {
     /// Compact from integrated load time and work. The rate composes when the
     /// same loading of a column is split into multiple tire sweeps.
     pub fn compact_wheel_sweep(&mut self, position: Vec2, load: SeasonalContact, seconds: f32) {
-        let Some(response) = self.contact(position, load) else { return };
-        let Some(grid) = self.grid(position) else { return };
-        let [x, z] = grid.round().to_array().map(|coordinate| coordinate as usize);
+        let Some(response) = self.contact(position, load) else {
+            return;
+        };
+        let Some(grid) = self.grid(position) else {
+            return;
+        };
+        let [x, z] = grid
+            .round()
+            .to_array()
+            .map(|coordinate| coordinate as usize);
         let cell = &mut self.cells[z * self.dimensions[0] + x];
         if response.crust_failed {
             let shattered = cell.add_powder(cell.crust, CRUST_DENSITY);
@@ -1023,8 +1036,8 @@ impl SeasonalSnowpack {
         if cell.snow > 0.0 && response.penetration_m > 0.0 {
             let area = (load.area_m2 / (self.pitch * self.pitch)).min(1.0).sqrt();
             let pressure = response.pressure_pa / (response.pressure_pa + 5000.0);
-            let dose = 0.64 * pressure * area * seconds.max(0.0)
-                + 0.00017 * load.slip_work_j.max(0.0);
+            let dose =
+                0.64 * pressure * area * seconds.max(0.0) + 0.00017 * load.slip_work_j.max(0.0);
             cell.density += (MAX_DENSITY - cell.density) * -(-dose).exp_m1();
         }
     }
@@ -1117,24 +1130,41 @@ mod tests {
     #[test]
     fn snow_wheel_compaction_composes_across_sweep_partitions() {
         let init = || {
-            let mut pack = SeasonalSnowpack::from_bed(Vec2::ZERO, [3, 3], 1.25, Season::Winter, |_| 0.0).unwrap();
-            pack.author_columns(|_| Some(SnowColumn {
-                powder_depth_m: 0.18, powder_density_kg_m3: 120.0,
-                crust_depth_m: 0.0, liquid_kg_m2: 0.0, temperature_c: -8.0,
-            }));
+            let mut pack =
+                SeasonalSnowpack::from_bed(Vec2::ZERO, [3, 3], 1.25, Season::Winter, |_| 0.0)
+                    .unwrap();
+            pack.author_columns(|_| {
+                Some(SnowColumn {
+                    powder_depth_m: 0.18,
+                    powder_density_kg_m3: 120.0,
+                    crust_depth_m: 0.0,
+                    liquid_kg_m2: 0.0,
+                    temperature_c: -8.0,
+                })
+            });
             pack
         };
         let point = Vec2::splat(1.25);
         let load = SeasonalContact {
-            kind: SeasonalContactKind::Wheel, load_n: 750.0, area_m2: 0.018,
-            speed_mps: 0.0, slip_work_j: 30.0,
+            kind: SeasonalContactKind::Wheel,
+            load_n: 750.0,
+            area_m2: 0.018,
+            speed_mps: 0.0,
+            slip_work_j: 30.0,
         };
         let mut one = init();
         let mass = one.mass_kg();
         one.compact_wheel_sweep(point, load, 0.30);
         let mut many = init();
         for _ in 0..36 {
-            many.compact_wheel_sweep(point, SeasonalContact { slip_work_j: 30.0 / 36.0, ..load }, 0.30 / 36.0);
+            many.compact_wheel_sweep(
+                point,
+                SeasonalContact {
+                    slip_work_j: 30.0 / 36.0,
+                    ..load
+                },
+                0.30 / 36.0,
+            );
         }
         let a = one.sample(point).unwrap();
         let b = many.sample(point).unwrap();

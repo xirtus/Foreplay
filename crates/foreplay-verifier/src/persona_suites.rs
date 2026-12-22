@@ -71,7 +71,9 @@ fn check_dna_reader_hostile_bytes(bytes: &[u8]) -> Result<(), String> {
                 .iter()
                 .all(|q| q.is_finite() && q.is_normalized())
             {
-                return Err("parsed DNA contained invalid or unnormalized rest rotation".to_string());
+                return Err(
+                    "parsed DNA contained invalid or unnormalized rest rotation".to_string()
+                );
             }
             let jc = parsed.joint_count as i32;
             if parsed.parent_indices.iter().any(|&p| p < -1 || p >= jc) {
@@ -283,8 +285,8 @@ fn build_hero_263_to_808_solver() -> PersonaRigSolver {
         for d in 0..drives_per_joint {
             // Channels >= RAW_EXPRESSION_COUNT index `psd_values[ch - RAW_EXPRESSION_COUNT]`;
             // corrective PSD rows start at `RAW_EXPRESSION_COUNT` (263..808).
-            let psd_row = RAW_EXPRESSION_COUNT
-                + ((j * 5 + d) % (TOTAL_PSD_CHANNELS - RAW_EXPRESSION_COUNT));
+            let psd_row =
+                RAW_EXPRESSION_COUNT + ((j * 5 + d) % (TOTAL_PSD_CHANNELS - RAW_EXPRESSION_COUNT));
             let channel = if d % 2 == 0 {
                 (j * 3 + d) % RAW_EXPRESSION_COUNT
             } else {
@@ -480,7 +482,10 @@ pub fn verify_persona_100_hero_eval_budget() -> PersonaVerificationReport {
     {
         finite_ok = false;
     }
-    if !output.psd_values.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    if !output
+        .psd_values
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
         || !output
             .blendshape_weights
             .iter()
@@ -498,14 +503,29 @@ pub fn verify_persona_100_hero_eval_budget() -> PersonaVerificationReport {
 
     let hero_eval_avg_ns = (elapsed.as_nanos() / (iterations as u128)) as u64;
     let budget_ok = hero_eval_avg_ns < HERO_EVAL_MAX_AVG_NS;
-    let passed = dna_ok && body_ok && cloth_ok && deterministic_ok && finite_ok && zero_alloc_ok && budget_ok;
+    let passed = dna_ok
+        && body_ok
+        && cloth_ok
+        && deterministic_ok
+        && finite_ok
+        && zero_alloc_ok
+        && budget_ok;
 
     assert!(dna_ok, "DNA hostile fuzz check failed");
     assert!(body_ok, "Body identity invariance check failed");
     assert!(cloth_ok, "Garment XPBD stability check failed");
-    assert!(deterministic_ok, "Hero rig evaluation was not deterministic");
-    assert!(finite_ok, "Hero rig output contained non-finite or out-of-range values");
-    assert!(zero_alloc_ok, "Hero rig evaluation reallocated output buffers");
+    assert!(
+        deterministic_ok,
+        "Hero rig evaluation was not deterministic"
+    );
+    assert!(
+        finite_ok,
+        "Hero rig output contained non-finite or out-of-range values"
+    );
+    assert!(
+        zero_alloc_ok,
+        "Hero rig evaluation reallocated output buffers"
+    );
     assert!(
         budget_ok,
         "Hero 263->808 PSD evaluation avg {hero_eval_avg_ns} ns exceeded budget {HERO_EVAL_MAX_AVG_NS} ns"
@@ -557,12 +577,7 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     p.distance(a + ab * t)
 }
 
-fn synthesize_full_layer_dna() -> (
-    DnaDefinitionData,
-    DnaBehaviorData,
-    DnaGeometryData,
-    Vec<u8>,
-) {
+fn synthesize_full_layer_dna() -> (DnaDefinitionData, DnaBehaviorData, DnaGeometryData, Vec<u8>) {
     let def = DnaDefinitionData {
         joint_names: vec!["root".into(), "jaw".into(), "lip_l".into()],
         mesh_names: vec!["fernbank_head_lod0".into(), "fernbank_teeth_lod0".into()],
@@ -725,11 +740,8 @@ fn cook_and_verify_persona_pack(
 
 fn step_and_verify_cloth_rig() -> PersonaClothRig {
     let cloth_solver = build_bodice_garment_solver(0.92, 0.45);
-    let torso_capsule = PersonaBodyCapsule::new(
-        Vec3::new(0.0, 0.72, 0.0),
-        Vec3::new(0.0, 1.44, 0.0),
-        0.16,
-    );
+    let torso_capsule =
+        PersonaBodyCapsule::new(Vec3::new(0.0, 0.72, 0.0), Vec3::new(0.0, 1.44, 0.0), 0.16);
     let mut cloth_rig = PersonaClothRig::new(cloth_solver, vec![torso_capsule], None);
     let cloth_base_positions = cloth_rig.solver.particles.clone();
     let initial_seam_rms = cloth_rig.solver.seam_gap_rms();
@@ -881,8 +893,10 @@ fn exercise_persona_mcp_session(pack: &PersonaCookedPack) -> (PersonaMcpSession,
 }
 
 fn verify_gpu_frame_dispatch(session: &PersonaMcpSession) -> PersonaGpuFrameDispatch {
-    let skin_verts =
-        pack_skin_optics_vertices(&[0.2, 0.55, 0.85, 0.4, 0.95], &[0.9, 0.65, 0.35, 0.75, 0.25]);
+    let skin_verts = pack_skin_optics_vertices(
+        &[0.2, 0.55, 0.85, 0.4, 0.95],
+        &[0.9, 0.65, 0.35, 0.75, 0.25],
+    );
     let dispatch = PersonaGpuFrameDispatch::from_persona(
         &session.archetype.skin,
         PersonaLodTier::NearLod1,
@@ -893,7 +907,10 @@ fn verify_gpu_frame_dispatch(session: &PersonaMcpSession) -> PersonaGpuFrameDisp
     assert!((dispatch.uniforms.pigment_scatter[0] - 0.58).abs() < 1e-6);
     assert!((dispatch.uniforms.pigment_scatter[1] - 0.41).abs() < 1e-6);
     assert_eq!(dispatch.vertex_count, skin_verts.len() as u32);
-    assert_eq!(dispatch.packed_skin_optics.len(), skin_verts.len().div_ceil(2));
+    assert_eq!(
+        dispatch.packed_skin_optics.len(),
+        skin_verts.len().div_ceil(2)
+    );
     assert_eq!(
         PersonaGpuFrameDispatch::unpack_skin_optics_u32(
             &dispatch.packed_skin_optics,
@@ -909,7 +926,10 @@ fn verify_gpu_frame_dispatch(session: &PersonaMcpSession) -> PersonaGpuFrameDisp
     let gpu_quads = PersonaGpuFrameDispatch::pack_hair_card_quads(&session.hair_atlas.quads);
     assert_eq!(gpu_quads.len(), session.hair_atlas.quads.len());
     assert!(gpu_quads.iter().all(|q| q.lock_id == 1));
-    assert_eq!(PersonaGpuFrameDispatch::deform_workgroups(dispatch.vertex_count), 1);
+    assert_eq!(
+        PersonaGpuFrameDispatch::deform_workgroups(dispatch.vertex_count),
+        1
+    );
     assert_eq!(PersonaGpuFrameDispatch::deform_workgroups(1_250), 20);
 
     let hero_budget = PersonaGpuFrameDispatch::build_lod_budget(PersonaLodTier::HeroLod0);
@@ -962,11 +982,14 @@ pub fn verify_persona_end_to_end_pipeline() -> PersonaEndToEndReport {
     let (session, mcp_commands_executed) = exercise_persona_mcp_session(&pack);
 
     // Evaluate cooked RigLogic solver against MCP-edited expressions and verify FPPERS01 update.
-    let rig_output = pack.rig_solver.evaluate(&session.expression.raw_expressions);
+    let rig_output = pack
+        .rig_solver
+        .evaluate(&session.expression.raw_expressions);
     assert!((rig_output.psd_values[0] - 0.78).abs() < 1e-5);
     assert!((rig_output.blendshape_weights[0] - 0.4875).abs() < 1e-5);
     assert!((rig_output.blendshape_weights[1] - 0.702).abs() < 1e-5);
-    let (fitted_positions, fitted_rotations) = pack.rig_solver.fitted_bind(&rig_output.joint_deltas);
+    let (fitted_positions, fitted_rotations) =
+        pack.rig_solver.fitted_bind(&rig_output.joint_deltas);
     assert_eq!(fitted_positions.len(), def.joint_names.len());
     assert!(fitted_positions.iter().all(|p| p.is_finite()));
     assert!(

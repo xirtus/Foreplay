@@ -10,9 +10,8 @@ use foreplay_ir::IrValue;
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
-const IDENTITY_TRANSFORM_3D: [f32; 12] = [
-    1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-];
+const IDENTITY_TRANSFORM_3D: [f32; 12] =
+    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
 fn insert_rid<T>(next_rid: &mut u64, map: &mut HashMap<u64, T>, val: T) -> u64 {
     *next_rid = next_rid.saturating_add(1).max(1);
@@ -107,14 +106,20 @@ impl GdExtRenderingServerState {
         match method {
             "viewport_create" => Some(IrValue::I64(self.viewport_create() as i64)),
             "viewport_set_size" => {
-                let (rid, w, h) = (arg_u64(args, 0)?, arg_i64(args, 1)?.max(1) as u32, arg_i64(args, 2)?.max(1) as u32);
+                let (rid, w, h) = (
+                    arg_u64(args, 0)?,
+                    arg_i64(args, 1)?.max(1) as u32,
+                    arg_i64(args, 2)?.max(1) as u32,
+                );
                 if let Some(vp) = self.viewports.get_mut(&rid) {
                     (vp.width, vp.height) = (w, h);
                 }
                 Some(IrValue::Nil)
             }
             "viewport_set_clear_color" => {
-                if let (Some(vp), Some(IrValue::Color(c))) = (self.viewports.get_mut(&arg_u64(args, 0)?), args.get(1)) {
+                if let (Some(vp), Some(IrValue::Color(c))) =
+                    (self.viewports.get_mut(&arg_u64(args, 0)?), args.get(1))
+                {
                     vp.clear_color = *c;
                 }
                 Some(IrValue::Nil)
@@ -128,7 +133,9 @@ impl GdExtRenderingServerState {
             "mesh_create" => Some(IrValue::I64(self.mesh_create() as i64)),
             "material_create" => Some(IrValue::I64(self.material_create() as i64)),
             "camera_create" => Some(IrValue::I64(self.camera_create() as i64)),
-            "directional_light_create" => Some(IrValue::I64(self.directional_light_create() as i64)),
+            "directional_light_create" => {
+                Some(IrValue::I64(self.directional_light_create() as i64))
+            }
             "scenario_create" => Some(IrValue::I64(self.scenario_create() as i64)),
             "instance_create" => Some(IrValue::I64(self.instance_create() as i64)),
             "instance_set_base" => {
@@ -144,7 +151,10 @@ impl GdExtRenderingServerState {
                 Some(IrValue::Nil)
             }
             "instance_set_transform" => {
-                if let (Some(i), Some(p)) = (self.instances.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1)) {
+                if let (Some(i), Some(p)) = (
+                    self.instances.get_mut(&arg_u64(args, 0)?),
+                    arg_vec3(args, 1),
+                ) {
                     i.transform[9..12].copy_from_slice(&p);
                 }
                 Some(IrValue::Nil)
@@ -210,7 +220,11 @@ impl GdExtPhysicsServer3DState {
     }
 
     pub fn sphere_shape_create(&mut self, radius: f32) -> u64 {
-        insert_rid(&mut self.next_rid, &mut self.shapes, GdExtPhysicsShape::Sphere(radius.max(0.01)))
+        insert_rid(
+            &mut self.next_rid,
+            &mut self.shapes,
+            GdExtPhysicsShape::Sphere(radius.max(0.01)),
+        )
     }
 
     pub fn box_shape_create(&mut self, he: [f32; 3]) -> u64 {
@@ -264,8 +278,16 @@ impl GdExtPhysicsServer3DState {
                     GdExtPhysicsShape::Box(he) => ray_aabb(
                         from,
                         dir,
-                        [body.position[0] - he[0], body.position[1] - he[1], body.position[2] - he[2]],
-                        [body.position[0] + he[0], body.position[1] + he[1], body.position[2] + he[2]],
+                        [
+                            body.position[0] - he[0],
+                            body.position[1] - he[1],
+                            body.position[2] - he[2],
+                        ],
+                        [
+                            body.position[0] + he[0],
+                            body.position[1] + he[1],
+                            body.position[2] + he[2],
+                        ],
                     ),
                     GdExtPhysicsShape::Capsule { radius, height } => {
                         ray_sphere(from, dir, body.position, (height * 0.5).max(radius))
@@ -277,7 +299,11 @@ impl GdExtPhysicsServer3DState {
                     best_t = t;
                     best = Some((
                         body_rid,
-                        [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t],
+                        [
+                            from[0] + dir[0] * t,
+                            from[1] + dir[1] * t,
+                            from[2] + dir[2] * t,
+                        ],
                         normal,
                     ));
                 }
@@ -297,7 +323,8 @@ impl GdExtPhysicsServer3DState {
         match method {
             "space_create" => Some(IrValue::I64(self.space_create() as i64)),
             "space_set_active" => {
-                self.spaces.insert(arg_u64(args, 0)?, arg_bool(args, 1).unwrap_or(true));
+                self.spaces
+                    .insert(arg_u64(args, 0)?, arg_bool(args, 1).unwrap_or(true));
                 Some(IrValue::Nil)
             }
             "area_create" => Some(IrValue::I64(self.area_create() as i64)),
@@ -315,7 +342,9 @@ impl GdExtPhysicsServer3DState {
                 Some(IrValue::Nil)
             }
             "body_set_state" => {
-                if let (Some(b), Some(v)) = (self.bodies.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 2)) {
+                if let (Some(b), Some(v)) =
+                    (self.bodies.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 2))
+                {
                     match arg_i64(args, 1).unwrap_or(0) {
                         0 => b.position = v,
                         1 => b.velocity = v,
@@ -332,16 +361,25 @@ impl GdExtPhysicsServer3DState {
                 })))
             }
             "body_apply_central_impulse" => {
-                if let (Some(b), Some(imp)) = (self.bodies.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1)) {
+                if let (Some(b), Some(imp)) =
+                    (self.bodies.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1))
+                {
                     for (vel, delta) in b.velocity.iter_mut().zip(imp) {
                         *vel += delta;
                     }
                 }
                 Some(IrValue::Nil)
             }
-            "sphere_shape_create" => Some(IrValue::I64(self.sphere_shape_create(arg_f32(args, 0).unwrap_or(0.5)) as i64)),
-            "box_shape_create" => Some(IrValue::I64(self.box_shape_create(arg_vec3(args, 0).unwrap_or([0.5; 3])) as i64)),
-            "capsule_shape_create" => Some(IrValue::I64(self.capsule_shape_create(arg_f32(args, 0).unwrap_or(0.4), arg_f32(args, 1).unwrap_or(1.8)) as i64)),
+            "sphere_shape_create" => Some(IrValue::I64(
+                self.sphere_shape_create(arg_f32(args, 0).unwrap_or(0.5)) as i64,
+            )),
+            "box_shape_create" => Some(IrValue::I64(
+                self.box_shape_create(arg_vec3(args, 0).unwrap_or([0.5; 3])) as i64,
+            )),
+            "capsule_shape_create" => Some(IrValue::I64(self.capsule_shape_create(
+                arg_f32(args, 0).unwrap_or(0.4),
+                arg_f32(args, 1).unwrap_or(1.8),
+            ) as i64)),
             "body_add_shape" => {
                 let (body, shape) = (arg_u64(args, 0)?, arg_u64(args, 1)?);
                 if let Some(b) = self.bodies.get_mut(&body) {
@@ -420,7 +458,11 @@ impl GdExtNavigationServer3DState {
     }
 
     pub fn region_create(&mut self) -> u64 {
-        insert_rid(&mut self.next_rid, &mut self.regions, GdExtNavRegion::default())
+        insert_rid(
+            &mut self.next_rid,
+            &mut self.regions,
+            GdExtNavRegion::default(),
+        )
     }
 
     pub fn agent_create(&mut self) -> u64 {
@@ -590,13 +632,17 @@ impl GdExtNavigationServer3DState {
                 Some(IrValue::Nil)
             }
             "agent_set_position" => {
-                if let (Some(ag), Some(p)) = (self.agents.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1)) {
+                if let (Some(ag), Some(p)) =
+                    (self.agents.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1))
+                {
                     ag.position = p;
                 }
                 Some(IrValue::Nil)
             }
             "agent_set_velocity" => {
-                if let (Some(ag), Some(v)) = (self.agents.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1)) {
+                if let (Some(ag), Some(v)) =
+                    (self.agents.get_mut(&arg_u64(args, 0)?), arg_vec3(args, 1))
+                {
                     ag.velocity = v;
                 }
                 Some(IrValue::Nil)
@@ -851,7 +897,11 @@ pub unsafe extern "C" fn gdext_physics_server_3d_box_shape_create(
     half_extents: *const [f32; 3],
 ) -> u64 {
     // SAFETY: Fallback to [0.5; 3] when null; otherwise caller guarantees valid `[f32; 3]`.
-    let he = if half_extents.is_null() { [0.5; 3] } else { unsafe { *half_extents } };
+    let he = if half_extents.is_null() {
+        [0.5; 3]
+    } else {
+        unsafe { *half_extents }
+    };
     access_servers(|s| s.physics3d.box_shape_create(he))
 }
 
@@ -996,8 +1046,17 @@ fn arg_vec3(args: &[IrValue], idx: usize) -> Option<[f32; 3]> {
     }
 }
 
-fn ray_sphere(from: [f32; 3], dir: [f32; 3], center: [f32; 3], radius: f32) -> Option<(f32, [f32; 3])> {
-    let m = [from[0] - center[0], from[1] - center[1], from[2] - center[2]];
+fn ray_sphere(
+    from: [f32; 3],
+    dir: [f32; 3],
+    center: [f32; 3],
+    radius: f32,
+) -> Option<(f32, [f32; 3])> {
+    let m = [
+        from[0] - center[0],
+        from[1] - center[1],
+        from[2] - center[2],
+    ];
     let b = m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2];
     let c = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]) - radius * radius;
     if c > 0.0 && b > 0.0 {
@@ -1015,7 +1074,11 @@ fn ray_sphere(from: [f32; 3], dir: [f32; 3], center: [f32; 3], radius: f32) -> O
     if t > 1.0 {
         return None;
     }
-    let hit = [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t];
+    let hit = [
+        from[0] + dir[0] * t,
+        from[1] + dir[1] * t,
+        from[2] + dir[2] * t,
+    ];
     let n = [hit[0] - center[0], hit[1] - center[1], hit[2] - center[2]];
     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
     Some((t, [n[0] / len, n[1] / len, n[2] / len]))

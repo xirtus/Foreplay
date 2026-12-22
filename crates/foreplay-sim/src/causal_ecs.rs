@@ -46,7 +46,9 @@ use crate::events::SimEventQueue;
 use crate::ids::{StableEntityIndex, StableIdAllocator, StableSimId};
 
 mod water_transfers;
-pub use water_transfers::{CausalWaterTransfers, ScheduledWaterTransfer, WaterTransferKey, WaterTransferOutcome};
+pub use water_transfers::{
+    CausalWaterTransfers, ScheduledWaterTransfer, WaterTransferKey, WaterTransferOutcome,
+};
 
 /// Default causal simulation base cadence (`30 Hz` matching [`WorldField`] `ActiveTier` divisors).
 pub const DEFAULT_CAUSAL_HZ: u32 = 30;
@@ -141,12 +143,13 @@ impl LangSplatDictResource {
     #[must_use]
     pub fn with_dim(dim: usize, seed: u64) -> Self {
         let clamped_dim = dim.clamp(1, foreplay_core::causal_field::LANGSPLAT_MAX_DIM);
-        let dict = LangSplatV2Dict::new_deterministic(clamped_dim, seed)
-            .unwrap_or_else(|_| LangSplatV2Dict {
+        let dict = LangSplatV2Dict::new_deterministic(clamped_dim, seed).unwrap_or_else(|_| {
+            LangSplatV2Dict {
                 dim: 1,
                 atoms_fp16: vec![0; foreplay_core::causal_field::LANGSPLAT_ATOMS],
                 atom_labels: vec![String::new(); foreplay_core::causal_field::LANGSPLAT_ATOMS],
-            });
+            }
+        });
         Self(dict)
     }
 }
@@ -488,8 +491,13 @@ fn resolve_sim_hz_and_dt(
     }
 }
 
-fn causal_sim_tick(engine_clock: Option<&EngineEcsClock>, sim_clock: Option<&SimClock>) -> Option<u64> {
-    engine_clock.map(|clock| clock.tick).or_else(|| sim_clock.map(|clock| clock.tick))
+fn causal_sim_tick(
+    engine_clock: Option<&EngineEcsClock>,
+    sim_clock: Option<&SimClock>,
+) -> Option<u64> {
+    engine_clock
+        .map(|clock| clock.tick)
+        .or_else(|| sim_clock.map(|clock| clock.tick))
 }
 
 /// ECS system draining [`SimEventQueue<PhysTalkCommand>`] immediately and stepping
@@ -608,7 +616,9 @@ pub fn step_avbd_system(
         };
     }
 
-    let fields = gravity_fields.as_deref().map_or(&[][..], |fields| fields.0.as_slice());
+    let fields = gravity_fields
+        .as_deref()
+        .map_or(&[][..], |fields| fields.0.as_slice());
     let report = avbd.world.step_with_gaussian_gravity(dt, fields);
     avbd.last_report = report;
 }
@@ -649,8 +659,8 @@ pub fn step_bspline_cloth_system(
         cloth.moisture_wetness = wetness;
 
         // Wet cloth experiences slightly heavier downward pull and gentler wind flutter.
-        let wind_accel = Vec3::new(env_val.wind_speed_mps * cloth.wind_gain, 0.0, 0.0)
-            * (1.0 - 0.35 * wetness);
+        let wind_accel =
+            Vec3::new(env_val.wind_speed_mps * cloth.wind_gain, 0.0, 0.0) * (1.0 - 0.35 * wetness);
         let eff_gravity = cloth.gravity * (1.0 + 0.15 * wetness) + wind_accel;
 
         let SimBSplineCloth {
@@ -674,7 +684,11 @@ pub fn step_snowpack_causal_system(
     snow_res: Option<ResMut<SnowpackFieldResource>>,
     field_res: Option<ResMut<CausalWorldFieldResource>>,
     mut events: Option<ResMut<SimEventQueue<CausalStepEvent>>>,
-    mut riders: Query<(&StableSimId, &mut SimSnowboarder, Option<&mut ForeplayTransform3D>)>,
+    mut riders: Query<(
+        &StableSimId,
+        &mut SimSnowboarder,
+        Option<&mut ForeplayTransform3D>,
+    )>,
 ) {
     let Some(mut snow_res) = snow_res else {
         return;
@@ -731,7 +745,12 @@ pub fn step_snowpack_causal_system(
         }
         if let Some(ref mut wf) = field_opt {
             let pos = rider.controller.position;
-            let pad = rider.controller.spec.board_width_m.max(snowpack.cell_size_m) * 1.5;
+            let pad = rider
+                .controller
+                .spec
+                .board_width_m
+                .max(snowpack.cell_size_m)
+                * 1.5;
             snowpack.update_world_field_region(
                 &mut wf.0,
                 Vec2::new(pos.x - pad, pos.z - pad),
@@ -797,13 +816,18 @@ pub fn step_causal_physics_world_system(world: &mut World) {
     }
 
     if world.contains_resource::<CausalWaterTransfers>() {
-        let tick = causal_sim_tick(world.get_resource::<EngineEcsClock>(), world.get_resource::<SimClock>());
+        let tick = causal_sim_tick(
+            world.get_resource::<EngineEcsClock>(),
+            world.get_resource::<SimClock>(),
+        );
         if let Some(tick) = tick {
-            world.resource_scope(|world, mut transfers: bevy_ecs::prelude::Mut<CausalWaterTransfers>| {
-                if let Some(mut field) = world.get_resource_mut::<CausalWorldFieldResource>() {
-                    transfers.commit_through(tick, &mut field.0);
-                }
-            });
+            world.resource_scope(
+                |world, mut transfers: bevy_ecs::prelude::Mut<CausalWaterTransfers>| {
+                    if let Some(mut field) = world.get_resource_mut::<CausalWorldFieldResource>() {
+                        transfers.commit_through(tick, &mut field.0);
+                    }
+                },
+            );
         }
     }
 
@@ -811,9 +835,7 @@ pub fn step_causal_physics_world_system(world: &mut World) {
     let has_cmds = world
         .get_resource::<SimEventQueue<PhysTalkCommand>>()
         .is_some_and(|q| !q.is_empty());
-    if has_cmds
-        && let Some(mut queue) = world.remove_resource::<SimEventQueue<PhysTalkCommand>>()
-    {
+    if has_cmds && let Some(mut queue) = world.remove_resource::<SimEventQueue<PhysTalkCommand>>() {
         let mut applied_epochs = Vec::new();
         if let Some(mut wf) = world.get_resource_mut::<CausalWorldFieldResource>() {
             for cmd in queue.drain() {
@@ -922,7 +944,11 @@ pub fn step_causal_physics_world_system(world: &mut World) {
     }
 
     // 3. BS-Cloth (O(1) check if component type was ever spawned)
-    if world.components().component_id::<SimBSplineCloth>().is_some() {
+    if world
+        .components()
+        .component_id::<SimBSplineCloth>()
+        .is_some()
+    {
         let env_val = world
             .get_resource::<CausalEnvResource>()
             .map_or_else(ResponseEnv::default, |e| e.0);
@@ -998,9 +1024,16 @@ pub fn step_causal_physics_world_system(world: &mut World) {
                 env_val.ambient_temp_c,
             );
             let mut spray_events = Vec::new();
-            if world.components().component_id::<SimSnowboarder>().is_some() {
-                let mut q =
-                    world.query::<(&StableSimId, &mut SimSnowboarder, Option<&mut ForeplayTransform3D>)>();
+            if world
+                .components()
+                .component_id::<SimSnowboarder>()
+                .is_some()
+            {
+                let mut q = world.query::<(
+                    &StableSimId,
+                    &mut SimSnowboarder,
+                    Option<&mut ForeplayTransform3D>,
+                )>();
                 for (&stable_id, mut rider, xform_opt) in q.iter_mut(world) {
                     if !rider.active {
                         continue;
@@ -1017,8 +1050,12 @@ pub fn step_causal_physics_world_system(world: &mut World) {
                     }
                     if let Some(ref mut wf) = wf_opt {
                         let pos = rider.controller.position;
-                        let pad =
-                            rider.controller.spec.board_width_m.max(snowpack.cell_size_m) * 1.5;
+                        let pad = rider
+                            .controller
+                            .spec
+                            .board_width_m
+                            .max(snowpack.cell_size_m)
+                            * 1.5;
                         snowpack.update_world_field_region(
                             &mut wf.0,
                             Vec2::new(pos.x - pad, pos.z - pad),
@@ -1065,8 +1102,11 @@ pub fn step_causal_physics_world_system(world: &mut World) {
                 }
                 if let Some(cell) = wf.0.get_cell(cluster.cell_coord) {
                     let j_crit = f32::from(cluster.j_crit.max(101)) / 100.0;
-                    cluster.projection_delta =
-                        ClusterProjectionDelta::from_deformation_gradient(Mat3::IDENTITY, j_crit, cell);
+                    cluster.projection_delta = ClusterProjectionDelta::from_deformation_gradient(
+                        Mat3::IDENTITY,
+                        j_crit,
+                        cell,
+                    );
                     cluster.binding.response_card_id = cell.response_palette_id();
                 }
             }
@@ -1093,7 +1133,11 @@ pub fn step_causal_physics_combined_system(
     snow_res: Option<ResMut<SnowpackFieldResource>>,
     mut cloth_q: Query<&mut SimBSplineCloth>,
     mut xform_queries: ParamSet<(
-        Query<(&StableSimId, &mut SimSnowboarder, Option<&mut ForeplayTransform3D>)>,
+        Query<(
+            &StableSimId,
+            &mut SimSnowboarder,
+            Option<&mut ForeplayTransform3D>,
+        )>,
         Query<(&mut CausalSemanticCluster, Option<&ForeplayTransform3D>)>,
     )>,
 ) {
@@ -1174,7 +1218,9 @@ pub fn step_causal_physics_combined_system(
                 avbd.base_floor_friction
             };
         }
-        let fields = gravity_fields.as_deref().map_or(&[][..], |fields| fields.0.as_slice());
+        let fields = gravity_fields
+            .as_deref()
+            .map_or(&[][..], |fields| fields.0.as_slice());
         avbd.last_report = avbd.world.step_with_gaussian_gravity(dt, fields);
     }
 
@@ -1257,7 +1303,12 @@ pub fn step_causal_physics_combined_system(
             }
             if let Some(ref mut wf) = field_opt {
                 let pos = rider.controller.position;
-                let pad = rider.controller.spec.board_width_m.max(snowpack.cell_size_m) * 1.5;
+                let pad = rider
+                    .controller
+                    .spec
+                    .board_width_m
+                    .max(snowpack.cell_size_m)
+                    * 1.5;
                 snowpack.update_world_field_region(
                     &mut wf.0,
                     Vec2::new(pos.x - pad, pos.z - pad),
@@ -1442,7 +1493,10 @@ impl fmt::Debug for CausalEcsWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CausalEcsWorld")
             .field("clock", &self.clock())
-            .field("populated_cells", &self.world_field().populated_cell_count())
+            .field(
+                "populated_cells",
+                &self.world_field().populated_cell_count(),
+            )
             .finish()
     }
 }
@@ -1555,7 +1609,11 @@ pub fn sample_causal_cell_response(
     palette: &ResponsePalette,
     env: &ResponseEnv,
     world_pos: Vec3,
-) -> Option<(FieldCellCoord, WorldFieldCell32, foreplay_core::causal_field::ResponseEvaluation)> {
+) -> Option<(
+    FieldCellCoord,
+    WorldFieldCell32,
+    foreplay_core::causal_field::ResponseEvaluation,
+)> {
     let coord = field.world_to_cell(world_pos);
     let cell = *field.get_cell(coord)?;
     let eval = palette.get(cell.response_palette_id()).evaluate(&cell, env);
@@ -1597,7 +1655,11 @@ mod tests {
             };
             let mut queue = CausalWaterTransfers::default();
             for source_id in source_ids {
-                let key = WaterTransferKey { tick: 2, source_id, sequence: 0 };
+                let key = WaterTransferKey {
+                    tick: 2,
+                    source_id,
+                    sequence: 0,
+                };
                 assert!(queue.schedule(key, transfer.clone()));
                 assert!(!queue.schedule(key, transfer.clone()));
             }
@@ -1612,8 +1674,14 @@ mod tests {
             assert_eq!(outcomes[1].key.source_id, 9);
             assert!(!queue.schedule(outcomes[0].key, transfer));
 
-            let deposited: f64 = outcomes.iter().map(|outcome| outcome.receipt.unwrap().deposited_m3).sum();
-            let remaining: f64 = outcomes.iter().map(|outcome| outcome.receipt.unwrap().remaining_m3).sum();
+            let deposited: f64 = outcomes
+                .iter()
+                .map(|outcome| outcome.receipt.unwrap().deposited_m3)
+                .sum();
+            let remaining: f64 = outcomes
+                .iter()
+                .map(|outcome| outcome.receipt.unwrap().remaining_m3)
+                .sum();
             let depth = ecs.world_field().get_cell(bank).unwrap().water_depth_m();
             assert!((f64::from(depth) - deposited).abs() < 1e-12);
             assert!((deposited + remaining - 0.018).abs() < 1e-12);
@@ -1631,12 +1699,14 @@ mod tests {
         let mut ecs = CausalEcsWorld::new(120);
         let kernel = GaussianKernel3::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY).unwrap();
         let field = GaussianGravityField::new(kernel, -2.0, 2.0).unwrap();
-        ecs.world_mut().insert_resource(SimGaussianGravityFields(vec![field]));
+        ecs.world_mut()
+            .insert_resource(SimGaussianGravityFields(vec![field]));
         {
             let mut avbd = ecs.world_mut().resource_mut::<SimAvbdWorldResource>();
             avbd.world.config.floor_y = None;
             avbd.world.config.gravity = Vec3::ZERO;
-            avbd.world.add_body(AvbdRigidBody::dynamic_sphere(Vec3::X, 0.1, 1.0));
+            avbd.world
+                .add_body(AvbdRigidBody::dynamic_sphere(Vec3::X, 0.1, 1.0));
         }
         ecs.step_ticks(12);
         let avbd = ecs.world().resource::<SimAvbdWorldResource>();
@@ -1687,11 +1757,17 @@ mod tests {
         assert!(burned.fuel() < 0.95);
 
         let dormant = wf.get_cell(dormant_coord).expect("dormant cell");
-        assert_eq!(dormant.response_palette_id(), ResponseCardId::PowderSnow.as_u16());
+        assert_eq!(
+            dormant.response_palette_id(),
+            ResponseCardId::PowderSnow.as_u16()
+        );
         assert!((dormant.temperature_c() - 12.0).abs() < 0.1);
 
         let slow = wf.get_cell(slow_coord).expect("slow cell");
-        assert!(slow.temperature_c() < 40.0, "1 Hz cell should step once over 1s and cool");
+        assert!(
+            slow.temperature_c() < 40.0,
+            "1 Hz cell should step once over 1s and cool"
+        );
     }
 
     #[test]
@@ -1708,7 +1784,8 @@ mod tests {
         }
         {
             let mut avbd = sim.world_mut().resource_mut::<SimAvbdWorldResource>();
-            avbd.world.add_node(AvbdNode::dynamic(Vec3::new(0.0, 2.0, 0.0), 1.0));
+            avbd.world
+                .add_node(AvbdNode::dynamic(Vec3::new(0.0, 2.0, 0.0), 1.0));
             avbd.world.add_body(AvbdRigidBody::dynamic_box(
                 Vec3::new(0.5, 0.5, 0.5),
                 Vec3::splat(0.4),
@@ -1758,10 +1835,16 @@ mod tests {
         let rider_e = sim.entity_of(rider_id).unwrap();
 
         let cloth = sim.world().get::<SimBSplineCloth>(cloth_e).unwrap();
-        assert!(cloth.moisture_wetness > 0.4, "cloth must sample MuddyLoam wetness");
+        assert!(
+            cloth.moisture_wetness > 0.4,
+            "cloth must sample MuddyLoam wetness"
+        );
 
         let cluster = sim.world().get::<CausalSemanticCluster>(cluster_e).unwrap();
-        assert_eq!(cluster.binding.response_card_id, ResponseCardId::MuddyLoam.as_u16());
+        assert_eq!(
+            cluster.binding.response_card_id,
+            ResponseCardId::MuddyLoam.as_u16()
+        );
 
         let rider = sim.world().get::<SimSnowboarder>(rider_e).unwrap();
         assert!(rider.last_output.is_some());
@@ -1769,7 +1852,13 @@ mod tests {
         let avbd = sim.world().resource::<SimAvbdWorldResource>();
         assert!(avbd.world.config.floor_friction < 0.6);
         assert!(avbd.world.bodies[0].position.is_finite());
-        assert!(sim.world().resource::<CausalWorldFieldResource>().0.populated_cell_count() > 1);
+        assert!(
+            sim.world()
+                .resource::<CausalWorldFieldResource>()
+                .0
+                .populated_cell_count()
+                > 1
+        );
     }
 
     #[test]
@@ -1837,31 +1926,36 @@ mod tests {
 
     fn arb_phys_talk_cmd() -> impl Strategy<Value = PhysTalkCommand> {
         prop_oneof![
-            (-4.0f32..4.0, -4.0f32..4.0, 0.5f32..3.0, -30.0f32..120.0).prop_map(
-                |(x, z, r, dt)| PhysTalkCommand::InjectHeat {
+            (-4.0f32..4.0, -4.0f32..4.0, 0.5f32..3.0, -30.0f32..120.0).prop_map(|(x, z, r, dt)| {
+                PhysTalkCommand::InjectHeat {
                     center: Vec3::new(x, 0.5, z),
                     radius_m: r,
                     delta_temp_c: dt,
                     max_temp_c: 800.0,
                 }
-            ),
-            (-4.0f32..4.0, -4.0f32..4.0, 0.5f32..3.0, 0.0f32..0.5, 0.0f32..0.4).prop_map(
-                |(x, z, r, dm, dw)| PhysTalkCommand::InjectMoisture {
+            }),
+            (
+                -4.0f32..4.0,
+                -4.0f32..4.0,
+                0.5f32..3.0,
+                0.0f32..0.5,
+                0.0f32..0.4
+            )
+                .prop_map(|(x, z, r, dm, dw)| PhysTalkCommand::InjectMoisture {
                     center: Vec3::new(x, 0.5, z),
                     radius_m: r,
                     delta_moisture: dm,
                     delta_water_depth_m: dw,
-                }
-            ),
-            (-4.0f32..4.0, -4.0f32..4.0, 0.5f32..2.5, 0.0f32..0.3).prop_map(
-                |(x, z, r, rut)| PhysTalkCommand::ApplyImpulse {
+                }),
+            (-4.0f32..4.0, -4.0f32..4.0, 0.5f32..2.5, 0.0f32..0.3).prop_map(|(x, z, r, rut)| {
+                PhysTalkCommand::ApplyImpulse {
                     center: Vec3::new(x, 0.5, z),
                     radius_m: r,
                     impulse_dir: Vec3::new(1.0, 0.0, 0.5),
                     magnitude: 2.0,
                     rut_depth_m: rut,
                 }
-            ),
+            }),
             (-4.0f32..4.0, -4.0f32..4.0, 0u16..9).prop_map(|(x, z, card)| {
                 PhysTalkCommand::PaintResponseCard {
                     center: Vec3::new(x, 0.5, z),

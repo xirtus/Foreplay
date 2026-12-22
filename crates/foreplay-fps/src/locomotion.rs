@@ -331,8 +331,8 @@ impl TacticalLocomotion {
                 let horiz_speed = Vec3::new(self.velocity.x, 0.0, self.velocity.z).length();
                 if input.crouch_pressed && horiz_speed >= self.config.slide_min_entry_speed {
                     let dir = Vec3::new(self.velocity.x, 0.0, self.velocity.z).normalize_or_zero();
-                    let slide_speed =
-                        (horiz_speed + self.config.slide_entry_boost).min(self.config.slide_max_speed);
+                    let slide_speed = (horiz_speed + self.config.slide_entry_boost)
+                        .min(self.config.slide_max_speed);
                     let slide_vel = dir * slide_speed;
                     self.velocity = slide_vel;
                     self.mode = LocomotionMode::Sliding {
@@ -487,7 +487,8 @@ impl TacticalLocomotion {
                     };
                     return;
                 }
-                let delta_y = input.climb_axis.clamp(-1.0, 1.0) * self.config.ladder_climb_speed * dt;
+                let delta_y =
+                    input.climb_axis.clamp(-1.0, 1.0) * self.config.ladder_climb_speed * dt;
                 let next_height = height + delta_y;
                 self.position.y += delta_y;
                 if next_height >= max_height || next_height < 0.0 {

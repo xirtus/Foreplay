@@ -308,9 +308,7 @@ impl PerfectWaveField {
     /// Convert wave-local `(d, l)` back to world XZ at `time_s`.
     #[must_use]
     pub fn local_to_world(&self, d: f32, l: f32, time_s: f32) -> Vec2 {
-        self.curl_world_xz(time_s)
-            + self.peel_axis * (d * self.peel_sign())
-            + self.cross_axis() * l
+        self.curl_world_xz(time_s) + self.peel_axis * (d * self.peel_sign()) + self.cross_axis() * l
     }
 
     /// Inner tube half-height `b` and half-width `a`.
@@ -392,7 +390,9 @@ impl PerfectWaveField {
             let cz = (l / a).clamp(-1.0, 1.0);
             if l > 0.0 {
                 // Smooth glassy trough in front of tube axis
-                -0.05 * h * (-((l - 0.5 * a) / (1.4 * h)).powi(2)).exp()
+                -0.05
+                    * h
+                    * (-((l - 0.5 * a) / (1.4 * h)).powi(2)).exp()
                     * smoothstep(0.0, 0.9 * a, l)
             } else {
                 // Concave inner barrel wall rising cleanly from floor
@@ -492,13 +492,12 @@ impl PerfectWaveField {
         } else {
             0.0
         };
-        let pocket_factor = (pocket_mouth.max(barrel_wall) * w.fade * (1.0 - 0.6 * w.c)).clamp(0.0, 1.0);
+        let pocket_factor =
+            (pocket_mouth.max(barrel_wall) * w.fade * (1.0 - 0.6 * w.c)).clamp(0.0, 1.0);
 
         // Foam ball & lip impact aeration.
-        let lip_slam_foam = 0.95
-            * w.w
-            * (1.0 - w.c)
-            * (-((l - lip_tip_l) / (0.22 * h + 0.45)).powi(2)).exp();
+        let lip_slam_foam =
+            0.95 * w.w * (1.0 - w.c) * (-((l - lip_tip_l) / (0.22 * h + 0.45)).powi(2)).exp();
         let foam_ball = (-((d + tube_len + 0.8 * h) / (1.8 * h)).powi(2)).exp()
             * (-((l + 0.1 * a) / (1.3 * h)).powi(2)).exp();
         let whitewater_tail = w.c * (smoothstep(-0.7 * h, 0.45 * h, l) * 0.95 + 0.25);
@@ -510,8 +509,8 @@ impl PerfectWaveField {
         let peel_v = self.peel_speed();
 
         // Foam ball pushes riders forward out of the deep barrel pocket!
-        let foam_push_zone =
-            (-((d + tube_len * 0.85) / (2.2 * h)).powi(2)).exp() * (-((l) / (1.2 * a)).powi(2)).exp();
+        let foam_push_zone = (-((d + tube_len * 0.85) / (2.2 * h)).powi(2)).exp()
+            * (-((l) / (1.2 * a)).powi(2)).exp();
         let along_speed = (peel_v * 0.42 * pocket_factor
             + peel_v * 0.55 * self.config.foam_ball_push_gain * foam_push_zone.max(foam_ball))
             * w.fade;
@@ -597,8 +596,9 @@ impl PerfectWaveField {
                 * h
                 * (-((zb - 0.5 * a) / (1.4 * h)).powi(2)).exp()
                 * smoothstep(0.0, 0.9 * a, zb);
-            let slam = (1.25 * w.w * (1.0 - w.c) * (-((zb - tip_l) / (0.16 * h + 0.5)).powi(2)).exp())
-                .min(1.0);
+            let slam =
+                (1.25 * w.w * (1.0 - w.c) * (-((zb - tip_l) / (0.16 * h + 0.5)).powi(2)).exp())
+                    .min(1.0);
             (za, trough_a, zb, trough_b, slam, 0.0)
         } else if v < 0.48 {
             let t = (v - 0.12) / 0.36;
@@ -839,9 +839,13 @@ impl BalanceMeter {
             let kick = BM_USER_BALANCE_INC * SURF_FIXED_DT * to_full * BM_DELTA_OFFSET;
             self.balance = self.kick_sign * kick;
         }
-        self.acc += direction * BM_USER_BALANCE_INC * (SURF_FIXED_DT * 0.5) * to_full * BM_DELTA_OFFSET;
-        let drift =
-            BM_TIME_BALANCE_INC * SURF_FIXED_DT * self.balance.abs() * BM_BALANCE_SCALE * self.stability;
+        self.acc +=
+            direction * BM_USER_BALANCE_INC * (SURF_FIXED_DT * 0.5) * to_full * BM_DELTA_OFFSET;
+        let drift = BM_TIME_BALANCE_INC
+            * SURF_FIXED_DT
+            * self.balance.abs()
+            * BM_BALANCE_SCALE
+            * self.stability;
         if self.acc >= 0.0 {
             self.acc += drift;
         } else {
@@ -1062,11 +1066,11 @@ impl SurfboardController {
 
         // --- 1. 5-ray analytic hull suspension (nose, tail, left rail, right rail, center) ---
         let ray_offsets: [(f32, f32); 5] = [
-            (0.0, BOARD_HALF_LENGTH),   // 0: nose
-            (0.0, -BOARD_HALF_LENGTH),  // 1: tail
-            (-BOARD_HALF_WIDTH, 0.0),   // 2: left rail
-            (BOARD_HALF_WIDTH, 0.0),    // 3: right rail
-            (0.0, 0.0),                 // 4: center
+            (0.0, BOARD_HALF_LENGTH),  // 0: nose
+            (0.0, -BOARD_HALF_LENGTH), // 1: tail
+            (-BOARD_HALF_WIDTH, 0.0),  // 2: left rail
+            (BOARD_HALF_WIDTH, 0.0),   // 3: right rail
+            (0.0, 0.0),                // 4: center
         ];
 
         let mut normal_sum = Vec3::ZERO;
@@ -1088,7 +1092,11 @@ impl SurfboardController {
                 oy - SUSPENSION_RAY_LEN
             };
             self.ray_contacts[i] = if self.contact_initialized {
-                lerp_f32(self.ray_contacts[i], contact_target, BOARD_CONTACT_SMOOTH * dt)
+                lerp_f32(
+                    self.ray_contacts[i],
+                    contact_target,
+                    BOARD_CONTACT_SMOOTH * dt,
+                )
             } else {
                 contact_target
             };
@@ -1102,7 +1110,8 @@ impl SurfboardController {
                 } else {
                     self.config.suspension_damp
                 };
-                spring_accel_y += self.config.suspension_spring * compression - damp * self.velocity.y;
+                spring_accel_y +=
+                    self.config.suspension_spring * compression - damp * self.velocity.y;
             }
         }
         self.contact_initialized = true;
@@ -1113,7 +1122,10 @@ impl SurfboardController {
         if hits > 0 {
             let avg_n = (normal_sum / hits as f32).normalize_or_zero();
             if avg_n.y > NORMAL_MIN_Y {
-                self.surface_normal = self.surface_normal.lerp(avg_n, NORMAL_LERP).normalize_or_zero();
+                self.surface_normal = self
+                    .surface_normal
+                    .lerp(avg_n, NORMAL_LERP)
+                    .normalize_or_zero();
             }
         }
 
@@ -1203,8 +1215,7 @@ impl SurfboardController {
             self.yaw = wrap_angle(self.yaw + self.turn_rate * dt);
 
             // Pitch/roll blend rider carve lean with 5-ray hull slope alignment.
-            let pitch_target =
-                hull_pitch * 0.65 - throttle * PITCH_MAX_RAD * (1.0 - speed_ratio);
+            let pitch_target = hull_pitch * 0.65 - throttle * PITCH_MAX_RAD * (1.0 - speed_ratio);
             let roll_target = hull_roll * 0.5 - steer * ROLL_MAX_RAD;
             let pitch_rate = if throttle.abs() > 0.01 {
                 LEAN_IN_RATE
@@ -1346,7 +1357,10 @@ impl SurfboardController {
         self.was_in_barrel = self.in_barrel;
 
         // --- 6. Lip Launch / Ollie Jump ---
-        if input.jump_pressed && !self.was_jump_pressed && self.grounded && self.wipeout_timer <= 0.0
+        if input.jump_pressed
+            && !self.was_jump_pressed
+            && self.grounded
+            && self.wipeout_timer <= 0.0
         {
             let lip_bonus = 1.0 + 0.35 * center_sample.slope_grade.clamp(0.0, 1.0);
             self.velocity.y = self.velocity.y.max(0.0) + self.config.jump_impulse_mps * lip_bonus;
@@ -1500,28 +1514,47 @@ mod tests {
         // Sample inside the barrel pocket (d = -10m behind curl, l = -0.8m on inner wall).
         let barrel_xz = wave.local_to_world(-10.0, -0.8, 0.0);
         let s_barrel = wave.sample_wave(barrel_xz, 0.0);
-        assert!(s_barrel.in_barrel, "expected point (-10, -0.8) to be inside barrel");
+        assert!(
+            s_barrel.in_barrel,
+            "expected point (-10, -0.8) to be inside barrel"
+        );
         assert!(
             s_barrel.lip_overhang_y > s_barrel.height + 1.5,
             "expected curling lip overhang above rider, got overhang={} height={}",
             s_barrel.lip_overhang_y,
             s_barrel.height
         );
-        assert!(s_barrel.pocket_factor > 0.35, "expected high pocket energy inside barrel");
+        assert!(
+            s_barrel.pocket_factor > 0.35,
+            "expected high pocket energy inside barrel"
+        );
         assert!((s_barrel.normal.length() - 1.0).abs() < 1e-4);
 
         // Sample on the open shoulder ahead of the curl (d = 14m, l = 0m).
         let shoulder_xz = wave.local_to_world(14.0, 0.0, 0.0);
         let s_shoulder = wave.sample_wave(shoulder_xz, 0.0);
-        assert!(!s_shoulder.in_barrel, "shoulder should not be inside barrel");
-        assert!(s_shoulder.height > 1.0, "shoulder swell should rise above sea level");
+        assert!(
+            !s_shoulder.in_barrel,
+            "shoulder should not be inside barrel"
+        );
+        assert!(
+            s_shoulder.height > 1.0,
+            "shoulder swell should rise above sea level"
+        );
         assert!(s_shoulder.slope_grade > 0.05);
 
         // Sample in the foam ball behind the tube (d = -32m, l = 0m).
         let foam_xz = wave.local_to_world(-32.0, 0.0, 0.0);
         let s_foam = wave.sample_wave(foam_xz, 0.0);
-        assert!(s_foam.foam > 0.25, "expected whitewater foam behind barrel, got {}", s_foam.foam);
-        assert!(s_foam.flow_velocity.x > 0.5, "expected foam-ball push along peel axis");
+        assert!(
+            s_foam.foam > 0.25,
+            "expected whitewater foam behind barrel, got {}",
+            s_foam.foam
+        );
+        assert!(
+            s_foam.flow_velocity.x > 0.5,
+            "expected foam-ball push along peel axis"
+        );
 
         // Verify live curling barrel mesh generation returns finite, normalized geometry.
         let mesh = wave.build_barrel_mesh_points(0.5, 24, 32);
@@ -1536,7 +1569,10 @@ mod tests {
             assert!((0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]));
             max_y = max_y.max(pos[1]);
         }
-        assert!(max_y > wave.config.wave_height_m * 0.7, "mesh crest too low: {max_y}");
+        assert!(
+            max_y > wave.config.wave_height_m * 0.7,
+            "mesh crest too low: {max_y}"
+        );
     }
 
     #[test]
@@ -1558,9 +1594,15 @@ mod tests {
             );
             assert!(out.speed_mps.is_finite());
         }
-        assert!(board.grounded, "board should stay planted via 5-ray suspension");
+        assert!(
+            board.grounded,
+            "board should stay planted via 5-ray suspension"
+        );
         let straight_speed = board.velocity.length();
-        assert!(straight_speed > 5.0, "expected board to accelerate, got {straight_speed}");
+        assert!(
+            straight_speed > 5.0,
+            "expected board to accelerate, got {straight_speed}"
+        );
         let yaw_before_carve = board.yaw;
 
         // Carve hard left for 0.5s: yaw should turn cleanly and roll should lean into the carve.
@@ -1576,8 +1618,15 @@ mod tests {
             );
         }
         let yaw_delta = wrap_angle(board.yaw - yaw_before_carve);
-        assert!(yaw_delta > 0.35, "expected strong carving yaw turn, got {yaw_delta}");
-        assert!(board.roll < -0.1, "expected board roll lean into left carve, got {}", board.roll);
+        assert!(
+            yaw_delta > 0.35,
+            "expected strong carving yaw turn, got {yaw_delta}"
+        );
+        assert!(
+            board.roll < -0.1,
+            "expected board roll lean into left carve, got {}",
+            board.roll
+        );
     }
 
     #[test]
@@ -1616,7 +1665,10 @@ mod tests {
             );
         }
         assert!(saw_in_barrel, "expected rider to be inside the barrel");
-        assert!(max_tube_time >= 0.4, "expected sustained tube ride, got {max_tube_time}s");
+        assert!(
+            max_tube_time >= 0.4,
+            "expected sustained tube ride, got {max_tube_time}s"
+        );
 
         // Now accelerate + pump out the mouth of the barrel to trigger clean exit & spit-out!
         for step_i in 0..240 {
@@ -1636,8 +1688,15 @@ mod tests {
                 break;
             }
         }
-        assert!(spit_out, "expected clean barrel exit to trigger spit-out speed burst");
-        assert!(board.score >= 150, "expected barrel tube score banked, got {}", board.score);
+        assert!(
+            spit_out,
+            "expected clean barrel exit to trigger spit-out speed burst"
+        );
+        assert!(
+            board.score >= 150,
+            "expected barrel tube score banked, got {}",
+            board.score
+        );
         assert_eq!(board.spit_out_bursts, 1);
     }
 
@@ -1669,7 +1728,10 @@ mod tests {
                 },
                 SURF_FIXED_DT,
             );
-            assert!(!board.grounded, "jump {jump_idx} should launch board airborne");
+            assert!(
+                !board.grounded,
+                "jump {jump_idx} should launch board airborne"
+            );
 
             // Spin + grab in the air until landing
             let mut landed = false;
@@ -1750,7 +1812,12 @@ mod tests {
                 };
                 board.step(&wave, input, SURF_FIXED_DT);
             }
-            (board.state_digest(), board.position, board.velocity, board.score)
+            (
+                board.state_digest(),
+                board.position,
+                board.velocity,
+                board.score,
+            )
         };
 
         let (digest_a, pos_a, vel_a, score_a) = run_sim();

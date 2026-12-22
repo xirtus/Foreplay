@@ -152,10 +152,18 @@ impl SandboxManifest {
     /// Load and parse a `SandboxManifest` JSON file from `path`.
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, String> {
         let path_ref = path.as_ref();
-        let raw = std::fs::read_to_string(path_ref)
-            .map_err(|e| format!("Failed to read sandbox manifest {}: {e}", path_ref.display()))?;
-        serde_json::from_str(&raw)
-            .map_err(|e| format!("Failed to parse sandbox manifest {}: {e}", path_ref.display()))
+        let raw = std::fs::read_to_string(path_ref).map_err(|e| {
+            format!(
+                "Failed to read sandbox manifest {}: {e}",
+                path_ref.display()
+            )
+        })?;
+        serde_json::from_str(&raw).map_err(|e| {
+            format!(
+                "Failed to parse sandbox manifest {}: {e}",
+                path_ref.display()
+            )
+        })
     }
 
     /// Load `templates/fernbank-island/island_config.json` from the workspace
@@ -365,8 +373,8 @@ impl SandboxRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::{MAT_ASPHALT_ROAD, TUNNEL_RING_RADIUS_M, TUNNEL_RING_Y_M};
+    use super::*;
 
     #[test]
     fn manifest_loads_or_defaults_cleanly() {
@@ -395,14 +403,20 @@ mod tests {
 
         // Verify SandboxTerrain trait dispatch matches IslandWorld methods
         let h = terrain.height(OLD_TOWN_POS.x, OLD_TOWN_POS.z);
-        assert!((h - 40.5).abs() < 1.5, "Expected Old Town terrace ~40.5 m, got {h:.2}");
+        assert!(
+            (h - 40.5).abs() < 1.5,
+            "Expected Old Town terrace ~40.5 m, got {h:.2}"
+        );
 
         let n = terrain.normal(OLD_TOWN_POS.x, OLD_TOWN_POS.z);
         assert!(n.is_finite() && (n.length() - 1.0).abs() < 1e-3 && n.y > 0.0);
 
         let road_pt = world.road_spline()[0];
         assert!(terrain.is_on_road(road_pt.x, road_pt.z));
-        assert_eq!(terrain.surface_material(road_pt.x, road_pt.z), MAT_ASPHALT_ROAD);
+        assert_eq!(
+            terrain.surface_material(road_pt.x, road_pt.z),
+            MAT_ASPHALT_ROAD
+        );
         assert_eq!(terrain.zone_name(OLD_TOWN_POS), "Old Town Citadel");
 
         // Verify FluidSurfaceProvider trait dispatch on ocean & dry tunnel

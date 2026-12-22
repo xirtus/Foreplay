@@ -966,7 +966,8 @@ impl MetropolisRoadNetwork {
         };
 
         let mut nodes = Vec::with_capacity((nx * nz) as usize + 256);
-        let mut segments = Vec::with_capacity((nx * config.blocks_z + nz * config.blocks_x) as usize + 1024);
+        let mut segments =
+            Vec::with_capacity((nx * config.blocks_z + nz * config.blocks_x) as usize + 1024);
         let mut intersections = Vec::with_capacity((nx * nz) as usize + 128);
         let mut tree_pits = Vec::with_capacity(24_000);
         let mut blocks = Vec::with_capacity((config.blocks_x * config.blocks_z) as usize);
@@ -1001,7 +1002,11 @@ impl MetropolisRoadNetwork {
                 let node_id = iz * nx + ix;
                 let fillet = max_tier.curb_fillet_radius_m();
                 let has_signal = max_tier == RoadTier::ArterialBoulevard
-                    || (ix > 0 && ix < config.blocks_x && iz > 0 && iz < config.blocks_z && (ix + iz).is_multiple_of(2));
+                    || (ix > 0
+                        && ix < config.blocks_x
+                        && iz > 0
+                        && iz < config.blocks_z
+                        && (ix + iz).is_multiple_of(2));
 
                 let center = Vec3::new(x, 0.0, z);
                 nodes.push(RoadNode {
@@ -1024,7 +1029,8 @@ impl MetropolisRoadNetwork {
                     Vec3::new(x + corner_off_x, 0.0, z - corner_off_z),
                 ];
 
-                let is_boundary = ix == 0 || ix == config.blocks_x || iz == 0 || iz == config.blocks_z;
+                let is_boundary =
+                    ix == 0 || ix == config.blocks_x || iz == 0 || iz == config.blocks_z;
                 let crosswalks: u8 = if is_boundary { 2 } else { 4 };
                 let ada_ramps: u8 = crosswalks * 2;
                 let storm_drains: u8 = if is_boundary { 2 } else { 4 };
@@ -1059,7 +1065,11 @@ impl MetropolisRoadNetwork {
             let end = nodes[end_node as usize].position;
             let delta = end - start;
             let length_m = delta.length();
-            let dir = if length_m > 1e-4 { delta / length_m } else { Vec3::X };
+            let dir = if length_m > 1e-4 {
+                delta / length_m
+            } else {
+                Vec3::X
+            };
             let right = Vec3::new(-dir.z, 0.0, dir.x);
             let seg_id = segments.len() as u32;
 
@@ -1204,9 +1214,9 @@ impl MetropolisRoadNetwork {
                 };
 
                 // Reserve ~3% of blocks as urban plaza parks (waterfront / civic squares).
-                let is_park_plaza =
-                    (zoning == ZoningDistrict::WaterfrontPlaza && bx.is_multiple_of(5))
-                        || (bx == config.blocks_x / 2 && bz == config.blocks_z / 2);
+                let is_park_plaza = (zoning == ZoningDistrict::WaterfrontPlaza
+                    && bx.is_multiple_of(5))
+                    || (bx == config.blocks_x / 2 && bz == config.blocks_z / 2);
 
                 let block_depth_z = z1 - z0;
                 let has_alley = config.include_alleys && !is_park_plaza && block_depth_z >= 56.0;
@@ -1236,7 +1246,11 @@ impl MetropolisRoadNetwork {
                     // Tie alley endpoints into their bounding surface grid nodes for full graph connectivity.
                     let west_anchor = bz * nx + bx;
                     let east_anchor = bz * nx + (bx + 1);
-                    for (u, v) in [(west_anchor, a_node), (a_node, b_node), (b_node, east_anchor)] {
+                    for (u, v) in [
+                        (west_anchor, a_node),
+                        (a_node, b_node),
+                        (b_node, east_anchor),
+                    ] {
                         let p0 = nodes[u as usize].position;
                         let p1 = nodes[v as usize].position;
                         let len = (p1 - p0).length();
@@ -1446,10 +1460,9 @@ impl MetropolisRoadNetwork {
         let mut by_block: Vec<Vec<&BuildingParcel>> = vec![Vec::new(); self.blocks.len()];
 
         for p in parcels {
-            let block = self
-                .blocks
-                .get(p.block_id as usize)
-                .ok_or_else(|| format!("parcel {} references invalid block {}", p.id, p.block_id))?;
+            let block = self.blocks.get(p.block_id as usize).ok_or_else(|| {
+                format!("parcel {} references invalid block {}", p.id, p.block_id)
+            })?;
 
             if p.min_xz[0] < block.min_xz[0] - eps
                 || p.max_xz[0] > block.max_xz[0] + eps
@@ -1481,8 +1494,10 @@ impl MetropolisRoadNetwork {
             for i in 0..list.len() {
                 let a = list[i];
                 for b in &list[i + 1..] {
-                    let overlap_x = a.min_xz[0] < b.max_xz[0] - eps && a.max_xz[0] > b.min_xz[0] + eps;
-                    let overlap_z = a.min_xz[1] < b.max_xz[1] - eps && a.max_xz[1] > b.min_xz[1] + eps;
+                    let overlap_x =
+                        a.min_xz[0] < b.max_xz[0] - eps && a.max_xz[0] > b.min_xz[0] + eps;
+                    let overlap_z =
+                        a.min_xz[1] < b.max_xz[1] - eps && a.max_xz[1] > b.min_xz[1] + eps;
                     if overlap_x && overlap_z {
                         return Err(format!(
                             "parcels {} and {} overlap inside block {}",
@@ -1497,7 +1512,8 @@ impl MetropolisRoadNetwork {
 
     /// Emits 64-byte packed instances for roads, elevated freeway spans/piers/barriers, and intersections.
     pub fn emit_packed_instances(&self, out: &mut Vec<MetropolisPackedInstance>) {
-        let base_flags = INSTANCE_FLAG_VISIBLE | INSTANCE_FLAG_CASTS_SHADOW | INSTANCE_FLAG_STATIC_CITY;
+        let base_flags =
+            INSTANCE_FLAG_VISIBLE | INSTANCE_FLAG_CASTS_SHADOW | INSTANCE_FLAG_STATIC_CITY;
 
         for seg in &self.segments {
             let mid = (seg.start + seg.end) * 0.5;
@@ -1701,7 +1717,10 @@ impl ProceduralBuildingGrammar {
             ]
         } else {
             let mid_z = 0.5 * (z0 + z1);
-            [(z0, mid_z - 0.5, std::f32::consts::PI), (mid_z + 0.5, z1, 0.0)]
+            [
+                (z0, mid_z - 0.5, std::f32::consts::PI),
+                (mid_z + 0.5, z1, 0.0),
+            ]
         };
 
         let lots_per_strip: u32 = match block.zoning {
@@ -1887,12 +1906,12 @@ impl ProceduralBuildingGrammar {
         }
 
         // 3. Emit rooftop mechanical assembly (HVAC chillers, elevator penthouse, water tower / helipad).
-        let is_supertall =
-            parcel.zoning == ZoningDistrict::DowntownHighrise && total_floors >= 38;
+        let is_supertall = parcel.zoning == ZoningDistrict::DowntownHighrise && total_floors >= 38;
         let has_water_tower = matches!(
             parcel.zoning,
             ZoningDistrict::HistoricMasonry | ZoningDistrict::IndustrialLoft
-        ) || (parcel.zoning == ZoningDistrict::MidriseCommercial && s3.is_multiple_of(3));
+        ) || (parcel.zoning == ZoningDistrict::MidriseCommercial
+            && s3.is_multiple_of(3));
         let has_antenna_spire = is_supertall || (total_floors >= 24 && s3.is_multiple_of(2));
         let rooftop_proto = if is_supertall {
             PROTO_ROOF_HELIPAD_SPIRE
@@ -1902,7 +1921,9 @@ impl ProceduralBuildingGrammar {
             PROTO_ROOF_HVAC_PENTHOUSE
         };
 
-        let top_scale = setback_tiers.last().map_or(1.0, |t| (t.width_m / 24.0).clamp(0.45, 1.4));
+        let top_scale = setback_tiers
+            .last()
+            .map_or(1.0, |t| (t.width_m / 24.0).clamp(0.45, 1.4));
         out_instances.push(MetropolisPackedInstance::from_trs(
             Vec3::new(cx, cur_y, cz),
             parcel.street_yaw_rad,
@@ -2196,7 +2217,11 @@ pub fn populate_streetscape_and_canopy(
                 + right * (side * lane_offset);
             out_instances.push(MetropolisPackedInstance::from_trs(
                 pos,
-                if lane_idx == 0 { yaw } else { yaw + std::f32::consts::PI },
+                if lane_idx == 0 {
+                    yaw
+                } else {
+                    yaw + std::f32::consts::PI
+                },
                 Vec3::ONE,
                 PROTO_TRAFFIC_LANE_ANCHOR,
                 (seg.id + lane_idx) % 8,
@@ -2322,7 +2347,8 @@ impl MetropolisWorld {
             parcels.append(&mut block_parcels);
         }
 
-        let mut packed_instances = Vec::with_capacity(parcels.len() * 4 + roads.tree_pits.len() + 32_000);
+        let mut packed_instances =
+            Vec::with_capacity(parcels.len() * 4 + roads.tree_pits.len() + 32_000);
         roads.emit_packed_instances(&mut packed_instances);
 
         let mut buildings = Vec::with_capacity(parcels.len());
@@ -2333,7 +2359,8 @@ impl MetropolisWorld {
             ));
         }
 
-        let streetscape = populate_streetscape_and_canopy(&roads, config.seed, &mut packed_instances);
+        let streetscape =
+            populate_streetscape_and_canopy(&roads, config.seed, &mut packed_instances);
 
         let mut digest = splitmix64(config.seed);
         digest = hash_u64_pair(digest, roads.nodes.len() as u64);
@@ -2418,7 +2445,10 @@ impl CitySampleSuperiorityReceipt {
     #[must_use]
     pub fn format_report(&self) -> String {
         let mut s = String::with_capacity(1024);
-        let _ = writeln!(s, "=== fp-engine vs UE5 City Sample (4 km x 4 km) Superiority Receipt ===");
+        let _ = writeln!(
+            s,
+            "=== fp-engine vs UE5 City Sample (4 km x 4 km) Superiority Receipt ==="
+        );
         let _ = writeln!(
             s,
             "Area: {:.2} km^2 | Cook Time: {:.2} ms (road {:.2} ms, bldg {:.2} ms, street {:.2} ms)",
@@ -2594,8 +2624,7 @@ pub fn run_city_sample_superiority_benchmark(
     let graph_connected = roads.validate_graph_connectivity();
     let zero_road_lot_overlap = roads.validate_zero_road_lot_overlap(&parcels).is_ok();
 
-    let total_compressed_vram_gb =
-        total_compressed_vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let total_compressed_vram_gb = total_compressed_vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let geometry_compression_ratio =
         uncompressed_geometry_bytes as f64 / compressed_geometry_bytes.max(1) as f64;
     let packed_vs_flat_instance_ratio =
@@ -2685,10 +2714,28 @@ mod tests {
         let cfg = MetropolisConfig::district_1km(0xDEAD_BEEF_0001);
         let roads = MetropolisRoadNetwork::generate(&cfg);
 
-        assert!(roads.validate_graph_connectivity(), "road graph must be fully connected across all 4 tiers");
-        assert!(roads.segments.iter().any(|s| s.tier == RoadTier::FreewayElevated));
-        assert!(roads.segments.iter().any(|s| s.tier == RoadTier::ArterialBoulevard));
-        assert!(roads.segments.iter().any(|s| s.tier == RoadTier::CollectorStreet));
+        assert!(
+            roads.validate_graph_connectivity(),
+            "road graph must be fully connected across all 4 tiers"
+        );
+        assert!(
+            roads
+                .segments
+                .iter()
+                .any(|s| s.tier == RoadTier::FreewayElevated)
+        );
+        assert!(
+            roads
+                .segments
+                .iter()
+                .any(|s| s.tier == RoadTier::ArterialBoulevard)
+        );
+        assert!(
+            roads
+                .segments
+                .iter()
+                .any(|s| s.tier == RoadTier::CollectorStreet)
+        );
         assert!(roads.segments.iter().any(|s| s.tier == RoadTier::Alleyway));
 
         for inter in &roads.intersections {
@@ -2765,7 +2812,10 @@ mod tests {
             }
         }
         assert!(saw_stepped_highrise, "expected stepped downtown highrises");
-        assert!(saw_helipad_supertall, "expected supertall helipad assemblies");
+        assert!(
+            saw_helipad_supertall,
+            "expected supertall helipad assemblies"
+        );
     }
 
     #[test]
@@ -2790,8 +2840,14 @@ mod tests {
         println!("{}", receipt.format_report());
 
         assert!((receipt.area_km2 - 16.0).abs() < 1e-6);
-        assert!(receipt.graph_connected, "4 km metropolis road graph must be connected");
-        assert!(receipt.zero_road_lot_overlap, "4 km metropolis must have zero road-lot overlap");
+        assert!(
+            receipt.graph_connected,
+            "4 km metropolis road graph must be connected"
+        );
+        assert!(
+            receipt.zero_road_lot_overlap,
+            "4 km metropolis must have zero road-lot overlap"
+        );
         assert!(
             receipt.total_buildings >= 5_000,
             "expected >= 5,000 buildings, got {}",

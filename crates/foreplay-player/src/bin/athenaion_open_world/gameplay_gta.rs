@@ -296,7 +296,11 @@ pub struct CombatAndRivals {
 impl CombatAndRivals {
     /// Build the 112-slot rival roster (107 street patrols + 5 rooftop guards)
     /// anchored around the 5 venue rooftops and Old Town / Harbor streets.
-    pub fn new(parked_car_pos: [f32; 3], parked_car_yaw: f32, venues: &[Venue; VENUE_COUNT]) -> Self {
+    pub fn new(
+        parked_car_pos: [f32; 3],
+        parked_car_yaw: f32,
+        venues: &[Venue; VENUE_COUNT],
+    ) -> Self {
         let mut rivals = Vec::with_capacity(RIVAL_SLOTS);
 
         // 5 rooftop guards (one guarding each rooftop relay).
@@ -558,7 +562,9 @@ impl CombatAndRivals {
         for rival in &mut self.rivals {
             if !rival.active {
                 rival.retire_timer = (rival.retire_timer - dt).max(0.0);
-                if rival.retire_timer == 0.0 && dist_sq_xz(rival.home_pos, *player_pos) > 16.0 * 16.0 {
+                if rival.retire_timer == 0.0
+                    && dist_sq_xz(rival.home_pos, *player_pos) > 16.0 * 16.0
+                {
                     rival.restore();
                 }
                 continue;
@@ -577,7 +583,9 @@ impl CombatAndRivals {
                 continue;
             }
 
-            if rival.visible_to_player && (self.player.sidearm_drawn || self.heat_stars > 0 || d <= 5.5) {
+            if rival.visible_to_player
+                && (self.player.sidearm_drawn || self.heat_stars > 0 || d <= 5.5)
+            {
                 rival.last_known_xz = [player_pos[0], player_pos[2]];
                 if rival.aware_timer <= 0.0 {
                     rival.state = RivalState::Alert;
@@ -642,15 +650,22 @@ impl CombatAndRivals {
                 }
 
                 // Track strongest threat for the red compass alert arc.
-                let score = (1.0 / (d + 2.0)) * if rival.state == RivalState::Engage { 2.0 } else { 1.0 };
+                let score = (1.0 / (d + 2.0))
+                    * if rival.state == RivalState::Engage {
+                        2.0
+                    } else {
+                        1.0
+                    };
                 if score > best_arc_score {
                     best_arc_score = score;
-                    let world_bearing = (-(rival.pos[0] - player_pos[0])).atan2(-(rival.pos[2] - player_pos[2]));
+                    let world_bearing =
+                        (-(rival.pos[0] - player_pos[0])).atan2(-(rival.pos[2] - player_pos[2]));
                     best_rel_bearing = wrap_angle(world_bearing - player_yaw);
                 }
             } else {
                 rival.state = RivalState::Patrol;
-                let target_z = rival.home_pos[2] + (self.time_sec * 0.55 + rival.id as f32 * 1.7).sin() * rival.span;
+                let target_z = rival.home_pos[2]
+                    + (self.time_sec * 0.55 + rival.id as f32 * 1.7).sin() * rival.span;
                 let dz = target_z - rival.pos[2];
                 let dx = rival.home_pos[0] - rival.pos[0];
                 let len = (dx * dx + dz * dz).sqrt();
@@ -725,7 +740,10 @@ pub struct AabbBounds {
 impl AabbBounds {
     #[inline]
     pub fn contains_xz(&self, pos: [f32; 3]) -> bool {
-        pos[0] >= self.min[0] && pos[0] <= self.max[0] && pos[2] >= self.min[2] && pos[2] <= self.max[2]
+        pos[0] >= self.min[0]
+            && pos[0] <= self.max[0]
+            && pos[2] >= self.min[2]
+            && pos[2] <= self.max[2]
     }
 
     #[inline]
@@ -1394,7 +1412,14 @@ mod tests {
             );
             assert_eq!(r.shots_fired, 1);
             for _ in 0..4 {
-                loop_state.combat.step(0.05, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+                loop_state.combat.step(
+                    0.05,
+                    &mut player_pos,
+                    0.0,
+                    0.0,
+                    true,
+                    &CombatInput::default(),
+                );
             }
         }
         assert_eq!(loop_state.combat.player.mag_ammo, 0);
@@ -1428,7 +1453,14 @@ mod tests {
         );
         assert!(loop_state.combat.player.is_reloading());
         for _ in 0..30 {
-            loop_state.combat.step(0.05, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+            loop_state.combat.step(
+                0.05,
+                &mut player_pos,
+                0.0,
+                0.0,
+                true,
+                &CombatInput::default(),
+            );
         }
         assert!(!loop_state.combat.player.is_reloading());
         assert_eq!(loop_state.combat.player.mag_ammo, SIDEARM_MAG_SIZE);
@@ -1439,7 +1471,14 @@ mod tests {
 
         // Health reaching 0 respawns player at parked car and clears heat.
         loop_state.combat.player.health = 0.0;
-        let r_dead = loop_state.combat.step(0.016, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+        let r_dead = loop_state.combat.step(
+            0.016,
+            &mut player_pos,
+            0.0,
+            0.0,
+            true,
+            &CombatInput::default(),
+        );
         assert!(r_dead.player_respawned);
         assert_eq!(player_pos, parked);
         assert_eq!(loop_state.combat.player.health, PLAYER_MAX_HEALTH);
@@ -1475,18 +1514,43 @@ mod tests {
 
         // Advance past alert windup (0.40s) -> Pursue.
         for _ in 0..12 {
-            loop_state.combat.step(0.05, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+            loop_state.combat.step(
+                0.05,
+                &mut player_pos,
+                0.0,
+                0.0,
+                true,
+                &CombatInput::default(),
+            );
         }
         assert_eq!(loop_state.combat.rivals[5].state, RivalState::Pursue);
 
         // Move within 10m -> Engage.
-        player_pos = [loop_state.combat.rivals[5].pos[0], rival_pos[1], loop_state.combat.rivals[5].pos[2] - 8.0];
-        loop_state.combat.step(0.05, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+        player_pos = [
+            loop_state.combat.rivals[5].pos[0],
+            rival_pos[1],
+            loop_state.combat.rivals[5].pos[2] - 8.0,
+        ];
+        loop_state.combat.step(
+            0.05,
+            &mut player_pos,
+            0.0,
+            0.0,
+            true,
+            &CombatInput::default(),
+        );
         assert_eq!(loop_state.combat.rivals[5].state, RivalState::Engage);
 
         // Break LOS by moving 40m away -> Search, then back to Patrol after aware_timer expires.
         player_pos = [rival_pos[0] + 40.0, rival_pos[1], rival_pos[2] + 40.0];
-        loop_state.combat.step(0.05, &mut player_pos, 0.0, 0.0, true, &CombatInput::default());
+        loop_state.combat.step(
+            0.05,
+            &mut player_pos,
+            0.0,
+            0.0,
+            true,
+            &CombatInput::default(),
+        );
         assert_eq!(loop_state.combat.rivals[5].state, RivalState::Search);
 
         // Melee punch (`Q`) test on another rival.
@@ -1519,7 +1583,11 @@ mod tests {
         // Interior bounds clamping.
         player_pos[0] = 999.0;
         loop_state.venues.constrain_interior(&mut player_pos);
-        assert!(loop_state.venues.venues[0].interior_bounds.contains_xz(player_pos));
+        assert!(
+            loop_state.venues.venues[0]
+                .interior_bounds
+                .contains_xz(player_pos)
+        );
 
         // Exit venue.
         player_pos = loop_state.venues.venues[0].interior_spawn;
@@ -1530,7 +1598,10 @@ mod tests {
         let stair = loop_state.venues.venues[0].stairway;
         let mid_x = (stair.start_xz[0] + stair.end_xz[0]) * 0.5;
         let mid_z = (stair.start_xz[1] + stair.end_xz[1]) * 0.5;
-        let elev = loop_state.venues.sample_walkable_elevation([mid_x, 0.0, mid_z]).unwrap();
+        let elev = loop_state
+            .venues
+            .sample_walkable_elevation([mid_x, 0.0, mid_z])
+            .unwrap();
         assert!((elev - (stair.y_bottom + stair.y_top) * 0.5).abs() < 1e-3);
 
         // Tab compass points to nearest untuned relay.
@@ -1545,7 +1616,12 @@ mod tests {
             assert_eq!(tuned, Some(idx));
         }
         assert_eq!(loop_state.venues.tuned_relay_count(), 5);
-        assert!(loop_state.venues.nearest_untuned_relay_bearing([0.0, 0.0, 0.0], 0.0).is_none());
+        assert!(
+            loop_state
+                .venues
+                .nearest_untuned_relay_bearing([0.0, 0.0, 0.0], 0.0)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1583,14 +1659,18 @@ mod tests {
         // Occluded LOS rejects capture.
         let t0 = loop_state.camera.targets[0].pos;
         let eye0 = [t0[0], t0[1], t0[2] + 10.0];
-        let res_blocked = loop_state.camera.try_capture_photo(eye0, 0.0, 0.0, |_, _| false);
+        let res_blocked = loop_state
+            .camera
+            .try_capture_photo(eye0, 0.0, 0.0, |_, _| false);
         assert_eq!(res_blocked, PhotoCaptureResult::BlockedByLineOfSight);
 
         // Unoccluded LOS captures all 5 evidence targets.
         for idx in 0..EVIDENCE_COUNT {
             let target_pos = loop_state.camera.targets[idx].pos;
             let eye = [target_pos[0], target_pos[1], target_pos[2] + 8.0];
-            let res = loop_state.camera.try_capture_photo(eye, 0.0, 0.0, |_, _| true);
+            let res = loop_state
+                .camera
+                .try_capture_photo(eye, 0.0, 0.0, |_, _| true);
             assert_eq!(res, PhotoCaptureResult::CapturedTarget(idx));
         }
 

@@ -204,8 +204,12 @@ impl CapturedScan {
                 let h_r = input.heights[z * w + (x + 1).min(w - 1)];
                 let h_d = input.heights[z.saturating_sub(1) * w + x];
                 let h_u = input.heights[(z + 1).min(h - 1) * w + x];
-                let n = Vec3::new(-(h_r - h_l) / (2.0 * cell), 1.0, -(h_u - h_d) / (2.0 * cell))
-                    .normalize_or(Vec3::Y);
+                let n = Vec3::new(
+                    -(h_r - h_l) / (2.0 * cell),
+                    1.0,
+                    -(h_u - h_d) / (2.0 * cell),
+                )
+                .normalize_or(Vec3::Y);
                 let color_rgb = input.rgb_opt.as_ref().and_then(|c| c.get(idx).copied());
                 samples.push(ScanPointSample {
                     position: [
@@ -526,20 +530,24 @@ impl ScanToFhdaCompiler {
 
         // Build base SOP DAG without the final parametric Wrangle so we can optimize the
         // differentiable Wrangle parameters via `CompiledWrangle::eval_with_gradients`.
-        let (mut dag, base_node, mut param_vals) = best_arm.build_base_dag(center, self.config.seed);
+        let (mut dag, base_node, mut param_vals) =
+            best_arm.build_base_dag(center, self.config.seed);
         let mut temp_cache = SopCache::new();
-        let (base_geo, _) = dag.cook_node_with_report(
-            base_node,
-            &mut temp_cache,
-            &[],
-            &Default::default(),
-        )?;
+        let (base_geo, _) =
+            dag.cook_node_with_report(base_node, &mut temp_cache, &[], &Default::default())?;
 
-        let wrangle_code = "@P.x = @P.x * $sx + $ox;\n@P.y = @P.y * $sy + $oy;\n@P.z = @P.z * $sz + $oz;\n";
+        let wrangle_code =
+            "@P.x = @P.x * $sx + $ox;\n@P.y = @P.y * $sy + $oy;\n@P.z = @P.z * $sz + $oz;\n";
         let compiled = CompiledWrangle::compile(wrangle_code, AttrDomain::Point)?;
         let param_names = ["sx", "sy", "sz", "ox", "oy", "oz"];
 
-        let initial_loss = eval_wrangle_chamfer_loss(&compiled, &base_geo, &param_names, &param_vals, &target_pts)?;
+        let initial_loss = eval_wrangle_chamfer_loss(
+            &compiled,
+            &base_geo,
+            &param_names,
+            &param_vals,
+            &target_pts,
+        )?;
         let mut best_params = param_vals;
         let mut best_loss = initial_loss;
 
@@ -601,8 +609,13 @@ impl ScanToFhdaCompiler {
                     let c = center[i];
                     *o = o.clamp(c - half_ext[i] * 2.0 - 2.0, c + half_ext[i] * 2.0 + 2.0);
                 }
-                let cand_loss =
-                    eval_wrangle_chamfer_loss(&compiled, &base_geo, &param_names, &cand, &target_pts)?;
+                let cand_loss = eval_wrangle_chamfer_loss(
+                    &compiled,
+                    &base_geo,
+                    &param_names,
+                    &cand,
+                    &target_pts,
+                )?;
                 if cand_loss <= best_loss {
                     best_loss = cand_loss;
                     best_params = cand;
@@ -700,7 +713,9 @@ impl ScanToFhdaCompiler {
         );
         dag.connect(base_node, 0, translate, 0)?;
         let (geo, _) = dag.cook_node_with_report(translate, cache, &[], &Default::default())?;
-        let pts: Vec<Vec3> = (0..geo.point_count).map(|i| geo.point_position(i)).collect();
+        let pts: Vec<Vec3> = (0..geo.point_count)
+            .map(|i| geo.point_position(i))
+            .collect();
         Ok(symmetric_chamfer_mse(&pts, target_pts))
     }
 }
@@ -909,7 +924,12 @@ impl CandidateArm {
                         sharp_preserve: 0.5,
                     },
                 );
-                let conv = dag.add_node("conv", SopOp::ConvertVdb { transfer_attrs: false });
+                let conv = dag.add_node(
+                    "conv",
+                    SopOp::ConvertVdb {
+                        transfer_attrs: false,
+                    },
+                );
                 let _ = dag.connect(prim, 0, vdb, 0);
                 let _ = dag.connect(vdb, 0, adv, 0);
                 let _ = dag.connect(adv, 0, conv, 0);
@@ -939,7 +959,10 @@ struct MctsArmStats {
 
 fn subsample_positions(samples: &[ScanPointSample], max_pts: usize) -> Vec<Vec3> {
     if samples.len() <= max_pts {
-        return samples.iter().map(|s| Vec3::from_array(s.position)).collect();
+        return samples
+            .iter()
+            .map(|s| Vec3::from_array(s.position))
+            .collect();
     }
     let step = (samples.len() / max_pts).max(1);
     samples
@@ -1008,9 +1031,12 @@ fn eval_wrangle_chamfer_loss(
     let step = (base_geo.point_count / 48).max(1);
     let mut transformed = Vec::with_capacity(48);
     for pt_idx in (0..base_geo.point_count).step_by(step).take(48) {
-        let (px, _) = compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 0, pt_idx, 0.0)?;
-        let (py, _) = compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 1, pt_idx, 0.0)?;
-        let (pz, _) = compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 2, pt_idx, 0.0)?;
+        let (px, _) =
+            compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 0, pt_idx, 0.0)?;
+        let (py, _) =
+            compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 1, pt_idx, 0.0)?;
+        let (pz, _) =
+            compiled.eval_with_gradients(base_geo, param_names, param_vals, "P", 2, pt_idx, 0.0)?;
         transformed.push(Vec3::new(px, py, pz));
     }
     Ok(symmetric_chamfer_mse(&transformed, target_pts))
@@ -1149,7 +1175,8 @@ impl VompPhysGsEstimator {
             let centroid_v = Vec3::from_array(cluster.centroid);
             let cell_coord = world_field.world_to_cell(centroid_v);
             let mut cell = WorldFieldCell32::with_card(
-                ResponseCardId::from_u16(cluster.dominant_card_id).unwrap_or(ResponseCardId::Granite),
+                ResponseCardId::from_u16(cluster.dominant_card_id)
+                    .unwrap_or(ResponseCardId::Granite),
                 18.0,
             );
             cell.set_moisture(cluster.estimated_wetness);
@@ -1236,15 +1263,21 @@ impl VompPhysGsEstimator {
                 let lower = lbl.to_ascii_lowercase();
                 for card in &palette.cards {
                     if lower.contains(&card.name.to_ascii_lowercase())
-                        || (lower.contains("snow") && card.id == ResponseCardId::PowderSnow.as_u16())
+                        || (lower.contains("snow")
+                            && card.id == ResponseCardId::PowderSnow.as_u16())
                         || (lower.contains("slush") && card.id == ResponseCardId::WetSlush.as_u16())
                         || (lower.contains("mud") && card.id == ResponseCardId::MuddyLoam.as_u16())
-                        || (lower.contains("pine") && card.id == ResponseCardId::DryPineNeedles.as_u16())
+                        || (lower.contains("pine")
+                            && card.id == ResponseCardId::DryPineNeedles.as_u16())
                         || (lower.contains("wood") && card.id == ResponseCardId::DryTimber.as_u16())
-                        || (lower.contains("char") && card.id == ResponseCardId::CharredWood.as_u16())
-                        || (lower.contains("water") && card.id == ResponseCardId::SeaFoamWater.as_u16())
-                        || (lower.contains("basalt") && card.id == ResponseCardId::WetBasalt.as_u16())
-                        || (lower.contains("granite") && card.id == ResponseCardId::Granite.as_u16())
+                        || (lower.contains("char")
+                            && card.id == ResponseCardId::CharredWood.as_u16())
+                        || (lower.contains("water")
+                            && card.id == ResponseCardId::SeaFoamWater.as_u16())
+                        || (lower.contains("basalt")
+                            && card.id == ResponseCardId::WetBasalt.as_u16())
+                        || (lower.contains("granite")
+                            && card.id == ResponseCardId::Granite.as_u16())
                     {
                         label_votes[card.id as usize] += 1.0;
                     }
@@ -1302,15 +1335,15 @@ impl VompPhysGsEstimator {
         // Prototype feature vectors for the 9 curated ResponseCards:
         // [luma, green_bias, blue_bias, roughness, wetness]
         let prototypes: [[f32; 5]; 9] = [
-            [0.52, -0.02, 0.00, 0.55, 0.08], // 0: Granite
-            [0.24, -0.01, 0.03, 0.22, 0.72], // 1: WetBasalt
-            [0.28, 0.12, -0.06, 0.85, 0.12], // 2: DryPineNeedles
-            [0.90, 0.00, 0.04, 0.68, 0.25],  // 3: PowderSnow
-            [0.62, 0.00, 0.06, 0.28, 0.75],  // 4: WetSlush
-            [0.26, -0.03, -0.05, 0.48, 0.68],// 5: MuddyLoam
-            [0.44, -0.05, -0.09, 0.72, 0.12],// 6: DryTimber
-            [0.08, 0.00, 0.00, 0.88, 0.02],  // 7: CharredWood
-            [0.46, 0.04, 0.20, 0.06, 1.00],  // 8: SeaFoamWater
+            [0.52, -0.02, 0.00, 0.55, 0.08],  // 0: Granite
+            [0.24, -0.01, 0.03, 0.22, 0.72],  // 1: WetBasalt
+            [0.28, 0.12, -0.06, 0.85, 0.12],  // 2: DryPineNeedles
+            [0.90, 0.00, 0.04, 0.68, 0.25],   // 3: PowderSnow
+            [0.62, 0.00, 0.06, 0.28, 0.75],   // 4: WetSlush
+            [0.26, -0.03, -0.05, 0.48, 0.68], // 5: MuddyLoam
+            [0.44, -0.05, -0.09, 0.72, 0.12], // 6: DryTimber
+            [0.08, 0.00, 0.00, 0.88, 0.02],   // 7: CharredWood
+            [0.46, 0.04, 0.20, 0.06, 1.00],   // 8: SeaFoamWater
         ];
 
         let obs = [luma, green_bias, blue_bias, est_roughness, est_wetness];
@@ -1394,8 +1427,8 @@ fn prototype_semantic_embedding(card_id: u16, dim: usize) -> Vec<f32> {
     let mut norm_sq = 0.0_f32;
     let phase = (f32::from(card_id) + 1.0) * 1.37;
     for (d, slot) in v.iter_mut().enumerate() {
-        let val = ((d as f32 * 0.618 + phase).sin() + 0.5 * (d as f32 * 0.27 + phase * 2.1).cos())
-            * 0.5;
+        let val =
+            ((d as f32 * 0.618 + phase).sin() + 0.5 * (d as f32 * 0.27 + phase * 2.1).cos()) * 0.5;
         *slot = val;
         norm_sq += val * val;
     }
@@ -1507,7 +1540,11 @@ impl PolyCopMaterialFitter {
         let mut best_rgba = initial_rgba;
 
         let eps = [0.015_f32, 1.5_f32, 0.5_f32];
-        let bounds = [(0.01_f32, 0.35_f32), (2.0_f32, 48.0_f32), (0.0_f32, 12.0_f32)];
+        let bounds = [
+            (0.01_f32, 0.35_f32),
+            (2.0_f32, 48.0_f32),
+            (0.0_f32, 12.0_f32),
+        ];
         let mut step_scale = self.config.step_size.clamp(0.05, 1.0);
 
         for _iter in 0..self.config.iterations {
@@ -1576,14 +1613,7 @@ impl PolyCopMaterialFitter {
 
         // Sync final best parameters onto `graph` and run final cached evaluation.
         let (final_rmse, final_rgba, report) = {
-            update_polycop_nodes(
-                &mut graph,
-                worley_id,
-                curl_id,
-                strata_id,
-                params,
-                &stops,
-            )?;
+            update_polycop_nodes(&mut graph, worley_id, curl_id, strata_id, params, &stops)?;
             let rep = gpu
                 .evaluate(&graph, out_id, &mut cache)
                 .map_err(|e| CausalCompilerError::PolyCop(e.to_string()))?;
@@ -1868,13 +1898,10 @@ impl FntcV2Baker {
         // Only spend bake time chasing the rate target when the fixed KAN+uniform
         // overhead already leaves enough room for it to be reachable at all.
         let fixed_bytes = FNTC_V2_KAN_BASE_BYTES + FNTC_V2_UNIFORM_BYTES;
-        let rate_target_reachable = candidates
-            .first()
-            .is_some_and(|(m, _)| {
-                (m.equivalent_bc7_pbr13_bytes() as f64)
-                    / FNTC_V2_TARGET_COMPRESSION_RATIO_VS_BC7
-                    >= fixed_bytes as f64
-            });
+        let rate_target_reachable = candidates.first().is_some_and(|(m, _)| {
+            (m.equivalent_bc7_pbr13_bytes() as f64) / FNTC_V2_TARGET_COMPRESSION_RATIO_VS_BC7
+                >= fixed_bytes as f64
+        });
 
         let pick_best = |candidates: &[(FntcV2Material, f64)]| -> Option<usize> {
             let mut best: Option<(usize, usize, f64)> = None;
@@ -2311,8 +2338,8 @@ fn refine_spatial_chebyshev_kan(
             }
         }
 
-        let lr = FNTC_REFINE_LEARNING_RATE
-            * (1.0 - step as f32 / FNTC_REFINE_STEPS as f32).max(0.05);
+        let lr =
+            FNTC_REFINE_LEARNING_RATE * (1.0 - step as f32 / FNTC_REFINE_STEPS as f32).max(0.05);
         let bc1 = 1.0 - b1.powi((step + 1) as i32);
         let bc2 = 1.0 - b2.powi((step + 1) as i32);
         for p in 0..params.len() {
@@ -2655,8 +2682,10 @@ impl TensorTrainBtfDistiller {
         for _sweep in 0..self.config.als_sweeps {
             // Sweep 1: update every slice of `core_o[r0, io, c]` by exact Ridge Least Squares.
             for io in 0..do_ {
-                let vx = ((io % v_side) as f32 / (v_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
-                let vy = ((io / v_side) as f32 / (v_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
+                let vx =
+                    ((io % v_side) as f32 / (v_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
+                let vy =
+                    ((io / v_side) as f32 / (v_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
                 let mut ata = [0.0_f64; TT_BTF_MAX_RANK * TT_BTF_MAX_RANK];
                 let mut atb = [[0.0_f64; 3]; TT_BTF_MAX_RANK];
 
@@ -2665,13 +2694,16 @@ impl TensorTrainBtfDistiller {
                     for &iv in &sample_v {
                         let v = (iv as f32 + 0.5) / (dv as f32);
                         for &il in &sample_l {
-                            let lx = ((il % l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32))
+                            let lx = ((il % l_side) as f32
+                                / (l_side.saturating_sub(1).max(1) as f32))
                                 * 2.0
                                 - 1.0;
-                            let ly = ((il / l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32))
+                            let ly = ((il / l_side) as f32
+                                / (l_side.saturating_sub(1).max(1) as f32))
                                 * 2.0
                                 - 1.0;
-                            let s3 = contract_uvl(r, du, dv, dl, &core_u, &core_v, &core_l, iu, iv, il);
+                            let s3 =
+                                contract_uvl(r, du, dv, dl, &core_u, &core_v, &core_l, iu, iv, il);
                             let y = oracle(u, v, [lx, ly], [vx, vy]);
                             for r0 in 0..r {
                                 let a0 = f64::from(s3[r0]);
@@ -2750,10 +2782,11 @@ impl TensorTrainBtfDistiller {
             }
         }
 
-        let btf = TensorTrainBtf6D::from_cores(r, du, dv, dl, do_, &core_u, &core_v, &core_l, &core_o)
-            .ok_or_else(|| {
-                CausalCompilerError::InvalidScan("failed to pack TensorTrainBtf6D cores".into())
-            })?;
+        let btf =
+            TensorTrainBtf6D::from_cores(r, du, dv, dl, do_, &core_u, &core_v, &core_l, &core_o)
+                .ok_or_else(|| {
+                    CausalCompilerError::InvalidScan("failed to pack TensorTrainBtf6D cores".into())
+                })?;
         let vram_bytes = btf.vram_bytes();
         if vram_bytes >= TT_BTF_MAX_BYTES {
             return Err(CausalCompilerError::TensorTrainBudgetExceeded {
@@ -2770,10 +2803,12 @@ impl TensorTrainBtfDistiller {
             for &iv in &sample_v {
                 let v = (iv as f32 + 0.5) / (dv as f32);
                 for &il in &sample_l {
-                    let lx =
-                        ((il % l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
-                    let ly =
-                        ((il / l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
+                    let lx = ((il % l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32))
+                        * 2.0
+                        - 1.0;
+                    let ly = ((il / l_side) as f32 / (l_side.saturating_sub(1).max(1) as f32))
+                        * 2.0
+                        - 1.0;
                     for &io in &sample_o {
                         let vx = ((io % v_side) as f32 / (v_side.saturating_sub(1).max(1) as f32))
                             * 2.0
@@ -2975,8 +3010,8 @@ impl CausalOfflineCompiler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foreplay_core::rock_forge::RockForgeGenerator;
     use foreplay_core::rock_forge::RockForgeConfig;
+    use foreplay_core::rock_forge::RockForgeGenerator;
 
     #[test]
     fn scan_to_fhda_compiler_emits_under_4kib_and_reduces_chamfer_via_wrangle_autodiff() {
@@ -3285,7 +3320,11 @@ mod tests {
                 let weave = 0.5 + 0.25 * (u * TAU * 4.0).sin() * (v * TAU * 4.0).cos();
                 let nl = (1.0 - 0.35 * (l[0] * l[0] + l[1] * l[1])).clamp(0.1, 1.0);
                 let sheen = 0.3 + 0.4 * (o[0] * o[0] + o[1] * o[1]).min(1.0);
-                [weave * nl * (0.65 + 0.3 * sheen), 0.35 * nl * weave, 0.25 * nl]
+                [
+                    weave * nl * (0.65 + 0.3 * sheen),
+                    0.35 * nl * weave,
+                    0.25 * nl,
+                ]
             })
             .expect("TT-BTF6D distill");
 
@@ -3296,6 +3335,10 @@ mod tests {
             res.vram_bytes,
             TT_BTF_MAX_BYTES
         );
-        assert!(res.reconstruction_rmse < 0.20, "rmse={}", res.reconstruction_rmse);
+        assert!(
+            res.reconstruction_rmse < 0.20,
+            "rmse={}",
+            res.reconstruction_rmse
+        );
     }
 }

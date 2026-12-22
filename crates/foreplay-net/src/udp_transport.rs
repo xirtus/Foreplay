@@ -105,7 +105,10 @@ impl fmt::Display for UdpTransportError {
             Self::PeerNotFound(id) => write!(f, "peer {id} is not connected"),
             Self::TooManyPeers { max } => write!(f, "server reached max peer capacity ({max})"),
             Self::PayloadTooLarge { size, max } => {
-                write!(f, "payload {size} bytes exceeds max message ceiling {max} bytes")
+                write!(
+                    f,
+                    "payload {size} bytes exceeds max message ceiling {max} bytes"
+                )
             }
         }
     }
@@ -196,14 +199,8 @@ impl UdpTransportConfig {
 /// Lifecycle events emitted by [`UdpMultiplayerPeer::poll`] / [`UdpMultiplayerPeer::drain_events`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum UdpPeerEvent {
-    PeerConnected {
-        peer_id: i32,
-        addr: SocketAddr,
-    },
-    PeerDisconnected {
-        peer_id: i32,
-        reason: &'static str,
-    },
+    PeerConnected { peer_id: i32, addr: SocketAddr },
+    PeerDisconnected { peer_id: i32, reason: &'static str },
 }
 
 /// Delivered inbound logical message assembled by [`UdpMultiplayerPeer`].
@@ -304,7 +301,11 @@ impl SeqBitWindow {
         }
         if seq > self.highest {
             let shift = seq - self.highest;
-            self.bits = if shift >= 128 { 1 } else { (self.bits << shift) | 1 };
+            self.bits = if shift >= 128 {
+                1
+            } else {
+                (self.bits << shift) | 1
+            };
             self.highest = seq;
             return true;
         }
@@ -431,7 +432,10 @@ impl ChannelState {
         if self.reliable_rx.highest == 0 {
             (0, 0)
         } else {
-            (self.reliable_rx.highest, (self.reliable_rx.bits >> 1) as u32)
+            (
+                self.reliable_rx.highest,
+                (self.reliable_rx.bits >> 1) as u32,
+            )
         }
     }
 
@@ -530,7 +534,10 @@ impl RemotePeerState {
         self.rttvar_ms = 0.75 * self.rttvar_ms + 0.25 * err;
         self.srtt_ms = 0.875 * self.srtt_ms + 0.125 * r_ms;
         let rto_ms = self.srtt_ms + (4.0 * self.rttvar_ms).max(1.0);
-        let clamped_ms = rto_ms.clamp(min_rto.as_secs_f64() * 1000.0, max_rto.as_secs_f64() * 1000.0);
+        let clamped_ms = rto_ms.clamp(
+            min_rto.as_secs_f64() * 1000.0,
+            max_rto.as_secs_f64() * 1000.0,
+        );
         self.current_rto = Duration::from_secs_f64(clamped_ms / 1000.0);
     }
 
@@ -618,9 +625,8 @@ impl UdpMultiplayerPeer {
         socket.set_nonblocking(true)?;
         let local_port = socket.local_addr().map_or(0, |a| a.port());
         let now = Instant::now();
-        let secret = 0x9e37_79b9_7f4a_7c15_u64
-            ^ u64::from(local_port)
-            ^ (now.elapsed().as_nanos() as u64);
+        let secret =
+            0x9e37_79b9_7f4a_7c15_u64 ^ u64::from(local_port) ^ (now.elapsed().as_nanos() as u64);
 
         Ok(Self {
             role: UdpPeerRole::Server,
@@ -660,8 +666,9 @@ impl UdpMultiplayerPeer {
         socket.set_nonblocking(true)?;
         let local_port = socket.local_addr().map_or(0, |a| a.port());
         let now = Instant::now();
-        let client_nonce =
-            0xd6e8_feb8_6659_fd93_u64 ^ (u64::from(local_port) << 16) ^ u64::from(server_addr.port());
+        let client_nonce = 0xd6e8_feb8_6659_fd93_u64
+            ^ (u64::from(local_port) << 16)
+            ^ u64::from(server_addr.port());
 
         let mut peer = Self {
             role: UdpPeerRole::Client,
@@ -951,17 +958,20 @@ impl UdpMultiplayerPeer {
             target_peer,
             method,
             args,
-            |recipient_peer, transfer_mode, channel, wire_bytes| {
-                match self.send_packet_at(recipient_peer, channel, transfer_mode, wire_bytes, now)
-                {
-                    Ok(n) => {
-                        sent += n;
-                        Ok(())
-                    }
-                    Err(e) => {
-                        tx_err = Some(e);
-                        Err(MultiplayerError::InvalidPacket("udp send failed".into()))
-                    }
+            |recipient_peer, transfer_mode, channel, wire_bytes| match self.send_packet_at(
+                recipient_peer,
+                channel,
+                transfer_mode,
+                wire_bytes,
+                now,
+            ) {
+                Ok(n) => {
+                    sent += n;
+                    Ok(())
+                }
+                Err(e) => {
+                    tx_err = Some(e);
+                    Err(MultiplayerError::InvalidPacket("udp send failed".into()))
                 }
             },
         );
@@ -1054,7 +1064,8 @@ impl UdpMultiplayerPeer {
 
                     // Retransmit timed-out reliable frames with exponential backoff
                     for inflight in ch.in_flight.values_mut() {
-                        if now.saturating_duration_since(inflight.last_sent_at) >= inflight.current_rto
+                        if now.saturating_duration_since(inflight.last_sent_at)
+                            >= inflight.current_rto
                         {
                             inflight.last_sent_at = now;
                             inflight.retransmit_count = inflight.retransmit_count.saturating_add(1);
@@ -1137,7 +1148,8 @@ impl UdpMultiplayerPeer {
                     let ping_seq = peer.next_ping_seq;
                     peer.next_ping_seq = peer.next_ping_seq.wrapping_add(1).max(1);
                     peer.last_ping_sent_at = now;
-                    let elapsed_us = now.saturating_duration_since(start_instant).as_micros() as u64;
+                    let elapsed_us =
+                        now.saturating_duration_since(start_instant).as_micros() as u64;
                     pending_pings.insert((pid, ping_seq), now);
                     push_tx_span(tx_scratch, tx_spans, addr, |buf| {
                         write_ping(buf, local_id, ping_seq, elapsed_us);
@@ -1180,12 +1192,10 @@ impl UdpMultiplayerPeer {
 
         while let Some(ev) = self.events.pop_front() {
             match ev {
-                UdpPeerEvent::PeerConnected { peer_id, .. } => {
-                    match scene.connect_peer(peer_id) {
-                        Ok(()) => report.connected_peers.push(peer_id),
-                        Err(err) => report.multiplayer_errors.push(err),
-                    }
-                }
+                UdpPeerEvent::PeerConnected { peer_id, .. } => match scene.connect_peer(peer_id) {
+                    Ok(()) => report.connected_peers.push(peer_id),
+                    Err(err) => report.multiplayer_errors.push(err),
+                },
                 UdpPeerEvent::PeerDisconnected { peer_id, .. } => {
                     scene.disconnect_peer(peer_id);
                     report.disconnected_peers.push(peer_id);
@@ -1603,10 +1613,13 @@ impl UdpMultiplayerPeer {
                     if let Some(peer) = self.peers.get_mut(&sender_pid) {
                         peer.last_recv_at = now;
                         peer.packets_received += 1;
-                        peer.channels
-                            .entry(channel)
-                            .or_default()
-                            .process_ack_pair(ack_seq, ack_bitfield, now, scratch_remove, scratch_rtt);
+                        peer.channels.entry(channel).or_default().process_ack_pair(
+                            ack_seq,
+                            ack_bitfield,
+                            now,
+                            scratch_remove,
+                            scratch_rtt,
+                        );
                         for &sample in scratch_rtt.iter() {
                             peer.record_rtt_sample(sample, min_rto, max_rto);
                         }
@@ -1656,10 +1669,13 @@ impl UdpMultiplayerPeer {
             peer.last_recv_at = now;
             peer.packets_received += 1;
 
-            peer.channels
-                .entry(ch_id)
-                .or_default()
-                .process_ack_pair(frame.ack_seq, frame.ack_bitfield, now, scratch_remove, scratch_rtt);
+            peer.channels.entry(ch_id).or_default().process_ack_pair(
+                frame.ack_seq,
+                frame.ack_bitfield,
+                now,
+                scratch_remove,
+                scratch_rtt,
+            );
             for &sample in scratch_rtt.iter() {
                 peer.record_rtt_sample(sample, min_rto, max_rto);
             }
@@ -1747,10 +1763,8 @@ impl UdpMultiplayerPeer {
                             peer.stale_dropped += 1;
                         } else {
                             ch.last_unreliable_ordered_seq = seq;
-                            delivered.push((
-                                RpcTransferMode::UnreliableOrdered,
-                                frame.payload.to_vec(),
-                            ));
+                            delivered
+                                .push((RpcTransferMode::UnreliableOrdered, frame.payload.to_vec()));
                         }
                     } else if seq
                         <= ch
@@ -1922,7 +1936,9 @@ fn peek_sync_object_id(bytes: &[u8]) -> Result<NetObjectId, MultiplayerError> {
         r.read_bits(8)? as u8,
     ];
     if magic != *b"FPSY" {
-        return Err(MultiplayerError::InvalidPacket("bad sync packet magic".into()));
+        return Err(MultiplayerError::InvalidPacket(
+            "bad sync packet magic".into(),
+        ));
     }
     let version = r.read_bits(8)? as u8;
     if version != 1 {
@@ -2277,9 +2293,15 @@ mod tests {
         }
 
         // Spawn a synchronized server entity + register allowlist on all peers
-        srv_scene.spawner.add_spawnable_scene("res://player.fscn", None);
-        cl_scenes[0].spawner.add_spawnable_scene("res://player.fscn", None);
-        cl_scenes[1].spawner.add_spawnable_scene("res://player.fscn", None);
+        srv_scene
+            .spawner
+            .add_spawnable_scene("res://player.fscn", None);
+        cl_scenes[0]
+            .spawner
+            .add_spawnable_scene("res://player.fscn", None);
+        cl_scenes[1]
+            .spawner
+            .add_spawnable_scene("res://player.fscn", None);
         let mut rep_cfg = SceneReplicationConfig::new();
         rep_cfg
             .add_property(ReplicatedPropertyConfig::new(
@@ -2320,8 +2342,12 @@ mod tests {
             .send_packet(peer_b_id, 0, RpcTransferMode::Reliable, &snap_b)
             .unwrap();
         thread::sleep(Duration::from_millis(5));
-        let rep_a = client_a.poll_into_scene_multiplayer(&mut cl_scenes[0]).unwrap();
-        let rep_b = client_b.poll_into_scene_multiplayer(&mut cl_scenes[1]).unwrap();
+        let rep_a = client_a
+            .poll_into_scene_multiplayer(&mut cl_scenes[0])
+            .unwrap();
+        let rep_b = client_b
+            .poll_into_scene_multiplayer(&mut cl_scenes[1])
+            .unwrap();
         assert_eq!(rep_a.custom_packets.len(), 1);
         assert_eq!(rep_b.custom_packets.len(), 1);
         cl_scenes[0]
@@ -2339,9 +2365,18 @@ mod tests {
             false,
             1,
         );
-        srv_scene.rpc.register_rpc(spawned.object_id, rpc_cfg.clone()).unwrap();
-        cl_scenes[0].rpc.register_rpc(spawned.object_id, rpc_cfg.clone()).unwrap();
-        cl_scenes[1].rpc.register_rpc(spawned.object_id, rpc_cfg).unwrap();
+        srv_scene
+            .rpc
+            .register_rpc(spawned.object_id, rpc_cfg.clone())
+            .unwrap();
+        cl_scenes[0]
+            .rpc
+            .register_rpc(spawned.object_id, rpc_cfg.clone())
+            .unwrap();
+        cl_scenes[1]
+            .rpc
+            .register_rpc(spawned.object_id, rpc_cfg)
+            .unwrap();
 
         // Client A invokes @rpc -> Server over real UDP
         call_and_send_rpc(
@@ -2366,8 +2401,12 @@ mod tests {
 
         thread::sleep(Duration::from_millis(8));
         let srv_rep = server.poll_into_scene_multiplayer(&mut srv_scene).unwrap();
-        let cl_a_rep = client_a.poll_into_scene_multiplayer(&mut cl_scenes[0]).unwrap();
-        let cl_b_rep = client_b.poll_into_scene_multiplayer(&mut cl_scenes[1]).unwrap();
+        let cl_a_rep = client_a
+            .poll_into_scene_multiplayer(&mut cl_scenes[0])
+            .unwrap();
+        let cl_b_rep = client_b
+            .poll_into_scene_multiplayer(&mut cl_scenes[1])
+            .unwrap();
 
         assert_eq!(srv_rep.received_rpcs.len(), 1);
         assert_eq!(srv_rep.received_rpcs[0].method, "hit_confirm");
@@ -2422,7 +2461,13 @@ mod tests {
         }
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].payload, big_payload);
-        assert!(server.peer_stats(client.local_peer_id()).unwrap().fragments_reassembled >= 1);
+        assert!(
+            server
+                .peer_stats(client.local_peer_id())
+                .unwrap()
+                .fragments_reassembled
+                >= 1
+        );
 
         // Verify UnreliableOrdered drops stale out-of-order datagrams and Unreliable drops old seqs
         let cid = client.local_peer_id();
@@ -2431,10 +2476,34 @@ mod tests {
             write_data_frame(&mut buf, cid, ch, mode, 0, 0, seq, msg_id, 0, 1, payload);
             buf
         };
-        client.socket.send_to(&make_frame(3, RpcTransferMode::UnreliableOrdered, 5, 1, b"newer"), srv_addr).unwrap();
-        client.socket.send_to(&make_frame(3, RpcTransferMode::UnreliableOrdered, 3, 2, b"older"), srv_addr).unwrap();
-        client.socket.send_to(&make_frame(4, RpcTransferMode::Unreliable, 30, 1, b"u30"), srv_addr).unwrap();
-        client.socket.send_to(&make_frame(4, RpcTransferMode::Unreliable, 5, 2, b"u5"), srv_addr).unwrap();
+        client
+            .socket
+            .send_to(
+                &make_frame(3, RpcTransferMode::UnreliableOrdered, 5, 1, b"newer"),
+                srv_addr,
+            )
+            .unwrap();
+        client
+            .socket
+            .send_to(
+                &make_frame(3, RpcTransferMode::UnreliableOrdered, 3, 2, b"older"),
+                srv_addr,
+            )
+            .unwrap();
+        client
+            .socket
+            .send_to(
+                &make_frame(4, RpcTransferMode::Unreliable, 30, 1, b"u30"),
+                srv_addr,
+            )
+            .unwrap();
+        client
+            .socket
+            .send_to(
+                &make_frame(4, RpcTransferMode::Unreliable, 5, 2, b"u5"),
+                srv_addr,
+            )
+            .unwrap();
         thread::sleep(Duration::from_millis(5));
         server.poll().unwrap();
         let mixed_pkts = server.drain_inbound_packets();
@@ -2479,7 +2548,10 @@ mod tests {
                         let pkt = buf[..len].to_vec();
                         if src == client_addr {
                             // Data frame opcode is 9
-                            if pkt.len() >= 5 && pkt[..4] == WIRE_MAGIC && pkt[4] == WireKind::Data as u8 {
+                            if pkt.len() >= 5
+                                && pkt[..4] == WIRE_MAGIC
+                                && pkt[4] == WireKind::Data as u8
+                            {
                                 *data_idx += 1;
                                 if *data_idx == 2 {
                                     // Drop packet #2 completely! RTO backoff must recover it.
@@ -2539,7 +2611,11 @@ mod tests {
             pump_proxy(&mut data_from_client_idx, &mut held_reorder);
             client.poll_at(t).unwrap();
             if data_from_client_idx >= 5
-                && client.peer_stats(SERVER_PEER_ID).unwrap().reliable_in_flight == 1
+                && client
+                    .peer_stats(SERVER_PEER_ID)
+                    .unwrap()
+                    .reliable_in_flight
+                    == 1
             {
                 break;
             }
@@ -2547,7 +2623,10 @@ mod tests {
         }
         // Selective ACK bitfield acknowledged 1, 3, 4, 5 -> ONLY seq 2 remains in_flight!
         assert_eq!(
-            client.peer_stats(SERVER_PEER_ID).unwrap().reliable_in_flight,
+            client
+                .peer_stats(SERVER_PEER_ID)
+                .unwrap()
+                .reliable_in_flight,
             1
         );
         // Before retransmission of #2, ONLY seq 1 should be delivered (3, 4, 5 held in reorder queue!)
@@ -2574,7 +2653,11 @@ mod tests {
             client.poll_at(t).unwrap();
             after_rto.extend(server.drain_inbound_packets());
             if after_rto.len() == 4
-                && client.peer_stats(SERVER_PEER_ID).unwrap().reliable_in_flight == 0
+                && client
+                    .peer_stats(SERVER_PEER_ID)
+                    .unwrap()
+                    .reliable_in_flight
+                    == 0
             {
                 break;
             }
@@ -2589,8 +2672,20 @@ mod tests {
 
         // Client sliding window should now be completely clear (all 5 ACKed!)
         let cid = client.local_peer_id();
-        assert_eq!(client.peer_stats(SERVER_PEER_ID).unwrap().reliable_in_flight, 0);
-        assert_eq!(client.peer_stats(SERVER_PEER_ID).unwrap().packets_retransmitted, 1);
+        assert_eq!(
+            client
+                .peer_stats(SERVER_PEER_ID)
+                .unwrap()
+                .reliable_in_flight,
+            0
+        );
+        assert_eq!(
+            client
+                .peer_stats(SERVER_PEER_ID)
+                .unwrap()
+                .packets_retransmitted,
+            1
+        );
         assert!(server.peer_stats(cid).unwrap().packets_received >= 5);
     }
 
@@ -2612,7 +2707,13 @@ mod tests {
         let mut t = Instant::now();
         for i in 1..=10u32 {
             client
-                .send_packet_at(SERVER_PEER_ID, 0, RpcTransferMode::Reliable, format!("win-{i}").as_bytes(), t)
+                .send_packet_at(
+                    SERVER_PEER_ID,
+                    0,
+                    RpcTransferMode::Reliable,
+                    format!("win-{i}").as_bytes(),
+                    t,
+                )
                 .unwrap();
         }
         let c_stats = client.peer_stats(SERVER_PEER_ID).unwrap();
@@ -2628,7 +2729,13 @@ mod tests {
             for p in server.drain_inbound_packets() {
                 received.push(String::from_utf8(p.payload).unwrap());
             }
-            if received.len() == 10 && client.peer_stats(SERVER_PEER_ID).unwrap().reliable_in_flight == 0 {
+            if received.len() == 10
+                && client
+                    .peer_stats(SERVER_PEER_ID)
+                    .unwrap()
+                    .reliable_in_flight
+                    == 0
+            {
                 break;
             }
             thread::sleep(Duration::from_millis(2));
@@ -2661,7 +2768,12 @@ mod tests {
 
         let mut srv_scene = SceneMultiplayer::new(SERVER_PEER_ID, "/root/World");
         let mut cli_scenes = [SceneMultiplayer::new(2, "/root/World")];
-        connect_pair(&mut server, &mut [&mut client], Some(&mut srv_scene), Some(&mut cli_scenes));
+        connect_pair(
+            &mut server,
+            &mut [&mut client],
+            Some(&mut srv_scene),
+            Some(&mut cli_scenes),
+        );
         let cli_scene = &mut cli_scenes[0];
 
         let mut sync_cfg = SceneReplicationConfig::new();
@@ -2676,13 +2788,26 @@ mod tests {
         let obj_id = NetObjectId(55);
         let mut srv_sync =
             MultiplayerSynchronizer::new(obj_id, "/root/Player", SERVER_PEER_ID, sync_cfg.clone());
-        let cli_sync = MultiplayerSynchronizer::new(obj_id, "/root/Player", SERVER_PEER_ID, sync_cfg);
-        srv_sync.set_property("pos", IrValue::Vec3([0.0, 1.0, 0.0])).unwrap();
+        let cli_sync =
+            MultiplayerSynchronizer::new(obj_id, "/root/Player", SERVER_PEER_ID, sync_cfg);
+        srv_sync
+            .set_property("pos", IrValue::Vec3([0.0, 1.0, 0.0]))
+            .unwrap();
         srv_scene.synchronizers.insert(obj_id, srv_sync);
         cli_scene.synchronizers.insert(obj_id, cli_sync);
-        srv_scene.rpc.register_object(obj_id, "/root/Player", SERVER_PEER_ID);
-        cli_scene.rpc.register_object(obj_id, "/root/Player", SERVER_PEER_ID);
-        let rpc_cfg = RpcConfig::new("ping_state", RpcMode::Authority, RpcTransferMode::Unreliable, false, 0);
+        srv_scene
+            .rpc
+            .register_object(obj_id, "/root/Player", SERVER_PEER_ID);
+        cli_scene
+            .rpc
+            .register_object(obj_id, "/root/Player", SERVER_PEER_ID);
+        let rpc_cfg = RpcConfig::new(
+            "ping_state",
+            RpcMode::Authority,
+            RpcTransferMode::Unreliable,
+            false,
+            0,
+        );
         srv_scene.rpc.register_rpc(obj_id, rpc_cfg.clone()).unwrap();
         cli_scene.rpc.register_rpc(obj_id, rpc_cfg).unwrap();
 
@@ -2703,7 +2828,13 @@ mod tests {
                 .poll_and_send_scene_synchronizers(&mut srv_scene, tick, 0.016, 0)
                 .unwrap();
             server
-                .call_and_send_rpc_wire(&mut srv_scene, obj_id, 0, "ping_state", vec![IrValue::I64(tick as i64)])
+                .call_and_send_rpc_wire(
+                    &mut srv_scene,
+                    obj_id,
+                    0,
+                    "ping_state",
+                    vec![IrValue::I64(tick as i64)],
+                )
                 .unwrap();
             thread::sleep(Duration::from_millis(1));
             server
@@ -2734,7 +2865,13 @@ mod tests {
                 .poll_and_send_scene_synchronizers(&mut srv_scene, tick, 0.016, 0)
                 .unwrap();
             server
-                .call_and_send_rpc_wire(&mut srv_scene, obj_id, 0, "ping_state", vec![IrValue::I64(tick as i64)])
+                .call_and_send_rpc_wire(
+                    &mut srv_scene,
+                    obj_id,
+                    0,
+                    "ping_state",
+                    vec![IrValue::I64(tick as i64)],
+                )
                 .unwrap();
             thread::sleep(Duration::from_millis(1));
             server
@@ -2753,6 +2890,13 @@ mod tests {
             assert_eq!(cli_report.applied_syncs.capacity(), cli_sync_cap);
         }
 
-        assert!(cli_scene.synchronizers.get(&obj_id).unwrap().get_property("pos").is_some());
+        assert!(
+            cli_scene
+                .synchronizers
+                .get(&obj_id)
+                .unwrap()
+                .get_property("pos")
+                .is_some()
+        );
     }
 }

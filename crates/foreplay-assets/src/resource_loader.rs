@@ -256,7 +256,10 @@ impl ResourceUidRegistry {
         out
     }
 
-    fn resolve_canonical(&self, path_or_uid: &str) -> Result<(String, ResourceUid), ResourceLoadError> {
+    fn resolve_canonical(
+        &self,
+        path_or_uid: &str,
+    ) -> Result<(String, ResourceUid), ResourceLoadError> {
         let trimmed = path_or_uid.trim();
         if trimmed.starts_with("uid://") {
             let canonical_path = self
@@ -288,7 +291,9 @@ impl ResourceUidRegistry {
 ///
 /// Higher tiers (`Critical > High > Normal > Background`) preempt lower tiers in
 /// the worker pool queue and propagate transitively to pending dependencies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum LoadPriority {
     Background = 0,
     #[default]
@@ -399,7 +404,11 @@ impl ResidencyBudget {
     /// Creates a watermark budget that triggers eviction above `high_water_bytes` and
     /// reclaims down to `low_water_bytes`.
     #[must_use]
-    pub fn with_watermarks(max_bytes: usize, high_water_bytes: usize, low_water_bytes: usize) -> Self {
+    pub fn with_watermarks(
+        max_bytes: usize,
+        high_water_bytes: usize,
+        low_water_bytes: usize,
+    ) -> Self {
         let high = high_water_bytes.min(max_bytes);
         let low = low_water_bytes.min(high);
         Self {
@@ -778,7 +787,11 @@ impl MemoryResourceSource {
     }
 
     /// Inserts or replaces bytes at `res_path` (normalized to canonical `res://`).
-    pub fn insert(&self, res_path: &str, bytes: impl Into<Vec<u8>>) -> Result<String, ResourceLoadError> {
+    pub fn insert(
+        &self,
+        res_path: &str,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Result<String, ResourceLoadError> {
         let key = normalize_res_path(res_path)
             .map_err(|_| ResourceLoadError::InvalidPath(res_path.to_owned()))?;
         write_unpoisoned(&self.files).insert(key.clone(), bytes.into());
@@ -996,10 +1009,13 @@ pub trait ResourceFormatLoader: Send + Sync + fmt::Debug {
         resolved_deps: &BTreeMap<String, LoadedResourceView>,
     ) -> Result<FinalizedResource, ResourceLoadError> {
         let _ = (bytes, resolved_deps);
-        let payload = stage.payload.ok_or_else(|| ResourceLoadError::DecodeError {
-            path: canonical_path.to_owned(),
-            message: "format loader returned no payload in parse_stage or finalize_stage".into(),
-        })?;
+        let payload = stage
+            .payload
+            .ok_or_else(|| ResourceLoadError::DecodeError {
+                path: canonical_path.to_owned(),
+                message: "format loader returned no payload in parse_stage or finalize_stage"
+                    .into(),
+            })?;
         Ok(FinalizedResource {
             payload,
             resident_bytes: stage.resident_bytes,
@@ -1090,8 +1106,7 @@ impl ResourceFormatLoader for GlbFormatLoader {
         canonical_path: &str,
         bytes: &[u8],
     ) -> Result<ParsedResourceStage, ResourceLoadError> {
-        let asset =
-            load_glb_or_gltf_bytes(bytes).map_err(|err| decode_err(canonical_path, err))?;
+        let asset = load_glb_or_gltf_bytes(bytes).map_err(|err| decode_err(canonical_path, err))?;
         let mesh_bytes: usize = asset
             .meshes
             .iter()
@@ -1286,7 +1301,10 @@ impl DependencyDag {
         self.reverse.entry(n.clone()).or_default();
         for dep in &new_deps {
             self.edges.entry(dep.clone()).or_default();
-            self.reverse.entry(dep.clone()).or_default().insert(n.clone());
+            self.reverse
+                .entry(dep.clone())
+                .or_default()
+                .insert(n.clone());
         }
         self.edges.insert(n, new_deps);
     }
@@ -2339,7 +2357,9 @@ fn evict_to_budget_locked(
                     .then_with(|| a.resource.canonical_path.cmp(&b.resource.canonical_path)),
             })
         {
-            state.scratch_victim_key.push_str(&victim.resource.canonical_path);
+            state
+                .scratch_victim_key
+                .push_str(&victim.resource.canonical_path);
         }
 
         if state.scratch_victim_key.is_empty() {
@@ -2465,14 +2485,17 @@ fn worker_loop(core: Arc<LoaderCore>) {
                     return;
                 }
                 if let Some(item) = state.work_queue.pop() {
-                    let valid = state.in_flight.get(&item.canonical_path).is_some_and(|job| {
-                        job.request_id == item.request_id
-                            && matches!(
-                                (item.kind, job.phase),
-                                (WorkKind::Parse, JobPhase::QueuedParse)
-                                    | (WorkKind::Finalize, JobPhase::QueuedFinalize)
-                            )
-                    });
+                    let valid = state
+                        .in_flight
+                        .get(&item.canonical_path)
+                        .is_some_and(|job| {
+                            job.request_id == item.request_id
+                                && matches!(
+                                    (item.kind, job.phase),
+                                    (WorkKind::Parse, JobPhase::QueuedParse)
+                                        | (WorkKind::Finalize, JobPhase::QueuedFinalize)
+                                )
+                        });
                     if !valid {
                         continue; // Discard stale heap entry from priority promotion or cancellation.
                     }
@@ -2504,7 +2527,8 @@ fn worker_loop(core: Arc<LoaderCore>) {
                             if let Some(job) = state.in_flight.get(&item.canonical_path) {
                                 for dep in &job.dependencies {
                                     if let Some(entry) = state.resident.get(dep) {
-                                        resolved_deps.insert(dep.clone(), (*entry.resource).clone());
+                                        resolved_deps
+                                            .insert(dep.clone(), (*entry.resource).clone());
                                     } else {
                                         missing_dep = Some(dep.clone());
                                         break;
@@ -2604,7 +2628,10 @@ fn run_parse_task(core: &Arc<LoaderCore>, item: WorkItem, type_hint: Option<Stri
         for raw_dep in &parsed.dependencies {
             match state.uid_registry.resolve_canonical(raw_dep) {
                 Ok((dep_path, dep_uid)) => {
-                    if !deps_with_uids.iter().any(|(existing, _)| existing == &dep_path) {
+                    if !deps_with_uids
+                        .iter()
+                        .any(|(existing, _)| existing == &dep_path)
+                    {
                         deps_with_uids.push((dep_path, dep_uid));
                     }
                 }
@@ -2944,7 +2971,8 @@ impl WorkerPoolOwner {
                 let mut pending_wakers = Vec::new();
                 let remaining = std::mem::take(&mut state.in_flight);
                 for (_path, job) in remaining {
-                    pending_wakers.extend(job.slot.complete(Err(ResourceLoadError::LoaderShutDown)));
+                    pending_wakers
+                        .extend(job.slot.complete(Err(ResourceLoadError::LoaderShutDown)));
                 }
                 state.work_queue.clear();
                 pending_wakers
@@ -3482,15 +3510,8 @@ impl ResourceLoader {
                     .get(path)
                     .map(|e| (e.resource.uid, e.priority.max(LoadPriority::High)))
                     .unwrap_or_else(|| (ResourceUid::from_path_fnv1a(path), LoadPriority::High));
-                let (slot, pushed) = enqueue_or_dedup_locked(
-                    &mut state,
-                    path.clone(),
-                    uid,
-                    None,
-                    prio,
-                    true,
-                    true,
-                );
+                let (slot, pushed) =
+                    enqueue_or_dedup_locked(&mut state, path.clone(), uid, None, prio, true, true);
                 any_notify |= pushed;
                 handles.push(ResourceLoadHandle {
                     core: Arc::clone(&self.pool.core),
@@ -3647,7 +3668,10 @@ mod tests {
                     .downcast_ref::<String>()
                     .cloned()
                     .unwrap_or_else(|| format!("gen:{}", view.generation));
-                dep_summary.insert(dep_path.clone(), format!("{dep_label}@g{}", view.generation));
+                dep_summary.insert(
+                    dep_path.clone(),
+                    format!("{dep_label}@g{}", view.generation),
+                );
             }
             let own_tag = stage
                 .payload
@@ -3752,7 +3776,11 @@ mod tests {
         //        leaf
         mem.insert(
             "res://dag/root.node.json",
-            node_json("root", &["res://dag/left.node.json", "res://dag/right.node.json"], 100),
+            node_json(
+                "root",
+                &["res://dag/left.node.json", "res://dag/right.node.json"],
+                100,
+            ),
         )
         .unwrap();
         mem.insert(
@@ -3809,7 +3837,9 @@ mod tests {
 
         // Verify topological_order API matches deterministic leaves-first ordering.
         assert_eq!(
-            loader.topological_order("res://dag/root.node.json").unwrap(),
+            loader
+                .topological_order("res://dag/root.node.json")
+                .unwrap(),
             vec![
                 "res://dag/leaf.node.json",
                 "res://dag/left.node.json",
@@ -3831,13 +3861,29 @@ mod tests {
 
         // Stage 2 assembled payload saw finalized dependencies.
         let assembled = root_guard.payload.downcast_ref::<String>().unwrap();
-        assert!(assembled.contains("res://dag/left.node.json=>left[res://dag/leaf.node.json=>leaf@g1]@g1"));
-        assert!(assembled.contains("res://dag/right.node.json=>right[res://dag/leaf.node.json=>leaf@g1]@g1"));
+        assert!(
+            assembled
+                .contains("res://dag/left.node.json=>left[res://dag/leaf.node.json=>leaf@g1]@g1")
+        );
+        assert!(
+            assembled
+                .contains("res://dag/right.node.json=>right[res://dag/leaf.node.json=>leaf@g1]@g1")
+        );
 
         drop(root_guard);
-        assert!(loader.ref_counts("res://dag/root.node.json").unwrap().evictable);
+        assert!(
+            loader
+                .ref_counts("res://dag/root.node.json")
+                .unwrap()
+                .evictable
+        );
         // Leaf is still referenced by resident left & right until parents are evicted/unloaded.
-        assert!(!loader.ref_counts("res://dag/leaf.node.json").unwrap().evictable);
+        assert!(
+            !loader
+                .ref_counts("res://dag/leaf.node.json")
+                .unwrap()
+                .evictable
+        );
     }
 
     #[test]
@@ -3856,12 +3902,21 @@ mod tests {
             node_json("entry", &["res://cyc/a.json"], 64),
         )
         .unwrap();
-        mem.insert("res://cyc/a.json", node_json("a", &["res://cyc/b.json"], 64))
-            .unwrap();
-        mem.insert("res://cyc/b.json", node_json("b", &["res://cyc/c.json"], 64))
-            .unwrap();
-        mem.insert("res://cyc/c.json", node_json("c", &["res://cyc/a.json"], 64))
-            .unwrap();
+        mem.insert(
+            "res://cyc/a.json",
+            node_json("a", &["res://cyc/b.json"], 64),
+        )
+        .unwrap();
+        mem.insert(
+            "res://cyc/b.json",
+            node_json("b", &["res://cyc/c.json"], 64),
+        )
+        .unwrap();
+        mem.insert(
+            "res://cyc/c.json",
+            node_json("c", &["res://cyc/a.json"], 64),
+        )
+        .unwrap();
 
         // 3. Simultaneous 2-node race cycle: race_x <-> race_y
         mem.insert(
@@ -3911,8 +3966,16 @@ mod tests {
             .unwrap_err();
         match err_chain {
             ResourceLoadError::DependencyCycle { cycle } => {
-                assert_eq!(cycle.first(), cycle.last(), "cycle must be closed: {cycle:?}");
-                assert_eq!(cycle.len(), 4, "expected 3-node closed cycle, got {cycle:?}");
+                assert_eq!(
+                    cycle.first(),
+                    cycle.last(),
+                    "cycle must be closed: {cycle:?}"
+                );
+                assert_eq!(
+                    cycle.len(),
+                    4,
+                    "expected 3-node closed cycle, got {cycle:?}"
+                );
                 assert!(cycle.contains(&"res://cyc/a.json".to_owned()));
                 assert!(cycle.contains(&"res://cyc/b.json".to_owned()));
                 assert!(cycle.contains(&"res://cyc/c.json".to_owned()));
@@ -3974,12 +4037,13 @@ mod tests {
                 default_priority: LoadPriority::Normal,
             },
         );
-        let instrumented = Arc::new(
-            InstrumentedJsonLoader::new().with_delay(Duration::from_millis(25)),
-        );
+        let instrumented =
+            Arc::new(InstrumentedJsonLoader::new().with_delay(Duration::from_millis(25)));
         loader.register_format_loader(Arc::clone(&instrumented) as Arc<dyn ResourceFormatLoader>);
 
-        let uid = loader.ensure_uid("res://stress/shared_root.node.json").unwrap();
+        let uid = loader
+            .ensure_uid("res://stress/shared_root.node.json")
+            .unwrap();
         let threads = 24usize;
         let start_barrier = Arc::new(Barrier::new(threads));
 
@@ -4032,18 +4096,27 @@ mod tests {
     #[test]
     fn priority_preemption_and_dynamic_escalation_execute_critical_first() {
         let mem = Arc::new(MemoryResourceSource::new());
-        mem.insert("res://prio/blocker.node.json", node_json("blocker", &[], 64))
-            .unwrap();
+        mem.insert(
+            "res://prio/blocker.node.json",
+            node_json("blocker", &[], 64),
+        )
+        .unwrap();
         mem.insert("res://prio/bg1.node.json", node_json("bg1", &[], 64))
             .unwrap();
-        mem.insert("res://prio/bg_promoted.node.json", node_json("bg_promoted", &[], 64))
-            .unwrap();
+        mem.insert(
+            "res://prio/bg_promoted.node.json",
+            node_json("bg_promoted", &[], 64),
+        )
+        .unwrap();
         mem.insert("res://prio/normal.node.json", node_json("normal", &[], 64))
             .unwrap();
         mem.insert("res://prio/high.node.json", node_json("high", &[], 64))
             .unwrap();
-        mem.insert("res://prio/critical.node.json", node_json("critical", &[], 64))
-            .unwrap();
+        mem.insert(
+            "res://prio/critical.node.json",
+            node_json("critical", &[], 64),
+        )
+        .unwrap();
 
         let entered = Arc::new(Barrier::new(2));
         let release = Arc::new(Barrier::new(2));
@@ -4094,7 +4167,14 @@ mod tests {
 
         // 3. Release blocker and wait for all queued tasks to complete.
         release.wait();
-        for h in [h_blocker, h_bg1, h_promoted_crit, h_normal, h_high, h_critical] {
+        for h in [
+            h_blocker,
+            h_bg1,
+            h_promoted_crit,
+            h_normal,
+            h_high,
+            h_critical,
+        ] {
             h.wait_timeout(Duration::from_secs(3)).unwrap();
         }
 
@@ -4133,11 +4213,8 @@ mod tests {
     fn byte_budget_deterministic_lru_priority_and_cascading_subresource_eviction() {
         let mem = Arc::new(MemoryResourceSource::new());
         // `bg_parent` (300 B) -> `bg_child` (400 B) = 700 B total
-        mem.insert(
-            "res://evict/bg_child.json",
-            node_json("bg_child", &[], 400),
-        )
-        .unwrap();
+        mem.insert("res://evict/bg_child.json", node_json("bg_child", &[], 400))
+            .unwrap();
         mem.insert(
             "res://evict/bg_parent.json",
             node_json("bg_parent", &["res://evict/bg_child.json"], 300),
@@ -4200,9 +4277,8 @@ mod tests {
 
         // Now test StrictLru tie-breaking & guard drop auto-eviction:
         drop(_g_new);
-        let evicted = loader.set_residency_budget(
-            ResidencyBudget::new(500).with_policy(EvictionPolicy::StrictLru),
-        );
+        let evicted = loader
+            .set_residency_budget(ResidencyBudget::new(500).with_policy(EvictionPolicy::StrictLru));
         // `high_keep` was accessed earlier than `new_normal`, so StrictLru evicts `high_keep` first!
         assert_eq!(evicted.len(), 1);
         assert_eq!(evicted[0].canonical_path, "res://evict/high_keep.json");
@@ -4210,7 +4286,9 @@ mod tests {
         assert!(loader.has_cached("res://evict/new_normal.json"));
 
         // Verify live ResourceGuard blocks eviction until dropped, then auto-evicts on drop!
-        let pinned_guard = loader.load_threaded_get("res://evict/new_normal.json").unwrap();
+        let pinned_guard = loader
+            .load_threaded_get("res://evict/new_normal.json")
+            .unwrap();
         let none_evicted = loader.set_residency_budget(ResidencyBudget::new(100));
         assert!(none_evicted.is_empty());
         assert_eq!(loader.resident_bytes(), 500);
@@ -4223,11 +4301,8 @@ mod tests {
     #[test]
     fn content_hash_hot_reload_propagates_to_transitive_dependents() {
         let mem = Arc::new(MemoryResourceSource::new());
-        mem.insert(
-            "res://hot/leaf.node.json",
-            node_json("leaf_v1", &[], 128),
-        )
-        .unwrap();
+        mem.insert("res://hot/leaf.node.json", node_json("leaf_v1", &[], 128))
+            .unwrap();
         mem.insert(
             "res://hot/parent.node.json",
             node_json("parent", &["res://hot/leaf.node.json"], 128),
@@ -4258,11 +4333,8 @@ mod tests {
         assert!(loader.poll_hot_reload().unwrap().is_empty());
 
         // Mutate leaf content (changing FNV-1a content hash).
-        mem.insert(
-            "res://hot/leaf.node.json",
-            node_json("leaf_v2", &[], 256),
-        )
-        .unwrap();
+        mem.insert("res://hot/leaf.node.json", node_json("leaf_v2", &[], 256))
+            .unwrap();
 
         let changes = loader.detect_changed_resources();
         assert_eq!(changes.len(), 1);
@@ -4285,7 +4357,9 @@ mod tests {
         // Existing `old_parent` guard stays safely immutable at generation 1, while
         // `load_threaded_get` serves generation 2 rebuilt against `leaf_v2@g2`!
         assert_eq!(old_parent.generation, 1);
-        let new_parent = loader.load_threaded_get("res://hot/parent.node.json").unwrap();
+        let new_parent = loader
+            .load_threaded_get("res://hot/parent.node.json")
+            .unwrap();
         assert_eq!(new_parent.generation, 2);
         assert_eq!(
             new_parent.payload.downcast_ref::<String>().unwrap(),
@@ -4297,12 +4371,18 @@ mod tests {
         // Dropping old_parent must NOT corrupt generation 2's external_refs!
         drop(old_parent);
         assert_eq!(
-            loader.ref_counts("res://hot/parent.node.json").unwrap().external_refs,
+            loader
+                .ref_counts("res://hot/parent.node.json")
+                .unwrap()
+                .external_refs,
             1
         );
         drop(new_parent);
         assert_eq!(
-            loader.ref_counts("res://hot/parent.node.json").unwrap().external_refs,
+            loader
+                .ref_counts("res://hot/parent.node.json")
+                .unwrap()
+                .external_refs,
             0
         );
     }
@@ -4341,8 +4421,11 @@ mod tests {
             },
         );
 
-        base.insert_file("res://levels/main.fscn", root_scene.to_fscn_string().into_bytes())
-            .unwrap();
+        base.insert_file(
+            "res://levels/main.fscn",
+            root_scene.to_fscn_string().into_bytes(),
+        )
+        .unwrap();
         base.insert_file(
             "res://prefabs/props.fscn",
             child_scene.to_fscn_string().into_bytes(),
@@ -4352,9 +4435,8 @@ mod tests {
             .unwrap();
 
         let vfs = Arc::new(RwLock::new(ModOverlayVfs::from_layers([base]).unwrap()));
-        let loader = ResourceLoader::with_source(Arc::new(ModOverlayResourceSource::new(
-            Arc::clone(&vfs),
-        )));
+        let loader =
+            ResourceLoader::with_source(Arc::new(ModOverlayResourceSource::new(Arc::clone(&vfs))));
 
         // Poll `ResourceLoadHandle` directly as a standard `std::future::Future` with a real `Waker`!
         let mut handle = loader
@@ -4398,7 +4480,11 @@ mod tests {
         }
 
         let report = loader.poll_hot_reload().unwrap();
-        assert!(report.reloaded_paths.contains(&"res://tex/brick.bin".to_owned()));
+        assert!(
+            report
+                .reloaded_paths
+                .contains(&"res://tex/brick.bin".to_owned())
+        );
         report.wait_all().unwrap();
         let reloaded_tex = loader.load_threaded_get("res://tex/brick.bin").unwrap();
         assert_eq!(reloaded_tex.generation, 2);
@@ -4488,7 +4574,10 @@ mod tests {
         );
         let stats = loader.stats();
         assert_eq!(stats.failed_loads, 0);
-        assert!(stats.evictions > 0, "expected budget evictions under tight 2400B cap");
+        assert!(
+            stats.evictions > 0,
+            "expected budget evictions under tight 2400B cap"
+        );
     }
 
     #[test]
@@ -4539,7 +4628,10 @@ mod tests {
         // Explicit unload rejects pinned/guarded resource while live.
         assert!(matches!(
             loader.unload("res://wm/norm2.json"),
-            Err(ResourceLoadError::ResourceInUse { external_refs: 1, .. })
+            Err(ResourceLoadError::ResourceInUse {
+                external_refs: 1,
+                ..
+            })
         ));
 
         // Dropping norm2 guard brings it eligible; total 1000 > 900 so eviction reclaims norm2 down to 700,
@@ -4686,7 +4778,12 @@ Frame Time: 0.033333
             mid_progress > 0.0 && mid_progress < 1.0,
             "expected fractional DAG progress in (0, 1), got {mid_progress}"
         );
-        assert!(loader.try_get_loaded("res://prog/root.node.json").unwrap().is_none());
+        assert!(
+            loader
+                .try_get_loaded("res://prog/root.node.json")
+                .unwrap()
+                .is_none()
+        );
 
         release.wait();
         let _root = handle.wait_timeout(Duration::from_secs(3)).unwrap();

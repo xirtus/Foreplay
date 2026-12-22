@@ -24,8 +24,7 @@
 //! `MultiplayerSpawner` (`modules/multiplayer/multiplayer_spawner.cpp`).
 
 use crate::iris_quantized::{
-    BitPackReader, IrisNetError, pack_quat_smallest_three_48,
-    unpack_quat_smallest_three_48,
+    BitPackReader, IrisNetError, pack_quat_smallest_three_48, unpack_quat_smallest_three_48,
 };
 use foreplay_ir::IrValue;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -474,7 +473,10 @@ fn decode_ir_value(r: &mut BitPackReader<'_>, depth: usize) -> Result<IrValue, M
         11 => {
             let len = r.read_compact_u32()? as usize;
             if len > 256 {
-                return Err(MultiplayerError::PayloadTooLarge { size: len, max: 256 });
+                return Err(MultiplayerError::PayloadTooLarge {
+                    size: len,
+                    max: 256,
+                });
             }
             let mut out = Vec::with_capacity(len);
             for _ in 0..len {
@@ -485,7 +487,10 @@ fn decode_ir_value(r: &mut BitPackReader<'_>, depth: usize) -> Result<IrValue, M
         12 => {
             let len = r.read_compact_u32()? as usize;
             if len > 256 {
-                return Err(MultiplayerError::PayloadTooLarge { size: len, max: 256 });
+                return Err(MultiplayerError::PayloadTooLarge {
+                    size: len,
+                    max: 256,
+                });
             }
             let mut map = BTreeMap::new();
             for _ in 0..len {
@@ -785,13 +790,16 @@ impl RpcRouter {
         authority_peer: i32,
     ) {
         let path = node_path.into();
-        let entry = self.objects.entry(object_id).or_insert_with(|| RpcObjectEntry {
-            object_id,
-            node_path: path.clone(),
-            authority_peer,
-            methods: BTreeMap::new(),
-            validators: BTreeMap::new(),
-        });
+        let entry = self
+            .objects
+            .entry(object_id)
+            .or_insert_with(|| RpcObjectEntry {
+                object_id,
+                node_path: path.clone(),
+                authority_peer,
+                methods: BTreeMap::new(),
+                validators: BTreeMap::new(),
+            });
         entry.node_path = path;
         entry.authority_peer = authority_peer;
     }
@@ -945,7 +953,14 @@ impl RpcRouter {
         mut on_delivery: F,
     ) -> Result<usize, MultiplayerError>
     where
-        F: FnMut(i32, bool, RpcTransferMode, u8, Option<RpcPacket>, &[u8]) -> Result<(), MultiplayerError>,
+        F: FnMut(
+            i32,
+            bool,
+            RpcTransferMode,
+            u8,
+            Option<RpcPacket>,
+            &[u8],
+        ) -> Result<(), MultiplayerError>,
     {
         if target_peer > 0
             && target_peer != self.local_peer_id
@@ -954,8 +969,7 @@ impl RpcRouter {
             return Err(MultiplayerError::PeerNotConnected(target_peer));
         }
 
-        let (packet, call_local) =
-            self.prepare_rpc_packet(object_id, target_peer, method, args)?;
+        let (packet, call_local) = self.prepare_rpc_packet(object_id, target_peer, method, args)?;
         let transfer_mode = packet.transfer_mode;
         let channel = packet.channel;
 
@@ -1136,13 +1150,13 @@ impl RpcRouter {
             .objects
             .get(&packet.object_id)
             .ok_or(MultiplayerError::UnknownObject(packet.object_id))?;
-        let cfg = obj
-            .methods
-            .get(&packet.method)
-            .ok_or_else(|| MultiplayerError::UnknownRpcMethod {
-                object: packet.object_id,
-                method: packet.method.clone(),
-            })?;
+        let cfg =
+            obj.methods
+                .get(&packet.method)
+                .ok_or_else(|| MultiplayerError::UnknownRpcMethod {
+                    object: packet.object_id,
+                    method: packet.method.clone(),
+                })?;
 
         if wire_bytes.len() > cfg.max_payload_bytes {
             return Err(MultiplayerError::PayloadTooLarge {
@@ -1308,9 +1322,11 @@ fn decode_quantized_property(
 
 fn quantized_values_equal(quant: PropertyQuantization, a: &IrValue, b: &IrValue) -> bool {
     match (quant, a, b) {
-        (PropertyQuantization::QuantizedFloat { min, max, bits }, IrValue::F64(fa), IrValue::F64(fb)) => {
-            quantize_to_u32(*fa, min, max, bits).ok() == quantize_to_u32(*fb, min, max, bits).ok()
-        }
+        (
+            PropertyQuantization::QuantizedFloat { min, max, bits },
+            IrValue::F64(fa),
+            IrValue::F64(fb),
+        ) => quantize_to_u32(*fa, min, max, bits).ok() == quantize_to_u32(*fb, min, max, bits).ok(),
         (
             PropertyQuantization::QuantizedVec3 {
                 min,
@@ -1551,7 +1567,8 @@ impl MultiplayerSynchronizer {
             .property_index(path)
             .ok_or_else(|| MultiplayerError::PropertyNotFound(path.to_string()))?;
         if self.values.len() < self.config.properties().len() {
-            self.values.resize(self.config.properties().len(), IrValue::Nil);
+            self.values
+                .resize(self.config.properties().len(), IrValue::Nil);
         }
         self.values[idx] = value;
         Ok(())
@@ -1572,16 +1589,19 @@ impl MultiplayerSynchronizer {
             .iter()
             .enumerate()
             .filter(|(_, p)| p.spawn)
-            .map(|(i, p)| (p.path.clone(), self.values.get(i).cloned().unwrap_or(IrValue::Nil)))
+            .map(|(i, p)| {
+                (
+                    p.path.clone(),
+                    self.values.get(i).cloned().unwrap_or(IrValue::Nil),
+                )
+            })
             .collect()
     }
 
     /// Set explicit per-peer visibility override (`set_visibility_for`).
     pub fn set_visibility_for(&mut self, peer_id: i32, visible: bool) {
         self.visibility_overrides.insert(peer_id, visible);
-        if !visible
-            && let Some(b) = self.peer_baselines.get_mut(&peer_id)
-        {
+        if !visible && let Some(b) = self.peer_baselines.get_mut(&peer_id) {
             b.needs_full_sync = true;
         }
     }
@@ -1614,7 +1634,8 @@ impl MultiplayerSynchronizer {
     /// Record a rollback-safe property snapshot at `tick`, recycling expired ring buffers.
     pub fn record_rollback_snapshot(&mut self, tick: u64) {
         if self.values.len() < self.config.properties().len() {
-            self.values.resize(self.config.properties().len(), IrValue::Nil);
+            self.values
+                .resize(self.config.properties().len(), IrValue::Nil);
         }
         if self.max_rollback_snapshots == 0 {
             return;
@@ -1644,11 +1665,7 @@ impl MultiplayerSynchronizer {
             return Err(MultiplayerError::NoRollbackSnapshot(tick));
         };
         self.values.clone_from(&self.rollback_history[idx].1);
-        while self
-            .rollback_history
-            .back()
-            .is_some_and(|(t, _)| *t > tick)
-        {
+        while self.rollback_history.back().is_some_and(|(t, _)| *t > tick) {
             self.rollback_history.pop_back();
         }
         for baseline in self.peer_baselines.values_mut() {
@@ -2165,7 +2182,10 @@ impl MultiplayerSpawner {
     }
 
     /// Despawn a network entity by [`NetObjectId`] and invoke the despawn hook.
-    pub fn despawn(&mut self, object_id: NetObjectId) -> Result<SpawnedNetEntity, MultiplayerError> {
+    pub fn despawn(
+        &mut self,
+        object_id: NetObjectId,
+    ) -> Result<SpawnedNetEntity, MultiplayerError> {
         let entity = self
             .entities
             .remove(&object_id)
@@ -2417,7 +2437,8 @@ impl SceneMultiplayer {
         F: FnMut(i32, NetObjectId, u64, bool, u64, &[u8]) -> Result<(), MultiplayerError>,
     {
         self.scratch_peers.clear();
-        self.scratch_peers.extend(self.connected_peers.iter().copied());
+        self.scratch_peers
+            .extend(self.connected_peers.iter().copied());
         let local = self.rpc.local_peer_id();
         for sync in self.synchronizers.values_mut() {
             if sync.authority_peer == local {
@@ -2548,13 +2569,23 @@ mod tests {
 
         // Server (peer 1) cannot invoke Authority RPC owned by peer 2
         let err = server
-            .call_rpc(obj_id, TARGET_PEER_BROADCAST, "apply_damage", vec![IrValue::I64(10)])
+            .call_rpc(
+                obj_id,
+                TARGET_PEER_BROADCAST,
+                "apply_damage",
+                vec![IrValue::I64(10)],
+            )
             .unwrap_err();
         assert!(matches!(err, MultiplayerError::UnauthorizedRpc { .. }));
 
         // Peer 2 (authority) broadcasts apply_damage -> call_local queues locally + delivers to peer 1
         let deliveries = client2
-            .call_rpc(obj_id, TARGET_PEER_BROADCAST, "apply_damage", vec![IrValue::I64(25)])
+            .call_rpc(
+                obj_id,
+                TARGET_PEER_BROADCAST,
+                "apply_damage",
+                vec![IrValue::I64(25)],
+            )
             .unwrap();
         assert_eq!(deliveries.len(), 2);
         assert_eq!(client2.drain_local_inbox().len(), 1);
@@ -2569,11 +2600,19 @@ mod tests {
 
         // Spoofed sender peer rejected
         let spoof_err = server.receive_rpc(3, &remote_pkt.wire_bytes).unwrap_err();
-        assert!(matches!(spoof_err, MultiplayerError::UnauthorizedRpc { .. }));
+        assert!(matches!(
+            spoof_err,
+            MultiplayerError::UnauthorizedRpc { .. }
+        ));
 
         // Negative damage rejected by validator
         let bad_deliv = client2
-            .call_rpc(obj_id, SERVER_PEER_ID, "apply_damage", vec![IrValue::I64(-5)])
+            .call_rpc(
+                obj_id,
+                SERVER_PEER_ID,
+                "apply_damage",
+                vec![IrValue::I64(-5)],
+            )
             .unwrap();
         let val_err = server.receive_rpc(2, &bad_deliv[0].wire_bytes).unwrap_err();
         assert!(matches!(val_err, MultiplayerError::ValidationFailed(_)));
@@ -2592,7 +2631,12 @@ mod tests {
             )
             .unwrap();
         let excl = server
-            .call_rpc(obj_id, -2, "world_announce", vec![IrValue::String("go".into())])
+            .call_rpc(
+                obj_id,
+                -2,
+                "world_announce",
+                vec![IrValue::String("go".into())],
+            )
             .unwrap();
         assert_eq!(excl.len(), 1);
         assert_eq!(excl[0].recipient_peer, 3);
@@ -2639,9 +2683,15 @@ mod tests {
             MultiplayerSynchronizer::new(obj_id, "/root/Avatar", SERVER_PEER_ID, cfg.clone());
         server_sync.replication_interval = 0.1; // 10 Hz Always cadence
         server_sync.delta_interval = 0.0; // Every tick OnChange
-        server_sync.set_property("position", IrValue::Vec3([1.5, 2.0, -3.5])).unwrap();
-        server_sync.set_property("rotation", IrValue::Quat([0.0, 0.0, 0.0, 1.0])).unwrap();
-        server_sync.set_property("heartbeat", IrValue::I64(1)).unwrap();
+        server_sync
+            .set_property("position", IrValue::Vec3([1.5, 2.0, -3.5]))
+            .unwrap();
+        server_sync
+            .set_property("rotation", IrValue::Quat([0.0, 0.0, 0.0, 1.0]))
+            .unwrap();
+        server_sync
+            .set_property("heartbeat", IrValue::I64(1))
+            .unwrap();
 
         let mut client2_sync =
             MultiplayerSynchronizer::new(obj_id, "/root/Avatar", SERVER_PEER_ID, cfg.clone());
@@ -2658,19 +2708,28 @@ mod tests {
         assert!(tx1[0].is_full_sync);
         assert_eq!(tx1[0].changed_mask, 0b0111);
 
-        let rec1 = client2_sync.apply_sync_packet(SERVER_PEER_ID, &tx1[0].wire_bytes).unwrap();
-        assert_eq!(rec1.changed_paths, vec!["position", "rotation", "heartbeat"]);
+        let rec1 = client2_sync
+            .apply_sync_packet(SERVER_PEER_ID, &tx1[0].wire_bytes)
+            .unwrap();
+        assert_eq!(
+            rec1.changed_paths,
+            vec!["position", "rotation", "heartbeat"]
+        );
         server_sync.ack_peer_tick(2, 1);
 
         // Tick 2 (dt = 0.02, rep_accum < 0.1): only position changes -> bitmask 0b0001 only!
-        server_sync.set_property("position", IrValue::Vec3([4.25, 2.0, -3.5])).unwrap();
+        server_sync
+            .set_property("position", IrValue::Vec3([4.25, 2.0, -3.5]))
+            .unwrap();
         let tx2 = server_sync.step_sync(2, 0.02, &[2, 3]).unwrap();
         assert_eq!(tx2.len(), 1);
         assert!(!tx2[0].is_full_sync);
         assert_eq!(tx2[0].changed_mask, 0b0001);
         assert!(tx2[0].wire_bytes.len() < tx1[0].wire_bytes.len());
 
-        let rec2 = client2_sync.apply_sync_packet(SERVER_PEER_ID, &tx2[0].wire_bytes).unwrap();
+        let rec2 = client2_sync
+            .apply_sync_packet(SERVER_PEER_ID, &tx2[0].wire_bytes)
+            .unwrap();
         assert_eq!(rec2.changed_paths, vec!["position"]);
         server_sync.ack_peer_tick(2, 2);
 
@@ -2687,9 +2746,13 @@ mod tests {
 
         for tx in &tx4 {
             if tx.recipient_peer == 2 {
-                client2_sync.apply_sync_packet(SERVER_PEER_ID, &tx.wire_bytes).unwrap();
+                client2_sync
+                    .apply_sync_packet(SERVER_PEER_ID, &tx.wire_bytes)
+                    .unwrap();
             } else {
-                client3_sync.apply_sync_packet(SERVER_PEER_ID, &tx.wire_bytes).unwrap();
+                client3_sync
+                    .apply_sync_packet(SERVER_PEER_ID, &tx.wire_bytes)
+                    .unwrap();
             }
         }
         if let Some(IrValue::Vec3(p2)) = client2_sync.get_property("position") {
@@ -2734,7 +2797,10 @@ mod tests {
             vec![],
             None,
         );
-        assert!(matches!(unlisted, Err(MultiplayerError::SceneNotAllowlisted(_))));
+        assert!(matches!(
+            unlisted,
+            Err(MultiplayerError::SceneNotAllowlisted(_))
+        ));
 
         let mut sync_cfg = SceneReplicationConfig::new();
         sync_cfg
@@ -2787,7 +2853,10 @@ mod tests {
             vec![],
             None,
         );
-        assert!(matches!(cap_err, Err(MultiplayerError::SpawnLimitReached { limit: 2 })));
+        assert!(matches!(
+            cap_err,
+            Err(MultiplayerError::SpawnLimitReached { limit: 2 })
+        ));
 
         // Hide e2 from late joiner peer 5 -> snapshot must contain e1 only with hp=80 (no secret_ai_state)
         host.synchronizers
@@ -2855,7 +2924,8 @@ mod tests {
         .unwrap();
 
         let obj_id = NetObjectId(99);
-        let mut auth = MultiplayerSynchronizer::new(obj_id, "/root/Drone", SERVER_PEER_ID, cfg.clone());
+        let mut auth =
+            MultiplayerSynchronizer::new(obj_id, "/root/Drone", SERVER_PEER_ID, cfg.clone());
         let mut peer2 = MultiplayerSynchronizer::new(obj_id, "/root/Drone", SERVER_PEER_ID, cfg);
 
         // Dynamic visibility filter permits only even peer IDs
@@ -2869,10 +2939,14 @@ mod tests {
         let tx1 = auth.step_sync(1, 0.016, &[2, 3]).unwrap();
         assert_eq!(tx1.len(), 1);
         assert_eq!(tx1[0].recipient_peer, 2);
-        peer2.apply_sync_packet(SERVER_PEER_ID, &tx1[0].wire_bytes).unwrap();
+        peer2
+            .apply_sync_packet(SERVER_PEER_ID, &tx1[0].wire_bytes)
+            .unwrap();
 
         if let Some(IrValue::Quat(q_out)) = peer2.get_property("orient") {
-            let dot = (rot[0] * q_out[0] + rot[1] * q_out[1] + rot[2] * q_out[2] + rot[3] * q_out[3]).abs();
+            let dot =
+                (rot[0] * q_out[0] + rot[1] * q_out[1] + rot[2] * q_out[2] + rot[3] * q_out[3])
+                    .abs();
             assert!(dot > 0.9999, "Smallest3Quat48 geodesic accuracy dot={dot}");
         } else {
             panic!("missing orient property");
@@ -2881,14 +2955,19 @@ mod tests {
         // Sub-quantization noise (0.005 << 0.0977 LSB) must NOT trigger OnChange packet
         auth.set_property("energy", IrValue::F64(50.005)).unwrap();
         let tx2 = auth.step_sync(2, 0.016, &[2, 3]).unwrap();
-        assert!(tx2.is_empty(), "Sub-LSB float jitter must be suppressed by quantization deadband");
+        assert!(
+            tx2.is_empty(),
+            "Sub-LSB float jitter must be suppressed by quantization deadband"
+        );
 
         // Significant change (> 1 LSB) triggers delta mask 0b01 only
         auth.set_property("energy", IrValue::F64(75.0)).unwrap();
         let tx3 = auth.step_sync(3, 0.016, &[2, 3]).unwrap();
         assert_eq!(tx3.len(), 1);
         assert_eq!(tx3[0].changed_mask, 0b01);
-        peer2.apply_sync_packet(SERVER_PEER_ID, &tx3[0].wire_bytes).unwrap();
+        peer2
+            .apply_sync_packet(SERVER_PEER_ID, &tx3[0].wire_bytes)
+            .unwrap();
         if let Some(IrValue::F64(e)) = peer2.get_property("energy") {
             assert!((*e - 75.0).abs() < 0.2);
         } else {
@@ -2911,7 +2990,8 @@ mod tests {
         let mut auth =
             MultiplayerSynchronizer::new(obj_id, "/root/Hero", SERVER_PEER_ID, cfg.clone());
         let mut client = MultiplayerSynchronizer::new(obj_id, "/root/Hero", SERVER_PEER_ID, cfg);
-        auth.set_property("pos", IrValue::Vec3([1.0, 2.0, 3.0])).unwrap();
+        auth.set_property("pos", IrValue::Vec3([1.0, 2.0, 3.0]))
+            .unwrap();
 
         // Warmup past max_rollback_snapshots (64) + receipt String capacity.
         let mut receipt = SyncApplyReceipt {
@@ -2952,7 +3032,10 @@ mod tests {
                 saw_recycled_slot = true;
             }
         }
-        assert!(saw_recycled_slot, "rollback ring must recycle popped Vec<IrValue>");
+        assert!(
+            saw_recycled_slot,
+            "rollback ring must recycle popped Vec<IrValue>"
+        );
 
         // Verify ScratchBitWriter RPC scratch reuse matches BitPackReader decoding cleanly.
         let mut router = RpcRouter::new(SERVER_PEER_ID);
@@ -2961,11 +3044,19 @@ mod tests {
         router
             .register_rpc(
                 obj_id,
-                RpcConfig::new("move_to", RpcMode::Authority, RpcTransferMode::Unreliable, false, 0),
+                RpcConfig::new(
+                    "move_to",
+                    RpcMode::Authority,
+                    RpcTransferMode::Unreliable,
+                    false,
+                    0,
+                ),
             )
             .unwrap();
         router
-            .call_rpc_wire(obj_id, 2, "move_to", vec![IrValue::I64(1)], |_, _, _, _| Ok(()))
+            .call_rpc_wire(obj_id, 2, "move_to", vec![IrValue::I64(1)], |_, _, _, _| {
+                Ok(())
+            })
             .unwrap();
         let rpc_ptr = router.wire_scratch.as_ptr();
         let rpc_cap = router.wire_scratch.capacity();

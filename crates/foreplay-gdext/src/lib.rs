@@ -232,9 +232,7 @@ mod tests {
         }
 
         // SAFETY: Querying variant type.
-        let t = unsafe {
-            gdext_variant_get_type(v.as_ptr() as GDExtensionConstVariantPtr)
-        };
+        let t = unsafe { gdext_variant_get_type(v.as_ptr() as GDExtensionConstVariantPtr) };
         assert_eq!(t, GDExtensionVariantType::Int);
 
         let mut s = std::mem::MaybeUninit::<AbiString>::uninit();
@@ -262,7 +260,10 @@ mod tests {
         let text = c"Foreplay Game Engine";
         // SAFETY: Initializing string with utf8 chars.
         unsafe {
-            gdext_string_new_with_utf8_chars(s.as_mut_ptr() as GDExtensionUninitializedStringPtr, text.as_ptr());
+            gdext_string_new_with_utf8_chars(
+                s.as_mut_ptr() as GDExtensionUninitializedStringPtr,
+                text.as_ptr(),
+            );
         }
         // SAFETY: s was initialized with AbiString.
         let s_ref = unsafe { &*s.as_ptr() };
@@ -316,9 +317,7 @@ mod tests {
             gdext_array_new(arr.as_mut_ptr() as GDExtensionTypePtr);
         }
         // SAFETY: Querying array size.
-        let size = unsafe {
-            gdext_array_size(arr.as_ptr() as GDExtensionConstTypePtr)
-        };
+        let size = unsafe { gdext_array_size(arr.as_ptr() as GDExtensionConstTypePtr) };
         assert_eq!(size, 0);
 
         let mut dict = std::mem::MaybeUninit::<AbiVariant>::uninit();
@@ -327,9 +326,7 @@ mod tests {
             gdext_dictionary_new(dict.as_mut_ptr() as GDExtensionTypePtr);
         }
         // SAFETY: Querying dictionary size.
-        let dsize = unsafe {
-            gdext_dictionary_size(dict.as_ptr() as GDExtensionConstTypePtr)
-        };
+        let dsize = unsafe { gdext_dictionary_size(dict.as_ptr() as GDExtensionConstTypePtr) };
         assert_eq!(dsize, 0);
 
         // SAFETY: Destroying variants.
@@ -505,12 +502,19 @@ compatibility_minimum = "4.2"
             let inst = Box::into_raw(Box::new(DummyInstance { multiplier: 3 })) as *mut c_void;
             // SAFETY: Setting extension instance pointer on freshly created AbiObject.
             unsafe {
-                gdext_object_set_instance(obj, (&cls as *const AbiStringName) as *const c_void, inst);
+                gdext_object_set_instance(
+                    obj,
+                    (&cls as *const AbiStringName) as *const c_void,
+                    inst,
+                );
             }
             obj
         }
 
-        unsafe extern "C" fn free_v4(_userdata: *mut c_void, p_instance: GDExtensionClassInstancePtr) {
+        unsafe extern "C" fn free_v4(
+            _userdata: *mut c_void,
+            p_instance: GDExtensionClassInstancePtr,
+        ) {
             FREED_V4.store(true, Ordering::SeqCst);
             if !p_instance.is_null() {
                 // SAFETY: p_instance was allocated by Box::into_raw in create_v4.
@@ -623,17 +627,18 @@ compatibility_minimum = "4.2"
                 &minfo,
             );
 
-            let obj = gdext_classdb_construct_object2(
-                (&cls as *const AbiStringName) as *const c_void,
-            );
+            let obj =
+                gdext_classdb_construct_object2((&cls as *const AbiStringName) as *const c_void);
             assert!(!obj.is_null());
             assert!(CREATED_V4.load(Ordering::SeqCst));
 
             // Cast checks against builtin Godot 4.4 hierarchy:
             let node3d = AbiStringName::new("Node3D");
             let audio = AbiStringName::new("AudioStreamPlayer");
-            let tag_node3d = gdext_classdb_get_class_tag((&node3d as *const AbiStringName) as *const c_void);
-            let tag_audio = gdext_classdb_get_class_tag((&audio as *const AbiStringName) as *const c_void);
+            let tag_node3d =
+                gdext_classdb_get_class_tag((&node3d as *const AbiStringName) as *const c_void);
+            let tag_audio =
+                gdext_classdb_get_class_tag((&audio as *const AbiStringName) as *const c_void);
             assert_eq!(gdext_object_cast_to(obj, tag_node3d), obj);
             assert!(gdext_object_cast_to(obj, tag_audio).is_null());
 
@@ -706,8 +711,14 @@ compatibility_minimum = "4.2"
             let mut vb = AbiVariant::new(IrValue::Nil);
             let raw_a = [1.0f32, 2.0, 2.0];
             let raw_b = [3.0f32, 0.0, 4.0];
-            from_v3((&mut va as *mut AbiVariant) as *mut c_void, raw_a.as_ptr() as *mut c_void);
-            from_v3((&mut vb as *mut AbiVariant) as *mut c_void, raw_b.as_ptr() as *mut c_void);
+            from_v3(
+                (&mut va as *mut AbiVariant) as *mut c_void,
+                raw_a.as_ptr() as *mut c_void,
+            );
+            from_v3(
+                (&mut vb as *mut AbiVariant) as *mut c_void,
+                raw_b.as_ptr() as *mut c_void,
+            );
 
             let mut sum = AbiVariant::new(IrValue::Nil);
             let mut valid = 0u8;
@@ -776,8 +787,10 @@ compatibility_minimum = "4.2"
             ] {
                 let sn = AbiStringName::new(singleton);
                 assert!(
-                    !gdext_global_get_singleton((&sn as *const AbiStringName) as *const core::ffi::c_void)
-                        .is_null(),
+                    !gdext_global_get_singleton(
+                        (&sn as *const AbiStringName) as *const core::ffi::c_void
+                    )
+                    .is_null(),
                     "singleton {singleton} must resolve"
                 );
             }
@@ -814,7 +827,10 @@ compatibility_minimum = "4.2"
             gdext_physics_server_3d_space_step(space, 0.1);
             let mut pos = [0.0f32; 3];
             assert!(gdext_physics_server_3d_body_get_position(body, &mut pos) != 0);
-            assert!(pos[0] > 0.0, "expected positive impulse motion along X, got {pos:?}");
+            assert!(
+                pos[0] > 0.0,
+                "expected positive impulse motion along X, got {pos:?}"
+            );
 
             let mut hit_pos = [0.0f32; 3];
             let mut hit_norm = [0.0f32; 3];
@@ -839,11 +855,16 @@ compatibility_minimum = "4.2"
             let region = gdext_navigation_server_3d_region_create();
             gdext_navigation_server_3d_region_set_map(region, map);
             let tri = [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.0, 10.0]];
-            assert_eq!(gdext_navigation_server_3d_region_add_polygon(region, tri.as_ptr(), 3), 0);
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(region, tri.as_ptr(), 3),
+                0
+            );
 
             // Also verify dynamic singleton MethodBind invocation on RenderingServer:
             let rs_sn = AbiStringName::new("RenderingServer");
-            let rs_obj = gdext_global_get_singleton((&rs_sn as *const AbiStringName) as *const core::ffi::c_void);
+            let rs_obj = gdext_global_get_singleton(
+                (&rs_sn as *const AbiStringName) as *const core::ffi::c_void,
+            );
             let vp_create = AbiStringName::new("viewport_create");
             let rs_bind = gdext_classdb_get_method_bind(
                 (&rs_sn as *const AbiStringName) as *const core::ffi::c_void,
@@ -879,7 +900,10 @@ compatibility_minimum = "4.2"
             gdext_navigation_server_3d_agent_set_velocity(agent, &[2.0f32, 0.0, 0.0]);
             gdext_navigation_server_3d_map_step(map, 0.5);
             let mut apos = [0.0f32; 3];
-            assert_eq!(gdext_navigation_server_3d_agent_get_position(agent, &mut apos), 1);
+            assert_eq!(
+                gdext_navigation_server_3d_agent_get_position(agent, &mut apos),
+                1
+            );
             assert!((apos[0] - 2.0).abs() < 1e-4);
             assert!(gdext_navigation_server_3d_free_rid(agent) != 0);
             assert!(gdext_navigation_server_3d_free_rid(map) != 0);
@@ -898,8 +922,12 @@ compatibility_minimum = "4.2"
         host.initialize_all();
 
         let id = host.instantiate_class("SkatePhysicsExtensionNode").unwrap();
-        host.set_property(id, "board_mass", IrValue::F64(4.5)).unwrap();
-        assert_eq!(host.get_property(id, "board_mass").unwrap(), IrValue::F64(4.5));
+        host.set_property(id, "board_mass", IrValue::F64(4.5))
+            .unwrap();
+        assert_eq!(
+            host.get_property(id, "board_mass").unwrap(),
+            IrValue::F64(4.5)
+        );
 
         let msg = std::ffi::CString::new("test diag").unwrap();
         let detail = std::ffi::CString::new("detail line").unwrap();
@@ -914,7 +942,11 @@ compatibility_minimum = "4.2"
                 0,
             );
         }
-        assert!(host.diagnostics().iter().any(|d| d.description == "test diag" && d.line == 42));
+        assert!(
+            host.diagnostics()
+                .iter()
+                .any(|d| d.description == "test diag" && d.line == 42)
+        );
 
         host.free_instance(id).unwrap();
         host.unload_plugin("skate_path_plugin").unwrap();

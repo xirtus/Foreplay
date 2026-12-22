@@ -40,8 +40,8 @@ pub use bvh::{
 };
 pub use glb::{
     GlbAlphaMode, GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbInterpolation,
-    GlbLoadError, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbPrimitiveMode, GlbScene,
-    GlbSkin, GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
+    GlbLoadError, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbPrimitiveMode, GlbScene, GlbSkin,
+    GlbTrackValues, LoadedGlbAsset, load_glb_or_gltf_bytes,
 };
 pub use mannequins::*;
 pub use mod_vfs::{

@@ -278,7 +278,11 @@ impl IslandGameplay {
         let causal_ground = SnowpackField::new(96, 96, 5.0, 0.32);
 
         // 5. Buoyant Speedboat moored off Harbor Pier
-        let boat_pos = Vec3::new(HARBOR_VILLAGE_POS.x + 22.0, SEA_LEVEL_M, HARBOR_VILLAGE_POS.z - 26.0);
+        let boat_pos = Vec3::new(
+            HARBOR_VILLAGE_POS.x + 22.0,
+            SEA_LEVEL_M,
+            HARBOR_VILLAGE_POS.z - 26.0,
+        );
         let boat = BoatController::new(boat_pos, -2.3);
 
         // 6. Wingsuit Controller ready at Lookout Spire
@@ -430,7 +434,8 @@ impl IslandGameplay {
                         .map_or_else(
                             || world.terrain_height(self.player_pos.x, self.player_pos.z),
                             |deck| deck.height_m,
-                        ) + 0.85;
+                        )
+                        + 0.85;
                     self.vehicle.position = Vec3::new(self.player_pos.x, y, self.player_pos.z);
                     self.vehicle.rotation = Quat::from_rotation_y(self.player_yaw);
                     self.vehicle.linear_velocity = Vec3::ZERO;
@@ -443,7 +448,9 @@ impl IslandGameplay {
                 if dist_to_boat > 45.0 {
                     let bx = HARBOR_VILLAGE_POS.x + 22.0;
                     let bz = HARBOR_VILLAGE_POS.z - 26.0;
-                    let wy = world.sample_fluid(Vec3::new(bx, 0.0, bz), self.sim_time_s).height;
+                    let wy = world
+                        .sample_fluid(Vec3::new(bx, 0.0, bz), self.sim_time_s)
+                        .height;
                     self.boat = BoatController::new(Vec3::new(bx, wy, bz), -2.3);
                 }
                 self.player_pos = self.boat.body.position;
@@ -513,7 +520,11 @@ impl IslandGameplay {
             self.road_rain_clock_s += dt;
             if self.road_rain_clock_s >= 0.25 {
                 self.road_rain_clock_s -= 0.25;
-                let rate = if self.weather == WeatherPreset::TropicalStorm { 0.00004 } else { 0.0 };
+                let rate = if self.weather == WeatherPreset::TropicalStorm {
+                    0.00004
+                } else {
+                    0.0
+                };
                 if let Err(error) = road.advance_drain(0.25, rate) {
                     eprintln!("Fernbank road drainage: {error}");
                 }
@@ -583,9 +594,11 @@ impl IslandGameplay {
                 BUNKER_DOOR_POS.y
             };
         }
-        if let Some(hit) = world.paved.as_ref().and_then(|road| {
-            road.raycast(pos + Vec3::Y * 0.25, pos - Vec3::Y * 3.0)
-        }) {
+        if let Some(hit) = world
+            .paved
+            .as_ref()
+            .and_then(|road| road.raycast(pos + Vec3::Y * 0.25, pos - Vec3::Y * 3.0))
+        {
             return hit.point.y;
         }
         world
@@ -625,7 +638,8 @@ impl IslandGameplay {
 
         // Gravity & fluid swimming buoyancy
         let fluid = world.sample_fluid(self.player_pos, self.sim_time_s);
-        let swimming = !fluid.in_dry_tunnel && fluid.depth > 1.35 && self.player_pos.y < fluid.height - 0.6;
+        let swimming =
+            !fluid.in_dry_tunnel && fluid.depth > 1.35 && self.player_pos.y < fluid.height - 0.6;
         if swimming {
             let buoy = (fluid.height - 0.85 - self.player_pos.y) * 10.0;
             self.player_vel.y += buoy * dt;
@@ -690,18 +704,21 @@ impl IslandGameplay {
         let mat = world.surface_material(pos.x, pos.z);
         self.last_surface_material = mat;
         let ford = world.alpine_ford();
-        let ford_water = ford.and_then(|ford| {
-            ford.water_at(world, Vec2::new(pos.x, pos.z), self.sim_time_s)
-        });
+        let ford_water =
+            ford.and_then(|ford| ford.water_at(world, Vec2::new(pos.x, pos.z), self.sim_time_s));
         let wading = ford_water.map_or(0.0, |water| (water.sample.depth / 0.60).clamp(0.0, 1.0));
 
         // Carve persistent wheel ruts on deformable off-road surfaces via xtricky_snow::SnowpackField
         let speed = self.vehicle.linear_velocity.length();
         if speed > 0.6 && mat != MAT_ASPHALT_ROAD && mat != MAT_COBBLESTONE {
             let pressure = (0.45 + 0.03 * speed).clamp(0.4, 1.6);
-            let _ = self
-                .causal_ground
-                .carve_trench(pos.x, pos.z, 1.9, pressure, self.vehicle.linear_velocity);
+            let _ = self.causal_ground.carve_trench(
+                pos.x,
+                pos.z,
+                1.9,
+                pressure,
+                self.vehicle.linear_velocity,
+            );
         }
         let ground_sample = self.causal_ground.sample_snow(pos.x, pos.z);
         self.last_rut_compaction = ground_sample.compaction;
@@ -715,10 +732,15 @@ impl IslandGameplay {
             MAT_BASALT_CLIFF => (0.90, 1.05, 1.20),
             _ => (0.85, 1.0, 1.30),
         };
-        let film = world.paved.as_ref().map_or(0.0, |road| road.water_depth(pos.xz()));
+        let film = world
+            .paved
+            .as_ref()
+            .map_or(0.0, |road| road.water_depth(pos.xz()));
         let wet_grip = 1.0 - (film / 0.012).clamp(0.0, 1.0) * 0.22;
-        self.vehicle.feel.lateral_grip = self.base_vehicle_feel.lateral_grip * grip_mult * (1.0 - wading * 0.22) * wet_grip;
-        self.vehicle.feel.drag_coefficient = self.base_vehicle_feel.drag_coefficient * drag_mult * (1.0 + wading * 1.5);
+        self.vehicle.feel.lateral_grip =
+            self.base_vehicle_feel.lateral_grip * grip_mult * (1.0 - wading * 0.22) * wet_grip;
+        self.vehicle.feel.drag_coefficient =
+            self.base_vehicle_feel.drag_coefficient * drag_mult * (1.0 + wading * 1.5);
         self.vehicle.feel.rolling_resistance =
             self.base_vehicle_feel.rolling_resistance * roll_mult;
 
@@ -748,7 +770,8 @@ impl IslandGameplay {
                     });
                 }
                 let ford_bed = ford.and_then(|f| f.support_below(a + Vec3::Y * 0.6));
-                let ground_y = ford_bed.map_or_else(|| world.terrain_height(a.x, a.z), |f| f.height_m);
+                let ground_y =
+                    ford_bed.map_or_else(|| world.terrain_height(a.x, a.z), |f| f.height_m);
                 if world.paved.is_none()
                     && let Some((fraction, deck)) = world.raycast_river_bridge(a, b)
                     && deck.height_m >= ground_y
@@ -769,7 +792,8 @@ impl IslandGameplay {
                     Some(RayHit3D {
                         body_id: None,
                         point: Vec3::new(a.x, ground_y, a.z),
-                        normal: ford_bed.map_or_else(|| world.terrain_normal(a.x, a.z), |f| f.normal),
+                        normal: ford_bed
+                            .map_or_else(|| world.terrain_normal(a.x, a.z), |f| f.normal),
                         distance: dist,
                     })
                 } else {
@@ -777,7 +801,9 @@ impl IslandGameplay {
                 }
             });
 
-        if let Some(water) = ford_water && wading > 0.0 {
+        if let Some(water) = ford_water
+            && wading > 0.0
+        {
             let current = Vec3::new(water.sample.flow.x, 0.0, water.sample.flow.y);
             let horizontal = self.vehicle.linear_velocity.with_y(0.0);
             self.vehicle.linear_velocity += (current - horizontal) * (wading * 0.40 * dt).min(1.0);
@@ -785,14 +811,19 @@ impl IslandGameplay {
 
         // Prevent chassis from dipping beneath terrain or deep ocean floor
         let pos = self.vehicle.position;
-        let paved_floor = world.paved.as_ref()
+        let paved_floor = world
+            .paved
+            .as_ref()
             .and_then(|road| road.raycast(pos + Vec3::Y * 0.5, pos - Vec3::Y * 3.0));
         let floor_y = paved_floor.map(|hit| hit.point.y).unwrap_or_else(|| {
-            world.river_bridge_support_below(pos + Vec3::Y * 0.05)
+            world
+                .river_bridge_support_below(pos + Vec3::Y * 0.05)
                 .or_else(|| ford.and_then(|f| f.support_below(pos + Vec3::Y * 0.6)))
-                .map_or_else(|| world.terrain_height(pos.x, pos.z), |support| support.height_m)
-        })
-            + 0.45;
+                .map_or_else(
+                    || world.terrain_height(pos.x, pos.z),
+                    |support| support.height_m,
+                )
+        }) + 0.45;
         if self.vehicle.position.y < floor_y {
             self.vehicle.position.y = floor_y;
             if self.vehicle.linear_velocity.y < 0.0 {
@@ -818,12 +849,29 @@ impl IslandGameplay {
     }
 
     pub(super) fn paved_drive_pose(&self) -> (Vec3, Vec3, f32) {
-        (self.vehicle.position, self.vehicle.forward(), self.vehicle.linear_velocity.length())
+        (
+            self.vehicle.position,
+            self.vehicle.forward(),
+            self.vehicle.linear_velocity.length(),
+        )
     }
 
-    pub(super) fn paved_wheel_contacts(&self) -> impl Iterator<Item = (usize, Vec3, f32, Option<SupportId>)> + '_ {
-        self.vehicle.wheel_states.iter().enumerate().filter(|(_, wheel)| wheel.grounded)
-            .map(|(index, wheel)| (index, wheel.contact_point, wheel.suspension_force, self.wheel_support_ids[index]))
+    pub(super) fn paved_wheel_contacts(
+        &self,
+    ) -> impl Iterator<Item = (usize, Vec3, f32, Option<SupportId>)> + '_ {
+        self.vehicle
+            .wheel_states
+            .iter()
+            .enumerate()
+            .filter(|(_, wheel)| wheel.grounded)
+            .map(|(index, wheel)| {
+                (
+                    index,
+                    wheel.contact_point,
+                    wheel.suspension_force,
+                    self.wheel_support_ids[index],
+                )
+            })
     }
 
     pub(super) fn start_alpine_ford_drive(&mut self, world: &IslandWorld) -> Option<()> {
@@ -887,7 +935,11 @@ impl IslandGameplay {
         let roll = (fluid.normal.dot(right) - steer * 0.18).clamp(-0.40, 0.40);
         let target_rot =
             Quat::from_euler(bevy_math::EulerRot::YXZ, self.boat.yaw + PI, pitch, roll);
-        self.boat.body.rotation = self.boat.body.rotation.slerp(target_rot, (6.0 * dt).clamp(0.0, 1.0));
+        self.boat.body.rotation = self
+            .boat
+            .body
+            .rotation
+            .slerp(target_rot, (6.0 * dt).clamp(0.0, 1.0));
         self.boat.speed_mps = Vec2::new(
             self.boat.body.linear_velocity.x,
             self.boat.body.linear_velocity.z,
@@ -1054,7 +1106,11 @@ impl IslandGameplay {
         let sprinting = matches!(self.mode, PlayMode::OnFoot3P | PlayMode::VoyagerFPS1P)
             && input.sprint
             && (input.forward.abs() > 0.1 || input.right.abs() > 0.1);
-        let stamina_delta = if sprinting { -18.0 * f64::from(dt) } else { 14.0 * f64::from(dt) };
+        let stamina_delta = if sprinting {
+            -18.0 * f64::from(dt)
+        } else {
+            14.0 * f64::from(dt)
+        };
         let _ = self.vitals.apply_delta(
             PLAYER_SIM_ID,
             METER_STAMINA,
@@ -1066,7 +1122,11 @@ impl IslandGameplay {
         // Oxygen drains only when submerged outside dry glass tunnel & bunker
         let fluid = world.sample_fluid(self.player_pos + Vec3::new(0.0, 1.5, 0.0), self.sim_time_s);
         let underwater = !fluid.in_dry_tunnel && self.player_pos.y + 1.5 < fluid.height;
-        let oxy_delta = if underwater { -12.0 * f64::from(dt) } else { 25.0 * f64::from(dt) };
+        let oxy_delta = if underwater {
+            -12.0 * f64::from(dt)
+        } else {
+            25.0 * f64::from(dt)
+        };
         let _ = self.vitals.apply_delta(
             PLAYER_SIM_ID,
             METER_OXYGEN,
@@ -1174,12 +1234,17 @@ impl IslandGameplay {
         // stores its center of mass. Use the rest geometry plus static spring sag
         // so the render pivot follows suspension motion without shifting collision.
         let wheels = &self.vehicle.wheel_configs;
-        let per_wheel_load = self.vehicle.mass * self.physics_world.gravity.length() / wheels.len() as f32;
+        let per_wheel_load =
+            self.vehicle.mass * self.physics_world.gravity.length() / wheels.len() as f32;
         let sag = per_wheel_load / self.vehicle.feel.spring_stiffness.max(1.0);
-        let local_floor = wheels.iter().map(|wheel| {
-            wheel.mount_local.y - wheel.wheel_radius - wheel.suspension_rest_length
-                + sag.clamp(0.0, wheel.suspension_travel)
-        }).sum::<f32>() / wheels.len() as f32;
+        let local_floor = wheels
+            .iter()
+            .map(|wheel| {
+                wheel.mount_local.y - wheel.wheel_radius - wheel.suspension_rest_length
+                    + sag.clamp(0.0, wheel.suspension_travel)
+            })
+            .sum::<f32>()
+            / wheels.len() as f32;
         Mat4::from_rotation_translation(
             self.vehicle.rotation,
             self.vehicle.position + self.vehicle.up() * local_floor,
@@ -1196,7 +1261,15 @@ impl IslandGameplay {
         let car_model = self.active_car_model();
         out.push((
             PropKind::SportsCar,
-            make_instance(car_model, if world.paved.is_some() { Vec4::ONE } else { Vec4::new(0.88, 0.18, 0.20, 1.0) }, MAT_VEHICLE_PAINT),
+            make_instance(
+                car_model,
+                if world.paved.is_some() {
+                    Vec4::ONE
+                } else {
+                    Vec4::new(0.88, 0.18, 0.20, 1.0)
+                },
+                MAT_VEHICLE_PAINT,
+            ),
         ));
         let ot_car_y = world.terrain_height(OLD_TOWN_POS.x + 14.0, OLD_TOWN_POS.z - 8.0);
         out.push((
@@ -1216,10 +1289,15 @@ impl IslandGameplay {
             Mat4::from_rotation_translation(self.boat.body.rotation, self.boat.body.position);
         out.push((
             PropKind::Boat,
-            make_instance(boat_model, Vec4::new(0.96, 0.98, 1.0, 1.0), MAT_VEHICLE_PAINT),
+            make_instance(
+                boat_model,
+                Vec4::new(0.96, 0.98, 1.0, 1.0),
+                MAT_VEHICLE_PAINT,
+            ),
         ));
         let yacht_xz = Vec2::new(HARBOR_VILLAGE_POS.x + 56.0, HARBOR_VILLAGE_POS.z - 42.0);
-        let yacht_fluid = world.sample_fluid(Vec3::new(yacht_xz.x, 0.0, yacht_xz.y), self.sim_time_s);
+        let yacht_fluid =
+            world.sample_fluid(Vec3::new(yacht_xz.x, 0.0, yacht_xz.y), self.sim_time_s);
         let yacht_bob = 0.08 * (self.sim_time_s * 1.4).sin();
         out.push((
             PropKind::Yacht,
@@ -1255,7 +1333,11 @@ impl IslandGameplay {
         };
         out.push((
             PropKind::Surfboard,
-            make_instance(board_model, Vec4::new(0.18, 0.88, 0.92, 1.0), MAT_VEHICLE_PAINT),
+            make_instance(
+                board_model,
+                Vec4::new(0.18, 0.88, 0.92, 1.0),
+                MAT_VEHICLE_PAINT,
+            ),
         ));
 
         // 4. Player avatar in 3P / Surfing / Wingsuit or rifle in VoyagerFPS1P
@@ -1267,7 +1349,11 @@ impl IslandGameplay {
                 );
                 out.push((
                     PropKind::BeachNpc,
-                    make_instance(p_model, Vec4::new(0.22, 0.72, 0.92, 1.0), MAT_CHARACTER_SKIN),
+                    make_instance(
+                        p_model,
+                        Vec4::new(0.22, 0.72, 0.92, 1.0),
+                        MAT_CHARACTER_SKIN,
+                    ),
                 ));
             }
             PlayMode::Surfing => {
@@ -1282,7 +1368,11 @@ impl IslandGameplay {
                 );
                 out.push((
                     PropKind::BeachNpc,
-                    make_instance(surfer_model, Vec4::new(0.95, 0.55, 0.28, 1.0), MAT_CHARACTER_SKIN),
+                    make_instance(
+                        surfer_model,
+                        Vec4::new(0.95, 0.55, 0.28, 1.0),
+                        MAT_CHARACTER_SKIN,
+                    ),
                 ));
             }
             PlayMode::Wingsuit => {
@@ -1297,7 +1387,11 @@ impl IslandGameplay {
                 );
                 out.push((
                     PropKind::WingsuitPlayer,
-                    make_instance(ws_model, Vec4::new(0.96, 0.42, 0.18, 1.0), MAT_VEHICLE_PAINT),
+                    make_instance(
+                        ws_model,
+                        Vec4::new(0.96, 0.42, 0.18, 1.0),
+                        MAT_VEHICLE_PAINT,
+                    ),
                 ));
             }
             PlayMode::VoyagerFPS1P => {
@@ -1310,7 +1404,8 @@ impl IslandGameplay {
                     -self.player_pitch,
                     0.0,
                 );
-                let local_off = Vec3::new(0.24 * (1.0 - ads), -0.22 + 0.06 * ads, -0.52 + 0.08 * ads);
+                let local_off =
+                    Vec3::new(0.24 * (1.0 - ads), -0.22 + 0.06 * ads, -0.52 + 0.08 * ads);
                 let gun_pos = eye + rot * local_off;
                 out.push((
                     PropKind::WeaponRifle,
@@ -1327,7 +1422,8 @@ impl IslandGameplay {
         // 5. All 6 named SupraSurfer / Fernbank NPCs
         for (i, npc) in self.named_npcs.iter().enumerate() {
             let idle_yaw = npc.yaw + 0.12 * (self.sim_time_s * 0.9 + i as f32).sin();
-            let model = Mat4::from_rotation_translation(Quat::from_rotation_y(idle_yaw), npc.position);
+            let model =
+                Mat4::from_rotation_translation(Quat::from_rotation_y(idle_yaw), npc.position);
             out.push((
                 PropKind::BeachNpc,
                 make_instance(model, npc.shirt_tint, MAT_CHARACTER_SKIN),
@@ -1429,7 +1525,11 @@ impl IslandGameplay {
                 let fwd = self.wingsuit.body_forward();
                 let eye = self.wingsuit.position - fwd * 5.2 + Vec3::new(0.0, 1.7, 0.0);
                 let target = self.wingsuit.position + fwd * 18.0;
-                (eye, target, self.wingsuit.last_cue.fov_deg.clamp(78.0, 114.0))
+                (
+                    eye,
+                    target,
+                    self.wingsuit.last_cue.fov_deg.clamp(78.0, 114.0),
+                )
             }
         };
 
@@ -1454,14 +1554,17 @@ impl IslandGameplay {
     /// Build the Fernbank-branded HUD telemetry snapshot.
     #[must_use]
     pub fn hud_snapshot(&self, world: &IslandWorld) -> HudSnapshot {
-        let interaction_prompt = if !self.power_restored
-            && self.player_pos.distance(DARK_OPS_CORE_POS) < 7.0
-        {
-            Some("[E] Restore Island Dark-Ops Power Core".to_owned())
-        } else {
-            self.nearest_npc_index(7.5)
-                .map(|idx| format!("[E] {} — {}", self.named_npcs[idx].name, self.named_npcs[idx].prompt))
-        };
+        let interaction_prompt =
+            if !self.power_restored && self.player_pos.distance(DARK_OPS_CORE_POS) < 7.0 {
+                Some("[E] Restore Island Dark-Ops Power Core".to_owned())
+            } else {
+                self.nearest_npc_index(7.5).map(|idx| {
+                    format!(
+                        "[E] {} — {}",
+                        self.named_npcs[idx].name, self.named_npcs[idx].prompt
+                    )
+                })
+            };
 
         let surface_kind = match self.mode {
             PlayMode::Surfing => "Barrel Wave Face",
@@ -1619,12 +1722,42 @@ fn build_ambient_npcs(world: &IslandWorld) -> Vec<AmbientNpc> {
         (48.0, -138.0, 4.4, Vec4::new(0.38, 0.82, 0.48, 1.0)),
         (72.0, -124.0, 4.0, Vec4::new(0.94, 0.56, 0.26, 1.0)),
         // 6 Harbor Village & Old Town locals
-        (HARBOR_VILLAGE_POS.x - 4.0, HARBOR_VILLAGE_POS.z - 6.0, 3.8, Vec4::new(0.82, 0.76, 0.64, 1.0)),
-        (HARBOR_VILLAGE_POS.x + 14.0, HARBOR_VILLAGE_POS.z + 2.0, 4.2, Vec4::new(0.34, 0.58, 0.82, 1.0)),
-        (OLD_TOWN_POS.x - 10.0, OLD_TOWN_POS.z + 6.0, 4.5, Vec4::new(0.86, 0.44, 0.32, 1.0)),
-        (OLD_TOWN_POS.x + 8.0, OLD_TOWN_POS.z - 4.0, 4.0, Vec4::new(0.56, 0.74, 0.44, 1.0)),
-        (OLD_TOWN_POS.x - 4.0, OLD_TOWN_POS.z - 14.0, 3.6, Vec4::new(0.78, 0.62, 0.84, 1.0)),
-        (WATERFALL_LIP_POS.x + 18.0, WATERFALL_LIP_POS.z + 10.0, 3.5, Vec4::new(0.90, 0.74, 0.34, 1.0)),
+        (
+            HARBOR_VILLAGE_POS.x - 4.0,
+            HARBOR_VILLAGE_POS.z - 6.0,
+            3.8,
+            Vec4::new(0.82, 0.76, 0.64, 1.0),
+        ),
+        (
+            HARBOR_VILLAGE_POS.x + 14.0,
+            HARBOR_VILLAGE_POS.z + 2.0,
+            4.2,
+            Vec4::new(0.34, 0.58, 0.82, 1.0),
+        ),
+        (
+            OLD_TOWN_POS.x - 10.0,
+            OLD_TOWN_POS.z + 6.0,
+            4.5,
+            Vec4::new(0.86, 0.44, 0.32, 1.0),
+        ),
+        (
+            OLD_TOWN_POS.x + 8.0,
+            OLD_TOWN_POS.z - 4.0,
+            4.0,
+            Vec4::new(0.56, 0.74, 0.44, 1.0),
+        ),
+        (
+            OLD_TOWN_POS.x - 4.0,
+            OLD_TOWN_POS.z - 14.0,
+            3.6,
+            Vec4::new(0.78, 0.62, 0.84, 1.0),
+        ),
+        (
+            WATERFALL_LIP_POS.x + 18.0,
+            WATERFALL_LIP_POS.z + 10.0,
+            3.5,
+            Vec4::new(0.90, 0.74, 0.34, 1.0),
+        ),
     ];
 
     spots
@@ -1737,7 +1870,11 @@ pub(super) fn replay_bridge(world: &IslandWorld) -> Result<CrossingWitness, Stri
     let road = world.road_spline();
     let crossing = Vec3::new(-18.0, 5.5, -195.0);
     let index = (1..road.len() - 2)
-        .min_by(|&a, &b| road[a].distance_squared(crossing).total_cmp(&road[b].distance_squared(crossing)))
+        .min_by(|&a, &b| {
+            road[a]
+                .distance_squared(crossing)
+                .total_cmp(&road[b].distance_squared(crossing))
+        })
         .ok_or("river-mouth bridge has no approach")?;
     let a = road[index - 1];
     let b = road[index];
@@ -1750,21 +1887,37 @@ pub(super) fn replay_bridge(world: &IslandWorld) -> Result<CrossingWitness, Stri
     let wet_probe = crossing.with_y(0.05);
     let water = world.sample_fluid(wet_probe, 1.0);
     let current = water.flow_velocity.length();
-    if water.depth <= 0.3 || current <= 1.0 || world.river_bridge_support_below(wet_probe).is_some() {
+    if water.depth <= 0.3 || current <= 1.0 || world.river_bridge_support_below(wet_probe).is_some()
+    {
         return Err("river-mouth bridge lacks separate deck and flowing water".into());
     }
-    let input = InputState { forward: 0.7, ..InputState::default() };
+    let input = InputState {
+        forward: 0.7,
+        ..InputState::default()
+    };
     let mut wheels = Vec::new();
     for tick in 0..180 {
         game.step_driving(1.0 / 60.0, input, world);
-        for (index, wheel) in game.vehicle.wheel_states.iter().enumerate().filter(|(_, wheel)| wheel.grounded) {
+        for (index, wheel) in game
+            .vehicle
+            .wheel_states
+            .iter()
+            .enumerate()
+            .filter(|(_, wheel)| wheel.grounded)
+        {
             let contact = wheel.contact_point;
             if !contact.is_finite() {
                 return Err("non-finite bridge contact".into());
             }
             if let Some(deck) = world.river_bridge_support_below(contact + Vec3::Y * 0.01) {
-                wheels.push(WheelSupportWitness { tick, wheel: index, height_m: contact.y,
-                    support_m: deck.height_m, load_n: wheel.suspension_force, support_id: game.wheel_support_ids[index] });
+                wheels.push(WheelSupportWitness {
+                    tick,
+                    wheel: index,
+                    height_m: contact.y,
+                    support_m: deck.height_m,
+                    load_n: wheel.suspension_force,
+                    support_id: game.wheel_support_ids[index],
+                });
             }
         }
         if (game.vehicle.position - b).dot(direction) >= 2.0 {
@@ -1773,34 +1926,58 @@ pub(super) fn replay_bridge(world: &IslandWorld) -> Result<CrossingWitness, Stri
     }
     let advance = (game.vehicle.position - b).dot(direction);
     let after = world.sample_fluid(wet_probe, 1.0);
-    if advance < 2.0 || game.vehicle.position.y <= b.y || wheels.len() < 20
-        || wheels.iter().any(|wheel| (wheel.height_m - wheel.support_m).abs() >= 0.01)
-        || after.depth != water.depth || after.flow_velocity != water.flow_velocity
+    if advance < 2.0
+        || game.vehicle.position.y <= b.y
+        || wheels.len() < 20
+        || wheels
+            .iter()
+            .any(|wheel| (wheel.height_m - wheel.support_m).abs() >= 0.01)
+        || after.depth != water.depth
+        || after.flow_velocity != water.flow_velocity
     {
-        return Err(format!("river-mouth replay failed at {advance:.2} m with {} contacts", wheels.len()));
+        return Err(format!(
+            "river-mouth replay failed at {advance:.2} m with {} contacts",
+            wheels.len()
+        ));
     }
-    Ok(CrossingWitness { advance_m: advance, depth_m: water.depth, current_mps: current, wheels })
+    Ok(CrossingWitness {
+        advance_m: advance,
+        depth_m: water.depth,
+        current_mps: current,
+        wheels,
+    })
 }
 
 pub(super) fn replay_ford(world: &IslandWorld) -> Result<CrossingWitness, String> {
-    let ford = world.alpine_ford().ok_or("surveyed Alpine ford is unavailable")?;
+    let ford = world
+        .alpine_ford()
+        .ok_or("surveyed Alpine ford is unavailable")?;
     let mut game = IslandGameplay::new(world);
-    game.start_alpine_ford_drive(world).ok_or("Alpine ford does not accept the car")?;
+    game.start_alpine_ford_drive(world)
+        .ok_or("Alpine ford does not accept the car")?;
     let direction = (ford.to - ford.from).with_y(0.0).normalize();
-    if [ford.from, ford.to].iter().any(|point| world.sample_fluid(*point, 0.0).depth >= 0.015) {
+    if [ford.from, ford.to]
+        .iter()
+        .any(|point| world.sample_fluid(*point, 0.0).depth >= 0.015)
+    {
         return Err("Alpine ford approaches must be dry".into());
     }
     let mut depth = 0.0_f32;
     let mut current = 0.0_f32;
     let mut wheels = Vec::new();
     let mut dry_exit = false;
-    let input = InputState { forward: 0.7, ..InputState::default() };
+    let input = InputState {
+        forward: 0.7,
+        ..InputState::default()
+    };
     for tick in 0..(60 * 14) {
         game.step(1.0 / 60.0, input, world);
         let p = game.vehicle.position;
         let xz = Vec2::new(p.x, p.z);
         if let Some(water) = ford.water_at(world, xz, game.sim_time_s) {
-            let owned = world.alpine_water_sample(xz).ok_or("ford water has no Neptune owner")?;
+            let owned = world
+                .alpine_water_sample(xz)
+                .ok_or("ford water has no Neptune owner")?;
             if (owned.depth - water.sample.depth).abs() >= 1e-5
                 || Vec2::new(owned.flow_velocity.x, owned.flow_velocity.z) != water.sample.flow
             {
@@ -1809,14 +1986,26 @@ pub(super) fn replay_ford(world: &IslandWorld) -> Result<CrossingWitness, String
             depth = depth.max(water.sample.depth);
             current = current.max(water.sample.flow.length());
             if water.sample.depth > 0.12 {
-                for (index, wheel) in game.vehicle.wheel_states.iter().enumerate().filter(|(_, wheel)| wheel.grounded) {
+                for (index, wheel) in game
+                    .vehicle
+                    .wheel_states
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, wheel)| wheel.grounded)
+                {
                     let p = wheel.contact_point;
                     if let Some(bed) = ford.support_below(p + Vec3::Y * 0.01) {
                         if (world.terrain_height(p.x, p.z) - bed.height_m).abs() >= 0.015 {
                             return Err("ford support does not match terrain".into());
                         }
-                        wheels.push(WheelSupportWitness { tick, wheel: index, height_m: p.y,
-                            support_m: bed.height_m, load_n: wheel.suspension_force, support_id: game.wheel_support_ids[index] });
+                        wheels.push(WheelSupportWitness {
+                            tick,
+                            wheel: index,
+                            height_m: p.y,
+                            support_m: bed.height_m,
+                            load_n: wheel.suspension_force,
+                            support_id: game.wheel_support_ids[index],
+                        });
                     }
                 }
             }
@@ -1826,10 +2015,18 @@ pub(super) fn replay_ford(world: &IslandWorld) -> Result<CrossingWitness, String
             break;
         }
     }
-    if !dry_exit || !(0.25..0.75).contains(&depth) || current <= 0.6 || wheels.len() < 20
-        || wheels.iter().any(|wheel| (wheel.height_m - wheel.support_m).abs() > 0.01)
+    if !dry_exit
+        || !(0.25..0.75).contains(&depth)
+        || current <= 0.6
+        || wheels.len() < 20
+        || wheels
+            .iter()
+            .any(|wheel| (wheel.height_m - wheel.support_m).abs() > 0.01)
     {
-        return Err(format!("Alpine ford replay failed with {} wet contacts and dry exit {dry_exit}", wheels.len()));
+        return Err(format!(
+            "Alpine ford replay failed with {} wet contacts and dry exit {dry_exit}",
+            wheels.len()
+        ));
     }
     Ok(CrossingWitness {
         advance_m: (game.vehicle.position - ford.to).dot(direction),
@@ -1841,8 +2038,8 @@ pub(super) fn replay_ford(world: &IslandWorld) -> Result<CrossingWitness, String
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::ISLAND_SEED;
+    use super::*;
 
     #[test]
     fn all_six_modes_step_cleanly_and_produce_valid_camera_and_hud() {
@@ -1886,21 +2083,42 @@ mod tests {
 
         // Interact with Koa -> Surfing
         gp.player_pos = gp.named_npcs()[0].position + Vec3::new(0.5, 0.0, 0.0);
-        gp.step(1.0 / 60.0, InputState { interact: true, ..InputState::default() }, &world);
+        gp.step(
+            1.0 / 60.0,
+            InputState {
+                interact: true,
+                ..InputState::default()
+            },
+            &world,
+        );
         assert_eq!(gp.mode(), PlayMode::Surfing);
 
         // Release interact, then interact with Mina -> Driving
         gp.step(1.0 / 60.0, InputState::default(), &world);
         gp.switch_mode(PlayMode::OnFoot3P, &world);
         gp.player_pos = gp.named_npcs()[1].position + Vec3::new(0.5, 0.0, 0.0);
-        gp.step(1.0 / 60.0, InputState { interact: true, ..InputState::default() }, &world);
+        gp.step(
+            1.0 / 60.0,
+            InputState {
+                interact: true,
+                ..InputState::default()
+            },
+            &world,
+        );
         assert_eq!(gp.mode(), PlayMode::Driving);
 
         // Release interact, then interact with Captain Sal -> Boating
         gp.step(1.0 / 60.0, InputState::default(), &world);
         gp.switch_mode(PlayMode::OnFoot3P, &world);
         gp.player_pos = gp.named_npcs()[2].position + Vec3::new(0.5, 0.0, 0.0);
-        gp.step(1.0 / 60.0, InputState { interact: true, ..InputState::default() }, &world);
+        gp.step(
+            1.0 / 60.0,
+            InputState {
+                interact: true,
+                ..InputState::default()
+            },
+            &world,
+        );
         assert_eq!(gp.mode(), PlayMode::Boating);
     }
 
@@ -1934,7 +2152,10 @@ mod tests {
         let replay = replay_bridge(&world).unwrap();
         println!(
             "Fernbank river-mouth crossing advanced {:.2} m beyond bridge center, {} deck wheel hits, depth {:.2} m, flow {:.2} m/s",
-            replay.advance_m, replay.wheels.len(), replay.depth_m, replay.current_mps,
+            replay.advance_m,
+            replay.wheels.len(),
+            replay.depth_m,
+            replay.current_mps,
         );
     }
 
@@ -1944,7 +2165,9 @@ mod tests {
         let replay = replay_ford(&world).unwrap();
         println!(
             "Fernbank Alpine ford depth {:.2} m, current {:.2} m/s, wet bed contacts {}, dry exit true",
-            replay.depth_m, replay.current_mps, replay.wheels.len(),
+            replay.depth_m,
+            replay.current_mps,
+            replay.wheels.len(),
         );
     }
 
@@ -1969,7 +2192,8 @@ mod tests {
 
         let target_pos = gp.spiders()[0].position;
         gp.player_pos = target_pos + Vec3::new(0.0, 0.0, -6.0);
-        let delta = (target_pos + Vec3::new(0.0, 0.9, 0.0)) - (gp.player_pos + Vec3::new(0.0, 1.62, 0.0));
+        let delta =
+            (target_pos + Vec3::new(0.0, 0.9, 0.0)) - (gp.player_pos + Vec3::new(0.0, 1.62, 0.0));
         gp.player_yaw = delta.x.atan2(delta.z);
         gp.player_pitch = (delta.y / delta.length()).asin();
 

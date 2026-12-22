@@ -16,16 +16,26 @@ pub struct Spot {
 impl Spot {
     #[must_use]
     pub fn forward(&self) -> Vec3 {
-        Vec3::new(self.yaw.cos() * self.pitch.cos(), self.pitch.sin(), self.yaw.sin() * self.pitch.cos())
+        Vec3::new(
+            self.yaw.cos() * self.pitch.cos(),
+            self.pitch.sin(),
+            self.yaw.sin() * self.pitch.cos(),
+        )
     }
 
     fn looking(from: Vec3, at: Vec3) -> Self {
         let d = (at - from).normalize();
-        Self { pos: from, yaw: d.z.atan2(d.x), pitch: d.y.asin() }
+        Self {
+            pos: from,
+            yaw: d.z.atan2(d.x),
+            pitch: d.y.asin(),
+        }
     }
 }
 
-pub const NAMES: [&str; 9] = ["floor", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "macro"];
+pub const NAMES: [&str; 9] = [
+    "floor", "glade", "canopy", "vista", "oak", "birch", "maple", "spruce", "macro",
+];
 
 /// A spot inside dense forest near the world centre.
 fn dense_spot(f: &Forest, want: f32) -> Vec3 {
@@ -75,20 +85,43 @@ pub fn spot(f: &Forest, name: &str) -> Option<Spot> {
             let a = &f.archs[p.arch as usize];
             let h = a.height * f.scale_of(p);
             let d = h * 1.25;
-            let from = if name == "solo" { Vec3::new(d, t.height(d, 0.0) + h * 0.35, d * 0.3) } else { Vec3::new(h * 0.35, t.height(0.0, 0.0) + h * 0.5, h * 0.1) };
-            Spot::looking(from, Vec3::new(0.0, t.height(0.0, 0.0) + h * if name == "solo" { 0.5 } else { 0.62 }, 0.0))
+            let from = if name == "solo" {
+                Vec3::new(d, t.height(d, 0.0) + h * 0.35, d * 0.3)
+            } else {
+                Vec3::new(h * 0.35, t.height(0.0, 0.0) + h * 0.5, h * 0.1)
+            };
+            Spot::looking(
+                from,
+                Vec3::new(
+                    0.0,
+                    t.height(0.0, 0.0) + h * if name == "solo" { 0.5 } else { 0.62 },
+                    0.0,
+                ),
+            )
         }
         "floor" => {
             let p = floor + Vec3::new(0.0, 1.7, 0.0);
-            Spot { pos: p, yaw: 0.4, pitch: 0.08 }
+            Spot {
+                pos: p,
+                yaw: 0.4,
+                pitch: 0.08,
+            }
         }
         "glade" => {
             let g = dense_spot(f, 0.35);
-            Spot { pos: g + Vec3::new(0.0, 1.7, 0.0), yaw: 2.2, pitch: 0.05 }
+            Spot {
+                pos: g + Vec3::new(0.0, 1.7, 0.0),
+                yaw: 2.2,
+                pitch: 0.05,
+            }
         }
         "canopy" => {
             let p = floor + Vec3::new(0.0, 48.0, 0.0);
-            Spot { pos: p, yaw: 0.7, pitch: -0.25 }
+            Spot {
+                pos: p,
+                yaw: 0.7,
+                pitch: -0.25,
+            }
         }
         "vista" => {
             // the highest point on a ring around the centre, looking back in

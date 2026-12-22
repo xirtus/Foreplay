@@ -137,9 +137,10 @@ fn find_entity_for_stack(
     stacks: &Query<(Entity, &StableSimId, &mut StatModifierStack)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
-        && stacks.contains(e) {
-            return Some(e);
-        }
+        && stacks.contains(e)
+    {
+        return Some(e);
+    }
     stacks
         .iter()
         .find(|(_, id, _)| **id == stable)

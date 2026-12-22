@@ -236,19 +236,15 @@ const PRIME_W: i32 = 1_066_037_191;
 
 #[inline]
 fn hash_2d(seed: i32, x: i32, y: i32) -> i32 {
-    let mut hash = seed
-        ^ x.wrapping_mul(PRIME_X)
-        ^ y.wrapping_mul(PRIME_Y);
+    let mut hash = seed ^ x.wrapping_mul(PRIME_X) ^ y.wrapping_mul(PRIME_Y);
     hash = hash.wrapping_mul(0x27d4_eb2d);
     hash ^ (hash >> 15)
 }
 
 #[inline]
 fn hash_3d(seed: i32, x: i32, y: i32, z: i32) -> i32 {
-    let mut hash = seed
-        ^ x.wrapping_mul(PRIME_X)
-        ^ y.wrapping_mul(PRIME_Y)
-        ^ z.wrapping_mul(PRIME_Z);
+    let mut hash =
+        seed ^ x.wrapping_mul(PRIME_X) ^ y.wrapping_mul(PRIME_Y) ^ z.wrapping_mul(PRIME_Z);
     hash = hash.wrapping_mul(0x27d4_eb2d);
     hash ^ (hash >> 15)
 }
@@ -528,7 +524,9 @@ impl FastNoiseLite {
         let mut wx = sanitize_f32(x, 0.0);
         let mut wy = sanitize_f32(y, 0.0);
         let amp = sanitize_f32(self.domain_warp_amplitude, 30.0);
-        let freq = sanitize_f32(self.domain_warp_frequency, 0.05).abs().max(1e-6);
+        let freq = sanitize_f32(self.domain_warp_frequency, 0.05)
+            .abs()
+            .max(1e-6);
         let octaves = match self.domain_warp_fractal_type {
             DomainWarpFractalType::None => 1,
             _ => self.domain_warp_fractal_octaves.clamp(1, 12),
@@ -561,7 +559,9 @@ impl FastNoiseLite {
         let mut wy = sanitize_f32(y, 0.0);
         let mut wz = sanitize_f32(z, 0.0);
         let amp = sanitize_f32(self.domain_warp_amplitude, 30.0);
-        let freq = sanitize_f32(self.domain_warp_frequency, 0.05).abs().max(1e-6);
+        let freq = sanitize_f32(self.domain_warp_frequency, 0.05)
+            .abs()
+            .max(1e-6);
         let octaves = match self.domain_warp_fractal_type {
             DomainWarpFractalType::None => 1,
             _ => self.domain_warp_fractal_octaves.clamp(1, 12),
@@ -732,8 +732,16 @@ impl FastNoiseLite {
         let ix1 = Self::wrap_coord(x0.wrapping_add(1), period);
         let iy1 = Self::wrap_coord(y0.wrapping_add(1), period);
 
-        let xf0 = lerp_f32(val_coord_2d(seed, ix0, iy0), val_coord_2d(seed, ix1, iy0), xs);
-        let xf1 = lerp_f32(val_coord_2d(seed, ix0, iy1), val_coord_2d(seed, ix1, iy1), xs);
+        let xf0 = lerp_f32(
+            val_coord_2d(seed, ix0, iy0),
+            val_coord_2d(seed, ix1, iy0),
+            xs,
+        );
+        let xf1 = lerp_f32(
+            val_coord_2d(seed, ix0, iy1),
+            val_coord_2d(seed, ix1, iy1),
+            xs,
+        );
         lerp_f32(xf0, xf1, ys).clamp(-1.0, 1.0)
     }
 
@@ -924,15 +932,12 @@ impl FastNoiseLite {
         let y2 = y0 - 1.0 + 2.0 * G2;
 
         let mut value = 0.0_f32;
-        for (ox, oy, dx, dy) in [
-            (0, 0, x0, y0),
-            (i1, j1, x1, y1),
-            (1, 1, x2, y2),
-        ] {
+        for (ox, oy, dx, dy) in [(0, 0, x0, y0), (i1, j1, x1, y1), (1, 1, x2, y2)] {
             let attn = r2_max - dx * dx - dy * dy;
             if attn > 0.0 {
                 let a2 = attn * attn;
-                value += a2 * a2 * grad_dot_2d(seed, i.wrapping_add(ox), j.wrapping_add(oy), dx, dy);
+                value +=
+                    a2 * a2 * grad_dot_2d(seed, i.wrapping_add(ox), j.wrapping_add(oy), dx, dy);
             }
         }
         (value * gain).clamp(-1.0, 1.0)
@@ -1042,12 +1047,36 @@ impl FastNoiseLite {
         let w0 = w - (l_f - t);
 
         let mut rank = [0u8; 4];
-        if x0 > y0 { rank[0] += 1; } else { rank[1] += 1; }
-        if x0 > z0 { rank[0] += 1; } else { rank[2] += 1; }
-        if x0 > w0 { rank[0] += 1; } else { rank[3] += 1; }
-        if y0 > z0 { rank[1] += 1; } else { rank[2] += 1; }
-        if y0 > w0 { rank[1] += 1; } else { rank[3] += 1; }
-        if z0 > w0 { rank[2] += 1; } else { rank[3] += 1; }
+        if x0 > y0 {
+            rank[0] += 1;
+        } else {
+            rank[1] += 1;
+        }
+        if x0 > z0 {
+            rank[0] += 1;
+        } else {
+            rank[2] += 1;
+        }
+        if x0 > w0 {
+            rank[0] += 1;
+        } else {
+            rank[3] += 1;
+        }
+        if y0 > z0 {
+            rank[1] += 1;
+        } else {
+            rank[2] += 1;
+        }
+        if y0 > w0 {
+            rank[1] += 1;
+        } else {
+            rank[3] += 1;
+        }
+        if z0 > w0 {
+            rank[2] += 1;
+        } else {
+            rank[3] += 1;
+        }
 
         let mut value = 0.0_f32;
         for step in 0..=4u8 {
@@ -1103,9 +1132,7 @@ impl FastNoiseLite {
                         dx * dx + dy * dy
                     }
                     CellularDistanceFunction::Manhattan => dx.abs() + dy.abs(),
-                    CellularDistanceFunction::Hybrid => {
-                        (dx.abs() + dy.abs()) + (dx * dx + dy * dy)
-                    }
+                    CellularDistanceFunction::Hybrid => (dx.abs() + dy.abs()) + (dx * dx + dy * dy),
                 };
                 if d < dist0 {
                     dist1 = dist0;
@@ -1470,7 +1497,8 @@ impl Curve {
             self.bake();
         }
         let dom_span = (self.max_domain - self.min_domain).max(1e-6);
-        let t = ((sanitize_f32(offset, self.min_domain) - self.min_domain) / dom_span).clamp(0.0, 1.0);
+        let t =
+            ((sanitize_f32(offset, self.min_domain) - self.min_domain) / dom_span).clamp(0.0, 1.0);
         let max_i = self.baked_cache.len() - 1;
         let f_idx = t * (max_i as f32);
         let i0 = (f_idx.floor() as usize).min(max_i);
@@ -1578,8 +1606,30 @@ fn subdivide_bezier<const N: usize>(
     if stages_left == 0 || angle <= tol_rad {
         out.push(b);
     } else {
-        subdivide_bezier(p0, c0, c1, p1, t0, mid_t, stages_left - 1, tol_rad, fallback_dir, out);
-        subdivide_bezier(p0, c0, c1, p1, mid_t, t1, stages_left - 1, tol_rad, fallback_dir, out);
+        subdivide_bezier(
+            p0,
+            c0,
+            c1,
+            p1,
+            t0,
+            mid_t,
+            stages_left - 1,
+            tol_rad,
+            fallback_dir,
+            out,
+        );
+        subdivide_bezier(
+            p0,
+            c0,
+            c1,
+            p1,
+            mid_t,
+            t1,
+            stages_left - 1,
+            tol_rad,
+            fallback_dir,
+            out,
+        );
     }
 }
 
@@ -1679,7 +1729,8 @@ impl Curve2D {
 
     /// Append a 2D Bezier control point.
     pub fn add_point(&mut self, position: [f32; 2], in_ctrl: [f32; 2], out_ctrl: [f32; 2]) {
-        self.points.push(CurvePoint2D::new(position, in_ctrl, out_ctrl));
+        self.points
+            .push(CurvePoint2D::new(position, in_ctrl, out_ctrl));
         self.dirty = true;
     }
 
@@ -1743,7 +1794,9 @@ impl Curve2D {
             return vec![self.points[0].position];
         }
         let stages = max_stages.clamp(1, 10);
-        let tol_rad = sanitize_f32(tolerance_degrees, 4.0).clamp(0.05, 90.0).to_radians();
+        let tol_rad = sanitize_f32(tolerance_degrees, 4.0)
+            .clamp(0.05, 90.0)
+            .to_radians();
         let mut out = vec![self.points[0].position];
 
         for i in 0..(self.points.len() - 1) {
@@ -1751,7 +1804,18 @@ impl Curve2D {
             let c0 = v_add(p0, self.points[i].out_ctrl);
             let p1 = self.points[i + 1].position;
             let c1 = v_add(p1, self.points[i + 1].in_ctrl);
-            subdivide_bezier(p0, c0, c1, p1, 0.0, 1.0, stages, tol_rad, [1.0, 0.0], &mut out);
+            subdivide_bezier(
+                p0,
+                c0,
+                c1,
+                p1,
+                0.0,
+                1.0,
+                stages,
+                tol_rad,
+                [1.0, 0.0],
+                &mut out,
+            );
         }
         out
     }
@@ -1904,7 +1968,10 @@ impl PathFollow2D {
         let normal = [-s.tangent[1], s.tangent[0]];
         s.position = v_add(
             s.position,
-            v_add(v_scale(s.tangent, self.h_offset), v_scale(normal, self.v_offset)),
+            v_add(
+                v_scale(s.tangent, self.h_offset),
+                v_scale(normal, self.v_offset),
+            ),
         );
         if !self.rotates {
             s.rotation_rad = 0.0;
@@ -1993,8 +2060,15 @@ impl Curve3D {
     }
 
     /// Append a 3D Bezier control point with optional tilt in radians.
-    pub fn add_point(&mut self, position: [f32; 3], in_ctrl: [f32; 3], out_ctrl: [f32; 3], tilt: f32) {
-        self.points.push(CurvePoint3D::new(position, in_ctrl, out_ctrl, tilt));
+    pub fn add_point(
+        &mut self,
+        position: [f32; 3],
+        in_ctrl: [f32; 3],
+        out_ctrl: [f32; 3],
+        tilt: f32,
+    ) {
+        self.points
+            .push(CurvePoint3D::new(position, in_ctrl, out_ctrl, tilt));
         self.dirty = true;
     }
 
@@ -2008,8 +2082,10 @@ impl Curve3D {
         tilt: f32,
     ) {
         let clamped = index.min(self.points.len());
-        self.points
-            .insert(clamped, CurvePoint3D::new(position, in_ctrl, out_ctrl, tilt));
+        self.points.insert(
+            clamped,
+            CurvePoint3D::new(position, in_ctrl, out_ctrl, tilt),
+        );
         self.dirty = true;
     }
 
@@ -2093,7 +2169,9 @@ impl Curve3D {
             return vec![self.points[0].position];
         }
         let stages = max_stages.clamp(1, 10);
-        let tol_rad = sanitize_f32(tolerance_degrees, 4.0).clamp(0.05, 90.0).to_radians();
+        let tol_rad = sanitize_f32(tolerance_degrees, 4.0)
+            .clamp(0.05, 90.0)
+            .to_radians();
         let n = self.points.len();
         let seg_count = if self.closed { n } else { n - 1 };
         let mut out = vec![self.points[0].position];
@@ -2136,7 +2214,8 @@ impl Curve3D {
             self.baked_points.push(self.points[0].position);
             self.baked_lengths.push(0.0);
             self.baked_tilts.push(self.points[0].tilt);
-            self.baked_up_vectors.push(v_norm_or(self.default_up, [0.0, 1.0, 0.0]));
+            self.baked_up_vectors
+                .push(v_norm_or(self.default_up, [0.0, 1.0, 0.0]));
             self.dirty = false;
             return;
         }
@@ -2234,12 +2313,14 @@ impl Curve3D {
 
     /// Sample 3D position at arc-length `offset` (`sample_baked`).
     pub fn sample_baked(&mut self, offset: f32, cubic: bool) -> [f32; 3] {
-        self.sample_baked_with_rotation(offset, cubic, true).position
+        self.sample_baked_with_rotation(offset, cubic, true)
+            .position
     }
 
     /// Sample tilted or untitled Bishop up vector at arc-length `offset` (`sample_baked_up_vector`).
     pub fn sample_baked_up_vector(&mut self, offset: f32, apply_tilt: bool) -> [f32; 3] {
-        self.sample_baked_with_rotation(offset, false, apply_tilt).up
+        self.sample_baked_with_rotation(offset, false, apply_tilt)
+            .up
     }
 
     /// Sample full 3D position, forward tangent, Bishop up/right basis, tilt, and unit quaternion.
@@ -2396,14 +2477,14 @@ impl PathFollow3D {
 
     /// Evaluate current 3D position and orientation according to `rotation_mode`.
     pub fn evaluate(&mut self, curve: &mut Curve3D) -> Curve3DSample {
-        let mut s = curve.sample_baked_with_rotation(
-            self.progress,
-            self.cubic_interp,
-            self.tilt_enabled,
-        );
+        let mut s =
+            curve.sample_baked_with_rotation(self.progress, self.cubic_interp, self.tilt_enabled);
         s.position = v_add(
             s.position,
-            v_add(v_scale(s.right, self.h_offset), v_scale(s.up, self.v_offset)),
+            v_add(
+                v_scale(s.right, self.h_offset),
+                v_scale(s.up, self.v_offset),
+            ),
         );
 
         let sign = if self.use_model_front { 1.0 } else { -1.0 };
@@ -2622,10 +2703,7 @@ impl Gradient1D {
             return self.stops[last].color;
         }
 
-        let right = self
-            .stops
-            .partition_point(|s| s.offset <= x)
-            .clamp(1, last);
+        let right = self.stops.partition_point(|s| s.offset <= x).clamp(1, last);
         let left = right - 1;
         if self.interpolation_mode == GradientInterpolationMode::Constant {
             return self.stops[left].color;
@@ -2944,8 +3022,14 @@ mod tests {
                     let z = (i as f32) * 5.1;
                     let n2 = noise.get_noise_2d(x, y);
                     let n3 = noise.get_noise_3d(x, y, z);
-                    assert!(n2.is_finite() && (-1.0..=1.0).contains(&n2), "{nt:?} {ft:?}: {n2}");
-                    assert!(n3.is_finite() && (-1.0..=1.0).contains(&n3), "{nt:?} {ft:?}: {n3}");
+                    assert!(
+                        n2.is_finite() && (-1.0..=1.0).contains(&n2),
+                        "{nt:?} {ft:?}: {n2}"
+                    );
+                    assert!(
+                        n3.is_finite() && (-1.0..=1.0).contains(&n3),
+                        "{nt:?} {ft:?}: {n3}"
+                    );
                     // Determinism
                     assert_eq!(n2, noise.get_noise_2d(x, y));
                     min_v = min_v.min(n2);
@@ -2967,7 +3051,10 @@ mod tests {
         // Periodic 3D tiling equality
         let p3_a = noise.get_noise_3d_periodic(10.0, 20.0, 30.0, 8);
         let p3_b = noise.get_noise_3d_periodic(810.0, 20.0, 30.0, 8); // +8.0 lattice period at freq=0.01
-        assert!((p3_a - p3_b).abs() < 1e-5, "Periodic 3D mismatch: {p3_a} vs {p3_b}");
+        assert!(
+            (p3_a - p3_b).abs() < 1e-5,
+            "Periodic 3D mismatch: {p3_a} vs {p3_b}"
+        );
 
         // Normal map generation produces unit-length tangent normals (Z > 0)
         let tex = NoiseTextureGenerator::default();
@@ -2980,7 +3067,10 @@ mod tests {
             let nz = (f32::from(px[2]) / 255.0) * 2.0 - 1.0;
             assert!(nz > 0.0, "Tangent normal Z must face +Z: {nz}");
             let len = (nx * nx + ny * ny + nz * nz).sqrt();
-            assert!((len - 1.0).abs() < 0.05, "Normal map pixel not unit length: {len}");
+            assert!(
+                (len - 1.0).abs() < 0.05,
+                "Normal map pixel not unit length: {len}"
+            );
         }
     }
 
@@ -3007,7 +3097,10 @@ mod tests {
         assert!((len - 20.0).abs() < 0.05, "Expected length 20, got {len}");
 
         let closest = c2.get_closest_offset([10.0, 6.0]);
-        assert!((closest - 16.0).abs() < 0.2, "Expected closest offset ~16, got {closest}");
+        assert!(
+            (closest - 16.0).abs() < 0.2,
+            "Expected closest offset ~16, got {closest}"
+        );
 
         let mut pf2 = PathFollow2D::default();
         let s1 = pf2.advance(5.0, &mut c2);
@@ -3079,7 +3172,11 @@ mod tests {
         g1.interpolation_mode = GradientInterpolationMode::Linear;
         g1.interpolation_color_space = GradientColorSpace::Oklab;
         let mid_ok = g1.sample(0.5);
-        assert!(mid_ok.iter().all(|c| c.is_finite() && (0.0..=1.0).contains(c)));
+        assert!(
+            mid_ok
+                .iter()
+                .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
+        );
 
         let lut = g1.to_rgba8_lut(16);
         assert_eq!(lut.len(), 64);
@@ -3124,12 +3221,21 @@ mod tests {
         ];
         for tr in transitions {
             for d in dirs {
-                assert!(evaluate_easing(tr, d, 0.0).abs() < 1e-6, "{tr:?}/{d:?} at 0");
-                assert!((evaluate_easing(tr, d, 1.0) - 1.0).abs() < 1e-6, "{tr:?}/{d:?} at 1");
+                assert!(
+                    evaluate_easing(tr, d, 0.0).abs() < 1e-6,
+                    "{tr:?}/{d:?} at 0"
+                );
+                assert!(
+                    (evaluate_easing(tr, d, 1.0) - 1.0).abs() < 1e-6,
+                    "{tr:?}/{d:?} at 1"
+                );
                 assert!(evaluate_easing(tr, d, 0.5).is_finite());
             }
         }
-        assert!((evaluate_easing(EasingTransition::Cubic, EasingDirection::Out, 0.5) - 0.875).abs() < 1e-9);
+        assert!(
+            (evaluate_easing(EasingTransition::Cubic, EasingDirection::Out, 0.5) - 0.875).abs()
+                < 1e-9
+        );
 
         let mut c3 = Curve3D::new();
         c3.set_bake_interval(0.5);

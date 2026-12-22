@@ -126,11 +126,7 @@ pub fn solve_fabrik_chain(
         for i in (0..(n - 1)).rev() {
             let to_prev = joints[i] - joints[i + 1];
             let len = to_prev.length();
-            let dir = if len > 1e-5 {
-                to_prev / len
-            } else {
-                Vec3::Y
-            };
+            let dir = if len > 1e-5 { to_prev / len } else { Vec3::Y };
             joints[i] = joints[i + 1] + dir * lengths[i];
         }
 
@@ -139,11 +135,7 @@ pub fn solve_fabrik_chain(
         for i in 0..(n - 1) {
             let to_next = joints[i + 1] - joints[i];
             let len = to_next.length();
-            let dir = if len > 1e-5 {
-                to_next / len
-            } else {
-                Vec3::Y
-            };
+            let dir = if len > 1e-5 { to_next / len } else { Vec3::Y };
             joints[i + 1] = joints[i] + dir * lengths[i];
         }
     }
@@ -335,11 +327,12 @@ impl InertialBlendState {
     /// [`crate::ragdoll_reflex_motion::FullBodyPgaInertializer`].
     #[must_use]
     pub fn to_pga_inertializer(&self) -> crate::ragdoll_reflex_motion::FullBodyPgaInertializer {
-        let mut inert = crate::ragdoll_reflex_motion::FullBodyPgaInertializer::from_single_vec3_offset(
-            self.pos_offset,
-            self.vel_offset,
-            self.transition_duration,
-        );
+        let mut inert =
+            crate::ragdoll_reflex_motion::FullBodyPgaInertializer::from_single_vec3_offset(
+                self.pos_offset,
+                self.vel_offset,
+                self.transition_duration,
+            );
         inert.joints[0].elapsed = self.elapsed;
         inert
     }

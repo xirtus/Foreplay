@@ -8,7 +8,7 @@ use crate::c_abi::{
     GDExtensionCallErrorType, GDExtensionClassCreationInfo3, GDExtensionClassInstancePtr,
     GDExtensionClassLibraryPtr, GDExtensionClassMethodInfo, GDExtensionConstStringNamePtr,
     GDExtensionConstTypePtr, GDExtensionConstVariantPtr, GDExtensionInitialization,
-    GDExtensionInitializationLevel, GDExtensionInterfaceGetProcAddress, GDExtensionInt,
+    GDExtensionInitializationLevel, GDExtensionInt, GDExtensionInterfaceGetProcAddress,
     GDExtensionObjectPtr, GDExtensionPropertyInfo, GDExtensionTypePtr, GDExtensionVariantPtr,
     GDExtensionVariantType, access_registry, gdext_float_from_variant, gdext_get_proc_address,
     gdext_variant_from_float,
@@ -362,7 +362,11 @@ impl GdExtensionHost {
             (inst.class_name.clone(), inst.instance_ptr)
         };
 
-        let set_fn = access_registry(|reg| reg.classes.get(&class_name).and_then(|c| c.creation_info.set_func));
+        let set_fn = access_registry(|reg| {
+            reg.classes
+                .get(&class_name)
+                .and_then(|c| c.creation_info.set_func)
+        });
         if let Some(cb) = set_fn
             && !instance_ptr.is_null()
         {
@@ -381,11 +385,7 @@ impl GdExtensionHost {
     }
 
     /// Gets a property on an instance via registered C-ABI `get_func` or cached property storage.
-    pub fn get_property(
-        &self,
-        instance_id: u64,
-        prop_name: &str,
-    ) -> Result<IrValue, GdExtError> {
+    pub fn get_property(&self, instance_id: u64, prop_name: &str) -> Result<IrValue, GdExtError> {
         let inst = self
             .instances
             .get(&instance_id)
@@ -450,9 +450,10 @@ impl GdExtensionHost {
         })?;
 
         if let Some(v4) = info4 {
-            if let (Some(get_data), Some(call_data)) =
-                (v4.get_virtual_call_data_func, v4.call_virtual_with_data_func)
-            {
+            if let (Some(get_data), Some(call_data)) = (
+                v4.get_virtual_call_data_func,
+                v4.call_virtual_with_data_func,
+            ) {
                 // SAFETY: Calling Godot 4.4 virtual call-data resolver.
                 let data = unsafe { get_data(v4.class_userdata, sn_ptr, 0) };
                 if !data.is_null() {
@@ -658,41 +659,64 @@ unsafe extern "C" fn sample_initialize(
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClass3.
     let fn_reg_class = unsafe {
         let p = get_proc(c"classdb_register_extension_class3".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClass3>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClass3>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassMethod.
     let fn_reg_method = unsafe {
         let p = get_proc(c"classdb_register_extension_class_method".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassMethod>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassMethod>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassProperty.
     let fn_reg_prop = unsafe {
         let p = get_proc(c"classdb_register_extension_class_property".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassProperty>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassProperty>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnClassdbRegisterExtensionClassSignal.
     let fn_reg_sig = unsafe {
         let p = get_proc(c"classdb_register_extension_class_signal".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnClassdbRegisterExtensionClassSignal>>(p)
+        std::mem::transmute::<
+            Option<unsafe extern "C" fn()>,
+            Option<FnClassdbRegisterExtensionClassSignal>,
+        >(p)
     };
     // SAFETY: Transmuting resolved interface function pointer to FnStringNameNewWithUtf8Chars.
     let fn_str_name = unsafe {
         let p = get_proc(c"string_name_new_with_utf8_chars".as_ptr());
-        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameNewWithUtf8Chars>>(p)
+        std::mem::transmute::<Option<unsafe extern "C" fn()>, Option<FnStringNameNewWithUtf8Chars>>(
+            p,
+        )
     };
 
-    let Some(reg_class) = fn_reg_class else { return };
-    let Some(reg_method) = fn_reg_method else { return };
+    let Some(reg_class) = fn_reg_class else {
+        return;
+    };
+    let Some(reg_method) = fn_reg_method else {
+        return;
+    };
     let Some(reg_prop) = fn_reg_prop else { return };
     let Some(reg_sig) = fn_reg_sig else { return };
-    let Some(str_name_ctor) = fn_str_name else { return };
+    let Some(str_name_ctor) = fn_str_name else {
+        return;
+    };
 
     // Register class SkatePhysicsExtensionNode inheriting Node3D
     let mut class_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     let mut parent_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringNames for class and parent.
     unsafe {
-        str_name_ctor(class_name.as_mut_ptr() as *mut c_void, c"SkatePhysicsExtensionNode".as_ptr());
+        str_name_ctor(
+            class_name.as_mut_ptr() as *mut c_void,
+            c"SkatePhysicsExtensionNode".as_ptr(),
+        );
         str_name_ctor(parent_name.as_mut_ptr() as *mut c_void, c"Node3D".as_ptr());
     }
 
@@ -723,8 +747,14 @@ unsafe extern "C" fn sample_initialize(
     // SAFETY: Constructing StringNames for property registration.
     unsafe {
         str_name_ctor(prop_name.as_mut_ptr() as *mut c_void, c"friction".as_ptr());
-        str_name_ctor(setter_name.as_mut_ptr() as *mut c_void, c"set_friction".as_ptr());
-        str_name_ctor(getter_name.as_mut_ptr() as *mut c_void, c"get_friction".as_ptr());
+        str_name_ctor(
+            setter_name.as_mut_ptr() as *mut c_void,
+            c"set_friction".as_ptr(),
+        );
+        str_name_ctor(
+            getter_name.as_mut_ptr() as *mut c_void,
+            c"get_friction".as_ptr(),
+        );
     }
     let prop_info = GDExtensionPropertyInfo {
         r#type: GDExtensionVariantType::Float,
@@ -750,7 +780,10 @@ unsafe extern "C" fn sample_initialize(
     let mut arg_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringNames for signal registration.
     unsafe {
-        str_name_ctor(sig_name.as_mut_ptr() as *mut c_void, c"trick_landed".as_ptr());
+        str_name_ctor(
+            sig_name.as_mut_ptr() as *mut c_void,
+            c"trick_landed".as_ptr(),
+        );
         str_name_ctor(arg_name.as_mut_ptr() as *mut c_void, c"points".as_ptr());
     }
     let sig_arg = GDExtensionPropertyInfo {
@@ -773,7 +806,10 @@ unsafe extern "C" fn sample_initialize(
     let mut method_name = std::mem::MaybeUninit::<AbiStringName>::uninit();
     // SAFETY: Constructing StringName for method.
     unsafe {
-        str_name_ctor(method_name.as_mut_ptr() as *mut c_void, c"apply_kickflip".as_ptr());
+        str_name_ctor(
+            method_name.as_mut_ptr() as *mut c_void,
+            c"apply_kickflip".as_ptr(),
+        );
     }
     let method_info = GDExtensionClassMethodInfo {
         name: method_name.as_mut_ptr() as *mut c_void,
@@ -840,7 +876,9 @@ pub unsafe extern "C" fn sample_apply_kickflip(
 
 /// # Safety
 /// Creates dummy instance pointer.
-pub unsafe extern "C" fn sample_create_instance(_class_userdata: *mut c_void) -> GDExtensionObjectPtr {
+pub unsafe extern "C" fn sample_create_instance(
+    _class_userdata: *mut c_void,
+) -> GDExtensionObjectPtr {
     let dummy = Box::new(42u64);
     Box::into_raw(dummy) as GDExtensionObjectPtr
 }

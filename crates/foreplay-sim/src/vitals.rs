@@ -7,9 +7,7 @@ use foreplay_core::causal_field::ResponseEnv;
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
-use crate::causal_ecs::{
-    CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource,
-};
+use crate::causal_ecs::{CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource};
 use crate::clock::{SimClock, SimRng};
 use crate::events::{SimEventQueue, SimOutcome, VitalsCmd};
 use crate::ids::{EffectId, MeterId, StableEntityIndex, StableSimId};
@@ -270,10 +268,7 @@ impl SurvivalMeters {
     /// Returns the current value of `meter`.
     #[must_use]
     pub fn get(&self, meter: MeterId) -> Option<f64> {
-        self.meters
-            .iter()
-            .find(|m| m.id == meter)
-            .map(|m| m.value)
+        self.meters.iter().find(|m| m.id == meter).map(|m| m.value)
     }
 
     /// Adjusts `meter` by `delta` (clamped to `[def.min, def.max]`), emitting threshold edge outcomes.
@@ -716,7 +711,13 @@ pub fn apply_meter_delta_in_world(
         state.value = (old + delta).clamp(def.min, def.max);
         let updated = state.value;
         check_threshold_edges(stable_id, state, def, &mut outcomes);
-        collect_meter_threshold_crossings(def, schema.meter_rules(meter), old, updated, &mut crossings);
+        collect_meter_threshold_crossings(
+            def,
+            schema.meter_rules(meter),
+            old,
+            updated,
+            &mut crossings,
+        );
         updated
     };
 
@@ -886,9 +887,9 @@ pub fn step_vitals_authoritative_in_world(
                 pulse += def.pulse_delta;
             }
         }
-        let duration_expired = schema
-            .effect(*effect_id)
-            .is_some_and(|def| def.duration_secs > 0.0 && cur_age >= (def.duration_secs * hz_f64).ceil() as u64);
+        let duration_expired = schema.effect(*effect_id).is_some_and(|def| {
+            def.duration_secs > 0.0 && cur_age >= (def.duration_secs * hz_f64).ceil() as u64
+        });
         let deadline_expired = input
             .effect_deadlines
             .iter()
@@ -1046,9 +1047,10 @@ fn find_vitals_entity(
     )>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
-        && query.contains(e) {
-            return Some(e);
-        }
+        && query.contains(e)
+    {
+        return Some(e);
+    }
     query
         .iter()
         .find(|(_, id, _, _)| **id == stable)
@@ -1091,9 +1093,9 @@ pub fn step_survival_vitals(
                     if let Ok((_, _, mut meters, _)) = query.get_mut(e)
                         && let Err(error) =
                             meters.apply_delta(entity, meter, delta, &schema, &mut outcomes)
-                        {
-                            outcomes.push(SimOutcome::CommandRejected { error });
-                        }
+                    {
+                        outcomes.push(SimOutcome::CommandRejected { error });
+                    }
                 }
                 VitalsCmd::SetMeterEnabled {
                     entity,
@@ -1120,9 +1122,9 @@ pub fn step_survival_vitals(
                     if let Ok((_, _, _, Some(mut effects))) = query.get_mut(e)
                         && let Err(error) =
                             effects.apply_effect(entity, effect, hz, &schema, &mut outcomes)
-                        {
-                            outcomes.push(SimOutcome::CommandRejected { error });
-                        }
+                    {
+                        outcomes.push(SimOutcome::CommandRejected { error });
+                    }
                 }
                 VitalsCmd::RemoveEffect { entity, effect } => {
                     let Some(e) = find_vitals_entity(entity, &index, &query) else {
@@ -1160,15 +1162,16 @@ pub fn step_survival_vitals(
                             continue;
                         }
                         if rng.chance(dirty_chance)
-                            && let Some(mut effects) = effects_opt {
-                                let _ = effects.apply_effect(
-                                    entity,
-                                    dirty_effect,
-                                    hz,
-                                    &schema,
-                                    &mut outcomes,
-                                );
-                            }
+                            && let Some(mut effects) = effects_opt
+                        {
+                            let _ = effects.apply_effect(
+                                entity,
+                                dirty_effect,
+                                hz,
+                                &schema,
+                                &mut outcomes,
+                            );
+                        }
                     }
                 }
             }
@@ -1180,52 +1183,54 @@ pub fn step_survival_vitals(
     for (_, &stable_id, mut meters, effects_opt) in &mut query {
         // 1. Step active state effects (pulses, expiries, successors).
         if let Some(mut effects) = effects_opt
-            && !effects.active.is_empty() {
-                successors_buf.clear();
-                let mut i = 0;
-                while i < effects.active.len() {
-                    let effect_id = effects.active[i].effect;
-                    if let Some(def) = schema.effect(effect_id) {
-                        if let Some(ref mut pulse_rem) = effects.active[i].ticks_until_pulse {
-                            if *pulse_rem <= 1 {
-                                if let Some(pulse_meter) = def.pulse_meter
-                                    && !meters.is_disabled(pulse_meter) {
-                                        let _ = meters.apply_delta(
-                                            stable_id,
-                                            pulse_meter,
-                                            def.pulse_delta,
-                                            &schema,
-                                            &mut outcomes,
-                                        );
-                                    }
-                                if let Some(interval) = def.pulse_interval_secs {
-                                    *pulse_rem = pulse_to_ticks(interval, hz);
-                                }
-                            } else {
-                                *pulse_rem -= 1;
+            && !effects.active.is_empty()
+        {
+            successors_buf.clear();
+            let mut i = 0;
+            while i < effects.active.len() {
+                let effect_id = effects.active[i].effect;
+                if let Some(def) = schema.effect(effect_id) {
+                    if let Some(ref mut pulse_rem) = effects.active[i].ticks_until_pulse {
+                        if *pulse_rem <= 1 {
+                            if let Some(pulse_meter) = def.pulse_meter
+                                && !meters.is_disabled(pulse_meter)
+                            {
+                                let _ = meters.apply_delta(
+                                    stable_id,
+                                    pulse_meter,
+                                    def.pulse_delta,
+                                    &schema,
+                                    &mut outcomes,
+                                );
                             }
-                        }
-
-                        if effects.active[i].remaining_ticks <= 1 {
-                            effects.active.remove(i);
-                            outcomes.push(SimOutcome::EffectExpired {
-                                entity: stable_id,
-                                effect: effect_id,
-                            });
-                            if let Some(succ) = def.successor {
-                                successors_buf.push(succ);
+                            if let Some(interval) = def.pulse_interval_secs {
+                                *pulse_rem = pulse_to_ticks(interval, hz);
                             }
-                            continue;
+                        } else {
+                            *pulse_rem -= 1;
                         }
-                        effects.active[i].remaining_ticks -= 1;
                     }
-                    i += 1;
-                }
 
-                for &succ in successors_buf.iter() {
-                    let _ = effects.apply_effect(stable_id, succ, hz, &schema, &mut outcomes);
+                    if effects.active[i].remaining_ticks <= 1 {
+                        effects.active.remove(i);
+                        outcomes.push(SimOutcome::EffectExpired {
+                            entity: stable_id,
+                            effect: effect_id,
+                        });
+                        if let Some(succ) = def.successor {
+                            successors_buf.push(succ);
+                        }
+                        continue;
+                    }
+                    effects.active[i].remaining_ticks -= 1;
                 }
+                i += 1;
             }
+
+            for &succ in successors_buf.iter() {
+                let _ = effects.apply_effect(stable_id, succ, hz, &schema, &mut outcomes);
+            }
+        }
 
         // 2. Step each enabled survival meter by `rate_per_sec / hz`.
         let disabled_mask = meters.disabled_mask;
@@ -1239,10 +1244,11 @@ pub fn step_survival_vitals(
                 continue;
             }
             if let Some(def) = schema.meter(state.id)
-                && def.rate_per_sec != 0.0 {
-                    state.value = (state.value + def.rate_per_sec * inv_hz).clamp(def.min, def.max);
-                    check_threshold_edges(stable_id, state, def, &mut outcomes);
-                }
+                && def.rate_per_sec != 0.0
+            {
+                state.value = (state.value + def.rate_per_sec * inv_hz).clamp(def.min, def.max);
+                check_threshold_edges(stable_id, state, def, &mut outcomes);
+            }
         }
     }
 }
@@ -1423,8 +1429,7 @@ pub fn step_causal_vitals_exposure_system(
             total_dps += cfg.burn_dps * (1.0 + excess);
         }
         if heatstroke_active {
-            let excess =
-                f64::from((cell_temp_c - cfg.heatstroke_temp_c) / 20.0).clamp(0.0, 2.0);
+            let excess = f64::from((cell_temp_c - cfg.heatstroke_temp_c) / 20.0).clamp(0.0, 2.0);
             total_dps += cfg.heatstroke_dps * (1.0 + excess);
         }
         if hypothermia_active {

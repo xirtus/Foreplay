@@ -81,11 +81,12 @@ impl HarnessRpcServer {
         let mcp = session.is_none()
             || matches!(method, "initialize" | "tools/list" | "tools/call" | "ping")
             || method.starts_with("notifications/");
-        if mcp && (req_val["jsonrpc"] != "2.0"
-            || !(id.is_number() || id.is_string() || id.is_null()))
+        if mcp
+            && (req_val["jsonrpc"] != "2.0" || !(id.is_number() || id.is_string() || id.is_null()))
         {
             return json!({"jsonrpc":"2.0","id":null,
-                "error":{"code":-32600,"message":"Invalid MCP request version or ID"}}).to_string();
+                "error":{"code":-32600,"message":"Invalid MCP request version or ID"}})
+            .to_string();
         }
         if mcp && req_val.get("id").is_none() {
             return String::new();
@@ -173,7 +174,9 @@ impl HarnessRpcServer {
             "foreplay/rust_hot_reload_status" => Self::handle_rust_hot_reload_status(params),
             "foreplay/sexlife_sync" => Self::handle_sexlife_sync(session, params),
             "persona_inspect" | "foreplay/persona_inspect" => Self::handle_persona_inspect(session),
-            "persona_command" | "foreplay/persona_command" => Self::handle_persona_command(session, params),
+            "persona_command" | "foreplay/persona_command" => {
+                Self::handle_persona_command(session, params)
+            }
             method if crate::super_persona_mcp::is_method(method) => {
                 crate::super_persona_mcp::dispatch(&session.super_persona, method, params)
                     .map_err(RpcError::invalid_params)
@@ -351,7 +354,10 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_set_property(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_set_property(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let node_id_val = params
             .get("node_id")
             .ok_or_else(|| RpcError::invalid_params("missing 'node_id'"))?;
@@ -542,7 +548,10 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_reparent_node(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_reparent_node(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let node_id_val = params
             .get("node_id")
             .ok_or_else(|| RpcError::invalid_params("missing 'node_id'"))?;
@@ -572,7 +581,10 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_connect_signal(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_connect_signal(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let from_node = params
             .get("from_node")
             .and_then(parse_node_id_val)
@@ -606,7 +618,10 @@ impl HarnessRpcServer {
         Ok(json!({ "success": true }))
     }
 
-    fn handle_disconnect_signal(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_disconnect_signal(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let from_node = params
             .get("from_node")
             .and_then(parse_node_id_val)
@@ -692,7 +707,9 @@ impl HarnessRpcServer {
             if let Ok(cmd) = serde_json::from_value::<EditorCommand>(cmd_val.clone()) {
                 commands.push(cmd);
             } else {
-                return Err(RpcError::invalid_params(format!("failed parsing command in batch: {cmd_val:?}")));
+                return Err(RpcError::invalid_params(format!(
+                    "failed parsing command in batch: {cmd_val:?}"
+                )));
             }
         }
 
@@ -705,14 +722,20 @@ impl HarnessRpcServer {
         Ok(json!({ "success": true }))
     }
 
-    fn handle_run_gdscript_ticks(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_run_gdscript_ticks(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let node_id_val = params
             .get("node_id")
             .ok_or_else(|| RpcError::invalid_params("missing 'node_id'"))?;
         let node_id = parse_node_id_val(node_id_val)
             .ok_or_else(|| RpcError::invalid_params("invalid 'node_id'"))?;
         let ticks = params.get("ticks").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
-        let dt = params.get("dt").and_then(|v| v.as_f64()).unwrap_or(1.0 / 60.0);
+        let dt = params
+            .get("dt")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1.0 / 60.0);
 
         let mut node = session
             .tree
@@ -729,7 +752,9 @@ impl HarnessRpcServer {
         } else if let Some(IrValue::String(s)) = node.properties.get("script") {
             s.clone()
         } else {
-            return Err(RpcError::invalid_params("no gdscript source found for node"));
+            return Err(RpcError::invalid_params(
+                "no gdscript source found for node",
+            ));
         };
 
         let mut vm = foreplay_gdscript::GdVm::from_source(&source)
@@ -768,20 +793,35 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_export_project(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_export_project(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let target_str = params
             .get("target")
             .and_then(|v| v.as_str())
             .unwrap_or("LinuxSteamDeckX64");
 
         let target = match target_str {
-            "LinuxSteamDeckX64" | "linux" | "steamdeck" => foreplay_export::ExportTarget::LinuxSteamDeckX64,
+            "LinuxSteamDeckX64" | "linux" | "steamdeck" => {
+                foreplay_export::ExportTarget::LinuxSteamDeckX64
+            }
             "WindowsX64" | "windows" | "win" => foreplay_export::ExportTarget::WindowsX64,
-            "MacOsAppBundle" | "macos" | "mac" | "app" => foreplay_export::ExportTarget::MacOsAppBundle,
-            "WebGpuBrowserUrl" | "web" | "webgpu" | "html5" => foreplay_export::ExportTarget::WebGpuBrowserUrl,
+            "MacOsAppBundle" | "macos" | "mac" | "app" => {
+                foreplay_export::ExportTarget::MacOsAppBundle
+            }
+            "WebGpuBrowserUrl" | "web" | "webgpu" | "html5" => {
+                foreplay_export::ExportTarget::WebGpuBrowserUrl
+            }
             "SexOsPackage" | "sexos" => foreplay_export::ExportTarget::SexOsPackage,
-            "ThreeJsWebProject" | "threejs" | "three" | "3jse" => foreplay_export::ExportTarget::ThreeJsWebProject,
-            other => return Err(RpcError::invalid_params(format!("unknown export target '{other}'"))),
+            "ThreeJsWebProject" | "threejs" | "three" | "3jse" => {
+                foreplay_export::ExportTarget::ThreeJsWebProject
+            }
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "unknown export target '{other}'"
+                )));
+            }
         };
 
         let game_title = params
@@ -801,11 +841,18 @@ impl HarnessRpcServer {
             .active_scene
             .name
             .chars()
-            .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let main_scene = format!("res://scenes/{scene_slug}.fscn");
 
-        let mut config = foreplay_export::ExportConfig::new(game_title, package_name, main_scene.clone());
+        let mut config =
+            foreplay_export::ExportConfig::new(game_title, package_name, main_scene.clone());
         let fscn_data = session.tree.active_scene.to_fscn_string().into_bytes();
         let clean_path = main_scene.trim_start_matches("res://");
         config = config.with_file(clean_path, fscn_data);
@@ -897,7 +944,10 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_import_threejs(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_import_threejs(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let source = params
             .get("source")
             .or_else(|| params.get("json"))
@@ -925,18 +975,9 @@ impl HarnessRpcServer {
     }
 
     fn handle_lsp_complete(params: &Value) -> Result<Value, RpcError> {
-        let source = params
-            .get("source")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let line = params
-            .get("line")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1) as usize;
-        let col = params
-            .get("col")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as usize;
+        let source = params.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        let line = params.get("line").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+        let col = params.get("col").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
 
         let analyzer = foreplay_gdscript::GdLspAnalyzer::new();
         let completions = analyzer.complete_at(source, line, col);
@@ -966,9 +1007,7 @@ impl HarnessRpcServer {
     }
 
     fn handle_import_glb(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
-        let scene_name = params
-            .get("scene_name")
-            .and_then(|v| v.as_str());
+        let scene_name = params.get("scene_name").and_then(|v| v.as_str());
 
         let glb_bytes = if let Some(hex_str) = params.get("glb_hex").and_then(|v| v.as_str()) {
             let mut bytes = Vec::new();
@@ -1027,7 +1066,10 @@ impl HarnessRpcServer {
             }
         }
 
-        let filter_ancestor = params.get("filter").and_then(|v| v.as_str()).unwrap_or("Object");
+        let filter_ancestor = params
+            .get("filter")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Object");
         let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
 
         let matching_names = class_db.subclasses_of(filter_ancestor);
@@ -1082,7 +1124,10 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_polyamour_ops_v2(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
+    fn handle_polyamour_ops_v2(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
         let node_id_val = params
             .get("node_id")
             .ok_or_else(|| RpcError::invalid_params("missing 'node_id'"))?;
@@ -1111,7 +1156,9 @@ impl HarnessRpcServer {
                 old_value: old_val,
                 new_value: Some(IrValue::String(script.to_string())),
             })
-            .map_err(|e| RpcError::internal(format!("failed executing SetProperty command: {e}")))?;
+            .map_err(|e| {
+                RpcError::internal(format!("failed executing SetProperty command: {e}"))
+            })?;
 
         let node = session
             .tree
@@ -1159,11 +1206,11 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_sexlife_sync(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
-        let target_app = params
-            .get("app")
-            .and_then(|v| v.as_str())
-            .unwrap_or("all");
+    fn handle_sexlife_sync(
+        session: &mut HarnessSession,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
+        let target_app = params.get("app").and_then(|v| v.as_str()).unwrap_or("all");
 
         let mut result = json!({
             "success": true,
@@ -1278,10 +1325,7 @@ impl HarnessRpcServer {
         if name.starts_with("hyper.") || name.starts_with("project.") {
             return crate::hyper::mcp("tools/call", params, Some(&session.tree.active_scene));
         }
-        if matches!(
-            name,
-            "initialize" | "tools/list" | "tools/call" | "ping"
-        ) {
+        if matches!(name, "initialize" | "tools/list" | "tools/call" | "ping") {
             return Err(RpcError::invalid_params(format!(
                 "cannot invoke protocol method '{name}' via tools/call"
             )));
@@ -1354,13 +1398,12 @@ impl HarnessRpcServer {
         let actions: Vec<SopPatchAction> = serde_json::from_value(actions_val.clone())
             .map_err(|e| RpcError::invalid_params(format!("invalid SOP actions: {e}")))?;
 
-        let spreadsheet_slice = if params.get("spreadsheet_slice").is_some()
-            || params.get("domain").is_some()
-        {
-            Some(crate::poly_mcp::parse_spreadsheet_slice_params(params)?)
-        } else {
-            None
-        };
+        let spreadsheet_slice =
+            if params.get("spreadsheet_slice").is_some() || params.get("domain").is_some() {
+                Some(crate::poly_mcp::parse_spreadsheet_slice_params(params)?)
+            } else {
+                None
+            };
 
         let intent = InsideOutBubbleIntent::SopGraphPatch {
             target_scene_node,
@@ -1504,11 +1547,8 @@ impl HarnessRpcServer {
             (wrangle_name.clone(), build_default_preview_cube_geo())
         };
 
-        let before_cols: BTreeSet<String> = before_geo
-            .domain_attrs(domain)
-            .keys()
-            .cloned()
-            .collect();
+        let before_cols: BTreeSet<String> =
+            before_geo.domain_attrs(domain).keys().cloned().collect();
         let before_pt_count = before_geo.point_count;
 
         let mut after_geo = before_geo.clone();
@@ -1521,8 +1561,7 @@ impl HarnessRpcServer {
             .execute(&mut after_geo, &eval_ctx)
             .map_err(|e| RpcError::invalid_params(format!("WrangleVM execution failed: {e}")))?;
 
-        let after_cols: BTreeSet<String> =
-            after_geo.domain_attrs(domain).keys().cloned().collect();
+        let after_cols: BTreeSet<String> = after_geo.domain_attrs(domain).keys().cloned().collect();
         let added_attrs: Vec<String> = after_cols.difference(&before_cols).cloned().collect();
         let mut p_max_delta = 0.0_f32;
         if before_pt_count == after_geo.point_count {
@@ -1557,10 +1596,10 @@ impl HarnessRpcServer {
             group_filters: Vec::new(),
         });
 
-        let ir_json = serde_json::to_string(&compiled.ir)
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        let diff_json = serde_json::to_string(&param_diff)
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let ir_json =
+            serde_json::to_string(&compiled.ir).map_err(|e| RpcError::internal(e.to_string()))?;
+        let diff_json =
+            serde_json::to_string(&param_diff).map_err(|e| RpcError::internal(e.to_string()))?;
 
         let before_snap = session.capture_glass_box_snapshot();
         let (node_id, ir_commands) = build_procedural_node_commands(
@@ -1576,7 +1615,10 @@ impl HarnessRpcServer {
                 ),
                 ("wrangle_name".into(), IrValue::String(wrangle_name.clone())),
                 ("wrangle_geo_key".into(), IrValue::String(geo_key.clone())),
-                ("wrangle_domain".into(), IrValue::String(format!("{domain:?}"))),
+                (
+                    "wrangle_domain".into(),
+                    IrValue::String(format!("{domain:?}")),
+                ),
                 ("wrangle_source".into(), IrValue::String(source_code.into())),
                 ("wrangle_ir_json".into(), IrValue::String(ir_json)),
                 ("wrangle_wgsl".into(), IrValue::String(wgsl.clone())),
@@ -1767,9 +1809,8 @@ impl HarnessRpcServer {
             .get("world_position")
             .filter(|v| !v.is_null())
             .map(|v| {
-                serde_json::from_value(v.clone()).map_err(|e| {
-                    RpcError::invalid_params(format!("invalid 'world_position': {e}"))
-                })
+                serde_json::from_value(v.clone())
+                    .map_err(|e| RpcError::invalid_params(format!("invalid 'world_position': {e}")))
             })
             .transpose()?;
 
@@ -1806,10 +1847,7 @@ impl HarnessRpcServer {
         }))
     }
 
-    fn handle_fhda_tune(
-        session: &mut HarnessSession,
-        params: &Value,
-    ) -> Result<Value, RpcError> {
+    fn handle_fhda_tune(session: &mut HarnessSession, params: &Value) -> Result<Value, RpcError> {
         let target_scene_node = params.get("target_scene_node").and_then(parse_node_id_val);
         let asset = Self::resolve_fhda_asset_param(session, params, target_scene_node)?;
         let param_overrides: BTreeMap<String, FhdaParamValue> = params
@@ -1824,9 +1862,8 @@ impl HarnessRpcServer {
             .get("world_position")
             .filter(|v| !v.is_null())
             .map(|v| {
-                serde_json::from_value(v.clone()).map_err(|e| {
-                    RpcError::invalid_params(format!("invalid 'world_position': {e}"))
-                })
+                serde_json::from_value(v.clone())
+                    .map_err(|e| RpcError::invalid_params(format!("invalid 'world_position': {e}")))
             })
             .transpose()?;
 
@@ -1937,7 +1974,9 @@ impl HarnessRpcServer {
                 .map_err(|e| RpcError::invalid_params(format!("ScanToFhdaCompiler failed: {e}")))?;
             let vomp_res = VompPhysGsEstimator::new(vomp_cfg)
                 .estimate(&scan)
-                .map_err(|e| RpcError::invalid_params(format!("VompPhysGsEstimator failed: {e}")))?;
+                .map_err(|e| {
+                    RpcError::invalid_params(format!("VompPhysGsEstimator failed: {e}"))
+                })?;
 
             let before_snap = session.capture_glass_box_snapshot();
             let (cooked_geo, cook_rep) = fhda_res
@@ -2019,8 +2058,14 @@ impl HarnessRpcServer {
                         "fhda_asset_name".into(),
                         IrValue::String(fhda_res.asset.name.clone()),
                     ),
-                    ("fhda_asset_json".into(), IrValue::String(fhda_res.fhda_json.clone())),
-                    ("fhda_bytes".into(), IrValue::I64(fhda_res.fhda_bytes as i64)),
+                    (
+                        "fhda_asset_json".into(),
+                        IrValue::String(fhda_res.fhda_json.clone()),
+                    ),
+                    (
+                        "fhda_bytes".into(),
+                        IrValue::I64(fhda_res.fhda_bytes as i64),
+                    ),
                     (
                         "fhda_cooked_points".into(),
                         IrValue::I64(cooked_geo.point_count as i64),
@@ -2163,8 +2208,9 @@ impl HarnessRpcServer {
             .get("commands")
             .filter(|v| !v.is_null())
             .map(|v| {
-                serde_json::from_value(v.clone())
-                    .map_err(|e| RpcError::invalid_params(format!("invalid PhysTalk commands: {e}")))
+                serde_json::from_value(v.clone()).map_err(|e| {
+                    RpcError::invalid_params(format!("invalid PhysTalk commands: {e}"))
+                })
             })
             .transpose()?
             .unwrap_or_default();
@@ -2177,9 +2223,8 @@ impl HarnessRpcServer {
             .get("sample_positions")
             .filter(|v| !v.is_null())
             .map(|v| {
-                serde_json::from_value(v.clone()).map_err(|e| {
-                    RpcError::invalid_params(format!("invalid sample_positions: {e}"))
-                })
+                serde_json::from_value(v.clone())
+                    .map_err(|e| RpcError::invalid_params(format!("invalid sample_positions: {e}")))
             })
             .transpose()?
             .unwrap_or_default();
@@ -2286,7 +2331,10 @@ impl HarnessRpcServer {
 }
 
 fn format_sop_merkle_hex(h: SopMerkleHash) -> String {
-    format!("{:016x}{:016x}{:016x}{:016x}", h.0[0], h.0[1], h.0[2], h.0[3])
+    format!(
+        "{:016x}{:016x}{:016x}{:016x}",
+        h.0[0], h.0[1], h.0[2], h.0[3]
+    )
 }
 
 fn build_default_preview_cube_geo() -> GeoDetail {
@@ -2788,9 +2836,13 @@ mod tests {
                 }
             }"#,
         );
-        let export_three_target_val: Value = serde_json::from_str(&export_three_target_res).unwrap();
+        let export_three_target_val: Value =
+            serde_json::from_str(&export_three_target_res).unwrap();
         assert_eq!(export_three_target_val["result"]["success"], true);
-        assert_eq!(export_three_target_val["result"]["primary_artifact"], "package.json");
+        assert_eq!(
+            export_three_target_val["result"]["primary_artifact"],
+            "package.json"
+        );
 
         // 11. LSP Complete RPC
         let lsp_res = HarnessRpcServer::handle_json(
@@ -2807,7 +2859,11 @@ mod tests {
             }"#,
         );
         let lsp_val: Value = serde_json::from_str(&lsp_res).unwrap();
-        assert!(lsp_val["result"]["completions"].as_array().is_some_and(|arr| !arr.is_empty()));
+        assert!(
+            lsp_val["result"]["completions"]
+                .as_array()
+                .is_some_and(|arr| !arr.is_empty())
+        );
 
         // 12. ClassDB Query RPC
         let classdb_res = HarnessRpcServer::handle_json(
@@ -2925,7 +2981,10 @@ mod tests {
             }"#,
         );
         let inspect_val: Value = serde_json::from_str(&inspect_res).unwrap();
-        assert!(inspect_val["error"].is_null(), "unexpected error: {inspect_val}");
+        assert!(
+            inspect_val["error"].is_null(),
+            "unexpected error: {inspect_val}"
+        );
         assert_eq!(inspect_val["result"]["archetype"]["name"], "DefaultPersona");
         assert_eq!(inspect_val["result"]["hair_atlas"]["quad_count"], 0);
 
@@ -3059,10 +3118,7 @@ mod tests {
         let mut session = HarnessSession::new(IrScene::new("McpToolsListScene"));
         let res = rpc_call(&mut session, 200, "tools/list", json!({}));
         let tools = res["result"]["tools"].as_array().unwrap();
-        let names: Vec<&str> = tools
-            .iter()
-            .filter_map(|t| t["name"].as_str())
-            .collect();
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
 
         for expected in [
             "foreplay/sop_graph_patch",
@@ -3091,12 +3147,28 @@ mod tests {
     #[test]
     fn rpc_mcp_persona_tools_update_and_report_the_same_session() {
         let mut session = HarnessSession::new(IrScene::new("Character authoring"));
-        let edited = rpc_call(&mut session, 201, "tools/call", json!({
-            "name": "persona_command", "arguments": {"command": {"SetFaceIdentity": {"identity": "Ellis"}}}
-        }));
-        assert_eq!(edited["result"]["structuredContent"]["persona"]["archetype"]["face_identity"], "Ellis");
-        let inspected = rpc_call(&mut session, 202, "tools/call", json!({"name": "persona_inspect"}));
-        assert_eq!(inspected["result"]["structuredContent"]["archetype"]["face_identity"], "Ellis");
+        let edited = rpc_call(
+            &mut session,
+            201,
+            "tools/call",
+            json!({
+                "name": "persona_command", "arguments": {"command": {"SetFaceIdentity": {"identity": "Ellis"}}}
+            }),
+        );
+        assert_eq!(
+            edited["result"]["structuredContent"]["persona"]["archetype"]["face_identity"],
+            "Ellis"
+        );
+        let inspected = rpc_call(
+            &mut session,
+            202,
+            "tools/call",
+            json!({"name": "persona_inspect"}),
+        );
+        assert_eq!(
+            inspected["result"]["structuredContent"]["archetype"]["face_identity"],
+            "Ellis"
+        );
     }
 
     #[test]
@@ -3153,9 +3225,18 @@ mod tests {
             json!({"name": "super_persona_show", "arguments": {"path": path}}),
         );
         assert_eq!(shown["result"]["structuredContent"]["success"], true);
-        assert_eq!(shown["result"]["structuredContent"]["program"]["revision"], 0);
-        assert_eq!(shown["result"]["structuredContent"]["program"]["title"], "Harness authoring");
-        assert_eq!(shown["result"]["structuredContent"]["program"]["history_len"], 0);
+        assert_eq!(
+            shown["result"]["structuredContent"]["program"]["revision"],
+            0
+        );
+        assert_eq!(
+            shown["result"]["structuredContent"]["program"]["title"],
+            "Harness authoring"
+        );
+        assert_eq!(
+            shown["result"]["structuredContent"]["program"]["history_len"],
+            0
+        );
 
         // Direct JSON-RPC accepts the foreplay/ prefix.
         let direct_show = rpc_call(
@@ -3231,9 +3312,17 @@ mod tests {
                 .contains("stale revision: expected 0, actual 1"),
             "unexpected stale response: {stale_title}"
         );
-        let after_stale = rpc_call(&mut session, 306, "super_persona_show", json!({"path": path}));
+        let after_stale = rpc_call(
+            &mut session,
+            306,
+            "super_persona_show",
+            json!({"path": path}),
+        );
         assert_eq!(after_stale["result"]["program"]["revision"], 1);
-        assert_eq!(after_stale["result"]["program"]["title"], "Harness authoring");
+        assert_eq!(
+            after_stale["result"]["program"]["title"],
+            "Harness authoring"
+        );
 
         // Undo restores the state before the most recent revision: undoing
         // the body-control revision removes the override and creates rev 2.
@@ -3250,7 +3339,10 @@ mod tests {
             json!(["body_controls"])
         );
         assert_eq!(undo_body["result"]["program"]["title"], "Harness authoring");
-        assert_eq!(undo_body["result"]["program"]["body_control_override_count"], 0);
+        assert_eq!(
+            undo_body["result"]["program"]["body_control_override_count"],
+            0
+        );
         assert!(undo_body["result"]["program"]["body_controls"].is_null());
         assert_eq!(undo_body["result"]["program"]["history_len"], 2);
 
@@ -3274,9 +3366,18 @@ mod tests {
         );
         assert_eq!(undo_title["result"]["receipt"]["new_revision"], 4);
         assert_eq!(undo_title["result"]["receipt"]["actor"], "undo");
-        assert_eq!(undo_title["result"]["receipt"]["changed_components"], json!(["title"]));
-        assert_eq!(undo_title["result"]["program"]["title"], "Harness authoring");
-        assert_eq!(undo_title["result"]["program"]["body_control_override_count"], 0);
+        assert_eq!(
+            undo_title["result"]["receipt"]["changed_components"],
+            json!(["title"])
+        );
+        assert_eq!(
+            undo_title["result"]["program"]["title"],
+            "Harness authoring"
+        );
+        assert_eq!(
+            undo_title["result"]["program"]["body_control_override_count"],
+            0
+        );
         assert!(undo_title["result"]["program"]["body_controls"].is_null());
         assert_eq!(undo_title["result"]["program"]["history_len"], 4);
 
@@ -3322,7 +3423,10 @@ mod tests {
             "tools/call",
             json!({"name": "super_persona_show", "arguments": {"path": path}}),
         );
-        assert_eq!(reloaded_show["result"]["structuredContent"]["program"]["revision"], 4);
+        assert_eq!(
+            reloaded_show["result"]["structuredContent"]["program"]["revision"],
+            4
+        );
         assert_eq!(
             reloaded_show["result"]["structuredContent"]["program"]["history_len"],
             4
@@ -3346,7 +3450,10 @@ mod tests {
         );
         assert_eq!(controls["result"]["success"], true);
         assert_eq!(controls["result"]["receipt"]["new_revision"], 5);
-        assert_eq!(controls["result"]["program"]["body_control_override_count"], 2);
+        assert_eq!(
+            controls["result"]["program"]["body_control_override_count"],
+            2
+        );
         assert_eq!(
             controls["result"]["program"]["body_controls"]["values"]["build.body_fat"],
             0.3
@@ -3671,7 +3778,10 @@ mod tests {
         .expect("create character document");
         let mut macro_state = foreplay_persona::humanoit_macro::HumanoitMacroState::new();
         macro_state
-            .set(foreplay_persona::humanoit_macro::HumanoitMacroId::Frame, 40.0)
+            .set(
+                foreplay_persona::humanoit_macro::HumanoitMacroId::Frame,
+                40.0,
+            )
             .expect("set frame macro");
         let macro_json = serde_json::to_value(&macro_state).expect("serialize macro state");
 
@@ -3965,10 +4075,7 @@ mod tests {
         let pose = &pose["result"]["structuredContent"];
         assert_eq!(pose["success"], true);
         assert_eq!(pose["receipt"]["new_revision"], 2);
-        assert_eq!(
-            pose["program"]["character_document"]["face_pose"],
-            "blink"
-        );
+        assert_eq!(pose["program"]["character_document"]["face_pose"], "blink");
 
         let invalid_pose = rpc_call(
             &mut session,
@@ -3983,7 +4090,12 @@ mod tests {
                 .contains("invalid character face pose"),
             "unexpected invalid pose response: {invalid_pose}"
         );
-        let after_invalid = rpc_call(&mut session, 604, "super_persona_show", json!({"path": path}));
+        let after_invalid = rpc_call(
+            &mut session,
+            604,
+            "super_persona_show",
+            json!({"path": path}),
+        );
         assert_eq!(after_invalid["result"]["program"]["revision"], 2);
 
         let cleared_pose = rpc_call(
@@ -4008,8 +4120,8 @@ mod tests {
         );
         assert_eq!(rights["result"]["receipt"]["new_revision"], 4);
         assert_eq!(
-            rights["result"]["program"]["character_document"]["rights_ledger"]["entries"]
-                ["assets/hero.glb"]["asset_id"],
+            rights["result"]["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]
+                ["asset_id"],
             "assets/hero.glb"
         );
 
@@ -4038,7 +4150,9 @@ mod tests {
             json!({"path": path, "expected_revision": 4}),
         );
         assert_eq!(cleared_rights["result"]["receipt"]["new_revision"], 5);
-        assert!(cleared_rights["result"]["program"]["character_document"]["rights_ledger"].is_null());
+        assert!(
+            cleared_rights["result"]["program"]["character_document"]["rights_ledger"].is_null()
+        );
 
         let undo = rpc_call(
             &mut session,
@@ -4048,8 +4162,8 @@ mod tests {
         );
         assert_eq!(undo["result"]["receipt"]["new_revision"], 6);
         assert_eq!(
-            undo["result"]["program"]["character_document"]["rights_ledger"]["entries"]
-                ["assets/hero.glb"]["asset_id"],
+            undo["result"]["program"]["character_document"]["rights_ledger"]["entries"]["assets/hero.glb"]
+                ["asset_id"],
             "assets/hero.glb"
         );
         assert!(undo["result"]["program"]["character_document"]["face_pose"].is_null());
@@ -4092,7 +4206,9 @@ mod tests {
                 })
                 .collect()
         }
-        fn write_valid_groom(document_path: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        fn write_valid_groom(
+            document_path: &std::path::Path,
+        ) -> (std::path::PathBuf, std::path::PathBuf) {
             let document = super_persona::CharacterDocument::open(document_path)
                 .expect("open document for groom");
             let digest = decode_hex_digest(&document.source().sha256);
@@ -4110,8 +4226,8 @@ mod tests {
                 curves.extend_from_slice(&word.to_le_bytes());
             }
             for value in [
-                0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0,
-                0.0, 0.00003, 0.0, 0.0, 0.08, 0.00002,
+                0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
+                0.00003, 0.0, 0.0, 0.08, 0.00002,
             ] {
                 curves.extend_from_slice(&value.to_le_bytes());
             }
@@ -4200,8 +4316,7 @@ mod tests {
         assert_eq!(set["success"], true);
         assert_eq!(set["receipt"]["new_revision"], 2);
         assert_eq!(
-            set["program"]["character_document"]["authored_groom"]["binding"]
-                ["relative_path"],
+            set["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
             "Hair.pgbind"
         );
         assert_eq!(
@@ -4246,8 +4361,7 @@ mod tests {
         );
         assert_eq!(undo["result"]["receipt"]["new_revision"], 4);
         assert_eq!(
-            undo["result"]["program"]["character_document"]["authored_groom"]["binding"]
-                ["relative_path"],
+            undo["result"]["program"]["character_document"]["authored_groom"]["binding"]["relative_path"],
             "Hair.pgbind"
         );
 
@@ -4283,9 +4397,8 @@ mod tests {
         fn garment_glb() -> Vec<u8> {
             let positions: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
             let joints: Vec<u16> = vec![0; 12];
-            let weights: Vec<f32> = vec![
-                1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-            ];
+            let weights: Vec<f32> =
+                vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
             let indices: Vec<u16> = vec![0, 1, 2];
             let mut bin = Vec::new();
             for value in &positions {
@@ -4498,9 +4611,7 @@ mod tests {
         let reloaded = super_persona::SuperPersonaProgram::open(&project_dir).expect("reload");
         assert_eq!(reloaded.revision(), 4);
         assert_eq!(reloaded.history().len(), 4);
-        let reloaded_document = reloaded
-            .character_document()
-            .expect("reloaded document");
+        let reloaded_document = reloaded.character_document().expect("reloaded document");
         assert_eq!(reloaded_document.garment_attachments().len(), 1);
         assert_eq!(
             reloaded_document
@@ -4862,7 +4973,10 @@ mod tests {
         assert!(sop1["error"].is_null(), "sop1 error: {sop1}");
         assert_eq!(sop1["result"]["success"], true);
         assert_eq!(sop1["result"]["node_count"], 2);
-        assert_eq!(sop1["result"]["merkle_hash_hex"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            sop1["result"]["merkle_hash_hex"].as_str().unwrap().len(),
+            64
+        );
         assert!(
             !sop1["result"]["inverse_undo_commands"]
                 .as_array()
@@ -4939,12 +5053,7 @@ mod tests {
         assert_eq!(wr["success"], true);
         assert!(wr["egraph_unions"].as_u64().unwrap() > 0);
         assert_eq!(wr["wgsl_validation"]["valid"], true);
-        assert!(
-            wr["wgsl_preview"]
-                .as_str()
-                .unwrap()
-                .contains("cs_wrangle")
-        );
+        assert!(wr["wgsl_preview"].as_str().unwrap().contains("cs_wrangle"));
         assert_eq!(wr["param_diff"][0]["key"], "boost");
         assert!((wr["param_diff"][0]["delta"].as_f64().unwrap() - 0.8).abs() < 1e-5);
         assert!(wr["geo_diff"]["p_max_delta"].as_f64().unwrap() > 1.0);
@@ -4974,7 +5083,10 @@ mod tests {
                     "row_end": 16
                 }),
             );
-            assert_eq!(sheet["result"]["success"], true, "domain {domain} failed: {sheet}");
+            assert_eq!(
+                sheet["result"]["success"], true,
+                "domain {domain} failed: {sheet}"
+            );
             if domain == "Point" {
                 let cols = sheet["result"]["spreadsheet"]["column_names"]
                     .as_array()
@@ -5141,7 +5253,10 @@ fn cs_custom_cop(@builtin(global_invocation_id) gid: vec3<u32>) {
         assert!(cop_res["error"].is_null(), "cop_res error: {cop_res}");
         assert_eq!(cop_res["result"]["success"], true);
         assert_eq!(cop_res["result"]["output_kind"], "Rgba");
-        assert_eq!(cop_res["result"]["merkle_hash_hex"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            cop_res["result"]["merkle_hash_hex"].as_str().unwrap().len(),
+            64
+        );
         assert!(cop_res["result"]["cop_cache_entries"].as_u64().unwrap() >= 5);
 
         // Second evaluation of same graph hits Merkle cache (hit_ratio == 1.0)
@@ -5259,7 +5374,10 @@ fn cs_custom_cop(@builtin(global_invocation_id) gid: vec3<u32>) {
         assert!(inst_res["error"].is_null(), "inst_res error: {inst_res}");
         assert_eq!(inst_res["result"]["success"], true);
         let inst_node_id = inst_res["result"]["node_id"].clone();
-        let hash_1 = inst_res["result"]["merkle_hash_hex"].as_str().unwrap().to_string();
+        let hash_1 = inst_res["result"]["merkle_hash_hex"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(inst_res["result"]["cooked_points"].as_u64().unwrap() > 10);
 
         // 2. foreplay/fhda_tune (resolves asset automatically from target_scene_node!)
@@ -5274,8 +5392,14 @@ fn cs_custom_cop(@builtin(global_invocation_id) gid: vec3<u32>) {
         );
         assert!(tune_res["error"].is_null(), "tune_res error: {tune_res}");
         assert_eq!(tune_res["result"]["success"], true);
-        let hash_2 = tune_res["result"]["merkle_hash_hex"].as_str().unwrap().to_string();
-        assert_ne!(hash_1, hash_2, "tuning radius_m must produce new cooked MerkleHash");
+        let hash_2 = tune_res["result"]["merkle_hash_hex"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(
+            hash_1, hash_2,
+            "tuning radius_m must produce new cooked MerkleHash"
+        );
 
         // 3. foreplay/fhda_invert_from_target (Mode B: TopScheduler wedge)
         let wedge_res = rpc_call(
@@ -5469,7 +5593,10 @@ fn cs_custom_cop(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pt = &pt_res["result"]["structuredContent"];
         assert_eq!(pt["success"], true);
         assert_eq!(pt["commands_executed"], 6);
-        assert_eq!(pt["resolved_causal_targets"][0]["card_id"], "DryPineNeedles");
+        assert_eq!(
+            pt["resolved_causal_targets"][0]["card_id"],
+            "DryPineNeedles"
+        );
         assert_ne!(
             pt["world_field_digest_before"],
             pt["world_field_digest_after"]

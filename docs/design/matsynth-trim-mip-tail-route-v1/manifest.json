@@ -154,7 +154,7 @@
       "nonblack_pixels": 467497,
       "rgba8_bytes": 2097152,
       "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
-      "total_frame_ms": 2360.8014590000002,
+      "total_frame_ms": 2601.663541,
       "used_hardware_gpu": true,
       "width": 1024
     },
@@ -174,7 +174,7 @@
       "nonblack_pixels": 467497,
       "rgba8_bytes": 2097152,
       "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
-      "total_frame_ms": 462.656083,
+      "total_frame_ms": 303.716625,
       "used_hardware_gpu": true,
       "width": 1024
     },
@@ -194,7 +194,7 @@
       "nonblack_pixels": 467497,
       "rgba8_bytes": 2097152,
       "rgba8_sha256": "141991d4b003351ee81deca9987e5020b63ce4b03f9d75e8a5cec11e04cb8673",
-      "total_frame_ms": 300.837417,
+      "total_frame_ms": 453.419625,
       "used_hardware_gpu": true,
       "width": 1024
     }
@@ -218,6 +218,15 @@
       "texture_reuses": 0,
       "textures_created": 0
     },
+    "first_frame_delta": {
+      "bind_group_reuses": 0,
+      "bind_groups_created": 12,
+      "buffer_bytes_allocated": 149921344,
+      "buffer_reuses": 0,
+      "buffers_created": 35,
+      "texture_reuses": 0,
+      "textures_created": 9
+    },
     "steady_state_deltas": [
       {
         "bind_group_reuses": 12,
@@ -238,7 +247,7 @@
         "textures_created": 0
       }
     ],
-    "steady_state_zero_texture_and_bind_group_uploads": true
+    "steady_state_zero_pooled_allocations": true
   },
   "kind": "reusable_loader_material_set_one_unified_renderer_frame",
   "limitations": [
@@ -624,6 +633,21 @@
     "width_minification": 3.0
   },
   "route": {
+    "arc_identity_after_frames": {
+      "arc_strong_count_after_frames": {
+        "max": 4,
+        "min": 4
+      },
+      "arc_strong_count_before_render": {
+        "max": 3,
+        "min": 3
+      },
+      "imported_material_allocations_counted_by_pool_metrics": false,
+      "note": "GpuAllocMetrics instruments the renderer's pooled textures/buffers/bind groups. The imported-material bind group and its textures are created via device.create_* inside ImportedMaterialLayout::material and are not counted by it. Material-cache reuse therefore rests on the stable Arc identity plus the pointer-keyed ImportedMaterialCache; the pooled metrics show the renderer itself reaches steady state on frame 2.",
+      "regions_checked": 12,
+      "renderer_cache_key": "Arc::as_ptr(&ImportedPbrTextures) as usize; ImportedMaterialCache::prepare only calls ImportedMaterialLayout::material (the upload) when the key is missing",
+      "set_vs_draw_list_arc_ptr_eq": true
+    },
     "loader_api": "TrimMipTailMaterialSet::load(&manifest_path, Some(&spec))",
     "loader_holds": "Arc<ImportedPbrTextures> per region (four maps, full with_mip_levels chain)",
     "loader_module": "foreplay_player::trim_mip_tail_materials",

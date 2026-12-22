@@ -50,7 +50,9 @@ pub fn check_skate_hybrid_revert_decay_and_uber_flow_bounds(
     for count in 0..=16u32 {
         let d = RevertWindow::window_duration(base, count);
         if !d.is_finite() || d < 0.0 {
-            return Err(format!("RevertWindow::window_duration non-finite or < 0: {d}"));
+            return Err(format!(
+                "RevertWindow::window_duration non-finite or < 0: {d}"
+            ));
         }
         if d > prev_dur + 1e-6 {
             return Err(format!(
@@ -100,8 +102,11 @@ pub fn check_skate_hybrid_revert_decay_and_uber_flow_bounds(
             "balance_drift_scale not monotonic: {scale} -> {next_scale}"
         ));
     }
-    if (balance_drift_scale(SkateHybridMode::PureSim.balance_repeat_alpha(), repeat_count, exponent)
-        - 1.0)
+    if (balance_drift_scale(
+        SkateHybridMode::PureSim.balance_repeat_alpha(),
+        repeat_count,
+        exponent,
+    ) - 1.0)
         .abs()
         > 1e-6
     {
@@ -320,8 +325,11 @@ pub fn check_totk_chemistry_weld_and_1800_tick_recall_exactness(
     }
 
     if retained_slice.len() >= 2 {
-        let expected_rev: Vec<RecallSample> =
-            retained_slice[..retained_slice.len() - 1].iter().copied().rev().collect();
+        let expected_rev: Vec<RecallSample> = retained_slice[..retained_slice.len() - 1]
+            .iter()
+            .copied()
+            .rev()
+            .collect();
         if rewound.len() != expected_rev.len() {
             return Err(format!(
                 "RecallHistoryRing rewound {} samples != expected {}",
@@ -376,7 +384,11 @@ pub fn check_totk_chemistry_weld_and_1800_tick_recall_exactness(
 
     // Register an unconnected island body that must NOT be counted in root's composite mass.
     let isolated_id = nid(999);
-    graph.register_body(WeldBodySpec::new(isolated_id, 42.0, Vec3::new(50.0, 0.0, 0.0)));
+    graph.register_body(WeldBodySpec::new(
+        isolated_id,
+        42.0,
+        Vec3::new(50.0, 0.0, 0.0),
+    ));
 
     for i in 0..(connected_ids.len() - 1) {
         let threshold = if i == 0 { 10.0 } else { 100.0 };
@@ -428,9 +440,9 @@ pub fn check_totk_chemistry_weld_and_1800_tick_recall_exactness(
         for &m in &comp {
             visited.insert(m);
         }
-        let sub_props = graph
-            .compute_composite_properties(id)
-            .ok_or_else(|| "sub-component compute_composite_properties returned None".to_string())?;
+        let sub_props = graph.compute_composite_properties(id).ok_or_else(|| {
+            "sub-component compute_composite_properties returned None".to_string()
+        })?;
         split_mass_sum += sub_props.total_mass;
         split_member_count += sub_props.member_count;
     }
@@ -454,7 +466,8 @@ pub fn verify_totk_chemistry_weld_and_1800_tick_recall_exactness_suite() -> Veri
             .map(|k| 1.5 + ((k * 5 + i) % 30) as f32 * 0.75)
             .collect();
         let impulse = if i % 2 == 0 { 25.0 } else { 5.0 };
-        if check_totk_chemistry_weld_and_1800_tick_recall_exactness(ticks, &masses, impulse).is_err()
+        if check_totk_chemistry_weld_and_1800_tick_recall_exactness(ticks, &masses, impulse)
+            .is_err()
         {
             invariants_held = false;
         }
@@ -589,18 +602,17 @@ pub fn check_soulslike_poise_dmc_airhang_and_mh_sharpness_bounce(
     let max_p = passive_poise.clamp(10.0, 200.0);
     let mult = hyperarmor_mult.clamp(1.0, 4.0);
     let dr = hyperarmor_dr.clamp(0.0, 0.9);
-    let mut poise = PoiseAndHyperarmor::new(max_p, 20, 2.0).with_hyperarmor(
-        Some((2, 12)),
-        mult,
-        dr,
-        15.0,
-    );
+    let mut poise =
+        PoiseAndHyperarmor::new(max_p, 20, 2.0).with_hyperarmor(Some((2, 12)), mult, dr, 15.0);
     if poise.effective_poise(5) < poise.effective_poise(0) {
         return Err("Hyperarmor window reduced effective_poise below passive poise".into());
     }
     let out = poise.receive_poise_damage(incoming_poise_dmg.clamp(0.0, 300.0), 5);
     if !poise.current.is_finite() || poise.current < 0.0 || poise.current > poise.passive_max {
-        return Err(format!("Poise current {} out of [0, passive_max]", poise.current));
+        return Err(format!(
+            "Poise current {} out of [0, passive_max]",
+            poise.current
+        ));
     }
     if out.stagger != PoiseStagger::None && out.stagger_ticks == 0 {
         return Err("Poise stagger emitted with 0 stagger_ticks".into());
@@ -757,7 +769,9 @@ pub fn check_sm64_quarter_steps_and_celeste_rollback_invariants(
     }
     let replayed_end = ctrl.capture_snapshot();
     if !replayed_end.bit_exact_eq(&expected_end) || replayed_end.state_hash() != expected_hash {
-        return Err("Rollback replay PlatformerSnapshot diverged from bit-exact ground truth".into());
+        return Err(
+            "Rollback replay PlatformerSnapshot diverged from bit-exact ground truth".into(),
+        );
     }
 
     Ok(())

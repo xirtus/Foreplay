@@ -55,7 +55,11 @@ fn source_tile(world: &IslandWorld) -> RoadTerrain {
 }
 
 pub(super) fn sample_source_tile(
-    world: &IslandWorld, width: u32, height: u32, origin: Vec2, pitch: f32,
+    world: &IslandWorld,
+    width: u32,
+    height: u32,
+    origin: Vec2,
+    pitch: f32,
 ) -> RoadTerrain {
     let mut heights_m = Vec::with_capacity((width * height) as usize);
     for z in 0..height {
@@ -177,7 +181,10 @@ pub(super) fn load_binding(path: &Path) -> Result<TerrainRecipeBinding, String> 
     TerrainRecipeBinding::from_node(node)
 }
 
-pub(super) fn overlay(base: IslandWorld, binding: &TerrainRecipeBinding) -> Result<IslandWorld, String> {
+pub(super) fn overlay(
+    base: IslandWorld,
+    binding: &TerrainRecipeBinding,
+) -> Result<IslandWorld, String> {
     let mut delta = heightfield(&binding.terrain)?;
     for (accepted, old) in delta.data.iter_mut().zip(&binding.source.heights_m) {
         *accepted -= old;
@@ -189,8 +196,14 @@ pub(super) fn load_world(path: &Path) -> Result<IslandWorld, String> {
     let base = IslandWorld::new(ISLAND_SEED);
     let binding = load_binding(path)?;
     let source = &binding.source;
-    if *source != sample_source_tile(&base, source.width, source.height,
-        Vec2::from_array(source.origin_xz_m), source.cell_size_m)
+    if *source
+        != sample_source_tile(
+            &base,
+            source.width,
+            source.height,
+            Vec2::from_array(source.origin_xz_m),
+            source.cell_size_m,
+        )
     {
         return Err("recipe source does not match surveyed native Fernbank terrain".into());
     }

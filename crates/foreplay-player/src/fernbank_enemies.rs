@@ -143,7 +143,11 @@ pub fn telegraph_style(
     counter_crit_window_ticks: u32,
     time_s: f64,
 ) -> EnemyTelegraphStyle {
-    let t = if time_s.is_finite() { time_s as f32 } else { 0.0 };
+    let t = if time_s.is_finite() {
+        time_s as f32
+    } else {
+        0.0
+    };
     if behavior == EnemyAiBehavior::Defeated {
         return EnemyTelegraphStyle {
             ring_color: Color32::from_rgb(255, 122, 69),
@@ -402,12 +406,8 @@ impl FernbankEnemyOverlay {
 
         for (clip_w, enemy, _mid) in draw_list {
             let style = telegraph_style(enemy.behavior, enemy.counter_crit_window_ticks, time_s);
-            let flash = self
-                .hit_flashes
-                .get(&enemy.id)
-                .copied()
-                .unwrap_or(0.0)
-                / HIT_FLASH_DURATION_S;
+            let flash =
+                self.hit_flashes.get(&enemy.id).copied().unwrap_or(0.0) / HIT_FLASH_DURATION_S;
             let dist_player = enemy.position.distance(player_pos);
 
             if !self.use_3d_meshes {
@@ -584,7 +584,10 @@ fn paint_enemy_silhouette(
         );
         // Wolf head & ears
         let head_r = (px_h * 0.22).clamp(3.5, 24.0);
-        let head_c = pos2(p_chest.screen.x + px_w * 0.34, p_head.screen.y + head_r * 0.35);
+        let head_c = pos2(
+            p_chest.screen.x + px_w * 0.34,
+            p_head.screen.y + head_r * 0.35,
+        );
         painter.circle(
             head_c,
             head_r,
@@ -604,7 +607,10 @@ fn paint_enemy_silhouette(
     // Humanoid warrior/stalker silhouette: legs, tapered torso, shoulders, head, and gear.
     let hip_offset = px_w * 0.22;
     let leg_stroke = Stroke::new((px_w * 0.18).clamp(2.0, 16.0), body_fill);
-    let leg_rim = Stroke::new((rim_width * 0.85).clamp(1.0, 2.2), with_alpha(rim_color, 185));
+    let leg_rim = Stroke::new(
+        (rim_width * 0.85).clamp(1.0, 2.2),
+        with_alpha(rim_color, 185),
+    );
     let left_foot = pos2(p_feet.screen.x - hip_offset * 1.25, p_feet.screen.y);
     let right_foot = pos2(p_feet.screen.x + hip_offset * 1.25, p_feet.screen.y);
     let left_hip = pos2(p_waist.screen.x - hip_offset, p_waist.screen.y);
@@ -633,7 +639,10 @@ fn paint_enemy_silhouette(
             // Heavy kite shield on left side (brightens when blocking).
             let shield_w = px_w * 0.52;
             let shield_h = px_h * 0.44;
-            let shield_center = pos2(p_left.screen.x - shield_w * 0.18, p_waist.screen.y - px_h * 0.12);
+            let shield_center = pos2(
+                p_left.screen.x - shield_w * 0.18,
+                p_waist.screen.y - px_h * 0.12,
+            );
             let shield_poly = vec![
                 shield_center + vec2(-shield_w * 0.5, -shield_h * 0.45),
                 shield_center + vec2(shield_w * 0.5, -shield_h * 0.45),
@@ -754,18 +763,25 @@ fn paint_enemy_nameplate(
     let bar_margin = 7.0 * scale;
     let bar_h = 6.5 * scale;
     let bar_rect = Rect::from_min_max(
-        pos2(pill_rect.left() + bar_margin, pill_rect.bottom() - bar_h - 5.5 * scale),
-        pos2(pill_rect.right() - bar_margin, pill_rect.bottom() - 5.5 * scale),
+        pos2(
+            pill_rect.left() + bar_margin,
+            pill_rect.bottom() - bar_h - 5.5 * scale,
+        ),
+        pos2(
+            pill_rect.right() - bar_margin,
+            pill_rect.bottom() - 5.5 * scale,
+        ),
     );
-    painter.rect_filled(bar_rect, 3.0 * scale, Color32::from_rgba_unmultiplied(12, 16, 20, 225));
+    painter.rect_filled(
+        bar_rect,
+        3.0 * scale,
+        Color32::from_rgba_unmultiplied(12, 16, 20, 225),
+    );
     let frac = enemy.health_fraction();
     if frac > 0.0 {
         let fill_rect = Rect::from_min_max(
             bar_rect.min,
-            pos2(
-                bar_rect.left() + bar_rect.width() * frac,
-                bar_rect.bottom(),
-            ),
+            pos2(bar_rect.left() + bar_rect.width() * frac, bar_rect.bottom()),
         );
         let fill_color = if enemy.behavior == EnemyAiBehavior::Staggered
             || enemy.counter_crit_window_ticks > 0
@@ -799,12 +815,7 @@ fn paint_enemy_nameplate(
     }
 }
 
-fn paint_defeat_dissolve(
-    painter: &egui::Painter,
-    clip: Mat4,
-    rect: Rect,
-    fade: &DefeatFade,
-) {
+fn paint_defeat_dissolve(painter: &egui::Painter, clip: Mat4, rect: Rect, fade: &DefeatFade) {
     let t = (fade.age_s / DEFEAT_DISSOLVE_DURATION_S).clamp(0.0, 1.0);
     let alpha = ((1.0 - t) * 220.0).clamp(0.0, 220.0) as u8;
     if alpha == 0 {
@@ -833,7 +844,10 @@ fn paint_defeat_dissolve(
     if all_ok {
         painter.add(Shape::closed_line(
             pts,
-            Stroke::new(2.4 * (1.0 - 0.5 * t), Color32::from_rgba_unmultiplied(255, 168, 88, alpha)),
+            Stroke::new(
+                2.4 * (1.0 - 0.5 * t),
+                Color32::from_rgba_unmultiplied(255, 168, 88, alpha),
+            ),
         ));
     }
 
@@ -877,7 +891,9 @@ fn paint_offscreen_chevron(
     let unit = dir / len;
     let margin_x = (rect.width() * 0.5 - 42.0).max(8.0);
     let margin_y = (rect.height() * 0.5 - 52.0).max(8.0);
-    let scale = (unit.x.abs() / margin_x).max(unit.y.abs() / margin_y).max(1e-4);
+    let scale = (unit.x.abs() / margin_x)
+        .max(unit.y.abs() / margin_y)
+        .max(1e-4);
     let tip = rect.center() + unit / scale;
     let perp = vec2(-unit.y, unit.x);
     let style = telegraph_style(enemy.behavior, enemy.counter_crit_window_ticks, time_s);
@@ -1014,7 +1030,11 @@ impl PlayerCombatPoseState {
     pub fn trigger_melee_slash(&mut self, combo_step: u8) {
         let step = combo_step.clamp(1, 3);
         let duration = if step == 3 { 0.42 } else { 0.32 };
-        self.active = Some((CombatPoseAction::MeleeSlash { combo_step: step }, 0.0, duration));
+        self.active = Some((
+            CombatPoseAction::MeleeSlash { combo_step: step },
+            0.0,
+            duration,
+        ));
     }
 
     /// Trigger or release the timed guard / parry stance (`E`).
@@ -1136,16 +1156,26 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
 
         // Directly ahead at 15 m should project near viewport center.
-        let ahead = project_world_point(clip, rect, Vec3::new(0.0, 2.0, -15.0), MAX_ENEMY_RENDER_DIST_M)
-            .expect("enemy 15m ahead must project");
+        let ahead = project_world_point(
+            clip,
+            rect,
+            Vec3::new(0.0, 2.0, -15.0),
+            MAX_ENEMY_RENDER_DIST_M,
+        )
+        .expect("enemy 15m ahead must project");
         assert!(ahead.in_viewport);
         assert!((ahead.screen.x - 640.0).abs() < 2.0);
         assert!((ahead.screen.y - 360.0).abs() < 2.0);
 
         // Behind camera must be culled.
         assert!(
-            project_world_point(clip, rect, Vec3::new(0.0, 2.0, 10.0), MAX_ENEMY_RENDER_DIST_M)
-                .is_none()
+            project_world_point(
+                clip,
+                rect,
+                Vec3::new(0.0, 2.0, 10.0),
+                MAX_ENEMY_RENDER_DIST_M
+            )
+            .is_none()
         );
 
         // Beyond max distance must be culled.
@@ -1161,8 +1191,13 @@ mod tests {
 
         // Non-finite world coordinates must never panic or project.
         assert!(
-            project_world_point(clip, rect, Vec3::new(f32::NAN, 0.0, -10.0), MAX_ENEMY_RENDER_DIST_M)
-                .is_none()
+            project_world_point(
+                clip,
+                rect,
+                Vec3::new(f32::NAN, 0.0, -10.0),
+                MAX_ENEMY_RENDER_DIST_M
+            )
+            .is_none()
         );
     }
 
@@ -1173,7 +1208,13 @@ mod tests {
         assert!(patrol.ring_color.r() > 200 && patrol.ring_color.g() > 150); // Amber
         assert!(patrol.urgent_callout.is_none());
 
-        let windup = telegraph_style(EnemyAiBehavior::Telegraphing { ticks_remaining: 20 }, 0, 1.0);
+        let windup = telegraph_style(
+            EnemyAiBehavior::Telegraphing {
+                ticks_remaining: 20,
+            },
+            0,
+            1.0,
+        );
         assert_eq!(windup.badge, "WINDUP");
         assert!(windup.ring_color.r() > 230 && windup.ring_color.g() < 90); // Crimson
         assert_eq!(windup.urgent_callout, Some("! PARRY [E]"));
@@ -1222,7 +1263,10 @@ mod tests {
         pose.step(0.08);
         let slash = pose.sample_impulse().expect("melee slash must be active");
         assert!(slash.lunge_m > 0.15, "slash should lunge forward");
-        assert!(slash.right_arm_swing_rad > 0.5, "slash should swing right arm");
+        assert!(
+            slash.right_arm_swing_rad > 0.5,
+            "slash should swing right arm"
+        );
         for _ in 0..40 {
             pose.step(0.02);
         }
@@ -1232,19 +1276,31 @@ mod tests {
         pose.trigger_parry_guard(true);
         pose.step(0.05);
         let guard = pose.sample_impulse().expect("parry guard must be active");
-        assert!(guard.left_arm_guard_rad > 0.6, "parry should raise left guard arm");
+        assert!(
+            guard.left_arm_guard_rad > 0.6,
+            "parry should raise left guard arm"
+        );
         pose.trigger_parry_guard(false);
         for _ in 0..80 {
             pose.step(0.02);
         }
-        assert!(pose.sample_impulse().is_none(), "released guard must decay to idle");
+        assert!(
+            pose.sample_impulse().is_none(),
+            "released guard must decay to idle"
+        );
 
         // 3. Voyager recoil kicks back cleanly and decays rapidly.
         pose.trigger_voyager_recoil();
         pose.step(0.02);
         let recoil = pose.sample_impulse().expect("recoil must be active");
-        assert!(recoil.lunge_m < -0.02, "recoil should kick slightly backward");
-        assert!(recoil.pitch_lean_rad < -0.02, "recoil should pitch torso slightly back");
+        assert!(
+            recoil.lunge_m < -0.02,
+            "recoil should kick slightly backward"
+        );
+        assert!(
+            recoil.pitch_lean_rad < -0.02,
+            "recoil should pitch torso slightly back"
+        );
         for _ in 0..20 {
             pose.step(0.02);
         }
@@ -1266,7 +1322,9 @@ mod tests {
                 facing: Vec3::Z,
                 health: 80.0,
                 max_health: 80.0,
-                behavior: EnemyAiBehavior::Telegraphing { ticks_remaining: 15 },
+                behavior: EnemyAiBehavior::Telegraphing {
+                    ticks_remaining: 15,
+                },
                 blocking: false,
                 counter_crit_window_ticks: 0,
             },
@@ -1302,7 +1360,10 @@ mod tests {
         let mut out1 = ctx.run_ui(raw.clone(), |ui| {
             overlay.paint_enemies(ui, clip, eye, player_pos, 1.0, &enemies);
         });
-        assert!(!out1.shapes.is_empty(), "live enemies must emit painted shapes");
+        assert!(
+            !out1.shapes.is_empty(),
+            "live enemies must emit painted shapes"
+        );
         out1.textures_delta.clear();
 
         // Defeat enemy 1 and verify dissolving fade spawns cleanly.

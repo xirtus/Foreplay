@@ -30,7 +30,17 @@ macro_rules! define_security_id {
     ($name:ident, $doc:expr) => {
         #[doc = $doc]
         #[derive(
-            Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+            Clone,
+            Copy,
+            Debug,
+            Default,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            Serialize,
+            Deserialize,
         )]
         pub struct $name(pub u32);
 
@@ -44,7 +54,10 @@ macro_rules! define_security_id {
     };
 }
 
-define_security_id!(PrincipalId, "Unique security principal / player / NPC identifier.");
+define_security_id!(
+    PrincipalId,
+    "Unique security principal / player / NPC identifier."
+);
 define_security_id!(FactionId, "Interned faction identifier.");
 define_security_id!(PartyId, "Interned party / squad identifier.");
 define_security_id!(GuildId, "Interned guild / clan identifier.");
@@ -231,9 +244,7 @@ impl Not for PermissionAction {
 }
 
 /// Access-control scope used to configure [`PermissionSet`] masks.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum PermissionScope {
     Owner,
     Party,
@@ -685,10 +696,7 @@ pub enum SecurityEvent {
     },
 }
 
-fn resolve_entity(
-    index: &StableEntityIndex,
-    id: StableSimId,
-) -> Result<Entity, SecurityError> {
+fn resolve_entity(index: &StableEntityIndex, id: StableSimId) -> Result<Entity, SecurityError> {
     index.get(id).ok_or(SecurityError::UnknownEntity(id))
 }
 
@@ -788,13 +796,12 @@ pub fn step_security_system(
                 let res = (|| -> Result<(), SecurityError> {
                     let creds = get_credentials(&entity_index, &creds_query, actor)?;
                     let target_entity = resolve_entity(&entity_index, target)?;
-                    let perms =
-                        perm_query
-                            .get(target_entity)
-                            .map_err(|_| SecurityError::MissingComponent {
-                                entity: target,
-                                component: "PermissionSet".to_owned(),
-                            })?;
+                    let perms = perm_query.get(target_entity).map_err(|_| {
+                        SecurityError::MissingComponent {
+                            entity: target,
+                            component: "PermissionSet".to_owned(),
+                        }
+                    })?;
                     perms.authorize(creds, action)
                 })();
                 match res {
@@ -1107,12 +1114,14 @@ pub fn step_security_system(
                 })();
 
                 match res {
-                    Ok((difficulty, picks_remaining)) => events.push(SecurityEvent::LockpickStarted {
-                        lock,
-                        actor,
-                        difficulty,
-                        picks_remaining,
-                    }),
+                    Ok((difficulty, picks_remaining)) => {
+                        events.push(SecurityEvent::LockpickStarted {
+                            lock,
+                            actor,
+                            difficulty,
+                            picks_remaining,
+                        })
+                    }
                     Err(error) => events.push(SecurityEvent::CommandRejected { error }),
                 }
             }
@@ -1122,15 +1131,10 @@ pub fn step_security_system(
                 lock,
                 delta_deg,
             } => {
-                let res = with_active_minigame_mut(
-                    &entity_index,
-                    &mut lock_query,
-                    actor,
-                    lock,
-                    |mg| {
+                let res =
+                    with_active_minigame_mut(&entity_index, &mut lock_query, actor, lock, |mg| {
                         mg.rotate_pick(delta_deg);
-                    },
-                );
+                    });
                 if let Err(error) = res {
                     events.push(SecurityEvent::CommandRejected { error });
                 }
@@ -1141,15 +1145,10 @@ pub fn step_security_system(
                 lock,
                 angle_deg,
             } => {
-                let res = with_active_minigame_mut(
-                    &entity_index,
-                    &mut lock_query,
-                    actor,
-                    lock,
-                    |mg| {
+                let res =
+                    with_active_minigame_mut(&entity_index, &mut lock_query, actor, lock, |mg| {
                         mg.set_pick_angle(angle_deg);
-                    },
-                );
+                    });
                 if let Err(error) = res {
                     events.push(SecurityEvent::CommandRejected { error });
                 }
@@ -1309,12 +1308,13 @@ fn with_active_minigame_mut(
     f: impl FnOnce(&mut LockpickMinigame),
 ) -> Result<(), SecurityError> {
     let lock_entity = resolve_entity(entity_index, lock)?;
-    let (_, mut lock_state) = lock_query.get_mut(lock_entity).map_err(|_| {
-        SecurityError::MissingComponent {
-            entity: lock,
-            component: "LockState".to_owned(),
-        }
-    })?;
+    let (_, mut lock_state) =
+        lock_query
+            .get_mut(lock_entity)
+            .map_err(|_| SecurityError::MissingComponent {
+                entity: lock,
+                component: "LockState".to_owned(),
+            })?;
     if !lock_state.locked {
         return Err(SecurityError::AlreadyUnlocked);
     }
@@ -1548,7 +1548,8 @@ mod tests {
         let owner_ent = h.spawn(ActorCredentials::new(owner_p).with_party(PartyId(10)));
         let party_ent = h.spawn(ActorCredentials::new(party_p).with_party(PartyId(10)));
         let low_guild_ent = h.spawn(ActorCredentials::new(low_guild_p).with_guild(GuildId(20), 2));
-        let high_guild_ent = h.spawn(ActorCredentials::new(high_guild_p).with_guild(GuildId(20), 5));
+        let high_guild_ent =
+            h.spawn(ActorCredentials::new(high_guild_p).with_guild(GuildId(20), 5));
         let wl_ent = h.spawn(ActorCredentials::new(wl_p));
         let faction_ent = h.spawn(ActorCredentials::new(faction_p).with_faction(FactionId(30)));
         let stranger_ent = h.spawn(ActorCredentials::new(stranger_p));
@@ -1567,15 +1568,69 @@ mod tests {
         let chest = h.spawn(perms);
 
         // Direct authorization checks across all scopes.
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(owner_p), PermissionAction::ALL).is_ok());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(party_p).with_party(PartyId(10)), PermissionAction::OPEN).is_ok());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(party_p).with_party(PartyId(10)), PermissionAction::LOOT).is_err());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(low_guild_p).with_guild(GuildId(20), 2), PermissionAction::OPEN).is_err());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(high_guild_p).with_guild(GuildId(20), 5), PermissionAction::LOOT).is_ok());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(wl_p), PermissionAction::CRAFT).is_ok());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(faction_p).with_faction(FactionId(30)), PermissionAction::VIEW).is_ok());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(stranger_p), PermissionAction::VIEW).is_err());
-        assert!(h.get_perms(chest).authorize(&ActorCredentials::new(admin_p).with_admin(true), PermissionAction::DISMANTLE).is_ok());
+        assert!(
+            h.get_perms(chest)
+                .authorize(&ActorCredentials::new(owner_p), PermissionAction::ALL)
+                .is_ok()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(party_p).with_party(PartyId(10)),
+                    PermissionAction::OPEN
+                )
+                .is_ok()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(party_p).with_party(PartyId(10)),
+                    PermissionAction::LOOT
+                )
+                .is_err()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(low_guild_p).with_guild(GuildId(20), 2),
+                    PermissionAction::OPEN
+                )
+                .is_err()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(high_guild_p).with_guild(GuildId(20), 5),
+                    PermissionAction::LOOT
+                )
+                .is_ok()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(&ActorCredentials::new(wl_p), PermissionAction::CRAFT)
+                .is_ok()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(faction_p).with_faction(FactionId(30)),
+                    PermissionAction::VIEW
+                )
+                .is_ok()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(&ActorCredentials::new(stranger_p), PermissionAction::VIEW)
+                .is_err()
+        );
+        assert!(
+            h.get_perms(chest)
+                .authorize(
+                    &ActorCredentials::new(admin_p).with_admin(true),
+                    PermissionAction::DISMANTLE
+                )
+                .is_ok()
+        );
 
         // Non-admin cannot grant scope; owner can grant & revoke.
         h.push(SecurityCmd::GrantScope {
@@ -1604,8 +1659,14 @@ mod tests {
                 error: SecurityError::PermissionDenied { .. }
             }
         ));
-        assert!(matches!(events[1], SecurityEvent::PermissionsUpdated { .. }));
-        assert!(matches!(events[2], SecurityEvent::PermissionsUpdated { .. }));
+        assert!(matches!(
+            events[1],
+            SecurityEvent::PermissionsUpdated { .. }
+        ));
+        assert!(matches!(
+            events[2],
+            SecurityEvent::PermissionsUpdated { .. }
+        ));
 
         // Verify updated ACL via Authorize commands.
         h.push(SecurityCmd::Authorize {
@@ -1745,7 +1806,10 @@ mod tests {
         });
         h.step();
         let evs = h.drain_events();
-        assert!(evs.iter().any(|e| matches!(e, SecurityEvent::LockpickStarted { .. })));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, SecurityEvent::LockpickStarted { .. }))
+        );
         assert!(evs.iter().any(|e| matches!(
             e,
             SecurityEvent::CommandRejected {

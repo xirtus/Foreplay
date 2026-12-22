@@ -296,10 +296,26 @@ impl BallisticSolver {
         // 4. Resolve whichever occurs first.
         match (closest_obs, closest_tgt) {
             (Some((t_obs, obs_idx, hit_pt)), Some((t_tgt, _, _))) if t_obs <= t_tgt => {
-                self.resolve_obstacle(tick, proj, &obstacles[obs_idx], hit_pt, seg_dir, seg_len - t_obs, &mut events);
+                self.resolve_obstacle(
+                    tick,
+                    proj,
+                    &obstacles[obs_idx],
+                    hit_pt,
+                    seg_dir,
+                    seg_len - t_obs,
+                    &mut events,
+                );
             }
             (Some((t_obs, obs_idx, hit_pt)), None) => {
-                self.resolve_obstacle(tick, proj, &obstacles[obs_idx], hit_pt, seg_dir, seg_len - t_obs, &mut events);
+                self.resolve_obstacle(
+                    tick,
+                    proj,
+                    &obstacles[obs_idx],
+                    hit_pt,
+                    seg_dir,
+                    seg_len - t_obs,
+                    &mut events,
+                );
             }
             (_, Some((_, tgt_idx, hit_pt))) => {
                 let tgt = &mut targets[tgt_idx];

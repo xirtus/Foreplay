@@ -26,11 +26,11 @@ use foreplay_ir::{EditorCommand, IrScene};
 
 use crate::theme::{
     CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
-    CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, COLOR_ACCENT_BLUE,
-    COLOR_BORDER, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_WARN_YELLOW,
-    SEXOS_GLASS_CARD, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CANVAS,
-    STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL, STUDIO_OBSIDIAN_TEXT_MUTED,
-    STUDIO_OBSIDIAN_TEXT_NORMAL,
+    CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM,
+    COLOR_ACCENT_BLUE, COLOR_BORDER, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED,
+    COLOR_WARN_YELLOW, SEXOS_GLASS_CARD, STUDIO_OBSIDIAN_ACCENT, STUDIO_OBSIDIAN_BORDER,
+    STUDIO_OBSIDIAN_CANVAS, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL,
+    STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
 
 /// Hard progressive-disclosure cap on primary liquid-glass toolshelf pills.
@@ -274,7 +274,10 @@ impl CanvasDockState {
 
     /// Places the currently selected `GeneratedAsset` card (or creates and places a new generated prop card)
     /// into `scene` via an atomic, 1-click-undoable `CanvasTransaction`.
-    pub fn place_prop_in_scene(&mut self, scene: &mut IrScene) -> Result<CanvasCardId, CanvasError> {
+    pub fn place_prop_in_scene(
+        &mut self,
+        scene: &mut IrScene,
+    ) -> Result<CanvasCardId, CanvasError> {
         let board_id = self.workspace.active_board_id;
         let selected_generated = self.selected_card.and_then(|raw_id| {
             let cid = CanvasCardId(raw_id);
@@ -672,10 +675,7 @@ fn draw_toolshelf_header(ui: &mut Ui, state: &mut CanvasDockState, scene: &mut I
                 state.zoom = 1.0;
                 state.pan = [0.0, 0.0];
             }
-            ui.colored_label(
-                COLOR_TEXT_MUTED,
-                format!("Zoom {:.0}%", state.zoom * 100.0),
-            );
+            ui.colored_label(COLOR_TEXT_MUTED, format!("Zoom {:.0}%", state.zoom * 100.0));
         });
     });
 
@@ -881,7 +881,8 @@ fn draw_node_graph_canvas(ui: &mut Ui, state: &mut CanvasDockState) {
 
         // Header bar with semantic chroma accent stripe
         let header_h = 26.0 * zoom;
-        let header_rect = Rect::from_min_size(card_rect.min, Vec2::new(card_rect.width(), header_h));
+        let header_rect =
+            Rect::from_min_size(card_rect.min, Vec2::new(card_rect.width(), header_h));
         painter.rect_filled(
             header_rect,
             CornerRadius {
@@ -924,10 +925,7 @@ fn draw_node_graph_canvas(ui: &mut Ui, state: &mut CanvasDockState) {
         );
 
         painter.text(
-            Pos2::new(
-                card_rect.min.x + 10.0 * zoom,
-                card_rect.max.y - 16.0 * zoom,
-            ),
+            Pos2::new(card_rect.min.x + 10.0 * zoom, card_rect.max.y - 16.0 * zoom),
             Align2::LEFT_TOP,
             format!("Card #{} · rev {}", card.id.0, card.provenance.revision),
             FontId::proportional((9.5 * zoom).clamp(7.5, 13.0)),
@@ -1172,8 +1170,14 @@ fn draw_arbor_card_inspector_fields(ui: &mut Ui, kind: &CanvasCardKind) {
             parameters,
         } => {
             ui.add_space(4.0);
-            ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, format!("Species: {species_id} (seed {seed})"));
-            ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, format!("Genome URI: {genome_uri}"));
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Species: {species_id} (seed {seed})"),
+            );
+            ui.colored_label(
+                STUDIO_OBSIDIAN_TEXT_MUTED,
+                format!("Genome URI: {genome_uri}"),
+            );
             ui.colored_label(
                 STUDIO_OBSIDIAN_TEXT_MUTED,
                 format!(
@@ -1260,9 +1264,7 @@ fn draw_arbor_card_inspector_fields(ui: &mut Ui, kind: &CanvasCardKind) {
             );
             ui.colored_label(
                 STUDIO_OBSIDIAN_TEXT_MUTED,
-                format!(
-                    "Moisture: {climate_moisture:.2} | Fire Rate: {fire_disturbance_rate:.3}"
-                ),
+                format!("Moisture: {climate_moisture:.2} | Fire Rate: {fire_disturbance_rate:.3}"),
             );
             if let Some(nid) = target_stand_node {
                 ui.colored_label(
@@ -1342,10 +1344,20 @@ fn card_kind_summary(kind: &CanvasCardKind) -> String {
             width,
             height,
             ..
-        } => format!("{}x{} · {}", width, height, truncate_summary(asset_path, 22)),
+        } => format!(
+            "{}x{} · {}",
+            width,
+            height,
+            truncate_summary(asset_path, 22)
+        ),
         CanvasCardKind::ViewportCapture {
             pass, resolution, ..
-        } => format!("{} pass · {}x{}", pass.as_str(), resolution[0], resolution[1]),
+        } => format!(
+            "{} pass · {}x{}",
+            pass.as_str(),
+            resolution[0],
+            resolution[1]
+        ),
         CanvasCardKind::SpatialAnnotation {
             label,
             mask_radius_m,
@@ -1356,7 +1368,12 @@ fn card_kind_summary(kind: &CanvasCardKind) -> String {
             placed_node_id,
             ..
         } => match placed_node_id {
-            Some(nid) => format!("{} · IrNode({}:{})", asset_kind.as_str(), nid.index, nid.generation),
+            Some(nid) => format!(
+                "{} · IrNode({}:{})",
+                asset_kind.as_str(),
+                nid.index,
+                nid.generation
+            ),
             None => format!("{} · unplaced", asset_kind.as_str()),
         },
         CanvasCardKind::PcgRule {
@@ -1625,7 +1642,10 @@ mod tests {
                     None,
                 )
                 .expect("plan arbor card");
-            state.workspace.commit_transaction(tx, None).expect("commit arbor card");
+            state
+                .workspace
+                .commit_transaction(tx, None)
+                .expect("commit arbor card");
         }
         state.selected_card = Some(101);
 

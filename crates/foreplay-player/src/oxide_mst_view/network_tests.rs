@@ -758,9 +758,14 @@ fn exercise_cavern_traversal(
 }
 
 fn lan_checkpoint_dir(scenario: &str) -> (PathBuf, PathBuf) {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let directory = std::env::temp_dir()
-        .join(format!("oxide-lan-{scenario}-{}-{stamp}", std::process::id()));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "oxide-lan-{scenario}-{}-{stamp}",
+        std::process::id()
+    ));
     std::fs::create_dir(&directory).unwrap();
     let save = directory.join("island.json");
     (directory, save)
@@ -786,44 +791,101 @@ fn exercise_waterfall(
     view.sim.cam_yaw = east;
     view.sim.cam_pitch = 0.0;
     for _ in 0..12 {
-        step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut observer,
+            &collider,
+        );
     }
     let launch = view.sim.player_pos;
     input.jetpack_just = true;
     input.space_held = true;
     for _ in 0..240 {
-        step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut observer,
+            &collider,
+        );
         if view.sim.player_pos.y >= launch.y + 9.0 {
             break;
         }
     }
     assert_eq!(view.sim.avatar_mode(), AvatarMode::Jetpack);
-    assert!(view.sim.player_pos.y >= launch.y + 9.0, "jetpack clears the falls");
+    assert!(
+        view.sim.player_pos.y >= launch.y + 9.0,
+        "jetpack clears the falls"
+    );
     input.space_held = false;
     input.jetpack_just = true;
-    step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+    step_both(
+        host,
+        &mut view.sim,
+        second,
+        &mut input,
+        &mut observer,
+        &collider,
+    );
     assert_eq!(view.sim.avatar_mode(), AvatarMode::Air);
     input.wingsuit_just = true;
     for _ in 0..24 {
-        step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut observer,
+            &collider,
+        );
         if second.remote_players()[0].pose.wingsuit {
             break;
         }
     }
     assert_eq!(view.sim.avatar_mode(), AvatarMode::Wingsuit);
-    assert!(second.remote_players()[0].pose.wingsuit, "observer receives deployment");
+    assert!(
+        second.remote_players()[0].pose.wingsuit,
+        "observer receives deployment"
+    );
     let rider = view.sim.player_pos;
-    view.sim.capture_camera = Some((rider + Vec3::new(-5.8, 3.0, 2.2), rider + Vec3::new(5.0, -2.0, -0.6), 65.0));
-    captures(view, device, queue, target, "oxide_lan_ranger_waterfall_glide.png");
+    view.sim.capture_camera = Some((
+        rider + Vec3::new(-5.8, 3.0, 2.2),
+        rider + Vec3::new(5.0, -2.0, -0.6),
+        65.0,
+    ));
+    captures(
+        view,
+        device,
+        queue,
+        target,
+        "oxide_lan_ranger_waterfall_glide.png",
+    );
     second.capture_camera = Some((water::FALL_CAPTURE.0, rider + Vec3::Y * 0.4, 66.0));
     std::mem::swap(&mut view.sim, second);
-    captures(view, device, queue, target, "oxide_lan_forester_waterfall_glide.png");
+    captures(
+        view,
+        device,
+        queue,
+        target,
+        "oxide_lan_forester_waterfall_glide.png",
+    );
     std::mem::swap(&mut view.sim, second);
     view.sim.capture_camera = None;
     second.capture_camera = None;
 
     for _ in 0..540 {
-        step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut observer,
+            &collider,
+        );
         if view.sim.swimming && second.remote_players()[0].pose.swimming {
             break;
         }
@@ -840,14 +902,29 @@ fn exercise_waterfall(
     view.sim.cam_yaw = std::f32::consts::FRAC_PI_2;
     input.w = true;
     for _ in 0..720 {
-        step_both(host, &mut view.sim, second, &mut input, &mut observer, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut observer,
+            &collider,
+        );
         if view.sim.grounded && !view.sim.swimming && !second.remote_players()[0].pose.swimming {
             break;
         }
     }
-    assert!(view.sim.grounded && !view.sim.swimming, "avatar returns to shore");
-    assert!(!second.remote_players()[0].pose.swimming, "observer sees the exit");
-    eprintln!("Oxide coast: normal input climbed, deployed a wingsuit, entered the swim state, and returned to shore on both clients");
+    assert!(
+        view.sim.grounded && !view.sim.swimming,
+        "avatar returns to shore"
+    );
+    assert!(
+        !second.remote_players()[0].pose.swimming,
+        "observer sees the exit"
+    );
+    eprintln!(
+        "Oxide coast: normal input climbed, deployed a wingsuit, entered the swim state, and returned to shore on both clients"
+    );
 }
 
 #[test]
@@ -879,7 +956,9 @@ fn restart_and_verify(
     let buildings = view.sim.placed_structures.clone();
     let cooked_fish = view.sim.item_count("Cooked_Fish");
     let played = |sim: &OxideSim| {
-        let SurvivalPeer::Remote(client) = &sim.survival else { panic!("hosted traveler") };
+        let SurvivalPeer::Remote(client) = &sim.survival else {
+            panic!("hosted traveler")
+        };
         (client.self_id().unwrap(), client.profile(), sim.player_pos)
     };
     let ranger = played(&view.sim);
@@ -890,25 +969,47 @@ fn restart_and_verify(
     let loot = view.sim.item_count("Raw_Meat");
     let address = host.address().unwrap();
     let collider = Arc::clone(&view.colliders[&MstMapId::MstProIsland]);
-    assert!(network::Host::bind_saved(
-        "127.0.0.1:0".parse().unwrap(), &view.sim.nodes, Arc::clone(&collider), Some(save.clone())
-    ).is_err(), "a second host cannot overwrite a live checkpoint");
+    assert!(
+        network::Host::bind_saved(
+            "127.0.0.1:0".parse().unwrap(),
+            &view.sim.nodes,
+            Arc::clone(&collider),
+            Some(save.clone())
+        )
+        .is_err(),
+        "a second host cannot overwrite a live checkpoint"
+    );
     host.checkpoint().unwrap();
     drop(host);
-    let mut host = network::Host::bind_saved(
-        address, &view.sim.nodes, Arc::clone(&collider), Some(save)
-    ).expect("restart host from its checkpoint");
-    view.sim.connect_survival(network::Client::connect_as(address, "Ranger".into(), Some(ranger.1)).unwrap());
-    second.connect_survival(network::Client::connect_as(address, "Forester".into(), Some(forester.1)).unwrap());
+    let mut host =
+        network::Host::bind_saved(address, &view.sim.nodes, Arc::clone(&collider), Some(save))
+            .expect("restart host from its checkpoint");
+    view.sim.connect_survival(
+        network::Client::connect_as(address, "Ranger".into(), Some(ranger.1)).unwrap(),
+    );
+    second.connect_survival(
+        network::Client::connect_as(address, "Forester".into(), Some(forester.1)).unwrap(),
+    );
     view.sim.player_pos = ISLAND_POIS[1].pos;
     second.player_pos = ISLAND_POIS[1].pos;
     for _ in 0..200 {
-        step_clients(&mut host, &mut view.sim, second, &mut InputState::default(), &collider);
-        if hosted_has_giant(&view.sim) && hosted_has_giant(&second)
+        step_clients(
+            &mut host,
+            &mut view.sim,
+            second,
+            &mut InputState::default(),
+            &collider,
+        );
+        if hosted_has_giant(&view.sim)
+            && hosted_has_giant(&second)
             && view.sim.placed_structures == buildings
             && second.placed_structures == buildings
             && combat_snapshot(&view.sim).weapon.is_some()
-            && view.sim.remote_players().iter().any(|player| player.id == forester.0 && player.hunting_blade)
+            && view
+                .sim
+                .remote_players()
+                .iter()
+                .any(|player| player.id == forester.0 && player.hunting_blade)
         {
             break;
         }
@@ -918,22 +1019,44 @@ fn restart_and_verify(
     assert!(view.sim.player_pos.distance(ranger.2) < 1.0);
     assert!(second.player_pos.distance(forester.2) < 1.0);
     assert_eq!(view.sim.item_count("9mm_ammo"), ammo);
-    assert_eq!(combat_snapshot(&view.sim).weapon.unwrap().magazine, magazine);
+    assert_eq!(
+        combat_snapshot(&view.sim).weapon.unwrap().magazine,
+        magazine
+    );
     assert_eq!(view.sim.item_count("Raw_Meat"), loot);
     assert_eq!(view.sim.item_count("Cooked_Fish"), cooked_fish);
     assert_eq!(view.sim.placed_structures, buildings);
     assert_eq!(second.placed_structures, buildings);
     assert_eq!(second.item_count(systems::HUNTING_BLADE_ROW), 1);
-    assert_eq!((giant(&view.sim).id, giant(&second).id), (giant_id, giant_id));
+    assert_eq!(
+        (giant(&view.sim).id, giant(&second).id),
+        (giant_id, giant_id)
+    );
     assert_eq!((giant(&view.sim).hp, giant(&second).hp), (0.0, 0.0));
-    eprintln!("Both travelers resumed their IDs and positions after a host restart; Ranger kept {magazine} loaded and {ammo} in the bag, Forester kept the blade, giant {giant_id} stayed down");
-    let focus = giant(&view.sim).pos.lerp((view.sim.player_pos + second.player_pos) * 0.5, 0.7)
+    eprintln!(
+        "Both travelers resumed their IDs and positions after a host restart; Ranger kept {magazine} loaded and {ammo} in the bag, Forester kept the blade, giant {giant_id} stayed down"
+    );
+    let focus = giant(&view.sim)
+        .pos
+        .lerp((view.sim.player_pos + second.player_pos) * 0.5, 0.7)
         + Vec3::Y * 0.9;
     view.sim.capture_camera = Some((focus + Vec3::new(8.7, 2.8, -2.1), focus, 59.0));
     second.capture_camera = Some((focus + Vec3::new(-4.6, 2.1, 4.1), focus, 58.0));
-    captures(view, device, queue, target, "oxide_lan_ranger_reconnected.png");
+    captures(
+        view,
+        device,
+        queue,
+        target,
+        "oxide_lan_ranger_reconnected.png",
+    );
     std::mem::swap(&mut view.sim, second);
-    captures(view, device, queue, target, "oxide_lan_forester_reconnected.png");
+    captures(
+        view,
+        device,
+        queue,
+        target,
+        "oxide_lan_forester_reconnected.png",
+    );
     drop(host);
 }
 
@@ -956,18 +1079,29 @@ fn make_room_for_giant_reward(sim: &mut OxideSim) {
     let backpack = sim.last_bag.as_ref().expect("hosted backpack");
     for held in &backpack.placements {
         let mut other = backpack.clone();
-        other.placements.retain(|p| p.instance.uid != held.instance.uid);
+        other
+            .placements
+            .retain(|p| p.instance.uid != held.instance.uid);
         for rotated in [false, true] {
             for y in 0..backpack.height {
                 for x in 0..backpack.width {
                     let mut proposed = other.clone();
-                    if proposed.place_at(x, y, rotated, held.instance.clone(), registry).is_ok()
+                    if proposed
+                        .place_at(x, y, rotated, held.instance.clone(), registry)
+                        .is_ok()
                         && systems::SurvivalHost::pack_combat_reward(
-                            &proposed, CreatureArchetype::Khaimera, registry,
-                        ).is_some()
+                            &proposed,
+                            CreatureArchetype::Khaimera,
+                            registry,
+                        )
+                        .is_some()
                     {
-                        let layout = proposed.placements.iter()
-                            .map(|item| activity::BagCell(item.instance.uid, item.x, item.y, item.rotated))
+                        let layout = proposed
+                            .placements
+                            .iter()
+                            .map(|item| {
+                                activity::BagCell(item.instance.uid, item.x, item.y, item.rotated)
+                            })
                             .collect();
                         sim.arrange_backpack(layout);
                         return;
@@ -1002,7 +1136,10 @@ fn fight_shared_giant(
     move_to(second, &collider, Vec3::new(8.1, 7.3, -30.7));
     view.select_hotbar(HotbarTool::ALL.len() + weapons::OxideWeaponKind::Pistol.index());
     view.keyboard(KeyCode::KeyV, true, false);
-    assert!(view.sim.first_person, "V enters first person with the same equipment");
+    assert!(
+        view.sim.first_person,
+        "V enters first person with the same equipment"
+    );
     let map = &view.archive.maps[MstMapId::MstProIsland.json_key()];
     let (eye, _, _) = view.sim.camera_pose(map, &collider);
     assert!((eye.y - view.sim.player_pos.y - PLAYER_EYE_HEIGHT_M).abs() < 1e-4);
@@ -1083,7 +1220,12 @@ fn fight_shared_giant(
             .and_then(|p| p.weapon),
         Some(weapons::OxideWeaponKind::Pistol)
     );
-    assert!(view.sim.remote_players().iter().any(|p| p.id == forester && p.hunting_blade));
+    assert!(
+        view.sim
+            .remote_players()
+            .iter()
+            .any(|p| p.id == forester && p.hunting_blade)
+    );
     eprintln!(
         "Ranger and Forester both hit giant {giant_id}, with shared HP {:.0}/{:.0}",
         giant(&view.sim).hp,
@@ -1104,7 +1246,10 @@ fn fight_shared_giant(
 
     // Separate views of the same hosted state. Keep the entire encounter in view.
     view.keyboard(KeyCode::KeyV, true, false);
-    assert!(!view.sim.first_person, "V returns to third person without changing the shared fight");
+    assert!(
+        !view.sim.first_person,
+        "V returns to third person without changing the shared fight"
+    );
     let center = giant(&view.sim).pos;
     let focus = center.lerp((view.sim.player_pos + second.player_pos) * 0.5, 0.70) + Vec3::Y * 0.95;
     view.sim.capture_camera = Some((focus + Vec3::new(8.7, 2.8, -2.1), focus, 59.0));
@@ -1137,7 +1282,13 @@ fn fight_shared_giant(
         forester_focus,
         48.0,
     ));
-    captures(view, device, queue, target, "oxide_lan_forester_hunting_blade.png");
+    captures(
+        view,
+        device,
+        queue,
+        target,
+        "oxide_lan_forester_hunting_blade.png",
+    );
     view.sim.capture_camera = Some((focus + Vec3::new(-4.6, 2.1, 4.1), focus, 58.0));
     std::mem::swap(&mut view.sim, second);
 
@@ -1145,16 +1296,31 @@ fn fight_shared_giant(
     let capacity = weapons::OxideWeaponKind::Pistol.spec().mag_capacity;
     input.reload_just = true;
     for _ in 0..160 {
-        step_both(host, &mut view.sim, second, &mut input, &mut other_input, &collider);
-        if combat_snapshot(&view.sim).weapon.is_some_and(|value| value.magazine == capacity)
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut other_input,
+            &collider,
+        );
+        if combat_snapshot(&view.sim)
+            .weapon
+            .is_some_and(|value| value.magazine == capacity)
             && view.sim.item_count("9mm_ammo") == starting_ammo - 1
         {
             break;
         }
     }
-    assert_eq!(combat_snapshot(&view.sim).weapon.unwrap().magazine, capacity);
+    assert_eq!(
+        combat_snapshot(&view.sim).weapon.unwrap().magazine,
+        capacity
+    );
     assert_eq!(view.sim.item_count("9mm_ammo"), starting_ammo - 1);
-    eprintln!("Ranger reloaded one round from the bag ({starting_ammo} to {})", starting_ammo - 1);
+    eprintln!(
+        "Ranger reloaded one round from the bag ({starting_ammo} to {})",
+        starting_ammo - 1
+    );
 
     let mut death = None;
     for frame in 0..360 {
@@ -1200,12 +1366,26 @@ fn fight_shared_giant(
         if view.sim.item_count("Raw_Meat") == reserves.0 + 3 {
             break;
         }
-        step_both(host, &mut view.sim, second, &mut input, &mut other_input, &collider);
+        step_both(
+            host,
+            &mut view.sim,
+            second,
+            &mut input,
+            &mut other_input,
+            &collider,
+        );
     }
     if view.sim.item_count("Raw_Meat") == reserves.0 {
         make_room_for_giant_reward(&mut view.sim);
         for _ in 0..32 {
-            step_both(host, &mut view.sim, second, &mut input, &mut other_input, &collider);
+            step_both(
+                host,
+                &mut view.sim,
+                second,
+                &mut input,
+                &mut other_input,
+                &collider,
+            );
             if view.sim.item_count("Raw_Meat") == reserves.0 + 3 {
                 break;
             }

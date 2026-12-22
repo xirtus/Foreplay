@@ -89,14 +89,20 @@ pub fn compile_arbor_canvas_to_commands_in_scene(
                 let node_id = alloc_node_id();
                 let mut props = BTreeMap::new();
                 props.insert("canvas_card_id".into(), IrValue::I64(card.id.0 as i64));
-                props.insert("sam_mask_model".into(), IrValue::String(sam_mask_model.clone()));
+                props.insert(
+                    "sam_mask_model".into(),
+                    IrValue::String(sam_mask_model.clone()),
+                );
                 props.insert("depth_model".into(), IrValue::String(depth_model.clone()));
                 props.insert(
                     "extracted_species".into(),
                     IrValue::String(extracted_species.clone()),
                 );
                 props.insert("confidence".into(), IrValue::F64(f64::from(*confidence)));
-                props.insert("recipe_uri".into(), IrValue::ResourcePath(recipe_uri.clone()));
+                props.insert(
+                    "recipe_uri".into(),
+                    IrValue::ResourcePath(recipe_uri.clone()),
+                );
 
                 if let Some(src_id) = source_image_card.or_else(|| {
                     incoming_links.get(&card_id).and_then(|links| {
@@ -409,13 +415,19 @@ fn insert_genome_props(
         "genome_uri".into(),
         IrValue::ResourcePath(genome_uri.to_string()),
     );
-    props.insert("crown_shyness".into(), IrValue::F64(f64::from(crown_shyness)));
+    props.insert(
+        "crown_shyness".into(),
+        IrValue::F64(f64::from(crown_shyness)),
+    );
     props.insert(
         "apical_dominance".into(),
         IrValue::F64(f64::from(apical_dominance)),
     );
     props.insert("phototropism".into(), IrValue::F64(f64::from(phototropism)));
-    props.insert("max_age_years".into(), IrValue::F64(f64::from(max_age_years)));
+    props.insert(
+        "max_age_years".into(),
+        IrValue::F64(f64::from(max_age_years)),
+    );
     if !parameters.is_empty() {
         let map = parameters
             .iter()
@@ -493,9 +505,7 @@ pub struct SpatialRegionLease {
 /// Errors produced by spatial sector + subtree lease coordination.
 #[derive(Clone, PartialEq, Eq, Debug, Error)]
 pub enum ArborLeaseError {
-    #[error(
-        "spatial sector '{sector_id}' overlaps existing lease {lease_id} held by '{holder}'"
-    )]
+    #[error("spatial sector '{sector_id}' overlaps existing lease {lease_id} held by '{holder}'")]
     SpatialRegionConflict {
         sector_id: String,
         holder: String,
@@ -551,7 +561,9 @@ impl ArborSectorLeaseCoordinator {
             }
         }
 
-        let lease_id = self.subtree_leases.acquire_lease(agent_id, root_node, scene)?;
+        let lease_id = self
+            .subtree_leases
+            .acquire_lease(agent_id, root_node, scene)?;
         self.sector_leases.insert(
             lease_id,
             SpatialRegionLease {
@@ -650,7 +662,8 @@ impl ArborSectorLeaseCoordinator {
                 };
                 self.subtree_leases
                     .check_command_allowed(agent_id, &parent_probe, staged)?;
-                cmd.apply(staged).map_err(|e| CanvasError::IrFailed(e.to_string()))?;
+                cmd.apply(staged)
+                    .map_err(|e| CanvasError::IrFailed(e.to_string()))?;
                 Ok(())
             }
             other => {
@@ -840,8 +853,12 @@ pub fn build_photo_to_dna_recipe(
         1.0
     };
     let confidence = confidence_override.unwrap_or(if ann_set.is_empty() { 0.84 } else { 0.93 });
-    let recipe_uri = recipe_uri_override
-        .unwrap_or_else(|| format!("arbor://recipes/{}_{}.dna.json", species_guess, source_card_id.0));
+    let recipe_uri = recipe_uri_override.unwrap_or_else(|| {
+        format!(
+            "arbor://recipes/{}_{}.dna.json",
+            species_guess, source_card_id.0
+        )
+    });
 
     Ok(PhotoToDnaRecipe {
         recipe_id: format!("recipe_{}_{}", source_card_id.0, target_card_id.0),
@@ -963,7 +980,11 @@ mod tests {
     use super::*;
     use crate::foreplay_canvas::{CameraPose3D, SpatialPin3D, SpatialPinId, ViewportPassKind};
 
-    fn sample_arbor_board(board_id: CanvasBoardId, bounds_min: [f32; 3], bounds_max: [f32; 3]) -> CanvasBoard {
+    fn sample_arbor_board(
+        board_id: CanvasBoardId,
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+    ) -> CanvasBoard {
         let mut board = CanvasBoard::new(board_id, "PineSectorBoard", None);
         board.cards.insert(
             CanvasCardId(1),
@@ -1134,19 +1155,16 @@ mod tests {
             .expect("adjacent east sector lease must not conflict");
 
         // Overlapping sector for a third agent must fail with SpatialRegionConflict.
-        let conflict = coord.acquire_sector_lease(
-            "agent_gamma",
-            sector_east_root,
-            overlapping_bounds,
-            &scene,
-        );
+        let conflict =
+            coord.acquire_sector_lease("agent_gamma", sector_east_root, overlapping_bounds, &scene);
         assert!(matches!(
             conflict,
             Err(ArborLeaseError::SpatialRegionConflict { .. })
         ));
 
         // Agent alpha and beta concurrently populate disjoint sectors.
-        let board_west = sample_arbor_board(CanvasBoardId(10), [10.0, 0.0, 10.0], [90.0, 30.0, 90.0]);
+        let board_west =
+            sample_arbor_board(CanvasBoardId(10), [10.0, 0.0, 10.0], [90.0, 30.0, 90.0]);
         let board_east =
             sample_arbor_board(CanvasBoardId(11), [110.0, 0.0, 10.0], [190.0, 30.0, 90.0]);
 
@@ -1166,7 +1184,10 @@ mod tests {
             &out_of_bounds_board,
             &mut scene,
         );
-        assert!(matches!(err, Err(ArborLeaseError::SectorOutOfBounds { .. })));
+        assert!(matches!(
+            err,
+            Err(ArborLeaseError::SectorOutOfBounds { .. })
+        ));
 
         assert!(scene.nodes.len() > 3);
     }

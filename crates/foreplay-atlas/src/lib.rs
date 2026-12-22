@@ -106,7 +106,8 @@ impl AtlasGraph {
 
         // 2. Signal connection edges (from_node -> to_node)
         for conn in &scene.connections {
-            if scene.nodes.contains_key(&conn.from_node) && scene.nodes.contains_key(&conn.to_node) {
+            if scene.nodes.contains_key(&conn.from_node) && scene.nodes.contains_key(&conn.to_node)
+            {
                 adj_edges.push((conn.from_node, conn.to_node));
                 edges.push(SemanticEdge {
                     from: conn.from_node,
@@ -693,7 +694,9 @@ mod tests {
         assert!(edge_dataflow.is_some());
         assert!(edge_dataflow.unwrap().relation.contains("velocity"));
 
-        let edge_signal = edges.iter().find(|e| e.from == skater_id && e.to == camera_id);
+        let edge_signal = edges
+            .iter()
+            .find(|e| e.from == skater_id && e.to == camera_id);
         assert!(edge_signal.is_some());
         assert!(edge_signal.unwrap().relation.contains("trick_landed"));
     }
@@ -859,11 +862,17 @@ mod tests {
 
         // Agent C tries to acquire lease on ParkRoot (ancestor of both!) -> must fail with conflict
         let conflict_root = mgr.acquire_lease("agent_director", root_id, &scene);
-        assert!(matches!(conflict_root, Err(LeaseError::SubtreeConflict { .. })));
+        assert!(matches!(
+            conflict_root,
+            Err(LeaseError::SubtreeConflict { .. })
+        ));
 
         // Agent B tries to acquire lease on Deck (inside Agent A's lease!) -> must fail
         let conflict_deck = mgr.acquire_lease("agent_environment", skater_board, &scene);
-        assert!(matches!(conflict_deck, Err(LeaseError::SubtreeConflict { .. })));
+        assert!(matches!(
+            conflict_deck,
+            Err(LeaseError::SubtreeConflict { .. })
+        ));
 
         // Check command allowance: Agent A mutating skater_board
         let cmd_ok = EditorCommand::SetProperty {
@@ -872,7 +881,10 @@ mod tests {
             old_value: None,
             new_value: Some(foreplay_ir::IrValue::String("black".into())),
         };
-        assert!(mgr.check_command_allowed("agent_physics", &cmd_ok, &scene).is_ok());
+        assert!(
+            mgr.check_command_allowed("agent_physics", &cmd_ok, &scene)
+                .is_ok()
+        );
 
         // Agent A trying to mutate lamp post -> unauthorized!
         let cmd_bad = EditorCommand::SetProperty {
@@ -887,9 +899,12 @@ mod tests {
         ));
 
         // Release lease
-        mgr.release_lease("agent_physics", lease_a).expect("release lease");
+        mgr.release_lease("agent_physics", lease_a)
+            .expect("release lease");
         // Now agent_director can acquire skater_root
-        assert!(mgr.acquire_lease("agent_director", skater_root, &scene).is_ok());
+        assert!(
+            mgr.acquire_lease("agent_director", skater_root, &scene)
+                .is_ok()
+        );
     }
 }
-

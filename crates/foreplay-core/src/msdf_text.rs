@@ -192,7 +192,11 @@ impl MsdfSegment {
                 let b = lerp2(p0, p1, 2.0 / 3.0);
                 [
                     Self::Linear { p0, p1: a, color },
-                    Self::Linear { p0: a, p1: b, color },
+                    Self::Linear {
+                        p0: a,
+                        p1: b,
+                        color,
+                    },
                     Self::Linear { p0: b, p1, color },
                 ]
             }
@@ -224,7 +228,13 @@ impl MsdfSegment {
                     },
                 ]
             }
-            Self::Cubic { p0, p1, p2, p3, color } => {
+            Self::Cubic {
+                p0,
+                p1,
+                p2,
+                p3,
+                color,
+            } => {
                 let p_at = |t: f64| {
                     let pt = self.point(t);
                     Vec2::new(pt[0] as f32, pt[1] as f32)
@@ -235,20 +245,40 @@ impl MsdfSegment {
                     Self::Cubic {
                         p0,
                         p1: lerp2(p0, p1, 1.0 / 3.0),
-                        p2: lerp2(lerp2(p0, p1, 1.0 / 3.0), lerp2(p1, p2, 1.0 / 3.0), 1.0 / 3.0),
+                        p2: lerp2(
+                            lerp2(p0, p1, 1.0 / 3.0),
+                            lerp2(p1, p2, 1.0 / 3.0),
+                            1.0 / 3.0,
+                        ),
                         p3: m1,
                         color,
                     },
                     Self::Cubic {
                         p0: m1,
                         p1: lerp2(
-                            lerp2(lerp2(p0, p1, 1.0 / 3.0), lerp2(p1, p2, 1.0 / 3.0), 1.0 / 3.0),
-                            lerp2(lerp2(p1, p2, 1.0 / 3.0), lerp2(p2, p3, 1.0 / 3.0), 1.0 / 3.0),
+                            lerp2(
+                                lerp2(p0, p1, 1.0 / 3.0),
+                                lerp2(p1, p2, 1.0 / 3.0),
+                                1.0 / 3.0,
+                            ),
+                            lerp2(
+                                lerp2(p1, p2, 1.0 / 3.0),
+                                lerp2(p2, p3, 1.0 / 3.0),
+                                1.0 / 3.0,
+                            ),
                             0.5,
                         ),
                         p2: lerp2(
-                            lerp2(lerp2(p0, p1, 2.0 / 3.0), lerp2(p1, p2, 2.0 / 3.0), 2.0 / 3.0),
-                            lerp2(lerp2(p1, p2, 2.0 / 3.0), lerp2(p2, p3, 2.0 / 3.0), 2.0 / 3.0),
+                            lerp2(
+                                lerp2(p0, p1, 2.0 / 3.0),
+                                lerp2(p1, p2, 2.0 / 3.0),
+                                2.0 / 3.0,
+                            ),
+                            lerp2(
+                                lerp2(p1, p2, 2.0 / 3.0),
+                                lerp2(p2, p3, 2.0 / 3.0),
+                                2.0 / 3.0,
+                            ),
                             0.5,
                         ),
                         p3: m2,
@@ -256,7 +286,11 @@ impl MsdfSegment {
                     },
                     Self::Cubic {
                         p0: m2,
-                        p1: lerp2(lerp2(p1, p2, 2.0 / 3.0), lerp2(p2, p3, 2.0 / 3.0), 2.0 / 3.0),
+                        p1: lerp2(
+                            lerp2(p1, p2, 2.0 / 3.0),
+                            lerp2(p2, p3, 2.0 / 3.0),
+                            2.0 / 3.0,
+                        ),
                         p2: lerp2(p2, p3, 2.0 / 3.0),
                         p3,
                         color,
@@ -323,7 +357,10 @@ impl MsdfSegment {
                 let p2d = [p2.x as f64, p2.y as f64];
                 let qa = [p0d[0] - origin[0], p0d[1] - origin[1]];
                 let ab = [p1d[0] - p0d[0], p1d[1] - p0d[1]];
-                let br = [p2d[0] - 2.0 * p1d[0] + p0d[0], p2d[1] - 2.0 * p1d[1] + p0d[1]];
+                let br = [
+                    p2d[0] - 2.0 * p1d[0] + p0d[0],
+                    p2d[1] - 2.0 * p1d[1] + p0d[1],
+                ];
                 let a = dot2(br, br);
                 let b = 3.0 * dot2(ab, br);
                 let c = 2.0 * dot2(ab, ab) + dot2(qa, br);
@@ -614,10 +651,26 @@ impl MsdfShape {
         Self {
             contours: vec![MsdfContour {
                 segments: vec![
-                    MsdfSegment::Linear { p0: a, p1: b, color: MsdfColor::WHITE },
-                    MsdfSegment::Linear { p0: b, p1: c, color: MsdfColor::WHITE },
-                    MsdfSegment::Linear { p0: c, p1: d, color: MsdfColor::WHITE },
-                    MsdfSegment::Linear { p0: d, p1: a, color: MsdfColor::WHITE },
+                    MsdfSegment::Linear {
+                        p0: a,
+                        p1: b,
+                        color: MsdfColor::WHITE,
+                    },
+                    MsdfSegment::Linear {
+                        p0: b,
+                        p1: c,
+                        color: MsdfColor::WHITE,
+                    },
+                    MsdfSegment::Linear {
+                        p0: c,
+                        p1: d,
+                        color: MsdfColor::WHITE,
+                    },
+                    MsdfSegment::Linear {
+                        p0: d,
+                        p1: a,
+                        color: MsdfColor::WHITE,
+                    },
                 ],
             }],
         }
@@ -655,7 +708,8 @@ impl MsdfShape {
                 Command::QuadTo(c, pt) => {
                     let ctrl = Vec2::new(c.x, c.y);
                     let next = Vec2::new(pt.x, pt.y);
-                    if cursor.distance_squared(next) > 1e-8 || cursor.distance_squared(ctrl) > 1e-8 {
+                    if cursor.distance_squared(next) > 1e-8 || cursor.distance_squared(ctrl) > 1e-8
+                    {
                         cur_segs.push(MsdfSegment::Quadratic {
                             p0: cursor,
                             p1: ctrl,
@@ -869,12 +923,7 @@ pub fn median3(r: f32, g: f32, b: f32) -> f32 {
 /// Generates a 3-channel RGB MSDF bitmap for `shape` with padding margin `px_range`.
 ///
 /// Mirrors `msdfgen::generateMSDF` (`core/msdfgen.cpp`).
-pub fn generate_msdf(
-    shape: &MsdfShape,
-    width: u32,
-    height: u32,
-    px_range: f32,
-) -> MsdfBitmap {
+pub fn generate_msdf(shape: &MsdfShape, width: u32, height: u32, px_range: f32) -> MsdfBitmap {
     let mut colored = shape.clone();
     colored.normalize_winding();
     colored.edge_coloring_simple(3.0);
@@ -1437,7 +1486,9 @@ mod tests {
         );
         let ids: Vec<NodeId> = (2..6).map(|i| NodeId::new(i, 1).unwrap()).collect();
         for &id in &ids {
-            grid.add_child(ControlLayoutNode::new(id, ContainerKind::Control).with_min_size(80.0, 30.0));
+            grid.add_child(
+                ControlLayoutNode::new(id, ContainerKind::Control).with_min_size(80.0, 30.0),
+            );
         }
 
         let rects = solve_control_hierarchy(ControlRect::new(0.0, 0.0, 400.0, 300.0), &grid);

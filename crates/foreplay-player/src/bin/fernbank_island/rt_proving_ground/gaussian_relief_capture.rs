@@ -57,7 +57,9 @@ pub fn run_gaussian_relief_capture(dir: &Path) -> Result<(), String> {
     let effective_lobe_budget = requested_lobe_budget.min(MAX_GAUSSIAN_RELIEF_LOBES);
     let height_amplitude_m = env_f32(HEIGHT_AMPLITUDE_ENV)?.unwrap_or(HEIGHT_AMPLITUDE_M);
     if !height_amplitude_m.is_finite() || height_amplitude_m <= 0.0 {
-        return Err(format!("{HEIGHT_AMPLITUDE_ENV} must be finite and positive"));
+        return Err(format!(
+            "{HEIGHT_AMPLITUDE_ENV} must be finite and positive"
+        ));
     }
     let mut device = WgpuRenderDevice::new_or_fallback();
     let (gpu, queue) = device
@@ -388,8 +390,9 @@ fn measure_fit_diagnostics(
     }
     let dense_samples = f64::from(dense_grid * dense_grid);
     let gaussian_height_bounds_m = fit.height_bounds_m();
-    let gaussian_eval_env_amp_m =
-        tile.height_bounds_f0[0].abs().max(tile.height_bounds_f0[1].abs());
+    let gaussian_eval_env_amp_m = tile.height_bounds_f0[0]
+        .abs()
+        .max(tile.height_bounds_f0[1].abs());
     let holoprism_amplitude_m = tile.holoprism.amplitude_m;
     let gaussian_slope_bound_uv = (fit.maximum_slope() * f64::from(size_m)) as f32;
     let holoprism_lipschitz_slope_bound_uv = tile.holoprism.lipschitz_max_slope;

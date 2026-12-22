@@ -51,7 +51,9 @@ use foreplay_export::pck_archive::{
     ConfigVariant, GodotConfigFile, PackOverlayVfs, PckArchive, PckFormatVersion, PckPackOptions,
     PckPacker, sha256_digest,
 };
-use foreplay_ir::curves_noise::{Curve3D, FastNoiseLite, NoiseTextureGenerator, NoiseType, PathFollow3D};
+use foreplay_ir::curves_noise::{
+    Curve3D, FastNoiseLite, NoiseTextureGenerator, NoiseType, PathFollow3D,
+};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_net::godot_multiplayer::{
     MultiplayerError, PropertyQuantization, ReplicatedPropertyConfig, ReplicationMode, RpcConfig,
@@ -65,8 +67,8 @@ use foreplay_physics::{
 use foreplay_platform::input_map::InputServer;
 use foreplay_platform::xr_server::{
     DepthRange, FoveationLevel, FoveationProfile, SimulatedOpenXrInterface, TrackingOrigin,
-    XRHandTracker, XRServer, XrActionSet, XrActionSpec, XrActionType, XrActionValue, XrFinger,
-    XrHandSide, XrInteractionProfile, XRPose, XrTransform,
+    XRHandTracker, XRPose, XRServer, XrActionSet, XrActionSpec, XrActionType, XrActionValue,
+    XrFinger, XrHandSide, XrInteractionProfile, XrTransform,
 };
 use foreplay_render::PerspectiveCamera3D;
 use foreplay_render::clustered_decals::{
@@ -255,7 +257,10 @@ pub fn verify_godot_plus_csg_nav_crowd_rapier_pipeline() -> VerificationReceipt 
                     .iter()
                     .map(|(&k, t)| (k, t.poly_mesh.polygons.len()))
                     .collect();
-                eprintln!("[P1.2c] has_lower={has_lower} has_upper={has_upper} polys={} ys={ys:?} tiles={tile_counts:?}", tiled_nav.polygons.len());
+                eprintln!(
+                    "[P1.2c] has_lower={has_lower} has_upper={has_upper} polys={} ys={ys:?} tiles={tile_counts:?}",
+                    tiled_nav.polygons.len()
+                );
                 invariants_held = false;
             }
         }
@@ -288,7 +293,10 @@ pub fn verify_godot_plus_csg_nav_crowd_rapier_pipeline() -> VerificationReceipt 
                 }
                 pts
             } else {
-                eprintln!("[P1.2e] find_path returned None (polys={})", baked.nav_mesh.polygons.len());
+                eprintln!(
+                    "[P1.2e] find_path returned None (polys={})",
+                    baked.nav_mesh.polygons.len()
+                );
                 invariants_held = false;
                 Vec::new()
             }
@@ -376,7 +384,12 @@ pub fn verify_godot_plus_csg_nav_crowd_rapier_pipeline() -> VerificationReceipt 
             ..Default::default()
         },
     );
-    let csg_verts: Vec<Vec3> = level_mesh.positions.iter().copied().map(Vec3::from).collect();
+    let csg_verts: Vec<Vec3> = level_mesh
+        .positions
+        .iter()
+        .copied()
+        .map(Vec3::from)
+        .collect();
     let csg_tris: Vec<[u32; 3]> = level_mesh
         .indices
         .chunks_exact(3)
@@ -531,7 +544,8 @@ pub fn verify_godot_plus_csg_nav_crowd_rapier_pipeline() -> VerificationReceipt 
     }
 
     // Verify SeparationRay climbed CSG stairs onto terrace (y >= 1.15)
-    if !stair_walker.is_on_floor() || stair_walker.position.x < 1.8 || stair_walker.position.y < 1.1 {
+    if !stair_walker.is_on_floor() || stair_walker.position.x < 1.8 || stair_walker.position.y < 1.1
+    {
         eprintln!(
             "[P1.4a] stair_walker on_floor={} pos={:?}",
             stair_walker.is_on_floor(),
@@ -568,9 +582,14 @@ pub fn verify_godot_plus_csg_nav_crowd_rapier_pipeline() -> VerificationReceipt 
         || poses
             .iter()
             .any(|p| !p.position.is_finite() || !p.rotation.is_finite() || p.position.y < -0.2)
-        || telemetry.iter().any(|t| !t.anchor_separation.is_finite() || t.anchor_separation > 0.12)
+        || telemetry
+            .iter()
+            .any(|t| !t.anchor_separation.is_finite() || t.anchor_separation > 0.12)
     {
-        eprintln!("[P1.4d] ragdoll poses={} telemetry={telemetry:?}", poses.len());
+        eprintln!(
+            "[P1.4d] ragdoll poses={} telemetry={telemetry:?}",
+            poses.len()
+        );
         invariants_held = false;
     }
     // Verify SoftBody3D particles followed moving rod and remained finite
@@ -612,7 +631,12 @@ fn validate_wgsl_with_device(
         .map_err(|e| format!("[{label}] Naga parse failed: {}", e.emit_to_string(wgsl)))?;
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(&module)
-        .map_err(|e| format!("[{label}] Naga validation failed: {}", e.emit_to_string(wgsl)))?;
+        .map_err(|e| {
+            format!(
+                "[{label}] Naga validation failed: {}",
+                e.emit_to_string(wgsl)
+            )
+        })?;
 
     if let Some(dev) = device {
         let scope = dev.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -732,7 +756,12 @@ pub fn verify_godot_plus_noise_curve_lightmap_gdshader_hdr_pipeline() -> Verific
         triangles: lm_tris,
         lights: vec![
             LightmapLight::directional(Vec3::new(-0.3, -1.0, -0.2), [1.0, 0.96, 0.9], 2.5),
-            LightmapLight::point(Vec3::from_array(path_sample.position), 8.0, [0.4, 0.8, 1.0], 2.0),
+            LightmapLight::point(
+                Vec3::from_array(path_sample.position),
+                8.0,
+                [0.4, 0.8, 1.0],
+                2.0,
+            ),
         ],
         probe_volume: Some(probe_vol),
     };
@@ -859,13 +888,7 @@ void fog() {
 
     let lights = vec![
         ClusteredLight3D::directional([-0.4, -1.0, -0.3], [1.0, 0.96, 0.92], 2.2, true),
-        ClusteredLight3D::point(
-            path_sample.position,
-            [0.3, 0.75, 1.0],
-            3.5,
-            10.0,
-            false,
-        ),
+        ClusteredLight3D::point(path_sample.position, [0.3, 0.75, 1.0], 3.5, 10.0, false),
         ClusteredLight3D::spot(
             [-2.5, 4.0, 2.0],
             [0.4, -1.0, -0.3],
@@ -1058,8 +1081,10 @@ pub fn verify_godot_plus_resource_dag_mod_vfs_pck_config_pipeline() -> Verificat
     let dlc_leaf_fscn = dlc_leaf_scene.to_fscn_string().into_bytes();
 
     let root_manifest = br#"{"type":"Json","dependencies":["res://dag/left.json","res://dag/right.json"],"resident_bytes":128}"#.to_vec();
-    let left_manifest = br#"{"type":"Json","dependencies":["res://dag/leaf.fscn"],"resident_bytes":64}"#.to_vec();
-    let right_manifest = br#"{"type":"Json","dependencies":["res://dag/leaf.fscn"],"resident_bytes":64}"#.to_vec();
+    let left_manifest =
+        br#"{"type":"Json","dependencies":["res://dag/leaf.fscn"],"resident_bytes":64}"#.to_vec();
+    let right_manifest =
+        br#"{"type":"Json","dependencies":["res://dag/leaf.fscn"],"resident_bytes":64}"#.to_vec();
 
     let mut base_packer = PckPacker::new(PckPackOptions {
         format_version: PckFormatVersion::V3,
@@ -1129,7 +1154,9 @@ pub fn verify_godot_plus_resource_dag_mod_vfs_pck_config_pipeline() -> Verificat
         }
     }
     let mod_vfs = ModOverlayVfs::from_layers([mod_layer]).expect("mod vfs");
-    let source = Arc::new(ModOverlayResourceSource::new(Arc::new(RwLock::new(mod_vfs))));
+    let source = Arc::new(ModOverlayResourceSource::new(Arc::new(RwLock::new(
+        mod_vfs,
+    ))));
     let loader = ResourceLoader::with_config(
         source as Arc<dyn ResourceSource>,
         ResourceLoaderConfig {
@@ -1331,7 +1358,9 @@ pub fn verify_godot_plus_multiplayer_audio_xr_pipeline() -> VerificationReceipt 
         let _ = srv_sync.set_property("position", IrValue::Vec3([2.0, 1.0, 0.0]));
         let _ = srv_sync.set_property("health", IrValue::I64(80));
         srv_sync.record_rollback_snapshot(2);
-        let tx2 = srv_sync.step_sync(2, 1.0 / 60.0, &[2]).expect("tick 2 sync");
+        let tx2 = srv_sync
+            .step_sync(2, 1.0 / 60.0, &[2])
+            .expect("tick 2 sync");
         if let Some(pkt) = tx2.first()
             && let Some(cli_sync) = client.synchronizers.get_mut(&obj_id)
         {
@@ -1491,7 +1520,9 @@ pub fn verify_godot_plus_multiplayer_audio_xr_pipeline() -> VerificationReceipt 
     if mix_report.frames_mixed != 1024
         || mix_report.reverb_state.primary_bus.as_deref() != Some("ReverbCavern")
         || !mix_report.master_vu.peak_left_db.is_finite()
-        || out_master.iter().any(|f| !f[0].is_finite() || !f[1].is_finite())
+        || out_master
+            .iter()
+            .any(|f| !f[0].is_finite() || !f[1].is_finite())
         || capture_ring.available_read() != 1024
     {
         invariants_held = false;
@@ -1525,7 +1556,8 @@ pub fn verify_godot_plus_multiplayer_audio_xr_pipeline() -> VerificationReceipt 
         invariants_held = false;
     }
 
-    let fov_mask = FoveationProfile::new(FoveationLevel::High, true).generate_vrs_mask(16, 16, None);
+    let fov_mask =
+        FoveationProfile::new(FoveationLevel::High, true).generate_vrs_mask(16, 16, None);
     if fov_mask.rates.len() != 256 || fov_mask.full_res_tile_count() == 0 {
         invariants_held = false;
     }
@@ -1534,8 +1566,16 @@ pub fn verify_godot_plus_multiplayer_audio_xr_pipeline() -> VerificationReceipt 
     action_set.add_action(XrActionSpec::new("trigger_fire", XrActionType::Float));
     xr.register_action_set(action_set);
     xr.register_interaction_profile(XrInteractionProfile::oculus_touch_default());
-    xr.activate_interaction_profile(XrHandSide::Right, "/interaction_profiles/oculus/touch_controller");
-    let _ = xr.set_action_value("gameplay", "trigger_fire", Some(XrHandSide::Right), XrActionValue::Float(0.9));
+    xr.activate_interaction_profile(
+        XrHandSide::Right,
+        "/interaction_profiles/oculus/touch_controller",
+    );
+    let _ = xr.set_action_value(
+        "gameplay",
+        "trigger_fire",
+        Some(XrHandSide::Right),
+        XrActionValue::Float(0.9),
+    );
 
     let mut input_server = InputServer::default();
     xr.sync_inputs_to_server(&mut input_server);
@@ -1551,7 +1591,9 @@ pub fn verify_godot_plus_multiplayer_audio_xr_pipeline() -> VerificationReceipt 
         [0.85, 0.85, 0.9, 0.9, 0.9],
         true,
     );
-    let pinch = xr.hand_tracker(XrHandSide::Right).pinch_strength(XrFinger::Index);
+    let pinch = xr
+        .hand_tracker(XrHandSide::Right)
+        .pinch_strength(XrFinger::Index);
     let grip = xr.hand_tracker(XrHandSide::Right).grip_strength();
     if !pinch.is_finite() || !grip.is_finite() || pinch < 0.5 || grip < 0.5 {
         invariants_held = false;
@@ -1756,7 +1798,9 @@ pub fn check_nan_inf_velocities_resilience(vel: [f32; 3], dt: f32) -> Result<(),
         body.move_and_slide_rapier(dt, &mut space);
     }));
     if body_res.is_err() {
-        return Err("CharacterBody3D::move_and_slide_rapier panicked on non-finite velocity".to_owned());
+        return Err(
+            "CharacterBody3D::move_and_slide_rapier panicked on non-finite velocity".to_owned(),
+        );
     }
     if !body.position.is_finite() {
         return Err(format!(
@@ -1839,9 +1883,11 @@ pub fn check_overlapping_fog_and_decals_stress(
             ..Default::default()
         },
     );
-    fog_input
-        .lights
-        .push(FogLightDesc::directional(Vec3::new(-0.3, -1.0, -0.4), [1.0; 3], 2.0));
+    fog_input.lights.push(FogLightDesc::directional(
+        Vec3::new(-0.3, -1.0, -0.4),
+        [1.0; 3],
+        2.0,
+    ));
     for &(shape_tag, pos, ext, density, g) in volumes_spec.iter().take(12) {
         let half = Vec3::new(
             ext[0].abs().clamp(0.2, 8.0),
@@ -1854,7 +1900,9 @@ pub fn check_overlapping_fog_and_decals_stress(
             pos[2].clamp(-12.0, 12.0),
         );
         let mut vol = match shape_tag % 4 {
-            0 => FogVolumeDesc::box_volume(center, half, density.clamp(-1.0, 3.0), [0.8, 0.85, 0.9]),
+            0 => {
+                FogVolumeDesc::box_volume(center, half, density.clamp(-1.0, 3.0), [0.8, 0.85, 0.9])
+            }
             1 => FogVolumeDesc::ellipsoid(center, half, density.clamp(-1.0, 3.0), [0.7, 0.8, 0.95]),
             2 => FogVolumeDesc::cone(center, half, density.clamp(-1.0, 3.0), [0.9, 0.75, 0.6]),
             _ => FogVolumeDesc::world(density.clamp(0.0, 0.5), [0.7, 0.78, 0.88], 0.0, 0.2, g),
@@ -2005,7 +2053,9 @@ pub fn check_pck_bitflip_tamper_fuzz(
     let mut tampered = packed;
     tampered[idx] ^= 1u8 << (flip_bit % 8);
 
-    let arch_res = catch_unwind(AssertUnwindSafe(|| PckArchive::from_bytes(tampered.clone(), 0)));
+    let arch_res = catch_unwind(AssertUnwindSafe(|| {
+        PckArchive::from_bytes(tampered.clone(), 0)
+    }));
     match arch_res {
         Err(_) => return Err("PckArchive::from_bytes panicked on bitflip".to_owned()),
         Ok(Err(_)) => {}
@@ -2013,7 +2063,9 @@ pub fn check_pck_bitflip_tamper_fuzz(
             if let Ok(read_back) = arch.read_file("res://data/payload.bin")
                 && read_back != actual_payload.as_slice()
             {
-                return Err("PckArchive silently returned corrupted payload after bitflip".to_owned());
+                return Err(
+                    "PckArchive silently returned corrupted payload after bitflip".to_owned(),
+                );
             }
         }
     }
@@ -2179,7 +2231,9 @@ pub fn check_tween_and_curve3d_monotonicity(
     }
     let total_len = curve.get_baked_length();
     if !total_len.is_finite() || total_len < 0.0 {
-        return Err(format!("Curve3D produced invalid baked length: {total_len}"));
+        return Err(format!(
+            "Curve3D produced invalid baked length: {total_len}"
+        ));
     }
     let mut follow = PathFollow3D {
         loop_enabled: false,
@@ -2192,7 +2246,9 @@ pub fn check_tween_and_curve3d_monotonicity(
         let r = follow.progress_ratio(&mut curve);
         let sample = follow.evaluate(&mut curve);
         if !r.is_finite() || (total_len > 1e-4 && r + 1e-5 < prev_ratio) {
-            return Err(format!("PathFollow3D progress ratio non-monotonic: {prev_ratio} -> {r}"));
+            return Err(format!(
+                "PathFollow3D progress ratio non-monotonic: {prev_ratio} -> {r}"
+            ));
         }
         prev_ratio = r;
         if !sample.position.iter().all(|c| c.is_finite())

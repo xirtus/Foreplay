@@ -12,9 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::blackboard::EntityId;
 
 mod gaussian_search;
-pub use gaussian_search::{GaussianSearchConfig, SearchHypothesis, SearchWaypoint};
-use crate::eyes::{EyeDetectionResult, EyeTargetObservation, EyesAcuityConfig, evaluate_target_visibility};
+use crate::eyes::{
+    EyeDetectionResult, EyeTargetObservation, EyesAcuityConfig, evaluate_target_visibility,
+};
 use crate::serde_math;
+pub use gaussian_search::{GaussianSearchConfig, SearchHypothesis, SearchWaypoint};
 
 /// Modality of an incoming sensory stimulus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

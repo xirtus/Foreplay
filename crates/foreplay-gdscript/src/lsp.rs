@@ -459,8 +459,7 @@ impl GdLspAnalyzer {
 
         // 3. Check document symbols (scope-aware)
         let index = self.build_index(source);
-        if let Some((sym_ref, decl_range)) =
-            resolve_word_with_index(&index, word, ref_range, line)
+        if let Some((sym_ref, decl_range)) = resolve_word_with_index(&index, word, ref_range, line)
         {
             let detail =
                 find_symbol_detail(&index.symbols, &sym_ref.name, sym_ref.container.as_deref())
@@ -689,9 +688,9 @@ impl GdLspAnalyzer {
                 if ch.is_ascii_digit() {
                     let mut end_ci = ci + 1;
                     let mut last_c = ch;
-                    while let Some((nci, (_, c))) = iter.next_if(|&(_, (_, c))| {
-                        c.is_ascii_alphanumeric() || c == '.' || c == '_'
-                    }) {
+                    while let Some((nci, (_, c))) = iter
+                        .next_if(|&(_, (_, c))| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+                    {
                         end_ci = nci + 1;
                         last_c = c;
                     }
@@ -929,7 +928,11 @@ impl GdLspAnalyzer {
                 }
 
                 if let Some(rest) = trimmed.strip_prefix("class_name ") {
-                    push_top(rest.trim().to_string(), GdSymbolKind::Class, "class declaration".into());
+                    push_top(
+                        rest.trim().to_string(),
+                        GdSymbolKind::Class,
+                        "class declaration".into(),
+                    );
                     pending_export_or_onready = false;
                     continue;
                 }
@@ -942,7 +945,12 @@ impl GdLspAnalyzer {
                 }
 
                 if let Some(rest) = trimmed.strip_prefix("const ") {
-                    let name = rest.split(['=', ':']).next().unwrap_or(rest).trim().to_string();
+                    let name = rest
+                        .split(['=', ':'])
+                        .next()
+                        .unwrap_or(rest)
+                        .trim()
+                        .to_string();
                     if let Some(ty) = extract_declared_type(rest) {
                         var_type_names.insert(name.clone(), ty);
                     }
@@ -963,7 +971,12 @@ impl GdLspAnalyzer {
                 if trimmed.starts_with("@export") || trimmed.starts_with("@onready") {
                     if let Some(v_idx) = trimmed.find("var ") {
                         let var_part = &trimmed[v_idx + 4..];
-                        let name = var_part.split([':', '=']).next().unwrap_or(var_part).trim().to_string();
+                        let name = var_part
+                            .split([':', '='])
+                            .next()
+                            .unwrap_or(var_part)
+                            .trim()
+                            .to_string();
                         if let Some(ty) = extract_declared_type(var_part) {
                             var_type_names.insert(name.clone(), ty);
                         }
@@ -976,7 +989,12 @@ impl GdLspAnalyzer {
                 }
 
                 if let Some(rest) = trimmed.strip_prefix("var ") {
-                    let name = rest.split([':', '=']).next().unwrap_or(rest).trim().to_string();
+                    let name = rest
+                        .split([':', '='])
+                        .next()
+                        .unwrap_or(rest)
+                        .trim()
+                        .to_string();
                     let kind = if pending_export_or_onready {
                         GdSymbolKind::Property
                     } else {
@@ -999,7 +1017,12 @@ impl GdLspAnalyzer {
 
                 if let Some((rest, is_static)) = func_header {
                     let clean_decl = rest.trim_end_matches(':').trim();
-                    let func_name = clean_decl.split('(').next().unwrap_or(clean_decl).trim().to_string();
+                    let func_name = clean_decl
+                        .split('(')
+                        .next()
+                        .unwrap_or(clean_decl)
+                        .trim()
+                        .to_string();
                     if is_static {
                         static_funcs.insert(func_name.clone());
                     }
@@ -1029,11 +1052,13 @@ impl GdLspAnalyzer {
                                 .unwrap_or(search_from);
                             let p_col = paren_base_col + p_str[..rel_offset].chars().count();
                             search_from = rel_offset + p_name.len();
-                            let p_range = line_span(line_num, p_col, p_col + p_name.chars().count());
+                            let p_range =
+                                line_span(line_num, p_col, p_col + p_name.chars().count());
                             if let Some(ty) = extract_declared_type(p_clean) {
                                 var_type_names.insert(p_name.to_string(), ty);
                             }
-                            fn_locals.insert(p_name.to_string(), (GdSymbolKind::Parameter, p_range));
+                            fn_locals
+                                .insert(p_name.to_string(), (GdSymbolKind::Parameter, p_range));
                             children.push(GdSymbol {
                                 name: p_name.to_string(),
                                 kind: GdSymbolKind::Parameter,
@@ -1062,7 +1087,12 @@ impl GdLspAnalyzer {
             } else if let Some(f_idx) = active_func_idx
                 && let Some(rest) = trimmed.strip_prefix("var ")
             {
-                let var_name = rest.split([':', '=']).next().unwrap_or(rest).trim().to_string();
+                let var_name = rest
+                    .split([':', '='])
+                    .next()
+                    .unwrap_or(rest)
+                    .trim()
+                    .to_string();
                 if !var_name.is_empty()
                     && var_name
                         .bytes()
@@ -1106,7 +1136,9 @@ impl GdLspAnalyzer {
 
 impl DocumentIndex {
     fn enclosing_func(&self, line: usize) -> Option<&str> {
-        let idx = self.func_scopes.partition_point(|(_, start, _)| *start <= line);
+        let idx = self
+            .func_scopes
+            .partition_point(|(_, start, _)| *start <= line);
         let (name, start, end) = idx.checked_sub(1).and_then(|i| self.func_scopes.get(i))?;
         if line >= *start && line <= *end {
             Some(name.as_str())
@@ -1442,7 +1474,10 @@ fn for_each_line_ident(raw_line: &str, line_num: usize, mut f: impl FnMut(&str, 
                 end_ci = nci + 1;
                 end_byte = nbi + nc.len_utf8();
             }
-            if !f(&raw_line[byte_pos..end_byte], line_span(line_num, ci + 1, end_ci + 1)) {
+            if !f(
+                &raw_line[byte_pos..end_byte],
+                line_span(line_num, ci + 1, end_ci + 1),
+            ) {
                 break;
             }
         }
@@ -1635,9 +1670,35 @@ const ANNOTATIONS: &[(&str, &str)] = &[
 ];
 
 const COMPLETION_KEYWORDS: &[&str] = &[
-    "func", "static", "var", "const", "signal", "extends", "class_name", "enum", "if", "elif",
-    "else", "while", "for", "match", "when", "return", "pass", "await", "super", "self", "true",
-    "false", "null", "and", "or", "not", "in", "is", "as",
+    "func",
+    "static",
+    "var",
+    "const",
+    "signal",
+    "extends",
+    "class_name",
+    "enum",
+    "if",
+    "elif",
+    "else",
+    "while",
+    "for",
+    "match",
+    "when",
+    "return",
+    "pass",
+    "await",
+    "super",
+    "self",
+    "true",
+    "false",
+    "null",
+    "and",
+    "or",
+    "not",
+    "in",
+    "is",
+    "as",
 ];
 
 #[inline]
@@ -1648,21 +1709,82 @@ fn is_ident_char(c: char) -> bool {
 fn is_builtin_type(s: &str) -> bool {
     matches!(
         s,
-        "void" | "bool" | "int" | "float" | "String" | "StringName" | "NodePath" | "Vector2"
-            | "Vector2i" | "Vector3" | "Vector3i" | "Vector4" | "Vector4i" | "Color" | "Rect2"
-            | "Rect2i" | "Transform2D" | "Transform3D" | "Basis" | "Quaternion" | "Plane"
-            | "AABB" | "Callable" | "Signal" | "Array" | "Dictionary" | "Variant" | "Node"
-            | "Node2D" | "Node3D" | "Object" | "Resource" | "PackedScene" | "CharacterBody2D"
-            | "CharacterBody3D" | "RigidBody2D" | "RigidBody3D" | "Area2D" | "Area3D" | "Control"
+        "void"
+            | "bool"
+            | "int"
+            | "float"
+            | "String"
+            | "StringName"
+            | "NodePath"
+            | "Vector2"
+            | "Vector2i"
+            | "Vector3"
+            | "Vector3i"
+            | "Vector4"
+            | "Vector4i"
+            | "Color"
+            | "Rect2"
+            | "Rect2i"
+            | "Transform2D"
+            | "Transform3D"
+            | "Basis"
+            | "Quaternion"
+            | "Plane"
+            | "AABB"
+            | "Callable"
+            | "Signal"
+            | "Array"
+            | "Dictionary"
+            | "Variant"
+            | "Node"
+            | "Node2D"
+            | "Node3D"
+            | "Object"
+            | "Resource"
+            | "PackedScene"
+            | "CharacterBody2D"
+            | "CharacterBody3D"
+            | "RigidBody2D"
+            | "RigidBody3D"
+            | "Area2D"
+            | "Area3D"
+            | "Control"
     )
 }
 
 fn is_keyword(s: &str) -> bool {
     matches!(
         s,
-        "func" | "static" | "var" | "const" | "signal" | "extends" | "class_name" | "enum"
-            | "if" | "elif" | "else" | "while" | "for" | "match" | "when" | "return" | "pass"
-            | "await" | "super" | "self" | "true" | "false" | "null" | "and" | "or" | "not"
-            | "in" | "is" | "as" | "break" | "continue"
+        "func"
+            | "static"
+            | "var"
+            | "const"
+            | "signal"
+            | "extends"
+            | "class_name"
+            | "enum"
+            | "if"
+            | "elif"
+            | "else"
+            | "while"
+            | "for"
+            | "match"
+            | "when"
+            | "return"
+            | "pass"
+            | "await"
+            | "super"
+            | "self"
+            | "true"
+            | "false"
+            | "null"
+            | "and"
+            | "or"
+            | "not"
+            | "in"
+            | "is"
+            | "as"
+            | "break"
+            | "continue"
     )
 }

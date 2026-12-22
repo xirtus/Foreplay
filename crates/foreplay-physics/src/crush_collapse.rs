@@ -716,7 +716,10 @@ impl BuildingCollapseSim {
             // Collect intact downward beams (connecting to a strictly lower intact node).
             let mut downward_supports: Vec<(usize, usize, f32)> = Vec::new();
             let mut lateral_supports: Vec<(usize, usize, f32)> = Vec::new();
-            let my_dist = dist_to_foundation.get(&node_id).copied().unwrap_or(u32::MAX);
+            let my_dist = dist_to_foundation
+                .get(&node_id)
+                .copied()
+                .unwrap_or(u32::MAX);
 
             for (b_idx, beam) in self.beams.iter().enumerate() {
                 if !beam.intact {
@@ -1604,7 +1607,8 @@ impl VehicleCrushBody {
         let energy = impact_energy_j.max(0.0);
         let impulse_mag = world_impulse.length();
         let primary_zone = Self::classify_crush_zone(local_hit_point);
-        let left_neighbor = (primary_zone + PERIMETER_CRUSH_ZONE_COUNT - 1) % PERIMETER_CRUSH_ZONE_COUNT;
+        let left_neighbor =
+            (primary_zone + PERIMETER_CRUSH_ZONE_COUNT - 1) % PERIMETER_CRUSH_ZONE_COUNT;
         let right_neighbor = (primary_zone + 1) % PERIMETER_CRUSH_ZONE_COUNT;
 
         // 1. Monotonic plastic deformation of primary + neighboring crush zones.
@@ -1670,7 +1674,11 @@ impl VehicleCrushBody {
                     Vec3::ZERO
                 };
                 let debris_vel = inherited_vel + impulse_vel + pop_dir * (1.2 * coupling);
-                let ang_vel = part.local_anchor.cross(world_impulse).clamp_length_max(12.0) * 0.02;
+                let ang_vel = part
+                    .local_anchor
+                    .cross(world_impulse)
+                    .clamp_length_max(12.0)
+                    * 0.02;
 
                 self.detached_debris.push(DetachedPartDebris {
                     kind: part.kind,
@@ -1822,7 +1830,6 @@ impl VehicleCrushBody {
 // ============================================================================
 // Unit Tests
 // ============================================================================
-
 
 // ============================================================================
 // 2. Vehicle Soft-Body Coachwork Crush & Latch Detachment (RainGame Upgrade)
@@ -2229,7 +2236,8 @@ impl CoachworkCrushRig {
                 let target_angle = 0.22 + (air_torque * 0.06);
                 let accel = (target_angle - *hinge_angle_rad) * 85.0 - *hinge_angular_vel * 5.5;
                 *hinge_angular_vel += accel * dt_seconds;
-                *hinge_angle_rad = (*hinge_angle_rad + *hinge_angular_vel * dt_seconds).clamp(0.0, 1.35);
+                *hinge_angle_rad =
+                    (*hinge_angle_rad + *hinge_angular_vel * dt_seconds).clamp(0.0, 1.35);
             }
         }
     }
@@ -2287,9 +2295,7 @@ impl CoachworkCrushRig {
             for &(coupled_zone, w) in panel.coupling_weights() {
                 let z_crush = self.zones[coupled_zone.index()].normalized_crush;
                 max_zone_crush = max_zone_crush.max(z_crush * w);
-                if coupled_zone == hit_zone
-                    || hit_zone.adjacent_zones().contains(&coupled_zone)
-                {
+                if coupled_zone == hit_zone || hit_zone.adjacent_zones().contains(&coupled_zone) {
                     let proximity = if coupled_zone == hit_zone { 1.0 } else { 0.45 };
                     hit_weight += w * proximity;
                 }
@@ -2300,8 +2306,9 @@ impl CoachworkCrushRig {
 
             let energy_loss = (plastic_energy_j / shear_scale) * hit_weight;
             let crush_floor = (1.0 - max_zone_crush * 1.15).clamp(0.0, 1.0);
-            panel_state.latch_integrity =
-                (panel_state.latch_integrity - energy_loss).min(crush_floor).clamp(0.0, 1.0);
+            panel_state.latch_integrity = (panel_state.latch_integrity - energy_loss)
+                .min(crush_floor)
+                .clamp(0.0, 1.0);
 
             if panel_state.latch_integrity <= 0.0 {
                 let eject_speed = (4.0 + (plastic_energy_j / 6_000.0).sqrt() * 2.5).min(24.0);
@@ -2338,16 +2345,7 @@ mod tests {
         // Pillar axial yield = 44,000 N (~1.5x static load), so intact columns hold safely,
         // while severing 2 ground columns doubles remaining pillar loads to ~58,860 N > 44,000 N
         // and triggers cascading collapse!
-        BuildingCollapseSim::new_multi_story_grid(
-            2,
-            2,
-            3,
-            4.0,
-            3.2,
-            1_000.0,
-            44_000.0,
-            35_000.0,
-        )
+        BuildingCollapseSim::new_multi_story_grid(2, 2, 3, 4.0, 3.2, 1_000.0, 44_000.0, 35_000.0)
     }
 
     #[test]
@@ -2450,8 +2448,14 @@ mod tests {
         }
 
         // After 10 heavy impacts, both zones should have reached their chassis frame stop.
-        assert_eq!(car.crush_zones[1].dent_depth_m, car.crush_zones[1].max_dent_m);
-        assert_eq!(car.crush_zones[7].dent_depth_m, car.crush_zones[7].max_dent_m);
+        assert_eq!(
+            car.crush_zones[1].dent_depth_m,
+            car.crush_zones[1].max_dent_m
+        );
+        assert_eq!(
+            car.crush_zones[7].dent_depth_m,
+            car.crush_zones[7].max_dent_m
+        );
     }
 
     #[test]
@@ -2462,7 +2466,9 @@ mod tests {
 
         // Impact 1: enough to break FrontLeftDoor latch (7,500 J) but not full hinge shear (22,000 J).
         car.apply_impact(door_hit, Vec3::new(4_000.0, 0.0, 0.0), 10_000.0);
-        let door = car.part(VehiclePartKind::FrontLeftDoor).expect("door exists");
+        let door = car
+            .part(VehiclePartKind::FrontLeftDoor)
+            .expect("door exists");
         assert_eq!(door.state, PartLatchState::UnlatchedSwinging);
         assert!(door.hinge_health > 0.0);
         assert!(car.detached_debris.is_empty());
@@ -2487,7 +2493,9 @@ mod tests {
         let shear_impulse = Vec3::new(9_000.0, 1_200.0, 0.0);
         car.apply_impact(door_hit, shear_impulse, 18_000.0);
 
-        let door_after = car.part(VehiclePartKind::FrontLeftDoor).expect("door exists");
+        let door_after = car
+            .part(VehiclePartKind::FrontLeftDoor)
+            .expect("door exists");
         assert_eq!(door_after.state, PartLatchState::Detached);
 
         let debris = car
@@ -2512,7 +2520,8 @@ mod tests {
 
     #[test]
     fn wheel_detachment_degrades_drive_stability() {
-        let mut car = VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.7, 0.0), Vec3::new(0.0, 0.0, 12.0));
+        let mut car =
+            VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.7, 0.0), Vec3::new(0.0, 0.0, 12.0));
         let stability_4 = car.drive_stability();
         assert_eq!(car.attached_wheel_count(), 4);
         assert!((stability_4 - 1.0).abs() < 1e-6);
@@ -2547,7 +2556,8 @@ mod tests {
 
     #[test]
     fn front_impact_detaches_bumper_and_pops_hood_latch() {
-        let mut car = VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.7, 0.0), Vec3::new(0.0, 0.0, 15.0));
+        let mut car =
+            VehicleCrushBody::new_sedan(Vec3::new(0.0, 0.7, 0.0), Vec3::new(0.0, 0.0, 15.0));
         // 16 kJ front-center impact: shears FrontBumper (14 kJ hinge) and unlatches Hood (9 kJ latch < 16 kJ < 26 kJ hinge).
         car.apply_impact(
             Vec3::new(0.0, 0.0, 2.1),
@@ -2559,7 +2569,9 @@ mod tests {
         }
 
         assert_eq!(
-            car.part(VehiclePartKind::FrontBumper).expect("bumper").state,
+            car.part(VehiclePartKind::FrontBumper)
+                .expect("bumper")
+                .state,
             PartLatchState::Detached
         );
         let hood = car.part(VehiclePartKind::Hood).expect("hood");
@@ -2680,7 +2692,6 @@ mod tests {
         ));
     }
 
-
     #[test]
     fn coachwork_plastic_dent_caps_at_max_crush_while_absorbing_energy() {
         let mut rig = CoachworkCrushRig::default();
@@ -2699,5 +2710,4 @@ mod tests {
             PanelLatchState::Detached { .. }
         ));
     }
-
 }

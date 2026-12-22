@@ -156,12 +156,13 @@ impl CraftingQueue {
             .ok_or(SimError::UnknownRecipe(recipe_id))?;
 
         if let Some(req_station) = recipe.station
-            && self.station_id != Some(req_station) {
-                return Err(SimError::StationMismatch {
-                    required: req_station,
-                    actual: self.station_id,
-                });
-            }
+            && self.station_id != Some(req_station)
+        {
+            return Err(SimError::StationMismatch {
+                required: req_station,
+                actual: self.station_id,
+            });
+        }
 
         // Verify all ingredients upfront before removing any (atomic reservation).
         for ing in &recipe.inputs {
@@ -246,9 +247,10 @@ fn find_entity_for_inv(
     inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
-        && inventories.contains(e) {
-            return Some(e);
-        }
+        && inventories.contains(e)
+    {
+        return Some(e);
+    }
     inventories
         .iter()
         .find(|(_, id, _)| **id == stable)
@@ -261,9 +263,10 @@ fn find_entity_for_queue(
     queues: &Query<(Entity, &StableSimId, &mut CraftingQueue)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
-        && queues.contains(e) {
-            return Some(e);
-        }
+        && queues.contains(e)
+    {
+        return Some(e);
+    }
     queues
         .iter()
         .find(|(_, id, _)| **id == stable)
@@ -376,12 +379,13 @@ pub fn step_crafting(
 
         if let Some(recipe) = recipes.get(recipe_id) {
             if let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
-                && let Ok((_, _, mut inv)) = inventories.get_mut(owner_entity) {
-                    for out in &recipe.outputs {
-                        let _ = inv.add(out.item, out.quantity, &items);
-                    }
-                    commands.entity(owner_entity).insert(DirtyInventory);
+                && let Ok((_, _, mut inv)) = inventories.get_mut(owner_entity)
+            {
+                for out in &recipe.outputs {
+                    let _ = inv.add(out.item, out.quantity, &items);
                 }
+                commands.entity(owner_entity).insert(DirtyInventory);
+            }
             job.completed_batches += 1;
             let completed_batches = job.completed_batches;
             outcomes.push(SimOutcome::CraftBatchCompleted {

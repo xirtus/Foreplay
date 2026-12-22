@@ -19,9 +19,7 @@ use foreplay_core::causal_field::{
 };
 use foreplay_core::tops::{TopAttrValue, TopCookStats, TopNodeKind, TopScheduler};
 use foreplay_ir::{EditorCommand, IrError, IrNode, IrScene, IrValue, NodeId, SignalConnection};
-use foreplay_polyamour::geo_detail::{
-    AttrDomain, GeoDetail, SpreadsheetSlice, SpreadsheetTable,
-};
+use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice, SpreadsheetTable};
 use foreplay_polyamour::sop_dag::{
     FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue, MerkleHash as SopMerkleHash, SopCache,
     SopDag, SopNodeId, SopOp, SopPrimitiveKind,
@@ -1759,7 +1757,10 @@ impl DiegeticTakeRecorder {
                 let mut m = BTreeMap::new();
                 m.insert("time".into(), IrValue::F64(s.time_secs));
                 m.insert("position".into(), IrValue::Vec3(s.position));
-                m.insert("rotation".into(), IrValue::Quat(normalize_quat(s.rotation_quat)));
+                m.insert(
+                    "rotation".into(),
+                    IrValue::Quat(normalize_quat(s.rotation_quat)),
+                );
                 IrValue::Map(m)
             })
             .collect();
@@ -2355,7 +2356,11 @@ pub fn plan_inside_out_mcp_intent(
                 recorder.record_sample(*sample);
             }
             recorder.stop_recording();
-            recorder.bake_to_scene(scene, format!("{slate_name}_Take{take_number}"), *rdp_epsilon_m)
+            recorder.bake_to_scene(
+                scene,
+                format!("{slate_name}_Take{take_number}"),
+                *rdp_epsilon_m,
+            )
         }
         InsideOutBubbleIntent::ToggleDataLayer {
             active_layer,
@@ -3007,11 +3012,7 @@ fn plan_and_exec_sop_graph_patch(
 
     for action in actions {
         match action {
-            SopPatchAction::AddNode {
-                temp_key,
-                name,
-                op,
-            } => {
+            SopPatchAction::AddNode { temp_key, name, op } => {
                 let sid = dag.add_node(name, op.clone());
                 added.insert(temp_key.clone(), sid);
                 last_touched = Some(sid);
@@ -3121,12 +3122,21 @@ fn plan_and_exec_sop_graph_patch(
         .unwrap_or_default();
 
     let props = vec![
-        ("mcp_tool".into(), IrValue::String("foreplay/sop_graph_patch".into())),
+        (
+            "mcp_tool".into(),
+            IrValue::String("foreplay/sop_graph_patch".into()),
+        ),
         ("sop_graph_name".into(), IrValue::String(graph_name.into())),
         ("sop_dag_json".into(), IrValue::String(dag_json)),
         ("sop_output_merkle_hash".into(), IrValue::String(hash_hex)),
-        ("sop_cache_hit_ratio".into(), IrValue::F64(f64::from(hit_ratio))),
-        ("sop_point_count".into(), IrValue::I64(geo.point_count as i64)),
+        (
+            "sop_cache_hit_ratio".into(),
+            IrValue::F64(f64::from(hit_ratio)),
+        ),
+        (
+            "sop_point_count".into(),
+            IrValue::I64(geo.point_count as i64),
+        ),
         ("sop_prim_count".into(), IrValue::I64(geo.prim_count as i64)),
         (
             "sop_spreadsheet_rows".into(),
@@ -3256,7 +3266,10 @@ fn plan_and_exec_wrangle_compile_and_run(
             IrValue::String("foreplay/wrangle_compile_and_run".into()),
         ),
         ("wrangle_name".into(), IrValue::String(wrangle_name.into())),
-        ("wrangle_domain".into(), IrValue::String(format!("{domain:?}"))),
+        (
+            "wrangle_domain".into(),
+            IrValue::String(format!("{domain:?}")),
+        ),
         ("wrangle_source".into(), IrValue::String(source_code.into())),
         ("wrangle_ir_json".into(), IrValue::String(ir_json)),
         ("wrangle_wgsl".into(), IrValue::String(wgsl.clone())),
@@ -3385,17 +3398,17 @@ fn plan_and_exec_cop_graph_patch(
 
     let hash_hex = report.target_hash.to_hex();
     let props = vec![
-        ("mcp_tool".into(), IrValue::String("foreplay/cop_graph_patch".into())),
+        (
+            "mcp_tool".into(),
+            IrValue::String("foreplay/cop_graph_patch".into()),
+        ),
         ("cop_graph_name".into(), IrValue::String(graph_name.into())),
         ("cop_graph_json".into(), IrValue::String(cop_json)),
         (
             "cop_output_kind".into(),
             IrValue::String(format!("{out_kind:?}")),
         ),
-        (
-            "cop_merkle_hash".into(),
-            IrValue::String(hash_hex.clone()),
-        ),
+        ("cop_merkle_hash".into(), IrValue::String(hash_hex.clone())),
         (
             "cop_cache_hit_ratio".into(),
             IrValue::F64(f64::from(cop_hit_ratio)),
@@ -3509,7 +3522,10 @@ fn plan_and_exec_fhda_instantiate_or_tune(
 
     let mut props = vec![
         ("mcp_tool".into(), IrValue::String(mcp_tool.into())),
-        ("fhda_asset_name".into(), IrValue::String(asset.name.clone())),
+        (
+            "fhda_asset_name".into(),
+            IrValue::String(asset.name.clone()),
+        ),
         (
             "fhda_format_version".into(),
             IrValue::I64(i64::from(asset.format_version)),
@@ -3684,13 +3700,22 @@ fn plan_and_exec_fhda_invert_from_target(
             "mcp_tool".into(),
             IrValue::String("foreplay/fhda_invert_from_target".into()),
         ),
-        ("fhda_asset_name".into(), IrValue::String(asset.name.clone())),
+        (
+            "fhda_asset_name".into(),
+            IrValue::String(asset.name.clone()),
+        ),
         (
             "fhda_inverted_param_key".into(),
             IrValue::String(target_spec.wedge_param_key.clone()),
         ),
-        ("fhda_inverted_param_value".into(), IrValue::String(best_json)),
-        ("fhda_invert_error".into(), IrValue::F64(f64::from(best_err))),
+        (
+            "fhda_inverted_param_value".into(),
+            IrValue::String(best_json),
+        ),
+        (
+            "fhda_invert_error".into(),
+            IrValue::F64(f64::from(best_err)),
+        ),
         (
             "top_items_cooked".into(),
             IrValue::I64(top_stats.items_cooked as i64),
@@ -3732,7 +3757,12 @@ pub fn build_default_causal_semantic_dict() -> (LangSplatV2Dict, Vec<SemanticSpl
     let mut dict = LangSplatV2Dict::new_deterministic(dim, 0xCA05_A1F1).expect("valid 32D dict");
 
     let canonical_labels: &[(u8, &str, ResponseCardId, [f32; 3])] = &[
-        (0, "granite cliff rock", ResponseCardId::Granite, [-4.0, 1.0, -3.0]),
+        (
+            0,
+            "granite cliff rock",
+            ResponseCardId::Granite,
+            [-4.0, 1.0, -3.0],
+        ),
         (
             1,
             "wet basalt shoreline clearcoat",
@@ -3745,9 +3775,24 @@ pub fn build_default_causal_semantic_dict() -> (LangSplatV2Dict, Vec<SemanticSpl
             ResponseCardId::DryPineNeedles,
             [6.0, 0.0, 2.0],
         ),
-        (3, "powder snow drift", ResponseCardId::PowderSnow, [-8.0, 2.0, 4.0]),
-        (4, "wet slush thaw", ResponseCardId::WetSlush, [-2.0, 0.5, 4.0]),
-        (5, "muddy loam shore", ResponseCardId::MuddyLoam, [2.0, 0.0, 6.0]),
+        (
+            3,
+            "powder snow drift",
+            ResponseCardId::PowderSnow,
+            [-8.0, 2.0, 4.0],
+        ),
+        (
+            4,
+            "wet slush thaw",
+            ResponseCardId::WetSlush,
+            [-2.0, 0.5, 4.0],
+        ),
+        (
+            5,
+            "muddy loam shore",
+            ResponseCardId::MuddyLoam,
+            [2.0, 0.0, 6.0],
+        ),
         (
             6,
             "dry timber campfire firewood",
@@ -3859,11 +3904,14 @@ pub fn resolve_langsplat_spatial_query(
     let codes: Vec<SemanticSparseCode12> = clusters.iter().map(|c| c.code).collect();
     let ranked = dict.query_top_k(&query_vec, &codes, clusters.len());
 
-    let wind_len =
-        (query.wind_dir_xz[0] * query.wind_dir_xz[0] + query.wind_dir_xz[1] * query.wind_dir_xz[1])
-            .sqrt();
+    let wind_len = (query.wind_dir_xz[0] * query.wind_dir_xz[0]
+        + query.wind_dir_xz[1] * query.wind_dir_xz[1])
+        .sqrt();
     let wind_unit = if wind_len > 1e-6 {
-        [query.wind_dir_xz[0] / wind_len, query.wind_dir_xz[1] / wind_len]
+        [
+            query.wind_dir_xz[0] / wind_len,
+            query.wind_dir_xz[1] / wind_len,
+        ]
     } else {
         [1.0, 0.0]
     };
@@ -4228,9 +4276,7 @@ impl GlassBoxTransactionEngine {
                     &mut workspace.sop_cache,
                 )?;
                 if let Some(ref snap) = r.sop_dag_snapshot {
-                    workspace
-                        .sop_dags
-                        .insert(asset.name.clone(), snap.clone());
+                    workspace.sop_dags.insert(asset.name.clone(), snap.clone());
                 }
                 r
             }
@@ -5428,7 +5474,11 @@ mod tests {
         };
 
         let (solutions, batch) = scatter_props_poisson_disk(&scene, &config, sampler).unwrap();
-        assert!(solutions.len() >= 8, "expected >= 8 trees, got {}", solutions.len());
+        assert!(
+            solutions.len() >= 8,
+            "expected >= 8 trees, got {}",
+            solutions.len()
+        );
 
         // Every placed instance must obey max_slope_degrees and min_distance_m pairwise.
         for (i, a) in solutions.iter().enumerate() {
@@ -5604,7 +5654,11 @@ mod tests {
         assert_eq!(raw_count, 21);
 
         let compressed = DiegeticTakeRecorder::compress_rdp(&recorder.samples, 0.05);
-        assert_eq!(compressed.len(), 3, "expected start, corner, and end keyframes");
+        assert_eq!(
+            compressed.len(),
+            3,
+            "expected start, corner, and end keyframes"
+        );
         assert_eq!(compressed[0].position, [0.0, 0.001, 0.0]);
         assert_eq!(compressed[1].position, [10.0, 0.001, 0.0]);
         assert_eq!(compressed[2].position, [10.0, 0.0, 10.0]);
@@ -5675,8 +5729,18 @@ mod tests {
 
         let batch1 = plan_inside_out_mcp_intent(&scene, &noir_intent).unwrap();
         batch1.apply_all(&mut scene).unwrap();
-        assert!(scene.nodes.values().any(|n| n.class_name == "DirectionalLight3D"));
-        assert!(scene.nodes.values().any(|n| n.class_name == "WorldEnvironment"));
+        assert!(
+            scene
+                .nodes
+                .values()
+                .any(|n| n.class_name == "DirectionalLight3D")
+        );
+        assert!(
+            scene
+                .nodes
+                .values()
+                .any(|n| n.class_name == "WorldEnvironment")
+        );
         assert_eq!(scene.feel_overrides.get("atmosphere_exposure"), Some(&-0.4));
 
         // Second atmosphere pass updates existing nodes cleanly and undoes back to NoirRain!
@@ -5799,7 +5863,10 @@ mod tests {
             batch.apply_all(&mut scene).unwrap();
             assert_ne!(scene, before, "intent {intent:?} should mutate scene");
             batch.undo_all(&mut scene).unwrap();
-            assert_eq!(scene, before, "undo for intent {intent:?} must be bit-exact");
+            assert_eq!(
+                scene, before,
+                "undo for intent {intent:?} must be bit-exact"
+            );
         }
 
         assert_eq!(scene, initial);
@@ -5909,7 +5976,10 @@ mod tests {
             receipt2.sop_cache_hit_ratio.unwrap_or(0.0) > 0.0,
             "second cook on identical MerkleHash must record cache hit ratio > 0"
         );
-        assert_eq!(receipt1.sop_output_merkle_hash, receipt2.sop_output_merkle_hash);
+        assert_eq!(
+            receipt1.sop_output_merkle_hash,
+            receipt2.sop_output_merkle_hash
+        );
 
         engine.rollback_last(&mut scene, &mut workspace).unwrap();
         engine.rollback_last(&mut scene, &mut workspace).unwrap();
@@ -5947,8 +6017,18 @@ mod tests {
             .unwrap();
         assert_eq!(receipt.mcp_tool_name, "foreplay/wrangle_compile_and_run");
         assert!(receipt.wrangle_validation.as_ref().is_some_and(|v| v.valid));
-        assert!(receipt.wrangle_wgsl.as_ref().is_some_and(|w| w.contains("cs_wrangle")));
-        assert!(receipt.wrangle_ir.as_ref().is_some_and(|ir| ir.egraph_unions > 0));
+        assert!(
+            receipt
+                .wrangle_wgsl
+                .as_ref()
+                .is_some_and(|w| w.contains("cs_wrangle"))
+        );
+        assert!(
+            receipt
+                .wrangle_ir
+                .as_ref()
+                .is_some_and(|ir| ir.egraph_unions > 0)
+        );
         assert_eq!(receipt.wrangle_param_diff.len(), 1);
         assert_eq!(receipt.wrangle_param_diff[0].key, "scale");
         assert!((receipt.wrangle_param_diff[0].delta - 0.5).abs() < 1e-5);
@@ -6084,13 +6164,22 @@ mod tests {
             .execute_intent(&mut scene, &mut workspace, &inv_intent)
             .unwrap();
         assert_eq!(inv_rec.mcp_tool_name, "foreplay/fhda_invert_from_target");
-        assert!(inv_rec.top_cook_stats.as_ref().is_some_and(|s| s.items_cooked >= 3));
+        assert!(
+            inv_rec
+                .top_cook_stats
+                .as_ref()
+                .is_some_and(|s| s.items_cooked >= 3)
+        );
         assert_eq!(
             inv_rec.inverted_best_param,
             Some(("radius_m".into(), FhdaParamValue::Float(2.0)))
         );
 
-        while engine.rollback_last(&mut scene, &mut workspace).unwrap().is_some() {}
+        while engine
+            .rollback_last(&mut scene, &mut workspace)
+            .unwrap()
+            .is_some()
+        {}
         assert_eq!(scene, initial);
     }
 
@@ -6159,18 +6248,19 @@ mod tests {
         let lib = ProcessTraceLibrary::with_curated_recipes();
         assert!(lib.recipes.len() >= 5);
         let sop_recipes = lib.retrieve_for_context(SpatialSelectionContext::ProceduralSopGraph);
-        assert!(
-            sop_recipes
-                .iter()
-                .any(|r| r.id == "VoronoiStrataBoulder")
-        );
+        assert!(sop_recipes.iter().any(|r| r.id == "VoronoiStrataBoulder"));
         assert!(!lib.search(None, "Clearcoat").is_empty());
 
         let mut scene = IrScene::new("ProcessTraceScene");
         let mut workspace = GlassBoxWorkspaceState::default();
         let mut engine = GlassBoxTransactionEngine::new();
         let receipts = lib
-            .execute_recipe("VoronoiStrataBoulder", &mut engine, &mut scene, &mut workspace)
+            .execute_recipe(
+                "VoronoiStrataBoulder",
+                &mut engine,
+                &mut scene,
+                &mut workspace,
+            )
             .unwrap();
         assert_eq!(receipts.len(), 2);
 
@@ -6190,7 +6280,12 @@ mod tests {
             )
             .unwrap();
         let st1 = critique_loop
-            .submit_critique(&mut scene, "Needs slightly stronger clearcoat contrast", 0.72, true)
+            .submit_critique(
+                &mut scene,
+                "Needs slightly stronger clearcoat contrast",
+                0.72,
+                true,
+            )
             .unwrap()
             .clone();
         assert!(matches!(st1, VisualCritiqueLoopState::Critiquing { .. }));
@@ -6198,10 +6293,20 @@ mod tests {
         // Second iteration exceeds threshold -> Committed
         let batch_v2 = plan_inside_out_mcp_intent(&scene, &prop_intent).unwrap();
         critique_loop
-            .propose(&mut scene, batch_v2, Some("VoronoiStrataBoulder".into()), None)
+            .propose(
+                &mut scene,
+                batch_v2,
+                Some("VoronoiStrataBoulder".into()),
+                None,
+            )
             .unwrap();
         let st2 = critique_loop
-            .submit_critique(&mut scene, "Matches WetShoreBoulderMoss reference", 0.91, true)
+            .submit_critique(
+                &mut scene,
+                "Matches WetShoreBoulderMoss reference",
+                0.91,
+                true,
+            )
             .unwrap()
             .clone();
         assert!(matches!(st2, VisualCritiqueLoopState::Committed { .. }));
@@ -6222,7 +6327,10 @@ mod tests {
             .submit_critique(&mut scene, "Specular blown out", 0.35, false)
             .unwrap()
             .clone();
-        assert!(matches!(st_fail, VisualCritiqueLoopState::RolledBack { .. }));
+        assert!(matches!(
+            st_fail,
+            VisualCritiqueLoopState::RolledBack { .. }
+        ));
         assert_eq!(scene, before_fail);
     }
 }

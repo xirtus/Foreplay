@@ -316,14 +316,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             )
             .with_hero_strands(strands.clone(), Some(voxel_grid))
             .with_hair_atlas_grid(atlas.atlas_cols, atlas.atlas_rows)
-            .with_hair_texture_atlas(tex_atlas.rgba_data.clone(), tex_atlas.width, tex_atlas.height)
+            .with_hair_texture_atlas(
+                tex_atlas.rgba_data.clone(),
+                tex_atlas.width,
+                tex_atlas.height,
+            )
             .with_hair_appearance(pal.base_color, pal.melanin, pal.redness);
-            let gpu_subs = make_gpu_submeshes(
-                &portrait_refs,
-                &character.images,
-                None,
-                pal.brow_tint_scale,
-            );
+            let gpu_subs =
+                make_gpu_submeshes(&portrait_refs, &character.images, None, pal.brow_tint_scale);
             let rgba = gpu.render_persona_character_offscreen_rgba(
                 &dispatch,
                 &gpu_subs,
@@ -331,7 +331,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 PORTRAIT_SIZE,
             )?;
             let path = out_dir.join(filename);
-            image::save_buffer(&path, &rgba, PORTRAIT_SIZE, PORTRAIT_SIZE, image::ColorType::Rgba8)?;
+            image::save_buffer(
+                &path,
+                &rgba,
+                PORTRAIT_SIZE,
+                PORTRAIT_SIZE,
+                image::ColorType::Rgba8,
+            )?;
             println!(
                 "Saved {} ({}x{}, {} submeshes, {} hero 3D strands, {} bytes on disk)",
                 path.display(),
@@ -717,14 +723,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             &floor_optics,
             &[],
         )
-        .with_hair_texture_atlas(tex_atlas.rgba_data.clone(), tex_atlas.width, tex_atlas.height);
+        .with_hair_texture_atlas(
+            tex_atlas.rgba_data.clone(),
+            tex_atlas.width,
+            tex_atlas.height,
+        );
         let floor_gpu_sub = vec![PersonaCharacterSubmesh {
             mesh: PersonaMeshInput {
                 positions: &floor_sub.positions,
                 normals: &floor_sub.normals,
                 uvs: &floor_sub.uvs,
                 indices: &floor_sub.indices,
-                albedo_rgba: Some((floor_img.bytes.as_slice(), floor_img.width, floor_img.height)),
+                albedo_rgba: Some((
+                    floor_img.bytes.as_slice(),
+                    floor_img.width,
+                    floor_img.height,
+                )),
                 normal_rgba: None,
                 srmf_rgba: None,
                 authored_skin: None,
@@ -787,7 +801,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::fs::metadata(&lineup_path)?.len()
         );
         // Touch fields so compiler stays silent on diagnostic metadata.
-        let _ = lineup_chars.iter().map(|c| (c.label, c.skin_verts.len())).count();
+        let _ = lineup_chars
+            .iter()
+            .map(|c| (c.label, c.skin_verts.len()))
+            .count();
 
         let max_albedo = character
             .submeshes
@@ -840,7 +857,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             &skin_verts,
             &[],
         )
-        .with_hair_texture_atlas(tex_atlas.rgba_data.clone(), tex_atlas.width, tex_atlas.height);
+        .with_hair_texture_atlas(
+            tex_atlas.rgba_data.clone(),
+            tex_atlas.width,
+            tex_atlas.height,
+        );
 
         let mesh_input = PersonaMeshInput {
             positions: &head.positions,
@@ -963,38 +984,39 @@ fn load_character_glb(path: &Path) -> Result<LoadedCharacterGlb, Box<dyn Error>>
     };
 
     let mut images: HashMap<usize, OwnedImageRgba> = HashMap::new();
-    let mut decode_image = |tex_info: Option<gltf::Texture<'_>>| -> Result<Option<usize>, Box<dyn Error>> {
-        let Some(tex) = tex_info else {
-            return Ok(None);
+    let mut decode_image =
+        |tex_info: Option<gltf::Texture<'_>>| -> Result<Option<usize>, Box<dyn Error>> {
+            let Some(tex) = tex_info else {
+                return Ok(None);
+            };
+            let src = tex.source();
+            let img_idx = src.index();
+            if images.contains_key(&img_idx) {
+                return Ok(Some(img_idx));
+            }
+            let gltf::image::Source::View { view, .. } = src.source() else {
+                return Ok(None);
+            };
+            let Some(buf) = buffer_data(view.buffer()) else {
+                return Ok(None);
+            };
+            let start = view.offset();
+            let end = start + view.length();
+            let raw = buf
+                .get(start..end)
+                .ok_or_else(|| format!("image[{img_idx}] buffer view out of range"))?;
+            let decoded = image::load_from_memory(raw)?.to_rgba8();
+            let (width, height) = decoded.dimensions();
+            images.insert(
+                img_idx,
+                OwnedImageRgba {
+                    bytes: decoded.into_raw(),
+                    width,
+                    height,
+                },
+            );
+            Ok(Some(img_idx))
         };
-        let src = tex.source();
-        let img_idx = src.index();
-        if images.contains_key(&img_idx) {
-            return Ok(Some(img_idx));
-        }
-        let gltf::image::Source::View { view, .. } = src.source() else {
-            return Ok(None);
-        };
-        let Some(buf) = buffer_data(view.buffer()) else {
-            return Ok(None);
-        };
-        let start = view.offset();
-        let end = start + view.length();
-        let raw = buf
-            .get(start..end)
-            .ok_or_else(|| format!("image[{img_idx}] buffer view out of range"))?;
-        let decoded = image::load_from_memory(raw)?.to_rgba8();
-        let (width, height) = decoded.dimensions();
-        images.insert(
-            img_idx,
-            OwnedImageRgba {
-                bytes: decoded.into_raw(),
-                width,
-                height,
-            },
-        );
-        Ok(Some(img_idx))
-    };
 
     let mut submeshes = Vec::new();
     let scenes: Vec<gltf::Scene<'_>> = if let Some(default_scene) = gltf.default_scene() {
@@ -1330,9 +1352,15 @@ fn blend_male_srmf(male_srmf: &mut [u8], base_srmf: &[u8]) {
     }
     for (dst, src) in male_srmf.chunks_exact_mut(4).zip(base_srmf.chunks_exact(4)) {
         // Keep male specular/roughness/flush control while preserving fine scanned pore cavity.
-        dst[0] = ((dst[0] as f32) * 0.78 + (src[0] as f32) * 0.22).round().clamp(0.0, 255.0) as u8;
-        dst[1] = ((dst[1] as f32) * 0.72 + (src[1] as f32) * 0.28).round().clamp(0.0, 255.0) as u8;
-        dst[2] = ((dst[2] as f32) * 0.62 + (src[2] as f32) * 0.38).round().clamp(0.0, 255.0) as u8;
+        dst[0] = ((dst[0] as f32) * 0.78 + (src[0] as f32) * 0.22)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        dst[1] = ((dst[1] as f32) * 0.72 + (src[1] as f32) * 0.28)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        dst[2] = ((dst[2] as f32) * 0.62 + (src[2] as f32) * 0.38)
+            .round()
+            .clamp(0.0, 255.0) as u8;
         // Flush strictly follows male override so female blush/nipple flush is fully cleared.
     }
 }
@@ -1410,13 +1438,14 @@ fn build_male_texture_overrides(
                 body_regions,
             )
         };
-        let mut ov = PersonaSkinTextureGenerator::synthesize_male_albedo_and_srmf_overrides_with_regions(
-            Some(&src_albedo.bytes),
-            src_albedo.width,
-            src_albedo.height,
-            &params,
-            &regions,
-        );
+        let mut ov =
+            PersonaSkinTextureGenerator::synthesize_male_albedo_and_srmf_overrides_with_regions(
+                Some(&src_albedo.bytes),
+                src_albedo.width,
+                src_albedo.height,
+                &params,
+                &regions,
+            );
         if is_body {
             // Also flatten residual female areola/nipple contrast and under-bust shading inside
             // the anterior chest UV rect using surrounding torso skin tone so male chests read flat.
@@ -1852,9 +1881,8 @@ fn build_fullbody_skin_optics_refs(submeshes: &[&OwnedCharacterSubmesh]) -> (Vec
     let mut thicknesses = Vec::with_capacity(total);
     for sub in submeshes {
         let name_lc = sub.name.to_ascii_lowercase();
-        let is_non_skin = sub.is_hair_or_eyelash
-            || name_lc.contains("eye")
-            || name_lc.contains("headgear");
+        let is_non_skin =
+            sub.is_hair_or_eyelash || name_lc.contains("eye") || name_lc.contains("headgear");
         let is_head = name_lc.contains("head") && !name_lc.contains("headgear");
         for &p in &sub.positions {
             if is_non_skin {
@@ -1913,7 +1941,11 @@ fn load_head_mesh(path: &Path) -> Result<LoadedHeadMesh, Box<dyn Error>> {
     let normals: Vec<Vec3> = if prim.normals.len() == positions.len() {
         prim.normals
             .iter()
-            .map(|&n| world_mat.transform_vector3(Vec3::from_array(n)).normalize_or(Vec3::Z))
+            .map(|&n| {
+                world_mat
+                    .transform_vector3(Vec3::from_array(n))
+                    .normalize_or(Vec3::Z)
+            })
             .collect()
     } else {
         compute_smooth_normals(&positions, &indices)
@@ -1949,10 +1981,7 @@ fn compute_smooth_normals(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
         accum[i1] += fn_vec;
         accum[i2] += fn_vec;
     }
-    accum
-        .into_iter()
-        .map(|n| n.normalize_or(Vec3::Z))
-        .collect()
+    accum.into_iter().map(|n| n.normalize_or(Vec3::Z)).collect()
 }
 
 fn build_anatomical_skin_optics(positions: &[Vec3]) -> (Vec<f32>, Vec<f32>) {
@@ -2036,19 +2065,18 @@ fn eliza_dome_point(cranium_center: Vec3, y_offset: f32, x: f32, z: f32, pad: f3
             break;
         }
     }
-    let y_out = best_y + if best_y > 1.695 { pad * 0.85 } else { pad * 0.35 };
+    let y_out = best_y
+        + if best_y > 1.695 {
+            pad * 0.85
+        } else {
+            pad * 0.35
+        };
     Vec3::new(x, y_out + y_offset, z)
 }
 
 /// Point on the measured skull ring at unshifted height `y_un` and azimuth `theta`
 /// (`0` = front `+Z`, `±π/2` = sides `±X`, `±π` = back `-Z`), expanded by `pad` meters.
-fn eliza_ring_point(
-    cranium_center: Vec3,
-    y_offset: f32,
-    y_un: f32,
-    theta: f32,
-    pad: f32,
-) -> Vec3 {
+fn eliza_ring_point(cranium_center: Vec3, y_offset: f32, y_un: f32, theta: f32, pad: f32) -> Vec3 {
     let (rx, rz_f, rz_b) = eliza_skull_radii(y_un);
     let ct = theta.cos();
     let st = theta.sin();
@@ -2070,7 +2098,15 @@ fn build_eliza_scalp_hair_and_bake(
     _head_normals: &[Vec3],
     _head_indices: &[u32],
     style: ElizaHairStyle,
-) -> Result<(Vec<HairStrand>, HairCardAtlas, HairVolumeVoxelGrid, PersonaHairTelemetry), Box<dyn Error>> {
+) -> Result<
+    (
+        Vec<HairStrand>,
+        HairCardAtlas,
+        HairVolumeVoxelGrid,
+        PersonaHairTelemetry,
+    ),
+    Box<dyn Error>,
+> {
     // Detect whether feet were shifted to y=0 (head_min_y ~1.3691 vs raw ~1.3637).
     let head_min_y = head_positions
         .iter()
@@ -2123,8 +2159,14 @@ fn build_eliza_scalp_hair_and_bake(
             let h = (((t_idx * 37 + s_i * 13) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56)
                 as f32
                 / 255.0;
-            let roll = (h - 0.5) * if style == ElizaHairStyle::BlackCurls { 0.42 } else { 0.18 };
-            strand.root_normal = (radial * roll.cos() + side_axis * roll.sin()).normalize_or(radial);
+            let roll = (h - 0.5)
+                * if style == ElizaHairStyle::BlackCurls {
+                    0.42
+                } else {
+                    0.18
+                };
+            strand.root_normal =
+                (radial * roll.cos() + side_axis * roll.sin()).normalize_or(radial);
 
             // Size slender ribbons for the 1024x1024 4x4 HairCardTextureAtlas so curves wrap
             // smoothly around the skull with zero boxy quad corners (just like LeePerrySmith).
@@ -2145,7 +2187,9 @@ fn build_eliza_scalp_hair_and_bake(
                 let u = (k + 1) as f32 / segs_max as f32;
                 let skull_pad = match style {
                     ElizaHairStyle::BlackCurls => 0.003 + 0.009 * (u * std::f32::consts::PI).sin(),
-                    ElizaHairStyle::AuburnWaves => 0.002 + 0.0035 * (u * std::f32::consts::PI).sin(),
+                    ElizaHairStyle::AuburnWaves => {
+                        0.002 + 0.0035 * (u * std::f32::consts::PI).sin()
+                    }
                     ElizaHairStyle::BlondeBob => 0.002 + 0.0025 * (u * std::f32::consts::PI).sin(),
                     _ => 0.002 + 0.0025 * (u * std::f32::consts::PI).sin(),
                 };
@@ -2386,7 +2430,8 @@ fn build_eliza_scalp_hair_and_bake(
                     );
                     if settled.is_finite() {
                         max_disp = max_disp.max(settled.distance(initial_pos[p_idx]));
-                        let blended = cp.lerp(settled, blend_settle * smoothstep_f32(0.25, 0.80, u));
+                        let blended =
+                            cp.lerp(settled, blend_settle * smoothstep_f32(0.25, 0.80, u));
                         *cp = project_eliza_hair_collider(
                             blended,
                             cranium_center,
@@ -2473,9 +2518,15 @@ fn build_eliza_hair_guide_tubes(
                         z0 - 0.005 - 0.012 * ft,
                         0.0045,
                     );
-                    let p_dome = Vec3::new(dome_base.x, dome_base.y.max(root.y - 0.002), dome_base.z);
-                    let p_parietal =
-                        eliza_ring_point(cranium_center, y_off, 1.666 - 0.008 * ft, th_temple, 0.005);
+                    let p_dome =
+                        Vec3::new(dome_base.x, dome_base.y.max(root.y - 0.002), dome_base.z);
+                    let p_parietal = eliza_ring_point(
+                        cranium_center,
+                        y_off,
+                        1.666 - 0.008 * ft,
+                        th_temple,
+                        0.005,
+                    );
                     let p_temple =
                         eliza_ring_point(cranium_center, y_off, 1.610, th_temple * 1.02, 0.008);
                     let is_front_drape = th_temple.cos() > 0.0;
@@ -2497,9 +2548,15 @@ fn build_eliza_hair_guide_tubes(
                         1.438 + y_off,
                         p_temple.z + (lower_z - p_temple.z) * 0.85,
                     );
-                    let tip = Vec3::new(lower_x * 1.12 + wave_phase + side * 0.005, tip_y + y_off, lower_z);
+                    let tip = Vec3::new(
+                        lower_x * 1.12 + wave_phase + side * 0.005,
+                        tip_y + y_off,
+                        lower_z,
+                    );
                     tubes.push(HairGuideTube {
-                        control_points: vec![root, p_dome, p_parietal, p_temple, p_neck, p_shoulder, tip],
+                        control_points: vec![
+                            root, p_dome, p_parietal, p_temple, p_neck, p_shoulder, tip,
+                        ],
                         radii: vec![0.014, 0.016, 0.017, 0.018, 0.019, 0.017, 0.012],
                         strand_count: 26,
                         curl_turns: 1.05,
@@ -2538,7 +2595,11 @@ fn build_eliza_hair_guide_tubes(
                         mid,
                         Vec3::new(jaw.x, 1.520 + y_off, low_z * 0.96),
                         Vec3::new(jaw.x * 1.08 - wave, 1.435 + y_off, low_z * 1.03),
-                        Vec3::new(jaw.x * 1.12 + wave, (1.365 - 0.020 * ((i % 3) as f32 * 0.5)) + y_off, low_z * 1.05),
+                        Vec3::new(
+                            jaw.x * 1.12 + wave,
+                            (1.365 - 0.020 * ((i % 3) as f32 * 0.5)) + y_off,
+                            low_z * 1.05,
+                        ),
                     ],
                     radii: vec![0.014, 0.016, 0.017, 0.015, 0.010],
                     strand_count: 24,
@@ -2566,9 +2627,15 @@ fn build_eliza_hair_guide_tubes(
                         z0 - 0.005 - 0.012 * ft,
                         0.0045,
                     );
-                    let p_dome = Vec3::new(dome_base.x, dome_base.y.max(root.y - 0.002), dome_base.z);
-                    let p_parietal =
-                        eliza_ring_point(cranium_center, y_off, 1.664 - 0.008 * ft, th_temple, 0.005);
+                    let p_dome =
+                        Vec3::new(dome_base.x, dome_base.y.max(root.y - 0.002), dome_base.z);
+                    let p_parietal = eliza_ring_point(
+                        cranium_center,
+                        y_off,
+                        1.664 - 0.008 * ft,
+                        th_temple,
+                        0.005,
+                    );
                     let p_temple =
                         eliza_ring_point(cranium_center, y_off, 1.608, th_temple * 1.01, 0.007);
                     let p_cheek =
@@ -2639,14 +2706,22 @@ fn build_eliza_hair_guide_tubes(
                     cranium_center,
                     y_off,
                     if is_front { 1.676 } else { 1.656 },
-                    if is_front { th.signum() * th.abs().max(0.45) } else { th },
+                    if is_front {
+                        th.signum() * th.abs().max(0.45)
+                    } else {
+                        th
+                    },
                     0.022,
                 );
                 let tip = eliza_ring_point(
                     cranium_center,
                     y_off,
                     if is_front { 1.650 } else { 1.595 },
-                    if is_front { th.signum() * th.abs().max(0.65) } else { th },
+                    if is_front {
+                        th.signum() * th.abs().max(0.65)
+                    } else {
+                        th
+                    },
                     0.024,
                 );
                 tubes.push(HairGuideTube {
@@ -2681,14 +2756,22 @@ fn build_eliza_hair_guide_tubes(
                     cranium_center,
                     y_off,
                     if is_front { 1.652 } else { 1.608 },
-                    if is_front { th_s.signum() * th_s.abs().max(0.88) } else { th_s },
+                    if is_front {
+                        th_s.signum() * th_s.abs().max(0.88)
+                    } else {
+                        th_s
+                    },
                     0.025,
                 );
                 let tip = eliza_ring_point(
                     cranium_center,
                     y_off,
                     if is_front { 1.646 } else { 1.548 },
-                    if is_front { th_s.signum() * th_s.abs().max(0.95) } else { th_s },
+                    if is_front {
+                        th_s.signum() * th_s.abs().max(0.95)
+                    } else {
+                        th_s
+                    },
                     0.021,
                 );
                 tubes.push(HairGuideTube {
@@ -2760,13 +2843,8 @@ fn build_eliza_hair_guide_tubes(
                         z0 - 0.018,
                         0.0035,
                     );
-                    let tip = eliza_ring_point(
-                        cranium_center,
-                        y_off,
-                        1.652 - 0.056 * ft,
-                        th_end,
-                        0.003,
-                    );
+                    let tip =
+                        eliza_ring_point(cranium_center, y_off, 1.652 - 0.056 * ft, th_end, 0.003);
                     tubes.push(HairGuideTube {
                         control_points: vec![root, arch, tip],
                         radii: vec![0.014, 0.015, 0.011],
@@ -2851,7 +2929,12 @@ fn project_eliza_hair_collider(
     }
 
     // 3. Soft shoulder height limit for short cuts only (AuburnWaves flows smoothly down chest).
-    if style != ElizaHairStyle::AuburnWaves && y_un < 1.448 && p.x.abs() < 0.165 && p.z > -0.095 && p.z < 0.085 {
+    if style != ElizaHairStyle::AuburnWaves
+        && y_un < 1.448
+        && p.x.abs() < 0.165
+        && p.z > -0.095
+        && p.z < 0.085
+    {
         p.y = p.y.max(1.448 + y_base_offset);
     }
 
@@ -2950,7 +3033,11 @@ fn render_lee_perry_smith_male_proof(
         &atlas.quads,
     )
     .with_hair_atlas_grid(atlas.atlas_cols, atlas.atlas_rows)
-    .with_hair_texture_atlas(tex_atlas.rgba_data.clone(), tex_atlas.width, tex_atlas.height)
+    .with_hair_texture_atlas(
+        tex_atlas.rgba_data.clone(),
+        tex_atlas.width,
+        tex_atlas.height,
+    )
     .with_hair_appearance([0.72, 0.72, 0.74], 0.18, 0.05);
 
     let male_submesh = PersonaCharacterSubmesh {
@@ -2977,7 +3064,13 @@ fn render_lee_perry_smith_male_proof(
         PORTRAIT_SIZE,
     )?;
     let path = out_dir.join("persona_proof_3_silver_male.png");
-    image::save_buffer(&path, &rgba, PORTRAIT_SIZE, PORTRAIT_SIZE, image::ColorType::Rgba8)?;
+    image::save_buffer(
+        &path,
+        &rgba,
+        PORTRAIT_SIZE,
+        PORTRAIT_SIZE,
+        image::ColorType::Rgba8,
+    )?;
     println!(
         "Saved {} ({}x{}, {} verts, {} hair quads, {} bytes on disk)",
         path.display(),
@@ -3064,7 +3157,11 @@ fn build_lee_scalp_hair_and_bake(
     for tri in indices.chunks_exact(3) {
         let [i0, i1, i2] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
         let (r0, r1, r2) = (raw_positions[i0], raw_positions[i1], raw_positions[i2]);
-        let (s0, s1, s2) = (scaled_positions[i0], scaled_positions[i1], scaled_positions[i2]);
+        let (s0, s1, s2) = (
+            scaled_positions[i0],
+            scaled_positions[i1],
+            scaled_positions[i2],
+        );
         let (n0, n1, n2) = (normals[i0], normals[i1], normals[i2]);
         let samples = [
             ((r0 + r1 + r2) / 3.0, (s0 + s1 + s2) / 3.0, n0 + n1 + n2),
@@ -3087,7 +3184,11 @@ fn build_lee_scalp_hair_and_bake(
         ang_a
             .partial_cmp(&ang_b)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.y.partial_cmp(&b.0.y).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                a.0.y
+                    .partial_cmp(&b.0.y)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
     });
 
     // Swept-back silver-gray masculine hairstyle with gentle side part at `x = -0.024`.
@@ -3145,7 +3246,8 @@ fn build_lee_scalp_hair_and_bake(
             let glide = (sweep - radial * sweep.dot(radial)).normalize_or(sweep);
             tangent = tangent.lerp(glide, 0.72).normalize_or(Vec3::NEG_Z);
             cur += tangent * step_len;
-            let pad = 0.002 + 0.008 * (u * std::f32::consts::PI).sin() * (0.45 + 0.55 * crown_factor);
+            let pad =
+                0.002 + 0.008 * (u * std::f32::consts::PI).sin() * (0.45 + 0.55 * crown_factor);
             cur = project_lee_head_collider(cur, cranium_center, side_sign, pad);
             strand.control_points[k] = cur;
             widths.push(base_width * (1.0 - 0.52 * u * u));
@@ -3257,7 +3359,11 @@ fn build_lee_scalp_hair_and_bake(
             let meta = upload.strand_meta[s_idx];
             let first = meta.first_particle as usize;
             let count = meta.point_count as usize;
-            let side_sign = if strand.root_pos.x >= part_x { 1.0 } else { -1.0 };
+            let side_sign = if strand.root_pos.x >= part_x {
+                1.0
+            } else {
+                -1.0
+            };
             for local_i in 1..count {
                 let p_idx = first + local_i;
                 let u = local_i as f32 / (count - 1).max(1) as f32;
@@ -3643,7 +3749,10 @@ fn draw_snapshot_layout(
                             telemetry_pair(
                                 ui,
                                 "Heart/Flush",
-                                &format!("{:.0} BPM / {:.2}", phys.heart_rate_bpm, skin.hemoglobin_flush),
+                                &format!(
+                                    "{:.0} BPM / {:.2}",
+                                    phys.heart_rate_bpm, skin.hemoglobin_flush
+                                ),
                                 "Tex (A/N)",
                                 &format!(
                                     "{}×{} / {}×{}",
@@ -3656,7 +3765,10 @@ fn draw_snapshot_layout(
                             telemetry_pair(
                                 ui,
                                 "Melanin",
-                                &format!("{:.2} (SSS {:.1}mm)", skin.melanin, skin.scatter_radius_mm),
+                                &format!(
+                                    "{:.2} (SSS {:.1}mm)",
+                                    skin.melanin, skin.scatter_radius_mm
+                                ),
                                 "Groom",
                                 &format!(
                                     "{groomed_strand_count}->{}q ({}×{})",
@@ -3699,8 +3811,8 @@ fn draw_snapshot_layout(
                     ui.add_space(10.0);
 
                     let avail = ui.available_size();
-                    let aspect = (stats.render_size.0 as f32 / stats.render_size.1.max(1) as f32)
-                        .max(0.1);
+                    let aspect =
+                        (stats.render_size.0 as f32 / stats.render_size.1.max(1) as f32).max(0.1);
                     let max_h = (avail.y - 34.0).max(200.0);
                     let max_w = avail.x.max(200.0);
                     let (disp_w, disp_h) = if max_w / max_h > aspect {
@@ -3733,21 +3845,23 @@ fn draw_snapshot_layout(
         });
 }
 
-fn telemetry_pair(
-    ui: &mut egui::Ui,
-    label_a: &str,
-    value_a: &str,
-    label_b: &str,
-    value_b: &str,
-) {
-    ui.label(RichText::new(label_a).small().color(STUDIO_OBSIDIAN_TEXT_MUTED));
+fn telemetry_pair(ui: &mut egui::Ui, label_a: &str, value_a: &str, label_b: &str, value_b: &str) {
+    ui.label(
+        RichText::new(label_a)
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+    );
     ui.label(
         RichText::new(value_a)
             .small()
             .monospace()
             .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
     );
-    ui.label(RichText::new(label_b).small().color(STUDIO_OBSIDIAN_TEXT_MUTED));
+    ui.label(
+        RichText::new(label_b)
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+    );
     ui.label(
         RichText::new(value_b)
             .small()

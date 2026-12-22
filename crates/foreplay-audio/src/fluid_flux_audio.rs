@@ -80,7 +80,9 @@ impl FluidFluxWavKind {
             Self::RiverSource => "Surface__Templates__River__Audio__SW_RiverSource.wav",
             Self::WaterAmbientUnder => "Surface__Templates__Water__Audio__SW_WaterAmbientUnder.wav",
             Self::WaterSourceUnder => "Surface__Templates__Water__Audio__SW_WaterSourceUnder.wav",
-            Self::WaterfallAmbient => "Surface__Templates__Waterfall__Audio__SW_WaterfallAmbient.wav",
+            Self::WaterfallAmbient => {
+                "Surface__Templates__Waterfall__Audio__SW_WaterfallAmbient.wav"
+            }
             Self::WaterfallNoise => "Surface__Templates__Waterfall__Audio__VS_WaterfallNoise.wav",
         }
     }
@@ -176,7 +178,8 @@ fn synthesize_fallback_clip(kind: FluidFluxWavKind, sample_rate: u32) -> Decoded
     };
     let n = ((sample_rate as f32) * duration_secs) as usize;
     let mut frames = Vec::with_capacity(n);
-    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15 ^ (kind as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let mut seed: u64 =
+        0x9E37_79B9_7F4A_7C15 ^ (kind as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let mut lp_l = 0.0_f32;
     let mut lp_r = 0.0_f32;
     let alpha = match kind {
@@ -518,8 +521,10 @@ impl FluidFluxSpatialAudio {
         if let Some(lcell) = field.get_cell(field.world_to_cell(self.listener.position))
             && lcell.water_depth_m() > 0.005
         {
-            let cell_top_y =
-                field.cell_center(field.world_to_cell(self.listener.position)).y + lcell.water_depth_m();
+            let cell_top_y = field
+                .cell_center(field.world_to_cell(self.listener.position))
+                .y
+                + lcell.water_depth_m();
             self.surface_distance_m = self.listener.position.y - cell_top_y;
         }
 
@@ -611,8 +616,8 @@ impl FluidFluxSpatialAudio {
         let fluid_weight =
             (eval.constitutive_weights[3] + 0.65 * eval.constitutive_weights[2]).clamp(0.15, 1.2);
         let speed = impact_speed_mps.max(0.0);
-        let intensity = ((speed * 0.22 + flow_speed * 0.08) * depth_factor * fluid_weight)
-            .clamp(0.08, 1.5);
+        let intensity =
+            ((speed * 0.22 + flow_speed * 0.08) * depth_factor * fluid_weight).clamp(0.08, 1.5);
 
         self.trigger_splash(world_pos, intensity);
 
@@ -779,7 +784,10 @@ mod tests {
         let audio_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../port_mounts/oracle-runs/ue59-fluidflux/exports/audio");
         if audio_dir.is_dir() {
-            assert_eq!(disk_count, 12, "all 12 FluidFlux WAVs should load when exported");
+            assert_eq!(
+                disk_count, 12,
+                "all 12 FluidFlux WAVs should load when exported"
+            );
         }
 
         // Feed a 10x10 fluid grid with a fast waterfall on the right (+X)
@@ -865,9 +873,7 @@ mod tests {
         assert!(mixer.river_mix > 0.1);
 
         // Trigger ResponseCard-coupled splash on water and slush cells
-        let water_cell = *field
-            .get_cell(FieldCellCoord { x: 3, y: 0, z: 0 })
-            .unwrap();
+        let water_cell = *field.get_cell(FieldCellCoord { x: 3, y: 0, z: 0 }).unwrap();
         mixer.trigger_causal_splash_from_palette(
             Vec3::new(4.0, 1.0, 0.0),
             &water_cell,

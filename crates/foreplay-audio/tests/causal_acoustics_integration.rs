@@ -8,9 +8,7 @@ use foreplay_audio::klank_canopy::{
     AcousticCanopyProxy, CanopyCwbvh8, CanopyWindDrive, KLANK_SAMPLE_RATE_HZ, KlankCanopySynth,
     trace_canopy_rays_causal,
 };
-use foreplay_audio::modal_graph::{
-    AudioNodeKind, DEFAULT_SAMPLE_RATE_HZ, ModalAudioGraph,
-};
+use foreplay_audio::modal_graph::{AudioNodeKind, DEFAULT_SAMPLE_RATE_HZ, ModalAudioGraph};
 use foreplay_audio::spatial3d::AudioListener3D;
 use foreplay_core::causal_field::{
     ActiveTier, FieldCellCoord, PhysTalkCommand, ResponseCardId, ResponseEnv, ResponsePalette,
@@ -42,7 +40,14 @@ fn end_to_end_causal_modal_phase_sweep_and_canopy_rt60_zero_wav_48khz() {
                 let mut canopy = WorldFieldCell32::with_card(ResponseCardId::DryPineNeedles, 18.0);
                 canopy.set_moisture(0.12);
                 canopy.set_active_tier(ActiveTier::Hz30);
-                field.set_cell(FieldCellCoord { x: ix, y: iy, z: iz }, canopy);
+                field.set_cell(
+                    FieldCellCoord {
+                        x: ix,
+                        y: iy,
+                        z: iz,
+                    },
+                    canopy,
+                );
             }
         }
     }
@@ -97,7 +102,10 @@ fn end_to_end_causal_modal_phase_sweep_and_canopy_rt60_zero_wav_48khz() {
         field.step(0.15, &palette, &warm_env);
     }
     let slush = *field.get_cell(ground_coord).unwrap();
-    assert_eq!(slush.response_palette_id(), ResponseCardId::WetSlush.as_u16());
+    assert_eq!(
+        slush.response_palette_id(),
+        ResponseCardId::WetSlush.as_u16()
+    );
     graph.update_causal_surface_from_palette(&slush, &palette, &warm_env, 6.0);
     let f_slush = graph.node_modal_frequencies_hz(scrape).unwrap()[0];
     let q_slush = graph.node_modal_quality_factors(scrape).unwrap()[0];
@@ -124,9 +132,26 @@ fn end_to_end_causal_modal_phase_sweep_and_canopy_rt60_zero_wav_48khz() {
 
     // 3. Canopy CWBVH8 + PhysTalkCommand::{InjectMoisture, IgniteStimulus} RT60 shift
     let proxies = vec![
-        AcousticCanopyProxy::leaf_canopy(1, Vec3::new(0.0, 5.0, 0.0), Vec3::new(8.0, 2.5, 8.0), 0.22, 0.12),
-        AcousticCanopyProxy::bark_segment(2, Vec3::new(-3.0, 0.0, 0.0), Vec3::new(-3.0, 7.0, 0.0), 0.4),
-        AcousticCanopyProxy::wet_cliff(3, Vec3::new(6.0, 0.0, -7.0), Vec3::new(8.0, 10.0, 7.0), 0.2, 0.8),
+        AcousticCanopyProxy::leaf_canopy(
+            1,
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(8.0, 2.5, 8.0),
+            0.22,
+            0.12,
+        ),
+        AcousticCanopyProxy::bark_segment(
+            2,
+            Vec3::new(-3.0, 0.0, 0.0),
+            Vec3::new(-3.0, 7.0, 0.0),
+            0.4,
+        ),
+        AcousticCanopyProxy::wet_cliff(
+            3,
+            Vec3::new(6.0, 0.0, -7.0),
+            Vec3::new(8.0, 10.0, 7.0),
+            0.2,
+            0.8,
+        ),
     ];
     let bvh = CanopyCwbvh8::build(&proxies);
     let listener_pos = Vec3::new(0.0, 1.7, 0.0);

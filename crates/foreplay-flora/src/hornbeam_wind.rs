@@ -248,9 +248,11 @@ mod tests {
         assert_eq!(original, poses);
         let still = HornbeamWindRig::new(&knots, 3, 2.0, Vec3::ZERO, Affine3A::IDENTITY);
         still.sample(2.0, &mut poses);
-        assert!(knots
-            .iter()
-            .zip(&poses)
-            .all(|(knot, pose)| pose.transform_point(knot.point).distance(knot.point) < 1.0e-6));
+        assert!(
+            knots
+                .iter()
+                .zip(&poses)
+                .all(|(knot, pose)| pose.transform_point(knot.point).distance(knot.point) < 1.0e-6)
+        );
     }
 }

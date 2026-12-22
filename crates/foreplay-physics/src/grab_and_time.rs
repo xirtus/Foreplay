@@ -359,9 +359,9 @@ impl TimeDilationController {
             self.feel.ramp_out_rate.max(0.01)
         };
         let alpha = 1.0 - (-rate * raw_dt).exp();
-        self.current_global_scale =
-            (self.current_global_scale + (target_scale - self.current_global_scale) * alpha)
-                .clamp(0.01, 1.0);
+        self.current_global_scale = (self.current_global_scale
+            + (target_scale - self.current_global_scale) * alpha)
+            .clamp(0.01, 1.0);
 
         for bubble in &mut self.bubbles {
             if let Some(ref mut rem) = bubble.remaining_lifetime_s {
@@ -938,10 +938,8 @@ impl ReplicatedGrabHandle {
         initial_rotation: Quat,
     ) {
         self.active_token = Some(token);
-        self.hold_distance = initial_distance.clamp(
-            self.feel.min_hold_distance,
-            self.feel.max_hold_distance,
-        );
+        self.hold_distance =
+            initial_distance.clamp(self.feel.min_hold_distance, self.feel.max_hold_distance);
         self.object_rotation = initial_rotation.normalize();
         self.target_rotation_offset = Quat::IDENTITY;
         self.throw_charge = 0.0;
@@ -957,7 +955,11 @@ impl ReplicatedGrabHandle {
     #[must_use]
     pub fn hold_basis(hold_forward: Vec3, hold_up: Vec3) -> (Vec3, Vec3, Vec3, Quat) {
         let fwd = hold_forward.normalize_or_zero();
-        let fwd = if fwd.length_squared() > 1e-6 { fwd } else { Vec3::NEG_Z };
+        let fwd = if fwd.length_squared() > 1e-6 {
+            fwd
+        } else {
+            Vec3::NEG_Z
+        };
         let mut right = fwd.cross(hold_up).normalize_or_zero();
         if right.length_squared() < 1e-6 {
             right = fwd.cross(Vec3::Z).normalize_or_zero();
@@ -1198,7 +1200,9 @@ impl ReplicatedGrabHandle {
             let impulse = hold_fwd * mag;
             body.apply_impulse(impulse);
             if self.feel.throw_torque_spin.abs() > 1e-6 {
-                body.apply_torque_impulse(hold_right * (self.feel.throw_torque_spin * (0.4 + 0.6 * charge)));
+                body.apply_torque_impulse(
+                    hold_right * (self.feel.throw_torque_spin * (0.4 + 0.6 * charge)),
+                );
             }
             self.clear_hold();
             return GrabStepResult {
@@ -1330,7 +1334,9 @@ impl ReplicatedGrabHandle {
             body.velocity = snapshot.authoritative_velocity;
             body.angular_velocity = snapshot.authoritative_angular_velocity;
             self.object_rotation = snapshot.authoritative_rotation.normalize();
-            GrabReconcileResult::Snapped { error_distance: err }
+            GrabReconcileResult::Snapped {
+                error_distance: err,
+            }
         } else {
             let alpha = self.feel.reconciliation_blend_alpha.clamp(0.0, 1.0);
             body.position = body.position.lerp(snapshot.authoritative_position, alpha);
@@ -1341,7 +1347,9 @@ impl ReplicatedGrabHandle {
             self.object_rotation = self
                 .object_rotation
                 .slerp(snapshot.authoritative_rotation.normalize(), alpha);
-            GrabReconcileResult::Reconciled { error_distance: err }
+            GrabReconcileResult::Reconciled {
+                error_distance: err,
+            }
         }
     }
 
@@ -1388,8 +1396,14 @@ mod tests {
         // World runs at ~10% speed while hero with 0.85 immunity runs at ~86.5% speed!
         let world_ratio = world_dt / raw_dt;
         let player_ratio = player_dt / raw_dt;
-        assert!(world_ratio > 0.09 && world_ratio < 0.13, "world_ratio={world_ratio}");
-        assert!(player_ratio > 0.80 && player_ratio < 0.90, "player_ratio={player_ratio}");
+        assert!(
+            world_ratio > 0.09 && world_ratio < 0.13,
+            "world_ratio={world_ratio}"
+        );
+        assert!(
+            player_ratio > 0.80 && player_ratio < 0.90,
+            "player_ratio={player_ratio}"
+        );
         assert!(player_dt > world_dt * 6.0);
 
         // Full immunity = 100% real-time dt
@@ -1421,14 +1435,8 @@ mod tests {
         let mut ctrl = TimeDilationController::new(feel);
 
         // Localized slice/projectile bubble at (10, 0, 0), radius 4m, core 0.05x speed
-        let bubble_id = ctrl.spawn_bubble(
-            Vec3::new(10.0, 0.0, 0.0),
-            4.0,
-            0.05,
-            0.5,
-            Some(0.5),
-            None,
-        );
+        let bubble_id =
+            ctrl.spawn_bubble(Vec3::new(10.0, 0.0, 0.0), 4.0, 0.05, 0.5, Some(0.5), None);
         let raw_dt = 0.05;
 
         // Projectile inside bubble core runs at 5% speed even while global time is 1.0
@@ -1444,8 +1452,11 @@ mod tests {
         assert!((outside_dt - raw_dt).abs() < 1e-6);
 
         // Player inside bubble with 0.80 immunity moves fast even inside slow dome
-        let hero_in_dome =
-            ctrl.compute_entity_dt(raw_dt, Vec3::new(10.0, 0.0, 0.0), &TimeEntityConfig::player(0.8));
+        let hero_in_dome = ctrl.compute_entity_dt(
+            raw_dt,
+            Vec3::new(10.0, 0.0, 0.0),
+            &TimeEntityConfig::player(0.8),
+        );
         assert!((hero_in_dome / raw_dt - 0.81).abs() < 1e-4);
 
         // Activate global bullet-time and drain focus to depletion (1.0s > 50 / 50)
@@ -1471,8 +1482,11 @@ mod tests {
         let mut handle = ReplicatedGrabHandle::new(1, feel);
 
         let body_id = NodeId::new(10, 1).unwrap();
-        let mut light_box =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.4 });
+        let mut light_box = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.4 },
+        );
         light_box.mass = 2.0;
 
         handle
@@ -1502,15 +1516,21 @@ mod tests {
 
         // Heavy object (45kg) under max_force clamp lags significantly compared to light object (2kg)
         let mut heavy_handle = ReplicatedGrabHandle::new(1, feel);
-        let mut heavy_box =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.5 });
+        let mut heavy_box = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         heavy_box.mass = 45.0;
         heavy_handle
             .try_grab(&heavy_box, Vec3::ZERO, Quat::IDENTITY)
             .expect("grab heavy box");
 
-        let mut light_single =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.4 });
+        let mut light_single = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.4 },
+        );
         light_single.mass = 2.0;
         let mut light_handle = ReplicatedGrabHandle::new(1, feel);
         light_handle
@@ -1540,8 +1560,11 @@ mod tests {
         let body_id = NodeId::new(20, 1).unwrap();
 
         // 1. Overweight rejection
-        let mut boulder =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 1.0 });
+        let mut boulder = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 1.0 },
+        );
         boulder.mass = 75.0;
         let err = handle
             .try_grab(&boulder, Vec3::ZERO, Quat::IDENTITY)
@@ -1550,8 +1573,11 @@ mod tests {
         assert!(!handle.is_holding());
 
         // 2. Break-distance release
-        let mut crate_body =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.5 });
+        let mut crate_body = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         crate_body.mass = 5.0;
         handle
             .try_grab(&crate_body, Vec3::ZERO, Quat::IDENTITY)
@@ -1566,7 +1592,10 @@ mod tests {
         };
         let step_res = handle.step_held_body(1.0 / 60.0, &mut crate_body, &far_input, None);
         assert!(!step_res.is_holding);
-        assert_eq!(step_res.release_reason, Some(GrabReleaseReason::BreakDistanceExceeded));
+        assert_eq!(
+            step_res.release_reason,
+            Some(GrabReleaseReason::BreakDistanceExceeded)
+        );
         assert!(!handle.is_holding());
     }
 
@@ -1575,8 +1604,11 @@ mod tests {
         let feel = GrabHandleFeelSpec::default();
         let mut handle = ReplicatedGrabHandle::new(7, feel);
         let body_id = NodeId::new(30, 1).unwrap();
-        let mut prop =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.3 });
+        let mut prop = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.3 },
+        );
         prop.mass = 2.0;
         handle.try_grab(&prop, Vec3::ZERO, Quat::IDENTITY).unwrap();
 
@@ -1630,8 +1662,11 @@ mod tests {
         let feel = GrabHandleFeelSpec::default();
         let mut arbiter = ServerGrabArbiter::new();
         let body_id = NodeId::new(40, 1).unwrap();
-        let mut body =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 0.0, -2.0), Collider3D::Sphere { radius: 0.4 });
+        let mut body = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 0.0, -2.0),
+            Collider3D::Sphere { radius: 0.4 },
+        );
         body.mass = 4.0;
 
         let mut client_a = ReplicatedGrabHandle::new(101, feel);
@@ -1649,7 +1684,9 @@ mod tests {
             .expect_err("client B cannot steal active grab");
         assert!(matches!(
             err_b,
-            GrabError::AlreadyOwnedByOther { owner_client_id: 101 }
+            GrabError::AlreadyOwnedByOther {
+                owner_client_id: 101
+            }
         ));
 
         // Stale sequence token is rejected
@@ -1680,7 +1717,12 @@ mod tests {
         arbiter.release(&token_a).unwrap();
         client_a.clear_hold();
         let token_b = client_b
-            .try_grab_with_arbiter(&mut arbiter, &body, Vec3::new(2.5, 0.0, 0.0), Quat::IDENTITY)
+            .try_grab_with_arbiter(
+                &mut arbiter,
+                &body,
+                Vec3::new(2.5, 0.0, 0.0),
+                Quat::IDENTITY,
+            )
             .expect("client B acquires after A releases");
         assert!(token_b.server_sequence > token_a.server_sequence);
     }
@@ -1697,8 +1739,11 @@ mod tests {
 
         let mut world = PhysicsWorldState::new();
         let body_id = NodeId::new(55, 1).unwrap();
-        let mut prop =
-            PhysicsBody3D::new(body_id, Vec3::new(0.0, 1.0, -2.0), Collider3D::Sphere { radius: 0.4 });
+        let mut prop = PhysicsBody3D::new(
+            body_id,
+            Vec3::new(0.0, 1.0, -2.0),
+            Collider3D::Sphere { radius: 0.4 },
+        );
         prop.mass = 2.0;
         world.add_body(prop.clone());
 
@@ -1719,7 +1764,11 @@ mod tests {
         assert!(r1.is_holding);
         assert!(r1.applied_force.length() < 1e-4); // already at target pose
         let fwd_after_yaw = handle.target_rotation_offset * Vec3::NEG_Z;
-        assert!(fwd_after_yaw.y.abs() < 1e-5, "pitch was locked, y={}", fwd_after_yaw.y);
+        assert!(
+            fwd_after_yaw.y.abs() < 1e-5,
+            "pitch was locked, y={}",
+            fwd_after_yaw.y
+        );
         assert!(fwd_after_yaw.x.abs() > 0.1, "yaw rotated off -Z");
 
         // Reset rotation restores identity offset

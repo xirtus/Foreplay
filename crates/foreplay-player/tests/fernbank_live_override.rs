@@ -96,7 +96,10 @@ fn fernbank_mount_resolves_all_four_resident_bodies_and_fifteen_clips() {
             assert_eq!(fpa_summary.joint_count, descriptor.joints);
             assert_eq!(fpa_summary.vertex_count, descriptor.vertices);
             assert_eq!(fpa_summary.triangle_count, descriptor.triangles);
-            assert_eq!(fpa_summary.material_ids, vec![FERNBANK_MANNEQUIN_MATERIAL_ID]);
+            assert_eq!(
+                fpa_summary.material_ids,
+                vec![FERNBANK_MANNEQUIN_MATERIAL_ID]
+            );
             verified_fpa = true;
         }
 
@@ -161,10 +164,13 @@ fn fernbank_mount_resolves_all_four_resident_bodies_and_fifteen_clips() {
                 let fppose_bytes = std::fs::read(&fppose_path)
                     .unwrap_or_else(|e| panic!("failed to read {}: {e}", fppose_path.display()));
 
-                let mount_summary = decode_and_verify_fpmount1(&fpclip_bytes)
-                    .unwrap_or_else(|e| panic!("FPMOUNT1 verification failed for {clip_index}: {e}"));
+                let mount_summary = decode_and_verify_fpmount1(&fpclip_bytes).unwrap_or_else(|e| {
+                    panic!("FPMOUNT1 verification failed for {clip_index}: {e}")
+                });
                 let pose_summary = decode_and_verify_fppose01(&fpclip_bytes, &fppose_bytes)
-                    .unwrap_or_else(|e| panic!("FPPOSE01 verification failed for {clip_index}: {e}"));
+                    .unwrap_or_else(|e| {
+                        panic!("FPPOSE01 verification failed for {clip_index}: {e}")
+                    });
 
                 assert_eq!(mount_summary.joint_count, descriptor.joints);
                 assert_eq!(pose_summary.joint_count, descriptor.joints);

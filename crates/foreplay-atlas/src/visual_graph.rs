@@ -199,14 +199,29 @@ impl ArborReactiveEvent {
 pub enum VisualGraphNodeKind {
     OnReady,
     OnProcess,
-    OnSignal { signal_name: String },
+    OnSignal {
+        signal_name: String,
+    },
     Branch,
     Sequence,
-    MathOp { op: MathOperator },
-    GetProperty { node_id: NodeId, property: String },
-    SetProperty { node_id: NodeId, property: String },
-    EmitSignal { from_node: NodeId, signal_name: String },
-    TuneFeel { key: String },
+    MathOp {
+        op: MathOperator,
+    },
+    GetProperty {
+        node_id: NodeId,
+        property: String,
+    },
+    SetProperty {
+        node_id: NodeId,
+        property: String,
+    },
+    EmitSignal {
+        from_node: NodeId,
+        signal_name: String,
+    },
+    TuneFeel {
+        key: String,
+    },
     NiagaraModuleNode {
         emitter_node: NodeId,
         stage: NiagaraModuleStage,
@@ -403,9 +418,16 @@ pub struct VisualGraph {
 #[derive(Clone, PartialEq, Debug)]
 pub enum VisualGraphTrigger {
     OnReady,
-    OnProcess { delta: f64 },
-    OnSignal { signal_name: String },
-    OnArborReactive { event: ArborReactiveEvent, intensity: f64 },
+    OnProcess {
+        delta: f64,
+    },
+    OnSignal {
+        signal_name: String,
+    },
+    OnArborReactive {
+        event: ArborReactiveEvent,
+        intensity: f64,
+    },
     OnSopCook {
         external_inputs: Vec<Arc<GeoDetail>>,
         wrangle_ctx: WrangleEvalContext,
@@ -835,9 +857,10 @@ impl VisualGraph {
                 VisualGraphNodeKind::GetProperty { node_id, property } => {
                     (*node_id, format!("get:{}", property))
                 }
-                VisualGraphNodeKind::EmitSignal { from_node, signal_name } => {
-                    (*from_node, format!("signal:{}", signal_name))
-                }
+                VisualGraphNodeKind::EmitSignal {
+                    from_node,
+                    signal_name,
+                } => (*from_node, format!("signal:{}", signal_name)),
                 VisualGraphNodeKind::NiagaraModuleNode {
                     emitter_node,
                     stage,
@@ -921,9 +944,10 @@ impl VisualGraph {
                         VisualGraphNodeKind::SetProperty { node_id, property } => {
                             Some((*node_id, format!("set:{}", property)))
                         }
-                        VisualGraphNodeKind::EmitSignal { from_node, signal_name } => {
-                            Some((*from_node, format!("signal:{}", signal_name)))
-                        }
+                        VisualGraphNodeKind::EmitSignal {
+                            from_node,
+                            signal_name,
+                        } => Some((*from_node, format!("signal:{}", signal_name))),
                         VisualGraphNodeKind::NiagaraModuleNode {
                             emitter_node,
                             stage,
@@ -933,9 +957,7 @@ impl VisualGraph {
                             format!("niagara:{}:{}", stage.as_str(), module_name),
                         )),
                         VisualGraphNodeKind::ArborReactiveTrigger {
-                            arbor_node,
-                            event,
-                            ..
+                            arbor_node, event, ..
                         } => Some((*arbor_node, format!("arbor_event:{}", event.as_str()))),
                         VisualGraphNodeKind::SopNode {
                             scene_node: Some(sn),
@@ -1063,8 +1085,7 @@ impl VisualGraph {
                     {
                         report.executed_nodes.push(vid);
                         report.cooked_geo_nodes.insert(vid, geo);
-                        if conv.dag.display_node() == Some(sid)
-                            || report.sop_cook_report.is_none()
+                        if conv.dag.display_node() == Some(sid) || report.sop_cook_report.is_none()
                         {
                             report.sop_cook_report = Some(cook_rep);
                         }
@@ -1146,7 +1167,9 @@ impl VisualGraph {
             report.executed_nodes.push(curr_id);
 
             match &node.kind {
-                VisualGraphNodeKind::OnReady | VisualGraphNodeKind::OnProcess | VisualGraphNodeKind::OnSignal { .. } => {
+                VisualGraphNodeKind::OnReady
+                | VisualGraphNodeKind::OnProcess
+                | VisualGraphNodeKind::OnSignal { .. } => {
                     self.forward_flow(curr_id, "exec", &mut flow_queue);
                     self.forward_flow(curr_id, "out", &mut flow_queue);
                 }
@@ -1171,13 +1194,20 @@ impl VisualGraph {
                     if let Some(target) = scene.nodes.get_mut(node_id) {
                         target.properties.insert(property.clone(), val.clone());
                     }
-                    report.mutated_properties.push((*node_id, property.clone(), val));
+                    report
+                        .mutated_properties
+                        .push((*node_id, property.clone(), val));
 
                     self.forward_flow(curr_id, "exec", &mut flow_queue);
                     self.forward_flow(curr_id, "out", &mut flow_queue);
                 }
-                VisualGraphNodeKind::EmitSignal { from_node, signal_name } => {
-                    report.emitted_signals.push((*from_node, signal_name.clone()));
+                VisualGraphNodeKind::EmitSignal {
+                    from_node,
+                    signal_name,
+                } => {
+                    report
+                        .emitted_signals
+                        .push((*from_node, signal_name.clone()));
                     self.forward_flow(curr_id, "exec", &mut flow_queue);
                     self.forward_flow(curr_id, "out", &mut flow_queue);
                 }
@@ -1239,7 +1269,10 @@ impl VisualGraph {
                     let bytecode =
                         compile_single_niagara_module(node, *emitter_node, *stage, module_name);
                     let digest = bytecode.digest();
-                    pin_values.insert((curr_id, "bytecode_hash".into()), IrValue::I64(digest as i64));
+                    pin_values.insert(
+                        (curr_id, "bytecode_hash".into()),
+                        IrValue::I64(digest as i64),
+                    );
                     pin_values.insert(
                         (curr_id, "stage".into()),
                         IrValue::String(stage.as_str().into()),
@@ -1288,12 +1321,11 @@ impl VisualGraph {
                     report
                         .emitted_signals
                         .push((*arbor_node, resolved_signal.clone()));
-                    scene.feel_overrides.insert(resolved_key.clone(), resolved_val);
+                    scene
+                        .feel_overrides
+                        .insert(resolved_key.clone(), resolved_val);
                     report.tuned_feel.push((resolved_key, resolved_val));
-                    pin_values.insert(
-                        (curr_id, "signal".into()),
-                        IrValue::String(resolved_signal),
-                    );
+                    pin_values.insert((curr_id, "signal".into()), IrValue::String(resolved_signal));
                     pin_values.insert((curr_id, "value".into()), IrValue::F64(resolved_val));
                     self.forward_flow(curr_id, "exec", &mut flow_queue);
                     self.forward_flow(curr_id, "out", &mut flow_queue);
@@ -1466,9 +1498,21 @@ fn evaluate_math_op(
                 MathOperator::Subtract => [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]],
                 MathOperator::Multiply => [va[0] * vb[0], va[1] * vb[1], va[2] * vb[2]],
                 MathOperator::Divide => [
-                    if vb[0].abs() > 1e-9 { va[0] / vb[0] } else { 0.0 },
-                    if vb[1].abs() > 1e-9 { va[1] / vb[1] } else { 0.0 },
-                    if vb[2].abs() > 1e-9 { va[2] / vb[2] } else { 0.0 },
+                    if vb[0].abs() > 1e-9 {
+                        va[0] / vb[0]
+                    } else {
+                        0.0
+                    },
+                    if vb[1].abs() > 1e-9 {
+                        va[1] / vb[1]
+                    } else {
+                        0.0
+                    },
+                    if vb[2].abs() > 1e-9 {
+                        va[2] / vb[2]
+                    } else {
+                        0.0
+                    },
                 ],
                 MathOperator::Min => [va[0].min(vb[0]), va[1].min(vb[1]), va[2].min(vb[2])],
                 MathOperator::Max => [va[0].max(vb[0]), va[1].max(vb[1]), va[2].max(vb[2])],
@@ -1599,7 +1643,9 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
     use VisualPinType::*;
 
     match kind {
-        VisualGraphNodeKind::OnReady | VisualGraphNodeKind::OnProcess | VisualGraphNodeKind::OnSignal { .. } => vec![
+        VisualGraphNodeKind::OnReady
+        | VisualGraphNodeKind::OnProcess
+        | VisualGraphNodeKind::OnSignal { .. } => vec![
             pin_desc("exec", Output, Exec),
             pin_desc("out", Output, Exec),
             pin_desc("delta", Output, IrValue),
@@ -1711,7 +1757,11 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
                     (CopNodeKind::SlopeBlur(_), 1) => CopCableKind::Mono,
                     _ => CopCableKind::Rgba,
                 };
-                pins.push(pin_desc(format!("cop_in_{port}"), Input, CopCable(expected)));
+                pins.push(pin_desc(
+                    format!("cop_in_{port}"),
+                    Input,
+                    CopCable(expected),
+                ));
             }
             pins
         }
@@ -1870,12 +1920,9 @@ mod tests {
             assert!(bytes.starts_with(b"VVM1"));
             assert_ne!(bc.digest(), 0);
         }
-        assert!(
-            compiled
-                .semantic_edges
-                .iter()
-                .any(|e| e.from == emitter && e.to == canopy && e.relation.contains("foliage_wind_active"))
-        );
+        assert!(compiled.semantic_edges.iter().any(|e| e.from == emitter
+            && e.to == canopy
+            && e.relation.contains("foliage_wind_active")));
     }
 
     #[test]
@@ -1920,11 +1967,9 @@ mod tests {
         ));
 
         let edges = graph.compile_to_semantic_edges();
-        assert!(
-            edges
-                .iter()
-                .any(|e| e.from == pine && e.relation.contains("WindGust") && e.relation.contains("canopy_gust"))
-        );
+        assert!(edges.iter().any(|e| e.from == pine
+            && e.relation.contains("WindGust")
+            && e.relation.contains("canopy_gust")));
 
         let report = graph.evaluate(
             &VisualGraphTrigger::OnArborReactive {

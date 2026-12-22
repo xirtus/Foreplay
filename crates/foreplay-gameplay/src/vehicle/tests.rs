@@ -1,7 +1,12 @@
 use super::*;
 use crate::testworld::{Deck, SolidBox, TestWorld};
 
-fn drive(car: &mut Vehicle, w: &TestWorld, secs: f32, mut f: impl FnMut(&Vehicle) -> VehicleInput) -> Vec<VehicleEvent> {
+fn drive(
+    car: &mut Vehicle,
+    w: &TestWorld,
+    secs: f32,
+    mut f: impl FnMut(&Vehicle) -> VehicleInput,
+) -> Vec<VehicleEvent> {
     let mut ev = Vec::new();
     for _ in 0..(secs * 120.0) as usize {
         let i = f(car);
@@ -12,7 +17,10 @@ fn drive(car: &mut Vehicle, w: &TestWorld, secs: f32, mut f: impl FnMut(&Vehicle
 }
 
 fn gas() -> VehicleInput {
-    VehicleInput { throttle: 1.0, ..Default::default() }
+    VehicleInput {
+        throttle: 1.0,
+        ..Default::default()
+    }
 }
 
 fn new_car(w: &TestWorld, a: VehicleArchetype) -> Vehicle {
@@ -28,21 +36,46 @@ fn authored_trim_takes_local_damage_without_releasing_structural_parts() {
     let hubcap = Vec3::new(1.03, -0.39, 1.55);
     let mounts = [
         (PartKind::SideMirrorLeft, mirror),
-        (PartKind::SideMirrorRight, Vec3::new(-mirror.x, mirror.y, mirror.z)),
+        (
+            PartKind::SideMirrorRight,
+            Vec3::new(-mirror.x, mirror.y, mirror.z),
+        ),
         (PartKind::HubcapFL, hubcap),
         (PartKind::HubcapFL, hubcap), // a duplicate instance cannot double the contact load
     ];
 
-    assert!(damage.apply_trim_impact(mirror, f32::NAN, &mounts).is_empty());
-    assert!(damage.apply_trim_impact(mirror, 3_600.0, &mounts).is_empty());
+    assert!(
+        damage
+            .apply_trim_impact(mirror, f32::NAN, &mounts)
+            .is_empty()
+    );
+    assert!(
+        damage
+            .apply_trim_impact(mirror, 3_600.0, &mounts)
+            .is_empty()
+    );
     assert_eq!(damage.attachment(PartKind::SideMirrorLeft), Attach::Bent);
-    assert_eq!(damage.apply_trim_impact(mirror, 3_600.0, &mounts), [PartKind::SideMirrorLeft]);
-    assert!(damage.apply_trim_impact(mirror, 4_000.0, &mounts).is_empty());
+    assert_eq!(
+        damage.apply_trim_impact(mirror, 3_600.0, &mounts),
+        [PartKind::SideMirrorLeft]
+    );
+    assert!(
+        damage
+            .apply_trim_impact(mirror, 4_000.0, &mounts)
+            .is_empty()
+    );
     assert_eq!(damage.attachment(PartKind::SideMirrorRight), Attach::Intact);
     assert_eq!(damage.attachment(PartKind::HubcapFL), Attach::Intact);
-    assert!(damage.apply_trim_impact(hubcap, 4_300.0, &mounts).is_empty());
+    assert!(
+        damage
+            .apply_trim_impact(hubcap, 4_300.0, &mounts)
+            .is_empty()
+    );
     assert_eq!(damage.attachment(PartKind::HubcapFL), Attach::Bent);
-    assert_eq!(damage.apply_trim_impact(hubcap, 4_300.0, &mounts), [PartKind::HubcapFL]);
+    assert_eq!(
+        damage.apply_trim_impact(hubcap, 4_300.0, &mounts),
+        [PartKind::HubcapFL]
+    );
     assert_eq!(damage.wheels_attached(), 4);
     assert_eq!(damage.attachment(PartKind::DoorLeft), Attach::Intact);
 }
@@ -68,10 +101,19 @@ fn directional_impacts_buckle_and_release_each_structural_mount() {
         let impact = damage.apply_impact(p, inward, 85_000.0, &spec);
         assert!((damage.deform(p, &spec) - p).dot(inward) > 0.1);
         for part in parts {
-            assert!(impact.detached.contains(part), "{part:?} stayed attached in {impact:?}");
+            assert!(
+                impact.detached.contains(part),
+                "{part:?} stayed attached in {impact:?}"
+            );
             assert!(damage.detached(*part));
         }
-        assert!(damage.apply_impact(p, inward, 85_000.0, &spec).detached.iter().all(|part| !parts.contains(part)));
+        assert!(
+            damage
+                .apply_impact(p, inward, 85_000.0, &spec)
+                .detached
+                .iter()
+                .all(|part| !parts.contains(part))
+        );
     }
 }
 
@@ -83,11 +125,20 @@ fn settles_on_its_suspension() {
         let y0 = car.pos.y;
         drive(&mut car, &w, 3.0, |_| VehicleInput::default());
         assert!(car.vel.length() < 0.05, "{a:?} still moving {:?}", car.vel);
-        assert!((car.pos.y - y0).abs() < 0.12, "{a:?} ride height {} vs {}", car.pos.y, y0);
+        assert!(
+            (car.pos.y - y0).abs() < 0.12,
+            "{a:?} ride height {} vs {}",
+            car.pos.y,
+            y0
+        );
         assert!(car.up().y > 0.999, "{a:?} level");
         let sag = car.spec.mass_kg * G * 0.25 / car.spec.suspension_stiffness;
         for wh in &car.wheels {
-            assert!(wh.contact && (wh.compression - sag).abs() < 0.03, "{a:?} compression {} sag {sag}", wh.compression);
+            assert!(
+                wh.contact && (wh.compression - sag).abs() < 0.03,
+                "{a:?} compression {} sag {sag}",
+                wh.compression
+            );
         }
     }
 }
@@ -100,17 +151,26 @@ fn accelerates_through_the_gears_and_brakes_straight() {
     let v = car.forward_speed();
     assert!(v > 30.0, "speed after 9 s {v}");
     assert!(car.gear >= 3 || car.gear == 0, "gear {}", car.gear);
-    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::GearShift { .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, VehicleEvent::GearShift { .. }))
+    );
     // 100 -> 0 km/h-ish stop
     while car.forward_speed() > 25.0 {
         car.step_120hz(&VehicleInput::default(), &w);
     }
     let z0 = car.pos.z;
     let x0 = car.pos.x;
-    drive(&mut car, &w, 5.0, |c| VehicleInput { brake: if c.forward_speed() > 0.3 { 1.0 } else { 0.0 }, ..Default::default() });
+    drive(&mut car, &w, 5.0, |c| VehicleInput {
+        brake: if c.forward_speed() > 0.3 { 1.0 } else { 0.0 },
+        ..Default::default()
+    });
     let dist = car.pos.z - z0;
     assert!(car.forward_speed().abs() < 0.5);
-    assert!(dist > 18.0 && dist < 38.0, "braking distance from 25 m/s {dist}");
+    assert!(
+        dist > 18.0 && dist < 38.0,
+        "braking distance from 25 m/s {dist}"
+    );
     assert!((car.pos.x - x0).abs() < 0.5, "braked straight");
 }
 
@@ -118,13 +178,27 @@ fn accelerates_through_the_gears_and_brakes_straight() {
 fn steers_right_and_handbrake_drifts() {
     let w = TestWorld::flat();
     let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
-    drive(&mut car, &w, 4.0, |c| VehicleInput { throttle: if c.forward_speed() < 15.0 { 1.0 } else { 0.2 }, ..Default::default() });
+    drive(&mut car, &w, 4.0, |c| VehicleInput {
+        throttle: if c.forward_speed() < 15.0 { 1.0 } else { 0.2 },
+        ..Default::default()
+    });
     let yaw0 = car.yaw();
-    drive(&mut car, &w, 1.0, |_| VehicleInput { throttle: 0.3, steer: 1.0, ..Default::default() });
-    assert!(car.yaw() < yaw0 - 0.3, "turned right (yaw decreases): {yaw0} -> {}", car.yaw());
+    drive(&mut car, &w, 1.0, |_| VehicleInput {
+        throttle: 0.3,
+        steer: 1.0,
+        ..Default::default()
+    });
+    assert!(
+        car.yaw() < yaw0 - 0.3,
+        "turned right (yaw decreases): {yaw0} -> {}",
+        car.yaw()
+    );
     assert!(car.vel.x < -1.0, "heading towards -X {:?}", car.vel);
     // handbrake turn at speed
-    drive(&mut car, &w, 3.0, |c| VehicleInput { throttle: if c.forward_speed() < 20.0 { 1.0 } else { 0.4 }, ..Default::default() });
+    drive(&mut car, &w, 3.0, |c| VehicleInput {
+        throttle: if c.forward_speed() < 20.0 { 1.0 } else { 0.4 },
+        ..Default::default()
+    });
     let mut max_slip = 0.0f32;
     let mut skid = 0.0f32;
     drive(&mut car, &w, 1.2, |c| {
@@ -134,7 +208,12 @@ fn steers_right_and_handbrake_drifts() {
             max_slip = max_slip.max(f.angle_between(v));
         }
         skid = skid.max(c.wheels[2].skid);
-        VehicleInput { throttle: 0.5, steer: -1.0, handbrake: true, ..Default::default() }
+        VehicleInput {
+            throttle: 0.5,
+            steer: -1.0,
+            handbrake: true,
+            ..Default::default()
+        }
     });
     assert!(max_slip > 0.25, "drift slip angle {max_slip}");
     assert!(skid > 0.3, "tyre smoke {skid}");
@@ -146,42 +225,120 @@ fn climbs_a_slope_and_holds_parked_on_it() {
     let w = TestWorld::with_ground(|_, z| 0.25 * z.max(0.0));
     let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
     drive(&mut car, &w, 8.0, |_| gas());
-    assert!(car.pos.z > 40.0 && car.forward_speed() > 5.0, "{:?}", car.pos);
+    assert!(
+        car.pos.z > 40.0 && car.forward_speed() > 5.0,
+        "{:?}",
+        car.pos
+    );
     let p = car.pos;
     car.occupied = false; // parked: handbrake + brake
     drive(&mut car, &w, 4.0, |_| VehicleInput::default());
     let p2 = car.pos;
     drive(&mut car, &w, 3.0, |_| VehicleInput::default());
-    assert!(car.pos.distance(p2) < 0.1, "creeping {:?} -> {:?} (stopped from {p:?})", p2, car.pos);
+    assert!(
+        car.pos.distance(p2) < 0.1,
+        "creeping {:?} -> {:?} (stopped from {p:?})",
+        p2,
+        car.pos
+    );
 }
 
 #[test]
 fn crash_at_20_mps_crushes_detaches_hood_and_shatters_windshield() {
     let mut w = TestWorld::flat();
-    w.boxes.push(SolidBox { min: Vec3::new(-10.0, 0.0, 30.0), max: Vec3::new(10.0, 6.0, 34.0) });
+    w.boxes.push(SolidBox {
+        min: Vec3::new(-10.0, 0.0, 30.0),
+        max: Vec3::new(10.0, 6.0, 34.0),
+    });
     let mut car = new_car(&w, VehicleArchetype::ApexGT);
-    let ev = drive(&mut car, &w, 6.0, |c| VehicleInput { throttle: if c.forward_speed() < 20.0 && c.pos.z < 20.0 { 1.0 } else { 0.0 }, ..Default::default() });
-    let hit = ev.iter().find_map(|e| if let VehicleEvent::Impact { impulse, .. } = e { Some(*impulse) } else { None });
+    let ev = drive(&mut car, &w, 6.0, |c| VehicleInput {
+        throttle: if c.forward_speed() < 20.0 && c.pos.z < 20.0 {
+            1.0
+        } else {
+            0.0
+        },
+        ..Default::default()
+    });
+    let hit = ev.iter().find_map(|e| {
+        if let VehicleEvent::Impact { impulse, .. } = e {
+            Some(*impulse)
+        } else {
+            None
+        }
+    });
     assert!(hit.is_some(), "no impact");
-    assert!(car.damage.detached(PartKind::Hood), "hood stayed on, zones {:?}", car.damage.zones);
+    assert!(
+        car.damage.detached(PartKind::Hood),
+        "hood stayed on, zones {:?}",
+        car.damage.zones
+    );
     assert!(car.damage.detached(PartKind::BumperFront));
-    assert_eq!(car.damage.glass[Pane::Windshield as usize], GlassState::Shattered);
-    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::PartDetached { part: PartKind::Hood, .. })));
-    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::GlassShattered { pane: Pane::Windshield, .. })));
-    assert!(car.pos.z < 30.0 - car.spec.half_extents[2] + 0.3, "went through the wall {:?}", car.pos);
-    assert!(car.forward_speed() < 3.0, "bounced off {}", car.forward_speed());
+    assert_eq!(
+        car.damage.glass[Pane::Windshield as usize],
+        GlassState::Shattered
+    );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        VehicleEvent::PartDetached {
+            part: PartKind::Hood,
+            ..
+        }
+    )));
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        VehicleEvent::GlassShattered {
+            pane: Pane::Windshield,
+            ..
+        }
+    )));
+    assert!(
+        car.pos.z < 30.0 - car.spec.half_extents[2] + 0.3,
+        "went through the wall {:?}",
+        car.pos
+    );
+    assert!(
+        car.forward_speed() < 3.0,
+        "bounced off {}",
+        car.forward_speed()
+    );
     // the hood flew and came to rest on the ground
-    let hood = car.debris.iter().find(|d| d.body.part == PartKind::Hood).expect("hood debris");
-    assert!(hood.body.pos.y > -0.1 && hood.body.pos.y < 2.0, "hood at {:?}", hood.body.pos);
+    let hood = car
+        .debris
+        .iter()
+        .find(|d| d.body.part == PartKind::Hood)
+        .expect("hood debris");
+    assert!(
+        hood.body.pos.y > -0.1 && hood.body.pos.y < 2.0,
+        "hood at {:?}",
+        hood.body.pos
+    );
     // body mesh is deformed and finite
     let parts = car.render_parts();
-    assert!(parts.iter().all(|p| p.mesh.is_finite() && p.model.is_finite()));
-    assert!(parts.iter().any(|p| p.debris && p.id == PartId::Panel(PartKind::Hood)));
-    assert!(!parts.iter().any(|p| p.id == PartId::Glass(Pane::Windshield)));
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.mesh.is_finite() && p.model.is_finite())
+    );
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.debris && p.id == PartId::Panel(PartKind::Hood))
+    );
+    assert!(
+        !parts
+            .iter()
+            .any(|p| p.id == PartId::Glass(Pane::Windshield))
+    );
     let fresh = mesh::build_parts(&car.spec, &Damage::default());
     let body_now = &parts.iter().find(|p| p.id == PartId::Body).unwrap().mesh;
     let body_new = &fresh.iter().find(|p| p.0 == PartId::Body).unwrap().3;
-    assert!(body_now.bounds().1.z < body_new.bounds().1.z - 0.2, "nose crushed in {:?} vs {:?}, zones {:?}", body_now.bounds(), body_new.bounds(), car.damage.zones);
+    assert!(
+        body_now.bounds().1.z < body_new.bounds().1.z - 0.2,
+        "nose crushed in {:?} vs {:?}, zones {:?}",
+        body_now.bounds(),
+        body_new.bounds(),
+        car.damage.zones
+    );
 }
 
 #[test]
@@ -191,25 +348,74 @@ fn released_hood_keeps_crumpled_geometry_and_its_open_pose() {
     let spec = car.spec;
     let (center, _) = car.part_box(PartKind::Hood);
     let original = mesh::panel_mesh(PartKind::Hood, &spec, &car.damage, false).3;
-    car.hinges[0] = Hinge { angle: 0.6, omega: 3.0, fatigue: 0.2 };
+    car.hinges[0] = Hinge {
+        angle: 0.6,
+        omega: 3.0,
+        fatigue: 0.2,
+    };
 
-    let attached = car.render_parts().into_iter().find(|p| p.id == PartId::Panel(PartKind::Hood)).unwrap();
+    let attached = car
+        .render_parts()
+        .into_iter()
+        .find(|p| p.id == PartId::Panel(PartKind::Hood))
+        .unwrap();
     let nose = Vec3::new(0.0, center.y, spec.half_extents[2]);
     assert!(attached.model.transform_point3(nose).y > (car.pos + car.rot * nose).y + 0.1);
-    car.structural_hit(car.pos + car.rot * nose, -car.forward(), nose, Vec3::NEG_Z, 31_000.0);
+    car.structural_hit(
+        car.pos + car.rot * nose,
+        -car.forward(),
+        nose,
+        Vec3::NEG_Z,
+        31_000.0,
+    );
 
-    let debris = car.debris.iter().find(|d| d.body.part == PartKind::Hood).unwrap();
+    let debris = car
+        .debris
+        .iter()
+        .find(|d| d.body.part == PartKind::Hood)
+        .unwrap();
     let mesh = debris.meshes[0].3.clone();
     assert!(mesh.is_finite());
     assert!(mesh.bounds().1.z < original.bounds().1.z - 0.08);
-    assert!(debris.body.rot.dot(car.rot * Quat::from_rotation_x(-0.6)).abs() > 0.999);
+    assert!(
+        debris
+            .body
+            .rot
+            .dot(car.rot * Quat::from_rotation_x(-0.6))
+            .abs()
+            > 0.999
+    );
     let parts = car.render_parts();
-    assert_eq!(parts.iter().filter(|p| p.id == PartId::Panel(PartKind::Hood)).count(), 1);
-    assert!(parts.iter().any(|p| p.id == PartId::Panel(PartKind::Hood) && p.debris));
-    assert!(!parts.iter().any(|p| p.id == PartId::Glass(Pane::Windshield)));
+    assert_eq!(
+        parts
+            .iter()
+            .filter(|p| p.id == PartId::Panel(PartKind::Hood))
+            .count(),
+        1
+    );
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.id == PartId::Panel(PartKind::Hood) && p.debris)
+    );
+    assert!(
+        !parts
+            .iter()
+            .any(|p| p.id == PartId::Glass(Pane::Windshield))
+    );
 
-    car.structural_hit(car.pos + car.rot * nose, -car.forward(), nose, Vec3::NEG_Z, 24_000.0);
-    let hoods: Vec<_> = car.debris.iter().filter(|d| d.body.part == PartKind::Hood).collect();
+    car.structural_hit(
+        car.pos + car.rot * nose,
+        -car.forward(),
+        nose,
+        Vec3::NEG_Z,
+        24_000.0,
+    );
+    let hoods: Vec<_> = car
+        .debris
+        .iter()
+        .filter(|d| d.body.part == PartKind::Hood)
+        .collect();
     assert_eq!(hoods.len(), 1);
     assert!(Arc::ptr_eq(&hoods[0].meshes[0].3, &mesh));
 }
@@ -238,15 +444,27 @@ fn released_wheel_starts_at_live_hub_and_stops_supporting_the_car() {
     assert!(!car.wheels[0].attached && !car.wheels[0].contact);
     assert_eq!(car.wheels[0].load, 0.0);
     let parts = car.render_parts();
-    assert_eq!(parts.iter().filter(|p| p.id == PartId::Tyre(0) && p.debris).count(), 1);
+    assert_eq!(
+        parts
+            .iter()
+            .filter(|p| p.id == PartId::Tyre(0) && p.debris)
+            .count(),
+        1
+    );
     assert!(!parts.iter().any(|p| p.id == PartId::Tyre(0) && !p.debris));
 }
 
 #[test]
 fn a_released_bumper_contacts_the_parent_chassis_instead_of_crossing_the_hood() {
     let half = Vec3::new(0.8, 0.38, 1.7);
-    let mut bumper = damage::Debris::new(PartKind::BumperFront, Vec3::new(0.1, 0.05, 1.73),
-        Quat::IDENTITY, Vec3::NEG_Z * 6.0, Vec3::new(0.65, 0.1, 0.09), 0);
+    let mut bumper = damage::Debris::new(
+        PartKind::BumperFront,
+        Vec3::new(0.1, 0.05, 1.73),
+        Quat::IDENTITY,
+        Vec3::NEG_Z * 6.0,
+        Vec3::new(0.65, 0.1, 0.09),
+        0,
+    );
     bumper.contact_chassis(Vec3::ZERO, Quat::IDENTITY, half, Vec3::ZERO);
     assert!(bumper.pos.z > 1.79, "{:?}", bumper.pos);
     assert!(bumper.vel.z > 0.0);
@@ -255,36 +473,70 @@ fn a_released_bumper_contacts_the_parent_chassis_instead_of_crossing_the_hood() 
 #[test]
 fn t_bone_at_20_mps_tears_off_a_door_and_breaks_side_glass() {
     let w = TestWorld::flat();
-    let mut victim = Vehicle::new(VehicleArchetype::ApexGT, Vec3::new(0.0, 0.0, 30.0), std::f32::consts::FRAC_PI_2, &w);
+    let mut victim = Vehicle::new(
+        VehicleArchetype::ApexGT,
+        Vec3::new(0.0, 0.0, 30.0),
+        std::f32::consts::FRAC_PI_2,
+        &w,
+    );
     let mut bullet = new_car(&w, VehicleArchetype::VanguardMuscle);
     let mut ev_v = Vec::new();
     for _ in 0..(6.0 * 120.0) as usize {
         let sp = bullet.forward_speed();
-        bullet.step_120hz(&VehicleInput { throttle: if sp < 20.0 && bullet.pos.z < 22.0 { 1.0 } else { 0.0 }, ..Default::default() }, &w);
+        bullet.step_120hz(
+            &VehicleInput {
+                throttle: if sp < 20.0 && bullet.pos.z < 22.0 {
+                    1.0
+                } else {
+                    0.0
+                },
+                ..Default::default()
+            },
+            &w,
+        );
         victim.step_120hz(&VehicleInput::default(), &w);
         collide_cars(&mut bullet, &mut victim);
         ev_v.extend_from_slice(victim.events());
     }
     // victim faces +X: its right side (-X local... facing +X, right is -Z) took the hit
-    let door = victim.damage.detached(PartKind::DoorRight) || victim.damage.detached(PartKind::DoorLeft);
+    let door =
+        victim.damage.detached(PartKind::DoorRight) || victim.damage.detached(PartKind::DoorLeft);
     assert!(door, "no door came off: zones {:?}", victim.damage.zones);
-    assert!(victim.damage.glass[Pane::Right as usize] != GlassState::Intact || victim.damage.glass[Pane::Left as usize] != GlassState::Intact);
-    assert!(victim.vel.length() > 0.0 || victim.pos.z > 30.5, "victim shoved");
-    assert!(bullet.damage.zones[1] > 0.2, "bullet front crushed {:?}", bullet.damage.zones);
+    assert!(
+        victim.damage.glass[Pane::Right as usize] != GlassState::Intact
+            || victim.damage.glass[Pane::Left as usize] != GlassState::Intact
+    );
+    assert!(
+        victim.vel.length() > 0.0 || victim.pos.z > 30.5,
+        "victim shoved"
+    );
+    assert!(
+        bullet.damage.zones[1] > 0.2,
+        "bullet front crushed {:?}",
+        bullet.damage.zones
+    );
 }
 
 #[test]
 fn drives_across_a_bridge_over_a_river() {
     // a 6 m deep river channel crossed by a deck at y = 0
     let mut w = TestWorld::with_ground(|_, z| if (20.0..40.0).contains(&z) { -6.0 } else { 0.0 });
-    w.decks.push(Deck { min: Vec2::new(-4.0, 18.0), max: Vec2::new(4.0, 42.0), y: 0.0 });
+    w.decks.push(Deck {
+        min: Vec2::new(-4.0, 18.0),
+        max: Vec2::new(4.0, 42.0),
+        y: 0.0,
+    });
     let mut car = new_car(&w, VehicleArchetype::ApexGT);
     let mut min_y = f32::MAX;
     drive(&mut car, &w, 8.0, |c| {
         if (20.0..40.0).contains(&c.pos.z) {
             min_y = min_y.min(c.pos.y);
         }
-        VehicleInput { throttle: if c.forward_speed() < 12.0 { 1.0 } else { 0.0 }, steer: (c.pos.x * 0.5).clamp(-1.0, 1.0), ..Default::default() }
+        VehicleInput {
+            throttle: if c.forward_speed() < 12.0 { 1.0 } else { 0.0 },
+            steer: (c.pos.x * 0.5).clamp(-1.0, 1.0),
+            ..Default::default()
+        }
     });
     assert!(car.pos.z > 60.0, "crossed {:?}", car.pos);
     assert!(min_y > 0.3, "stayed on the deck (min y {min_y})");
@@ -295,7 +547,12 @@ fn vehicle_is_deterministic() {
     let go = || {
         let w = TestWorld::with_ground(|x, z| 0.3 * (x * 0.05).sin() + 0.2 * (z * 0.07).cos());
         let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
-        drive(&mut car, &w, 6.0, |c| VehicleInput { throttle: 1.0, steer: (c.time * 0.8).sin(), handbrake: c.time > 4.0, ..Default::default() });
+        drive(&mut car, &w, 6.0, |c| VehicleInput {
+            throttle: 1.0,
+            steer: (c.time * 0.8).sin(),
+            handbrake: c.time > 4.0,
+            ..Default::default()
+        });
         car.digest()
     };
     assert_eq!(go(), go());
@@ -310,7 +567,12 @@ fn slope_world(field: fn(f32, f32) -> crate::FieldState) -> TestWorld {
 }
 
 fn parked_drift(w: &TestWorld) -> f32 {
-    let mut car = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::new(0.0, 0.0, 10.0), 0.0, w);
+    let mut car = Vehicle::new(
+        VehicleArchetype::Outlander4x4,
+        Vec3::new(0.0, 0.0, 10.0),
+        0.0,
+        w,
+    );
     car.rot = bevy_math::Quat::from_rotation_x(-0.48f32.atan());
     car.occupied = false;
     drive(&mut car, w, 3.0, |_| VehicleInput::default());
@@ -321,8 +583,12 @@ fn parked_drift(w: &TestWorld) -> f32 {
 
 #[test]
 fn dry_rock_holds_a_steep_slope_and_saturated_rock_slides() {
-    let dry = parked_drift(&slope_world(|_, _| crate::FieldState::of(crate::Material::Rock)));
-    let wet = parked_drift(&slope_world(|_, _| crate::FieldState::of(crate::Material::Rock).wet(1.0)));
+    let dry = parked_drift(&slope_world(|_, _| {
+        crate::FieldState::of(crate::Material::Rock)
+    }));
+    let wet = parked_drift(&slope_world(|_, _| {
+        crate::FieldState::of(crate::Material::Rock).wet(1.0)
+    }));
     assert!(dry < 0.05, "dry rock creep {dry}");
     assert!(wet > 3.0, "saturated rock slide {wet}");
 }
@@ -336,7 +602,10 @@ fn stationary_car_carries_its_weight_on_multi_point_patches() {
         assert!(wh.contacts >= 3, "support points {}", wh.contacts);
     }
     let total: f32 = car.wheels.iter().map(|w| w.load).sum();
-    assert!((total / (car.spec.mass_kg * G) - 1.0).abs() < 0.05, "load {total}");
+    assert!(
+        (total / (car.spec.mass_kg * G) - 1.0).abs() < 0.05,
+        "load {total}"
+    );
 }
 
 #[test]
@@ -349,7 +618,10 @@ fn mud_costs_speed_and_sinks_the_tyres() {
         (car.forward_speed(), car.wheels[2].sink)
     };
     let (v_soil, _) = run(|_, _| crate::FieldState::of(crate::Material::Soil));
-    let (v_mud, sink) = run(|_, _| crate::FieldState { soft_depth: 0.3, ..crate::FieldState::of(crate::Material::Mud).wet(0.85) });
+    let (v_mud, sink) = run(|_, _| crate::FieldState {
+        soft_depth: 0.3,
+        ..crate::FieldState::of(crate::Material::Mud).wet(0.85)
+    });
     assert!(v_mud < v_soil * 0.85, "mud {v_mud} vs soil {v_soil}");
     assert!(v_mud > 1.0, "still moves in mud {v_mud}");
     assert!(sink > 0.05, "tyre sink {sink}");
@@ -360,7 +632,12 @@ fn ford_slows_the_car_current_pushes_it_downstream_and_it_exits() {
     use crate::testworld::Pool;
     // a 0.5 m deep ford between z 20..32 flowing towards +x at 1.5 m/s
     let mut w = TestWorld::with_ground(|_, z| if (20.0..32.0).contains(&z) { -0.5 } else { 0.0 });
-    w.pools.push(Pool { min: Vec2::new(-50.0, 20.0), max: Vec2::new(50.0, 32.0), level: 0.0, flow: Vec2::new(1.5, 0.0) });
+    w.pools.push(Pool {
+        min: Vec2::new(-50.0, 20.0),
+        max: Vec2::new(50.0, 32.0),
+        level: 0.0,
+        flow: Vec2::new(1.5, 0.0),
+    });
     let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
     let mut v_in = 0.0f32;
     let mut min_v = f32::MAX;
@@ -370,7 +647,10 @@ fn ford_slows_the_car_current_pushes_it_downstream_and_it_exits() {
         } else if c.pos.z < 30.0 {
             min_v = min_v.min(c.forward_speed());
         }
-        VehicleInput { throttle: if c.forward_speed() < 6.0 { 0.7 } else { 0.0 }, ..Default::default() }
+        VehicleInput {
+            throttle: if c.forward_speed() < 6.0 { 0.7 } else { 0.0 },
+            ..Default::default()
+        }
     });
     assert!(car.pos.z > 40.0, "exited the ford {:?}", car.pos);
     assert!(min_v < v_in * 0.9, "water slowed it: {v_in} -> {min_v}");
@@ -382,9 +662,17 @@ fn crushed_front_left_corner_loses_travel_and_pulls_left() {
     let w = TestWorld::flat();
     let mut car = new_car(&w, VehicleArchetype::VanguardMuscle);
     let p = car.spec.half_extents;
-    car.damage.apply_impact(Vec3::new(p[0] * 0.9, 0.0, p[2]), Vec3::new(-0.5, 0.0, -1.0), 30_000.0, &car.spec);
+    car.damage.apply_impact(
+        Vec3::new(p[0] * 0.9, 0.0, p[2]),
+        Vec3::new(-0.5, 0.0, -1.0),
+        30_000.0,
+        &car.spec,
+    );
     let pen = car.damage.penalties();
-    assert!(pen.travel_scale[0] < 0.95 && pen.travel_scale[3] > 0.99, "{pen:?}");
+    assert!(
+        pen.travel_scale[0] < 0.95 && pen.travel_scale[3] > 0.99,
+        "{pen:?}"
+    );
     assert!(pen.steer_bias < -0.01, "{pen:?}");
     assert_eq!(Damage::default().penalties().travel_scale, [1.0; 4]);
 }
@@ -392,10 +680,20 @@ fn crushed_front_left_corner_loses_travel_and_pulls_left() {
 #[test]
 fn climbs_a_rock_step_at_crawl_throttle() {
     let mut w = TestWorld::flat();
-    w.boxes.push(SolidBox { min: Vec3::new(-5.0, -1.0, 8.0), max: Vec3::new(5.0, 0.22, 30.0) });
+    w.boxes.push(SolidBox {
+        min: Vec3::new(-5.0, -1.0, 8.0),
+        max: Vec3::new(5.0, 0.22, 30.0),
+    });
     let mut car = new_car(&w, VehicleArchetype::Outlander4x4);
-    drive(&mut car, &w, 10.0, |c| VehicleInput { throttle: if c.forward_speed() < 1.5 { 0.6 } else { 0.0 }, ..Default::default() });
-    assert!(car.pos.z > 12.0 && car.wheels.iter().all(|w| w.contact_point.y > 0.15), "on the step {:?}", car.pos);
+    drive(&mut car, &w, 10.0, |c| VehicleInput {
+        throttle: if c.forward_speed() < 1.5 { 0.6 } else { 0.0 },
+        ..Default::default()
+    });
+    assert!(
+        car.pos.z > 12.0 && car.wheels.iter().all(|w| w.contact_point.y > 0.15),
+        "on the step {:?}",
+        car.pos
+    );
     assert!(car.up().y > 0.9);
 }
 
@@ -408,7 +706,10 @@ fn burning_engine_explodes_into_a_wreck() {
     car.engine_health = 140.0;
     let ev = drive(&mut car, &w, 8.0, |_| VehicleInput::default());
     assert!(car.wrecked && car.engine_health == 0.0);
-    assert!(ev.iter().any(|e| matches!(e, VehicleEvent::Exploded { .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, VehicleEvent::Exploded { .. }))
+    );
     assert!(car.damage.detached(PartKind::Hood) && car.damage.detached(PartKind::DoorLeft));
     assert!(car.debris.len() >= 6);
     // a wreck does not drive
@@ -442,7 +743,10 @@ fn bent_door_swings_open_under_braking() {
     let mut max_a = 0.0f32;
     drive(&mut car, &w, 2.0, |c| {
         max_a = max_a.max(c.hinge(PartKind::DoorLeft).map_or(0.0, |h| h.angle));
-        VehicleInput { brake: 1.0, ..Default::default() }
+        VehicleInput {
+            brake: 1.0,
+            ..Default::default()
+        }
     });
     assert!(max_a > 0.3, "door swing {max_a}");
 }
@@ -467,7 +771,10 @@ fn tire_feedback_heats_only_when_tread_slips() {
     let origin = FieldCellCoord { x: 0, y: 0, z: 0 };
     let sample = |car: &Vehicle| {
         let mut field = WorldField::new(1.0);
-        field.set_cell(origin, WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -1.5));
+        field.set_cell(
+            origin,
+            WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -1.5),
+        );
         car.apply_wheels_to_world_field(&mut field, &palette, SIM_DT)[0]
     };
 
@@ -478,11 +785,17 @@ fn tire_feedback_heats_only_when_tread_slips() {
     car.wheels[0].omega = 12.0 / car.spec.wheel_radius_m;
     let rolling = sample(&car);
     assert!(rolling.applied && rolling.compaction_delta > 0.0);
-    assert!(rolling.heat_delta_c < 1e-4, "freely rolling tread heated the snow: {rolling:?}");
+    assert!(
+        rolling.heat_delta_c < 1e-4,
+        "freely rolling tread heated the snow: {rolling:?}"
+    );
 
     car.vel.z = -12.0;
     car.wheels[0].omega = -car.wheels[0].omega;
-    assert!(sample(&car).heat_delta_c < 1e-4, "reverse rolling generated heat");
+    assert!(
+        sample(&car).heat_delta_c < 1e-4,
+        "reverse rolling generated heat"
+    );
 
     car.wheels[0].omega = 0.0;
     let locked = sample(&car);
@@ -491,7 +804,10 @@ fn tire_feedback_heats_only_when_tread_slips() {
 
     car.wheels[0].omega = -12.0 / car.spec.wheel_radius_m;
     car.vel.x = 4.0;
-    assert!(sample(&car).heat_delta_c > 1e-3, "lateral tire scrub lost its heat");
+    assert!(
+        sample(&car).heat_delta_c > 1e-3,
+        "lateral tire scrub lost its heat"
+    );
 }
 
 #[test]
@@ -510,11 +826,14 @@ fn causal_tire_heat_uses_solved_work_and_drops_unloaded_samples() {
             field.set_cell(FieldCellCoord { x, y: 0, z }, dry);
         }
     }
-    let heat_capacity = (palette.get(card.as_u16()).gpu.thermo_hydro[0].max(500.0) * 0.9)
-        .clamp(600.0, 4200.0);
+    let heat_capacity =
+        (palette.get(card.as_u16()).gpu.thermo_hydro[0].max(500.0) * 0.9).clamp(600.0, 4200.0);
 
     // Start with moving tread and lateral scrub, then brake the rear wheels.
-    let input = VehicleInput { handbrake: true, ..Default::default() };
+    let input = VehicleInput {
+        handbrake: true,
+        ..Default::default()
+    };
     drive(&mut car, &world, 1.0, |_| VehicleInput::default());
     car.vel = Vec3::new(4.0, 0.0, 12.0);
     car.ang = Vec3::ZERO;
@@ -531,7 +850,10 @@ fn causal_tire_heat_uses_solved_work_and_drops_unloaded_samples() {
         assert!(work > 1.0);
         assert!((sample.slip_work_j - work).abs() < 1e-5);
         assert!(feedback.applied);
-        assert!((feedback.heat_delta_c - work / heat_capacity).abs() < 2e-6, "{sample:?}: {feedback:?}");
+        assert!(
+            (feedback.heat_delta_c - work / heat_capacity).abs() < 2e-6,
+            "{sample:?}: {feedback:?}"
+        );
     }
 
     car.damage.parts[PartKind::WheelFL.index()] = Attach::Detached;
@@ -556,7 +878,10 @@ fn causal_footprint_feedback_partitions_work_and_changes_the_next_contact() {
     for wheel in &mut staged.wheels {
         wheel.omega = staged.vel.z / staged.spec.wheel_radius_m;
     }
-    let input = VehicleInput { handbrake: true, ..Default::default() };
+    let input = VehicleInput {
+        handbrake: true,
+        ..Default::default()
+    };
     let run = |sampling, field: &mut WorldField| {
         let mut car = staged.clone();
         car.set_causal_footprint_sampling(sampling);
@@ -575,8 +900,8 @@ fn causal_footprint_feedback_partitions_work_and_changes_the_next_contact() {
     let card = ResponseCardId::Granite;
     let mut dry = WorldFieldCell32::with_card(card, 0.0);
     dry.set_moisture(0.0);
-    let heat_capacity = (palette.get(card.as_u16()).gpu.thermo_hydro[0].max(500.0) * 0.9)
-        .clamp(600.0, 4200.0);
+    let heat_capacity =
+        (palette.get(card.as_u16()).gpu.thermo_hydro[0].max(500.0) * 0.9).clamp(600.0, 4200.0);
 
     let mut coarse_center = seed(5.0, 2, dry);
     let mut coarse_gaussian = coarse_center.clone();
@@ -593,7 +918,10 @@ fn causal_footprint_feedback_partitions_work_and_changes_the_next_contact() {
     let mut field = seed(0.1, 22, dry);
     let mut replay = field.clone();
     let (feedback, car) = run(CausalFootprintSampling::Gaussian, &mut field);
-    assert_eq!(feedback, run(CausalFootprintSampling::Gaussian, &mut replay).0);
+    assert_eq!(
+        feedback,
+        run(CausalFootprintSampling::Gaussian, &mut replay).0
+    );
     assert_eq!(field.digest_fnv1a(), replay.digest_fnv1a());
     for (sample, feedback) in car.wheel_contact_telemetry().iter().zip(feedback) {
         let sample = sample.expect("loaded tire");
@@ -604,10 +932,19 @@ fn causal_footprint_feedback_partitions_work_and_changes_the_next_contact() {
             assert!(shoulder.temperature_c() > 0.0, "heat missing at {point:?}");
         }
     }
-    let solved_work_j: f32 = car.wheel_contact_telemetry().iter().flatten()
-        .map(|sample| sample.slip_work_j).sum();
-    let stored_heat_j = field.chunks.values().flat_map(|chunk| &chunk.cells)
-        .map(|cell| cell.temperature_c()).sum::<f32>() * heat_capacity;
+    let solved_work_j: f32 = car
+        .wheel_contact_telemetry()
+        .iter()
+        .flatten()
+        .map(|sample| sample.slip_work_j)
+        .sum();
+    let stored_heat_j = field
+        .chunks
+        .values()
+        .flat_map(|chunk| &chunk.cells)
+        .map(|cell| cell.temperature_c())
+        .sum::<f32>()
+        * heat_capacity;
     assert!((stored_heat_j - solved_work_j).abs() < 0.002 * solved_work_j);
 
     let mut snow = WorldFieldCell32::with_card(ResponseCardId::PowderSnow, -0.5);
@@ -665,7 +1002,10 @@ fn causal_footprint_blends_tire_shoulders_in_vehicle_space() {
         let run = |sampling, mut field: WorldField| {
             let mut car = car.clone();
             car.set_causal_footprint_sampling(sampling);
-            let brake = VehicleInput { brake: 1.0, ..Default::default() };
+            let brake = VehicleInput {
+                brake: 1.0,
+                ..Default::default()
+            };
             car.step_120hz_causal(&brake, &world, &mut field, &palette);
             let wheel = car.wheels[0];
             let contact = car.wheel_contact_telemetry()[0].expect("loaded front tire");
@@ -673,7 +1013,8 @@ fn causal_footprint_blends_tire_shoulders_in_vehicle_space() {
         };
         let (center_wheel, center_force) = run(CausalFootprintSampling::Center, field.clone());
         let (uniform_wheel, uniform_force) = run(CausalFootprintSampling::Uniform, field.clone());
-        let (gaussian_wheel, gaussian_force) = run(CausalFootprintSampling::Gaussian, field.clone());
+        let (gaussian_wheel, gaussian_force) =
+            run(CausalFootprintSampling::Gaussian, field.clone());
         assert_eq!(center_wheel.contact_point, uniform_wheel.contact_point);
         assert_eq!(center_wheel.contact_point, gaussian_wheel.contact_point);
         assert_eq!(center_wheel.contacts, uniform_wheel.contacts);
@@ -685,8 +1026,14 @@ fn causal_footprint_blends_tire_shoulders_in_vehicle_space() {
         let mut sparse = WorldField::new(0.1);
         sparse.set_cell(center_cell, dry);
         let center_fallback = run(CausalFootprintSampling::Center, sparse.clone());
-        assert_eq!(center_fallback, run(CausalFootprintSampling::Uniform, sparse.clone()));
-        assert_eq!(center_fallback, run(CausalFootprintSampling::Gaussian, sparse));
+        assert_eq!(
+            center_fallback,
+            run(CausalFootprintSampling::Uniform, sparse.clone())
+        );
+        assert_eq!(
+            center_fallback,
+            run(CausalFootprintSampling::Gaussian, sparse)
+        );
     }
 }
 
@@ -695,7 +1042,11 @@ fn fast_causal_footprint_excludes_wet_terrain_below_the_deck_edge() {
     use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, WorldFieldCell32};
 
     let mut world = TestWorld::flat();
-    world.decks.push(Deck { min: Vec2::splat(-10.0), max: Vec2::new(1.0, 10.0), y: 1.45 });
+    world.decks.push(Deck {
+        min: Vec2::splat(-10.0),
+        max: Vec2::new(1.0, 10.0),
+        y: 1.45,
+    });
     let mut car = new_car(&world, VehicleArchetype::ApexGT);
     drive(&mut car, &world, 1.0, |_| VehicleInput::default());
     let hub = car.pos + car.rot * car.wheels[0].hub_rest;
@@ -723,7 +1074,10 @@ fn fast_causal_footprint_excludes_wet_terrain_below_the_deck_edge() {
         let mut car = car.clone();
         let mut field = field.clone();
         car.set_causal_footprint_sampling(sampling);
-        let brake = VehicleInput { brake: 1.0, ..Default::default() };
+        let brake = VehicleInput {
+            brake: 1.0,
+            ..Default::default()
+        };
         car.step_120hz_causal(&brake, &world, &mut field, &palette);
         for x in -15..=15 {
             for z in -20..=20 {
@@ -776,15 +1130,28 @@ fn causal_split_grip_braking_mirrors_contact_and_yaw() {
         wet.set_water_depth_m(0.05);
         for x in -14..14 {
             for z in -4..80 {
-                field.set_cell(FieldCellCoord { x, y: 0, z }, if has_film(x) { wet } else { dry });
+                field.set_cell(
+                    FieldCellCoord { x, y: 0, z },
+                    if has_film(x) { wet } else { dry },
+                );
             }
         }
-        let brake = VehicleInput { brake: 1.0, ..Default::default() };
+        let brake = VehicleInput {
+            brake: 1.0,
+            ..Default::default()
+        };
         let start = car.pos;
         let first_feedback = car.step_120hz_causal(&brake, &world, &mut field, &palette);
         let first_mu = car.wheels.map(|wheel| wheel.response.mu_static_long);
-        let first_hydro = car.wheels.map(|wheel| wheel.causal_response.expect("seeded road cell").hydroplaning_factor);
-        let first_force = car.wheel_contact_telemetry().map(|contact| -contact.expect("loaded tire").tire_force_n.z);
+        let first_hydro = car.wheels.map(|wheel| {
+            wheel
+                .causal_response
+                .expect("seeded road cell")
+                .hydroplaning_factor
+        });
+        let first_force = car
+            .wheel_contact_telemetry()
+            .map(|contact| -contact.expect("loaded tire").tire_force_n.z);
         let first_heat = first_feedback.map(|patch| {
             assert!(patch.applied);
             patch.heat_delta_c
@@ -805,14 +1172,27 @@ fn causal_split_grip_braking_mirrors_contact_and_yaw() {
         } else {
             None
         };
-        BrakingRun { first_mu, first_hydro, first_force, first_heat, yaw, stop_distance }
+        BrakingRun {
+            first_mu,
+            first_hydro,
+            first_force,
+            first_heat,
+            yaw,
+            stop_distance,
+        }
     };
 
     // +X is left in this rig. The film edge runs between the wheel tracks.
     let left_wet = run(|x| x >= 0, false);
     let right_wet = run(|x| x < 0, false);
-    assert!(left_wet.yaw < 0.0 && right_wet.yaw > 0.0, "{left_wet:?} vs {right_wet:?}");
-    assert!((left_wet.yaw + right_wet.yaw).abs() < 0.005, "{left_wet:?} vs {right_wet:?}");
+    assert!(
+        left_wet.yaw < 0.0 && right_wet.yaw > 0.0,
+        "{left_wet:?} vs {right_wet:?}"
+    );
+    assert!(
+        (left_wet.yaw + right_wet.yaw).abs() < 0.005,
+        "{left_wet:?} vs {right_wet:?}"
+    );
     for axle in [0, 2] {
         for (run, wet, dry) in [(&left_wet, axle, axle + 1), (&right_wet, axle + 1, axle)] {
             assert!(run.first_hydro[wet] > run.first_hydro[dry] + 0.25);
@@ -830,13 +1210,21 @@ fn causal_split_grip_braking_mirrors_contact_and_yaw() {
     let dry_distance = dry.stop_distance.expect("dry stop");
     let wet_distance = full_film.stop_distance.expect("full-film stop");
     // Net deceleration includes a separate water drag term, so tire grip alone cannot predict this distance.
-    eprintln!("split brake yaw (left/right film): {:+.4}/{:+.4} rad; full-lane stopping distance (dry/film): {dry_distance:.2}/{wet_distance:.2} m", left_wet.yaw, right_wet.yaw);
-    assert!(wet_distance > dry_distance + 1.0, "standing film cut stopping distance");
+    eprintln!(
+        "split brake yaw (left/right film): {:+.4}/{:+.4} rad; full-lane stopping distance (dry/film): {dry_distance:.2}/{wet_distance:.2} m",
+        left_wet.yaw, right_wet.yaw
+    );
+    assert!(
+        wet_distance > dry_distance + 1.0,
+        "standing film cut stopping distance"
+    );
 }
 
 #[test]
 fn vehicle_drives_on_world_field_carves_ruts_and_melts_frost() {
-    use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, ResponsePalette, WorldField, WorldFieldCell32};
+    use foreplay_core::causal_field::{
+        FieldCellCoord, ResponseCardId, ResponsePalette, WorldField, WorldFieldCell32,
+    };
 
     let w = TestWorld::flat();
     let palette = ResponsePalette::curated_default();
@@ -876,7 +1264,11 @@ fn vehicle_drives_on_world_field_carves_ruts_and_melts_frost() {
     for _ in 0..(5.5 * 120.0) as usize {
         let inp = if car.pos.z > 28.0 && car.pos.z < 34.0 {
             // Wheelspin / handbrake slip across the frost zone to test friction melt
-            VehicleInput { throttle: 1.0, handbrake: true, ..Default::default() }
+            VehicleInput {
+                throttle: 1.0,
+                handbrake: true,
+                ..Default::default()
+            }
         } else {
             gas()
         };
@@ -898,27 +1290,51 @@ fn vehicle_drives_on_world_field_carves_ruts_and_melts_frost() {
     let m = mud_eval.expect("mud CausalSurfaceEvaluation");
     assert!(b.constitutive_weights[0] > 0.7);
     assert!(m.constitutive_weights[2] > b.constitutive_weights[2]);
-    assert!(mud_speed < basalt_speed * 0.92, "basalt {basalt_speed} -> mud {mud_speed}");
+    assert!(
+        mud_speed < basalt_speed * 0.92,
+        "basalt {basalt_speed} -> mud {mud_speed}"
+    );
 
     // Verify mud cells along the track received real rutting & compaction
     let max_mud_rut = (13..25)
-        .flat_map(|z| [-1, 0, 1].into_iter().map(move |x| FieldCellCoord { x, y: 0, z }))
+        .flat_map(|z| {
+            [-1, 0, 1]
+                .into_iter()
+                .map(move |x| FieldCellCoord { x, y: 0, z })
+        })
         .filter_map(|c| field.get_cell(c))
         .map(WorldFieldCell32::rut_depth_m)
         .fold(0.0_f32, f32::max);
-    assert!(max_mud_rut > 0.02, "expected vehicle ruts in mud, got {max_mud_rut}");
+    assert!(
+        max_mud_rut > 0.02,
+        "expected vehicle ruts in mud, got {max_mud_rut}"
+    );
 
     // Verify frost/snow cells along the track warmed up & melted into liquid_fraction
     let max_snow_liq = (27..40)
-        .flat_map(|z| [-1, 0, 1].into_iter().map(move |x| FieldCellCoord { x, y: 0, z }))
+        .flat_map(|z| {
+            [-1, 0, 1]
+                .into_iter()
+                .map(move |x| FieldCellCoord { x, y: 0, z })
+        })
         .filter_map(|c| field.get_cell(c))
         .map(WorldFieldCell32::liquid_fraction)
         .fold(0.0_f32, f32::max);
     let max_snow_temp = (27..40)
-        .flat_map(|z| [-1, 0, 1].into_iter().map(move |x| FieldCellCoord { x, y: 0, z }))
+        .flat_map(|z| {
+            [-1, 0, 1]
+                .into_iter()
+                .map(move |x| FieldCellCoord { x, y: 0, z })
+        })
         .filter_map(|c| field.get_cell(c))
         .map(WorldFieldCell32::temperature_c)
         .fold(-50.0_f32, f32::max);
-    assert!(max_snow_temp > -1.4, "expected friction heat on frost, got {max_snow_temp}");
-    assert!(max_snow_liq > 0.025, "expected friction melt into liquid_fraction, got {max_snow_liq}");
+    assert!(
+        max_snow_temp > -1.4,
+        "expected friction heat on frost, got {max_snow_temp}"
+    );
+    assert!(
+        max_snow_liq > 0.025,
+        "expected friction melt into liquid_fraction, got {max_snow_liq}"
+    );
 }

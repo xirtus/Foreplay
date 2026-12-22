@@ -1,16 +1,18 @@
 //! Production Rapier 2D and 3D Physics Server backends, Direct Space State Queries,
 //! and bidirectional live state hotswapping bridge.
 
+use crate::{
+    AreaEvent, Collider3D, PhysicsBody3D, PhysicsWorldState, RayHit3D, StatefulPhysicsBackend,
+};
+use bevy_math::{Quat, Vec3};
+use foreplay_ir::{NodeId, PhysicsBackend};
+use rapier2d::parry::bounding_volume::BoundingVolume as _;
+use rapier2d::prelude as r2d;
+use rapier3d::parry::bounding_volume::BoundingVolume as _;
+use rapier3d::prelude as r3d;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
-use bevy_math::{Quat, Vec3};
-use foreplay_ir::{NodeId, PhysicsBackend};
-use rapier3d::prelude as r3d;
-use rapier2d::prelude as r2d;
-use rapier3d::parry::bounding_volume::BoundingVolume as _;
-use rapier2d::parry::bounding_volume::BoundingVolume as _;
-use crate::{AreaEvent, Collider3D, PhysicsBody3D, PhysicsWorldState, RayHit3D, StatefulPhysicsBackend};
 
 /// Shared dimension-agnostic vector operations for unified 2D (`[f32; 2]`) and 3D (`Vec3`) physics math.
 pub(crate) trait PhysVec: Copy + PartialEq + fmt::Debug {
@@ -50,7 +52,11 @@ pub(crate) trait PhysVec: Copy + PartialEq + fmt::Debug {
     #[inline]
     fn safe_unit_normal(self) -> Self {
         let n = self.normalize_or_zero();
-        if n.len_sq() > 0.5 && n.is_finite() { n } else { Self::DEFAULT_UP }
+        if n.len_sq() > 0.5 && n.is_finite() {
+            n
+        } else {
+            Self::DEFAULT_UP
+        }
     }
 }
 
@@ -59,14 +65,38 @@ impl PhysVec for Vec3 {
     const DEFAULT_UP: Self = Vec3::Y;
     const HAS_3D_CREASE: bool = true;
 
-    #[inline] fn dot(self, rhs: Self) -> f32 { Vec3::dot(self, rhs) }
-    #[inline] fn add(self, rhs: Self) -> Self { self + rhs }
-    #[inline] fn sub(self, rhs: Self) -> Self { self - rhs }
-    #[inline] fn scale(self, s: f32) -> Self { self * s }
-    #[inline] fn neg(self) -> Self { -self }
-    #[inline] fn is_finite(self) -> bool { Vec3::is_finite(self) }
-    #[inline] fn y(self) -> f32 { self.y }
-    #[inline] fn crease(self, rhs: Self) -> Self { self.cross(rhs) }
+    #[inline]
+    fn dot(self, rhs: Self) -> f32 {
+        Vec3::dot(self, rhs)
+    }
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        self + rhs
+    }
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        self - rhs
+    }
+    #[inline]
+    fn scale(self, s: f32) -> Self {
+        self * s
+    }
+    #[inline]
+    fn neg(self) -> Self {
+        -self
+    }
+    #[inline]
+    fn is_finite(self) -> bool {
+        Vec3::is_finite(self)
+    }
+    #[inline]
+    fn y(self) -> f32 {
+        self.y
+    }
+    #[inline]
+    fn crease(self, rhs: Self) -> Self {
+        self.cross(rhs)
+    }
 }
 
 impl PhysVec for [f32; 2] {
@@ -74,14 +104,38 @@ impl PhysVec for [f32; 2] {
     const DEFAULT_UP: Self = [0.0, 1.0];
     const HAS_3D_CREASE: bool = false;
 
-    #[inline] fn dot(self, rhs: Self) -> f32 { self[0] * rhs[0] + self[1] * rhs[1] }
-    #[inline] fn add(self, rhs: Self) -> Self { [self[0] + rhs[0], self[1] + rhs[1]] }
-    #[inline] fn sub(self, rhs: Self) -> Self { [self[0] - rhs[0], self[1] - rhs[1]] }
-    #[inline] fn scale(self, s: f32) -> Self { [self[0] * s, self[1] * s] }
-    #[inline] fn neg(self) -> Self { [-self[0], -self[1]] }
-    #[inline] fn is_finite(self) -> bool { self[0].is_finite() && self[1].is_finite() }
-    #[inline] fn y(self) -> f32 { self[1] }
-    #[inline] fn crease(self, _rhs: Self) -> Self { Self::ZERO }
+    #[inline]
+    fn dot(self, rhs: Self) -> f32 {
+        self[0] * rhs[0] + self[1] * rhs[1]
+    }
+    #[inline]
+    fn add(self, rhs: Self) -> Self {
+        [self[0] + rhs[0], self[1] + rhs[1]]
+    }
+    #[inline]
+    fn sub(self, rhs: Self) -> Self {
+        [self[0] - rhs[0], self[1] - rhs[1]]
+    }
+    #[inline]
+    fn scale(self, s: f32) -> Self {
+        [self[0] * s, self[1] * s]
+    }
+    #[inline]
+    fn neg(self) -> Self {
+        [-self[0], -self[1]]
+    }
+    #[inline]
+    fn is_finite(self) -> bool {
+        self[0].is_finite() && self[1].is_finite()
+    }
+    #[inline]
+    fn y(self) -> f32 {
+        self[1]
+    }
+    #[inline]
+    fn crease(self, _rhs: Self) -> Self {
+        Self::ZERO
+    }
 }
 
 macro_rules! define_character_scratch {
@@ -205,8 +259,12 @@ macro_rules! impl_body_type_from {
             fn from(bt: BodyType) -> Self {
                 match bt {
                     BodyType::Dynamic => $mod_alias::RigidBodyType::Dynamic,
-                    BodyType::KinematicPositionBased => $mod_alias::RigidBodyType::KinematicPositionBased,
-                    BodyType::KinematicVelocityBased => $mod_alias::RigidBodyType::KinematicVelocityBased,
+                    BodyType::KinematicPositionBased => {
+                        $mod_alias::RigidBodyType::KinematicPositionBased
+                    }
+                    BodyType::KinematicVelocityBased => {
+                        $mod_alias::RigidBodyType::KinematicVelocityBased
+                    }
                     BodyType::Fixed => $mod_alias::RigidBodyType::Fixed,
                 }
             }
@@ -245,22 +303,48 @@ pub struct SeparationRaySpec2D {
 /// `SeparationRayShape3D`, `WorldBoundaryShape3D`, and compound sub-shape hierarchies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShapeConfig3D {
-    Cuboid { half_extents: Vec3 },
-    Ball { radius: f32 },
-    CapsuleY { half_height: f32, radius: f32 },
-    Cylinder { half_height: f32, radius: f32 },
-    ConvexHull { points: Vec<Vec3> },
-    HeightField { nrows: usize, ncols: usize, heights: Vec<f32>, scale: Vec3 },
-    TriMesh { vertices: Vec<Vec3>, indices: Vec<[u32; 3]> },
+    Cuboid {
+        half_extents: Vec3,
+    },
+    Ball {
+        radius: f32,
+    },
+    CapsuleY {
+        half_height: f32,
+        radius: f32,
+    },
+    Cylinder {
+        half_height: f32,
+        radius: f32,
+    },
+    ConvexHull {
+        points: Vec<Vec3>,
+    },
+    HeightField {
+        nrows: usize,
+        ncols: usize,
+        heights: Vec<f32>,
+        scale: Vec3,
+    },
+    TriMesh {
+        vertices: Vec<Vec3>,
+        indices: Vec<[u32; 3]>,
+    },
     /// Directional separation ray along local `-Y` (`origin -> (0, -length, 0)`), rotatable via [`Self::Compound`].
     ///
     /// Mirrors `SeparationRayShape3D` (`scene/resources/3d/separation_ray_shape_3d.h`) with a
     /// cleaner Y-down local default for stair climbing and vehicle/hover suspension rays.
-    SeparationRay { length: f32, slide_on_slope: bool },
+    SeparationRay {
+        length: f32,
+        slide_on_slope: bool,
+    },
     /// Infinite boundary plane satisfying `normal.dot(p) = d` (solid on the `normal.dot(p) <= d` side).
     ///
     /// Mirrors `WorldBoundaryShape3D` (`scene/resources/3d/world_boundary_shape_3d.h`).
-    WorldBoundaryPlane { normal: Vec3, d: f32 },
+    WorldBoundaryPlane {
+        normal: Vec3,
+        d: f32,
+    },
     /// Compound union of locally transformed sub-shapes `(offset, rotation, shape)`.
     ///
     /// Mirrors multi-`CollisionShape3D` compound bodies (`servers/physics_3d/godot_body_3d.cpp`).
@@ -274,8 +358,15 @@ fn safe_unit_normal_3d(normal: Vec3) -> Vec3 {
 
 #[inline]
 fn to_rapier_pose_3d(pos: Vec3, rot: Quat) -> r3d::Pose {
-    let q = if rot.is_finite() && rot.length_squared() > 1e-8 { rot.normalize() } else { Quat::IDENTITY };
-    r3d::Pose::from_parts(r3d::Vector::new(pos.x, pos.y, pos.z), r3d::Rot3::from_xyzw(q.x, q.y, q.z, q.w))
+    let q = if rot.is_finite() && rot.length_squared() > 1e-8 {
+        rot.normalize()
+    } else {
+        Quat::IDENTITY
+    };
+    r3d::Pose::from_parts(
+        r3d::Vector::new(pos.x, pos.y, pos.z),
+        r3d::Rot3::from_xyzw(q.x, q.y, q.z, q.w),
+    )
 }
 
 #[inline]
@@ -309,8 +400,13 @@ fn flatten_compound_3d(
         }
         ShapeConfig3D::SeparationRay { length, .. } => {
             if include_separation_rays {
-                let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
-                let seg = r3d::SharedShape::segment(r3d::Vector::ZERO, r3d::Vector::new(0.0, -len, 0.0));
+                let len = if length.is_finite() && *length > 1e-4 {
+                    *length
+                } else {
+                    0.01
+                };
+                let seg =
+                    r3d::SharedShape::segment(r3d::Vector::ZERO, r3d::Vector::new(0.0, -len, 0.0));
                 out.push((to_rapier_pose_3d(offset, rotation), seg));
             }
         }
@@ -326,7 +422,9 @@ fn flatten_compound_3d(
             let pose = to_rapier_pose_3d(offset, rotation);
             for tri in indices {
                 let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                if let (Some(&a), Some(&b), Some(&c)) = (vertices.get(i0), vertices.get(i1), vertices.get(i2)) {
+                if let (Some(&a), Some(&b), Some(&c)) =
+                    (vertices.get(i0), vertices.get(i1), vertices.get(i2))
+                {
                     out.push((
                         pose,
                         r3d::SharedShape::triangle(
@@ -338,7 +436,12 @@ fn flatten_compound_3d(
                 }
             }
         }
-        ShapeConfig3D::HeightField { nrows, ncols, heights, scale } => {
+        ShapeConfig3D::HeightField {
+            nrows,
+            ncols,
+            heights,
+            scale,
+        } => {
             // Approximate HeightField inside Compound via its convex hull to avoid nested composite panic.
             let mut pts = Vec::with_capacity(heights.len());
             if *nrows > 1 && *ncols > 1 {
@@ -369,10 +472,21 @@ fn collect_separation_rays_3d(
     out: &mut Vec<SeparationRaySpec3D>,
 ) {
     match shape {
-        ShapeConfig3D::SeparationRay { length, slide_on_slope } => {
-            let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
+        ShapeConfig3D::SeparationRay {
+            length,
+            slide_on_slope,
+        } => {
+            let len = if length.is_finite() && *length > 1e-4 {
+                *length
+            } else {
+                0.01
+            };
             let dir = (rotation * Vec3::NEG_Y).normalize_or_zero();
-            let local_dir = if dir.length_squared() > 0.5 { dir } else { Vec3::NEG_Y };
+            let local_dir = if dir.length_squared() > 0.5 {
+                dir
+            } else {
+                Vec3::NEG_Y
+            };
             out.push(SeparationRaySpec3D {
                 local_origin: offset,
                 local_dir,
@@ -424,26 +538,44 @@ impl ShapeConfig3D {
                 r3d::SharedShape::cuboid(half_extents.x, half_extents.y, half_extents.z)
             }
             Self::Ball { radius } => r3d::SharedShape::ball(*radius),
-            Self::CapsuleY { half_height, radius } => {
-                r3d::SharedShape::capsule_y(*half_height, *radius)
-            }
-            Self::Cylinder { half_height, radius } => {
-                r3d::SharedShape::cylinder(*half_height, *radius)
-            }
+            Self::CapsuleY {
+                half_height,
+                radius,
+            } => r3d::SharedShape::capsule_y(*half_height, *radius),
+            Self::Cylinder {
+                half_height,
+                radius,
+            } => r3d::SharedShape::cylinder(*half_height, *radius),
             Self::ConvexHull { points } => {
-                let pts: Vec<r3d::Vector> = points.iter().map(|p| r3d::Vector::new(p.x, p.y, p.z)).collect();
+                let pts: Vec<r3d::Vector> = points
+                    .iter()
+                    .map(|p| r3d::Vector::new(p.x, p.y, p.z))
+                    .collect();
                 r3d::SharedShape::convex_hull(&pts).unwrap_or_else(|| r3d::SharedShape::ball(0.5))
             }
-            Self::HeightField { nrows, ncols, heights, scale } => {
+            Self::HeightField {
+                nrows,
+                ncols,
+                heights,
+                scale,
+            } => {
                 let arr = r3d::Array2::new(*nrows, *ncols, heights.clone());
                 r3d::SharedShape::heightfield(arr, r3d::Vector::new(scale.x, scale.y, scale.z))
             }
             Self::TriMesh { vertices, indices } => {
-                let verts: Vec<r3d::Vector> = vertices.iter().map(|v| r3d::Vector::new(v.x, v.y, v.z)).collect();
-                r3d::SharedShape::trimesh(verts, indices.clone()).unwrap_or_else(|_| r3d::SharedShape::ball(0.5))
+                let verts: Vec<r3d::Vector> = vertices
+                    .iter()
+                    .map(|v| r3d::Vector::new(v.x, v.y, v.z))
+                    .collect();
+                r3d::SharedShape::trimesh(verts, indices.clone())
+                    .unwrap_or_else(|_| r3d::SharedShape::ball(0.5))
             }
             Self::SeparationRay { length, .. } => {
-                let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
+                let len = if length.is_finite() && *length > 1e-4 {
+                    *length
+                } else {
+                    0.01
+                };
                 r3d::SharedShape::segment(r3d::Vector::ZERO, r3d::Vector::new(0.0, -len, 0.0))
             }
             Self::WorldBoundaryPlane { normal, d } => {
@@ -472,20 +604,41 @@ impl ShapeConfig3D {
 /// `SeparationRayShape2D`, `WorldBoundaryShape2D`, and compound sub-shapes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShapeConfig2D {
-    Cuboid { half_extents: [f32; 2] },
-    Ball { radius: f32 },
-    CapsuleY { half_height: f32, radius: f32 },
-    ConvexHull { points: Vec<[f32; 2]> },
-    HeightField { heights: Vec<f32>, scale: [f32; 2] },
-    Polyline { vertices: Vec<[f32; 2]>, indices: Option<Vec<[u32; 2]>> },
+    Cuboid {
+        half_extents: [f32; 2],
+    },
+    Ball {
+        radius: f32,
+    },
+    CapsuleY {
+        half_height: f32,
+        radius: f32,
+    },
+    ConvexHull {
+        points: Vec<[f32; 2]>,
+    },
+    HeightField {
+        heights: Vec<f32>,
+        scale: [f32; 2],
+    },
+    Polyline {
+        vertices: Vec<[f32; 2]>,
+        indices: Option<Vec<[u32; 2]>>,
+    },
     /// Directional 2D separation ray along local `-Y` (`[0, 0] -> [0, -length]`), rotatable via [`Self::Compound`].
     ///
     /// Mirrors `SeparationRayShape2D` (`scene/resources/2d/separation_ray_shape_2d.h`).
-    SeparationRay { length: f32, slide_on_slope: bool },
+    SeparationRay {
+        length: f32,
+        slide_on_slope: bool,
+    },
     /// Infinite 2D boundary line satisfying `normal · p = d` (solid on `normal · p <= d`).
     ///
     /// Mirrors `WorldBoundaryShape2D` (`scene/resources/2d/world_boundary_shape_2d.h`).
-    WorldBoundary { normal: [f32; 2], d: f32 },
+    WorldBoundary {
+        normal: [f32; 2],
+        d: f32,
+    },
     /// Compound union of locally transformed 2D sub-shapes `(offset, angle_rad, shape)`.
     Compound(Vec<([f32; 2], f32, ShapeConfig2D)>),
 }
@@ -539,7 +692,11 @@ fn flatten_compound_2d(
         }
         ShapeConfig2D::SeparationRay { length, .. } => {
             if include_separation_rays {
-                let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
+                let len = if length.is_finite() && *length > 1e-4 {
+                    *length
+                } else {
+                    0.01
+                };
                 let seg = r2d::SharedShape::segment(r2d::Vector::ZERO, r2d::Vector::new(0.0, -len));
                 out.push((to_rapier_pose_2d(offset, angle), seg));
             }
@@ -556,10 +713,15 @@ fn flatten_compound_2d(
             let pose = to_rapier_pose_2d(offset, angle);
             if let Some(idxs) = indices {
                 for seg in idxs {
-                    if let (Some(&a), Some(&b)) = (vertices.get(seg[0] as usize), vertices.get(seg[1] as usize)) {
+                    if let (Some(&a), Some(&b)) =
+                        (vertices.get(seg[0] as usize), vertices.get(seg[1] as usize))
+                    {
                         out.push((
                             pose,
-                            r2d::SharedShape::segment(r2d::Vector::new(a[0], a[1]), r2d::Vector::new(b[0], b[1])),
+                            r2d::SharedShape::segment(
+                                r2d::Vector::new(a[0], a[1]),
+                                r2d::Vector::new(b[0], b[1]),
+                            ),
                         ));
                     }
                 }
@@ -567,7 +729,10 @@ fn flatten_compound_2d(
                 for w in vertices.windows(2) {
                     out.push((
                         pose,
-                        r2d::SharedShape::segment(r2d::Vector::new(w[0][0], w[0][1]), r2d::Vector::new(w[1][0], w[1][1])),
+                        r2d::SharedShape::segment(
+                            r2d::Vector::new(w[0][0], w[0][1]),
+                            r2d::Vector::new(w[1][0], w[1][1]),
+                        ),
                     ));
                 }
             }
@@ -602,8 +767,15 @@ fn collect_separation_rays_2d(
     out: &mut Vec<SeparationRaySpec2D>,
 ) {
     match shape {
-        ShapeConfig2D::SeparationRay { length, slide_on_slope } => {
-            let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
+        ShapeConfig2D::SeparationRay {
+            length,
+            slide_on_slope,
+        } => {
+            let len = if length.is_finite() && *length > 1e-4 {
+                *length
+            } else {
+                0.01
+            };
             let local_dir = safe_unit_normal_2d(rot_vec_2d(angle, [0.0, -1.0]));
             out.push(SeparationRaySpec2D {
                 local_origin: offset,
@@ -655,22 +827,33 @@ impl ShapeConfig2D {
                 r2d::SharedShape::cuboid(half_extents[0], half_extents[1])
             }
             Self::Ball { radius } => r2d::SharedShape::ball(*radius),
-            Self::CapsuleY { half_height, radius } => {
-                r2d::SharedShape::capsule_y(*half_height, *radius)
-            }
+            Self::CapsuleY {
+                half_height,
+                radius,
+            } => r2d::SharedShape::capsule_y(*half_height, *radius),
             Self::ConvexHull { points } => {
-                let pts: Vec<r2d::Vector> = points.iter().map(|p| r2d::Vector::new(p[0], p[1])).collect();
+                let pts: Vec<r2d::Vector> = points
+                    .iter()
+                    .map(|p| r2d::Vector::new(p[0], p[1]))
+                    .collect();
                 r2d::SharedShape::convex_hull(&pts).unwrap_or_else(|| r2d::SharedShape::ball(0.5))
             }
             Self::HeightField { heights, scale } => {
                 r2d::SharedShape::heightfield(heights.clone(), r2d::Vector::new(scale[0], scale[1]))
             }
             Self::Polyline { vertices, indices } => {
-                let verts: Vec<r2d::Vector> = vertices.iter().map(|v| r2d::Vector::new(v[0], v[1])).collect();
+                let verts: Vec<r2d::Vector> = vertices
+                    .iter()
+                    .map(|v| r2d::Vector::new(v[0], v[1]))
+                    .collect();
                 r2d::SharedShape::polyline(verts, indices.clone())
             }
             Self::SeparationRay { length, .. } => {
-                let len = if length.is_finite() && *length > 1e-4 { *length } else { 0.01 };
+                let len = if length.is_finite() && *length > 1e-4 {
+                    *length
+                } else {
+                    0.01
+                };
                 r2d::SharedShape::segment(r2d::Vector::ZERO, r2d::Vector::new(0.0, -len))
             }
             Self::WorldBoundary { normal, d } => {
@@ -1344,7 +1527,9 @@ macro_rules! define_rapier_hooks_and_events {
                 if let (Some(&n1), Some(&n2)) = (
                     self.collider_to_node.get(&context.collider1),
                     self.collider_to_node.get(&context.collider2),
-                ) && self.collision_exceptions.contains(&canonical_node_pair(n1, n2))
+                ) && self
+                    .collision_exceptions
+                    .contains(&canonical_node_pair(n1, n2))
                 {
                     return None;
                 }
@@ -1478,8 +1663,10 @@ macro_rules! define_rapier_hooks_and_events {
                             }
                             penetration = (-contact.dist).max(0.0);
                         }
-                        self.contact_events.lock().unwrap().push(
-                            $ContactEvent::ContactStarted {
+                        self.contact_events
+                            .lock()
+                            .unwrap()
+                            .push($ContactEvent::ContactStarted {
                                 body_a: self.collider_to_node.get(&h1).copied(),
                                 body_b: self.collider_to_node.get(&h2).copied(),
                                 collider_a: h1,
@@ -1487,8 +1674,7 @@ macro_rules! define_rapier_hooks_and_events {
                                 point,
                                 normal,
                                 penetration,
-                            },
-                        );
+                            });
                     }
                     $r::CollisionEvent::Stopped(h1, h2, flags) => {
                         if self.try_handle_area(h1, h2, false)
@@ -1496,14 +1682,15 @@ macro_rules! define_rapier_hooks_and_events {
                         {
                             return;
                         }
-                        self.contact_events.lock().unwrap().push(
-                            $ContactEvent::ContactEnded {
+                        self.contact_events
+                            .lock()
+                            .unwrap()
+                            .push($ContactEvent::ContactEnded {
                                 body_a: self.collider_to_node.get(&h1).copied(),
                                 body_b: self.collider_to_node.get(&h2).copied(),
                                 collider_a: h1,
                                 collider_b: h2,
-                            },
-                        );
+                            });
                     }
                 }
             }
@@ -1623,7 +1810,12 @@ fn eval_wind_accel<V: PhysVec>(
     time_elapsed: f32,
     phase_seed: f32,
 ) -> V {
-    let [force_magnitude, attenuation_factor, turbulence_amplitude, turbulence_frequency] = params;
+    let [
+        force_magnitude,
+        attenuation_factor,
+        turbulence_amplitude,
+        turbulence_frequency,
+    ] = params;
     let dir = direction.safe_unit_normal();
     let dist = world_pos.sub(area_origin).len();
     let atten = if attenuation_factor > 0.0 {
@@ -1640,12 +1832,7 @@ fn eval_wind_accel<V: PhysVec>(
 }
 
 #[inline]
-fn point_gravity_vec<V: PhysVec>(
-    center_w: V,
-    world_pos: V,
-    gravity: f32,
-    unit_distance: f32,
-) -> V {
+fn point_gravity_vec<V: PhysVec>(center_w: V, world_pos: V, gravity: f32, unit_distance: f32) -> V {
     let to_center = center_w.sub(world_pos);
     let dist = to_center.len();
     if dist > 1e-5 {
@@ -1705,43 +1892,110 @@ struct AreaBodyUpdate<Rbh, V, A> {
     damp_override: Option<(f32, f32)>,
 }
 
-type StepScratch3D = StepScratch<r3d::RigidBodyHandle, r3d::ColliderHandle, r3d::Aabb, r3d::Vector, Vec3, Vec3>;
-type StepScratch2D = StepScratch<r2d::RigidBodyHandle, r2d::ColliderHandle, r2d::Aabb, r2d::Vector, [f32; 2], f32>;
+type StepScratch3D =
+    StepScratch<r3d::RigidBodyHandle, r3d::ColliderHandle, r3d::Aabb, r3d::Vector, Vec3, Vec3>;
+type StepScratch2D =
+    StepScratch<r2d::RigidBodyHandle, r2d::ColliderHandle, r2d::Aabb, r2d::Vector, [f32; 2], f32>;
 
-#[inline] fn to_rvec3(v: Vec3) -> r3d::Vector { r3d::Vector::new(v.x, v.y, v.z) }
-#[inline] fn from_rvec3(v: r3d::Vector) -> Vec3 { Vec3::new(v.x, v.y, v.z) }
-#[inline] fn to_rvec2(v: [f32; 2]) -> r2d::Vector { r2d::Vector::new(v[0], v[1]) }
-#[inline] fn from_rvec2(v: r2d::Vector) -> [f32; 2] { [v.x, v.y] }
-#[inline] fn aabb_vol_3d(a: &r3d::Aabb) -> f32 { let e = a.maxs - a.mins; (e.x * e.y * e.z).max(1e-4) }
-#[inline] fn aabb_vol_2d(a: &r2d::Aabb) -> f32 { let e = a.maxs - a.mins; (e.x * e.y).max(1e-4) }
-#[inline] fn angvel_changed_3d(a: Vec3, b: Vec3) -> bool { (a - b).length_squared() > 1e-12 }
-#[inline] fn angvel_changed_2d(a: f32, b: f32) -> bool { (a - b).abs() > 1e-10 }
-#[inline] fn rotate_area_pt_3d(pose: &r3d::Pose, pt: Vec3) -> Vec3 {
-    let q = Quat::from_xyzw(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w);
+#[inline]
+fn to_rvec3(v: Vec3) -> r3d::Vector {
+    r3d::Vector::new(v.x, v.y, v.z)
+}
+#[inline]
+fn from_rvec3(v: r3d::Vector) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+#[inline]
+fn to_rvec2(v: [f32; 2]) -> r2d::Vector {
+    r2d::Vector::new(v[0], v[1])
+}
+#[inline]
+fn from_rvec2(v: r2d::Vector) -> [f32; 2] {
+    [v.x, v.y]
+}
+#[inline]
+fn aabb_vol_3d(a: &r3d::Aabb) -> f32 {
+    let e = a.maxs - a.mins;
+    (e.x * e.y * e.z).max(1e-4)
+}
+#[inline]
+fn aabb_vol_2d(a: &r2d::Aabb) -> f32 {
+    let e = a.maxs - a.mins;
+    (e.x * e.y).max(1e-4)
+}
+#[inline]
+fn angvel_changed_3d(a: Vec3, b: Vec3) -> bool {
+    (a - b).length_squared() > 1e-12
+}
+#[inline]
+fn angvel_changed_2d(a: f32, b: f32) -> bool {
+    (a - b).abs() > 1e-10
+}
+#[inline]
+fn rotate_area_pt_3d(pose: &r3d::Pose, pt: Vec3) -> Vec3 {
+    let q = Quat::from_xyzw(
+        pose.rotation.x,
+        pose.rotation.y,
+        pose.rotation.z,
+        pose.rotation.w,
+    );
     from_rvec3(pose.translation) + q * pt
 }
-#[inline] fn rotate_area_pt_2d(pose: &r2d::Pose, pt: [f32; 2]) -> [f32; 2] {
+#[inline]
+fn rotate_area_pt_2d(pose: &r2d::Pose, pt: [f32; 2]) -> [f32; 2] {
     from_rvec2(pose.translation).add(rot_vec_2d(pose.rotation.angle(), pt))
 }
 
 fn build_generic_joint_3d(config: JointConfig3D) -> r3d::GenericJoint {
     match config {
-        JointConfig3D::Fixed { local_anchor1, local_anchor2 } => {
-            r3d::FixedJointBuilder::new()
-                .local_anchor1(r3d::Vector::new(local_anchor1.x, local_anchor1.y, local_anchor1.z))
-                .local_anchor2(r3d::Vector::new(local_anchor2.x, local_anchor2.y, local_anchor2.z))
-                .into()
-        }
-        JointConfig3D::Spherical { local_anchor1, local_anchor2 } => {
-            r3d::SphericalJointBuilder::new()
-                .local_anchor1(r3d::Vector::new(local_anchor1.x, local_anchor1.y, local_anchor1.z))
-                .local_anchor2(r3d::Vector::new(local_anchor2.x, local_anchor2.y, local_anchor2.z))
-                .into()
-        }
-        JointConfig3D::Revolute { axis, local_anchor1, local_anchor2, limits, motor } => {
+        JointConfig3D::Fixed {
+            local_anchor1,
+            local_anchor2,
+        } => r3d::FixedJointBuilder::new()
+            .local_anchor1(r3d::Vector::new(
+                local_anchor1.x,
+                local_anchor1.y,
+                local_anchor1.z,
+            ))
+            .local_anchor2(r3d::Vector::new(
+                local_anchor2.x,
+                local_anchor2.y,
+                local_anchor2.z,
+            ))
+            .into(),
+        JointConfig3D::Spherical {
+            local_anchor1,
+            local_anchor2,
+        } => r3d::SphericalJointBuilder::new()
+            .local_anchor1(r3d::Vector::new(
+                local_anchor1.x,
+                local_anchor1.y,
+                local_anchor1.z,
+            ))
+            .local_anchor2(r3d::Vector::new(
+                local_anchor2.x,
+                local_anchor2.y,
+                local_anchor2.z,
+            ))
+            .into(),
+        JointConfig3D::Revolute {
+            axis,
+            local_anchor1,
+            local_anchor2,
+            limits,
+            motor,
+        } => {
             let mut b = r3d::RevoluteJointBuilder::new(r3d::Vector::new(axis.x, axis.y, axis.z))
-                .local_anchor1(r3d::Vector::new(local_anchor1.x, local_anchor1.y, local_anchor1.z))
-                .local_anchor2(r3d::Vector::new(local_anchor2.x, local_anchor2.y, local_anchor2.z));
+                .local_anchor1(r3d::Vector::new(
+                    local_anchor1.x,
+                    local_anchor1.y,
+                    local_anchor1.z,
+                ))
+                .local_anchor2(r3d::Vector::new(
+                    local_anchor2.x,
+                    local_anchor2.y,
+                    local_anchor2.z,
+                ));
             if let Some(lim) = limits {
                 b = b.limits(lim);
             }
@@ -1751,15 +2005,31 @@ fn build_generic_joint_3d(config: JointConfig3D) -> r3d::GenericJoint {
                         .motor_position(m.target_pos, m.stiffness, m.damping)
                         .motor_max_force(m.max_force);
                 } else {
-                    b = b.motor_velocity(m.target_vel, m.damping).motor_max_force(m.max_force);
+                    b = b
+                        .motor_velocity(m.target_vel, m.damping)
+                        .motor_max_force(m.max_force);
                 }
             }
             b.into()
         }
-        JointConfig3D::Prismatic { axis, local_anchor1, local_anchor2, limits, motor } => {
+        JointConfig3D::Prismatic {
+            axis,
+            local_anchor1,
+            local_anchor2,
+            limits,
+            motor,
+        } => {
             let mut b = r3d::PrismaticJointBuilder::new(r3d::Vector::new(axis.x, axis.y, axis.z))
-                .local_anchor1(r3d::Vector::new(local_anchor1.x, local_anchor1.y, local_anchor1.z))
-                .local_anchor2(r3d::Vector::new(local_anchor2.x, local_anchor2.y, local_anchor2.z));
+                .local_anchor1(r3d::Vector::new(
+                    local_anchor1.x,
+                    local_anchor1.y,
+                    local_anchor1.z,
+                ))
+                .local_anchor2(r3d::Vector::new(
+                    local_anchor2.x,
+                    local_anchor2.y,
+                    local_anchor2.z,
+                ));
             if let Some(lim) = limits {
                 b = b.limits(lim);
             }
@@ -1769,19 +2039,35 @@ fn build_generic_joint_3d(config: JointConfig3D) -> r3d::GenericJoint {
                         .motor_position(m.target_pos, m.stiffness, m.damping)
                         .motor_max_force(m.max_force);
                 } else {
-                    b = b.motor_velocity(m.target_vel, m.damping).motor_max_force(m.max_force);
+                    b = b
+                        .motor_velocity(m.target_vel, m.damping)
+                        .motor_max_force(m.max_force);
                 }
             }
             b.into()
         }
-        JointConfig3D::Generic6Dof { local_anchor1, local_anchor2, locked_axes, limits, motors } => {
+        JointConfig3D::Generic6Dof {
+            local_anchor1,
+            local_anchor2,
+            locked_axes,
+            limits,
+            motors,
+        } => {
             let mut mask = r3d::JointAxesMask::empty();
             for ax in locked_axes {
                 mask |= ax.into();
             }
             let mut b = r3d::GenericJointBuilder::new(mask)
-                .local_anchor1(r3d::Vector::new(local_anchor1.x, local_anchor1.y, local_anchor1.z))
-                .local_anchor2(r3d::Vector::new(local_anchor2.x, local_anchor2.y, local_anchor2.z));
+                .local_anchor1(r3d::Vector::new(
+                    local_anchor1.x,
+                    local_anchor1.y,
+                    local_anchor1.z,
+                ))
+                .local_anchor2(r3d::Vector::new(
+                    local_anchor2.x,
+                    local_anchor2.y,
+                    local_anchor2.z,
+                ));
             for (ax, lim) in limits {
                 b = b.limits(ax, lim);
             }
@@ -1798,10 +2084,7 @@ fn build_generic_joint_3d(config: JointConfig3D) -> r3d::GenericJoint {
 
 /// Helper to copy a rigid body's attached collider handles into a stack buffer (overflowing to heap only if > 8).
 #[inline]
-fn collect_body_colliders<H: Copy>(
-    handles: &[H],
-    invalid: H,
-) -> ([H; 8], usize, Vec<H>) {
+fn collect_body_colliders<H: Copy>(handles: &[H], invalid: H) -> ([H; 8], usize, Vec<H>) {
     let mut inline = [invalid; 8];
     if handles.len() <= 8 {
         inline[..handles.len()].copy_from_slice(handles);
@@ -1907,7 +2190,9 @@ macro_rules! impl_rapier_space_shared {
                     });
 
                     for (&node_id, &rb_handle) in &self.node_to_body {
-                        let Some(rb) = self.bodies.get(rb_handle) else { continue };
+                        let Some(rb) = self.bodies.get(rb_handle) else {
+                            continue;
+                        };
                         if !rb.is_dynamic() {
                             continue;
                         }
@@ -1948,27 +2233,40 @@ macro_rules! impl_rapier_space_shared {
                             .get(&entry.node_id)
                             .copied()
                             .unwrap_or_else(|| {
-                                self.bodies
-                                    .get(entry.rb_handle)
-                                    .map_or((0.0, 0.0), |b| (b.linear_damping(), b.angular_damping()))
+                                self.bodies.get(entry.rb_handle).map_or((0.0, 0.0), |b| {
+                                    (b.linear_damping(), b.angular_damping())
+                                })
                             });
 
                         scratch.overlapping.clear();
                         for &(area_id, area_aabb) in &scratch.sorted_areas {
-                            let Some(area) = self.areas.get(&area_id) else { continue };
+                            let Some(area) = self.areas.get(&area_id) else {
+                                continue;
+                            };
                             if (area.config.collision_mask & entry.col_layer) == 0 {
                                 continue;
                             }
-                            let Some(area_co) = self.colliders.get(area.collider_handle) else { continue };
+                            let Some(area_co) = self.colliders.get(area.collider_handle) else {
+                                continue;
+                            };
                             let overlaps = if let Some(bch) = entry.body_ch {
-                                if self.narrow_phase.intersection_pair(area.collider_handle, bch) == Some(true) {
+                                if self
+                                    .narrow_phase
+                                    .intersection_pair(area.collider_handle, bch)
+                                    == Some(true)
+                                {
                                     true
                                 } else if let Some(b_co) = self.colliders.get(bch) {
-                                    let b_aabb = entry.body_aabb.unwrap_or_else(|| b_co.compute_aabb());
+                                    let b_aabb =
+                                        entry.body_aabb.unwrap_or_else(|| b_co.compute_aabb());
                                     if area_aabb.intersects(&b_aabb) {
                                         let pos12 = area_co.position().inv_mul(b_co.position());
                                         dispatcher
-                                            .intersection_test(&pos12, area_co.shape(), b_co.shape())
+                                            .intersection_test(
+                                                &pos12,
+                                                area_co.shape(),
+                                                b_co.shape(),
+                                            )
                                             .is_ok_and(|hit| hit.intersecting)
                                     } else {
                                         false
@@ -1977,7 +2275,9 @@ macro_rules! impl_rapier_space_shared {
                                     false
                                 }
                             } else {
-                                area_co.shape().contains_point(area_co.position(), $to_rvec(entry.pos))
+                                area_co
+                                    .shape()
+                                    .contains_point(area_co.position(), $to_rvec(entry.pos))
                             };
                             if overlaps {
                                 scratch.overlapping.push(area_id);
@@ -2001,31 +2301,45 @@ macro_rules! impl_rapier_space_shared {
                         let mut new_av = entry.angvel;
 
                         if sample.has_gravity_override {
-                            added_force = added_force.add(sample.gravity.scale(entry.grav_scale * entry.mass));
+                            added_force = added_force
+                                .add(sample.gravity.scale(entry.grav_scale * entry.mass));
                         }
                         if sample.wind_acceleration.len_sq() > 1e-10 {
-                            added_force = added_force.add(sample.wind_acceleration.scale(entry.mass));
+                            added_force =
+                                added_force.add(sample.wind_acceleration.scale(entry.mass));
                         }
                         if let Some(buoy) = sample.buoyancy {
                             let (min_y, max_y) = entry
                                 .body_aabb
-                                .map_or((entry.pos.y() - 0.5, entry.pos.y() + 0.5), |a| (a.mins.y, a.maxs.y));
-                            let submerged_frac = ((buoy.surface_y - min_y) / (max_y - min_y).max(0.05)).clamp(0.0, 1.0);
+                                .map_or((entry.pos.y() - 0.5, entry.pos.y() + 0.5), |a| {
+                                    (a.mins.y, a.maxs.y)
+                                });
+                            let submerged_frac = ((buoy.surface_y - min_y)
+                                / (max_y - min_y).max(0.05))
+                            .clamp(0.0, 1.0);
                             if submerged_frac > 0.0 {
-                                let eff_g = if sample.has_gravity_override { sample.gravity } else { self.gravity };
+                                let eff_g = if sample.has_gravity_override {
+                                    sample.gravity
+                                } else {
+                                    self.gravity
+                                };
                                 let g_mag = eff_g.len().max(9.81);
                                 let up_dir = eff_g.neg().safe_unit_normal();
-                                added_force = added_force.add(up_dir.scale(buoy.fluid_density * entry.vol * submerged_frac * g_mag));
+                                added_force = added_force.add(up_dir.scale(
+                                    buoy.fluid_density * entry.vol * submerged_frac * g_mag,
+                                ));
 
-                                let lin_drag = (buoy.linear_drag * submerged_frac * dt_seconds).clamp(0.0, 0.95);
+                                let lin_drag = (buoy.linear_drag * submerged_frac * dt_seconds)
+                                    .clamp(0.0, 0.95);
                                 new_lv = new_lv.add(buoy.flow_velocity.sub(new_lv).scale(lin_drag));
-                                new_av *= (1.0 - buoy.angular_drag * submerged_frac * dt_seconds).clamp(0.05, 1.0);
+                                new_av *= (1.0 - buoy.angular_drag * submerged_frac * dt_seconds)
+                                    .clamp(0.05, 1.0);
                             }
                         }
 
-                        let damp_override =
-                            (sample.has_linear_damp_override || sample.has_angular_damp_override)
-                                .then_some((sample.linear_damping, sample.angular_damping));
+                        let damp_override = (sample.has_linear_damp_override
+                            || sample.has_angular_damp_override)
+                            .then_some((sample.linear_damping, sample.angular_damping));
 
                         if sample.has_gravity_override
                             || added_force.len_sq() > 1e-12
@@ -2139,7 +2453,9 @@ macro_rules! impl_rapier_space_shared {
                 let mut buoyancy: Option<$Buoy> = None;
 
                 for area_id in sorted_area_ids {
-                    let Some(area) = self.areas.get(area_id) else { continue };
+                    let Some(area) = self.areas.get(area_id) else {
+                        continue;
+                    };
                     let cfg = &area.config;
                     let area_pose = self
                         .colliders
@@ -2151,7 +2467,12 @@ macro_rules! impl_rapier_space_shared {
                     if !gravity_done && cfg.gravity_space_override != SpaceOverrideMode::Disabled {
                         let area_g = if cfg.gravity_point {
                             let center_w = $rotate_area_pt(&area_pose, cfg.gravity_point_center);
-                            point_gravity_vec(center_w, world_pos, cfg.gravity, cfg.gravity_point_unit_distance)
+                            point_gravity_vec(
+                                center_w,
+                                world_pos,
+                                cfg.gravity,
+                                cfg.gravity_point_unit_distance,
+                            )
                         } else {
                             $safe_unit(cfg.gravity_direction).scale(cfg.gravity)
                         };
@@ -2163,8 +2484,20 @@ macro_rules! impl_rapier_space_shared {
                             &mut has_gravity_override,
                         );
                     }
-                    apply_space_override_f32(cfg.linear_damp_space_override, cfg.linear_damp, &mut total_ld, &mut ld_done, &mut has_ld_override);
-                    apply_space_override_f32(cfg.angular_damp_space_override, cfg.angular_damp, &mut total_ad, &mut ad_done, &mut has_ad_override);
+                    apply_space_override_f32(
+                        cfg.linear_damp_space_override,
+                        cfg.linear_damp,
+                        &mut total_ld,
+                        &mut ld_done,
+                        &mut has_ld_override,
+                    );
+                    apply_space_override_f32(
+                        cfg.angular_damp_space_override,
+                        cfg.angular_damp,
+                        &mut total_ad,
+                        &mut ad_done,
+                        &mut has_ad_override,
+                    );
 
                     if let Some(wind) = cfg.wind {
                         wind_acc = wind_acc.add(eval_wind_accel(
@@ -2186,16 +2519,34 @@ macro_rules! impl_rapier_space_shared {
                     }
                 }
 
-                if !gravity_done { total_gravity = total_gravity.add(self.gravity); }
-                if !ld_done { total_ld += base_ld; }
-                if !ad_done { total_ad += base_ad; }
+                if !gravity_done {
+                    total_gravity = total_gravity.add(self.gravity);
+                }
+                if !ld_done {
+                    total_ld += base_ld;
+                }
+                if !ad_done {
+                    total_ad += base_ad;
+                }
 
                 $Sample {
-                    gravity: if has_gravity_override { total_gravity } else { self.gravity },
+                    gravity: if has_gravity_override {
+                        total_gravity
+                    } else {
+                        self.gravity
+                    },
                     has_gravity_override,
-                    linear_damping: if has_ld_override { total_ld.max(0.0) } else { base_ld },
+                    linear_damping: if has_ld_override {
+                        total_ld.max(0.0)
+                    } else {
+                        base_ld
+                    },
                     has_linear_damp_override: has_ld_override,
-                    angular_damping: if has_ad_override { total_ad.max(0.0) } else { base_ad },
+                    angular_damping: if has_ad_override {
+                        total_ad.max(0.0)
+                    } else {
+                        base_ad
+                    },
                     has_angular_damp_override: has_ad_override,
                     wind_acceleration: wind_acc,
                     buoyancy,
@@ -2219,7 +2570,10 @@ macro_rules! impl_rapier_space_shared {
                     $Shape::$WbVariant { normal, d } => {
                         let n = $safe_unit(*normal);
                         let plane_d = if d.is_finite() { *d } else { 0.0 };
-                        ($r::SharedShape::halfspace($to_rvec(n)), $to_rvec(n.scale(plane_d)))
+                        (
+                            $r::SharedShape::halfspace($to_rvec(n)),
+                            $to_rvec(n.scale(plane_d)),
+                        )
                     }
                     _ => (shape.to_shared_shape(), $r::Vector::ZERO),
                 };
@@ -2232,7 +2586,11 @@ macro_rules! impl_rapier_space_shared {
                 if !rays.is_empty() {
                     active_hooks |= $r::ActiveHooks::MODIFY_SOLVER_CONTACTS;
                 }
-                if self.collision_exceptions.iter().any(|&(a, b)| a == body_id || b == body_id) {
+                if self
+                    .collision_exceptions
+                    .iter()
+                    .any(|&(a, b)| a == body_id || b == body_id)
+                {
                     active_hooks |= $r::ActiveHooks::FILTER_CONTACT_PAIRS;
                 }
 
@@ -2253,10 +2611,12 @@ macro_rules! impl_rapier_space_shared {
                     &mut self.bodies,
                 );
                 let aabb = self.colliders[collider_handle].compute_aabb();
-                self.broad_phase.set_aabb(&self.integration_parameters, collider_handle, aabb);
+                self.broad_phase
+                    .set_aabb(&self.integration_parameters, collider_handle, aabb);
 
                 if let Some(first_ray) = rays.first().copied() {
-                    self.separation_ray_colliders.insert(collider_handle, first_ray);
+                    self.separation_ray_colliders
+                        .insert(collider_handle, first_ray);
                 }
                 self.node_to_collider.insert(body_id, collider_handle);
                 self.collider_to_node.insert(collider_handle, body_id);
@@ -2298,11 +2658,22 @@ macro_rules! impl_rapier_space_shared {
                             | $r::ActiveCollisionTypes::KINEMATIC_KINEMATIC,
                     )
                     .build();
-                let collider_handle = self.colliders.insert_with_parent(collider, body_handle, &mut self.bodies);
+                let collider_handle =
+                    self.colliders
+                        .insert_with_parent(collider, body_handle, &mut self.bodies);
                 let aabb = self.colliders[collider_handle].compute_aabb();
-                self.broad_phase.set_aabb(&self.integration_parameters, collider_handle, aabb);
+                self.broad_phase
+                    .set_aabb(&self.integration_parameters, collider_handle, aabb);
                 self.area_colliders.insert(collider_handle, area_id);
-                self.areas.insert(area_id, $RegArea { id: area_id, body_handle, collider_handle, config });
+                self.areas.insert(
+                    area_id,
+                    $RegArea {
+                        id: area_id,
+                        body_handle,
+                        collider_handle,
+                        config,
+                    },
+                );
                 collider_handle
             }
 
@@ -2340,7 +2711,8 @@ macro_rules! impl_rapier_space_shared {
 
             /// Remove a previously registered collision exception pair.
             pub fn remove_collision_exception(&mut self, body_a: NodeId, body_b: NodeId) {
-                self.collision_exceptions.remove(&canonical_node_pair(body_a, body_b));
+                self.collision_exceptions
+                    .remove(&canonical_node_pair(body_a, body_b));
             }
 
             /// Remove a rigid body and its attached colliders by ID.
@@ -2351,21 +2723,32 @@ macro_rules! impl_rapier_space_shared {
                 self.body_base_damping.remove(&id);
                 self.prev_body_poses.remove(&id);
                 self.kinematic_frame_velocities.remove(&id);
-                self.collision_exceptions.retain(|&(a, b)| a != id && b != id);
+                self.collision_exceptions
+                    .retain(|&(a, b)| a != id && b != id);
 
                 let (inline, n, overflow) = self
                     .bodies
                     .get(handle)
                     .map(|rb| collect_body_colliders(rb.colliders(), $r::ColliderHandle::invalid()))
                     .unwrap_or(([$r::ColliderHandle::invalid(); 8], 0, Vec::new()));
-                let slice: &[$r::ColliderHandle] = if overflow.is_empty() { &inline[..n] } else { &overflow };
+                let slice: &[$r::ColliderHandle] = if overflow.is_empty() {
+                    &inline[..n]
+                } else {
+                    &overflow
+                };
                 for &ch in slice {
                     self.one_way_colliders.remove(&ch);
                     self.separation_ray_colliders.remove(&ch);
                     if let Some(nid) = self.collider_to_node.remove(&ch) {
                         self.node_to_collider.remove(&nid);
                     }
-                    self.colliders.remove(ch, &mut self.island_manager, &mut self.bodies, &mut self.soft_bodies, true);
+                    self.colliders.remove(
+                        ch,
+                        &mut self.island_manager,
+                        &mut self.bodies,
+                        &mut self.soft_bodies,
+                        true,
+                    );
                 }
 
                 self.bodies.remove(
@@ -2387,11 +2770,16 @@ macro_rules! impl_rapier_space_shared {
                     .get(handle)
                     .map(|rb| collect_body_colliders(rb.colliders(), $r::ColliderHandle::invalid()))
                     .unwrap_or(([$r::ColliderHandle::invalid(); 8], 0, Vec::new()));
-                let slice: &[$r::ColliderHandle] = if overflow.is_empty() { &inline[..n] } else { &overflow };
+                let slice: &[$r::ColliderHandle] = if overflow.is_empty() {
+                    &inline[..n]
+                } else {
+                    &overflow
+                };
                 for &ch in slice {
                     if let Some(co) = self.colliders.get(ch) {
                         let aabb = co.compute_aabb();
-                        self.broad_phase.set_aabb(&self.integration_parameters, ch, aabb);
+                        self.broad_phase
+                            .set_aabb(&self.integration_parameters, ch, aabb);
                     }
                 }
             }
@@ -2408,9 +2796,18 @@ macro_rules! impl_rapier_space_shared {
                 collision_mask: u32,
                 one_way: $OneWay,
             ) -> Option<$r::ColliderHandle> {
-                let ch = self.add_collider(body_id, shape, restitution, friction, collision_layer, collision_mask)?;
+                let ch = self.add_collider(
+                    body_id,
+                    shape,
+                    restitution,
+                    friction,
+                    collision_layer,
+                    collision_mask,
+                )?;
                 if let Some(co) = self.colliders.get_mut(ch) {
-                    co.set_active_hooks(co.active_hooks() | $r::ActiveHooks::MODIFY_SOLVER_CONTACTS);
+                    co.set_active_hooks(
+                        co.active_hooks() | $r::ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                    );
                     self.one_way_colliders.insert(ch, one_way);
                 }
                 Some(ch)
@@ -2421,7 +2818,9 @@ macro_rules! impl_rapier_space_shared {
                 if let Some(&ch) = self.node_to_collider.get(&body_id)
                     && let Some(co) = self.colliders.get_mut(ch)
                 {
-                    co.set_active_hooks(co.active_hooks() | $r::ActiveHooks::MODIFY_SOLVER_CONTACTS);
+                    co.set_active_hooks(
+                        co.active_hooks() | $r::ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                    );
                     self.one_way_colliders.insert(ch, one_way);
                     return true;
                 }
@@ -2433,12 +2832,15 @@ macro_rules! impl_rapier_space_shared {
                 if body_a == body_b {
                     return;
                 }
-                self.collision_exceptions.insert(canonical_node_pair(body_a, body_b));
+                self.collision_exceptions
+                    .insert(canonical_node_pair(body_a, body_b));
                 for nid in [body_a, body_b] {
                     if let Some(&ch) = self.node_to_collider.get(&nid)
                         && let Some(co) = self.colliders.get_mut(ch)
                     {
-                        co.set_active_hooks(co.active_hooks() | $r::ActiveHooks::FILTER_CONTACT_PAIRS);
+                        co.set_active_hooks(
+                            co.active_hooks() | $r::ActiveHooks::FILTER_CONTACT_PAIRS,
+                        );
                     }
                 }
             }
@@ -2446,7 +2848,8 @@ macro_rules! impl_rapier_space_shared {
             /// Check whether two bodies have a registered collision exception.
             #[must_use]
             pub fn has_collision_exception(&self, body_a: NodeId, body_b: NodeId) -> bool {
-                self.collision_exceptions.contains(&canonical_node_pair(body_a, body_b))
+                self.collision_exceptions
+                    .contains(&canonical_node_pair(body_a, body_b))
             }
 
             /// Drain all accumulated contact lifecycle events since the last drain.
@@ -2473,7 +2876,11 @@ macro_rules! impl_rapier_space_shared {
 
             /// Wake up a body from island sleep.
             pub fn wake_up(&mut self, id: NodeId) {
-                if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+                if let Some(rb) = self
+                    .node_to_body
+                    .get(&id)
+                    .and_then(|&h| self.bodies.get_mut(h))
+                {
                     rb.wake_up(true);
                 }
             }
@@ -2522,13 +2929,20 @@ macro_rules! impl_direct_space_state {
                 let groups = $r::InteractionGroups::all()
                     .with_filter($r::Group::from_bits_truncate(collision_mask));
                 let predicate = |ch: $r::ColliderHandle, _co: &$r::Collider| -> bool {
-                    !self.space.collider_to_node.get(&ch).is_some_and(|bid| exclude.contains(bid))
+                    !self
+                        .space
+                        .collider_to_node
+                        .get(&ch)
+                        .is_some_and(|bid| exclude.contains(bid))
                 };
                 let query = self.space.broad_phase.as_query_pipeline(
                     self.space.narrow_phase.query_dispatcher(),
                     &self.space.bodies,
                     &self.space.colliders,
-                    $r::QueryFilter::default().exclude_sensors().groups(groups).predicate(&predicate),
+                    $r::QueryFilter::default()
+                        .exclude_sensors()
+                        .groups(groups)
+                        .predicate(&predicate),
                 );
                 let (ch, inter) = query.cast_ray_and_get_normal(&ray, max_toi, true)?;
                 let hit_pt = from.add(unit_dir.scale(inter.time_of_impact));
@@ -2562,7 +2976,11 @@ macro_rules! impl_direct_space_state {
                     if body_id.is_some_and(|bid| exclude.contains(&bid)) {
                         continue;
                     }
-                    hits.push($PointHit { body_id, collider_handle: ch, point });
+                    hits.push($PointHit {
+                        body_id,
+                        collider_handle: ch,
+                        point,
+                    });
                 }
                 hits
             }
@@ -2586,13 +3004,20 @@ macro_rules! impl_direct_space_state {
                 let groups = $r::InteractionGroups::all()
                     .with_filter($r::Group::from_bits_truncate(collision_mask));
                 let predicate = |ch: $r::ColliderHandle, _co: &$r::Collider| -> bool {
-                    !self.space.collider_to_node.get(&ch).is_some_and(|bid| exclude.contains(bid))
+                    !self
+                        .space
+                        .collider_to_node
+                        .get(&ch)
+                        .is_some_and(|bid| exclude.contains(bid))
                 };
                 let query = self.space.broad_phase.as_query_pipeline(
                     self.space.narrow_phase.query_dispatcher(),
                     &self.space.bodies,
                     &self.space.colliders,
-                    $r::QueryFilter::default().exclude_sensors().groups(groups).predicate(&predicate),
+                    $r::QueryFilter::default()
+                        .exclude_sensors()
+                        .groups(groups)
+                        .predicate(&predicate),
                 );
                 let opt = $rcrate::parry::query::ShapeCastOptions {
                     max_time_of_impact: 1.0,
@@ -2636,7 +3061,9 @@ macro_rules! impl_direct_space_state {
                 if motion.len_sq() <= 1e-8 || !motion.is_finite() {
                     return (1.0, 1.0);
                 }
-                if let Some(hit) = self.cast_shape(shape, from, from.add(motion), collision_mask, exclude) {
+                if let Some(hit) =
+                    self.cast_shape(shape, from, from.add(motion), collision_mask, exclude)
+                {
                     let unsafe_frac = hit.time_of_impact.clamp(0.0, 1.0);
                     ((unsafe_frac - 0.001).max(0.0), unsafe_frac)
                 } else {
@@ -2786,7 +3213,11 @@ impl RapierSpace3D {
         dt_seconds: f32,
         min_radius: f32,
     ) -> Result<usize, &'static str> {
-        if !(dt_seconds.is_finite() && dt_seconds > 0.0 && min_radius.is_finite() && min_radius > 0.0) {
+        if !(dt_seconds.is_finite()
+            && dt_seconds > 0.0
+            && min_radius.is_finite()
+            && min_radius > 0.0)
+        {
             return Err("CCD timestep and radius must be positive and finite");
         }
         if self.integration_parameters.max_ccd_substeps == 0 {
@@ -2828,8 +3259,14 @@ impl RapierSpace3D {
                 let curr_rot = Quat::from_xyzw(r.x, r.y, r.z, r.w).normalize();
                 if let Some(&(prev_pos, prev_rot)) = self.prev_body_poses.get(&node_id) {
                     let lin = (curr_pos - prev_pos) / dt_seconds;
-                    let (axis, angle) = (curr_rot * prev_rot.conjugate()).normalize().to_axis_angle();
-                    let signed_angle = if angle > std::f32::consts::PI { angle - std::f32::consts::TAU } else { angle };
+                    let (axis, angle) = (curr_rot * prev_rot.conjugate())
+                        .normalize()
+                        .to_axis_angle();
+                    let signed_angle = if angle > std::f32::consts::PI {
+                        angle - std::f32::consts::TAU
+                    } else {
+                        angle
+                    };
                     let ang = if axis.is_finite() && signed_angle.abs() > 1e-6 {
                         axis * (signed_angle / dt_seconds)
                     } else {
@@ -2912,7 +3349,11 @@ impl RapierSpace3D {
     }
 
     /// Add a rigid body to the simulation space.
-    pub fn add_rigid_body(&mut self, id: NodeId, config: &RigidBodyConfig3D) -> r3d::RigidBodyHandle {
+    pub fn add_rigid_body(
+        &mut self,
+        id: NodeId,
+        config: &RigidBodyConfig3D,
+    ) -> r3d::RigidBodyHandle {
         if self.node_to_body.contains_key(&id) {
             self.remove_rigid_body(id);
         }
@@ -2934,8 +3375,16 @@ impl RapierSpace3D {
 
         builder = builder
             .pose(r3d::Pose::from_parts(trans, rot))
-            .linvel(r3d::Vector::new(config.linear_velocity.x, config.linear_velocity.y, config.linear_velocity.z))
-            .angvel(r3d::Vector::new(config.angular_velocity.x, config.angular_velocity.y, config.angular_velocity.z))
+            .linvel(r3d::Vector::new(
+                config.linear_velocity.x,
+                config.linear_velocity.y,
+                config.linear_velocity.z,
+            ))
+            .angvel(r3d::Vector::new(
+                config.angular_velocity.x,
+                config.angular_velocity.y,
+                config.angular_velocity.z,
+            ))
             .gravity_scale(config.gravity_scale)
             .linear_damping(config.linear_damping)
             .angular_damping(config.angular_damping)
@@ -2992,7 +3441,8 @@ impl RapierSpace3D {
             }
             if let Some(co) = self.colliders.get(ch) {
                 let aabb = co.compute_aabb();
-                self.broad_phase.set_aabb(&self.integration_parameters, ch, aabb);
+                self.broad_phase
+                    .set_aabb(&self.integration_parameters, ch, aabb);
             }
         }
     }
@@ -3078,7 +3528,11 @@ impl RapierSpace3D {
 
     /// Set target pose for a `KinematicPositionBased` body to reach on the next `step(dt)`.
     pub fn set_next_kinematic_pose(&mut self, id: NodeId, pos: Vec3, rot: Quat) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.set_next_kinematic_position(to_rapier_pose_3d(pos, rot));
         }
     }
@@ -3147,7 +3601,11 @@ impl RapierSpace3D {
 
     /// Set linear velocity of body by ID.
     pub fn set_body_velocity(&mut self, id: NodeId, vel: Vec3) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.set_linvel(r3d::Vector::new(vel.x, vel.y, vel.z), true);
         }
     }
@@ -3163,28 +3621,44 @@ impl RapierSpace3D {
 
     /// Set angular velocity of body by ID.
     pub fn set_body_angular_velocity(&mut self, id: NodeId, ang_vel: Vec3) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.set_angvel(r3d::Vector::new(ang_vel.x, ang_vel.y, ang_vel.z), true);
         }
     }
 
     /// Apply linear impulse to body by ID.
     pub fn apply_impulse(&mut self, id: NodeId, impulse: Vec3) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.apply_impulse(r3d::Vector::new(impulse.x, impulse.y, impulse.z), true);
         }
     }
 
     /// Apply torque impulse to body by ID.
     pub fn apply_torque_impulse(&mut self, id: NodeId, torque: Vec3) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.apply_torque_impulse(r3d::Vector::new(torque.x, torque.y, torque.z), true);
         }
     }
 
     /// Force a body into island sleep.
     pub fn sleep(&mut self, id: NodeId) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.sleep();
         }
     }
@@ -3334,9 +3808,14 @@ impl RapierSpace2D {
                 if let Some(&(prev_pos, prev_rot)) = self.prev_body_poses.get(&node_id) {
                     let lin = curr_pos.sub(prev_pos).scale(1.0 / dt_seconds);
                     let mut d_ang = curr_rot - prev_rot;
-                    while d_ang > std::f32::consts::PI { d_ang -= std::f32::consts::TAU; }
-                    while d_ang < -std::f32::consts::PI { d_ang += std::f32::consts::TAU; }
-                    self.kinematic_frame_velocities.insert(node_id, (lin, d_ang / dt_seconds));
+                    while d_ang > std::f32::consts::PI {
+                        d_ang -= std::f32::consts::TAU;
+                    }
+                    while d_ang < -std::f32::consts::PI {
+                        d_ang += std::f32::consts::TAU;
+                    }
+                    self.kinematic_frame_velocities
+                        .insert(node_id, (lin, d_ang / dt_seconds));
                 }
                 self.prev_body_poses.insert(node_id, (curr_pos, curr_rot));
             }
@@ -3344,7 +3823,11 @@ impl RapierSpace2D {
     }
 
     /// Add a 2D rigid body.
-    pub fn add_rigid_body(&mut self, id: NodeId, config: &RigidBodyConfig2D) -> r2d::RigidBodyHandle {
+    pub fn add_rigid_body(
+        &mut self,
+        id: NodeId,
+        config: &RigidBodyConfig2D,
+    ) -> r2d::RigidBodyHandle {
         if self.node_to_body.contains_key(&id) {
             self.remove_rigid_body(id);
         }
@@ -3361,7 +3844,10 @@ impl RapierSpace2D {
 
         builder = builder
             .pose(r2d::Pose::from_parts(trans, rot))
-            .linvel(r2d::Vector::new(config.linear_velocity[0], config.linear_velocity[1]))
+            .linvel(r2d::Vector::new(
+                config.linear_velocity[0],
+                config.linear_velocity[1],
+            ))
             .angvel(config.angular_velocity)
             .gravity_scale(config.gravity_scale)
             .linear_damping(config.linear_damping)
@@ -3418,7 +3904,11 @@ impl RapierSpace2D {
 
     /// Set target pose for a `KinematicPositionBased` 2D body to reach on the next `step(dt)`.
     pub fn set_next_kinematic_pose(&mut self, id: NodeId, pos: [f32; 2], angle: f32) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.set_next_kinematic_position(to_rapier_pose_2d(pos, angle));
         }
     }
@@ -3434,13 +3924,19 @@ impl RapierSpace2D {
         let hb = *self.node_to_body.get(&body_b)?;
 
         let joint_data: r2d::GenericJoint = match config {
-            JointConfig2D::Fixed { local_anchor1, local_anchor2 } => {
-                r2d::FixedJointBuilder::new()
-                    .local_anchor1(r2d::Vector::new(local_anchor1[0], local_anchor1[1]))
-                    .local_anchor2(r2d::Vector::new(local_anchor2[0], local_anchor2[1]))
-                    .into()
-            }
-            JointConfig2D::Revolute { local_anchor1, local_anchor2, limits, motor } => {
+            JointConfig2D::Fixed {
+                local_anchor1,
+                local_anchor2,
+            } => r2d::FixedJointBuilder::new()
+                .local_anchor1(r2d::Vector::new(local_anchor1[0], local_anchor1[1]))
+                .local_anchor2(r2d::Vector::new(local_anchor2[0], local_anchor2[1]))
+                .into(),
+            JointConfig2D::Revolute {
+                local_anchor1,
+                local_anchor2,
+                limits,
+                motor,
+            } => {
                 let mut b = r2d::RevoluteJointBuilder::new()
                     .local_anchor1(r2d::Vector::new(local_anchor1[0], local_anchor1[1]))
                     .local_anchor2(r2d::Vector::new(local_anchor2[0], local_anchor2[1]));
@@ -3448,11 +3944,19 @@ impl RapierSpace2D {
                     b = b.limits(lim);
                 }
                 if let Some(m) = motor {
-                    b = b.motor_velocity(m.target_vel, m.damping).motor_max_force(m.max_force);
+                    b = b
+                        .motor_velocity(m.target_vel, m.damping)
+                        .motor_max_force(m.max_force);
                 }
                 b.into()
             }
-            JointConfig2D::Prismatic { axis, local_anchor1, local_anchor2, limits, motor } => {
+            JointConfig2D::Prismatic {
+                axis,
+                local_anchor1,
+                local_anchor2,
+                limits,
+                motor,
+            } => {
                 let mut b = r2d::PrismaticJointBuilder::new(r2d::Vector::new(axis[0], axis[1]))
                     .local_anchor1(r2d::Vector::new(local_anchor1[0], local_anchor1[1]))
                     .local_anchor2(r2d::Vector::new(local_anchor2[0], local_anchor2[1]));
@@ -3460,7 +3964,9 @@ impl RapierSpace2D {
                     b = b.limits(lim);
                 }
                 if let Some(m) = motor {
-                    b = b.motor_velocity(m.target_vel, m.damping).motor_max_force(m.max_force);
+                    b = b
+                        .motor_velocity(m.target_vel, m.damping)
+                        .motor_max_force(m.max_force);
                 }
                 b.into()
             }
@@ -3503,14 +4009,22 @@ impl RapierSpace2D {
 
     /// Set velocity of 2D body.
     pub fn set_body_velocity(&mut self, id: NodeId, vel: [f32; 2]) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.set_linvel(r2d::Vector::new(vel[0], vel[1]), true);
         }
     }
 
     /// Apply impulse to 2D body.
     pub fn apply_impulse(&mut self, id: NodeId, impulse: [f32; 2]) {
-        if let Some(rb) = self.node_to_body.get(&id).and_then(|&h| self.bodies.get_mut(h)) {
+        if let Some(rb) = self
+            .node_to_body
+            .get(&id)
+            .and_then(|&h| self.bodies.get_mut(h))
+        {
             rb.apply_impulse(r2d::Vector::new(impulse[0], impulse[1]), true);
         }
     }
@@ -3595,7 +4109,11 @@ impl HotswapPhysicsBridge3D {
                 let mut col_mask = 1;
                 let mut rest = 0.0;
 
-                if let Some(c) = space.node_to_collider.get(&node_id).and_then(|&ch| space.colliders.get(ch)) {
+                if let Some(c) = space
+                    .node_to_collider
+                    .get(&node_id)
+                    .and_then(|&ch| space.colliders.get(ch))
+                {
                     col_layer = c.collision_groups().memberships.bits();
                     col_mask = c.collision_groups().filter.bits();
                     rest = c.restitution();
@@ -3637,7 +4155,11 @@ impl HotswapPhysicsBridge3D {
         space.time_elapsed = snapshot.time_elapsed;
 
         for body in &snapshot.bodies {
-            if let Some(rb) = space.node_to_body.get(&body.id).and_then(|&h| space.bodies.get_mut(h)) {
+            if let Some(rb) = space
+                .node_to_body
+                .get(&body.id)
+                .and_then(|&h| space.bodies.get_mut(h))
+            {
                 let trans = r3d::Vector::new(body.position.x, body.position.y, body.position.z);
                 let rot = r3d::Rot3::from_xyzw(
                     body.rotation.x,
@@ -3647,11 +4169,19 @@ impl HotswapPhysicsBridge3D {
                 );
                 rb.set_position(r3d::Pose::from_parts(trans, rot), true);
                 rb.set_linvel(
-                    r3d::Vector::new(body.linear_velocity.x, body.linear_velocity.y, body.linear_velocity.z),
+                    r3d::Vector::new(
+                        body.linear_velocity.x,
+                        body.linear_velocity.y,
+                        body.linear_velocity.z,
+                    ),
                     true,
                 );
                 rb.set_angvel(
-                    r3d::Vector::new(body.angular_velocity.x, body.angular_velocity.y, body.angular_velocity.z),
+                    r3d::Vector::new(
+                        body.angular_velocity.x,
+                        body.angular_velocity.y,
+                        body.angular_velocity.z,
+                    ),
                     true,
                 );
                 if body.active {
@@ -3726,11 +4256,8 @@ impl HotswapPhysicsBridge3D {
                 b.collision_layer = body.collision_layer;
                 b.collision_mask = body.collision_mask;
             } else {
-                let mut new_body = PhysicsBody3D::new(
-                    body.id,
-                    body.position,
-                    Collider3D::Sphere { radius: 0.5 },
-                );
+                let mut new_body =
+                    PhysicsBody3D::new(body.id, body.position, Collider3D::Sphere { radius: 0.5 });
                 new_body.velocity = body.linear_velocity;
                 new_body.angular_velocity = body.angular_velocity;
                 new_body.grounded = body.grounded;
@@ -3765,7 +4292,10 @@ pub struct RapierBackend3D {
 
 impl RapierBackend3D {
     #[must_use]
-    pub fn new(space: Arc<RwLock<RapierSpace3D>>, world_state: Arc<RwLock<PhysicsWorldState>>) -> Self {
+    pub fn new(
+        space: Arc<RwLock<RapierSpace3D>>,
+        world_state: Arc<RwLock<PhysicsWorldState>>,
+    ) -> Self {
         Self { space, world_state }
     }
 
@@ -3818,30 +4348,56 @@ mod tests {
         let bullet_id = NodeId::new(1002, 1).unwrap();
 
         // Thin wall at X = 5.0, half_extents = (0.025, 5.0, 5.0), thickness = 0.05m
-        space.add_rigid_body(wall_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(5.0, 0.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(wall_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(0.025, 5.0, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wall_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(5.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wall_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(0.025, 5.0, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // Fast bullet: starts at X = 4.0, velocity = (200.0, 0.0, 0.0)
-        space.add_rigid_body(bullet_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(4.0, 0.0, 0.0),
-            linear_velocity: Vec3::new(200.0, 0.0, 0.0),
-            gravity_scale: 0.0,
-            ccd_enabled: true,
-            ..Default::default()
-        });
-        space.add_collider(bullet_id, ShapeConfig3D::Ball { radius: 0.1 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            bullet_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(4.0, 0.0, 0.0),
+                linear_velocity: Vec3::new(200.0, 0.0, 0.0),
+                gravity_scale: 0.0,
+                ccd_enabled: true,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            bullet_id,
+            ShapeConfig3D::Ball { radius: 0.1 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // Step simulation 1 frame
         space.step(1.0 / 60.0);
 
         let pos = space.get_body_position(bullet_id).unwrap();
         // Bullet must NOT tunnel through the thin wall (pos.x <= 5.0)
-        assert!(pos.x <= 5.0 + 1e-2, "bullet tunneled through thin wall: x = {}", pos.x);
+        assert!(
+            pos.x <= 5.0 + 1e-2,
+            "bullet tunneled through thin wall: x = {}",
+            pos.x
+        );
     }
 
     #[test]
@@ -3850,26 +4406,53 @@ mod tests {
         let ground_id = NodeId::new(1010, 1).unwrap();
         let box_id = NodeId::new(1011, 1).unwrap();
 
-        space.add_rigid_body(ground_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
-        space.add_collider(ground_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(10.0, 0.1, 10.0) }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            ground_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::ZERO,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ground_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(10.0, 0.1, 10.0),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
-        space.add_rigid_body(box_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 0.5, 0.0),
-            can_sleep: true,
-            ..Default::default()
-        });
-        space.add_collider(box_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(0.2, 0.2, 0.2) }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            box_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 0.5, 0.0),
+                can_sleep: true,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            box_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(0.2, 0.2, 0.2),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
         for _ in 0..120 {
             space.step(1.0 / 60.0);
         }
 
-        assert!(space.is_sleeping(box_id), "expected box to enter island sleep after settling");
+        assert!(
+            space.is_sleeping(box_id),
+            "expected box to enter island sleep after settling"
+        );
 
         space.wake_up(box_id);
         assert!(!space.is_sleeping(box_id), "expected box to wake up");
@@ -3881,19 +4464,34 @@ mod tests {
         let base_id = NodeId::new(1020, 1).unwrap();
         let rotor_id = NodeId::new(1021, 1).unwrap();
 
-        space.add_rigid_body(base_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            base_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::ZERO,
+                ..Default::default()
+            },
+        );
 
-        space.add_rigid_body(rotor_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 1.0, 0.0),
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
-        space.add_collider(rotor_id, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.2) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            rotor_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 1.0, 0.0),
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            rotor_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.2),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         space.add_impulse_joint(
             base_id,
@@ -3918,7 +4516,11 @@ mod tests {
         }
 
         let ang_vel = space.get_body_angular_velocity(rotor_id).unwrap();
-        assert!((ang_vel.y - 10.0).abs() < 1.0, "expected motor angvel.y ~= 10.0, got {}", ang_vel.y);
+        assert!(
+            (ang_vel.y - 10.0).abs() < 1.0,
+            "expected motor angvel.y ~= 10.0, got {}",
+            ang_vel.y
+        );
     }
 
     #[test]
@@ -3927,19 +4529,32 @@ mod tests {
         let base_id = NodeId::new(1030, 1).unwrap();
         let payload_id = NodeId::new(1031, 1).unwrap();
 
-        space.add_rigid_body(base_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            base_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::ZERO,
+                ..Default::default()
+            },
+        );
 
-        space.add_rigid_body(payload_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::ZERO,
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
-        space.add_collider(payload_id, ShapeConfig3D::Ball { radius: 0.2 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            payload_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::ZERO,
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            payload_id,
+            ShapeConfig3D::Ball { radius: 0.2 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         space.add_impulse_joint(
             base_id,
@@ -3975,7 +4590,11 @@ mod tests {
         }
 
         let pos = space.get_body_position(payload_id).unwrap();
-        assert!(pos.x <= 0.51 && pos.x >= -0.51, "position X escaped limit corridor: x = {}", pos.x);
+        assert!(
+            pos.x <= 0.51 && pos.x >= -0.51,
+            "position X escaped limit corridor: x = {}",
+            pos.x
+        );
         assert!(pos.y.abs() < 1e-3);
         assert!(pos.z.abs() < 1e-3);
     }
@@ -3986,19 +4605,34 @@ mod tests {
         let base_id = NodeId::new(1040, 1).unwrap();
         let slider_id = NodeId::new(1041, 1).unwrap();
 
-        space.add_rigid_body(base_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            base_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::ZERO,
+                ..Default::default()
+            },
+        );
 
-        space.add_rigid_body(slider_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::ZERO,
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
-        space.add_collider(slider_id, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.2) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            slider_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::ZERO,
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            slider_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.2),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         space.add_impulse_joint(
             base_id,
@@ -4019,7 +4653,11 @@ mod tests {
         }
 
         let pos = space.get_body_position(slider_id).unwrap();
-        assert!(pos.x <= 1.02, "slider exceeded prismatic max limit: x = {}", pos.x);
+        assert!(
+            pos.x <= 1.02,
+            "slider exceeded prismatic max limit: x = {}",
+            pos.x
+        );
     }
 
     #[test]
@@ -4028,21 +4666,41 @@ mod tests {
         let parent_id = NodeId::new(1050, 1).unwrap();
         let child_id = NodeId::new(1051, 1).unwrap();
 
-        space.add_rigid_body(parent_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::ZERO,
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
-        space.add_collider(parent_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            parent_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::ZERO,
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            parent_id,
+            ShapeConfig3D::Ball { radius: 0.5 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
-        space.add_rigid_body(child_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(2.0, 0.0, 0.0),
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
-        space.add_collider(child_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            child_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(2.0, 0.0, 0.0),
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            child_id,
+            ShapeConfig3D::Ball { radius: 0.5 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         space.add_impulse_joint(
             parent_id,
@@ -4062,7 +4720,11 @@ mod tests {
         let p_pos = space.get_body_position(parent_id).unwrap();
         let c_pos = space.get_body_position(child_id).unwrap();
         let dist = (c_pos - p_pos).length();
-        assert!((dist - 2.0).abs() < 0.05, "fixed joint distance deviated: {}", dist);
+        assert!(
+            (dist - 2.0).abs() < 0.05,
+            "fixed joint distance deviated: {}",
+            dist
+        );
     }
 
     #[test]
@@ -4074,19 +4736,24 @@ mod tests {
         let initial_vel = Vec3::new(14.0, 8.0, -3.0);
         let initial_ang = Vec3::new(0.5, 1.2, -0.8);
 
-        space.add_rigid_body(skater_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: initial_pos,
-            linear_velocity: initial_vel,
-            angular_velocity: initial_ang,
-            mass: 75.0,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            skater_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: initial_pos,
+                linear_velocity: initial_vel,
+                angular_velocity: initial_ang,
+                mass: 75.0,
+                ..Default::default()
+            },
+        );
 
         let mut world = PhysicsWorldState::new();
         HotswapPhysicsBridge3D::swap_to_port_faithful(&space, &mut world);
 
-        let migrated = world.get_body(skater_id).expect("body migrated into world state");
+        let migrated = world
+            .get_body(skater_id)
+            .expect("body migrated into world state");
         assert_eq!(migrated.position, initial_pos);
         assert_eq!(migrated.velocity, initial_vel);
         assert_eq!(migrated.angular_velocity, initial_ang);
@@ -4097,7 +4764,11 @@ mod tests {
     fn port_faithful_to_rapier_live_hotswap_mid_air() {
         let mut world = PhysicsWorldState::new();
         let skater_id = NodeId::new(1070, 1).unwrap();
-        let mut body = PhysicsBody3D::new(skater_id, Vec3::new(3.0, 12.0, 1.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            skater_id,
+            Vec3::new(3.0, 12.0, 1.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body.velocity = Vec3::new(-5.0, 6.0, 2.0);
         body.angular_velocity = Vec3::new(1.0, 0.0, 2.0);
         world.add_body(body);
@@ -4118,7 +4789,11 @@ mod tests {
     fn physics_server_3d_live_hotswap_with_rapier3d() {
         let mut server = PhysicsServer3D::new_standard();
         let skater_id = NodeId::new(1080, 1).unwrap();
-        let mut body = PhysicsBody3D::new(skater_id, Vec3::new(0.0, 10.0, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body = PhysicsBody3D::new(
+            skater_id,
+            Vec3::new(0.0, 10.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body.velocity = Vec3::new(8.0, 0.0, 0.0);
         server.add_body(body);
 
@@ -4150,21 +4825,40 @@ mod tests {
         let mut space = RapierSpace3D::new();
         let box_id = NodeId::new(1090, 1).unwrap();
 
-        space.add_rigid_body(box_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(5.0, 0.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(box_id, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(1.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            box_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(5.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            box_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(1.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let state = space.direct_state();
 
-        let hit = state.intersect_ray(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), 1, &[]).expect("hits box");
+        let hit = state
+            .intersect_ray(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), 1, &[])
+            .expect("hits box");
         assert_eq!(hit.body_id, Some(box_id));
         assert!((hit.distance - 4.0).abs() < 1e-2);
         assert_eq!(hit.normal, Vec3::NEG_X);
 
-        let hit_excluded = state.intersect_ray(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), 1, &[box_id]);
+        let hit_excluded = state.intersect_ray(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            1,
+            &[box_id],
+        );
         assert!(hit_excluded.is_none());
     }
 
@@ -4173,11 +4867,14 @@ mod tests {
         let mut space = RapierSpace3D::new();
         let ball_id = NodeId::new(1100, 1).unwrap();
 
-        space.add_rigid_body(ball_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(10.0, 0.0, 0.0),
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            ball_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(10.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
         space.add_collider(ball_id, ShapeConfig3D::Ball { radius: 2.0 }, 0.0, 0.0, 1, 1);
 
         let state = space.direct_state();
@@ -4187,11 +4884,25 @@ mod tests {
         assert_eq!(pt_hits[0].body_id, Some(ball_id));
 
         let sphere_shape = r3d::SharedShape::ball(1.0);
-        let shape_hit = state.cast_shape(&sphere_shape, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0), 1, &[]).expect("sweep hits ball");
+        let shape_hit = state
+            .cast_shape(
+                &sphere_shape,
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(20.0, 0.0, 0.0),
+                1,
+                &[],
+            )
+            .expect("sweep hits ball");
         assert!((shape_hit.distance - 7.0).abs() < 1e-2);
         assert_eq!(shape_hit.body_id, Some(ball_id));
 
-        let (safe, unsafe_f) = state.cast_motion(&sphere_shape, Vec3::new(0.0, 0.0, 0.0), Vec3::new(20.0, 0.0, 0.0), 1, &[]);
+        let (safe, unsafe_f) = state.cast_motion(
+            &sphere_shape,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(20.0, 0.0, 0.0),
+            1,
+            &[],
+        );
         assert!(safe < unsafe_f);
         assert!((unsafe_f - 0.35).abs() < 1e-2);
     }
@@ -4201,15 +4912,29 @@ mod tests {
         let mut space = RapierSpace2D::new();
         let box_id = NodeId::new(1110, 1).unwrap();
 
-        space.add_rigid_body(box_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [5.0, 0.0],
-            ..Default::default()
-        });
-        space.add_collider(box_id, ShapeConfig2D::Cuboid { half_extents: [1.0, 1.0] }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            box_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [5.0, 0.0],
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            box_id,
+            ShapeConfig2D::Cuboid {
+                half_extents: [1.0, 1.0],
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let state = space.direct_state();
-        let hit = state.intersect_ray([0.0, 0.0], [10.0, 0.0], 1, &[]).expect("2d ray hits box");
+        let hit = state
+            .intersect_ray([0.0, 0.0], [10.0, 0.0], 1, &[])
+            .expect("2d ray hits box");
         assert_eq!(hit.body_id, Some(box_id));
         assert!((hit.distance - 4.0).abs() < 1e-2);
 
@@ -4217,7 +4942,9 @@ mod tests {
         assert_eq!(pt_hits.len(), 1);
 
         let shape = r2d::SharedShape::ball(0.5);
-        let shape_hit = state.cast_shape(&shape, [0.0, 0.0], [10.0, 0.0], 1, &[]).expect("2d sweep hits");
+        let shape_hit = state
+            .cast_shape(&shape, [0.0, 0.0], [10.0, 0.0], 1, &[])
+            .expect("2d sweep hits");
         assert!((shape_hit.distance - 3.5).abs() < 1e-2);
     }
 
@@ -4227,27 +4954,87 @@ mod tests {
 
         let cuboid_id = NodeId::new(1120, 1).unwrap();
         space.add_rigid_body(cuboid_id, &RigidBodyConfig3D::default());
-        space.add_collider(cuboid_id, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(1.0) }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            cuboid_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(1.0),
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         let capsule_id = NodeId::new(1121, 1).unwrap();
         space.add_rigid_body(capsule_id, &RigidBodyConfig3D::default());
-        space.add_collider(capsule_id, ShapeConfig3D::CapsuleY { half_height: 1.0, radius: 0.5 }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            capsule_id,
+            ShapeConfig3D::CapsuleY {
+                half_height: 1.0,
+                radius: 0.5,
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         let cylinder_id = NodeId::new(1122, 1).unwrap();
         space.add_rigid_body(cylinder_id, &RigidBodyConfig3D::default());
-        space.add_collider(cylinder_id, ShapeConfig3D::Cylinder { half_height: 1.0, radius: 0.5 }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            cylinder_id,
+            ShapeConfig3D::Cylinder {
+                half_height: 1.0,
+                radius: 0.5,
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         let hull_id = NodeId::new(1123, 1).unwrap();
         space.add_rigid_body(hull_id, &RigidBodyConfig3D::default());
-        space.add_collider(hull_id, ShapeConfig3D::ConvexHull { points: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            hull_id,
+            ShapeConfig3D::ConvexHull {
+                points: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z],
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         let hf_id = NodeId::new(1124, 1).unwrap();
         space.add_rigid_body(hf_id, &RigidBodyConfig3D::default());
-        space.add_collider(hf_id, ShapeConfig3D::HeightField { nrows: 2, ncols: 2, heights: vec![0.0, 1.0, 1.0, 0.0], scale: Vec3::ONE }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            hf_id,
+            ShapeConfig3D::HeightField {
+                nrows: 2,
+                ncols: 2,
+                heights: vec![0.0, 1.0, 1.0, 0.0],
+                scale: Vec3::ONE,
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         let trimesh_id = NodeId::new(1125, 1).unwrap();
         space.add_rigid_body(trimesh_id, &RigidBodyConfig3D::default());
-        space.add_collider(trimesh_id, ShapeConfig3D::TriMesh { vertices: vec![Vec3::ZERO, Vec3::X, Vec3::Y], indices: vec![[0, 1, 2]] }, 0.1, 0.5, 1, 1);
+        space.add_collider(
+            trimesh_id,
+            ShapeConfig3D::TriMesh {
+                vertices: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+                indices: vec![[0, 1, 2]],
+            },
+            0.1,
+            0.5,
+            1,
+            1,
+        );
 
         space.step(1.0 / 60.0);
         assert_eq!(space.colliders.len(), 6);
@@ -4259,14 +5046,20 @@ mod tests {
 
         // Infinite WorldBoundaryPlane at Y = 2.5
         let plane_id = NodeId::new(1200, 1).unwrap();
-        space.add_rigid_body(plane_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::ZERO,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            plane_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::ZERO,
+                ..Default::default()
+            },
+        );
         space.add_collider(
             plane_id,
-            ShapeConfig3D::WorldBoundaryPlane { normal: Vec3::Y, d: 2.5 },
+            ShapeConfig3D::WorldBoundaryPlane {
+                normal: Vec3::Y,
+                d: 2.5,
+            },
             0.0,
             0.5,
             1,
@@ -4274,29 +5067,43 @@ mod tests {
         );
 
         let ball_id = NodeId::new(1201, 1).unwrap();
-        space.add_rigid_body(ball_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 5.0, 0.0),
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            ball_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 5.0, 0.0),
+                ..Default::default()
+            },
+        );
         space.add_collider(ball_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.5, 1, 1);
 
         // Nested Compound shape (L-bracket)
         let compound_id = NodeId::new(1202, 1).unwrap();
-        space.add_rigid_body(compound_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(10.0, 3.0, 0.0),
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            compound_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(10.0, 3.0, 0.0),
+                ..Default::default()
+            },
+        );
         let compound_shape = ShapeConfig3D::Compound(vec![
-            (Vec3::ZERO, Quat::IDENTITY, ShapeConfig3D::Cuboid { half_extents: Vec3::new(1.0, 0.25, 1.0) }),
+            (
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                ShapeConfig3D::Cuboid {
+                    half_extents: Vec3::new(1.0, 0.25, 1.0),
+                },
+            ),
             (
                 Vec3::new(0.75, 1.0, 0.0),
                 Quat::IDENTITY,
                 ShapeConfig3D::Compound(vec![(
                     Vec3::ZERO,
                     Quat::IDENTITY,
-                    ShapeConfig3D::Cuboid { half_extents: Vec3::new(0.25, 1.0, 1.0) },
+                    ShapeConfig3D::Cuboid {
+                        half_extents: Vec3::new(0.25, 1.0, 1.0),
+                    },
                 )]),
             ),
         ]);
@@ -4326,14 +5133,20 @@ mod tests {
     fn rapier2d_world_boundary_compound_and_separation_ray_shapes() {
         let mut space = RapierSpace2D::new();
         let plane_id = NodeId::new(1210, 1).unwrap();
-        space.add_rigid_body(plane_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [0.0, 0.0],
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            plane_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [0.0, 0.0],
+                ..Default::default()
+            },
+        );
         space.add_collider(
             plane_id,
-            ShapeConfig2D::WorldBoundary { normal: [0.0, 1.0], d: 1.5 },
+            ShapeConfig2D::WorldBoundary {
+                normal: [0.0, 1.0],
+                d: 1.5,
+            },
             0.0,
             0.5,
             1,
@@ -4341,16 +5154,26 @@ mod tests {
         );
 
         let ball_id = NodeId::new(1211, 1).unwrap();
-        space.add_rigid_body(ball_id, &RigidBodyConfig2D {
-            body_type: BodyType::Dynamic,
-            position: [0.0, 4.0],
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            ball_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Dynamic,
+                position: [0.0, 4.0],
+                ..Default::default()
+            },
+        );
         space.add_collider(ball_id, ShapeConfig2D::Ball { radius: 0.5 }, 0.0, 0.5, 1, 1);
 
         let comp = ShapeConfig2D::Compound(vec![
             ([0.0, 0.5], 0.0, ShapeConfig2D::Ball { radius: 0.3 }),
-            ([0.0, 0.4], 0.0, ShapeConfig2D::SeparationRay { length: 0.5, slide_on_slope: false }),
+            (
+                [0.0, 0.4],
+                0.0,
+                ShapeConfig2D::SeparationRay {
+                    length: 0.5,
+                    slide_on_slope: false,
+                },
+            ),
         ]);
         assert_eq!(comp.extract_separation_rays().len(), 1);
         assert!(comp.to_solid_shared_shape().is_some());
@@ -4374,26 +5197,52 @@ mod tests {
         let box_id = NodeId::new(1221, 1).unwrap();
         let area_id = NodeId::new(1222, 1).unwrap();
 
-        space.add_rigid_body(floor_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(0.0, -0.5, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(floor_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(10.0, 0.5, 10.0) }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            floor_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, -0.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            floor_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(10.0, 0.5, 10.0),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
-        space.add_rigid_body(box_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 1.5, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(box_id, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.4) }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            box_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 1.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            box_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.4),
+            },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
         // Sensor Area3D sitting at Y = [0.0, 1.0]
         space.add_area_3d(
             area_id,
             Vec3::new(0.0, 0.5, 0.0),
             Quat::IDENTITY,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::new(2.0, 0.5, 2.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(2.0, 0.5, 2.0),
+            },
             Area3DOverrideConfig::default(),
         );
 
@@ -4403,12 +5252,17 @@ mod tests {
 
         let contacts = space.drain_contact_events();
         assert!(
-            contacts.iter().any(|e| matches!(e, PhysicsContactEvent3D::ContactStarted { .. })),
+            contacts
+                .iter()
+                .any(|e| matches!(e, PhysicsContactEvent3D::ContactStarted { .. })),
             "expected ContactStarted event when dynamic box lands on floor"
         );
         let areas = space.drain_area_events();
         assert!(
-            areas.contains(&AreaEvent::BodyEntered { area_id, body_id: box_id }),
+            areas.contains(&AreaEvent::BodyEntered {
+                area_id,
+                body_id: box_id
+            }),
             "expected AreaEvent::BodyEntered for box entering Area3D, got {areas:?}"
         );
         assert!(space.get_area_overlapping_bodies(area_id).contains(&box_id));
@@ -4421,12 +5275,17 @@ mod tests {
 
         let contacts_after = space.drain_contact_events();
         assert!(
-            contacts_after.iter().any(|e| matches!(e, PhysicsContactEvent3D::ContactEnded { .. })),
+            contacts_after
+                .iter()
+                .any(|e| matches!(e, PhysicsContactEvent3D::ContactEnded { .. })),
             "expected ContactEnded event after launching box off floor"
         );
         let areas_after = space.drain_area_events();
         assert!(
-            areas_after.contains(&AreaEvent::BodyExited { area_id, body_id: box_id }),
+            areas_after.contains(&AreaEvent::BodyExited {
+                area_id,
+                body_id: box_id
+            }),
             "expected AreaEvent::BodyExited after box exits Area3D, got {areas_after:?}"
         );
     }
@@ -4438,14 +5297,19 @@ mod tests {
         let ball_id = NodeId::new(1231, 1).unwrap();
 
         // Thin one-way platform at Y = 2.0 (top surface Y = 2.1)
-        space.add_rigid_body(plat_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(0.0, 2.0, 0.0),
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            plat_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, 2.0, 0.0),
+                ..Default::default()
+            },
+        );
         space.add_one_way_collider(
             plat_id,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::new(5.0, 0.1, 5.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(5.0, 0.1, 5.0),
+            },
             0.0,
             0.5,
             1,
@@ -4454,13 +5318,23 @@ mod tests {
         );
 
         // Dynamic ball starts below the platform and launches upward
-        space.add_rigid_body(ball_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 0.5, 0.0),
-            linear_velocity: Vec3::new(0.0, 9.5, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(ball_id, ShapeConfig3D::Ball { radius: 0.35 }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            ball_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 0.5, 0.0),
+                linear_velocity: Vec3::new(0.0, 9.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ball_id,
+            ShapeConfig3D::Ball { radius: 0.35 },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
         let mut max_y = 0.0_f32;
         for _ in 0..160 {
@@ -4470,7 +5344,10 @@ mod tests {
         }
 
         let final_y = space.get_body_position(ball_id).unwrap().y;
-        assert!(max_y > 3.0, "ball should pass upward through one-way platform: max_y = {max_y}");
+        assert!(
+            max_y > 3.0,
+            "ball should pass upward through one-way platform: max_y = {max_y}"
+        );
         assert!(
             (2.35..=2.65).contains(&final_y),
             "ball should land and rest solidly on top of one-way platform (y~=2.45), got {final_y}"
@@ -4479,22 +5356,28 @@ mod tests {
         // Collision exception pair test: two bodies flying toward each other pass through untouched
         let a_id = NodeId::new(1232, 1).unwrap();
         let b_id = NodeId::new(1233, 1).unwrap();
-        space.add_rigid_body(a_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(20.0, 5.0, 0.0),
-            linear_velocity: Vec3::new(5.0, 0.0, 0.0),
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            a_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(20.0, 5.0, 0.0),
+                linear_velocity: Vec3::new(5.0, 0.0, 0.0),
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
         space.add_collider(a_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.0, 1, 1);
 
-        space.add_rigid_body(b_id, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(22.0, 5.0, 0.0),
-            linear_velocity: Vec3::new(-5.0, 0.0, 0.0),
-            gravity_scale: 0.0,
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            b_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(22.0, 5.0, 0.0),
+                linear_velocity: Vec3::new(-5.0, 0.0, 0.0),
+                gravity_scale: 0.0,
+                ..Default::default()
+            },
+        );
         space.add_collider(b_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.0, 1, 1);
         space.add_collision_exception(a_id, b_id);
 
@@ -4515,7 +5398,9 @@ mod tests {
             zero_g_area,
             Vec3::new(0.0, 5.0, 0.0),
             Quat::IDENTITY,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::splat(3.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(3.0),
+            },
             Area3DOverrideConfig {
                 priority: 10,
                 gravity_space_override: SpaceOverrideMode::Replace,
@@ -4524,12 +5409,22 @@ mod tests {
             },
         );
         let float_body = NodeId::new(1241, 1).unwrap();
-        space.add_rigid_body(float_body, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(0.0, 5.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(float_body, ShapeConfig3D::Ball { radius: 0.3 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            float_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 5.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            float_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // 2. Wind + Combine gravity zone at X = 20 (wide tunnel along X so ball stays inside for 1.5s)
         let wind_area = NodeId::new(1242, 1).unwrap();
@@ -4537,7 +5432,9 @@ mod tests {
             wind_area,
             Vec3::new(25.0, 5.0, 0.0),
             Quat::IDENTITY,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::new(12.0, 5.0, 5.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(12.0, 5.0, 5.0),
+            },
             Area3DOverrideConfig {
                 priority: 5,
                 gravity_space_override: SpaceOverrideMode::Combine,
@@ -4554,12 +5451,22 @@ mod tests {
             },
         );
         let wind_body = NodeId::new(1243, 1).unwrap();
-        space.add_rigid_body(wind_body, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(20.0, 5.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(wind_body, ShapeConfig3D::Ball { radius: 0.3 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wind_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(20.0, 5.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wind_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // 3. Buoyancy water pool at X = 40 (surface at Y = 0.0)
         let water_area = NodeId::new(1244, 1).unwrap();
@@ -4567,7 +5474,9 @@ mod tests {
             water_area,
             Vec3::new(40.0, -5.0, 0.0),
             Quat::IDENTITY,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::new(6.0, 5.0, 6.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(6.0, 5.0, 6.0),
+            },
             Area3DOverrideConfig {
                 priority: 1,
                 buoyancy: Some(AreaBuoyancyZone3D {
@@ -4582,23 +5491,47 @@ mod tests {
         );
         // Light cube (vol = 1 m^3, mass ~ 400 kg < 1000 kg water) -> floats near surface Y=0
         let wood_cube = NodeId::new(1245, 1).unwrap();
-        space.add_rigid_body(wood_cube, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(38.0, -2.0, 0.0),
-            mass: 400.0,
-            ..Default::default()
-        });
-        space.add_collider(wood_cube, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.5) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wood_cube,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(38.0, -2.0, 0.0),
+                mass: 400.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wood_cube,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.5),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // Heavy cube (vol = 1 m^3, mass ~ 2500 kg > 1000 kg water) -> sinks
         let steel_cube = NodeId::new(1246, 1).unwrap();
-        space.add_rigid_body(steel_cube, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(42.0, -1.0, 0.0),
-            mass: 2500.0,
-            ..Default::default()
-        });
-        space.add_collider(steel_cube, ShapeConfig3D::Cuboid { half_extents: Vec3::splat(0.5) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            steel_cube,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(42.0, -1.0, 0.0),
+                mass: 2500.0,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            steel_cube,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(0.5),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // 4. High-damping mud zone at X = 60
         let mud_area = NodeId::new(1247, 1).unwrap();
@@ -4606,7 +5539,9 @@ mod tests {
             mud_area,
             Vec3::new(60.0, 5.0, 0.0),
             Quat::IDENTITY,
-            ShapeConfig3D::Cuboid { half_extents: Vec3::splat(4.0) },
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(4.0),
+            },
             Area3DOverrideConfig {
                 priority: 1,
                 gravity_space_override: SpaceOverrideMode::Replace,
@@ -4617,13 +5552,23 @@ mod tests {
             },
         );
         let mud_body = NodeId::new(1248, 1).unwrap();
-        space.add_rigid_body(mud_body, &RigidBodyConfig3D {
-            body_type: BodyType::Dynamic,
-            position: Vec3::new(60.0, 5.0, 0.0),
-            linear_velocity: Vec3::new(10.0, 0.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(mud_body, ShapeConfig3D::Ball { radius: 0.3 }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            mud_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(60.0, 5.0, 0.0),
+                linear_velocity: Vec3::new(10.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            mud_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         for _ in 0..90 {
             space.step(1.0 / 60.0);
@@ -4631,22 +5576,40 @@ mod tests {
 
         // Verify zero-gravity body stayed at Y = 5.0
         let fp = space.get_body_position(float_body).unwrap();
-        assert!((fp.y - 5.0).abs() < 0.05, "zero-g body should stay at y=5.0, got {}", fp.y);
+        assert!(
+            (fp.y - 5.0).abs() < 0.05,
+            "zero-g body should stay at y=5.0, got {}",
+            fp.y
+        );
 
         // Verify wind + combine-gravity body stayed level in Y and accelerated +X
         let wp = space.get_body_position(wind_body).unwrap();
-        assert!((wp.y - 5.0).abs() < 0.1, "combine gravity should cancel -9.81, got y={}", wp.y);
-        assert!(wp.x > 25.0, "wind zone should accelerate body +X, got x={}", wp.x);
+        assert!(
+            (wp.y - 5.0).abs() < 0.1,
+            "combine gravity should cancel -9.81, got y={}",
+            wp.y
+        );
+        assert!(
+            wp.x > 25.0,
+            "wind zone should accelerate body +X, got x={}",
+            wp.x
+        );
 
         // Verify buoyancy: wood floated up toward surface (Y > -0.5), steel sank below -4.0
         let wood_y = space.get_body_position(wood_cube).unwrap().y;
         let steel_y = space.get_body_position(steel_cube).unwrap().y;
-        assert!(wood_y > -0.6 && wood_y < 0.8, "wood cube should float near y=0, got {wood_y}");
+        assert!(
+            wood_y > -0.6 && wood_y < 0.8,
+            "wood cube should float near y=0, got {wood_y}"
+        );
         assert!(steel_y < -3.0, "steel cube should sink, got {steel_y}");
 
         // Verify damping zone drastically slowed mud_body from 10 m/s
         let mud_vx = space.get_body_velocity(mud_body).unwrap().x;
-        assert!(mud_vx < 1.0, "high linear_damp override should slow body below 1 m/s, got {mud_vx}");
+        assert!(
+            mud_vx < 1.0,
+            "high linear_damp override should slow body below 1 m/s, got {mud_vx}"
+        );
     }
 
     #[test]
@@ -4656,14 +5619,19 @@ mod tests {
         let ball_id = NodeId::new(1251, 1).unwrap();
         let area_id = NodeId::new(1252, 1).unwrap();
 
-        space.add_rigid_body(plat_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [0.0, 2.0],
-            ..Default::default()
-        });
+        space.add_rigid_body(
+            plat_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [0.0, 2.0],
+                ..Default::default()
+            },
+        );
         space.add_one_way_collider(
             plat_id,
-            ShapeConfig2D::Cuboid { half_extents: [15.0, 0.1] },
+            ShapeConfig2D::Cuboid {
+                half_extents: [15.0, 0.1],
+            },
             0.0,
             0.5,
             1,
@@ -4675,7 +5643,9 @@ mod tests {
             area_id,
             [0.0, 3.0],
             0.0,
-            ShapeConfig2D::Cuboid { half_extents: [4.0, 1.0] },
+            ShapeConfig2D::Cuboid {
+                half_extents: [4.0, 1.0],
+            },
             Area2DOverrideConfig {
                 wind: Some(AreaWindZone2D {
                     direction: [1.0, 0.0],
@@ -4686,13 +5656,23 @@ mod tests {
             },
         );
 
-        space.add_rigid_body(ball_id, &RigidBodyConfig2D {
-            body_type: BodyType::Dynamic,
-            position: [0.0, 0.5],
-            linear_velocity: [0.0, 9.5],
-            ..Default::default()
-        });
-        space.add_collider(ball_id, ShapeConfig2D::Ball { radius: 0.35 }, 0.0, 0.5, 1, 1);
+        space.add_rigid_body(
+            ball_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Dynamic,
+                position: [0.0, 0.5],
+                linear_velocity: [0.0, 9.5],
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ball_id,
+            ShapeConfig2D::Ball { radius: 0.35 },
+            0.0,
+            0.5,
+            1,
+            1,
+        );
 
         let mut max_y = 0.0_f32;
         for _ in 0..160 {
@@ -4701,10 +5681,24 @@ mod tests {
         }
 
         let pos = space.get_body_position(ball_id).unwrap();
-        assert!(max_y > 3.0, "2D ball should pass upward through one-way platform");
-        assert!((2.35..=2.65).contains(&pos[1]), "2D ball should land on top, got {}", pos[1]);
-        assert!(pos[0] > 0.3, "2D wind Area2D should push ball +X, got {}", pos[0]);
-        assert!(space.drain_area_events().contains(&AreaEvent::BodyEntered { area_id, body_id: ball_id }));
+        assert!(
+            max_y > 3.0,
+            "2D ball should pass upward through one-way platform"
+        );
+        assert!(
+            (2.35..=2.65).contains(&pos[1]),
+            "2D ball should land on top, got {}",
+            pos[1]
+        );
+        assert!(
+            pos[0] > 0.3,
+            "2D wind Area2D should push ball +X, got {}",
+            pos[0]
+        );
+        assert!(space.drain_area_events().contains(&AreaEvent::BodyEntered {
+            area_id,
+            body_id: ball_id
+        }));
         assert!(
             space
                 .drain_contact_events()

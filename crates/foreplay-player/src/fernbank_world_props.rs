@@ -392,64 +392,71 @@ fn finalize_cooked_prop_mesh(
 
     let np = raw_parts.len();
     let tri_count = ni / 3;
-    let (positions, normals, uvs, indices, submeshes, aabb_min, aabb_max) =
-        if tri_count > MAX_COOKED_TRIS {
-            let stride = tri_count.div_ceil(MAX_COOKED_TRIS);
-            let mut kept_ix = Vec::with_capacity(MAX_COOKED_TRIS * 3 + np * 3);
-            let mut kept_parts = Vec::with_capacity(np);
-            let mut tri_global = 0usize;
-            for (mat_id, range) in raw_parts {
-                let start = kept_ix.len();
-                let part_tris = range.len() / 3;
-                let mut kept_any = false;
-                for (local_ti, tri) in raw_indices[range.clone()].chunks_exact(3).enumerate() {
-                    if tri_global.is_multiple_of(stride)
-                        || (!kept_any && local_ti + 1 == part_tris)
-                    {
-                        kept_ix.extend_from_slice(tri);
-                        kept_any = true;
-                    }
-                    tri_global += 1;
+    let (positions, normals, uvs, indices, submeshes, aabb_min, aabb_max) = if tri_count
+        > MAX_COOKED_TRIS
+    {
+        let stride = tri_count.div_ceil(MAX_COOKED_TRIS);
+        let mut kept_ix = Vec::with_capacity(MAX_COOKED_TRIS * 3 + np * 3);
+        let mut kept_parts = Vec::with_capacity(np);
+        let mut tri_global = 0usize;
+        for (mat_id, range) in raw_parts {
+            let start = kept_ix.len();
+            let part_tris = range.len() / 3;
+            let mut kept_any = false;
+            for (local_ti, tri) in raw_indices[range.clone()].chunks_exact(3).enumerate() {
+                if tri_global.is_multiple_of(stride) || (!kept_any && local_ti + 1 == part_tris) {
+                    kept_ix.extend_from_slice(tri);
+                    kept_any = true;
                 }
-                kept_parts.push(CookedPropSubmesh {
-                    material_id: mat_id,
-                    index_range: start..kept_ix.len(),
-                });
+                tri_global += 1;
             }
-            let mut remap = vec![u32::MAX; nv];
-            let mut c_pos = Vec::new();
-            let mut c_norm = Vec::new();
-            let mut c_uv = Vec::new();
-            let mut c_mn = Vec3::splat(f32::INFINITY);
-            let mut c_mx = Vec3::splat(f32::NEG_INFINITY);
-            for idx in &mut kept_ix {
-                let old = *idx as usize;
-                let mapped = if remap[old] == u32::MAX {
-                    let next = c_pos.len() as u32;
-                    remap[old] = next;
-                    let p = Vec3::from_array(positions[old]);
-                    c_mn = c_mn.min(p);
-                    c_mx = c_mx.max(p);
-                    c_pos.push(positions[old]);
-                    c_norm.push(normals[old]);
-                    c_uv.push(uvs[old]);
-                    next
-                } else {
-                    remap[old]
-                };
-                *idx = mapped;
-            }
-            (c_pos, c_norm, c_uv, kept_ix, kept_parts, c_mn, c_mx)
-        } else {
-            let parts = raw_parts
-                .into_iter()
-                .map(|(material_id, index_range)| CookedPropSubmesh {
-                    material_id,
-                    index_range,
-                })
-                .collect();
-            (positions, normals, uvs, raw_indices, parts, aabb_min, aabb_max)
-        };
+            kept_parts.push(CookedPropSubmesh {
+                material_id: mat_id,
+                index_range: start..kept_ix.len(),
+            });
+        }
+        let mut remap = vec![u32::MAX; nv];
+        let mut c_pos = Vec::new();
+        let mut c_norm = Vec::new();
+        let mut c_uv = Vec::new();
+        let mut c_mn = Vec3::splat(f32::INFINITY);
+        let mut c_mx = Vec3::splat(f32::NEG_INFINITY);
+        for idx in &mut kept_ix {
+            let old = *idx as usize;
+            let mapped = if remap[old] == u32::MAX {
+                let next = c_pos.len() as u32;
+                remap[old] = next;
+                let p = Vec3::from_array(positions[old]);
+                c_mn = c_mn.min(p);
+                c_mx = c_mx.max(p);
+                c_pos.push(positions[old]);
+                c_norm.push(normals[old]);
+                c_uv.push(uvs[old]);
+                next
+            } else {
+                remap[old]
+            };
+            *idx = mapped;
+        }
+        (c_pos, c_norm, c_uv, kept_ix, kept_parts, c_mn, c_mx)
+    } else {
+        let parts = raw_parts
+            .into_iter()
+            .map(|(material_id, index_range)| CookedPropSubmesh {
+                material_id,
+                index_range,
+            })
+            .collect();
+        (
+            positions,
+            normals,
+            uvs,
+            raw_indices,
+            parts,
+            aabb_min,
+            aabb_max,
+        )
+    };
 
     let vcount = positions.len();
     Some(CookedPropMesh {
@@ -548,7 +555,9 @@ pub fn parse_fpskin01_static(bytes: &[u8]) -> Option<CookedPropMesh> {
         ]);
     }
 
-    finalize_cooked_prop_mesh(positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max)
+    finalize_cooked_prop_mesh(
+        positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max,
+    )
 }
 
 /// Safe, zero-`unsafe` static mesh parser for Unreal `FPUE5MSH` `.fpm` binaries.
@@ -627,7 +636,9 @@ pub fn parse_fpm_static(bytes: &[u8]) -> Option<CookedPropMesh> {
         ]);
     }
 
-    finalize_cooked_prop_mesh(positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max)
+    finalize_cooked_prop_mesh(
+        positions, normals, uvs, raw_parts, ix_bytes, aabb_min, aabb_max,
+    )
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -680,8 +691,7 @@ fn build_srgb_mip_chain(img: image::RgbaImage) -> DecodedMipTexture {
         *slot = (i as f32 / 255.0).powf(2.2);
     }
     let lin_to_srgb = |v: f32| -> u8 {
-        (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5)
-            .clamp(0.0, 255.0) as u8
+        (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
     };
 
     let mut pw = width;
@@ -745,45 +755,23 @@ fn cooked_normalization_matrix(id: CookedMeshId, mesh: &CookedPropMesh) -> Mat4 
     let center_xz = Vec3::new(center_xyz.x, mn.y, center_xyz.z);
 
     let (pivot, rot, scale) = match id {
-        CookedMeshId::VehicleChallenger => (
-            center_xz,
-            Quat::from_rotation_y(PI),
-            4.52 / span.z,
-        ),
+        CookedMeshId::VehicleChallenger => (center_xz, Quat::from_rotation_y(PI), 4.52 / span.z),
         CookedMeshId::VehicleBmw1m => (center_xz, Quat::IDENTITY, 4.92 / span.z),
         CookedMeshId::VehicleGuntruck => (center_xz, Quat::IDENTITY, 5.00 / span.z),
-        CookedMeshId::WeaponUrgiCarbine => (
-            center_xyz,
-            Quat::from_rotation_y(FRAC_PI_2),
-            0.72 / span.x,
-        ),
+        CookedMeshId::WeaponUrgiCarbine => {
+            (center_xyz, Quat::from_rotation_y(FRAC_PI_2), 0.72 / span.x)
+        }
         CookedMeshId::WeaponSniperRifle => (center_xyz, Quat::IDENTITY, 0.88 / span.z),
-        CookedMeshId::WeaponBenelliShotgun => (
-            center_xyz,
-            Quat::from_rotation_y(FRAC_PI_2),
-            0.78 / span.x,
-        ),
-        CookedMeshId::WeaponMp7Smg => (
-            center_xyz,
-            Quat::from_rotation_y(FRAC_PI_2),
-            0.52 / span.x,
-        ),
-        CookedMeshId::WeaponPaintballCarbine => (
-            center_xyz,
-            Quat::from_rotation_y(PI),
-            0.48 / span.z,
-        ),
+        CookedMeshId::WeaponBenelliShotgun => {
+            (center_xyz, Quat::from_rotation_y(FRAC_PI_2), 0.78 / span.x)
+        }
+        CookedMeshId::WeaponMp7Smg => (center_xyz, Quat::from_rotation_y(FRAC_PI_2), 0.52 / span.x),
+        CookedMeshId::WeaponPaintballCarbine => {
+            (center_xyz, Quat::from_rotation_y(PI), 0.48 / span.z)
+        }
         CookedMeshId::VoyagerNighthawkDrone => (center_xyz, Quat::IDENTITY, 1.65 / span.z),
-        CookedMeshId::WildlifeHammerheadShark => (
-            center_xyz,
-            Quat::from_rotation_y(PI),
-            1.0,
-        ),
-        CookedMeshId::WildlifeSeaTurtle => (
-            center_xyz,
-            Quat::from_rotation_y(PI),
-            1.60 / span.z,
-        ),
+        CookedMeshId::WildlifeHammerheadShark => (center_xyz, Quat::from_rotation_y(PI), 1.0),
+        CookedMeshId::WildlifeSeaTurtle => (center_xyz, Quat::from_rotation_y(PI), 1.60 / span.z),
         CookedMeshId::SportSnowboard => (
             center_xyz,
             Quat::from_rotation_y(FRAC_PI_2)
@@ -791,11 +779,9 @@ fn cooked_normalization_matrix(id: CookedMeshId, mesh: &CookedPropMesh) -> Mat4 
                 * Quat::from_rotation_z(-64.71_f32.to_radians()),
             1.58 / 14.38,
         ),
-        CookedMeshId::SportSkateboard => (
-            center_xz,
-            Quat::from_rotation_y(FRAC_PI_2),
-            0.80 / span.x,
-        ),
+        CookedMeshId::SportSkateboard => {
+            (center_xz, Quat::from_rotation_y(FRAC_PI_2), 0.80 / span.x)
+        }
         CookedMeshId::CoastalYacht => (
             Vec3::new(center_xyz.x, mn.y + 0.18 * span.y, center_xyz.z),
             Quat::IDENTITY,
@@ -901,18 +887,13 @@ fn apply_materials_and_normalize(
         } else {
             None
         };
-        let tint = entry.map_or(
-            fallback_mat.map_or([0.76, 0.78, 0.82], |m| m.0),
-            |m| m.tint,
-        );
-        let metallic = entry.map_or(
-            fallback_mat.map_or(0.25, |m| m.1),
-            |m| m.metallic.clamp(0.0, 1.0),
-        );
-        let raw_roughness = entry.map_or(
-            fallback_mat.map_or(0.45, |m| m.2),
-            |m| m.roughness.clamp(0.04, 1.0),
-        );
+        let tint = entry.map_or(fallback_mat.map_or([0.76, 0.78, 0.82], |m| m.0), |m| m.tint);
+        let metallic = entry.map_or(fallback_mat.map_or(0.25, |m| m.1), |m| {
+            m.metallic.clamp(0.0, 1.0)
+        });
+        let raw_roughness = entry.map_or(fallback_mat.map_or(0.45, |m| m.2), |m| {
+            m.roughness.clamp(0.04, 1.0)
+        });
         let roughness = if entry.is_some() && raw_roughness >= 0.99 {
             match id {
                 CookedMeshId::WildlifeHammerheadShark | CookedMeshId::WildlifeSeaTurtle => 0.34,
@@ -923,10 +904,9 @@ fn apply_materials_and_normalize(
             raw_roughness
         };
 
-        let is_glow = (id == CookedMeshId::VoyagerNighthawkDrone
-            && tint[2] > 0.75
-            && tint[1] < 0.25)
-            || (id == CookedMeshId::WeaponBenelliShotgun && tint[1] > 0.85 && tint[0] < 0.1);
+        let is_glow =
+            (id == CookedMeshId::VoyagerNighthawkDrone && tint[2] > 0.75 && tint[1] < 0.25)
+                || (id == CookedMeshId::WeaponBenelliShotgun && tint[1] > 0.85 && tint[0] < 0.1);
         let (emissive, mat_kind) = if is_glow {
             (1.8, material_kind::EMISSIVE_TECH)
         } else {
@@ -937,19 +917,17 @@ fn apply_materials_and_normalize(
             .and_then(|m| m.albedo_png.as_deref())
             .filter(|name| !name.is_empty() && !name.contains("..") && !name.contains('/'))
             .and_then(|name| {
-                let loaded = tex_cache
-                    .entry(name.to_owned())
-                    .or_insert_with(|| {
-                        let p = props_dir.join(name);
-                        std::fs::read(&p)
-                            .ok()
-                            .and_then(|b| image::load_from_memory(&b).ok())
-                            .map(|im| {
-                                let key: Arc<str> = Arc::from(name);
-                                let mips = Arc::new(build_srgb_mip_chain(im.to_rgba8()));
-                                (key, mips)
-                            })
-                    });
+                let loaded = tex_cache.entry(name.to_owned()).or_insert_with(|| {
+                    let p = props_dir.join(name);
+                    std::fs::read(&p)
+                        .ok()
+                        .and_then(|b| image::load_from_memory(&b).ok())
+                        .map(|im| {
+                            let key: Arc<str> = Arc::from(name);
+                            let mips = Arc::new(build_srgb_mip_chain(im.to_rgba8()));
+                            (key, mips)
+                        })
+                });
                 loaded.as_ref().map(|(key, mips)| {
                     decoded_textures
                         .entry(Arc::clone(key))
@@ -989,7 +967,9 @@ fn apply_materials_and_normalize(
     let mut mx = Vec3::splat(f32::NEG_INFINITY);
     for (p, n) in mesh.positions.iter_mut().zip(&mut mesh.normals) {
         let tp = norm_mat.transform_point3(Vec3::from_array(*p));
-        let tn = (nmat * Vec3::from_array(*n)).try_normalize().unwrap_or(Vec3::Y);
+        let tn = (nmat * Vec3::from_array(*n))
+            .try_normalize()
+            .unwrap_or(Vec3::Y);
         *p = tp.to_array();
         *n = tn.to_array();
         mn = mn.min(tp);
@@ -1011,15 +991,18 @@ fn load_or_get_cooked_cpu_library(props_dir: &Path) -> Arc<CookedCpuLibrary> {
         return Arc::clone(existing);
     }
 
-    let materials: HashMap<u32, RawPropMaterialEntry> = std::fs::read(props_dir.join("materials.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<HashMap<String, RawPropMaterialEntry>>(&bytes).ok())
-        .map(|raw| {
-            raw.into_iter()
-                .filter_map(|(k, v)| k.parse::<u32>().ok().map(|id| (id, v)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let materials: HashMap<u32, RawPropMaterialEntry> =
+        std::fs::read(props_dir.join("materials.json"))
+            .ok()
+            .and_then(|bytes| {
+                serde_json::from_slice::<HashMap<String, RawPropMaterialEntry>>(&bytes).ok()
+            })
+            .map(|raw| {
+                raw.into_iter()
+                    .filter_map(|(k, v)| k.parse::<u32>().ok().map(|id| (id, v)))
+                    .collect()
+            })
+            .unwrap_or_default();
 
     let mut tex_cache: MipTextureCache = HashMap::new();
     let mut decoded_textures: HashMap<Arc<str>, Arc<DecodedMipTexture>> = HashMap::new();
@@ -1230,9 +1213,7 @@ fn target_expects_linear(format: TextureFormat) -> bool {
     format.is_srgb()
         || matches!(
             format,
-            TextureFormat::Rgba16Float
-                | TextureFormat::Rgba32Float
-                | TextureFormat::Rg11b10Ufloat
+            TextureFormat::Rgba16Float | TextureFormat::Rgba32Float | TextureFormat::Rg11b10Ufloat
         )
 }
 
@@ -2237,7 +2218,7 @@ impl FernbankWorldPropsPass {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: true,
                     min_binding_size: NonZeroU64::new(
-                        std::mem::size_of::<CookedInstanceUniform>() as u64,
+                        std::mem::size_of::<CookedInstanceUniform>() as u64
                     ),
                 },
                 count: None,
@@ -2605,14 +2586,7 @@ impl FernbankWorldPropsPass {
                 gpu_submeshes.into_iter().map(|(_, sub)| sub).collect()
             };
 
-            gpu_meshes.insert(
-                id,
-                CookedGpuMesh {
-                    vb,
-                    ib,
-                    submeshes,
-                },
-            );
+            gpu_meshes.insert(id, CookedGpuMesh { vb, ib, submeshes });
         }
         let count = gpu_meshes.len();
         if count > 0 {
@@ -2634,7 +2608,9 @@ impl FernbankWorldPropsPass {
     #[inline]
     #[must_use]
     pub fn cooked_mesh_count(&self) -> usize {
-        self.cooked_library.as_ref().map_or(0, |lib| lib.meshes.len())
+        self.cooked_library
+            .as_ref()
+            .map_or(0, |lib| lib.meshes.len())
     }
 
     /// Queue a zero-copy GPU-resident cooked `.fpa` mesh instance with world transform `model`.
@@ -2798,13 +2774,7 @@ impl FernbankWorldPropsPass {
 
     /// Push a CCW opaque quad `(a, b, c, d)` split into `(a, b, c)` and `(a, c, d)`.
     #[inline]
-    pub fn push_opaque_quad(
-        &mut self,
-        a: PropVertex,
-        b: PropVertex,
-        c: PropVertex,
-        d: PropVertex,
-    ) {
+    pub fn push_opaque_quad(&mut self, a: PropVertex, b: PropVertex, c: PropVertex, d: PropVertex) {
         self.push_opaque_triangle(a, b, c);
         self.push_opaque_triangle(a, c, d);
     }
@@ -2833,25 +2803,113 @@ impl FernbankWorldPropsPass {
         let p = |x: f32, y: f32, z: f32| center + q * Vec3::new(x, y, z);
         let faces: [([Vec3; 4], Vec3); 6] = [
             // +Z front
-            ([p(-hx, -hy, hz), p(hx, -hy, hz), p(hx, hy, hz), p(-hx, hy, hz)], q * Vec3::Z),
+            (
+                [
+                    p(-hx, -hy, hz),
+                    p(hx, -hy, hz),
+                    p(hx, hy, hz),
+                    p(-hx, hy, hz),
+                ],
+                q * Vec3::Z,
+            ),
             // -Z back
-            ([p(hx, -hy, -hz), p(-hx, -hy, -hz), p(-hx, hy, -hz), p(hx, hy, -hz)], q * Vec3::NEG_Z),
+            (
+                [
+                    p(hx, -hy, -hz),
+                    p(-hx, -hy, -hz),
+                    p(-hx, hy, -hz),
+                    p(hx, hy, -hz),
+                ],
+                q * Vec3::NEG_Z,
+            ),
             // +X right
-            ([p(hx, -hy, hz), p(hx, -hy, -hz), p(hx, hy, -hz), p(hx, hy, hz)], q * Vec3::X),
+            (
+                [
+                    p(hx, -hy, hz),
+                    p(hx, -hy, -hz),
+                    p(hx, hy, -hz),
+                    p(hx, hy, hz),
+                ],
+                q * Vec3::X,
+            ),
             // -X left
-            ([p(-hx, -hy, -hz), p(-hx, -hy, hz), p(-hx, hy, hz), p(-hx, hy, -hz)], q * Vec3::NEG_X),
+            (
+                [
+                    p(-hx, -hy, -hz),
+                    p(-hx, -hy, hz),
+                    p(-hx, hy, hz),
+                    p(-hx, hy, -hz),
+                ],
+                q * Vec3::NEG_X,
+            ),
             // +Y top
-            ([p(-hx, hy, hz), p(hx, hy, hz), p(hx, hy, -hz), p(-hx, hy, -hz)], q * Vec3::Y),
+            (
+                [
+                    p(-hx, hy, hz),
+                    p(hx, hy, hz),
+                    p(hx, hy, -hz),
+                    p(-hx, hy, -hz),
+                ],
+                q * Vec3::Y,
+            ),
             // -Y bottom
-            ([p(-hx, -hy, -hz), p(hx, -hy, -hz), p(hx, -hy, hz), p(-hx, -hy, hz)], q * Vec3::NEG_Y),
+            (
+                [
+                    p(-hx, -hy, -hz),
+                    p(hx, -hy, -hz),
+                    p(hx, -hy, hz),
+                    p(-hx, -hy, hz),
+                ],
+                q * Vec3::NEG_Y,
+            ),
         ];
 
         const UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         for (corners, normal) in faces {
-            let v0 = PropVertex::new(corners[0], normal, UVS[0], color, roughness, metallic, emissive, material_kind, 1.0);
-            let v1 = PropVertex::new(corners[1], normal, UVS[1], color, roughness, metallic, emissive, material_kind, 1.0);
-            let v2 = PropVertex::new(corners[2], normal, UVS[2], color, roughness, metallic, emissive, material_kind, 1.0);
-            let v3 = PropVertex::new(corners[3], normal, UVS[3], color, roughness, metallic, emissive, material_kind, 1.0);
+            let v0 = PropVertex::new(
+                corners[0],
+                normal,
+                UVS[0],
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            );
+            let v1 = PropVertex::new(
+                corners[1],
+                normal,
+                UVS[1],
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            );
+            let v2 = PropVertex::new(
+                corners[2],
+                normal,
+                UVS[2],
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            );
+            let v3 = PropVertex::new(
+                corners[3],
+                normal,
+                UVS[3],
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            );
             self.push_opaque_quad(v0, v1, v2, v3);
         }
     }
@@ -2891,7 +2949,17 @@ impl FernbankWorldPropsPass {
         let rt_high = p(hx, hy, hz);
 
         let mk = |pos: Vec3, n: Vec3, uv: [f32; 2]| {
-            PropVertex::new(pos, n, uv, color, roughness, metallic, emissive, material_kind, 1.0)
+            PropVertex::new(
+                pos,
+                n,
+                uv,
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            )
         };
 
         // 1. Sloped launch deck: normal points upward & toward -Z.
@@ -2968,7 +3036,17 @@ impl FernbankWorldPropsPass {
         let bot_n = q * Vec3::NEG_Y;
 
         let mk = |pos: Vec3, n: Vec3, uv: [f32; 2]| {
-            PropVertex::new(pos, n, uv, color, roughness, metallic, emissive, material_kind, 1.0)
+            PropVertex::new(
+                pos,
+                n,
+                uv,
+                color,
+                roughness,
+                metallic,
+                emissive,
+                material_kind,
+                1.0,
+            )
         };
 
         for i in 0..segs {
@@ -3095,7 +3173,11 @@ impl FernbankWorldPropsPass {
         state: EnemyTelegraphState,
         time_s: f32,
     ) {
-        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let yaw = if facing_yaw.is_finite() {
+            facing_yaw
+        } else {
+            0.0
+        };
         let t = if time_s.is_finite() { time_s } else { 0.0 };
         let base_rot = Quat::from_rotation_y(yaw);
         let ring_radius = match archetype {
@@ -3121,7 +3203,11 @@ impl FernbankWorldPropsPass {
         self.push_ground_ring(
             ring_center,
             ring_radius,
-            if state == EnemyTelegraphState::Windup { 0.030 } else { 0.022 },
+            if state == EnemyTelegraphState::Windup {
+                0.030
+            } else {
+                0.022
+            },
             16,
             telegraph_color,
             telegraph_emissive,
@@ -3132,8 +3218,28 @@ impl FernbankWorldPropsPass {
             let tip = ring_center + fwd * (ring_radius + 0.18);
             let wing_l = ring_center + fwd * (ring_radius - 0.04) - right * 0.14;
             let wing_r = ring_center + fwd * (ring_radius - 0.04) + right * 0.14;
-            self.push_rail(wing_l, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
-            self.push_rail(wing_r, tip, 0.018, 6, telegraph_color, 0.25, 0.2, telegraph_emissive, material_kind::EMISSIVE_TECH);
+            self.push_rail(
+                wing_l,
+                tip,
+                0.018,
+                6,
+                telegraph_color,
+                0.25,
+                0.2,
+                telegraph_emissive,
+                material_kind::EMISSIVE_TECH,
+            );
+            self.push_rail(
+                wing_r,
+                tip,
+                0.018,
+                6,
+                telegraph_color,
+                0.25,
+                0.2,
+                telegraph_emissive,
+                material_kind::EMISSIVE_TECH,
+            );
         }
     }
 
@@ -3153,7 +3259,11 @@ impl FernbankWorldPropsPass {
         health_ratio: f32,
         time_s: f32,
     ) {
-        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
+        let yaw = if facing_yaw.is_finite() {
+            facing_yaw
+        } else {
+            0.0
+        };
         let t = if time_s.is_finite() { time_s } else { 0.0 };
         let hp = if health_ratio.is_finite() {
             health_ratio.clamp(0.0, 1.0)
@@ -3185,7 +3295,15 @@ impl FernbankWorldPropsPass {
         self.push_ground_telegraph_ring(world_pos, yaw, archetype, state, t);
 
         if archetype == EnemyModelArchetype::WildWolf {
-            self.push_quadruped_wolf(world_pos, base_rot, state, hp, t, telegraph_color, telegraph_emissive);
+            self.push_quadruped_wolf(
+                world_pos,
+                base_rot,
+                state,
+                hp,
+                t,
+                telegraph_color,
+                telegraph_emissive,
+            );
         } else {
             self.push_humanoid_enemy(
                 world_pos,
@@ -3232,7 +3350,10 @@ impl FernbankWorldPropsPass {
             world_pos
         };
         let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
-            (body_origin + body_rot * (local_pos * scale), body_rot * local_rot)
+            (
+                body_origin + body_rot * (local_pos * scale),
+                body_rot * local_rot,
+            )
         };
 
         // Articulated pose angles by state.
@@ -3252,85 +3373,269 @@ impl FernbankWorldPropsPass {
         for (side, leg_swing) in [(-1.0_f32, stride), (1.0_f32, -stride)] {
             let hip_x = 0.13 * side;
             let leg_q = Quat::from_rotation_x(leg_swing);
-            let (thigh_p, thigh_q) = xf(Vec3::new(hip_x, 0.62, 0.0) + leg_q * Vec3::new(0.0, -0.18, 0.0), leg_q);
-            self.push_box(thigh_p, Vec3::new(0.08, 0.20, 0.09) * scale, thigh_q, armor_primary, 0.55, 0.35, 0.0, material_kind::GENERIC_PBR);
+            let (thigh_p, thigh_q) = xf(
+                Vec3::new(hip_x, 0.62, 0.0) + leg_q * Vec3::new(0.0, -0.18, 0.0),
+                leg_q,
+            );
+            self.push_box(
+                thigh_p,
+                Vec3::new(0.08, 0.20, 0.09) * scale,
+                thigh_q,
+                armor_primary,
+                0.55,
+                0.35,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
 
             let knee_p = Vec3::new(hip_x, 0.62, 0.0) + leg_q * Vec3::new(0.0, -0.38, 0.0);
             let shin_q = Quat::from_rotation_x(leg_swing * 0.55 - 0.08);
             let (shin_p, shin_world_q) = xf(knee_p + shin_q * Vec3::new(0.0, -0.18, 0.0), shin_q);
-            self.push_box(shin_p, Vec3::new(0.065, 0.19, 0.075) * scale, shin_world_q, [0.16, 0.17, 0.19], 0.42, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+            self.push_box(
+                shin_p,
+                Vec3::new(0.065, 0.19, 0.075) * scale,
+                shin_world_q,
+                [0.16, 0.17, 0.19],
+                0.42,
+                0.65,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
 
             let (boot_p, boot_q) = xf(knee_p + shin_q * Vec3::new(0.0, -0.37, -0.04), shin_world_q);
-            self.push_box(boot_p, Vec3::new(0.07, 0.05, 0.12) * scale, boot_q, [0.10, 0.10, 0.11], 0.72, 0.15, 0.0, material_kind::TIRE_RUBBER);
+            self.push_box(
+                boot_p,
+                Vec3::new(0.07, 0.05, 0.12) * scale,
+                boot_q,
+                [0.10, 0.10, 0.11],
+                0.72,
+                0.15,
+                0.0,
+                material_kind::TIRE_RUBBER,
+            );
         }
 
         // Pelvis & armored torso.
         let torso_q = Quat::from_rotation_x(torso_pitch);
         let (pelvis_p, pelvis_q) = xf(Vec3::new(0.0, 0.84, 0.0), torso_q);
-        self.push_box(pelvis_p, Vec3::new(0.18, 0.09, 0.12) * scale, pelvis_q, armor_primary, 0.58, 0.30, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            pelvis_p,
+            Vec3::new(0.18, 0.09, 0.12) * scale,
+            pelvis_q,
+            armor_primary,
+            0.58,
+            0.30,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
-        let chest_w = if archetype == EnemyModelArchetype::ShieldSentinel { 0.26 } else { 0.21 };
-        let (chest_p, chest_q) = xf(Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.24, 0.0), torso_q);
-        self.push_box(chest_p, Vec3::new(chest_w, 0.23, 0.14) * scale, chest_q, armor_primary, 0.44, 0.55, 0.0, material_kind::BRUSHED_STEEL);
+        let chest_w = if archetype == EnemyModelArchetype::ShieldSentinel {
+            0.26
+        } else {
+            0.21
+        };
+        let (chest_p, chest_q) = xf(
+            Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.24, 0.0),
+            torso_q,
+        );
+        self.push_box(
+            chest_p,
+            Vec3::new(chest_w, 0.23, 0.14) * scale,
+            chest_q,
+            armor_primary,
+            0.44,
+            0.55,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
         // Chest core indicator (reflects health & stagger).
-        let (core_p, core_q) = xf(Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.26, -0.145), torso_q);
-        let core_emissive = if state == EnemyTelegraphState::Defeated { 0.0 } else { 0.8 + 1.4 * hp };
-        self.push_box(core_p, Vec3::new(0.07 * hp.max(0.25), 0.04, 0.015) * scale, core_q, telegraph_color, 0.18, 0.20, core_emissive, material_kind::EMISSIVE_TECH);
+        let (core_p, core_q) = xf(
+            Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.26, -0.145),
+            torso_q,
+        );
+        let core_emissive = if state == EnemyTelegraphState::Defeated {
+            0.0
+        } else {
+            0.8 + 1.4 * hp
+        };
+        self.push_box(
+            core_p,
+            Vec3::new(0.07 * hp.max(0.25), 0.04, 0.015) * scale,
+            core_q,
+            telegraph_color,
+            0.18,
+            0.20,
+            core_emissive,
+            material_kind::EMISSIVE_TECH,
+        );
 
         // Helmeted head + glowing visor.
         let head_base = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(0.0, 0.56, 0.0);
-        let head_q = torso_q * Quat::from_rotation_x(if state == EnemyTelegraphState::Staggered { -0.22 } else { 0.05 });
+        let head_q = torso_q
+            * Quat::from_rotation_x(if state == EnemyTelegraphState::Staggered {
+                -0.22
+            } else {
+                0.05
+            });
         let (head_p, head_world_q) = xf(head_base, head_q);
-        self.push_box(head_p, Vec3::new(0.12, 0.13, 0.13) * scale, head_world_q, armor_accent, 0.36, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+        self.push_box(
+            head_p,
+            Vec3::new(0.12, 0.13, 0.13) * scale,
+            head_world_q,
+            armor_accent,
+            0.36,
+            0.65,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
         let (visor_p, visor_q) = xf(head_base + head_q * Vec3::new(0.0, 0.02, -0.132), head_q);
-        self.push_box(visor_p, Vec3::new(0.095, 0.032, 0.014) * scale, visor_q, telegraph_color, 0.12, 0.10, telegraph_emissive, material_kind::EMISSIVE_TECH);
+        self.push_box(
+            visor_p,
+            Vec3::new(0.095, 0.032, 0.014) * scale,
+            visor_q,
+            telegraph_color,
+            0.12,
+            0.10,
+            telegraph_emissive,
+            material_kind::EMISSIVE_TECH,
+        );
 
         // Right arm + melee weapon.
         let r_shoulder = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(chest_w + 0.07, 0.40, 0.0);
         let r_arm_q = torso_q * Quat::from_rotation_x(r_arm_pitch) * Quat::from_rotation_z(-0.14);
         let (r_pauldron_p, r_pauldron_q) = xf(r_shoulder, r_arm_q);
-        self.push_box(r_pauldron_p, Vec3::new(0.085, 0.075, 0.095) * scale, r_pauldron_q, armor_accent, 0.38, 0.68, 0.0, material_kind::BRUSHED_STEEL);
+        self.push_box(
+            r_pauldron_p,
+            Vec3::new(0.085, 0.075, 0.095) * scale,
+            r_pauldron_q,
+            armor_accent,
+            0.38,
+            0.68,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
-        let (r_arm_p, r_arm_world_q) = xf(r_shoulder + r_arm_q * Vec3::new(0.0, -0.24, 0.0), r_arm_q);
-        self.push_cylinder(r_arm_p, 0.055 * scale, 0.22 * scale, r_arm_world_q, 8, armor_primary, 0.52, 0.45, 0.0, material_kind::GENERIC_PBR);
+        let (r_arm_p, r_arm_world_q) =
+            xf(r_shoulder + r_arm_q * Vec3::new(0.0, -0.24, 0.0), r_arm_q);
+        self.push_cylinder(
+            r_arm_p,
+            0.055 * scale,
+            0.22 * scale,
+            r_arm_world_q,
+            8,
+            armor_primary,
+            0.52,
+            0.45,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         let hand_r = r_shoulder + r_arm_q * Vec3::new(0.0, -0.46, -0.05);
         let wep_q = r_arm_q * Quat::from_rotation_x(-FRAC_PI_4);
         let (blade_p, blade_world_q) = xf(hand_r + wep_q * Vec3::new(0.0, 0.0, -0.32), wep_q);
-        let wep_len = if archetype == EnemyModelArchetype::CoastalStalker { 0.24 } else { 0.36 };
+        let wep_len = if archetype == EnemyModelArchetype::CoastalStalker {
+            0.24
+        } else {
+            0.36
+        };
         self.push_box(
             blade_p,
             Vec3::new(0.022, 0.045, wep_len) * scale,
             blade_world_q,
-            if state == EnemyTelegraphState::Windup { telegraph_color } else { [0.80, 0.84, 0.90] },
+            if state == EnemyTelegraphState::Windup {
+                telegraph_color
+            } else {
+                [0.80, 0.84, 0.90]
+            },
             0.22,
             0.90,
-            if state == EnemyTelegraphState::Windup { telegraph_emissive * 0.7 } else { 0.0 },
-            if state == EnemyTelegraphState::Windup { material_kind::EMISSIVE_TECH } else { material_kind::BRUSHED_STEEL },
+            if state == EnemyTelegraphState::Windup {
+                telegraph_emissive * 0.7
+            } else {
+                0.0
+            },
+            if state == EnemyTelegraphState::Windup {
+                material_kind::EMISSIVE_TECH
+            } else {
+                material_kind::BRUSHED_STEEL
+            },
         );
 
         // Left arm + Shield (ShieldSentinel) or offhand dagger (CoastalStalker).
-        let l_shoulder = Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(-(chest_w + 0.07), 0.40, 0.0);
-        let l_arm_q = torso_q * Quat::from_rotation_x(l_arm_pitch) * Quat::from_rotation_z(l_arm_roll);
+        let l_shoulder =
+            Vec3::new(0.0, 0.90, 0.0) + torso_q * Vec3::new(-(chest_w + 0.07), 0.40, 0.0);
+        let l_arm_q =
+            torso_q * Quat::from_rotation_x(l_arm_pitch) * Quat::from_rotation_z(l_arm_roll);
         let (l_pauldron_p, l_pauldron_q) = xf(l_shoulder, l_arm_q);
-        self.push_box(l_pauldron_p, Vec3::new(0.085, 0.075, 0.095) * scale, l_pauldron_q, armor_accent, 0.38, 0.68, 0.0, material_kind::BRUSHED_STEEL);
+        self.push_box(
+            l_pauldron_p,
+            Vec3::new(0.085, 0.075, 0.095) * scale,
+            l_pauldron_q,
+            armor_accent,
+            0.38,
+            0.68,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
-        let (l_arm_p, l_arm_world_q) = xf(l_shoulder + l_arm_q * Vec3::new(0.0, -0.24, 0.0), l_arm_q);
-        self.push_cylinder(l_arm_p, 0.055 * scale, 0.22 * scale, l_arm_world_q, 8, armor_primary, 0.52, 0.45, 0.0, material_kind::GENERIC_PBR);
+        let (l_arm_p, l_arm_world_q) =
+            xf(l_shoulder + l_arm_q * Vec3::new(0.0, -0.24, 0.0), l_arm_q);
+        self.push_cylinder(
+            l_arm_p,
+            0.055 * scale,
+            0.22 * scale,
+            l_arm_world_q,
+            8,
+            armor_primary,
+            0.52,
+            0.45,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         if archetype == EnemyModelArchetype::ShieldSentinel {
             let shield_center = l_shoulder + l_arm_q * Vec3::new(-0.08, -0.32, -0.18);
             let (sh_p, sh_q) = xf(shield_center, l_arm_q);
-            self.push_box(sh_p, Vec3::new(0.28, 0.48, 0.045) * scale, sh_q, [0.24, 0.28, 0.34], 0.32, 0.85, 0.0, material_kind::BRUSHED_STEEL);
-            let (sh_trim_p, sh_trim_q) = xf(shield_center + l_arm_q * Vec3::new(0.0, 0.0, -0.048), l_arm_q);
-            self.push_box(sh_trim_p, Vec3::new(0.05, 0.34, 0.015) * scale, sh_trim_q, telegraph_color, 0.15, 0.20, telegraph_emissive * 0.65, material_kind::EMISSIVE_TECH);
+            self.push_box(
+                sh_p,
+                Vec3::new(0.28, 0.48, 0.045) * scale,
+                sh_q,
+                [0.24, 0.28, 0.34],
+                0.32,
+                0.85,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
+            let (sh_trim_p, sh_trim_q) = xf(
+                shield_center + l_arm_q * Vec3::new(0.0, 0.0, -0.048),
+                l_arm_q,
+            );
+            self.push_box(
+                sh_trim_p,
+                Vec3::new(0.05, 0.34, 0.015) * scale,
+                sh_trim_q,
+                telegraph_color,
+                0.15,
+                0.20,
+                telegraph_emissive * 0.65,
+                material_kind::EMISSIVE_TECH,
+            );
         } else if archetype == EnemyModelArchetype::CoastalStalker {
             let hand_l = l_shoulder + l_arm_q * Vec3::new(0.0, -0.46, -0.05);
             let off_q = l_arm_q * Quat::from_rotation_x(-FRAC_PI_4);
             let (off_p, off_world_q) = xf(hand_l + off_q * Vec3::new(0.0, 0.0, -0.24), off_q);
-            self.push_box(off_p, Vec3::new(0.020, 0.038, 0.22) * scale, off_world_q, [0.78, 0.86, 0.90], 0.20, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+            self.push_box(
+                off_p,
+                Vec3::new(0.020, 0.038, 0.22) * scale,
+                off_world_q,
+                [0.78, 0.86, 0.90],
+                0.20,
+                0.92,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
         }
     }
 
@@ -3359,14 +3664,35 @@ impl FernbankWorldPropsPass {
             EnemyTelegraphState::Patrol => 0.0,
         };
         let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
-            (world_pos + body_rot * (local_pos + Vec3::new(0.0, crouch, 0.0)), body_rot * local_rot)
+            (
+                world_pos + body_rot * (local_pos + Vec3::new(0.0, crouch, 0.0)),
+                body_rot * local_rot,
+            )
         };
 
         // Muscular torso + mane ruff.
         let (torso_p, torso_q) = xf(Vec3::new(0.0, 0.56, 0.0), Quat::IDENTITY);
-        self.push_box(torso_p, Vec3::new(0.18, 0.17, 0.44), torso_q, fur, 0.82, 0.05, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            torso_p,
+            Vec3::new(0.18, 0.17, 0.44),
+            torso_q,
+            fur,
+            0.82,
+            0.05,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
         let (ruff_p, ruff_q) = xf(Vec3::new(0.0, 0.62, -0.26), Quat::from_rotation_x(0.18));
-        self.push_box(ruff_p, Vec3::new(0.21, 0.19, 0.20), ruff_q, mane, 0.86, 0.04, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            ruff_p,
+            Vec3::new(0.21, 0.19, 0.20),
+            ruff_q,
+            mane,
+            0.86,
+            0.04,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         // Head, snout, ears, glowing eyes.
         let head_pitch = match state {
@@ -3377,21 +3703,67 @@ impl FernbankWorldPropsPass {
         let head_q = Quat::from_rotation_x(head_pitch);
         let head_base = Vec3::new(0.0, 0.72, -0.52);
         let (head_p, head_world_q) = xf(head_base, head_q);
-        self.push_box(head_p, Vec3::new(0.13, 0.12, 0.15), head_world_q, fur, 0.78, 0.05, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            head_p,
+            Vec3::new(0.13, 0.12, 0.15),
+            head_world_q,
+            fur,
+            0.78,
+            0.05,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         let (snout_p, snout_q) = xf(head_base + head_q * Vec3::new(0.0, -0.03, -0.19), head_q);
-        self.push_box(snout_p, Vec3::new(0.07, 0.06, 0.11), snout_q, mane, 0.72, 0.05, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            snout_p,
+            Vec3::new(0.07, 0.06, 0.11),
+            snout_q,
+            mane,
+            0.72,
+            0.05,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         for side in [-1.0_f32, 1.0_f32] {
-            let (ear_p, ear_q) = xf(head_base + head_q * Vec3::new(0.08 * side, 0.15, 0.03), head_q * Quat::from_rotation_z(-0.18 * side));
-            self.push_box(ear_p, Vec3::new(0.035, 0.065, 0.025), ear_q, mane, 0.80, 0.04, 0.0, material_kind::GENERIC_PBR);
+            let (ear_p, ear_q) = xf(
+                head_base + head_q * Vec3::new(0.08 * side, 0.15, 0.03),
+                head_q * Quat::from_rotation_z(-0.18 * side),
+            );
+            self.push_box(
+                ear_p,
+                Vec3::new(0.035, 0.065, 0.025),
+                ear_q,
+                mane,
+                0.80,
+                0.04,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
 
-            let (eye_p, eye_q) = xf(head_base + head_q * Vec3::new(0.065 * side, 0.035, -0.145), head_q);
-            self.push_box(eye_p, Vec3::new(0.022, 0.016, 0.012), eye_q, telegraph_color, 0.12, 0.10, telegraph_emissive * hp.max(0.35), material_kind::EMISSIVE_TECH);
+            let (eye_p, eye_q) = xf(
+                head_base + head_q * Vec3::new(0.065 * side, 0.035, -0.145),
+                head_q,
+            );
+            self.push_box(
+                eye_p,
+                Vec3::new(0.022, 0.016, 0.012),
+                eye_q,
+                telegraph_color,
+                0.12,
+                0.10,
+                telegraph_emissive * hp.max(0.35),
+                material_kind::EMISSIVE_TECH,
+            );
         }
 
         // 4 articulated legs.
-        let gait = if state == EnemyTelegraphState::Patrol { (t * 7.5).sin() * 0.38 } else { 0.0 };
+        let gait = if state == EnemyTelegraphState::Patrol {
+            (t * 7.5).sin() * 0.38
+        } else {
+            0.0
+        };
         for (x, z, swing) in [
             (-0.14, -0.30, gait),
             (0.14, -0.30, -gait),
@@ -3400,14 +3772,39 @@ impl FernbankWorldPropsPass {
         ] {
             let lq = Quat::from_rotation_x(swing);
             let (lp, l_world_q) = xf(Vec3::new(x, 0.42, z) + lq * Vec3::new(0.0, -0.19, 0.0), lq);
-            self.push_cylinder(lp, 0.048, 0.20, l_world_q, 8, mane, 0.78, 0.05, 0.0, material_kind::GENERIC_PBR);
+            self.push_cylinder(
+                lp,
+                0.048,
+                0.20,
+                l_world_q,
+                8,
+                mane,
+                0.78,
+                0.05,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
         }
 
         // Sweeping tail.
-        let tail_wag = if state == EnemyTelegraphState::Defeated { 0.0 } else { (t * 6.0).sin() * 0.25 };
+        let tail_wag = if state == EnemyTelegraphState::Defeated {
+            0.0
+        } else {
+            (t * 6.0).sin() * 0.25
+        };
         let (tail_start, _) = xf(Vec3::new(0.0, 0.62, 0.42), Quat::IDENTITY);
         let (tail_end, _) = xf(Vec3::new(tail_wag * 0.35, 0.72, 0.78), Quat::IDENTITY);
-        self.push_rail(tail_start, tail_end, 0.042, 6, mane, 0.85, 0.04, 0.0, material_kind::GENERIC_PBR);
+        self.push_rail(
+            tail_start,
+            tail_end,
+            0.042,
+            6,
+            mane,
+            0.85,
+            0.04,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
     }
 
     /// Push a streamlined 3D dolphin or reef fish with dorsal fin, pectoral fins, and
@@ -3423,8 +3820,16 @@ impl FernbankWorldPropsPass {
         time_s: f32,
     ) {
         let s = scale.abs().max(0.2);
-        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
-        let p = if pitch.is_finite() { pitch.clamp(-1.2, 1.2) } else { 0.0 };
+        let yaw = if facing_yaw.is_finite() {
+            facing_yaw
+        } else {
+            0.0
+        };
+        let p = if pitch.is_finite() {
+            pitch.clamp(-1.2, 1.2)
+        } else {
+            0.0
+        };
         let t = if time_s.is_finite() { time_s } else { 0.0 };
         let base_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(p);
 
@@ -3439,25 +3844,77 @@ impl FernbankWorldPropsPass {
 
         // Main streamlined torso (aligned along -Z forward).
         let (body_p, body_q) = xf(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(body_p, 0.22 * s, 0.55 * s, body_q, 12, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+        self.push_cylinder(
+            body_p,
+            0.22 * s,
+            0.55 * s,
+            body_q,
+            12,
+            dorsal_col,
+            roughness,
+            0.12,
+            0.0,
+            material_kind::CAR_PAINT,
+        );
 
         // Pale/accent belly keel.
         let (belly_p, belly_q) = xf(Vec3::new(0.0, -0.10, 0.04), Quat::IDENTITY);
-        self.push_box(belly_p, Vec3::new(0.14, 0.10, 0.44) * s, belly_q, belly_col, roughness, 0.08, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            belly_p,
+            Vec3::new(0.14, 0.10, 0.44) * s,
+            belly_q,
+            belly_col,
+            roughness,
+            0.08,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         // Tapered snout / rostrum.
-        let (snout_p, snout_q) = xf(Vec3::new(0.0, -0.02, -0.72), Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(snout_p, 0.11 * s, 0.24 * s, snout_q, 10, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+        let (snout_p, snout_q) = xf(
+            Vec3::new(0.0, -0.02, -0.72),
+            Quat::from_rotation_x(FRAC_PI_2),
+        );
+        self.push_cylinder(
+            snout_p,
+            0.11 * s,
+            0.24 * s,
+            snout_q,
+            10,
+            dorsal_col,
+            roughness,
+            0.12,
+            0.0,
+            material_kind::CAR_PAINT,
+        );
 
         // Swept-back dorsal fin.
         let (dorsal_p, dorsal_q) = xf(Vec3::new(0.0, 0.28, 0.06), Quat::from_rotation_x(-0.42));
-        self.push_ramp(dorsal_p, Vec3::new(0.025, 0.18, 0.16) * s, dorsal_q, dorsal_col, roughness, 0.10, 0.0, material_kind::CAR_PAINT);
+        self.push_ramp(
+            dorsal_p,
+            Vec3::new(0.025, 0.18, 0.16) * s,
+            dorsal_q,
+            dorsal_col,
+            roughness,
+            0.10,
+            0.0,
+            material_kind::CAR_PAINT,
+        );
 
         // Left & right pectoral fins.
         for side in [-1.0_f32, 1.0_f32] {
             let pec_q = Quat::from_rotation_y(0.45 * side) * Quat::from_rotation_z(0.28 * side);
             let (pec_p, pec_world_q) = xf(Vec3::new(0.26 * side, -0.06, -0.12), pec_q);
-            self.push_box(pec_p, Vec3::new(0.18, 0.018, 0.09) * s, pec_world_q, dorsal_col, roughness, 0.10, 0.0, material_kind::GENERIC_PBR);
+            self.push_box(
+                pec_p,
+                Vec3::new(0.18, 0.018, 0.09) * s,
+                pec_world_q,
+                dorsal_col,
+                roughness,
+                0.10,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
         }
 
         // Articulated swimming tail peduncle + fin (vertical heave for Dolphin, lateral S-wave for ReefFish).
@@ -3466,8 +3923,22 @@ impl FernbankWorldPropsPass {
             OceanWildlifeKind::ReefFish => Quat::from_rotation_y(swim * 0.42),
         };
         let tail_root = Vec3::new(0.0, 0.0, 0.52);
-        let (ped_p, ped_q) = xf(tail_root + tail_q * Vec3::new(0.0, 0.0, 0.24), tail_q * Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(ped_p, 0.10 * s, 0.26 * s, ped_q, 8, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+        let (ped_p, ped_q) = xf(
+            tail_root + tail_q * Vec3::new(0.0, 0.0, 0.24),
+            tail_q * Quat::from_rotation_x(FRAC_PI_2),
+        );
+        self.push_cylinder(
+            ped_p,
+            0.10 * s,
+            0.26 * s,
+            ped_q,
+            8,
+            dorsal_col,
+            roughness,
+            0.12,
+            0.0,
+            material_kind::CAR_PAINT,
+        );
 
         let fluke_pos = tail_root + tail_q * Vec3::new(0.0, 0.0, 0.52);
         let fluke_half = match kind {
@@ -3475,7 +3946,16 @@ impl FernbankWorldPropsPass {
             OceanWildlifeKind::ReefFish => Vec3::new(0.022, 0.26, 0.14) * s,
         };
         let (fluke_p, fluke_q) = xf(fluke_pos, tail_q);
-        self.push_box(fluke_p, fluke_half, fluke_q, dorsal_col, roughness, 0.12, 0.0, material_kind::CAR_PAINT);
+        self.push_box(
+            fluke_p,
+            fluke_half,
+            fluke_q,
+            dorsal_col,
+            roughness,
+            0.12,
+            0.0,
+            material_kind::CAR_PAINT,
+        );
     }
 
     /// Push a flapping-wing 3D coastal seagull for `CoastalBay` & `WaterfallCliff`.
@@ -3488,9 +3968,21 @@ impl FernbankWorldPropsPass {
         flap_phase: f32,
     ) {
         let s = scale.abs().max(0.25);
-        let yaw = if facing_yaw.is_finite() { facing_yaw } else { 0.0 };
-        let roll = if bank_roll.is_finite() { bank_roll.clamp(-1.1, 1.1) } else { 0.0 };
-        let phase = if flap_phase.is_finite() { flap_phase } else { 0.0 };
+        let yaw = if facing_yaw.is_finite() {
+            facing_yaw
+        } else {
+            0.0
+        };
+        let roll = if bank_roll.is_finite() {
+            bank_roll.clamp(-1.1, 1.1)
+        } else {
+            0.0
+        };
+        let phase = if flap_phase.is_finite() {
+            flap_phase
+        } else {
+            0.0
+        };
         let base_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(roll);
 
         let white = [0.94, 0.95, 0.97];
@@ -3502,16 +3994,54 @@ impl FernbankWorldPropsPass {
 
         // Gull body, head, beak, and fanned tail.
         let (body_p, body_q) = xf(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(body_p, 0.075 * s, 0.22 * s, body_q, 8, white, 0.72, 0.02, 0.0, material_kind::GENERIC_PBR);
+        self.push_cylinder(
+            body_p,
+            0.075 * s,
+            0.22 * s,
+            body_q,
+            8,
+            white,
+            0.72,
+            0.02,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         let (head_p, head_q) = xf(Vec3::new(0.0, 0.04, -0.25), Quat::IDENTITY);
-        self.push_box(head_p, Vec3::new(0.055, 0.055, 0.075) * s, head_q, white, 0.70, 0.02, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            head_p,
+            Vec3::new(0.055, 0.055, 0.075) * s,
+            head_q,
+            white,
+            0.70,
+            0.02,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         let (beak_p, beak_q) = xf(Vec3::new(0.0, 0.03, -0.36), Quat::IDENTITY);
-        self.push_box(beak_p, Vec3::new(0.016, 0.014, 0.055) * s, beak_q, beak, 0.45, 0.05, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            beak_p,
+            Vec3::new(0.016, 0.014, 0.055) * s,
+            beak_q,
+            beak,
+            0.45,
+            0.05,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         let (tail_p, tail_q) = xf(Vec3::new(0.0, 0.01, 0.27), Quat::IDENTITY);
-        self.push_box(tail_p, Vec3::new(0.11, 0.012, 0.09) * s, tail_q, slate, 0.76, 0.02, 0.0, material_kind::GENERIC_PBR);
+        self.push_box(
+            tail_p,
+            Vec3::new(0.11, 0.012, 0.09) * s,
+            tail_q,
+            slate,
+            0.76,
+            0.02,
+            0.0,
+            material_kind::GENERIC_PBR,
+        );
 
         // Two-jointed flapping wings.
         let inner_flap = phase.sin() * 0.46;
@@ -3519,13 +4049,37 @@ impl FernbankWorldPropsPass {
         for side in [-1.0_f32, 1.0_f32] {
             let inner_q = Quat::from_rotation_z(inner_flap * side);
             let inner_root = Vec3::new(0.06 * side, 0.03, -0.04);
-            let (in_p, in_world_q) = xf(inner_root + inner_q * Vec3::new(0.24 * side, 0.0, 0.0), inner_q);
-            self.push_box(in_p, Vec3::new(0.24, 0.014, 0.11) * s, in_world_q, white, 0.74, 0.02, 0.0, material_kind::GENERIC_PBR);
+            let (in_p, in_world_q) = xf(
+                inner_root + inner_q * Vec3::new(0.24 * side, 0.0, 0.0),
+                inner_q,
+            );
+            self.push_box(
+                in_p,
+                Vec3::new(0.24, 0.014, 0.11) * s,
+                in_world_q,
+                white,
+                0.74,
+                0.02,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
 
             let elbow = inner_root + inner_q * Vec3::new(0.46 * side, 0.0, 0.02);
-            let outer_q = inner_q * Quat::from_rotation_z(outer_flap * side) * Quat::from_rotation_y(-0.22 * side);
-            let (out_p, out_world_q) = xf(elbow + outer_q * Vec3::new(0.22 * side, 0.0, 0.0), outer_q);
-            self.push_box(out_p, Vec3::new(0.22, 0.011, 0.085) * s, out_world_q, slate, 0.76, 0.02, 0.0, material_kind::GENERIC_PBR);
+            let outer_q = inner_q
+                * Quat::from_rotation_z(outer_flap * side)
+                * Quat::from_rotation_y(-0.22 * side);
+            let (out_p, out_world_q) =
+                xf(elbow + outer_q * Vec3::new(0.22 * side, 0.0, 0.0), outer_q);
+            self.push_box(
+                out_p,
+                Vec3::new(0.22, 0.011, 0.085) * s,
+                out_world_q,
+                slate,
+                0.76,
+                0.02,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
         }
     }
 
@@ -3542,8 +4096,16 @@ impl FernbankWorldPropsPass {
         recoil: f32,
         time_s: f32,
     ) {
-        let ads = if ads_blend.is_finite() { ads_blend.clamp(0.0, 1.0) } else { 0.0 };
-        let rec = if recoil.is_finite() { recoil.clamp(0.0, 1.0) } else { 0.0 };
+        let ads = if ads_blend.is_finite() {
+            ads_blend.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let rec = if recoil.is_finite() {
+            recoil.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let t = if time_s.is_finite() { time_s } else { 0.0 };
         let cam_q = camera_rot.normalize();
 
@@ -3556,8 +4118,8 @@ impl FernbankWorldPropsPass {
             _ => Vec3::new(0.24, -0.22, -0.46),
         };
         let ads_offset = Vec3::new(0.0, -0.115, -0.34);
-        let local_origin = hip_offset.lerp(ads_offset, ads)
-            + Vec3::new(sway_x, sway_y, rec * 0.055);
+        let local_origin =
+            hip_offset.lerp(ads_offset, ads) + Vec3::new(sway_x, sway_y, rec * 0.055);
 
         let weapon_origin = camera_eye + cam_q * local_origin;
         let weapon_rot = cam_q * Quat::from_rotation_x(rec * 0.14);
@@ -3575,8 +4137,8 @@ impl FernbankWorldPropsPass {
                 _ => Vec3::new(0.23, -0.21, -0.52),
             };
             let cooked_ads = Vec3::new(0.0, -0.135, -0.44);
-            let cooked_local = cooked_hip.lerp(cooked_ads, ads)
-                + Vec3::new(sway_x, sway_y, rec * 0.055);
+            let cooked_local =
+                cooked_hip.lerp(cooked_ads, ads) + Vec3::new(sway_x, sway_y, rec * 0.055);
             let cooked_origin = camera_eye + cam_q * cooked_local;
             let model = Mat4::from_rotation_translation(weapon_rot, cooked_origin);
             self.push_cooked_instance(cooked_id, model, None, None);
@@ -3584,17 +4146,41 @@ impl FernbankWorldPropsPass {
         }
 
         let xf = |local_pos: Vec3, local_rot: Quat| -> (Vec3, Quat) {
-            (weapon_origin + weapon_rot * local_pos, weapon_rot * local_rot)
+            (
+                weapon_origin + weapon_rot * local_pos,
+                weapon_rot * local_rot,
+            )
         };
 
         let spec = VoyagerWeaponGeometrySpec::for_kind(weapon);
 
         // 1. Receiver body + top Picatinny rail.
         let (rec_p, rec_q) = xf(Vec3::ZERO, Quat::IDENTITY);
-        self.push_box(rec_p, spec.receiver_half, rec_q, spec.receiver_color, 0.34, 0.72, 0.0, material_kind::BRUSHED_STEEL);
+        self.push_box(
+            rec_p,
+            spec.receiver_half,
+            rec_q,
+            spec.receiver_color,
+            0.34,
+            0.72,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
-        let (rail_p, rail_q) = xf(Vec3::new(0.0, spec.receiver_half.y + 0.008, -0.02), Quat::IDENTITY);
-        self.push_box(rail_p, Vec3::new(0.012, 0.008, spec.receiver_half.z * 0.92), rail_q, [0.14, 0.15, 0.17], 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
+        let (rail_p, rail_q) = xf(
+            Vec3::new(0.0, spec.receiver_half.y + 0.008, -0.02),
+            Quat::IDENTITY,
+        );
+        self.push_box(
+            rail_p,
+            Vec3::new(0.012, 0.008, spec.receiver_half.z * 0.92),
+            rail_q,
+            [0.14, 0.15, 0.17],
+            0.28,
+            0.88,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
         // 2. Handguard / forend (absent on compact Sidearm).
         if spec.handguard_len > 0.0 {
@@ -3602,7 +4188,11 @@ impl FernbankWorldPropsPass {
             let (hg_p, hg_q) = xf(Vec3::new(0.0, 0.004, hg_z), Quat::IDENTITY);
             self.push_box(
                 hg_p,
-                Vec3::new(spec.receiver_half.x * 0.92, spec.receiver_half.y * 0.82, spec.handguard_len * 0.5),
+                Vec3::new(
+                    spec.receiver_half.x * 0.92,
+                    spec.receiver_half.y * 0.82,
+                    spec.handguard_len * 0.5,
+                ),
                 hg_q,
                 spec.accent_color,
                 0.44,
@@ -3614,34 +4204,117 @@ impl FernbankWorldPropsPass {
 
         // 3. Fluted barrel + suppressor/muzzle brake (aligned along -Z).
         let barrel_z = -(spec.receiver_half.z + spec.handguard_len + spec.barrel_len * 0.5);
-        let (brl_p, brl_q) = xf(Vec3::new(0.0, 0.012, barrel_z), Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(brl_p, spec.barrel_radius, spec.barrel_len * 0.5, brl_q, 10, [0.18, 0.20, 0.23], 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
+        let (brl_p, brl_q) = xf(
+            Vec3::new(0.0, 0.012, barrel_z),
+            Quat::from_rotation_x(FRAC_PI_2),
+        );
+        self.push_cylinder(
+            brl_p,
+            spec.barrel_radius,
+            spec.barrel_len * 0.5,
+            brl_q,
+            10,
+            [0.18, 0.20, 0.23],
+            0.24,
+            0.92,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
-        let muzzle_z = -(spec.receiver_half.z + spec.handguard_len + spec.barrel_len + spec.muzzle_len * 0.5);
-        let (muz_p, muz_q) = xf(Vec3::new(0.0, 0.012, muzzle_z), Quat::from_rotation_x(FRAC_PI_2));
-        self.push_cylinder(muz_p, spec.muzzle_radius, spec.muzzle_len * 0.5, muz_q, 10, [0.11, 0.12, 0.14], 0.30, 0.85, 0.0, material_kind::BRUSHED_STEEL);
+        let muzzle_z =
+            -(spec.receiver_half.z + spec.handguard_len + spec.barrel_len + spec.muzzle_len * 0.5);
+        let (muz_p, muz_q) = xf(
+            Vec3::new(0.0, 0.012, muzzle_z),
+            Quat::from_rotation_x(FRAC_PI_2),
+        );
+        self.push_cylinder(
+            muz_p,
+            spec.muzzle_radius,
+            spec.muzzle_len * 0.5,
+            muz_q,
+            10,
+            [0.11, 0.12, 0.14],
+            0.30,
+            0.85,
+            0.0,
+            material_kind::BRUSHED_STEEL,
+        );
 
         // Shotgun underbarrel tube magazine.
         if weapon == VoyagerWeaponModelKind::TacticalShotgun {
             let tube_z = -(spec.receiver_half.z + spec.handguard_len * 0.72);
-            let (tube_p, tube_q) = xf(Vec3::new(0.0, -0.022, tube_z), Quat::from_rotation_x(FRAC_PI_2));
-            self.push_cylinder(tube_p, 0.013, (spec.handguard_len + spec.barrel_len * 0.65) * 0.5, tube_q, 8, [0.22, 0.24, 0.26], 0.26, 0.90, 0.0, material_kind::BRUSHED_STEEL);
+            let (tube_p, tube_q) = xf(
+                Vec3::new(0.0, -0.022, tube_z),
+                Quat::from_rotation_x(FRAC_PI_2),
+            );
+            self.push_cylinder(
+                tube_p,
+                0.013,
+                (spec.handguard_len + spec.barrel_len * 0.65) * 0.5,
+                tube_q,
+                8,
+                [0.22, 0.24, 0.26],
+                0.26,
+                0.90,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
         }
 
         // 4. Pistol grip, magazine, and stock.
         let grip_q = Quat::from_rotation_x(0.32);
-        let (grip_p, grip_world_q) = xf(Vec3::new(0.0, -spec.receiver_half.y - 0.045, spec.receiver_half.z * 0.45), grip_q);
-        self.push_box(grip_p, Vec3::new(0.015, 0.048, 0.022), grip_world_q, [0.12, 0.12, 0.13], 0.78, 0.05, 0.0, material_kind::TIRE_RUBBER);
+        let (grip_p, grip_world_q) = xf(
+            Vec3::new(
+                0.0,
+                -spec.receiver_half.y - 0.045,
+                spec.receiver_half.z * 0.45,
+            ),
+            grip_q,
+        );
+        self.push_box(
+            grip_p,
+            Vec3::new(0.015, 0.048, 0.022),
+            grip_world_q,
+            [0.12, 0.12, 0.13],
+            0.78,
+            0.05,
+            0.0,
+            material_kind::TIRE_RUBBER,
+        );
 
         if spec.mag_len > 0.0 {
             let mag_q = Quat::from_rotation_x(-0.18);
-            let (mag_p, mag_world_q) = xf(Vec3::new(0.0, -spec.receiver_half.y - spec.mag_len * 0.45, -0.025), mag_q);
-            self.push_box(mag_p, Vec3::new(0.013, spec.mag_len * 0.5, 0.028), mag_world_q, [0.15, 0.16, 0.18], 0.42, 0.65, 0.0, material_kind::BRUSHED_STEEL);
+            let (mag_p, mag_world_q) = xf(
+                Vec3::new(0.0, -spec.receiver_half.y - spec.mag_len * 0.45, -0.025),
+                mag_q,
+            );
+            self.push_box(
+                mag_p,
+                Vec3::new(0.013, spec.mag_len * 0.5, 0.028),
+                mag_world_q,
+                [0.15, 0.16, 0.18],
+                0.42,
+                0.65,
+                0.0,
+                material_kind::BRUSHED_STEEL,
+            );
         }
 
         if spec.has_stock {
-            let (stk_p, stk_q) = xf(Vec3::new(0.0, -0.008, spec.receiver_half.z + 0.095), Quat::IDENTITY);
-            self.push_box(stk_p, Vec3::new(0.017, 0.042, 0.095), stk_q, spec.accent_color, 0.52, 0.25, 0.0, material_kind::GENERIC_PBR);
+            let (stk_p, stk_q) = xf(
+                Vec3::new(0.0, -0.008, spec.receiver_half.z + 0.095),
+                Quat::IDENTITY,
+            );
+            self.push_box(
+                stk_p,
+                Vec3::new(0.017, 0.042, 0.095),
+                stk_q,
+                spec.accent_color,
+                0.52,
+                0.25,
+                0.0,
+                material_kind::GENERIC_PBR,
+            );
         }
 
         // 5. Mounted Voyager optic on top rail.
@@ -3658,39 +4331,184 @@ impl FernbankWorldPropsPass {
         match optic {
             VoyagerOpticModelKind::IronSights => {
                 let (rear_p, rear_q) = xf(Vec3::new(0.0, rail_top_y + 0.014, 0.05), Quat::IDENTITY);
-                self.push_box(rear_p, Vec3::new(0.014, 0.014, 0.010), rear_q, dark_metal, 0.28, 0.90, 0.0, material_kind::BRUSHED_STEEL);
-                let (front_p, front_q) = xf(Vec3::new(0.0, rail_top_y + 0.015, -0.14), Quat::IDENTITY);
-                self.push_box(front_p, Vec3::new(0.004, 0.015, 0.005), front_q, [0.95, 0.35, 0.12], 0.20, 0.20, 1.2, material_kind::EMISSIVE_TECH);
+                self.push_box(
+                    rear_p,
+                    Vec3::new(0.014, 0.014, 0.010),
+                    rear_q,
+                    dark_metal,
+                    0.28,
+                    0.90,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (front_p, front_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.015, -0.14), Quat::IDENTITY);
+                self.push_box(
+                    front_p,
+                    Vec3::new(0.004, 0.015, 0.005),
+                    front_q,
+                    [0.95, 0.35, 0.12],
+                    0.20,
+                    0.20,
+                    1.2,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
             VoyagerOpticModelKind::RedDot => {
-                let (mount_p, mount_q) = xf(Vec3::new(0.0, rail_top_y + 0.008, -0.01), Quat::IDENTITY);
-                self.push_box(mount_p, Vec3::new(0.015, 0.008, 0.026), mount_q, dark_metal, 0.30, 0.88, 0.0, material_kind::BRUSHED_STEEL);
-                let (tube_p, tube_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.01), Quat::from_rotation_x(FRAC_PI_2));
-                self.push_cylinder(tube_p, 0.016, 0.030, tube_q, 12, dark_metal, 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
-                let (lens_p, lens_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.041), Quat::IDENTITY);
-                self.push_box(lens_p, Vec3::new(0.011, 0.011, 0.002), lens_q, [1.0, 0.18, 0.14], 0.08, 0.10, 2.2, material_kind::EMISSIVE_TECH);
+                let (mount_p, mount_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.008, -0.01), Quat::IDENTITY);
+                self.push_box(
+                    mount_p,
+                    Vec3::new(0.015, 0.008, 0.026),
+                    mount_q,
+                    dark_metal,
+                    0.30,
+                    0.88,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (tube_p, tube_q) = xf(
+                    Vec3::new(0.0, rail_top_y + 0.026, -0.01),
+                    Quat::from_rotation_x(FRAC_PI_2),
+                );
+                self.push_cylinder(
+                    tube_p,
+                    0.016,
+                    0.030,
+                    tube_q,
+                    12,
+                    dark_metal,
+                    0.28,
+                    0.88,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (lens_p, lens_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.026, -0.041), Quat::IDENTITY);
+                self.push_box(
+                    lens_p,
+                    Vec3::new(0.011, 0.011, 0.002),
+                    lens_q,
+                    [1.0, 0.18, 0.14],
+                    0.08,
+                    0.10,
+                    2.2,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
             VoyagerOpticModelKind::Holographic => {
-                let (base_p, base_q) = xf(Vec3::new(0.0, rail_top_y + 0.009, -0.01), Quat::IDENTITY);
-                self.push_box(base_p, Vec3::new(0.020, 0.009, 0.038), base_q, dark_metal, 0.34, 0.82, 0.0, material_kind::BRUSHED_STEEL);
-                let (hood_p, hood_q) = xf(Vec3::new(0.0, rail_top_y + 0.032, -0.012), Quat::IDENTITY);
-                self.push_box(hood_p, Vec3::new(0.021, 0.016, 0.032), hood_q, [0.18, 0.19, 0.21], 0.38, 0.78, 0.0, material_kind::BRUSHED_STEEL);
-                let (holo_p, holo_q) = xf(Vec3::new(0.0, rail_top_y + 0.028, -0.045), Quat::IDENTITY);
-                self.push_box(holo_p, Vec3::new(0.014, 0.011, 0.002), holo_q, [0.18, 0.96, 0.82], 0.08, 0.10, 2.4, material_kind::EMISSIVE_TECH);
+                let (base_p, base_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.009, -0.01), Quat::IDENTITY);
+                self.push_box(
+                    base_p,
+                    Vec3::new(0.020, 0.009, 0.038),
+                    base_q,
+                    dark_metal,
+                    0.34,
+                    0.82,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (hood_p, hood_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.032, -0.012), Quat::IDENTITY);
+                self.push_box(
+                    hood_p,
+                    Vec3::new(0.021, 0.016, 0.032),
+                    hood_q,
+                    [0.18, 0.19, 0.21],
+                    0.38,
+                    0.78,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (holo_p, holo_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.028, -0.045), Quat::IDENTITY);
+                self.push_box(
+                    holo_p,
+                    Vec3::new(0.014, 0.011, 0.002),
+                    holo_q,
+                    [0.18, 0.96, 0.82],
+                    0.08,
+                    0.10,
+                    2.4,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
             VoyagerOpticModelKind::Acog4x => {
-                let (body_p, body_q) = xf(Vec3::new(0.0, rail_top_y + 0.024, -0.01), Quat::from_rotation_x(FRAC_PI_2));
-                self.push_cylinder(body_p, 0.018, 0.055, body_q, 12, dark_metal, 0.28, 0.88, 0.0, material_kind::BRUSHED_STEEL);
-                let (fiber_p, fiber_q) = xf(Vec3::new(0.0, rail_top_y + 0.045, -0.01), Quat::IDENTITY);
-                self.push_box(fiber_p, Vec3::new(0.004, 0.004, 0.038), fiber_q, [1.0, 0.26, 0.10], 0.10, 0.10, 2.8, material_kind::EMISSIVE_TECH);
+                let (body_p, body_q) = xf(
+                    Vec3::new(0.0, rail_top_y + 0.024, -0.01),
+                    Quat::from_rotation_x(FRAC_PI_2),
+                );
+                self.push_cylinder(
+                    body_p,
+                    0.018,
+                    0.055,
+                    body_q,
+                    12,
+                    dark_metal,
+                    0.28,
+                    0.88,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (fiber_p, fiber_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.045, -0.01), Quat::IDENTITY);
+                self.push_box(
+                    fiber_p,
+                    Vec3::new(0.004, 0.004, 0.038),
+                    fiber_q,
+                    [1.0, 0.26, 0.10],
+                    0.10,
+                    0.10,
+                    2.8,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
             VoyagerOpticModelKind::Sniper8x => {
-                let (tube_p, tube_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.02), Quat::from_rotation_x(FRAC_PI_2));
-                self.push_cylinder(tube_p, 0.016, 0.095, tube_q, 12, dark_metal, 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
-                let (bell_p, bell_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.105), Quat::from_rotation_x(FRAC_PI_2));
-                self.push_cylinder(bell_p, 0.024, 0.032, bell_q, 12, dark_metal, 0.24, 0.92, 0.0, material_kind::BRUSHED_STEEL);
-                let (lens_p, lens_q) = xf(Vec3::new(0.0, rail_top_y + 0.026, -0.138), Quat::IDENTITY);
-                self.push_box(lens_p, Vec3::new(0.016, 0.016, 0.002), lens_q, [0.16, 0.84, 0.62], 0.06, 0.15, 1.4, material_kind::EMISSIVE_TECH);
+                let (tube_p, tube_q) = xf(
+                    Vec3::new(0.0, rail_top_y + 0.026, -0.02),
+                    Quat::from_rotation_x(FRAC_PI_2),
+                );
+                self.push_cylinder(
+                    tube_p,
+                    0.016,
+                    0.095,
+                    tube_q,
+                    12,
+                    dark_metal,
+                    0.24,
+                    0.92,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (bell_p, bell_q) = xf(
+                    Vec3::new(0.0, rail_top_y + 0.026, -0.105),
+                    Quat::from_rotation_x(FRAC_PI_2),
+                );
+                self.push_cylinder(
+                    bell_p,
+                    0.024,
+                    0.032,
+                    bell_q,
+                    12,
+                    dark_metal,
+                    0.24,
+                    0.92,
+                    0.0,
+                    material_kind::BRUSHED_STEEL,
+                );
+                let (lens_p, lens_q) =
+                    xf(Vec3::new(0.0, rail_top_y + 0.026, -0.138), Quat::IDENTITY);
+                self.push_box(
+                    lens_p,
+                    Vec3::new(0.016, 0.016, 0.002),
+                    lens_q,
+                    [0.16, 0.84, 0.62],
+                    0.06,
+                    0.15,
+                    1.4,
+                    material_kind::EMISSIVE_TECH,
+                );
             }
         }
     }
@@ -3721,10 +4539,50 @@ impl FernbankWorldPropsPass {
         let foam = foam_weight.clamp(0.0, 1.0);
         let a = alpha.clamp(0.0, 1.0);
         let tint = [0.82, 0.94, 0.98];
-        let v00 = PropVertex::new(p00, n00, uv00, tint, 0.12, foam, 1.0, material_kind::WATERFALL, a);
-        let v10 = PropVertex::new(p10, n10, uv10, tint, 0.12, foam, 1.0, material_kind::WATERFALL, a);
-        let v11 = PropVertex::new(p11, n11, uv11, tint, 0.12, foam, 1.0, material_kind::WATERFALL, a);
-        let v01 = PropVertex::new(p01, n01, uv01, tint, 0.12, foam, 1.0, material_kind::WATERFALL, a);
+        let v00 = PropVertex::new(
+            p00,
+            n00,
+            uv00,
+            tint,
+            0.12,
+            foam,
+            1.0,
+            material_kind::WATERFALL,
+            a,
+        );
+        let v10 = PropVertex::new(
+            p10,
+            n10,
+            uv10,
+            tint,
+            0.12,
+            foam,
+            1.0,
+            material_kind::WATERFALL,
+            a,
+        );
+        let v11 = PropVertex::new(
+            p11,
+            n11,
+            uv11,
+            tint,
+            0.12,
+            foam,
+            1.0,
+            material_kind::WATERFALL,
+            a,
+        );
+        let v01 = PropVertex::new(
+            p01,
+            n01,
+            uv01,
+            tint,
+            0.12,
+            foam,
+            1.0,
+            material_kind::WATERFALL,
+            a,
+        );
 
         self.waterfall_verts.push(v00);
         self.waterfall_verts.push(v10);
@@ -3790,9 +4648,21 @@ impl FernbankWorldPropsPass {
         }
         let t = if time_s.is_finite() { time_s } else { 0.0 };
         let col = [
-            if color[0].is_finite() { color[0].clamp(0.0, 4.0) } else { 0.25 },
-            if color[1].is_finite() { color[1].clamp(0.0, 4.0) } else { 0.85 },
-            if color[2].is_finite() { color[2].clamp(0.0, 4.0) } else { 1.0 },
+            if color[0].is_finite() {
+                color[0].clamp(0.0, 4.0)
+            } else {
+                0.25
+            },
+            if color[1].is_finite() {
+                color[1].clamp(0.0, 4.0)
+            } else {
+                0.85
+            },
+            if color[2].is_finite() {
+                color[2].clamp(0.0, 4.0)
+            } else {
+                1.0
+            },
         ];
         let origin = Vec3::new(world_xz[0], base_y, world_xz[1]);
 
@@ -3928,7 +4798,8 @@ impl FernbankWorldPropsPass {
                 .len()
                 .next_power_of_two()
                 .max(INITIAL_OPAQUE_VERTEX_CAPACITY);
-            self.opaque_vb = create_vertex_buffer(device, "Fernbank world props opaque VB", new_cap);
+            self.opaque_vb =
+                create_vertex_buffer(device, "Fernbank world props opaque VB", new_cap);
             self.opaque_vb_cap = new_cap;
         }
         if self.waterfall_verts.len() > self.waterfall_vb_cap {
@@ -4015,7 +4886,9 @@ impl FernbankWorldPropsPass {
 
         self.ensure_gpu_capacity(device);
 
-        let unit_sun = sun_dir.try_normalize().unwrap_or(Vec3::new(0.45, 0.80, 0.39).normalize());
+        let unit_sun = sun_dir
+            .try_normalize()
+            .unwrap_or(Vec3::new(0.45, 0.80, 0.39).normalize());
         let (sun_rgb, sky_rgb, fog_rgb) = atmosphere_for_sun(unit_sun);
         let surge = if flood_surge.is_finite() {
             flood_surge.clamp(0.0, 1.0)
@@ -4283,7 +5156,10 @@ mod tests {
             for v in tri {
                 let n = Vec3::from_array(v.normal);
                 assert!(n.is_finite());
-                assert!((n.length() - 1.0).abs() < 1e-4, "normal must be unit length");
+                assert!(
+                    (n.length() - 1.0).abs() < 1e-4,
+                    "normal must be unit length"
+                );
                 assert!(
                     face_n.dot(n) > 0.0,
                     "triangle winding must be CCW outward relative to vertex normal"
@@ -4570,7 +5446,11 @@ mod tests {
 
     fn assert_valid_ccw_mesh(verts: &[PropVertex], label: &str) {
         assert!(!verts.is_empty(), "{label} should emit non-zero vertices");
-        assert_eq!(verts.len() % 3, 0, "{label} vertex count must be a multiple of 3");
+        assert_eq!(
+            verts.len() % 3,
+            0,
+            "{label} vertex count must be a multiple of 3"
+        );
         for (idx, tri) in verts.chunks_exact(3).enumerate() {
             let p0 = Vec3::from_array(tri[0].pos);
             let p1 = Vec3::from_array(tri[1].pos);
@@ -4580,10 +5460,7 @@ mod tests {
                 "{label} tri {idx} has non-finite position"
             );
             let face_n = (p1 - p0).cross(p2 - p0);
-            assert!(
-                face_n.length() > 1e-7,
-                "{label} tri {idx} is degenerate"
-            );
+            assert!(face_n.length() > 1e-7, "{label} tri {idx} is degenerate");
             for v in tri {
                 let n = Vec3::from_array(v.normal);
                 assert!(n.is_finite(), "{label} tri {idx} has non-finite normal");
@@ -4654,7 +5531,10 @@ mod tests {
                             && v.metal_emissive[1] > 2.0
                             && v.color_rough[0] > 0.8
                     });
-                    assert!(has_crimson_glow, "windup enemy must emit crimson telegraph glow");
+                    assert!(
+                        has_crimson_glow,
+                        "windup enemy must emit crimson telegraph glow"
+                    );
                 }
                 if state == EnemyTelegraphState::Staggered {
                     let has_cyan_glow = pass.opaque_verts.iter().any(|v| {
@@ -4662,7 +5542,10 @@ mod tests {
                             && v.metal_emissive[1] > 2.0
                             && v.color_rough[2] > 0.8
                     });
-                    assert!(has_cyan_glow, "staggered enemy must emit electric cyan glow");
+                    assert!(
+                        has_cyan_glow,
+                        "staggered enemy must emit electric cyan glow"
+                    );
                 }
             }
         }
@@ -4819,7 +5702,10 @@ mod tests {
         // pushes new dynamic 3D enemy + dolphin + seagull + 1P weapon, and reuses resident static VRAM.
         for frame in 0..2 {
             props.clear();
-            assert!(props.has_static_opaque(), "clear() must preserve static cache");
+            assert!(
+                props.has_static_opaque(),
+                "clear() must preserve static cache"
+            );
             assert_eq!(props.static_opaque_vertex_count(), expected_static);
 
             let t = 1.0 + frame as f32 * 0.5;
@@ -4889,7 +5775,10 @@ mod tests {
                 pollster::block_on(guard.pop()).is_none(),
                 "frame {frame} static+dynamic dual-buffer draw must produce zero Metal validation errors"
             );
-            assert!(!props.static_opaque_dirty, "static buffer should be clean after upload");
+            assert!(
+                !props.static_opaque_dirty,
+                "static buffer should be clean after upload"
+            );
         }
 
         props.clear_static_opaque();
@@ -4974,7 +5863,8 @@ mod tests {
         );
 
         // 4. Real cooked FPSKIN01 `.fpa` binary from port_mounts/fernbank/props/ when present.
-        let props_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
+        let props_dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank/props");
         let challenger_path = props_dir.join("city_dodge_challenger.fpa");
         if challenger_path.is_file() {
             let bytes = std::fs::read(&challenger_path).expect("read city_dodge_challenger.fpa");
@@ -5011,8 +5901,8 @@ mod tests {
             props.clear();
 
             let loaded = props.load_cooked_props_from_dir(&device, &props_dir);
-            let fluid_flux_meshes_dir =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/port-archives/fluid-flux/scene/meshes");
+            let fluid_flux_meshes_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../port_mounts/port-archives/fluid-flux/scene/meshes");
             if fluid_flux_meshes_dir.join("132.fpm").is_file() {
                 assert_eq!(loaded, CookedMeshId::ALL.len());
                 assert!(props.has_cooked_mesh(CookedMeshId::FluidFluxRevealRock1));
@@ -5230,7 +6120,8 @@ mod tests {
         let rock1_path = ff_dir.join("132.fpm");
         if rock1_path.is_file() {
             let rock1_bytes = std::fs::read(&rock1_path).expect("read 132.fpm");
-            let rock1 = parse_fpm_static(&rock1_bytes).expect("parse 132.fpm SM_GroundRevealRock001");
+            let rock1 =
+                parse_fpm_static(&rock1_bytes).expect("parse 132.fpm SM_GroundRevealRock001");
             assert_eq!(rock1.indices.len() / 3, 13_536);
             assert_eq!(rock1.submeshes.len(), 1);
             assert_eq!(rock1.submeshes[0].material_id, 131);

@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn hyper_archive_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/port-archives/hyper-gamedev-suite")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../port_mounts/port-archives/hyper-gamedev-suite")
 }
 
 #[derive(Deserialize)]
@@ -108,7 +109,12 @@ struct WorldGaps {
     landscapes: Vec<WorldGapsLandscape>,
 }
 
-fn verify_fpskin(bytes: &[u8], expected_joints: usize, expected_verts: usize, expected_tris: usize) {
+fn verify_fpskin(
+    bytes: &[u8],
+    expected_joints: usize,
+    expected_verts: usize,
+    expected_tris: usize,
+) {
     assert!(bytes.len() >= 24, "short fpa header");
     let (stride, influences) = match &bytes[..8] {
         b"FPSKIN01" => (64usize, 8usize),
@@ -262,7 +268,8 @@ fn hyper_extracted_gaps_load_cleanly_in_rust_decoders() {
         assert_eq!(clip.joint_names.len(), row.joints);
         let mut world = vec![Mat4::IDENTITY; row.joints];
         clip.sample_world(0.0, false, &mut world).unwrap();
-        clip.sample_world(0.5 * row.duration, false, &mut world).unwrap();
+        clip.sample_world(0.5 * row.duration, false, &mut world)
+            .unwrap();
         assert!(world.iter().all(|m| m.is_finite()));
     }
 

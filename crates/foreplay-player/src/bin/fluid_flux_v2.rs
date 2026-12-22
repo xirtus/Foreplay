@@ -15,11 +15,11 @@ mod fernbank_waterfall;
 #[path = "../fernbank_world_props.rs"]
 mod fernbank_world_props;
 #[allow(dead_code)]
-#[path = "../fluid_flux_pbr.rs"]
-mod fluid_flux_pbr;
-#[allow(dead_code)]
 #[path = "../fluid_flux_mannequin.rs"]
 mod fluid_flux_mannequin;
+#[allow(dead_code)]
+#[path = "../fluid_flux_pbr.rs"]
+mod fluid_flux_pbr;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,12 +28,6 @@ use std::time::Instant;
 
 use bevy_math::{Mat4, Vec3};
 use bytemuck::{Pod, Zeroable};
-use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
 use fernbank_waterfall::WaterfallCliffSite;
 use fernbank_world_props::{CookedPropMesh, parse_fpm_static};
 use fluid_flux_mannequin::{MannyPose, build_manny_meshes};
@@ -46,14 +40,14 @@ use foreplay_audio::{
     FluidFluxSpatialAudio,
 };
 use foreplay_physics::fluid_buoyancy::FloatingRigidBody;
-use foreplay_sim::fluid_ecs::{SwimmingAvatarController, SwimmingMode};
-use foreplay_render::fluid_flip_gpu::{FlipGridConfig, FlipParticlePhase, FluidFlipGpu, GpuFlipParticle};
+use foreplay_render::fluid_flip_gpu::{
+    FlipGridConfig, FlipParticlePhase, FluidFlipGpu, GpuFlipParticle,
+};
 use foreplay_render::fluid_flux_exact_gpu::{
     FluidFluxExactConfig, FluidFluxExactGpu, FluxAsyncQueryPoint, FluxAsyncQueryRing,
     FluxCausticsGpu, FluxExactModifier, FluxInteractionRippleConfig, FluxInteractionRippleGpu,
     FluxInverseMaskGpu, FluxInverseVolumePrimitive, FluxNormalMapGpu, eval_inverse_sdf_cpu,
 };
-use foreplay_render::fluid_ssfr_gpu::{FluidSsfrCamera, FluidSsfrConfig, FluidSsfrGpu};
 use foreplay_render::fluid_flux_gpu::{
     CoastlineCurlConfig, CoastlineCurlGpu, FluidFluxGpu, FluidFluxGpuConfig, GpuFluxCell,
     bake_mesh_heights_into_swe_bed,
@@ -63,10 +57,20 @@ use foreplay_render::fluid_particles_gpu::{
     FluidParticlesGpu, FluidParticlesNiagaraParams, FluidRockLedgeCollider, SweSplashFieldDesc,
     build_initial_fluid_particles,
 };
-use foreplay_render::ifft_ocean::{IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu, IfftOceanReadback};
+use foreplay_render::fluid_ssfr_gpu::{FluidSsfrCamera, FluidSsfrConfig, FluidSsfrGpu};
+use foreplay_render::ifft_ocean::{
+    IfftCascadeParams, IfftGridSize, IfftOceanConfig, IfftOceanGpu, IfftOceanReadback,
+};
+use foreplay_sim::fluid_ecs::{SwimmingAvatarController, SwimmingMode};
 use serde::Deserialize;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
 
 const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
@@ -133,7 +137,12 @@ impl FplHeightfield {
         let spacing = [sx_ue * 0.01, sy_ue * 0.01, sz_ue * 0.01 / 128.0];
         let width = u32_at(56)? as usize;
         let height = u32_at(60)? as usize;
-        if width < 2 || height < 2 || !spacing[0].is_finite() || spacing[0] <= 0.0 || spacing[1] <= 0.0 {
+        if width < 2
+            || height < 2
+            || !spacing[0].is_finite()
+            || spacing[0] <= 0.0
+            || spacing[1] <= 0.0
+        {
             return None;
         }
         let count = width.checked_mul(height)?;
@@ -150,9 +159,8 @@ impl FplHeightfield {
             }
             heights.push(v);
         }
-        let raw_to_y = |raw: u16| -> f32 {
-            (origin[1] + ((raw as f64) - 32768.0) * spacing[2]) as f32
-        };
+        let raw_to_y =
+            |raw: u16| -> f32 { (origin[1] + ((raw as f64) - 32768.0) * spacing[2]) as f32 };
         let hole_fallback_y = if has_zero && min_nonzero < u16::MAX {
             let y0 = raw_to_y(0);
             let y_nz = raw_to_y(min_nonzero);
@@ -194,8 +202,10 @@ impl FplHeightfield {
         if self.heights.is_empty() || self.width < 2 || self.height < 2 {
             return 0.0;
         }
-        let fx = ((x as f64 - self.origin[0]) / self.spacing[1]).clamp(0.0, (self.height - 1) as f64);
-        let fz = ((self.origin[2] - z as f64) / self.spacing[0]).clamp(0.0, (self.width - 1) as f64);
+        let fx =
+            ((x as f64 - self.origin[0]) / self.spacing[1]).clamp(0.0, (self.height - 1) as f64);
+        let fz =
+            ((self.origin[2] - z as f64) / self.spacing[0]).clamp(0.0, (self.width - 1) as f64);
         let iy0 = (fx.floor() as usize).min(self.height - 2);
         let ix0 = (fz.floor() as usize).min(self.width - 2);
         let iy1 = iy0 + 1;
@@ -302,7 +312,10 @@ fn should_render_part(actor_class: &str, mesh_id: u32) -> bool {
     // Glass panes (454/456/458/464) render in the dedicated translucent M_FogVolumeGlass pass;
     // custom-depth / cutout helpers (455/465) and tunnel spline frames (463, deformed per spline) are handled separately.
     if mesh_id >= 1_000_000
-        || matches!(mesh_id, 272 | 273 | 454 | 455 | 456 | 458 | 463 | 464 | 465 | 488 | 489 | 490 | 612..=621)
+        || matches!(
+            mesh_id,
+            272 | 273 | 454 | 455 | 456 | 458 | 463 | 464 | 465 | 488 | 489 | 490 | 612..=621
+        )
     {
         return false;
     }
@@ -333,8 +346,16 @@ impl GlassVert {
         array_stride: std::mem::size_of::<Self>() as BufferAddress,
         step_mode: VertexStepMode::Vertex,
         attributes: &[
-            VertexAttribute { format: VertexFormat::Float32x4, offset: 0, shader_location: 0 },
-            VertexAttribute { format: VertexFormat::Float32x4, offset: 16, shader_location: 1 },
+            VertexAttribute {
+                format: VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 0,
+            },
+            VertexAttribute {
+                format: VertexFormat::Float32x4,
+                offset: 16,
+                shader_location: 1,
+            },
         ],
     };
 }
@@ -415,7 +436,12 @@ impl SceneCache {
         let world: WorldJson =
             serde_json::from_str(&text).map_err(|e| format!("parse world.json: {e}"))?;
         let mut terrains = HashMap::new();
-        for fpl in ["terrain.fpl", "terrain_beach.fpl", "terrain_coastline.fpl", "terrain_island.fpl"] {
+        for fpl in [
+            "terrain.fpl",
+            "terrain_beach.fpl",
+            "terrain_coastline.fpl",
+            "terrain_island.fpl",
+        ] {
             let p = scene_dir.join(fpl);
             if let Ok(bytes) = std::fs::read(&p)
                 && let Some(hf) = FplHeightfield::parse(&bytes)
@@ -522,7 +548,12 @@ impl Preset {
     const fn uses_ocean_ifft(self) -> bool {
         matches!(
             self,
-            Self::Coastline | Self::Beach | Self::Underwater | Self::Island | Self::Ocean | Self::InverseTube
+            Self::Coastline
+                | Self::Beach
+                | Self::Underwater
+                | Self::Island
+                | Self::Ocean
+                | Self::InverseTube
         )
     }
 
@@ -572,13 +603,19 @@ impl Preset {
                     0.72,
                 ],
             ),
-            Self::Coastline | Self::Island => ([1.28, 0.42, 0.22, 1.90], [0.022, 0.148, 0.195, 0.86]),
+            Self::Coastline | Self::Island => {
+                ([1.28, 0.42, 0.22, 1.90], [0.022, 0.148, 0.195, 0.86])
+            }
             Self::Beach | Self::Underwater | Self::InverseTube => {
                 ([0.92, 0.27, 0.18, 1.72], [0.024, 0.175, 0.195, 0.76])
             }
             Self::Ocean => ([1.42, 0.52, 0.26, 1.92], [0.008, 0.056, 0.118, 0.92]),
-            Self::RiverDynamic | Self::RiverStatic => ([1.08, 0.36, 0.22, 1.78], [0.022, 0.118, 0.145, 0.82]),
-            Self::Section | Self::Buoyancy => ([0.88, 0.26, 0.17, 1.65], [0.030, 0.195, 0.225, 0.80]),
+            Self::RiverDynamic | Self::RiverStatic => {
+                ([1.08, 0.36, 0.22, 1.78], [0.022, 0.118, 0.145, 0.82])
+            }
+            Self::Section | Self::Buoyancy => {
+                ([0.88, 0.26, 0.17, 1.65], [0.030, 0.195, 0.225, 0.80])
+            }
         }
     }
 
@@ -587,7 +624,12 @@ impl Preset {
     /// RiverStatic no meta file; they keep the rate of the config they borrow and the most common cap.
     const fn sim_clock(self) -> (u32, u32) {
         match self {
-            Self::Waterfall | Self::Beach | Self::Section | Self::Coastline | Self::Ocean | Self::Underwater => (120, 3),
+            Self::Waterfall
+            | Self::Beach
+            | Self::Section
+            | Self::Coastline
+            | Self::Ocean
+            | Self::Underwater => (120, 3),
             Self::Island => (140, 3),
             Self::RiverDynamic | Self::RiverStatic => (150, 3),
             Self::Buoyancy => (166, 8),
@@ -694,7 +736,10 @@ impl Preset {
             Self::RiverStatic => (Vec3::new(-34.2, 4.8, -5.5), Vec3::new(-36.8, -0.4, 34.0)),
             Self::Section => (Vec3::new(15.5, 5.8, -21.5), Vec3::new(0.0, 2.7, 0.0)),
             Self::Buoyancy => (Vec3::new(23.5, 9.6, 26.5), Vec3::new(23.5, 2.0, 7.5)),
-            Self::InverseTube => (Vec3::new(10.062, 3.396, 30.449), Vec3::new(14.463, 2.114, 21.618)),
+            Self::InverseTube => (
+                Vec3::new(10.062, 3.396, 30.449),
+                Vec3::new(14.463, 2.114, 21.618),
+            ),
         }
     }
 
@@ -779,15 +824,30 @@ impl WaterOptics {
     const SHORE_BLEND_DEPTH_M: f32 = 3.0;
 
     const fn absorption(self) -> [f32; 4] {
-        [self.absorption_m[0], self.absorption_m[1], self.absorption_m[2], 0.0]
+        [
+            self.absorption_m[0],
+            self.absorption_m[1],
+            self.absorption_m[2],
+            0.0,
+        ]
     }
 
     const fn scatter(self) -> [f32; 4] {
-        [self.sigma_s[0], self.sigma_s[1], self.sigma_s[2], self.overlay_alpha]
+        [
+            self.sigma_s[0],
+            self.sigma_s[1],
+            self.sigma_s[2],
+            self.overlay_alpha,
+        ]
     }
 
     const fn color_behind(self) -> [f32; 4] {
-        [self.color_behind[0], self.color_behind[1], self.color_behind[2], 0.0]
+        [
+            self.color_behind[0],
+            self.color_behind[1],
+            self.color_behind[2],
+            0.0,
+        ]
     }
 
     const fn overlay(self) -> [f32; 4] {
@@ -796,7 +856,12 @@ impl WaterOptics {
 
     const fn shore_absorption(self) -> [f32; 4] {
         match self.shore {
-            Some(sh) => [sh.absorption_m[0], sh.absorption_m[1], sh.absorption_m[2], sh.blend_depth_m],
+            Some(sh) => [
+                sh.absorption_m[0],
+                sh.absorption_m[1],
+                sh.absorption_m[2],
+                sh.blend_depth_m,
+            ],
             None => [1.0, 1.0, 1.0, 0.0],
         }
     }
@@ -810,7 +875,12 @@ impl WaterOptics {
 
     const fn shore_behind(self) -> [f32; 4] {
         match self.shore {
-            Some(sh) => [sh.color_behind[0], sh.color_behind[1], sh.color_behind[2], 0.0],
+            Some(sh) => [
+                sh.color_behind[0],
+                sh.color_behind[1],
+                sh.color_behind[2],
+                0.0,
+            ],
             None => [0.0; 4],
         }
     }
@@ -824,19 +894,19 @@ struct SceneUniform {
     light_view_proj: [[f32; 4]; 4],
     eye_time: [f32; 4],
     sun_surge: [f32; 4],
-    preset_meta: [f32; 4],      // x=preset, y=ifft_blend, z=has_landscape, w=water_y
-    absorption: [f32; 4],       // rgb=absorption distance (m)
-    scatter: [f32; 4],          // rgb=sigma_s (1/m), w=SurfaceOverlayAlpha
-    screen_dim: [f32; 4],       // xy=w,h zw=1/w,1/h
-    flux_domain: [f32; 4],      // x=x_min, y=z_min, z=size, w=cell_size
-    land_bounds: [f32; 4],      // x0, x1, z0, z1
-    wf_meta: [f32; 4],          // xyz=plunge_pos, w=shadow_texel
-    flux_domain_ext: [f32; 4],  // [center_x, center_z, size_x, size_z]
-    flux_flags: [f32; 4],       // [u_along_neg_z, cell_size_m, top_y_m, frame_idx]
-    ripple_window: [f32; 4],    // [origin_x, origin_z, inv_area_size_m, resolution]
-    cam_dry_flags: [f32; 4],    // [eye_in_dry_volume, has_inverse_volumes, section_mode, 0.0]
-    color_behind: [f32; 4],     // rgb=ColorScaleBehindWater
-    overlay: [f32; 4],          // rgb=SurfaceOverlay colour
+    preset_meta: [f32; 4], // x=preset, y=ifft_blend, z=has_landscape, w=water_y
+    absorption: [f32; 4],  // rgb=absorption distance (m)
+    scatter: [f32; 4],     // rgb=sigma_s (1/m), w=SurfaceOverlayAlpha
+    screen_dim: [f32; 4],  // xy=w,h zw=1/w,1/h
+    flux_domain: [f32; 4], // x=x_min, y=z_min, z=size, w=cell_size
+    land_bounds: [f32; 4], // x0, x1, z0, z1
+    wf_meta: [f32; 4],     // xyz=plunge_pos, w=shadow_texel
+    flux_domain_ext: [f32; 4], // [center_x, center_z, size_x, size_z]
+    flux_flags: [f32; 4],  // [u_along_neg_z, cell_size_m, top_y_m, frame_idx]
+    ripple_window: [f32; 4], // [origin_x, origin_z, inv_area_size_m, resolution]
+    cam_dry_flags: [f32; 4], // [eye_in_dry_volume, has_inverse_volumes, section_mode, 0.0]
+    color_behind: [f32; 4], // rgb=ColorScaleBehindWater
+    overlay: [f32; 4],     // rgb=SurfaceOverlay colour
     shore_absorption: [f32; 4], // rgb=shoreline absorption distance (m), w=shore blend depth (m, 0 = none, <0 = squared)
     shore_scatter: [f32; 4],    // rgb=shoreline sigma_s (1/m)
     shore_behind: [f32; 4],     // rgb=shoreline ColorScaleBehindWater
@@ -1280,22 +1350,70 @@ fn create_scene_bind_group(
         label: Some(label),
         layout: scene_bgl,
         entries: &[
-            BindGroupEntry { binding: 0, resource: scene_u_buf.as_entire_binding() },
-            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&flux.flux_state_view) },
-            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&flux.flux_foam_view) },
-            BindGroupEntry { binding: 3, resource: BindingResource::Sampler(lin_samp) },
-            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(ifft_ocean.displacement_view()) },
-            BindGroupEntry { binding: 5, resource: BindingResource::TextureView(ifft_ocean.normal_foam_view()) },
-            BindGroupEntry { binding: 6, resource: BindingResource::Sampler(repeat_samp) },
-            BindGroupEntry { binding: 7, resource: BindingResource::TextureView(refract_view) },
-            BindGroupEntry { binding: 8, resource: BindingResource::TextureView(refract_depth_view) },
-            BindGroupEntry { binding: 9, resource: BindingResource::TextureView(land_view) },
-            BindGroupEntry { binding: 10, resource: BindingResource::TextureView(coast_curl_view) },
-            BindGroupEntry { binding: 11, resource: BindingResource::TextureView(inverse_mask_gpu.mask_view()) },
-            BindGroupEntry { binding: 12, resource: ripple_gpu.normal_height_buffer().as_entire_binding() },
-            BindGroupEntry { binding: 13, resource: BindingResource::TextureView(flux_normal_gpu.normal_view()) },
-            BindGroupEntry { binding: 14, resource: BindingResource::TextureView(flux_caustics_gpu.caustics_view()) },
-            BindGroupEntry { binding: 15, resource: BindingResource::TextureView(&flux.flux_nh_view) },
+            BindGroupEntry {
+                binding: 0,
+                resource: scene_u_buf.as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&flux.flux_state_view),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::TextureView(&flux.flux_foam_view),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::Sampler(lin_samp),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::TextureView(ifft_ocean.displacement_view()),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(ifft_ocean.normal_foam_view()),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::Sampler(repeat_samp),
+            },
+            BindGroupEntry {
+                binding: 7,
+                resource: BindingResource::TextureView(refract_view),
+            },
+            BindGroupEntry {
+                binding: 8,
+                resource: BindingResource::TextureView(refract_depth_view),
+            },
+            BindGroupEntry {
+                binding: 9,
+                resource: BindingResource::TextureView(land_view),
+            },
+            BindGroupEntry {
+                binding: 10,
+                resource: BindingResource::TextureView(coast_curl_view),
+            },
+            BindGroupEntry {
+                binding: 11,
+                resource: BindingResource::TextureView(inverse_mask_gpu.mask_view()),
+            },
+            BindGroupEntry {
+                binding: 12,
+                resource: ripple_gpu.normal_height_buffer().as_entire_binding(),
+            },
+            BindGroupEntry {
+                binding: 13,
+                resource: BindingResource::TextureView(flux_normal_gpu.normal_view()),
+            },
+            BindGroupEntry {
+                binding: 14,
+                resource: BindingResource::TextureView(flux_caustics_gpu.caustics_view()),
+            },
+            BindGroupEntry {
+                binding: 15,
+                resource: BindingResource::TextureView(&flux.flux_nh_view),
+            },
         ],
     })
 }
@@ -1324,7 +1442,11 @@ fn create_flux_output_targets(
     let mk_out = |suffix: &str, format: TextureFormat| {
         let tex = device.create_texture(&TextureDescriptor {
             label: Some(&format!("Flux{suffix} {w}x{h} {tag}")),
-            size: Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -1363,24 +1485,64 @@ fn create_flux_output_targets(
             label: Some(&format!("BlitExactBG {tag}")),
             layout: blit_bgl,
             entries: &[
-                BindGroupEntry { binding: 0, resource: blit_u_buf.as_entire_binding() },
-                BindGroupEntry { binding: 1, resource: solver.ground_buffer().as_entire_binding() },
-                BindGroupEntry { binding: 2, resource: solver.velocity_state_buffer().as_entire_binding() },
-                BindGroupEntry { binding: 3, resource: wet_buf.as_entire_binding() },
-                BindGroupEntry { binding: 4, resource: obs_buf.as_entire_binding() },
-                BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&state_view) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&foam_view) },
-                BindGroupEntry { binding: 7, resource: BindingResource::TextureView(&nh_view) },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: blit_u_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: solver.ground_buffer().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: solver.velocity_state_buffer().as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: wet_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: obs_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(&state_view),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: BindingResource::TextureView(&foam_view),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::TextureView(&nh_view),
+                },
             ],
         })
     };
-    let blit_bgs = [make_bg(solver.wet_ping_buffer()), make_bg(solver.wet_pong_buffer())];
-    (state_tex, state_view, foam_tex, foam_view, nh_tex, nh_view, blit_bgs)
+    let blit_bgs = [
+        make_bg(solver.wet_ping_buffer()),
+        make_bg(solver.wet_pong_buffer()),
+    ];
+    (
+        state_tex, state_view, foam_tex, foam_view, nh_tex, nh_view, blit_bgs,
+    )
 }
 
-fn blit_flux_outputs_sync(device: &Device, queue: &Queue, blit_pipe: &ComputePipeline, flux: &FluxDomainSetup) {
-    let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Blit Flux") });
-    let wet_idx = if flux.solver.wet_ping_is_current() { 0 } else { 1 };
+fn blit_flux_outputs_sync(
+    device: &Device,
+    queue: &Queue,
+    blit_pipe: &ComputePipeline,
+    flux: &FluxDomainSetup,
+) {
+    let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("Blit Flux"),
+    });
+    let wet_idx = if flux.solver.wet_ping_is_current() {
+        0
+    } else {
+        1
+    };
     {
         let mut cp = enc.begin_compute_pass(&ComputePassDescriptor {
             label: Some("cs_blit"),
@@ -1404,14 +1566,16 @@ fn prepare_frame_modifiers(
     surge_timer: f32,
 ) -> Vec<FluxExactModifier> {
     let mut mods = base_mods.to_vec();
-    let surge_harmonic =
-        0.08 * (sim_t * 2.15).sin() + 0.04 * (sim_t * 4.70 + 1.1).sin();
+    let surge_harmonic = 0.08 * (sim_t * 2.15).sin() + 0.04 * (sim_t * 4.70 + 1.1).sin();
     let cross_lip_sway = 0.022 * (sim_t * 1.35).sin();
     for m in &mut mods {
         if (m.meta[0] - 1.0).abs() < 0.2 {
             // WaveBorder active time
             m.meta[2] = sim_t;
-        } else if preset == Preset::Waterfall && (m.meta[0] - 0.0).abs() < 0.2 && m.uv_rect[0] > 0.65 {
+        } else if preset == Preset::Waterfall
+            && (m.meta[0] - 0.0).abs() < 0.2
+            && m.uv_rect[0] > 0.65
+        {
             // Natural ±12% upstream discharge pulsation + subtle cross-lip sway
             let discharge = 1.0 + surge_harmonic;
             m.params0[0] *= discharge;
@@ -1479,7 +1643,11 @@ impl LiveCoastlineCurl {
     ) -> Self {
         let tex = device.create_texture(&TextureDescriptor {
             label: Some("Coastline Curl Wave Field"),
-            size: Extent3d { width: FLUX_DIM, height: FLUX_DIM, depth_or_array_layers: 1 },
+            size: Extent3d {
+                width: FLUX_DIM,
+                height: FLUX_DIM,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -1490,7 +1658,10 @@ impl LiveCoastlineCurl {
         let view = tex.create_view(&Default::default());
         let mut scratch = vec![0u16; (FLUX_DIM * FLUX_DIM * 4) as usize];
         let mut sdf_cells: Option<Vec<[f32; 3]>> = None;
-        let active_state = if matches!(preset, Preset::Coastline | Preset::Beach | Preset::Underwater) {
+        let active_state = if matches!(
+            preset,
+            Preset::Coastline | Preset::Beach | Preset::Underwater
+        ) {
             let unbaked_flux = FluidFluxGpu::new(
                 device,
                 FluidFluxGpuConfig {
@@ -1508,11 +1679,19 @@ impl LiveCoastlineCurl {
                     height: FLUX_DIM,
                     cell_size,
                     sea_level_y: water_y,
-                    wave_height_m: if preset == Preset::Coastline { 0.88 } else { 0.24 },
+                    wave_height_m: if preset == Preset::Coastline {
+                        0.88
+                    } else {
+                        0.24
+                    },
                     wave_period_s: 5.5,
                     wave_wavelength_m: 15.0,
                     surf_zone_width_m: 32.0,
-                    swash_runup_m: if preset == Preset::Coastline { 8.5 } else { 3.0 },
+                    swash_runup_m: if preset == Preset::Coastline {
+                        8.5
+                    } else {
+                        3.0
+                    },
                     breaking_distance_m: 7.0,
                 },
             );
@@ -1540,7 +1719,11 @@ impl LiveCoastlineCurl {
                         bytes_per_row: Some(FLUX_DIM * 8),
                         rows_per_image: Some(FLUX_DIM),
                     },
-                    Extent3d { width: FLUX_DIM, height: FLUX_DIM, depth_or_array_layers: 1 },
+                    Extent3d {
+                        width: FLUX_DIM,
+                        height: FLUX_DIM,
+                        depth_or_array_layers: 1,
+                    },
                 );
                 None
             } else {
@@ -1555,11 +1738,20 @@ impl LiveCoastlineCurl {
                     bytes_per_row: Some(FLUX_DIM * 8),
                     rows_per_image: Some(FLUX_DIM),
                 },
-                Extent3d { width: FLUX_DIM, height: FLUX_DIM, depth_or_array_layers: 1 },
+                Extent3d {
+                    width: FLUX_DIM,
+                    height: FLUX_DIM,
+                    depth_or_array_layers: 1,
+                },
             );
             None
         };
-        let mut out = Self { active_state, sdf_cells, tex, view };
+        let mut out = Self {
+            active_state,
+            sdf_cells,
+            tex,
+            view,
+        };
         out.step_and_upload(device, queue, init_time_s);
         out
     }
@@ -1621,7 +1813,9 @@ impl LiveCoastlineCurl {
         let h = amp * (p - 0.22);
         let q = (t / period + wob - crest_s).rem_euclid(1.0);
         let along = x * 0.71 + z * 0.53;
-        let runup_max = (6.5 + (2.6 - 6.5) * storm) + 1.6 * (along * 0.19 + 2.0).sin() + 0.7 * (along * 0.47).sin();
+        let runup_max = (6.5 + (2.6 - 6.5) * storm)
+            + 1.6 * (along * 0.19 + 2.0).sin()
+            + 0.7 * (along * 0.47).sin();
         let rise = ((q / 0.28).clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin();
         let run_shape = rise + (0.10 - rise) * smoothstep(0.28, 1.0, q);
         let runup = (runup_max * run_shape).max(0.05);
@@ -1655,7 +1849,11 @@ impl LiveCoastlineCurl {
                 bytes_per_row: Some(FLUX_DIM * 8),
                 rows_per_image: Some(FLUX_DIM),
             },
-            Extent3d { width: FLUX_DIM, height: FLUX_DIM, depth_or_array_layers: 1 },
+            Extent3d {
+                width: FLUX_DIM,
+                height: FLUX_DIM,
+                depth_or_array_layers: 1,
+            },
         );
     }
 }
@@ -1751,7 +1949,11 @@ fn build_preset_emitters(
             sp.size_life_bias = [0.16, 0.32, 0.65, 0.08];
             emitters.push(sp);
         }
-        Preset::Island | Preset::Ocean | Preset::Section | Preset::Buoyancy | Preset::InverseTube => {}
+        Preset::Island
+        | Preset::Ocean
+        | Preset::Section
+        | Preset::Buoyancy
+        | Preset::InverseTube => {}
     }
     emitters
 }
@@ -1775,7 +1977,11 @@ fn init_preset_particles_and_flip(
     flip_height: u32,
     flip_jacobi_iters: u32,
     flip_warmup_steps: u32,
-) -> (FluidParticlesGpu, Option<(FluidFlipGpu, FluidSsfrGpu, u32)>, usize) {
+) -> (
+    FluidParticlesGpu,
+    Option<(FluidFlipGpu, FluidSsfrGpu, u32)>,
+    usize,
+) {
     let emitters = build_preset_emitters(preset, water_y, dom_center, wf_site);
     let p_cfg = FluidParticlesConfig {
         particle_count: if preset == Preset::Waterfall {
@@ -1789,7 +1995,9 @@ fn init_preset_particles_and_flip(
         ..FluidParticlesConfig::default()
     };
     let mut particles = FluidParticlesGpu::new(device, p_cfg, &emitters)
-        .with_niagara_params(FluidParticlesNiagaraParams { mist_max_radius_m: 1.45 })
+        .with_niagara_params(FluidParticlesNiagaraParams {
+            mist_max_radius_m: 1.45,
+        })
         .with_render_pipeline(device, HDR_FORMAT, DEPTH_FORMAT);
     if let (Preset::Waterfall, Some(site)) = (preset, wf_site) {
         particles = particles.with_rock_ledges(&waterfall_rock_ledges(site));
@@ -1842,14 +2050,24 @@ fn init_preset_particles_and_flip(
             let rad = ((i % 64) as f32 / 64.0).sqrt() * 5.2;
             let h = ((i / 64) as f32 / 64.0) * 6.5;
             flip_init.push(GpuFlipParticle::new_liquid(
-                [imp[0] + ang.cos() * rad, water_y + 0.5 + h, imp[2] + ang.sin() * rad * 0.7],
-                [ang.cos() * 1.4, -10.5 - (i % 7) as f32 * 0.6, 2.2 + ang.sin() * 1.2],
+                [
+                    imp[0] + ang.cos() * rad,
+                    water_y + 0.5 + h,
+                    imp[2] + ang.sin() * rad * 0.7,
+                ],
+                [
+                    ang.cos() * 1.4,
+                    -10.5 - (i % 7) as f32 * 0.6,
+                    2.2 + ang.sin() * 1.2,
+                ],
                 0.26,
                 i.wrapping_mul(2_654_435_761) ^ 0x9E37_79B9,
             ));
         }
         let mut flip = FluidFlipGpu::new(device, flip_cfg, Some(&flip_init));
-        flip.sync_bed_from_flux_cells(queue, init_cells, FLUX_DIM, FLUX_DIM, dom_x0, dom_z0, cell_size);
+        flip.sync_bed_from_flux_cells(
+            queue, init_cells, FLUX_DIM, FLUX_DIM, dom_x0, dom_z0, cell_size,
+        );
         flip.step_substeps(device, queue, 1.0 / 60.0, flip_warmup_steps);
         let flip_out = flip.readback_particles(device, queue).unwrap_or_default();
         let mut dst = 0usize;
@@ -1869,7 +2087,11 @@ fn init_preset_particles_and_flip(
                 seeded[dst] = FluidParticle::new(
                     [fp.pos_age[0], fp.pos_age[1], fp.pos_age[2]],
                     [fp.vel_mass[0], fp.vel_mass[1], fp.vel_mass[2]],
-                    if phase == FlipParticlePhase::Spray { 0.36 } else { 0.48 },
+                    if phase == FlipParticlePhase::Spray {
+                        0.36
+                    } else {
+                        0.48
+                    },
                     [0.95, 0.97, 1.0, 0.52],
                     kind,
                     0,
@@ -1932,7 +2154,10 @@ fn build_exact_flux_for_preset(
         let cap_cm = cfg.capture_height_cm;
         let wet_offset = cfg.state_wet_height_offset();
         // Sim velocity is cells per sim-time unit; features travel v * pixel size * dt * IterationsPerSecond.
-        let vel_to_mps = cfg.area_world_pixel_size * 0.01 * cfg.simulation_delta_time * cfg.iterations_per_second as f32;
+        let vel_to_mps = cfg.area_world_pixel_size
+            * 0.01
+            * cfg.simulation_delta_time
+            * cfg.iterations_per_second as f32;
 
         let mut init_rgba = Vec::with_capacity((w * h) as usize);
         let mut init_wet = Vec::with_capacity((w * h) as usize);
@@ -1951,10 +2176,18 @@ fn build_exact_flux_for_preset(
                     // Exact 5-notch headwater elevation (+7.32m): feeds ALL 5 rock notches (+5.8..+6.85m)
                     // while keeping ALL 4 protruding basalt spires (+8.42..+11.12m) crisp and completely dry!
                     let d = ((7.32 - ground_y_m) * 100.0).max(0.0);
-                    (d, if d > 1.0 { -2.4 } else { 0.0 }, if d > 1.0 { 0.08 } else { 0.0 })
+                    (
+                        d,
+                        if d > 1.0 { -2.4 } else { 0.0 },
+                        if d > 1.0 { 0.08 } else { 0.0 },
+                    )
                 } else {
                     let d = ((7.12 - ground_y_m).clamp(0.0, 0.95) * 100.0).max(0.0);
-                    (d, if d > 1.0 { -2.7 } else { 0.0 }, if d > 1.0 { 0.24 } else { 0.0 })
+                    (
+                        d,
+                        if d > 1.0 { -2.7 } else { 0.0 },
+                        if d > 1.0 { 0.24 } else { 0.0 },
+                    )
                 };
                 let surf_rel = (cap_cm - g + h_cm) - wet_offset;
                 init_rgba.push([vx, 0.0, h_cm, foam]);
@@ -1969,9 +2202,33 @@ fn build_exact_flux_for_preset(
         solver.upload_wet_ping(queue, &init_wet);
 
         let base_mods = vec![
-            FluxExactModifier::source_fill([0.94, 0.48], [0.06, 0.24], 810.0, [-2.4, 0.0], 2.5, 0.90, false),
-            FluxExactModifier::source_fill([0.775, 0.50], [0.036, 0.25], 745.0, [-2.6, 0.0], 2.5, 0.88, false),
-            FluxExactModifier::source_fill([0.30, 0.48], [0.08, 0.34], -2852.0, [-0.6, 0.0], 2.0, 0.70, false),
+            FluxExactModifier::source_fill(
+                [0.94, 0.48],
+                [0.06, 0.24],
+                810.0,
+                [-2.4, 0.0],
+                2.5,
+                0.90,
+                false,
+            ),
+            FluxExactModifier::source_fill(
+                [0.775, 0.50],
+                [0.036, 0.25],
+                745.0,
+                [-2.6, 0.0],
+                2.5,
+                0.88,
+                false,
+            ),
+            FluxExactModifier::source_fill(
+                [0.30, 0.48],
+                [0.08, 0.34],
+                -2852.0,
+                [-0.6, 0.0],
+                2.0,
+                0.70,
+                false,
+            ),
         ];
         solver.set_modifiers(queue, &base_mods);
 
@@ -2061,8 +2318,8 @@ fn build_exact_flux_for_preset(
         obstacles.push(c.obstacle_mask);
     }
 
-    let mut solver = FluidFluxExactGpu::new(device, cfg, &ground_cm)
-        .expect("FluidFluxExactGpu initialization");
+    let mut solver =
+        FluidFluxExactGpu::new(device, cfg, &ground_cm).expect("FluidFluxExactGpu initialization");
     solver.upload_height_state(queue, &init_rgba);
     solver.upload_velocity_state(queue, &init_rgba);
     solver.upload_wet_ping(queue, &init_wet);
@@ -4701,7 +4958,15 @@ fn fs_post(in: PostOut) -> @location(0) vec4<f32> {
 // 4. Geometry Builders (Terrain, Water, Multi-Layer Volumetric Waterfall)
 // ============================================================================
 
-fn build_rect_grid(x0: f32, x1: f32, z0: f32, z1: f32, nx: u32, nz: u32, skirt: f32) -> (Vec<GridVert>, Vec<u32>) {
+fn build_rect_grid(
+    x0: f32,
+    x1: f32,
+    z0: f32,
+    z1: f32,
+    nx: u32,
+    nz: u32,
+    skirt: f32,
+) -> (Vec<GridVert>, Vec<u32>) {
     let mut verts = Vec::with_capacity(((nx + 1) * (nz + 1)) as usize);
     let mut indices = Vec::with_capacity((nx * nz * 6) as usize);
     let stride = nx + 1;
@@ -4709,7 +4974,9 @@ fn build_rect_grid(x0: f32, x1: f32, z0: f32, z1: f32, nx: u32, nz: u32, skirt: 
         let z = z0 + (gz as f32 / nz as f32) * (z1 - z0);
         for gx in 0..=nx {
             let x = x0 + (gx as f32 / nx as f32) * (x1 - x0);
-            verts.push(GridVert { xz_meta: [x, z, skirt, 0.0] });
+            verts.push(GridVert {
+                xz_meta: [x, z, skirt, 0.0],
+            });
         }
     }
     for gz in 0..nz {
@@ -4769,7 +5036,9 @@ fn build_ocean_skirt_grid(
     let mut indices = Vec::with_capacity((mx * mz * 6) as usize);
     for &z in &zs {
         for &x in &xs {
-            verts.push(GridVert { xz_meta: [x, z, 1.0, 0.0] });
+            verts.push(GridVert {
+                xz_meta: [x, z, 1.0, 0.0],
+            });
         }
     }
     for gz in 0..mz {
@@ -4800,11 +5069,27 @@ fn build_preset_water_grid(
     } else if preset == Preset::Section {
         build_rect_grid(-12.60, 12.60, -12.60, 12.60, 192, 192, 0.0)
     } else {
-        let wn = if matches!(preset, Preset::Coastline | Preset::Beach) { 448 } else { 256 };
-        build_rect_grid(dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size, wn, wn, 0.0)
+        let wn = if matches!(preset, Preset::Coastline | Preset::Beach) {
+            448
+        } else {
+            256
+        };
+        build_rect_grid(
+            dom_x0,
+            dom_x0 + dom_size,
+            dom_z0,
+            dom_z0 + dom_size,
+            wn,
+            wn,
+            0.0,
+        )
     };
     if preset.uses_ocean_ifft() {
-        let sk_n = if matches!(preset, Preset::Ocean | Preset::Island) { 224 } else { 192 };
+        let sk_n = if matches!(preset, Preset::Ocean | Preset::Island) {
+            224
+        } else {
+            192
+        };
         let (sk_v, sk_i) = build_ocean_skirt_grid(
             land_bounds[0].min(dom_x0 - 260.0),
             land_bounds[1].max(dom_x0 + dom_size + 260.0),
@@ -4848,7 +5133,9 @@ fn build_waterfall_adaptive_grid() -> (Vec<GridVert>, Vec<u32>) {
     let mut indices = Vec::with_capacity((nx * nz * 6) as usize);
     for &z in &zs {
         for &x in &xs {
-            verts.push(GridVert { xz_meta: [x, z, 0.0, 0.0] });
+            verts.push(GridVert {
+                xz_meta: [x, z, 0.0, 0.0],
+            });
         }
     }
     for gz in 0..nz {
@@ -4916,7 +5203,13 @@ fn extract_glass_and_inverse_volumes(
             let Some(tr) = &part.transform else { continue };
             let mat = Mat4::from_cols_array(&tr.matrix_fp);
             let sp = part.spline.as_ref().map(|s| {
-                (s.start_pos_m, s.start_tangent_m, s.end_pos_m, s.end_tangent_m, s.spline_up_dir_fp)
+                (
+                    s.start_pos_m,
+                    s.start_tangent_m,
+                    s.end_pos_m,
+                    s.end_tangent_m,
+                    s.spline_up_dir_fp,
+                )
             });
             tasks.push(GlassTask {
                 actor_class: act.class.clone(),
@@ -4928,7 +5221,11 @@ fn extract_glass_and_inverse_volumes(
     }
 
     let q_key = |v: [f32; 3]| -> [i32; 3] {
-        [(v[0] * 100.0).round() as i32, (v[1] * 100.0).round() as i32, (v[2] * 100.0).round() as i32]
+        [
+            (v[0] * 100.0).round() as i32,
+            (v[1] * 100.0).round() as i32,
+            (v[2] * 100.0).round() as i32,
+        ]
     };
 
     for t in &tasks {
@@ -4992,20 +5289,35 @@ fn extract_glass_and_inverse_volumes(
             }
             if t.mesh_id == 458 {
                 let r = (scale.x.abs().max(scale.y.abs()).max(scale.z.abs()) * 0.5).max(1.5);
-                inverse_prims.push(FluxInverseVolumePrimitive::glass_sphere(tr.to_array(), r, 0.12));
+                inverse_prims.push(FluxInverseVolumePrimitive::glass_sphere(
+                    tr.to_array(),
+                    r,
+                    0.12,
+                ));
             } else if t.mesh_id == 454 {
                 inverse_prims.push(FluxInverseVolumePrimitive::glass_box(
                     tr.to_array(),
-                    [scale.x.abs() * 0.5, scale.y.abs() * 0.5, scale.z.abs() * 0.5],
+                    [
+                        scale.x.abs() * 0.5,
+                        scale.y.abs() * 0.5,
+                        scale.z.abs() * 0.5,
+                    ],
                     0.12,
                 ));
             }
             if let Some(base) = cache.exact_mesh(t.mesh_id) {
-                let kind = if t.actor_class.contains("Section") { 1.0 } else { 0.0 };
+                let kind = if t.actor_class.contains("Section") {
+                    1.0
+                } else {
+                    0.0
+                };
                 let vb = glass_verts.len() as u32;
                 for i in 0..base.positions.len() {
                     let wp = t.mat.transform_point3(Vec3::from_array(base.positions[i]));
-                    let wn = t.mat.transform_vector3(Vec3::from_array(base.normals[i])).normalize_or(Vec3::Y);
+                    let wn = t
+                        .mat
+                        .transform_vector3(Vec3::from_array(base.normals[i]))
+                        .normalize_or(Vec3::Y);
                     glass_verts.push(GlassVert {
                         pos: wp.to_array(),
                         _p0: 0.0,
@@ -5024,30 +5336,94 @@ fn extract_glass_and_inverse_volumes(
         let y0 = 0.0_f32;
         let y1 = 5.95_f32;
         let walls = [
-            ([-half, y0, half], [half, y0, half], [half, y1, half], [-half, y1, half], [0.0, 0.0, 1.0]),
-            ([half, y0, -half], [-half, y0, -half], [-half, y1, -half], [half, y1, -half], [0.0, 0.0, -1.0]),
-            ([-half, y0, -half], [-half, y0, half], [-half, y1, half], [-half, y1, -half], [-1.0, 0.0, 0.0]),
-            ([half, y0, half], [half, y0, -half], [half, y1, -half], [half, y1, half], [1.0, 0.0, 0.0]),
+            (
+                [-half, y0, half],
+                [half, y0, half],
+                [half, y1, half],
+                [-half, y1, half],
+                [0.0, 0.0, 1.0],
+            ),
+            (
+                [half, y0, -half],
+                [-half, y0, -half],
+                [-half, y1, -half],
+                [half, y1, -half],
+                [0.0, 0.0, -1.0],
+            ),
+            (
+                [-half, y0, -half],
+                [-half, y0, half],
+                [-half, y1, half],
+                [-half, y1, -half],
+                [-1.0, 0.0, 0.0],
+            ),
+            (
+                [half, y0, half],
+                [half, y0, -half],
+                [half, y1, -half],
+                [half, y1, half],
+                [1.0, 0.0, 0.0],
+            ),
         ];
         for (p0, p1, p2, p3, n) in walls {
             let vb = glass_verts.len() as u32;
             for p in [p0, p1, p2, p3] {
-                glass_verts.push(GlassVert { pos: p, _p0: 0.0, normal: n, kind: 1.0 });
+                glass_verts.push(GlassVert {
+                    pos: p,
+                    _p0: 0.0,
+                    normal: n,
+                    kind: 1.0,
+                });
             }
             glass_idx.extend_from_slice(&[vb, vb + 1, vb + 2, vb, vb + 2, vb + 3]);
         }
         // Thin architectural brushed-steel corner posts + bottom sill rim
         let mut push_box = |mn: [f32; 3], mx: [f32; 3]| {
             let faces = [
-                ([mn[0], mn[1], mx[2]], [mx[0], mn[1], mx[2]], [mx[0], mx[1], mx[2]], [mn[0], mx[1], mx[2]], [0.0, 0.0, 1.0]),
-                ([mx[0], mn[1], mn[2]], [mn[0], mn[1], mn[2]], [mn[0], mx[1], mn[2]], [mx[0], mx[1], mn[2]], [0.0, 0.0, -1.0]),
-                ([mn[0], mn[1], mn[2]], [mn[0], mn[1], mx[2]], [mn[0], mx[1], mx[2]], [mn[0], mx[1], mn[2]], [-1.0, 0.0, 0.0]),
-                ([mx[0], mn[1], mx[2]], [mx[0], mn[1], mn[2]], [mx[0], mx[1], mn[2]], [mx[0], mx[1], mx[2]], [1.0, 0.0, 0.0]),
-                ([mn[0], mx[1], mx[2]], [mx[0], mx[1], mx[2]], [mx[0], mx[1], mn[2]], [mn[0], mx[1], mn[2]], [0.0, 1.0, 0.0]),
+                (
+                    [mn[0], mn[1], mx[2]],
+                    [mx[0], mn[1], mx[2]],
+                    [mx[0], mx[1], mx[2]],
+                    [mn[0], mx[1], mx[2]],
+                    [0.0, 0.0, 1.0],
+                ),
+                (
+                    [mx[0], mn[1], mn[2]],
+                    [mn[0], mn[1], mn[2]],
+                    [mn[0], mx[1], mn[2]],
+                    [mx[0], mx[1], mn[2]],
+                    [0.0, 0.0, -1.0],
+                ),
+                (
+                    [mn[0], mn[1], mn[2]],
+                    [mn[0], mn[1], mx[2]],
+                    [mn[0], mx[1], mx[2]],
+                    [mn[0], mx[1], mn[2]],
+                    [-1.0, 0.0, 0.0],
+                ),
+                (
+                    [mx[0], mn[1], mx[2]],
+                    [mx[0], mn[1], mn[2]],
+                    [mx[0], mx[1], mn[2]],
+                    [mx[0], mx[1], mx[2]],
+                    [1.0, 0.0, 0.0],
+                ),
+                (
+                    [mn[0], mx[1], mx[2]],
+                    [mx[0], mx[1], mx[2]],
+                    [mx[0], mx[1], mn[2]],
+                    [mn[0], mx[1], mn[2]],
+                    [0.0, 1.0, 0.0],
+                ),
             ];
             for (a, b, c, d, n) in faces {
                 let vb = frame_pos.len() as u32;
-                for (p, uv) in [(a, [0.0, 0.0]), (b, [1.0, 0.0]), (c, [1.0, 1.0]), (d, [0.0, 1.0])] {
+                for (p, uv) in [
+                    (a, [0.0, 0.0]),
+                    (b, [1.0, 0.0]),
+                    (c, [1.0, 1.0]),
+                    (d, [0.0, 1.0]),
+                ] {
                     frame_pos.push(p);
                     frame_nrm.push(n);
                     frame_uv.push(uv);
@@ -5057,12 +5433,27 @@ fn extract_glass_and_inverse_volumes(
         };
         let post = 0.14;
         for &(sx, sz) in &[(-half, -half), (half, -half), (-half, half), (half, half)] {
-            push_box([sx - post, y0 - 0.15, sz - post], [sx + post, y1 + 0.05, sz + post]);
+            push_box(
+                [sx - post, y0 - 0.15, sz - post],
+                [sx + post, y1 + 0.05, sz + post],
+            );
         }
-        push_box([-half - post, y0 - 0.20, half - post], [half + post, y0 + 0.12, half + post]);
-        push_box([-half - post, y0 - 0.20, -half - post], [half + post, y0 + 0.12, -half + post]);
-        push_box([-half - post, y0 - 0.20, -half - post], [-half + post, y0 + 0.12, half + post]);
-        push_box([half - post, y0 - 0.20, -half - post], [half + post, y0 + 0.12, half + post]);
+        push_box(
+            [-half - post, y0 - 0.20, half - post],
+            [half + post, y0 + 0.12, half + post],
+        );
+        push_box(
+            [-half - post, y0 - 0.20, -half - post],
+            [half + post, y0 + 0.12, -half + post],
+        );
+        push_box(
+            [-half - post, y0 - 0.20, -half - post],
+            [-half + post, y0 + 0.12, half + post],
+        );
+        push_box(
+            [half - post, y0 - 0.20, -half - post],
+            [half + post, y0 + 0.12, half + post],
+        );
     }
 
     let frame_mesh = if !frame_idx.is_empty() {
@@ -5101,8 +5492,14 @@ fn procedural_basin_floor(preset: Preset, x: f32, z: f32, water_y: f32) -> f32 {
         Preset::Buoyancy => {
             // 4 parallel buoyancy test channels at x = 7.1, 18.0, 28.7, 40.4
             let in_z = z >= -5.2 && z <= 21.8;
-            let in_pool = [7.07_f32, 18.0, 28.7, 40.41].iter().any(|&cx| (x - cx).abs() < 4.3);
-            if in_z && in_pool { 0.20 } else { water_y + 0.55 }
+            let in_pool = [7.07_f32, 18.0, 28.7, 40.41]
+                .iter()
+                .any(|&cx| (x - cx).abs() < 4.3);
+            if in_z && in_pool {
+                0.20
+            } else {
+                water_y + 0.55
+            }
         }
         Preset::InverseTube => -10.71,
         _ => water_y - 3.5,
@@ -5146,7 +5543,12 @@ fn preset_manny_placement(
             let ty = terrain
                 .map_or(water_y - 2.65, |hf| hf.sample_clamped(x, z))
                 .min(water_y - 2.05);
-            (MannyPose::UnderwaterStand, Vec3::new(x, ty, z), 2.48_f32, None)
+            (
+                MannyPose::UnderwaterStand,
+                Vec3::new(x, ty, z),
+                2.48_f32,
+                None,
+            )
         }
         _ => return None,
     };
@@ -5169,7 +5571,10 @@ fn world_xz_to_flux_uv(
             0.5 + (x - flux.center_xz[0]) / flux.size_xz[0].max(1.0),
         )
     } else {
-        ((x - dom_x0) / dom_size.max(1.0), (z - dom_z0) / dom_size.max(1.0))
+        (
+            (x - dom_x0) / dom_size.max(1.0),
+            (z - dom_z0) / dom_size.max(1.0),
+        )
     };
     if (0.01..=0.99).contains(&u) && (0.01..=0.99).contains(&v) {
         Some([u, v])
@@ -5220,7 +5625,13 @@ fn sample_ifft_disp_cpu(rb: &IfftOceanReadback, x: f32, z: f32) -> [f32; 3] {
 }
 
 /// Live physical wave height + current velocity sampler feeding `FloatingRigidBody::step_with_sampler`.
-fn sample_water_for_buoyancy(preset: Preset, water_y: f32, t: f32, x: f32, z: f32) -> (f32, [f32; 2]) {
+fn sample_water_for_buoyancy(
+    preset: Preset,
+    water_y: f32,
+    t: f32,
+    x: f32,
+    z: f32,
+) -> (f32, [f32; 2]) {
     let amp = match preset {
         Preset::Ocean => 0.42,
         Preset::Coastline | Preset::Island => 0.26,
@@ -5250,12 +5661,33 @@ fn build_fish_school_transforms(
     inverse_prims: &[FluxInverseVolumePrimitive],
 ) -> Vec<Mat4> {
     let (center, count, rad_x, rad_z, depth_min, depth_max) = match preset {
-        Preset::Underwater => (Vec3::new(3.5, water_y, 25.5), 26usize, 6.5_f32, 4.5_f32, 0.45_f32, 2.2_f32),
+        Preset::Underwater => (
+            Vec3::new(3.5, water_y, 25.5),
+            26usize,
+            6.5_f32,
+            4.5_f32,
+            0.45_f32,
+            2.2_f32,
+        ),
         Preset::Beach => (Vec3::new(2.0, water_y, 29.0), 18usize, 6.0, 4.0, 0.35, 1.4),
-        Preset::Waterfall => (Vec3::new(-37.0, water_y, 48.0), 14usize, 5.5, 4.5, 0.40, 1.6),
+        Preset::Waterfall => (
+            Vec3::new(-37.0, water_y, 48.0),
+            14usize,
+            5.5,
+            4.5,
+            0.40,
+            1.6,
+        ),
         Preset::Island => (Vec3::new(15.5, water_y, 2.0), 34usize, 13.0, 13.0, 1.5, 5.2),
         Preset::Section => (Vec3::new(0.0, water_y, 0.0), 18usize, 7.5, 7.5, 0.7, 3.2),
-        Preset::InverseTube => (Vec3::new(10.0, water_y, 24.0), 34usize, 14.5, 14.5, 0.8, 4.4),
+        Preset::InverseTube => (
+            Vec3::new(10.0, water_y, 24.0),
+            34usize,
+            14.5,
+            14.5,
+            0.8,
+            4.4,
+        ),
         _ => return Vec::new(),
     };
     let mut out = Vec::with_capacity(count);
@@ -5288,15 +5720,31 @@ fn build_fish_school_transforms(
 }
 
 /// Generate swaying underwater kelp/sea-plant placements (`SM_Plant`, mesh_id = 115) anchored on the sandy floor.
-fn build_underwater_kelp_transforms(preset: Preset, terrain: Option<&FplHeightfield>, water_y: f32) -> Vec<Mat4> {
+fn build_underwater_kelp_transforms(
+    preset: Preset,
+    terrain: Option<&FplHeightfield>,
+    water_y: f32,
+) -> Vec<Mat4> {
     if !matches!(preset, Preset::Underwater | Preset::Beach) {
         return Vec::new();
     }
     let seeds = [
-        (-1.2_f32, 27.5_f32), (1.8, 26.2), (4.6, 25.0), (7.2, 23.8),
-        (-3.5, 25.0), (0.5, 22.8), (5.8, 21.5), (9.5, 24.5),
-        (-2.0, 29.8), (3.2, 30.5), (8.4, 28.2), (11.5, 26.5),
-        (-5.2, 28.0), (6.0, 27.4), (10.2, 21.8), (2.4, 24.0),
+        (-1.2_f32, 27.5_f32),
+        (1.8, 26.2),
+        (4.6, 25.0),
+        (7.2, 23.8),
+        (-3.5, 25.0),
+        (0.5, 22.8),
+        (5.8, 21.5),
+        (9.5, 24.5),
+        (-2.0, 29.8),
+        (3.2, 30.5),
+        (8.4, 28.2),
+        (11.5, 26.5),
+        (-5.2, 28.0),
+        (6.0, 27.4),
+        (10.2, 21.8),
+        (2.4, 24.0),
     ];
     let mut out = Vec::new();
     for (idx, &(x, z)) in seeds.iter().enumerate() {
@@ -5357,25 +5805,41 @@ impl TaaState {
                 BindGroupLayoutEntry {
                     binding: 0,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
                     binding: 1,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false },
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
                     binding: 2,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false },
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
                     binding: 3,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
@@ -5387,19 +5851,31 @@ impl TaaState {
                 BindGroupLayoutEntry {
                     binding: 5,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::StorageTexture { access: StorageTextureAccess::WriteOnly, format: HDR_FORMAT, view_dimension: TextureViewDimension::D2 },
+                    ty: BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: HDR_FORMAT,
+                        view_dimension: TextureViewDimension::D2,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
                     binding: 6,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
                 BindGroupLayoutEntry {
                     binding: 7,
                     visibility: ShaderStages::COMPUTE,
-                    ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false },
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -5424,7 +5900,11 @@ impl TaaState {
         });
         let dummy_flux_tex = device.create_texture(&TextureDescriptor {
             label: Some("TAA Dummy FluxState"),
-            size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            size: Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -5480,14 +5960,38 @@ impl TaaState {
                 label: Some("TAA BG"),
                 layout: taa_bgl,
                 entries: &[
-                    BindGroupEntry { binding: 0, resource: taa_u_buf.as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: BindingResource::TextureView(hdr_view) },
-                    BindGroupEntry { binding: 2, resource: BindingResource::TextureView(prev) },
-                    BindGroupEntry { binding: 3, resource: BindingResource::TextureView(final_depth_view) },
-                    BindGroupEntry { binding: 4, resource: BindingResource::Sampler(lin_samp) },
-                    BindGroupEntry { binding: 5, resource: BindingResource::TextureView(out) },
-                    BindGroupEntry { binding: 6, resource: BindingResource::TextureView(pre_water_depth_view) },
-                    BindGroupEntry { binding: 7, resource: BindingResource::TextureView(flux_state_view) },
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: taa_u_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(hdr_view),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::TextureView(prev),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: BindingResource::TextureView(final_depth_view),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: BindingResource::Sampler(lin_samp),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: BindingResource::TextureView(out),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: BindingResource::TextureView(pre_water_depth_view),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::TextureView(flux_state_view),
+                    },
                 ],
             })
         };
@@ -5509,7 +6013,11 @@ impl TaaState {
         flux_state_view: &TextureView,
         lin_samp: &Sampler,
     ) -> ([Texture; 2], [TextureView; 2], [BindGroup; 2]) {
-        let size = Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let mk = |lbl| {
             let t = device.create_texture(&TextureDescriptor {
                 label: Some(lbl),
@@ -5618,8 +6126,18 @@ impl TaaState {
             inv_curr_vp: curr_vp_unjittered.inverse().to_cols_array_2d(),
             prev_vp: self.prev_vp.to_cols_array_2d(),
             params: [self.width as f32, self.height as f32, blend_alpha, is_first],
-            flux_meta0: [flux_center_xz[0], flux_center_xz[1], flux_size_xz[0], flux_size_xz[1]],
-            flux_meta1: [if u_along_neg_z { 1.0 } else { 0.0 }, preset_id, water_y, flow_taa_gain],
+            flux_meta0: [
+                flux_center_xz[0],
+                flux_center_xz[1],
+                flux_size_xz[0],
+                flux_size_xz[1],
+            ],
+            flux_meta1: [
+                if u_along_neg_z { 1.0 } else { 0.0 },
+                preset_id,
+                water_y,
+                flow_taa_gain,
+            ],
         };
         queue.write_buffer(&self.taa_u_buf, 0, bytemuck::bytes_of(&tu));
         let out_idx = 1 - self.ping;
@@ -5681,7 +6199,10 @@ fn capture_all_presets(
         ],
         1024,
     );
-    let foam_rgba = load_png_rgba8(&["Demo__Environment__Splash__Materials__T_WaveFoam.png"], 512);
+    let foam_rgba = load_png_rgba8(
+        &["Demo__Environment__Splash__Materials__T_WaveFoam.png"],
+        512,
+    );
     println!(
         "[FluidFlux v2] Niagara textures: T_Splash_N={} T_WaveFoam={}",
         splash_rgba.is_some(),
@@ -5741,7 +6262,11 @@ fn capture_all_presets(
     let tex2d = |b: u32, vis: ShaderStages| BindGroupLayoutEntry {
         binding: b,
         visibility: vis,
-        ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false },
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
         count: None,
     };
     let scene_bgl = create_scene_bgl(&device);
@@ -5759,14 +6284,28 @@ fn capture_all_presets(
             tex2d(8, ShaderStages::FRAGMENT),
             tex2d(9, ShaderStages::FRAGMENT),
             tex2d(10, ShaderStages::FRAGMENT),
-            BindGroupLayoutEntry { binding: 11, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
+            BindGroupLayoutEntry {
+                binding: 11,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
             BindGroupLayoutEntry {
                 binding: 12,
                 visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
-            BindGroupLayoutEntry { binding: 13, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Comparison), count: None },
+            BindGroupLayoutEntry {
+                binding: 13,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                count: None,
+            },
             tex2d(14, ShaderStages::FRAGMENT),
             tex2d(15, ShaderStages::FRAGMENT),
         ],
@@ -5776,22 +6315,70 @@ fn capture_all_presets(
         label: Some("Env PBR BG"),
         layout: &env_bgl,
         entries: &[
-            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&env_tex.cliff_d) },
-            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&env_tex.cliff_n) },
-            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&env_tex.sand_d) },
-            BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&env_tex.sand_n) },
-            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&env_tex.grass_d) },
-            BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&env_tex.grass_n) },
-            BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&env_tex.detail_wave_n) },
-            BindGroupEntry { binding: 7, resource: BindingResource::TextureView(&env_tex.seafoam_nsh) },
-            BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&env_tex.wave_foam) },
-            BindGroupEntry { binding: 9, resource: BindingResource::TextureView(&env_tex.wave_foam_n) },
-            BindGroupEntry { binding: 10, resource: BindingResource::TextureView(&env_tex.caustics_anim) },
-            BindGroupEntry { binding: 11, resource: BindingResource::Sampler(&env_tex.pbr_sampler) },
-            BindGroupEntry { binding: 12, resource: BindingResource::TextureView(&full_pbr_props.shadow_view) },
-            BindGroupEntry { binding: 13, resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler) },
-            BindGroupEntry { binding: 14, resource: BindingResource::TextureView(&env_tex.sand_detail_n) },
-            BindGroupEntry { binding: 15, resource: BindingResource::TextureView(&env_tex.flux_noise) },
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(&env_tex.cliff_d),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::TextureView(&env_tex.cliff_n),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::TextureView(&env_tex.sand_d),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(&env_tex.sand_n),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::TextureView(&env_tex.grass_d),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(&env_tex.grass_n),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(&env_tex.detail_wave_n),
+            },
+            BindGroupEntry {
+                binding: 7,
+                resource: BindingResource::TextureView(&env_tex.seafoam_nsh),
+            },
+            BindGroupEntry {
+                binding: 8,
+                resource: BindingResource::TextureView(&env_tex.wave_foam),
+            },
+            BindGroupEntry {
+                binding: 9,
+                resource: BindingResource::TextureView(&env_tex.wave_foam_n),
+            },
+            BindGroupEntry {
+                binding: 10,
+                resource: BindingResource::TextureView(&env_tex.caustics_anim),
+            },
+            BindGroupEntry {
+                binding: 11,
+                resource: BindingResource::Sampler(&env_tex.pbr_sampler),
+            },
+            BindGroupEntry {
+                binding: 12,
+                resource: BindingResource::TextureView(&full_pbr_props.shadow_view),
+            },
+            BindGroupEntry {
+                binding: 13,
+                resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler),
+            },
+            BindGroupEntry {
+                binding: 14,
+                resource: BindingResource::TextureView(&env_tex.sand_detail_n),
+            },
+            BindGroupEntry {
+                binding: 15,
+                resource: BindingResource::TextureView(&env_tex.flux_noise),
+            },
         ],
     });
 
@@ -5809,15 +6396,30 @@ fn capture_all_presets(
     let sky_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("Sky"),
         layout: Some(&scene_pl),
-        vertex: VertexState { module: &scene_shader, entry_point: Some("vs_sky"), buffers: &[], compilation_options: Default::default() },
+        vertex: VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_sky"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
         fragment: Some(FragmentState {
             module: &scene_shader,
             entry_point: Some("fs_sky"),
-            targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
+            targets: &[Some(ColorTargetState {
+                format: HDR_FORMAT,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
         primitive: PrimitiveState::default(),
-        depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -5826,10 +6428,29 @@ fn capture_all_presets(
     let terrain_shadow_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("Terrain Shadow"),
         layout: Some(&shadow_terrain_pl),
-        vertex: VertexState { module: &scene_shader, entry_point: Some("vs_terrain_shadow"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
+        vertex: VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_terrain_shadow"),
+            buffers: &[Some(GridVert::LAYOUT)],
+            compilation_options: Default::default(),
+        },
         fragment: None,
-        primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-        depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        }),
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -5838,15 +6459,35 @@ fn capture_all_presets(
     let terrain_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("Terrain PBR"),
         layout: Some(&scene_pl),
-        vertex: VertexState { module: &scene_shader, entry_point: Some("vs_terrain"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
+        vertex: VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_terrain"),
+            buffers: &[Some(GridVert::LAYOUT)],
+            compilation_options: Default::default(),
+        },
         fragment: Some(FragmentState {
             module: &scene_shader,
             entry_point: Some("fs_terrain"),
-            targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
+            targets: &[Some(ColorTargetState {
+                format: HDR_FORMAT,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
-        primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, front_face: FrontFace::Ccw, cull_mode: Some(Face::Back), ..Default::default() },
-        depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            front_face: FrontFace::Ccw,
+            cull_mode: Some(Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -5855,15 +6496,34 @@ fn capture_all_presets(
     let water_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("Water SSR PBR"),
         layout: Some(&scene_pl),
-        vertex: VertexState { module: &scene_shader, entry_point: Some("vs_water"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
+        vertex: VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_water"),
+            buffers: &[Some(GridVert::LAYOUT)],
+            compilation_options: Default::default(),
+        },
         fragment: Some(FragmentState {
             module: &scene_shader,
             entry_point: Some("fs_water"),
-            targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: Some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL })],
+            targets: &[Some(ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(BlendState::ALPHA_BLENDING),
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
-        primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-        depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -5872,15 +6532,34 @@ fn capture_all_presets(
     let glass_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("M_FogVolumeGlass"),
         layout: Some(&scene_pl),
-        vertex: VertexState { module: &scene_shader, entry_point: Some("vs_glass"), buffers: &[Some(GlassVert::LAYOUT)], compilation_options: Default::default() },
+        vertex: VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_glass"),
+            buffers: &[Some(GlassVert::LAYOUT)],
+            compilation_options: Default::default(),
+        },
         fragment: Some(FragmentState {
             module: &scene_shader,
             entry_point: Some("fs_glass"),
-            targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: Some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL })],
+            targets: &[Some(ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(BlendState::ALPHA_BLENDING),
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
-        primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-        depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,
@@ -5890,44 +6569,88 @@ fn capture_all_presets(
         label: Some("Post BGL"),
         entries: &[
             tex2d(0, ShaderStages::FRAGMENT),
-            BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
             BindGroupLayoutEntry {
                 binding: 2,
                 visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
             BindGroupLayoutEntry {
                 binding: 3,
                 visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 count: None,
             },
             tex2d(4, ShaderStages::FRAGMENT),
-            BindGroupLayoutEntry { binding: 5, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
+            BindGroupLayoutEntry {
+                binding: 5,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
             BindGroupLayoutEntry {
                 binding: 6,
                 visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
-            BindGroupLayoutEntry { binding: 7, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Comparison), count: None },
+            BindGroupLayoutEntry {
+                binding: 7,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                count: None,
+            },
             BindGroupLayoutEntry {
                 binding: 8,
                 visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false },
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Depth,
+                    view_dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
         ],
     });
     let post_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some("AgX Post"),
-        layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_bgl)], immediate_size: 0 })),
-        vertex: VertexState { module: &post_shader, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
+        layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&post_bgl)],
+            immediate_size: 0,
+        })),
+        vertex: VertexState {
+            module: &post_shader,
+            entry_point: Some("vs_post"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
         fragment: Some(FragmentState {
             module: &post_shader,
             entry_point: Some("fs_post"),
-            targets: &[Some(ColorTargetState { format: TextureFormat::Rgba8Unorm, blend: None, write_mask: ColorWrites::ALL })],
+            targets: &[Some(ColorTargetState {
+                format: TextureFormat::Rgba8Unorm,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            })],
             compilation_options: Default::default(),
         }),
         primitive: PrimitiveState::default(),
@@ -5937,7 +6660,11 @@ fn capture_all_presets(
         cache: None,
     });
 
-    let size = Extent3d { width, height, depth_or_array_layers: 1 };
+    let size = Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
     let hdr_tex = device.create_texture(&TextureDescriptor {
         label: Some("HDR"),
         size,
@@ -5945,7 +6672,9 @@ fn capture_all_presets(
         sample_count: 1,
         dimension: TextureDimension::D2,
         format: HDR_FORMAT,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+        usage: TextureUsages::RENDER_ATTACHMENT
+            | TextureUsages::TEXTURE_BINDING
+            | TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let hdr_view = hdr_tex.create_view(&Default::default());
@@ -6026,15 +6755,42 @@ fn capture_all_presets(
             label: Some("Post BG"),
             layout: &post_bgl,
             entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(src_view) },
-                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&lin_samp) },
-                BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&refract_depth_view) },
-                BindGroupEntry { binding: 3, resource: scene_u_buf.as_entire_binding() },
-                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&env_tex.caustics_anim) },
-                BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&env_tex.pbr_sampler) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&full_pbr_props.shadow_view) },
-                BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler) },
-                BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&final_depth_view) },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(src_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&lin_samp),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&refract_depth_view),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: scene_u_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&env_tex.caustics_anim),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::Sampler(&env_tex.pbr_sampler),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: BindingResource::TextureView(&full_pbr_props.shadow_view),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler),
+                },
+                BindGroupEntry {
+                    binding: 8,
+                    resource: BindingResource::TextureView(&final_depth_view),
+                },
             ],
         })
     };
@@ -6091,8 +6847,9 @@ fn capture_all_presets(
 
     let mut inverse_mask_gpu = FluxInverseMaskGpu::new(&device, 256, 256)
         .map_err(|e| format!("FluxInverseMaskGpu: {e}"))?;
-    let mut ripple_gpu = FluxInteractionRippleGpu::new(&device, FluxInteractionRippleConfig::default())
-        .map_err(|e| format!("FluxInteractionRippleGpu: {e}"))?;
+    let mut ripple_gpu =
+        FluxInteractionRippleGpu::new(&device, FluxInteractionRippleConfig::default())
+            .map_err(|e| format!("FluxInteractionRippleGpu: {e}"))?;
 
     for preset in Preset::ALL {
         if let Some(f) = filter {
@@ -6152,8 +6909,12 @@ fn capture_all_presets(
                     let beached_dry = preset == Preset::Island && pos0.y > water_y + 0.25;
                     let floats = !in_dry_vol && !beached_dry;
                     match (mid, floats) {
-                        (29, true) => buoyant_boats.push(FloatingRigidBody::boat_from_matrix(m, water_y)),
-                        (40, true) => buoyant_crates.push(FloatingRigidBody::crate_from_matrix(m, water_y)),
+                        (29, true) => {
+                            buoyant_boats.push(FloatingRigidBody::boat_from_matrix(m, water_y))
+                        }
+                        (40, true) => {
+                            buoyant_crates.push(FloatingRigidBody::crate_from_matrix(m, water_y))
+                        }
                         (29, false) => resting_boat_mats.push(m),
                         (40, false) => resting_crate_mats.push(m),
                         _ => {}
@@ -6177,7 +6938,9 @@ fn capture_all_presets(
             full_pbr_props.ensure_mesh_uploaded(&device, &queue, 9000, fp, fn_, fu, fi);
             full_pbr_props.push_instance(9000, Mat4::IDENTITY);
         }
-        if let Some((pose, manny_mat, wake_xz)) = preset_manny_placement(preset, terrain.as_deref(), water_y) {
+        if let Some((pose, manny_mat, wake_xz)) =
+            preset_manny_placement(preset, terrain.as_deref(), water_y)
+        {
             let manny = build_manny_meshes(pose);
             full_pbr_props.ensure_mesh_uploaded(
                 &device,
@@ -6245,11 +7008,20 @@ fn capture_all_presets(
         let land_bounds = if let Some(hf) = &terrain {
             hf.world_bounds()
         } else if matches!(preset, Preset::Ocean | Preset::InverseTube) {
-            [dom_center[0] - 240.0, dom_center[0] + 240.0, dom_center[1] - 240.0, dom_center[1] + 240.0]
+            [
+                dom_center[0] - 240.0,
+                dom_center[0] + 240.0,
+                dom_center[1] - 240.0,
+                dom_center[1] + 240.0,
+            ]
         } else {
             [dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size]
         };
-        let (lw, lh) = if terrain.is_some() { (512u32, 512u32) } else { (256u32, 256u32) };
+        let (lw, lh) = if terrain.is_some() {
+            (512u32, 512u32)
+        } else {
+            (256u32, 256u32)
+        };
         let land_data = if let Some(hf) = &terrain {
             hf.build_gpu_grid(land_bounds, lw, lh)
         } else {
@@ -6266,7 +7038,11 @@ fn capture_all_presets(
         };
         let land_tex = device.create_texture(&TextureDescriptor {
             label: Some("Landscape R32F"),
-            size: Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            size: Extent3d {
+                width: lw,
+                height: lh,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -6277,8 +7053,16 @@ fn capture_all_presets(
         queue.write_texture(
             land_tex.as_image_copy(),
             bytemuck::cast_slice(&land_data),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
-            Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(lw * 4),
+                rows_per_image: Some(lh),
+            },
+            Extent3d {
+                width: lw,
+                height: lh,
+                depth_or_array_layers: 1,
+            },
         );
         let land_view = land_tex.create_view(&Default::default());
 
@@ -6298,11 +7082,19 @@ fn capture_all_presets(
                         let site = wf_site.expect("waterfall site");
                         let in_chute = (x - site.cliff_lip_pos[0]).abs() <= 8.5;
                         if z <= site.cliff_lip_pos[2] + 0.5 && in_chute {
-                            let chute_env = 1.0 - smoothstep(4.5, 8.5, (x - site.cliff_lip_pos[0]).abs());
-                            let raw_wd = (site.cliff_lip_pos[1] + 0.45 - th).clamp(0.0, 2.2) * chute_env;
-                            (raw_wd, 0.0, if raw_wd > 0.04 { 3.2 } else { 0.0 }, 0.28 * chute_env)
+                            let chute_env =
+                                1.0 - smoothstep(4.5, 8.5, (x - site.cliff_lip_pos[0]).abs());
+                            let raw_wd =
+                                (site.cliff_lip_pos[1] + 0.45 - th).clamp(0.0, 2.2) * chute_env;
+                            (
+                                raw_wd,
+                                0.0,
+                                if raw_wd > 0.04 { 3.2 } else { 0.0 },
+                                0.28 * chute_env,
+                            )
                         } else if z > site.cliff_lip_pos[2] + 4.0 {
-                            let d_pl = (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
+                            let d_pl =
+                                (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
                             let plunge_fm = (1.0 - smoothstep(2.0, 14.0, d_pl)) * 0.85;
                             ((water_y - th).max(0.0), 0.0, 0.45, plunge_fm)
                         } else {
@@ -6312,12 +7104,20 @@ fn capture_all_presets(
                     Preset::RiverDynamic | Preset::RiverStatic => {
                         let surf = water_y - (z + 25.0) * 0.022;
                         let wd = (surf - th).max(0.0);
-                        let fm = if wd > 0.02 { 0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd) } else { 0.0 };
+                        let fm = if wd > 0.02 {
+                            0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd)
+                        } else {
+                            0.0
+                        };
                         (wd, 0.15, if wd > 0.02 { 2.4 } else { 0.0 }, fm)
                     }
                     _ => {
                         let wd = (water_y - th).max(0.0);
-                        let fm = if wd > 0.01 && wd < 0.45 { (1.0 - wd / 0.45) * 0.35 } else { 0.0 };
+                        let fm = if wd > 0.01 && wd < 0.45 {
+                            (1.0 - wd / 0.45) * 0.35
+                        } else {
+                            0.0
+                        };
                         (wd, 0.0, 0.0, fm)
                     }
                 };
@@ -6352,10 +7152,17 @@ fn capture_all_presets(
             if !matches!(mid, 132 | 136 | 140 | 226) {
                 continue;
             }
-            let Some(exact) = cache.exact_mesh(mid) else { continue };
+            let Some(exact) = cache.exact_mesh(mid) else {
+                continue;
+            };
             // Quick AABB overlap check against SWE domain before transforming triangles
             let center = mat.transform_point3(Vec3::ZERO);
-            let max_s = mat.x_axis.truncate().length().max(mat.y_axis.truncate().length()).max(mat.z_axis.truncate().length());
+            let max_s = mat
+                .x_axis
+                .truncate()
+                .length()
+                .max(mat.y_axis.truncate().length())
+                .max(mat.z_axis.truncate().length());
             let r_est = max_s * 4.5 + 12.0;
             if center.x + r_est < dom_x0
                 || center.x - r_est > dom_x0 + dom_size
@@ -6379,7 +7186,11 @@ fn capture_all_presets(
                 let max_x = p0.x.max(p1.x).max(p2.x);
                 let min_z = p0.z.min(p1.z).min(p2.z);
                 let max_z = p0.z.max(p1.z).max(p2.z);
-                if max_x >= dom_x0 && min_x <= dom_x0 + dom_size && max_z >= dom_z0 && min_z <= dom_z0 + dom_size {
+                if max_x >= dom_x0
+                    && min_x <= dom_x0 + dom_size
+                    && max_z >= dom_z0
+                    && min_z <= dom_z0 + dom_size
+                {
                     rock_tris.push((p0.to_array(), p1.to_array(), p2.to_array()));
                 }
                 ti += step_t;
@@ -6423,7 +7234,9 @@ fn capture_all_presets(
                 0.0,
             );
             flux_setup.solver.set_modifiers(&queue, &frame_mods);
-            flux_setup.solver.step(&device, &queue, FLUX_SUBSTEPS, step % 12 == 0);
+            flux_setup
+                .solver
+                .step(&device, &queue, FLUX_SUBSTEPS, step % 12 == 0);
         }
         blit_flux_outputs_sync(&device, &queue, &blit_pipe, &flux_setup);
         // Bind live SWE HeightWet texture directly onto all cliff rocks & boulders (M_Photoscan_Master + M_HeightWetUpdate)!
@@ -6436,7 +7249,11 @@ fn capture_all_presets(
             flux_setup.top_y_m,
         );
 
-        let ifft_sel = if preset == Preset::Ocean { &ifft_storm } else { &ifft_ocean };
+        let ifft_sel = if preset == Preset::Ocean {
+            &ifft_storm
+        } else {
+            &ifft_ocean
+        };
         // REAL GPU SWE-COUPLED BUOYANCY: Query exact GPU SWE surface height + flow velocity via FluxAsyncQueryRing
         // + exact capture-frame IFFT / CoastlineCurl wave elevation so boats sit physically in the true waterline!
         let sim_t_final = CAPTURE_SIM_T + 7.0 * FIXED_SIM_DT;
@@ -6456,15 +7273,35 @@ fn capture_all_presets(
                 let p = b.state.position;
                 let uv = world_xz_to_flux_uv(&flux_setup, dom_x0, dom_z0, dom_size, p.x, p.z)
                     .unwrap_or([0.5, 0.5]);
-                qpts.push(FluxAsyncQueryPoint { uv, tag: i as u32, pad: 0 });
-                gpu_samples.push(sample_water_for_buoyancy(preset, water_y, sim_t_final, p.x, p.z));
+                qpts.push(FluxAsyncQueryPoint {
+                    uv,
+                    tag: i as u32,
+                    pad: 0,
+                });
+                gpu_samples.push(sample_water_for_buoyancy(
+                    preset,
+                    water_y,
+                    sim_t_final,
+                    p.x,
+                    p.z,
+                ));
             }
             for (i, c) in buoyant_crates.iter().enumerate() {
                 let p = c.state.position;
                 let uv = world_xz_to_flux_uv(&flux_setup, dom_x0, dom_z0, dom_size, p.x, p.z)
                     .unwrap_or([0.5, 0.5]);
-                qpts.push(FluxAsyncQueryPoint { uv, tag: (total_b + i) as u32, pad: 0 });
-                gpu_samples.push(sample_water_for_buoyancy(preset, water_y, sim_t_final, p.x, p.z));
+                qpts.push(FluxAsyncQueryPoint {
+                    uv,
+                    tag: (total_b + i) as u32,
+                    pad: 0,
+                });
+                gpu_samples.push(sample_water_for_buoyancy(
+                    preset,
+                    water_y,
+                    sim_t_final,
+                    p.x,
+                    p.z,
+                ));
             }
             if let Ok(mut b_ring) = FluxAsyncQueryRing::new(&device, &flux_setup.solver) {
                 b_ring.submit_queries(&device, &queue, &flux_setup.solver, &qpts, 1);
@@ -6486,49 +7323,61 @@ fn capture_all_presets(
                     }
                 }
             }
-            let sample_exact_surface = |x: f32, z: f32, tt: f32, h_swe: f32, v_swe: [f32; 2]| -> (f32, [f32; 2]) {
-                if matches!(preset, Preset::Coastline | Preset::Beach) {
-                    if let Some((cy, off_ifft)) = coast_curl.sample_coast_surface_y_cpu(
-                        x,
-                        z,
-                        tt,
-                        terrain.as_deref(),
-                        dom_x0,
-                        dom_z0,
-                        dom_size,
-                        water_y,
-                        preset == Preset::Beach,
-                    ) {
-                        let mut y = cy;
+            let sample_exact_surface =
+                |x: f32, z: f32, tt: f32, h_swe: f32, v_swe: [f32; 2]| -> (f32, [f32; 2]) {
+                    if matches!(preset, Preset::Coastline | Preset::Beach) {
+                        if let Some((cy, off_ifft)) = coast_curl.sample_coast_surface_y_cpu(
+                            x,
+                            z,
+                            tt,
+                            terrain.as_deref(),
+                            dom_x0,
+                            dom_z0,
+                            dom_size,
+                            water_y,
+                            preset == Preset::Beach,
+                        ) {
+                            let mut y = cy;
+                            if let Some(rb) = &ifft_rb {
+                                let d = sample_ifft_disp_cpu(rb, x, z);
+                                y += d[1] * 0.5 * off_ifft;
+                            }
+                            return (y, v_swe);
+                        }
+                    } else if preset == Preset::Ocean {
                         if let Some(rb) = &ifft_rb {
                             let d = sample_ifft_disp_cpu(rb, x, z);
-                            y += d[1] * 0.5 * off_ifft;
+                            return (water_y + d[1], [0.35, -0.45]);
                         }
-                        return (y, v_swe);
+                    } else if preset.uses_ocean_ifft() {
+                        if let Some(rb) = &ifft_rb {
+                            let d = sample_ifft_disp_cpu(rb, x, z);
+                            let bed = terrain
+                                .as_ref()
+                                .map_or(water_y - 3.5, |hf| hf.sample_clamped(x, z));
+                            let off = smoothstep(0.45, 3.2, (h_swe - bed).max(0.0));
+                            return (h_swe + d[1] * 0.40 * off, v_swe);
+                        }
                     }
-                } else if preset == Preset::Ocean {
-                    if let Some(rb) = &ifft_rb {
-                        let d = sample_ifft_disp_cpu(rb, x, z);
-                        return (water_y + d[1], [0.35, -0.45]);
-                    }
-                } else if preset.uses_ocean_ifft() {
-                    if let Some(rb) = &ifft_rb {
-                        let d = sample_ifft_disp_cpu(rb, x, z);
-                        let bed = terrain.as_ref().map_or(water_y - 3.5, |hf| hf.sample_clamped(x, z));
-                        let off = smoothstep(0.45, 3.2, (h_swe - bed).max(0.0));
-                        return (h_swe + d[1] * 0.40 * off, v_swe);
-                    }
-                }
-                let (hf, vf) = sample_water_for_buoyancy(preset, water_y, tt, x, z);
-                (
-                    h_swe + (hf - water_y) * 0.35,
-                    [v_swe[0] * 0.75 + vf[0] * 0.25, v_swe[1] * 0.75 + vf[1] * 0.25],
-                )
-            };
+                    let (hf, vf) = sample_water_for_buoyancy(preset, water_y, tt, x, z);
+                    (
+                        h_swe + (hf - water_y) * 0.35,
+                        [
+                            v_swe[0] * 0.75 + vf[0] * 0.25,
+                            v_swe[1] * 0.75 + vf[1] * 0.25,
+                        ],
+                    )
+                };
             if !buoyant_boats.is_empty() {
                 for (i, boat) in buoyant_boats.iter_mut().enumerate() {
                     let (h_swe, v_swe) = gpu_samples[i];
-                    let (h0, _) = sample_exact_surface(boat.state.position.x, boat.state.position.z, sim_t_final, h_swe, v_swe);
+                    let (h0, _) = sample_exact_surface(
+                        boat.state.position.x,
+                        boat.state.position.z,
+                        sim_t_final,
+                        h_swe,
+                        v_swe,
+                    );
                     // Start near hydrostatic draft equilibrium so arbitrary UE5 spawn elevation never leaves boat hovering!
                     boat.state.position.y = h0 - 0.40;
                     boat.state.linear_velocity = Vec3::ZERO;
@@ -6550,7 +7399,13 @@ fn capture_all_presets(
             if !buoyant_crates.is_empty() {
                 for (i, cr) in buoyant_crates.iter_mut().enumerate() {
                     let (h_swe, v_swe) = gpu_samples[total_b + i];
-                    let (h0, _) = sample_exact_surface(cr.state.position.x, cr.state.position.z, sim_t_final, h_swe, v_swe);
+                    let (h0, _) = sample_exact_surface(
+                        cr.state.position.x,
+                        cr.state.position.z,
+                        sim_t_final,
+                        h_swe,
+                        v_swe,
+                    );
                     cr.state.position.y = h0 - 0.10;
                     cr.state.linear_velocity = Vec3::ZERO;
                     cr.state.angular_velocity = Vec3::ZERO;
@@ -6592,9 +7447,25 @@ fn capture_all_presets(
 
         // Terrain & high-density continuous BP_FluxSurface water grid (ZERO fake waterfall cards!)
         let tn = if terrain.is_some() { 256 } else { 192 };
-        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], tn, tn, 0.0);
-        let t_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_verts), usage: BufferUsages::VERTEX });
-        let t_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_idx), usage: BufferUsages::INDEX });
+        let (t_verts, t_idx) = build_rect_grid(
+            land_bounds[0],
+            land_bounds[1],
+            land_bounds[2],
+            land_bounds[3],
+            tn,
+            tn,
+            0.0,
+        );
+        let t_vb = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&t_verts),
+            usage: BufferUsages::VERTEX,
+        });
+        let t_ib = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&t_idx),
+            usage: BufferUsages::INDEX,
+        });
 
         let (w_verts, w_idx) = build_preset_water_grid(
             preset,
@@ -6604,8 +7475,16 @@ fn capture_all_presets(
             dom_size,
             land_bounds,
         );
-        let w_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_verts), usage: BufferUsages::VERTEX });
-        let w_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_idx), usage: BufferUsages::INDEX });
+        let w_vb = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&w_verts),
+            usage: BufferUsages::VERTEX,
+        });
+        let w_ib = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&w_idx),
+            usage: BufferUsages::INDEX,
+        });
 
         // Rasterize FluxInverseMaskGpu dry volumes (underwater glass tunnel, dome, box) & warm up concentric ripples!
         inverse_mask_gpu.update_volumes(
@@ -6616,7 +7495,9 @@ fn capture_all_presets(
             &glass_scene.inverse_prims,
         );
         {
-            let mut inv_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Inverse SDF Raster") });
+            let mut inv_enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Inverse SDF Raster"),
+            });
             inverse_mask_gpu.encode_rasterize(&mut inv_enc);
             queue.submit([inv_enc.finish()]);
         }
@@ -6636,7 +7517,10 @@ fn capture_all_presets(
                     for (ci, &bx) in [-10.0_f32, -4.5, 0.0, 5.2, 10.2].iter().enumerate() {
                         let phase = s as f32 * 0.65 + ci as f32 * 1.4;
                         ripple_gpu.inject_sphere_ripple(
-                            [imp[0] + bx + phase.sin() * 1.2, imp[2] + 3.0 + phase.cos() * 2.5],
+                            [
+                                imp[0] + bx + phase.sin() * 1.2,
+                                imp[2] + 3.0 + phase.cos() * 2.5,
+                            ],
                             1.85,
                             0.62,
                             0.38,
@@ -6651,16 +7535,26 @@ fn capture_all_presets(
         let rip_res = ripple_gpu.config().resolution as f32;
 
         // Build verbatim UE 5.9 FluxNormalMapGpu (M_GenerateNormalMap) + FluxCausticsGpu (M_CausticsGenerator + ProcessFrame)!
-        let mut flux_normal_gpu = FluxNormalMapGpu::new(&device, flux_setup.grid_w, flux_setup.grid_h)
-            .map_err(|e| format!("FluxNormalMapGpu: {e}"))?;
+        let mut flux_normal_gpu =
+            FluxNormalMapGpu::new(&device, flux_setup.grid_w, flux_setup.grid_h)
+                .map_err(|e| format!("FluxNormalMapGpu: {e}"))?;
         flux_normal_gpu.bind_state(&device, &flux_setup.flux_state_view);
-        let mut flux_caustics_gpu = FluxCausticsGpu::new(&device, 256)
-            .map_err(|e| format!("FluxCausticsGpu: {e}"))?;
+        let mut flux_caustics_gpu =
+            FluxCausticsGpu::new(&device, 256).map_err(|e| format!("FluxCausticsGpu: {e}"))?;
         flux_caustics_gpu.bind_normal_map(&device, flux_normal_gpu.normal_view());
         {
-            let mut nc_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Init Normal+Caustics") });
+            let mut nc_enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Init Normal+Caustics"),
+            });
             flux_normal_gpu.encode_generate(&queue, &mut nc_enc, 1.0, flux_setup.cell_size_m);
-            flux_caustics_gpu.encode_step(&queue, &mut nc_enc, preset.sun_dir().to_array(), CAPTURE_SIM_T, 2.2, 1.45);
+            flux_caustics_gpu.encode_step(
+                &queue,
+                &mut nc_enc,
+                preset.sun_dir().to_array(),
+                CAPTURE_SIM_T,
+                2.2,
+                1.45,
+            );
             queue.submit([nc_enc.finish()]);
         }
         let scene_bg = create_scene_bind_group(
@@ -6713,7 +7607,11 @@ fn capture_all_presets(
 
         let optics = preset.water_optics();
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
-        let pbr_water_y = if preset == Preset::RiverDynamic { water_y - 0.72 } else { water_y };
+        let pbr_water_y = if preset == Preset::RiverDynamic {
+            water_y - 0.72
+        } else {
+            water_y
+        };
         let initial_vp = proj_unjittered * Mat4::look_at_rh(eye, target, Vec3::Y);
         full_pbr_props.upload_frame(
             &device,
@@ -6725,7 +7623,11 @@ fn capture_all_presets(
             sun_dir,
             pbr_water_y,
             plunge_pos,
-            if preset == Preset::Waterfall { 22.0 } else { 0.0 },
+            if preset == Preset::Waterfall {
+                22.0
+            } else {
+                0.0
+            },
         );
         // Apply live GPU SWE-coupled buoyancy transforms AFTER upload_frame so they are never overwritten by raw UE5 spawn heights!
         if !solved_boat_mats.is_empty() {
@@ -6740,7 +7642,14 @@ fn capture_all_presets(
         let shadow_eye = target + sun_dir * (95.0 * 1.8);
         taa.reset();
 
-        let encode_full_frame = |enc: &mut CommandEncoder, jitter_idx: u64, sim_t: f32, taa_state: &mut TaaState, pbr: &mut FluidFluxFullPbrProps, ptcl: &FluidParticlesGpu, cam_eye: Vec3, cam_target: Vec3| {
+        let encode_full_frame = |enc: &mut CommandEncoder,
+                                 jitter_idx: u64,
+                                 sim_t: f32,
+                                 taa_state: &mut TaaState,
+                                 pbr: &mut FluidFluxFullPbrProps,
+                                 ptcl: &FluidParticlesGpu,
+                                 cam_eye: Vec3,
+                                 cam_target: Vec3| {
             let view = Mat4::look_at_rh(cam_eye, cam_target, Vec3::Y);
             let vp_unjittered = proj_unjittered * view;
             let forward = (cam_target - cam_eye).normalize();
@@ -6769,10 +7678,20 @@ fn capture_all_presets(
                 shore_absorption: optics.shore_absorption(),
                 shore_scatter: optics.shore_scatter(),
                 shore_behind: optics.shore_behind(),
-                screen_dim: [width as f32, height as f32, 1.0 / width as f32, 1.0 / height as f32],
+                screen_dim: [
+                    width as f32,
+                    height as f32,
+                    1.0 / width as f32,
+                    1.0 / height as f32,
+                ],
                 flux_domain: [dom_x0, dom_z0, dom_size, cell_size],
                 land_bounds,
-                wf_meta: [plunge_pos.x, plunge_pos.y, plunge_pos.z, 1.0 / SHADOW_MAP_SIZE as f32],
+                wf_meta: [
+                    plunge_pos.x,
+                    plunge_pos.y,
+                    plunge_pos.z,
+                    1.0 / SHADOW_MAP_SIZE as f32,
+                ],
                 flux_domain_ext: [
                     flux_setup.center_xz[0],
                     flux_setup.center_xz[1],
@@ -6788,7 +7707,11 @@ fn capture_all_presets(
                 ripple_window: [rip_orig[0], rip_orig[1], rip_inv_area, rip_res],
                 cam_dry_flags: [
                     if eye_in_dry { 1.0 } else { 0.0 },
-                    if glass_scene.inverse_prims.is_empty() { 0.0 } else { 1.0 },
+                    if glass_scene.inverse_prims.is_empty() {
+                        0.0
+                    } else {
+                        1.0
+                    },
                     if preset == Preset::Section { 1.0 } else { 0.0 },
                     preset.look_variant(),
                 ],
@@ -6803,22 +7726,18 @@ fn capture_all_presets(
                 sun_dir,
                 pbr_water_y,
                 plunge_pos,
-                if preset == Preset::Waterfall { 22.0 } else { 0.0 },
+                if preset == Preset::Waterfall {
+                    22.0
+                } else {
+                    0.0
+                },
             );
             flux_normal_gpu.encode_generate(&queue, enc, 1.0, flux_setup.cell_size_m);
             flux_caustics_gpu.encode_step(&queue, enc, sun_dir.to_array(), sim_t, 2.2, 1.45);
 
             // Stage -1: Nanite GPU Cluster-DAG Frustum + Backface Normal-Cone + Watertight LOD + Hi-Z Occlusion Culling (Main + Shadow!)
             pbr.encode_nanite_cull(
-                &queue,
-                enc,
-                view_proj,
-                proj,
-                cam_eye,
-                width,
-                height,
-                light_vp,
-                shadow_eye,
+                &queue, enc, view_proj, proj, cam_eye, width, height, light_vp, shadow_eye,
             );
 
             // Stage 0: 2048x2048 Directional Shadow Map Pass (Terrain + Nanite GPU-Culled Shadow Casters)
@@ -6828,7 +7747,10 @@ fn capture_all_presets(
                     color_attachments: &[],
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: &pbr.shadow_view,
-                        depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }),
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
                         stencil_ops: None,
                     }),
                     ..Default::default()
@@ -6850,11 +7772,17 @@ fn capture_all_presets(
                         view: &hdr_view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store },
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: &depth_view,
-                        depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }),
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Clear(1.0),
+                            store: StoreOp::Store,
+                        }),
                         stencil_ops: None,
                     }),
                     ..Default::default()
@@ -6876,7 +7804,11 @@ fn capture_all_presets(
 
             // Copy pre-water Color + Depth for depth-tested Snell refraction, 32-step SSR, soft waterfall, soft Niagara & GPU Hi-Z!
             enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
-            enc.copy_texture_to_texture(depth_tex.as_image_copy(), refract_depth_tex.as_image_copy(), size);
+            enc.copy_texture_to_texture(
+                depth_tex.as_image_copy(),
+                refract_depth_tex.as_image_copy(),
+                size,
+            );
             pbr.update_hiz(enc, &refract_depth_view);
 
             // Stage 2: FluidFlux Water (SSR + Depth-Tested Refraction + Underwater Snell's Window) + Waterfall + Niagara
@@ -6887,11 +7819,17 @@ fn capture_all_presets(
                         view: &hdr_view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                        ops: Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: &depth_view,
-                        depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }),
                         stencil_ops: None,
                     }),
                     ..Default::default()
@@ -6918,19 +7856,33 @@ fn capture_all_presets(
 
             // Stage 2b: Verbatim M_FogVolumeGlass Translucent Underwater Tunnel / Dome / Cutaway Aquarium Glass!
             if let (Some(gvb), Some(gib)) = (&glass_vb, &glass_ib) {
-                enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
-                enc.copy_texture_to_texture(depth_tex.as_image_copy(), refract_depth_tex.as_image_copy(), size);
+                enc.copy_texture_to_texture(
+                    hdr_tex.as_image_copy(),
+                    refract_tex.as_image_copy(),
+                    size,
+                );
+                enc.copy_texture_to_texture(
+                    depth_tex.as_image_copy(),
+                    refract_depth_tex.as_image_copy(),
+                    size,
+                );
                 let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                     label: Some("M_FogVolumeGlass Pass"),
                     color_attachments: &[Some(RenderPassColorAttachment {
                         view: &hdr_view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                        ops: Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                         view: &depth_view,
-                        depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                        depth_ops: Some(Operations {
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }),
                         stencil_ops: None,
                     }),
                     ..Default::default()
@@ -6945,7 +7897,11 @@ fn capture_all_presets(
 
             // Stage 2c: Narrow-Range Bilateral SSFR 3D Refractive Liquid Droplets over Waterfall Plunge Pool!
             if let Some((flip, ssfr, p_count)) = &flip_ssfr {
-                enc.copy_texture_to_texture(hdr_tex.as_image_copy(), refract_tex.as_image_copy(), size);
+                enc.copy_texture_to_texture(
+                    hdr_tex.as_image_copy(),
+                    refract_tex.as_image_copy(),
+                    size,
+                );
                 let ssfr_cam = FluidSsfrCamera::from_view_proj(view, proj, 0.15, 2500.0);
                 ssfr.encode_ssfr_pass(
                     &device,
@@ -6961,7 +7917,11 @@ fn capture_all_presets(
             }
 
             // Copy post-water Depth for TAA Reprojection, Underwater Beer-Lambert Volume & Volumetric God-Ray raymarch!
-            enc.copy_texture_to_texture(depth_tex.as_image_copy(), final_depth_tex.as_image_copy(), size);
+            enc.copy_texture_to_texture(
+                depth_tex.as_image_copy(),
+                final_depth_tex.as_image_copy(),
+                size,
+            );
 
             // Stage 2c: Halton-Jittered Flow-Aware YCoCg Variance-Clamped TAA Resolve!
             let taa_out_idx = taa_state.encode_resolve(
@@ -6985,7 +7945,10 @@ fn capture_all_presets(
                         view: &out_view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store },
+                        ops: Operations {
+                            load: LoadOp::Clear(Color::BLACK),
+                            store: StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: None,
                     ..Default::default()
@@ -7005,8 +7968,19 @@ fn capture_all_presets(
             if preset.uses_ocean_ifft() {
                 ifft_sel.step_gpu(&device, &queue, sim_t, FIXED_SIM_DT);
             }
-            let mut warm = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("TAA Warmup") });
-            encode_full_frame(&mut warm, j, sim_t, &mut taa, &mut full_pbr_props, &particles, eye, target);
+            let mut warm = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("TAA Warmup"),
+            });
+            encode_full_frame(
+                &mut warm,
+                j,
+                sim_t,
+                &mut taa,
+                &mut full_pbr_props,
+                &particles,
+                eye,
+                target,
+            );
             queue.submit([warm.finish()]);
             let _ = device.poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -7020,8 +7994,19 @@ fn capture_all_presets(
         if preset.uses_ocean_ifft() {
             ifft_sel.step_gpu(&device, &queue, sim_t_final, FIXED_SIM_DT);
         }
-        let mut enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("FluidFlux v2 Frame") });
-        encode_full_frame(&mut enc, 7, sim_t_final, &mut taa, &mut full_pbr_props, &particles, eye, target);
+        let mut enc = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("FluidFlux v2 Frame"),
+        });
+        encode_full_frame(
+            &mut enc,
+            7,
+            sim_t_final,
+            &mut taa,
+            &mut full_pbr_props,
+            &particles,
+            eye,
+            target,
+        );
         queue.submit([enc.finish()]);
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -7029,7 +8014,9 @@ fn capture_all_presets(
         });
         let gpu_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-        let mut copy_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Readback") });
+        let mut copy_enc = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("Readback"),
+        });
         copy_enc.copy_texture_to_buffer(
             out_tex.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -7045,12 +8032,16 @@ fn capture_all_presets(
         queue.submit([copy_enc.finish()]);
         let slice = readback_buf.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |r| { let _ = tx.send(r); });
+        slice.map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_secs(15)),
         });
-        rx.recv().map_err(|e| format!("{e}"))?.map_err(|e| format!("{e:?}"))?;
+        rx.recv()
+            .map_err(|e| format!("{e}"))?
+            .map_err(|e| format!("{e:?}"))?;
         let mapped = slice.get_mapped_range().map_err(|e| format!("{e:?}"))?;
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         for row in 0..height as usize {
@@ -7073,8 +8064,10 @@ fn capture_all_presets(
                     let wz = eye.z + ((gy as f32 + 0.5) / 10.0 - 0.5) * span;
                     let (u, v) = if flux_setup.u_along_neg_z {
                         (
-                            (0.5 - (wz - flux_setup.center_xz[1]) / flux_setup.size_xz[1]).clamp(0.0, 1.0),
-                            (0.5 + (wx - flux_setup.center_xz[0]) / flux_setup.size_xz[0]).clamp(0.0, 1.0),
+                            (0.5 - (wz - flux_setup.center_xz[1]) / flux_setup.size_xz[1])
+                                .clamp(0.0, 1.0),
+                            (0.5 + (wx - flux_setup.center_xz[0]) / flux_setup.size_xz[0])
+                                .clamp(0.0, 1.0),
                         )
                     } else {
                         (
@@ -7082,7 +8075,11 @@ fn capture_all_presets(
                             ((wz - dom_z0) / dom_size).clamp(0.0, 1.0),
                         )
                     };
-                    qpts.push(FluxAsyncQueryPoint { uv: [u, v], tag: (gy * 10 + gx) as u32, pad: 0 });
+                    qpts.push(FluxAsyncQueryPoint {
+                        uv: [u, v],
+                        tag: (gy * 10 + gx) as u32,
+                        pad: 0,
+                    });
                     qpos.push(Vec3::new(wx, water_y, wz));
                 }
             }
@@ -7178,15 +8175,28 @@ fn capture_all_presets(
         for (extra_name, lip_eye, lip_target) in extra_poses {
             taa.reset();
             for j in 0..8u64 {
-                let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Frame") });
-                encode_full_frame(&mut lip_enc, j, CAPTURE_SIM_T, &mut taa, &mut full_pbr_props, &particles, lip_eye, lip_target);
+                let mut lip_enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("Dual-Angle Frame"),
+                });
+                encode_full_frame(
+                    &mut lip_enc,
+                    j,
+                    CAPTURE_SIM_T,
+                    &mut taa,
+                    &mut full_pbr_props,
+                    &particles,
+                    lip_eye,
+                    lip_target,
+                );
                 queue.submit([lip_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
                     submission_index: None,
                     timeout: Some(std::time::Duration::from_secs(15)),
                 });
             }
-            let mut copy_lip = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Dual-Angle Readback") });
+            let mut copy_lip = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Dual-Angle Readback"),
+            });
             copy_lip.copy_texture_to_buffer(
                 out_tex.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -7202,12 +8212,16 @@ fn capture_all_presets(
             queue.submit([copy_lip.finish()]);
             let slice_l = readback_buf.slice(..);
             let (tx_l, rx_l) = std::sync::mpsc::channel();
-            slice_l.map_async(MapMode::Read, move |r| { let _ = tx_l.send(r); });
+            slice_l.map_async(MapMode::Read, move |r| {
+                let _ = tx_l.send(r);
+            });
             let _ = device.poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_secs(15)),
             });
-            rx_l.recv().map_err(|e| format!("{e}"))?.map_err(|e| format!("{e:?}"))?;
+            rx_l.recv()
+                .map_err(|e| format!("{e}"))?
+                .map_err(|e| format!("{e:?}"))?;
             let mapped_l = slice_l.get_mapped_range().map_err(|e| format!("{e:?}"))?;
             let mut rgba_l = Vec::with_capacity((width * height * 4) as usize);
             for row in 0..height as usize {
@@ -7219,7 +8233,12 @@ fn capture_all_presets(
             let lip_path = out_dir.join(extra_name);
             image::save_buffer(&lip_path, &rgba_l, width, height, image::ColorType::Rgba8)
                 .map_err(|e| format!("save {}: {e}", lip_path.display()))?;
-            println!("[CAPTURE v2] {} ({}x{}, multi-angle oracle)", lip_path.display(), width, height);
+            println!(
+                "[CAPTURE v2] {} ({}x{}, multi-angle oracle)",
+                lip_path.display(),
+                width,
+                height
+            );
         }
 
         // Real-time multi-frame motion proof (`--verify-motion`): step 30 real GPU frames (0.50 s) of
@@ -7249,22 +8268,53 @@ fn capture_all_presets(
                     let phase = sim_t_m * 3.1;
                     for (ci, cx) in [-6.8_f32, -3.2, 0.0, 3.4, 6.8].iter().enumerate() {
                         let pulse = 0.28 + 0.16 * (phase + ci as f32 * 1.4).sin().abs();
-                        ripple_gpu.inject_sphere_ripple([imp[0] + *cx, imp[2] + 0.8], 1.55, pulse, 0.24);
+                        ripple_gpu.inject_sphere_ripple(
+                            [imp[0] + *cx, imp[2] + 0.8],
+                            1.55,
+                            pulse,
+                            0.24,
+                        );
                     }
                 }
-                let mut m_enc = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Motion Step") });
-                let wet_idx = if flux_setup.solver.wet_ping_is_current() { 0 } else { 1 };
+                let mut m_enc = device.create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("Motion Step"),
+                });
+                let wet_idx = if flux_setup.solver.wet_ping_is_current() {
+                    0
+                } else {
+                    1
+                };
                 {
                     let mut cp = m_enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(&blit_pipe);
                     cp.set_bind_group(0, &flux_setup.blit_bgs[wet_idx], &[]);
-                    cp.dispatch_workgroups(flux_setup.grid_w.div_ceil(8), flux_setup.grid_h.div_ceil(8), 1);
+                    cp.dispatch_workgroups(
+                        flux_setup.grid_w.div_ceil(8),
+                        flux_setup.grid_h.div_ceil(8),
+                        1,
+                    );
                 }
                 ripple_gpu.encode_step(&queue, &mut m_enc);
                 flux_normal_gpu.encode_generate(&queue, &mut m_enc, 1.0, flux_setup.cell_size_m);
-                flux_caustics_gpu.encode_step(&queue, &mut m_enc, sun_dir.to_array(), sim_t_m, 2.2, 1.45);
+                flux_caustics_gpu.encode_step(
+                    &queue,
+                    &mut m_enc,
+                    sun_dir.to_array(),
+                    sim_t_m,
+                    2.2,
+                    1.45,
+                );
                 if step_m >= 22 {
-                    encode_full_frame(&mut m_enc, (step_m - 22) as u64, sim_t_m, &mut taa, &mut full_pbr_props, &particles, eye, target);
+                    encode_full_frame(
+                        &mut m_enc,
+                        (step_m - 22) as u64,
+                        sim_t_m,
+                        &mut taa,
+                        &mut full_pbr_props,
+                        &particles,
+                        eye,
+                        target,
+                    );
                 }
                 queue.submit([m_enc.finish()]);
                 let _ = device.poll(wgpu::PollType::Wait {
@@ -7272,7 +8322,9 @@ fn capture_all_presets(
                     timeout: Some(std::time::Duration::from_secs(15)),
                 });
             }
-            let mut copy_m = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("Motion Readback") });
+            let mut copy_m = device.create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Motion Readback"),
+            });
             copy_m.copy_texture_to_buffer(
                 out_tex.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
@@ -7288,12 +8340,16 @@ fn capture_all_presets(
             queue.submit([copy_m.finish()]);
             let slice_m = readback_buf.slice(..);
             let (tx_m, rx_m) = std::sync::mpsc::channel();
-            slice_m.map_async(MapMode::Read, move |r| { let _ = tx_m.send(r); });
+            slice_m.map_async(MapMode::Read, move |r| {
+                let _ = tx_m.send(r);
+            });
             let _ = device.poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_secs(15)),
             });
-            rx_m.recv().map_err(|e| format!("{e}"))?.map_err(|e| format!("{e:?}"))?;
+            rx_m.recv()
+                .map_err(|e| format!("{e}"))?
+                .map_err(|e| format!("{e:?}"))?;
             let mapped_m = slice_m.get_mapped_range().map_err(|e| format!("{e:?}"))?;
             let mut rgba_m = Vec::with_capacity((width * height * 4) as usize);
             for row in 0..height as usize {
@@ -7319,8 +8375,14 @@ fn capture_all_presets(
             let rms_delta = (sq_sum / total_px.max(1) as f64).sqrt();
             let pct_changed = (changed_px as f64 / total_px.max(1) as f64) * 100.0;
             let motion_path = out_dir.join(format!("v2_{}_t050.png", preset.map_name()));
-            image::save_buffer(&motion_path, &rgba_m, width, height, image::ColorType::Rgba8)
-                .map_err(|e| format!("save {}: {e}", motion_path.display()))?;
+            image::save_buffer(
+                &motion_path,
+                &rgba_m,
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|e| format!("save {}: {e}", motion_path.display()))?;
             println!(
                 "[MOTION VERIFY] {} dt=0.50s (30 real GPU steps): rms_delta={:.4}, active_px={:.1}% -> {}",
                 preset.map_name(),
@@ -7519,7 +8581,13 @@ impl InteractiveApp {
         let Some(full_pbr_props) = self.full_pbr_props.as_mut() else {
             return;
         };
-        let Some(map_idx) = self.cache.world.maps.iter().position(|m| m.name == preset.world_map_name()) else {
+        let Some(map_idx) = self
+            .cache
+            .world
+            .maps
+            .iter()
+            .position(|m| m.name == preset.world_map_name())
+        else {
             return;
         };
         let terrain = self.cache.world.maps[map_idx]
@@ -7531,7 +8599,8 @@ impl InteractiveApp {
         let dom_x0 = dom_center[0] - dom_size * 0.5;
         let dom_z0 = dom_center[1] - dom_size * 0.5;
 
-        let glass_scene = extract_glass_and_inverse_volumes(&mut self.cache, map_idx, preset, water_y);
+        let glass_scene =
+            extract_glass_and_inverse_volumes(&mut self.cache, map_idx, preset, water_y);
         let mut placements: Vec<(u32, Mat4)> = Vec::new();
         let mut boats: Vec<FloatingRigidBody> = Vec::new();
         let mut crates: Vec<FloatingRigidBody> = Vec::new();
@@ -7570,7 +8639,9 @@ impl InteractiveApp {
                 }
             }
         }
-        for fm in build_fish_school_transforms(preset, water_y, self.sim_time, &glass_scene.inverse_prims) {
+        for fm in
+            build_fish_school_transforms(preset, water_y, self.sim_time, &glass_scene.inverse_prims)
+        {
             placements.push((52, fm));
         }
         for km in build_underwater_kelp_transforms(preset, terrain.as_deref(), water_y) {
@@ -7585,7 +8656,8 @@ impl InteractiveApp {
             full_pbr_props.push_instance(9000, Mat4::IDENTITY);
         }
         let manny_pose_init = preset_manny_placement(preset, terrain.as_deref(), water_y);
-        let manny_meshes = build_manny_meshes(manny_pose_init.map_or(MannyPose::Wading, |(p, _, _)| p));
+        let manny_meshes =
+            build_manny_meshes(manny_pose_init.map_or(MannyPose::Wading, |(p, _, _)| p));
         full_pbr_props.ensure_mesh_uploaded(
             device,
             queue,
@@ -7605,13 +8677,20 @@ impl InteractiveApp {
             &manny_meshes.joints.indices,
         );
         let static_manny_mat = manny_pose_init.map(|(_, m, _)| m);
-        let init_manny = static_manny_mat.unwrap_or_else(|| Mat4::from_translation(Vec3::new(0.0, -500.0, 0.0)));
+        let init_manny =
+            static_manny_mat.unwrap_or_else(|| Mat4::from_translation(Vec3::new(0.0, -500.0, 0.0)));
         full_pbr_props.push_instance(MESH_ID_MANNY_SHELL, init_manny);
         full_pbr_props.push_instance(MESH_ID_MANNY_JOINTS, init_manny);
         for &(mid, mat) in &placements {
             if let Some(exact) = self.cache.exact_mesh(mid) {
                 full_pbr_props.ensure_mesh_uploaded(
-                    device, queue, mid, &exact.positions, &exact.normals, &exact.uvs, &exact.indices,
+                    device,
+                    queue,
+                    mid,
+                    &exact.positions,
+                    &exact.normals,
+                    &exact.uvs,
+                    &exact.indices,
                 );
                 full_pbr_props.push_instance(mid, mat);
             }
@@ -7640,11 +8719,20 @@ impl InteractiveApp {
         let land_bounds = if let Some(hf) = &terrain {
             hf.world_bounds()
         } else if matches!(preset, Preset::Ocean | Preset::InverseTube) {
-            [dom_center[0] - 240.0, dom_center[0] + 240.0, dom_center[1] - 240.0, dom_center[1] + 240.0]
+            [
+                dom_center[0] - 240.0,
+                dom_center[0] + 240.0,
+                dom_center[1] - 240.0,
+                dom_center[1] + 240.0,
+            ]
         } else {
             [dom_x0, dom_x0 + dom_size, dom_z0, dom_z0 + dom_size]
         };
-        let (lw, lh) = if terrain.is_some() { (512u32, 512u32) } else { (256u32, 256u32) };
+        let (lw, lh) = if terrain.is_some() {
+            (512u32, 512u32)
+        } else {
+            (256u32, 256u32)
+        };
         let land_data = if let Some(hf) = &terrain {
             hf.build_gpu_grid(land_bounds, lw, lh)
         } else {
@@ -7661,7 +8749,11 @@ impl InteractiveApp {
         };
         let land_tex = device.create_texture(&TextureDescriptor {
             label: Some("Interactive Land R32F"),
-            size: Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            size: Extent3d {
+                width: lw,
+                height: lh,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -7672,8 +8764,16 @@ impl InteractiveApp {
         queue.write_texture(
             land_tex.as_image_copy(),
             bytemuck::cast_slice(&land_data),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lw * 4), rows_per_image: Some(lh) },
-            Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(lw * 4),
+                rows_per_image: Some(lh),
+            },
+            Extent3d {
+                width: lw,
+                height: lh,
+                depth_or_array_layers: 1,
+            },
         );
         let land_view = land_tex.create_view(&Default::default());
 
@@ -7691,7 +8791,8 @@ impl InteractiveApp {
                     Preset::Waterfall => {
                         let site = wf_site.expect("site");
                         if z > site.cliff_lip_pos[2] + 4.0 {
-                            let d_pl = (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
+                            let d_pl =
+                                (x - site.plunge_pool_pos[0]).hypot(z - site.plunge_pool_pos[2]);
                             let plunge_fm = (1.0 - smoothstep(2.0, 14.0, d_pl)) * 0.85;
                             ((water_y - th).max(0.0), 0.0, 0.45, plunge_fm)
                         } else {
@@ -7701,12 +8802,20 @@ impl InteractiveApp {
                     Preset::RiverDynamic | Preset::RiverStatic => {
                         let surf = water_y - (z + 25.0) * 0.022;
                         let wd = (surf - th).max(0.0);
-                        let fm = if wd > 0.02 { 0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd) } else { 0.0 };
+                        let fm = if wd > 0.02 {
+                            0.10 + 0.14 * smoothstep(0.0, 0.6, 0.6 - wd)
+                        } else {
+                            0.0
+                        };
                         (wd, 0.15, if wd > 0.02 { 2.4 } else { 0.0 }, fm)
                     }
                     _ => {
                         let wd = (water_y - th).max(0.0);
-                        let fm = if wd > 0.01 && wd < 0.45 { (1.0 - wd / 0.45) * 0.35 } else { 0.0 };
+                        let fm = if wd > 0.01 && wd < 0.45 {
+                            (1.0 - wd / 0.45) * 0.35
+                        } else {
+                            0.0
+                        };
                         (wd, 0.0, 0.0, fm)
                     }
                 };
@@ -7735,17 +8844,29 @@ impl InteractiveApp {
 
         let mut rock_tris = Vec::new();
         for &(mid, mat) in &placements {
-            if !matches!(mid, 132 | 136 | 140 | 226) { continue; }
-            let Some(exact) = self.cache.exact_mesh(mid) else { continue };
+            if !matches!(mid, 132 | 136 | 140 | 226) {
+                continue;
+            }
+            let Some(exact) = self.cache.exact_mesh(mid) else {
+                continue;
+            };
             let tri_count = exact.indices.len() / 3;
             let step_t = if tri_count > 12_000 { 2 } else { 1 };
             let mut ti = 0;
             while ti < tri_count {
-                let p0 = mat.transform_point3(Vec3::from_array(exact.positions[exact.indices[ti * 3] as usize]));
-                let p1 = mat.transform_point3(Vec3::from_array(exact.positions[exact.indices[ti * 3 + 1] as usize]));
-                let p2 = mat.transform_point3(Vec3::from_array(exact.positions[exact.indices[ti * 3 + 2] as usize]));
-                if p0.x.max(p1.x).max(p2.x) >= dom_x0 && p0.x.min(p1.x).min(p2.x) <= dom_x0 + dom_size
-                    && p0.z.max(p1.z).max(p2.z) >= dom_z0 && p0.z.min(p1.z).min(p2.z) <= dom_z0 + dom_size
+                let p0 = mat.transform_point3(Vec3::from_array(
+                    exact.positions[exact.indices[ti * 3] as usize],
+                ));
+                let p1 = mat.transform_point3(Vec3::from_array(
+                    exact.positions[exact.indices[ti * 3 + 1] as usize],
+                ));
+                let p2 = mat.transform_point3(Vec3::from_array(
+                    exact.positions[exact.indices[ti * 3 + 2] as usize],
+                ));
+                if p0.x.max(p1.x).max(p2.x) >= dom_x0
+                    && p0.x.min(p1.x).min(p2.x) <= dom_x0 + dom_size
+                    && p0.z.max(p1.z).max(p2.z) >= dom_z0
+                    && p0.z.min(p1.z).min(p2.z) <= dom_z0 + dom_size
                 {
                     rock_tris.push((p0.to_array(), p1.to_array(), p2.to_array()));
                 }
@@ -7753,7 +8874,15 @@ impl InteractiveApp {
             }
         }
         if !rock_tris.is_empty() {
-            bake_mesh_heights_into_swe_bed(&mut init_cells, FLUX_DIM, FLUX_DIM, dom_x0, dom_z0, cell_size, &rock_tris);
+            bake_mesh_heights_into_swe_bed(
+                &mut init_cells,
+                FLUX_DIM,
+                FLUX_DIM,
+                dom_x0,
+                dom_z0,
+                cell_size,
+                &rock_tris,
+            );
         }
 
         let blit_bgl = self.blit_bgl.as_ref().unwrap();
@@ -7782,7 +8911,8 @@ impl InteractiveApp {
                 0.0,
             );
             flux.solver.set_modifiers(queue, &frame_mods);
-            flux.solver.step(device, queue, FLUX_SUBSTEPS, step % 12 == 0);
+            flux.solver
+                .step(device, queue, FLUX_SUBSTEPS, step % 12 == 0);
         }
         blit_flux_outputs_sync(device, queue, self.blit_pipe.as_ref().unwrap(), &flux);
         coast_curl.step_and_upload(device, queue, self.sim_time);
@@ -7822,9 +8952,25 @@ impl InteractiveApp {
         let _ = flip_splashed;
 
         let tn = if terrain.is_some() { 256 } else { 192 };
-        let (t_verts, t_idx) = build_rect_grid(land_bounds[0], land_bounds[1], land_bounds[2], land_bounds[3], tn, tn, 0.0);
-        let t_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_verts), usage: BufferUsages::VERTEX });
-        let t_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&t_idx), usage: BufferUsages::INDEX });
+        let (t_verts, t_idx) = build_rect_grid(
+            land_bounds[0],
+            land_bounds[1],
+            land_bounds[2],
+            land_bounds[3],
+            tn,
+            tn,
+            0.0,
+        );
+        let t_vb = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&t_verts),
+            usage: BufferUsages::VERTEX,
+        });
+        let t_ib = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&t_idx),
+            usage: BufferUsages::INDEX,
+        });
         let (w_verts, w_idx) = build_preset_water_grid(
             preset,
             flux.u_along_neg_z,
@@ -7833,10 +8979,19 @@ impl InteractiveApp {
             dom_size,
             land_bounds,
         );
-        let w_vb = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_verts), usage: BufferUsages::VERTEX });
-        let w_ib = device.create_buffer_init(&BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&w_idx), usage: BufferUsages::INDEX });
+        let w_vb = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&w_verts),
+            usage: BufferUsages::VERTEX,
+        });
+        let w_ib = device.create_buffer_init(&BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&w_idx),
+            usage: BufferUsages::INDEX,
+        });
 
-        let mut inverse_mask_gpu = FluxInverseMaskGpu::new(device, 256, 256).expect("FluxInverseMaskGpu");
+        let mut inverse_mask_gpu =
+            FluxInverseMaskGpu::new(device, 256, 256).expect("FluxInverseMaskGpu");
         inverse_mask_gpu.update_volumes(
             queue,
             flux.center_xz,
@@ -7849,18 +9004,30 @@ impl InteractiveApp {
             inverse_mask_gpu.encode_rasterize(&mut inv_enc);
             queue.submit([inv_enc.finish()]);
         }
-        let mut ripple_gpu = FluxInteractionRippleGpu::new(device, FluxInteractionRippleConfig::default()).expect("FluxInteractionRippleGpu");
-        ripple_gpu.update_focus(wf_site.map_or(dom_center, |s| [s.plunge_pool_pos[0], s.plunge_pool_pos[2] + 8.0]));
+        let mut ripple_gpu =
+            FluxInteractionRippleGpu::new(device, FluxInteractionRippleConfig::default())
+                .expect("FluxInteractionRippleGpu");
+        ripple_gpu.update_focus(wf_site.map_or(dom_center, |s| {
+            [s.plunge_pool_pos[0], s.plunge_pool_pos[2] + 8.0]
+        }));
         ripple_gpu.step(device, queue);
 
-        let mut flux_normal_gpu = FluxNormalMapGpu::new(device, flux.grid_w, flux.grid_h).expect("FluxNormalMapGpu");
+        let mut flux_normal_gpu =
+            FluxNormalMapGpu::new(device, flux.grid_w, flux.grid_h).expect("FluxNormalMapGpu");
         flux_normal_gpu.bind_state(device, &flux.flux_state_view);
         let mut flux_caustics_gpu = FluxCausticsGpu::new(device, 256).expect("FluxCausticsGpu");
         flux_caustics_gpu.bind_normal_map(device, flux_normal_gpu.normal_view());
         {
             let mut nc_enc = device.create_command_encoder(&Default::default());
             flux_normal_gpu.encode_generate(queue, &mut nc_enc, 1.0, flux.cell_size_m);
-            flux_caustics_gpu.encode_step(queue, &mut nc_enc, preset.sun_dir().to_array(), self.sim_time, 2.2, 1.45);
+            flux_caustics_gpu.encode_step(
+                queue,
+                &mut nc_enc,
+                preset.sun_dir().to_array(),
+                self.sim_time,
+                2.2,
+                1.45,
+            );
             queue.submit([nc_enc.finish()]);
         }
         let scene_bg = create_scene_bind_group(
@@ -7903,11 +9070,27 @@ impl InteractiveApp {
             &full_pbr_props.shadow_sampler,
             light_vp.to_cols_array_2d(),
         );
-        let pbr_water_y = if preset == Preset::RiverDynamic { water_y - 0.72 } else { water_y };
+        let pbr_water_y = if preset == Preset::RiverDynamic {
+            water_y - 0.72
+        } else {
+            water_y
+        };
         let plunge_pos = wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
         full_pbr_props.upload_frame(
-            device, queue, Mat4::IDENTITY, light_vp, eye, self.sim_time, sun_dir, pbr_water_y, plunge_pos,
-            if preset == Preset::Waterfall { 22.0 } else { 0.0 },
+            device,
+            queue,
+            Mat4::IDENTITY,
+            light_vp,
+            eye,
+            self.sim_time,
+            sun_dir,
+            pbr_water_y,
+            plunge_pos,
+            if preset == Preset::Waterfall {
+                22.0
+            } else {
+                0.0
+            },
         );
 
         let async_ring = FluxAsyncQueryRing::new(device, &flux.solver).ok();
@@ -7990,7 +9173,10 @@ impl ApplicationHandler for InteractiveApp {
         }))
         .expect("adapter");
         let mut limits = Limits::default();
-        limits.max_sampled_textures_per_shader_stage = adapter.limits().max_sampled_textures_per_shader_stage.min(32);
+        limits.max_sampled_textures_per_shader_stage = adapter
+            .limits()
+            .max_sampled_textures_per_shader_stage
+            .min(32);
         let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("FluidFlux Interactive Device"),
             required_limits: limits,
@@ -8000,7 +9186,12 @@ impl ApplicationHandler for InteractiveApp {
         let sz = win.inner_size();
         let (width, height) = (sz.width.max(640), sz.height.max(360));
         let caps = surface.get_capabilities(&adapter);
-        let swap_fmt = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
+        let swap_fmt = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
         let mut cfg = surface
             .get_default_config(&adapter, width, height)
             .expect("surface config");
@@ -8009,114 +9200,502 @@ impl ApplicationHandler for InteractiveApp {
         surface.configure(&device, &cfg);
 
         let env_tex = FluidFluxEnvTextures::load(&device, &queue);
-        let splash_rgba = load_png_rgba8(&["Interaction__Splash__Materials__T_Splash_N.png", "361_T_Splash_N.png"], 1024);
-        let foam_rgba = load_png_rgba8(&["Demo__Environment__Splash__Materials__T_WaveFoam.png"], 512);
-        let full_pbr_props = FluidFluxFullPbrProps::new(&device, HDR_FORMAT, DEPTH_FORMAT, &env_tex.cliff_n, &env_tex.caustics_anim);
-        let blit_shader = device.create_shader_module(ShaderModuleDescriptor { label: Some("Blit"), source: ShaderSource::Wgsl(FLUX_BLIT_WGSL.into()) });
-        let scene_shader = device.create_shader_module(ShaderModuleDescriptor { label: Some("Scene"), source: ShaderSource::Wgsl(SCENE_V2_WGSL.into()) });
-        let post_shader = device.create_shader_module(ShaderModuleDescriptor { label: Some("Post"), source: ShaderSource::Wgsl(AGX_POST_WGSL.into()) });
+        let splash_rgba = load_png_rgba8(
+            &[
+                "Interaction__Splash__Materials__T_Splash_N.png",
+                "361_T_Splash_N.png",
+            ],
+            1024,
+        );
+        let foam_rgba = load_png_rgba8(
+            &["Demo__Environment__Splash__Materials__T_WaveFoam.png"],
+            512,
+        );
+        let full_pbr_props = FluidFluxFullPbrProps::new(
+            &device,
+            HDR_FORMAT,
+            DEPTH_FORMAT,
+            &env_tex.cliff_n,
+            &env_tex.caustics_anim,
+        );
+        let blit_shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Blit"),
+            source: ShaderSource::Wgsl(FLUX_BLIT_WGSL.into()),
+        });
+        let scene_shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Scene"),
+            source: ShaderSource::Wgsl(SCENE_V2_WGSL.into()),
+        });
+        let post_shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Post"),
+            source: ShaderSource::Wgsl(AGX_POST_WGSL.into()),
+        });
 
         let blit_bgl = create_blit_bgl(&device);
         let blit_pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: None, layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&blit_bgl)], immediate_size: 0 })),
-            module: &blit_shader, entry_point: Some("cs_blit"), compilation_options: Default::default(), cache: None,
+            label: None,
+            layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&blit_bgl)],
+                immediate_size: 0,
+            })),
+            module: &blit_shader,
+            entry_point: Some("cs_blit"),
+            compilation_options: Default::default(),
+            cache: None,
         });
-        let lin_samp = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() });
-        let repeat_samp = device.create_sampler(&SamplerDescriptor { address_mode_u: AddressMode::Repeat, address_mode_v: AddressMode::Repeat, mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: MipmapFilterMode::Linear, ..Default::default() });
-        let tex2d = |b: u32, vis: ShaderStages| BindGroupLayoutEntry { binding: b, visibility: vis, ty: BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None };
+        let lin_samp = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let repeat_samp = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let tex2d = |b: u32, vis: ShaderStages| BindGroupLayoutEntry {
+            binding: b,
+            visibility: vis,
+            ty: BindingType::Texture {
+                sample_type: TextureSampleType::Float { filterable: true },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let scene_bgl = create_scene_bgl(&device);
         let env_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
             entries: &[
-                tex2d(0, ShaderStages::FRAGMENT), tex2d(1, ShaderStages::FRAGMENT), tex2d(2, ShaderStages::FRAGMENT), tex2d(3, ShaderStages::FRAGMENT),
-                tex2d(4, ShaderStages::FRAGMENT), tex2d(5, ShaderStages::FRAGMENT), tex2d(6, ShaderStages::FRAGMENT), tex2d(7, ShaderStages::FRAGMENT),
-                tex2d(8, ShaderStages::FRAGMENT), tex2d(9, ShaderStages::FRAGMENT), tex2d(10, ShaderStages::FRAGMENT),
-                BindGroupLayoutEntry { binding: 11, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
-                BindGroupLayoutEntry { binding: 12, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None },
-                BindGroupLayoutEntry { binding: 13, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Comparison), count: None },
-                tex2d(14, ShaderStages::FRAGMENT), tex2d(15, ShaderStages::FRAGMENT),
+                tex2d(0, ShaderStages::FRAGMENT),
+                tex2d(1, ShaderStages::FRAGMENT),
+                tex2d(2, ShaderStages::FRAGMENT),
+                tex2d(3, ShaderStages::FRAGMENT),
+                tex2d(4, ShaderStages::FRAGMENT),
+                tex2d(5, ShaderStages::FRAGMENT),
+                tex2d(6, ShaderStages::FRAGMENT),
+                tex2d(7, ShaderStages::FRAGMENT),
+                tex2d(8, ShaderStages::FRAGMENT),
+                tex2d(9, ShaderStages::FRAGMENT),
+                tex2d(10, ShaderStages::FRAGMENT),
+                BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 12,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 13,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                    count: None,
+                },
+                tex2d(14, ShaderStages::FRAGMENT),
+                tex2d(15, ShaderStages::FRAGMENT),
             ],
         });
         let env_bg = device.create_bind_group(&BindGroupDescriptor {
-            label: None, layout: &env_bgl,
+            label: None,
+            layout: &env_bgl,
             entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&env_tex.cliff_d) }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&env_tex.cliff_n) },
-                BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&env_tex.sand_d) }, BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&env_tex.sand_n) },
-                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&env_tex.grass_d) }, BindGroupEntry { binding: 5, resource: BindingResource::TextureView(&env_tex.grass_n) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&env_tex.detail_wave_n) }, BindGroupEntry { binding: 7, resource: BindingResource::TextureView(&env_tex.seafoam_nsh) },
-                BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&env_tex.wave_foam) }, BindGroupEntry { binding: 9, resource: BindingResource::TextureView(&env_tex.wave_foam_n) },
-                BindGroupEntry { binding: 10, resource: BindingResource::TextureView(&env_tex.caustics_anim) }, BindGroupEntry { binding: 11, resource: BindingResource::Sampler(&env_tex.pbr_sampler) },
-                BindGroupEntry { binding: 12, resource: BindingResource::TextureView(&full_pbr_props.shadow_view) }, BindGroupEntry { binding: 13, resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler) },
-                BindGroupEntry { binding: 14, resource: BindingResource::TextureView(&env_tex.sand_detail_n) }, BindGroupEntry { binding: 15, resource: BindingResource::TextureView(&env_tex.flux_noise) },
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&env_tex.cliff_d),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&env_tex.cliff_n),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&env_tex.sand_d),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::TextureView(&env_tex.sand_n),
+                },
+                BindGroupEntry {
+                    binding: 4,
+                    resource: BindingResource::TextureView(&env_tex.grass_d),
+                },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: BindingResource::TextureView(&env_tex.grass_n),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: BindingResource::TextureView(&env_tex.detail_wave_n),
+                },
+                BindGroupEntry {
+                    binding: 7,
+                    resource: BindingResource::TextureView(&env_tex.seafoam_nsh),
+                },
+                BindGroupEntry {
+                    binding: 8,
+                    resource: BindingResource::TextureView(&env_tex.wave_foam),
+                },
+                BindGroupEntry {
+                    binding: 9,
+                    resource: BindingResource::TextureView(&env_tex.wave_foam_n),
+                },
+                BindGroupEntry {
+                    binding: 10,
+                    resource: BindingResource::TextureView(&env_tex.caustics_anim),
+                },
+                BindGroupEntry {
+                    binding: 11,
+                    resource: BindingResource::Sampler(&env_tex.pbr_sampler),
+                },
+                BindGroupEntry {
+                    binding: 12,
+                    resource: BindingResource::TextureView(&full_pbr_props.shadow_view),
+                },
+                BindGroupEntry {
+                    binding: 13,
+                    resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler),
+                },
+                BindGroupEntry {
+                    binding: 14,
+                    resource: BindingResource::TextureView(&env_tex.sand_detail_n),
+                },
+                BindGroupEntry {
+                    binding: 15,
+                    resource: BindingResource::TextureView(&env_tex.flux_noise),
+                },
             ],
         });
-        let scene_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_bgl), Some(&env_bgl)], immediate_size: 0 });
-        let shadow_terrain_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&scene_bgl)], immediate_size: 0 });
+        let scene_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&scene_bgl), Some(&env_bgl)],
+            immediate_size: 0,
+        });
+        let shadow_terrain_pl = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&scene_bgl)],
+            immediate_size: 0,
+        });
         let sky_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None, layout: Some(&scene_pl), vertex: VertexState { module: &scene_shader, entry_point: Some("vs_sky"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(FragmentState { module: &scene_shader, entry_point: Some("fs_sky"), targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: PrimitiveState::default(), depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            label: None,
+            layout: Some(&scene_pl),
+            vertex: VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_sky"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_sky"),
+                targets: &[Some(ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         let terrain_shadow_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None, layout: Some(&shadow_terrain_pl), vertex: VertexState { module: &scene_shader, entry_point: Some("vs_terrain_shadow"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
-            fragment: None, primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-            depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            label: None,
+            layout: Some(&shadow_terrain_pl),
+            vertex: VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_terrain_shadow"),
+                buffers: &[Some(GridVert::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         let terrain_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None, layout: Some(&scene_pl), vertex: VertexState { module: &scene_shader, entry_point: Some("vs_terrain"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
-            fragment: Some(FragmentState { module: &scene_shader, entry_point: Some("fs_terrain"), targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: None, write_mask: ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, front_face: FrontFace::Ccw, cull_mode: Some(Face::Back), ..Default::default() },
-            depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            label: None,
+            layout: Some(&scene_pl),
+            vertex: VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_terrain"),
+                buffers: &[Some(GridVert::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_terrain"),
+                targets: &[Some(ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                front_face: FrontFace::Ccw,
+                cull_mode: Some(Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         let water_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None, layout: Some(&scene_pl), vertex: VertexState { module: &scene_shader, entry_point: Some("vs_water"), buffers: &[Some(GridVert::LAYOUT)], compilation_options: Default::default() },
-            fragment: Some(FragmentState { module: &scene_shader, entry_point: Some("fs_water"), targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: Some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-            depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            label: None,
+            layout: Some(&scene_pl),
+            vertex: VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_water"),
+                buffers: &[Some(GridVert::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_water"),
+                targets: &[Some(ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         let glass_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Interactive M_FogVolumeGlass"), layout: Some(&scene_pl), vertex: VertexState { module: &scene_shader, entry_point: Some("vs_glass"), buffers: &[Some(GlassVert::LAYOUT)], compilation_options: Default::default() },
-            fragment: Some(FragmentState { module: &scene_shader, entry_point: Some("fs_glass"), targets: &[Some(ColorTargetState { format: HDR_FORMAT, blend: Some(BlendState::ALPHA_BLENDING), write_mask: ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-            depth_stencil: Some(DepthStencilState { format: DEPTH_FORMAT, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            label: Some("Interactive M_FogVolumeGlass"),
+            layout: Some(&scene_pl),
+            vertex: VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_glass"),
+                buffers: &[Some(GlassVert::LAYOUT)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_glass"),
+                targets: &[Some(ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         let post_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
             entries: &[
                 tex2d(0, ShaderStages::FRAGMENT),
-                BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
-                BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None },
-                BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::FRAGMENT, ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
                 tex2d(4, ShaderStages::FRAGMENT),
-                BindGroupLayoutEntry { binding: 5, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
-                BindGroupLayoutEntry { binding: 6, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None },
-                BindGroupLayoutEntry { binding: 7, visibility: ShaderStages::FRAGMENT, ty: BindingType::Sampler(SamplerBindingType::Comparison), count: None },
-                BindGroupLayoutEntry { binding: 8, visibility: ShaderStages::FRAGMENT, ty: BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2, multisampled: false }, count: None },
+                BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Comparison),
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let post_pipe = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: None, layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_bgl)], immediate_size: 0 })),
-            vertex: VertexState { module: &post_shader, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(FragmentState { module: &post_shader, entry_point: Some("fs_post"), targets: &[Some(ColorTargetState { format: swap_fmt, blend: None, write_mask: ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: PrimitiveState::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
+            label: None,
+            layout: Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(&post_bgl)],
+                immediate_size: 0,
+            })),
+            vertex: VertexState {
+                module: &post_shader,
+                entry_point: Some("vs_post"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: &post_shader,
+                entry_point: Some("fs_post"),
+                targets: &[Some(ColorTargetState {
+                    format: swap_fmt,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
-        let size = Extent3d { width, height, depth_or_array_layers: 1 };
+        let size = Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
         let mk_tex = |fmt: TextureFormat, usage: TextureUsages| {
-            let t = device.create_texture(&TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format: fmt, usage, view_formats: &[] });
+            let t = device.create_texture(&TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: fmt,
+                usage,
+                view_formats: &[],
+            });
             let v = t.create_view(&Default::default());
             (t, v)
         };
-        let (hdr_tex, hdr_view) = mk_tex(HDR_FORMAT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC);
-        let (refract_tex, refract_view) = mk_tex(HDR_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let (depth_tex, depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
-        let (refract_depth_tex, refract_depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let (final_depth_tex, final_depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let scene_u_buf = device.create_buffer(&BufferDescriptor { label: None, size: std::mem::size_of::<SceneUniform>() as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let (hdr_tex, hdr_view) = mk_tex(
+            HDR_FORMAT,
+            TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_SRC,
+        );
+        let (refract_tex, refract_view) = mk_tex(
+            HDR_FORMAT,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        let (depth_tex, depth_view) = mk_tex(
+            DEPTH_FORMAT,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let (refract_depth_tex, refract_depth_view) = mk_tex(
+            DEPTH_FORMAT,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        let (final_depth_tex, final_depth_view) = mk_tex(
+            DEPTH_FORMAT,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        let scene_u_buf = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<SceneUniform>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let taa = TaaState::new(
             &device,
             width,
@@ -8128,25 +9707,63 @@ impl ApplicationHandler for InteractiveApp {
         );
         let mk_post_bg = |src_view: &TextureView| {
             device.create_bind_group(&BindGroupDescriptor {
-                label: None, layout: &post_bgl,
+                label: None,
+                layout: &post_bgl,
                 entries: &[
-                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(src_view) },
-                    BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&lin_samp) },
-                    BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&refract_depth_view) },
-                    BindGroupEntry { binding: 3, resource: scene_u_buf.as_entire_binding() },
-                    BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&env_tex.caustics_anim) },
-                    BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&env_tex.pbr_sampler) },
-                    BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&full_pbr_props.shadow_view) },
-                    BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler) },
-                    BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&final_depth_view) },
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(src_view),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(&lin_samp),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::TextureView(&refract_depth_view),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: scene_u_buf.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: BindingResource::TextureView(&env_tex.caustics_anim),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: BindingResource::Sampler(&env_tex.pbr_sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: BindingResource::TextureView(&full_pbr_props.shadow_view),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 8,
+                        resource: BindingResource::TextureView(&final_depth_view),
+                    },
                 ],
             })
         };
         let post_bgs = [mk_post_bg(&taa.hist_view[0]), mk_post_bg(&taa.hist_view[1])];
-        let ifft_ocean = IfftOceanGpu::new(&device, &queue, IfftOceanConfig {
-            grid_size: IfftGridSize::Size128, wind_speed_mps: 11.5, wind_dir_rad: -1.35, choppiness: 0.92, foam_threshold: 0.62, depth_m: 42.0,
-            cascades: IfftCascadeParams::default_three_cascades(), ..IfftOceanConfig::default()
-        });
+        let ifft_ocean = IfftOceanGpu::new(
+            &device,
+            &queue,
+            IfftOceanConfig {
+                grid_size: IfftGridSize::Size128,
+                wind_speed_mps: 11.5,
+                wind_dir_rad: -1.35,
+                choppiness: 0.92,
+                foam_threshold: 0.62,
+                depth_m: 42.0,
+                cascades: IfftCascadeParams::default_three_cascades(),
+                ..IfftOceanConfig::default()
+            },
+        );
 
         self.window = Some(win);
         self.surface = Some(surface);
@@ -8192,7 +9809,10 @@ impl ApplicationHandler for InteractiveApp {
             audio_driver.sample_rate(),
         );
         self.audio_driver = Some(audio_driver);
-        self.spatial_audio = Some(FluidFluxSpatialAudio::new(audio_bank, FluidAudioConfig::default()));
+        self.spatial_audio = Some(FluidFluxSpatialAudio::new(
+            audio_bank,
+            FluidAudioConfig::default(),
+        ));
         self.scene_u_buf = Some(scene_u_buf);
         self.load_preset(Preset::Waterfall);
         println!(
@@ -8216,50 +9836,138 @@ impl ApplicationHandler for InteractiveApp {
             WindowEvent::Resized(new_size) => {
                 let (w, h) = (new_size.width, new_size.height);
                 if w > 0 && h > 0 {
-                    if let (Some(surface), Some(cfg), Some(device)) =
-                        (self.surface.as_ref(), self.surface_cfg.as_mut(), self.device.as_ref())
-                    {
+                    if let (Some(surface), Some(cfg), Some(device)) = (
+                        self.surface.as_ref(),
+                        self.surface_cfg.as_mut(),
+                        self.device.as_ref(),
+                    ) {
                         if cfg.width != w || cfg.height != h {
                             cfg.width = w;
                             cfg.height = h;
                             surface.configure(device, cfg);
-                            let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+                            let size = Extent3d {
+                                width: w,
+                                height: h,
+                                depth_or_array_layers: 1,
+                            };
                             let mk_tex = |fmt: TextureFormat, usage: TextureUsages| {
                                 let t = device.create_texture(&TextureDescriptor {
-                                    label: None, size, mip_level_count: 1, sample_count: 1,
-                                    dimension: TextureDimension::D2, format: fmt, usage, view_formats: &[],
+                                    label: None,
+                                    size,
+                                    mip_level_count: 1,
+                                    sample_count: 1,
+                                    dimension: TextureDimension::D2,
+                                    format: fmt,
+                                    usage,
+                                    view_formats: &[],
                                 });
                                 let v = t.create_view(&Default::default());
                                 (t, v)
                             };
-                            let (hdr_tex, hdr_view) = mk_tex(HDR_FORMAT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC);
-                            let (refract_tex, refract_view) = mk_tex(HDR_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-                            let (depth_tex, depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
-                            let (refract_depth_tex, refract_depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-                            let (final_depth_tex, final_depth_view) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-                            if let (Some(post_bgl), Some(lin_samp), Some(scene_u_buf), Some(env_tex), Some(full_pbr_props), Some(taa)) = (
-                                self.post_bgl.as_ref(), self.lin_samp.as_ref(), self.scene_u_buf.as_ref(),
-                                self.env_tex.as_ref(), self.full_pbr_props.as_ref(), self.taa.as_mut(),
+                            let (hdr_tex, hdr_view) = mk_tex(
+                                HDR_FORMAT,
+                                TextureUsages::RENDER_ATTACHMENT
+                                    | TextureUsages::TEXTURE_BINDING
+                                    | TextureUsages::COPY_SRC,
+                            );
+                            let (refract_tex, refract_view) = mk_tex(
+                                HDR_FORMAT,
+                                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                            );
+                            let (depth_tex, depth_view) = mk_tex(
+                                DEPTH_FORMAT,
+                                TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+                            );
+                            let (refract_depth_tex, refract_depth_view) = mk_tex(
+                                DEPTH_FORMAT,
+                                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                            );
+                            let (final_depth_tex, final_depth_view) = mk_tex(
+                                DEPTH_FORMAT,
+                                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                            );
+                            if let (
+                                Some(post_bgl),
+                                Some(lin_samp),
+                                Some(scene_u_buf),
+                                Some(env_tex),
+                                Some(full_pbr_props),
+                                Some(taa),
+                            ) = (
+                                self.post_bgl.as_ref(),
+                                self.lin_samp.as_ref(),
+                                self.scene_u_buf.as_ref(),
+                                self.env_tex.as_ref(),
+                                self.full_pbr_props.as_ref(),
+                                self.taa.as_mut(),
                             ) {
-                                taa.resize(device, w, h, &hdr_view, &final_depth_view, &refract_depth_view, lin_samp);
+                                taa.resize(
+                                    device,
+                                    w,
+                                    h,
+                                    &hdr_view,
+                                    &final_depth_view,
+                                    &refract_depth_view,
+                                    lin_samp,
+                                );
                                 let mk_pbg = |src_view: &TextureView| {
                                     device.create_bind_group(&BindGroupDescriptor {
                                         label: None,
                                         layout: post_bgl,
                                         entries: &[
-                                            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(src_view) },
-                                            BindGroupEntry { binding: 1, resource: BindingResource::Sampler(lin_samp) },
-                                            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&refract_depth_view) },
-                                            BindGroupEntry { binding: 3, resource: scene_u_buf.as_entire_binding() },
-                                            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&env_tex.caustics_anim) },
-                                            BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&env_tex.pbr_sampler) },
-                                            BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&full_pbr_props.shadow_view) },
-                                            BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&full_pbr_props.shadow_sampler) },
-                                            BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&final_depth_view) },
+                                            BindGroupEntry {
+                                                binding: 0,
+                                                resource: BindingResource::TextureView(src_view),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 1,
+                                                resource: BindingResource::Sampler(lin_samp),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 2,
+                                                resource: BindingResource::TextureView(
+                                                    &refract_depth_view,
+                                                ),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 3,
+                                                resource: scene_u_buf.as_entire_binding(),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 4,
+                                                resource: BindingResource::TextureView(
+                                                    &env_tex.caustics_anim,
+                                                ),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 5,
+                                                resource: BindingResource::Sampler(
+                                                    &env_tex.pbr_sampler,
+                                                ),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 6,
+                                                resource: BindingResource::TextureView(
+                                                    &full_pbr_props.shadow_view,
+                                                ),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 7,
+                                                resource: BindingResource::Sampler(
+                                                    &full_pbr_props.shadow_sampler,
+                                                ),
+                                            },
+                                            BindGroupEntry {
+                                                binding: 8,
+                                                resource: BindingResource::TextureView(
+                                                    &final_depth_view,
+                                                ),
+                                            },
                                         ],
                                     })
                                 };
-                                self.post_bgs = Some([mk_pbg(&taa.hist_view[0]), mk_pbg(&taa.hist_view[1])]);
+                                self.post_bgs =
+                                    Some([mk_pbg(&taa.hist_view[0]), mk_pbg(&taa.hist_view[1])]);
                             }
                             self.hdr_tex = Some(hdr_tex);
                             self.hdr_view = Some(hdr_view);
@@ -8308,7 +10016,11 @@ impl ApplicationHandler for InteractiveApp {
                     }
                 }
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
                 self.lmb_down = state == ElementState::Pressed;
                 if !self.lmb_down {
                     self.last_cursor = None;
@@ -8318,7 +10030,8 @@ impl ApplicationHandler for InteractiveApp {
                 if self.lmb_down {
                     if let Some((lx, ly)) = self.last_cursor {
                         self.yaw -= (position.x - lx) as f32 * 0.0045;
-                        self.pitch = (self.pitch - (position.y - ly) as f32 * 0.0045).clamp(-1.45, 1.45);
+                        self.pitch =
+                            (self.pitch - (position.y - ly) as f32 * 0.0045).clamp(-1.45, 1.45);
                     }
                     self.last_cursor = Some((position.x, position.y));
                 }
@@ -8330,20 +10043,55 @@ impl ApplicationHandler for InteractiveApp {
                 self.sim_time += dt;
                 self.surge_timer = (self.surge_timer - dt).max(0.0);
 
-                let fwd = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos()).normalize();
+                let fwd = Vec3::new(
+                    self.yaw.sin() * self.pitch.cos(),
+                    self.pitch.sin(),
+                    self.yaw.cos() * self.pitch.cos(),
+                )
+                .normalize();
                 let right = fwd.cross(Vec3::Y).normalize_or(Vec3::X);
-                let spd = if self.keys.contains(&KeyCode::ShiftLeft) { 26.0 } else { 11.0 } * dt;
-                if self.keys.contains(&KeyCode::KeyW) { self.eye += fwd * spd; }
-                if self.keys.contains(&KeyCode::KeyS) { self.eye -= fwd * spd; }
-                if self.keys.contains(&KeyCode::KeyD) { self.eye += right * spd; }
-                if self.keys.contains(&KeyCode::KeyA) { self.eye -= right * spd; }
-                if self.keys.contains(&KeyCode::KeyE) { self.eye.y += spd; }
-                if self.keys.contains(&KeyCode::KeyQ) { self.eye.y -= spd; }
+                let spd = if self.keys.contains(&KeyCode::ShiftLeft) {
+                    26.0
+                } else {
+                    11.0
+                } * dt;
+                if self.keys.contains(&KeyCode::KeyW) {
+                    self.eye += fwd * spd;
+                }
+                if self.keys.contains(&KeyCode::KeyS) {
+                    self.eye -= fwd * spd;
+                }
+                if self.keys.contains(&KeyCode::KeyD) {
+                    self.eye += right * spd;
+                }
+                if self.keys.contains(&KeyCode::KeyA) {
+                    self.eye -= right * spd;
+                }
+                if self.keys.contains(&KeyCode::KeyE) {
+                    self.eye.y += spd;
+                }
+                if self.keys.contains(&KeyCode::KeyQ) {
+                    self.eye.y -= spd;
+                }
 
-                let (Some(surface), Some(cfg), Some(device), Some(queue), Some(scene), Some(full_pbr_props)) = (
-                    self.surface.as_ref(), self.surface_cfg.as_ref(), self.device.as_ref(), self.queue.as_ref(),
-                    self.scene.as_mut(), self.full_pbr_props.as_mut(),
-                ) else { return; };
+                let (
+                    Some(surface),
+                    Some(cfg),
+                    Some(device),
+                    Some(queue),
+                    Some(scene),
+                    Some(full_pbr_props),
+                ) = (
+                    self.surface.as_ref(),
+                    self.surface_cfg.as_ref(),
+                    self.device.as_ref(),
+                    self.queue.as_ref(),
+                    self.scene.as_mut(),
+                    self.full_pbr_props.as_mut(),
+                )
+                else {
+                    return;
+                };
 
                 let frame = match surface.get_current_texture() {
                     CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -8371,11 +10119,22 @@ impl ApplicationHandler for InteractiveApp {
                 }
                 let swap_view = frame.texture.create_view(&Default::default());
                 let (width, height) = (cfg.width, cfg.height);
-                let size = Extent3d { width, height, depth_or_array_layers: 1 };
+                let size = Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                };
 
                 // Step live ocean + coastal curl waves + unsteady SWE + Niagara + 5-pontoon boat buoyancy!
-                self.ifft_ocean.as_ref().unwrap().step_gpu(device, queue, self.sim_time, FIXED_SIM_DT);
-                scene.coast_curl.step_and_upload(device, queue, self.sim_time);
+                self.ifft_ocean.as_ref().unwrap().step_gpu(
+                    device,
+                    queue,
+                    self.sim_time,
+                    FIXED_SIM_DT,
+                );
+                scene
+                    .coast_curl
+                    .step_and_upload(device, queue, self.sim_time);
                 let mut frame_mods = prepare_frame_modifiers(
                     &scene.flux.base_mods,
                     scene.preset,
@@ -8393,8 +10152,10 @@ impl ApplicationHandler for InteractiveApp {
                     }
                     let (u, v) = if scene.flux.u_along_neg_z {
                         (
-                            (0.5 - (drop_p.z - scene.flux.center_xz[1]) / scene.flux.size_xz[1]).clamp(0.04, 0.96),
-                            (0.5 + (drop_p.x - scene.flux.center_xz[0]) / scene.flux.size_xz[0]).clamp(0.04, 0.96),
+                            (0.5 - (drop_p.z - scene.flux.center_xz[1]) / scene.flux.size_xz[1])
+                                .clamp(0.04, 0.96),
+                            (0.5 + (drop_p.x - scene.flux.center_xz[0]) / scene.flux.size_xz[0])
+                                .clamp(0.04, 0.96),
                         )
                     } else {
                         (
@@ -8416,7 +10177,9 @@ impl ApplicationHandler for InteractiveApp {
                 scene.ripple_gpu.update_focus([self.eye.x, self.eye.z]);
                 if splash_triggered {
                     let drop_p = self.eye + fwd * 8.0;
-                    scene.ripple_gpu.inject_sphere_ripple([drop_p.x, drop_p.z], 1.4, 0.85, 0.40);
+                    scene
+                        .ripple_gpu
+                        .inject_sphere_ripple([drop_p.x, drop_p.z], 1.4, 0.85, 0.40);
                 }
                 let preset_cur = scene.preset;
                 let water_y_cur = scene.water_y;
@@ -8426,9 +10189,16 @@ impl ApplicationHandler for InteractiveApp {
                     for (i, b) in scene.boats.iter_mut().enumerate() {
                         let gpu_s = scene.gpu_boat_samples.get(i).copied();
                         let mut bm = b.step_with_sampler(dt, |x, z| {
-                            let (hf, vf) = sample_water_for_buoyancy(preset_cur, water_y_cur, sim_t, x, z);
+                            let (hf, vf) =
+                                sample_water_for_buoyancy(preset_cur, water_y_cur, sim_t, x, z);
                             if let Some((h_swe, v_swe)) = gpu_s {
-                                (h_swe + (hf - water_y_cur) * 0.30, [v_swe[0] * 0.75 + vf[0] * 0.25, v_swe[1] * 0.75 + vf[1] * 0.25])
+                                (
+                                    h_swe + (hf - water_y_cur) * 0.30,
+                                    [
+                                        v_swe[0] * 0.75 + vf[0] * 0.25,
+                                        v_swe[1] * 0.75 + vf[1] * 0.25,
+                                    ],
+                                )
                             } else {
                                 (hf, vf)
                             }
@@ -8437,7 +10207,12 @@ impl ApplicationHandler for InteractiveApp {
                         boat_mats.push(bm);
                         let (wp, _, sw) = b.wake_impulses();
                         if sw > 0.02 {
-                            scene.ripple_gpu.inject_sphere_ripple([wp[0], wp[2]], 1.25, (sw * 0.6).min(0.65), 0.35);
+                            scene.ripple_gpu.inject_sphere_ripple(
+                                [wp[0], wp[2]],
+                                1.25,
+                                (sw * 0.6).min(0.65),
+                                0.35,
+                            );
                         }
                     }
                     full_pbr_props.update_dynamic_instances(device, queue, 29, &boat_mats);
@@ -8447,16 +10222,28 @@ impl ApplicationHandler for InteractiveApp {
                     for (i, c) in scene.crates.iter_mut().enumerate() {
                         let gpu_s = scene.gpu_crate_samples.get(i).copied();
                         crate_mats.push(c.step_with_sampler(dt, |x, z| {
-                            let (hf, vf) = sample_water_for_buoyancy(preset_cur, water_y_cur, sim_t, x, z);
+                            let (hf, vf) =
+                                sample_water_for_buoyancy(preset_cur, water_y_cur, sim_t, x, z);
                             if let Some((h_swe, v_swe)) = gpu_s {
-                                (h_swe + (hf - water_y_cur) * 0.30, [v_swe[0] * 0.75 + vf[0] * 0.25, v_swe[1] * 0.75 + vf[1] * 0.25])
+                                (
+                                    h_swe + (hf - water_y_cur) * 0.30,
+                                    [
+                                        v_swe[0] * 0.75 + vf[0] * 0.25,
+                                        v_swe[1] * 0.75 + vf[1] * 0.25,
+                                    ],
+                                )
                             } else {
                                 (hf, vf)
                             }
                         }));
                         let (wp, _, sw) = c.wake_impulses();
                         if sw > 0.02 {
-                            scene.ripple_gpu.inject_sphere_ripple([wp[0], wp[2]], 0.85, (sw * 0.5).min(0.55), 0.35);
+                            scene.ripple_gpu.inject_sphere_ripple(
+                                [wp[0], wp[2]],
+                                0.85,
+                                (sw * 0.5).min(0.55),
+                                0.35,
+                            );
                         }
                     }
                     full_pbr_props.update_dynamic_instances(device, queue, 40, &crate_mats);
@@ -8467,17 +10254,46 @@ impl ApplicationHandler for InteractiveApp {
                     |hf| hf.sample_clamped(self.eye.x, self.eye.z),
                 );
                 let (surf_here, wvel_here) = scene.gpu_avatar_sample.unwrap_or_else(|| {
-                    sample_water_for_buoyancy(preset_cur, water_y_cur, sim_t, self.eye.x, self.eye.z)
+                    sample_water_for_buoyancy(
+                        preset_cur,
+                        water_y_cur,
+                        sim_t,
+                        self.eye.x,
+                        self.eye.z,
+                    )
                 });
                 self.avatar.position = self.eye - Vec3::new(0.0, 1.55, 0.0);
                 let move_in = Vec3::new(
-                    (if self.keys.contains(&KeyCode::KeyD) { 1.0 } else { 0.0 }) - (if self.keys.contains(&KeyCode::KeyA) { 1.0 } else { 0.0 }),
+                    (if self.keys.contains(&KeyCode::KeyD) {
+                        1.0
+                    } else {
+                        0.0
+                    }) - (if self.keys.contains(&KeyCode::KeyA) {
+                        1.0
+                    } else {
+                        0.0
+                    }),
                     0.0,
-                    (if self.keys.contains(&KeyCode::KeyW) { 1.0 } else { 0.0 }) - (if self.keys.contains(&KeyCode::KeyS) { 1.0 } else { 0.0 }),
+                    (if self.keys.contains(&KeyCode::KeyW) {
+                        1.0
+                    } else {
+                        0.0
+                    }) - (if self.keys.contains(&KeyCode::KeyS) {
+                        1.0
+                    } else {
+                        0.0
+                    }),
                 );
-                let av_fb = self.avatar.step(dt, move_in, surf_here, floor_here, wvel_here);
+                let av_fb = self
+                    .avatar
+                    .step(dt, move_in, surf_here, floor_here, wvel_here);
                 if let Some(rp) = av_fb.wake_ripple_pos {
-                    scene.ripple_gpu.inject_sphere_ripple([rp[0], rp[2]], 0.75, av_fb.wake_ripple_strength.clamp(0.1, 0.7), 0.4);
+                    scene.ripple_gpu.inject_sphere_ripple(
+                        [rp[0], rp[2]],
+                        0.75,
+                        av_fb.wake_ripple_strength.clamp(0.1, 0.7),
+                        0.4,
+                    );
                 }
                 let av_mat = if self.third_person_avatar {
                     Mat4::from_rotation_translation(
@@ -8485,16 +10301,36 @@ impl ApplicationHandler for InteractiveApp {
                         self.eye + fwd * 3.8 - Vec3::new(0.0, 1.4, 0.0),
                     )
                 } else {
-                    scene.static_manny_mat.unwrap_or_else(|| Mat4::from_translation(Vec3::new(0.0, -500.0, 0.0)))
+                    scene
+                        .static_manny_mat
+                        .unwrap_or_else(|| Mat4::from_translation(Vec3::new(0.0, -500.0, 0.0)))
                 };
-                full_pbr_props.update_dynamic_instances(device, queue, MESH_ID_MANNY_SHELL, &[av_mat]);
-                full_pbr_props.update_dynamic_instances(device, queue, MESH_ID_MANNY_JOINTS, &[av_mat]);
-                let fish_mats = build_fish_school_transforms(scene.preset, scene.water_y, self.sim_time, &scene.inverse_prims);
+                full_pbr_props.update_dynamic_instances(
+                    device,
+                    queue,
+                    MESH_ID_MANNY_SHELL,
+                    &[av_mat],
+                );
+                full_pbr_props.update_dynamic_instances(
+                    device,
+                    queue,
+                    MESH_ID_MANNY_JOINTS,
+                    &[av_mat],
+                );
+                let fish_mats = build_fish_school_transforms(
+                    scene.preset,
+                    scene.water_y,
+                    self.sim_time,
+                    &scene.inverse_prims,
+                );
                 if !fish_mats.is_empty() {
                     full_pbr_props.update_dynamic_instances(device, queue, 52, &fish_mats);
                 }
-                scene.particles.step_substeps(device, queue, dt.min(1.0 / 30.0), 1);
-                if let (Some((flip, _, _)), Some(site)) = (scene.flip_ssfr.as_mut(), scene.wf_site) {
+                scene
+                    .particles
+                    .step_substeps(device, queue, dt.min(1.0 / 30.0), 1);
+                if let (Some((flip, _, _)), Some(site)) = (scene.flip_ssfr.as_mut(), scene.wf_site)
+                {
                     scene.flip_frame_counter = scene.flip_frame_counter.wrapping_add(1);
                     // Continuously recycle plunge-impact liquid stream every 90 frames so live 3D splashes stay vigorous
                     if scene.flip_frame_counter % 90 == 0 {
@@ -8507,8 +10343,16 @@ impl ApplicationHandler for InteractiveApp {
                             let rad = ((i % 64) as f32 / 64.0).sqrt() * 5.2;
                             let h = ((i / 64) as f32 / 64.0) * 6.5;
                             reseed.push(GpuFlipParticle::new_liquid(
-                                [imp[0] + ang.cos() * rad, scene.water_y + 0.5 + h, imp[2] + ang.sin() * rad * 0.7],
-                                [ang.cos() * 1.4, -10.5 - (i % 7) as f32 * 0.6, 2.2 + ang.sin() * 1.2],
+                                [
+                                    imp[0] + ang.cos() * rad,
+                                    scene.water_y + 0.5 + h,
+                                    imp[2] + ang.sin() * rad * 0.7,
+                                ],
+                                [
+                                    ang.cos() * 1.4,
+                                    -10.5 - (i % 7) as f32 * 0.6,
+                                    2.2 + ang.sin() * 1.2,
+                                ],
                                 0.26,
                                 i.wrapping_mul(2_654_435_761) ^ scene.flip_frame_counter,
                             ));
@@ -8520,17 +10364,27 @@ impl ApplicationHandler for InteractiveApp {
 
                 let target = self.eye + fwd * 12.0;
                 let view = Mat4::look_at_rh(self.eye, target, Vec3::Y);
-                let proj_unjittered = Mat4::perspective_rh(58.0_f32.to_radians(), width as f32 / height as f32, 0.15, 2500.0);
+                let proj_unjittered = Mat4::perspective_rh(
+                    58.0_f32.to_radians(),
+                    width as f32 / height as f32,
+                    0.15,
+                    2500.0,
+                );
                 let vp_unjittered = proj_unjittered * view;
                 let taa_idx = self.taa.as_ref().map_or(0, |t| t.frame_idx);
                 let proj = jitter_proj(proj_unjittered, taa_idx, width, height);
                 let view_proj = proj * view;
                 let sun_dir = scene.preset.sun_dir();
-                let light_vp = FluidFluxFullPbrProps::compute_sun_light_view_proj(target, sun_dir, 95.0);
-                scene.particles.update_shadow_matrix(queue, light_vp.to_cols_array_2d());
+                let light_vp =
+                    FluidFluxFullPbrProps::compute_sun_light_view_proj(target, sun_dir, 95.0);
+                scene
+                    .particles
+                    .update_shadow_matrix(queue, light_vp.to_cols_array_2d());
                 let shadow_eye = target + sun_dir * (95.0 * 1.8);
                 let optics = scene.preset.water_optics();
-                let plunge_pos = scene.wf_site.map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
+                let plunge_pos = scene
+                    .wf_site
+                    .map_or(Vec3::ZERO, |s| Vec3::from_array(s.plunge_pool_pos));
                 let eye_in_dry = !scene.inverse_prims.is_empty()
                     && eval_inverse_sdf_cpu(self.eye.to_array(), &scene.inverse_prims) < 0.35;
                 let rip_orig = scene.ripple_gpu.world_origin_xy();
@@ -8541,10 +10395,19 @@ impl ApplicationHandler for InteractiveApp {
                     inv_view_proj: view_proj.inverse().to_cols_array_2d(),
                     light_view_proj: light_vp.to_cols_array_2d(),
                     eye_time: [self.eye.x, self.eye.y, self.eye.z, self.sim_time],
-                    sun_surge: [sun_dir.x, sun_dir.y, sun_dir.z, if self.surge_timer > 0.0 { 0.85 } else { 0.15 }],
+                    sun_surge: [
+                        sun_dir.x,
+                        sun_dir.y,
+                        sun_dir.z,
+                        if self.surge_timer > 0.0 { 0.85 } else { 0.15 },
+                    ],
                     preset_meta: [
                         scene.preset.id_f32(),
-                        if scene.preset.uses_ocean_ifft() { 1.0 } else { 0.0 },
+                        if scene.preset.uses_ocean_ifft() {
+                            1.0
+                        } else {
+                            0.0
+                        },
                         1.0,
                         scene.water_y,
                     ],
@@ -8552,13 +10415,23 @@ impl ApplicationHandler for InteractiveApp {
                     scatter: optics.scatter(),
                     color_behind: optics.color_behind(),
                     overlay: optics.overlay(),
-                shore_absorption: optics.shore_absorption(),
-                shore_scatter: optics.shore_scatter(),
-                shore_behind: optics.shore_behind(),
-                    screen_dim: [width as f32, height as f32, 1.0 / width as f32, 1.0 / height as f32],
+                    shore_absorption: optics.shore_absorption(),
+                    shore_scatter: optics.shore_scatter(),
+                    shore_behind: optics.shore_behind(),
+                    screen_dim: [
+                        width as f32,
+                        height as f32,
+                        1.0 / width as f32,
+                        1.0 / height as f32,
+                    ],
                     flux_domain: [scene.dom_x0, scene.dom_z0, scene.dom_size, scene.cell_size],
                     land_bounds: scene.land_bounds,
-                    wf_meta: [plunge_pos.x, plunge_pos.y, plunge_pos.z, 1.0 / SHADOW_MAP_SIZE as f32],
+                    wf_meta: [
+                        plunge_pos.x,
+                        plunge_pos.y,
+                        plunge_pos.z,
+                        1.0 / SHADOW_MAP_SIZE as f32,
+                    ],
                     flux_domain_ext: [
                         scene.flux.center_xz[0],
                         scene.flux.center_xz[1],
@@ -8574,14 +10447,44 @@ impl ApplicationHandler for InteractiveApp {
                     ripple_window: [rip_orig[0], rip_orig[1], rip_inv_area, rip_res],
                     cam_dry_flags: [
                         if eye_in_dry { 1.0 } else { 0.0 },
-                        if scene.inverse_prims.is_empty() { 0.0 } else { 1.0 },
-                        if scene.preset == Preset::Section { 1.0 } else { 0.0 },
+                        if scene.inverse_prims.is_empty() {
+                            0.0
+                        } else {
+                            1.0
+                        },
+                        if scene.preset == Preset::Section {
+                            1.0
+                        } else {
+                            0.0
+                        },
                         scene.preset.look_variant(),
                     ],
                 };
-                queue.write_buffer(self.scene_u_buf.as_ref().unwrap(), 0, bytemuck::bytes_of(&su));
-                let pbr_water_y = if scene.preset == Preset::RiverDynamic { scene.water_y - 0.72 } else { scene.water_y };
-                full_pbr_props.update_frame_uniforms(queue, view_proj, light_vp, self.eye, self.sim_time, sun_dir, pbr_water_y, plunge_pos, if scene.preset == Preset::Waterfall { 22.0 } else { 0.0 });
+                queue.write_buffer(
+                    self.scene_u_buf.as_ref().unwrap(),
+                    0,
+                    bytemuck::bytes_of(&su),
+                );
+                let pbr_water_y = if scene.preset == Preset::RiverDynamic {
+                    scene.water_y - 0.72
+                } else {
+                    scene.water_y
+                };
+                full_pbr_props.update_frame_uniforms(
+                    queue,
+                    view_proj,
+                    light_vp,
+                    self.eye,
+                    self.sim_time,
+                    sun_dir,
+                    pbr_water_y,
+                    plunge_pos,
+                    if scene.preset == Preset::Waterfall {
+                        22.0
+                    } else {
+                        0.0
+                    },
+                );
 
                 // Live continuous 5-chute waterfall plunge-pool impact ripples radiating across the glassy lake!
                 if let Some(site) = scene.wf_site {
@@ -8608,20 +10511,47 @@ impl ApplicationHandler for InteractiveApp {
                     self.audio_frame_id % 12 == 0,
                 );
                 scene.ripple_gpu.encode_step(queue, &mut enc);
-                let wet_idx = if scene.flux.solver.wet_ping_is_current() { 0 } else { 1 };
+                let wet_idx = if scene.flux.solver.wet_ping_is_current() {
+                    0
+                } else {
+                    1
+                };
                 {
                     let mut cp = enc.begin_compute_pass(&Default::default());
                     cp.set_pipeline(self.blit_pipe.as_ref().unwrap());
                     cp.set_bind_group(0, &scene.flux.blit_bgs[wet_idx], &[]);
-                    cp.dispatch_workgroups(scene.flux.grid_w.div_ceil(8), scene.flux.grid_h.div_ceil(8), 1);
+                    cp.dispatch_workgroups(
+                        scene.flux.grid_w.div_ceil(8),
+                        scene.flux.grid_h.div_ceil(8),
+                        1,
+                    );
                 }
-                scene.flux_normal_gpu.encode_generate(queue, &mut enc, 1.0, scene.flux.cell_size_m);
-                scene.flux_caustics_gpu.encode_step(queue, &mut enc, sun_dir.to_array(), self.sim_time, 2.2, 1.45);
-                full_pbr_props.encode_nanite_cull(queue, &mut enc, view_proj, proj, self.eye, width, height, light_vp, shadow_eye);
+                scene
+                    .flux_normal_gpu
+                    .encode_generate(queue, &mut enc, 1.0, scene.flux.cell_size_m);
+                scene.flux_caustics_gpu.encode_step(
+                    queue,
+                    &mut enc,
+                    sun_dir.to_array(),
+                    self.sim_time,
+                    2.2,
+                    1.45,
+                );
+                full_pbr_props.encode_nanite_cull(
+                    queue, &mut enc, view_proj, proj, self.eye, width, height, light_vp, shadow_eye,
+                );
                 {
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
-                        label: None, color_attachments: &[],
-                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &full_pbr_props.shadow_view, depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }),
+                        label: None,
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &full_pbr_props.shadow_view,
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(1.0),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         ..Default::default()
                     });
                     rp.set_pipeline(self.terrain_shadow_pipe.as_ref().unwrap());
@@ -8634,8 +10564,23 @@ impl ApplicationHandler for InteractiveApp {
                 {
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                         label: None,
-                        color_attachments: &[Some(RenderPassColorAttachment { view: self.hdr_view.as_ref().unwrap(), depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store } })],
-                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: self.depth_view.as_ref().unwrap(), depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: self.hdr_view.as_ref().unwrap(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: self.depth_view.as_ref().unwrap(),
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Clear(1.0),
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         ..Default::default()
                     });
                     rp.set_pipeline(self.sky_pipe.as_ref().unwrap());
@@ -8650,14 +10595,37 @@ impl ApplicationHandler for InteractiveApp {
                     rp.draw_indexed(0..scene.t_ic, 0, 0..1);
                     full_pbr_props.draw_pbr_pass(&mut rp);
                 }
-                enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
-                enc.copy_texture_to_texture(self.depth_tex.as_ref().unwrap().as_image_copy(), self.refract_depth_tex.as_ref().unwrap().as_image_copy(), size);
+                enc.copy_texture_to_texture(
+                    self.hdr_tex.as_ref().unwrap().as_image_copy(),
+                    self.refract_tex.as_ref().unwrap().as_image_copy(),
+                    size,
+                );
+                enc.copy_texture_to_texture(
+                    self.depth_tex.as_ref().unwrap().as_image_copy(),
+                    self.refract_depth_tex.as_ref().unwrap().as_image_copy(),
+                    size,
+                );
                 full_pbr_props.update_hiz(&mut enc, self.refract_depth_view.as_ref().unwrap());
                 {
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                         label: None,
-                        color_attachments: &[Some(RenderPassColorAttachment { view: self.hdr_view.as_ref().unwrap(), depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })],
-                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: self.depth_view.as_ref().unwrap(), depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }), stencil_ops: None }),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: self.hdr_view.as_ref().unwrap(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: self.depth_view.as_ref().unwrap(),
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         ..Default::default()
                     });
                     rp.set_pipeline(self.water_pipe.as_ref().unwrap());
@@ -8666,15 +10634,47 @@ impl ApplicationHandler for InteractiveApp {
                     rp.set_vertex_buffer(0, scene.w_vb.slice(..));
                     rp.set_index_buffer(scene.w_ib.slice(..), IndexFormat::Uint32);
                     rp.draw_indexed(0..scene.w_ic, 0, 0..1);
-                    scene.particles.encode_draw(&mut rp, queue, view_proj.to_cols_array_2d(), right.to_array(), cam_up.to_array(), sun_dir.to_array(), HDR_FORMAT, DEPTH_FORMAT);
+                    scene.particles.encode_draw(
+                        &mut rp,
+                        queue,
+                        view_proj.to_cols_array_2d(),
+                        right.to_array(),
+                        cam_up.to_array(),
+                        sun_dir.to_array(),
+                        HDR_FORMAT,
+                        DEPTH_FORMAT,
+                    );
                 }
                 if let (Some(gvb), Some(gib)) = (&scene.glass_vb, &scene.glass_ib) {
-                    enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
-                    enc.copy_texture_to_texture(self.depth_tex.as_ref().unwrap().as_image_copy(), self.refract_depth_tex.as_ref().unwrap().as_image_copy(), size);
+                    enc.copy_texture_to_texture(
+                        self.hdr_tex.as_ref().unwrap().as_image_copy(),
+                        self.refract_tex.as_ref().unwrap().as_image_copy(),
+                        size,
+                    );
+                    enc.copy_texture_to_texture(
+                        self.depth_tex.as_ref().unwrap().as_image_copy(),
+                        self.refract_depth_tex.as_ref().unwrap().as_image_copy(),
+                        size,
+                    );
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                         label: Some("Interactive Glass Pass"),
-                        color_attachments: &[Some(RenderPassColorAttachment { view: self.hdr_view.as_ref().unwrap(), depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Load, store: StoreOp::Store } })],
-                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: self.depth_view.as_ref().unwrap(), depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }), stencil_ops: None }),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: self.hdr_view.as_ref().unwrap(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: self.depth_view.as_ref().unwrap(),
+                            depth_ops: Some(Operations {
+                                load: LoadOp::Load,
+                                store: StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
                         ..Default::default()
                     });
                     rp.set_pipeline(self.glass_pipe.as_ref().unwrap());
@@ -8685,7 +10685,11 @@ impl ApplicationHandler for InteractiveApp {
                     rp.draw_indexed(0..scene.glass_ic, 0, 0..1);
                 }
                 if let Some((flip, ssfr, p_count)) = &scene.flip_ssfr {
-                    enc.copy_texture_to_texture(self.hdr_tex.as_ref().unwrap().as_image_copy(), self.refract_tex.as_ref().unwrap().as_image_copy(), size);
+                    enc.copy_texture_to_texture(
+                        self.hdr_tex.as_ref().unwrap().as_image_copy(),
+                        self.refract_tex.as_ref().unwrap().as_image_copy(),
+                        size,
+                    );
                     let ssfr_cam = FluidSsfrCamera::from_view_proj(view, proj, 0.15, 2500.0);
                     ssfr.encode_ssfr_pass(
                         device,
@@ -8699,7 +10703,11 @@ impl ApplicationHandler for InteractiveApp {
                         self.hdr_view.as_ref().unwrap(),
                     );
                 }
-                enc.copy_texture_to_texture(self.depth_tex.as_ref().unwrap().as_image_copy(), self.final_depth_tex.as_ref().unwrap().as_image_copy(), size);
+                enc.copy_texture_to_texture(
+                    self.depth_tex.as_ref().unwrap().as_image_copy(),
+                    self.final_depth_tex.as_ref().unwrap().as_image_copy(),
+                    size,
+                );
                 let taa_out_idx = self.taa.as_mut().unwrap().encode_resolve(
                     queue,
                     &mut enc,
@@ -8715,7 +10723,15 @@ impl ApplicationHandler for InteractiveApp {
                 {
                     let mut rp = enc.begin_render_pass(&RenderPassDescriptor {
                         label: None,
-                        color_attachments: &[Some(RenderPassColorAttachment { view: &swap_view, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store } })],
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: &swap_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: Operations {
+                                load: LoadOp::Clear(Color::BLACK),
+                                store: StoreOp::Store,
+                            },
+                        })],
                         depth_stencil_attachment: None,
                         ..Default::default()
                     });
@@ -8754,18 +10770,27 @@ impl ApplicationHandler for InteractiveApp {
                         }
                         // Decode live GPU SWE buoyancy samples tagged 1000+i (boats), 2000+i (crates), 3000 (avatar)!
                         if scene.gpu_boat_samples.len() != scene.boats.len() {
-                            scene.gpu_boat_samples.resize(scene.boats.len(), (scene.water_y, [0.0, 0.0]));
+                            scene
+                                .gpu_boat_samples
+                                .resize(scene.boats.len(), (scene.water_y, [0.0, 0.0]));
                         }
                         if scene.gpu_crate_samples.len() != scene.crates.len() {
-                            scene.gpu_crate_samples.resize(scene.crates.len(), (scene.water_y, [0.0, 0.0]));
+                            scene
+                                .gpu_crate_samples
+                                .resize(scene.crates.len(), (scene.water_y, [0.0, 0.0]));
                         }
-                        for (r, &tag) in results[audio_n..].iter().zip(scene.buoyancy_qtags.iter()) {
+                        for (r, &tag) in results[audio_n..].iter().zip(scene.buoyancy_qtags.iter())
+                        {
                             if r.water_depth_cm <= 2.0 {
                                 continue;
                             }
-                            let h_gpu = (r.surface_z_cm * 0.01).clamp(scene.water_y - 2.0, scene.water_y + 3.0);
+                            let h_gpu = (r.surface_z_cm * 0.01)
+                                .clamp(scene.water_y - 2.0, scene.water_y + 3.0);
                             let vel_gpu = if scene.flux.u_along_neg_z {
-                                [r.vel_xy[1] * scene.cell_size, -r.vel_xy[0] * scene.cell_size]
+                                [
+                                    r.vel_xy[1] * scene.cell_size,
+                                    -r.vel_xy[0] * scene.cell_size,
+                                ]
                             } else {
                                 [r.vel_xy[0] * scene.cell_size, r.vel_xy[1] * scene.cell_size]
                             };
@@ -8784,7 +10809,8 @@ impl ApplicationHandler for InteractiveApp {
                             }
                         }
                     }
-                    let mut qpts = Vec::with_capacity(100 + scene.boats.len() + scene.crates.len() + 1);
+                    let mut qpts =
+                        Vec::with_capacity(100 + scene.boats.len() + scene.crates.len() + 1);
                     scene.audio_qpos.clear();
                     scene.buoyancy_qtags.clear();
                     for gy in 0..10 {
@@ -8793,8 +10819,10 @@ impl ApplicationHandler for InteractiveApp {
                             let wz = self.eye.z + ((gy as f32 + 0.5) / 10.0 - 0.5) * 60.0;
                             let (u, v) = if scene.flux.u_along_neg_z {
                                 (
-                                    (0.5 - (wz - scene.flux.center_xz[1]) / scene.flux.size_xz[1]).clamp(0.0, 1.0),
-                                    (0.5 + (wx - scene.flux.center_xz[0]) / scene.flux.size_xz[0]).clamp(0.0, 1.0),
+                                    (0.5 - (wz - scene.flux.center_xz[1]) / scene.flux.size_xz[1])
+                                        .clamp(0.0, 1.0),
+                                    (0.5 + (wx - scene.flux.center_xz[0]) / scene.flux.size_xz[0])
+                                        .clamp(0.0, 1.0),
                                 )
                             } else {
                                 (
@@ -8802,26 +10830,55 @@ impl ApplicationHandler for InteractiveApp {
                                     ((wz - scene.dom_z0) / scene.dom_size).clamp(0.0, 1.0),
                                 )
                             };
-                            qpts.push(FluxAsyncQueryPoint { uv: [u, v], tag: (gy * 10 + gx) as u32, pad: 0 });
+                            qpts.push(FluxAsyncQueryPoint {
+                                uv: [u, v],
+                                tag: (gy * 10 + gx) as u32,
+                                pad: 0,
+                            });
                             scene.audio_qpos.push(Vec3::new(wx, scene.water_y, wz));
                         }
                     }
                     for (i, b) in scene.boats.iter().enumerate() {
-                        if let Some(uv) = world_xz_to_flux_uv(&scene.flux, scene.dom_x0, scene.dom_z0, scene.dom_size, b.state.position.x, b.state.position.z) {
+                        if let Some(uv) = world_xz_to_flux_uv(
+                            &scene.flux,
+                            scene.dom_x0,
+                            scene.dom_z0,
+                            scene.dom_size,
+                            b.state.position.x,
+                            b.state.position.z,
+                        ) {
                             let tag = 1000 + i as u32;
                             qpts.push(FluxAsyncQueryPoint { uv, tag, pad: 0 });
                             scene.buoyancy_qtags.push(tag);
                         }
                     }
                     for (i, c) in scene.crates.iter().enumerate() {
-                        if let Some(uv) = world_xz_to_flux_uv(&scene.flux, scene.dom_x0, scene.dom_z0, scene.dom_size, c.state.position.x, c.state.position.z) {
+                        if let Some(uv) = world_xz_to_flux_uv(
+                            &scene.flux,
+                            scene.dom_x0,
+                            scene.dom_z0,
+                            scene.dom_size,
+                            c.state.position.x,
+                            c.state.position.z,
+                        ) {
                             let tag = 2000 + i as u32;
                             qpts.push(FluxAsyncQueryPoint { uv, tag, pad: 0 });
                             scene.buoyancy_qtags.push(tag);
                         }
                     }
-                    if let Some(uv) = world_xz_to_flux_uv(&scene.flux, scene.dom_x0, scene.dom_z0, scene.dom_size, self.eye.x, self.eye.z) {
-                        qpts.push(FluxAsyncQueryPoint { uv, tag: 3000, pad: 0 });
+                    if let Some(uv) = world_xz_to_flux_uv(
+                        &scene.flux,
+                        scene.dom_x0,
+                        scene.dom_z0,
+                        scene.dom_size,
+                        self.eye.x,
+                        self.eye.z,
+                    ) {
+                        qpts.push(FluxAsyncQueryPoint {
+                            uv,
+                            tag: 3000,
+                            pad: 0,
+                        });
                         scene.buoyancy_qtags.push(3000);
                     }
                     ring.prepare_queries(queue, &scene.flux.solver, &qpts);
@@ -8833,10 +10890,13 @@ impl ApplicationHandler for InteractiveApp {
                     self.audio_frame_id = self.audio_frame_id.wrapping_add(1);
                     ring.notify_submitted(slot, self.audio_frame_id);
                 }
-                if let (Some(mixer), Some(driver)) = (self.spatial_audio.as_mut(), self.audio_driver.as_ref()) {
+                if let (Some(mixer), Some(driver)) =
+                    (self.spatial_audio.as_mut(), self.audio_driver.as_ref())
+                {
                     let is_uw = self.eye.y < scene.water_y;
                     if is_uw != self.was_underwater && !splash_triggered {
-                        mixer.trigger_splash(Vec3::new(self.eye.x, scene.water_y, self.eye.z), 0.75);
+                        mixer
+                            .trigger_splash(Vec3::new(self.eye.x, scene.water_y, self.eye.z), 0.75);
                     }
                     self.was_underwater = is_uw;
                     mixer.set_listener(
@@ -8895,7 +10955,9 @@ fn run_interactive_window() -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| format!("event loop: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = InteractiveApp::new(cache);
-    event_loop.run_app(&mut app).map_err(|e| format!("run_app: {e}"))
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("run_app: {e}"))
 }
 
 fn main() -> Result<(), String> {
@@ -8944,9 +11006,33 @@ mod tests {
     #[test]
     fn waterfall_unsteady_surge_varies_discharge_and_cross_lip() {
         let base = vec![
-            FluxExactModifier::source_fill([0.94, 0.48], [0.06, 0.24], 810.0, [-2.4, 0.0], 2.5, 0.90, false),
-            FluxExactModifier::source_fill([0.775, 0.50], [0.036, 0.25], 745.0, [-2.6, 0.0], 2.5, 0.88, false),
-            FluxExactModifier::source_fill([0.30, 0.48], [0.08, 0.34], -2852.0, [-0.6, 0.0], 2.0, 0.70, false),
+            FluxExactModifier::source_fill(
+                [0.94, 0.48],
+                [0.06, 0.24],
+                810.0,
+                [-2.4, 0.0],
+                2.5,
+                0.90,
+                false,
+            ),
+            FluxExactModifier::source_fill(
+                [0.775, 0.50],
+                [0.036, 0.25],
+                745.0,
+                [-2.6, 0.0],
+                2.5,
+                0.88,
+                false,
+            ),
+            FluxExactModifier::source_fill(
+                [0.30, 0.48],
+                [0.08, 0.34],
+                -2852.0,
+                [-0.6, 0.0],
+                2.0,
+                0.70,
+                false,
+            ),
         ];
         let m_a = prepare_frame_modifiers(&base, Preset::Waterfall, 0.70, true, 512.0, 0.0);
         let m_b = prepare_frame_modifiers(&base, Preset::Waterfall, 2.20, true, 512.0, 0.0);
@@ -8966,18 +11052,31 @@ mod tests {
         let (dom_center, _, water_y, wf_site) = Preset::Waterfall.domain_spec();
         let site = wf_site.expect("waterfall site");
         let emitters = build_preset_emitters(Preset::Waterfall, water_y, dom_center, Some(site));
-        assert_eq!(emitters.len(), 10, "expected 3 lip + 3 mid-cliff + 4 plunge-pool emitters");
+        assert_eq!(
+            emitters.len(),
+            10,
+            "expected 3 lip + 3 mid-cliff + 4 plunge-pool emitters"
+        );
         assert!(
-            emitters[..3].iter().all(|e| e.flags[1] == FluidParticleKind::PlungeSpray as u32),
+            emitters[..3]
+                .iter()
+                .all(|e| e.flags[1] == FluidParticleKind::PlungeSpray as u32),
             "upper cliff lip must emit fine PlungeSpray droplets (no floating skyline mist cotton balls)"
         );
         assert!(
-            emitters[3..].iter().all(|e| e.flags[1] == FluidParticleKind::WaterfallMist as u32 && e.size_life_bias[3] >= 0.20),
+            emitters[3..]
+                .iter()
+                .all(|e| e.flags[1] == FluidParticleKind::WaterfallMist as u32
+                    && e.size_life_bias[3] >= 0.20),
             "mid-cliff and plunge-pool tiers must emit balanced vaporizing WaterfallMist plumes"
         );
         let ledges = waterfall_rock_ledges(site);
         assert_eq!(ledges.len(), 3);
-        assert!(ledges.iter().all(|l| l.radius_m > 0.5 && l.half_width_m > 4.0));
+        assert!(
+            ledges
+                .iter()
+                .all(|l| l.radius_m > 0.5 && l.half_width_m > 4.0)
+        );
     }
 
     #[test]
@@ -8995,7 +11094,9 @@ mod tests {
         assert!(SCENE_V2_WGSL.contains("WF_STREAK_MIP_BIAS: f32 = 0.15"));
         assert!(SCENE_V2_WGSL.contains("WF_STATE_FOAM_SCALE: f32 = 0.06"));
         assert!(SCENE_V2_WGSL.contains("above_pool_cliff > 0.35"));
-        assert!(SCENE_V2_WGSL.contains("pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65"));
+        assert!(
+            SCENE_V2_WGSL.contains("pow(clamp((foam_cov - 0.32) / 0.68, 0.0, 1.0), 1.85) * 0.65")
+        );
 
         let instance = Instance::default();
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
@@ -9007,8 +11108,10 @@ mod tests {
             return;
         };
         let mut limits = Limits::default();
-        limits.max_sampled_textures_per_shader_stage =
-            adapter.limits().max_sampled_textures_per_shader_stage.min(32);
+        limits.max_sampled_textures_per_shader_stage = adapter
+            .limits()
+            .max_sampled_textures_per_shader_stage
+            .min(32);
         let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
             label: Some("Shader Validation Test Device"),
             required_limits: limits,
@@ -9052,7 +11155,11 @@ mod tests {
         let mk_tex = |fmt: TextureFormat, usage: TextureUsages| {
             let t = device.create_texture(&TextureDescriptor {
                 label: None,
-                size: Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+                size: Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
@@ -9063,7 +11170,10 @@ mod tests {
             let v = t.create_view(&Default::default());
             (t, v)
         };
-        let (_hdr_t, hdr_v) = mk_tex(HDR_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT);
+        let (_hdr_t, hdr_v) = mk_tex(
+            HDR_FORMAT,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+        );
         let (_fd_t, fd_v) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING);
         let (_rd_t, rd_v) = mk_tex(DEPTH_FORMAT, TextureUsages::TEXTURE_BINDING);
         let ls = device.create_sampler(&SamplerDescriptor {

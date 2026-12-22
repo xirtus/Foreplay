@@ -270,7 +270,13 @@ mod tests {
             let a = slow.step(Vec3::ZERO, 1.0 / 60.0, [hz; 3], [SAG_DAMPING_RATIO; 3], 1.0);
             let mut b = Vec3::ZERO;
             for _ in 0..2 {
-                b = fast.step(Vec3::ZERO, 1.0 / 120.0, [hz; 3], [SAG_DAMPING_RATIO; 3], 1.0);
+                b = fast.step(
+                    Vec3::ZERO,
+                    1.0 / 120.0,
+                    [hz; 3],
+                    [SAG_DAMPING_RATIO; 3],
+                    1.0,
+                );
             }
             assert!((a.x - b.x).abs() < 1e-6, "{} vs {}", a.x, b.x);
         }

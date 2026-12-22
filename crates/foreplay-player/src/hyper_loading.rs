@@ -10,8 +10,8 @@ use foreplay_player::hyper::session::JUMP;
 mod panels;
 #[path = "hyper_loading/scene.rs"]
 mod scene;
-pub(crate) use scene::compile;
 use Presentation::*;
+pub(crate) use scene::compile;
 struct Room {
     mode: Option<Presentation>,
     visitor: Option<Campaign>,

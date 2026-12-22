@@ -2,21 +2,21 @@
 //! Shared command session backing both the MCP Agent API and Editor Undo/Redo history.
 
 pub mod cmaes_feel_optimizer;
+mod contact_trail_tools;
 pub mod feel_autotuner;
 pub mod gates;
 pub mod godot_mcp_tools;
 pub mod hyper;
 pub mod hyper_ai_bridge;
+mod interchange_tools;
 pub mod persona_mcp;
 pub mod playtest_dump;
 pub mod poly_mcp;
 pub mod prover_10kx;
-pub mod rpc;
-pub mod super_persona_mcp;
-mod contact_trail_tools;
-mod interchange_tools;
 mod road_tools;
 mod rockforge_tools;
+pub mod rpc;
+pub mod super_persona_mcp;
 pub mod terrain_cave_authoring;
 mod terrain_recipe_tools;
 
@@ -25,9 +25,7 @@ pub use feel_autotuner::{
     FeelAutoTuneReceipt, FeelAutoTuner, FeelCandidateScore, FeelKnobSpec, FeelObjectiveTarget,
 };
 pub use gates::*;
-pub use godot_mcp_tools::{
-    GODOT_MCP_TOOLS, dispatch_godot_mcp_tool, godot_mcp_tool_schemas,
-};
+pub use godot_mcp_tools::{GODOT_MCP_TOOLS, dispatch_godot_mcp_tool, godot_mcp_tool_schemas};
 pub use persona_mcp::PersonaMcpSession;
 pub use poly_mcp::{
     COMPACT_POLY_MCP_TOOLS, EvalResponse, ExportFormat, ExportResponse, InspectResponse,
@@ -251,7 +249,11 @@ impl HarnessSession {
             }
             if let Some(asset) = self.fhda_assets.get(name).cloned() {
                 let (geo, _) = asset
-                    .cook(&[], &BTreeMap::new(), &mut self.glass_box_workspace.sop_cache)
+                    .cook(
+                        &[],
+                        &BTreeMap::new(),
+                        &mut self.glass_box_workspace.sop_cache,
+                    )
                     .map_err(|e| e.to_string())?;
                 self.cooked_geos.insert(name.to_string(), (*geo).clone());
                 return Ok((name.to_string(), (*geo).clone()));

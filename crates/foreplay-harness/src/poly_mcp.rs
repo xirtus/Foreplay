@@ -18,8 +18,7 @@ use foreplay_polyamour::geo_detail::{AttrDomain, GeoDetail, SpreadsheetSlice, Sp
 use foreplay_polyamour::{
     AutoTagReport, ContactGraph, ContactLintConfig, EdgeSelector, FaceSelector, PartTransform,
     PolyMesh, PolySceneCow, PolyamourSemanticAttributes, SceneCowError, SceneDelta,
-    auto_tag_level_geometry, export_obj, primitive_cube, primitive_cylinder,
-    primitive_quarterpipe,
+    auto_tag_level_geometry, export_obj, primitive_cube, primitive_cylinder, primitive_quarterpipe,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -646,7 +645,12 @@ impl PolyMcpSession {
                     }
                     for face in &part.mesh.faces {
                         let shifted: Vec<u32> = face.verts.iter().map(|&v| v + base).collect();
-                        combined.add_face(shifted, face.uvs.clone(), face.smooth, face.material_slot);
+                        combined.add_face(
+                            shifted,
+                            face.uvs.clone(),
+                            face.smooth,
+                            face.material_slot,
+                        );
                     }
                 }
                 export_obj(&combined)
@@ -655,8 +659,8 @@ impl PolyMcpSession {
 
         if let Some(parent) = target_path.parent() {
             fs::create_dir_all(parent).map_err(|e| PolyMcpError::Io(e.to_string()))?;
-            let canon_root = fs::canonicalize(&self.export_root)
-                .map_err(|e| PolyMcpError::Io(e.to_string()))?;
+            let canon_root =
+                fs::canonicalize(&self.export_root).map_err(|e| PolyMcpError::Io(e.to_string()))?;
             let canon_parent =
                 fs::canonicalize(parent).map_err(|e| PolyMcpError::Io(e.to_string()))?;
             if !canon_parent.starts_with(&canon_root) {
@@ -722,7 +726,11 @@ impl PolyMcpSession {
     }
 
     /// JSON dispatcher for the 4 compact Polyamour MCP tools.
-    pub fn dispatch_tool(&mut self, tool_name: &str, params: &Value) -> Result<Value, PolyMcpError> {
+    pub fn dispatch_tool(
+        &mut self,
+        tool_name: &str,
+        params: &Value,
+    ) -> Result<Value, PolyMcpError> {
         match tool_name {
             "foreplay_eval" => {
                 let ops_val = params
@@ -854,15 +862,17 @@ pub fn dispatch_poly_mcp_rpc(
     params: &Value,
 ) -> Result<Value, RpcError> {
     let short = tool_name.strip_prefix("foreplay/").unwrap_or(tool_name);
-    session.dispatch_tool(short, params).map_err(|err| match err {
-        PolyMcpError::UnknownTool(_) => RpcError::method_not_found(tool_name),
-        PolyMcpError::InvalidParams(msg)
-        | PolyMcpError::InvalidOp(msg)
-        | PolyMcpError::PathTraversal(msg)
-        | PolyMcpError::SymlinkEscape(msg) => RpcError::invalid_params(msg),
-        PolyMcpError::Scene(e) => RpcError::invalid_params(e.to_string()),
-        PolyMcpError::Io(msg) | PolyMcpError::Serialization(msg) => RpcError::internal(msg),
-    })
+    session
+        .dispatch_tool(short, params)
+        .map_err(|err| match err {
+            PolyMcpError::UnknownTool(_) => RpcError::method_not_found(tool_name),
+            PolyMcpError::InvalidParams(msg)
+            | PolyMcpError::InvalidOp(msg)
+            | PolyMcpError::PathTraversal(msg)
+            | PolyMcpError::SymlinkEscape(msg) => RpcError::invalid_params(msg),
+            PolyMcpError::Scene(e) => RpcError::invalid_params(e.to_string()),
+            PolyMcpError::Io(msg) | PolyMcpError::Serialization(msg) => RpcError::internal(msg),
+        })
 }
 
 /// Canonical JSON Schemas for the transactional MandalaEffect, CausalField, Offline Causal Compiler,
@@ -1137,8 +1147,7 @@ fn resolve_confined_export_path(
     }
 
     fs::create_dir_all(export_root).map_err(|e| PolyMcpError::Io(e.to_string()))?;
-    let canon_root =
-        fs::canonicalize(export_root).map_err(|e| PolyMcpError::Io(e.to_string()))?;
+    let canon_root = fs::canonicalize(export_root).map_err(|e| PolyMcpError::Io(e.to_string()))?;
 
     let mut current = canon_root.clone();
     for seg in &normal_segments {
@@ -1313,9 +1322,7 @@ mod tests {
             .expect("eval base");
 
         let cp = session
-            .foreplay_tx(TxAction::Checkpoint {
-                tag: "v1".into(),
-            })
+            .foreplay_tx(TxAction::Checkpoint { tag: "v1".into() })
             .expect("checkpoint");
         assert_eq!(cp.part_count, 1);
 

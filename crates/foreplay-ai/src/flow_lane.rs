@@ -223,7 +223,10 @@ impl SidewalkLane {
         };
 
         // Locate segment `i` such that arc_lengths[i] <= d <= arc_lengths[i + 1].
-        let mut seg_idx = self.arc_lengths.partition_point(|&s| s <= d).saturating_sub(1);
+        let mut seg_idx = self
+            .arc_lengths
+            .partition_point(|&s| s <= d)
+            .saturating_sub(1);
         if seg_idx >= segs {
             seg_idx = segs - 1;
         }

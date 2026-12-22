@@ -19,7 +19,11 @@ impl CausalChirplet {
     /// Fit a stock transient to a loaded contact. The render starts at `onset_s`.
     /// The contact's modal parameters and slip determine a bounded register and sweep.
     #[must_use]
-    pub fn from_contact(onset_s: f64, contact: CausalScrapeContact, sample_rate_hz: u32) -> Option<Self> {
+    pub fn from_contact(
+        onset_s: f64,
+        contact: CausalScrapeContact,
+        sample_rate_hz: u32,
+    ) -> Option<Self> {
         let material = contact.material;
         if !contact.is_excited()
             || sample_rate_hz < 8_000
@@ -36,8 +40,9 @@ impl CausalChirplet {
         let frequency_hz = (f64::from(material.reference_f0_hz)
             + f64::from(contact.slip_speed_mps.clamp(0.0, 18.0)) * 22.0)
             .clamp(50.0, 0.8 * max_frequency);
-        let half_sweep_hz = (frequency_hz * 0.3 * f64::from(1.0 - 0.8 * material.wetness.clamp(0.0, 1.0)))
-            .min(max_frequency - frequency_hz);
+        let half_sweep_hz =
+            (frequency_hz * 0.3 * f64::from(1.0 - 0.8 * material.wetness.clamp(0.0, 1.0)))
+                .min(max_frequency - frequency_hz);
         Some(Self {
             center_s: onset_s + 4.0 * sigma_s,
             sigma_s,
@@ -52,7 +57,8 @@ impl CausalChirplet {
     /// Block boundaries leave its envelope and phase state consistent.
     pub fn add_to_mono(self, first_frame: u64, buffer: &mut [f32]) {
         for (index, sample) in buffer.iter_mut().enumerate() {
-            let seconds = first_frame.saturating_add(index as u64) as f64 / f64::from(self.sample_rate_hz);
+            let seconds =
+                first_frame.saturating_add(index as u64) as f64 / f64::from(self.sample_rate_hz);
             let elapsed = seconds - self.center_s;
             let r = (elapsed / self.sigma_s).abs();
             if r >= 4.0 {
@@ -87,7 +93,11 @@ mod tests {
             crunch_grain_rate: 0.5,
             roughness: 0.1,
         };
-        let mut contact = CausalScrapeContact { material, slip_speed_mps: 2.5, gain: 0.75 };
+        let mut contact = CausalScrapeContact {
+            material,
+            slip_speed_mps: 2.5,
+            gain: 0.75,
+        };
         let rate = 48_000;
         let chirplet = CausalChirplet::from_contact(0.25, contact, rate).unwrap();
         let mut mix = vec![0.0; 16_000];

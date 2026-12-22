@@ -206,7 +206,9 @@ impl fmt::Display for ShardError {
             Self::UnknownEntity(id) => write!(f, "Entity {id} is not registered in shard router"),
             Self::DuplicateEntity(id) => write!(f, "Entity {id} is already registered"),
             Self::NonFiniteState => write!(f, "Rejected non-finite position or velocity (NaN/Inf)"),
-            Self::OutOfWorldBounds => write!(f, "Entity position falls outside all registered shards"),
+            Self::OutOfWorldBounds => {
+                write!(f, "Entity position falls outside all registered shards")
+            }
             Self::StaleAuthorityEpoch {
                 entity_id,
                 expected_epoch,
@@ -646,12 +648,27 @@ pub enum SnapshotError {
     UnsupportedSchemaVersion(u16),
     UnsupportedCompression(u8),
     InvalidReservedHeaderByte(u8),
-    ChecksumMismatch { expected: u64, computed: u64 },
-    PayloadLengthMismatch { expected: usize, actual: usize },
-    DecompressedSizeLimitExceeded { declared: usize, max: usize },
+    ChecksumMismatch {
+        expected: u64,
+        computed: u64,
+    },
+    PayloadLengthMismatch {
+        expected: usize,
+        actual: usize,
+    },
+    DecompressedSizeLimitExceeded {
+        declared: usize,
+        max: usize,
+    },
     CorruptedCompressedStream,
-    EntityCountLimitExceeded { count: usize, max: usize },
-    DiffCountLimitExceeded { count: usize, max: usize },
+    EntityCountLimitExceeded {
+        count: usize,
+        max: usize,
+    },
+    DiffCountLimitExceeded {
+        count: usize,
+        max: usize,
+    },
     NonFiniteFloat,
     TrailingBytes(usize),
     DeltaBaseTickMismatch {
@@ -696,7 +713,9 @@ impl fmt::Display for SnapshotError {
                 write!(f, "Sparse diff count {count} exceeds maximum {max}")
             }
             Self::NonFiniteFloat => write!(f, "Rejected non-finite float (NaN or Inf) in payload"),
-            Self::TrailingBytes(n) => write!(f, "Rejected {n} unexpected trailing bytes in payload"),
+            Self::TrailingBytes(n) => {
+                write!(f, "Rejected {n} unexpected trailing bytes in payload")
+            }
             Self::DeltaBaseTickMismatch {
                 client_tick,
                 delta_base_tick,
@@ -772,11 +791,8 @@ impl LivingWorldWireSnapshot {
             });
         }
 
-        let mut entity_map: BTreeMap<u64, LivingEntitySnapshot> = self
-            .entities
-            .drain(..)
-            .map(|e| (e.entity_id, e))
-            .collect();
+        let mut entity_map: BTreeMap<u64, LivingEntitySnapshot> =
+            self.entities.drain(..).map(|e| (e.entity_id, e)).collect();
         for ent in &delta.entities {
             entity_map.insert(ent.entity_id, ent.clone());
         }
@@ -1024,14 +1040,17 @@ impl LivingWorldWireSnapshot {
             let entity_id = r.read_u64()?;
             let owner_shard = ShardId(r.read_u32()?);
             let authority_epoch = r.read_u64()?;
-            let position = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
-            let velocity = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
-            let vitals_milli = [
-                r.read_i32()?,
-                r.read_i32()?,
-                r.read_i32()?,
-                r.read_i32()?,
+            let position = [
+                r.read_finite_f32()?,
+                r.read_finite_f32()?,
+                r.read_finite_f32()?,
             ];
+            let velocity = [
+                r.read_finite_f32()?,
+                r.read_finite_f32()?,
+                r.read_finite_f32()?,
+            ];
+            let vitals_milli = [r.read_i32()?, r.read_i32()?, r.read_i32()?, r.read_i32()?];
             let state_flags = r.read_u32()?;
             entities.push(LivingEntitySnapshot {
                 entity_id,
@@ -1277,8 +1296,16 @@ fn migrate_v1_body_to_v2(v1_body: &[u8]) -> Result<Vec<u8>, SnapshotError> {
     for _ in 0..entity_count {
         let entity_id = r.read_u64()?;
         let owner_shard = r.read_u32()?;
-        let pos = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
-        let vel = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
+        let pos = [
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+        ];
+        let vel = [
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+        ];
         let health_milli = r.read_i32()?;
 
         v2.extend_from_slice(&entity_id.to_le_bytes());
@@ -1337,14 +1364,17 @@ fn migrate_v2_body_to_v3(v2_body: &[u8]) -> Result<LivingWorldWireSnapshot, Snap
         let entity_id = r.read_u64()?;
         let owner_shard = ShardId(r.read_u32()?);
         let authority_epoch = r.read_u64()?;
-        let position = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
-        let velocity = [r.read_finite_f32()?, r.read_finite_f32()?, r.read_finite_f32()?];
-        let vitals_milli = [
-            r.read_i32()?,
-            r.read_i32()?,
-            r.read_i32()?,
-            r.read_i32()?,
+        let position = [
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
         ];
+        let velocity = [
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+            r.read_finite_f32()?,
+        ];
+        let vitals_milli = [r.read_i32()?, r.read_i32()?, r.read_i32()?, r.read_i32()?];
         entities.push(LivingEntitySnapshot {
             entity_id,
             owner_shard,
@@ -1932,8 +1962,8 @@ mod tests {
             delta_value: -50,
         }];
 
-        let v2_bytes = encode_save_payload_v2(200, 777, &v2_entities, &v2_diffs)
-            .expect("encode v2 save");
+        let v2_bytes =
+            encode_save_payload_v2(200, 777, &v2_entities, &v2_diffs).expect("encode v2 save");
         let (migrated, report) =
             migrate_save_payload_with_report(&v2_bytes).expect("migrate v2 -> v3");
 

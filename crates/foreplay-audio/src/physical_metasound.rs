@@ -20,11 +20,7 @@ const MAX_RAINDROP_VOICES: usize = 16;
 /// Sanitize a floating-point parameter, mapping `NaN`/`Inf` to `fallback`.
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
-    if val.is_finite() {
-        val
-    } else {
-        fallback
-    }
+    if val.is_finite() { val } else { fallback }
 }
 
 /// Deterministic XorShift64 PRNG returning values in `[-1.0, 1.0]` and `[0.0, 1.0)`.
@@ -132,64 +128,256 @@ impl SurfaceMaterialModalPreset {
     pub const fn modes(self) -> [ModalModeSpec; MODAL_MODE_COUNT] {
         match self {
             Self::TemperedSteel => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 240.0, amplitude: 0.42 },
-                ModalModeSpec { freq_ratio: 2.31, quality_factor: 210.0, amplitude: 0.34 },
-                ModalModeSpec { freq_ratio: 3.76, quality_factor: 185.0, amplitude: 0.28 },
-                ModalModeSpec { freq_ratio: 5.42, quality_factor: 160.0, amplitude: 0.22 },
-                ModalModeSpec { freq_ratio: 7.18, quality_factor: 140.0, amplitude: 0.17 },
-                ModalModeSpec { freq_ratio: 9.04, quality_factor: 115.0, amplitude: 0.13 },
-                ModalModeSpec { freq_ratio: 11.20, quality_factor: 95.0, amplitude: 0.10 },
-                ModalModeSpec { freq_ratio: 13.80, quality_factor: 80.0, amplitude: 0.08 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 240.0,
+                    amplitude: 0.42,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.31,
+                    quality_factor: 210.0,
+                    amplitude: 0.34,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.76,
+                    quality_factor: 185.0,
+                    amplitude: 0.28,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.42,
+                    quality_factor: 160.0,
+                    amplitude: 0.22,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.18,
+                    quality_factor: 140.0,
+                    amplitude: 0.17,
+                },
+                ModalModeSpec {
+                    freq_ratio: 9.04,
+                    quality_factor: 115.0,
+                    amplitude: 0.13,
+                },
+                ModalModeSpec {
+                    freq_ratio: 11.20,
+                    quality_factor: 95.0,
+                    amplitude: 0.10,
+                },
+                ModalModeSpec {
+                    freq_ratio: 13.80,
+                    quality_factor: 80.0,
+                    amplitude: 0.08,
+                },
             ],
             Self::HollowWood => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 26.0, amplitude: 0.48 },
-                ModalModeSpec { freq_ratio: 1.58, quality_factor: 22.0, amplitude: 0.38 },
-                ModalModeSpec { freq_ratio: 2.41, quality_factor: 19.0, amplitude: 0.26 },
-                ModalModeSpec { freq_ratio: 3.12, quality_factor: 16.0, amplitude: 0.18 },
-                ModalModeSpec { freq_ratio: 4.25, quality_factor: 13.0, amplitude: 0.12 },
-                ModalModeSpec { freq_ratio: 5.60, quality_factor: 11.0, amplitude: 0.08 },
-                ModalModeSpec { freq_ratio: 7.10, quality_factor: 9.0, amplitude: 0.05 },
-                ModalModeSpec { freq_ratio: 8.90, quality_factor: 7.5, amplitude: 0.03 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 26.0,
+                    amplitude: 0.48,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.58,
+                    quality_factor: 22.0,
+                    amplitude: 0.38,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.41,
+                    quality_factor: 19.0,
+                    amplitude: 0.26,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.12,
+                    quality_factor: 16.0,
+                    amplitude: 0.18,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.25,
+                    quality_factor: 13.0,
+                    amplitude: 0.12,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.60,
+                    quality_factor: 11.0,
+                    amplitude: 0.08,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.10,
+                    quality_factor: 9.0,
+                    amplitude: 0.05,
+                },
+                ModalModeSpec {
+                    freq_ratio: 8.90,
+                    quality_factor: 7.5,
+                    amplitude: 0.03,
+                },
             ],
             Self::ShatteredGlass => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 140.0, amplitude: 0.36 },
-                ModalModeSpec { freq_ratio: 1.47, quality_factor: 130.0, amplitude: 0.33 },
-                ModalModeSpec { freq_ratio: 2.13, quality_factor: 115.0, amplitude: 0.28 },
-                ModalModeSpec { freq_ratio: 2.89, quality_factor: 100.0, amplitude: 0.24 },
-                ModalModeSpec { freq_ratio: 3.64, quality_factor: 90.0, amplitude: 0.19 },
-                ModalModeSpec { freq_ratio: 4.41, quality_factor: 80.0, amplitude: 0.15 },
-                ModalModeSpec { freq_ratio: 5.33, quality_factor: 70.0, amplitude: 0.12 },
-                ModalModeSpec { freq_ratio: 6.27, quality_factor: 60.0, amplitude: 0.09 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 140.0,
+                    amplitude: 0.36,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.47,
+                    quality_factor: 130.0,
+                    amplitude: 0.33,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.13,
+                    quality_factor: 115.0,
+                    amplitude: 0.28,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.89,
+                    quality_factor: 100.0,
+                    amplitude: 0.24,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.64,
+                    quality_factor: 90.0,
+                    amplitude: 0.19,
+                },
+                ModalModeSpec {
+                    freq_ratio: 4.41,
+                    quality_factor: 80.0,
+                    amplitude: 0.15,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.33,
+                    quality_factor: 70.0,
+                    amplitude: 0.12,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.27,
+                    quality_factor: 60.0,
+                    amplitude: 0.09,
+                },
             ],
             Self::WetConcrete => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 8.5, amplitude: 0.52 },
-                ModalModeSpec { freq_ratio: 1.41, quality_factor: 7.5, amplitude: 0.34 },
-                ModalModeSpec { freq_ratio: 1.93, quality_factor: 6.8, amplitude: 0.22 },
-                ModalModeSpec { freq_ratio: 2.75, quality_factor: 6.0, amplitude: 0.15 },
-                ModalModeSpec { freq_ratio: 3.88, quality_factor: 5.5, amplitude: 0.10 },
-                ModalModeSpec { freq_ratio: 5.10, quality_factor: 5.0, amplitude: 0.07 },
-                ModalModeSpec { freq_ratio: 6.95, quality_factor: 4.5, amplitude: 0.05 },
-                ModalModeSpec { freq_ratio: 9.20, quality_factor: 4.0, amplitude: 0.03 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 8.5,
+                    amplitude: 0.52,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.41,
+                    quality_factor: 7.5,
+                    amplitude: 0.34,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.93,
+                    quality_factor: 6.8,
+                    amplitude: 0.22,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.75,
+                    quality_factor: 6.0,
+                    amplitude: 0.15,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.88,
+                    quality_factor: 5.5,
+                    amplitude: 0.10,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.10,
+                    quality_factor: 5.0,
+                    amplitude: 0.07,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.95,
+                    quality_factor: 4.5,
+                    amplitude: 0.05,
+                },
+                ModalModeSpec {
+                    freq_ratio: 9.20,
+                    quality_factor: 4.0,
+                    amplitude: 0.03,
+                },
             ],
             Self::CeramicTile => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 115.0, amplitude: 0.40 },
-                ModalModeSpec { freq_ratio: 1.88, quality_factor: 100.0, amplitude: 0.32 },
-                ModalModeSpec { freq_ratio: 2.67, quality_factor: 88.0, amplitude: 0.24 },
-                ModalModeSpec { freq_ratio: 3.81, quality_factor: 75.0, amplitude: 0.18 },
-                ModalModeSpec { freq_ratio: 5.05, quality_factor: 65.0, amplitude: 0.14 },
-                ModalModeSpec { freq_ratio: 6.42, quality_factor: 55.0, amplitude: 0.10 },
-                ModalModeSpec { freq_ratio: 7.90, quality_factor: 48.0, amplitude: 0.07 },
-                ModalModeSpec { freq_ratio: 9.60, quality_factor: 42.0, amplitude: 0.05 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 115.0,
+                    amplitude: 0.40,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.88,
+                    quality_factor: 100.0,
+                    amplitude: 0.32,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.67,
+                    quality_factor: 88.0,
+                    amplitude: 0.24,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.81,
+                    quality_factor: 75.0,
+                    amplitude: 0.18,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.05,
+                    quality_factor: 65.0,
+                    amplitude: 0.14,
+                },
+                ModalModeSpec {
+                    freq_ratio: 6.42,
+                    quality_factor: 55.0,
+                    amplitude: 0.10,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.90,
+                    quality_factor: 48.0,
+                    amplitude: 0.07,
+                },
+                ModalModeSpec {
+                    freq_ratio: 9.60,
+                    quality_factor: 42.0,
+                    amplitude: 0.05,
+                },
             ],
             Self::CarbonFiberBoard => [
-                ModalModeSpec { freq_ratio: 1.00, quality_factor: 64.0, amplitude: 0.42 },
-                ModalModeSpec { freq_ratio: 1.72, quality_factor: 56.0, amplitude: 0.34 },
-                ModalModeSpec { freq_ratio: 2.59, quality_factor: 48.0, amplitude: 0.25 },
-                ModalModeSpec { freq_ratio: 3.94, quality_factor: 42.0, amplitude: 0.19 },
-                ModalModeSpec { freq_ratio: 5.48, quality_factor: 36.0, amplitude: 0.14 },
-                ModalModeSpec { freq_ratio: 7.15, quality_factor: 30.0, amplitude: 0.10 },
-                ModalModeSpec { freq_ratio: 8.92, quality_factor: 25.0, amplitude: 0.07 },
-                ModalModeSpec { freq_ratio: 10.80, quality_factor: 22.0, amplitude: 0.05 },
+                ModalModeSpec {
+                    freq_ratio: 1.00,
+                    quality_factor: 64.0,
+                    amplitude: 0.42,
+                },
+                ModalModeSpec {
+                    freq_ratio: 1.72,
+                    quality_factor: 56.0,
+                    amplitude: 0.34,
+                },
+                ModalModeSpec {
+                    freq_ratio: 2.59,
+                    quality_factor: 48.0,
+                    amplitude: 0.25,
+                },
+                ModalModeSpec {
+                    freq_ratio: 3.94,
+                    quality_factor: 42.0,
+                    amplitude: 0.19,
+                },
+                ModalModeSpec {
+                    freq_ratio: 5.48,
+                    quality_factor: 36.0,
+                    amplitude: 0.14,
+                },
+                ModalModeSpec {
+                    freq_ratio: 7.15,
+                    quality_factor: 30.0,
+                    amplitude: 0.10,
+                },
+                ModalModeSpec {
+                    freq_ratio: 8.92,
+                    quality_factor: 25.0,
+                    amplitude: 0.07,
+                },
+                ModalModeSpec {
+                    freq_ratio: 10.80,
+                    quality_factor: 22.0,
+                    amplitude: 0.05,
+                },
             ],
         }
     }
@@ -314,11 +502,9 @@ impl ModalResonatorBank {
         self.reconfigure_modes(vel);
 
         // Hardness + velocity govern contact pulse width (0.12 ms sharp steel .. 3.2 ms soft thud).
-        let eff_hardness =
-            (self.preset.hardness() * (0.35 + 0.65 * vel)).clamp(0.08, 1.0);
+        let eff_hardness = (self.preset.hardness() * (0.35 + 0.65 * vel)).clamp(0.08, 1.0);
         let pulse_ms = 3.2 - 3.08 * eff_hardness;
-        let pulse_samples =
-            ((pulse_ms * 0.001 * self.sample_rate).round() as usize).clamp(3, 256);
+        let pulse_samples = ((pulse_ms * 0.001 * self.sample_rate).round() as usize).clamp(3, 256);
 
         self.transient_total_samples = pulse_samples;
         self.transient_samples_remaining = pulse_samples;
@@ -340,7 +526,9 @@ impl ModalResonatorBank {
             // Higher-order modes receive noticeably brighter excitation on harder strikes.
             let mode_brightness = (0.18 + 0.82 * vel).powf(0.32 * (i as f64));
             let freq = base_hz * f64::from(spec.freq_ratio);
-            let q = (f64::from(spec.quality_factor) * (0.75 + 0.25 * f64::from(self.size_scale).sqrt())).max(1.5);
+            let q = (f64::from(spec.quality_factor)
+                * (0.75 + 0.25 * f64::from(self.size_scale).sqrt()))
+            .max(1.5);
             let amp = f64::from(spec.amplitude) * mode_brightness;
             self.modes[i].configure(freq, q, amp, sr);
         }
@@ -373,8 +561,7 @@ impl ModalResonatorBank {
 
         let f0 = f64::from(sanitize_f32(base_hz, 165.0).clamp(25.0, self.sample_rate * 0.40));
         let freq_scale = f64::from(0.75 + 0.55 * comp) * f64::from(1.0 + 0.35 * frost);
-        let q_scale =
-            f64::from((1.0 + 0.30 * frost) / (1.0 + 3.2 * liq + 0.45 * wet + 0.12 * qd));
+        let q_scale = f64::from((1.0 + 0.30 * frost) / (1.0 + 3.2 * liq + 0.45 * wet + 0.12 * qd));
 
         for (i, spec) in specs.iter().enumerate() {
             let mode_brightness = (0.20 + 0.80 * f64::from(bright)).powf(0.32 * (i as f64));
@@ -419,8 +606,7 @@ impl ModalResonatorBank {
         let hard = sanitize_f32(hardness, 0.5).clamp(0.05, 1.0);
         let eff_hardness = (hard * (1.0 - 0.55 * liq) * (0.35 + 0.65 * vel)).clamp(0.08, 1.0);
         let pulse_ms = 3.2 - 3.08 * eff_hardness;
-        let pulse_samples =
-            ((pulse_ms * 0.001 * self.sample_rate).round() as usize).clamp(3, 256);
+        let pulse_samples = ((pulse_ms * 0.001 * self.sample_rate).round() as usize).clamp(3, 256);
 
         self.transient_total_samples = pulse_samples;
         self.transient_samples_remaining = pulse_samples;
@@ -1139,7 +1325,10 @@ pub enum BlockExecutionStep<'a, T> {
     /// Render contiguous audio frames `[start..end)` with no intervening triggers.
     RenderSlice { start: usize, end: usize },
     /// Fire scheduled trigger `payload` at exact sub-buffer frame index `sample_offset`.
-    Trigger { sample_offset: usize, payload: &'a T },
+    Trigger {
+        sample_offset: usize,
+        payload: &'a T,
+    },
 }
 
 /// Sample-accurate sub-buffer trigger scheduler mirroring UE 5.9 `Metasound::FTrigger`.
@@ -1186,7 +1375,8 @@ impl<T> MetaSoundTriggerScheduler<T> {
             payload,
         };
         let insert_idx = self.triggers.partition_point(|existing| {
-            (existing.samples_until_trigger, existing.sequence) <= (item.samples_until_trigger, item.sequence)
+            (existing.samples_until_trigger, existing.sequence)
+                <= (item.samples_until_trigger, item.sequence)
         });
         self.triggers.insert(insert_idx, item);
     }
@@ -1312,7 +1502,10 @@ mod tests {
 
             let mut max_abs = 0.0_f32;
             for &s in &block {
-                assert!(s.is_finite(), "preset {preset:?} produced non-finite sample");
+                assert!(
+                    s.is_finite(),
+                    "preset {preset:?} produced non-finite sample"
+                );
                 assert!(
                     (-1.0..=1.0).contains(&s),
                     "preset {preset:?} exceeded [-1, 1]: {s}"
@@ -1341,13 +1534,19 @@ mod tests {
             tail_peak < 1e-3,
             "wood resonator tail failed to decay: {tail_peak}"
         );
-        assert!(bank.is_silent(1e-5), "resonator energy still elevated: {}", bank.energy());
+        assert!(
+            bank.is_silent(1e-5),
+            "resonator energy still elevated: {}",
+            bank.energy()
+        );
     }
 
     #[test]
     fn modal_size_scaling_shifts_pitch_down_for_larger_objects() {
-        let mut small = ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::TemperedSteel);
-        let mut large = ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::TemperedSteel);
+        let mut small =
+            ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::TemperedSteel);
+        let mut large =
+            ModalResonatorBank::new(48_000.0, SurfaceMaterialModalPreset::TemperedSteel);
         small.trigger_impact(0.85, 0.5);
         large.trigger_impact(0.85, 2.0);
 
@@ -1356,8 +1555,14 @@ mod tests {
         small.process_block(&mut buf_small);
         large.process_block(&mut buf_large);
 
-        let zc_small = buf_small.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
-        let zc_large = buf_large.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+        let zc_small = buf_small
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count();
+        let zc_large = buf_large
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count();
         assert!(
             zc_small > zc_large * 2,
             "smaller steel object should ring higher than larger object (zc_small={zc_small}, zc_large={zc_large})"
@@ -1381,9 +1586,15 @@ mod tests {
         assert!(rms_hard > rms_soft * 3.0);
 
         // High-frequency derivative energy ratio increases on hard hits.
-        let hf_soft: f32 = buf_soft.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>()
+        let hf_soft: f32 = buf_soft
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .sum::<f32>()
             / buf_soft.iter().map(|s| s.abs()).sum::<f32>().max(1e-6);
-        let hf_hard: f32 = buf_hard.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>()
+        let hf_hard: f32 = buf_hard
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .sum::<f32>()
             / buf_hard.iter().map(|s| s.abs()).sum::<f32>().max(1e-6);
         assert!(
             hf_hard > hf_soft,
@@ -1503,7 +1714,10 @@ mod tests {
             assert!(s.is_finite() && (-1.0..=1.0).contains(&s));
             peak = peak.max(s.abs());
         }
-        assert!(peak > 0.05, "atmosphere foley produced insufficient energy: {peak}");
+        assert!(
+            peak > 0.05,
+            "atmosphere foley produced insufficient energy: {peak}"
+        );
     }
 
     #[test]
@@ -1557,7 +1771,10 @@ mod tests {
         let mut filter_occ = AcousticOcclusionFilter::new(sr);
 
         filter_open.process_block(&AcousticOcclusionState::unobstructed(), &mut signal_open);
-        filter_occ.process_block(&AcousticOcclusionState::behind_wall(0.4, 1.2), &mut signal_occluded);
+        filter_occ.process_block(
+            &AcousticOcclusionState::behind_wall(0.4, 1.2),
+            &mut signal_occluded,
+        );
 
         let rms = |buf: &[f32]| -> f32 {
             (buf[512..].iter().map(|s| s * s).sum::<f32>() / (buf.len() - 512) as f32).sqrt()

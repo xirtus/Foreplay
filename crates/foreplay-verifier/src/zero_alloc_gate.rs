@@ -245,8 +245,8 @@ impl HotPathBudgetGate {
             1_000_000.0
         };
 
-        let bridge_syscalls = engine.bridge().ring().syscalls_invoked
-            + engine.bridge().transport().total_syscalls();
+        let bridge_syscalls =
+            engine.bridge().ring().syscalls_invoked + engine.bridge().transport().total_syscalls();
         let specializer_hitches = engine.specializer().pso_hitches;
 
         let passed = all_frames_ok
@@ -385,12 +385,8 @@ impl HotPathBudgetGate {
 
         let diverged_before_rollback = predicted_hash != server_hash;
 
-        match client.rollback_and_resimulate(
-            firefight_bubble,
-            base_tick,
-            &authoritative_window,
-            DT,
-        ) {
+        match client.rollback_and_resimulate(firefight_bubble, base_tick, &authoritative_window, DT)
+        {
             Ok(receipt) => {
                 let bg_intact = bg_hashes_before
                     .iter()
@@ -456,7 +452,11 @@ mod tests {
     fn gate_survival_1000hz_zero_syscall_18b_passes() {
         let gate = HotPathBudgetGate::new();
         let report = gate.verify_survival_1000hz_gate(1000, 100, 10);
-        assert!(report.passed, "survival 1000Hz gate failed: {}", report.notes);
+        assert!(
+            report.passed,
+            "survival 1000Hz gate failed: {}",
+            report.notes
+        );
         assert_eq!(report.syscalls_invoked, 0);
         assert_eq!(report.bytes_per_frame, COMPACT_FRAME_V2_BYTES);
         assert!(report.avg_step_us < gate.max_tick_budget_us);
@@ -466,7 +466,11 @@ mod tests {
     fn gate_1000fps_pipeline_zero_syscall_zero_hitch_passes() {
         let gate = HotPathBudgetGate::new();
         let report = gate.verify_1000fps_pipeline_gate(4096, 250);
-        assert!(report.passed, "1000 FPS pipeline gate failed: {}", report.notes);
+        assert!(
+            report.passed,
+            "1000 FPS pipeline gate failed: {}",
+            report.notes
+        );
         assert_eq!(report.syscalls_invoked, 0);
         assert_eq!(report.pso_hitches, 0);
         assert!(report.projected_fps > 1_000.0);

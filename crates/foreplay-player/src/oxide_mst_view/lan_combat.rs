@@ -163,10 +163,17 @@ impl Combatant {
         })
     }
 
-    fn sync_inventory_weapon(&mut self, id: PlayerId, kind: OxideWeaponKind, survival: &SurvivalHost) {
+    fn sync_inventory_weapon(
+        &mut self,
+        id: PlayerId,
+        kind: OxideWeaponKind,
+        survival: &SurvivalHost,
+    ) {
         let ammo = kind.ammo_kind();
-        self.arsenal.set_reserve(ammo, survival.combat_ammo(id, ammo));
-        self.arsenal.set_mag(kind, survival.combat_magazine(id, kind));
+        self.arsenal
+            .set_reserve(ammo, survival.combat_ammo(id, ammo));
+        self.arsenal
+            .set_mag(kind, survival.combat_magazine(id, kind));
     }
 }
 
@@ -244,7 +251,9 @@ impl CombatHost {
                     player.weapon = None;
                     return Err("This weapon is not in your inventory".to_owned());
                 }
-                if hunting_blade && (weapon.is_some() || !survival.combat_has_item(id, HUNTING_BLADE_ROW)) {
+                if hunting_blade
+                    && (weapon.is_some() || !survival.combat_has_item(id, HUNTING_BLADE_ROW))
+                {
                     player.release_controls();
                     player.arsenal.cancel_reload();
                     player.weapon = None;
@@ -490,9 +499,12 @@ impl CombatHost {
                 } else {
                     muzzle
                 };
-                let shot = player.arsenal.step_with_inventory(dt, input, origin, aim, |ammo, amount| {
-                    survival.take_combat_ammo(id, ammo, amount)
-                });
+                let shot =
+                    player
+                        .arsenal
+                        .step_with_inventory(dt, input, origin, aim, |ammo, amount| {
+                            survival.take_combat_ammo(id, ammo, amount)
+                        });
                 if let Some(kind) = player.weapon {
                     let rounds = player.arsenal.mag(kind);
                     if survival.combat_magazine(id, kind) != rounds {
@@ -738,17 +750,23 @@ impl CombatHost {
     }
 
     pub(super) fn held_hunting_blade(&self, id: PlayerId) -> bool {
-        self.players.get(&id).is_some_and(|player| !player.defeated && player.hunting_blade)
+        self.players
+            .get(&id)
+            .is_some_and(|player| !player.defeated && player.hunting_blade)
     }
 
     pub(super) fn checkpoint(&self) -> CombatCheckpoint {
         CombatCheckpoint {
-            creatures: self.creatures.iter().map(|creature| CreatureCheckpoint {
-                id: creature.id,
-                pos: creature.pos,
-                yaw: creature.yaw,
-                hp: creature.hp,
-            }).collect(),
+            creatures: self
+                .creatures
+                .iter()
+                .map(|creature| CreatureCheckpoint {
+                    id: creature.id,
+                    pos: creature.pos,
+                    yaw: creature.yaw,
+                    hp: creature.hp,
+                })
+                .collect(),
         }
     }
 
@@ -757,7 +775,11 @@ impl CombatHost {
             if !saved.pos.is_finite() || !saved.yaw.is_finite() || !saved.hp.is_finite() {
                 continue;
             }
-            if let Some(creature) = self.creatures.iter_mut().find(|creature| creature.id == saved.id) {
+            if let Some(creature) = self
+                .creatures
+                .iter_mut()
+                .find(|creature| creature.id == saved.id)
+            {
                 creature.pos = saved.pos;
                 creature.yaw = saved.yaw;
                 creature.hp = saved.hp.clamp(0.0, creature.max_hp);
@@ -1278,9 +1300,13 @@ mod tests {
         assert_eq!(survival.combat_ammo(ranger, ammo), starting_reserve - 2);
         assert!(!reloaded.reloading);
 
-        assert_eq!(survival.take_combat_ammo(ranger, ammo, u32::MAX), starting_reserve - 2);
+        assert_eq!(
+            survival.take_combat_ammo(ranger, ammo, u32::MAX),
+            starting_reserve - 2
+        );
         survival.set_combat_magazine(ranger, OxideWeaponKind::Pistol, 0);
-        host.act(ranger, trigger(true), &mut survival, &collider).unwrap();
+        host.act(ranger, trigger(true), &mut survival, &collider)
+            .unwrap();
         host.act(ranger, reload, &mut survival, &collider).unwrap();
         for _ in 0..reload_steps {
             host.step(COMBAT_STEP_S, &players, &mut survival, &collider);
@@ -1307,13 +1333,27 @@ mod tests {
             aim_yaw: 0.0,
             aim_pitch: 0.0,
         };
-        for missing in [OxideWeaponKind::Rifle, OxideWeaponKind::Shotgun, OxideWeaponKind::Bow] {
-            assert!(host.act(id, select(Some(missing), false), &mut survival, &collider).is_err());
+        for missing in [
+            OxideWeaponKind::Rifle,
+            OxideWeaponKind::Shotgun,
+            OxideWeaponKind::Bow,
+        ] {
+            assert!(
+                host.act(id, select(Some(missing), false), &mut survival, &collider)
+                    .is_err()
+            );
             assert!(host.snapshot(id).weapon.is_none());
         }
-        host.act(id, select(None, true), &mut survival, &collider).unwrap();
+        host.act(id, select(None, true), &mut survival, &collider)
+            .unwrap();
         assert!(host.held_hunting_blade(id));
-        host.act(id, select(Some(OxideWeaponKind::Pistol), false), &mut survival, &collider).unwrap();
+        host.act(
+            id,
+            select(Some(OxideWeaponKind::Pistol), false),
+            &mut survival,
+            &collider,
+        )
+        .unwrap();
         assert!(!host.held_hunting_blade(id));
         assert_eq!(host.weapon_kind(id), Some(OxideWeaponKind::Pistol));
     }
@@ -1332,10 +1372,20 @@ mod tests {
         let id = survival.connect("Forester").unwrap();
         restored.hit_creature(Some(id), giant, Vec3::X, 100.0, false, &mut survival);
         let snapshot = restored.snapshot(id);
-        let enemy = snapshot.creatures.iter().find(|creature| creature.id == giant).unwrap();
+        let enemy = snapshot
+            .creatures
+            .iter()
+            .find(|creature| creature.id == giant)
+            .unwrap();
         assert_eq!((enemy.hp, enemy.pos), (0.0, Vec3::X));
         assert_eq!(enemy.death_time, 30.0);
         assert!(snapshot.effects.is_empty());
-        assert!(!survival.snapshot(id).unwrap().inventory.contains_key("Hide"));
+        assert!(
+            !survival
+                .snapshot(id)
+                .unwrap()
+                .inventory
+                .contains_key("Hide")
+        );
     }
 }

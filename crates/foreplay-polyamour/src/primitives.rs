@@ -141,7 +141,11 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let next_s = (s + 1) % segs;
         let v1 = 1 + s;
         let v2 = 1 + next_s;
-        let uvs = vec![[0.5, 1.0], [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32], [next_s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32]];
+        let uvs = vec![
+            [0.5, 1.0],
+            [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
+            [next_s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
+        ];
         mesh.add_face(vec![north_idx, v1, v2], uvs, true, 0);
     }
 
@@ -176,7 +180,11 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let next_s = (s + 1) % segs;
         let v1 = last_ring + next_s;
         let v2 = last_ring + s;
-        let uvs = vec![[0.5, 0.0], [next_s as f32 / segs as f32, 1.0 / num_rings as f32], [s as f32 / segs as f32, 1.0 / num_rings as f32]];
+        let uvs = vec![
+            [0.5, 0.0],
+            [next_s as f32 / segs as f32, 1.0 / num_rings as f32],
+            [s as f32 / segs as f32, 1.0 / num_rings as f32],
+        ];
         mesh.add_face(vec![south_idx, v1, v2], uvs, true, 0);
     }
 

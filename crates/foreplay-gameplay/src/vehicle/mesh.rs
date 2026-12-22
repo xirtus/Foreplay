@@ -29,7 +29,10 @@ impl PartMesh {
     }
     #[must_use]
     pub fn is_finite(&self) -> bool {
-        self.positions.iter().chain(self.normals.iter()).all(|p| p.iter().all(|v| v.is_finite()))
+        self.positions
+            .iter()
+            .chain(self.normals.iter())
+            .all(|p| p.iter().all(|v| v.is_finite()))
     }
     /// Local-space bounds (min, max).
     #[must_use]
@@ -111,7 +114,13 @@ impl Mb {
         self.i.extend_from_slice(&[ia, ib, ic]);
     }
     /// Grid of rows x cols shared vertices (rows along `s`, cols along `t`).
-    fn grid(&mut self, rows: usize, cols: usize, closed_cols: bool, f: impl Fn(usize, usize) -> Vec3) {
+    fn grid(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        closed_cols: bool,
+        f: impl Fn(usize, usize) -> Vec3,
+    ) {
         let base = self.p.len() as u32;
         for r in 0..rows {
             for c in 0..cols {
@@ -151,7 +160,12 @@ impl Mb {
         }
     }
     /// Flat-shaded finish (duplicate per triangle), normals pointing away from `inside(p)`.
-    fn finish(self, deform: &dyn Fn(Vec3) -> Vec3, inside: &dyn Fn(Vec3) -> Vec3, smooth: bool) -> PartMesh {
+    fn finish(
+        self,
+        deform: &dyn Fn(Vec3) -> Vec3,
+        inside: &dyn Fn(Vec3) -> Vec3,
+        smooth: bool,
+    ) -> PartMesh {
         let pos: Vec<Vec3> = self.p.iter().map(|&p| deform(p)).collect();
         if smooth {
             let mut nrm = vec![Vec3::ZERO; pos.len()];
@@ -168,7 +182,10 @@ impl Mb {
             }
             PartMesh {
                 positions: pos.iter().map(|p| p.to_array()).collect(),
-                normals: nrm.iter().map(|n| n.normalize_or(Vec3::Y).to_array()).collect(),
+                normals: nrm
+                    .iter()
+                    .map(|n| n.normalize_or(Vec3::Y).to_array())
+                    .collect(),
                 indices: self.i,
             }
         } else {
@@ -202,7 +219,12 @@ struct Profile {
 
 impl Profile {
     fn new(spec: &VehicleSpec) -> Self {
-        Self { hx: spec.half_extents[0], hy: spec.half_extents[1], hz: spec.half_extents[2], cab: spec.cabin_height_m }
+        Self {
+            hx: spec.half_extents[0],
+            hy: spec.half_extents[1],
+            hz: spec.half_extents[2],
+            cab: spec.cabin_height_m,
+        }
     }
     fn width(&self, s: f32) -> f32 {
         let e = ((s.abs() - 0.72) / 0.28).max(0.0);
@@ -229,7 +251,12 @@ impl Profile {
     }
     /// Cabin corners: (z rear base, z front base, z rear roof, z front roof).
     fn cabin_z(&self) -> (f32, f32, f32, f32) {
-        (-0.52 * self.hz, 0.3 * self.hz, -0.36 * self.hz, -0.02 * self.hz)
+        (
+            -0.52 * self.hz,
+            0.3 * self.hz,
+            -0.36 * self.hz,
+            -0.02 * self.hz,
+        )
     }
     fn roof_y(&self) -> f32 {
         self.hy * 0.9 + self.cab
@@ -242,7 +269,12 @@ pub fn wheel_hubs(spec: &VehicleSpec) -> [Vec3; 4] {
     let y = -spec.half_extents[1] * 0.55;
     let (x, z) = (spec.track_half_x, spec.wheelbase_half_z);
     // FL (left = +x), FR, RL, RR
-    [Vec3::new(x, y, z), Vec3::new(-x, y, z), Vec3::new(x, y, -z), Vec3::new(-x, y, -z)]
+    [
+        Vec3::new(x, y, z),
+        Vec3::new(-x, y, z),
+        Vec3::new(x, y, -z),
+        Vec3::new(-x, y, -z),
+    ]
 }
 
 /// Centre (car-local) and half extents of a detachable part, for debris.
@@ -251,21 +283,50 @@ pub fn part_box(p: PartKind, spec: &VehicleSpec) -> (Vec3, Vec3) {
     let pr = Profile::new(spec);
     let (hx, hy, hz) = (pr.hx, pr.hy, pr.hz);
     let hubs = wheel_hubs(spec);
-    let wh = Vec3::new(spec.wheel_width_m * 0.5, spec.wheel_radius_m, spec.wheel_radius_m);
+    let wh = Vec3::new(
+        spec.wheel_width_m * 0.5,
+        spec.wheel_radius_m,
+        spec.wheel_radius_m,
+    );
     match p {
-        PartKind::Hood => (Vec3::new(0.0, pr.top(0.62) + 0.02, hz * 0.62), Vec3::new(hx * 0.8, 0.05, hz * 0.3)),
-        PartKind::Trunk => (Vec3::new(0.0, pr.top(-0.72) + 0.02, -hz * 0.72), Vec3::new(hx * 0.78, 0.05, hz * 0.2)),
-        PartKind::DoorLeft => (Vec3::new(hx + 0.02, hy * 0.05, 0.0), Vec3::new(0.05, hy * 0.75, hz * 0.32)),
-        PartKind::DoorRight => (Vec3::new(-hx - 0.02, hy * 0.05, 0.0), Vec3::new(0.05, hy * 0.75, hz * 0.32)),
-        PartKind::BumperFront => (Vec3::new(0.0, -hy * 0.45, hz + 0.06), Vec3::new(hx * 0.95, hy * 0.28, 0.1)),
-        PartKind::BumperRear => (Vec3::new(0.0, -hy * 0.45, -hz - 0.06), Vec3::new(hx * 0.95, hy * 0.28, 0.1)),
+        PartKind::Hood => (
+            Vec3::new(0.0, pr.top(0.62) + 0.02, hz * 0.62),
+            Vec3::new(hx * 0.8, 0.05, hz * 0.3),
+        ),
+        PartKind::Trunk => (
+            Vec3::new(0.0, pr.top(-0.72) + 0.02, -hz * 0.72),
+            Vec3::new(hx * 0.78, 0.05, hz * 0.2),
+        ),
+        PartKind::DoorLeft => (
+            Vec3::new(hx + 0.02, hy * 0.05, 0.0),
+            Vec3::new(0.05, hy * 0.75, hz * 0.32),
+        ),
+        PartKind::DoorRight => (
+            Vec3::new(-hx - 0.02, hy * 0.05, 0.0),
+            Vec3::new(0.05, hy * 0.75, hz * 0.32),
+        ),
+        PartKind::BumperFront => (
+            Vec3::new(0.0, -hy * 0.45, hz + 0.06),
+            Vec3::new(hx * 0.95, hy * 0.28, 0.1),
+        ),
+        PartKind::BumperRear => (
+            Vec3::new(0.0, -hy * 0.45, -hz - 0.06),
+            Vec3::new(hx * 0.95, hy * 0.28, 0.1),
+        ),
         PartKind::WheelFL => (hubs[0], wh),
         PartKind::WheelFR => (hubs[1], wh),
         PartKind::WheelRL => (hubs[2], wh),
         PartKind::WheelRR => (hubs[3], wh),
         PartKind::SideMirrorLeft | PartKind::SideMirrorRight => {
-            let side = if p == PartKind::SideMirrorLeft { 1.0 } else { -1.0 };
-            (Vec3::new(side * (hx + 0.14), hy * 0.62, hz * 0.30), Vec3::new(0.11, 0.065, 0.08))
+            let side = if p == PartKind::SideMirrorLeft {
+                1.0
+            } else {
+                -1.0
+            };
+            (
+                Vec3::new(side * (hx + 0.14), hy * 0.62, hz * 0.30),
+                Vec3::new(0.11, 0.065, 0.08),
+            )
         }
         PartKind::HubcapFL | PartKind::HubcapFR | PartKind::HubcapRL | PartKind::HubcapRR => {
             let mut center = hubs[p.hubcap_corner().expect("hubcap part")];
@@ -277,7 +338,10 @@ pub fn part_box(p: PartKind, spec: &VehicleSpec) -> (Vec3, Vec3) {
 
 /// All car-local part meshes for the current damage state.
 #[must_use]
-pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMaterial, [f32; 4], Arc<PartMesh>)> {
+pub fn build_parts(
+    spec: &VehicleSpec,
+    dmg: &Damage,
+) -> Vec<(PartId, RenderMaterial, [f32; 4], Arc<PartMesh>)> {
     let pr = Profile::new(spec);
     let deform = |p: Vec3| dmg.deform(p, spec);
     let axis = move |p: Vec3| Vec3::new(0.0, 0.0, p.z.clamp(-pr.hz * 0.6, pr.hz * 0.6));
@@ -287,7 +351,9 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
 
     // ---- lower body shell (lofted)
     {
-        let stations = [-1.0f32, -0.985, -0.93, -0.8, -0.55, -0.25, 0.05, 0.35, 0.62, 0.84, 0.95, 0.99, 1.0];
+        let stations = [
+            -1.0f32, -0.985, -0.93, -0.8, -0.55, -0.25, 0.05, 0.35, 0.62, 0.84, 0.95, 0.99, 1.0,
+        ];
         let mut mb = Mb::default();
         let ring = |s: f32| -> Vec<Vec2> {
             let end = ((s.abs() - 0.96) / 0.04).clamp(0.0, 1.0);
@@ -321,10 +387,19 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
             for i in 0..n {
                 let a = rings[k][i];
                 let b = rings[k][(i + 1) % n];
-                mb.tri(c, Vec3::new(a.x, a.y, pr.z(s)), Vec3::new(b.x, b.y, pr.z(s)));
+                mb.tri(
+                    c,
+                    Vec3::new(a.x, a.y, pr.z(s)),
+                    Vec3::new(b.x, b.y, pr.z(s)),
+                );
             }
         }
-        out.push((PartId::Body, RenderMaterial::Paint, paint, Arc::new(mb.finish(&deform, &axis, true))));
+        out.push((
+            PartId::Body,
+            RenderMaterial::Paint,
+            paint,
+            Arc::new(mb.finish(&deform, &axis, true)),
+        ));
     }
 
     // ---- greenhouse: roof + pillars framing the glass, interior, glass panes
@@ -354,13 +429,22 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
         let bot = |t: f32| lerp2(q[0], q[1], t);
         let top = |t: f32| lerp2(q[3], q[2], t);
         let p = |u: f32, v: f32| lerp2(bot(u), top(u), v);
-        [p(k, ky), p(1.0 - k, ky), p(1.0 - k, 1.0 - ky * 0.7), p(k, 1.0 - ky * 0.7)]
+        [
+            p(k, ky),
+            p(1.0 - k, ky),
+            p(1.0 - k, 1.0 - ky * 0.7),
+            p(k, 1.0 - ky * 0.7),
+        ]
     };
     {
         let mut mb = Mb::default();
         mb.quad(rl, rr, rf_r, rf_l); // roof
         for (q, pane) in &faces {
-            let (k, ky) = if matches!(pane, Pane::Left | Pane::Right) { (0.1, 0.12) } else { (0.07, 0.1) };
+            let (k, ky) = if matches!(pane, Pane::Left | Pane::Right) {
+                (0.1, 0.12)
+            } else {
+                (0.07, 0.1)
+            };
             let iq = inset(*q, k, ky);
             for e in 0..4 {
                 mb.quad(q[e], q[(e + 1) % 4], iq[(e + 1) % 4], iq[e]);
@@ -374,14 +458,23 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
             }
         }
         let cab_c = move |_p: Vec3| Vec3::new(0.0, (yb + yr) * 0.5, (zr + zf) * 0.5);
-        out.push((PartId::Cabin, RenderMaterial::Paint, paint, Arc::new(mb.finish(&deform, &cab_c, false))));
+        out.push((
+            PartId::Cabin,
+            RenderMaterial::Paint,
+            paint,
+            Arc::new(mb.finish(&deform, &cab_c, false)),
+        ));
         // glass panes
         for (q, pane) in &faces {
             let g = dmg.glass[*pane as usize];
             if g == GlassState::Shattered {
                 continue;
             }
-            let (k, ky) = if matches!(pane, Pane::Left | Pane::Right) { (0.1, 0.12) } else { (0.07, 0.1) };
+            let (k, ky) = if matches!(pane, Pane::Left | Pane::Right) {
+                (0.1, 0.12)
+            } else {
+                (0.07, 0.1)
+            };
             let iq = inset(*q, k, ky);
             let mut gm = Mb::default();
             gm.grid(3, 3, false, |r, c| {
@@ -391,33 +484,84 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
                 let b = iq[3] + (iq[2] - iq[3]) * u;
                 a + (b - a) * v
             });
-            let mat = if g == GlassState::Cracked { RenderMaterial::GlassCracked } else { RenderMaterial::Glass };
-            let col = if g == GlassState::Cracked { [0.72, 0.78, 0.82, 0.92] } else { [0.08, 0.12, 0.16, 0.6] };
-            out.push((PartId::Glass(*pane), mat, col, Arc::new(gm.finish(&deform, &cab_c, false))));
+            let mat = if g == GlassState::Cracked {
+                RenderMaterial::GlassCracked
+            } else {
+                RenderMaterial::Glass
+            };
+            let col = if g == GlassState::Cracked {
+                [0.72, 0.78, 0.82, 0.92]
+            } else {
+                [0.08, 0.12, 0.16, 0.6]
+            };
+            out.push((
+                PartId::Glass(*pane),
+                mat,
+                col,
+                Arc::new(gm.finish(&deform, &cab_c, false)),
+            ));
         }
         // interior: dash, seats, floor (visible through broken glass)
         let mut im = Mb::default();
-        im.sbox(Vec3::new(-wb * 0.95, yb - 0.25, zf - 0.35), Vec3::new(wb * 0.95, yb + 0.05, zf - 0.02), 1);
+        im.sbox(
+            Vec3::new(-wb * 0.95, yb - 0.25, zf - 0.35),
+            Vec3::new(wb * 0.95, yb + 0.05, zf - 0.02),
+            1,
+        );
         for sx in [-1.0f32, 1.0] {
             let x = sx * wb * 0.45;
-            im.sbox(Vec3::new(x - 0.24, yb - 0.3, zr + 0.55), Vec3::new(x + 0.24, yb - 0.1, zr + 1.05), 1);
-            im.sbox(Vec3::new(x - 0.22, yb - 0.1, zr + 0.5), Vec3::new(x + 0.22, yb + 0.45, zr + 0.62), 1);
+            im.sbox(
+                Vec3::new(x - 0.24, yb - 0.3, zr + 0.55),
+                Vec3::new(x + 0.24, yb - 0.1, zr + 1.05),
+                1,
+            );
+            im.sbox(
+                Vec3::new(x - 0.22, yb - 0.1, zr + 0.5),
+                Vec3::new(x + 0.22, yb + 0.45, zr + 0.62),
+                1,
+            );
         }
-        im.sbox(Vec3::new(-0.18 + wb * 0.45, yb + 0.02, zf - 0.55), Vec3::new(0.18 + wb * 0.45, yb + 0.3, zf - 0.5), 1);
-        out.push((PartId::Interior, RenderMaterial::Interior, [0.16, 0.15, 0.14, 1.0], Arc::new(im.finish(&deform, &cab_c, false))));
+        im.sbox(
+            Vec3::new(-0.18 + wb * 0.45, yb + 0.02, zf - 0.55),
+            Vec3::new(0.18 + wb * 0.45, yb + 0.3, zf - 0.5),
+            1,
+        );
+        out.push((
+            PartId::Interior,
+            RenderMaterial::Interior,
+            [0.16, 0.15, 0.14, 1.0],
+            Arc::new(im.finish(&deform, &cab_c, false)),
+        ));
     }
 
     // ---- underbody
     {
         let mut mb = Mb::default();
         let y = pr.bottom(0.0) + 0.02;
-        mb.quad(Vec3::new(pr.hx * 0.85, y, -pr.hz * 0.8), Vec3::new(-pr.hx * 0.85, y, -pr.hz * 0.8), Vec3::new(-pr.hx * 0.85, y, pr.hz * 0.8), Vec3::new(pr.hx * 0.85, y, pr.hz * 0.8));
+        mb.quad(
+            Vec3::new(pr.hx * 0.85, y, -pr.hz * 0.8),
+            Vec3::new(-pr.hx * 0.85, y, -pr.hz * 0.8),
+            Vec3::new(-pr.hx * 0.85, y, pr.hz * 0.8),
+            Vec3::new(pr.hx * 0.85, y, pr.hz * 0.8),
+        );
         let up = |p: Vec3| p + Vec3::Y;
-        out.push((PartId::Under, RenderMaterial::Trim, [0.05, 0.05, 0.05, 1.0], Arc::new(mb.finish(&deform, &up, false))));
+        out.push((
+            PartId::Under,
+            RenderMaterial::Trim,
+            [0.05, 0.05, 0.05, 1.0],
+            Arc::new(mb.finish(&deform, &up, false)),
+        ));
     }
 
     // ---- panels (hood, trunk, doors, bumpers)
-    for p in [PartKind::Hood, PartKind::Trunk, PartKind::DoorLeft, PartKind::DoorRight, PartKind::BumperFront, PartKind::BumperRear] {
+    for p in [
+        PartKind::Hood,
+        PartKind::Trunk,
+        PartKind::DoorLeft,
+        PartKind::DoorRight,
+        PartKind::BumperFront,
+        PartKind::BumperRear,
+    ] {
         let st = dmg.parts[p.index()];
         if st == Attach::Detached {
             continue;
@@ -434,17 +578,37 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
             let s = 0.985;
             let y = pr.top(s) - 0.12;
             let z = pr.z(s) + 0.012;
-            hm.quad(Vec3::new(x - 0.16, y - 0.06, z), Vec3::new(x + 0.16, y - 0.06, z), Vec3::new(x + 0.16, y + 0.05, z), Vec3::new(x - 0.16, y + 0.05, z));
+            hm.quad(
+                Vec3::new(x - 0.16, y - 0.06, z),
+                Vec3::new(x + 0.16, y - 0.06, z),
+                Vec3::new(x + 0.16, y + 0.05, z),
+                Vec3::new(x - 0.16, y + 0.05, z),
+            );
             let yt = pr.top(-0.985) - 0.1;
             let zt = -pr.z(0.985) - 0.012;
-            tm.quad(Vec3::new(x - 0.2, yt - 0.05, zt), Vec3::new(x + 0.2, yt - 0.05, zt), Vec3::new(x + 0.2, yt + 0.05, zt), Vec3::new(x - 0.2, yt + 0.05, zt));
+            tm.quad(
+                Vec3::new(x - 0.2, yt - 0.05, zt),
+                Vec3::new(x + 0.2, yt - 0.05, zt),
+                Vec3::new(x + 0.2, yt + 0.05, zt),
+                Vec3::new(x - 0.2, yt + 0.05, zt),
+            );
         }
         let zero = |_p: Vec3| Vec3::ZERO;
         if dmg.zones[1] < 0.7 {
-            out.push((PartId::HeadLights, RenderMaterial::Lamp, [6.0, 5.8, 5.2, 1.0], Arc::new(hm.finish(&deform, &zero, false))));
+            out.push((
+                PartId::HeadLights,
+                RenderMaterial::Lamp,
+                [6.0, 5.8, 5.2, 1.0],
+                Arc::new(hm.finish(&deform, &zero, false)),
+            ));
         }
         if dmg.zones[5] < 0.7 {
-            out.push((PartId::TailLights, RenderMaterial::Lamp, [3.0, 0.1, 0.05, 1.0], Arc::new(tm.finish(&deform, &zero, false))));
+            out.push((
+                PartId::TailLights,
+                RenderMaterial::Lamp,
+                [3.0, 0.1, 0.05, 1.0],
+                Arc::new(tm.finish(&deform, &zero, false)),
+            ));
         }
     }
 
@@ -454,11 +618,24 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
         let y0 = pr.top(-0.9);
         let z = -pr.hz * 0.88;
         for sx in [-1.0f32, 1.0] {
-            mb.sbox(Vec3::new(sx * pr.hx * 0.55 - 0.03, y0, z - 0.05), Vec3::new(sx * pr.hx * 0.55 + 0.03, y0 + 0.26, z + 0.05), 1);
+            mb.sbox(
+                Vec3::new(sx * pr.hx * 0.55 - 0.03, y0, z - 0.05),
+                Vec3::new(sx * pr.hx * 0.55 + 0.03, y0 + 0.26, z + 0.05),
+                1,
+            );
         }
-        mb.sbox(Vec3::new(-pr.hx * 0.92, y0 + 0.26, z - 0.18), Vec3::new(pr.hx * 0.92, y0 + 0.3, z + 0.12), 2);
+        mb.sbox(
+            Vec3::new(-pr.hx * 0.92, y0 + 0.26, z - 0.18),
+            Vec3::new(pr.hx * 0.92, y0 + 0.3, z + 0.12),
+            2,
+        );
         let c = |_p: Vec3| Vec3::new(0.0, 0.0, -pr.hz * 0.88);
-        out.push((PartId::Wing, RenderMaterial::Trim, trim, Arc::new(mb.finish(&deform, &c, false))));
+        out.push((
+            PartId::Wing,
+            RenderMaterial::Trim,
+            trim,
+            Arc::new(mb.finish(&deform, &c, false)),
+        ));
     }
     if let Some(col) = spec.stripe {
         let mut mb = Mb::default();
@@ -477,14 +654,29 @@ pub fn build_parts(spec: &VehicleSpec, dmg: &Damage) -> Vec<(PartId, RenderMater
         if !dmg.detached(PartKind::Trunk) {
             span(&mut mb, -0.92, -0.54);
         }
-        mb.quad(Vec3::new(w, yr + 0.006, zrr), Vec3::new(-w, yr + 0.006, zrr), Vec3::new(-w, yr + 0.006, zrf), Vec3::new(w, yr + 0.006, zrf));
+        mb.quad(
+            Vec3::new(w, yr + 0.006, zrr),
+            Vec3::new(-w, yr + 0.006, zrr),
+            Vec3::new(-w, yr + 0.006, zrf),
+            Vec3::new(w, yr + 0.006, zrf),
+        );
         let down = |p: Vec3| p - Vec3::Y;
-        out.push((PartId::Stripe, RenderMaterial::Paint, col, Arc::new(mb.finish(&deform, &down, false))));
+        out.push((
+            PartId::Stripe,
+            RenderMaterial::Paint,
+            col,
+            Arc::new(mb.finish(&deform, &down, false)),
+        ));
     }
     out
 }
 
-pub(super) fn panel_mesh(p: PartKind, spec: &VehicleSpec, dmg: &Damage, bent: bool) -> (PartId, RenderMaterial, [f32; 4], Arc<PartMesh>) {
+pub(super) fn panel_mesh(
+    p: PartKind,
+    spec: &VehicleSpec,
+    dmg: &Damage,
+    bent: bool,
+) -> (PartId, RenderMaterial, [f32; 4], Arc<PartMesh>) {
     let pr = Profile::new(spec);
     let mut mb = Mb::default();
     let lift = if bent { 0.08 } else { 0.0 };
@@ -494,14 +686,19 @@ pub(super) fn panel_mesh(p: PartKind, spec: &VehicleSpec, dmg: &Damage, bent: bo
     };
     match p {
         PartKind::Hood | PartKind::Trunk => {
-            let (s0, s1) = if p == PartKind::Hood { (0.34, 0.93) } else { (-0.93, -0.54) };
+            let (s0, s1) = if p == PartKind::Hood {
+                (0.34, 0.93)
+            } else {
+                (-0.93, -0.54)
+            };
             let n = 6;
             mb.grid(n + 1, 5, false, |r, c| {
                 let s = s0 + (s1 - s0) * r as f32 / n as f32;
                 let u = c as f32 / 4.0 * 2.0 - 1.0;
                 let w = pr.width(s) * 0.8;
                 // a bent panel buckles up in the middle
-                let buckle = lift * (1.0 - u * u) * (std::f32::consts::PI * r as f32 / n as f32).sin();
+                let buckle =
+                    lift * (1.0 - u * u) * (std::f32::consts::PI * r as f32 / n as f32).sin();
                 Vec3::new(u * w, pr.top(s) + 0.022 - 0.02 * u * u + buckle, pr.z(s))
             });
         }
@@ -514,16 +711,28 @@ pub(super) fn panel_mesh(p: PartKind, spec: &VehicleSpec, dmg: &Damage, bent: bo
                 let (yb, yt) = (pr.bottom(s) + 0.12, pr.top(s) - 0.04);
                 let y = yb + (yt - yb) * v;
                 let ajar = lift * 3.0 * (r as f32 / 4.0); // a bent door hangs open at the rear edge
-                Vec3::new(side * (pr.width(s) + 0.014 + ajar * 0.5), y, pr.z(s) - ajar * 0.3)
+                Vec3::new(
+                    side * (pr.width(s) + 0.014 + ajar * 0.5),
+                    y,
+                    pr.z(s) - ajar * 0.3,
+                )
             });
             // handle
             let z = pr.z(-0.22);
             let y = pr.top(-0.22) - 0.14;
             let x = side * (pr.width(-0.22) + 0.03);
-            mb.sbox(Vec3::new(x - 0.012, y - 0.02, z - 0.09), Vec3::new(x + 0.012, y + 0.02, z + 0.09), 1);
+            mb.sbox(
+                Vec3::new(x - 0.012, y - 0.02, z - 0.09),
+                Vec3::new(x + 0.012, y + 0.02, z + 0.09),
+                1,
+            );
         }
         PartKind::BumperFront | PartKind::BumperRear => {
-            let sz = if p == PartKind::BumperFront { 1.0 } else { -1.0 };
+            let sz = if p == PartKind::BumperFront {
+                1.0
+            } else {
+                -1.0
+            };
             let z0 = sz * pr.hz;
             let y0 = pr.bottom(sz) - 0.02;
             let y1 = -pr.hy * 0.2;
@@ -534,14 +743,28 @@ pub(super) fn panel_mesh(p: PartKind, spec: &VehicleSpec, dmg: &Damage, bent: bo
                 let u = r as f32 / n as f32 * 2.0 - 1.0;
                 let y = y0 + (y1 - y0) * c as f32 / 2.0;
                 let round = (u.abs() - 0.75).max(0.0) / 0.25;
-                Vec3::new(u * w, y, z0 + sz * (0.11 - 0.12 * round * round) + sz * lift * (1.0 - u * u))
+                Vec3::new(
+                    u * w,
+                    y,
+                    z0 + sz * (0.11 - 0.12 * round * round) + sz * lift * (1.0 - u * u),
+                )
             });
-            mb.quad(Vec3::new(-w, y1, z0), Vec3::new(w, y1, z0), Vec3::new(w, y1, z0 + sz * 0.11), Vec3::new(-w, y1, z0 + sz * 0.11));
+            mb.quad(
+                Vec3::new(-w, y1, z0),
+                Vec3::new(w, y1, z0),
+                Vec3::new(w, y1, z0 + sz * 0.11),
+                Vec3::new(-w, y1, z0 + sz * 0.11),
+            );
         }
         _ => {}
     }
     let axis = move |q: Vec3| Vec3::new(0.0, 0.0, q.z.clamp(-pr.hz * 0.5, pr.hz * 0.5));
-    (PartId::Panel(p), mat, col, Arc::new(mb.finish(&|q| dmg.deform(q, spec), &axis, true)))
+    (
+        PartId::Panel(p),
+        mat,
+        col,
+        Arc::new(mb.finish(&|q| dmg.deform(q, spec), &axis, true)),
+    )
 }
 
 /// Wheel meshes in wheel-local space (axle along X, centred): (tyre, rim).
@@ -553,7 +776,15 @@ pub fn wheel_meshes(spec: &VehicleSpec) -> (Arc<PartMesh>, Arc<PartMesh>) {
     let seg = 20;
     let mut tm = Mb::default();
     // tread + sidewalls: profile rings (x, radius)
-    let prof = [(-hw * 0.8, ri), (-hw, r * 0.86), (-hw * 0.92, r * 0.98), (0.0, r), (hw * 0.92, r * 0.98), (hw, r * 0.86), (hw * 0.8, ri)];
+    let prof = [
+        (-hw * 0.8, ri),
+        (-hw, r * 0.86),
+        (-hw * 0.92, r * 0.98),
+        (0.0, r),
+        (hw * 0.92, r * 0.98),
+        (hw, r * 0.86),
+        (hw * 0.8, ri),
+    ];
     tm.grid(prof.len(), seg, true, |k, i| {
         let a = i as f32 / seg as f32 * std::f32::consts::TAU;
         let (x, rr) = prof[k];

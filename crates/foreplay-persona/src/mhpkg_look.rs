@@ -1457,7 +1457,10 @@ mod tests {
             "skin_settings.texture_material_overrides",
         ] {
             assert!(
-                report.unsupported_fields.iter().any(|field| field == expected),
+                report
+                    .unsupported_fields
+                    .iter()
+                    .any(|field| field == expected),
                 "missing unsupported field {expected}"
             );
         }

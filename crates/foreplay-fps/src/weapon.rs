@@ -399,8 +399,7 @@ impl ProceduralWeaponRig {
         // 2. Spring-damped weapon sway (lags opposite to look delta & strafe).
         let ads_sway_damp = 1.0 - 0.55 * self.ads_alpha;
         let target_sway = Vec2::new(
-            (-input.look_delta.x * self.config.sway_look_scale
-                - input.local_move_vel.x * 0.004)
+            (-input.look_delta.x * self.config.sway_look_scale - input.local_move_vel.x * 0.004)
                 * ads_sway_damp,
             (-input.look_delta.y * self.config.sway_look_scale) * ads_sway_damp,
         );
@@ -432,10 +431,10 @@ impl ProceduralWeaponRig {
             - self.recoil_velocity_deg * self.config.recoil_recovery_damping;
         self.recoil_velocity_deg += recoil_accel * dt;
         self.recoil_angles_deg += self.recoil_velocity_deg * dt;
-        self.recoil_angles_deg.y = self
-            .recoil_angles_deg
-            .y
-            .clamp(-self.config.recoil_pitch_limit_deg, self.config.recoil_pitch_limit_deg);
+        self.recoil_angles_deg.y = self.recoil_angles_deg.y.clamp(
+            -self.config.recoil_pitch_limit_deg,
+            self.config.recoil_pitch_limit_deg,
+        );
 
         // 5. Z-axis kickback spring recovery.
         let kb_accel = -self.kickback_z * self.config.recoil_recovery_stiffness

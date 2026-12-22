@@ -49,17 +49,17 @@ use foreplay_core::city_sample_benchmark::{
 use foreplay_core::pcg_botanical_tree::{
     BotanicalMeshSurface, BotanicalTreeGenerator, TreeSpeciesPreset,
 };
+use foreplay_render::WgpuRenderDevice;
 use foreplay_render::fluid_houdini_upgrade::{
-    cpu_dual_rest_advect, init_dual_rest_grid, DualRestAdvectConfig,
+    DualRestAdvectConfig, cpu_dual_rest_advect, init_dual_rest_grid,
 };
 use foreplay_render::gpu_visbuf_3dgs_sr::GpuVisBufVertex;
 use foreplay_render::nanite_cluster_codec::{
-    ClusterEncodeOptions, ClusterVertexProfile, PackedClusterPool, MAX_CODEC_CLUSTER_TRIS,
-    MAX_CODEC_CLUSTER_VERTS,
+    ClusterEncodeOptions, ClusterVertexProfile, MAX_CODEC_CLUSTER_TRIS, MAX_CODEC_CLUSTER_VERTS,
+    PackedClusterPool,
 };
 use foreplay_render::nanite_frame_graph::{DirtyInstanceDeltaUploader, GpuPackedInstance};
 use foreplay_render::pipeline::Frustum;
-use foreplay_render::WgpuRenderDevice;
 use wgpu::util::DeviceExt;
 
 const WIDTH: u32 = 1920;
@@ -299,7 +299,11 @@ impl MeshBuilder {
     ) {
         let base = self.vertices.len() as u32;
         for i in 0..surface.positions.len() {
-            let color = surface.colors.get(i).copied().unwrap_or([0.2, 0.4, 0.15, 1.0]);
+            let color = surface
+                .colors
+                .get(i)
+                .copied()
+                .unwrap_or([0.2, 0.4, 0.15, 1.0]);
             let ao = color[3].clamp(0.35, 1.0);
             let tint = (color[0] * 0.3 + color[1] * 0.55 + color[2] * 0.15).clamp(0.05, 1.0);
             self.vertices.push(CityVertex {
@@ -330,7 +334,12 @@ fn build_all_prototype_meshes(
     oak_canopy: &BotanicalMeshSurface,
     palm_bark: &BotanicalMeshSurface,
     palm_canopy: &BotanicalMeshSurface,
-) -> (Vec<CityVertex>, Vec<u32>, [BucketMeshRange; BUCKET_COUNT], BucketMeshRange) {
+) -> (
+    Vec<CityVertex>,
+    Vec<u32>,
+    [BucketMeshRange; BUCKET_COUNT],
+    BucketMeshRange,
+) {
     let mut mb = MeshBuilder::new();
     let mut ranges: Vec<BucketMeshRange> = Vec::with_capacity(BUCKET_COUNT);
 
@@ -339,20 +348,69 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Recessed warm storefront glass core
-        mb.push_box([-11.2, 0.0, -11.2], [11.2, 4.7, 11.2], BUCKET_PODIUM as u32, 1, 0.9, 0.85);
+        mb.push_box(
+            [-11.2, 0.0, -11.2],
+            [11.2, 4.7, 11.2],
+            BUCKET_PODIUM as u32,
+            1,
+            0.9,
+            0.85,
+        );
         // Upper stone cornice & entablature
-        mb.push_box([-12.1, 4.55, -12.1], [12.1, 5.25, 12.1], BUCKET_PODIUM as u32, 0, 1.0, 0.0);
+        mb.push_box(
+            [-12.1, 4.55, -12.1],
+            [12.1, 5.25, 12.1],
+            BUCKET_PODIUM as u32,
+            0,
+            1.0,
+            0.0,
+        );
         // Perimeter granite pilasters (4 corners + mid-span)
         for &px in &[-11.65_f32, -4.0, 4.0, 11.65] {
-            mb.push_box([px - 0.55, 0.0, 11.1], [px + 0.55, 4.65, 12.0], BUCKET_PODIUM as u32, 0, 0.95, 0.0);
-            mb.push_box([px - 0.55, 0.0, -12.0], [px + 0.55, 4.65, -11.1], BUCKET_PODIUM as u32, 0, 0.95, 0.0);
+            mb.push_box(
+                [px - 0.55, 0.0, 11.1],
+                [px + 0.55, 4.65, 12.0],
+                BUCKET_PODIUM as u32,
+                0,
+                0.95,
+                0.0,
+            );
+            mb.push_box(
+                [px - 0.55, 0.0, -12.0],
+                [px + 0.55, 4.65, -11.1],
+                BUCKET_PODIUM as u32,
+                0,
+                0.95,
+                0.0,
+            );
         }
         for &pz in &[-4.0_f32, 4.0] {
-            mb.push_box([11.1, 0.0, pz - 0.55], [12.0, 4.65, pz + 0.55], BUCKET_PODIUM as u32, 0, 0.95, 0.0);
-            mb.push_box([-12.0, 0.0, pz - 0.55], [-11.1, 4.65, pz + 0.55], BUCKET_PODIUM as u32, 0, 0.95, 0.0);
+            mb.push_box(
+                [11.1, 0.0, pz - 0.55],
+                [12.0, 4.65, pz + 0.55],
+                BUCKET_PODIUM as u32,
+                0,
+                0.95,
+                0.0,
+            );
+            mb.push_box(
+                [-12.0, 0.0, pz - 0.55],
+                [-11.1, 4.65, pz + 0.55],
+                BUCKET_PODIUM as u32,
+                0,
+                0.95,
+                0.0,
+            );
         }
         // Subtle retail awning lip
-        mb.push_box([-12.35, 3.3, -12.35], [12.35, 3.55, 12.35], BUCKET_PODIUM as u32, 0, 0.85, 0.0);
+        mb.push_box(
+            [-12.35, 3.3, -12.35],
+            [12.35, 3.55, 12.35],
+            BUCKET_PODIUM as u32,
+            0,
+            0.85,
+            0.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -361,7 +419,14 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Main glazed tower volume
-        mb.push_box([-11.7, 0.0, -11.7], [11.7, 15.0, 11.7], BUCKET_TOWER as u32, 1, 1.0, 1.0);
+        mb.push_box(
+            [-11.7, 0.0, -11.7],
+            [11.7, 15.0, 11.7],
+            BUCKET_TOWER as u32,
+            1,
+            1.0,
+            1.0,
+        );
         // Architectural floor slab / spandrel ledges
         for f in 0..=4 {
             let y = f as f32 * 3.75;
@@ -393,19 +458,75 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Parapet rim
-        mb.push_box([-12.0, 0.0, -12.0], [12.0, 1.35, 12.0], BUCKET_CROWN as u32, 0, 0.9, 0.0);
+        mb.push_box(
+            [-12.0, 0.0, -12.0],
+            [12.0, 1.35, 12.0],
+            BUCKET_CROWN as u32,
+            0,
+            0.9,
+            0.0,
+        );
         // Elevator mechanical penthouse
-        mb.push_box([-6.2, 1.3, -5.5], [6.2, 6.0, 5.5], BUCKET_CROWN as u32, 0, 0.88, 0.0);
+        mb.push_box(
+            [-6.2, 1.3, -5.5],
+            [6.2, 6.0, 5.5],
+            BUCKET_CROWN as u32,
+            0,
+            0.88,
+            0.0,
+        );
         // Illuminated crown band
-        mb.push_box([-6.4, 5.4, -5.7], [6.4, 6.2, 5.7], BUCKET_CROWN as u32, 2, 1.0, 1.0);
+        mb.push_box(
+            [-6.4, 5.4, -5.7],
+            [6.4, 6.2, 5.7],
+            BUCKET_CROWN as u32,
+            2,
+            1.0,
+            1.0,
+        );
         // HVAC chiller units
-        mb.push_box([6.8, 1.3, -4.0], [10.0, 3.3, 4.0], BUCKET_CROWN as u32, 0, 0.8, 0.0);
-        mb.push_box([-10.0, 1.3, -3.5], [-6.8, 3.1, 3.5], BUCKET_CROWN as u32, 0, 0.8, 0.0);
+        mb.push_box(
+            [6.8, 1.3, -4.0],
+            [10.0, 3.3, 4.0],
+            BUCKET_CROWN as u32,
+            0,
+            0.8,
+            0.0,
+        );
+        mb.push_box(
+            [-10.0, 1.3, -3.5],
+            [-6.8, 3.1, 3.5],
+            BUCKET_CROWN as u32,
+            0,
+            0.8,
+            0.0,
+        );
         // Tapered broadcast / architectural spire
-        mb.push_box([-0.55, 6.0, -0.55], [0.55, 14.5, 0.55], BUCKET_CROWN as u32, 0, 0.95, 0.0);
-        mb.push_box([-0.22, 14.5, -0.22], [0.22, 24.0, 0.22], BUCKET_CROWN as u32, 0, 1.0, 0.0);
+        mb.push_box(
+            [-0.55, 6.0, -0.55],
+            [0.55, 14.5, 0.55],
+            BUCKET_CROWN as u32,
+            0,
+            0.95,
+            0.0,
+        );
+        mb.push_box(
+            [-0.22, 14.5, -0.22],
+            [0.22, 24.0, 0.22],
+            BUCKET_CROWN as u32,
+            0,
+            1.0,
+            0.0,
+        );
         // Aviation red/warm crown beacon
-        mb.push_box([-0.42, 23.6, -0.42], [0.42, 24.6, 0.42], BUCKET_CROWN as u32, 3, 1.0, 1.0);
+        mb.push_box(
+            [-0.42, 23.6, -0.42],
+            [0.42, 24.6, 0.42],
+            BUCKET_CROWN as u32,
+            3,
+            1.0,
+            1.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -414,18 +535,67 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Asphalt road deck
-        mb.push_box([-11.2, -0.35, -20.0], [11.2, 0.05, 20.0], BUCKET_FREEWAY_DECK as u32, 1, 0.95, 0.0);
+        mb.push_box(
+            [-11.2, -0.35, -20.0],
+            [11.2, 0.05, 20.0],
+            BUCKET_FREEWAY_DECK as u32,
+            1,
+            0.95,
+            0.0,
+        );
         // Concrete box-girder spine underneath
-        mb.push_box([-9.2, -2.2, -20.0], [9.2, -0.35, 20.0], BUCKET_FREEWAY_DECK as u32, 0, 0.78, 0.0);
+        mb.push_box(
+            [-9.2, -2.2, -20.0],
+            [9.2, -0.35, 20.0],
+            BUCKET_FREEWAY_DECK as u32,
+            0,
+            0.78,
+            0.0,
+        );
         // Outer Jersey barriers
-        mb.push_box([-12.0, -0.35, -20.0], [-11.0, 1.1, 20.0], BUCKET_FREEWAY_DECK as u32, 0, 0.95, 0.0);
-        mb.push_box([11.0, -0.35, -20.0], [12.0, 1.1, 20.0], BUCKET_FREEWAY_DECK as u32, 0, 0.95, 0.0);
+        mb.push_box(
+            [-12.0, -0.35, -20.0],
+            [-11.0, 1.1, 20.0],
+            BUCKET_FREEWAY_DECK as u32,
+            0,
+            0.95,
+            0.0,
+        );
+        mb.push_box(
+            [11.0, -0.35, -20.0],
+            [12.0, 1.1, 20.0],
+            BUCKET_FREEWAY_DECK as u32,
+            0,
+            0.95,
+            0.0,
+        );
         // Center divider barrier
-        mb.push_box([-0.45, 0.0, -20.0], [0.45, 0.95, 20.0], BUCKET_FREEWAY_DECK as u32, 0, 0.92, 0.0);
+        mb.push_box(
+            [-0.45, 0.0, -20.0],
+            [0.45, 0.95, 20.0],
+            BUCKET_FREEWAY_DECK as u32,
+            0,
+            0.92,
+            0.0,
+        );
         // Twin highway light standards
         for &z in &[-10.0_f32, 10.0] {
-            mb.push_box([-0.14, 0.95, z - 0.14], [0.14, 7.2, z + 0.14], BUCKET_FREEWAY_DECK as u32, 0, 0.9, 0.0);
-            mb.push_box([-1.8, 7.0, z - 0.2], [1.8, 7.35, z + 0.2], BUCKET_FREEWAY_DECK as u32, 2, 1.0, 1.0);
+            mb.push_box(
+                [-0.14, 0.95, z - 0.14],
+                [0.14, 7.2, z + 0.14],
+                BUCKET_FREEWAY_DECK as u32,
+                0,
+                0.9,
+                0.0,
+            );
+            mb.push_box(
+                [-1.8, 7.0, z - 0.2],
+                [1.8, 7.35, z + 0.2],
+                BUCKET_FREEWAY_DECK as u32,
+                2,
+                1.0,
+                1.0,
+            );
         }
         ranges.push(mb.finish_bucket(si, sv));
     }
@@ -435,10 +605,31 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Twin concrete columns
-        mb.push_box([-4.8, -11.8, -1.1], [-2.6, -3.4, 1.1], BUCKET_FREEWAY_PIER as u32, 0, 0.85, 0.0);
-        mb.push_box([2.6, -11.8, -1.1], [4.8, -3.4, 1.1], BUCKET_FREEWAY_PIER as u32, 0, 0.85, 0.0);
+        mb.push_box(
+            [-4.8, -11.8, -1.1],
+            [-2.6, -3.4, 1.1],
+            BUCKET_FREEWAY_PIER as u32,
+            0,
+            0.85,
+            0.0,
+        );
+        mb.push_box(
+            [2.6, -11.8, -1.1],
+            [4.8, -3.4, 1.1],
+            BUCKET_FREEWAY_PIER as u32,
+            0,
+            0.85,
+            0.0,
+        );
         // Flared cap beam
-        mb.push_box([-8.8, -3.5, -1.4], [8.8, -2.0, 1.4], BUCKET_FREEWAY_PIER as u32, 0, 0.9, 0.0);
+        mb.push_box(
+            [-8.8, -3.5, -1.4],
+            [8.8, -2.0, 1.4],
+            BUCKET_FREEWAY_PIER as u32,
+            0,
+            0.9,
+            0.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -447,12 +638,40 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Main asphalt roadbed (24 m wide)
-        mb.push_box([-12.0, -0.08, -65.0], [12.0, 0.02, 65.0], BUCKET_ROAD_ARTERIAL as u32, 1, 1.0, 0.0);
+        mb.push_box(
+            [-12.0, -0.08, -65.0],
+            [12.0, 0.02, 65.0],
+            BUCKET_ROAD_ARTERIAL as u32,
+            1,
+            1.0,
+            0.0,
+        );
         // Raised granite sidewalks (4.5 m each side)
-        mb.push_box([-16.5, -0.05, -65.0], [-12.0, 0.20, 65.0], BUCKET_ROAD_ARTERIAL as u32, 0, 0.92, 0.0);
-        mb.push_box([12.0, -0.05, -65.0], [16.5, 0.20, 65.0], BUCKET_ROAD_ARTERIAL as u32, 0, 0.92, 0.0);
+        mb.push_box(
+            [-16.5, -0.05, -65.0],
+            [-12.0, 0.20, 65.0],
+            BUCKET_ROAD_ARTERIAL as u32,
+            0,
+            0.92,
+            0.0,
+        );
+        mb.push_box(
+            [12.0, -0.05, -65.0],
+            [16.5, 0.20, 65.0],
+            BUCKET_ROAD_ARTERIAL as u32,
+            0,
+            0.92,
+            0.0,
+        );
         // Planted center median island (2.8 m wide, breaks near intersections)
-        mb.push_box([-1.4, 0.02, -48.0], [1.4, 0.24, 48.0], BUCKET_ROAD_ARTERIAL as u32, 2, 0.9, 0.0);
+        mb.push_box(
+            [-1.4, 0.02, -48.0],
+            [1.4, 0.24, 48.0],
+            BUCKET_ROAD_ARTERIAL as u32,
+            2,
+            0.9,
+            0.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -460,9 +679,30 @@ fn build_all_prototype_meshes(
     {
         let si = mb.indices.len();
         let sv = mb.vertices.len();
-        mb.push_box([-6.8, -0.09, -65.0], [6.8, 0.01, 65.0], BUCKET_ROAD_COLLECTOR as u32, 1, 1.0, 0.0);
-        mb.push_box([-10.2, -0.06, -65.0], [-6.8, 0.18, 65.0], BUCKET_ROAD_COLLECTOR as u32, 0, 0.9, 0.0);
-        mb.push_box([6.8, -0.06, -65.0], [10.2, 0.18, 65.0], BUCKET_ROAD_COLLECTOR as u32, 0, 0.9, 0.0);
+        mb.push_box(
+            [-6.8, -0.09, -65.0],
+            [6.8, 0.01, 65.0],
+            BUCKET_ROAD_COLLECTOR as u32,
+            1,
+            1.0,
+            0.0,
+        );
+        mb.push_box(
+            [-10.2, -0.06, -65.0],
+            [-6.8, 0.18, 65.0],
+            BUCKET_ROAD_COLLECTOR as u32,
+            0,
+            0.9,
+            0.0,
+        );
+        mb.push_box(
+            [6.8, -0.06, -65.0],
+            [10.2, 0.18, 65.0],
+            BUCKET_ROAD_COLLECTOR as u32,
+            0,
+            0.9,
+            0.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -499,9 +739,23 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Lower chassis body
-        mb.push_box([-0.96, 0.28, -2.30], [0.96, 0.92, 2.30], BUCKET_VEHICLE as u32, 0, 0.95, 0.0);
+        mb.push_box(
+            [-0.96, 0.28, -2.30],
+            [0.96, 0.92, 2.30],
+            BUCKET_VEHICLE as u32,
+            0,
+            0.95,
+            0.0,
+        );
         // Cabin greenhouse (dark tinted glass)
-        mb.push_box([-0.82, 0.92, -1.15], [0.82, 1.48, 0.95], BUCKET_VEHICLE as u32, 1, 0.9, 0.0);
+        mb.push_box(
+            [-0.82, 0.92, -1.15],
+            [0.82, 1.48, 0.95],
+            BUCKET_VEHICLE as u32,
+            1,
+            0.9,
+            0.0,
+        );
         // Four dark wheels
         for &(wx, wz) in &[(-0.92, 1.42), (0.92, 1.42), (-0.92, -1.42), (0.92, -1.42)] {
             mb.push_box(
@@ -514,10 +768,31 @@ fn build_all_prototype_meshes(
             );
         }
         // Bright warm-white LED headlights (+Z front)
-        mb.push_box([-0.82, 0.56, 2.26], [-0.36, 0.78, 2.36], BUCKET_VEHICLE as u32, 2, 1.0, 1.0);
-        mb.push_box([0.36, 0.56, 2.26], [0.82, 0.78, 2.36], BUCKET_VEHICLE as u32, 2, 1.0, 1.0);
+        mb.push_box(
+            [-0.82, 0.56, 2.26],
+            [-0.36, 0.78, 2.36],
+            BUCKET_VEHICLE as u32,
+            2,
+            1.0,
+            1.0,
+        );
+        mb.push_box(
+            [0.36, 0.56, 2.26],
+            [0.82, 0.78, 2.36],
+            BUCKET_VEHICLE as u32,
+            2,
+            1.0,
+            1.0,
+        );
         // Glowing crimson LED taillight bar (-Z rear)
-        mb.push_box([-0.86, 0.60, -2.36], [0.86, 0.78, -2.26], BUCKET_VEHICLE as u32, 3, 1.0, 1.0);
+        mb.push_box(
+            [-0.86, 0.60, -2.36],
+            [0.86, 0.78, -2.26],
+            BUCKET_VEHICLE as u32,
+            3,
+            1.0,
+            1.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -526,11 +801,32 @@ fn build_all_prototype_meshes(
         let si = mb.indices.len();
         let sv = mb.vertices.len();
         // Pole shaft
-        mb.push_box([-0.14, 0.0, -0.14], [0.14, 8.2, 0.14], BUCKET_STREETLIGHT as u32, 0, 0.85, 0.0);
+        mb.push_box(
+            [-0.14, 0.0, -0.14],
+            [0.14, 8.2, 0.14],
+            BUCKET_STREETLIGHT as u32,
+            0,
+            0.85,
+            0.0,
+        );
         // Cantilever arm
-        mb.push_box([-0.10, 7.95, -0.10], [2.45, 8.18, 0.10], BUCKET_STREETLIGHT as u32, 0, 0.9, 0.0);
+        mb.push_box(
+            [-0.10, 7.95, -0.10],
+            [2.45, 8.18, 0.10],
+            BUCKET_STREETLIGHT as u32,
+            0,
+            0.9,
+            0.0,
+        );
         // Glowing warm-gold luminaire head
-        mb.push_box([1.85, 7.72, -0.26], [2.65, 8.02, 0.26], BUCKET_STREETLIGHT as u32, 2, 1.0, 1.0);
+        mb.push_box(
+            [1.85, 7.72, -0.26],
+            [2.65, 8.02, 0.26],
+            BUCKET_STREETLIGHT as u32,
+            2,
+            1.0,
+            1.0,
+        );
         ranges.push(mb.finish_bucket(si, sv));
     }
 
@@ -572,9 +868,23 @@ fn build_all_prototype_meshes(
             }
         }
         // Granite seawall promenade quay along z = 2000..2012
-        mb.push_box([-2200.0, -1.5, 1998.0], [2200.0, 0.35, 2012.0], 98, 0, 0.92, 0.0);
+        mb.push_box(
+            [-2200.0, -1.5, 1998.0],
+            [2200.0, 0.35, 2012.0],
+            98,
+            0,
+            0.92,
+            0.0,
+        );
         // City ground foundation slab underneath all blocks/roads
-        mb.push_box([-2050.0, -0.35, -2050.0], [2050.0, -0.10, 2002.0], 98, 1, 0.8, 0.0);
+        mb.push_box(
+            [-2050.0, -0.35, -2050.0],
+            [2050.0, -0.10, 2002.0],
+            98,
+            1,
+            0.8,
+            0.0,
+        );
         mb.finish_bucket(si, sv)
     };
 
@@ -678,18 +988,16 @@ fn build_proto_cull_table(world: &MetropolisWorld) -> Vec<GpuProtoCullInfo> {
                 | PROTO_TOWER_INDUSTRIAL_LOFT
                 | PROTO_TOWER_SETBACK_CROWN => (BUCKET_TOWER as u32, u32::MAX, 3400.0_f32),
 
-                PROTO_ROOF_HVAC_PENTHOUSE
-                | PROTO_ROOF_WATER_TOWER
-                | PROTO_ROOF_HELIPAD_SPIRE => (BUCKET_CROWN as u32, u32::MAX, 3400.0_f32),
+                PROTO_ROOF_HVAC_PENTHOUSE | PROTO_ROOF_WATER_TOWER | PROTO_ROOF_HELIPAD_SPIRE => {
+                    (BUCKET_CROWN as u32, u32::MAX, 3400.0_f32)
+                }
 
                 PROTO_FREEWAY_DECK_SPAN | PROTO_FREEWAY_BARRIER_RAMP => {
                     (BUCKET_FREEWAY_DECK as u32, u32::MAX, 2800.0_f32)
                 }
                 PROTO_FREEWAY_PIER => (BUCKET_FREEWAY_PIER as u32, u32::MAX, 2200.0_f32),
 
-                PROTO_ARTERIAL_SEGMENT => {
-                    (BUCKET_ROAD_ARTERIAL as u32, u32::MAX, 2200.0_f32)
-                }
+                PROTO_ARTERIAL_SEGMENT => (BUCKET_ROAD_ARTERIAL as u32, u32::MAX, 2200.0_f32),
                 PROTO_INTERSECTION_CURB_KIT => (u32::MAX, u32::MAX, 1600.0_f32),
                 PROTO_COLLECTOR_SEGMENT | PROTO_ALLEY_SEGMENT => {
                     (BUCKET_ROAD_COLLECTOR as u32, u32::MAX, 1600.0_f32)
@@ -1751,7 +2059,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Convert all 96,124 MetropolisPackedInstance -> 64-byte GpuPackedInstance
     //    and index moving traffic vehicles for DirtyInstanceDeltaUploader
-    let mut gpu_instances: Vec<GpuPackedInstance> = Vec::with_capacity(world.packed_instances.len() + 64);
+    let mut gpu_instances: Vec<GpuPackedInstance> =
+        Vec::with_capacity(world.packed_instances.len() + 64);
     let mut traffic_slots: Vec<(usize, Vec3, f32, f32)> = Vec::new();
     for inst in &world.packed_instances {
         let idx = gpu_instances.len();
@@ -1770,7 +2079,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if gi.meta[0] == PROTO_TRAFFIC_LANE_ANCHOR {
             let yaw = gi.row0[2].atan2(gi.row0[0]);
             let speed = 9.0 + ((idx % 7) as f32) * 1.8;
-            traffic_slots.push((idx, Vec3::new(gi.row0[3], gi.row1[3], gi.row2[3]), yaw, speed));
+            traffic_slots.push((
+                idx,
+                Vec3::new(gi.row0[3], gi.row1[3], gi.row2[3]),
+                yaw,
+                speed,
+            ));
         }
         gpu_instances.push(gi);
     }
@@ -1802,7 +2116,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         narrow_band_width_m: 1.0,
     };
     let mut dual_rest_grid = init_dual_rest_grid(&dual_rest_cfg);
-    let cell_count = (dual_rest_cfg.dims[0] * dual_rest_cfg.dims[1] * dual_rest_cfg.dims[2]) as usize;
+    let cell_count =
+        (dual_rest_cfg.dims[0] * dual_rest_cfg.dims[1] * dual_rest_cfg.dims[2]) as usize;
     let water_vel = vec![[1.2_f32, 0.0, -0.65, 0.0]; cell_count];
     let water_phi = vec![0.0_f32; cell_count];
 
@@ -1812,9 +2127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let device = gpu
         .device()
         .ok_or("No hardware GPU available; live Metal device required")?;
-    let queue = gpu
-        .queue()
-        .ok_or("No hardware GPU queue available")?;
+    let queue = gpu.queue().ok_or("No hardware GPU queue available")?;
     println!("[GPU] Live Hardware Adapter: {adapter_summary}");
 
     // 7. Allocate GPU buffers & track exact VRAM bytes
@@ -1846,7 +2159,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         contents: bytemuck::cast_slice(&cluster_pool.index_words),
         usage: wgpu::BufferUsages::STORAGE,
     });
-    let nanite_pool_vram_bytes = codec_headers_buf.size() + codec_verts_buf.size() + codec_indices_buf.size();
+    let nanite_pool_vram_bytes =
+        codec_headers_buf.size() + codec_verts_buf.size() + codec_indices_buf.size();
     vram_bytes += nanite_pool_vram_bytes;
 
     // Prototype raster vertex + index buffers

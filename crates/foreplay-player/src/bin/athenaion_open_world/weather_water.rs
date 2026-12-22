@@ -255,7 +255,11 @@ impl WeatherController {
         self.sunset_glow = exp_approach(self.sunset_glow, target.sunset_glow, 0.55, dt);
 
         // Wetness & puddles accumulate quickly in rain, dry slowly afterward.
-        let wet_rate = if target.wetness > self.wetness { 0.45 } else { 0.14 };
+        let wet_rate = if target.wetness > self.wetness {
+            0.45
+        } else {
+            0.14
+        };
         let puddle_rate = if target.puddle_level > self.puddle_level {
             0.32
         } else {
@@ -423,9 +427,11 @@ impl RainParticleEmitter {
 
             let start = [wx, y_top, wz];
             let end = [
-                (wx + wind_x * dt_streak).clamp(camera_pos[0] - self.radius_m, camera_pos[0] + self.radius_m),
+                (wx + wind_x * dt_streak)
+                    .clamp(camera_pos[0] - self.radius_m, camera_pos[0] + self.radius_m),
                 (y_top - streak_len).max(ground_y),
-                (wz + wind_z * dt_streak).clamp(camera_pos[2] - self.radius_m, camera_pos[2] + self.radius_m),
+                (wz + wind_z * dt_streak)
+                    .clamp(camera_pos[2] - self.radius_m, camera_pos[2] + self.radius_m),
             ];
 
             let dist_fade = (1.0 - (radial / self.radius_m).powi(2)).clamp(0.0, 1.0);
@@ -584,7 +590,8 @@ impl StormDrainageField {
         let rut = -0.0055 * (1.0 - smoothstep(0.05, 0.45, (track - 0.85).abs()));
 
         // Roadside gutter depression right inside the curb (`road_sdf ∈ [-1.1, 0.15]`).
-        let gutter_t = smoothstep(-1.25, -0.55, road_sdf) * (1.0 - smoothstep(-0.15, 0.25, road_sdf));
+        let gutter_t =
+            smoothstep(-1.25, -0.55, road_sdf) * (1.0 - smoothstep(-0.15, 0.25, road_sdf));
         let gutter = -0.018 * gutter_t;
 
         // Micro-relief subgrade settlement (deterministic, cm-scale).
@@ -619,12 +626,24 @@ impl StormDrainageField {
     }
 
     /// Computes exact surface water film depth in **millimeters** at `(x, z)` using `terrain` and `weather`.
-    pub fn water_film_mm(&self, x: f32, z: f32, terrain: &AegeanTerrain, weather: &WeatherController) -> f32 {
+    pub fn water_film_mm(
+        &self,
+        x: f32,
+        z: f32,
+        terrain: &AegeanTerrain,
+        weather: &WeatherController,
+    ) -> f32 {
         if terrain.height_at(x, z) <= 0.0 {
             return 25.0; // Sea / lagoon surface
         }
         let road_sdf = terrain.road_sdf(x, z);
-        self.water_film_mm_at_road_dist(road_sdf, x, z, weather.rain_intensity, weather.puddle_level)
+        self.water_film_mm_at_road_dist(
+            road_sdf,
+            x,
+            z,
+            weather.rain_intensity,
+            weather.puddle_level,
+        )
     }
 
     /// Computes water film depth (mm) given `road_sdf` (`<= 0` on asphalt, `> 0` off-road).
@@ -666,7 +685,13 @@ impl StormDrainageField {
     }
 
     /// Normalized puddle reflection mask in `[0.0, 1.0]` for `world.wgsl` wet-surface shading.
-    pub fn puddle_mask(&self, x: f32, z: f32, terrain: &AegeanTerrain, weather: &WeatherController) -> f32 {
+    pub fn puddle_mask(
+        &self,
+        x: f32,
+        z: f32,
+        terrain: &AegeanTerrain,
+        weather: &WeatherController,
+    ) -> f32 {
         let film_mm = self.water_film_mm(x, z, terrain, weather);
         Self::film_mm_to_puddle_mask(film_mm, weather.wetness)
     }
@@ -791,8 +816,10 @@ impl WaterfallCascadeSystem {
             let fz = -1150.0 - 950.0 * hash2(i as i32, 12, s32);
             let tx = fx.clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
             let tz = fz.clamp(-WORLD_HALF_M + 40.0, -700.0);
-            let bx = (tx + 24.0 * (hash2(i as i32, 13, s32) - 0.5)).clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
-            let bz = (tz + 26.0 + 22.0 * hash2(i as i32, 14, s32)).clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
+            let bx = (tx + 24.0 * (hash2(i as i32, 13, s32) - 0.5))
+                .clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
+            let bz = (tz + 26.0 + 22.0 * hash2(i as i32, 14, s32))
+                .clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
 
             let h_top = terrain.height_at(tx, tz).max(95.0);
             let h_bot = terrain.height_at(bx, bz).min(h_top - 22.0).max(12.0);
@@ -840,7 +867,8 @@ impl WaterfallCascadeSystem {
             let tz = 260.0 + 220.0 * hash2(i as i32, 32, s32);
             let tx = tx.clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
             let bx = (tx + side * 8.0).clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
-            let bz = (tz + 18.0 + 12.0 * hash2(i as i32, 33, s32)).clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
+            let bz = (tz + 18.0 + 12.0 * hash2(i as i32, 33, s32))
+                .clamp(-WORLD_HALF_M + 40.0, WORLD_HALF_M - 40.0);
 
             let h_top = terrain.height_at(tx, tz).max(16.0);
             let h_bot = terrain.height_at(bx, bz).clamp(0.0, h_top - 10.0);
@@ -1001,9 +1029,14 @@ impl WaterfallCascadeSystem {
 
             let burst_count = 6_usize;
             for b in 0..burst_count {
-                let phase = (time_sec * 0.75 * site.flow_rate + hash2(site.id as i32, b as i32, site.seed)).rem_euclid(1.0);
-                let cycle = (time_sec * 0.75 * site.flow_rate + hash2(site.id as i32, b as i32, site.seed)).floor() as i32;
-                let angle = hash3(site.id as i32, b as i32, cycle, 0xF0A1_0001) * std::f32::consts::TAU;
+                let phase = (time_sec * 0.75 * site.flow_rate
+                    + hash2(site.id as i32, b as i32, site.seed))
+                .rem_euclid(1.0);
+                let cycle = (time_sec * 0.75 * site.flow_rate
+                    + hash2(site.id as i32, b as i32, site.seed))
+                .floor() as i32;
+                let angle =
+                    hash3(site.id as i32, b as i32, cycle, 0xF0A1_0001) * std::f32::consts::TAU;
                 let radial = phase * site.plunge_radius * surge;
 
                 let px = site.bottom_pos[0] + angle.cos() * radial;
@@ -1047,9 +1080,21 @@ mod tests {
         for _ in 0..80 {
             wc.update(0.1);
         }
-        assert!(wc.rain_intensity > 0.85, "rain should ramp up in storm: {}", wc.rain_intensity);
-        assert!(wc.wetness > 0.80, "wetness should ramp up in storm: {}", wc.wetness);
-        assert!(wc.puddle_level > 0.70, "puddle_level should ramp up in storm: {}", wc.puddle_level);
+        assert!(
+            wc.rain_intensity > 0.85,
+            "rain should ramp up in storm: {}",
+            wc.rain_intensity
+        );
+        assert!(
+            wc.wetness > 0.80,
+            "wetness should ramp up in storm: {}",
+            wc.wetness
+        );
+        assert!(
+            wc.puddle_level > 0.70,
+            "puddle_level should ramp up in storm: {}",
+            wc.puddle_level
+        );
         assert!(wc.cloud_coverage > 0.80);
 
         let u = wc.uniforms();
@@ -1084,10 +1129,22 @@ mod tests {
 
         // Clear grates vs heavily clogged grates at the same roadside gutter location.
         drainage.set_global_clog(0.0);
-        let film_clear = drainage.water_film_mm_at_road_dist(-0.4, road_pt[0], road_pt[2], storm.rain_intensity, storm.puddle_level);
+        let film_clear = drainage.water_film_mm_at_road_dist(
+            -0.4,
+            road_pt[0],
+            road_pt[2],
+            storm.rain_intensity,
+            storm.puddle_level,
+        );
 
         drainage.set_global_clog(0.95);
-        let film_clogged = drainage.water_film_mm_at_road_dist(-0.4, road_pt[0], road_pt[2], storm.rain_intensity, storm.puddle_level);
+        let film_clogged = drainage.water_film_mm_at_road_dist(
+            -0.4,
+            road_pt[0],
+            road_pt[2],
+            storm.rain_intensity,
+            storm.puddle_level,
+        );
 
         assert!(
             film_clogged > film_clear + 1.0,

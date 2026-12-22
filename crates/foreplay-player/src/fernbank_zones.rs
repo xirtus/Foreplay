@@ -2085,7 +2085,11 @@ impl VoyagerLiveArena {
                     boxes.push(ArenaPropBox {
                         label: target.label,
                         kind: ArenaPropKind::TargetStand,
-                        center: [target.anchor_pos[0], target.anchor_pos[1] - 0.85, target.anchor_pos[2]],
+                        center: [
+                            target.anchor_pos[0],
+                            target.anchor_pos[1] - 0.85,
+                            target.anchor_pos[2],
+                        ],
                         half_extents: [0.55, 0.20, 0.45],
                         yaw_rad: 0.0,
                         pitch_rad: 0.0,
@@ -2491,7 +2495,10 @@ mod tests {
                 saw_kill_streak = true;
             }
         }
-        assert!(saw_kill_streak, "expected KillStreak(3) after 3 rapid takedowns");
+        assert!(
+            saw_kill_streak,
+            "expected KillStreak(3) after 3 rapid takedowns"
+        );
         assert_eq!(arena.total_takedowns, 3);
         assert_eq!(arena.total_headshots, 3);
     }
@@ -2507,7 +2514,10 @@ mod tests {
         let view_dir = v3_normalize([sy * cp, sp, -cy * cp], [0.0, 0.0, 1.0]);
         let view_xz = v3_normalize([sy, 0.0, -cy], [0.0, 0.0, 1.0]);
 
-        let to_lip = v3_normalize(v3_sub(WATERFALL_CLIFF_LIP_POS, wp.spawn_pos), [0.0, 0.0, 1.0]);
+        let to_lip = v3_normalize(
+            v3_sub(WATERFALL_CLIFF_LIP_POS, wp.spawn_pos),
+            [0.0, 0.0, 1.0],
+        );
         let to_lip_xz = v3_normalize(
             [
                 WATERFALL_CLIFF_LIP_POS[0] - wp.spawn_pos[0],

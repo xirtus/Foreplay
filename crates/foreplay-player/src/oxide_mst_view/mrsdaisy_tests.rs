@@ -36,7 +36,11 @@ pub(super) fn capture_center_review(witnesses: &[(&str, View)]) {
     let collider = Arc::clone(old);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Timber Camp road acceptance frame"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -146,7 +150,10 @@ fn oxide_mrsdaisy_local_tire_contact_setting_reaches_the_vehicle() {
     for _ in 0..4 {
         sim.update_driving(SIM_DT, &mut input, &collider);
     }
-    assert_eq!(sim.garage.as_ref().unwrap().bank_wetting_volume_m3(), volume);
+    assert_eq!(
+        sim.garage.as_ref().unwrap().bank_wetting_volume_m3(),
+        volume
+    );
 }
 
 #[test]
@@ -382,7 +389,11 @@ fn oxide_mrsdaisy_two_clients_drive_and_crash_on_timber_camp() {
         );
         std::mem::swap(&mut view.sim, &mut second);
         view.sim.first_person = true;
-        let loose_side = if (loose - p).dot(side) < 0.0 { -side } else { side };
+        let loose_side = if (loose - p).dot(side) < 0.0 {
+            -side
+        } else {
+            side
+        };
         CAPTURE_CAMERA.set(Some((
             p + f * 0.85 + loose_side * 5.15 + Vec3::Y * 1.65,
             impact_focus,
@@ -409,27 +420,74 @@ fn oxide_mrsdaisy_two_clients_drive_and_crash_on_timber_camp() {
     driver = InputState::default();
     let mut severe = None;
     for _ in 0..100 {
-        step(&mut host, &mut view.sim, &mut second, &mut driver, &mut observer);
-        let Some(car) = matched_view(&view.sim, &second) else { continue; };
-        if car.epoch == previous_epoch || car.impact == 0 { continue; }
+        step(
+            &mut host,
+            &mut view.sim,
+            &mut second,
+            &mut driver,
+            &mut observer,
+        );
+        let Some(car) = matched_view(&view.sim, &second) else {
+            continue;
+        };
+        if car.epoch == previous_epoch || car.impact == 0 {
+            continue;
+        }
         if car.detached & 1 != 0
-            && car.drops.iter().any(|p| p.assembly == Some(super::mrsdaisy_car::Assembly::FrontAxle))
-            && car.drops.iter().any(|p| p.assembly == Some(super::mrsdaisy_car::Assembly::Suspension(0))) {
+            && car
+                .drops
+                .iter()
+                .any(|p| p.assembly == Some(super::mrsdaisy_car::Assembly::FrontAxle))
+            && car
+                .drops
+                .iter()
+                .any(|p| p.assembly == Some(super::mrsdaisy_car::Assembly::Suspension(0)))
+        {
             severe = Some(car.clone());
             break;
         }
     }
-    let severe = severe.unwrap_or_else(|| panic!("missing severe co-op assembly breakaway: {:?}", view.sim.drive_view()));
-    eprintln!("MrsDaisy both clients at heavy-impact tick {}, mask {:#x}, {} loose parts", severe.tick, severe.detached, severe.drops.len());
+    let severe = severe.unwrap_or_else(|| {
+        panic!(
+            "missing severe co-op assembly breakaway: {:?}",
+            view.sim.drive_view()
+        )
+    });
+    eprintln!(
+        "MrsDaisy both clients at heavy-impact tick {}, mask {:#x}, {} loose parts",
+        severe.tick,
+        severe.detached,
+        severe.drops.len()
+    );
     if export {
         let p = Vec3::from_array(severe.position);
         let side = Vec3::Y.cross(f);
         let focus = p + f * 1.25 + Vec3::Y * 0.58;
-        CAPTURE_CAMERA.set(Some((p + f * 4.1 + side * 5.2 + Vec3::Y * 2.6, focus, 53.0)));
-        captures(&mut view, &device, &queue, &target, "mrsdaisy_05_driver_severe_crash.png");
+        CAPTURE_CAMERA.set(Some((
+            p + f * 4.1 + side * 5.2 + Vec3::Y * 2.6,
+            focus,
+            53.0,
+        )));
+        captures(
+            &mut view,
+            &device,
+            &queue,
+            &target,
+            "mrsdaisy_05_driver_severe_crash.png",
+        );
         std::mem::swap(&mut view.sim, &mut second);
-        CAPTURE_CAMERA.set(Some((p + f * 3.4 - side * 5.6 + Vec3::Y * 2.1, focus, 54.0)));
-        captures(&mut view, &device, &queue, &target, "mrsdaisy_06_spectator_severe_crash.png");
+        CAPTURE_CAMERA.set(Some((
+            p + f * 3.4 - side * 5.6 + Vec3::Y * 2.1,
+            focus,
+            54.0,
+        )));
+        captures(
+            &mut view,
+            &device,
+            &queue,
+            &target,
+            "mrsdaisy_06_spectator_severe_crash.png",
+        );
         CAPTURE_CAMERA.set(None);
         std::mem::swap(&mut view.sim, &mut second);
     }

@@ -4,7 +4,7 @@
 use bevy_math::{Mat4, Vec3, Vec4};
 use foreplay_core::city_blocks::{District, Finish, Frontage};
 use foreplay_core::city_rules::{Bounds, Instance, Tile};
-use foreplay_core::scene_residency::{CookedScene,Handling,Policy,Variant};
+use foreplay_core::scene_residency::{CookedScene, Handling, Policy, Variant};
 use foreplay_ir::IrScene;
 use foreplay_player::showcase::Game;
 use std::ops::Range;
@@ -13,36 +13,41 @@ use wgpu::{Buffer, BufferUsages, Device, RenderPass, util::DeviceExt};
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct BoxDraw {
-    center:[f32;3],
-    size:[f32;3],
-    turn:[i16;2],
-    color:u32,
+    center: [f32; 3],
+    size: [f32; 3],
+    turn: [i16; 2],
+    color: u32,
 }
 
-fn material(m:u32)->u32 {
+fn material(m: u32) -> u32 {
     use Finish::*;
     match m {
-        n if n==Limewash as u32=>24,
-        n if n==Brick as u32=>25,
-        n if n==CurtainWall as u32=>28,
-        n if n==Glass as u32=>26,
-        n if n==LitGlass as u32=>27,
-        n if n==Metal as u32=>5,
-        n if n==Awning as u32=>29,
-        n if n==Wood as u32=>2,
-        n if n==Stone as u32=>7,
-        n if n==Sign as u32=>30,
-        n if n==Roof as u32=>31,
-        _=>unreachable!("unregistered architectural finish"),
+        n if n == Limewash as u32 => 24,
+        n if n == Brick as u32 => 25,
+        n if n == CurtainWall as u32 => 28,
+        n if n == Glass as u32 => 26,
+        n if n == LitGlass as u32 => 27,
+        n if n == Metal as u32 => 5,
+        n if n == Awning as u32 => 29,
+        n if n == Wood as u32 => 2,
+        n if n == Stone as u32 => 7,
+        n if n == Sign as u32 => 30,
+        n if n == Roof as u32 => 31,
+        _ => unreachable!("unregistered architectural finish"),
     }
 }
 
 impl BoxDraw {
-    fn new(p:&Instance)->Self{
-        let front=p.rotation*Vec3::Z;
-        let turn=[front.x,front.z].map(|v|(v*32767.).round() as i16);
-        let ink=(p.color&0xffffff)|(material(p.prototype.material)<<24);
-        Self{center:p.center.to_array(),size:p.size.to_array(),turn,color:ink}
+    fn new(p: &Instance) -> Self {
+        let front = p.rotation * Vec3::Z;
+        let turn = [front.x, front.z].map(|v| (v * 32767.).round() as i16);
+        let ink = (p.color & 0xffffff) | (material(p.prototype.material) << 24);
+        Self {
+            center: p.center.to_array(),
+            size: p.size.to_array(),
+            turn,
+            color: ink,
+        }
     }
 }
 
@@ -84,21 +89,25 @@ impl Slice {
 }
 
 pub(crate) struct Waterfront {
-    buffer:Buffer,
-    slices:Vec<Slice>,
-    pub(crate) triangles:u32,
+    buffer: Buffer,
+    slices: Vec<Slice>,
+    pub(crate) triangles: u32,
 }
 
-fn read(game:Game)->Result<Option<(District,Vec<Frontage>)>,String>{
-    let data=match game{
-        Game::Driving=>include_str!("../../../templates/windward-circuit/windward_circuit.fscn"),
-        Game::Flying=>include_str!("../../../templates/windward-circuit/sky_gates.fscn"),
-        _=>return Ok(None),
+fn read(game: Game) -> Result<Option<(District, Vec<Frontage>)>, String> {
+    let data = match game {
+        Game::Driving => include_str!("../../../templates/windward-circuit/windward_circuit.fscn"),
+        Game::Flying => include_str!("../../../templates/windward-circuit/sky_gates.fscn"),
+        _ => return Ok(None),
     };
-    let scene=IrScene::from_fscn_str(data).map_err(|e|e.to_string())?;
-    let strips=scene.nodes.values().filter(|n|n.groups.iter().any(|s|s=="frontage"))
-        .map(Frontage::read).collect::<Result<Vec<_>,_>>()?;
-    Ok(Some((District::compile(&strips,&[])?,strips)))
+    let scene = IrScene::from_fscn_str(data).map_err(|e| e.to_string())?;
+    let strips = scene
+        .nodes
+        .values()
+        .filter(|n| n.groups.iter().any(|s| s == "frontage"))
+        .map(Frontage::read)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some((District::compile(&strips, &[])?, strips)))
 }
 
 fn pack(city: &District) -> Result<(Vec<BoxDraw>, Vec<Slice>), String> {
@@ -149,113 +158,176 @@ fn pack(city: &District) -> Result<(Vec<BoxDraw>, Vec<Slice>), String> {
 }
 
 impl Waterfront {
-    pub(crate) fn new(device:&Device,game:Game,mut face:impl FnMut([Vec3;3],u32))
-        ->Result<Option<Self>,String>{
-        let Some((district,strips))=read(game)? else { return Ok(None); };
-        let (items,slices)=pack(&district)?;
-        if items.is_empty(){return Ok(None);}
-        for row in &strips {
-            quay(row,&mut face);
+    pub(crate) fn new(
+        device: &Device,
+        game: Game,
+        mut face: impl FnMut([Vec3; 3], u32),
+    ) -> Result<Option<Self>, String> {
+        let Some((district, strips)) = read(game)? else {
+            return Ok(None);
+        };
+        let (items, slices) = pack(&district)?;
+        if items.is_empty() {
+            return Ok(None);
         }
-        let buffer=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
-            label:Some("Quayside building instances"),contents:bytemuck::cast_slice(&items),
-            usage:BufferUsages::VERTEX,
+        for row in &strips {
+            quay(row, &mut face);
+        }
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Quayside building instances"),
+            contents: bytemuck::cast_slice(&items),
+            usage: BufferUsages::VERTEX,
         });
-        println!("{} • {} lots / {} parts / {} tiles / {} KiB instanced",game.title(),
-            district.parcels.len(),items.len(),slices.len(),buffer.size()/1024);
-        Ok(Some(Self{buffer,slices,triangles:items.len() as u32*12}))
+        println!(
+            "{} • {} lots / {} parts / {} tiles / {} KiB instanced",
+            game.title(),
+            district.parcels.len(),
+            items.len(),
+            slices.len(),
+            buffer.size() / 1024
+        );
+        Ok(Some(Self {
+            buffer,
+            slices,
+            triangles: items.len() as u32 * 12,
+        }))
     }
-    pub(crate) fn bytes(&self)->u64{self.buffer.size()}
-    pub(crate) fn draw(&self,pass:&mut RenderPass<'_>,clip:[[f32;4];4]){
-        pass.set_vertex_buffer(0,self.buffer.slice(..));
-        let matrix=Mat4::from_cols_array_2d(&clip);
+    pub(crate) fn bytes(&self) -> u64 {
+        self.buffer.size()
+    }
+    pub(crate) fn draw(&self, pass: &mut RenderPass<'_>, clip: [[f32; 4]; 4]) {
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        let matrix = Mat4::from_cols_array_2d(&clip);
         for s in &self.slices {
-            if let Some(range)=s.clipped(matrix) {pass.draw(0..36,range);}
+            if let Some(range) = s.clipped(matrix) {
+                pass.draw(0..36, range);
+            }
         }
     }
 }
 
 // Wide, uneven stone shelves join the buildings and descend into the sea.
 // Shared edge samples keep each strip watertight, even on a steep grade.
-fn quay(s:&Frontage,face:&mut impl FnMut([Vec3;3],u32)){
-    let travel=s.end-s.start;
-    let inland=Vec3::new(-travel.z,0.,travel.x).normalize();
-    let cols=(travel.length()/2.25).ceil() as usize;
-    let bands=[(-2.6,-3.6),(-1.3,-1.45),(0.,-0.22),(0.4,-0.1),
-               (s.depth*0.5,-0.12),(s.depth-0.4,-0.28),(s.depth+0.81,-1.37),(s.depth+2.4,-3.7)];
-    let column=|i:usize| {
-        std::array::from_fn::<_,8,_>(|j|{
-            let (across,y)=bands[j];
-            let random=|k:usize|{
-                let a=(s.seed as u32)^(i as u32).wrapping_mul(0xbda6b21d)^(k as u32).wrapping_mul(0x1337eb87);
-                let h=(a^(a>>16)).wrapping_mul(0x85ebca77);
-                ((h^(h>>15)) >> 8) as f32 * (1./8388608.) - 1.
+fn quay(s: &Frontage, face: &mut impl FnMut([Vec3; 3], u32)) {
+    let travel = s.end - s.start;
+    let inland = Vec3::new(-travel.z, 0., travel.x).normalize();
+    let cols = (travel.length() / 2.25).ceil() as usize;
+    let bands = [
+        (-2.6, -3.6),
+        (-1.3, -1.45),
+        (0., -0.22),
+        (0.4, -0.1),
+        (s.depth * 0.5, -0.12),
+        (s.depth - 0.4, -0.28),
+        (s.depth + 0.81, -1.37),
+        (s.depth + 2.4, -3.7),
+    ];
+    let column = |i: usize| {
+        std::array::from_fn::<_, 8, _>(|j| {
+            let (across, y) = bands[j];
+            let random = |k: usize| {
+                let a = (s.seed as u32)
+                    ^ (i as u32).wrapping_mul(0xbda6b21d)
+                    ^ (k as u32).wrapping_mul(0x1337eb87);
+                let h = (a ^ (a >> 16)).wrapping_mul(0x85ebca77);
+                ((h ^ (h >> 15)) >> 8) as f32 * (1. / 8388608.) - 1.
             };
-            let edge=j<2 || j>5;
-            let jitter=if i==0||i==cols {0.}else{0.18*random(j+11)};
-            s.start+travel*((i as f32+jitter)/cols as f32)
-                +inland*(across+random(j)*if edge{0.45}else{0.07})
-                +Vec3::Y*(y+random(j+51)*if edge{0.37}else{0.04})
+            let edge = j < 2 || j > 5;
+            let jitter = if i == 0 || i == cols {
+                0.
+            } else {
+                0.18 * random(j + 11)
+            };
+            s.start
+                + travel * ((i as f32 + jitter) / cols as f32)
+                + inland * (across + random(j) * if edge { 0.45 } else { 0.07 })
+                + Vec3::Y * (y + random(j + 51) * if edge { 0.37 } else { 0.04 })
         })
     };
-    let mut prev=column(0);
-    for i in 1..=cols{
-        let curr=column(i);
+    let mut prev = column(0);
+    for i in 1..=cols {
+        let curr = column(i);
         for j in 0..7 {
-            let ink=if (2..5).contains(&j){0x07b9b19f}else{0x03776f62};
-            face([prev[j],prev[j+1],curr[j]],ink);
-            face([curr[j],prev[j+1],curr[j+1]],ink);
+            let ink = if (2..5).contains(&j) {
+                0x07b9b19f
+            } else {
+                0x03776f62
+            };
+            face([prev[j], prev[j + 1], curr[j]], ink);
+            face([curr[j], prev[j + 1], curr[j + 1]], ink);
         }
-        for side in [0,1]{
-            if (side==0 && i!=1)||(side==1 && i!=cols){continue;}
-            let col=if side==0 {prev}else{curr};
+        for side in [0, 1] {
+            if (side == 0 && i != 1) || (side == 1 && i != cols) {
+                continue;
+            }
+            let col = if side == 0 { prev } else { curr };
             for j in 0..7 {
-                let a=col[j];let b=col[j+1];
-                let c=Vec3::new(a.x,-4.,a.z);let d=Vec3::new(b.x,-4.,b.z);
-                face([a,b,c],0x03635850);
-                face([b,d,c],0x03635850);
+                let a = col[j];
+                let b = col[j + 1];
+                let c = Vec3::new(a.x, -4., a.z);
+                let d = Vec3::new(b.x, -4., b.z);
+                face([a, b, c], 0x03635850);
+                face([b, d, c], 0x03635850);
             }
         }
-        prev=curr;
+        prev = curr;
     }
 }
 
 #[cfg(test)]
-mod tests{
+mod tests {
     use super::*;
     #[test]
-    fn street_tiles_cover_the_view_without_intruding_on_the_course(){
-        assert_eq!(size_of::<BoxDraw>(),32);
-        for game in [Game::Driving,Game::Flying]{
-            let (district,streets)=read(game).unwrap().unwrap();
-            assert!(district.parcels.len()>=30);
-            let (draws,slices)=pack(&district).unwrap();
-            assert!(draws.len()<100_000 && draws.len()>1_000);
-            assert_eq!(slices.iter().map(|s|s.range.len()).sum::<usize>(),draws.len());
-            assert!(slices.windows(2).all(|pair| pair[0].range.end==pair[1].range.start));
-            let clear=|p:Vec3|match game{
-                Game::Driving=>p.x.abs()>=12.5 || p.z< -158.,
-                Game::Flying=>p.x.abs()>=59. || p.z< -535.,
-                _=>false,
+    fn street_tiles_cover_the_view_without_intruding_on_the_course() {
+        assert_eq!(size_of::<BoxDraw>(), 32);
+        for game in [Game::Driving, Game::Flying] {
+            let (district, streets) = read(game).unwrap().unwrap();
+            assert!(district.parcels.len() >= 30);
+            let (draws, slices) = pack(&district).unwrap();
+            assert!(draws.len() < 100_000 && draws.len() > 1_000);
+            assert_eq!(
+                slices.iter().map(|s| s.range.len()).sum::<usize>(),
+                draws.len()
+            );
+            assert!(
+                slices
+                    .windows(2)
+                    .all(|pair| pair[0].range.end == pair[1].range.start)
+            );
+            let clear = |p: Vec3| match game {
+                Game::Driving => p.x.abs() >= 12.5 || p.z < -158.,
+                Game::Flying => p.x.abs() >= 59. || p.z < -535.,
+                _ => false,
             };
             for d in draws {
-                let p=Vec3::from_array(d.center);
-                let s=Vec3::from_array(d.size)*0.5;
-                let (u,v)=(d.turn[0] as f32/32767.,d.turn[1] as f32/32767.);
-                for a in [-s.x,s.x]{for b in [-s.z,s.z]{
-                    let c=p+Vec3::new(a*v+b*u,0.,-a*u+b*v);
-                    assert!(clear(c),"{game:?} {c:?}");
-                }}
+                let p = Vec3::from_array(d.center);
+                let s = Vec3::from_array(d.size) * 0.5;
+                let (u, v) = (d.turn[0] as f32 / 32767., d.turn[1] as f32 / 32767.);
+                for a in [-s.x, s.x] {
+                    for b in [-s.z, s.z] {
+                        let c = p + Vec3::new(a * v + b * u, 0., -a * u + b * v);
+                        assert!(clear(c), "{game:?} {c:?}");
+                    }
+                }
             }
-            for street in &streets{
-                quay(street,&mut |points,_|assert!(points.into_iter().all(clear)));
+            for street in &streets {
+                quay(street, &mut |points, _| {
+                    assert!(points.into_iter().all(clear))
+                });
             }
         }
     }
     #[test]
-    fn frustum_rejects_only_entirely_outside_pages(){
-        let page=|x|Slice{tile:Tile(0,0),range:0..1,groups:vec![],bounds:Bounds{
-            min:Vec3::new(x,-0.2,0.2),max:Vec3::new(x+0.5,0.2,0.6)}};
+    fn frustum_rejects_only_entirely_outside_pages() {
+        let page = |x| Slice {
+            tile: Tile(0, 0),
+            range: 0..1,
+            groups: vec![],
+            bounds: Bounds {
+                min: Vec3::new(x, -0.2, 0.2),
+                max: Vec3::new(x + 0.5, 0.2, 0.6),
+            },
+        };
         assert!(page(-1.25).visible(Mat4::IDENTITY));
         assert!(!page(1.1).visible(Mat4::IDENTITY));
         assert!(!page(-2.).visible(Mat4::IDENTITY));

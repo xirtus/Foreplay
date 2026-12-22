@@ -3,16 +3,15 @@
 //! Provides property drawers for every `IrValue` variant, property addition/deletion,
 //! and live FeelSpec slider tuning bound to `EditorCommand` dispatches.
 
-use egui::{DragValue, RichText, ScrollArea, Ui};
-use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 use crate::ForeplayEditorApp;
 use crate::theme::{
-    CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_VIOLET_ANIM,
-    COLOR_ACCENT_BLUE, COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z, COLOR_ERROR_RED,
-    COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
-    STUDIO_OBSIDIAN_ACCENT,
+    CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_VIOLET_ANIM, COLOR_ACCENT_BLUE,
+    COLOR_AXIS_X, COLOR_AXIS_Y, COLOR_AXIS_Z, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN,
+    COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW, STUDIO_OBSIDIAN_ACCENT,
 };
 use crate::widgets::rotary_arc_knob_f64;
+use egui::{DragValue, RichText, ScrollArea, Ui};
+use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
 
 pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ScrollArea::vertical().show(ui, |ui| {
@@ -25,14 +24,24 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             return;
         };
 
-        let Some(node) = app.session.tree.active_scene.nodes.get(&selected_id).cloned() else {
+        let Some(node) = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&selected_id)
+            .cloned()
+        else {
             ui.colored_label(COLOR_ERROR_RED, "Selected node not found in scene.");
             return;
         };
 
         // Header: Node ID & Class Name
         ui.horizontal(|ui| {
-            ui.colored_label(COLOR_TEXT_MUTED, format!("NodeId({}:{})", node.id.index, node.id.generation));
+            ui.colored_label(
+                COLOR_TEXT_MUTED,
+                format!("NodeId({}:{})", node.id.index, node.id.generation),
+            );
             ui.colored_label(COLOR_ACCENT_BLUE, format!("[{}]", node.class_name));
         });
 
@@ -40,7 +49,10 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Name:").strong());
             let mut name_buf = node.name.clone();
-            if ui.text_edit_singleline(&mut name_buf).lost_focus() && name_buf != node.name && !name_buf.is_empty() {
+            if ui.text_edit_singleline(&mut name_buf).lost_focus()
+                && name_buf != node.name
+                && !name_buf.is_empty()
+            {
                 // To update node name in IrScene, we re-insert the node with updated name
                 let mut updated_node = node.clone();
                 updated_node.name = name_buf;
@@ -93,7 +105,11 @@ pub fn show_inspector(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     });
                 }
 
-                if ui.small_button("🗑").on_hover_text("Remove property").clicked() {
+                if ui
+                    .small_button("🗑")
+                    .on_hover_text("Remove property")
+                    .clicked()
+                {
                     commands_to_run.push(EditorCommand::SetProperty {
                         node_id: selected_id,
                         key: key.clone(),

@@ -33,9 +33,8 @@ use foreplay_persona::provider_jobs::ProviderJobLedger;
 use super_persona::{
     CharacterAnimationClip, CharacterDocument, CharacterFacePose, CharacterGarmentAttachment,
     CharacterGroomReceipt, CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE,
-    SuperPersonaChange, SuperPersonaCommand, SuperPersonaEditableState,
-    SuperPersonaIdentitySculpt, SuperPersonaProgram, SuperPersonaProject,
-    SuperPersonaRevisionRecord,
+    SuperPersonaChange, SuperPersonaCommand, SuperPersonaEditableState, SuperPersonaIdentitySculpt,
+    SuperPersonaProgram, SuperPersonaProject, SuperPersonaRevisionRecord,
 };
 
 use std::sync::Arc;
@@ -779,7 +778,10 @@ impl SuperPersonaSession {
                 return Err(message);
             }
         };
-        self.apply(SuperPersonaCommand::SetCharacterRightsLedger { ledger }, None)
+        self.apply(
+            SuperPersonaCommand::SetCharacterRightsLedger { ledger },
+            None,
+        )
     }
 
     /// Reads a rights ledger JSON file, parses it into the typed
@@ -811,7 +813,10 @@ impl SuperPersonaSession {
                 return Err(message);
             }
         };
-        self.apply(SuperPersonaCommand::SetCharacterRightsLedger { ledger }, None)
+        self.apply(
+            SuperPersonaCommand::SetCharacterRightsLedger { ledger },
+            None,
+        )
     }
 
     /// Dispatches `SuperPersonaCommand::ClearCharacterRightsLedger`.
@@ -866,8 +871,9 @@ impl SuperPersonaSession {
         let binding_relative_path = binding_relative_path.trim();
         let curves_relative_path = curves_relative_path.trim();
         if binding_relative_path.is_empty() || curves_relative_path.is_empty() {
-            let message = "enter a .pgbind and a .pgdraw path relative to the CharacterDocument folder"
-                .to_string();
+            let message =
+                "enter a .pgbind and a .pgdraw path relative to the CharacterDocument folder"
+                    .to_string();
             self.last_error = Some(message.clone());
             return Err(message);
         }
@@ -880,8 +886,8 @@ impl SuperPersonaSession {
             return Err(message);
         }
         let Some(base) = document_file.parent() else {
-            let message = "the CharacterDocument path has no folder for authored groom sidecars"
-                .to_string();
+            let message =
+                "the CharacterDocument path has no folder for authored groom sidecars".to_string();
             self.last_error = Some(message.clone());
             return Err(message);
         };
@@ -911,9 +917,7 @@ impl SuperPersonaSession {
     /// All validated garment attachments on the attached CharacterDocument by
     /// garment id, if a document is attached.
     #[must_use]
-    pub fn character_garments(
-        &self,
-    ) -> Option<&BTreeMap<String, CharacterGarmentAttachment>> {
+    pub fn character_garments(&self) -> Option<&BTreeMap<String, CharacterGarmentAttachment>> {
         self.program
             .as_ref()
             .and_then(|program| program.character_document())
@@ -970,8 +974,7 @@ impl SuperPersonaSession {
             return Err(message);
         }
         if garment_glb_relative_path.is_empty() {
-            let message =
-                "enter a .glb path relative to the CharacterDocument folder".to_string();
+            let message = "enter a .glb path relative to the CharacterDocument folder".to_string();
             self.last_error = Some(message.clone());
             return Err(message);
         }
@@ -983,8 +986,8 @@ impl SuperPersonaSession {
             return Err(message);
         }
         let Some(base) = document_file.parent() else {
-            let message = "the CharacterDocument path has no folder for garment sidecars"
-                .to_string();
+            let message =
+                "the CharacterDocument path has no folder for garment sidecars".to_string();
             self.last_error = Some(message.clone());
             return Err(message);
         };
@@ -1029,9 +1032,7 @@ impl SuperPersonaSession {
     /// Validated animation clip attachments on the attached CharacterDocument,
     /// by exact source clip name.
     #[must_use]
-    pub fn animation_clips(
-        &self,
-    ) -> Option<&BTreeMap<String, CharacterAnimationClip>> {
+    pub fn animation_clips(&self) -> Option<&BTreeMap<String, CharacterAnimationClip>> {
         self.program
             .as_ref()
             .and_then(|program| program.character_document())
@@ -1069,8 +1070,9 @@ impl SuperPersonaSession {
             return Err(message);
         };
         let Some(document_file) = self.character_document_path.clone() else {
-            let message = "attach the CharacterDocument from its file before validating an animation clip"
-                .to_string();
+            let message =
+                "attach the CharacterDocument from its file before validating an animation clip"
+                    .to_string();
             self.last_error = Some(message.clone());
             return Err(message);
         };
@@ -1088,7 +1090,10 @@ impl SuperPersonaSession {
                 return Err(message);
             }
         };
-        self.apply(SuperPersonaCommand::SetCharacterAnimationClip { clip }, None)
+        self.apply(
+            SuperPersonaCommand::SetCharacterAnimationClip { clip },
+            None,
+        )
     }
 
     /// Dispatches `SuperPersonaCommand::ClearCharacterAnimationClip
@@ -1584,11 +1589,7 @@ impl SuperPersonaSession {
             .filter(|part| {
                 matches!(
                     part.as_str(),
-                    "look"
-                        | "character"
-                        | "body_controls"
-                        | "humanoit_macro"
-                        | "identity_sculpt"
+                    "look" | "character" | "body_controls" | "humanoit_macro" | "identity_sculpt"
                 )
             })
             .cloned()
@@ -2356,8 +2357,8 @@ mod tests {
             curves.extend(value.to_le_bytes());
         }
         for value in [
-            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0,
-            0.00003, 0.0, 0.0, 0.08, 0.00002,
+            0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.00003,
+            0.0, 0.0, 0.08, 0.00002,
         ] {
             curves.extend(value.to_le_bytes());
         }
@@ -3173,9 +3174,11 @@ mod tests {
 
         // A new macro command refreshes the derived frame and revision without
         // being persisted into the project.
-        let receipt = session.set_humanoit_macro_json(
+        let receipt = session
+            .set_humanoit_macro_json(
                 r#"{"schema":"foreplay.persona.humanoit-body-macro/1","values":{"frame":80}}"#,
-            ).unwrap();
+            )
+            .unwrap();
         assert_eq!(receipt.new_revision, 2);
         let frame80 = session.macro_preview().cloned().unwrap();
         assert_eq!(frame80.revision, 2);
@@ -3219,7 +3222,6 @@ mod tests {
         assert!(session.macro_preview().is_none());
     }
 
-
     #[test]
     fn character_face_pose_and_rights_ledger_commands_round_trip_with_validation() {
         let (dir, file) = saved_project("face-rights");
@@ -3230,11 +3232,17 @@ mod tests {
         let error = session
             .set_character_face_pose(CharacterFacePose::Smile)
             .unwrap_err();
-        assert!(error.contains("no character document is attached"), "{error}");
+        assert!(
+            error.contains("no character document is attached"),
+            "{error}"
+        );
         let error = session
             .set_character_rights_ledger_json(RIGHTS_LEDGER_JSON)
             .unwrap_err();
-        assert!(error.contains("no character document is attached"), "{error}");
+        assert!(
+            error.contains("no character document is attached"),
+            "{error}"
+        );
         assert_eq!(session.revision(), Some(0));
 
         session.attach_character_document(&document_path).unwrap();
@@ -3245,7 +3253,10 @@ mod tests {
             .unwrap();
         assert_eq!(pose.new_revision, 2);
         assert_eq!(pose.changed_components, vec!["character".to_string()]);
-        assert_eq!(session.character_face_pose(), Some(CharacterFacePose::Smile));
+        assert_eq!(
+            session.character_face_pose(),
+            Some(CharacterFacePose::Smile)
+        );
         let document = session
             .program()
             .unwrap()
@@ -3263,7 +3274,10 @@ mod tests {
             .set_character_face_pose(CharacterFacePose::Blink)
             .unwrap();
         assert_eq!(pose.new_revision, 3);
-        assert_eq!(session.character_face_pose(), Some(CharacterFacePose::Blink));
+        assert_eq!(
+            session.character_face_pose(),
+            Some(CharacterFacePose::Blink)
+        );
 
         // An identical set is an accepted program revision with no changed
         // components and no document revision bump.
@@ -3365,7 +3379,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn character_authored_groom_commands_round_trip_with_validation() {
         let (dir, file) = saved_project("authored-groom");
@@ -3389,7 +3402,10 @@ mod tests {
         let error = session
             .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
             .unwrap_err();
-        assert!(error.contains("could not validate authored groom"), "{error}");
+        assert!(
+            error.contains("could not validate authored groom"),
+            "{error}"
+        );
         let error = session
             .set_character_authored_groom("", "Hair.pgdraw")
             .unwrap_err();
@@ -3475,10 +3491,16 @@ mod tests {
         let error = session
             .set_character_authored_groom("Hair.pgbind", "Hair.pgdraw")
             .unwrap_err();
-        assert!(error.contains("could not validate authored groom"), "{error}");
+        assert!(
+            error.contains("could not validate authored groom"),
+            "{error}"
+        );
         assert_eq!(session.revision(), Some(3));
         assert_eq!(
-            session.character_authored_groom().unwrap().curves_relative_path(),
+            session
+                .character_authored_groom()
+                .unwrap()
+                .curves_relative_path(),
             "Hair.pgdraw"
         );
         let _ = fs::remove_file(&outside);
@@ -3522,7 +3544,6 @@ mod tests {
         assert_eq!(redo.new_revision, 8);
         assert!(session.character_authored_groom().is_some());
     }
-
 
     /// A small, structurally valid, self-contained glTF 2.0 garment GLB with
     /// one skinned triangle (POSITION / JOINTS_0 / WEIGHTS_0 / indices in an
@@ -3656,12 +3677,7 @@ mod tests {
         assert_eq!(attachment.relative_path, "Garments/Coat.glb");
         assert_eq!(attachment.bytes, glb_bytes.len() as u64);
         assert_eq!(attachment.sha256.len(), 64);
-        assert!(
-            attachment
-                .sha256
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit())
-        );
+        assert!(attachment.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(
             session
                 .program()
@@ -3772,7 +3788,6 @@ mod tests {
         assert!(session.character_garment("coat").is_none());
     }
 
-
     /// Studio CharacterDocument fixture whose source GLB has one named animation
     /// clip ("Walk"). Returns (document path, source GLB byte length).
     fn studio_animated_character_document(dir: &Path) -> (PathBuf, u64) {
@@ -3849,9 +3864,7 @@ mod tests {
 
         // All four commands require an attached document (provider submission
         // needs no document, but is checked after the sculpt below).
-        let error = session
-            .set_character_animation_clip("Walk")
-            .unwrap_err();
+        let error = session.set_character_animation_clip("Walk").unwrap_err();
         assert!(
             error.contains("no CharacterDocument is attached"),
             "{error}"
@@ -3863,9 +3876,7 @@ mod tests {
         assert_eq!(session.animation_clips().unwrap().len(), 0);
 
         // --- animation clips -------------------------------------------------
-        let clip = session
-            .set_character_animation_clip("Walk")
-            .unwrap();
+        let clip = session.set_character_animation_clip("Walk").unwrap();
         assert_eq!(clip.new_revision, 2);
         assert_eq!(clip.changed_components, vec!["character".to_string()]);
         let walk = session.animation_clip("Walk").unwrap().clone();
@@ -3884,9 +3895,7 @@ mod tests {
             1
         );
 
-        let same = session
-            .set_character_animation_clip(" Walk ")
-            .unwrap();
+        let same = session.set_character_animation_clip(" Walk ").unwrap();
         assert_eq!(same.new_revision, 3);
         assert!(same.changed_components.is_empty());
         assert_eq!(
@@ -3899,9 +3908,7 @@ mod tests {
             1
         );
 
-        let error = session
-            .set_character_animation_clip("Missing")
-            .unwrap_err();
+        let error = session.set_character_animation_clip("Missing").unwrap_err();
         assert!(
             error.contains("could not validate animation clip"),
             "{error}"
@@ -3915,9 +3922,7 @@ mod tests {
         assert!(error.contains("is not attached"), "{error}");
         assert_eq!(session.revision(), Some(3));
 
-        let cleared = session
-            .clear_character_animation_clip("Walk")
-            .unwrap();
+        let cleared = session.clear_character_animation_clip("Walk").unwrap();
         assert_eq!(cleared.new_revision, 4);
         assert_eq!(cleared.changed_components, vec!["character".to_string()]);
         assert!(session.animation_clip("Walk").is_none());
@@ -3966,9 +3971,7 @@ mod tests {
             session.identity_sculpt().unwrap().sculpt_triangles,
             vec![[0_u32, 1, 2]]
         );
-        let error = session
-            .set_identity_sculpt_json("{not json")
-            .unwrap_err();
+        let error = session.set_identity_sculpt_json("{not json").unwrap_err();
         assert!(
             error.contains("could not parse identity sculpt JSON"),
             "{error}"
@@ -3977,11 +3980,8 @@ mod tests {
 
         // A valid JSON file with a changed sculpt position is accepted.
         let mut moved = sculpt.clone();
-        moved["sculpt_positions"] = serde_json::json!([
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.05]
-        ]);
+        moved["sculpt_positions"] =
+            serde_json::json!([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.05]]);
         let sculpt_path = dir.path.join("identity-sculpt.json");
         fs::write(&sculpt_path, moved.to_string()).unwrap();
         let from_path = session.set_identity_sculpt_from_path(&sculpt_path).unwrap();
@@ -3994,11 +3994,7 @@ mod tests {
         // --- provider job submission ----------------------------------------
         let draft = studio_provider_ledger_json("draft");
         let error = session
-            .begin_provider_job_submission_json(
-                &draft,
-                "job-1",
-                "provider exact request bytes",
-            )
+            .begin_provider_job_submission_json(&draft, "job-1", "provider exact request bytes")
             .unwrap_err();
         assert!(error.contains("job not approved"), "{error}");
         assert_eq!(session.revision(), Some(7));
@@ -4006,11 +4002,7 @@ mod tests {
 
         let approved = studio_provider_ledger_json("approved");
         let submitted = session
-            .begin_provider_job_submission_json(
-                &approved,
-                "job-1",
-                "provider exact request bytes",
-            )
+            .begin_provider_job_submission_json(&approved, "job-1", "provider exact request bytes")
             .unwrap();
         assert_eq!(submitted.new_revision, 8);
         assert_eq!(
@@ -4024,27 +4016,15 @@ mod tests {
         ));
 
         let error = session
-            .begin_provider_job_submission_json(
-                &approved,
-                "job-1",
-                "different request bytes",
-            )
+            .begin_provider_job_submission_json(&approved, "job-1", "different request bytes")
             .unwrap_err();
         assert!(error.contains("job not approved"), "{error}");
         let error = session
-            .begin_provider_job_submission_json(
-                &approved,
-                "nope",
-                "provider exact request bytes",
-            )
+            .begin_provider_job_submission_json(&approved, "nope", "provider exact request bytes")
             .unwrap_err();
         assert!(error.contains("no provider job with this ID"), "{error}");
         let error = session
-            .begin_provider_job_submission_json(
-                &approved,
-                " ",
-                "provider exact request bytes",
-            )
+            .begin_provider_job_submission_json(&approved, " ", "provider exact request bytes")
             .unwrap_err();
         assert!(error.contains("enter a provider job id"), "{error}");
         assert_eq!(session.revision(), Some(8));

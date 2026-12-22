@@ -3,8 +3,8 @@
 //! Provides `GilrsGamepadBridge::try_new_or_virtual` which automatically connects to host
 //! gamepad APIs or transparently enters virtual fallback mode for headless CI/tests.
 
-use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
 use crate::KeyCode;
+use crate::input_map::{GamepadAxisId, GamepadButtonId, InputEvent, InputServer, MouseButtonId};
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use std::time::{Duration, Instant};
@@ -123,12 +123,17 @@ impl GilrsGamepadBridge {
     /// The last controller with physical input, when connected and capable of rumble.
     #[must_use]
     pub fn active_force_feedback_pad(&self) -> Option<u32> {
-        self.active_force_feedback_gamepad().map(|id| usize::from(id) as u32)
+        self.active_force_feedback_gamepad()
+            .map(|id| usize::from(id) as u32)
     }
 
     fn active_force_feedback_gamepad(&self) -> Option<GamepadId> {
         let id = self.active_gamepad?;
-        self.gilrs.as_ref()?.connected_gamepad(id)?.is_ff_supported().then_some(id)
+        self.gilrs
+            .as_ref()?
+            .connected_gamepad(id)?
+            .is_ff_supported()
+            .then_some(id)
     }
 
     /// Forget the active controller and stop its live effect, for example on focus loss.
@@ -151,31 +156,60 @@ impl GilrsGamepadBridge {
             self.stop_playing_rumble();
             return false;
         };
-        let (weak, strong) = (motor_magnitude(request.weak_magnitude), motor_magnitude(request.strong_magnitude));
-        if request.pad != usize::from(id) as u32 || request.duration_ms == 0 || (weak == 0 && strong == 0) {
+        let (weak, strong) = (
+            motor_magnitude(request.weak_magnitude),
+            motor_magnitude(request.strong_magnitude),
+        );
+        if request.pad != usize::from(id) as u32
+            || request.duration_ms == 0
+            || (weak == 0 && strong == 0)
+        {
             self.stop_playing_rumble();
             return false;
         }
-        if self.playing_rumble.as_ref().is_some_and(|(playing, _)| *playing != id) {
+        if self
+            .playing_rumble
+            .as_ref()
+            .is_some_and(|(playing, _)| *playing != id)
+        {
             self.stop_playing_rumble();
         }
-        if self.last_rumble_update.is_some_and(|last| now.saturating_duration_since(last) < RUMBLE_REFRESH) {
+        if self
+            .last_rumble_update
+            .is_some_and(|last| now.saturating_duration_since(last) < RUMBLE_REFRESH)
+        {
             return false;
         }
         self.last_rumble_update = Some(now);
         self.stop_playing_rumble();
-        let Some(gilrs) = &mut self.gilrs else { return false };
+        let Some(gilrs) = &mut self.gilrs else {
+            return false;
+        };
         let play_for = Ticks::from_ms(request.duration_ms.min(RUMBLE_TICK_MS));
         // Keep the base envelope silent after its first tick even while the
         // finite repeat window finishes on the Gilrs worker.
-        let scheduling = Replay { play_for, with_delay: play_for * 3, ..Default::default() };
+        let scheduling = Replay {
+            play_for,
+            with_delay: play_for * 3,
+            ..Default::default()
+        };
         let Ok(effect) = EffectBuilder::new()
             .gamepads(&[id])
-            .add_effect(BaseEffect { kind: BaseEffectType::Weak { magnitude: weak }, scheduling, ..Default::default() })
-            .add_effect(BaseEffect { kind: BaseEffectType::Strong { magnitude: strong }, scheduling, ..Default::default() })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak { magnitude: weak },
+                scheduling,
+                ..Default::default()
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong { magnitude: strong },
+                scheduling,
+                ..Default::default()
+            })
             .repeat(Repeat::For(play_for))
             .finish(gilrs)
-        else { return false };
+        else {
+            return false;
+        };
         if effect.play().is_err() {
             return false;
         }
@@ -196,12 +230,18 @@ impl GilrsGamepadBridge {
                 let pad_id = usize::from(event.id) as u32;
 
                 match event.event {
-                    EventType::ButtonPressed(button, _) | EventType::ButtonChanged(button, 0.5..=1.0, _)
-                        if button != Button::Unknown => self.active_gamepad = Some(event.id),
+                    EventType::ButtonPressed(button, _)
+                    | EventType::ButtonChanged(button, 0.5..=1.0, _)
+                        if button != Button::Unknown =>
+                    {
+                        self.active_gamepad = Some(event.id)
+                    }
                     EventType::AxisChanged(axis, value, _) if axis_activity(axis, value) => {
                         self.active_gamepad = Some(event.id);
                     }
-                    EventType::Disconnected if self.active_gamepad == Some(event.id) => self.active_gamepad = None,
+                    EventType::Disconnected if self.active_gamepad == Some(event.id) => {
+                        self.active_gamepad = None
+                    }
                     _ => {}
                 }
 
@@ -276,7 +316,11 @@ fn axis_activity(axis: Axis, value: f32) -> bool {
 }
 
 fn motor_magnitude(value: f32) -> u16 {
-    if value.is_finite() { (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16 } else { 0 }
+    if value.is_finite() {
+        (value.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+    } else {
+        0
+    }
 }
 
 /// Map `gilrs::Button` to engine `GamepadButtonId`.
@@ -502,24 +546,66 @@ mod tests {
 
     #[test]
     fn test_from_winit_keycode_conversion() {
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyW), Some(KeyCode::KeyW));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyA), Some(KeyCode::KeyA));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyS), Some(KeyCode::KeyS));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::KeyD), Some(KeyCode::KeyD));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Space), Some(KeyCode::Space));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Enter), Some(KeyCode::Enter));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Escape), Some(KeyCode::Escape));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Tab), Some(KeyCode::Tab));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::Digit5), Some(KeyCode::Num5));
-        assert_eq!(from_winit_keycode(winit::keyboard::KeyCode::ArrowUp), Some(KeyCode::ArrowUp));
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyW),
+            Some(KeyCode::KeyW)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyA),
+            Some(KeyCode::KeyA)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyS),
+            Some(KeyCode::KeyS)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::KeyD),
+            Some(KeyCode::KeyD)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Space),
+            Some(KeyCode::Space)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Enter),
+            Some(KeyCode::Enter)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Escape),
+            Some(KeyCode::Escape)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Tab),
+            Some(KeyCode::Tab)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::Digit5),
+            Some(KeyCode::Num5)
+        );
+        assert_eq!(
+            from_winit_keycode(winit::keyboard::KeyCode::ArrowUp),
+            Some(KeyCode::ArrowUp)
+        );
     }
 
     #[test]
     fn test_from_winit_mouse_button_conversion() {
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Left), MouseButtonId::Left);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Right), MouseButtonId::Right);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Middle), MouseButtonId::Middle);
-        assert_eq!(from_winit_mouse_button(winit::event::MouseButton::Other(99)), MouseButtonId::Other(99));
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Left),
+            MouseButtonId::Left
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Right),
+            MouseButtonId::Right
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Middle),
+            MouseButtonId::Middle
+        );
+        assert_eq!(
+            from_winit_mouse_button(winit::event::MouseButton::Other(99)),
+            MouseButtonId::Other(99)
+        );
     }
 
     #[test]
@@ -529,10 +615,16 @@ mod tests {
         assert_eq!(map_gilrs_button(Button::North), GamepadButtonId::North);
         assert_eq!(map_gilrs_button(Button::West), GamepadButtonId::West);
         assert_eq!(map_gilrs_button(Button::DPadUp), GamepadButtonId::DPadUp);
-        assert_eq!(map_gilrs_button(Button::LeftTrigger2), GamepadButtonId::LeftTrigger2);
+        assert_eq!(
+            map_gilrs_button(Button::LeftTrigger2),
+            GamepadButtonId::LeftTrigger2
+        );
 
         assert_eq!(map_gilrs_axis(Axis::LeftStickX), GamepadAxisId::LeftStickX);
         assert_eq!(map_gilrs_axis(Axis::LeftStickY), GamepadAxisId::LeftStickY);
-        assert_eq!(map_gilrs_axis(Axis::RightStickX), GamepadAxisId::RightStickX);
+        assert_eq!(
+            map_gilrs_axis(Axis::RightStickX),
+            GamepadAxisId::RightStickX
+        );
     }
 }

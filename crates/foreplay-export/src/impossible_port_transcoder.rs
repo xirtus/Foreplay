@@ -25,22 +25,21 @@
 //! 5. **Render Pipeline Auto-Config:** `VisBuffer` zero-overdraw + `VRS` (`2x2`/`4x4` peripheral)
 //!    + `ForeplaySR` (`50%–77%` internal scale, `67%` canonical handheld -> `120 FPS`).
 
-use foreplay_player::foreplay_render::lumen_vsm_hair_volumes::VrsTileRate;
 use foreplay_player::foreplay_render::AnalyticMaterialPreset;
+use foreplay_player::foreplay_render::lumen_vsm_hair_volumes::VrsTileRate;
 use foreplay_player::{
-    modal_preset_serde, Micro64KiBCartridge, MicroAnalyticPbrEntry, MicroAudioPatch,
+    MICRO_64KIB_MAX_BYTES, Micro64KiBCartridge, MicroAnalyticPbrEntry, MicroAudioPatch,
     MicroAudioPatchKind, MicroFeelSpecEntry, MicroGeometryRecipe, MicroNodeClass,
-    MicroProceduralShape, MicroSceneNode, SurfaceMaterialModalPreset, MICRO_64KIB_MAX_BYTES,
+    MicroProceduralShape, MicroSceneNode, SurfaceMaterialModalPreset, modal_preset_serde,
 };
 use serde::{Deserialize, Serialize};
 
 #[path = "rate_distortion.rs"]
 mod rate_distortion;
 pub use rate_distortion::{
-    pack_causal_tier_bundle, CausalBundleArtifactKind, CausalBundleAssetOptions,
-    CausalRateDistortionBundle, CausalSelectedArtifact, RateDistortionArchive,
-    RateDistortionCandidate, RateDistortionError, RateDistortionPackError,
-    RateDistortionSelection, RateDistortionSlab,
+    CausalBundleArtifactKind, CausalBundleAssetOptions, CausalRateDistortionBundle,
+    CausalSelectedArtifact, RateDistortionArchive, RateDistortionCandidate, RateDistortionError,
+    RateDistortionPackError, RateDistortionSelection, RateDistortionSlab, pack_causal_tier_bundle,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -366,9 +365,9 @@ impl TranscodeQualityTier {
     const fn foreplay_sr_scale(self) -> f32 {
         match self {
             Self::Tier0UltraPort => 0.77,
-            Self::Tier1Balanced120Fps | Self::Tier2CompactMobile | Self::Tier3AggressiveHandheld => {
-                0.67
-            }
+            Self::Tier1Balanced120Fps
+            | Self::Tier2CompactMobile
+            | Self::Tier3AggressiveHandheld => 0.67,
             Self::Tier4WebStream128MB => 0.58,
             Self::Tier5Micro64KiB => 0.50,
         }
@@ -639,7 +638,12 @@ impl ImpossiblePortTranscoder {
         fixed_bytes: u64,
         state_limit: usize,
     ) -> Result<RateDistortionSelection, RateDistortionError> {
-        rate_distortion::select(assets, target.budget().max_disk_bytes, fixed_bytes, state_limit)
+        rate_distortion::select(
+            assets,
+            target.budget().max_disk_bytes,
+            fixed_bytes,
+            state_limit,
+        )
     }
 
     /// Select and package one pre-encoded slab per asset as a regular `.fpck-v2`.
@@ -705,7 +709,8 @@ impl ImpossiblePortTranscoder {
 
             let fits_disk = pass.receipt.final_disk_bytes <= target_budget.max_disk_bytes;
             let fits_vram = pass.receipt.peak_vram_bytes <= target_budget.max_vram_bytes;
-            let fits_frame = pass.receipt.estimated_frame_time_ms <= target_budget.max_frame_time_ms;
+            let fits_frame =
+                pass.receipt.estimated_frame_time_ms <= target_budget.max_frame_time_ms;
             let accepted = fits_disk && fits_vram && fits_frame;
 
             history.push(QualityStepAttempt {
@@ -830,8 +835,9 @@ impl ImpossiblePortTranscoder {
             let full = cf.encode_bytes();
             // Compact causal field for tight budgets: retain response_cards + semantic_codes + bindings,
             // trim heavy 256-atom dense fp16 table to dim=8 deterministic table + active cells.
-            let compact_dict = foreplay_core::causal_field::LangSplatV2Dict::new_deterministic(8, 1)
-                .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
+            let compact_dict =
+                foreplay_core::causal_field::LangSplatV2Dict::new_deterministic(8, 1)
+                    .map_err(|e| TranscodeBudgetError::MicroCartridgePack(e.to_string()))?;
             let compact_cf = ExtFpCausalFieldPayload {
                 cell_size_m: cf.cell_size_m,
                 epoch: cf.epoch,
@@ -1196,7 +1202,7 @@ fn evaluate_tier_pass(
     let transient_visbuf_heap_bytes = 28 * MIB;
     let peak_vram_bytes = ((sum_transcoded_vram_bytes as f64)
         * f64::from(budget.streaming_working_set_fraction))
-        .round() as u64
+    .round() as u64
         + transient_visbuf_heap_bytes;
 
     let render_pipeline = TranscodedRenderPipelineConfig {
@@ -1208,11 +1214,8 @@ fn evaluate_tier_pass(
         target_fps: budget.target_fps,
     };
 
-    let estimated_frame_time_ms = estimate_frame_time_ms(
-        budget.gpu_tflops,
-        &render_pipeline,
-        effective_draw_tris,
-    );
+    let estimated_frame_time_ms =
+        estimate_frame_time_ms(budget.gpu_tflops, &render_pipeline, effective_draw_tris);
     let estimated_fps = 1000.0 / estimated_frame_time_ms.max(0.1);
 
     let overall_compression_ratio = if final_disk_bytes > 0 {
@@ -1319,9 +1322,7 @@ fn evaluate_micro_64kib_pass(
         }
 
         let patch_id = (audio_patches.len() as u16).min(15);
-        if audio_patches.len() < 16
-            && entry.kind == SourceAaaAssetKind::UncompressedWavFoleyBank
-        {
+        if audio_patches.len() < 16 && entry.kind == SourceAaaAssetKind::UncompressedWavFoleyBank {
             audio_patches.push(MicroAudioPatch {
                 patch_id,
                 kind: MicroAudioPatchKind::ModalResonator,
@@ -1376,13 +1377,11 @@ fn evaluate_micro_64kib_pass(
             }
             SourceAaaAssetKind::UncompressedWavFoleyBank => {
                 modal_audio_count += 1;
-                AssetTransformDetail::Audio(
-                    AudioTranscodeMethod::ZeroSampleModalWaveguidePatch {
-                        preset: modal_preset,
-                        include_transient_exciter: false,
-                        zero_wav_sample_bytes: true,
-                    },
-                )
+                AssetTransformDetail::Audio(AudioTranscodeMethod::ZeroSampleModalWaveguidePatch {
+                    preset: modal_preset,
+                    include_transient_exciter: false,
+                    zero_wav_sample_bytes: true,
+                })
             }
             SourceAaaAssetKind::CrowdAnimationBank => {
                 AssetTransformDetail::Animation(AnimTranscodeMethod::ProceduralVatCrowd64BOnly)
@@ -1454,7 +1453,8 @@ fn evaluate_micro_64kib_pass(
         target_fps: budget.target_fps,
     };
 
-    let estimated_frame_time_ms = estimate_frame_time_ms(budget.gpu_tflops, &render_pipeline, 45_000.0);
+    let estimated_frame_time_ms =
+        estimate_frame_time_ms(budget.gpu_tflops, &render_pipeline, 45_000.0);
     let estimated_fps = 1000.0 / estimated_frame_time_ms.max(0.1);
     let budget_verified = final_disk_bytes <= budget.max_disk_bytes
         && peak_vram_bytes <= budget.max_vram_bytes
@@ -1545,13 +1545,15 @@ fn transcode_texture_entry(
                 preserve_4k_latents: true,
             },
         ),
-        (TranscodeQualityTier::Tier1Balanced120Fps, AssetSemanticImportance::WorldArchitecture) => (
-            28.0,
-            TextureTranscodeMethod::FntcNeuralTextureSet {
-                compression_ratio: 28,
-                preserve_4k_latents: true,
-            },
-        ),
+        (TranscodeQualityTier::Tier1Balanced120Fps, AssetSemanticImportance::WorldArchitecture) => {
+            (
+                28.0,
+                TextureTranscodeMethod::FntcNeuralTextureSet {
+                    compression_ratio: 28,
+                    preserve_4k_latents: true,
+                },
+            )
+        }
         (TranscodeQualityTier::Tier1Balanced120Fps, AssetSemanticImportance::FoliageProp) => (
             64.0,
             TextureTranscodeMethod::HybridFntcAndAnalyticPbr {
@@ -1860,10 +1862,9 @@ fn transcode_anim_entry(
     tier: TranscodeQualityTier,
 ) -> (u64, u64, AssetTransformDetail) {
     let (ratio, method) = match tier {
-        TranscodeQualityTier::Tier0UltraPort => (
-            10.0,
-            AnimTranscodeMethod::AclVariableBitrate { ratio: 10 },
-        ),
+        TranscodeQualityTier::Tier0UltraPort => {
+            (10.0, AnimTranscodeMethod::AclVariableBitrate { ratio: 10 })
+        }
         TranscodeQualityTier::Tier1Balanced120Fps => (
             40.0,
             AnimTranscodeMethod::AclAndVatCrowd64B {
@@ -1885,10 +1886,9 @@ fn transcode_anim_entry(
                 vat_ratio: 200,
             },
         ),
-        TranscodeQualityTier::Tier4WebStream128MB | TranscodeQualityTier::Tier5Micro64KiB => (
-            1_200.0,
-            AnimTranscodeMethod::ProceduralVatCrowd64BOnly,
-        ),
+        TranscodeQualityTier::Tier4WebStream128MB | TranscodeQualityTier::Tier5Micro64KiB => {
+            (1_200.0, AnimTranscodeMethod::ProceduralVatCrowd64BOnly)
+        }
     };
     let disk = scale_bytes(entry.raw_disk_bytes, ratio, 64);
     let vram = scale_bytes(entry.raw_vram_bytes, (ratio * 0.5).max(8.0), 64);
@@ -1940,7 +1940,10 @@ fn estimate_frame_time_ms(
     ((geom_ms + shade_ms + sr_reconstruct_ms) * microframe_factor).clamp(1.2, 33.3)
 }
 
-fn infer_analytic_preset(asset_id: &str, importance: AssetSemanticImportance) -> AnalyticMaterialPreset {
+fn infer_analytic_preset(
+    asset_id: &str,
+    importance: AssetSemanticImportance,
+) -> AnalyticMaterialPreset {
     let lower = asset_id.to_ascii_lowercase();
     if lower.contains("foliage") || lower.contains("tree") || lower.contains("leaf") {
         AnalyticMaterialPreset::Foliage
@@ -2105,7 +2108,10 @@ mod tests {
         .expect("converges");
 
         assert!(plan.step_down_iterations >= 3);
-        assert_eq!(plan.step_down_history.len(), plan.step_down_iterations as usize);
+        assert_eq!(
+            plan.step_down_history.len(),
+            plan.step_down_iterations as usize
+        );
         // Earlier iterations exceed Steam Deck 2 GiB and are marked accepted=false.
         assert!(!plan.step_down_history[0].accepted);
         assert!(plan.step_down_history[0].disk_bytes > 2 * GIB);
@@ -2157,7 +2163,9 @@ mod tests {
         assert!(!vista_mesh.hero_quality_preserved);
         assert!(matches!(
             vista_mesh.detail,
-            AssetTransformDetail::Geometry(GeometryTranscodeMethod::OctahedralImpostor8x8Only { .. })
+            AssetTransformDetail::Geometry(
+                GeometryTranscodeMethod::OctahedralImpostor8x8Only { .. }
+            )
         ));
         assert!(
             (vista_mesh.raw_disk_bytes as f64 / vista_mesh.transcoded_disk_bytes as f64) >= 400.0

@@ -12,11 +12,11 @@
 //! Board frame: `yaw` 0 = +Z, positive turns towards +X (left of the rider
 //! facing +Z is +X). Steering input +1 = carve right.
 
-use crate::math::{approach_exp, hash11, lerp, smoothstep, wrap_pi, xz, yaw_fwd2, Digest, G};
+use crate::math::{Digest, G, approach_exp, hash11, lerp, smoothstep, wrap_pi, xz, yaw_fwd2};
 use crate::{
-    apply_contact_to_world_field_with_palette, surface_cell_coord, CausalSurfaceEvaluation,
-    CausalWorldOverlay, ContactKind, ContactPatch, SurfaceResponse, WaterSample, WorldQuery,
-    SIM_DT,
+    CausalSurfaceEvaluation, CausalWorldOverlay, ContactKind, ContactPatch, SIM_DT,
+    SurfaceResponse, WaterSample, WorldQuery, apply_contact_to_world_field_with_palette,
+    surface_cell_coord,
 };
 use bevy_math::{Vec2, Vec3};
 use foreplay_core::causal_field::{DIRTY_HYDRO, ResponsePalette, WorldField};
@@ -175,7 +175,13 @@ impl SurfBoard {
         let f = self.forward();
         let left = Vec2::new(f.y, -f.x); // +X side when facing +Z
         let c = xz(self.pos);
-        let pts = [c + f * NOSE, c - f * TAIL, c + left * RAIL, c - left * RAIL, c];
+        let pts = [
+            c + f * NOSE,
+            c - f * TAIL,
+            c + left * RAIL,
+            c - left * RAIL,
+            c,
+        ];
         let mut h = [0.0; 5];
         let mut center = None;
         for (i, p) in pts.iter().enumerate() {
@@ -193,11 +199,22 @@ impl SurfBoard {
         let ng = Vec2::new(-center.normal.x, -center.normal.z) / center.normal.y.max(0.2);
         let grad = grad * 0.5 + ng * 0.5;
         let depth = h[4] - world.ground_below(Vec3::new(c.x, h[4], c.y));
-        Some(Rays { h, center, slope_f: -grad.dot(f), grad, depth })
+        Some(Rays {
+            h,
+            center,
+            slope_f: -grad.dot(f),
+            grad,
+            depth,
+        })
     }
 
     /// Advance one 1/120 s tick.
-    pub fn step_120hz(&mut self, inp: &SurfInput, world: &dyn WorldQuery, t: f32) -> Option<SurfEvent> {
+    pub fn step_120hz(
+        &mut self,
+        inp: &SurfInput,
+        world: &dyn WorldQuery,
+        t: f32,
+    ) -> Option<SurfEvent> {
         let dt = SIM_DT;
         self.tick = self.tick.wrapping_add(1);
         self.state_time += dt;
@@ -215,10 +232,15 @@ impl SurfBoard {
             return Some(SurfEvent::Beached);
         }
         match self.state {
-            SurfState::Paddle | SurfState::PopUp | SurfState::Ride => ev = self.step_water(inp, &r, dt),
+            SurfState::Paddle | SurfState::PopUp | SurfState::Ride => {
+                ev = self.step_water(inp, &r, dt)
+            }
             SurfState::Air => ev = self.step_air(inp, &r, dt),
             SurfState::Wipeout | SurfState::Beached => {
-                self.vel = self.vel.lerp(Vec3::new(r.center.flow.x, 0.0, r.center.flow.y), 1.0 - (-1.5 * dt).exp());
+                self.vel = self.vel.lerp(
+                    Vec3::new(r.center.flow.x, 0.0, r.center.flow.y),
+                    1.0 - (-1.5 * dt).exp(),
+                );
                 if self.state == SurfState::Beached {
                     let patch = self.boundary_patch();
                     if let Some(causal) = world.causal_surface_response(&patch, t) {
@@ -258,7 +280,9 @@ impl SurfBoard {
         // --- propulsion
         match self.state {
             SurfState::Paddle => {
-                let thrust = inp.paddle.clamp(0.0, 1.0) * THROTTLE_ACCEL * (1.0 - (rel_f / PADDLE_MAX).clamp(0.0, 1.0));
+                let thrust = inp.paddle.clamp(0.0, 1.0)
+                    * THROTTLE_ACCEL
+                    * (1.0 - (rel_f / PADDLE_MAX).clamp(0.0, 1.0));
                 v += f * thrust * dt;
             }
             SurfState::Ride if inp.pump => {
@@ -277,7 +301,10 @@ impl SurfBoard {
         // --- hydrodynamic drag relative to the water
         let (c_lin, c_quad) = if standing {
             let hump = 1.0 - smoothstep(2.0, 4.5, rel_f.abs());
-            (0.08 + 0.6 * hump + if inp.tuck { -0.03 } else { 0.0 }, 0.012)
+            (
+                0.08 + 0.6 * hump + if inp.tuck { -0.03 } else { 0.0 },
+                0.012,
+            )
         } else {
             (0.55, 0.06)
         };
@@ -286,7 +313,11 @@ impl SurfBoard {
         // rail grip: lateral slip decays (drift-carve: weaker when carving hard)
         let carving = inp.steer.abs() > 0.35 && standing;
         let pull = if standing {
-            if carving { HEADING_PULL_CARVING } else { HEADING_PULL_STRAIGHT }
+            if carving {
+                HEADING_PULL_CARVING
+            } else {
+                HEADING_PULL_STRAIGHT
+            }
         } else {
             2.5
         };
@@ -304,7 +335,13 @@ impl SurfBoard {
 
         // --- steering
         let rate = match self.state {
-            SurfState::Ride => lerp(TURN_RATE_LOW, TURN_RATE_HIGH, (speed / MAX_SPEED).clamp(0.0, 1.0)) * if inp.tuck { 0.7 } else { 1.0 },
+            SurfState::Ride => {
+                lerp(
+                    TURN_RATE_LOW,
+                    TURN_RATE_HIGH,
+                    (speed / MAX_SPEED).clamp(0.0, 1.0),
+                ) * if inp.tuck { 0.7 } else { 1.0 }
+            }
             SurfState::PopUp => 0.4,
             _ => 1.6,
         };
@@ -318,7 +355,11 @@ impl SurfBoard {
         self.vel.z = v.y;
         self.pos += self.vel * dt;
         let pitch_t = ((r.h[0] - r.h[1]) / (NOSE + TAIL)).atan();
-        let carve_roll = if standing { -inp.steer * (speed / 10.0).clamp(0.0, 1.0) * 0.55 } else { 0.0 };
+        let carve_roll = if standing {
+            -inp.steer * (speed / 10.0).clamp(0.0, 1.0) * 0.55
+        } else {
+            0.0
+        };
         let roll_t = ((r.h[2] - r.h[3]) / (2.0 * RAIL)).atan() * 0.5 + carve_roll;
         self.pitch = approach_exp(self.pitch, pitch_t, 12.0, dt);
         self.roll = approach_exp(self.roll, roll_t, 8.0, dt);
@@ -377,7 +418,13 @@ impl SurfBoard {
     }
 
     /// Tube balance meter, foam-ball and pearling wipeouts.
-    fn tube_and_wipeouts(&mut self, inp: &SurfInput, r: &Rays, speed: f32, dt: f32) -> Option<SurfEvent> {
+    fn tube_and_wipeouts(
+        &mut self,
+        inp: &SurfInput,
+        r: &Rays,
+        speed: f32,
+        dt: f32,
+    ) -> Option<SurfEvent> {
         let b = r.center.breaking;
         if self.pitch < -0.6 && speed > 4.0 {
             return Some(self.wipeout());
@@ -432,7 +479,8 @@ impl SurfBoard {
             self.pos.y = hc;
             self.vel.y = self.surf_vy;
             let vdir = xz(self.vel);
-            let ok = vdir.length() < 0.5 || wrap_pi(self.yaw - vdir.x.atan2(vdir.y)).abs() < LAND_TOLERANCE;
+            let ok = vdir.length() < 0.5
+                || wrap_pi(self.yaw - vdir.x.atan2(vdir.y)).abs() < LAND_TOLERANCE;
             if ok {
                 let f = self.forward();
                 self.vel.x += f.x * CLEAN_LANDING_KICK;
@@ -479,7 +527,9 @@ impl SurfBoard {
             cell.set_moisture(1.0);
         }
         let patch = self.boundary_patch();
-        Some(SurfaceResponse::evaluate_from_causal_cell(&cell, palette, &patch))
+        Some(SurfaceResponse::evaluate_from_causal_cell(
+            &cell, palette, &patch,
+        ))
     }
 
     fn apply_causal_boundary_drag(&mut self, causal: &CausalSurfaceEvaluation, dt: f32) {
@@ -526,7 +576,8 @@ impl SurfBoard {
         if self.state == SurfState::Beached {
             let coord = surface_cell_coord(field, self.pos);
             let patch = self.boundary_patch();
-            let _ = apply_contact_to_world_field_with_palette(field, coord, &patch, palette, SIM_DT);
+            let _ =
+                apply_contact_to_world_field_with_palette(field, coord, &patch, palette, SIM_DT);
             if let Some(w) = water
                 && let Some(mut cell) = field.get_cell(coord).copied()
             {
@@ -596,7 +647,10 @@ mod tests {
         for step in 0..240 {
             let t = step as f32 * SIM_DT;
             let (ev, eval) = board.step_120hz_causal(
-                &SurfInput { paddle: 1.0, ..Default::default() },
+                &SurfInput {
+                    paddle: 1.0,
+                    ..Default::default()
+                },
                 &world,
                 &mut field,
                 &palette,

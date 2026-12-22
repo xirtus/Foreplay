@@ -492,7 +492,11 @@ mod tests {
 
         for frame in 0..1000u64 {
             let (tag, yaw_rad, stamina) = if frame < 300 {
-                ("sprint", (frame as f32) * 0.005, 100.0 - (frame as f32) * 0.1)
+                (
+                    "sprint",
+                    (frame as f32) * 0.005,
+                    100.0 - (frame as f32) * 0.1,
+                )
             } else if frame < 500 {
                 vel.y = if frame == 300 { 5.5 } else { vel.y - 9.81 * dt };
                 ("leap_attack", 1.5, 70.0)
@@ -511,15 +515,11 @@ mod tests {
                 vel.y = 0.0;
             }
             let rot = Quat::from_rotation_y(yaw_rad);
-            let sample = OracleTraceSample::new(
-                frame,
-                pos.to_array(),
-                rot.to_array(),
-                vel.to_array(),
-            )
-            .with_state_tag(tag)
-            .with_scalar("stamina", stamina)
-            .with_scalar("speed", vel.length());
+            let sample =
+                OracleTraceSample::new(frame, pos.to_array(), rot.to_array(), vel.to_array())
+                    .with_state_tag(tag)
+                    .with_scalar("stamina", stamina)
+                    .with_scalar("speed", vel.length());
             out.push(sample);
         }
         out
@@ -546,12 +546,13 @@ mod tests {
             ];
         }
 
-        let report = verify_trace_within_tolerance(
-            &golden,
-            &candidate,
-            &OracleTolerance::uniform(1e-5),
+        let report =
+            verify_trace_within_tolerance(&golden, &candidate, &OracleTolerance::uniform(1e-5));
+        assert!(
+            report.passed,
+            "unexpected failure: {:?}",
+            report.first_divergence
         );
-        assert!(report.passed, "unexpected failure: {:?}", report.first_divergence);
         assert_eq!(report.matched_frames, 1000);
         assert_eq!(report.first_divergent_frame, None);
         assert!(report.max_rot_error_rad < 1e-6);
@@ -588,7 +589,9 @@ mod tests {
 
         // 3. Custom scalar divergence at frame 777
         let mut scalar_drift = golden.clone();
-        scalar_drift[777].custom_scalars.insert("stamina".to_owned(), 0.0);
+        scalar_drift[777]
+            .custom_scalars
+            .insert("stamina".to_owned(), 0.0);
         let report_scalar = verify_trace_within_tolerance(&golden, &scalar_drift, &tol);
         assert!(!report_scalar.passed);
         assert_eq!(report_scalar.first_divergent_frame, Some(777));
@@ -631,7 +634,8 @@ mod tests {
 
     #[test]
     fn rejects_non_finite_floats_and_malformed_jsonl() {
-        let mut bad = OracleTraceSample::new(3, [0.0, f32::NAN, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 3]);
+        let mut bad =
+            OracleTraceSample::new(3, [0.0, f32::NAN, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 3]);
         assert!(matches!(
             encode_trace_jsonl(&[bad.clone()]),
             Err(OracleTraceError::NonFiniteFloat { frame_idx: 3, .. })
@@ -645,6 +649,10 @@ mod tests {
 
         let err = decode_trace_jsonl("{\"frame_idx\": 0}\nnot-json\n")
             .expect_err("malformed JSONL should error");
-        assert!(matches!(err, OracleTraceError::InvalidJsonLine { line: 1, .. } | OracleTraceError::InvalidJsonLine { line: 2, .. }));
+        assert!(matches!(
+            err,
+            OracleTraceError::InvalidJsonLine { line: 1, .. }
+                | OracleTraceError::InvalidJsonLine { line: 2, .. }
+        ));
     }
 }

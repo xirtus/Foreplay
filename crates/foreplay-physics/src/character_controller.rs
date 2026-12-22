@@ -2,11 +2,11 @@
 //! implementing `move_and_slide`, slope sliding, stair stepping, moving platform carryover,
 //! and complete collision telemetry over Rapier spaces.
 
+use crate::rapier_backend::{RapierSpace2D, RapierSpace3D};
 use bevy_math::Vec3;
 use foreplay_ir::NodeId;
-use rapier3d::prelude as r3d;
 use rapier2d::prelude as r2d;
-use crate::rapier_backend::{RapierSpace2D, RapierSpace3D};
+use rapier3d::prelude as r3d;
 
 /// Telemetry record for a 3D kinematic slide collision during `move_and_slide`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,10 +144,15 @@ impl CharacterBody3DController {
         }
 
         let down = -self.up_direction * self.floor_snap_length;
-        let shape_pos = r3d::Pose::from_translation(r3d::Vector::new(self.position.x, self.position.y, self.position.z));
+        let shape_pos = r3d::Pose::from_translation(r3d::Vector::new(
+            self.position.x,
+            self.position.y,
+            self.position.z,
+        ));
         let vel_vec = r3d::Vector::new(down.x, down.y, down.z);
 
-        let groups = r3d::InteractionGroups::all().with_filter(r3d::Group::from_bits_truncate(self.collision_mask));
+        let groups = r3d::InteractionGroups::all()
+            .with_filter(r3d::Group::from_bits_truncate(self.collision_mask));
         let query = space.broad_phase.as_query_pipeline(
             space.narrow_phase.query_dispatcher(),
             &space.bodies,
@@ -282,7 +287,11 @@ impl CharacterBody3DController {
         }
 
         let cos_floor = self.floor_max_angle.cos();
-        let target_speed = if self.floor_constant_speed { self.velocity.length() } else { 0.0 };
+        let target_speed = if self.floor_constant_speed {
+            self.velocity.length()
+        } else {
+            0.0
+        };
         let mut remaining_velocity = self.velocity;
 
         for _ in 0..self.max_slides {
@@ -292,10 +301,15 @@ impl CharacterBody3DController {
                 break;
             }
 
-            let shape_pos = r3d::Pose::from_translation(r3d::Vector::new(self.position.x, self.position.y, self.position.z));
+            let shape_pos = r3d::Pose::from_translation(r3d::Vector::new(
+                self.position.x,
+                self.position.y,
+                self.position.z,
+            ));
             let vel_vec = r3d::Vector::new(motion.x, motion.y, motion.z);
 
-            let groups = r3d::InteractionGroups::all().with_filter(r3d::Group::from_bits_truncate(self.collision_mask));
+            let groups = r3d::InteractionGroups::all()
+                .with_filter(r3d::Group::from_bits_truncate(self.collision_mask));
             let query = space.broad_phase.as_query_pipeline(
                 space.narrow_phase.query_dispatcher(),
                 &space.bodies,
@@ -319,7 +333,11 @@ impl CharacterBody3DController {
             if let Some((ch, cast_hit)) = hit {
                 let hit_toi = cast_hit.time_of_impact.clamp(0.0, 1.0);
                 let hit_n = Vec3::new(cast_hit.normal1.x, cast_hit.normal1.y, cast_hit.normal1.z);
-                let hit_pt = Vec3::new(cast_hit.witness1.x, cast_hit.witness1.y, cast_hit.witness1.z);
+                let hit_pt = Vec3::new(
+                    cast_hit.witness1.x,
+                    cast_hit.witness1.y,
+                    cast_hit.witness1.z,
+                );
                 let collider_id = space.collider_to_node.get(&ch).copied();
 
                 let travel = motion * hit_toi;
@@ -542,11 +560,16 @@ impl CharacterBody2DController {
             return false;
         }
 
-        let down = [-self.up_direction[0] * self.floor_snap_length, -self.up_direction[1] * self.floor_snap_length];
-        let shape_pos = r2d::Pose::from_translation(r2d::Vector::new(self.position[0], self.position[1]));
+        let down = [
+            -self.up_direction[0] * self.floor_snap_length,
+            -self.up_direction[1] * self.floor_snap_length,
+        ];
+        let shape_pos =
+            r2d::Pose::from_translation(r2d::Vector::new(self.position[0], self.position[1]));
         let vel_vec = r2d::Vector::new(down[0], down[1]);
 
-        let groups = r2d::InteractionGroups::all().with_filter(r2d::Group::from_bits_truncate(self.collision_mask));
+        let groups = r2d::InteractionGroups::all()
+            .with_filter(r2d::Group::from_bits_truncate(self.collision_mask));
         let query = space.broad_phase.as_query_pipeline(
             space.narrow_phase.query_dispatcher(),
             &space.bodies,
@@ -596,7 +619,8 @@ impl CharacterBody2DController {
         self.slide_collisions.clear();
 
         // Moving platform carryover
-        let plat_sq = self.platform_velocity[0] * self.platform_velocity[0] + self.platform_velocity[1] * self.platform_velocity[1];
+        let plat_sq = self.platform_velocity[0] * self.platform_velocity[0]
+            + self.platform_velocity[1] * self.platform_velocity[1];
         if was_on_floor && plat_sq > 1e-6 {
             self.position[0] += self.platform_velocity[0] * dt_seconds;
             self.position[1] += self.platform_velocity[1] * dt_seconds;
@@ -606,16 +630,21 @@ impl CharacterBody2DController {
         let mut remaining_velocity = self.velocity;
 
         for _ in 0..self.max_slides {
-            let motion = [remaining_velocity[0] * dt_seconds, remaining_velocity[1] * dt_seconds];
+            let motion = [
+                remaining_velocity[0] * dt_seconds,
+                remaining_velocity[1] * dt_seconds,
+            ];
             let motion_len = (motion[0] * motion[0] + motion[1] * motion[1]).sqrt();
             if motion_len <= 1e-6 {
                 break;
             }
 
-            let shape_pos = r2d::Pose::from_translation(r2d::Vector::new(self.position[0], self.position[1]));
+            let shape_pos =
+                r2d::Pose::from_translation(r2d::Vector::new(self.position[0], self.position[1]));
             let vel_vec = r2d::Vector::new(motion[0], motion[1]);
 
-            let groups = r2d::InteractionGroups::all().with_filter(r2d::Group::from_bits_truncate(self.collision_mask));
+            let groups = r2d::InteractionGroups::all()
+                .with_filter(r2d::Group::from_bits_truncate(self.collision_mask));
             let query = space.broad_phase.as_query_pipeline(
                 space.narrow_phase.query_dispatcher(),
                 &space.bodies,
@@ -667,7 +696,10 @@ impl CharacterBody2DController {
 
                 // Tangent slide projection
                 let dot_rem = remainder[0] * hit_n[0] + remainder[1] * hit_n[1];
-                let slide_motion = [remainder[0] - hit_n[0] * dot_rem, remainder[1] - hit_n[1] * dot_rem];
+                let slide_motion = [
+                    remainder[0] - hit_n[0] * dot_rem,
+                    remainder[1] - hit_n[1] * dot_rem,
+                ];
                 remaining_velocity = if dt_seconds > 0.0 {
                     [slide_motion[0] / dt_seconds, slide_motion[1] / dt_seconds]
                 } else {
@@ -685,7 +717,8 @@ impl CharacterBody2DController {
         }
 
         // Floor snapping
-        let vel_dot_up = self.velocity[0] * self.up_direction[0] + self.velocity[1] * self.up_direction[1];
+        let vel_dot_up =
+            self.velocity[0] * self.up_direction[0] + self.velocity[1] * self.up_direction[1];
         if was_on_floor && !self.on_floor && vel_dot_up <= 0.0 && self.floor_snap_length > 0.0 {
             self.apply_floor_snap(space, shape);
         }
@@ -701,8 +734,10 @@ impl CharacterBody2DController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rapier_backend::{
+        BodyType, RigidBodyConfig2D, RigidBodyConfig3D, ShapeConfig2D, ShapeConfig3D,
+    };
     use bevy_math::Quat;
-    use crate::rapier_backend::{BodyType, RigidBodyConfig2D, RigidBodyConfig3D, ShapeConfig2D, ShapeConfig3D};
 
     #[test]
     fn character_body_3d_35deg_slope_climb() {
@@ -713,13 +748,25 @@ mod tests {
         let slope_id = NodeId::new(2001, 1).unwrap();
         let rot = Quat::from_rotation_z(angle_rad);
 
-        space.add_rigid_body(slope_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(4.1, 2.87, 0.0),
-            rotation: rot,
-            ..Default::default()
-        });
-        space.add_collider(slope_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(5.0, 0.2, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            slope_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(4.1, 2.87, 0.0),
+                rotation: rot,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            slope_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(5.0, 0.2, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2002, 1).unwrap();
         let mut controller = CharacterBody3DController::new(char_id, Vec3::new(1.0, 1.5, 0.0));
@@ -730,9 +777,19 @@ mod tests {
             controller.move_and_slide(0.05, &space, &char_shape);
         }
 
-        assert!(controller.is_on_floor(), "character should be on floor climbing 35 deg slope");
-        assert!(!controller.is_on_wall(), "35 deg slope should not be treated as a wall");
-        assert!(controller.position.y > 1.5, "character Y should have increased climbing slope: y = {}", controller.position.y);
+        assert!(
+            controller.is_on_floor(),
+            "character should be on floor climbing 35 deg slope"
+        );
+        assert!(
+            !controller.is_on_wall(),
+            "35 deg slope should not be treated as a wall"
+        );
+        assert!(
+            controller.position.y > 1.5,
+            "character Y should have increased climbing slope: y = {}",
+            controller.position.y
+        );
         assert!(controller.get_floor_normal().y > 0.7);
     }
 
@@ -745,13 +802,25 @@ mod tests {
         let wall_id = NodeId::new(2010, 1).unwrap();
         let rot = Quat::from_rotation_z(angle_rad);
 
-        space.add_rigid_body(wall_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(4.11, 4.53, 0.0),
-            rotation: rot,
-            ..Default::default()
-        });
-        space.add_collider(wall_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(5.0, 0.2, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wall_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(4.11, 4.53, 0.0),
+                rotation: rot,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wall_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(5.0, 0.2, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2011, 1).unwrap();
         let mut controller = CharacterBody3DController::new(char_id, Vec3::new(1.0, 1.0, 0.0));
@@ -762,8 +831,14 @@ mod tests {
             controller.move_and_slide(0.05, &space, &char_shape);
         }
 
-        assert!(controller.is_on_wall(), "65 deg slope must be treated as a wall");
-        assert!(!controller.is_on_floor(), "65 deg slope must not be treated as floor");
+        assert!(
+            controller.is_on_wall(),
+            "65 deg slope must be treated as a wall"
+        );
+        assert!(
+            !controller.is_on_floor(),
+            "65 deg slope must not be treated as floor"
+        );
         assert!(controller.get_wall_normal().x < 0.0);
     }
 
@@ -966,13 +1041,25 @@ mod tests {
         let slope_id = NodeId::new(2030, 1).unwrap();
         let rot = Quat::from_rotation_z(slope_angle);
 
-        space.add_rigid_body(slope_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(5.0, 2.0, 0.0),
-            rotation: rot,
-            ..Default::default()
-        });
-        space.add_collider(slope_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(10.0, 0.1, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            slope_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(5.0, 2.0, 0.0),
+                rotation: rot,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            slope_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(10.0, 0.1, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2031, 1).unwrap();
         let mut controller = CharacterBody3DController::new(char_id, Vec3::new(2.0, 3.15, 0.0));
@@ -983,7 +1070,10 @@ mod tests {
         for _ in 0..10 {
             controller.velocity = Vec3::new(4.0, 0.0, 0.0); // Pure horizontal walk
             controller.move_and_slide(0.05, &space, &char_shape);
-            assert!(controller.is_on_floor(), "controller must stay snapped to floor while walking downhill");
+            assert!(
+                controller.is_on_floor(),
+                "controller must stay snapped to floor while walking downhill"
+            );
         }
     }
 
@@ -1009,12 +1099,24 @@ mod tests {
 
         // Ceiling slab at Y = 4.0
         let ceiling_id = NodeId::new(2050, 1).unwrap();
-        space.add_rigid_body(ceiling_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(0.0, 4.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(ceiling_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(5.0, 0.2, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            ceiling_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, 4.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ceiling_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(5.0, 0.2, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2051, 1).unwrap();
         let mut controller = CharacterBody3DController::new(char_id, Vec3::new(0.0, 2.0, 0.0));
@@ -1023,8 +1125,15 @@ mod tests {
 
         controller.move_and_slide(0.1, &space, &char_shape);
 
-        assert!(controller.is_on_ceiling(), "controller should have detected ceiling hit");
-        assert!(controller.position.y <= 3.35, "controller should be stopped below ceiling: y = {}", controller.position.y);
+        assert!(
+            controller.is_on_ceiling(),
+            "controller should have detected ceiling hit"
+        );
+        assert!(
+            controller.position.y <= 3.35,
+            "controller should be stopped below ceiling: y = {}",
+            controller.position.y
+        );
     }
 
     #[test]
@@ -1033,12 +1142,24 @@ mod tests {
 
         // Vertical obstacle wall at X = 5.0
         let wall_id = NodeId::new(2060, 1).unwrap();
-        space.add_rigid_body(wall_id, &RigidBodyConfig3D {
-            body_type: BodyType::Fixed,
-            position: Vec3::new(5.0, 1.0, 0.0),
-            ..Default::default()
-        });
-        space.add_collider(wall_id, ShapeConfig3D::Cuboid { half_extents: Vec3::new(0.5, 5.0, 5.0) }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wall_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(5.0, 1.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wall_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(0.5, 5.0, 5.0),
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2061, 1).unwrap();
         let mut controller = CharacterBody3DController::new(char_id, Vec3::new(3.8, 1.0, 0.0));
@@ -1060,21 +1181,45 @@ mod tests {
 
         // Ground at Y = 0
         let ground_id = NodeId::new(2070, 1).unwrap();
-        space.add_rigid_body(ground_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [0.0, 0.0],
-            ..Default::default()
-        });
-        space.add_collider(ground_id, ShapeConfig2D::Cuboid { half_extents: [10.0, 0.1] }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            ground_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [0.0, 0.0],
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ground_id,
+            ShapeConfig2D::Cuboid {
+                half_extents: [10.0, 0.1],
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         // Ceiling at Y = 5.0
         let ceiling_id = NodeId::new(2071, 1).unwrap();
-        space.add_rigid_body(ceiling_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [0.0, 5.0],
-            ..Default::default()
-        });
-        space.add_collider(ceiling_id, ShapeConfig2D::Cuboid { half_extents: [10.0, 0.1] }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            ceiling_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [0.0, 5.0],
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ceiling_id,
+            ShapeConfig2D::Cuboid {
+                half_extents: [10.0, 0.1],
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2072, 1).unwrap();
         let mut controller = CharacterBody2DController::new(char_id, [0.0, 0.6]);
@@ -1106,12 +1251,24 @@ mod tests {
 
         // 2D Obstacle wall at X = 5.0
         let wall_id = NodeId::new(2080, 1).unwrap();
-        space.add_rigid_body(wall_id, &RigidBodyConfig2D {
-            body_type: BodyType::Fixed,
-            position: [5.0, 2.0],
-            ..Default::default()
-        });
-        space.add_collider(wall_id, ShapeConfig2D::Cuboid { half_extents: [0.2, 5.0] }, 0.0, 0.0, 1, 1);
+        space.add_rigid_body(
+            wall_id,
+            &RigidBodyConfig2D {
+                body_type: BodyType::Fixed,
+                position: [5.0, 2.0],
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            wall_id,
+            ShapeConfig2D::Cuboid {
+                half_extents: [0.2, 5.0],
+            },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
 
         let char_id = NodeId::new(2081, 1).unwrap();
         let mut controller = CharacterBody2DController::new(char_id, [4.0, 1.0]);
@@ -1121,6 +1278,9 @@ mod tests {
         controller.move_and_slide(0.1, &space, &char_shape);
         assert!(controller.is_on_wall());
         assert_eq!(controller.get_slide_collision_count(), 1);
-        assert_eq!(controller.get_slide_collision(0).unwrap().collider_id, Some(wall_id));
+        assert_eq!(
+            controller.get_slide_collision(0).unwrap().collider_id,
+            Some(wall_id)
+        );
     }
 }

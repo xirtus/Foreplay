@@ -565,11 +565,7 @@ fn integrate_axis_4wide(p: &mut [f32], v: &mut [f32], a: &[f32], dt: f32, dampin
         pc[3] += v3 * dt;
     }
 
-    for ((ps, vs), &acs) in p_tail
-        .iter_mut()
-        .zip(v_tail.iter_mut())
-        .zip(a_tail.iter())
-    {
+    for ((ps, vs), &acs) in p_tail.iter_mut().zip(v_tail.iter_mut()).zip(a_tail.iter()) {
         let v_new = (*vs + acs * dt) * damping;
         *vs = v_new;
         *ps += v_new * dt;
@@ -963,10 +959,7 @@ pub enum MultiverseAction {
         flags_or: u32,
     },
     /// Applies melee/projectile damage to `entity_idx`, clamping HP at `0`.
-    DamageEntity {
-        entity_idx: usize,
-        damage: i32,
-    },
+    DamageEntity { entity_idx: usize, damage: i32 },
     /// Applies a deterministic sequence of sub-actions within the same tick.
     Batch(Vec<MultiverseAction>),
 }
@@ -1256,7 +1249,11 @@ impl MultiverseCowWorld {
     }
 
     /// Exports entity kinematics and positions into a [`SimdSoaTransformArena`] for SIMD culling/rendering.
-    pub fn export_to_simd_arena(&self, arena: &mut SimdSoaTransformArena, default_half_extent: f32) {
+    pub fn export_to_simd_arena(
+        &self,
+        arena: &mut SimdSoaTransformArena,
+        default_half_extent: f32,
+    ) {
         arena.clear();
         arena.reserve(self.entity_count);
         let half = [default_half_extent; 3];
@@ -1703,10 +1700,22 @@ mod tests {
         let f = 1.0_f32 / (0.5_f32 * fov_y).tan();
         let r = z_far / (z_near - z_far);
         let proj = Mat4::from_cols_array(&[
-            f / aspect, 0.0, 0.0, 0.0,
-            0.0, f, 0.0, 0.0,
-            0.0, 0.0, r, -1.0,
-            0.0, 0.0, r * z_near, 0.0,
+            f / aspect,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            f,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            r,
+            -1.0,
+            0.0,
+            0.0,
+            r * z_near,
+            0.0,
         ]);
 
         let eye = Vec3::new(0.0, 2.0, 10.0);
@@ -1715,10 +1724,22 @@ mod tests {
         let side = fwd.cross(Vec3::Y).normalize();
         let up = side.cross(fwd);
         let view = Mat4::from_cols_array(&[
-            side.x, up.x, -fwd.x, 0.0,
-            side.y, up.y, -fwd.y, 0.0,
-            side.z, up.z, -fwd.z, 0.0,
-            -side.dot(eye), -up.dot(eye), fwd.dot(eye), 1.0,
+            side.x,
+            up.x,
+            -fwd.x,
+            0.0,
+            side.y,
+            up.y,
+            -fwd.y,
+            0.0,
+            side.z,
+            up.z,
+            -fwd.z,
+            0.0,
+            -side.dot(eye),
+            -up.dot(eye),
+            fwd.dot(eye),
+            1.0,
         ]);
         let vp = (proj * view).to_cols_array();
         frustum_planes_from_view_proj(&vp)
@@ -1753,12 +1774,36 @@ mod tests {
 
             assert_eq!(simd.len(), count);
             for i in 0..count {
-                assert_eq!(simd.px[i].to_bits(), scalar.px[i].to_bits(), "px mismatch at {i}");
-                assert_eq!(simd.py[i].to_bits(), scalar.py[i].to_bits(), "py mismatch at {i}");
-                assert_eq!(simd.pz[i].to_bits(), scalar.pz[i].to_bits(), "pz mismatch at {i}");
-                assert_eq!(simd.vx[i].to_bits(), scalar.vx[i].to_bits(), "vx mismatch at {i}");
-                assert_eq!(simd.vy[i].to_bits(), scalar.vy[i].to_bits(), "vy mismatch at {i}");
-                assert_eq!(simd.vz[i].to_bits(), scalar.vz[i].to_bits(), "vz mismatch at {i}");
+                assert_eq!(
+                    simd.px[i].to_bits(),
+                    scalar.px[i].to_bits(),
+                    "px mismatch at {i}"
+                );
+                assert_eq!(
+                    simd.py[i].to_bits(),
+                    scalar.py[i].to_bits(),
+                    "py mismatch at {i}"
+                );
+                assert_eq!(
+                    simd.pz[i].to_bits(),
+                    scalar.pz[i].to_bits(),
+                    "pz mismatch at {i}"
+                );
+                assert_eq!(
+                    simd.vx[i].to_bits(),
+                    scalar.vx[i].to_bits(),
+                    "vx mismatch at {i}"
+                );
+                assert_eq!(
+                    simd.vy[i].to_bits(),
+                    scalar.vy[i].to_bits(),
+                    "vy mismatch at {i}"
+                );
+                assert_eq!(
+                    simd.vz[i].to_bits(),
+                    scalar.vz[i].to_bits(),
+                    "vz mismatch at {i}"
+                );
             }
         }
     }
@@ -1773,9 +1818,13 @@ mod tests {
             let mut mask_scalar = vec![u64::MAX; words];
 
             let vis_4wide = arena.batch_frustum_cull_aabb_6planes_4wide(&planes, &mut mask_4wide);
-            let vis_scalar = arena.batch_frustum_cull_aabb_6planes_scalar(&planes, &mut mask_scalar);
+            let vis_scalar =
+                arena.batch_frustum_cull_aabb_6planes_scalar(&planes, &mut mask_scalar);
 
-            assert_eq!(vis_4wide, vis_scalar, "visible count mismatch for n={count}");
+            assert_eq!(
+                vis_4wide, vis_scalar,
+                "visible count mismatch for n={count}"
+            );
             assert_eq!(mask_4wide, mask_scalar, "bitmask mismatch for n={count}");
             assert!(vis_4wide > 0 && vis_4wide < count || count < 10);
         }
@@ -1838,8 +1887,8 @@ mod tests {
                 );
             }
             if i != 7 {
-                let q = Quat::from_xyzw(arena.qx[i], arena.qy[i], arena.qz[i], arena.qw[i])
-                    .normalize();
+                let q =
+                    Quat::from_xyzw(arena.qx[i], arena.qy[i], arena.qz[i], arena.qw[i]).normalize();
                 let p = Vec3::new(arena.px[i], arena.py[i], arena.pz[i]);
                 let expected = Mat4::from_rotation_translation(q, p).to_cols_array();
                 for k in 0..16 {
@@ -2050,7 +2099,10 @@ mod tests {
         let mut arena = SimdSoaTransformArena::new();
         world.export_to_simd_arena(&mut arena, 0.5);
         assert_eq!(arena.len(), 300);
-        assert_eq!(arena.pz[1].to_bits(), world.get_entity(1).unwrap().position[2].to_bits());
+        assert_eq!(
+            arena.pz[1].to_bits(),
+            world.get_entity(1).unwrap().position[2].to_bits()
+        );
 
         let planes = perspective_frustum_planes();
         let mut mask = vec![0_u64; 300_usize.div_ceil(64)];

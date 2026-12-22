@@ -27,9 +27,9 @@ pub use conformance::{
     ConformanceReport, generate_godot4_conformance_corpus, run_200_tscn_conformance_gate,
 };
 pub use gltf_import::{
-    build_sample_rigged_character_glb, import_glb_bytes_to_ir, GlbAnimationClip,
-    GlbAnimationProperty, GlbAnimationTrack, GlbImportError, GlbImportedBundle, GlbInterpolation,
-    GlbMaterialData, GlbMeshData, GlbPrimitiveData, GlbSkinData, GlbTrackValues,
+    GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbImportError, GlbImportedBundle,
+    GlbInterpolation, GlbMaterialData, GlbMeshData, GlbPrimitiveData, GlbSkinData, GlbTrackValues,
+    build_sample_rigged_character_glb, import_glb_bytes_to_ir,
 };
 pub use oracle::{
     DifferentialReport, FrameDifferentialVerdict, OracleFrameSample, evaluate_trace,
@@ -41,22 +41,21 @@ pub use recomp_manifest::{
     PhysicsPermit, RecompManifest, RecompManifestError, VirtualMountRule, fnv1a_64_hex, sha256_hex,
 };
 pub use resource_loader::{
-    generate_fnv1a_uid, LoadedResource, ResourceLoaderError, ThreadLoadStatus,
-    ThreadedResourceLoader, UidRegistry,
+    LoadedResource, ResourceLoaderError, ThreadLoadStatus, ThreadedResourceLoader, UidRegistry,
+    generate_fnv1a_uid,
 };
 pub use static_recomp_hal::{
     AotCoverageReport, AotDispatchTable, CpuContextRegs, CustomSvcHandler, DispatchError,
     DispatchOutcome, GuestIsa, GuestPageInfo, GuestPagedMemory, HleServiceError, HleServiceEvent,
-    HleServiceRouter, HleSleepResult, LiftedFnEntry, LiftedFnHandler, LiftedFnId,
-    MemoryAccessKind, MemoryFault, MemoryRegionTag, PagePermissions, UnliftedTargetRecord,
-    VsyncYield, WxPolicy,
+    HleServiceRouter, HleSleepResult, LiftedFnEntry, LiftedFnHandler, LiftedFnId, MemoryAccessKind,
+    MemoryFault, MemoryRegionTag, PagePermissions, UnliftedTargetRecord, VsyncYield, WxPolicy,
 };
 pub use streaming::{
     ByoRomWizard, CellCoord, CellStreamDelta, RomSignature, RomValidationResult, WorldCellStreamer,
 };
 pub use tres::{
-    emit_tres, format_tres_value, parse_tres, parse_tres_value, TresExtResource, TresFile,
-    TresHeader, TresParseError, TresResource, TresSubResource, TresValue,
+    TresExtResource, TresFile, TresHeader, TresParseError, TresResource, TresSubResource,
+    TresValue, emit_tres, format_tres_value, parse_tres, parse_tres_value,
 };
 pub use tscn::{TscnParseError, export_ir_to_tscn, parse_godot_value, parse_tscn_to_ir};
 
@@ -82,7 +81,8 @@ mod tests {
         assert_eq!(ir.connections.len(), 1);
 
         let exported = export_ir_to_tscn(&ir);
-        let re_parsed = parse_tscn_to_ir(&exported).expect("exported level_01.tscn should re-parse");
+        let re_parsed =
+            parse_tscn_to_ir(&exported).expect("exported level_01.tscn should re-parse");
         assert_eq!(re_parsed.nodes.len(), ir.nodes.len());
         assert_eq!(re_parsed.connections.len(), ir.connections.len());
     }

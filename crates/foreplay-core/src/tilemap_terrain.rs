@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum TerrainMode {
     #[default]
     MatchCornersAndSides, // 3x3 minimal 8-neighbor peering
-    MatchCorners,          // 4 diagonal corners (TL, TR, BR, BL)
-    MatchSides,            // 4 orthogonal sides (T, R, B, L)
+    MatchCorners, // 4 diagonal corners (TL, TR, BR, BL)
+    MatchSides,   // 4 orthogonal sides (T, R, B, L)
 }
 
 /// 8 peering bitmask directions around a central tile cell.
@@ -55,12 +55,7 @@ impl PeeringDirection {
         Self::BottomLeft,
     ];
 
-    pub const SIDES: [PeeringDirection; 4] = [
-        Self::Top,
-        Self::Right,
-        Self::Bottom,
-        Self::Left,
-    ];
+    pub const SIDES: [PeeringDirection; 4] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
 
     pub fn offset(self) -> (i32, i32) {
         match self {
@@ -178,7 +173,8 @@ impl TileMapTerrainAutotiler {
         terrain_id: u32,
     ) {
         for &coord in coords {
-            self.painted_cells.insert(coord, (terrain_set_id, terrain_id));
+            self.painted_cells
+                .insert(coord, (terrain_set_id, terrain_id));
         }
 
         // Identify all affected cells (the painted cells + 1-tile ring of neighbors)
@@ -501,7 +497,9 @@ impl Polygon2DSkinner {
     pub fn evaluate_global_transforms(&mut self) {
         for i in 0..self.bones.len() {
             let parent_idx = self.bones[i].parent_idx;
-            let local = self.bones[i].rest_transform.mul(&self.bones[i].pose_transform);
+            let local = self.bones[i]
+                .rest_transform
+                .mul(&self.bones[i].pose_transform);
 
             let global = match parent_idx {
                 Some(p) if p < i => self.bones[p].global_transform.mul(&local),
@@ -521,7 +519,11 @@ impl Polygon2DSkinner {
         let mut chain = Vec::new();
         let mut visited = 0;
         while visited < self.bones.len() {
-            chain.push(self.bones[curr].rest_transform.mul(&self.bones[curr].pose_transform));
+            chain.push(
+                self.bones[curr]
+                    .rest_transform
+                    .mul(&self.bones[curr].pose_transform),
+            );
             if let Some(p) = self.bones[curr].parent_idx {
                 curr = p;
                 visited += 1;

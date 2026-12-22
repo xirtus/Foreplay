@@ -798,7 +798,9 @@ impl BotanicalTreeGenerator {
 
 #[inline]
 fn mix_species_seed(species: TreeSpeciesPreset, seed: u64) -> u64 {
-    let tag = (species as u64).wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let tag = (species as u64)
+        .wrapping_add(1)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     seed ^ tag ^ 0xB07A_41CA_72EE_0001
 }
 
@@ -950,7 +952,8 @@ fn grow_branch_polyline(
             rng.range_f32(-gnarl, gnarl),
         );
 
-        let mut next_dir = (dir + photo_target * photo_scale + grav_vec + jitter).normalize_or_zero();
+        let mut next_dir =
+            (dir + photo_target * photo_scale + grav_vec + jitter).normalize_or_zero();
         if next_dir.length_squared() < 1e-6 {
             next_dir = dir;
         }
@@ -1126,7 +1129,8 @@ fn build_broadleaf_skeleton(
         } else {
             rng.range_f32(0.48, 0.92)
         };
-        let bough_dir = Vec3::new(az.cos() * elev.cos(), elev.sin(), az.sin() * elev.cos()).normalize();
+        let bough_dir =
+            Vec3::new(az.cos() * elev.cos(), elev.sin(), az.sin() * elev.cos()).normalize();
         let bough_len = if is_willow {
             rng.range_f32(3.4, 4.6) * (1.0 - 0.25 * frac) * len_scale
         } else {
@@ -1148,7 +1152,9 @@ fn build_broadleaf_skeleton(
             bud_grid,
             enforce_clearance,
         );
-        skeleton.branches[0].nodes[node_idx].child_branches.push(bid);
+        skeleton.branches[0].nodes[node_idx]
+            .child_branches
+            .push(bid);
         skeleton.branches.push(bough);
         bough_ids.push(bid);
     }
@@ -1196,7 +1202,9 @@ fn build_broadleaf_skeleton(
                 bud_grid,
                 enforce_clearance,
             );
-            skeleton.branches[bid].nodes[node_idx].child_branches.push(lid);
+            skeleton.branches[bid].nodes[node_idx]
+                .child_branches
+                .push(lid);
             skeleton.branches.push(limb);
             limb_ids.push(lid);
         }
@@ -1252,7 +1260,9 @@ fn build_broadleaf_skeleton(
                 bud_grid,
                 enforce_clearance,
             );
-            skeleton.branches[lid].nodes[node_idx].child_branches.push(tid);
+            skeleton.branches[lid].nodes[node_idx]
+                .child_branches
+                .push(tid);
             skeleton.branches.push(twig);
         }
     }
@@ -1443,7 +1453,9 @@ fn build_alpine_pine_skeleton(
                 bud_grid,
                 false,
             );
-            skeleton.branches[0].nodes[node_idx].child_branches.push(bid);
+            skeleton.branches[0].nodes[node_idx]
+                .child_branches
+                .push(bid);
             skeleton.branches.push(bough);
             bough_ids.push(bid);
         }
@@ -1479,7 +1491,9 @@ fn build_alpine_pine_skeleton(
                     bud_grid,
                     false,
                 );
-                skeleton.branches[bid].nodes[node_idx].child_branches.push(tid);
+                skeleton.branches[bid].nodes[node_idx]
+                    .child_branches
+                    .push(tid);
                 skeleton.branches.push(twig);
                 let _ = b_idx;
             }
@@ -1551,7 +1565,9 @@ fn build_japanese_maple_skeleton(
             bud_grid,
             false,
         );
-        skeleton.branches[0].nodes[node_idx].child_branches.push(bid);
+        skeleton.branches[0].nodes[node_idx]
+            .child_branches
+            .push(bid);
         skeleton.branches.push(bough);
         bough_ids.push(bid);
     }
@@ -1592,7 +1608,9 @@ fn build_japanese_maple_skeleton(
                 bud_grid,
                 false,
             );
-            skeleton.branches[bid].nodes[node_idx].child_branches.push(lid);
+            skeleton.branches[bid].nodes[node_idx]
+                .child_branches
+                .push(lid);
             skeleton.branches.push(limb);
             limb_ids.push(lid);
         }
@@ -1632,7 +1650,9 @@ fn build_japanese_maple_skeleton(
                     bud_grid,
                     false,
                 );
-                skeleton.branches[lid].nodes[node_idx].child_branches.push(tid);
+                skeleton.branches[lid].nodes[node_idx]
+                    .child_branches
+                    .push(tid);
                 skeleton.branches.push(twig);
             }
         }
@@ -1694,8 +1714,8 @@ fn apply_pipe_model_radii(skeleton: &mut BranchSkeleton, config: &BotanicalTreeC
                     .max(0.1);
                 let frac_from_top =
                     1.0 - (skeleton.branches[0].nodes[n_idx].arc_len / total_arc).clamp(0.0, 1.0);
-                let structural_min = config.min_trunk_base_radius_m
-                    * (0.28 + 0.72 * frac_from_top.powf(1.15));
+                let structural_min =
+                    config.min_trunk_base_radius_m * (0.28 + 0.72 * frac_from_top.powf(1.15));
                 r_node = r_node.max(structural_min);
             }
 
@@ -1714,7 +1734,10 @@ fn apply_pipe_model_radii(skeleton: &mut BranchSkeleton, config: &BotanicalTreeC
 /// Generates a closed, watertight bark mesh (`is_open_surface: false`) using
 /// twist-free Bishop parallel-transport frames, bark furrows, root flare buttresses,
 /// world-scale tileable UVs (`u = angle * circumference`, `v = arc_length`), and clean caps.
-fn build_bark_mesh(skeleton: &BranchSkeleton, config: &BotanicalTreeConfig) -> BotanicalMeshSurface {
+fn build_bark_mesh(
+    skeleton: &BranchSkeleton,
+    config: &BotanicalTreeConfig,
+) -> BotanicalMeshSurface {
     let mut mesh = BotanicalMeshSurface {
         is_open_surface: false,
         ..Default::default()
@@ -1770,9 +1793,14 @@ fn build_bark_mesh(skeleton: &BranchSkeleton, config: &BotanicalTreeConfig) -> B
                     normal_frame = (q * normal_frame).normalize();
                 }
                 // Re-orthonormalize against tangent
-                normal_frame = (normal_frame - tangent * normal_frame.dot(tangent)).normalize_or_zero();
+                normal_frame =
+                    (normal_frame - tangent * normal_frame.dot(tangent)).normalize_or_zero();
                 if normal_frame.length_squared() < 1e-6 {
-                    let alt = if tangent.y.abs() < 0.92 { Vec3::Y } else { Vec3::X };
+                    let alt = if tangent.y.abs() < 0.92 {
+                        Vec3::Y
+                    } else {
+                        Vec3::X
+                    };
                     normal_frame = tangent.cross(alt).normalize();
                 }
                 prev_tangent = tangent;
@@ -1822,11 +1850,13 @@ fn build_bark_mesh(skeleton: &BranchSkeleton, config: &BotanicalTreeConfig) -> B
                     // Annular palm leaf-scar rings along trunk
                     (node.arc_len * 18.0).sin() * config.bark_furrow_depth_m * 0.75 * tip_taper
                 } else {
-                    let ridge = (angle * config.bark_furrow_freq + node.arc_len * 2.4).sin()
-                        * 0.65
+                    let ridge = (angle * config.bark_furrow_freq + node.arc_len * 2.4).sin() * 0.65
                         + (angle * (config.bark_furrow_freq * 2.1) - node.arc_len * 4.7).cos()
                             * 0.35;
-                    ridge * config.bark_furrow_depth_m * (base_radius / 0.22).clamp(0.15, 1.2) * tip_taper
+                    ridge
+                        * config.bark_furrow_depth_m
+                        * (base_radius / 0.22).clamp(0.15, 1.2)
+                        * tip_taper
                 };
 
                 let final_radius = (base_radius * buttress + furrow).max(0.0025);
@@ -1882,8 +1912,10 @@ fn build_bark_mesh(skeleton: &BranchSkeleton, config: &BotanicalTreeConfig) -> B
         mesh.positions.push(base_node.pos);
         mesh.normals.push((-t0).to_array());
         mesh.uvs.push([0.0, 0.0]);
-        mesh.colors.push([bc[0] * 0.75, bc[1] * 0.75, bc[2] * 0.75, 0.75]);
-        mesh.wind_attribs.push(mesh.wind_attribs[base_vert_start as usize]);
+        mesh.colors
+            .push([bc[0] * 0.75, bc[1] * 0.75, bc[2] * 0.75, 0.75]);
+        mesh.wind_attribs
+            .push(mesh.wind_attribs[base_vert_start as usize]);
         for s in 0..sides as u32 {
             let a = base_vert_start + s;
             let b = base_vert_start + s + 1;
@@ -1899,13 +1931,15 @@ fn build_bark_mesh(skeleton: &BranchSkeleton, config: &BotanicalTreeConfig) -> B
         } else {
             Vec3::Y
         };
-        let tip_apex_pos = Vec3::from_array(tip_node.pos) + tip_tan * (tip_node.radius * 0.5).max(0.004);
+        let tip_apex_pos =
+            Vec3::from_array(tip_node.pos) + tip_tan * (tip_node.radius * 0.5).max(0.004);
         let tip_center_idx = mesh.positions.len() as u32;
         mesh.positions.push(tip_apex_pos.to_array());
         mesh.normals.push(tip_tan.to_array());
         mesh.uvs.push([0.0, tip_node.arc_len]);
         mesh.colors.push([bc[0], bc[1], bc[2], 1.0]);
-        mesh.wind_attribs.push(mesh.wind_attribs[tip_ring_start as usize]);
+        mesh.wind_attribs
+            .push(mesh.wind_attribs[tip_ring_start as usize]);
         for s in 0..sides as u32 {
             let a = tip_ring_start + s;
             let b = tip_ring_start + s + 1;
@@ -2034,7 +2068,8 @@ fn build_canopy_mesh(
                     };
                     let mut anchor_pos = pos + jitter_offset;
                     if config.species == TreeSpeciesPreset::UrbanStreetOak {
-                        let min_y = config.min_crown_clearance_m + config.leaf_card_size_m[1] * 0.55;
+                        let min_y =
+                            config.min_crown_clearance_m + config.leaf_card_size_m[1] * 0.55;
                         anchor_pos.y = anchor_pos.y.max(min_y);
                     }
                     let scale = rng.range_f32(0.82, 1.22);
@@ -2057,7 +2092,8 @@ fn build_canopy_mesh(
     let [card_w, card_l] = config.leaf_card_size_m;
     let normal_blend = config.volumetric_normal_blend.clamp(0.0, 1.0);
 
-    for (anchor_idx, (anchor_pos, dir, pivot_pos, phase, scale)) in anchors.into_iter().enumerate() {
+    for (anchor_idx, (anchor_pos, dir, pivot_pos, phase, scale)) in anchors.into_iter().enumerate()
+    {
         // Orient spray outward from crown core blended with twig direction
         let outward = (anchor_pos - crown_center).normalize_or_zero();
         let mut forward = if config.species == TreeSpeciesPreset::WeepingWillow {
@@ -2179,9 +2215,7 @@ fn apply_seasonal_card_style(
                     let snow_mix = rng.range_f32(0.55, 0.85);
                     Some((lerp_rgb(base_rgb, frost, snow_mix), 1.02))
                 }
-                TreeSpeciesPreset::CoastalPalm => {
-                    Some((lerp_rgb(base_rgb, frost, 0.35), 0.95))
-                }
+                TreeSpeciesPreset::CoastalPalm => Some((lerp_rgb(base_rgb, frost, 0.35), 0.95)),
                 TreeSpeciesPreset::UrbanStreetOak
                 | TreeSpeciesPreset::WeepingWillow
                 | TreeSpeciesPreset::JapaneseMaple => {
@@ -2243,7 +2277,11 @@ fn emit_cupped_leaf_card(
             [0.0, 1.0],
             0.95_f32,
         ),
-        (forward * (length * 1.08) - up * tip_droop, [0.5, 1.0], 1.0_f32),
+        (
+            forward * (length * 1.08) - up * tip_droop,
+            [0.5, 1.0],
+            1.0_f32,
+        ),
         (
             forward * length + right * (hw * 0.78) + up * (cup_lift - tip_droop),
             [1.0, 1.0],
@@ -2276,7 +2314,8 @@ fn emit_cupped_leaf_card(
         };
 
         // Crown-core ambient occlusion: darker inside crown core, bright on sunlit outer shell
-        let dist_norm = ((world_pos - crown_center).length() / crown_radius.max(0.25)).clamp(0.0, 1.0);
+        let dist_norm =
+            ((world_pos - crown_center).length() / crown_radius.max(0.25)).clamp(0.0, 1.0);
         let smooth_radial = dist_norm * dist_norm * (3.0 - 2.0 * dist_norm);
         let sky_factor = (0.5 + 0.5 * normal.y).clamp(0.0, 1.0);
         let ao = (0.26 + 0.74 * smooth_radial) * (0.78 + 0.22 * sky_factor);
@@ -2285,7 +2324,8 @@ fn emit_cupped_leaf_card(
         mesh.positions.push(world_pos.to_array());
         mesh.normals.push(normal.to_array());
         mesh.uvs.push(uv);
-        mesh.colors.push([rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, ao]);
+        mesh.colors
+            .push([rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, ao]);
         mesh.wind_attribs.push(TreeWindVertexAttrib {
             branch_pivot_pos: pivot_pos,
             hierarchy_order: BranchOrder::Twig.as_u8(),
@@ -2520,7 +2560,11 @@ mod tests {
     fn assert_surface_valid(surface: &BotanicalMeshSurface, label: &str) {
         let vcount = surface.vertex_count();
         assert!(vcount > 0, "{label}: expected non-empty vertices");
-        assert_eq!(surface.normals.len(), vcount, "{label}: normals len mismatch");
+        assert_eq!(
+            surface.normals.len(),
+            vcount,
+            "{label}: normals len mismatch"
+        );
         assert_eq!(surface.uvs.len(), vcount, "{label}: uvs len mismatch");
         assert_eq!(surface.colors.len(), vcount, "{label}: colors len mismatch");
         assert_eq!(
@@ -2606,7 +2650,10 @@ mod tests {
             let out = BotanicalTreeGenerator::generate_preset(species, 42);
             let name = species.id();
 
-            assert!(!out.bark_mesh.is_open_surface, "{name}: bark must be closed");
+            assert!(
+                !out.bark_mesh.is_open_surface,
+                "{name}: bark must be closed"
+            );
             assert!(
                 out.canopy_mesh.is_open_surface,
                 "{name}: canopy must be open surface"
@@ -2654,9 +2701,7 @@ mod tests {
                             let child_sum_pow: f32 = node
                                 .child_branches
                                 .iter()
-                                .map(|&cid| {
-                                    out.skeleton.branches[cid].nodes[0].radius.powf(gamma)
-                                })
+                                .map(|&cid| out.skeleton.branches[cid].nodes[0].radius.powf(gamma))
                                 .sum();
                             let parent_pow = node.radius.powf(gamma);
                             assert!(
@@ -2709,7 +2754,8 @@ mod tests {
     #[test]
     fn urban_street_oak_guarantees_pedestrian_and_traffic_clearance() {
         for seed in 0u64..20 {
-            let out = BotanicalTreeGenerator::generate_preset(TreeSpeciesPreset::UrbanStreetOak, seed);
+            let out =
+                BotanicalTreeGenerator::generate_preset(TreeSpeciesPreset::UrbanStreetOak, seed);
 
             assert!(
                 out.stats.trunk_clearance_m >= URBAN_STREET_MIN_CLEARANCE_M,
@@ -2785,8 +2831,18 @@ mod tests {
         );
 
         // Bark has zero leaf flutter; canopy has positive leaf flutter and responds to wind
-        assert!(out.bark_mesh.wind_attribs.iter().all(|w| w.leaf_flutter == 0.0));
-        assert!(out.canopy_mesh.wind_attribs.iter().all(|w| w.leaf_flutter > 0.0));
+        assert!(
+            out.bark_mesh
+                .wind_attribs
+                .iter()
+                .all(|w| w.leaf_flutter == 0.0)
+        );
+        assert!(
+            out.canopy_mesh
+                .wind_attribs
+                .iter()
+                .all(|w| w.leaf_flutter > 0.0)
+        );
         let sample_disp = out.canopy_mesh.wind_attribs[0].evaluate_wind_offset(
             Vec3::from_array(out.canopy_mesh.positions[0]),
             Vec3::X,
@@ -2834,7 +2890,11 @@ mod tests {
                 s.trunk_clearance_m,
             );
         }
-        eprintln!("100_trees_total_ms={:.2} ms_per_tree={:.3}", elapsed.as_secs_f64() * 1000.0, ms_per_tree);
+        eprintln!(
+            "100_trees_total_ms={:.2} ms_per_tree={:.3}",
+            elapsed.as_secs_f64() * 1000.0,
+            ms_per_tree
+        );
         assert!(total_tris > 100_000 && total_verts > 50_000 && hash_xor != 0);
         assert!(
             ms_per_tree < 50.0,
@@ -2918,7 +2978,8 @@ mod tests {
                 let a = BotanicalTreeGenerator::generate(&cfg, 777);
                 let b = BotanicalTreeGenerator::generate(&cfg, 777);
                 assert_eq!(
-                    a.stats.deterministic_hash, b.stats.deterministic_hash,
+                    a.stats.deterministic_hash,
+                    b.stats.deterministic_hash,
                     "{} {:?}: seasonal generation must be deterministic",
                     species.id(),
                     season
@@ -2937,7 +2998,8 @@ mod tests {
             for i in 0..hashes.len() {
                 for j in (i + 1)..hashes.len() {
                     assert_ne!(
-                        hashes[i], hashes[j],
+                        hashes[i],
+                        hashes[j],
                         "{}: seasons {:?} and {:?} collided",
                         species.id(),
                         TreeSeasonState::ALL[i],
@@ -2964,7 +3026,10 @@ mod tests {
             let mature = BotanicalTreeGenerator::generate_preset(species, 777);
 
             assert_surface_valid(&young.bark_mesh, &format!("{}::young_bark", species.id()));
-            assert_surface_valid(&young.canopy_mesh, &format!("{}::young_canopy", species.id()));
+            assert_surface_valid(
+                &young.canopy_mesh,
+                &format!("{}::young_canopy", species.id()),
+            );
 
             let young_h = young.stats.tree_bounds_max[1] - young.stats.tree_bounds_min[1];
             let mature_h = mature.stats.tree_bounds_max[1] - mature.stats.tree_bounds_min[1];

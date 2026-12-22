@@ -231,7 +231,7 @@ pub struct ShoreWetPulseDelta {
 }
 
 /// Serde snapshot of a whole field. Self-contained and versioned: the bed,
-    /// configuration and state travel together.
+/// configuration and state travel together.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShoreContactSnapshot {
@@ -280,10 +280,7 @@ fn patch_bias(seed: u64, index: usize) -> f32 {
 impl ShoreContactField {
     /// Allocate an initially dry field for a bed. Bed samples are in metres
     /// above the same sea level as the water solver.
-    pub fn new(
-        config: ShoreContactConfig,
-        bed_m: &[f32],
-    ) -> Result<Self, ShoreContactError> {
+    pub fn new(config: ShoreContactConfig, bed_m: &[f32]) -> Result<Self, ShoreContactError> {
         config.validate()?;
         let cells = config.cell_count();
         if bed_m.len() != cells {
@@ -296,7 +293,11 @@ impl ShoreContactField {
             require_finite(height, "bed_m")?;
         }
         let patch = (0..cells)
-            .map(|index| (patch_bias(config.seed, index) * 127.0).round().clamp(-127.0, 127.0) as i8)
+            .map(|index| {
+                (patch_bias(config.seed, index) * 127.0)
+                    .round()
+                    .clamp(-127.0, 127.0) as i8
+            })
             .collect();
         Ok(Self {
             config,
@@ -476,11 +477,7 @@ impl ShoreContactField {
     /// and speed). Uncovered cells drain both layers; `pore` drying is scaled
     /// by the stable per-cell patch bias and by height above the bounded
     /// groundwater head. No water state is read back or modified.
-    pub fn step<F>(
-        &mut self,
-        dt: f32,
-        mut forcing: F,
-    ) -> Result<(), ShoreContactError>
+    pub fn step<F>(&mut self, dt: f32, mut forcing: F) -> Result<(), ShoreContactError>
     where
         F: FnMut(usize) -> WetForcing,
     {
@@ -522,16 +519,12 @@ impl ShoreContactField {
                 let above =
                     (self.bed_m[index] - self.head_m[index]).max(0.0) / config.capillary_range_m;
                 let height_factor = 1.0 + config.height_dry_scale * above.min(3.0);
-                let patch_factor = (1.0 + config.patch_amplitude
-                    * f32::from(self.patch[index])
-                    / 127.0)
-                    .max(0.05);
+                let patch_factor =
+                    (1.0 + config.patch_amplitude * f32::from(self.patch[index]) / 127.0).max(0.05);
 
-                let film_keep = (-dt
-                    * config.film_drain_per_s
-                    * height_factor
-                    * (0.8 + 0.2 * patch_factor))
-                    .exp();
+                let film_keep =
+                    (-dt * config.film_drain_per_s * height_factor * (0.8 + 0.2 * patch_factor))
+                        .exp();
                 self.film[index] *= film_keep;
                 if self.film[index] < 1.0e-5 {
                     self.film[index] = 0.0;
@@ -585,12 +578,7 @@ impl ShoreContactField {
         };
         feed(&self.tick.to_le_bytes());
         feed(&self.revision.to_le_bytes());
-        for value in self
-            .film
-            .iter()
-            .chain(&self.pore)
-            .chain(&self.head_m)
-        {
+        for value in self.film.iter().chain(&self.pore).chain(&self.head_m) {
             feed(&value.to_bits().to_le_bytes());
         }
         for value in &self.patch {
@@ -652,7 +640,9 @@ impl ShoreContactField {
         for &value in &snapshot.head_m {
             require_finite(value, "snapshot.head_m")?;
             if value.abs() > 10_000.0 {
-                return Err(ShoreContactError::InvalidSnapshot("groundwater head out of range"));
+                return Err(ShoreContactError::InvalidSnapshot(
+                    "groundwater head out of range",
+                ));
             }
         }
         Ok(Self {
@@ -706,7 +696,12 @@ impl ShoreFoamConfig {
     pub fn validate(&self) -> Result<(), ShoreContactError> {
         require_range(self.strand_fraction, 0.0, 1.0, "strand_fraction")?;
         require_range(self.min_density, 0.0001, 0.2, "min_density")?;
-        require_range(self.dry_decay_base_per_s, 0.00001, 1.0, "dry_decay_base_per_s")?;
+        require_range(
+            self.dry_decay_base_per_s,
+            0.00001,
+            1.0,
+            "dry_decay_base_per_s",
+        )?;
         require_range(
             self.dry_decay_thickness_per_s,
             0.0,
@@ -843,8 +838,8 @@ impl ShoreFoamField {
         let mut density = (self.density[index] + deposited).min(self.config.max_density);
         if density > 0.0 {
             self.age_s[index] += dt;
-            let rate = self.config.dry_decay_base_per_s
-                + self.config.dry_decay_thickness_per_s * density;
+            let rate =
+                self.config.dry_decay_base_per_s + self.config.dry_decay_thickness_per_s * density;
             density *= (-dt * rate).exp();
             if self.age_s[index] > self.config.max_age_s || density < self.config.min_density {
                 density = 0.0;
@@ -955,7 +950,9 @@ impl ShoreFoamField {
 
     pub fn restore(snapshot: ShoreFoamSnapshot) -> Result<Self, ShoreContactError> {
         if snapshot.version != SHORE_FOAM_SNAPSHOT_VERSION {
-            return Err(ShoreContactError::InvalidSnapshot("unsupported foam version"));
+            return Err(ShoreContactError::InvalidSnapshot(
+                "unsupported foam version",
+            ));
         }
         let width = snapshot.width as usize;
         let height = snapshot.height as usize;
@@ -978,7 +975,9 @@ impl ShoreFoamField {
         for &density in &snapshot.density {
             require_finite(density, "foam.density")?;
             if !(0.0..=snapshot.config.max_density).contains(&density) {
-                return Err(ShoreContactError::InvalidSnapshot("foam density out of range"));
+                return Err(ShoreContactError::InvalidSnapshot(
+                    "foam density out of range",
+                ));
             }
         }
         for &age in &snapshot.age_s {
@@ -1070,8 +1069,7 @@ pub fn s0_fixture() -> Result<S0FixtureReport, ShoreContactError> {
     let bed: Vec<f32> = (0..config.cell_count())
         .map(|index| {
             let row = index / config.width;
-            let z = config.origin_m[1]
-                + (row as f32 + 0.5) * config.cell_size_m;
+            let z = config.origin_m[1] + (row as f32 + 0.5) * config.cell_size_m;
             0.15 * z
         })
         .collect();
@@ -1085,7 +1083,11 @@ pub fn s0_fixture() -> Result<S0FixtureReport, ShoreContactError> {
             let depth = (level - bed[index]).max(0.0);
             WetForcing {
                 depth_m: depth,
-                speed_mps: if depth > config.coverage_depth_m { 0.6 } else { 0.0 },
+                speed_mps: if depth > config.coverage_depth_m {
+                    0.6
+                } else {
+                    0.0
+                },
                 blocked: false,
             }
         })?;
@@ -1279,14 +1281,8 @@ mod tests {
             dry_8s.step(DT, |_| WetForcing::default()).unwrap();
         }
         let at_8 = dry_8s.sample_index(0);
-        assert!(
-            at_8.film < S0_FILM_BELOW_AT_8S,
-            "film after 8 s: {at_8:?}"
-        );
-        assert!(
-            at_8.pore > S0_PORE_ABOVE_AT_8S,
-            "pore after 8 s: {at_8:?}"
-        );
+        assert!(at_8.film < S0_FILM_BELOW_AT_8S, "film after 8 s: {at_8:?}");
+        assert!(at_8.pore > S0_PORE_ABOVE_AT_8S, "pore after 8 s: {at_8:?}");
         assert!(at_8.film < at_8.pore);
         for _ in 0..(22 * 60) {
             dry_8s.step(DT, |_| WetForcing::default()).unwrap();
@@ -1518,7 +1514,9 @@ mod tests {
     fn foam_snapshot_round_trip_is_exact() {
         let mut field = ShoreFoamField::new(4, 3, ShoreFoamConfig::default()).unwrap();
         for tick in 0..120 {
-            field.apply(0, DT, false, if tick < 30 { 0.02 } else { 0.0 }).unwrap();
+            field
+                .apply(0, DT, false, if tick < 30 { 0.02 } else { 0.0 })
+                .unwrap();
             field.apply(1, DT, tick % 10 < 2, 0.0).unwrap();
         }
         field.mark_stepped();

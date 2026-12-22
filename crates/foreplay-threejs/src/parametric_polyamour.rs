@@ -16,10 +16,10 @@ use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
 use foreplay_polyamour::rock_authoring::{ROCK_MASKS, RockPreviewMesh, assemble_rock_geometry};
 use foreplay_polyamour::{
     PolyMesh, PolyModifier, PolyamourSemanticAttributes, ShapeKeySet,
-    compile_polyamour_game_bundle, evaluate_modifier_stack, parse_polyops_v2,
-    primitive_cone, primitive_cube, primitive_cylinder, primitive_grid,
-    primitive_ico_sphere, primitive_plane, primitive_quarterpipe, primitive_stair_set,
-    primitive_torus, primitive_uv_sphere, replay_polyops_v2,
+    compile_polyamour_game_bundle, evaluate_modifier_stack, parse_polyops_v2, primitive_cone,
+    primitive_cube, primitive_cylinder, primitive_grid, primitive_ico_sphere, primitive_plane,
+    primitive_quarterpipe, primitive_stair_set, primitive_torus, primitive_uv_sphere,
+    replay_polyops_v2,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -77,7 +77,8 @@ impl ThreeJsParametricPolyamourAsset {
     /// Inspects an `IrNode` and extracts a `ThreeJsParametricPolyamourAsset` if Polyamour metadata is present.
     pub fn from_node(node: &IrNode) -> Option<Self> {
         if let Ok(binding) = RockRecipeBinding::from_node(node) {
-            let pieces = foreplay_terrain::rockforge::cook_rock_asset_preview(&binding.recipe).ok()?;
+            let pieces =
+                foreplay_terrain::rockforge::cook_rock_asset_preview(&binding.recipe).ok()?;
             let rock = RockPreviewMesh::from_cooked_geometry(&assemble_rock_geometry(&pieces));
             let tri = rock.triangles;
             if tri.indices.is_empty() {
@@ -127,7 +128,13 @@ impl ThreeJsParametricPolyamourAsset {
             || node.properties.contains_key("grind_edge")
             || node.properties.contains_key("polyamour_semantic_tags");
 
-        if !has_primitive && !has_ops && !has_subsurf && !has_modifiers && !has_shape_keys && !has_grind_edges {
+        if !has_primitive
+            && !has_ops
+            && !has_subsurf
+            && !has_modifiers
+            && !has_shape_keys
+            && !has_grind_edges
+        {
             return None;
         }
 
@@ -185,9 +192,18 @@ impl ThreeJsParametricPolyamourAsset {
             if n_verts >= 3 {
                 // Approximate UV2 projection for triangulated ear-clips in face
                 for i in 1..(n_verts - 1) {
-                    let uv0 = face_uv2.and_then(|uvs| uvs.first()).copied().unwrap_or([0.0, 0.0]);
-                    let uv1 = face_uv2.and_then(|uvs| uvs.get(i)).copied().unwrap_or([0.0, 0.0]);
-                    let uv2 = face_uv2.and_then(|uvs| uvs.get(i + 1)).copied().unwrap_or([0.0, 0.0]);
+                    let uv0 = face_uv2
+                        .and_then(|uvs| uvs.first())
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    let uv1 = face_uv2
+                        .and_then(|uvs| uvs.get(i))
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    let uv2 = face_uv2
+                        .and_then(|uvs| uvs.get(i + 1))
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
                     uv2_flat.extend_from_slice(&uv0);
                     uv2_flat.extend_from_slice(&uv1);
                     uv2_flat.extend_from_slice(&uv2);
@@ -213,10 +229,21 @@ impl ThreeJsParametricPolyamourAsset {
                             let v0 = face.verts[0] as usize;
                             let v1 = face.verts[i] as usize;
                             let v2 = face.verts[i + 1] as usize;
-                            let p0 = deformed_pos.get(v0).copied().unwrap_or(evaluated_mesh.positions[v0]);
-                            let p1 = deformed_pos.get(v1).copied().unwrap_or(evaluated_mesh.positions[v1]);
-                            let p2 = deformed_pos.get(v2).copied().unwrap_or(evaluated_mesh.positions[v2]);
-                            tri_target.extend_from_slice(&[p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z]);
+                            let p0 = deformed_pos
+                                .get(v0)
+                                .copied()
+                                .unwrap_or(evaluated_mesh.positions[v0]);
+                            let p1 = deformed_pos
+                                .get(v1)
+                                .copied()
+                                .unwrap_or(evaluated_mesh.positions[v1]);
+                            let p2 = deformed_pos
+                                .get(v2)
+                                .copied()
+                                .unwrap_or(evaluated_mesh.positions[v2]);
+                            tri_target.extend_from_slice(&[
+                                p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z,
+                            ]);
                         }
                     }
                 }
@@ -291,7 +318,9 @@ impl ThreeJsParametricPolyamourAsset {
 }
 
 /// Collects all `ThreeJsParametricPolyamourAsset` instances defined across an `IrScene`.
-pub fn extract_polyamour_assets_from_scene(scene: &IrScene) -> Vec<ThreeJsParametricPolyamourAsset> {
+pub fn extract_polyamour_assets_from_scene(
+    scene: &IrScene,
+) -> Vec<ThreeJsParametricPolyamourAsset> {
     scene
         .nodes
         .values()
@@ -528,7 +557,12 @@ pub fn generate_polyamour_runtime_ts(assets: &[ThreeJsParametricPolyamourAsset])
     ts.push_str("\nexport const BAKED_POLYAMOUR_ASSET_METAS: ParametricPolyamourAssetMeta[] = [\n");
     for asset in assets {
         let keys_json = serde_json::to_string(
-            &asset.baked.morph_targets.keys().cloned().collect::<Vec<_>>(),
+            &asset
+                .baked
+                .morph_targets
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
         )
         .unwrap_or_else(|_| "[]".into());
         ts.push_str(&format!(
@@ -585,9 +619,7 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
 
     // Morph target attributes
     if !b.morph_targets.is_empty() {
-        ts.push_str(&format!(
-            "    geom_{id_idx}.morphAttributes.position = [\n"
-        ));
+        ts.push_str(&format!("    geom_{id_idx}.morphAttributes.position = [\n"));
         for target_data in b.morph_targets.values() {
             let target_str = format_float_array(target_data);
             ts.push_str(&format!(
@@ -613,7 +645,8 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
     ));
     if let Some(rock) = &b.rock {
         let material = serde_json::to_string(&rock.material).expect("serializable rock material");
-        let material_id = serde_json::to_string(&rock.material_id).expect("serializable material ID");
+        let material_id =
+            serde_json::to_string(&rock.material_id).expect("serializable material ID");
         ts.push_str(&format!(
             "    {node_var}.userData.rockForgeMaterial = {{ id: {material_id}, profile: {material} }};\n"
         ));
@@ -637,14 +670,15 @@ pub fn generate_node_scene_ts(asset: &ThreeJsParametricPolyamourAsset) -> String
 
     // Skate grind splines
     if !b.grind_rail_splines.is_empty() {
-        ts.push_str(&format!(
-            "    {node_var}.userData.grindSplines = [\n"
-        ));
+        ts.push_str(&format!("    {node_var}.userData.grindSplines = [\n"));
         for (i, spline) in b.grind_rail_splines.iter().enumerate() {
             let closed = b.spline_closed_flags.get(i).copied().unwrap_or(false);
             let mut pt_strs = Vec::new();
             for pt in spline {
-                pt_strs.push(format!("new THREE.Vector3({:.3}, {:.3}, {:.3})", pt[0], pt[1], pt[2]));
+                pt_strs.push(format!(
+                    "new THREE.Vector3({:.3}, {:.3}, {:.3})",
+                    pt[0], pt[1], pt[2]
+                ));
             }
             ts.push_str(&format!(
                 "        new THREE.CatmullRomCurve3([\n\
@@ -679,7 +713,11 @@ fn write_rock_material(ts: &mut String, id: u32, rock: &BakedRockAttributes) {
         material.dispersion
     ));
     for (index, mask) in ROCK_MASKS.iter().enumerate() {
-        let data = rock.masks.iter().map(|values| values[index]).collect::<Vec<_>>();
+        let data = rock
+            .masks
+            .iter()
+            .map(|values| values[index])
+            .collect::<Vec<_>>();
         let values = format_float_array(&data);
         ts.push_str(&format!(
             "    geom_{id}.setAttribute('rock_{mask}', new THREE.BufferAttribute(new Float32Array({values}), 1));\n"
@@ -893,13 +931,33 @@ fn extract_modifiers(props: &BTreeMap<String, IrValue>) -> Vec<PolyModifier> {
         #[derive(Deserialize)]
         #[serde(tag = "type")]
         enum ModifierDto {
-            Subdivision { levels: u8, simple: Option<bool> },
-            Mirror { axis_x: Option<bool>, axis_y: Option<bool>, axis_z: Option<bool> },
-            Array { count: u32, offset: Option<[f32; 3]> },
-            Solidify { thickness: f32 },
-            Displace { strength: f32, frequency: Option<f32> },
-            Bevel { width: f32 },
-            Smooth { factor: f32, iterations: Option<u32> },
+            Subdivision {
+                levels: u8,
+                simple: Option<bool>,
+            },
+            Mirror {
+                axis_x: Option<bool>,
+                axis_y: Option<bool>,
+                axis_z: Option<bool>,
+            },
+            Array {
+                count: u32,
+                offset: Option<[f32; 3]>,
+            },
+            Solidify {
+                thickness: f32,
+            },
+            Displace {
+                strength: f32,
+                frequency: Option<f32>,
+            },
+            Bevel {
+                width: f32,
+            },
+            Smooth {
+                factor: f32,
+                iterations: Option<u32>,
+            },
         }
 
         if let Ok(dtos) = serde_json::from_str::<Vec<ModifierDto>>(json_str) {
@@ -911,7 +969,11 @@ fn extract_modifiers(props: &BTreeMap<String, IrValue>) -> Vec<PolyModifier> {
                             simple: simple.unwrap_or(false),
                         });
                     }
-                    ModifierDto::Mirror { axis_x, axis_y, axis_z } => {
+                    ModifierDto::Mirror {
+                        axis_x,
+                        axis_y,
+                        axis_z,
+                    } => {
                         modifiers.push(PolyModifier::Mirror {
                             axis_x: axis_x.unwrap_or(true),
                             axis_y: axis_y.unwrap_or(false),
@@ -930,7 +992,10 @@ fn extract_modifiers(props: &BTreeMap<String, IrValue>) -> Vec<PolyModifier> {
                     ModifierDto::Solidify { thickness } => {
                         modifiers.push(PolyModifier::Solidify { thickness });
                     }
-                    ModifierDto::Displace { strength, frequency } => {
+                    ModifierDto::Displace {
+                        strength,
+                        frequency,
+                    } => {
                         modifiers.push(PolyModifier::Displace {
                             strength,
                             frequency: frequency.unwrap_or(2.0),
@@ -960,7 +1025,10 @@ fn extract_shape_keys(props: &BTreeMap<String, IrValue>, mesh: &PolyMesh) -> Sha
         && let Ok(map) = serde_json::from_str::<BTreeMap<String, Vec<[f32; 3]>>>(json_str)
     {
         for (name, pts) in map {
-            let mut vec_pts: Vec<Vec3> = pts.into_iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+            let mut vec_pts: Vec<Vec3> = pts
+                .into_iter()
+                .map(|p| Vec3::new(p[0], p[1], p[2]))
+                .collect();
             while vec_pts.len() < mesh.positions.len() {
                 vec_pts.push(mesh.positions[vec_pts.len()]);
             }
@@ -973,7 +1041,10 @@ fn extract_shape_keys(props: &BTreeMap<String, IrValue>, mesh: &PolyMesh) -> Sha
         && let Ok(map) = serde_json::from_str::<BTreeMap<String, Vec<[f32; 3]>>>(json_str)
     {
         for (name, deltas) in map {
-            let mut vec_deltas: Vec<Vec3> = deltas.into_iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
+            let mut vec_deltas: Vec<Vec3> = deltas
+                .into_iter()
+                .map(|p| Vec3::new(p[0], p[1], p[2]))
+                .collect();
             while vec_deltas.len() < mesh.positions.len() {
                 vec_deltas.push(Vec3::ZERO);
             }
@@ -1046,8 +1117,11 @@ mod tests {
                 ..RockRecipe::preset(RockFormation::Diamond, 0.40, 0.26, 833)
             },
         };
-        let foreplay_ir::EditorCommand::InsertNode { node } = binding.insert_command(id, "Diamond".into()).unwrap()
-        else { panic!("expected a node insertion") };
+        let foreplay_ir::EditorCommand::InsertNode { node } =
+            binding.insert_command(id, "Diamond".into()).unwrap()
+        else {
+            panic!("expected a node insertion")
+        };
         let mut scene = IrScene::new("RockForge web fixture");
         scene.nodes.insert(id, node);
         let reopened = IrScene::from_fscn_str(&scene.to_fscn_string()).unwrap();
@@ -1063,7 +1137,10 @@ mod tests {
     #[test]
     fn test_polyamour_asset_extraction_from_primitive() {
         let mut props = BTreeMap::new();
-        props.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+        props.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Quarterpipe".into()),
+        );
         props.insert("radius".into(), IrValue::F64(3.0));
         props.insert("width".into(), IrValue::F64(5.0));
 
@@ -1172,7 +1249,10 @@ mod tests {
     fn test_grind_edge_catmull_rom_spline_emission() {
         let mut props = BTreeMap::new();
         props.insert("polyamour_primitive".into(), IrValue::String("Cube".into()));
-        props.insert("grind_edges".into(), IrValue::String("[[0, 1], [1, 2], [2, 3]]".into()));
+        props.insert(
+            "grind_edges".into(),
+            IrValue::String("[[0, 1], [1, 2], [2, 3]]".into()),
+        );
 
         let node = IrNode {
             id: NodeId::new(5, 1).unwrap(),
@@ -1223,7 +1303,10 @@ mod tests {
     #[test]
     fn test_modifier_stack_solidify_and_array_baking() {
         let mut props = BTreeMap::new();
-        props.insert("polyamour_primitive".into(), IrValue::String("Plane".into()));
+        props.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Plane".into()),
+        );
         props.insert("polyamour_solidify".into(), IrValue::F64(0.3));
         props.insert("polyamour_array".into(), IrValue::I64(3));
 
@@ -1246,7 +1329,10 @@ mod tests {
     #[test]
     fn test_generate_polyamour_runtime_ts_content() {
         let mut props = BTreeMap::new();
-        props.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+        props.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Quarterpipe".into()),
+        );
         let node = IrNode {
             id: NodeId::new(8, 1).unwrap(),
             name: "Halfpipe".into(),
@@ -1300,7 +1386,10 @@ mod tests {
         );
 
         let mut p2 = BTreeMap::new();
-        p2.insert("polyamour_primitive".into(), IrValue::String("Torus".into()));
+        p2.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Torus".into()),
+        );
         scene.nodes.insert(
             n2_id,
             IrNode {

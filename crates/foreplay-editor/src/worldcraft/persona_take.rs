@@ -42,7 +42,11 @@ impl LoadedTake {
         let (_, source) = ControlTake::resolve_scene_reference(scene_file, relative, digest)?;
         let bytes = ControlTake::read_bytes(&source)?;
         let controls = ControlTake::from_verified_bytes(&bytes, digest)?;
-        Ok(Self { controls, name: relative.into(), bytes })
+        Ok(Self {
+            controls,
+            name: relative.into(),
+            bytes,
+        })
     }
 
     pub fn pin(&self, scene_file: &Path) -> Result<(String, String), String> {
@@ -53,16 +57,27 @@ impl LoadedTake {
 
     pub fn with_sample(&self, frame: usize, values: BTreeMap<String, f32>) -> Result<Self, String> {
         let mut controls = self.controls.clone();
-        let sample = controls.samples.get_mut(frame).ok_or("No sample at that frame.")?;
+        let sample = controls
+            .samples
+            .get_mut(frame)
+            .ok_or("No sample at that frame.")?;
         if sample.keys().ne(values.keys()) {
             return Err("A recorded frame must use the original take's channels.".into());
         }
         if *sample == values {
-            return Ok(Self { controls, name: self.name.clone(), bytes: self.bytes.clone() });
+            return Ok(Self {
+                controls,
+                name: self.name.clone(),
+                bytes: self.bytes.clone(),
+            });
         }
         *sample = values;
         let bytes = controls.to_bytes()?;
-        Ok(Self { controls, name: self.name.clone(), bytes })
+        Ok(Self {
+            controls,
+            name: self.name.clone(),
+            bytes,
+        })
     }
 }
 

@@ -70,12 +70,7 @@ pub fn extrude_faces(mesh: &mut PolyMesh, face_indices: &[usize], distance: f32)
 }
 
 /// Insets selected faces by `thickness` inward and `depth` along the negative normal.
-pub fn inset_faces(
-    mesh: &mut PolyMesh,
-    face_indices: &[usize],
-    thickness: f32,
-    depth: f32,
-) {
+pub fn inset_faces(mesh: &mut PolyMesh, face_indices: &[usize], thickness: f32, depth: f32) {
     for &f_idx in face_indices {
         if f_idx >= mesh.faces.len() {
             continue;
@@ -95,7 +90,11 @@ pub fn inset_faces(
             let old_pos = mesh.positions[old_v as usize];
             let to_center = center - old_pos;
             let len = to_center.length();
-            let inset_dir = if len > 1e-5 { to_center / len } else { Vec3::ZERO };
+            let inset_dir = if len > 1e-5 {
+                to_center / len
+            } else {
+                Vec3::ZERO
+            };
 
             // Inset along direction towards center, and depth along -normal
             let inset_pos = old_pos + (inset_dir * thickness.min(len * 0.9)) - (normal * depth);
@@ -157,31 +156,29 @@ pub fn knife_bisect(mesh: &mut PolyMesh, plane_origin: Vec3, plane_normal: Vec3)
     let mut new_faces = Vec::new();
     let mut intersection_edge_cache = BTreeMap::new();
 
-    let get_split_vertex = |mesh: &mut PolyMesh,
-                            cache: &mut BTreeMap<[u32; 2], u32>,
-                            v0: u32,
-                            v1: u32| {
-        let key = if v0 < v1 { [v0, v1] } else { [v1, v0] };
-        if let Some(&cached) = cache.get(&key) {
-            return cached;
-        }
+    let get_split_vertex =
+        |mesh: &mut PolyMesh, cache: &mut BTreeMap<[u32; 2], u32>, v0: u32, v1: u32| {
+            let key = if v0 < v1 { [v0, v1] } else { [v1, v0] };
+            if let Some(&cached) = cache.get(&key) {
+                return cached;
+            }
 
-        let p0 = mesh.positions[v0 as usize];
-        let p1 = mesh.positions[v1 as usize];
-        let d0 = dist(p0);
-        let d1 = dist(p1);
+            let p0 = mesh.positions[v0 as usize];
+            let p1 = mesh.positions[v1 as usize];
+            let d0 = dist(p0);
+            let d1 = dist(p1);
 
-        let t = if (d1 - d0).abs() > 1e-6 {
-            (-d0 / (d1 - d0)).clamp(0.0, 1.0)
-        } else {
-            0.5
+            let t = if (d1 - d0).abs() > 1e-6 {
+                (-d0 / (d1 - d0)).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+
+            let interp = p0.lerp(p1, t);
+            let new_idx = mesh.add_vertex(interp);
+            cache.insert(key, new_idx);
+            new_idx
         };
-
-        let interp = p0.lerp(p1, t);
-        let new_idx = mesh.add_vertex(interp);
-        cache.insert(key, new_idx);
-        new_idx
-    };
 
     let original_faces = mesh.faces.clone();
     for face in &original_faces {
@@ -255,11 +252,7 @@ pub fn polymesh_to_csg_mesh(mesh: &PolyMesh) -> foreplay_core::csg::CsgMesh {
     let tri_count = tri.indices.len() / 3;
     let mut triangle_materials = Vec::with_capacity(tri_count);
     for t in 0..tri_count {
-        let mat = tri
-            .material_slots
-            .get(t * 3)
-            .copied()
-            .unwrap_or(0) as u32;
+        let mat = tri.material_slots.get(t * 3).copied().unwrap_or(0) as u32;
         triangle_materials.push(mat);
     }
     foreplay_core::csg::CsgMesh {
@@ -285,7 +278,12 @@ pub fn csg_mesh_to_polymesh(csg: &foreplay_core::csg::CsgMesh) -> PolyMesh {
         let uv1 = csg.uvs.get(i1).copied().unwrap_or([0.0, 0.0]);
         let uv2 = csg.uvs.get(i2).copied().unwrap_or([0.0, 0.0]);
         let mat = csg.triangle_materials.get(ti).copied().unwrap_or(0) as u16;
-        out.add_face(vec![tri[0], tri[1], tri[2]], vec![uv0, uv1, uv2], false, mat);
+        out.add_face(
+            vec![tri[0], tri[1], tri[2]],
+            vec![uv0, uv1, uv2],
+            false,
+            mat,
+        );
     }
     out
 }
@@ -326,7 +324,8 @@ pub fn recalc_normals_outward(mesh: &mut PolyMesh) {
         return;
     }
 
-    let centroid: Vec3 = mesh.positions.iter().copied().sum::<Vec3>() / (mesh.positions.len() as f32);
+    let centroid: Vec3 =
+        mesh.positions.iter().copied().sum::<Vec3>() / (mesh.positions.len() as f32);
 
     let face_info: Vec<(Vec3, Vec3)> = mesh
         .faces
@@ -368,7 +367,11 @@ pub fn fill_boundary_holes(mesh: &mut PolyMesh) {
     let mut visited_edges: BTreeSet<[u32; 2]> = BTreeSet::new();
 
     for &edge in boundary {
-        let canonical_edge = if edge[0] < edge[1] { edge } else { [edge[1], edge[0]] };
+        let canonical_edge = if edge[0] < edge[1] {
+            edge
+        } else {
+            [edge[1], edge[0]]
+        };
         if visited_edges.contains(&canonical_edge) {
             continue;
         }
@@ -382,7 +385,11 @@ pub fn fill_boundary_holes(mesh: &mut PolyMesh) {
         while let Some(neighbors) = adj.get(&current) {
             let next_cand = neighbors.iter().find(|&&nb| nb != prev);
             if let Some(&next) = next_cand {
-                let e = if current < next { [current, next] } else { [next, current] };
+                let e = if current < next {
+                    [current, next]
+                } else {
+                    [next, current]
+                };
                 visited_edges.insert(e);
 
                 if next == loop_verts[0] {

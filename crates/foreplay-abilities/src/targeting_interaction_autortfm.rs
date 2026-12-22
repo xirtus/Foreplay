@@ -136,7 +136,11 @@ impl TargetingShape {
                 let dir = vec_scale(delta, 1.0 / dist);
                 let cos_theta = vec_dot(dir, origin_aim_unit).clamp(-1.0, 1.0);
                 let angle = cos_theta.acos();
-                let angular_slack = if r > 0.0 { (r / dist).min(1.0).asin() } else { 0.0 };
+                let angular_slack = if r > 0.0 {
+                    (r / dist).min(1.0).asin()
+                } else {
+                    0.0
+                };
                 angle <= half_angle_rad.max(0.0) + angular_slack
             }
             Self::CapsuleBeam { length, radius } => {
@@ -730,7 +734,8 @@ impl InteractionArbitrator {
                 continue;
             }
             let radius = cand.interaction_radius.max(0.0);
-            let (dist, aim_dot) = distance_and_aim_dot(instigator.position, aim_unit, cand.position);
+            let (dist, aim_dot) =
+                distance_and_aim_dot(instigator.position, aim_unit, cand.position);
             if dist > radius || aim_dot < cand.min_aim_dot {
                 continue;
             }
@@ -1676,7 +1681,9 @@ pub fn transact_attribute_modifiers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AbilityFrameData, AttributeSet, EffectDuration, GameplayAbilitySpec, ResourceCost};
+    use crate::{
+        AbilityFrameData, AttributeSet, EffectDuration, GameplayAbilitySpec, ResourceCost,
+    };
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1805,9 +1812,11 @@ mod tests {
             .with_filter(TargetingFilter::MaxTargetCap(1))
             .with_sort(TargetingSortRule::LowestHealthFirst);
 
-        let result = pipeline.execute_with_los(&origin, &[blocked, low_hp, mid_hp, occluded_los, ally], |_, c| {
-            c.entity_id != 23
-        });
+        let result = pipeline.execute_with_los(
+            &origin,
+            &[blocked, low_hp, mid_hp, occluded_los, ally],
+            |_, c| c.entity_id != 23,
+        );
 
         assert_eq!(result.targets.len(), 1);
         assert_eq!(result.targets[0].entity_id, 21);
@@ -1828,7 +1837,11 @@ mod tests {
             .with_sort(TargetingSortRule::HighestThreatFirst)
             .execute(&origin, &candidates);
         assert_eq!(
-            by_threat.targets.iter().map(|t| t.entity_id).collect::<Vec<_>>(),
+            by_threat
+                .targets
+                .iter()
+                .map(|t| t.entity_id)
+                .collect::<Vec<_>>(),
             vec![32, 31, 30]
         );
 
@@ -1837,7 +1850,11 @@ mod tests {
             .with_sort(TargetingSortRule::FarthestDistance)
             .execute(&origin, &candidates);
         assert_eq!(
-            by_farthest.targets.iter().map(|t| t.entity_id).collect::<Vec<_>>(),
+            by_farthest
+                .targets
+                .iter()
+                .map(|t| t.entity_id)
+                .collect::<Vec<_>>(),
             vec![31, 32, 30]
         );
     }
@@ -1942,9 +1959,11 @@ mod tests {
         );
         assert_eq!(start.active_target, Some(300));
         assert!((start.progress - 0.25).abs() < 1e-5);
-        assert!(start
-            .events
-            .contains(&InteractionEvent::Started { target_id: 300 }));
+        assert!(
+            start
+                .events
+                .contains(&InteractionEvent::Started { target_id: 300 })
+        );
 
         // Even if a higher-tier decoy appears while holding, lock stays pinned to target 300!
         let mid = arb.tick(
@@ -1973,9 +1992,10 @@ mod tests {
             &[chest, decoy],
         );
         assert_eq!(done.active_target, None);
-        assert!(done
-            .events
-            .contains(&InteractionEvent::Completed { target_id: 300 }));
+        assert!(
+            done.events
+                .contains(&InteractionEvent::Completed { target_id: 300 })
+        );
     }
 
     #[test]
@@ -2211,24 +2231,28 @@ mod tests {
         let h2 = hooks.clone();
         let ha = hooks.clone();
 
-        let report: TransactionReport<u32, AbilityError> = transact_ability_mutation(&mut asc, |tx| {
-            tx.on_commit(move || h1.borrow_mut().push("commit_1"));
-            tx.on_commit(move || h2.borrow_mut().push("commit_2"));
-            tx.on_abort(move || ha.borrow_mut().push("abort_should_not_run"));
+        let report: TransactionReport<u32, AbilityError> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.on_commit(move || h1.borrow_mut().push("commit_1"));
+                tx.on_commit(move || h2.borrow_mut().push("commit_2"));
+                tx.on_abort(move || ha.borrow_mut().push("abort_should_not_run"));
 
-            if let Err(e) = tx.spend_resource("Mana", 25.0) {
-                return TransactionOutcome::Abort(e);
-            }
-            tx.grant_tag("State.Overcharged");
-            tx.set_cooldown("arc_bolt", 20);
-            TransactionOutcome::Commit(42)
-        });
+                if let Err(e) = tx.spend_resource("Mana", 25.0) {
+                    return TransactionOutcome::Abort(e);
+                }
+                tx.grant_tag("State.Overcharged");
+                tx.set_cooldown("arc_bolt", 20);
+                TransactionOutcome::Commit(42)
+            });
 
         assert_eq!(report.status, TransactionStatus::Committed);
         assert_eq!(report.outcome, Ok(42));
         assert_eq!(report.undo_records_reverted, 0);
         assert!((asc.attributes.current("Mana").unwrap() - 75.0).abs() < 1e-9);
-        assert!(asc.loose_tags.has_tag(&GameplayTag::new("State.Overcharged")));
+        assert!(
+            asc.loose_tags
+                .has_tag(&GameplayTag::new("State.Overcharged"))
+        );
         assert_eq!(asc.cooldowns.get("arc_bolt").copied(), Some(20));
         assert_eq!(*hooks.borrow(), vec!["commit_1", "commit_2"]);
     }
@@ -2249,10 +2273,11 @@ mod tests {
                 });
                 assert_eq!(inner.status, TransactionStatus::AbortedByRequest);
                 assert!((tx.asc().attributes.current("Mana").unwrap() - 80.0).abs() < 1e-9);
-                assert!(!tx
-                    .asc()
-                    .loose_tags
-                    .has_tag(&GameplayTag::new("State.InnerShouldRevert")));
+                assert!(
+                    !tx.asc()
+                        .loose_tags
+                        .has_tag(&GameplayTag::new("State.InnerShouldRevert"))
+                );
 
                 TransactionOutcome::Commit(())
             });
@@ -2388,8 +2413,9 @@ mod tests {
         );
         assert_eq!(r2.focused_target, Some(700));
         assert_eq!(r2.active_target, None);
-        assert!(r2
-            .events
-            .contains(&InteractionEvent::Completed { target_id: 700 }));
+        assert!(
+            r2.events
+                .contains(&InteractionEvent::Completed { target_id: 700 })
+        );
     }
 }

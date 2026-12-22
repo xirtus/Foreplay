@@ -48,8 +48,8 @@ use thiserror::Error;
 
 pub use building::{
     BoxObstacleSnapSurface, BuildMaterial, BuildPieceKind, BuildPiecePlacement, BuildingSnapConfig,
-    CardinalDir, FlatSnapSurface, GridCoord, PlacedStructure, SnapSlot, SnapSurface,
-    grid_to_world, piece_half_extents, rotate_facing, snap_world_to_grid,
+    CardinalDir, FlatSnapSurface, GridCoord, PlacedStructure, SnapSlot, SnapSurface, grid_to_world,
+    piece_half_extents, rotate_facing, snap_world_to_grid,
 };
 pub use causal_ecs::{
     CausalEcsPhase, CausalEcsWorld, CausalEnvResource, CausalFieldClockState,
@@ -85,8 +85,7 @@ pub use fluid_ecs::{
     AvatarFluidFeedback, BuoyancyBodyComponent, CausalFluidCouplingMode, FluidEcsClock,
     FluidEcsPhase, FluidEcsWorld, FluidSurfaceResource, SwimmingActorComponent,
     SwimmingAvatarController, SwimmingMode, advance_fluid_ecs_clock, step_fluid_buoyancy_system,
-    step_fluid_coupled_system, step_fluid_swimming_system,
-    step_fluid_wake_to_world_field_system,
+    step_fluid_coupled_system, step_fluid_swimming_system, step_fluid_wake_to_world_field_system,
 };
 pub use ids::{
     BlueprintId, EffectId, ItemId, MeterId, RecipeId, StableEntityIndex, StableIdAllocator,

@@ -16,8 +16,7 @@ pub const FERNBANK_HUD_MODE_1P: &str = "1P WIDE";
 /// View-mode tag shown when Third-Person mode is active.
 pub const FERNBANK_HUD_MODE_3P: &str = "3P";
 /// Low-profile bottom-center gameplay key-hint strip.
-pub const FERNBANK_HUD_KEY_HINTS: &str =
-    "[F5] Zones  [F6] Waterfall  [F7] Sisko  [F8] Drive  [F9] Snow  [F10] Skate  [U] Wingsuit  [V] 1P/3P";
+pub const FERNBANK_HUD_KEY_HINTS: &str = "[F5] Zones  [F6] Waterfall  [F7] Sisko  [F8] Drive  [F9] Snow  [F10] Skate  [U] Wingsuit  [V] 1P/3P";
 
 /// Metadata for each of the 6 Fernbank showcase zones displayed in the quick-nav strip & map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,9 +343,7 @@ pub fn paint_fernbank_hud_with_actions(
         paint_mode_pill(ui.painter(), rect, mode_text, &tokens);
     }
     if extras.show_zone_map {
-        if let Some(action) =
-            paint_zone_map_overlay(ui, rect, state.zone_name, &nav_ctx, &tokens)
-        {
+        if let Some(action) = paint_zone_map_overlay(ui, rect, state.zone_name, &nav_ctx, &tokens) {
             match action {
                 ZoneMapAction::Zone(idx) => output.clicked_zone = Some(idx),
                 ZoneMapAction::QuickWarp(warp) => output.clicked_quick_warp = Some(warp),
@@ -405,8 +402,7 @@ fn paint_top_right_badge(
     } else {
         tokens.text_primary
     };
-    let mode_galley =
-        painter.layout_no_wrap(state.mode_label().to_owned(), mode_font, mode_color);
+    let mode_galley = painter.layout_no_wrap(state.mode_label().to_owned(), mode_font, mode_color);
     let sep_galley = painter.layout_no_wrap(
         "·".to_owned(),
         FontId::proportional(13.0),
@@ -437,8 +433,8 @@ fn paint_top_right_badge(
         + sep_galley.size().x
         + gap
         + telemetry_galley.size().x;
-    let pill_w = (content_w + pad_x * 2.0)
-        .min((rect.width() - TOP_RIGHT_BADGE_MARGIN_X * 2.0).max(120.0));
+    let pill_w =
+        (content_w + pad_x * 2.0).min((rect.width() - TOP_RIGHT_BADGE_MARGIN_X * 2.0).max(120.0));
     let pill_rect = top_right_badge_rect(rect, pill_w, pill_h);
 
     // Subtle drop shadow + obsidian glass fill + emerald glass hairline border.
@@ -506,12 +502,7 @@ fn paint_top_right_badge(
     );
 }
 
-fn paint_mode_pill(
-    painter: &egui::Painter,
-    rect: Rect,
-    text: &str,
-    tokens: &FernbankBrandTokens,
-) {
+fn paint_mode_pill(painter: &egui::Painter, rect: Rect, text: &str, tokens: &FernbankBrandTokens) {
     let max_pill_w = (rect.width() - 48.0).max(160.0);
     let pad_x = 14.0;
     let max_text_w = (max_pill_w - pad_x * 2.0).max(120.0);
@@ -707,8 +698,8 @@ fn paint_top_center_zone_strip(
 }
 
 fn wrap_angle_pi(angle: f32) -> f32 {
-    let mut a = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-        - std::f32::consts::PI;
+    let mut a =
+        (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     if !a.is_finite() {
         a = 0.0;
     }
@@ -788,7 +779,10 @@ pub fn paint_top_compass_bar(
 
     // Center lubber caret.
     painter.line_segment(
-        [pos2(cx, bar_rect.top() + 2.0), pos2(cx, bar_rect.top() + 6.0)],
+        [
+            pos2(cx, bar_rect.top() + 2.0),
+            pos2(cx, bar_rect.top() + 6.0),
+        ],
         Stroke::new(1.5, tokens.accent_fern),
     );
 
@@ -885,11 +879,7 @@ fn paint_zone_map_overlay(
 
     {
         let painter = ui.painter();
-        painter.rect_filled(
-            rect,
-            0.0,
-            Color32::from_rgba_unmultiplied(8, 12, 14, 138),
-        );
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(8, 12, 14, 138));
         painter.rect_filled(
             panel_rect.translate(vec2(0.0, 6.0)),
             14.0,
@@ -923,7 +913,10 @@ fn paint_zone_map_overlay(
     let top_y = panel_rect.top() + 46.0;
     let body_h = (panel_rect.height() - 64.0).max(200.0);
     let radar_w = (panel_w * 0.34).clamp(170.0, 265.0);
-    let radar_rect = Rect::from_min_size(pos2(panel_rect.left() + pad_x, top_y), vec2(radar_w, body_h));
+    let radar_rect = Rect::from_min_size(
+        pos2(panel_rect.left() + pad_x, top_y),
+        vec2(radar_w, body_h),
+    );
 
     // Left panel: 2D mini-island radar diagram with clickable [1]..[6] pins & player arrow.
     {
@@ -941,11 +934,17 @@ fn paint_zone_map_overlay(
             let gx = radar_rect.left() + radar_rect.width() * frac;
             let gy = radar_rect.top() + radar_rect.height() * frac;
             painter.line_segment(
-                [pos2(gx, radar_rect.top() + 8.0), pos2(gx, radar_rect.bottom() - 8.0)],
+                [
+                    pos2(gx, radar_rect.top() + 8.0),
+                    pos2(gx, radar_rect.bottom() - 8.0),
+                ],
                 Stroke::new(0.6, with_alpha(tokens.text_muted, 42)),
             );
             painter.line_segment(
-                [pos2(radar_rect.left() + 8.0, gy), pos2(radar_rect.right() - 8.0, gy)],
+                [
+                    pos2(radar_rect.left() + 8.0, gy),
+                    pos2(radar_rect.right() - 8.0, gy),
+                ],
                 Stroke::new(0.6, with_alpha(tokens.text_muted, 42)),
             );
         }
@@ -1012,7 +1011,14 @@ fn paint_zone_map_overlay(
             painter.circle_stroke(
                 pin_pos,
                 11.0,
-                Stroke::new(1.5, if hovered { tokens.accent_amber } else { tokens.accent_fern }),
+                Stroke::new(
+                    1.5,
+                    if hovered {
+                        tokens.accent_amber
+                    } else {
+                        tokens.accent_fern
+                    },
+                ),
             );
         }
         painter.circle_filled(pin_pos, 7.5, accent);
@@ -1108,21 +1114,15 @@ fn paint_zone_map_overlay(
         let min_y = top_y + row as f32 * (card_h + gap);
         let card = Rect::from_min_size(pos2(min_x, min_y), vec2(card_w, card_h));
 
-        let resp = ui.interact(
-            card,
-            Id::new(("fernbank_zone_card", idx)),
-            Sense::click(),
-        );
+        let resp = ui.interact(card, Id::new(("fernbank_zone_card", idx)), Sense::click());
         if resp.clicked() {
             action = Some(ZoneMapAction::Zone(idx));
         }
 
         let active = is_active_zone(zone, active_zone_name);
         let hovered = resp.hovered();
-        let dist_m = zone_horizontal_distance_m(
-            nav.player_pos,
-            FernbankZone::ALL[idx].waypoint().spawn_pos,
-        );
+        let dist_m =
+            zone_horizontal_distance_m(nav.player_pos, FernbankZone::ALL[idx].waypoint().spawn_pos);
 
         let border_color = if hovered {
             tokens.accent_amber
@@ -1202,7 +1202,10 @@ fn paint_zone_map_overlay(
     // Compact "QUICK WARP · VEHICLES & ACTIVITIES" bar below the 2x3 zone panel.
     let warp_bar_h = 50.0;
     let warp_bar_top = panel_rect.bottom() + 6.0;
-    let warp_bar_rect = Rect::from_min_size(pos2(panel_rect.left(), warp_bar_top), vec2(panel_w, warp_bar_h));
+    let warp_bar_rect = Rect::from_min_size(
+        pos2(panel_rect.left(), warp_bar_top),
+        vec2(panel_w, warp_bar_h),
+    );
     {
         let painter = ui.painter();
         painter.rect_filled(
@@ -1310,15 +1313,27 @@ fn paint_voyager_optic_reticle(
     match optic_kind {
         0 => {
             // Iron / Tactical Micro-Dot
-            painter.circle_stroke(center, 11.0, Stroke::new(1.2, with_alpha(tokens.text_muted, alpha / 2)));
+            painter.circle_stroke(
+                center,
+                11.0,
+                Stroke::new(1.2, with_alpha(tokens.text_muted, alpha / 2)),
+            );
             painter.circle_filled(center, 2.8, with_alpha(tokens.bg_obsidian, alpha));
             painter.circle_filled(center, 1.7, fern);
         }
         1 => {
             // Red Dot Reflex
             let r = 24.0;
-            painter.circle_stroke(center, r, Stroke::new(2.6, with_alpha(tokens.bg_obsidian, (blend * 195.0) as u8)));
-            painter.circle_stroke(center, r, Stroke::new(1.2, with_alpha(tokens.text_muted, alpha)));
+            painter.circle_stroke(
+                center,
+                r,
+                Stroke::new(2.6, with_alpha(tokens.bg_obsidian, (blend * 195.0) as u8)),
+            );
+            painter.circle_stroke(
+                center,
+                r,
+                Stroke::new(1.2, with_alpha(tokens.text_muted, alpha)),
+            );
             for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                 let p0 = pos2(center.x + dx * (r - 5.0), center.y + dy * (r - 5.0));
                 let p1 = pos2(center.x + dx * (r - 1.0), center.y + dy * (r - 1.0));
@@ -1342,8 +1357,16 @@ fn paint_voyager_optic_reticle(
         3 => {
             // ACOG 4x Chevron BDC
             let scope_r = (rect.height() * 0.24).clamp(90.0, 165.0);
-            painter.circle_stroke(center, scope_r, Stroke::new(6.0, with_alpha(tokens.bg_obsidian, (blend * 210.0) as u8)));
-            painter.circle_stroke(center, scope_r, Stroke::new(1.3, with_alpha(tokens.accent_fern, alpha / 2)));
+            painter.circle_stroke(
+                center,
+                scope_r,
+                Stroke::new(6.0, with_alpha(tokens.bg_obsidian, (blend * 210.0) as u8)),
+            );
+            painter.circle_stroke(
+                center,
+                scope_r,
+                Stroke::new(1.3, with_alpha(tokens.accent_fern, alpha / 2)),
+            );
 
             let apex = center;
             let left_wing = pos2(center.x - 8.5, center.y + 9.5);
@@ -1355,7 +1378,10 @@ fn paint_voyager_optic_reticle(
 
             // Vertical BDC stadia ladder (200m / 400m / 600m)
             let bdc_bottom = pos2(center.x, center.y + scope_r * 0.72);
-            painter.line_segment([pos2(center.x, center.y + 12.0), bdc_bottom], Stroke::new(1.3, ivory));
+            painter.line_segment(
+                [pos2(center.x, center.y + 12.0), bdc_bottom],
+                Stroke::new(1.3, ivory),
+            );
             for (i, half_w) in [10.0_f32, 7.5, 5.5].iter().enumerate() {
                 let y = center.y + 24.0 + i as f32 * 18.0;
                 painter.line_segment(
@@ -1382,24 +1408,65 @@ fn paint_voyager_optic_reticle(
             let top_h = (center.y - scope_r).max(0.0);
             let bot_h = (rect.bottom() - (center.y + scope_r)).max(0.0);
             if left_w > 0.0 {
-                painter.rect_filled(Rect::from_min_size(rect.min, vec2(left_w, rect.height())), 0.0, vig_color);
+                painter.rect_filled(
+                    Rect::from_min_size(rect.min, vec2(left_w, rect.height())),
+                    0.0,
+                    vig_color,
+                );
             }
             if right_w > 0.0 {
-                painter.rect_filled(Rect::from_min_size(pos2(center.x + scope_r, rect.top()), vec2(right_w, rect.height())), 0.0, vig_color);
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        pos2(center.x + scope_r, rect.top()),
+                        vec2(right_w, rect.height()),
+                    ),
+                    0.0,
+                    vig_color,
+                );
             }
             if top_h > 0.0 {
-                painter.rect_filled(Rect::from_min_size(pos2(center.x - scope_r, rect.top()), vec2(scope_r * 2.0, top_h)), 0.0, vig_color);
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        pos2(center.x - scope_r, rect.top()),
+                        vec2(scope_r * 2.0, top_h),
+                    ),
+                    0.0,
+                    vig_color,
+                );
             }
             if bot_h > 0.0 {
-                painter.rect_filled(Rect::from_min_size(pos2(center.x - scope_r, center.y + scope_r), vec2(scope_r * 2.0, bot_h)), 0.0, vig_color);
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        pos2(center.x - scope_r, center.y + scope_r),
+                        vec2(scope_r * 2.0, bot_h),
+                    ),
+                    0.0,
+                    vig_color,
+                );
             }
             painter.circle_stroke(center, scope_r + 18.0, Stroke::new(38.0, vig_color));
-            painter.circle_stroke(center, scope_r, Stroke::new(2.0, with_alpha(tokens.text_muted, alpha)));
+            painter.circle_stroke(
+                center,
+                scope_r,
+                Stroke::new(2.0, with_alpha(tokens.text_muted, alpha)),
+            );
 
             // Fine crosshair + mil-dot stadia ticks
             let fine = Stroke::new(1.1, ivory);
-            painter.line_segment([pos2(center.x - scope_r, center.y), pos2(center.x + scope_r, center.y)], fine);
-            painter.line_segment([pos2(center.x, center.y - scope_r), pos2(center.x, center.y + scope_r)], fine);
+            painter.line_segment(
+                [
+                    pos2(center.x - scope_r, center.y),
+                    pos2(center.x + scope_r, center.y),
+                ],
+                fine,
+            );
+            painter.line_segment(
+                [
+                    pos2(center.x, center.y - scope_r),
+                    pos2(center.x, center.y + scope_r),
+                ],
+                fine,
+            );
             for step in 1..=4 {
                 let d = step as f32 * (scope_r * 0.18);
                 painter.circle_filled(pos2(center.x + d, center.y), 2.0, ivory);
@@ -1546,8 +1613,7 @@ mod tests {
         ] {
             let viewport = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
             let top_left_hyper_box = Rect::from_min_size(pos2(24.0, 24.0), vec2(464.0, 74.0));
-            let bottom_status_bar =
-                Rect::from_min_max(pos2(0.0, h - 40.0), pos2(w, h));
+            let bottom_status_bar = Rect::from_min_max(pos2(0.0, h - 40.0), pos2(w, h));
 
             let badge = top_right_badge_rect(viewport, 380.0, 30.0);
             assert!(
@@ -1671,7 +1737,10 @@ mod tests {
                 voyager_optic: Some((4, 1.0)),
             },
         );
-        assert_eq!(hidden_shapes, 0, "hidden HUD must suppress map and optic overlays");
+        assert_eq!(
+            hidden_shapes, 0,
+            "hidden HUD must suppress map and optic overlays"
+        );
     }
 
     #[test]

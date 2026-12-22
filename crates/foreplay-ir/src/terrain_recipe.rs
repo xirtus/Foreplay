@@ -51,33 +51,50 @@ impl TerrainRockCaveBindings {
             return Err("terrain RockForge passages must be a source-node map".into());
         };
         if entries.len() > MAX_TERRAIN_ROCK_CAVES {
-            return Err(format!("a terrain tile supports at most {MAX_TERRAIN_ROCK_CAVES} cave bindings"));
+            return Err(format!(
+                "a terrain tile supports at most {MAX_TERRAIN_ROCK_CAVES} cave bindings"
+            ));
         }
-        let caves = entries.iter().map(|(key, value)| {
-            let (index, generation) = key.split_once(':').ok_or("invalid RockForge source ID")?;
-            let id = index.parse::<u32>().ok().zip(generation.parse::<u32>().ok())
-                .and_then(|(index, generation)| NodeId::new(index, generation))
-                .filter(|id| Self::source_key(*id) == *key)
-                .ok_or("invalid RockForge source ID")?;
-            let recipe = RockRecipeBinding::from_value(value)?.recipe;
-            Self::validate_recipe(&recipe)?;
-            Ok((id, recipe))
-        }).collect::<Result<_, String>>()?;
+        let caves = entries
+            .iter()
+            .map(|(key, value)| {
+                let (index, generation) =
+                    key.split_once(':').ok_or("invalid RockForge source ID")?;
+                let id = index
+                    .parse::<u32>()
+                    .ok()
+                    .zip(generation.parse::<u32>().ok())
+                    .and_then(|(index, generation)| NodeId::new(index, generation))
+                    .filter(|id| Self::source_key(*id) == *key)
+                    .ok_or("invalid RockForge source ID")?;
+                let recipe = RockRecipeBinding::from_value(value)?.recipe;
+                Self::validate_recipe(&recipe)?;
+                Ok((id, recipe))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Self { caves })
     }
 
     pub fn to_value(&self) -> Result<Option<IrValue>, String> {
         if self.caves.len() > MAX_TERRAIN_ROCK_CAVES {
-            return Err(format!("a terrain tile supports at most {MAX_TERRAIN_ROCK_CAVES} cave bindings"));
+            return Err(format!(
+                "a terrain tile supports at most {MAX_TERRAIN_ROCK_CAVES} cave bindings"
+            ));
         }
         if self.caves.is_empty() {
             return Ok(None);
         }
-        let entries = self.caves.iter().map(|(&id, recipe)| {
-            Self::validate_recipe(recipe)?;
-            let binding = RockRecipeBinding { recipe: recipe.clone() };
-            Ok((Self::source_key(id), binding.to_value()?))
-        }).collect::<Result<_, String>>()?;
+        let entries = self
+            .caves
+            .iter()
+            .map(|(&id, recipe)| {
+                Self::validate_recipe(recipe)?;
+                let binding = RockRecipeBinding {
+                    recipe: recipe.clone(),
+                };
+                Ok((Self::source_key(id), binding.to_value()?))
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Some(IrValue::Map(entries)))
     }
 
@@ -105,8 +122,13 @@ impl TerrainRockCaveBindings {
     }
 
     fn validate_recipe(recipe: &RockRecipe) -> Result<(), String> {
-        if !matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel) || recipe.passages.is_empty() {
-            return Err("terrain cave bindings require a cave or tunnel with explicit floor waypoints".into());
+        if !matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel)
+            || recipe.passages.is_empty()
+        {
+            return Err(
+                "terrain cave bindings require a cave or tunnel with explicit floor waypoints"
+                    .into(),
+            );
         }
         recipe.validate()
     }
@@ -219,8 +241,14 @@ impl TerrainFeature {
 
     pub fn drainage_probes(&self) -> &[[f32; 2]] {
         match self {
-            Self::WeatheredHillside { drainage_probes_xz_m, .. }
-            | Self::NaturalizedGround { drainage_probes_xz_m, .. } => drainage_probes_xz_m,
+            Self::WeatheredHillside {
+                drainage_probes_xz_m,
+                ..
+            }
+            | Self::NaturalizedGround {
+                drainage_probes_xz_m,
+                ..
+            } => drainage_probes_xz_m,
             _ => &[],
         }
     }
@@ -228,12 +256,19 @@ impl TerrainFeature {
     /// Whether this feature reserves its surface at world XZ, with extra clearance in metres.
     pub fn protects_surface(&self, xz_m: [f32; 2], clearance_m: f32) -> bool {
         let [x, z] = xz_m.map(f64::from);
-        let distance_sq = |[px, pz]: [f32; 2]| (x - f64::from(px)).powi(2) + (z - f64::from(pz)).powi(2);
+        let distance_sq =
+            |[px, pz]: [f32; 2]| (x - f64::from(px)).powi(2) + (z - f64::from(pz)).powi(2);
         match self {
-            Self::ProtectedPad { center_xz_m, radius_m, .. } => {
-                distance_sq(*center_xz_m) <= f64::from(radius_m + clearance_m).powi(2)
-            }
-            Self::ProtectedCorridor { points_xz_m, radius_m, .. } => {
+            Self::ProtectedPad {
+                center_xz_m,
+                radius_m,
+                ..
+            } => distance_sq(*center_xz_m) <= f64::from(radius_m + clearance_m).powi(2),
+            Self::ProtectedCorridor {
+                points_xz_m,
+                radius_m,
+                ..
+            } => {
                 let radius_sq = f64::from(radius_m + clearance_m).powi(2);
                 points_xz_m.windows(2).any(|pair| {
                     let [ax, az] = pair[0].map(f64::from);
@@ -314,38 +349,67 @@ impl TerrainFeature {
                 fields.insert("elevation_m".into(), scalar(*elevation_m));
                 "protected_pad"
             }
-            Self::ProtectedCorridor { points_xz_m, radius_m, .. } => {
+            Self::ProtectedCorridor {
+                points_xz_m,
+                radius_m,
+                ..
+            } => {
                 fields.insert("points_xz_m".into(), points_value(points_xz_m));
                 fields.insert("radius_m".into(), scalar(*radius_m));
                 "protected_corridor"
             }
             Self::WeatheredHillside {
-                channel_depth_m, channel_area_m2, terrace_rise_m, terrace_strength,
-                rock_relief_m, drainage_probes_xz_m, ..
+                channel_depth_m,
+                channel_area_m2,
+                terrace_rise_m,
+                terrace_strength,
+                rock_relief_m,
+                drainage_probes_xz_m,
+                ..
             } => {
                 fields.insert("channel_depth_m".into(), scalar(*channel_depth_m));
                 fields.insert("channel_area_m2".into(), scalar(*channel_area_m2));
                 fields.insert("terrace_rise_m".into(), scalar(*terrace_rise_m));
                 fields.insert("terrace_strength".into(), scalar(*terrace_strength));
                 fields.insert("rock_relief_m".into(), scalar(*rock_relief_m));
-                fields.insert("drainage_probes_xz_m".into(), points_value(drainage_probes_xz_m));
+                fields.insert(
+                    "drainage_probes_xz_m".into(),
+                    points_value(drainage_probes_xz_m),
+                );
                 "weathered_hillside"
             }
-            Self::NaturalizedGround { profile, strength, wind_direction_deg, drainage_probes_xz_m, .. } => {
+            Self::NaturalizedGround {
+                profile,
+                strength,
+                wind_direction_deg,
+                drainage_probes_xz_m,
+                ..
+            } => {
                 fields.insert("profile".into(), IrValue::String(profile.as_str().into()));
                 fields.insert("strength".into(), scalar(*strength));
                 fields.insert("wind_direction_deg".into(), scalar(*wind_direction_deg));
-                fields.insert("drainage_probes_xz_m".into(), points_value(drainage_probes_xz_m));
+                fields.insert(
+                    "drainage_probes_xz_m".into(),
+                    points_value(drainage_probes_xz_m),
+                );
                 "naturalized_ground"
             }
             Self::GroundSculpt { strokes, .. } => {
-                fields.insert("strokes".into(), IrValue::Array(strokes.iter().map(|stroke| {
-                    IrValue::Map(BTreeMap::from([
-                        ("center_xz_m".into(), IrValue::Vec2(stroke.center_xz_m)),
-                        ("radius_m".into(), scalar(stroke.radius_m)),
-                        ("strength_m".into(), scalar(stroke.strength_m)),
-                    ]))
-                }).collect()));
+                fields.insert(
+                    "strokes".into(),
+                    IrValue::Array(
+                        strokes
+                            .iter()
+                            .map(|stroke| {
+                                IrValue::Map(BTreeMap::from([
+                                    ("center_xz_m".into(), IrValue::Vec2(stroke.center_xz_m)),
+                                    ("radius_m".into(), scalar(stroke.radius_m)),
+                                    ("strength_m".into(), scalar(stroke.strength_m)),
+                                ]))
+                            })
+                            .collect(),
+                    ),
+                );
                 "ground_sculpt"
             }
         };
@@ -446,11 +510,18 @@ fn points_value(points: &[[f32; 2]]) -> IrValue {
     IrValue::Array(points.iter().copied().map(IrValue::Vec2).collect())
 }
 
-fn parse_points(fields: &BTreeMap<String, IrValue>, key: &str, limit: usize) -> Result<Vec<[f32; 2]>, String> {
-    array(fields, key, limit)?.iter().map(|value| match value {
-        IrValue::Vec2(point) => Ok(*point),
-        _ => Err(format!("{key} requires Vec2 points")),
-    }).collect()
+fn parse_points(
+    fields: &BTreeMap<String, IrValue>,
+    key: &str,
+    limit: usize,
+) -> Result<Vec<[f32; 2]>, String> {
+    array(fields, key, limit)?
+        .iter()
+        .map(|value| match value {
+            IrValue::Vec2(point) => Ok(*point),
+            _ => Err(format!("{key} requires Vec2 points")),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -582,7 +653,11 @@ impl TerrainRecipe {
                         return Err(format!("invalid protected pad {}", feature.id()));
                     }
                 }
-                TerrainFeature::ProtectedCorridor { points_xz_m, radius_m, .. } => {
+                TerrainFeature::ProtectedCorridor {
+                    points_xz_m,
+                    radius_m,
+                    ..
+                } => {
                     if !(2..=128).contains(&points_xz_m.len())
                         || points_xz_m.iter().flatten().any(|coord| !coord.is_finite())
                         || points_xz_m.windows(2).any(|pair| pair[0] == pair[1])
@@ -592,12 +667,19 @@ impl TerrainRecipe {
                     }
                     protected_segments += points_xz_m.len() - 1;
                     if protected_segments > 256 {
-                        return Err("terrain protection is limited to 256 corridor segments per tile".into());
+                        return Err(
+                            "terrain protection is limited to 256 corridor segments per tile"
+                                .into(),
+                        );
                     }
                 }
                 TerrainFeature::WeatheredHillside {
-                    channel_depth_m, channel_area_m2, terrace_rise_m, terrace_strength,
-                    rock_relief_m, ..
+                    channel_depth_m,
+                    channel_area_m2,
+                    terrace_rise_m,
+                    terrace_strength,
+                    rock_relief_m,
+                    ..
                 } => {
                     if weathering
                         || !(0.0..=32.0).contains(channel_depth_m)
@@ -606,27 +688,42 @@ impl TerrainRecipe {
                         || !(0.0..=1.0).contains(terrace_strength)
                         || !(0.0..=8.0).contains(rock_relief_m)
                     {
-                        return Err(format!("invalid or repeated hillside weathering {}", feature.id()));
+                        return Err(format!(
+                            "invalid or repeated hillside weathering {}",
+                            feature.id()
+                        ));
                     }
                     weathering = true;
                 }
-                TerrainFeature::NaturalizedGround { strength, wind_direction_deg, .. } => {
-                    if naturalized || !(0.0 < *strength && *strength <= 1.0)
+                TerrainFeature::NaturalizedGround {
+                    strength,
+                    wind_direction_deg,
+                    ..
+                } => {
+                    if naturalized
+                        || !(0.0 < *strength && *strength <= 1.0)
                         || !(0.0..360.0).contains(wind_direction_deg)
                     {
-                        return Err(format!("invalid or repeated ground naturalization {}", feature.id()));
+                        return Err(format!(
+                            "invalid or repeated ground naturalization {}",
+                            feature.id()
+                        ));
                     }
                     naturalized = true;
                 }
                 TerrainFeature::GroundSculpt { strokes, .. } => {
-                    if sculpted || !(1..=MAX_TERRAIN_BRUSH_STROKES).contains(&strokes.len())
+                    if sculpted
+                        || !(1..=MAX_TERRAIN_BRUSH_STROKES).contains(&strokes.len())
                         || strokes.iter().any(|stroke| {
                             stroke.center_xz_m.iter().any(|coord| !coord.is_finite())
                                 || !(0.1..=96.0).contains(&stroke.radius_m)
                                 || !(0.0001..=16.0).contains(&stroke.strength_m.abs())
                         })
                     {
-                        return Err(format!("invalid or repeated terrain brush history {}", feature.id()));
+                        return Err(format!(
+                            "invalid or repeated terrain brush history {}",
+                            feature.id()
+                        ));
                     }
                     sculpted = true;
                 }
@@ -660,19 +757,32 @@ impl TerrainRecipe {
                     radius_m,
                     ..
                 } => inside(*center_xz_m, *radius_m),
-                TerrainFeature::ProtectedCorridor { points_xz_m, radius_m, .. } => {
-                    points_xz_m.iter().all(|p| inside(*p, *radius_m))
-                }
-                TerrainFeature::WeatheredHillside { drainage_probes_xz_m, terrace_rise_m, terrace_strength, .. } => {
+                TerrainFeature::ProtectedCorridor {
+                    points_xz_m,
+                    radius_m,
+                    ..
+                } => points_xz_m.iter().all(|p| inside(*p, *radius_m)),
+                TerrainFeature::WeatheredHillside {
+                    drainage_probes_xz_m,
+                    terrace_rise_m,
+                    terrace_strength,
+                    ..
+                } => {
                     if *terrace_strength > 0.0 && *terrace_rise_m < terrain.cell_size_m * 0.25 {
-                        return Err("hillside terraces need a rise of at least one quarter grid spacing".into());
+                        return Err(
+                            "hillside terraces need a rise of at least one quarter grid spacing"
+                                .into(),
+                        );
                     }
                     drainage_probes_xz_m.iter().all(|p| inside(*p, 0.0))
                 }
-                TerrainFeature::NaturalizedGround { drainage_probes_xz_m, .. } =>
-                    drainage_probes_xz_m.iter().all(|p| inside(*p, 0.0)),
+                TerrainFeature::NaturalizedGround {
+                    drainage_probes_xz_m,
+                    ..
+                } => drainage_probes_xz_m.iter().all(|p| inside(*p, 0.0)),
                 TerrainFeature::GroundSculpt { strokes, .. } => {
-                    stages_fit(terrain, strokes) && strokes.iter().all(|stroke| inside(stroke.center_xz_m, 0.0))
+                    stages_fit(terrain, strokes)
+                        && strokes.iter().all(|stroke| inside(stroke.center_xz_m, 0.0))
                 }
                 _ => feature.points_and_radius().is_some_and(|(points, radius)| {
                     points.iter().all(|p| inside([p[0], p[2]], radius))
@@ -749,10 +859,14 @@ impl TerrainRecipe {
 
 fn stages_fit(terrain: &RoadTerrain, strokes: &[TerrainBrushStroke]) -> bool {
     // Upper bound on total patch work, including the one-ring drainage reads.
-    strokes.iter().map(|stroke| {
-        let side = (2.0 * stroke.radius_m / terrain.cell_size_m).ceil() + 5.0;
-        side.min(terrain.width as f32) * side.min(terrain.height as f32)
-    }).sum::<f32>() <= 8_000_000.0
+    strokes
+        .iter()
+        .map(|stroke| {
+            let side = (2.0 * stroke.radius_m / terrain.cell_size_m).ceil() + 5.0;
+            side.min(terrain.width as f32) * side.min(terrain.height as f32)
+        })
+        .sum::<f32>()
+        <= 8_000_000.0
 }
 
 /// Keep the immutable source, feature recipe and accepted sampled terrain as one replaceable value.
@@ -789,7 +903,12 @@ impl TerrainRecipeBinding {
             .recipe
             .features
             .iter()
-            .filter(|feature| matches!(feature, TerrainFeature::ProtectedPad { .. } | TerrainFeature::ProtectedCorridor { .. }))
+            .filter(|feature| {
+                matches!(
+                    feature,
+                    TerrainFeature::ProtectedPad { .. } | TerrainFeature::ProtectedCorridor { .. }
+                )
+            })
             .collect();
         for (index, (&before, &after)) in self
             .source
@@ -814,10 +933,7 @@ impl TerrainRecipeBinding {
             let [bx, bz] = self.source.origin_xz_m;
             let wx = bx + x as f32 * self.source.cell_size_m;
             let wz = bz + z as f32 * self.source.cell_size_m;
-            if pins
-                .iter()
-                .any(|pin| pin.protects_surface([wx, wz], 0.0))
-            {
+            if pins.iter().any(|pin| pin.protects_surface([wx, wz], 0.0)) {
                 return Err("accepted terrain changed a protected surface sample".into());
             }
         }

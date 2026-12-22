@@ -17,10 +17,6 @@ pub mod undo_redo_fuzzer;
 pub mod v1_1_polyamour_nextgen_fuzzers;
 pub mod v1_godot_parity_fuzzers;
 pub mod v2_worldclass_fuzzers;
-pub mod wave2b_fuzzers;
-pub mod wave5_suites;
-pub mod wave7_suites;
-pub mod wave9_suites;
 pub mod wave11_suites;
 pub mod wave12_suites;
 pub mod wave13_suites;
@@ -33,6 +29,10 @@ pub mod wave26_convergence_suites;
 pub mod wave27_hyper_advanced_suites;
 pub mod wave28_cloth_fluid_suites;
 pub mod wave29_arbor_flora_suites;
+pub mod wave2b_fuzzers;
+pub mod wave5_suites;
+pub mod wave7_suites;
+pub mod wave9_suites;
 pub mod zero_alloc_gate;
 
 pub use adversarial::run_all_adversarial_suites;
@@ -51,6 +51,31 @@ pub use godot_plus_suites::{
     verify_godot_plus_resource_dag_mod_vfs_pck_config_pipeline,
     verify_godot_plus_wave2_proptest_corpus_suites,
 };
+pub use megawave_suites::{
+    audit_megawave_license_stub_and_syscall_hygiene, run_megawave_suites,
+    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
+    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
+    verify_megawave_sparse_sdf_and_rock_forge_suite,
+    verify_megawave_spz_fhda_micro64k_glassbox_suite,
+    verify_megawave_terrain3d_polycop_wavelet_suite,
+    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
+    verify_megawave_wrangle_egraph_naga_autodiff_suite,
+};
+pub use persona_moonshot_suites::{
+    PersonaMoonshotReport, run_persona_moonshot_pipelines_verification,
+    verify_persona_moonshot_pipelines_suite,
+};
+pub use persona_suites::{
+    PersonaEndToEndReport, PersonaVerificationReport, verify_persona_100_hero_eval_budget,
+    verify_persona_end_to_end_pipeline,
+};
+pub use rays_house_gate::{
+    EarnYourKeepAbRow, LightSamplingVarianceAbReceipt, LinearHdrParityReceipt,
+    PreTonemapParityReport, RaysHouseCompetitiveGateReport, RaysHouseCompetitiveScorecard,
+    verify_pre_tonemap_linear_hdr_parity_gate, verify_rays_house_proptest_invariants,
+    verify_rays_house_supremacy_gate,
+};
+pub use scorecard::{ForeplayScorecard, ScorecardMetric};
 pub use subsystem_fuzzers::{
     verify_animation_state_machine_fuzzer_suite, verify_navigation_and_autotile_fuzzer_suite,
     verify_physics_and_audio_dsp_fuzzer_suite, verify_ui_layout_container_solver_suite,
@@ -58,8 +83,7 @@ pub use subsystem_fuzzers::{
 pub use v1_1_polyamour_nextgen_fuzzers::{
     verify_gpu_bvh_pathtracer_and_radiance_cascades_suite,
     verify_player_live_polyamour_and_threejs_parametric_suite,
-    verify_plnk_livelink_wire_protocol_fuzz_suite,
-    verify_polyops_v2_parser_and_replay_fuzz_suite,
+    verify_plnk_livelink_wire_protocol_fuzz_suite, verify_polyops_v2_parser_and_replay_fuzz_suite,
     verify_rust_hot_reload_schema_migration_suite,
     verify_sculpt_symmetry_and_heat_bone_weights_suite,
     verify_semantic_grind_splines_and_uv2_atlas_suite,
@@ -68,22 +92,15 @@ pub use v1_1_polyamour_nextgen_fuzzers::{
     verify_wasm_custom_section_adversarial_suite,
 };
 pub use v1_godot_parity_fuzzers::{
-    verify_audio_ringbuffer_and_input_deadzone_suite,
-    verify_bbcode_and_terrain_autotiler_suite,
-    verify_classdb_hierarchy_invariants_suite,
-    verify_fpckexec_binary_trailer_adversarial_suite,
-    verify_gdextension_c_abi_boundary_suite,
-    verify_gdextension_manifest_fuzzing_suite,
-    verify_gdscript_coroutine_resumption_suite,
-    verify_gdscript_match_and_typed_collections_suite,
-    verify_gdlsp_analyzer_bounds_suite,
-    verify_hostile_glb_fuzzing_suite,
-    verify_rapier_port_hotswap_and_controller_proptest_suite,
-    verify_tres_manifest_fuzzing_suite,
+    verify_audio_ringbuffer_and_input_deadzone_suite, verify_bbcode_and_terrain_autotiler_suite,
+    verify_classdb_hierarchy_invariants_suite, verify_fpckexec_binary_trailer_adversarial_suite,
+    verify_gdextension_c_abi_boundary_suite, verify_gdextension_manifest_fuzzing_suite,
+    verify_gdlsp_analyzer_bounds_suite, verify_gdscript_coroutine_resumption_suite,
+    verify_gdscript_match_and_typed_collections_suite, verify_hostile_glb_fuzzing_suite,
+    verify_rapier_port_hotswap_and_controller_proptest_suite, verify_tres_manifest_fuzzing_suite,
 };
 pub use v2_worldclass_fuzzers::{
-    verify_meshlet_and_pbr_perceptual_suite,
-    verify_polyamour_blend_io_and_polyops_hostile_suite,
+    verify_meshlet_and_pbr_perceptual_suite, verify_polyamour_blend_io_and_polyops_hostile_suite,
     verify_polyamour_topology_and_modifiers_suite,
     verify_threejs_compiler_and_bidirectional_roundtrip_suite,
     verify_trimesh_gjk_ragdoll_and_moan_timeline_suite,
@@ -202,8 +219,7 @@ pub use wave27_hyper_advanced_suites::{
     verify_world_interaction_corpse_conservation_and_mount_carry_suite,
 };
 pub use wave28_cloth_fluid_suites::{
-    run_wave28_cloth_fluid_suites,
-    verify_bspline_cloth_c1_compression_and_drape_suite,
+    run_wave28_cloth_fluid_suites, verify_bspline_cloth_c1_compression_and_drape_suite,
     verify_fabric_optics_uv_tsl_and_license_suite,
     verify_garment_graph_coloring_cut_and_layering_suite,
     verify_morton_vellum_multiphysics_and_surface_field_suite,
@@ -211,37 +227,11 @@ pub use wave28_cloth_fluid_suites::{
     verify_wave28_ir_catalog_and_efficiency_gates_suite,
 };
 pub use wave29_arbor_flora_suites::{
-    audit_wave29_mpl_gpl_lgpl_license_boundary,
-    run_wave29_arbor_flora_suites,
+    audit_wave29_mpl_gpl_lgpl_license_boundary, run_wave29_arbor_flora_suites,
     verify_wave29_arbor_biological_topological_invariants_suite,
     verify_wave29_arbor_ecosystem_physics_audio_lease_suite,
     verify_wave29_arbor_hardware_vram_zero_stall_budget_suite,
     verify_wave29_arbor_visual_flip_and_license_gate_suite,
-};
-pub use megawave_suites::{
-    audit_megawave_license_stub_and_syscall_hygiene, run_megawave_suites,
-    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
-    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
-    verify_megawave_sparse_sdf_and_rock_forge_suite,
-    verify_megawave_spz_fhda_micro64k_glassbox_suite,
-    verify_megawave_terrain3d_polycop_wavelet_suite,
-    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
-    verify_megawave_wrangle_egraph_naga_autodiff_suite,
-};
-pub use scorecard::{ForeplayScorecard, ScorecardMetric};
-pub use persona_moonshot_suites::{
-    PersonaMoonshotReport, run_persona_moonshot_pipelines_verification,
-    verify_persona_moonshot_pipelines_suite,
-};
-pub use persona_suites::{
-    PersonaEndToEndReport, PersonaVerificationReport, verify_persona_100_hero_eval_budget,
-    verify_persona_end_to_end_pipeline,
-};
-pub use rays_house_gate::{
-    EarnYourKeepAbRow, LightSamplingVarianceAbReceipt, LinearHdrParityReceipt,
-    PreTonemapParityReport, RaysHouseCompetitiveGateReport, RaysHouseCompetitiveScorecard,
-    verify_pre_tonemap_linear_hdr_parity_gate, verify_rays_house_proptest_invariants,
-    verify_rays_house_supremacy_gate,
 };
 pub use zero_alloc_gate::{HotPathBudgetGate, HotPathGateReport};
 

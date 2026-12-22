@@ -83,13 +83,21 @@ impl Avatar {
 
     /// X on the ground: Hyper dodge roll (or a vault if a low ledge is ahead).
     pub(crate) fn try_dodge(&mut self, inp: &AvatarInput, world: &dyn WorldQuery) -> bool {
-        let dir = if inp.mv.length() > DODGE_INPUT_MIN { inp.mv.normalize() } else { self.fwd2() };
+        let dir = if inp.mv.length() > DODGE_INPUT_MIN {
+            inp.mv.normalize()
+        } else {
+            self.fwd2()
+        };
         // a vaultable ledge on the same key wins (Hyper: vault has priority)
         if let Some(top) = self.ledge_ahead(world, dir, 0.45)
             && top - self.pos.y < 1.15
         {
             let r = self.tuning.radius;
-            let to = Vec3::new(self.pos.x + dir.x * (r + 0.6), top, self.pos.z + dir.y * (r + 0.6));
+            let to = Vec3::new(
+                self.pos.x + dir.x * (r + 0.6),
+                top,
+                self.pos.z + dir.y * (r + 0.6),
+            );
             self.turn_towards(dir, 100.0, 1.0);
             let hs = xz(self.vel).length();
             self.start_mantle(to, 0.32, hs.max(2.5));
@@ -123,7 +131,11 @@ impl Avatar {
         }
         // fast out, soft end: hold speed, ease off over the last 30 %
         let u = (self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0);
-        let ease = if u < 0.7 { 1.0 } else { 1.0 - (u - 0.7) / 0.3 * 0.6 };
+        let ease = if u < 0.7 {
+            1.0
+        } else {
+            1.0 - (u - 0.7) / 0.3 * 0.6
+        };
         // keep the mean speed so the roll covers its full distance
         let sp = self.roll_speed * ease * 1.0 / 0.91;
         let want = self.roll_dir * sp;
@@ -152,7 +164,11 @@ impl Avatar {
                 self.vel.z = 0.0;
             }
             let stand = self.headroom(world);
-            self.set_mode(if inp.crouch || !stand { AvatarMode::Crouch } else { AvatarMode::Walk });
+            self.set_mode(if inp.crouch || !stand {
+                AvatarMode::Crouch
+            } else {
+                AvatarMode::Walk
+            });
         }
     }
 
@@ -175,7 +191,9 @@ impl Avatar {
                 continue;
             }
             let to = Vec3::new(p.x + dir.x * 0.35, top, p.y + dir.y * 0.35);
-            if Self::solid_at(world, to + Vec3::Y * 0.1) || world.blocked(to + Vec3::Y * 1.0, tu.radius * 0.8) {
+            if Self::solid_at(world, to + Vec3::Y * 0.1)
+                || world.blocked(to + Vec3::Y * 1.0, tu.radius * 0.8)
+            {
                 continue;
             }
             self.turn_towards(dir, 100.0, 1.0);
@@ -208,7 +226,13 @@ impl Avatar {
     }
 
     /// One tick hanging from a ledge.
-    pub(crate) fn step_hang(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+    pub(crate) fn step_hang(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        dt: f32,
+    ) {
         let into = -self.wall_n;
         let tangent = Vec2::new(-into.y, into.x);
         let push_in = inp.mv.dot(into);
@@ -276,10 +300,18 @@ impl Avatar {
                 continue;
             }
             let tangent = Vec2::new(-n.y, n.x);
-            let tangent = if tangent.dot(d) < 0.0 { -tangent } else { tangent };
+            let tangent = if tangent.dot(d) < 0.0 {
+                -tangent
+            } else {
+                tangent
+            };
             let sp = hs.clamp(WALLRUN_MIN_SPEED, WALLRUN_MAX_SPEED);
             self.wall_n = n;
-            self.vel = Vec3::new(tangent.x * sp, self.vel.y.max(WALLRUN_ENTRY_UP), tangent.y * sp);
+            self.vel = Vec3::new(
+                tangent.x * sp,
+                self.vel.y.max(WALLRUN_ENTRY_UP),
+                tangent.y * sp,
+            );
             self.emit(AvatarEvent::WallRunStart);
             self.set_mode(AvatarMode::WallRun);
             return true;
@@ -288,7 +320,13 @@ impl Avatar {
     }
 
     /// One tick of a wall run.
-    pub(crate) fn step_wallrun(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, dt: f32) {
+    pub(crate) fn step_wallrun(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        dt: f32,
+    ) {
         let n = self.wall_n;
         let hv = xz(self.vel);
         let tangent = {
@@ -320,7 +358,8 @@ impl Avatar {
         }
         // light gravity, speed along the wall held, gentle forward steer
         self.vel.y -= self.tuning.gravity * WALLRUN_GRAVITY * dt;
-        let sp = (hv.length() + inp.mv.dot(tangent).max(0.0) * 0.5 * dt).clamp(WALLRUN_MIN_SPEED * 0.8, WALLRUN_MAX_SPEED);
+        let sp = (hv.length() + inp.mv.dot(tangent).max(0.0) * 0.5 * dt)
+            .clamp(WALLRUN_MIN_SPEED * 0.8, WALLRUN_MAX_SPEED);
         let v = tangent * sp;
         self.vel.x = v.x;
         self.vel.z = v.y;

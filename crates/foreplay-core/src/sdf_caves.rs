@@ -31,10 +31,22 @@ impl Default for CaveTunnelCurve {
     fn default() -> Self {
         Self::from_points(
             vec![
-                CaveProfilePoint { t: 0.0, radius: 2.2 },
-                CaveProfilePoint { t: 0.3, radius: 3.6 },
-                CaveProfilePoint { t: 0.65, radius: 2.4 },
-                CaveProfilePoint { t: 1.0, radius: 4.0 },
+                CaveProfilePoint {
+                    t: 0.0,
+                    radius: 2.2,
+                },
+                CaveProfilePoint {
+                    t: 0.3,
+                    radius: 3.6,
+                },
+                CaveProfilePoint {
+                    t: 0.65,
+                    radius: 2.4,
+                },
+                CaveProfilePoint {
+                    t: 1.0,
+                    radius: 4.0,
+                },
             ],
             true,
         )
@@ -114,16 +126,15 @@ pub trait SdfField {
     /// Smooth unit normal estimated via central differences of the SDF.
     fn gradient(&self, pos: Vec3, eps: f32) -> Vec3 {
         let e = eps.max(1e-4);
-        let dx = self.sample(pos + Vec3::new(e, 0.0, 0.0)) - self.sample(pos - Vec3::new(e, 0.0, 0.0));
-        let dy = self.sample(pos + Vec3::new(0.0, e, 0.0)) - self.sample(pos - Vec3::new(0.0, e, 0.0));
-        let dz = self.sample(pos + Vec3::new(0.0, 0.0, e)) - self.sample(pos - Vec3::new(0.0, 0.0, e));
+        let dx =
+            self.sample(pos + Vec3::new(e, 0.0, 0.0)) - self.sample(pos - Vec3::new(e, 0.0, 0.0));
+        let dy =
+            self.sample(pos + Vec3::new(0.0, e, 0.0)) - self.sample(pos - Vec3::new(0.0, e, 0.0));
+        let dz =
+            self.sample(pos + Vec3::new(0.0, 0.0, e)) - self.sample(pos - Vec3::new(0.0, 0.0, e));
         let g = Vec3::new(dx, dy, dz);
         let len = g.length();
-        if len > 1e-6 {
-            g / len
-        } else {
-            Vec3::Y
-        }
+        if len > 1e-6 { g / len } else { Vec3::Y }
     }
 }
 
@@ -195,7 +206,11 @@ impl ProceduralCaveSdf {
         for seg in self.spline_points.windows(2) {
             total_len += (seg[1] - seg[0]).length();
         }
-        let inv_total = if total_len > 1e-6 { 1.0 / total_len } else { 0.0 };
+        let inv_total = if total_len > 1e-6 {
+            1.0 / total_len
+        } else {
+            0.0
+        };
 
         let mut best_dist_sq = f32::INFINITY;
         let mut best_t = 0.0_f32;
@@ -234,7 +249,10 @@ impl ProceduralCaveSdf {
         let mut norm = 0.0_f32;
 
         for oct in 0..octaves {
-            let n = value_noise_3d(pos * freq, self.seed.wrapping_add(u64::from(oct) * 0x9E37_79B9));
+            let n = value_noise_3d(
+                pos * freq,
+                self.seed.wrapping_add(u64::from(oct) * 0x9E37_79B9),
+            );
             sum += n * amp;
             norm += amp;
             amp *= 0.5;
@@ -498,9 +516,10 @@ fn extract_surface_nets<F: SdfField + ?Sized>(
     let halo = usize::from(joined);
     let point = |x: usize, y: usize, z: usize| {
         let coords = [x, y, z];
-        grid_origin + Vec3::from_array(std::array::from_fn(|axis| {
-            (first_cell[axis] + coords[axis] as i64 - halo as i64) as f32
-        })) * voxel_size
+        grid_origin
+            + Vec3::from_array(std::array::from_fn(|axis| {
+                (first_cell[axis] + coords[axis] as i64 - halo as i64) as f32
+            })) * voxel_size
     };
     let origin = point(halo, halo, halo);
     let [nx, ny, nz] = dims;
@@ -573,9 +592,9 @@ fn extract_surface_nets<F: SdfField + ?Sized>(
                         let o0 = CUBE_CORNERS[c0];
                         let o1 = CUBE_CORNERS[c1];
                         let cell = Vec3::new(x as f32, y as f32, z as f32);
-                        let corner = |offset: [usize; 3]| Vec3::new(
-                            offset[0] as f32, offset[1] as f32, offset[2] as f32
-                        );
+                        let corner = |offset: [usize; 3]| {
+                            Vec3::new(offset[0] as f32, offset[1] as f32, offset[2] as f32)
+                        };
                         let base = if joined { Vec3::ZERO } else { cell };
                         let p0 = base + corner(o0);
                         let p1 = base + corner(o1);
@@ -602,7 +621,11 @@ fn extract_surface_nets<F: SdfField + ?Sized>(
                         }
                     }
                     let ids: [u32; 12] = std::array::from_fn(|i| {
-                        if counts[i] > 0 { append(accum[i], counts[i]) } else { u32::MAX }
+                        if counts[i] > 0 {
+                            append(accum[i], counts[i])
+                        } else {
+                            u32::MAX
+                        }
                     });
                     cell_vertices[cell_idx(x, y, z)] = Some(joined_vertices.len() as u32);
                     joined_vertices.push(std::array::from_fn(|edge| ids[group[edge]]));
@@ -623,7 +646,11 @@ fn extract_surface_nets<F: SdfField + ?Sized>(
 
     let cell_vertex = |x, y, z, edge| {
         cell_vertices[cell_idx(x, y, z)].and_then(|id| {
-            let id = if joined { joined_vertices[id as usize][edge] } else { id };
+            let id = if joined {
+                joined_vertices[id as usize][edge]
+            } else {
+                id
+            };
             (id != u32::MAX).then_some(id)
         })
     };
@@ -1065,7 +1092,12 @@ impl CaveChunkScheduler {
         if self.joined_boundaries {
             extract_surface_nets_tile(coord, self.chunk_dims, self.voxel_size, sdf)
         } else {
-            extract_surface_nets_chunk(self.chunk_origin(coord), self.chunk_dims, self.voxel_size, sdf)
+            extract_surface_nets_chunk(
+                self.chunk_origin(coord),
+                self.chunk_dims,
+                self.voxel_size,
+                sdf,
+            )
         }
     }
 
@@ -1132,8 +1164,7 @@ impl CaveChunkScheduler {
         } else {
             (min, max)
         };
-        let (min_c, max_c) =
-            overlapping_brick_range(self.chunk_dims, self.voxel_size, min, max);
+        let (min_c, max_c) = overlapping_brick_range(self.chunk_dims, self.voxel_size, min, max);
         let mut count = 0usize;
         for bz in min_c[2]..=max_c[2] {
             for by in min_c[1]..=max_c[1] {
@@ -1166,7 +1197,10 @@ impl CaveChunkScheduler {
 
     /// Drain all dirty bricks, re-extract only those chunks from `sdf`, update `installed`,
     /// and return their [`SdfBrickDelta`] payloads for downstream GPU meshlet/CWBVH8 mutation.
-    pub fn drain_dirty_brick_deltas<F: SdfField + ?Sized>(&mut self, sdf: &F) -> Vec<SdfBrickDelta> {
+    pub fn drain_dirty_brick_deltas<F: SdfField + ?Sized>(
+        &mut self,
+        sdf: &F,
+    ) -> Vec<SdfBrickDelta> {
         let dirty: Vec<[i32; 3]> = std::mem::take(&mut self.dirty_bricks).into_iter().collect();
         let mut deltas = Vec::with_capacity(dirty.len());
 
@@ -1266,9 +1300,18 @@ mod tests {
     fn tunnel_curve_interpolates_and_clamps_radii() {
         let curve = CaveTunnelCurve::from_points(
             vec![
-                CaveProfilePoint { t: 1.0, radius: 5.0 },
-                CaveProfilePoint { t: 0.0, radius: 1.0 },
-                CaveProfilePoint { t: 0.5, radius: 3.0 },
+                CaveProfilePoint {
+                    t: 1.0,
+                    radius: 5.0,
+                },
+                CaveProfilePoint {
+                    t: 0.0,
+                    radius: 1.0,
+                },
+                CaveProfilePoint {
+                    t: 0.5,
+                    radius: 3.0,
+                },
             ],
             false,
         );
@@ -1289,7 +1332,10 @@ mod tests {
         let mesh = extract_surface_nets_chunk(Vec3::ZERO, [8, 8, 8], 1.0, &sphere);
 
         assert!(mesh.vertex_count() > 20, "sphere should generate vertices");
-        assert!(mesh.triangle_count() > 40, "sphere should generate triangles");
+        assert!(
+            mesh.triangle_count() > 40,
+            "sphere should generate triangles"
+        );
         assert_eq!(mesh.positions.len(), mesh.normals.len());
         assert_eq!(mesh.indices.len() % 3, 0);
 
@@ -1389,7 +1435,10 @@ mod tests {
 
         // Carve a small sphere well inside brick [0, 0, 0] (world [0..8]^3).
         let affected = vol.carve_sphere(Vec3::new(4.0, 4.0, 4.0), 2.0);
-        assert_eq!(affected, 1, "central blast should only dirty brick [0, 0, 0]");
+        assert_eq!(
+            affected, 1,
+            "central blast should only dirty brick [0, 0, 0]"
+        );
         assert_eq!(vol.dirty_brick_count(), 1);
         assert!(vol.dirty_bricks().contains(&[0, 0, 0]));
         assert!(!vol.dirty_bricks().contains(&[2, 0, 0]));
@@ -1404,8 +1453,14 @@ mod tests {
         assert_eq!(d.aabb_max, [8.0, 8.0, 8.0]);
         assert_eq!(d.carve_op_count, 1);
         assert_eq!(d.generation, 1);
-        assert!(d.vertex_count() > 12, "crater should extract surface vertices");
-        assert!(d.triangle_count() > 20, "crater should extract surface triangles");
+        assert!(
+            d.vertex_count() > 12,
+            "crater should extract surface vertices"
+        );
+        assert!(
+            d.triangle_count() > 20,
+            "crater should extract surface triangles"
+        );
 
         // Unchanged distant brick remains at generation 0 and op count 0.
         assert_eq!(vol.brick_generation([2, 0, 0]), 0);

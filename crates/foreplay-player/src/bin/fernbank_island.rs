@@ -34,6 +34,10 @@ mod ford;
 mod gameplay;
 #[path = "fernbank_island/habitat_trail.rs"]
 mod habitat_trail;
+#[path = "fernbank_island/live_terrain.rs"]
+mod live_terrain;
+#[path = "fernbank_island/live_terrain_runoff.rs"]
+mod live_terrain_runoff;
 #[path = "fernbank_island/paved_causeway.rs"]
 mod paved_causeway;
 #[path = "fernbank_island/paved_replay.rs"]
@@ -52,10 +56,10 @@ mod rt_proving_ground;
 mod sandbox;
 #[path = "fernbank_island/shore_band.rs"]
 mod shore_band;
-#[path = "fernbank_island/shore_breakers.rs"]
-mod shore_breakers;
 #[path = "fernbank_island/shore_bed.rs"]
 mod shore_bed;
+#[path = "fernbank_island/shore_breakers.rs"]
+mod shore_breakers;
 #[path = "fernbank_island/shore_camps.rs"]
 mod shore_camps;
 #[path = "fernbank_island/shore_checkpoint.rs"]
@@ -74,10 +78,6 @@ mod shore_tracks;
 mod shore_weather;
 #[path = "fernbank_island/terrain_benchmark.rs"]
 mod terrain_benchmark;
-#[path = "fernbank_island/live_terrain_runoff.rs"]
-mod live_terrain_runoff;
-#[path = "fernbank_island/live_terrain.rs"]
-mod live_terrain;
 #[path = "fernbank_island/types.rs"]
 mod types;
 #[path = "fernbank_island/waterfall.rs"]
@@ -134,7 +134,10 @@ impl IslandState {
         let registry = SandboxRegistry::with_fernbank_defaults();
         let mut live_flora = live.then(|| pcg_flora::FloraCache::new(&world));
         let (geometry, grass) = match &mut live_flora {
-            Some(cache) => (arch_mesh::build_island_geometry_with_flora(&world, cache), Vec::new()),
+            Some(cache) => (
+                arch_mesh::build_island_geometry_with_flora(&world, cache),
+                Vec::new(),
+            ),
             None => (build_island_geometry(&world), build_grass_instances(&world)),
         };
         let props = if world.paved.is_some() {
@@ -172,7 +175,10 @@ impl IslandState {
             &self.geometry.translucent_vertices,
             &self.geometry.translucent_indices,
         );
-        renderer.upload_grass_instances(self.live_flora.as_ref().map_or(self.grass.as_slice(), pcg_flora::FloraCache::grass_instances));
+        renderer.upload_grass_instances(self.live_flora.as_ref().map_or(
+            self.grass.as_slice(),
+            pcg_flora::FloraCache::grass_instances,
+        ));
         for (kind, verts, idx) in self.props.meshes() {
             renderer.upload_prop_mesh(Self::prop_slot(*kind), verts, idx);
         }
@@ -184,8 +190,14 @@ impl IslandState {
         renderer: &mut IslandRenderer,
         edit: &mut live_terrain::AcceptedEdit,
     ) -> live_terrain::EditDisplayUpdate {
-        let flora = self.live_flora.as_mut().expect("live terrain starts with a local flora cache");
-        let prepared = edit.prepared.take().unwrap_or_else(|| edit.prepare_display(flora));
+        let flora = self
+            .live_flora
+            .as_mut()
+            .expect("live terrain starts with a local flora cache");
+        let prepared = edit
+            .prepared
+            .take()
+            .unwrap_or_else(|| edit.prepare_display(flora));
         let start = Instant::now();
         let mut terrain_vertices = 0;
         for (offset, vertices) in &prepared.terrain {
@@ -196,15 +208,18 @@ impl IslandState {
         }
         let solid = flora.patch_solid_geometry(&mut self.geometry);
         for range in &solid {
-            renderer.update_solid_vertices(range.start, &self.geometry.solid_vertices[range.clone()]);
+            renderer
+                .update_solid_vertices(range.start, &self.geometry.solid_vertices[range.clone()]);
         }
-        let grass_buffer_bytes = renderer.patch_grass_instances(flora.grass_instances(), flora.grass_dirty_spans());
+        let grass_buffer_bytes =
+            renderer.patch_grass_instances(flora.grass_instances(), flora.grass_dirty_spans());
         self.world = edit.world.clone();
         live_terrain::EditDisplayUpdate {
             flora: prepared.flora,
             terrain_vertices,
             terrain_bytes: terrain_vertices * size_of::<types::IslandVertex>(),
-            flora_solid_bytes: solid.iter().map(std::ops::Range::len).sum::<usize>() * size_of::<types::IslandVertex>(),
+            flora_solid_bytes: solid.iter().map(std::ops::Range::len).sum::<usize>()
+                * size_of::<types::IslandVertex>(),
             grass_buffer_bytes,
             prepare_ms: prepared.prepare_ms,
             update_ms: start.elapsed().as_secs_f64() * 1000.0,
@@ -608,7 +623,12 @@ struct IslandApp {
 }
 
 impl IslandApp {
-    fn new(smoke_frames: Option<u32>, rays_enabled: bool, world: IslandWorld, live_terrain: Option<live_terrain::LiveTerrain>) -> Self {
+    fn new(
+        smoke_frames: Option<u32>,
+        rays_enabled: bool,
+        world: IslandWorld,
+        live_terrain: Option<live_terrain::LiveTerrain>,
+    ) -> Self {
         Self {
             smoke_frames,
             frames_rendered: 0,
@@ -937,7 +957,10 @@ fn main() {
             }
             "--rt-verify" => rt_verify = true,
             "--rt-benchmark" => rt_benchmark = true,
-            "--terrain-benchmark" | "--terrain-recipe" | "--terrain-live" | "--terrain-live-review" => {
+            "--terrain-benchmark"
+            | "--terrain-recipe"
+            | "--terrain-live"
+            | "--terrain-live-review" => {
                 let flag = args[i].as_str();
                 let Some(path) = args.get(i + 1).filter(|path| !path.starts_with("--")) else {
                     eprintln!("Usage: fernbank_island {flag} <PATH>");
@@ -1142,6 +1165,11 @@ fn main() {
 
     let event_loop = EventLoop::new().expect("create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = IslandApp::new(if smoke { Some(5) } else { None }, rays_enabled, world, live_terrain);
+    let mut app = IslandApp::new(
+        if smoke { Some(5) } else { None },
+        rays_enabled,
+        world,
+        live_terrain,
+    );
     event_loop.run_app(&mut app).expect("run app");
 }

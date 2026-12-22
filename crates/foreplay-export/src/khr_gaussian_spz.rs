@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use bevy_math::{Quat, Vec3};
 use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::{
-    CausalClusterBinding16, FieldChunk3D, FieldChunkCoord, LangSplatV2Dict, ResponseCardGpu128,
-    SemanticSparseCode12, WorldField, WorldFieldCell32, FIELD_CHUNK_CELLS,
+    CausalClusterBinding16, FIELD_CHUNK_CELLS, FieldChunk3D, FieldChunkCoord, LangSplatV2Dict,
+    ResponseCardGpu128, SemanticSparseCode12, WorldField, WorldFieldCell32,
 };
 use foreplay_flora::splat::{
     f16_to_f32, f32_to_f16, pack_quat_spz_10_10_10_2, unpack_quat_spz_10_10_10_2,
@@ -793,7 +793,9 @@ impl ExtFpCausalFieldPayload {
     /// Decode an `EXT_fp_causal_field` sidecar payload losslessly.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, KhrSpzError> {
         if bytes.len() < 16 + 32 {
-            return Err(KhrSpzError::Truncated("EXT_fp_causal_field < 48 bytes".into()));
+            return Err(KhrSpzError::Truncated(
+                "EXT_fp_causal_field < 48 bytes".into(),
+            ));
         }
         if bytes[0..4] != EXT_FP_CAUSAL_FIELD_MAGIC {
             return Err(KhrSpzError::InvalidMagic("expected FPCF".into()));
@@ -1113,8 +1115,11 @@ impl KhrGaussianGlbExporter {
             0.0
         };
         let keep = self.prune_config.target_keep_ratio.clamp(0.001, 1.0) as f64;
-        let projected_5m_source_bytes =
-            ((5_000_000.0 * keep) * bytes_per_exported_splat).ceil() as usize + cf_len + json_bytes.len() + 28;
+        let projected_5m_source_bytes = ((5_000_000.0 * keep) * bytes_per_exported_splat).ceil()
+            as usize
+            + cf_len
+            + json_bytes.len()
+            + 28;
 
         let receipt = KhrGaussianGlbReceipt {
             total_glb_bytes,
@@ -1143,15 +1148,20 @@ impl KhrGaussianGlbExporter {
         if version != GLB_VERSION {
             return Err(KhrSpzError::UnsupportedVersion(version));
         }
-        let declared_len = u32::from_le_bytes(glb_bytes[8..12].try_into().expect("4 bytes")) as usize;
+        let declared_len =
+            u32::from_le_bytes(glb_bytes[8..12].try_into().expect("4 bytes")) as usize;
         if glb_bytes.len() < declared_len {
-            return Err(KhrSpzError::Truncated("GLB shorter than declared length".into()));
+            return Err(KhrSpzError::Truncated(
+                "GLB shorter than declared length".into(),
+            ));
         }
 
         // Chunk 0: JSON
         let mut cur = 12usize;
-        let json_len = u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
-        let json_type = u32::from_le_bytes(glb_bytes[cur + 4..cur + 8].try_into().expect("4 bytes"));
+        let json_len =
+            u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
+        let json_type =
+            u32::from_le_bytes(glb_bytes[cur + 4..cur + 8].try_into().expect("4 bytes"));
         cur += 8;
         if json_type != GLB_CHUNK_JSON || cur + json_len > declared_len {
             return Err(KhrSpzError::InvalidGltfJson("missing JSON chunk".into()));
@@ -1164,7 +1174,8 @@ impl KhrGaussianGlbExporter {
         if cur + 8 > declared_len {
             return Err(KhrSpzError::Truncated("missing BIN chunk".into()));
         }
-        let bin_len = u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
+        let bin_len =
+            u32::from_le_bytes(glb_bytes[cur..cur + 4].try_into().expect("4 bytes")) as usize;
         let bin_type = u32::from_le_bytes(glb_bytes[cur + 4..cur + 8].try_into().expect("4 bytes"));
         cur += 8;
         if bin_type != GLB_CHUNK_BIN || cur + bin_len > declared_len {
@@ -1422,8 +1433,15 @@ mod tests {
         let palette = ResponsePalette::curated_default();
         let dict = LangSplatV2Dict::new_deterministic(32, 0xCAFE_1234).unwrap();
         let code = dict.encode_dense(&[0.4; 32]);
-        let binding =
-            CausalClusterBinding16::new(0, ResponseCardId::WetBasalt.as_u16(), 0, 0.9, 1.0, Vec3::ZERO, 0);
+        let binding = CausalClusterBinding16::new(
+            0,
+            ResponseCardId::WetBasalt.as_u16(),
+            0,
+            0.9,
+            1.0,
+            Vec3::ZERO,
+            0,
+        );
 
         ExtFpCausalFieldPayload::from_world_field(
             &wf,

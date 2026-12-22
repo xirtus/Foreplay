@@ -5,7 +5,8 @@ use super::scene_art::{
     empty_mesh, end_section, hash, insert_material_texture, material, surface_noise,
 };
 use super::{
-    Heightfield, MstInstanceJson, MstMapJson, OxideArchive, ParsedFpmMesh, mrsdaisy_road, threadline_art,
+    Heightfield, MstInstanceJson, MstMapJson, OxideArchive, ParsedFpmMesh, mrsdaisy_road,
+    threadline_art,
 };
 use bevy_math::{Mat4, Vec2, Vec3, Vec3Swizzles};
 use foreplay_core::biome_patch::{PatchConfig, PatchSite, PatchSpecies};

@@ -523,9 +523,7 @@ pub fn step_skeleton_modifiers_system(
                 sm_params,
             );
             *last_root_motion = delta;
-            if *apply_root_motion
-                && let Some(ref mut xform) = xform_opt
-            {
+            if *apply_root_motion && let Some(ref mut xform) = xform_opt {
                 apply_root_motion_to_transform(xform, delta);
             }
         }
@@ -599,16 +597,14 @@ pub fn compute_engine_world_digest(world: &mut World) -> u64 {
 
     #[allow(clippy::type_complexity)]
     let mut entities: Vec<(u8, u64, Entity)> = {
-        let mut q = world.query_filtered::<
-            (Entity, Option<&StableSimId>, Option<&SimNavCrowdAgent>),
-            Or<(
+        let mut q = world
+            .query_filtered::<(Entity, Option<&StableSimId>, Option<&SimNavCrowdAgent>), Or<(
                 With<ForeplayTransform3D>,
                 With<SimTween>,
                 With<SimCurveFollower>,
                 With<SimNavCrowdAgent>,
                 With<SimSkeletonModifiers>,
-            )>,
-        >();
+            )>>();
         q.iter(world)
             .map(|(e, sid, crowd_ag)| {
                 if let Some(id) = sid {
@@ -931,15 +927,14 @@ mod tests {
         let mut crowd_entities = Vec::new();
 
         if !reverse_spawn_order {
-            (_, tween_e) = ecs.spawn_sim_entity((build_sample_tween(), ForeplayTransform3D::default()));
+            (_, tween_e) =
+                ecs.spawn_sim_entity((build_sample_tween(), ForeplayTransform3D::default()));
             (_, curve_e) = ecs.spawn_sim_entity((
                 SimCurveFollower::new(build_sample_curve(), 3.0),
                 ForeplayTransform3D::default(),
             ));
-            (_, skel_e) = ecs.spawn_sim_entity((
-                build_sample_skeleton_mods(),
-                ForeplayTransform3D::default(),
-            ));
+            (_, skel_e) = ecs
+                .spawn_sim_entity((build_sample_skeleton_mods(), ForeplayTransform3D::default()));
             for i in 0..4u64 {
                 let angle = (i as f32 / 4.0) * TAU;
                 let pos = Vec3::new(5.0 * angle.cos(), 0.0, 5.0 * angle.sin());
@@ -1039,7 +1034,8 @@ mod tests {
     #[test]
     fn engine_ecs_systems_execute_inside_sim_world_schedule() {
         let mut world = SimWorld::new(SimConfig::default());
-        let tween_id = world.spawn_sim_entity((build_sample_tween(), ForeplayTransform3D::default()));
+        let tween_id =
+            world.spawn_sim_entity((build_sample_tween(), ForeplayTransform3D::default()));
         let curve_id = world.spawn_sim_entity((
             SimCurveFollower::new(build_sample_curve(), 4.0),
             ForeplayTransform3D::default(),
@@ -1049,10 +1045,8 @@ mod tests {
             SimNavCrowdAgent::new(ag).with_goal(Vec3::new(4.0, 0.0, 0.0)),
             ForeplayTransform3D::from_translation(Vec3::new(-4.0, 0.0, 0.0)),
         ));
-        let skel_id = world.spawn_sim_entity((
-            build_sample_skeleton_mods(),
-            ForeplayTransform3D::default(),
-        ));
+        let skel_id =
+            world.spawn_sim_entity((build_sample_skeleton_mods(), ForeplayTransform3D::default()));
 
         world.step_n(120);
 
@@ -1113,10 +1107,7 @@ mod tests {
             SimCurveFollower::new(build_sample_curve(), 3.0),
             ForeplayTransform3D::default(),
         ));
-        ecs.spawn_sim_entity((
-            build_sample_skeleton_mods(),
-            ForeplayTransform3D::default(),
-        ));
+        ecs.spawn_sim_entity((build_sample_skeleton_mods(), ForeplayTransform3D::default()));
         for i in 0..4u64 {
             let angle = (i as f32 / 4.0) * TAU;
             let pos = Vec3::new(6.0 * angle.cos(), 0.0, 6.0 * angle.sin());

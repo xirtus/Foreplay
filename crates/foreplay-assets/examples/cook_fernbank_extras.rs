@@ -26,9 +26,7 @@ use foreplay_assets::fernbank_cook::{
     encode_joint_mat4, encode_joint_trs, encode_normal_ue, encode_position_ue_cm,
     mixamo_to_hyper_yaw, pack_skin_weights_65535, sha256_hex,
 };
-use foreplay_assets::glb::{
-    GlbMaterial, GlbPrimitiveMode, LoadedGlbAsset, load_glb_or_gltf_bytes,
-};
+use foreplay_assets::glb::{GlbMaterial, GlbPrimitiveMode, LoadedGlbAsset, load_glb_or_gltf_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -468,7 +466,8 @@ fn read_glb_required_extensions(glb_bytes: &[u8]) -> Result<Vec<String>, String>
     if glb_bytes.len() < 20 || &glb_bytes[..4] != b"glTF" {
         return Err("not a binary GLB container".to_owned());
     }
-    let chunk0_len = u32::from_le_bytes([glb_bytes[12], glb_bytes[13], glb_bytes[14], glb_bytes[15]]) as usize;
+    let chunk0_len =
+        u32::from_le_bytes([glb_bytes[12], glb_bytes[13], glb_bytes[14], glb_bytes[15]]) as usize;
     let chunk0_type = &glb_bytes[16..20];
     if chunk0_type != b"JSON" || glb_bytes.len() < 20 + chunk0_len {
         return Err("missing or truncated GLB JSON chunk".to_owned());
@@ -566,7 +565,8 @@ fn extract_material_albedo_images(glb_bytes: &[u8]) -> Result<Vec<ExtractedImage
     let textures: Vec<gltf::Texture<'_>> = gltf.textures().collect();
     let doc_json: Option<serde_json::Value> = {
         let chunk0_len =
-            u32::from_le_bytes([glb_bytes[12], glb_bytes[13], glb_bytes[14], glb_bytes[15]]) as usize;
+            u32::from_le_bytes([glb_bytes[12], glb_bytes[13], glb_bytes[14], glb_bytes[15]])
+                as usize;
         serde_json::from_slice(&glb_bytes[20..20 + chunk0_len]).ok()
     };
 
@@ -925,9 +925,8 @@ fn encode_fpskin01_from_buffers(
         )));
     }
 
-    let mut out = Vec::with_capacity(
-        24 + joints.len() * 64 + np * 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4,
-    );
+    let mut out =
+        Vec::with_capacity(24 + joints.len() * 64 + np * 8 + nv * FPSKIN01_VERTEX_STRIDE + ni * 4);
     out.extend_from_slice(FPSKIN01_MAGIC);
     out.extend_from_slice(&(joints.len() as u32).to_le_bytes());
     out.extend_from_slice(&(nv as u32).to_le_bytes());
@@ -940,8 +939,9 @@ fn encode_fpskin01_from_buffers(
             out.extend_from_slice(&f.to_le_bytes());
         }
         let nb = j.name.as_bytes();
-        let nlen = u16::try_from(nb.len())
-            .map_err(|_| FernbankCookError::InvalidSkin(format!("joint name too long: {}", j.name)))?;
+        let nlen = u16::try_from(nb.len()).map_err(|_| {
+            FernbankCookError::InvalidSkin(format!("joint name too long: {}", j.name))
+        })?;
         out.extend_from_slice(&nlen.to_le_bytes());
         out.extend_from_slice(nb);
     }
@@ -1071,8 +1071,7 @@ fn cook_glb_asset_to_fpskin01(
     for &ni in &mesh_nodes {
         let node = &asset.nodes[ni];
         let mesh = &asset.meshes[node.mesh_index.unwrap()];
-        let is_node_skinned =
-            primary_skin_idx.is_some() && node.skin_index == primary_skin_idx;
+        let is_node_skinned = primary_skin_idx.is_some() && node.skin_index == primary_skin_idx;
         let node_world = yaw_mat * world_mats.get(ni).copied().unwrap_or(Mat4::IDENTITY);
         let node_nmat = normal_matrix_3x3(node_world);
 
@@ -1126,7 +1125,8 @@ fn cook_glb_asset_to_fpskin01(
                     let mut w_sum = 0.0f32;
                     for k in 0..4 {
                         let w = ws[k];
-                        if w.is_finite() && w > 0.0
+                        if w.is_finite()
+                            && w > 0.0
                             && let Some(&sm) = skin_rest_mats.get(usize::from(js[k]))
                         {
                             blended += sm * w;
@@ -1136,7 +1136,9 @@ fn cook_glb_asset_to_fpskin01(
                     if w_sum > 1e-6 {
                         let m = yaw_mat * (blended * (1.0 / w_sum));
                         let p = m.transform_point3(raw_p);
-                        let n = (normal_matrix_3x3(m) * raw_n).try_normalize().unwrap_or(Vec3::Y);
+                        let n = (normal_matrix_3x3(m) * raw_n)
+                            .try_normalize()
+                            .unwrap_or(Vec3::Y);
                         (p, n)
                     } else {
                         let p = node_world.transform_point3(raw_p);
@@ -1238,7 +1240,8 @@ fn cook_glb_asset_to_fpskin01(
 
     // Build joint table (rigged if single skin fits cleanly; otherwise static 1-joint "root" fallback).
     let (joints, rigged) = if let Some(s_idx) = primary_skin_idx {
-        match build_rigid_ordered_joints(asset, s_idx, &world_mats, align_mat, &active_skin_indices) {
+        match build_rigid_ordered_joints(asset, s_idx, &world_mats, align_mat, &active_skin_indices)
+        {
             Ok((ordered_joints, old_si_to_new)) => {
                 // Remap vertex joint indices from glTF skin indices to ordered FPSKIN01 indices.
                 for v in &mut vertices {
@@ -1344,7 +1347,8 @@ fn material_entry_from_glb(
 ) -> FernbankMaterialEntry {
     let (metallic, roughness) = match glb_mat {
         Some(m)
-            if (m.metallic_factor - 1.0).abs() < 1e-3 && (m.roughness_factor - 1.0).abs() < 1e-3 =>
+            if (m.metallic_factor - 1.0).abs() < 1e-3
+                && (m.roughness_factor - 1.0).abs() < 1e-3 =>
         {
             (0.0, 0.55)
         }
@@ -1360,7 +1364,8 @@ fn material_entry_from_glb(
             [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]
         })
         .unwrap_or([1.0, 1.0, 1.0]);
-    let masked = glb_mat.is_some_and(|m| !matches!(m.alpha_mode, foreplay_assets::glb::GlbAlphaMode::Opaque));
+    let masked = glb_mat
+        .is_some_and(|m| !matches!(m.alpha_mode, foreplay_assets::glb::GlbAlphaMode::Opaque));
 
     FernbankMaterialEntry {
         masked,
@@ -1373,7 +1378,8 @@ fn material_entry_from_glb(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let fernbank_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank");
+    let fernbank_root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank");
     let props_dir = args
         .first()
         .map(PathBuf::from)
@@ -1402,8 +1408,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut total_triangles: u64 = 0;
     let mut total_fpa_bytes: u64 = 0;
 
-    println!("Cooking Fernbank real 3D GLB props -> {}", props_dir.display());
-    println!("  (Note: checked /Users/xmacbookm5/Projects/tartarynova2/ -> static HTML/JS site with 0 .glb/.gltf files)");
+    println!(
+        "Cooking Fernbank real 3D GLB props -> {}",
+        props_dir.display()
+    );
+    println!(
+        "  (Note: checked /Users/xmacbookm5/Projects/tartarynova2/ -> static HTML/JS site with 0 .glb/.gltf files)"
+    );
 
     for spec in ASSET_CATALOG {
         let src_path = Path::new(spec.source_path);
@@ -1502,7 +1513,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Re-read from disk and strictly verify round-trip against FPSKIN01 decoder.
         let disk_fpa = std::fs::read(&fpa_path)?;
-        assert!(!disk_fpa.is_empty(), "{} is empty on disk", fpa_path.display());
+        assert!(
+            !disk_fpa.is_empty(),
+            "{} is empty on disk",
+            fpa_path.display()
+        );
         let verified_summary = decode_and_verify_fpskin01(&disk_fpa)?;
         assert_eq!(verified_summary, cooked.summary);
         let fpa_sha256 = sha256_hex(&disk_fpa);
@@ -1517,7 +1532,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let filename = if idx == 0 {
                 format!("{}_albedo.{}", spec.id, img.extension)
             } else {
-                format!("{}_mat{}_albedo.{}", spec.id, img.material_index, img.extension)
+                format!(
+                    "{}_mat{}_albedo.{}",
+                    spec.id, img.material_index, img.extension
+                )
             };
             let out_img_path = props_dir.join(&filename);
             std::fs::write(&out_img_path, &img.bytes)?;
@@ -1689,8 +1707,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         manifest.total_triangles,
         manifest.total_fpa_bytes
     );
-    println!("  Materials JSON: {} ({} entries)", materials_json_path.display(), materials_map.len());
-    println!("  Manifest JSON:  {} (SHA-256 {})", manifest_path.display(), manifest_sha);
+    println!(
+        "  Materials JSON: {} ({} entries)",
+        materials_json_path.display(),
+        materials_map.len()
+    );
+    println!(
+        "  Manifest JSON:  {} (SHA-256 {})",
+        manifest_path.display(),
+        manifest_sha
+    );
 
     Ok(())
 }

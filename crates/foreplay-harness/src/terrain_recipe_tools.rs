@@ -9,8 +9,8 @@ use foreplay_ir::{
     road::{ROAD_CLASS, ROAD_CROSSING_CLASS, RoadTerrain},
     rock_recipe::{RockRecipe, RockRecipeBinding},
     terrain_recipe::{
-        MAX_TERRAIN_FEATURES, ROCK_TERRAIN_GEOLOGY_PROPERTY, TERRAIN_RECIPE_CLASS, TerrainFeature, TerrainRecipe,
-        TerrainRecipeBinding,
+        MAX_TERRAIN_FEATURES, ROCK_TERRAIN_GEOLOGY_PROPERTY, TERRAIN_RECIPE_CLASS, TerrainFeature,
+        TerrainRecipe, TerrainRecipeBinding,
     },
 };
 use foreplay_terrain::{
@@ -131,31 +131,54 @@ pub(crate) fn dispatch(
         }
     });
     let mut terrain_recipe = request.recipe;
-    let previous_geology = existing.and_then(|node| node.properties.get(ROCK_TERRAIN_GEOLOGY_PROPERTY));
+    let previous_geology =
+        existing.and_then(|node| node.properties.get(ROCK_TERRAIN_GEOLOGY_PROPERTY));
     let mut geology = match previous_geology {
         None => BTreeMap::new(),
         Some(IrValue::Map(geology)) => geology.clone(),
-        Some(_) => return Err(RpcError::invalid_params("invalid RockForge terrain geology binding")),
+        Some(_) => {
+            return Err(RpcError::invalid_params(
+                "invalid RockForge terrain geology binding",
+            ));
+        }
     };
     let mut rock_report = None;
     let cook = if let Some(rock) = request.rockforge {
-        if let Some(index) = terrain_recipe.features.iter().position(|item| item.id() == rock.feature_id) {
+        if let Some(index) = terrain_recipe
+            .features
+            .iter()
+            .position(|item| item.id() == rock.feature_id)
+        {
             if !geology.contains_key(&rock.feature_id)
                 || !matches!(
                     terrain_recipe.features[index],
                     TerrainFeature::Ridge { .. } | TerrainFeature::RockBreak { .. }
                 )
             {
-                return Err(RpcError::invalid_params("RockForge feature ID belongs to another terrain feature"));
+                return Err(RpcError::invalid_params(
+                    "RockForge feature ID belongs to another terrain feature",
+                ));
             }
             terrain_recipe.features.remove(index);
         }
         let built = cook_rock_terrain_with_residual(
-            &source, &terrain_recipe, rock.feature_id.clone(), rock.points_m, &rock.recipe,
-            &CliffSkirtConfig::default(), residual.as_deref(),
-        ).map_err(|error| RpcError::invalid_params(error.to_string()))?;
-        geology.insert(rock.feature_id.clone(), RockRecipeBinding { recipe: rock.recipe }
-            .to_value().map_err(RpcError::invalid_params)?);
+            &source,
+            &terrain_recipe,
+            rock.feature_id.clone(),
+            rock.points_m,
+            &rock.recipe,
+            &CliffSkirtConfig::default(),
+            residual.as_deref(),
+        )
+        .map_err(|error| RpcError::invalid_params(error.to_string()))?;
+        geology.insert(
+            rock.feature_id.clone(),
+            RockRecipeBinding {
+                recipe: rock.recipe,
+            }
+            .to_value()
+            .map_err(RpcError::invalid_params)?,
+        );
         rock_report = Some(json!({
             "feature_id": rock.feature_id,
             "cliff_strip_count": built.cliff_skirts.len(),
@@ -168,10 +191,15 @@ pub(crate) fn dispatch(
         cook_terrain_recipe_with_residual(&source, &terrain_recipe, residual.as_deref())
             .map_err(|error| RpcError::invalid_params(error.to_string()))?
     };
-    geology.retain(|id, _| terrain_recipe.features.iter().any(|feature| {
-        feature.id() == id
-            && matches!(feature, TerrainFeature::Ridge { .. } | TerrainFeature::RockBreak { .. })
-    }));
+    geology.retain(|id, _| {
+        terrain_recipe.features.iter().any(|feature| {
+            feature.id() == id
+                && matches!(
+                    feature,
+                    TerrainFeature::Ridge { .. } | TerrainFeature::RockBreak { .. }
+                )
+        })
+    });
     let conflicts = overlaps(scene, request.node_id, &cook.terrain)?;
     let visible_before = previous
         .as_ref()
@@ -258,18 +286,22 @@ pub(crate) fn dispatch(
         let command = match command {
             EditorCommand::InsertNode { mut node } => {
                 if let Some(geology) = geology {
-                    node.properties.insert(ROCK_TERRAIN_GEOLOGY_PROPERTY.into(), geology);
+                    node.properties
+                        .insert(ROCK_TERRAIN_GEOLOGY_PROPERTY.into(), geology);
                 }
                 EditorCommand::InsertNode { node }
             }
             command if previous_geology != geology.as_ref() => EditorCommand::Batch {
                 label: "Update RockForge terrain".into(),
-                commands: vec![command, EditorCommand::SetProperty {
-                    node_id: id,
-                    key: ROCK_TERRAIN_GEOLOGY_PROPERTY.into(),
-                    old_value: previous_geology.cloned(),
-                    new_value: geology,
-                }],
+                commands: vec![
+                    command,
+                    EditorCommand::SetProperty {
+                        node_id: id,
+                        key: ROCK_TERRAIN_GEOLOGY_PROPERTY.into(),
+                        old_value: previous_geology.cloned(),
+                        new_value: geology,
+                    },
+                ],
             },
             command => command,
         };
@@ -292,7 +324,9 @@ fn retain_protected_features(
             .iter()
             .find(|item| item.id() == feature.id());
         let retained = match feature {
-            TerrainFeature::ProtectedPad { .. } | TerrainFeature::ProtectedCorridor { .. } => next == Some(feature),
+            TerrainFeature::ProtectedPad { .. } | TerrainFeature::ProtectedCorridor { .. } => {
+                next == Some(feature)
+            }
             TerrainFeature::Stream {
                 outlet_id,
                 points_m,
@@ -301,10 +335,16 @@ fn retain_protected_features(
                 Some(TerrainFeature::Stream {outlet_id: next_id,points_m: next_points,..})
                 if outlet_id==next_id && points_m.last()==next_points.last()),
             TerrainFeature::WeatheredHillside { .. } | TerrainFeature::NaturalizedGround { .. }
-                if !feature.drainage_probes().is_empty() => next.is_some_and(|candidate| {
+                if !feature.drainage_probes().is_empty() =>
+            {
+                next.is_some_and(|candidate| {
                     std::mem::discriminant(candidate) == std::mem::discriminant(feature)
-                        && feature.drainage_probes().iter().all(|point| candidate.drainage_probes().contains(point))
-                }),
+                        && feature
+                            .drainage_probes()
+                            .iter()
+                            .all(|point| candidate.drainage_probes().contains(point))
+                })
+            }
             _ => true,
         };
         if !retained {
@@ -508,14 +548,22 @@ mod tests {
         assert!(result["max_delta_m"].as_f64().unwrap() > 0.1);
         println!(
             "weathered hillside: {} changed samples, {} m peak relief, {} added grade, outlet {:?}",
-            result["changed_sample_count"], result["max_delta_m"], result["max_added_grade"],
+            result["changed_sample_count"],
+            result["max_delta_m"],
+            result["max_added_grade"],
             result["drainage"][0]["after"],
         );
         for i in [0, 1] {
-            assert_eq!(result["samples"][i]["before_y_m"], result["samples"][i]["after_y_m"]);
+            assert_eq!(
+                result["samples"][i]["before_y_m"],
+                result["samples"][i]["after_y_m"]
+            );
             assert_eq!(result["samples"][i]["influence"], 0.0);
         }
-        assert_eq!(result["drainage"][0]["before"], result["drainage"][0]["after"]);
+        assert_eq!(
+            result["drainage"][0]["before"],
+            result["drainage"][0]["after"]
+        );
         assert_eq!(result["drainage"][0]["reaches_boundary"], true);
         assert!(session.tree.active_scene.nodes.is_empty());
         let committed = call(&mut session, "foreplay/terrain_commit", input);
@@ -524,17 +572,36 @@ mod tests {
         let reopened = IrScene::from_fscn_str(&session.tree.active_scene.to_fscn_string()).unwrap();
         let node = reopened.nodes.values().next().unwrap();
         let binding = TerrainRecipeBinding::from_node(node).unwrap();
-        assert_eq!(binding.recipe, serde_json::from_value(recipe.clone()).unwrap());
+        assert_eq!(
+            binding.recipe,
+            serde_json::from_value(recipe.clone()).unwrap()
+        );
         let mut no_probe = recipe.clone();
         no_probe["features"][0]["drainage_probes_xz_m"] = json!([]);
-        let reroll = call(&mut session, "foreplay/terrain_commit",
-            json!({"node_id":committed["result"]["node_id"],"recipe":no_probe}));
-        assert!(reroll["error"]["message"].as_str().unwrap().contains("drainage probe"));
+        let reroll = call(
+            &mut session,
+            "foreplay/terrain_commit",
+            json!({"node_id":committed["result"]["node_id"],"recipe":no_probe}),
+        );
+        assert!(
+            reroll["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("drainage probe")
+        );
         let mut invalid = recipe;
         invalid["features"].as_array_mut().unwrap().pop();
-        let reroll = call(&mut session, "foreplay/terrain_commit",
-            json!({"node_id":committed["result"]["node_id"],"recipe":invalid}));
-        assert!(reroll["error"]["message"].as_str().unwrap().contains("protected surface"));
+        let reroll = call(
+            &mut session,
+            "foreplay/terrain_commit",
+            json!({"node_id":committed["result"]["node_id"],"recipe":invalid}),
+        );
+        assert!(
+            reroll["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("protected surface")
+        );
         assert!(session.undo().unwrap());
         assert!(session.tree.active_scene.nodes.is_empty());
     }
@@ -568,11 +635,18 @@ mod tests {
         let reopened = IrScene::from_fscn_str(&session.tree.active_scene.to_fscn_string()).unwrap();
         let node = reopened.nodes.values().next().unwrap();
         let terrain = TerrainRecipeBinding::from_node(node).unwrap();
-        assert!(matches!(&terrain.recipe.features[..], [TerrainFeature::Ridge { id, .. }] if id == "rockforge-ridge"));
+        assert!(
+            matches!(&terrain.recipe.features[..], [TerrainFeature::Ridge { id, .. }] if id == "rockforge-ridge")
+        );
         let IrValue::Map(geology) = &node.properties[ROCK_TERRAIN_GEOLOGY_PROPERTY] else {
             panic!("expected RockForge geology metadata");
         };
-        assert_eq!(RockRecipeBinding::from_value(&geology["rockforge-ridge"]).unwrap().recipe, rock);
+        assert_eq!(
+            RockRecipeBinding::from_value(&geology["rockforge-ridge"])
+                .unwrap()
+                .recipe,
+            rock
+        );
         assert!(session.undo().unwrap());
         assert!(session.tree.active_scene.nodes.is_empty());
     }

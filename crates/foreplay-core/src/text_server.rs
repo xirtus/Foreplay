@@ -105,12 +105,7 @@ impl TextServer {
         if span_runs.is_empty() {
             buffer.set_text(&plain_text, &Attrs::new(), Shaping::Advanced, default_align);
         } else {
-            buffer.set_rich_text(
-                span_runs,
-                &Attrs::new(),
-                Shaping::Advanced,
-                default_align,
-            );
+            buffer.set_rich_text(span_runs, &Attrs::new(), Shaping::Advanced, default_align);
         }
 
         buffer.shape_until_scroll(&mut self.font_system, false);
@@ -165,7 +160,8 @@ impl TextServer {
                                     }
 
                                     let target_idx = ((py * w + px) * 4) as usize;
-                                    let alpha = (u32::from(a_base) * u32::from(mask_val) / 255) as u8;
+                                    let alpha =
+                                        (u32::from(a_base) * u32::from(mask_val) / 255) as u8;
 
                                     // Alpha blend with target
                                     let inv_a = 255 - u32::from(alpha);
@@ -174,10 +170,17 @@ impl TextServer {
                                     let cur_b = u32::from(pixels[target_idx + 2]);
                                     let cur_a = u32::from(pixels[target_idx + 3]);
 
-                                    pixels[target_idx] = ((u32::from(r) * u32::from(alpha) + cur_r * inv_a) / 255) as u8;
-                                    pixels[target_idx + 1] = ((u32::from(g) * u32::from(alpha) + cur_g * inv_a) / 255) as u8;
-                                    pixels[target_idx + 2] = ((u32::from(b) * u32::from(alpha) + cur_b * inv_a) / 255) as u8;
-                                    pixels[target_idx + 3] = (u32::from(alpha) + (cur_a * inv_a) / 255) as u8;
+                                    pixels[target_idx] =
+                                        ((u32::from(r) * u32::from(alpha) + cur_r * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 1] =
+                                        ((u32::from(g) * u32::from(alpha) + cur_g * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 2] =
+                                        ((u32::from(b) * u32::from(alpha) + cur_b * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 3] =
+                                        (u32::from(alpha) + (cur_a * inv_a) / 255) as u8;
                                 }
                             }
                         }
@@ -215,23 +218,32 @@ impl TextServer {
                                     let avg_mask = ((u32::from(img.data[src_idx])
                                         + u32::from(img.data[src_idx + 1])
                                         + u32::from(img.data[src_idx + 2]))
-                                        / 3) as u8;
+                                        / 3)
+                                        as u8;
                                     if avg_mask == 0 {
                                         continue;
                                     }
 
                                     let target_idx = ((py * w + px) * 4) as usize;
-                                    let alpha = (u32::from(a_base) * u32::from(avg_mask) / 255) as u8;
+                                    let alpha =
+                                        (u32::from(a_base) * u32::from(avg_mask) / 255) as u8;
                                     let inv_a = 255 - u32::from(alpha);
                                     let cur_r = u32::from(pixels[target_idx]);
                                     let cur_g = u32::from(pixels[target_idx + 1]);
                                     let cur_b = u32::from(pixels[target_idx + 2]);
                                     let cur_a = u32::from(pixels[target_idx + 3]);
 
-                                    pixels[target_idx] = ((u32::from(r) * u32::from(alpha) + cur_r * inv_a) / 255) as u8;
-                                    pixels[target_idx + 1] = ((u32::from(g) * u32::from(alpha) + cur_g * inv_a) / 255) as u8;
-                                    pixels[target_idx + 2] = ((u32::from(b) * u32::from(alpha) + cur_b * inv_a) / 255) as u8;
-                                    pixels[target_idx + 3] = (u32::from(alpha) + (cur_a * inv_a) / 255) as u8;
+                                    pixels[target_idx] =
+                                        ((u32::from(r) * u32::from(alpha) + cur_r * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 1] =
+                                        ((u32::from(g) * u32::from(alpha) + cur_g * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 2] =
+                                        ((u32::from(b) * u32::from(alpha) + cur_b * inv_a) / 255)
+                                            as u8;
+                                    pixels[target_idx + 3] =
+                                        (u32::from(alpha) + (cur_a * inv_a) / 255) as u8;
                                 }
                             }
                         }
@@ -568,7 +580,8 @@ impl BbCodeRichText {
                 let mut dy = 0.0;
 
                 if let Some(ref wave) = span.wave {
-                    dy += wave.amp * (2.0 * PI * wave.freq * time + (global_glyph_idx as f32) * 0.5).sin();
+                    dy += wave.amp
+                        * (2.0 * PI * wave.freq * time + (global_glyph_idx as f32) * 0.5).sin();
                 }
 
                 if let Some(ref shake) = span.shake {

@@ -281,7 +281,9 @@ impl CueBank {
                     VoyagerWeaponArchetype::FlameThrower => (7, 1.00, &self.table.fire_flame),
                     VoyagerWeaponArchetype::ElectricGun => (8, 1.00, &self.table.fire_electric),
                     VoyagerWeaponArchetype::PlasmaRifle => (9, 1.00, &self.table.fire_plasma),
-                    VoyagerWeaponArchetype::PlasmaVehicleWeapon => (10, 0.88, &self.table.fire_plasma),
+                    VoyagerWeaponArchetype::PlasmaVehicleWeapon => {
+                        (10, 0.88, &self.table.fire_plasma)
+                    }
                     VoyagerWeaponArchetype::Launcher => (11, 0.90, &self.table.fire_launcher),
                     VoyagerWeaponArchetype::HeavyMachineGun => (12, 1.00, &self.table.fire_minigun),
                     VoyagerWeaponArchetype::MountedGun => (13, 0.86, &self.table.fire_minigun),
@@ -343,8 +345,12 @@ impl CueBank {
                     (self.table.footstep_walk.as_slice(), 19, 0.99, 0.06, 1.0)
                 }
             }
-            VoyagerAudioCue::ImpactMetal => (self.table.impact_metal.as_slice(), 20, 1.00, 0.06, 1.0),
-            VoyagerAudioCue::ImpactFlesh => (self.table.impact_flesh.as_slice(), 21, 1.00, 0.06, 1.0),
+            VoyagerAudioCue::ImpactMetal => {
+                (self.table.impact_metal.as_slice(), 20, 1.00, 0.06, 1.0)
+            }
+            VoyagerAudioCue::ImpactFlesh => {
+                (self.table.impact_flesh.as_slice(), 21, 1.00, 0.06, 1.0)
+            }
             VoyagerAudioCue::Explosion => (self.table.explosion.as_slice(), 22, 1.00, 0.05, 1.0),
             VoyagerAudioCue::Pickup => (self.table.pickup.as_slice(), 23, 1.00, 0.02, 1.0),
             VoyagerAudioCue::UiClick => (self.table.ui_click.as_slice(), 24, 1.00, 0.00, 1.0),
@@ -748,7 +754,8 @@ mod tests {
             PathBuf::from("port_mounts/port-archives/voyager-fps"),
             PathBuf::from("../port_mounts/port-archives/voyager-fps"),
             PathBuf::from("../../port_mounts/port-archives/voyager-fps"),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/port-archives/voyager-fps"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../port_mounts/port-archives/voyager-fps"),
         ];
         candidates
             .into_iter()
@@ -854,7 +861,12 @@ mod tests {
             if i % 2 == 0 {
                 engine.play(VoyagerAudioCue::Fire(VoyagerWeaponArchetype::Carbine), 0.7);
             } else {
-                engine.play(VoyagerAudioCue::Footstep { sprinting: i % 4 == 1 }, 0.7);
+                engine.play(
+                    VoyagerAudioCue::Footstep {
+                        sprinting: i % 4 == 1,
+                    },
+                    0.7,
+                );
             }
         }
         assert_eq!(engine.active_voices(), VOYAGER_AUDIO_MAX_VOICES);
@@ -874,7 +886,10 @@ mod tests {
         let mut buf = vec![[0.0_f32; 2]; 2048];
         engine.mix_frames(&mut buf);
         assert!(buf.iter().any(|&[l, r]| l.abs() > 1e-4 || r.abs() > 1e-4));
-        assert!(buf.iter().all(|&[l, r]| l.is_finite() && r.is_finite() && l.abs() <= 1.0 && r.abs() <= 1.0));
+        assert!(
+            buf.iter()
+                .all(|&[l, r]| l.is_finite() && r.is_finite() && l.abs() <= 1.0 && r.abs() <= 1.0)
+        );
     }
 
     #[test]
@@ -919,7 +934,12 @@ mod tests {
 
             assert_eq!(mixer.active_voices(), 0);
             assert!(out.iter().any(|&[l, r]| l.abs() > 0.05 && r.abs() > 0.05));
-            assert!(out.iter().all(|&[l, r]| l.is_finite() && r.is_finite() && l.abs() <= 1.0 && r.abs() <= 1.0));
+            assert!(
+                out.iter().all(|&[l, r]| l.is_finite()
+                    && r.is_finite()
+                    && l.abs() <= 1.0
+                    && r.abs() <= 1.0)
+            );
         }
     }
 }

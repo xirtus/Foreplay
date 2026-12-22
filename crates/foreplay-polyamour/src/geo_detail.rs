@@ -736,7 +736,9 @@ impl AttrColumn {
                 let d = Vec3::from_array(c.get(i2).unwrap_or(a.to_array()));
                 let out = match rule {
                     AttrInterpRule::Max => a.max(b).max(d),
-                    AttrInterpRule::RecomputeNormal => (a * w0 + b * w1 + d * w2).normalize_or(Vec3::Y),
+                    AttrInterpRule::RecomputeNormal => {
+                        (a * w0 + b * w1 + d * w2).normalize_or(Vec3::Y)
+                    }
                     _ => a * w0 + b * w1 + d * w2,
                 };
                 Some(AttrValue::Vec3(out.to_array()))
@@ -914,10 +916,21 @@ impl GeoGroup {
 /// Primitive payload topology record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GeoPrimKind {
-    Polygon { vert_start: u32, vert_count: u32 },
-    Polyline { vert_start: u32, vert_count: u32 },
-    Packed { kind: PackedGeoKind, packed_idx: u32 },
-    Vdb { volume_idx: u32 },
+    Polygon {
+        vert_start: u32,
+        vert_count: u32,
+    },
+    Polyline {
+        vert_start: u32,
+        vert_count: u32,
+    },
+    Packed {
+        kind: PackedGeoKind,
+        packed_idx: u32,
+    },
+    Vdb {
+        volume_idx: u32,
+    },
 }
 
 /// Packed geometry instance stored in [`GeoDetail::packed_payloads`].
@@ -1142,12 +1155,7 @@ impl GeoDetail {
     }
 
     /// Adds a face-corner vertex referencing `point_ref`.
-    pub fn add_vertex(
-        &mut self,
-        point_ref: u32,
-        uv0: [f32; 2],
-        normal: Vec3,
-    ) -> u32 {
+    pub fn add_vertex(&mut self, point_ref: u32, uv0: [f32; 2], normal: Vec3) -> u32 {
         let idx = self.vertex_count;
         self.vertex_count += 1;
         for col in self.vertex_attrs.values_mut() {
@@ -1245,7 +1253,8 @@ impl GeoDetail {
 
         let prim_idx = self.prim_count;
         self.prim_count += 1;
-        self.primitives.push(GeoPrimKind::Packed { kind, packed_idx });
+        self.primitives
+            .push(GeoPrimKind::Packed { kind, packed_idx });
         for col in self.prim_attrs.values_mut() {
             col.resize(self.prim_count);
         }
@@ -1821,7 +1830,8 @@ impl ClusterGeoCodec {
                     } else {
                         let lp = local_pt_map.len() as u8;
                         local_pt_map.insert(gpt, lp);
-                        out.cluster_points.push(geo.point_position(gpt as usize).to_array());
+                        out.cluster_points
+                            .push(geo.point_position(gpt as usize).to_array());
                         lp
                     };
 
@@ -1882,10 +1892,16 @@ impl ClusterGeoCodec {
                 if cluster_local_corners.iter().all(|c| c.uv1 == first.uv1) {
                     mask |= CLUSTER_CONST_UV1;
                 }
-                if cluster_local_corners.iter().all(|c| c.normal == first.normal) {
+                if cluster_local_corners
+                    .iter()
+                    .all(|c| c.normal == first.normal)
+                {
                     mask |= CLUSTER_CONST_NORMAL;
                 }
-                if cluster_local_corners.iter().all(|c| c.tangent == first.tangent) {
+                if cluster_local_corners
+                    .iter()
+                    .all(|c| c.tangent == first.tangent)
+                {
                     mask |= CLUSTER_CONST_TANGENT;
                 }
                 if cluster_local_corners
@@ -1910,7 +1926,15 @@ impl ClusterGeoCodec {
                     first.fracture_piece_id,
                 )
             } else {
-                (0, [0.0; 2], [0.0; 2], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 1.0], 0, -1)
+                (
+                    0,
+                    [0.0; 2],
+                    [0.0; 2],
+                    [0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 1.0],
+                    0,
+                    -1,
+                )
             };
 
             let point_count = local_pt_map.len() as u32;

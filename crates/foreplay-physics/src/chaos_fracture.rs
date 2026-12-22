@@ -162,8 +162,7 @@ impl StructuralStressGraph {
         if a == b {
             return false;
         }
-        let (Some(&idx_a), Some(&idx_b)) =
-            (self.id_to_index.get(&a), self.id_to_index.get(&b))
+        let (Some(&idx_a), Some(&idx_b)) = (self.id_to_index.get(&a), self.id_to_index.get(&b))
         else {
             return false;
         };
@@ -270,8 +269,7 @@ impl StructuralStressGraph {
             let mut any_collapsed = false;
 
             // Collapse floating islands (intact pieces no longer connected to ground).
-            for (idx, (piece, &is_supported)) in
-                self.pieces.iter_mut().zip(&supported).enumerate()
+            for (idx, (piece, &is_supported)) in self.pieces.iter_mut().zip(&supported).enumerate()
             {
                 if piece.intact && !is_supported {
                     piece.intact = false;
@@ -465,8 +463,7 @@ fn fracture_piece_voronoi(
         let chunk_half_extents = piece.half_extents * scale;
 
         // Deterministic Voronoi site offset within the piece's bounding box.
-        let base_seed =
-            (u64::from(piece.id) << 24) ^ ((i as u64) << 8) ^ 0xA5A5_5A5A_1234_5678;
+        let base_seed = (u64::from(piece.id) << 24) ^ ((i as u64) << 8) ^ 0xA5A5_5A5A_1234_5678;
         let rx = hash_to_unit_f32(splitmix64(base_seed ^ 1)) * 2.0 - 1.0;
         let ry = hash_to_unit_f32(splitmix64(base_seed ^ 2)) * 2.0 - 1.0;
         let rz = hash_to_unit_f32(splitmix64(base_seed ^ 3)) * 2.0 - 1.0;
@@ -520,7 +517,6 @@ fn fracture_piece_voronoi(
         });
     }
 }
-
 
 // ============================================================================
 // 1. Chaos Strain-Connectivity Real-Time Destruction Graph
@@ -1321,9 +1317,9 @@ impl ConvexPolyhedron {
             if out_loop.len() >= 2 && out_loop.first() == out_loop.last() {
                 out_loop.pop();
             }
-            let all_on_plane = out_loop.iter().all(|&vid| {
-                vid < dists.len() && dists[vid].abs() <= EPS || vid >= dists.len()
-            });
+            let all_on_plane = out_loop
+                .iter()
+                .all(|&vid| vid < dists.len() && dists[vid].abs() <= EPS || vid >= dists.len());
             if out_loop.len() >= 3 && !all_on_plane {
                 new_faces.push(out_loop);
                 new_neighbors.push(self.face_neighbor_ids.get(face_idx).copied().flatten());
@@ -1343,11 +1339,8 @@ impl ConvexPolyhedron {
         }
 
         if unique_cap.len() >= 3 {
-            let cap_center = unique_cap
-                .iter()
-                .map(|&v| new_vertices[v])
-                .sum::<Vec3>()
-                / unique_cap.len() as f32;
+            let cap_center =
+                unique_cap.iter().map(|&v| new_vertices[v]).sum::<Vec3>() / unique_cap.len() as f32;
             let u = crate::neural_deform::any_perpendicular_unit(n);
             let v = n.cross(u).normalize();
             unique_cap.sort_by(|&a, &b| {
@@ -1448,11 +1441,7 @@ pub fn slice_convex_hull_voronoi_cells(
 
 /// Convenience helper slicing an AABB `[min, max]` against 3D Voronoi seeds.
 #[must_use]
-pub fn slice_aabb_voronoi_cells(
-    min: Vec3,
-    max: Vec3,
-    seeds: &[Vec3],
-) -> Vec<VoronoiShardCell> {
+pub fn slice_aabb_voronoi_cells(min: Vec3, max: Vec3, seeds: &[Vec3]) -> Vec<VoronoiShardCell> {
     let hull = ConvexPolyhedron::from_aabb(min, max);
     slice_convex_hull_voronoi_cells(&hull, seeds)
 }
@@ -1633,8 +1622,14 @@ impl BlastSupportHierarchy {
             .bonds
             .iter()
             .map(|b| {
-                let ca = self.nodes.get(&b.chunk_a).map_or(Vec3::ZERO, |n| n.centroid);
-                let cb = self.nodes.get(&b.chunk_b).map_or(Vec3::ZERO, |n| n.centroid);
+                let ca = self
+                    .nodes
+                    .get(&b.chunk_a)
+                    .map_or(Vec3::ZERO, |n| n.centroid);
+                let cb = self
+                    .nodes
+                    .get(&b.chunk_b)
+                    .map_or(Vec3::ZERO, |n| n.centroid);
                 let len = (cb - ca).length().max(0.1);
                 (b.area / len).max(1.0)
             })
@@ -1664,8 +1659,14 @@ impl BlastSupportHierarchy {
                     continue;
                 }
                 let k = bond_k[bi];
-                let pa = self.nodes.get(&bond.chunk_a).map_or(Vec3::ZERO, |n| n.centroid);
-                let pb = self.nodes.get(&bond.chunk_b).map_or(Vec3::ZERO, |n| n.centroid);
+                let pa = self
+                    .nodes
+                    .get(&bond.chunk_a)
+                    .map_or(Vec3::ZERO, |n| n.centroid);
+                let pb = self
+                    .nodes
+                    .get(&bond.chunk_b)
+                    .map_or(Vec3::ZERO, |n| n.centroid);
                 let ra = bond.centroid - pa;
                 let rb = bond.centroid - pb;
 
@@ -1718,8 +1719,14 @@ impl BlastSupportHierarchy {
                 continue;
             }
             let k = bond_k[bi];
-            let pa = self.nodes.get(&bond.chunk_a).map_or(Vec3::ZERO, |n| n.centroid);
-            let pb = self.nodes.get(&bond.chunk_b).map_or(Vec3::ZERO, |n| n.centroid);
+            let pa = self
+                .nodes
+                .get(&bond.chunk_a)
+                .map_or(Vec3::ZERO, |n| n.centroid);
+            let pb = self
+                .nodes
+                .get(&bond.chunk_b)
+                .map_or(Vec3::ZERO, |n| n.centroid);
             let ra = bond.centroid - pa;
             let rb = bond.centroid - pb;
 
@@ -1895,12 +1902,7 @@ mod tests {
         // Detonate C4 at the base of the ground pillars (y=0.5, radius=2.8):
         // reaches all 4 ground pillars (closest AABB point ~2.26m away), while staying
         // strictly below the mid pillars (closest AABB point ~3.37m away).
-        let (receipt, debris) = graph.apply_explosion(
-            Vec3::new(0.0, 0.5, 0.0),
-            2.8,
-            5_000.0,
-            6,
-        );
+        let (receipt, debris) = graph.apply_explosion(Vec3::new(0.0, 0.5, 0.0), 2.8, 5_000.0, 6);
 
         assert_eq!(receipt.pieces_destroyed_by_blast, 4);
         assert_eq!(receipt.pieces_collapsed_by_gravity, 8);
@@ -1960,12 +1962,7 @@ mod tests {
 
         // Detonate a localized charge right on the left pillar (ID 1), leaving right pillar (ID 2)
         // and deck (ID 3) outside the lethal blast zone.
-        let (receipt, debris) = graph.apply_explosion(
-            Vec3::new(-5.0, 1.0, 0.0),
-            2.2,
-            12_000.0,
-            4,
-        );
+        let (receipt, debris) = graph.apply_explosion(Vec3::new(-5.0, 1.0, 0.0), 2.2, 12_000.0, 4);
 
         assert_eq!(receipt.pieces_destroyed_by_blast, 1);
         assert_eq!(receipt.pieces_collapsed_by_gravity, 0);
@@ -2015,12 +2012,7 @@ mod tests {
         assert!(graph.connect(1, 3));
         assert!(graph.connect(2, 3));
 
-        let (receipt, debris) = graph.apply_explosion(
-            Vec3::new(-3.0, 1.0, 0.0),
-            1.2,
-            400.0,
-            3,
-        );
+        let (receipt, debris) = graph.apply_explosion(Vec3::new(-3.0, 1.0, 0.0), 1.2, 400.0, 3);
 
         assert_eq!(receipt.pieces_destroyed_by_blast, 1);
         assert_eq!(receipt.pieces_collapsed_by_gravity, 2);
@@ -2099,7 +2091,8 @@ mod tests {
     fn destruction_sub_threshold_impact_keeps_pillar_anchored() {
         let mut g = build_anchored_pillar_graph();
         let total = g.total_mass();
-        let receipt = g.apply_impact_impulse(Vec3::new(0.0, 1.0, 0.0), Vec3::new(50.0, 0.0, 0.0), 1.5);
+        let receipt =
+            g.apply_impact_impulse(Vec3::new(0.0, 1.0, 0.0), Vec3::new(50.0, 0.0, 0.0), 1.5);
         assert_eq!(receipt.bonds_severed, 0);
         assert_eq!(receipt.active_island_count, 0);
         assert_eq!(receipt.anchored_chunk_count, 4);
@@ -2144,18 +2137,38 @@ mod tests {
         let y_before = g.chunk(4).expect("chunk 4 exists").position.y;
         g.step_islands(0.5, Vec3::new(0.0, -9.81, 0.0));
         let y_after = g.chunk(4).expect("chunk 4 exists").position.y;
-        assert!(y_after < y_before, "released island chunk positions must fall under gravity");
+        assert!(
+            y_after < y_before,
+            "released island chunk positions must fall under gravity"
+        );
         assert!(g.chunk(1).expect("chunk 1 anchored").position.y == 0.5);
     }
-
 
     #[test]
     fn destruction_redundant_anchors_keep_span_static_until_all_paths_sever() {
         let mut g = StrainDestructionGraph::new();
         // Left anchor (1), right anchor (2), center lintel (3) bonded to both.
-        g.add_chunk(FractureChunkNode::new(1, Vec3::new(-2.0, 0.5, 0.0), Vec3::splat(0.5), 400.0, true));
-        g.add_chunk(FractureChunkNode::new(2, Vec3::new(2.0, 0.5, 0.0), Vec3::splat(0.5), 400.0, true));
-        g.add_chunk(FractureChunkNode::new(3, Vec3::new(0.0, 1.5, 0.0), Vec3::new(2.0, 0.4, 0.5), 600.0, false));
+        g.add_chunk(FractureChunkNode::new(
+            1,
+            Vec3::new(-2.0, 0.5, 0.0),
+            Vec3::splat(0.5),
+            400.0,
+            true,
+        ));
+        g.add_chunk(FractureChunkNode::new(
+            2,
+            Vec3::new(2.0, 0.5, 0.0),
+            Vec3::splat(0.5),
+            400.0,
+            true,
+        ));
+        g.add_chunk(FractureChunkNode::new(
+            3,
+            Vec3::new(0.0, 1.5, 0.0),
+            Vec3::new(2.0, 0.4, 0.5),
+            600.0,
+            false,
+        ));
         assert!(g.add_bond(StrainBond::new(1, 3, 100.0, 1.0)));
         assert!(g.add_bond(StrainBond::new(2, 3, 100.0, 1.0)));
 
@@ -2170,9 +2183,10 @@ mod tests {
         assert_eq!(r2.bonds_severed, 1);
         assert_eq!(r2.active_island_count, 1);
         assert_eq!(g.released_islands()[0].chunk_ids, vec![3]);
-        assert!((g.anchored_mass() + g.released_islands()[0].mass_kg - g.total_mass()).abs() < 1e-4);
+        assert!(
+            (g.anchored_mass() + g.released_islands()[0].mass_kg - g.total_mass()).abs() < 1e-4
+        );
     }
-
 
     #[test]
     fn voronoi_half_space_cutter_conserves_2x2x2_box_volume() {
@@ -2279,7 +2293,10 @@ mod tests {
 
         let report = blast.solve_stress_and_fracture();
         assert_eq!(report.broken_bonds, vec![(1, 2)]);
-        assert!(!blast.nodes[&2].active_chunk, "parent 2 must deactivate after promotion");
+        assert!(
+            !blast.nodes[&2].active_chunk,
+            "parent 2 must deactivate after promotion"
+        );
         assert!(blast.nodes[&3].active_chunk && blast.nodes[&4].active_chunk);
         assert_eq!(
             report.promotions,
@@ -2322,5 +2339,4 @@ mod tests {
         assert!(report.detached_islands.is_empty());
         assert!(blast.bonds[0].intact);
     }
-
 }

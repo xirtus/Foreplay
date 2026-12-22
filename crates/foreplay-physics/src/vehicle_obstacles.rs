@@ -42,11 +42,22 @@ impl VehicleObstacle {
         if vertices.len() < 4 || vertices.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let min = vertices.iter().copied().fold(Vec3::splat(f32::INFINITY), Vec3::min);
-        let max = vertices.iter().copied().fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+        let min = vertices
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+        let max = vertices
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
         let origin = (min + max) * 0.5;
         let local: Vec<_> = vertices.iter().map(|v| vector(*v - origin)).collect();
-        Some(Self { origin, min, max, surface: ConvexPolyhedron::from_convex_hull(&local)? })
+        Some(Self {
+            origin,
+            min,
+            max,
+            surface: ConvexPolyhedron::from_convex_hull(&local)?,
+        })
     }
 
     /// Resolve the first convex-solid encounter over the latest vehicle step.
@@ -70,9 +81,15 @@ impl VehicleObstacle {
         let bottom = previous_position.min(current) - Vec3::splat(radius);
         let top = previous_position.max(current) + Vec3::splat(radius);
         let shape = Cuboid::new(vector(chassis.half));
-        let start = pose(previous_position + previous_rotation * chassis.center, previous_rotation);
+        let start = pose(
+            previous_position + previous_rotation * chassis.center,
+            previous_rotation,
+        );
         let moving = NonlinearRigidMotion::new(
-            start, vector(-chassis.center), vector(displacement), vector(rotation_delta),
+            start,
+            vector(-chassis.center),
+            vector(displacement),
+            vector(rotation_delta),
         );
         let mut closest: Option<(ObstacleImpact, f32)> = None;
         for (index, obstacle) in obstacles.iter().enumerate() {
@@ -80,29 +97,49 @@ impl VehicleObstacle {
                 continue;
             }
             let origin = pose(obstacle.origin, Quat::IDENTITY);
-            let (fraction, normal, point, penetration) = match contact(
-                &origin, &obstacle.surface, &start, &shape, 0.0,
-            ).ok().flatten().filter(|hit| hit.dist < -0.001) {
-                Some(hit) => (0.0, vec3(hit.normal1), vec3(hit.point1), -hit.dist),
-                None => {
-                    let fixed = NonlinearRigidMotion::constant_position(origin);
-                    let Some(hit) = cast_shapes_nonlinear(
-                        &fixed, &obstacle.surface, &moving, &shape, 0.0, 1.0, false,
-                    ).ok().flatten() else { continue };
-                    let normal = vec3(hit.normal1);
-                    let point = obstacle.origin + vec3(hit.witness1);
-                    let motion_at_contact = displacement + rotation_delta.cross(point - previous_position);
-                    if motion_at_contact.dot(normal) >= -1.0e-5 {
-                        continue;
+            let (fraction, normal, point, penetration) =
+                match contact(&origin, &obstacle.surface, &start, &shape, 0.0)
+                    .ok()
+                    .flatten()
+                    .filter(|hit| hit.dist < -0.001)
+                {
+                    Some(hit) => (0.0, vec3(hit.normal1), vec3(hit.point1), -hit.dist),
+                    None => {
+                        let fixed = NonlinearRigidMotion::constant_position(origin);
+                        let Some(hit) = cast_shapes_nonlinear(
+                            &fixed,
+                            &obstacle.surface,
+                            &moving,
+                            &shape,
+                            0.0,
+                            1.0,
+                            false,
+                        )
+                        .ok()
+                        .flatten() else {
+                            continue;
+                        };
+                        let normal = vec3(hit.normal1);
+                        let point = obstacle.origin + vec3(hit.witness1);
+                        let motion_at_contact =
+                            displacement + rotation_delta.cross(point - previous_position);
+                        if motion_at_contact.dot(normal) >= -1.0e-5 {
+                            continue;
+                        }
+                        (hit.time_of_impact, normal, point, 0.0)
                     }
-                    (hit.time_of_impact, normal, point, 0.0)
-                }
-            };
+                };
             let normal = normal.normalize_or_zero();
             if normal == Vec3::ZERO || !point.is_finite() || !fraction.is_finite() {
                 continue;
             }
-            let hit = ObstacleImpact { obstacle_index: index, fraction, point, normal, normal_impulse_ns: 0.0 };
+            let hit = ObstacleImpact {
+                obstacle_index: index,
+                fraction,
+                point,
+                normal,
+                normal_impulse_ns: 0.0,
+            };
             if closest.as_ref().is_none_or(|(best, depth)| {
                 fraction < best.fraction || (fraction == best.fraction && penetration > *depth)
             }) {
@@ -112,7 +149,8 @@ impl VehicleObstacle {
 
         let (mut impact, penetration) = closest?;
         let t = impact.fraction.clamp(0.0, 1.0);
-        vehicle.position = previous_position.lerp(current, t) + impact.normal * (CONTACT_SKIN_M + penetration);
+        vehicle.position =
+            previous_position.lerp(current, t) + impact.normal * (CONTACT_SKIN_M + penetration);
         vehicle.rotation = previous_rotation.slerp(rotation, t);
         let arm = impact.point - vehicle.position;
         let normal = impact.normal;
@@ -121,14 +159,17 @@ impl VehicleObstacle {
         if closing > 0.0 {
             let inv_mass = vehicle.mass.max(1.0).recip();
             let inverse_rotation = vehicle.rotation.inverse();
-            let inverse_inertia = |axis: Vec3| vehicle.rotation
-                * ((inverse_rotation * axis) / vehicle.inertia_diag.max(Vec3::ONE));
-            let effective_mass = |axis: Vec3| inv_mass + axis.dot(inverse_inertia(arm.cross(axis)).cross(arm));
+            let inverse_inertia = |axis: Vec3| {
+                vehicle.rotation * ((inverse_rotation * axis) / vehicle.inertia_diag.max(Vec3::ONE))
+            };
+            let effective_mass =
+                |axis: Vec3| inv_mass + axis.dot(inverse_inertia(arm.cross(axis)).cross(arm));
             let restitution = if closing > 1.5 { 0.1 } else { 0.0 };
             impact.normal_impulse_ns = closing * (1.0 + restitution) / effective_mass(normal);
             let tangent_vel = velocity + normal * closing;
             let tangent = tangent_vel.normalize_or_zero();
-            let friction = (tangent_vel.length() / effective_mass(tangent)).min(0.32 * impact.normal_impulse_ns);
+            let friction = (tangent_vel.length() / effective_mass(tangent))
+                .min(0.32 * impact.normal_impulse_ns);
             let impulse = normal * impact.normal_impulse_ns - tangent * friction;
             vehicle.angular_velocity += inverse_inertia(arm.cross(impulse));
             vehicle.linear_velocity += impulse * inv_mass;
@@ -137,10 +178,17 @@ impl VehicleObstacle {
     }
 }
 
-fn vector(v: Vec3) -> Vector { Vector::new(v.x, v.y, v.z) }
-fn vec3(v: Vector) -> Vec3 { Vec3::new(v.x, v.y, v.z) }
+fn vector(v: Vec3) -> Vector {
+    Vector::new(v.x, v.y, v.z)
+}
+fn vec3(v: Vector) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
 fn pose(position: Vec3, rotation: Quat) -> Pose {
-    Pose::from_parts(vector(position), Rot3::from_xyzw(rotation.x, rotation.y, rotation.z, rotation.w))
+    Pose::from_parts(
+        vector(position),
+        Rot3::from_xyzw(rotation.x, rotation.y, rotation.z, rotation.w),
+    )
 }
 
 #[cfg(test)]
@@ -159,21 +207,40 @@ mod tests {
             )
         });
         let obstacle = VehicleObstacle::convex_hull(&vertices).unwrap();
-        let chassis = ChassisProxy { center: Vec3::ZERO, half: Vec3::new(0.9, 0.5, 2.0) };
+        let chassis = ChassisProxy {
+            center: Vec3::ZERO,
+            half: Vec3::new(0.9, 0.5, 2.0),
+        };
         let mut vehicle = RaycastVehicle {
-            position: Vec3::new(3.0, 0.7, 0.0), linear_velocity: Vec3::X * 40.0,
+            position: Vec3::new(3.0, 0.7, 0.0),
+            linear_velocity: Vec3::X * 40.0,
             ..RaycastVehicle::default()
         };
         let hit = VehicleObstacle::constrain(
-            std::slice::from_ref(&obstacle), &mut vehicle, Vec3::new(-3.0, 0.7, 0.0), Quat::IDENTITY, chassis,
-        ).expect("a six-metre sweep cannot tunnel through the divider");
-        assert!(hit.normal.x < -0.8 && hit.normal_impulse_ns > 10_000.0, "{hit:?}");
+            std::slice::from_ref(&obstacle),
+            &mut vehicle,
+            Vec3::new(-3.0, 0.7, 0.0),
+            Quat::IDENTITY,
+            chassis,
+        )
+        .expect("a six-metre sweep cannot tunnel through the divider");
+        assert!(
+            hit.normal.x < -0.8 && hit.normal_impulse_ns > 10_000.0,
+            "{hit:?}"
+        );
         assert!(vehicle.position.x < -1.1, "{:?}", vehicle.position);
         assert!((0.25..0.4).contains(&hit.fraction), "{hit:?}");
 
         vehicle.position = Vec3::new(3.0, 3.0, 0.0);
-        assert!(VehicleObstacle::constrain(
-            &[obstacle], &mut vehicle, Vec3::new(-3.0, 3.0, 0.0), Quat::IDENTITY, chassis,
-        ).is_none());
+        assert!(
+            VehicleObstacle::constrain(
+                &[obstacle],
+                &mut vehicle,
+                Vec3::new(-3.0, 3.0, 0.0),
+                Quat::IDENTITY,
+                chassis,
+            )
+            .is_none()
+        );
     }
 }

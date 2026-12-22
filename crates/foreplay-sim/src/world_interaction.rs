@@ -210,7 +210,8 @@ impl CorpseState {
     /// Tick at which killer-priority loot lock expires.
     #[must_use]
     pub const fn loot_unlock_tick(&self) -> u64 {
-        self.created_tick.saturating_add(self.loot_lock_ticks as u64)
+        self.created_tick
+            .saturating_add(self.loot_lock_ticks as u64)
     }
 
     /// Returns `true` if `looter_id` is currently blocked by killer priority.
@@ -716,9 +717,8 @@ pub fn step_choppable_trees_system(
 
     if let Some(queue) = chop_queue.as_deref_mut() {
         for attempt in queue.drain() {
-            if let Some((_, mut tree)) = trees
-                .iter_mut()
-                .find(|(id, _)| **id == attempt.tree_entity)
+            if let Some((_, mut tree)) =
+                trees.iter_mut().find(|(id, _)| **id == attempt.tree_entity)
                 && let Ok(emitted) = chop_tree(
                     &mut tree,
                     attempt.actor_id,
@@ -981,8 +981,7 @@ pub fn switch_seat_on(
         });
     }
 
-    if old_seat < mount_seats.occupants.len() && mount_seats.occupants[old_seat] == Some(rider_id)
-    {
+    if old_seat < mount_seats.occupants.len() && mount_seats.occupants[old_seat] == Some(rider_id) {
         mount_seats.occupants[old_seat] = None;
     }
     mount_seats.occupants[target_seat] = Some(rider_id);
@@ -1916,7 +1915,9 @@ mod tests {
     fn spawn_test_entity<B: bevy_ecs::bundle::Bundle>(world: &mut World, bundle: B) -> StableSimId {
         let id = world.resource_mut::<StableIdAllocator>().alloc();
         let entity = world.spawn((id, bundle)).id();
-        world.resource_mut::<StableEntityIndex>().register(id, entity);
+        world
+            .resource_mut::<StableEntityIndex>()
+            .register(id, entity);
         id
     }
 
@@ -1953,12 +1954,18 @@ mod tests {
         .unwrap();
 
         // Victim inventory must be completely cleared (zero duplication).
-        let victim_entity = world.resource::<StableEntityIndex>().get(victim_id).unwrap();
+        let victim_entity = world
+            .resource::<StableEntityIndex>()
+            .get(victim_id)
+            .unwrap();
         let v_inv = world.get::<SimInventory>(victim_entity).unwrap();
         assert!(inventory_is_empty(v_inv));
 
         // Corpse holds both stack items and equipped gear.
-        let corpse_entity = world.resource::<StableEntityIndex>().get(corpse_id).unwrap();
+        let corpse_entity = world
+            .resource::<StableEntityIndex>()
+            .get(corpse_id)
+            .unwrap();
         let c_inv = world.get::<SimInventory>(corpse_entity).unwrap();
         assert_eq!(c_inv.count(wood_log), 12);
         assert_eq!(c_inv.count(potion), 3);
@@ -2002,7 +2009,10 @@ mod tests {
         assert!(c_state.looted_empty);
 
         // Conservation check: total across killer + scavenger equals original victim items.
-        let killer_entity = world.resource::<StableEntityIndex>().get(killer_id).unwrap();
+        let killer_entity = world
+            .resource::<StableEntityIndex>()
+            .get(killer_id)
+            .unwrap();
         let scav_entity = world
             .resource::<StableEntityIndex>()
             .get(scavenger_id)
@@ -2199,8 +2209,8 @@ mod tests {
         assert!(world.get::<RiderState>(rider_b_entity).is_none());
 
         // Block ALL candidate exits for rider_a -> NoSafeDismountPoint, rider remains mounted.
-        let err = dismount_entity(&mut world, rider_a, [10.0, 0.0, 0.0], 0.0, |_| true)
-            .unwrap_err();
+        let err =
+            dismount_entity(&mut world, rider_a, [10.0, 0.0, 0.0], 0.0, |_| true).unwrap_err();
         assert_eq!(err, WorldInteractionError::NoSafeDismountPoint(vehicle));
         let rider_a_entity = world.resource::<StableEntityIndex>().get(rider_a).unwrap();
         assert_eq!(
@@ -2420,8 +2430,9 @@ mod tests {
             .unwrap();
         let victim = spawn_test_entity(&mut world, v_inv);
         let killer = spawn_test_entity(&mut world, SimInventory::new(8, 100.0));
-        let corpse = spawn_lootable_corpse(&mut world, victim, Some(killer), Some(faction), 240, 30)
-            .unwrap();
+        let corpse =
+            spawn_lootable_corpse(&mut world, victim, Some(killer), Some(faction), 240, 30)
+                .unwrap();
 
         let mut tree = HarvestableTree::new(7, 50.0, 1, wood_log, 4, 60);
         tree.fall_duration_ticks = 20;
@@ -2467,25 +2478,27 @@ mod tests {
         );
 
         let rid = RouteId(0);
-        world.resource_mut::<WaypointRouteCatalog>().register(WaypointRoute {
-            id: rid,
-            mode: RouteLoopMode::PingPong,
-            default_speed_mps: 12.0,
-            nodes: vec![
-                WaypointNode {
-                    pos: [0.0, 0.0, 0.0],
-                    dwell_ticks: 0,
-                    speed_override: None,
-                    action_tag: None,
-                },
-                WaypointNode {
-                    pos: [1.2, 0.0, 0.0],
-                    dwell_ticks: 3,
-                    speed_override: None,
-                    action_tag: None,
-                },
-            ],
-        });
+        world
+            .resource_mut::<WaypointRouteCatalog>()
+            .register(WaypointRoute {
+                id: rid,
+                mode: RouteLoopMode::PingPong,
+                default_speed_mps: 12.0,
+                nodes: vec![
+                    WaypointNode {
+                        pos: [0.0, 0.0, 0.0],
+                        dwell_ticks: 0,
+                        speed_override: None,
+                        action_tag: None,
+                    },
+                    WaypointNode {
+                        pos: [1.2, 0.0, 0.0],
+                        dwell_ticks: 3,
+                        speed_override: None,
+                        action_tag: None,
+                    },
+                ],
+            });
         let _follower = spawn_test_entity(&mut world, RouteFollower::new(rid, [0.0, 0.0, 0.0]));
 
         let mut schedule = Schedule::default();

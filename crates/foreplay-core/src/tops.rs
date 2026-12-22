@@ -203,11 +203,15 @@ impl MerkleHasher {
 // ============================================================================
 
 /// Strongly typed TOPs node handle.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct TopNodeId(pub u32);
 
 /// Strongly typed TOPs [`WorkItem`] handle.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct WorkItemId(pub u64);
 
 /// Attribute value carried by PDG [`WorkItem`]s and [`TopNodeKind`] parameters.
@@ -281,10 +285,7 @@ pub enum TopNodeKind {
         values: Vec<TopAttrValue>,
     },
     /// Sets or overrides an attribute on every upstream work item.
-    AttributeCreate {
-        name: String,
-        value: TopAttrValue,
-    },
+    AttributeCreate { name: String, value: TopAttrValue },
     /// Cooks a geometry / `RockForge` / `SopDag` task per work item.
     SopCook {
         op_name: String,
@@ -297,9 +298,7 @@ pub enum TopNodeKind {
         params: BTreeMap<String, TopAttrValue>,
     },
     /// Partitions upstream work items by matching values of `attribute`.
-    PartitionByAttribute {
-        attribute: String,
-    },
+    PartitionByAttribute { attribute: String },
     /// Dynamically partitions variable-count upstream items into buckets of `group_size`
     /// (optionally scoped by `key_attr`).
     DynamicPartition {
@@ -312,9 +311,7 @@ pub enum TopNodeKind {
         target_error: f32,
     },
     /// Packs cooked artifacts into a deterministic `.fpck` bundle.
-    PackFpck {
-        archive_name: String,
-    },
+    PackFpck { archive_name: String },
 }
 
 impl TopNodeKind {
@@ -561,13 +558,17 @@ impl TopScheduler {
     /// current deterministic executor. Invalid candidates are cooked as usual.
     pub fn import_cook_checkpoint(&mut self, bytes: &[u8]) -> Result<usize, TopError> {
         if !self.work_items.is_empty() {
-            return Err(TopError::InvalidCheckpoint("import requires an uncooked scheduler"));
+            return Err(TopError::InvalidCheckpoint(
+                "import requires an uncooked scheduler",
+            ));
         }
         if bytes.len() < CHECKPOINT_HEADER_BYTES || !bytes.starts_with(CHECKPOINT_MAGIC) {
             return Err(TopError::InvalidCheckpoint("invalid format or version"));
         }
         if checkpoint_read_hash(&bytes[8..40]) != self.checkpoint_graph_hash() {
-            return Err(TopError::InvalidCheckpoint("graph differs from the checkpoint"));
+            return Err(TopError::InvalidCheckpoint(
+                "graph differs from the checkpoint",
+            ));
         }
         let count = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
         if count > MAX_CHECKPOINT_ITEMS
@@ -580,7 +581,9 @@ impl TopScheduler {
         for entry in bytes[CHECKPOINT_HEADER_BYTES..].chunks_exact(CHECKPOINT_ITEM_BYTES) {
             let node = TopNodeId(u32::from_le_bytes(entry[..4].try_into().unwrap()));
             if eligible.get(node.0 as usize) != Some(&true) {
-                return Err(TopError::InvalidCheckpoint("work item is outside the built-in graph"));
+                return Err(TopError::InvalidCheckpoint(
+                    "work item is outside the built-in graph",
+                ));
             }
             let input = checkpoint_read_hash(&entry[4..36]);
             let digest = checkpoint_read_hash(&entry[36..68]);
@@ -851,12 +854,16 @@ impl TopScheduler {
                     let wid = item.id;
                     self.work_items.insert(wid, item);
                     node_item_ids.push(wid);
-                } else if let Some(&digest) = self.restored_builtins.get(&(node_id, item.input_hash))
-                    && digest == builtin_work_digest(
-                        &self.nodes[idx].kind,
-                        &item,
-                        item.parent_ids.iter().filter_map(|id| self.work_items.get(id)),
-                    )
+                } else if let Some(&digest) =
+                    self.restored_builtins.get(&(node_id, item.input_hash))
+                    && digest
+                        == builtin_work_digest(
+                            &self.nodes[idx].kind,
+                            &item,
+                            item.parent_ids
+                                .iter()
+                                .filter_map(|id| self.work_items.get(id)),
+                        )
                 {
                     item.output_hash = Some(work_output_hash(digest, &[]));
                     item.payload = Some(builtin_work_payload(&item, digest));
@@ -885,37 +892,37 @@ impl TopScheduler {
                 let actual_workers = worker_cap.min(to_execute.len()).max(1);
                 let chunk_size = to_execute.len().div_ceil(actual_workers);
 
-                type WorkerItemResult = Result<(WorkItemId, TopWorkPayload, Vec<TopWorkOutput>), String>;
-                let results: Vec<WorkerItemResult> =
-                    std::thread::scope(|scope| {
-                        let mut handles = Vec::new();
-                        for chunk in to_execute.chunks(chunk_size) {
-                            let kind_ref = &node_kind;
-                            let handler_ref = &handler;
-                            handles.push(scope.spawn(move || {
-                                let mut local_res = Vec::with_capacity(chunk.len());
-                                for (item, parents) in chunk {
-                                    let parent_refs: Vec<&WorkItem> = parents.iter().collect();
-                                    let exec = execute_work_item(
-                                        kind_ref,
-                                        item,
-                                        &parent_refs,
-                                        handler_ref.as_ref(),
-                                    );
-                                    local_res.push(exec.map(|(p, dyn_out)| (item.id, p, dyn_out)));
-                                }
-                                local_res
-                            }));
-                        }
-                        let mut all = Vec::with_capacity(to_execute.len());
-                        for h in handles {
-                            match h.join() {
-                                Ok(part) => all.extend(part),
-                                Err(_) => all.push(Err("TOP worker thread panicked".into())),
+                type WorkerItemResult =
+                    Result<(WorkItemId, TopWorkPayload, Vec<TopWorkOutput>), String>;
+                let results: Vec<WorkerItemResult> = std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    for chunk in to_execute.chunks(chunk_size) {
+                        let kind_ref = &node_kind;
+                        let handler_ref = &handler;
+                        handles.push(scope.spawn(move || {
+                            let mut local_res = Vec::with_capacity(chunk.len());
+                            for (item, parents) in chunk {
+                                let parent_refs: Vec<&WorkItem> = parents.iter().collect();
+                                let exec = execute_work_item(
+                                    kind_ref,
+                                    item,
+                                    &parent_refs,
+                                    handler_ref.as_ref(),
+                                );
+                                local_res.push(exec.map(|(p, dyn_out)| (item.id, p, dyn_out)));
                             }
+                            local_res
+                        }));
+                    }
+                    let mut all = Vec::with_capacity(to_execute.len());
+                    for h in handles {
+                        match h.join() {
+                            Ok(part) => all.extend(part),
+                            Err(_) => all.push(Err("TOP worker thread panicked".into())),
                         }
-                        all
-                    });
+                    }
+                    all
+                });
 
                 for res in results {
                     match res {
@@ -1071,8 +1078,7 @@ impl TopScheduler {
                         "partition_size".into(),
                         TopAttrValue::Int(items.len() as i64),
                     );
-                    let parent_ids: Vec<WorkItemId> =
-                        items.iter().map(|i| i.parent_id).collect();
+                    let parent_ids: Vec<WorkItemId> = items.iter().map(|i| i.parent_id).collect();
                     let up_hashes: Vec<MerkleHash> =
                         items.iter().map(|i| i.upstream_hash).collect();
                     let input_hash = compute_item_input_hash(&kind, &up_hashes, &attrs);
@@ -1141,8 +1147,7 @@ impl TopScheduler {
                     TopAttrValue::Int(upstream.len() as i64),
                 );
                 let parent_ids: Vec<WorkItemId> = upstream.iter().map(|i| i.parent_id).collect();
-                let up_hashes: Vec<MerkleHash> =
-                    upstream.iter().map(|i| i.upstream_hash).collect();
+                let up_hashes: Vec<MerkleHash> = upstream.iter().map(|i| i.upstream_hash).collect();
                 let input_hash = compute_item_input_hash(&kind, &up_hashes, &attrs);
                 planned.push(WorkItem {
                     id: self.alloc_work_item_id(),
@@ -1203,10 +1208,7 @@ impl TopScheduler {
             | TopNodeKind::MlDistill { .. } => {
                 if upstream.is_empty() {
                     let mut attrs = BTreeMap::new();
-                    attrs.insert(
-                        "node_hash".into(),
-                        TopAttrValue::Str(node_hash.to_hex()),
-                    );
+                    attrs.insert("node_hash".into(), TopAttrValue::Str(node_hash.to_hex()));
                     let input_hash = compute_item_input_hash(&kind, &[], &attrs);
                     planned.push(WorkItem {
                         id: self.alloc_work_item_id(),
@@ -1407,7 +1409,10 @@ mod tests {
         }
 
         let (mut interrupted, _) = fixture(60, true);
-        assert!(matches!(interrupted.cook_all(4), Err(TopError::CookFailed(_))));
+        assert!(matches!(
+            interrupted.cook_all(4),
+            Err(TopError::CookFailed(_))
+        ));
         let checkpoint = interrupted.export_cook_checkpoint().unwrap();
 
         let (mut resumed, nodes) = fixture(60, false);
@@ -1427,14 +1432,20 @@ mod tests {
         let (mut changed, _) = fixture(59, false);
         assert!(matches!(
             changed.import_cook_checkpoint(&checkpoint),
-            Err(TopError::InvalidCheckpoint("graph differs from the checkpoint"))
+            Err(TopError::InvalidCheckpoint(
+                "graph differs from the checkpoint"
+            ))
         ));
         assert_eq!(changed.cook_all(1).unwrap().items_cached, 0);
 
         let (mut repaired, _) = fixture(60, false);
         let mut damaged = checkpoint;
         *damaged.last_mut().unwrap() ^= 1;
-        assert!(repaired.import_cook_checkpoint(&damaged[..damaged.len() - 1]).is_err());
+        assert!(
+            repaired
+                .import_cook_checkpoint(&damaged[..damaged.len() - 1])
+                .is_err()
+        );
         repaired.import_cook_checkpoint(&damaged).unwrap();
         let repaired_stats = repaired.cook_all(2).unwrap();
         assert_eq!(repaired_stats.items_cached, 59);
@@ -1447,22 +1458,34 @@ mod tests {
     #[test]
     fn cycle_detection_rejects_self_loops_and_cycles() {
         let mut sched = TopScheduler::new();
-        let a = sched.add_node("WedgeA", TopNodeKind::Wedge {
-            attribute: "seed".into(),
-            values: vec![TopAttrValue::Int(1)],
-        });
-        let b = sched.add_node("SopB", TopNodeKind::SopCook {
-            op_name: "rock_forge".into(),
-            params: BTreeMap::new(),
-        });
-        let c = sched.add_node("PackC", TopNodeKind::PackFpck {
-            archive_name: "out.fpck".into(),
-        });
+        let a = sched.add_node(
+            "WedgeA",
+            TopNodeKind::Wedge {
+                attribute: "seed".into(),
+                values: vec![TopAttrValue::Int(1)],
+            },
+        );
+        let b = sched.add_node(
+            "SopB",
+            TopNodeKind::SopCook {
+                op_name: "rock_forge".into(),
+                params: BTreeMap::new(),
+            },
+        );
+        let c = sched.add_node(
+            "PackC",
+            TopNodeKind::PackFpck {
+                archive_name: "out.fpck".into(),
+            },
+        );
 
         assert_eq!(sched.add_edge(a, a), Err(TopError::CycleDetected(a)));
         sched.add_edge(a, b).unwrap();
         sched.add_edge(b, c).unwrap();
-        assert!(matches!(sched.add_edge(c, a), Err(TopError::CycleDetected(_))));
+        assert!(matches!(
+            sched.add_edge(c, a),
+            Err(TopError::CycleDetected(_))
+        ));
         assert!(sched.topological_order().is_ok());
     }
 
@@ -1611,10 +1634,7 @@ mod tests {
             .set_custom_handler(
                 fanout_sop,
                 Arc::new(move |_kind, item, _parents| {
-                    tid_ref
-                        .lock()
-                        .unwrap()
-                        .insert(std::thread::current().id());
+                    tid_ref.lock().unwrap().insert(std::thread::current().id());
                     let tile = match item.attributes.get("tile") {
                         Some(TopAttrValue::Int(t)) => *t,
                         _ => 0,

@@ -223,11 +223,7 @@ fn load_primitives(path: &Path) -> Result<(Vec<Prim>, MeshSummary), Box<dyn Erro
                     Vec3::Y
                 };
                 let uv = prim.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
-                verts.push(GpuVisBufVertex::new(
-                    p.to_array(),
-                    normal.to_array(),
-                    uv,
-                ));
+                verts.push(GpuVisBufVertex::new(p.to_array(), normal.to_array(), uv));
             }
             let mut tris: Vec<[u32; 3]> = Vec::new();
             match &prim.indices {
@@ -527,14 +523,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         sky_horizon: Vec3::new(0.78, 0.55, 0.38),
         time_sec: 1.0,
     };
-    let lights = vec![
-        GpuCityLight::new(
-            [center.x - radius * 0.6, center.y + radius * 0.35, center.z + radius * 0.8],
-            radius * 1.2,
-            [1.0, 0.72, 0.36],
-            18.0,
-        ),
-    ];
+    let lights = vec![GpuCityLight::new(
+        [
+            center.x - radius * 0.6,
+            center.y + radius * 0.35,
+            center.z + radius * 0.8,
+        ],
+        radius * 1.2,
+        [1.0, 0.72, 0.36],
+        18.0,
+    )];
 
     // --- Adapter truth. ---
     let device = WgpuRenderDevice::new_or_fallback();
@@ -923,12 +921,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     )?;
 
     println!("tessera_gpu_first_slice OK");
-    println!("  adapter: {} ({:?})", adapter_info.name, adapter_info.device_type);
+    println!(
+        "  adapter: {} ({:?})",
+        adapter_info.name, adapter_info.device_type
+    );
     println!("  mesh: {} tris, {}", mesh.triangles, work_items.len());
     println!("  coverage: visbuf={vis_covered} legacy={legacy_covered} both={both} iou={iou:.4}");
-    println!(
-        "  depth: mean_abs={mean_abs:.6} p95={p95:.6} max={max_abs:.6} pearson={pearson:.5}"
-    );
+    println!("  depth: mean_abs={mean_abs:.6} p95={p95:.6} max={max_abs:.6} pearson={pearson:.5}");
     println!(
         "  routing: sw={} hw={} sw_tris={} hw_tris={} overflow={}",
         counters.sw_clusters_count,

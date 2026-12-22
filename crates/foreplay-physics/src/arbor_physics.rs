@@ -206,7 +206,8 @@ impl ClimbSurfaceQuery for ArborClimbSurface {
                 continue;
             }
             let near_fork = cap.is_bough_fork
-                && ((t >= 0.72 && probe.distance(cap.b) <= self.crest_fork_radius_m + cap.radius_b)
+                && ((t >= 0.72
+                    && probe.distance(cap.b) <= self.crest_fork_radius_m + cap.radius_b)
                     || normal.y > 0.55);
             let sample = ClimbSurfaceSample {
                 valid: true,
@@ -321,11 +322,8 @@ impl ArborFractureRig {
             let (root, tip, mean_r, len) = summarize_branch_geom(branch, world_offset);
             let center = 0.5 * (root + tip);
             let span = (tip - root).abs() * 0.5;
-            let half_extents = Vec3::new(
-                span.x.max(mean_r),
-                span.y.max(mean_r),
-                span.z.max(mean_r),
-            );
+            let half_extents =
+                Vec3::new(span.x.max(mean_r), span.y.max(mean_r), span.z.max(mean_r));
             let volume = PI * mean_r * mean_r * len.max(0.1);
             // Scale mass conservatively so healthy trunks stay well within Wood max_load_kg (1500 kg)
             // while oversized severed limbs still collapse cleanly under gravity.
@@ -362,8 +360,10 @@ impl ArborFractureRig {
         // Connect parent <-> child branches in StructuralStressGraph.
         for (idx, branch) in skeleton.branches.iter().enumerate() {
             if let Some(parent_branch_id) = branch.parent_id
-                && let Some(parent_idx) =
-                    skeleton.branches.iter().position(|b| b.id == parent_branch_id)
+                && let Some(parent_idx) = skeleton
+                    .branches
+                    .iter()
+                    .position(|b| b.id == parent_branch_id)
             {
                 let _ = graph.connect((parent_idx as u32) + 1, (idx as u32) + 1);
             }
@@ -394,10 +394,7 @@ impl ArborFractureRig {
         let mut closest_idx: Option<usize> = None;
         let mut best_dist = f32::INFINITY;
         for (idx, meta) in self.branch_meta.iter().enumerate() {
-            let intact = self
-                .graph
-                .piece(meta.piece_id)
-                .is_some_and(|p| p.intact);
+            let intact = self.graph.piece(meta.piece_id).is_some_and(|p| p.intact);
             if !intact {
                 continue;
             }
@@ -468,9 +465,12 @@ impl ArborFractureRig {
         }
 
         if meta.cut_fraction >= 0.98 {
-            let (c, mut blast_debris) =
-                self.graph
-                    .apply_explosion(hit_pos, meta.mean_radius_m + 0.6, 500.0, chunks_on_snap);
+            let (c, mut blast_debris) = self.graph.apply_explosion(
+                hit_pos,
+                meta.mean_radius_m + 0.6,
+                500.0,
+                chunks_on_snap,
+            );
             collapse = c;
             debris.append(&mut blast_debris);
             if self.hinge.active {
@@ -554,8 +554,8 @@ impl ArborFractureRig {
         if self.hinge.angle_rad < max_angle {
             let g_torque = 2.4 * self.hinge.angle_rad.sin().max(0.08);
             self.hinge.angular_velocity += g_torque * dt;
-            self.hinge.angle_rad = (self.hinge.angle_rad + self.hinge.angular_velocity * dt)
-                .min(max_angle);
+            self.hinge.angle_rad =
+                (self.hinge.angle_rad + self.hinge.angular_velocity * dt).min(max_angle);
             if self.hinge.angle_rad > 0.35 && !self.hinge.snapped {
                 self.hinge.snapped = true;
                 self.hinge.remaining_hinge_strength = 0.0;
@@ -565,22 +565,14 @@ impl ArborFractureRig {
         }
         let rot = Quat::from_axis_angle(self.hinge.hinge_axis, -self.hinge.angle_rad);
         let pivot = self.hinge.pivot;
-        Some(
-            Mat4::from_translation(pivot)
-                * Mat4::from_quat(rot)
-                * Mat4::from_translation(-pivot),
-        )
+        Some(Mat4::from_translation(pivot) * Mat4::from_quat(rot) * Mat4::from_translation(-pivot))
     }
 
     /// Populate [`ChemistryMaterial::Wood`] cells along intact tree branches inside `grid`.
     pub fn sync_to_chemistry_grid(&self, grid: &mut ChemistryGrid) -> Vec<CellCoord> {
         let mut coords = Vec::new();
         for meta in &self.branch_meta {
-            if !self
-                .graph
-                .piece(meta.piece_id)
-                .is_some_and(|p| p.intact)
-            {
+            if !self.graph.piece(meta.piece_id).is_some_and(|p| p.intact) {
                 continue;
             }
             let steps = ((meta.length_m / grid.cell_size).ceil() as usize).clamp(1, 16);
@@ -844,7 +836,8 @@ impl RiverDammingKernel {
                 let water_top = cell.bed_y + cell.base_depth_m;
                 let log_bot = pt.y - log.radius_m;
                 let log_top = pt.y + log.radius_m;
-                let submerged_h = (water_top - log_bot.max(cell.bed_y)).clamp(0.0, 2.0 * log.radius_m);
+                let submerged_h =
+                    (water_top - log_bot.max(cell.bed_y)).clamp(0.0, 2.0 * log.radius_m);
                 let occ = (submerged_h / cell.base_depth_m.max(0.1)).clamp(0.0, 0.92);
                 cell.blockage_ratio = (cell.blockage_ratio + occ).clamp(0.0, 0.95);
                 dam_crest_y[idx] = dam_crest_y[idx].max(log_top);
@@ -863,7 +856,8 @@ impl RiverDammingKernel {
                     // Energy grade backwater head: dH ~ C_b * b / (1 - b) * (v^2 / 2g) + weir depth term
                     let dyn_head = (speed * speed) / (2.0 * DEFAULT_GRAVITY_M_S2);
                     let dam_lift = cell.blockage_ratio
-                        * (0.45 * cell.base_depth_m + 1.6 * dyn_head / (1.0 - cell.blockage_ratio).max(0.08));
+                        * (0.45 * cell.base_depth_m
+                            + 1.6 * dyn_head / (1.0 - cell.blockage_ratio).max(0.08));
                     backwater_head = backwater_head.max(dam_lift);
                     downstream_block = downstream_block.max(cell.blockage_ratio);
                 } else {
@@ -897,10 +891,8 @@ impl RiverDammingKernel {
                     wake_block = cell.blockage_ratio * 0.65;
                 } else if wake_block > 1e-3 {
                     let scale = (1.0 - wake_block).clamp(0.15, 1.0);
-                    cell.effective_velocity = [
-                        cell.base_velocity[0] * scale,
-                        cell.base_velocity[1] * scale,
-                    ];
+                    cell.effective_velocity =
+                        [cell.base_velocity[0] * scale, cell.base_velocity[1] * scale];
                     wake_block *= 0.65;
                 }
             }
@@ -1044,11 +1036,7 @@ impl BoughModalRig {
                 BranchOrder::Twig => 0.22,
             };
             oscillators.push(BoughModalOscillator::new(
-                branch.id,
-                mean_r,
-                len,
-                crown_pad,
-                damping,
+                branch.id, mean_r, len, crown_pad, damping,
             ));
         }
         Self { oscillators }
@@ -1139,7 +1127,8 @@ mod tests {
     #[test]
     fn arbor_fracture_axe_hinge_eloy_r3_and_wood_thermal_updrafts() {
         let skel = test_oak_skeleton();
-        let mut rig = ArborFractureRig::from_skeleton(&skel, Vec3::ZERO, DEFAULT_WOOD_DENSITY_KG_M3);
+        let mut rig =
+            ArborFractureRig::from_skeleton(&skel, Vec3::ZERO, DEFAULT_WOOD_DENSITY_KG_M3);
         assert!(!rig.branch_meta.is_empty());
 
         // Verify Eloy r^3 yield scaling: doubling radius multiplies yield by 8x.
@@ -1154,7 +1143,10 @@ mod tests {
         let solver = ElementalInteractionSolver::default();
         let trunk_pt = rig.branch_meta[0].root_pos + Vec3::Y * 0.5;
         let updrafts = rig.ignite_and_step_updrafts(&mut grid, &solver, trunk_pt, 0.2, 6);
-        assert!(!updrafts.is_empty(), "burning wood trunk must spawn ThermalUpdraft");
+        assert!(
+            !updrafts.is_empty(),
+            "burning wood trunk must spawn ThermalUpdraft"
+        );
         assert!(updrafts[0].lift_velocity.y > 1.0);
 
         // Repeated axe chops at trunk base activate felling hinge and emit chips.
@@ -1168,7 +1160,10 @@ mod tests {
                 break;
             }
         }
-        assert!(felled, "axe chops exceeding Eloy r^3 reserve must start felling hinge");
+        assert!(
+            felled,
+            "axe chops exceeding Eloy r^3 reserve must start felling hinge"
+        );
         assert!(total_chips > 0);
 
         let mat_t0 = rig.step_felling_hinge(0.2).expect("hinge matrix");
@@ -1178,15 +1173,8 @@ mod tests {
 
     #[test]
     fn felled_log_buoyancy_and_river_damming_raises_upstream_stage_and_spillway_overflow() {
-        let mut river = RiverDammingKernel::new_reach(
-            16,
-            2,
-            1.5,
-            [0.0, -1.5],
-            0.0,
-            0.9,
-            [3.2, 0.0],
-        );
+        let mut river =
+            RiverDammingKernel::new_reach(16, 2, 1.5, [0.0, -1.5], 0.0, 0.9, [3.2, 0.0]);
         let mut log = FelledLogBuoyancyBody::new(
             Vec3::new(12.0, 0.85, 0.0),
             std::f32::consts::FRAC_PI_2, // perpendicular across river channel
@@ -1254,7 +1242,13 @@ mod tests {
             let e = osc.step(1.0 / 60.0, wind, 2.2);
             peak_energy = peak_energy.max(e);
         }
-        assert!(osc.displacement_m.x > 0.01, "wind PAD drag must deflect bough downwind");
-        assert!(peak_energy > 0.1, "modal oscillator must accumulate elastic strain energy");
+        assert!(
+            osc.displacement_m.x > 0.01,
+            "wind PAD drag must deflect bough downwind"
+        );
+        assert!(
+            peak_energy > 0.1,
+            "modal oscillator must accumulate elastic strain energy"
+        );
     }
 }

@@ -60,7 +60,10 @@ fn main() {
                 session.tree.active_scene.nodes.len(),
                 session.tree.active_scene.connections.len()
             );
-            println!("--- .fscn ---\n{}", session.tree.active_scene.to_fscn_string());
+            println!(
+                "--- .fscn ---\n{}",
+                session.tree.active_scene.to_fscn_string()
+            );
             println!("--- Atlas Summary ---\n{atlas:?}");
         }
         "template" => match template::run(&args[2..]) {
@@ -97,7 +100,9 @@ fn main() {
                 } else {
                     HarnessRpcServer::handle_json(&mut session, trimmed)
                 };
-                if !resp.is_empty() && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err()) {
+                if !resp.is_empty()
+                    && (writeln!(stdout, "{resp}").is_err() || stdout.flush().is_err())
+                {
                     break;
                 }
             }

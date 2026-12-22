@@ -188,13 +188,7 @@ pub struct TrafficLane {
 impl TrafficLane {
     /// Creates a new straight traffic lane with initialized Tier 0 macro cells.
     #[must_use]
-    pub fn new(
-        id: u32,
-        origin: Vec3,
-        direction: Vec3,
-        length: f32,
-        speed_limit_mps: f32,
-    ) -> Self {
+    pub fn new(id: u32, origin: Vec3, direction: Vec3, length: f32, speed_limit_mps: f32) -> Self {
         let dir = if direction.length_squared() > 1e-8 {
             direction.normalize()
         } else {
@@ -271,8 +265,7 @@ impl TrafficLane {
             return 0.0;
         }
         let norm = (s_pos / self.length).clamp(0.0, 0.999_999);
-        let idx = ((norm * self.macro_cells.len() as f32) as usize)
-            .min(self.macro_cells.len() - 1);
+        let idx = ((norm * self.macro_cells.len() as f32) as usize).min(self.macro_cells.len() - 1);
         self.macro_cells[idx]
     }
 }
@@ -903,7 +896,10 @@ impl ThreeTierTrafficWorld {
         let braking_term = (speed * delta_v) / (2.0 * libm::sqrtf((a * b).max(1e-4)));
         let s_star = s0 + (speed * t + braking_term).max(0.0);
 
-        let free_term = libm::powf((speed / desired_speed.max(0.5)).max(0.0), self.config.idm_delta);
+        let free_term = libm::powf(
+            (speed / desired_speed.max(0.5)).max(0.0),
+            self.config.idm_delta,
+        );
         let interaction = s_star / gap.max(0.05);
         let raw = a * (1.0 - free_term - interaction * interaction);
         raw.clamp(-self.config.idm_max_decel_mps2 * grip, a)
@@ -936,7 +932,10 @@ impl ThreeTierTrafficWorld {
             let Some(target_lane) = self.lanes.get(&target_id) else {
                 continue;
             };
-            let v0_target = v.desired_speed_mps.min(target_lane.speed_limit_mps).max(0.5);
+            let v0_target = v
+                .desired_speed_mps
+                .min(target_lane.speed_limit_mps)
+                .max(0.5);
 
             // Check clearance to new leader in target lane.
             let new_self_accel = if let Some(new_leader) =
@@ -982,8 +981,8 @@ impl ThreeTierTrafficWorld {
                 0.0
             };
 
-            let incentive = (new_self_accel - current_accel)
-                + self.config.mobil_politeness * follower_delta;
+            let incentive =
+                (new_self_accel - current_accel) + self.config.mobil_politeness * follower_delta;
 
             if incentive > self.config.mobil_threshold_mps2
                 && best.is_none_or(|(_, _, prev_inc)| incentive > prev_inc)
@@ -1024,7 +1023,10 @@ impl ThreeTierTrafficWorld {
                     (l.s_pos, l.length_m, l.speed_mps)
                 };
                 let max_follower_s = (leader_s - leader_len - 0.15).max(0.0);
-                let f = self.vehicles.get_mut(&follower_id).expect("follower exists");
+                let f = self
+                    .vehicles
+                    .get_mut(&follower_id)
+                    .expect("follower exists");
                 if f.s_pos > max_follower_s {
                     f.s_pos = max_follower_s;
                     f.speed_mps = f.speed_mps.min(leader_speed);
@@ -1214,8 +1216,8 @@ fn integrate_micro_vehicle(
     let mut sum_comp = 0.0;
     for (w, &target) in targets.iter().enumerate() {
         let disp = target - v.micro.wheel_compression[w];
-        let spring_acc =
-            cfg.suspension_stiffness * disp - cfg.suspension_damping * v.micro.wheel_compression_vel[w];
+        let spring_acc = cfg.suspension_stiffness * disp
+            - cfg.suspension_damping * v.micro.wheel_compression_vel[w];
         v.micro.wheel_compression_vel[w] += spring_acc * dt;
         v.micro.wheel_compression[w] =
             (v.micro.wheel_compression[w] + v.micro.wheel_compression_vel[w] * dt).clamp(0.0, 1.0);
@@ -1228,8 +1230,8 @@ fn integrate_micro_vehicle(
     let left_avg = 0.5 * (v.micro.wheel_compression[0] + v.micro.wheel_compression[2]);
     let right_avg = 0.5 * (v.micro.wheel_compression[1] + v.micro.wheel_compression[3]);
 
-    v.micro.pitch_rad = ((front_avg - rear_avg) * cfg.suspension_max_travel_m / cfg.wheelbase_m)
-        .clamp(-0.15, 0.15);
+    v.micro.pitch_rad =
+        ((front_avg - rear_avg) * cfg.suspension_max_travel_m / cfg.wheelbase_m).clamp(-0.15, 0.15);
     v.micro.roll_rad =
         ((right_avg - left_avg) * cfg.suspension_max_travel_m / 1.6).clamp(-0.15, 0.15);
 }
@@ -1333,7 +1335,11 @@ mod tests {
         // After 5 seconds, followers should have stabilized near the leader's 4 m/s speed with safe headway.
         let lead = &world.vehicles[&0];
         let foll = &world.vehicles[&1];
-        assert!(foll.speed_mps < 6.0, "Follower should match slow leader speed, got {}", foll.speed_mps);
+        assert!(
+            foll.speed_mps < 6.0,
+            "Follower should match slow leader speed, got {}",
+            foll.speed_mps
+        );
         assert!(
             lead.s_pos - foll.s_pos - lead.length_m >= world.config.idm_min_gap_m * 0.9,
             "Follower should maintain safe IDM headway"
@@ -1374,7 +1380,11 @@ mod tests {
                 v.id,
                 v.speed_mps
             );
-            assert!(v.brake_light, "Stopped vehicle {} at red light should show brake light", v.id);
+            assert!(
+                v.brake_light,
+                "Stopped vehicle {} at red light should show brake light",
+                v.id
+            );
         }
 
         // Switch signal to Green and verify wave discharge past stop_line_s.
@@ -1432,8 +1442,14 @@ mod tests {
         for i in 0..60 {
             let x = if i % 2 == 0 { 66.0 } else { 79.0 };
             let stats = world.step_120hz(Vec3::new(x, 0.0, 0.0));
-            assert_eq!(stats.promotions, 0, "Unexpected promotion inside hysteresis band");
-            assert_eq!(stats.demotions, 0, "Unexpected demotion inside hysteresis band");
+            assert_eq!(
+                stats.promotions, 0,
+                "Unexpected promotion inside hysteresis band"
+            );
+            assert_eq!(
+                stats.demotions, 0,
+                "Unexpected demotion inside hysteresis band"
+            );
             assert_eq!(world.vehicles[&0].tier, TrafficTier::MicroPhysics);
         }
 

@@ -13,9 +13,9 @@ use foreplay_core::causal_field::{
 pub(in crate::oxide_mst_view) use foreplay_player::gaussian_spray::GaussianSprayShadow as FallShadow;
 use foreplay_player::gaussian_spray::{GaussianSprayDraw, GaussianSprayPass};
 use neptune::{
-    FluidParticle, FluidParticleEmitter, FluidSprayVolumeParams,
-    FluidWaterfallStreaksCamera, FluidWaterfallStreaksConfig, FluidWaterfallStreaksGpu,
-    GpuLipSegment, particles::build_initial_fluid_particles, vapor::FluidSprayVolumeFrame,
+    FluidParticle, FluidParticleEmitter, FluidSprayVolumeParams, FluidWaterfallStreaksCamera,
+    FluidWaterfallStreaksConfig, FluidWaterfallStreaksGpu, GpuLipSegment,
+    particles::build_initial_fluid_particles, vapor::FluidSprayVolumeFrame,
     waterfall::WATERFALL_GRAVITY_MPS2,
 };
 use std::cell::RefCell;
@@ -274,22 +274,34 @@ impl WaterfallWetting {
         &self.film_receivers
     }
 
-    pub(in crate::oxide_mst_view) fn new(collider: &OxideCollisionWorld, field: &WorldField) -> Self {
+    pub(in crate::oxide_mst_view) fn new(
+        collider: &OxideCollisionWorld,
+        field: &WorldField,
+    ) -> Self {
         let cell_size_m = field.cell_size_m;
         // Bound the cook footprint for the scene's garage field and test variants.
         if !(0.4..=2.0).contains(&cell_size_m) {
-            return Self { cell_size_m, sources: Vec::new(), film_receivers: Vec::new() };
+            return Self {
+                cell_size_m,
+                sources: Vec::new(),
+                film_receivers: Vec::new(),
+            };
         }
         let sources: Vec<_> = fit_chutes(collider)
             .into_iter()
             .filter_map(|chute| Self::bank_source(collider, field, chute))
             .collect();
-        let mut film_receivers: Vec<_> = sources.iter()
+        let mut film_receivers: Vec<_> = sources
+            .iter()
             .flat_map(|source| source.receivers.iter().copied())
             .collect();
         film_receivers.sort_unstable();
         film_receivers.dedup();
-        Self { cell_size_m, sources, film_receivers }
+        Self {
+            cell_size_m,
+            sources,
+            film_receivers,
+        }
     }
 
     fn bank_source(
@@ -305,7 +317,11 @@ impl WaterfallWetting {
         let impact_speed = (velocity - Vec3::Y * (WATERFALL_GRAVITY_MPS2 * flight_s)).length();
         let yaw_rad = vx.atan2(vz);
         // Flow-aligned reach scales with impact speed and remains limited to the inlet bank.
-        let sigma_m = Vec3::new((width_m * 0.55).max(1.1), 0.65, (impact_speed * 0.15).clamp(1.2, 2.6));
+        let sigma_m = Vec3::new(
+            (width_m * 0.55).max(1.1),
+            0.65,
+            (impact_speed * 0.15).clamp(1.2, 2.6),
+        );
         let center = impact + Vec3::Y * 0.25;
         let kernel = GaussianKernel3::new(center, sigma_m, Quat::from_rotation_y(yaw_rad))?;
         let radius = Vec3::splat(3.0 * sigma_m.max_element());
@@ -315,19 +331,26 @@ impl WaterfallWetting {
         for x in low.x..=high.x {
             for z in low.z..=high.z {
                 let p = field.cell_center(FieldCellCoord { x, y: 0, z });
-                let Some(bank_y) = collider.heightfield.sample_height(p.x, p.z) else { continue; };
-                let pool_y = collider.water_level_y + RISE_OVER_INLET_M * apron_weight(Vec2::new(p.x, p.z));
+                let Some(bank_y) = collider.heightfield.sample_height(p.x, p.z) else {
+                    continue;
+                };
+                let pool_y =
+                    collider.water_level_y + RISE_OVER_INLET_M * apron_weight(Vec2::new(p.x, p.z));
                 if bank_y < pool_y + 0.04 || bank_y > center.y + 3.0 * sigma_m.y {
                     continue;
                 }
                 // Only expose a terrain receiver where the fall can reach it unobstructed.
-                if collider.ground_height_at(p.x, p.z, f32::MAX, bank_y)
+                if collider
+                    .ground_height_at(p.x, p.z, f32::MAX, bank_y)
                     .is_none_or(|top| top > bank_y + 0.04)
                 {
                     continue;
                 }
                 let coord = field.world_to_cell(Vec3::new(p.x, bank_y, p.z));
-                if kernel.weight_within_three_sigma(field.cell_center(coord)).is_some() {
+                if kernel
+                    .weight_within_three_sigma(field.cell_center(coord))
+                    .is_some()
+                {
                     receivers.push(coord);
                 }
             }
@@ -335,7 +358,11 @@ impl WaterfallWetting {
         Some(BankSpraySource {
             sheet_flow_m3_s: f64::from(flux_m2_s) * f64::from(width_m),
             deposit: GaussianWaterDeposit {
-                center, sigma_m, yaw_rad, volume_m3: 0.0, max_depth_m: MAX_BANK_FILM_M,
+                center,
+                sigma_m,
+                yaw_rad,
+                volume_m3: 0.0,
+                max_depth_m: MAX_BANK_FILM_M,
             },
             receivers,
         })
@@ -349,7 +376,10 @@ impl WaterfallWetting {
         dt_s: f32,
     ) -> WaterfallWettingReceipt {
         let mut receipt = WaterfallWettingReceipt::default();
-        if field.cell_size_m != self.cell_size_m || !dt_s.is_finite() || !(0.0..=0.1).contains(&dt_s) {
+        if field.cell_size_m != self.cell_size_m
+            || !dt_s.is_finite()
+            || !(0.0..=0.1).contains(&dt_s)
+        {
             return receipt;
         }
         if dt_s == 0.0 {
@@ -362,11 +392,17 @@ impl WaterfallWetting {
             receipt.spray_m3 += spray_m3;
             for &coord in &source.receivers {
                 if field.get_cell(coord).is_none() {
-                    field.set_cell(coord, WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0));
+                    field.set_cell(
+                        coord,
+                        WorldFieldCell32::with_card(ResponseCardId::Granite, 18.0),
+                    );
                 }
             }
             match field.deposit_gaussian_water(
-                GaussianWaterDeposit { volume_m3: spray_m3, ..source.deposit },
+                GaussianWaterDeposit {
+                    volume_m3: spray_m3,
+                    ..source.deposit
+                },
                 &source.receivers,
             ) {
                 Some(result) => {
@@ -394,12 +430,18 @@ impl WaterfallWetting {
             if x >= side - 1 || z >= side - 1 {
                 return None;
             }
-            let depth = field.get_cell(coord).map_or(0.0, WorldFieldCell32::water_depth_m);
+            let depth = field
+                .get_cell(coord)
+                .map_or(0.0, WorldFieldCell32::water_depth_m);
             // Authored optical response. Thin visible films need less depth than a puddle.
-            pixels[(z * side + x) as usize] = ((depth / 0.0075).clamp(0.0, 1.0).sqrt() * 255.0).round() as u8;
+            pixels[(z * side + x) as usize] =
+                ((depth / 0.0075).clamp(0.0, 1.0).sqrt() * 255.0).round() as u8;
         }
         Some(BankFilmTile {
-            origin_m: [min_x as f32 * self.cell_size_m, min_z as f32 * self.cell_size_m],
+            origin_m: [
+                min_x as f32 * self.cell_size_m,
+                min_z as f32 * self.cell_size_m,
+            ],
             inverse_extent_m: 1.0 / (self.cell_size_m * BANK_FILM_SIDE as f32),
             pixels,
         })
@@ -524,7 +566,11 @@ impl ImpactMist {
                     mist_radius_scale: 0.85,
                     sun_radiance: [1.12, 1.05, 0.94],
                     sky_ambient: [0.27, 0.34, 0.41],
-                    rainbow_intensity: if frame.rainbow_mist { RAINBOW_MIST_STRENGTH } else { LEGACY_BOW_STRENGTH },
+                    rainbow_intensity: if frame.rainbow_mist {
+                        RAINBOW_MIST_STRENGTH
+                    } else {
+                        LEGACY_BOW_STRENGTH
+                    },
                     glory_intensity: 0.16,
                     sun_shaft_intensity: 0.0,
                     ..Default::default()
@@ -634,17 +680,27 @@ mod tests {
         let archive_dir =
             super::super::super::find_oxide_mst_archive_dir().expect("mounted Oxide scene");
         let mut archive = OxideArchive::load_scene_from_dir(&archive_dir).unwrap();
-        let heightfield = archive.get_or_load_heightfield(MstMapId::MstProIsland).unwrap();
+        let heightfield = archive
+            .get_or_load_heightfield(MstMapId::MstProIsland)
+            .unwrap();
         let map = &archive.maps[MstMapId::MstProIsland.json_key()];
         let collider = OxideCollisionWorld::from_map(map, heightfield, &archive.fpm_cache);
         let mut field = WorldField::new(0.8);
         let waterfall = WaterfallWetting::new(&collider, &field);
-        let receivers: std::collections::BTreeSet<_> = waterfall.sources.iter()
+        let receivers: std::collections::BTreeSet<_> = waterfall
+            .sources
+            .iter()
             .flat_map(|source| source.receivers.iter().copied())
             .collect();
         let bank_coord = *receivers.first().expect("terrain bank receives spray");
-        let deck = FieldCellCoord { y: bank_coord.y + 6, ..bank_coord };
-        let under_bank = FieldCellCoord { y: bank_coord.y - 6, ..bank_coord };
+        let deck = FieldCellCoord {
+            y: bank_coord.y + 6,
+            ..bank_coord
+        };
+        let under_bank = FieldCellCoord {
+            y: bank_coord.y - 6,
+            ..bank_coord
+        };
         let sentinel = WorldFieldCell32::with_card(ResponseCardId::DryTimber, 15.0);
         field.set_cell(deck, sentinel);
         field.set_cell(under_bank, sentinel);
@@ -663,9 +719,12 @@ mod tests {
             total.deposited_m3 += a.deposited_m3;
             total.remaining_spray_m3 += a.remaining_spray_m3;
         }
-        let expected_sheet: f64 = fit_chutes(&collider).iter()
+        let expected_sheet: f64 = fit_chutes(&collider)
+            .iter()
             .map(|chute| f64::from(chute.pos_q[3]) * f64::from(chute.outward_meta[2]))
-            .sum::<f64>() * f64::from(DT_S) * TICKS as f64;
+            .sum::<f64>()
+            * f64::from(DT_S)
+            * TICKS as f64;
         assert!((total.sheet_m3 - expected_sheet).abs() < 1e-10);
         assert!((total.spray_m3 - BANK_SPRAY_FRACTION * expected_sheet).abs() < 1e-12);
         assert!(total.deposited_m3 > 0.01, "{total:?}");
@@ -673,22 +732,34 @@ mod tests {
         assert_eq!(field.get_cell(deck), Some(&sentinel));
         assert_eq!(field.get_cell(under_bank), Some(&sentinel));
         let digest = field.digest_fnv1a();
-        let film = waterfall.film_tile(&field).expect("bounded terrain projection");
+        let film = waterfall
+            .film_tile(&field)
+            .expect("bounded terrain projection");
         assert_eq!(Some(&film), waterfall.film_tile(&replay).as_ref());
         assert_eq!(field.digest_fnv1a(), digest);
         let footprint = film.pixels.iter().filter(|&&pixel| pixel > 0).count();
         assert!(footprint > 30 && footprint <= receivers.len());
-        assert!(film.pixels[..BANK_FILM_SIDE as usize].iter().all(|&pixel| pixel == 0));
+        assert!(
+            film.pixels[..BANK_FILM_SIDE as usize]
+                .iter()
+                .all(|&pixel| pixel == 0)
+        );
 
         let area_m2 = f64::from(field.cell_size_m).powi(2);
-        let actual_bank_m3: f64 = receivers.iter().map(|&coord| {
-            let depth = field.get_cell(coord).unwrap().water_depth_m();
-            assert!(depth >= 0.0 && depth <= MAX_BANK_FILM_M);
-            f64::from(depth) * area_m2
-        }).sum();
+        let actual_bank_m3: f64 = receivers
+            .iter()
+            .map(|&coord| {
+                let depth = field.get_cell(coord).unwrap().water_depth_m();
+                assert!(depth >= 0.0 && depth <= MAX_BANK_FILM_M);
+                f64::from(depth) * area_m2
+            })
+            .sum();
         assert!((actual_bank_m3 - total.deposited_m3).abs() < 1e-12);
         assert_eq!(field.populated_cell_count(), receivers.len() + 2);
-        eprintln!("Neptune inlet wetting: {} terrain cells, {footprint} visible film texels, {total:?}", receivers.len());
+        eprintln!(
+            "Neptune inlet wetting: {} terrain cells, {footprint} visible film texels, {total:?}",
+            receivers.len()
+        );
     }
 
     #[test]

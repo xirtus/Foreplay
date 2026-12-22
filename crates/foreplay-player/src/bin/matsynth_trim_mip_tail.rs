@@ -190,8 +190,7 @@ fn parse_args() -> Result<Command, String> {
 }
 
 fn take_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
-    args.next()
-        .ok_or_else(|| format!("{flag} needs a value"))
+    args.next().ok_or_else(|| format!("{flag} needs a value"))
 }
 
 fn downsample_scalar(
@@ -290,16 +289,8 @@ fn normals_from_height(
             } else {
                 ((y - 1).max(0), (y + 1).min(ih - 1))
             };
-            let dx = if wrap_u {
-                2.0
-            } else {
-                (xp - xm).max(1) as f32
-            };
-            let dy = if wrap_v {
-                2.0
-            } else {
-                (yp - ym).max(1) as f32
-            };
+            let dx = if wrap_u { 2.0 } else { (xp - xm).max(1) as f32 };
+            let dy = if wrap_v { 2.0 } else { (yp - ym).max(1) as f32 };
             let dhdx = (height_m[(y * iw + xp) as usize] - height_m[(y * iw + xm) as usize])
                 / (dx * spacing_m);
             let dhdy_up = (height_m[(ym * iw + x) as usize] - height_m[(yp * iw + x) as usize])
@@ -311,10 +302,11 @@ fn normals_from_height(
 }
 
 fn height_range(height: &[f32]) -> (f32, f32) {
-    height.iter().fold(
-        (f32::INFINITY, f32::NEG_INFINITY),
-        |(lo, hi), value| (lo.min(*value), hi.max(*value)),
-    )
+    height
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), value| {
+            (lo.min(*value), hi.max(*value))
+        })
 }
 
 fn write_level_png(level: &ChainLevel, path: &Path, which: &str) -> Result<(), Box<dyn Error>> {
@@ -403,13 +395,17 @@ fn build_region(
             ]);
             rough.push(roughness.get_pixel(x, y)[0] as f32 / 255.0);
             ao_samples.push(ao.get_pixel(x, y)[0] as f32 / 255.0);
-            height_m.push(
-                height_min_m + (height.get_pixel(x, y)[0] as f32 / 65535.0) * range_m,
-            );
+            height_m.push(height_min_m + (height.get_pixel(x, y)[0] as f32 / 65535.0) * range_m);
         }
     }
-    let normal_from_height =
-        normals_from_height(&height_m, width0, height0, 1.0 / px_per_m, region.wrap_u, region.wrap_v);
+    let normal_from_height = normals_from_height(
+        &height_m,
+        width0,
+        height0,
+        1.0 / px_per_m,
+        region.wrap_u,
+        region.wrap_v,
+    );
     let mut level = ChainLevel {
         width: width0,
         height: height0,
@@ -478,14 +474,8 @@ fn build_region(
             region.wrap_v,
         )?;
         let spacing_m = (1u64 << (level_index + 1)) as f32 / px_per_m;
-        let new_normal_from_height = normals_from_height(
-            &new_height,
-            nw,
-            nh,
-            spacing_m,
-            region.wrap_u,
-            region.wrap_v,
-        );
+        let new_normal_from_height =
+            normals_from_height(&new_height, nw, nh, spacing_m, region.wrap_u, region.wrap_v);
         let new_srgb = new_albedo
             .iter()
             .map(|p| {
@@ -595,10 +585,7 @@ fn verify_artifacts(
 
 fn generate(fixture: &Path, out: &Path, max_mip: u32) -> Result<(), Box<dyn Error>> {
     if max_mip > TRIM_MIP_TAIL_MAX_MIP_LEVEL {
-        return Err(format!(
-            "max_mip {max_mip} exceeds {TRIM_MIP_TAIL_MAX_MIP_LEVEL}"
-        )
-        .into());
+        return Err(format!("max_mip {max_mip} exceeds {TRIM_MIP_TAIL_MAX_MIP_LEVEL}").into());
     }
     let spec: TrimSheetSpec =
         serde_json::from_slice(&fs::read(fixture.join("trim_sheet_spec.json"))?)?;
@@ -726,7 +713,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             manifest,
             files_root,
             report,
-        } => validate(&fixture, &manifest, files_root.as_deref(), report.as_deref()),
+        } => validate(
+            &fixture,
+            &manifest,
+            files_root.as_deref(),
+            report.as_deref(),
+        ),
     }
 }
 

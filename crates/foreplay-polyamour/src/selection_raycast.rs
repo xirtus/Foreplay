@@ -11,11 +11,7 @@ use std::collections::BTreeSet;
 /// Canonicalizes an edge pair such that `[min(v0, v1), max(v0, v1)]`.
 #[inline]
 pub fn canonical_edge(v0: u32, v1: u32) -> [u32; 2] {
-    if v0 <= v1 {
-        [v0, v1]
-    } else {
-        [v1, v0]
-    }
+    if v0 <= v1 { [v0, v1] } else { [v1, v0] }
 }
 
 /// Selection mode for sub-object mesh editing (Blender keys `1`, `2`, `3`).
@@ -243,11 +239,7 @@ pub fn ray_triangle_intersect(ray: Ray3D, v0: Vec3, v1: Vec3, v2: Vec3) -> Optio
     }
 
     let t = f * edge2.dot(q);
-    if t > 1e-6 {
-        Some(t)
-    } else {
-        None
-    }
+    if t > 1e-6 { Some(t) } else { None }
 }
 
 /// Picks the closest edge within `max_world_radius` of `ray`.
@@ -489,10 +481,7 @@ pub fn box_select_ndc(
     };
 
     let in_box = |ndc: [f32; 2]| -> bool {
-        ndc[0] >= min_ndc[0]
-            && ndc[0] <= max_ndc[0]
-            && ndc[1] >= min_ndc[1]
-            && ndc[1] <= max_ndc[1]
+        ndc[0] >= min_ndc[0] && ndc[0] <= max_ndc[0] && ndc[1] >= min_ndc[1] && ndc[1] <= max_ndc[1]
     };
 
     match mode {
@@ -731,42 +720,47 @@ pub fn parse_polyops_v2(input: &str) -> Result<Vec<PolyOpStep>, PolyopsParseErro
         match cmd {
             "select_vertex" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let indices = parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("select_vertex indices parse error: {e}"),
-                })?;
+                let indices =
+                    parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("select_vertex indices parse error: {e}"),
+                    })?;
                 steps.push(PolyOpStep::SelectVertex { indices });
             }
             "select_edge" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let edges = parse_edge_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("select_edge edges parse error: {e}"),
-                })?;
+                let edges =
+                    parse_edge_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("select_edge edges parse error: {e}"),
+                    })?;
                 steps.push(PolyOpStep::SelectEdge { edges });
             }
             "select_face" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let indices = parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("select_face indices parse error: {e}"),
-                })?;
+                let indices =
+                    parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("select_face indices parse error: {e}"),
+                    })?;
                 steps.push(PolyOpStep::SelectFace { indices });
             }
             "select_loop" => {
                 let edge_str = parts.get(1).unwrap_or(&"");
-                let edge = parse_single_edge(edge_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("select_loop edge parse error: {e}"),
-                })?;
+                let edge =
+                    parse_single_edge(edge_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("select_loop edge parse error: {e}"),
+                    })?;
                 steps.push(PolyOpStep::SelectLoop { edge });
             }
             "extrude_faces" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let face_indices = parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("extrude_faces indices parse error: {e}"),
-                })?;
+                let face_indices =
+                    parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("extrude_faces indices parse error: {e}"),
+                    })?;
                 let mut dist = 1.0;
                 for part in &parts[2..] {
                     if let Some(val) = part.strip_prefix("dist=") {
@@ -780,10 +774,11 @@ pub fn parse_polyops_v2(input: &str) -> Result<Vec<PolyOpStep>, PolyopsParseErro
             }
             "inset_faces" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let face_indices = parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("inset_faces indices parse error: {e}"),
-                })?;
+                let face_indices =
+                    parse_u32_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("inset_faces indices parse error: {e}"),
+                    })?;
                 let mut thickness = 0.1;
                 let mut depth = 0.0;
                 for part in &parts[2..] {
@@ -801,10 +796,11 @@ pub fn parse_polyops_v2(input: &str) -> Result<Vec<PolyOpStep>, PolyopsParseErro
             }
             "bevel_edges" => {
                 let list_str = parts.get(1).unwrap_or(&"");
-                let edges = parse_edge_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("bevel_edges edges parse error: {e}"),
-                })?;
+                let edges =
+                    parse_edge_list(list_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("bevel_edges edges parse error: {e}"),
+                    })?;
                 let mut offset = 0.1;
                 let mut segments = 1;
                 for part in &parts[2..] {
@@ -866,10 +862,11 @@ pub fn parse_polyops_v2(input: &str) -> Result<Vec<PolyOpStep>, PolyopsParseErro
             }
             "tag_edge" => {
                 let edge_str = parts.get(1).unwrap_or(&"");
-                let edge = parse_single_edge(edge_str).map_err(|e| PolyopsParseError::InvalidCommand {
-                    line: line_idx + 1,
-                    msg: format!("tag_edge edge parse error: {e}"),
-                })?;
+                let edge =
+                    parse_single_edge(edge_str).map_err(|e| PolyopsParseError::InvalidCommand {
+                        line: line_idx + 1,
+                        msg: format!("tag_edge edge parse error: {e}"),
+                    })?;
                 let mut tag = "grind_edge".to_string();
                 for part in &parts[2..] {
                     if let Some(val) = part.strip_prefix("tag=") {
@@ -1024,7 +1021,10 @@ pub fn emit_polyops_v2(steps: &[PolyOpStep]) -> String {
                 ));
             }
             PolyOpStep::TagEdge { edge, tag } => {
-                out.push_str(&format!("tag_edge {}-{} tag=\"{}\"\n", edge[0], edge[1], tag));
+                out.push_str(&format!(
+                    "tag_edge {}-{} tag=\"{}\"\n",
+                    edge[0], edge[1], tag
+                ));
             }
             PolyOpStep::TagFace { face_index, tag } => {
                 out.push_str(&format!("tag_face {} tag=\"{}\"\n", face_index, tag));
@@ -1084,9 +1084,7 @@ pub fn replay_polyops_v2(
                 inset_faces(mesh, &indices, *thickness, *depth);
             }
             PolyOpStep::BevelEdges {
-                offset,
-                segments,
-                ..
+                offset, segments, ..
             } => {
                 bevel_edges(mesh, *offset, *segments);
             }

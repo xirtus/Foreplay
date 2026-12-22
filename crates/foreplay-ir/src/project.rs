@@ -115,13 +115,19 @@ impl InputMapIr {
             for b in bindings {
                 match b {
                     InputBinding::Key { keycode } => {
-                        out.push_str(&format!("  {{ type = \"Key\", keycode = \"{keycode}\" }},\n"));
+                        out.push_str(&format!(
+                            "  {{ type = \"Key\", keycode = \"{keycode}\" }},\n"
+                        ));
                     }
                     InputBinding::MouseButton { button } => {
-                        out.push_str(&format!("  {{ type = \"MouseButton\", button = {button} }},\n"));
+                        out.push_str(&format!(
+                            "  {{ type = \"MouseButton\", button = {button} }},\n"
+                        ));
                     }
                     InputBinding::JoyButton { button } => {
-                        out.push_str(&format!("  {{ type = \"JoyButton\", button = {button} }},\n"));
+                        out.push_str(&format!(
+                            "  {{ type = \"JoyButton\", button = {button} }},\n"
+                        ));
                     }
                     InputBinding::JoyAxis {
                         axis,
@@ -245,11 +251,17 @@ impl ProjectSettingsIr {
             .strip_prefix("res://")
             .map(Path::new)
             .filter(|path| {
-                path.extension().is_some_and(|extension| extension == "fscn")
-                    && path.components().all(|part| matches!(part, Component::Normal(_)))
+                path.extension()
+                    .is_some_and(|extension| extension == "fscn")
+                    && path
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
             })
             .ok_or("Project main_scene must name a res:// path to a .fscn scene")?;
-        Ok(project_file.parent().unwrap_or_else(|| Path::new(".")).join(scene))
+        Ok(project_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(scene))
     }
 
     pub fn default_project(name: impl Into<String>) -> Self {

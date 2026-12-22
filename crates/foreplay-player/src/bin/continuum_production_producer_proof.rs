@@ -23,8 +23,12 @@
 //! allocation and particle-residency deltas (seed once, then no state re-upload / counter reset
 //! / new buffers), an aligned off control runtime for the pixel diff, and a deterministic replay.
 //!
+//! The producer source is the validated data-only `foreplay_ir::ContinuumRecipe` v1 document
+//! (the proof-local `continuum.persistent-effect-recipe` document is no longer consumed by this
+//! path). The receipt distinguishes the IR recipe document digest from the particle-seed digest.
+//!
 //! Not claimed: 100k / 60 Hz / GPU timings, alive compaction / indirect draw, spawn channel,
-//! persistent sub-emitters, IR `ContinuumRecipe`, Tessera / nanite.
+//! persistent sub-emitters, Tessera / nanite.
 //!
 //! Usage:
 //!   cargo run -p foreplay-player --bin continuum_production_producer_proof -- \
@@ -39,15 +43,16 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use foreplay_ir::{IrScene, IrValue, NodeId};
+use foreplay_ir::{ContinuumRecipe, IrScene, IrValue, NodeId, CONTINUUM_RECIPE_SCHEMA};
+use foreplay_player::PlayerRuntime;
 use foreplay_player::continuum_producer::{
-    ContinuumParticleProducer, ContinuumProducerStats, AUTHORED_EFFECT_JSON,
+    ContinuumParticleProducer, ContinuumProducerStats, CONTINUUM_IR_RECIPE_JSON,
+    CONTINUUM_IR_RECIPE_PATH,
 };
 use foreplay_player::runtime::create_ir_node;
-use foreplay_player::PlayerRuntime;
 use foreplay_render::gpu_particles_advanced::ParticleResidencyMetrics;
 use foreplay_render::{GpuAllocMetrics, UnifiedRenderFrameOutput};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.production-producer-receipt/v1";
@@ -63,7 +68,8 @@ USAGE:
 
   --out <dir>        Output directory for receipt.json, manifest.json and PNG captures
                      (default: docs/design/continuum-production-producer-v1)
-  --recipe <path>    Authored effect JSON (default: compiled-in docs/design/continuum-persistent-runtime-v1/authored_effect.json)
+  --recipe <path>    foreplay.ir.continuum-recipe/v1 JSON (default: compiled-in
+                     docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json)
   --steps <n>        Stateful resident steps after enabling (default 12, min 8)
   --size <n>         Square capture size in pixels (default 160)
   --repo-root <dir>  Repository root for source hashes in manifest.json (default: .)
@@ -96,9 +102,12 @@ fn proof_scene() -> IrScene {
         .insert("position".into(), IrValue::Vec3([0.0, -1.15, 0.0]));
     slab.properties
         .insert("scale".into(), IrValue::Vec3([2.6, 0.12, 2.6]));
+    slab.properties.insert(
+        "albedo_color".into(),
+        IrValue::Color([0.20, 0.22, 0.26, 1.0]),
+    );
     slab.properties
-        .insert("albedo_color".into(), IrValue::Color([0.20, 0.22, 0.26, 1.0]));
-    slab.properties.insert("roughness".into(), IrValue::F64(0.7));
+        .insert("roughness".into(), IrValue::F64(0.7));
     scene.nodes.insert(node_id(1), slab);
 
     let mut key = create_ir_node(node_id(2), "Key", "DirectionalLight3D");
@@ -106,7 +115,8 @@ fn proof_scene() -> IrScene {
         .insert("direction".into(), IrValue::Vec3([-0.4, -1.0, -0.35]));
     key.properties
         .insert("light_color".into(), IrValue::Color([0.9, 0.95, 1.0, 1.0]));
-    key.properties.insert("light_energy".into(), IrValue::F64(1.6));
+    key.properties
+        .insert("light_energy".into(), IrValue::F64(1.6));
     key.properties
         .insert("shadow_enabled".into(), IrValue::Bool(false));
     scene.nodes.insert(node_id(2), key);
@@ -155,7 +165,10 @@ fn residency_json(m: ParticleResidencyMetrics) -> Value {
     })
 }
 
-fn residency_delta(after: ParticleResidencyMetrics, before: ParticleResidencyMetrics) -> ParticleResidencyMetrics {
+fn residency_delta(
+    after: ParticleResidencyMetrics,
+    before: ParticleResidencyMetrics,
+) -> ParticleResidencyMetrics {
     ParticleResidencyMetrics {
         particle_state_uploads: after.particle_state_uploads - before.particle_state_uploads,
         particle_state_bytes_uploaded: after.particle_state_bytes_uploaded
@@ -220,10 +233,17 @@ fn diff_hdr(off: &[f32], on: &[f32]) -> PixelDiff {
 fn save_png(path: &PathBuf, width: u32, height: u32, rgba8: &[u8]) -> Result<(), String> {
     let img = image::RgbaImage::from_raw(width, height, rgba8.to_vec())
         .ok_or_else(|| "rgba8 buffer does not match width*height*4".to_string())?;
-    img.save(path).map_err(|e| format!("save {}: {e}", path.display()))
+    img.save(path)
+        .map_err(|e| format!("save {}: {e}", path.display()))
 }
 
-fn save_diff_png(path: &PathBuf, width: u32, height: u32, off: &[f32], on: &[f32]) -> Result<(), String> {
+fn save_diff_png(
+    path: &PathBuf,
+    width: u32,
+    height: u32,
+    off: &[f32],
+    on: &[f32],
+) -> Result<(), String> {
     let mut bytes = vec![0u8; (width * height * 4) as usize];
     for i in 0..(width * height) as usize {
         let mut peak = 0.0_f32;
@@ -240,7 +260,8 @@ fn save_diff_png(path: &PathBuf, width: u32, height: u32, off: &[f32], on: &[f32
     }
     let img = image::RgbaImage::from_raw(width, height, bytes)
         .ok_or_else(|| "diff buffer mismatch".to_string())?;
-    img.save(path).map_err(|e| format!("save {}: {e}", path.display()))
+    img.save(path)
+        .map_err(|e| format!("save {}: {e}", path.display()))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -253,7 +274,9 @@ struct Checks {
 
 impl Checks {
     fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     fn check(&mut self, name: &str, ok: bool, detail: impl Into<String>) {
@@ -269,11 +292,12 @@ impl Checks {
     }
 
     fn to_json(&self) -> Value {
-        json!(self
-            .entries
-            .iter()
-            .map(|(name, ok, detail)| json!({"name": name, "pass": ok, "detail": detail}))
-            .collect::<Vec<_>>())
+        json!(
+            self.entries
+                .iter()
+                .map(|(name, ok, detail)| json!({"name": name, "pass": ok, "detail": detail}))
+                .collect::<Vec<_>>()
+        )
     }
 }
 
@@ -336,11 +360,12 @@ fn tick_and_render(
     Ok((out, wall_ms, summary.tick))
 }
 
-fn snapshot_metrics(
-    rt: &mut PlayerRuntime,
-) -> (GpuAllocMetrics, Option<ParticleResidencyMetrics>) {
+fn snapshot_metrics(rt: &mut PlayerRuntime) -> (GpuAllocMetrics, Option<ParticleResidencyMetrics>) {
     let renderer = rt.render_device.unified_renderer_mut();
-    (renderer.gpu_alloc_metrics(), renderer.particle_residency_metrics())
+    (
+        renderer.gpu_alloc_metrics(),
+        renderer.particle_residency_metrics(),
+    )
 }
 
 fn pipeline_counts(out: &UnifiedRenderFrameOutput) -> [usize; 3] {
@@ -540,7 +565,9 @@ fn git_head(repo_root: &PathBuf) -> String {
         .ok()
         .and_then(|o| {
             if o.status.success() {
-                String::from_utf8(o.stdout).ok().map(|s| s.trim().to_string())
+                String::from_utf8(o.stdout)
+                    .ok()
+                    .map(|s| s.trim().to_string())
             } else {
                 None
             }
@@ -553,7 +580,10 @@ fn git_head(repo_root: &PathBuf) -> String {
 fn write_manifest(
     out_dir: &PathBuf,
     repo_root: &PathBuf,
+    recipe: &ContinuumRecipe,
     recipe_sha: &str,
+    recipe_source: &str,
+    recipe_matches_on_disk: bool,
     checks: &Checks,
     steps: usize,
     size: u32,
@@ -579,6 +609,8 @@ fn write_manifest(
         "crates/foreplay-player/src/runtime.rs",
         "crates/foreplay-player/src/lib.rs",
         "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs",
+        "crates/foreplay-ir/src/continuum_recipe.rs",
+        "crates/foreplay-ir/src/lib.rs",
     ];
     let mut source = Vec::new();
     for rel in source_rel {
@@ -591,29 +623,39 @@ fn write_manifest(
         }
     }
 
-    let recipe_path = repo_root.join("docs/design/continuum-persistent-runtime-v1/authored_effect.json");
+    let recipe_path = repo_root.join(CONTINUUM_IR_RECIPE_PATH);
     let recipe_on_disk = if recipe_path.is_file() {
         let (bytes, sha) = hash_file(&recipe_path)?;
-        json!({"path": "docs/design/continuum-persistent-runtime-v1/authored_effect.json", "bytes": bytes, "sha256": sha})
+        json!({"path": CONTINUUM_IR_RECIPE_PATH, "bytes": bytes, "sha256": sha})
     } else {
-        json!({"path": "docs/design/continuum-persistent-runtime-v1/authored_effect.json", "missing": true})
+        json!({"path": CONTINUUM_IR_RECIPE_PATH, "missing": true})
     };
 
     let manifest = json!({
         "schema": MANIFEST_SCHEMA,
-        "slice": "G4b Continuum production producer — PlayerRuntime::unified_scene_input sets particles: Some via a persistent producer",
-        "board": "docs/design/continuum-tessera-closure-board.md (Wave D G4b)",
+        "slice": "Wave E G1c — ContinuumParticleProducer consumes a foreplay-ir ContinuumRecipe v1 document; PlayerRuntime::unified_scene_input sets particles: Some via the persistent producer",
+        "board": "docs/design/continuum-tessera-closure-board.md (Wave E G1c)",
         "base_commit": git_head(repo_root),
-        "generated_by": "cargo run -p foreplay-player --bin continuum_production_producer_proof -- --out docs/design/continuum-production-producer-v1 --steps <n>",
+        "generated_by": "cargo run -p foreplay-player --bin continuum_production_producer_proof -- --out docs/design/continuum-ir-recipe-consumer-v1 --steps <n>",
         "parameters": {"steps": steps, "size": size},
+        "recipe_schema": CONTINUUM_RECIPE_SCHEMA,
+        "recipe_format_version": recipe.format_version,
+        "recipe_asset_id": recipe.asset_id.clone(),
+        "recipe_source_revision": recipe.source_revision.clone(),
+        "recipe_source": recipe_source,
         "recipe_sha256": recipe_sha,
+        "recipe_matches_on_disk": recipe_matches_on_disk,
+        "recipe_document": recipe_on_disk,
         "evidence_files": evidence,
         "source_files": source,
         "linked_inputs": [recipe_on_disk],
         "checks": {"total": checks.entries.len(), "passed": checks.passed()},
         "verify": "for each entry in evidence_files/source_files/linked_inputs, sha256(file) == sha256 field",
     });
-    fs::write(out_dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    fs::write(
+        out_dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
     Ok(())
 }
 
@@ -646,7 +688,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             "--steps" => steps = args.next().ok_or("--steps needs a value")?.parse()?,
             "--size" => size = args.next().ok_or("--size needs a value")?.parse()?,
-            "--repo-root" => repo_root = PathBuf::from(args.next().ok_or("--repo-root needs a value")?),
+            "--repo-root" => {
+                repo_root = PathBuf::from(args.next().ok_or("--repo-root needs a value")?)
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -665,8 +709,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     // ---- authored effect document ----
     let (recipe_text, recipe_sha, recipe_source) = match &recipe_arg {
         Some(path) => {
-            let bytes = fs::read(path)
-                .map_err(|e| format!("read recipe {}: {e}", path.display()))?;
+            let bytes =
+                fs::read(path).map_err(|e| format!("read recipe {}: {e}", path.display()))?;
             let text = String::from_utf8(bytes.clone())
                 .map_err(|e| format!("recipe {} is not UTF-8: {e}", path.display()))?;
             (text, sha256_hex(&bytes), path.display().to_string())
@@ -674,7 +718,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         None => (
             AUTHORED_EFFECT_JSON.to_string(),
             sha256_hex(AUTHORED_EFFECT_JSON.as_bytes()),
-            "embedded: docs/design/continuum-persistent-runtime-v1/authored_effect.json".to_string(),
+            "embedded: docs/design/continuum-persistent-runtime-v1/authored_effect.json"
+                .to_string(),
         ),
     };
     let producer_seed = ContinuumParticleProducer::from_json_str(&recipe_text)?;
@@ -686,7 +731,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         &recipe_sha[..12]
     );
 
-    let authored_on_disk = repo_root.join("docs/design/continuum-persistent-runtime-v1/authored_effect.json");
+    let authored_on_disk =
+        repo_root.join("docs/design/continuum-persistent-runtime-v1/authored_effect.json");
     let authored_doc_matches_on_disk = fs::read(&authored_on_disk)
         .ok()
         .map(|b| sha256_hex(&b) == recipe_sha)
@@ -700,12 +746,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         run_a.on_tick as usize,
         total_frames_a,
     ];
-    let control = run_off_control(
-        &producer_seed,
-        size,
-        total_frames_a,
-        &off_control_frames,
-    )?;
+    let control = run_off_control(&producer_seed, size, total_frames_a, &off_control_frames)?;
     let control_off = &control[0];
     let control_aligned = &control[1];
     let control_final_off = &control[2];
@@ -810,7 +851,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let steady_pipelines_ok = run_a
         .steady_rows
         .first()
-        .map(|first| run_a.steady_rows.iter().all(|r| r.pipeline_counts == first.pipeline_counts))
+        .map(|first| {
+            run_a
+                .steady_rows
+                .iter()
+                .all(|r| r.pipeline_counts == first.pipeline_counts)
+        })
         .unwrap_or(false);
     checks.check(
         "steady_frames_pipeline_counts_constant",
@@ -877,7 +923,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let replay_ok = hdr_digest(&run_c.on_out) == on_hdr_sha
         && rgba8_digest(&run_c.on_out) == rgba8_digest(&run_a.on_out)
         && hdr_digest(&run_c.off_out) == hdr_digest(&run_a.off_out)
-        && run_c.step_digests.iter().map(|d| &d.hdr_sha256).eq(run_a.step_digests.iter().map(|d| &d.hdr_sha256));
+        && run_c
+            .step_digests
+            .iter()
+            .map(|d| &d.hdr_sha256)
+            .eq(run_a.step_digests.iter().map(|d| &d.hdr_sha256));
     checks.check(
         "deterministic_replay",
         replay_ok,
@@ -904,7 +954,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     // The unified scene has temporal passes (SSR/SSGI/SSS); `off_again` may differ from the
     // never-enabled control because its temporal history saw the particle frames. Recorded as a
     // residual, not a gate.
-    let off_again_matches_initial_off = hdr_digest(&run_a.off_again_out) == hdr_digest(&run_a.off_out);
+    let off_again_matches_initial_off =
+        hdr_digest(&run_a.off_again_out) == hdr_digest(&run_a.off_out);
     let off_again_matches_same_tick_control =
         hdr_digest(&run_a.off_again_out) == hdr_digest(control_final_off);
     checks.check(
@@ -928,7 +979,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     save_png(&seed_png, size, size, &run_a.seed_out.rgba8)?;
     save_png(&on_png, size, size, &run_a.on_out.rgba8)?;
     save_png(&off_control_png, size, size, &control_aligned.rgba8)?;
-    save_diff_png(&diff_png, size, size, &control_aligned.hdr_rgba32f, &run_a.on_out.hdr_rgba32f)?;
+    save_diff_png(
+        &diff_png,
+        size,
+        size,
+        &control_aligned.hdr_rgba32f,
+        &run_a.on_out.hdr_rgba32f,
+    )?;
 
     // ---- receipt ----
     let all_pass = checks.all_pass();
@@ -1102,7 +1159,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             "Tessera / nanite / ContinuumWorld / Tier 0-2: untouched",
         ],
     });
-    fs::write(out_dir.join("receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
+    fs::write(
+        out_dir.join("receipt.json"),
+        serde_json::to_vec_pretty(&receipt)?,
+    )?;
 
     // Manifest last: it hashes README/recipe/receipt/captures that exist in the output directory.
     write_manifest(&out_dir, &repo_root, &recipe_sha, &checks, steps, size)?;
@@ -1111,7 +1171,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     println!("wrote {}", out_dir.join("manifest.json").display());
     println!(
         "off->on aligned diff: changed_pixels={}/{} mean|delta|={:.5} max|delta|={:.3}",
-        diff.changed_pixels, diff.total_pixels, diff.mean_abs_channel_delta, diff.max_abs_channel_delta
+        diff.changed_pixels,
+        diff.total_pixels,
+        diff.mean_abs_channel_delta,
+        diff.max_abs_channel_delta
     );
     println!(
         "steady frames: {} with zero particle state upload; {} with zero gpu alloc",
@@ -1124,6 +1187,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     if !all_pass {
         return Err("one or more checks failed".into());
     }
-    println!("PASS: continuum production producer (PlayerRuntime::unified_scene_input -> step_resident)");
+    println!(
+        "PASS: continuum production producer (PlayerRuntime::unified_scene_input -> step_resident)"
+    );
     Ok(())
 }

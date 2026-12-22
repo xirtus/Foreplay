@@ -61,7 +61,9 @@ pub enum ArborPackError {
     CrcMismatch { expected: u32, actual: u32 },
     #[error("FPAB01 SHA-256 verification failed: expected {expected}, got {actual}")]
     Sha256Mismatch { expected: String, actual: String },
-    #[error("Track F Fernbank material ID {0} violates disjoint ID floor (>= {FERNBANK_ARBOR_MATERIAL_ID_MIN})")]
+    #[error(
+        "Track F Fernbank material ID {0} violates disjoint ID floor (>= {FERNBANK_ARBOR_MATERIAL_ID_MIN})"
+    )]
     InvalidFernbankMaterialId(u32),
     #[error("LightFieldKan2KiB weight payload {0} bytes exceeds 2048-byte budget")]
     KanBudgetExceeded(usize),
@@ -186,7 +188,10 @@ impl SoftwareOmmBitmaskBlob {
                 let mut any_trans = false;
                 let mut any_mid = false;
 
-                if tex_width > 0 && tex_height > 0 && rgba8.len() >= (tex_width * tex_height * 4) as usize {
+                if tex_width > 0
+                    && tex_height > 0
+                    && rgba8.len() >= (tex_width * tex_height * 4) as usize
+                {
                     let x0 = (cx * tex_width) / g;
                     let x1 = (((cx + 1) * tex_width) / g).max(x0 + 1).min(tex_width);
                     let y0 = (cy * tex_height) / g;
@@ -240,7 +245,8 @@ impl SoftwareOmmBitmaskBlob {
         let cell_idx = (y * self.grid_res + x) as usize;
         if self.bits_per_cell == 1 {
             let byte_idx = cell_idx / 8;
-            let bit = (self.bitmask_bytes.get(byte_idx).copied().unwrap_or(0) >> (cell_idx % 8)) & 1;
+            let bit =
+                (self.bitmask_bytes.get(byte_idx).copied().unwrap_or(0) >> (cell_idx % 8)) & 1;
             if bit == 1 {
                 SoftwareOmmState::Opaque
             } else {
@@ -278,7 +284,9 @@ impl ArborCookedPack {
     /// `LightFieldKan2KiB` byte budget, and SHA-256 integrity format.
     pub fn verify(&self) -> Result<(), ArborPackError> {
         if self.species_id.trim().is_empty() {
-            return Err(ArborPackError::InvalidData("species_id must not be empty".into()));
+            return Err(ArborPackError::InvalidData(
+                "species_id must not be empty".into(),
+            ));
         }
         if self.material_id < FERNBANK_ARBOR_MATERIAL_ID_MIN {
             return Err(ArborPackError::InvalidFernbankMaterialId(self.material_id));
@@ -605,10 +613,12 @@ impl ResourceFormatLoader for ArborPackFormatLoader {
             if decoded.payload_sha256.is_empty() {
                 decoded.payload_sha256 = expected_sha;
             }
-            decoded.verify().map_err(|e| ResourceLoadError::DecodeError {
-                path: canonical_path.to_owned(),
-                message: e.to_string(),
-            })?;
+            decoded
+                .verify()
+                .map_err(|e| ResourceLoadError::DecodeError {
+                    path: canonical_path.to_owned(),
+                    message: e.to_string(),
+                })?;
             decoded
         };
 
@@ -777,15 +787,8 @@ mod tests {
                 rgba[idx + 3] = if x < 4 && y < 4 { 255 } else { 0 };
             }
         }
-        let omm = SoftwareOmmBitmaskBlob::from_rgba8_alpha_mask(
-            material_id,
-            &rgba,
-            8,
-            8,
-            4,
-            0.5,
-        )
-        .expect("build OMM blob");
+        let omm = SoftwareOmmBitmaskBlob::from_rgba8_alpha_mask(material_id, &rgba, 8, 8, 4, 0.5)
+            .expect("build OMM blob");
 
         ArborCookedPack {
             species_id: "fernbank_coastal_oak".into(),
@@ -873,8 +876,10 @@ mod tests {
         let b1 = p1.to_bytes().expect("fpab 1");
         let b2 = p2.to_bytes().expect("fpab 2");
 
-        mem.insert("res://foliage/oak.fpab", b1).expect("insert oak");
-        mem.insert("res://foliage/pine.fpab", b2).expect("insert pine");
+        mem.insert("res://foliage/oak.fpab", b1)
+            .expect("insert oak");
+        mem.insert("res://foliage/pine.fpab", b2)
+            .expect("insert pine");
 
         let tight_budget = p1.resident_bytes() + 64;
         let loader = ResourceLoader::with_config(

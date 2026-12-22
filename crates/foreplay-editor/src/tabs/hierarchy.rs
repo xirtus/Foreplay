@@ -4,21 +4,32 @@
 //! Godot 4 category color badges (Coral 3D, Sky-blue 2D, Emerald UI, Violet Anim, Amber Audio, White Core),
 //! search filtering, node creation dialog launcher, inline renaming, reparenting, and deletion.
 
-use std::collections::BTreeMap;
-use egui::{Color32, RichText, ScrollArea, Ui};
-use foreplay_ir::{EditorCommand, IrNode, NodeId};
 use crate::ForeplayEditorApp;
 use crate::modals::ActiveModal;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
+use egui::{Color32, RichText, ScrollArea, Ui};
+use foreplay_ir::{EditorCommand, IrNode, NodeId};
+use std::collections::BTreeMap;
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Scene Nodes").strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new("Scene Nodes")
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         let count = app.session.tree.active_scene.nodes.len();
         ui.colored_label(COLOR_TEXT_MUTED, format!("({count})"));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(RichText::new("➕ Add Child...").strong().color(COLOR_SUCCESS_GREEN)).clicked() {
+            if ui
+                .button(
+                    RichText::new("➕ Add Child...")
+                        .strong()
+                        .color(COLOR_SUCCESS_GREEN),
+                )
+                .clicked()
+            {
                 app.active_modal = Some(ActiveModal::CreateNodeDialog);
             }
         });
@@ -39,14 +50,25 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     // Selected node actions (Rename, Reparent, Delete)
     if let Some(selected_id) = app.selected_node
-        && let Some(target_node) = app.session.tree.active_scene.nodes.get(&selected_id).cloned()
+        && let Some(target_node) = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&selected_id)
+            .cloned()
     {
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Selected: '{}'", target_node.name)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("🗑 Delete").color(COLOR_ERROR_RED)).clicked() {
-                        let cmd = EditorCommand::RemoveNode { node: target_node.clone() };
+                    if ui
+                        .button(RichText::new("🗑 Delete").color(COLOR_ERROR_RED))
+                        .clicked()
+                    {
+                        let cmd = EditorCommand::RemoveNode {
+                            node: target_node.clone(),
+                        };
                         app.execute_command(cmd);
                         app.selected_node = None;
                     }
@@ -58,7 +80,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 ui.label("Rename:");
                 let mut temp_name = target_node.name.clone();
                 let resp = ui.text_edit_singleline(&mut temp_name);
-                if (resp.lost_focus() || ui.button("Apply").clicked()) && temp_name != target_node.name && !temp_name.trim().is_empty() {
+                if (resp.lost_focus() || ui.button("Apply").clicked())
+                    && temp_name != target_node.name
+                    && !temp_name.trim().is_empty()
+                {
                     let cmd = EditorCommand::RenameNode {
                         node_id: selected_id,
                         old_name: target_node.name.clone(),
@@ -142,9 +167,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         // Find root nodes (parent is None or parent not in map)
         let root_nodes: Vec<NodeId> = nodes
             .iter()
-            .filter(|(_, n)| {
-                n.parent.is_none() || !nodes.contains_key(&n.parent.unwrap())
-            })
+            .filter(|(_, n)| n.parent.is_none() || !nodes.contains_key(&n.parent.unwrap()))
             .map(|(id, _)| *id)
             .collect();
 

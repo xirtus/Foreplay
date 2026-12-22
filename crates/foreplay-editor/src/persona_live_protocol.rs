@@ -1,12 +1,12 @@
 //! OSC input and a stdio MCP adapter for the running sandbox.
 
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, Read, Write},
     time::{Duration, Instant},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 pub const OSC_PORT: u16 = 17_470;
 pub const COMMAND_PORT: u16 = 17_471;
@@ -18,35 +18,71 @@ pub(crate) type Reply = Result<Value, String>;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Command {
     ListLibrary,
-    PreparePerson { character_id: String },
-    AddPerson { character_id: String, scene: usize },
+    PreparePerson {
+        character_id: String,
+    },
+    AddPerson {
+        character_id: String,
+        scene: usize,
+    },
     Inspect,
     CheckCharacterFiles,
-    ExportScene { target: String, revision: u64, path: String },
-    OpenScene { path: String },
-    OpenControlTake { target: String, revision: u64, path: String },
-    SeekControlTake { target: String, revision: u64, frame: i32 },
-    RecordControlTakeFrame { target: String, revision: u64 },
+    ExportScene {
+        target: String,
+        revision: u64,
+        path: String,
+    },
+    OpenScene {
+        path: String,
+    },
+    OpenControlTake {
+        target: String,
+        revision: u64,
+        path: String,
+    },
+    SeekControlTake {
+        target: String,
+        revision: u64,
+        frame: i32,
+    },
+    RecordControlTakeFrame {
+        target: String,
+        revision: u64,
+    },
     Set {
         target: String,
         revision: u64,
         #[serde(deserialize_with = "read_controls")]
         controls: Controls,
     },
-    Commit { target: String, revision: u64 },
-    UndoCommit { target: String, revision: u64 },
-    Reset { target: String, revision: u64 },
+    Commit {
+        target: String,
+        revision: u64,
+    },
+    UndoCommit {
+        target: String,
+        revision: u64,
+    },
+    Reset {
+        target: String,
+        revision: u64,
+    },
 }
 
 fn read_controls<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Controls, D::Error> {
     // JSON numbers survive Serde's enum field buffering under arbitrary_precision.
     let values = BTreeMap::<String, serde_json::Number>::deserialize(decoder)?;
-    values.into_iter().map(|(key, number)| {
-        let value = number.as_f64().map(|value| value as f32)
-            .filter(|value| value.is_finite())
-            .ok_or_else(|| serde::de::Error::custom(format!("{key} needs a finite number")))?;
-        Ok((key, value))
-    }).collect()
+    values
+        .into_iter()
+        .map(|(key, number)| {
+            let value = number
+                .as_f64()
+                .map(|value| value as f32)
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| serde::de::Error::custom(format!("{key} needs a finite number")))?;
+            Ok((key, value))
+        })
+        .collect()
 }
 
 pub(crate) fn osc_packet(packet: &[u8]) -> Vec<(&str, f32)> {
@@ -144,22 +180,33 @@ fn tools() -> Value {
 fn exchange(port: u16, command: &Command) -> Reply {
     let data = serde_json::to_vec(command).map_err(|e| e.to_string())?;
     let reply = match command {
-        Command::CheckCharacterFiles | Command::ExportScene { .. } | Command::OpenScene { .. }
-        | Command::OpenControlTake { .. } | Command::RecordControlTakeFrame { .. } => {
+        Command::CheckCharacterFiles
+        | Command::ExportScene { .. }
+        | Command::OpenScene { .. }
+        | Command::OpenControlTake { .. }
+        | Command::RecordControlTakeFrame { .. } => {
             foreplay_platform::local_control::request_local_control_with_reply_timeout(
-                port, &data, FILE_REPLY_TIMEOUT + Duration::from_secs(2),
+                port,
+                &data,
+                FILE_REPLY_TIMEOUT + Duration::from_secs(2),
             )
         }
         _ => foreplay_platform::local_control::request_local_control(port, &data),
     }
-        .map_err(|error| format!("Open Foreplay Sandbox and enable live controls on TCP {port}: {error}"))?;
+    .map_err(|error| {
+        format!("Open Foreplay Sandbox and enable live controls on TCP {port}: {error}")
+    })?;
     serde_json::from_slice(&reply).map_err(|e| e.to_string())?
 }
 
 fn add_person(port: u16, character_id: String) -> Reply {
-    let prepare = Command::PreparePerson { character_id: character_id.clone() };
+    let prepare = Command::PreparePerson {
+        character_id: character_id.clone(),
+    };
     let mut state = exchange(port, &prepare)?;
-    let scene = state["scene"].as_u64().and_then(|index| usize::try_from(index).ok())
+    let scene = state["scene"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
         .ok_or("The sandbox did not identify the active scene.")?;
     let limit = Instant::now() + Duration::from_secs(45);
     while state["ready"] != true {
@@ -172,7 +219,13 @@ fn add_person(port: u16, character_id: String) -> Reply {
             return Err("The active scene changed while loading the character.".into());
         }
     }
-    exchange(port, &Command::AddPerson { character_id, scene })
+    exchange(
+        port,
+        &Command::AddPerson {
+            character_id,
+            scene,
+        },
+    )
 }
 
 fn call(port: u16, params: &Value) -> Reply {
@@ -192,8 +245,13 @@ fn call(port: u16, params: &Value) -> Reply {
         Some("persona_reset_preview") => "reset",
         _ => return Err("Unknown Persona tool".into()),
     };
-    let mut arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let properties = arguments.as_object_mut().ok_or("Tool arguments must be an object")?;
+    let mut arguments = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let properties = arguments
+        .as_object_mut()
+        .ok_or("Tool arguments must be an object")?;
     properties.insert("action".into(), json!(action));
     let command: Command = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
     match command {
@@ -213,17 +271,27 @@ fn handle(port: u16, request: Value) -> Option<Value> {
         Some("initialize") => {
             let proposed = request["params"]["protocolVersion"].as_str();
             let versions = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
-            let version = proposed.filter(|version| versions.contains(version)).unwrap_or(versions[3]);
-            send(json!({"protocolVersion":version, "capabilities":{"tools":{"listChanged":false}},
-                "serverInfo":{"name":"foreplay-persona-live","version":env!("CARGO_PKG_VERSION")}}))
+            let version = proposed
+                .filter(|version| versions.contains(version))
+                .unwrap_or(versions[3]);
+            send(
+                json!({"protocolVersion":version, "capabilities":{"tools":{"listChanged":false}},
+                "serverInfo":{"name":"foreplay-persona-live","version":env!("CARGO_PKG_VERSION")}}),
+            )
         }
         Some("ping") => send(json!({})),
         Some("tools/list") => send(tools()),
         Some("tools/call") => match call(port, &request["params"]) {
-            Ok(data) => send(json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data})),
-            Err(message) => send(json!({"isError":true,"content":[{"type":"text","text":message}]})),
+            Ok(data) => send(
+                json!({"content":[{"type":"text","text":data.to_string()}],"structuredContent":data}),
+            ),
+            Err(message) => {
+                send(json!({"isError":true,"content":[{"type":"text","text":message}]}))
+            }
         },
-        Some(_) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+        Some(_) => {
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
+        }
         None => invalid(),
     })
 }
@@ -238,11 +306,16 @@ pub fn serve_mcp(port: u16) -> io::Result<()> {
             break;
         }
         if line.len() > 65_536 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "MCP line exceeds 64 KiB"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "MCP line exceeds 64 KiB",
+            ));
         }
         let response = match serde_json::from_slice(&line) {
             Ok(request) => handle(port, request),
-            Err(_) => Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})),
+            Err(_) => Some(
+                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+            ),
         };
         if let Some(response) = response {
             writeln!(output, "{response}")?;
@@ -272,7 +345,7 @@ pub(crate) mod tests {
         bundle.extend_from_slice(&(single.len() as u32).to_be_bytes());
         bundle.extend_from_slice(&single);
         assert_eq!(osc_packet(&bundle), osc_packet(&single));
-        assert!(osc_packet(&bundle[..bundle.len()-1]).is_empty());
+        assert!(osc_packet(&bundle[..bundle.len() - 1]).is_empty());
         assert!(osc_packet(&packet("/persona/active/body/waist", f32::INFINITY)).is_empty());
     }
 }

@@ -13,8 +13,8 @@ use neptune::water::{GpuOceanUniforms, GpuWaterOpticsUniforms, JerlovWaterOptics
 mod waterfall;
 
 pub(super) use waterfall::{
-    BANK_FILM_SIDE, BankFilmTile, FALL_CAPTURE, FALL_LOOKOUT, FALL_POOL, FALL_YAW, FallFrame, FallShadow,
-    WaterfallWetting, near_waterfall, sandbox_cascade_support,
+    BANK_FILM_SIDE, BankFilmTile, FALL_CAPTURE, FALL_LOOKOUT, FALL_POOL, FALL_YAW, FallFrame,
+    FallShadow, WaterfallWetting, near_waterfall, sandbox_cascade_support,
 };
 
 const ISLAND_BASIN: [f32; 4] = [2.0, -2.0, 340.0, 340.0];
@@ -29,7 +29,8 @@ impl SampleFluidSurface for InletSurface {
         let xz = Vec2::new(x, z);
         let flow = waterfall::pool_flow(xz);
         FluidSurfaceSample {
-            height: self.0 + (waterfall::apron_level(self.0) - self.0) * waterfall::apron_weight(xz),
+            height: self.0
+                + (waterfall::apron_level(self.0) - self.0) * waterfall::apron_weight(xz),
             flow_velocity: flow.to_array(),
             foam_density: (flow.length() * 0.6).clamp(0.0, 1.0),
             domain: FluidDomain::LocalFluxPool,
@@ -53,7 +54,13 @@ pub(super) fn locomotion_water(
         .heightfield
         .sample_height(position.x, position.z)
         .unwrap_or(collider.water_level_y - 6.0);
-    sample_water_over_bed(&InletSurface(collider.water_level_y), position.x, position.z, 0.0, bed)
+    sample_water_over_bed(
+        &InletSurface(collider.water_level_y),
+        position.x,
+        position.z,
+        0.0,
+        bed,
+    )
 }
 
 /// Look for deep water on resolved terrain samples within the playable basin.

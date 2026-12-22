@@ -26,6 +26,7 @@ def replace(j, bin_, mesh_index, floats_path):
 
 def main(src, out):
     data = Path(src).read_bytes(); j, bin_ = shape(data)
+    replace(j, bin_, 0, str(Path(out).parent / 'shape2_head_f32.bin'))
     replace(j, bin_, 1, str(Path(out).parent / 'shape2_body_f32.bin'))
     replace(j, bin_, 2, str(Path(out).parent / ('shape2_baseline_top_f32.bin' if 'baseline' in out else 'shape2_g1_top_f32.bin')))
     content = json.dumps(j, separators=(',', ':'), ensure_ascii=False).encode(); content += b' ' * (-len(content) % 4)

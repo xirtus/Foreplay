@@ -454,11 +454,7 @@ mod tests {
             assert!(terrain_height(x as f32, 120.0) < 1.0);
         }
         let meadow = meadow_grass();
-        assert!(
-            (2000..=5000).contains(&meadow.len()),
-            "{}",
-            meadow.len()
-        );
+        assert!((2000..=5000).contains(&meadow.len()), "{}", meadow.len());
         for tuft in &meadow {
             let p = Vec3::from_array(tuft.root_pos) - SURF_COVE_POS;
             assert!(p.z > 5.5);

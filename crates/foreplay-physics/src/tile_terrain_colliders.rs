@@ -23,11 +23,11 @@
 //!    continuous boundary seam normals, and `NavGeometryInput`-compatible CCW upward-facing
 //!    surface triangle extraction.
 
-use std::collections::{BTreeMap, BTreeSet};
 use bevy_math::{Quat, Vec3};
 use foreplay_ir::NodeId;
 use rapier2d::prelude as r2d;
 use rapier3d::prelude as r3d;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::rapier_backend::{
     BodyType, RapierSpace2D, RapierSpace3D, RigidBodyConfig2D, RigidBodyConfig3D, ShapeConfig2D,
@@ -110,15 +110,27 @@ struct StackOrVec<T: Copy, const N: usize> {
 impl<T: Copy, const N: usize> StackOrVec<T, N> {
     #[inline]
     fn new() -> Self {
-        Self { inline: [None; N], len: 0, overflow: Vec::new() }
+        Self {
+            inline: [None; N],
+            len: 0,
+            overflow: Vec::new(),
+        }
     }
 
     #[inline]
     fn with_filled(count: usize, value: T) -> Self {
         if count <= N {
-            Self { inline: [Some(value); N], len: count, overflow: Vec::new() }
+            Self {
+                inline: [Some(value); N],
+                len: count,
+                overflow: Vec::new(),
+            }
         } else {
-            Self { inline: [Some(value); N], len: N, overflow: vec![value; count - N] }
+            Self {
+                inline: [Some(value); N],
+                len: N,
+                overflow: vec![value; count - N],
+            }
         }
     }
 
@@ -149,7 +161,9 @@ impl<T: Copy, const N: usize> StackOrVec<T, N> {
     #[inline]
     fn get_mut(&mut self, idx: usize) -> &mut T {
         if idx < self.len {
-            self.inline[idx].as_mut().expect("in-bounds StackOrVec slot must be initialized")
+            self.inline[idx]
+                .as_mut()
+                .expect("in-bounds StackOrVec slot must be initialized")
         } else {
             &mut self.overflow[idx - N]
         }
@@ -481,8 +495,16 @@ impl VehicleBody3D {
             .collect();
 
         let anti_roll_bars = vec![
-            AntiRollBar3D { left_wheel: 0, right_wheel: 1, stiffness: 8_500.0 },
-            AntiRollBar3D { left_wheel: 2, right_wheel: 3, stiffness: 7_500.0 },
+            AntiRollBar3D {
+                left_wheel: 0,
+                right_wheel: 1,
+                stiffness: 8_500.0,
+            },
+            AntiRollBar3D {
+                left_wheel: 2,
+                right_wheel: 3,
+                stiffness: 7_500.0,
+            },
         ];
 
         Self::new(
@@ -583,7 +605,12 @@ impl VehicleBody3D {
     /// Evaluate suspension probes, Ackermann steering, anti-roll bars, and Pacejka tire forces,
     /// applying resulting impulses directly to the dynamic chassis rigid body in `space`
     /// without advancing `space.step(...)`.
-    pub fn apply_forces(&mut self, dt_seconds: f32, input: VehicleInput3D, space: &mut RapierSpace3D) {
+    pub fn apply_forces(
+        &mut self,
+        dt_seconds: f32,
+        input: VehicleInput3D,
+        space: &mut RapierSpace3D,
+    ) {
         if !dt_seconds.is_finite() || dt_seconds <= 1e-6 || self.wheels.is_empty() {
             return;
         }
@@ -649,7 +676,12 @@ impl VehicleBody3D {
 
         let ray_probe = |hardpoint: Vec3, max_len: f32| {
             direct
-                .intersect_ray(hardpoint, hardpoint + chassis_down * max_len, self.collision_mask, &exclude)
+                .intersect_ray(
+                    hardpoint,
+                    hardpoint + chassis_down * max_len,
+                    self.collision_mask,
+                    &exclude,
+                )
                 .map(|h| (h.point, h.normal.normalize_or_zero(), h.distance, h.body_id))
         };
 
@@ -680,7 +712,9 @@ impl VehicleBody3D {
                     // Start sphere center `r` above hardpoint so sphere bottom starts at hardpoint.
                     let start = hardpoint_world + chassis_up * r;
                     let end = start + chassis_down * max_probe_len;
-                    if let Some(h) = direct.cast_shape_ref(&ball, start, end, self.collision_mask, &exclude) {
+                    if let Some(h) =
+                        direct.cast_shape_ref(&ball, start, end, self.collision_mask, &exclude)
+                    {
                         let normal = h.normal.normalize_or_zero();
                         let contact_pt = if normal.length_squared() > 0.5 {
                             start + chassis_down * h.distance - normal * r
@@ -698,9 +732,16 @@ impl VehicleBody3D {
             wheel.state.steer_angle_rad = steer_rad;
 
             if let Some((contact_point, raw_normal, hit_dist, contact_body)) = hit_opt {
-                let contact_normal = if raw_normal.dot(chassis_up) < 0.0 { -raw_normal } else { raw_normal };
+                let contact_normal = if raw_normal.dot(chassis_up) < 0.0 {
+                    -raw_normal
+                } else {
+                    raw_normal
+                };
                 if contact_normal.length_squared() > 0.5 && contact_normal.dot(chassis_up) > 0.1 {
-                    let max_travel = cfg.suspension_max_travel.min(cfg.suspension_rest_length).max(0.02);
+                    let max_travel = cfg
+                        .suspension_max_travel
+                        .min(cfg.suspension_rest_length)
+                        .max(0.02);
                     let compression = (max_probe_len - hit_dist).clamp(0.0, max_travel);
 
                     let wv = rb.velocity_at_point(r3d::Vector::new(
@@ -744,7 +785,8 @@ impl VehicleBody3D {
                 }
             }
 
-            wheel.state.world_hub_position = hardpoint_world + chassis_down * cfg.suspension_rest_length;
+            wheel.state.world_hub_position =
+                hardpoint_world + chassis_down * cfg.suspension_rest_length;
             samples.push(ProbeSample {
                 hardpoint_world,
                 contact_normal: Vec3::Y,
@@ -820,7 +862,8 @@ impl VehicleBody3D {
                     if cfg.is_driven {
                         wheel.state.spin_rad_s += throttle * 35.0 * dt_seconds;
                     }
-                    wheel.state.spin_rad_s *= (1.0 - (2.5 + brake * 18.0) * dt_seconds).clamp(0.0, 1.0);
+                    wheel.state.spin_rad_s *=
+                        (1.0 - (2.5 + brake * 18.0) * dt_seconds).clamp(0.0, 1.0);
                 }
                 wheel.state.rotation_angle_rad = (wheel.state.rotation_angle_rad
                     + wheel.state.spin_rad_s * dt_seconds)
@@ -840,8 +883,13 @@ impl VehicleBody3D {
             }
 
             // Suspension normal impulse applied along contact normal projected with chassis_up.
-            let susp_dir = (s.contact_normal * s.contact_normal.dot(chassis_up)).normalize_or_zero();
-            let susp_dir = if susp_dir.length_squared() > 0.5 { susp_dir } else { chassis_up };
+            let susp_dir =
+                (s.contact_normal * s.contact_normal.dot(chassis_up)).normalize_or_zero();
+            let susp_dir = if susp_dir.length_squared() > 0.5 {
+                susp_dir
+            } else {
+                chassis_up
+            };
             let susp_impulse = susp_dir * (normal_force * dt_seconds);
             chassis_impulses.push((susp_impulse, s.hardpoint_world));
 
@@ -877,7 +925,11 @@ impl VehicleBody3D {
                 0.0
             };
             let brake_f = brake * cfg.max_brake_force;
-            let hb_f = if cfg.is_handbrake { handbrake * cfg.max_handbrake_force } else { 0.0 };
+            let hb_f = if cfg.is_handbrake {
+                handbrake * cfg.max_handbrake_force
+            } else {
+                0.0
+            };
             let roll_f = p.rolling_resistance * normal_force;
 
             let max_stop_force = (v_long.abs() * eff_wheel_mass * inv_dt) * 0.9;
@@ -890,7 +942,8 @@ impl VehicleBody3D {
                 let linear_slope = (p.b * p.c * p.longitudinal_stiffness).max(1.0);
                 let u_drive = drive_f / f_long_max;
                 let excess = (u_drive.abs() - 0.8).max(0.0);
-                let drive_slip = (u_drive / linear_slope + u_drive.signum() * excess * excess * 0.25)
+                let drive_slip = (u_drive / linear_slope
+                    + u_drive.signum() * excess * excess * 0.25)
                     .clamp(-1.5, 1.5);
                 let f_drive = normal_force * p.eval(drive_slip * p.longitudinal_stiffness);
 
@@ -906,7 +959,8 @@ impl VehicleBody3D {
 
                 let net_long = (f_drive + f_resist).clamp(-f_long_max, f_long_max);
                 let net_slip = if brake_f > drive_f.abs() && v_long.abs() > 0.2 {
-                    (-v_long.signum() * (brake_f / f_long_max).clamp(0.0, 1.0) * 0.25).clamp(-1.0, 1.0)
+                    (-v_long.signum() * (brake_f / f_long_max).clamp(0.0, 1.0) * 0.25)
+                        .clamp(-1.0, 1.0)
                 } else {
                     drive_slip
                 };
@@ -915,7 +969,8 @@ impl VehicleBody3D {
 
             // Lateral slip angle & Pacejka cornering force with low-speed anti-jitter cap.
             let slip_angle = (-v_lat).atan2(v_long.abs().max(2.0));
-            let f_lat_raw = normal_force * lat_grip_scale * p.eval(slip_angle * p.cornering_stiffness);
+            let f_lat_raw =
+                normal_force * lat_grip_scale * p.eval(slip_angle * p.cornering_stiffness);
             let max_lat_stop = (v_lat.abs() * eff_wheel_mass * inv_dt) * 0.85;
             let mut f_lat = f_lat_raw.clamp(-max_lat_stop, max_lat_stop);
 
@@ -936,7 +991,11 @@ impl VehicleBody3D {
             chassis_impulses.push((tire_impulse, force_app_point));
 
             if let Some(hit_body_id) = s.contact_body {
-                surface_reactions.push((hit_body_id, -(susp_impulse + tire_impulse), s.contact_point));
+                surface_reactions.push((
+                    hit_body_id,
+                    -(susp_impulse + tire_impulse),
+                    s.contact_point,
+                ));
             }
 
             let r_wheel = cfg.wheel_radius.max(0.05);
@@ -1056,7 +1115,10 @@ fn group_cells_by_layer<C, T>(
     for (coord, layer_id) in cells {
         grouped.entry(layer_id).or_default().push(coord);
     }
-    grouped.into_iter().map(|(layer, list)| (layer, build(list))).collect()
+    grouped
+        .into_iter()
+        .map(|(layer, list)| (layer, build(list)))
+        .collect()
 }
 
 /// One merged 2D rectangle emitted from a greedy-meshed [`TileMapLayerCollider2D`].
@@ -1129,11 +1191,21 @@ impl TileMapLayerCollider2D {
                 origin[0] + x as f32 * cw + half_extents[0],
                 origin[1] + y as f32 * ch + half_extents[1],
             ];
-            boxes.push(MergedAabb2D { min_cell: [x, y], size_cells: [w, h], center, half_extents });
+            boxes.push(MergedAabb2D {
+                min_cell: [x, y],
+                size_cells: [w, h],
+                center,
+                half_extents,
+            });
         }
 
         let stats = GreedyMeshStats::from_counts(input_cells, boxes.len());
-        Self { cell_size: [cw, ch], origin, boxes, stats }
+        Self {
+            cell_size: [cw, ch],
+            origin,
+            boxes,
+            stats,
+        }
     }
 
     /// Build from a row-major dense boolean grid (`solid[y * width + x]`).
@@ -1147,7 +1219,11 @@ impl TileMapLayerCollider2D {
     ) -> Self {
         let iter = (0..height).flat_map(|y| {
             (0..width).filter_map(move |x| {
-                solid.get(y * width + x).copied().unwrap_or(false).then_some([x as i32, y as i32])
+                solid
+                    .get(y * width + x)
+                    .copied()
+                    .unwrap_or(false)
+                    .then_some([x as i32, y as i32])
             })
         });
         Self::from_cells(cell_size, origin, iter)
@@ -1170,7 +1246,15 @@ impl TileMapLayerCollider2D {
             ShapeConfig2D::Compound(
                 self.boxes
                     .iter()
-                    .map(|b| (b.center, 0.0_f32, ShapeConfig2D::Cuboid { half_extents: b.half_extents }))
+                    .map(|b| {
+                        (
+                            b.center,
+                            0.0_f32,
+                            ShapeConfig2D::Cuboid {
+                                half_extents: b.half_extents,
+                            },
+                        )
+                    })
                     .collect(),
             )
         })
@@ -1198,7 +1282,14 @@ impl TileMapLayerCollider2D {
                 ..Default::default()
             },
         );
-        space.add_collider(body_id, shape, restitution, friction, collision_layer, collision_mask)
+        space.add_collider(
+            body_id,
+            shape,
+            restitution,
+            friction,
+            collision_layer,
+            collision_mask,
+        )
     }
 
     /// True if any merged rectangle contains grid cell `[cx, cy]`.
@@ -1285,7 +1376,8 @@ impl GridMapCollider3D {
                 wz += 1;
             }
             let mut wy = 1_i32;
-            while (0..wz).all(|dz| (0..wx).all(|dx| remaining.contains(&(y + wy, z + dz, x + dx)))) {
+            while (0..wz).all(|dz| (0..wx).all(|dx| remaining.contains(&(y + wy, z + dz, x + dx))))
+            {
                 wy += 1;
             }
             for dy in 0..wy {
@@ -1307,7 +1399,12 @@ impl GridMapCollider3D {
         }
 
         let stats = GreedyMeshStats::from_counts(input_cells, boxes.len());
-        Self { cell_size: cs, origin, boxes, stats }
+        Self {
+            cell_size: cs,
+            origin,
+            boxes,
+            stats,
+        }
     }
 
     /// Build from a dense 3D boolean array indexed as `x + z * size_x + y * size_x * size_z`.
@@ -1324,7 +1421,11 @@ impl GridMapCollider3D {
             (0..size_z).flat_map(move |z| {
                 (0..size_x).filter_map(move |x| {
                     let idx = x + z * size_x + y * size_x * size_z;
-                    solid.get(idx).copied().unwrap_or(false).then_some([x as i32, y as i32, z as i32])
+                    solid
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(false)
+                        .then_some([x as i32, y as i32, z as i32])
                 })
             })
         });
@@ -1348,7 +1449,15 @@ impl GridMapCollider3D {
             ShapeConfig3D::Compound(
                 self.boxes
                     .iter()
-                    .map(|b| (b.center, Quat::IDENTITY, ShapeConfig3D::Cuboid { half_extents: b.half_extents }))
+                    .map(|b| {
+                        (
+                            b.center,
+                            Quat::IDENTITY,
+                            ShapeConfig3D::Cuboid {
+                                half_extents: b.half_extents,
+                            },
+                        )
+                    })
                     .collect(),
             )
         })
@@ -1376,7 +1485,14 @@ impl GridMapCollider3D {
                 ..Default::default()
             },
         );
-        space.add_collider(body_id, shape, restitution, friction, collision_layer, collision_mask)
+        space.add_collider(
+            body_id,
+            shape,
+            restitution,
+            friction,
+            collision_layer,
+            collision_mask,
+        )
     }
 
     /// True if any merged cuboid contains voxel `[cx, cy, cz]`.
@@ -1393,7 +1509,11 @@ impl GridMapCollider3D {
             for dy in 0..b.size_cells[1] {
                 for dz in 0..b.size_cells[2] {
                     for dx in 0..b.size_cells[0] {
-                        if !covered.insert([b.min_cell[0] + dx, b.min_cell[1] + dy, b.min_cell[2] + dz]) {
+                        if !covered.insert([
+                            b.min_cell[0] + dx,
+                            b.min_cell[1] + dy,
+                            b.min_cell[2] + dz,
+                        ]) {
                             return false;
                         }
                     }
@@ -1541,7 +1661,10 @@ impl HeightMapChunk3D {
     #[must_use]
     pub fn global_sample_index(&self, ix: usize, iz: usize) -> (i64, i64) {
         let cells = (self.samples_per_side - 1) as i64;
-        (self.coord.cx as i64 * cells + ix as i64, self.coord.cz as i64 * cells + iz as i64)
+        (
+            self.coord.cx as i64 * cells + ix as i64,
+            self.coord.cz as i64 * cells + iz as i64,
+        )
     }
 
     /// World-space position of local sample `(ix, iz)`.
@@ -1555,13 +1678,15 @@ impl HeightMapChunk3D {
     /// Height value at local sample `(ix, iz)` (`ix` along `+X`, `iz` along `+Z`).
     #[must_use]
     pub fn height_at(&self, ix: usize, iz: usize) -> f32 {
-        self.heights_col_major[iz.min(self.samples_per_side - 1) + ix.min(self.samples_per_side - 1) * self.samples_per_side]
+        self.heights_col_major[iz.min(self.samples_per_side - 1)
+            + ix.min(self.samples_per_side - 1) * self.samples_per_side]
     }
 
     /// Smooth seam-continuous unit vertex normal at local sample `(ix, iz)`.
     #[must_use]
     pub fn normal_at(&self, ix: usize, iz: usize) -> Vec3 {
-        self.vertex_normals[iz.min(self.samples_per_side - 1) + ix.min(self.samples_per_side - 1) * self.samples_per_side]
+        self.vertex_normals[iz.min(self.samples_per_side - 1)
+            + ix.min(self.samples_per_side - 1) * self.samples_per_side]
     }
 
     /// Sample a chunk from a continuous height function `height_fn(world_x, world_z) -> y`
@@ -1603,13 +1728,22 @@ impl HeightMapChunk3D {
                 let hz = iz + 1;
                 let idx = iz + ix * n;
                 heights_col_major[idx] = halo[hz + hx * halo_n];
-                let dh_dx = (halo[hz + (hx + 1) * halo_n] - halo[hz + (hx - 1) * halo_n]) * inv_2step;
-                let dh_dz = (halo[(hz + 1) + hx * halo_n] - halo[(hz - 1) + hx * halo_n]) * inv_2step;
+                let dh_dx =
+                    (halo[hz + (hx + 1) * halo_n] - halo[hz + (hx - 1) * halo_n]) * inv_2step;
+                let dh_dz =
+                    (halo[(hz + 1) + hx * halo_n] - halo[(hz - 1) + hx * halo_n]) * inv_2step;
                 vertex_normals[idx] = normal_from_slopes(dh_dx, dh_dz);
             }
         }
 
-        Self { coord, body_id, samples_per_side: n, chunk_world_size: size, heights_col_major, vertex_normals }
+        Self {
+            coord,
+            body_id,
+            samples_per_side: n,
+            chunk_world_size: size,
+            heights_col_major,
+            vertex_normals,
+        }
     }
 
     /// Build a chunk from a row-major `[iz * samples_per_side + ix]` height slice (clamped interior
@@ -1628,7 +1762,10 @@ impl HeightMapChunk3D {
         let mut heights_col_major = vec![0.0_f32; n * n];
         for iz in 0..n {
             for ix in 0..n {
-                let h = heights_row_major_zx.get(iz * n + ix).copied().unwrap_or(0.0);
+                let h = heights_row_major_zx
+                    .get(iz * n + ix)
+                    .copied()
+                    .unwrap_or(0.0);
                 heights_col_major[iz + ix * n] = if h.is_finite() { h } else { 0.0 };
             }
         }
@@ -1690,8 +1827,14 @@ impl HeightMapChunk3D {
         let max_cell = self.samples_per_side - 2;
         let fx = ((world_x - min_x) / step).clamp(0.0, (self.samples_per_side - 1) as f32);
         let fz = ((world_z - min_z) / step).clamp(0.0, (self.samples_per_side - 1) as f32);
-        let (ix, iz) = ((fx.floor() as usize).min(max_cell), (fz.floor() as usize).min(max_cell));
-        let (u, v) = ((fx - ix as f32).clamp(0.0, 1.0), (fz - iz as f32).clamp(0.0, 1.0));
+        let (ix, iz) = (
+            (fx.floor() as usize).min(max_cell),
+            (fz.floor() as usize).min(max_cell),
+        );
+        let (u, v) = (
+            (fx - ix as f32).clamp(0.0, 1.0),
+            (fz - iz as f32).clamp(0.0, 1.0),
+        );
 
         let (h00, h10, h01, h11) = (
             self.height_at(ix, iz),
@@ -1709,10 +1852,16 @@ impl HeightMapChunk3D {
         // Matches parry3d::HeightField default diagonal (p10 <-> p01).
         if u + v <= 1.0 {
             let w00 = 1.0 - u - v;
-            Some((w00 * h00 + v * h10 + u * h01, (n00 * w00 + n10 * v + n01 * u).normalize_or_zero()))
+            Some((
+                w00 * h00 + v * h10 + u * h01,
+                (n00 * w00 + n10 * v + n01 * u).normalize_or_zero(),
+            ))
         } else {
             let (w11, w10, w01) = (u + v - 1.0, 1.0 - u, 1.0 - v);
-            Some((w10 * h10 + w11 * h11 + w01 * h01, (n10 * w10 + n11 * w11 + n01 * w01).normalize_or_zero()))
+            Some((
+                w10 * h10 + w11 * h11 + w01 * h01,
+                (n10 * w10 + n11 * w11 + n01 * w01).normalize_or_zero(),
+            ))
         }
     }
 
@@ -1731,7 +1880,8 @@ impl HeightMapChunk3D {
         max_walkable_slope_rad: Option<f32>,
     ) -> TerrainNavMeshTriangles {
         let n = self.samples_per_side;
-        let min_normal_y = max_walkable_slope_rad.map(|a| a.clamp(0.0, std::f32::consts::FRAC_PI_2).cos());
+        let min_normal_y =
+            max_walkable_slope_rad.map(|a| a.clamp(0.0, std::f32::consts::FRAC_PI_2).cos());
         let mut vertices = Vec::with_capacity(n * n);
         let mut vertex_normals = Vec::with_capacity(n * n);
         for iz in 0..n {
@@ -1743,8 +1893,20 @@ impl HeightMapChunk3D {
         let num_tris = (n - 1) * (n - 1) * 2;
         let mut indices = Vec::with_capacity(num_tris);
         let mut face_normals = Vec::with_capacity(num_tris);
-        emit_grid_nav_triangles(n, &vertices, |ix, iz| (iz * n + ix) as u32, min_normal_y, &mut indices, &mut face_normals);
-        TerrainNavMeshTriangles { vertices, indices, vertex_normals, face_normals }
+        emit_grid_nav_triangles(
+            n,
+            &vertices,
+            |ix, iz| (iz * n + ix) as u32,
+            min_normal_y,
+            &mut indices,
+            &mut face_normals,
+        );
+        TerrainNavMeshTriangles {
+            vertices,
+            indices,
+            vertex_normals,
+            face_normals,
+        }
     }
 }
 
@@ -1788,9 +1950,8 @@ impl StreamingHeightMapTerrain3D {
     fn alloc_node_id(&mut self) -> NodeId {
         let idx = self.next_node_index;
         self.next_node_index = self.next_node_index.saturating_add(1);
-        NodeId::new(idx, 1).unwrap_or_else(|| {
-            NodeId::new(1, 1).expect("non-zero generation NodeId must be valid")
-        })
+        NodeId::new(idx, 1)
+            .unwrap_or_else(|| NodeId::new(1, 1).expect("non-zero generation NodeId must be valid"))
     }
 
     /// Convert a world position to its containing [`HeightMapChunkCoord`].
@@ -1862,7 +2023,11 @@ impl StreamingHeightMapTerrain3D {
             }
         }
 
-        TerrainStreamReport { loaded, unloaded, active_chunks: self.chunks.len() }
+        TerrainStreamReport {
+            loaded,
+            unloaded,
+            active_chunks: self.chunks.len(),
+        }
     }
 
     /// Insert or replace a single chunk from pre-baked row-major heights `[iz * N + ix]` and
@@ -1914,7 +2079,8 @@ impl StreamingHeightMapTerrain3D {
         let n = self.samples_per_side;
         let step = self.chunk_world_size / (n - 1) as f32;
         let coords: Vec<HeightMapChunkCoord> = self.chunks.keys().copied().collect();
-        let mut updated_normals: Vec<(HeightMapChunkCoord, Vec<Vec3>)> = Vec::with_capacity(coords.len());
+        let mut updated_normals: Vec<(HeightMapChunkCoord, Vec<Vec3>)> =
+            Vec::with_capacity(coords.len());
 
         let axis_slope = |idx: usize,
                           cur_m: f32,
@@ -1943,10 +2109,18 @@ impl StreamingHeightMapTerrain3D {
             let Some(chunk) = self.chunks.get(&coord) else {
                 continue;
             };
-            let west = self.chunks.get(&HeightMapChunkCoord::new(coord.cx - 1, coord.cz));
-            let east = self.chunks.get(&HeightMapChunkCoord::new(coord.cx + 1, coord.cz));
-            let north = self.chunks.get(&HeightMapChunkCoord::new(coord.cx, coord.cz - 1));
-            let south = self.chunks.get(&HeightMapChunkCoord::new(coord.cx, coord.cz + 1));
+            let west = self
+                .chunks
+                .get(&HeightMapChunkCoord::new(coord.cx - 1, coord.cz));
+            let east = self
+                .chunks
+                .get(&HeightMapChunkCoord::new(coord.cx + 1, coord.cz));
+            let north = self
+                .chunks
+                .get(&HeightMapChunkCoord::new(coord.cx, coord.cz - 1));
+            let south = self
+                .chunks
+                .get(&HeightMapChunkCoord::new(coord.cx, coord.cz + 1));
 
             let mut normals = vec![Vec3::Y; n * n];
             for ix in 0..n {
@@ -1996,7 +2170,9 @@ impl StreamingHeightMapTerrain3D {
         &self,
         coord: HeightMapChunkCoord,
     ) -> Option<TerrainNavMeshTriangles> {
-        self.chunks.get(&coord).map(HeightMapChunk3D::extract_nav_triangles)
+        self.chunks
+            .get(&coord)
+            .map(HeightMapChunk3D::extract_nav_triangles)
     }
 
     /// Extract a single watertight, seam-welded `NavGeometryInput`-compatible triangle mesh
@@ -2020,7 +2196,8 @@ impl StreamingHeightMapTerrain3D {
         let chunk_count = self.chunks.len();
         let est_tris = chunk_count * (self.samples_per_side.saturating_sub(1).pow(2)) * 2;
         let mut global_to_vid: BTreeMap<(i64, i64), u32> = BTreeMap::new();
-        let mut vertices = Vec::with_capacity(chunk_count * self.samples_per_side * self.samples_per_side);
+        let mut vertices =
+            Vec::with_capacity(chunk_count * self.samples_per_side * self.samples_per_side);
         let mut vertex_normals = Vec::with_capacity(vertices.capacity());
         let mut indices = Vec::with_capacity(est_tris);
         let mut face_normals = Vec::with_capacity(est_tris);
@@ -2052,7 +2229,12 @@ impl StreamingHeightMapTerrain3D {
             );
         }
 
-        TerrainNavMeshTriangles { vertices, indices, vertex_normals, face_normals }
+        TerrainNavMeshTriangles {
+            vertices,
+            indices,
+            vertex_normals,
+            face_normals,
+        }
     }
 
     fn register_chunk_collider(&self, chunk: &HeightMapChunk3D, space: &mut RapierSpace3D) {
@@ -2376,10 +2558,22 @@ mod tests {
 
         let a = run_sim();
         let b = run_sim();
-        assert_eq!(a.0.to_array().map(f32::to_bits), b.0.to_array().map(f32::to_bits));
-        assert_eq!(a.1.to_array().map(f32::to_bits), b.1.to_array().map(f32::to_bits));
-        assert_eq!(a.2.to_array().map(f32::to_bits), b.2.to_array().map(f32::to_bits));
-        assert_eq!(a.3.to_array().map(f32::to_bits), b.3.to_array().map(f32::to_bits));
+        assert_eq!(
+            a.0.to_array().map(f32::to_bits),
+            b.0.to_array().map(f32::to_bits)
+        );
+        assert_eq!(
+            a.1.to_array().map(f32::to_bits),
+            b.1.to_array().map(f32::to_bits)
+        );
+        assert_eq!(
+            a.2.to_array().map(f32::to_bits),
+            b.2.to_array().map(f32::to_bits)
+        );
+        assert_eq!(
+            a.3.to_array().map(f32::to_bits),
+            b.3.to_array().map(f32::to_bits)
+        );
         assert_eq!(a.4.map(f32::to_bits), b.4.map(f32::to_bits));
     }
 
@@ -2401,11 +2595,8 @@ mod tests {
             cells_2d.insert([x, 7]); // Mid platform (12 tiles)
         }
 
-        let tilemap = TileMapLayerCollider2D::from_cells(
-            [1.0, 1.0],
-            [0.0, 0.0],
-            cells_2d.iter().copied(),
-        );
+        let tilemap =
+            TileMapLayerCollider2D::from_cells([1.0, 1.0], [0.0, 0.0], cells_2d.iter().copied());
         assert!(
             tilemap.verify_exact_equivalence(&cells_2d),
             "2D greedy mesh must match input occupancy with zero gaps or overlaps"
@@ -2420,7 +2611,8 @@ mod tests {
 
         // Install into live RapierSpace2D and drop a dynamic ball onto the mid platform at y=8.
         let mut space_2d = RapierSpace2D::new();
-        let tm_handle = tilemap.install_in_space_2d(nid(7301), &mut space_2d, 0.0, 0.5, 1, u32::MAX);
+        let tm_handle =
+            tilemap.install_in_space_2d(nid(7301), &mut space_2d, 0.0, 0.5, 1, u32::MAX);
         assert!(tm_handle.is_some());
 
         let ball_2d = nid(7302);
@@ -2432,7 +2624,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        space_2d.add_collider(ball_2d, ShapeConfig2D::Ball { radius: 0.4 }, 0.0, 0.5, 1, u32::MAX);
+        space_2d.add_collider(
+            ball_2d,
+            ShapeConfig2D::Ball { radius: 0.4 },
+            0.0,
+            0.5,
+            1,
+            u32::MAX,
+        );
 
         for _ in 0..90 {
             space_2d.step(1.0 / 60.0);
@@ -2463,11 +2662,8 @@ mod tests {
             }
         }
 
-        let gridmap = GridMapCollider3D::from_cells(
-            Vec3::ONE,
-            Vec3::ZERO,
-            voxels_3d.iter().copied(),
-        );
+        let gridmap =
+            GridMapCollider3D::from_cells(Vec3::ONE, Vec3::ZERO, voxels_3d.iter().copied());
         assert!(
             gridmap.verify_exact_equivalence(&voxels_3d),
             "3D greedy mesh must match voxel occupancy with zero gaps or overlaps"
@@ -2482,12 +2678,18 @@ mod tests {
 
         // Install into live RapierSpace3D and verify raycast + dynamic sphere landing.
         let mut space_3d = RapierSpace3D::new();
-        let gm_handle = gridmap.install_in_space_3d(nid(7303), &mut space_3d, 0.0, 0.6, 1, u32::MAX);
+        let gm_handle =
+            gridmap.install_in_space_3d(nid(7303), &mut space_3d, 0.0, 0.6, 1, u32::MAX);
         assert!(gm_handle.is_some());
 
         let ray_hit = space_3d
             .direct_state()
-            .intersect_ray(Vec3::new(8.0, 5.0, 8.0), Vec3::new(8.0, -2.0, 8.0), u32::MAX, &[])
+            .intersect_ray(
+                Vec3::new(8.0, 5.0, 8.0),
+                Vec3::new(8.0, -2.0, 8.0),
+                u32::MAX,
+                &[],
+            )
             .expect("raycast should hit merged 3D floor slab at y=1.0");
         assert!(
             (ray_hit.point.y - 1.0).abs() < 1e-3 && ray_hit.normal.y > 0.99,
@@ -2503,7 +2705,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        space_3d.add_collider(sphere_id, ShapeConfig3D::Ball { radius: 0.5 }, 0.0, 0.5, 1, u32::MAX);
+        space_3d.add_collider(
+            sphere_id,
+            ShapeConfig3D::Ball { radius: 0.5 },
+            0.0,
+            0.5,
+            1,
+            u32::MAX,
+        );
         for _ in 0..90 {
             space_3d.step(1.0 / 60.0);
         }
@@ -2567,8 +2776,8 @@ mod tests {
         let direct = space.direct_state();
         for (wx, wz) in [
             (3.7, 11.3),
-            (16.0, 7.2),   // Exact E-W seam x = 16.0!
-            (9.4, 16.0),   // Exact N-S seam z = 16.0!
+            (16.0, 7.2), // Exact E-W seam x = 16.0!
+            (9.4, 16.0), // Exact N-S seam z = 16.0!
             (-11.2, 5.8),
             (19.3, -6.4),
         ] {
@@ -2576,7 +2785,12 @@ mod tests {
                 .sample_height_and_normal(wx, wz)
                 .expect("point inside loaded 3x3 chunks");
             let hit = direct
-                .intersect_ray(Vec3::new(wx, 50.0, wz), Vec3::new(wx, -50.0, wz), u32::MAX, &[])
+                .intersect_ray(
+                    Vec3::new(wx, 50.0, wz),
+                    Vec3::new(wx, -50.0, wz),
+                    u32::MAX,
+                    &[],
+                )
                 .expect("Rapier HeightField raycast must hit streamed terrain");
             assert!(
                 (hit.point.y - expected_h).abs() < 0.015,
@@ -2623,8 +2837,12 @@ mod tests {
             );
         }
         raw_terrain.stitch_seam_normals();
-        let r0 = raw_terrain.get_chunk(HeightMapChunkCoord::new(0, 0)).unwrap();
-        let r1 = raw_terrain.get_chunk(HeightMapChunkCoord::new(1, 0)).unwrap();
+        let r0 = raw_terrain
+            .get_chunk(HeightMapChunkCoord::new(0, 0))
+            .unwrap();
+        let r1 = raw_terrain
+            .get_chunk(HeightMapChunkCoord::new(1, 0))
+            .unwrap();
         for iz in 0..9 {
             assert!(
                 r0.normal_at(8, iz).distance(r1.normal_at(0, iz)) < 1e-5,
@@ -2633,14 +2851,20 @@ mod tests {
         }
 
         // 6. Stream far away -> old chunks unload cleanly from RapierSpace3D!
-        let report2 = terrain.stream_around(Vec3::new(200.0, 0.0, 200.0), 1, &mut space, terrain_fn);
+        let report2 =
+            terrain.stream_around(Vec3::new(200.0, 0.0, 200.0), 1, &mut space, terrain_fn);
         assert_eq!(report2.unloaded.len(), 9);
         assert_eq!(report2.loaded.len(), 9);
         assert_eq!(report2.active_chunks, 9);
         assert!(
             space
                 .direct_state()
-                .intersect_ray(Vec3::new(4.0, 50.0, 4.0), Vec3::new(4.0, -50.0, 4.0), u32::MAX, &[])
+                .intersect_ray(
+                    Vec3::new(4.0, 50.0, 4.0),
+                    Vec3::new(4.0, -50.0, 4.0),
+                    u32::MAX,
+                    &[]
+                )
                 .is_none(),
             "unloaded terrain chunk collider must be removed from RapierSpace3D"
         );
@@ -2649,9 +2873,8 @@ mod tests {
     #[test]
     fn vehicle_drives_smoothly_across_streamed_heightmap_chunk_seam() {
         let dt = 1.0 / 60.0;
-        let gentle_hills = |x: f32, z: f32| -> f32 {
-            (x * 0.06).sin() * 0.45 + (z * 0.07).cos() * 0.45
-        };
+        let gentle_hills =
+            |x: f32, z: f32| -> f32 { (x * 0.06).sin() * 0.45 + (z * 0.07).cos() * 0.45 };
 
         let mut space = RapierSpace3D::new();
         let mut terrain = StreamingHeightMapTerrain3D::new(17, 16.0, 95_000);
@@ -2709,7 +2932,10 @@ mod tests {
 
         for (label, probe_kind) in [
             ("Raycast", WheelProbeKind::Raycast),
-            ("SphereCast", WheelProbeKind::SphereCast { cast_radius: 0.25 }),
+            (
+                "SphereCast",
+                WheelProbeKind::SphereCast { cast_radius: 0.25 },
+            ),
         ] {
             let mut space = make_flat_floor_space(nid(7501));
             let mut car = VehicleBody3D::new_four_wheel_sedan(
@@ -2730,9 +2956,17 @@ mod tests {
                 // Alternate throttle/steer and braking every 90 ticks so the sedan exercises
                 // full Pacejka drive/corner/brake curves while staying inside the 500m test pad.
                 let input = if (tick / 90) % 2 == 0 {
-                    VehicleInput3D { throttle: 0.45, steer: 0.35, ..Default::default() }
+                    VehicleInput3D {
+                        throttle: 0.45,
+                        steer: 0.35,
+                        ..Default::default()
+                    }
                 } else {
-                    VehicleInput3D { brake: 0.75, steer: -0.25, ..Default::default() }
+                    VehicleInput3D {
+                        brake: 0.75,
+                        steer: -0.25,
+                        ..Default::default()
+                    }
                 };
                 car.step(dt, input, &mut space);
                 black_box(car.position);
@@ -2742,7 +2976,11 @@ mod tests {
                 "[physics-bench] Vehicle3D({label}): {tps:.0} ticks/s ({:.2} us/tick)",
                 1e6 / tps
             );
-            assert_eq!(space.step_scratch_capacities(), step_caps, "RapierSpace3D step scratch must stay invariant");
+            assert_eq!(
+                space.step_scratch_capacities(),
+                step_caps,
+                "RapierSpace3D step scratch must stay invariant"
+            );
             assert!(car.position.is_finite() && car.grounded_wheel_count() >= 3);
 
             #[cfg(not(debug_assertions))]

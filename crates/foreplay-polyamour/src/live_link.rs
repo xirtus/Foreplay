@@ -207,14 +207,9 @@ pub enum PolyLinkMessage {
         selection: SubObjectSelection,
     },
     /// Records an undo checkpoint marker with human-readable label.
-    UndoMarker {
-        label: String,
-        revision: u64,
-    },
+    UndoMarker { label: String, revision: u64 },
     /// Acknowledges receipt of a specific revision.
-    Ack {
-        revision: u64,
-    },
+    Ack { revision: u64 },
 }
 
 /// Encodes a `PolyLinkMessage` into a binary frame prefixed with magic, version, length, and FNV-1a checksum.
@@ -287,8 +282,8 @@ pub fn decode_frame(buffer: &[u8]) -> Result<Option<(PolyLinkMessage, usize)>, L
         });
     }
 
-    let msg: PolyLinkMessage = serde_json::from_slice(payload)
-        .map_err(|e| LiveLinkError::Serialization(e.to_string()))?;
+    let msg: PolyLinkMessage =
+        serde_json::from_slice(payload).map_err(|e| LiveLinkError::Serialization(e.to_string()))?;
 
     Ok(Some((msg, total_len)))
 }
@@ -376,7 +371,9 @@ pub fn apply_arbor_wind_delta(
             for &(idx, attr) in updated_wind_attrs {
                 let v_idx = idx as usize;
                 if v_idx >= arbor_state.wind_attrs.len() {
-                    arbor_state.wind_attrs.resize(v_idx + 1, TreeWindAttr::default());
+                    arbor_state
+                        .wind_attrs
+                        .resize(v_idx + 1, TreeWindAttr::default());
                 }
                 arbor_state.wind_attrs[v_idx] = attr;
                 changed = true;
@@ -557,8 +554,8 @@ impl PolyamourLiveLinkClient {
     /// Connects to a server with a specified connection timeout, setting non-blocking mode
     /// and read/write timeouts to guarantee that callers never deadlock.
     pub fn connect_timeout(addr: SocketAddr, timeout: Duration) -> Result<Self, LiveLinkError> {
-        let stream =
-            TcpStream::connect_timeout(&addr, timeout).map_err(|e| LiveLinkError::Io(e.to_string()))?;
+        let stream = TcpStream::connect_timeout(&addr, timeout)
+            .map_err(|e| LiveLinkError::Io(e.to_string()))?;
 
         stream
             .set_read_timeout(Some(Duration::from_millis(100)))
@@ -641,7 +638,8 @@ mod tests {
     #[test]
     fn arbor_wind_delta_120hz_roundtrip_and_serde_backwards_compat() {
         // Legacy snapshot JSON without tree_wind_attrs/branch_radii must deserialize via #[serde(default)].
-        let legacy_json = r#"{"positions":[[0.0,0.0,0.0]],"faces":[],"uvs":null,"loose_edges":null}"#;
+        let legacy_json =
+            r#"{"positions":[[0.0,0.0,0.0]],"faces":[],"uvs":null,"loose_edges":null}"#;
         let parsed_legacy: PolyMeshSnapshot =
             serde_json::from_str(legacy_json).expect("deserialize legacy PolyMeshSnapshot");
         assert!(parsed_legacy.tree_wind_attrs.is_empty());

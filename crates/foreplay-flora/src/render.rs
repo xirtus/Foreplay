@@ -15,12 +15,14 @@
 
 use crate::dynamics::{CausalEnvSample, FloraDynamicState};
 use crate::env::Light;
-use crate::grow::{BarkVertex, Leaf, TreeModel, LEAF_CAP, LEVELS};
-use crate::omm::{bake_all_species_card_omm, bake_all_species_omm, LeafCardOmmGrid, LeafQuadOmmGpu};
+use crate::grow::{BarkVertex, LEAF_CAP, LEVELS, Leaf, TreeModel};
+use crate::omm::{
+    LeafCardOmmGrid, LeafQuadOmmGpu, bake_all_species_card_omm, bake_all_species_omm,
+};
 use crate::species;
 use crate::splat::{
-    bake_all_species_light_field_kan, bake_tree_canopy_splats, FarCanopyHierarchy,
-    LightFieldKan2KiB, RelightableFloraSplat48,
+    FarCanopyHierarchy, LightFieldKan2KiB, RelightableFloraSplat48,
+    bake_all_species_light_field_kan, bake_tree_canopy_splats,
 };
 use crate::world::{Forest, Instance};
 use bevy_math::{Mat4, Vec3, Vec4};
@@ -113,7 +115,13 @@ pub struct Quality {
 
 impl Default for Quality {
     fn default() -> Self {
-        Self { leaf_density: 0.06, imp_lo_px: 70.0, imp_hi_px: 110.0, cull_px: 1.5, msaa: 4 }
+        Self {
+            leaf_density: 0.06,
+            imp_lo_px: 70.0,
+            imp_hi_px: 110.0,
+            cull_px: 1.5,
+            msaa: 4,
+        }
     }
 }
 
@@ -248,7 +256,9 @@ pub struct FloraRenderer {
 
 impl std::fmt::Debug for FloraRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FloraRenderer").field("stats", &self.stats).finish()
+        f.debug_struct("FloraRenderer")
+            .field("stats", &self.stats)
+            .finish()
     }
 }
 
@@ -259,7 +269,14 @@ fn m4(m: Mat4) -> [[f32; 4]; 4] {
 /// Frustum planes (normal points inside) for a z in [0, 1] clip space.
 fn planes(vp: Mat4) -> [[f32; 4]; 6] {
     let r = |i: usize| vp.row(i);
-    let ps = [r(3) + r(0), r(3) - r(0), r(3) + r(1), r(3) - r(1), r(2), r(3) - r(2)];
+    let ps = [
+        r(3) + r(0),
+        r(3) - r(0),
+        r(3) + r(1),
+        r(3) - r(1),
+        r(2),
+        r(3) - r(2),
+    ];
     ps.map(|p: Vec4| {
         let l = p.truncate().length().max(1e-9);
         (p / l).to_array()
@@ -268,7 +285,11 @@ fn planes(vp: Mat4) -> [[f32; 4]; 6] {
 
 /// Same basis as `frame_basis` in the shader.
 fn frame_basis(d: Vec3) -> (Vec3, Vec3) {
-    let up = if d.y > 0.999 { Vec3::new(0.0, 0.0, -1.0) } else { Vec3::Y };
+    let up = if d.y > 0.999 {
+        Vec3::new(0.0, 0.0, -1.0)
+    } else {
+        Vec3::Y
+    };
     let right = up.cross(d).normalize();
     (right, d.cross(right))
 }
@@ -290,20 +311,51 @@ fn ortho_from(d: Vec3, centre: Vec3, half: f32, depth: f32) -> Mat4 {
     Mat4::from_cols(rows[0], rows[1], rows[2], rows[3]).transpose()
 }
 
-fn storage_entry(binding: u32, vis: wgpu::ShaderStages, read_only: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry { binding, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None }, count: None }
+fn storage_entry(
+    binding: u32,
+    vis: wgpu::ShaderStages,
+    read_only: bool,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: vis,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
 }
 
-fn tex_entry(binding: u32, sample: wgpu::TextureSampleType, dim: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: sample, view_dimension: dim, multisampled: false }, count: None }
+fn tex_entry(
+    binding: u32,
+    sample: wgpu::TextureSampleType,
+    dim: wgpu::TextureViewDimension,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: sample,
+            view_dimension: dim,
+            multisampled: false,
+        },
+        count: None,
+    }
 }
 
 impl FloraRenderer {
     /// Open a headless device (captures, tests).
     pub fn headless() -> Result<(wgpu::Device, wgpu::Queue), String> {
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, ..Default::default() }))
-            .map_err(|e| format!("adapter: {e:?}"))?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[flora] adapter: {}", adapter.get_info().name);
         Self::request_device(&adapter)
     }
@@ -314,11 +366,23 @@ impl FloraRenderer {
         limits.max_buffer_size = al.max_buffer_size;
         limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;
         limits.max_texture_array_layers = al.max_texture_array_layers;
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("flora"), required_limits: limits, ..Default::default() })).map_err(|e| format!("device: {e:?}"))
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("flora"),
+            required_limits: limits,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("device: {e:?}"))
     }
 
     /// Upload archetypes, the forest and the terrain; bake impostors.
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, models: &[TreeModel], forest: &Forest, output_format: wgpu::TextureFormat, quality: Quality) -> Self {
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        models: &[TreeModel],
+        forest: &Forest,
+        output_format: wgpu::TextureFormat,
+        quality: Quality,
+    ) -> Self {
         use wgpu::util::DeviceExt;
         // ---- archetype geometry
         let mut leaves: Vec<Leaf> = Vec::new();
@@ -330,7 +394,10 @@ impl FloraRenderer {
             for v in 0..species::VARIANTS[si] {
                 let m = &models[a];
                 let col = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
-                let flags = u32::from(sp.evergreen) | (u32::from(sp.form == species::Form::Conifer) << 1) | ((sp.leaf as u32) << 8) | (sp.bark_pattern << 16);
+                let flags = u32::from(sp.evergreen)
+                    | (u32::from(sp.form == species::Form::Conifer) << 1)
+                    | ((sp.leaf as u32) << 8)
+                    | (sp.bark_pattern << 16);
                 archs.push(ArchU {
                     leaf_start: leaves.len() as u32,
                     leaf_count: m.leaves.len() as u32,
@@ -357,16 +424,49 @@ impl FloraRenderer {
             }
         }
         let n_arch = archs.len();
-        let stats = RenderStats { archetypes: n_arch, leaves_total: leaves.len(), instances: forest.plants.len() };
-        eprintln!("[flora] {} archetypes, {} leaves, {} bark tris uploaded", n_arch, leaves.len(), idx.len() / 3);
+        let stats = RenderStats {
+            archetypes: n_arch,
+            leaves_total: leaves.len(),
+            instances: forest.plants.len(),
+        };
+        eprintln!(
+            "[flora] {} archetypes, {} leaves, {} bark tris uploaded",
+            n_arch,
+            leaves.len(),
+            idx.len() / 3
+        );
         let usage_s = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
-        let arch_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("archs"), contents: bytemuck::cast_slice(&archs), usage: usage_s });
-        let leaf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("leaves"), contents: bytemuck::cast_slice(&leaves), usage: usage_s });
-        let bark_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("bark"), contents: bytemuck::cast_slice(&bark), usage: usage_s });
-        let idx_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("bark idx"), contents: bytemuck::cast_slice(&idx), usage: usage_s });
+        let arch_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("archs"),
+            contents: bytemuck::cast_slice(&archs),
+            usage: usage_s,
+        });
+        let leaf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaves"),
+            contents: bytemuck::cast_slice(&leaves),
+            usage: usage_s,
+        });
+        let bark_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("bark"),
+            contents: bytemuck::cast_slice(&bark),
+            usage: usage_s,
+        });
+        let idx_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("bark idx"),
+            contents: bytemuck::cast_slice(&idx),
+            usage: usage_s,
+        });
         let gpu_pack = FloraGpuPack::bake(models, forest, 32, 64.0);
-        let omm_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("leaf omms"), contents: bytemuck::cast_slice(&gpu_pack.species_card_omm), usage: usage_s });
-        let dynamic_state = FloraDynamicState::from_species_and_env(&species::SPRUCE, &crate::env::Env::default(), 1);
+        let omm_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf omms"),
+            contents: bytemuck::cast_slice(&gpu_pack.species_card_omm),
+            usage: usage_s,
+        });
+        let dynamic_state = FloraDynamicState::from_species_and_env(
+            &species::SPRUCE,
+            &crate::env::Env::default(),
+            1,
+        );
         let causal_env = CausalEnvSample::default();
         let flora_dyn_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("flora dyn"),
@@ -375,7 +475,12 @@ impl FloraRenderer {
         });
         // trees: capacity + 1 slot for the bake instance
         let tree_cap = forest.max_plants();
-        let trees = device.create_buffer(&wgpu::BufferDescriptor { label: Some("trees"), size: ((tree_cap + 1) * std::mem::size_of::<Instance>()) as u64, usage: usage_s, mapped_at_creation: false });
+        let trees = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trees"),
+            size: ((tree_cap + 1) * std::mem::size_of::<Instance>()) as u64,
+            usage: usage_s,
+            mapped_at_creation: false,
+        });
 
         // ---- buckets: visible-list ranges per (archetype, level)
         let mut per_arch = vec![0usize; n_arch];
@@ -387,12 +492,19 @@ impl FloraRenderer {
         let mut template: Vec<u32> = Vec::new();
         for (ai, ar) in archs.iter().enumerate() {
             let cap_all = (per_arch[ai] as f32 * 1.6) as u32 + 256;
-            let caps = [cap_all.min(2500), cap_all.min(12000), cap_all.min(40000), cap_all.min(80000), cap_all];
+            let caps = [
+                cap_all.min(2500),
+                cap_all.min(12000),
+                cap_all.min(40000),
+                cap_all.min(80000),
+                cap_all,
+            ];
             for (k, cap) in caps.iter().enumerate() {
                 buckets.push([base, *cap]);
                 base += cap;
                 if k < LEVELS {
-                    let leaf_n = ((ar.leaf_count as f32 * LEAF_CAP[k]).ceil() as u32).min(ar.leaf_count);
+                    let leaf_n =
+                        ((ar.leaf_count as f32 * LEAF_CAP[k]).ceil() as u32).min(ar.leaf_count);
                     template.extend_from_slice(&[ar.bark_n[k], 0, 0, 0, leaf_n * 6, 0, 0, 0]);
                 } else {
                     template.extend_from_slice(&[0, 0, 0, 0, 6, 0, 0, 0]);
@@ -401,52 +513,115 @@ impl FloraRenderer {
         }
         let n_buckets = buckets.len();
         let vis_total = base as u64;
-        let bucket_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("buckets"), contents: bytemuck::cast_slice(&buckets), usage: usage_s });
-        let args_template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("args template"), contents: bytemuck::cast_slice(&template), usage: wgpu::BufferUsages::COPY_SRC });
+        let bucket_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("buckets"),
+            contents: bytemuck::cast_slice(&buckets),
+            usage: usage_s,
+        });
+        let args_template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("args template"),
+            contents: bytemuck::cast_slice(&template),
+            usage: wgpu::BufferUsages::COPY_SRC,
+        });
         // draw info: one per bucket, then 3 particle kinds, then the bake entry
         let mut draws = vec![0u8; ((n_buckets + 4) as u64 * DRAW_STRIDE) as usize];
         for (b, bk) in buckets.iter().enumerate() {
             let e = [bk[0], (b / NB) as u32, (b % NB) as u32, 0u32];
-            draws[b * DRAW_STRIDE as usize..b * DRAW_STRIDE as usize + 16].copy_from_slice(bytemuck::cast_slice(&e));
+            draws[b * DRAW_STRIDE as usize..b * DRAW_STRIDE as usize + 16]
+                .copy_from_slice(bytemuck::cast_slice(&e));
         }
         for k in 0..3u32 {
             let o = (n_buckets + k as usize) * DRAW_STRIDE as usize;
             draws[o..o + 16].copy_from_slice(bytemuck::cast_slice(&[0u32, 0, 0, k]));
         }
-        let draw_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("draws"), contents: &draws, usage: wgpu::BufferUsages::UNIFORM });
+        let draw_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("draws"),
+            contents: &draws,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
 
         // ---- terrain height + canopy cover
         let tn = forest.terrain.n as u32;
         let height_tex = device.create_texture_with_data(
             &queue,
-            &wgpu::TextureDescriptor { label: Some("height"), size: wgpu::Extent3d { width: tn, height: tn, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R32Float, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] },
+            &wgpu::TextureDescriptor {
+                label: Some("height"),
+                size: wgpu::Extent3d {
+                    width: tn,
+                    height: tn,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
             wgpu::util::TextureDataOrder::LayerMajor,
             bytemuck::cast_slice(&forest.terrain.h),
         );
         let canopy_n = 1024;
-        let canopy = device.create_texture(&wgpu::TextureDescriptor { label: Some("canopy"), size: wgpu::Extent3d { width: canopy_n, height: canopy_n, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+        let canopy = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("canopy"),
+            size: wgpu::Extent3d {
+                width: canopy_n,
+                height: canopy_n,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
 
         // ---- impostor atlases
         let imp_tex = |label| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d { width: IMP_SIZE, height: IMP_SIZE, depth_or_array_layers: n_arch as u32 },
+                size: wgpu::Extent3d {
+                    width: IMP_SIZE,
+                    height: IMP_SIZE,
+                    depth_or_array_layers: n_arch as u32,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: IMP,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             })
         };
-        let imps = [imp_tex("imp leaf a"), imp_tex("imp leaf b"), imp_tex("imp bark a"), imp_tex("imp bark b")];
-        let arr = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let lin = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let imps = [
+            imp_tex("imp leaf a"),
+            imp_tex("imp leaf b"),
+            imp_tex("imp bark a"),
+            imp_tex("imp bark b"),
+        ];
+        let arr = |t: &wgpu::Texture| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let lin = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
 
         // ---- shadows
         let shadow = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow"),
-            size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 2 },
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 2,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -454,10 +629,21 @@ impl FloraRenderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        let shadow_layers = [0, 1].map(|l| shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: l, array_layer_count: Some(1), ..Default::default() }));
+        let shadow_layers = [0, 1].map(|l| {
+            shadow.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: l,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        });
         let dummy_shadow = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dummy shadow"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 2 },
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 2,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -465,14 +651,30 @@ impl FloraRenderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let cmp = device.create_sampler(&wgpu::SamplerDescriptor { compare: Some(wgpu::CompareFunction::LessEqual), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        let cmp = device.create_sampler(&wgpu::SamplerDescriptor {
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
 
         // ---- layouts
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let bgl0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("flora g0"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: vf | wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vf | wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<FrameU>() as u64
+                        ),
+                    },
+                    count: None,
+                },
                 storage_entry(1, vf, true),
             ],
         });
@@ -494,7 +696,12 @@ impl FloraRenderer {
                 tex_entry(8, f, d2a),
                 tex_entry(9, f, d2a),
                 tex_entry(10, f, d2a),
-                wgpu::BindGroupLayoutEntry { binding: 11, visibility: vf, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 11,
+                    visibility: vf,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
                 storage_entry(12, wgpu::ShaderStages::FRAGMENT, true),
                 wgpu::BindGroupLayoutEntry {
                     binding: 13,
@@ -502,7 +709,9 @@ impl FloraRenderer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<FloraDynamicState>() as u64),
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<FloraDynamicState>() as u64,
+                        ),
                     },
                     count: None,
                 },
@@ -512,17 +721,42 @@ impl FloraRenderer {
             label: Some("flora g2"),
             entries: &[
                 tex_entry(0, wgpu::TextureSampleType::Depth, d2a),
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: vf, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: vf,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
             ],
         });
         let bgl3 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("flora g3"),
-            entries: &[wgpu::BindGroupLayoutEntry { binding: 0, visibility: vf, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(16) }, count: None }],
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: vf,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(16),
+                },
+                count: None,
+            }],
         });
         let cull_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("flora cull"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<FrameU>() as u64
+                        ),
+                    },
+                    count: None,
+                },
                 storage_entry(1, wgpu::ShaderStages::COMPUTE, true),
                 storage_entry(2, wgpu::ShaderStages::COMPUTE, true),
                 storage_entry(3, wgpu::ShaderStages::COMPUTE, true),
@@ -533,7 +767,18 @@ impl FloraRenderer {
         let post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("flora post"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<FrameU>() as u64
+                        ),
+                    },
+                    count: None,
+                },
                 tex_entry(1, fnf, d2),
                 tex_entry(2, fnf, d2),
             ],
@@ -541,86 +786,236 @@ impl FloraRenderer {
 
         let height_view = height_tex.create_view(&Default::default());
         let canopy_view = canopy.create_view(&Default::default());
-        let mk_bg1 = |iv: [&wgpu::TextureView; 4]| device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("flora g1"),
-            layout: &bgl1,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: arch_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: trees.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: leaf_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: bark_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: idx_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&height_view) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&canopy_view) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(iv[0]) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(iv[1]) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(iv[2]) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(iv[3]) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&lin) },
-                wgpu::BindGroupEntry { binding: 12, resource: omm_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 13, resource: flora_dyn_buf.as_entire_binding() },
-            ],
-        });
+        let mk_bg1 = |iv: [&wgpu::TextureView; 4]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("flora g1"),
+                layout: &bgl1,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: arch_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: trees.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: leaf_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: bark_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: idx_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&height_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&canopy_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(iv[0]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::TextureView(iv[1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::TextureView(iv[2]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: wgpu::BindingResource::TextureView(iv[3]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: wgpu::BindingResource::Sampler(&lin),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: omm_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 13,
+                        resource: flora_dyn_buf.as_entire_binding(),
+                    },
+                ],
+            })
+        };
         let imp_views = [arr(&imps[0]), arr(&imps[1]), arr(&imps[2]), arr(&imps[3])];
         let bg1 = mk_bg1([&imp_views[0], &imp_views[1], &imp_views[2], &imp_views[3]]);
-        let dummy_imp = device.create_texture(&wgpu::TextureDescriptor { label: Some("dummy imp"), size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: IMP, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] });
+        let dummy_imp = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dummy imp"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: IMP,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
         let dv = arr(&dummy_imp);
         let bg1_bake = mk_bg1([&dv, &dv, &dv, &dv]);
-        let shadow_arr = shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(d2a), ..Default::default() });
+        let shadow_arr = shadow.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(d2a),
+            ..Default::default()
+        });
         let mk_bg2 = |view: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("flora g2"),
                 layout: &bgl2,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&cmp) }],
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&cmp),
+                    },
+                ],
             })
         };
         let bg2_main = mk_bg2(&shadow_arr);
-        let bg2_dummy = mk_bg2(&dummy_shadow.create_view(&wgpu::TextureViewDescriptor { dimension: Some(d2a), ..Default::default() }));
+        let bg2_dummy = mk_bg2(&dummy_shadow.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(d2a),
+            ..Default::default()
+        }));
         let bg3 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flora g3"),
             layout: &bgl3,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &draw_buf, offset: 0, size: wgpu::BufferSize::new(16) }) }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &draw_buf,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(16),
+                }),
+            }],
         });
 
         // ---- views: 0 camera, 1 near shadow, 2 far shadow
         fn frame_binding(buf: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
-            wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: buf, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) })
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: buf,
+                offset: 0,
+                size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64),
+            })
         }
         let views: Vec<ViewGpu> = (0..3)
             .map(|k| {
-                let frame = device.create_buffer(&wgpu::BufferDescriptor { label: Some("frame"), size: FRAME_STRIDE, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-                let vis = device.create_buffer(&wgpu::BufferDescriptor { label: Some("vis"), size: vis_total.max(1) * 8, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
-                let args = device.create_buffer(&wgpu::BufferDescriptor { label: Some("args"), size: (n_buckets * 32) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                let frame = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("frame"),
+                    size: FRAME_STRIDE,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let vis = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("vis"),
+                    size: vis_total.max(1) * 8,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                let args = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("args"),
+                    size: (n_buckets * 32) as u64,
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::INDIRECT
+                        | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
                 let cull_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some(if k == 0 { "cull main" } else { "cull shadow" }),
                     layout: &cull_bgl,
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: frame_binding(&frame) },
-                        wgpu::BindGroupEntry { binding: 1, resource: trees.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: arch_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 3, resource: bucket_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 4, resource: vis.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 5, resource: args.as_entire_binding() },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: frame_binding(&frame),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: trees.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: arch_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: bucket_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: vis.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: args.as_entire_binding(),
+                        },
                     ],
                 });
                 let bg0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("flora g0"),
                     layout: &bgl0,
-                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_binding(&frame) }, wgpu::BindGroupEntry { binding: 1, resource: vis.as_entire_binding() }],
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: frame_binding(&frame),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: vis.as_entire_binding(),
+                        },
+                    ],
                 });
-                ViewGpu { frame, _vis: vis, args, cull_bg, bg0 }
+                ViewGpu {
+                    frame,
+                    _vis: vis,
+                    args,
+                    cull_bg,
+                    bg0,
+                }
             })
             .collect();
 
         // ---- shaders and pipelines
         let common = include_str!("shaders/common.wgsl");
-        let module = |label: &str, src: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()) });
+        let module = |label: &str, src: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()),
+            })
+        };
         let draw_m = module("flora draw", include_str!("shaders/draw.wgsl"));
         let cull_m = module("flora cull", include_str!("shaders/cull.wgsl"));
         let post_m = module("flora post", include_str!("shaders/post.wgsl"));
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("flora"), bind_group_layouts: &[Some(&bgl0), Some(&bgl1), Some(&bgl2), Some(&bgl3)], immediate_size: 0 });
-        let cull_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("flora cull"), bind_group_layouts: &[Some(&cull_bgl)], immediate_size: 0 });
-        let post_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("flora post"), bind_group_layouts: &[Some(&post_bgl)], immediate_size: 0 });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("flora"),
+            bind_group_layouts: &[Some(&bgl0), Some(&bgl1), Some(&bgl2), Some(&bgl3)],
+            immediate_size: 0,
+        });
+        let cull_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("flora cull"),
+            bind_group_layouts: &[Some(&cull_bgl)],
+            immediate_size: 0,
+        });
+        let post_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("flora post"),
+            bind_group_layouts: &[Some(&post_bgl)],
+            immediate_size: 0,
+        });
         let samples = quality.msaa.max(1);
 
         #[derive(Clone, Copy, PartialEq)]
@@ -629,73 +1024,283 @@ impl FloraRenderer {
             Shadow,
             Bake,
         }
-        let mk = |label: &str, vs: &str, fs: Option<&str>, kind: Kind, cull: Option<wgpu::Face>, a2c: bool, blend: bool| {
+        let mk = |label: &str,
+                  vs: &str,
+                  fs: Option<&str>,
+                  kind: Kind,
+                  cull: Option<wgpu::Face>,
+                  a2c: bool,
+                  blend: bool| {
             let hdr_target = [
-                Some(wgpu::ColorTargetState { format: HDR, blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL }),
-                Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: if blend { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL } }),
+                Some(wgpu::ColorTargetState {
+                    format: HDR,
+                    blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: HDR,
+                    blend: None,
+                    write_mask: if blend {
+                        wgpu::ColorWrites::empty()
+                    } else {
+                        wgpu::ColorWrites::ALL
+                    },
+                }),
             ];
-            let bake_target = [Some(wgpu::ColorTargetState { format: IMP, blend: None, write_mask: wgpu::ColorWrites::ALL }), Some(wgpu::ColorTargetState { format: IMP, blend: None, write_mask: wgpu::ColorWrites::ALL })];
+            let bake_target = [
+                Some(wgpu::ColorTargetState {
+                    format: IMP,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: IMP,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+            ];
             let targets: &[Option<wgpu::ColorTargetState>] = match kind {
                 Kind::Main => &hdr_target,
                 Kind::Shadow => &[],
                 Kind::Bake => &bake_target,
             };
             let depth = match kind {
-                Kind::Main => wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!blend), depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() },
-                Kind::Shadow => wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 } },
-                Kind::Bake => wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() },
+                Kind::Main => wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(!blend),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                },
+                Kind::Shadow => wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                },
+                Kind::Bake => wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                },
             };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
-                vertex: wgpu::VertexState { module: &draw_m, entry_point: Some(vs), buffers: &[], compilation_options: Default::default() },
-                fragment: fs.map(|fs| wgpu::FragmentState { module: &draw_m, entry_point: Some(fs), targets, compilation_options: Default::default() }),
-                primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
+                vertex: wgpu::VertexState {
+                    module: &draw_m,
+                    entry_point: Some(vs),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: fs.map(|fs| wgpu::FragmentState {
+                    module: &draw_m,
+                    entry_point: Some(fs),
+                    targets,
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: cull,
+                    ..Default::default()
+                },
                 depth_stencil: Some(depth),
-                multisample: wgpu::MultisampleState { count: if kind == Kind::Main { samples } else { 1 }, mask: !0, alpha_to_coverage_enabled: a2c && samples > 1 && kind == Kind::Main },
+                multisample: wgpu::MultisampleState {
+                    count: if kind == Kind::Main { samples } else { 1 },
+                    mask: !0,
+                    alpha_to_coverage_enabled: a2c && samples > 1 && kind == Kind::Main,
+                },
                 multiview_mask: None,
                 cache: None,
             })
         };
         let back = Some(wgpu::Face::Back);
         let pipes = Pipes {
-            leaf: mk("leaf", "vs_leaf", Some("fs_leaf"), Kind::Main, None, true, false),
-            bark: mk("bark", "vs_bark", Some("fs_bark"), Kind::Main, back, false, false),
-            imp: mk("impostor", "vs_imp", Some("fs_imp"), Kind::Main, None, false, false),
-            terrain: mk("terrain", "vs_terrain", Some("fs_terrain"), Kind::Main, None, false, false),
+            leaf: mk(
+                "leaf",
+                "vs_leaf",
+                Some("fs_leaf"),
+                Kind::Main,
+                None,
+                true,
+                false,
+            ),
+            bark: mk(
+                "bark",
+                "vs_bark",
+                Some("fs_bark"),
+                Kind::Main,
+                back,
+                false,
+                false,
+            ),
+            imp: mk(
+                "impostor",
+                "vs_imp",
+                Some("fs_imp"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
+            terrain: mk(
+                "terrain",
+                "vs_terrain",
+                Some("fs_terrain"),
+                Kind::Main,
+                None,
+                false,
+                false,
+            ),
             sky: {
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("sky"),
                     layout: Some(&layout),
-                    vertex: wgpu::VertexState { module: &draw_m, entry_point: Some("vs_sky"), buffers: &[], compilation_options: Default::default() },
+                    vertex: wgpu::VertexState {
+                        module: &draw_m,
+                        entry_point: Some("vs_sky"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
                     fragment: Some(wgpu::FragmentState {
                         module: &draw_m,
                         entry_point: Some("fs_sky"),
-                        targets: &[Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL }), Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: HDR,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: HDR,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
                         compilation_options: Default::default(),
                     }),
                     primitive: Default::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::GreaterEqual), stencil: Default::default(), bias: Default::default() }),
-                    multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
                     multiview_mask: None,
                     cache: None,
                 })
             },
-            particles: mk("particles", "vs_particle", Some("fs_particle"), Kind::Main, None, false, true),
-            leaf_shadow: mk("leaf shadow", "vs_leaf", Some("fs_leaf_shadow"), Kind::Shadow, None, false, false),
-            bark_shadow: mk("bark shadow", "vs_bark", None, Kind::Shadow, None, false, false),
-            imp_shadow: mk("imp shadow", "vs_imp", Some("fs_imp_shadow"), Kind::Shadow, None, false, false),
-            terrain_shadow: mk("terrain shadow", "vs_terrain_shadow", None, Kind::Shadow, None, false, false),
-            leaf_bake: mk("leaf bake", "vs_leaf", Some("fs_leaf_bake"), Kind::Bake, None, false, false),
-            bark_bake: mk("bark bake", "vs_bark", Some("fs_bark_bake"), Kind::Bake, back, false, false),
-            cull: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("cull"), layout: Some(&cull_layout), module: &cull_m, entry_point: Some("cull"), compilation_options: Default::default(), cache: None }),
-            finalize: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("finalize"), layout: Some(&cull_layout), module: &cull_m, entry_point: Some("finalize"), compilation_options: Default::default(), cache: None }),
+            particles: mk(
+                "particles",
+                "vs_particle",
+                Some("fs_particle"),
+                Kind::Main,
+                None,
+                false,
+                true,
+            ),
+            leaf_shadow: mk(
+                "leaf shadow",
+                "vs_leaf",
+                Some("fs_leaf_shadow"),
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            bark_shadow: mk(
+                "bark shadow",
+                "vs_bark",
+                None,
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            imp_shadow: mk(
+                "imp shadow",
+                "vs_imp",
+                Some("fs_imp_shadow"),
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            terrain_shadow: mk(
+                "terrain shadow",
+                "vs_terrain_shadow",
+                None,
+                Kind::Shadow,
+                None,
+                false,
+                false,
+            ),
+            leaf_bake: mk(
+                "leaf bake",
+                "vs_leaf",
+                Some("fs_leaf_bake"),
+                Kind::Bake,
+                None,
+                false,
+                false,
+            ),
+            bark_bake: mk(
+                "bark bake",
+                "vs_bark",
+                Some("fs_bark_bake"),
+                Kind::Bake,
+                back,
+                false,
+                false,
+            ),
+            cull: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("cull"),
+                layout: Some(&cull_layout),
+                module: &cull_m,
+                entry_point: Some("cull"),
+                compilation_options: Default::default(),
+                cache: None,
+            }),
+            finalize: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("finalize"),
+                layout: Some(&cull_layout),
+                module: &cull_m,
+                entry_point: Some("finalize"),
+                compilation_options: Default::default(),
+                cache: None,
+            }),
         };
         let post_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("post"),
             layout: Some(&post_layout),
-            vertex: wgpu::VertexState { module: &post_m, entry_point: Some("vs_post"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &post_m, entry_point: Some("fs_post"), targets: &[Some(wgpu::ColorTargetState { format: output_format, blend: None, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
+            vertex: wgpu::VertexState {
+                module: &post_m,
+                entry_point: Some("vs_post"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &post_m,
+                entry_point: Some("fs_post"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: output_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
@@ -746,13 +1351,16 @@ impl FloraRenderer {
     pub fn upload_forest(&mut self, forest: &Forest) {
         let mut inst = forest.instances();
         inst.truncate(self.tree_cap);
-        self.queue.write_buffer(&self.trees, 0, bytemuck::cast_slice(&inst));
+        self.queue
+            .write_buffer(&self.trees, 0, bytemuck::cast_slice(&inst));
         // canopy cover
         let n = self.canopy_n as usize;
         let mut cover = vec![0.0f32; n * n];
         let cell = forest.terrain.size / n as f32;
         for p in &forest.plants {
-            if !matches!(p.life, crate::world::Life::Growing) || p.species as usize >= species::FIRST_UNDERSTORY {
+            if !matches!(p.life, crate::world::Life::Growing)
+                || p.species as usize >= species::FIRST_UNDERSTORY
+            {
                 continue;
             }
             let a = &forest.archs[p.arch as usize];
@@ -760,11 +1368,18 @@ impl FloraRenderer {
             let cx = (p.pos.x + forest.terrain.size * 0.5) / cell;
             let cz = (p.pos.z + forest.terrain.size * 0.5) / cell;
             let rc = r / cell;
-            let (x0, x1) = ((cx - rc).floor().max(0.0) as usize, ((cx + rc).ceil() as usize).min(n - 1));
-            let (z0, z1) = ((cz - rc).floor().max(0.0) as usize, ((cz + rc).ceil() as usize).min(n - 1));
+            let (x0, x1) = (
+                (cx - rc).floor().max(0.0) as usize,
+                ((cx + rc).ceil() as usize).min(n - 1),
+            );
+            let (z0, z1) = (
+                (cz - rc).floor().max(0.0) as usize,
+                ((cz + rc).ceil() as usize).min(n - 1),
+            );
             for z in z0..=z1 {
                 for x in x0..=x1 {
-                    let d = ((x as f32 + 0.5 - cx).powi(2) + (z as f32 + 0.5 - cz).powi(2)).sqrt() / rc.max(0.01);
+                    let d = ((x as f32 + 0.5 - cx).powi(2) + (z as f32 + 0.5 - cz).powi(2)).sqrt()
+                        / rc.max(0.01);
                     if d < 1.0 {
                         cover[z * n + x] += (1.0 - d * d) * 0.6;
                     }
@@ -775,8 +1390,16 @@ impl FloraRenderer {
         self.queue.write_texture(
             self.canopy.as_image_copy(),
             &bytes,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(self.canopy_n), rows_per_image: Some(self.canopy_n) },
-            wgpu::Extent3d { width: self.canopy_n, height: self.canopy_n, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.canopy_n),
+                rows_per_image: Some(self.canopy_n),
+            },
+            wgpu::Extent3d {
+                width: self.canopy_n,
+                height: self.canopy_n,
+                depth_or_array_layers: 1,
+            },
         );
     }
 
@@ -788,8 +1411,11 @@ impl FloraRenderer {
     /// Update the Koopman + `GPU_INSTANCE_LEANS` dynamic wind & TAA jitter guard state.
     pub fn set_dynamic_state(&mut self, dynamic_state: FloraDynamicState) {
         self.dynamic_state = dynamic_state;
-        self.queue
-            .write_buffer(&self.flora_dyn_buf, 0, bytemuck::bytes_of(&self.dynamic_state));
+        self.queue.write_buffer(
+            &self.flora_dyn_buf,
+            0,
+            bytemuck::bytes_of(&self.dynamic_state),
+        );
     }
 
     fn base_frame(&self, light: &Light) -> FrameU {
@@ -808,11 +1434,21 @@ impl FloraRenderer {
             wind: light.wind,
             season: light.season,
             weather: light.weather,
-            lod: [self.quality.leaf_density, self.quality.imp_lo_px, self.quality.imp_hi_px, self.quality.cull_px],
+            lod: [
+                self.quality.leaf_density,
+                self.quality.imp_lo_px,
+                self.quality.imp_hi_px,
+                self.quality.cull_px,
+            ],
             mode: [0, u32::from(self.quality.msaa > 1), 0, self.frame_index],
             planes: [[0.0, 0.0, 0.0, 1e9]; 6],
             screen: [1.0; 4],
-            terrain: [self.terrain_size, self.terrain_n as f32, self.terrain_size / (self.terrain_n - 1) as f32, light.litter],
+            terrain: [
+                self.terrain_size,
+                self.terrain_n as f32,
+                self.terrain_size / (self.terrain_n - 1) as f32,
+                light.litter,
+            ],
             shadow_dir: [0.0, 1.0, 0.0, 0.0],
             causal: [
                 self.causal_env.moisture,
@@ -826,11 +1462,19 @@ impl FloraRenderer {
     fn bake_impostors(&mut self, imps: &[wgpu::Texture; 4], bg1: &wgpu::BindGroup) {
         let light = crate::env::Env::default().light();
         // 64 frames, one per view direction, each a dynamic-offset slice
-        let frames_buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("bake frames"), size: FRAME_STRIDE * u64::from(IMP_GRID * IMP_GRID), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let frames_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bake frames"),
+            size: FRAME_STRIDE * u64::from(IMP_GRID * IMP_GRID),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut data = vec![0u8; (FRAME_STRIDE * u64::from(IMP_GRID * IMP_GRID)) as usize];
         for gy in 0..IMP_GRID {
             for gx in 0..IMP_GRID {
-                let e = [gx as f32 / (IMP_GRID - 1) as f32 * 2.0 - 1.0, gy as f32 / (IMP_GRID - 1) as f32 * 2.0 - 1.0];
+                let e = [
+                    gx as f32 / (IMP_GRID - 1) as f32 * 2.0 - 1.0,
+                    gy as f32 / (IMP_GRID - 1) as f32 * 2.0 - 1.0,
+                ];
                 let d = hemi_oct_decode(e);
                 let mut fu = self.base_frame(&light);
                 fu.view_proj = m4(ortho_from(d, Vec3::ZERO, 1.0, 1.0));
@@ -845,20 +1489,40 @@ impl FloraRenderer {
         self.queue.write_buffer(&frames_buf, 0, &data);
         // the bake tree sits in the last instance slot; its visible list has one entry
         let bake_slot = self.tree_cap as u32;
-        let vis = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("bake vis"), size: 8, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let vis = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bake vis"),
+            size: 8,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let packed = (65535u32) | ((0.3f32 * 65535.0) as u32) << 16;
-        self.queue.write_buffer(&vis, 0, bytemuck::cast_slice(&[bake_slot, packed]));
+        self.queue
+            .write_buffer(&vis, 0, bytemuck::cast_slice(&[bake_slot, packed]));
         let bg0 = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bake g0"),
             layout: &self.bgl0,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &frames_buf, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) }) },
-                wgpu::BindGroupEntry { binding: 1, resource: vis.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &frames_buf,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: vis.as_entire_binding(),
+                },
             ],
         });
         let depth = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("bake depth"),
-            size: wgpu::Extent3d { width: IMP_SIZE, height: IMP_SIZE, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: IMP_SIZE,
+                height: IMP_SIZE,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -870,20 +1534,70 @@ impl FloraRenderer {
         let bake_draw = ((self.n_buckets + 3) as u64 * DRAW_STRIDE) as u32;
         for (a, ar) in self.archs.clone().iter().enumerate() {
             let r = ar.radius;
-            let inst = Instance { pos: [0.0, -ar.height * 0.5 / r, 0.0], yaw: 0.0, scale: 1.0 / r, arch: a as u32, fall: 0.0, fall_dir: 0.0, leaf_mul: 1.0, hue: 0.5, state: 1, decay: 0.0 };
-            self.queue.write_buffer(&self.trees, (self.tree_cap * std::mem::size_of::<Instance>()) as u64, bytemuck::bytes_of(&inst));
-            let layer = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: a as u32, array_layer_count: Some(1), ..Default::default() });
-            let (la, lb, ba, bb) = (layer(&imps[0]), layer(&imps[1]), layer(&imps[2]), layer(&imps[3]));
+            let inst = Instance {
+                pos: [0.0, -ar.height * 0.5 / r, 0.0],
+                yaw: 0.0,
+                scale: 1.0 / r,
+                arch: a as u32,
+                fall: 0.0,
+                fall_dir: 0.0,
+                leaf_mul: 1.0,
+                hue: 0.5,
+                state: 1,
+                decay: 0.0,
+            };
+            self.queue.write_buffer(
+                &self.trees,
+                (self.tree_cap * std::mem::size_of::<Instance>()) as u64,
+                bytemuck::bytes_of(&inst),
+            );
+            let layer = |t: &wgpu::Texture| {
+                t.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: a as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            };
+            let (la, lb, ba, bb) = (
+                layer(&imps[0]),
+                layer(&imps[1]),
+                layer(&imps[2]),
+                layer(&imps[3]),
+            );
             let mut enc = self.device.create_command_encoder(&Default::default());
-            let clear = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store };
+            let clear = wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            };
             let leaf_n = (ar.leaf_count as f32 * 0.3).ceil() as u32;
             for (pass, (ta, tb)) in [(&ba, &bb), (&la, &lb)].into_iter().enumerate() {
                 let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bake"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: ta, depth_slice: None, resolve_target: None, ops: clear }), Some(wgpu::RenderPassColorAttachment { view: tb, depth_slice: None, resolve_target: None, ops: clear })],
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: ta,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: clear,
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: tb,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: clear,
+                        }),
+                    ],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: &depth_v,
-                        depth_ops: Some(wgpu::Operations { load: if pass == 0 { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store }),
+                        depth_ops: Some(wgpu::Operations {
+                            load: if pass == 0 {
+                                wgpu::LoadOp::Clear(1.0)
+                            } else {
+                                wgpu::LoadOp::Load
+                            },
+                            store: wgpu::StoreOp::Store,
+                        }),
                         stencil_ops: None,
                     }),
                     ..Default::default()
@@ -891,10 +1605,21 @@ impl FloraRenderer {
                 rp.set_bind_group(1, bg1, &[]);
                 rp.set_bind_group(2, &self.bg2_dummy, &[]);
                 rp.set_bind_group(3, &self.bg3, &[bake_draw]);
-                rp.set_pipeline(if pass == 0 { &self.pipes.bark_bake } else { &self.pipes.leaf_bake });
+                rp.set_pipeline(if pass == 0 {
+                    &self.pipes.bark_bake
+                } else {
+                    &self.pipes.leaf_bake
+                });
                 for f in 0..IMP_GRID * IMP_GRID {
                     let (gx, gy) = (f % IMP_GRID, f / IMP_GRID);
-                    rp.set_viewport((gx * IMP_CELL) as f32, (gy * IMP_CELL) as f32, IMP_CELL as f32, IMP_CELL as f32, 0.0, 1.0);
+                    rp.set_viewport(
+                        (gx * IMP_CELL) as f32,
+                        (gy * IMP_CELL) as f32,
+                        IMP_CELL as f32,
+                        IMP_CELL as f32,
+                        0.0,
+                        1.0,
+                    );
                     rp.set_scissor_rect(gx * IMP_CELL, gy * IMP_CELL, IMP_CELL, IMP_CELL);
                     rp.set_bind_group(0, &bg0, &[(u64::from(f) * FRAME_STRIDE) as u32]);
                     if pass == 0 {
@@ -913,28 +1638,64 @@ impl FloraRenderer {
             }
         }
         // park the bake slot
-        self.queue.write_buffer(&self.trees, (self.tree_cap * std::mem::size_of::<Instance>()) as u64, bytemuck::bytes_of(&Instance::default()));
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        self.queue.write_buffer(
+            &self.trees,
+            (self.tree_cap * std::mem::size_of::<Instance>()) as u64,
+            bytemuck::bytes_of(&Instance::default()),
+        );
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
     }
 
     fn read_layer(&self, tex: &wgpu::Texture, layer: u32) -> image::RgbaImage {
         let (w, h) = (tex.width(), tex.height());
         let bpr = (w * 4).div_ceil(256) * 256;
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("readback"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(bpr * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
         );
         self.queue.submit([enc.finish()]);
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
         let data = slice.get_mapped_range().expect("map");
         let mut img = image::RgbaImage::new(w, h);
         for y in 0..h {
-            img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize].copy_from_slice(&data[(y * bpr) as usize..(y * bpr + w * 4) as usize]);
+            img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize]
+                .copy_from_slice(&data[(y * bpr) as usize..(y * bpr + w * 4) as usize]);
         }
         drop(data);
         buf.unmap();
@@ -943,17 +1704,41 @@ impl FloraRenderer {
 
     fn ensure_targets(&mut self, w: u32, h: u32) {
         let samples = self.quality.msaa.max(1);
-        if self.targets.as_ref().is_some_and(|t| t.w == w && t.h == h && t.samples == samples) {
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|t| t.w == w && t.h == h && t.samples == samples)
+        {
             return;
         }
         let tex = |label, format, samples, usage| {
             self.device
-                .create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] })
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
                 .create_view(&Default::default())
         };
         let ra = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let rt = ra | wgpu::TextureUsages::TEXTURE_BINDING;
-        let (hdr_ms, aux_ms) = if samples > 1 { (Some(tex("hdr ms", HDR, samples, ra)), Some(tex("aux ms", HDR, samples, ra))) } else { (None, None) };
+        let (hdr_ms, aux_ms) = if samples > 1 {
+            (
+                Some(tex("hdr ms", HDR, samples, ra)),
+                Some(tex("aux ms", HDR, samples, ra)),
+            )
+        } else {
+            (None, None)
+        };
         let hdr = tex("hdr", HDR, 1, rt);
         let aux = tex("aux", HDR, 1, rt);
         let depth = tex("depth", DEPTH, samples, ra);
@@ -961,12 +1746,35 @@ impl FloraRenderer {
             label: Some("post"),
             layout: &self.post_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.views[0].frame, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64) }) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&hdr) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&aux) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.views[0].frame,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(std::mem::size_of::<FrameU>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&aux),
+                },
             ],
         });
-        self.targets = Some(Targets { w, h, samples, hdr_ms, aux_ms, hdr, aux, depth, post_bg });
+        self.targets = Some(Targets {
+            w,
+            h,
+            samples,
+            hdr_ms,
+            aux_ms,
+            hdr,
+            aux,
+            depth,
+            post_bg,
+        });
     }
 
     /// Light-space cascade around `centre` with half-size `half` (m), snapped to texels.
@@ -987,10 +1795,19 @@ impl FloraRenderer {
         self.dynamic_state.wind_speed_mps = light.wind[2];
         self.dynamic_state.snow_load = light.season[3].max(self.causal_env.snow_load);
         self.dynamic_state.koopman.wind_dir_xz = [light.wind[0], light.wind[1]];
-        self.queue.write_buffer(&self.flora_dyn_buf, 0, bytemuck::bytes_of(&self.dynamic_state));
+        self.queue.write_buffer(
+            &self.flora_dyn_buf,
+            0,
+            bytemuck::bytes_of(&self.dynamic_state),
+        );
         self.ensure_targets(view.width, view.height);
         let aspect = view.width as f32 / view.height as f32;
-        let proj = bevy_math::Mat4::from_cols(Vec4::new(1.0 / (view.fov_y * 0.5).tan() / aspect, 0.0, 0.0, 0.0), Vec4::new(0.0, 1.0 / (view.fov_y * 0.5).tan(), 0.0, 0.0), Vec4::new(0.0, 0.0, 0.0, -1.0), Vec4::new(0.0, 0.0, 0.1, 0.0));
+        let proj = bevy_math::Mat4::from_cols(
+            Vec4::new(1.0 / (view.fov_y * 0.5).tan() / aspect, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 1.0 / (view.fov_y * 0.5).tan(), 0.0, 0.0),
+            Vec4::new(0.0, 0.0, 0.0, -1.0),
+            Vec4::new(0.0, 0.0, 0.1, 0.0),
+        );
         let look = look_to(view.pos, view.forward);
         let vp = proj * look;
         // shadows follow the sun; the near cascade sits a little ahead of the eye
@@ -1007,7 +1824,12 @@ impl FloraRenderer {
         fu.cam_pos = view.pos.extend(light.time).to_array();
         fu.lod_pos = view.pos.extend(px_per).to_array();
         fu.planes = planes(vp);
-        fu.screen = [view.width as f32, view.height as f32, 1.0 / view.width as f32, 1.0 / view.height as f32];
+        fu.screen = [
+            view.width as f32,
+            view.height as f32,
+            1.0 / view.width as f32,
+            1.0 / view.height as f32,
+        ];
         fu.shadow_dir = sun.extend(0.0).to_array();
         let main = fu;
         let mut sh0 = fu;
@@ -1020,15 +1842,29 @@ impl FloraRenderer {
         sh1.planes = planes(s1);
         sh1.lod[0] *= 0.6;
         for (k, f) in [main, sh0, sh1].iter().enumerate() {
-            self.queue.write_buffer(&self.views[k].frame, 0, bytemuck::bytes_of(f));
+            self.queue
+                .write_buffer(&self.views[k].frame, 0, bytemuck::bytes_of(f));
         }
 
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("flora frame") });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("flora frame"),
+            });
         for v in &self.views {
-            enc.copy_buffer_to_buffer(&self.args_template, 0, &v.args, 0, (self.n_buckets * 32) as u64);
+            enc.copy_buffer_to_buffer(
+                &self.args_template,
+                0,
+                &v.args,
+                0,
+                (self.n_buckets * 32) as u64,
+            );
         }
         {
-            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("cull"), timestamp_writes: None });
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cull"),
+                timestamp_writes: None,
+            });
             let groups = (self.tree_cap as u32).div_ceil(256);
             for v in &self.views {
                 cp.set_bind_group(0, &v.cull_bg, &[0]);
@@ -1045,14 +1881,28 @@ impl FloraRenderer {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
                 color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &self.shadow_layers[c], depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_layers[c],
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             rp.set_bind_group(0, &v.bg0, &[0]);
             rp.set_bind_group(1, &self.bg1, &[]);
             rp.set_bind_group(2, &self.bg2_dummy, &[]);
             if show.trees {
-                self.draw_trees(&mut rp, v, n_arch, &self.pipes.bark_shadow, &self.pipes.leaf_shadow, &self.pipes.imp_shadow);
+                self.draw_trees(
+                    &mut rp,
+                    v,
+                    n_arch,
+                    &self.pipes.bark_shadow,
+                    &self.pipes.leaf_shadow,
+                    &self.pipes.imp_shadow,
+                );
             }
             if c == 1 {
                 rp.set_bind_group(3, &self.bg3, &[0]);
@@ -1074,10 +1924,38 @@ impl FloraRenderer {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[
-                    Some(wgpu::RenderPassColorAttachment { view: hdr_view, depth_slice: None, resolve_target: hdr_resolve, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } }),
-                    Some(wgpu::RenderPassColorAttachment { view: aux_view, depth_slice: None, resolve_target: aux_resolve, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 1e5, g: 0.0, b: 0.0, a: 0.0 }), store: wgpu::StoreOp::Store } }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: hdr_view,
+                        depth_slice: None,
+                        resolve_target: hdr_resolve,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: aux_view,
+                        depth_slice: None,
+                        resolve_target: aux_resolve,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 1e5,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
                 ],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             let v = &self.views[0];
@@ -1085,7 +1963,14 @@ impl FloraRenderer {
             rp.set_bind_group(1, &self.bg1, &[]);
             rp.set_bind_group(2, &self.bg2_main, &[]);
             if show.trees {
-                self.draw_trees(&mut rp, v, n_arch, &self.pipes.bark, &self.pipes.leaf, &self.pipes.imp);
+                self.draw_trees(
+                    &mut rp,
+                    v,
+                    n_arch,
+                    &self.pipes.bark,
+                    &self.pipes.leaf,
+                    &self.pipes.imp,
+                );
             }
             rp.set_bind_group(3, &self.bg3, &[0]);
             rp.set_pipeline(&self.pipes.terrain);
@@ -1094,11 +1979,19 @@ impl FloraRenderer {
             rp.draw(0..3, 0..1);
             // weather particles
             let near = (1.0 - (view.above_ground - 25.0) / 40.0).clamp(0.0, 1.0);
-            let counts = [(light.weather[0] * 14000.0) as u32, (light.weather[3] * 9000.0) as u32, (light.leaf_fall * 2500.0 * near) as u32];
+            let counts = [
+                (light.weather[0] * 14000.0) as u32,
+                (light.weather[3] * 9000.0) as u32,
+                (light.leaf_fall * 2500.0 * near) as u32,
+            ];
             rp.set_pipeline(&self.pipes.particles);
             for (k, n) in counts.iter().enumerate() {
                 if *n > 0 {
-                    rp.set_bind_group(3, &self.bg3, &[((self.n_buckets + k) as u64 * DRAW_STRIDE) as u32]);
+                    rp.set_bind_group(
+                        3,
+                        &self.bg3,
+                        &[((self.n_buckets + k) as u64 * DRAW_STRIDE) as u32],
+                    );
                     rp.draw(0..6, 0..*n);
                 }
             }
@@ -1106,7 +1999,15 @@ impl FloraRenderer {
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("post"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
@@ -1118,7 +2019,15 @@ impl FloraRenderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_trees(&self, rp: &mut wgpu::RenderPass<'_>, v: &ViewGpu, n_arch: usize, bark: &wgpu::RenderPipeline, leaf: &wgpu::RenderPipeline, imp: &wgpu::RenderPipeline) {
+    fn draw_trees(
+        &self,
+        rp: &mut wgpu::RenderPass<'_>,
+        v: &ViewGpu,
+        n_arch: usize,
+        bark: &wgpu::RenderPipeline,
+        leaf: &wgpu::RenderPipeline,
+        imp: &wgpu::RenderPipeline,
+    ) {
         rp.set_pipeline(bark);
         for a in 0..n_arch {
             for k in 0..LEVELS {
@@ -1148,7 +2057,11 @@ impl FloraRenderer {
         let (w, h) = (view.width, view.height);
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("capture"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1158,16 +2071,42 @@ impl FloraRenderer {
         });
         self.render(view, light, &tex.create_view(&Default::default()), show);
         let bpr = (w * 4).div_ceil(256) * 256;
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("readback"), size: u64::from(bpr * h), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(bpr * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        enc.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
         self.queue.submit([enc.finish()]);
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
         let data = slice.get_mapped_range().expect("map");
         let mut img = image::RgbaImage::new(w, h);
-        let bgra = matches!(self.output_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        let bgra = matches!(
+            self.output_format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
         for y in 0..h {
             let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
             let dst = &mut img.as_mut()[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
@@ -1189,7 +2128,12 @@ fn look_to(eye: Vec3, dir: Vec3) -> Mat4 {
     let f = dir.normalize();
     let s = f.cross(Vec3::Y).normalize();
     let u = s.cross(f);
-    Mat4::from_cols(Vec4::new(s.x, u.x, -f.x, 0.0), Vec4::new(s.y, u.y, -f.y, 0.0), Vec4::new(s.z, u.z, -f.z, 0.0), Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0))
+    Mat4::from_cols(
+        Vec4::new(s.x, u.x, -f.x, 0.0),
+        Vec4::new(s.y, u.y, -f.y, 0.0),
+        Vec4::new(s.z, u.z, -f.z, 0.0),
+        Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+    )
 }
 
 /// What to draw (debug toggles).

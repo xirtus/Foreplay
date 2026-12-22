@@ -65,8 +65,7 @@ fn shoal(
         let row = (i / 3) as f32;
         let column = (i % 3) as f32 - 1.0;
         let pulse = (time * 2.7 + index * 1.83).sin();
-        let mut pos = school
-            - heading * (row * 0.53 + pulse * 0.18)
+        let mut pos = school - heading * (row * 0.53 + pulse * 0.18)
             + lateral * (column * (0.30 + row * 0.13) + pulse * 0.08);
         let Some(water) = water::locomotion_water(collider, pos) else {
             continue;

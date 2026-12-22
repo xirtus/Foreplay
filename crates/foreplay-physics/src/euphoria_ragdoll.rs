@@ -407,7 +407,11 @@ impl ActiveRagdollController {
                 self.limbs[pelvis_idx].velocity += (world_impulse * 0.45) / pelvis_mass;
 
                 // Ensure pronounced yaw twist even if hit is purely lateral
-                let side_sign = if limb == RagdollLimbId::RightArm { 1.0 } else { -1.0 };
+                let side_sign = if limb == RagdollLimbId::RightArm {
+                    1.0
+                } else {
+                    -1.0
+                };
                 let extra_yaw = Vec3::new(0.0, side_sign * impulse_mag * 0.035, 0.0);
                 self.limbs[torso_idx].angular_vel +=
                     (torque_impulse * 0.55 + extra_yaw) / torso_inertia;
@@ -577,21 +581,16 @@ impl ActiveRagdollController {
         let mut applied_torques = [Vec3::ZERO; LIMB_COUNT];
         for i in 0..LIMB_COUNT {
             let limb = &mut self.limbs[i];
-            let torque = scaled_muscle.compute_torque(
-                limb.angle_rad,
-                target_angles[i],
-                limb.angular_vel,
-            );
+            let torque =
+                scaled_muscle.compute_torque(limb.angle_rad, target_angles[i], limb.angular_vel);
             applied_torques[i] = torque;
 
             let inertia = limb.id.rotational_inertia();
             let angular_acc = torque / inertia;
             let passive_damping = (-1.5 * dt).exp();
             limb.angular_vel = (limb.angular_vel + angular_acc * dt) * passive_damping;
-            limb.angle_rad = (limb.angle_rad + limb.angular_vel * dt).clamp(
-                Vec3::splat(-1.8),
-                Vec3::splat(1.8),
-            );
+            limb.angle_rad =
+                (limb.angle_rad + limb.angular_vel * dt).clamp(Vec3::splat(-1.8), Vec3::splat(1.8));
         }
 
         // 3. Integrate linear dynamics according to current BalanceState
@@ -609,7 +608,8 @@ impl ActiveRagdollController {
             }
             BalanceState::BracingAgainstWall => {
                 self.integrate_upright_dynamics(dt, floor_y, 0.80, 4.5);
-                if let (Some(arm_id), Some(wall_target)) = (self.bracing_arm, self.brace_hand_target)
+                if let (Some(arm_id), Some(wall_target)) =
+                    (self.bracing_arm, self.brace_hand_target)
                 {
                     // Pull bracing arm toward wall contact point
                     let arm_idx = arm_id.index();
@@ -919,7 +919,6 @@ impl ActiveRagdollController {
     }
 }
 
-
 // ============================================================================
 // Shared Math & Rapier Transform Helpers
 // ============================================================================
@@ -1065,11 +1064,7 @@ fn sdf_capsule_local(p_local: Vec3, capsule: &Capsule) -> (f32, Vec3) {
         (len - r, delta / len)
     } else if ab_len_sq > 1e-12 {
         let axis = ab / ab_len_sq.sqrt();
-        let ref_v = if axis.x.abs() < 0.9 {
-            Vec3::X
-        } else {
-            Vec3::Z
-        };
+        let ref_v = if axis.x.abs() < 0.9 { Vec3::X } else { Vec3::Z };
         (-r, safe_unit(axis.cross(ref_v), Vec3::Y))
     } else {
         (-r, Vec3::Y)
@@ -1393,7 +1388,9 @@ impl ContextualPhysicsBreakController {
     ) -> Option<(VehicleImpactOutput, SdfGrabSolution)> {
         let impulse = sanitize_vec3(impulse_world_ns);
         let impulse_mag = impulse.length();
-        if self.is_broken || !impulse_mag.is_finite() || impulse_mag <= self.break_impulse_threshold_ns
+        if self.is_broken
+            || !impulse_mag.is_finite()
+            || impulse_mag <= self.break_impulse_threshold_ns
         {
             return None;
         }
@@ -1615,9 +1612,14 @@ impl MultiNpcEntanglementGrab {
                 continue;
             }
 
-            let Some((matched, _)) =
-                self.find_matching_torso(grabber_body, grab.contact_point, tol, npc_torso_colliders, bodies, colliders)
-            else {
+            let Some((matched, _)) = self.find_matching_torso(
+                grabber_body,
+                grab.contact_point,
+                tol,
+                npc_torso_colliders,
+                bodies,
+                colliders,
+            ) else {
                 continue;
             };
 
@@ -1708,7 +1710,6 @@ impl MultiNpcEntanglementGrab {
     }
 }
 
-
 #[cfg(test)]
 #[allow(deprecated)]
 mod tests {
@@ -1754,7 +1755,10 @@ mod tests {
             "expected ragdoll to engage wall-brace reflex, ended in {:?}",
             last_receipt.balance_state
         );
-        assert_eq!(last_receipt.brace_hand_target, Some(Vec3::new(-0.85, 1.30, 0.05)));
+        assert_eq!(
+            last_receipt.brace_hand_target,
+            Some(Vec3::new(-0.85, 1.30, 0.05))
+        );
         assert_eq!(last_receipt.bracing_arm, Some(RagdollLimbId::LeftArm));
 
         // All limb states and muscle torques must remain finite.
@@ -1918,7 +1922,8 @@ mod tests {
         let mut colliders = r3d::ColliderSet::new();
 
         // Floor half-space at y = 0.0
-        let floor_col = r3d::ColliderBuilder::new(r3d::SharedShape::halfspace(r3d::Vector::Y)).build();
+        let floor_col =
+            r3d::ColliderBuilder::new(r3d::SharedShape::halfspace(r3d::Vector::Y)).build();
         let floor_handle = colliders.insert(floor_col);
 
         // Static wall cuboid facing -Z at z = 2.0 (front face at z = 1.8)
@@ -2024,7 +2029,8 @@ mod tests {
         let mut colliders = r3d::ColliderSet::new();
 
         // Floor + reachable wall directly ahead (+Z) for post-break hand catch
-        colliders.insert(r3d::ColliderBuilder::new(r3d::SharedShape::halfspace(r3d::Vector::Y)).build());
+        colliders
+            .insert(r3d::ColliderBuilder::new(r3d::SharedShape::halfspace(r3d::Vector::Y)).build());
         let wall_body = bodies.insert(
             r3d::RigidBodyBuilder::fixed()
                 .translation(r3d::Vector::new(0.0, 1.2, 0.72))
@@ -2165,8 +2171,8 @@ mod tests {
 
         // Solve affordance grabs from grabber's perspective (excluding self body).
         let grab_solution = {
-            let adapter = RapierSdfWorldAdapter::new(&bodies, &colliders)
-                .with_excluded_body(grabber_body);
+            let adapter =
+                RapierSdfWorldAdapter::new(&bodies, &colliders).with_excluded_body(grabber_body);
             SdfAffordanceGrasper::default().solve_affordance_grabs(
                 Vec3::new(0.0, 1.0, 0.0),
                 Vec3::new(0.0, 0.0, 2.8),
@@ -2196,7 +2202,10 @@ mod tests {
             &colliders,
             dt,
         );
-        assert!(!contacts.is_empty(), "expected entanglement contact on target jacket");
+        assert!(
+            !contacts.is_empty(),
+            "expected entanglement contact on target jacket"
+        );
 
         let mut net_impulse = Vec3::ZERO;
         for contact in contacts {

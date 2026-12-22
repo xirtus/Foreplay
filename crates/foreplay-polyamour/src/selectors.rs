@@ -362,8 +362,7 @@ pub fn auto_tag_level_geometry(
     grind_min_y: f32,
 ) -> AutoTagReport {
     let walkable_faces = tag_faces_by_selector(mesh, attrs, &FaceSelector::Top, TAG_WALKABLE_NAV);
-    let convex_faces =
-        tag_faces_by_selector(mesh, attrs, &FaceSelector::All, TAG_COLLISION_CONVEX);
+    let convex_faces = tag_faces_by_selector(mesh, attrs, &FaceSelector::All, TAG_COLLISION_CONVEX);
     let grind_edges = tag_edges_by_selector(
         mesh,
         attrs,
@@ -395,7 +394,11 @@ mod tests {
         assert_eq!(top.len(), 1, "cube has exactly 1 top (+Y) face");
         assert_eq!(bottom.len(), 1, "cube has exactly 1 bottom (-Y) face");
         assert_eq!(vertical.len(), 4, "cube has exactly 4 vertical side faces");
-        assert_eq!(horizontal.len(), 2, "cube has 2 horizontal faces (top + bottom)");
+        assert_eq!(
+            horizontal.len(),
+            2,
+            "cube has 2 horizontal faces (top + bottom)"
+        );
 
         let facing_pos_z = FaceSelector::Facing {
             dir: Vec3::Z,
@@ -428,7 +431,10 @@ mod tests {
         assert_eq!(top_rim.len(), 4, "cube top rim has 4 edges");
         assert_eq!(bottom_rim.len(), 4, "cube bottom rim has 4 edges");
         assert_eq!(vertical.len(), 4, "cube has 4 vertical edges");
-        assert_eq!(grindable, top_rim, "grindable horizontal edges above y=0.5 match top rim");
+        assert_eq!(
+            grindable, top_rim,
+            "grindable horizontal edges above y=0.5 match top rim"
+        );
 
         // Flat interior grid edges must NOT be marked as grindable (only the perimeter rim).
         let grid = primitive_grid(4.0, 4.0, 2, 2); // 4 quads, 4 interior edges, 8 perimeter edges
@@ -470,7 +476,11 @@ mod tests {
             !seams_clean.contains(&shared),
             "continuous UV & material shared edge must not be a seam"
         );
-        assert_eq!(seams_clean.len(), 6, "only the 6 open boundary edges are seams");
+        assert_eq!(
+            seams_clean.len(),
+            6,
+            "only the 6 open boundary edges are seams"
+        );
 
         // Break material slot on face 1 -> shared edge becomes a seam.
         mesh.faces[1].material_slot = 1;
@@ -492,7 +502,10 @@ mod tests {
 
         let report = auto_tag_level_geometry(&qpipe, &mut attrs, max_b.y - 0.05);
         assert!(report.convex_faces == qpipe.faces.len());
-        assert!(report.grind_edges > 0, "quarterpipe coping should produce grind_edge tags");
+        assert!(
+            report.grind_edges > 0,
+            "quarterpipe coping should produce grind_edge tags"
+        );
 
         let bundle = compile_polyamour_game_bundle(&qpipe, &attrs);
         assert!(

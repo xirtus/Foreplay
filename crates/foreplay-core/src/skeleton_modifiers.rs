@@ -4,12 +4,14 @@
 //!
 //! Licensed under `MPL-2.0`.
 
+use crate::ForeplayTransform3D;
 use crate::anim_tree::{
     AnimationNodeAnimation, AnimationNodeBlend2, AnimationNodeBlendSpace1D,
     AnimationNodeBlendSpace2D, AnimationNodeOneShot, AnimationTreeNode, Skeleton3D,
 };
-use crate::animation::{AnimationClip, AnimationNodeStateMachine, AnimationTrack, Keyframe, LoopMode};
-use crate::ForeplayTransform3D;
+use crate::animation::{
+    AnimationClip, AnimationNodeStateMachine, AnimationTrack, Keyframe, LoopMode,
+};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_ir::IrValue;
 use serde::{Deserialize, Serialize};
@@ -356,7 +358,8 @@ impl SkeletonModifier3D for LookAtModifier3D {
                 } else {
                     (base_rot * self.primary_rotation_axis.normalize_or(Vec3::Y)).normalize()
                 };
-                desired_dir = (Quat::from_axis_angle(unit_axis, clamped_angle) * ref_fwd).normalize();
+                desired_dir =
+                    (Quat::from_axis_angle(unit_axis, clamped_angle) * ref_fwd).normalize();
             }
         }
 
@@ -374,7 +377,8 @@ impl SkeletonModifier3D for LookAtModifier3D {
 
         let target_global_rot = (self.smoothed_delta_rot * base_rot).normalize();
         let blended_global_rot = base_rot.slerp(target_global_rot, inf);
-        let target_global = Mat4::from_scale_rotation_translation(base_scale, blended_global_rot, base_trans);
+        let target_global =
+            Mat4::from_scale_rotation_translation(base_scale, blended_global_rot, base_trans);
         write_bone_global_pose(skeleton, idx, target_global);
     }
 }
@@ -586,11 +590,13 @@ impl SkeletonModifier3D for SpringBoneSimulator3D {
                     } else {
                         let prev_idx = chain.bone_indices[k - 1];
                         let prev_pos = skeleton.bones[prev_idx].global_pose.w_axis.truncate();
-                        let (_, prev_rot, _) =
-                            skeleton.bones[prev_idx].global_pose.to_scale_rotation_translation();
+                        let (_, prev_rot, _) = skeleton.bones[prev_idx]
+                            .global_pose
+                            .to_scale_rotation_translation();
                         let diff = pos - prev_pos;
                         let len = diff.length().max(1e-4);
-                        let local_dir = (prev_rot.inverse() * (diff / len)).normalize_or(Vec3::NEG_Y);
+                        let local_dir =
+                            (prev_rot.inverse() * (diff / len)).normalize_or(Vec3::NEG_Y);
                         (len, local_dir)
                     };
                     ps.push(SpringParticle {
@@ -603,8 +609,9 @@ impl SkeletonModifier3D for SpringBoneSimulator3D {
                 }
                 if chain.extend_end_bone {
                     let last_idx = *chain.bone_indices.last().unwrap();
-                    let (_, last_rot, last_pos) =
-                        skeleton.bones[last_idx].global_pose.to_scale_rotation_translation();
+                    let (_, last_rot, last_pos) = skeleton.bones[last_idx]
+                        .global_pose
+                        .to_scale_rotation_translation();
                     let dir = ps
                         .last()
                         .map_or(Vec3::NEG_Y, |p| p.rest_local_dir)
@@ -624,7 +631,8 @@ impl SkeletonModifier3D for SpringBoneSimulator3D {
             // Capture animated rest transforms for each bone in chain into reusable scratch
             self.scratch_anim_globals.clear();
             for &idx in &chain.bone_indices {
-                self.scratch_anim_globals.push(skeleton.bones[idx].global_pose);
+                self.scratch_anim_globals
+                    .push(skeleton.bones[idx].global_pose);
             }
 
             for _step in 0..substeps {
@@ -679,13 +687,13 @@ impl SkeletonModifier3D for SpringBoneSimulator3D {
                     }
 
                     // Distance constraint before & after collider deflection
-                    next_pos =
-                        parent_pos + (next_pos - parent_pos).normalize_or(target_dir) * p.rest_length;
+                    next_pos = parent_pos
+                        + (next_pos - parent_pos).normalize_or(target_dir) * p.rest_length;
                     for col in &self.scratch_colliders {
                         next_pos = col.deflect(next_pos, joint_cfg.radius.max(0.0));
                     }
-                    next_pos =
-                        parent_pos + (next_pos - parent_pos).normalize_or(target_dir) * p.rest_length;
+                    next_pos = parent_pos
+                        + (next_pos - parent_pos).normalize_or(target_dir) * p.rest_length;
 
                     ps[k].prev_pos = p.pos;
                     ps[k].pos = next_pos;
@@ -743,7 +751,11 @@ fn deflect_point_sphere(pos: Vec3, center: Vec3, min_d: f32) -> Vec3 {
     let diff = pos - center;
     let d2 = diff.length_squared();
     if d2 < min_d * min_d {
-        let n = if d2 > 1e-10 { diff / d2.sqrt() } else { Vec3::Y };
+        let n = if d2 > 1e-10 {
+            diff / d2.sqrt()
+        } else {
+            Vec3::Y
+        };
         center + n * min_d
     } else {
         pos
@@ -884,7 +896,9 @@ impl PhysicalBoneSimulator3D {
             if let Some(b) = skeleton.bones.get(entry.bone_idx) {
                 self.simulated_globals
                     .insert(entry.bone_idx, b.global_pose * entry.body_offset);
-                self.linear_velocities.entry(entry.bone_idx).or_insert(Vec3::ZERO);
+                self.linear_velocities
+                    .entry(entry.bone_idx)
+                    .or_insert(Vec3::ZERO);
             }
         }
     }
@@ -911,17 +925,29 @@ impl PhysicalBoneSimulator3D {
                 continue;
             };
             let (scale, rot, mut pos) = cur.to_scale_rotation_translation();
-            let vel = self.linear_velocities.entry(entry.bone_idx).or_insert(Vec3::ZERO);
+            let vel = self
+                .linear_velocities
+                .entry(entry.bone_idx)
+                .or_insert(Vec3::ZERO);
             *vel += gravity * dt;
             pos += *vel * dt;
 
             // Enforce distance constraint to parent bone if parent is also present
-            if let Some(parent_idx) = skeleton.bones.get(entry.bone_idx).and_then(|b| b.parent_idx) {
+            if let Some(parent_idx) = skeleton
+                .bones
+                .get(entry.bone_idx)
+                .and_then(|b| b.parent_idx)
+            {
                 let parent_pos = self
                     .simulated_globals
                     .get(&parent_idx)
                     .map(|m| m.w_axis.truncate())
-                    .or_else(|| skeleton.bones.get(parent_idx).map(|b| b.global_pose.w_axis.truncate()));
+                    .or_else(|| {
+                        skeleton
+                            .bones
+                            .get(parent_idx)
+                            .map(|b| b.global_pose.w_axis.truncate())
+                    });
                 if let Some(ppos) = parent_pos {
                     let rest_len = skeleton.bones[entry.bone_idx]
                         .rest_local
@@ -1261,7 +1287,11 @@ impl AnimGraphNode {
         self.evaluate_root_motion_ctx(&mut ctx, dt)
     }
 
-    fn evaluate_root_motion_ctx(&mut self, ctx: &mut RootMotionCtx<'_>, dt: f32) -> RootMotionDelta {
+    fn evaluate_root_motion_ctx(
+        &mut self,
+        ctx: &mut RootMotionCtx<'_>,
+        dt: f32,
+    ) -> RootMotionDelta {
         match self {
             Self::Base(node) => evaluate_base_node_root_motion(node, ctx, dt),
             Self::Add2(add) => {
@@ -1338,7 +1368,12 @@ fn evaluate_base_node_root_motion(
             let prev = a.playback_time;
             a.advance(dt);
             if let Some(clip) = ctx.clips.get(&a.animation) {
-                return extract_clip_root_motion_delta(clip, ctx.root_node_path, prev, a.playback_time);
+                return extract_clip_root_motion_delta(
+                    clip,
+                    ctx.root_node_path,
+                    prev,
+                    a.playback_time,
+                );
             }
             return RootMotionDelta::default();
         }
@@ -1656,7 +1691,8 @@ mod tests {
             Bone3D::new("Spine", None).with_rest(Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))),
         );
         skel.add_bone(
-            Bone3D::new("Head", Some(0)).with_rest(Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0))),
+            Bone3D::new("Head", Some(0))
+                .with_rest(Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0))),
         );
 
         let mut look = LookAtModifier3D::new("Head");
@@ -1671,7 +1707,8 @@ mod tests {
         assert!(head_fwd.x > 0.2);
         assert!(angle_from_z <= 0.61);
 
-        let mut attach = BoneAttachment3D::new("Head").with_offset(Mat4::from_translation(Vec3::Y * 0.2));
+        let mut attach =
+            BoneAttachment3D::new("Head").with_offset(Mat4::from_translation(Vec3::Y * 0.2));
         let world_xform = attach
             .compute_world_transform(&mut skel, Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0)))
             .expect("attachment transform");
@@ -1681,10 +1718,7 @@ mod tests {
         let mut ragdoll = PhysicalBoneSimulator3D::new();
         ragdoll.add_physical_bone(PhysicalBoneEntry::new(1, "Head"));
         ragdoll.start_simulation(&mut skel);
-        ragdoll.set_simulated_body_global(
-            1,
-            Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0)),
-        );
+        ragdoll.set_simulated_body_global(1, Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0)));
         ragdoll.influence = 0.5;
         ragdoll.apply(&mut skel, 0.016);
         assert!((skel.bones[1].global_pose.w_axis.y - 1.0).abs() < 1e-4);
@@ -1710,20 +1744,15 @@ mod tests {
         assert!((d_wrap.translation.z - 1.6).abs() < 1e-4);
 
         let mut node = AnimGraphNode::TimeScale(AnimationNodeTimeScale::new(
-            AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new("Walk"))),
+            AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new(
+                "Walk",
+            ))),
             2.0,
         ));
         let mut times = BTreeMap::new();
         let params = BTreeMap::new();
-        let delta = node.evaluate_root_motion(
-            &clips,
-            "Root",
-            0.25,
-            0.0,
-            [0.0, 0.0],
-            &mut times,
-            &params,
-        );
+        let delta =
+            node.evaluate_root_motion(&clips, "Root", 0.25, 0.0, [0.0, 0.0], &mut times, &params);
         assert!((delta.translation.z - 2.0).abs() < 1e-4);
     }
 
@@ -1769,15 +1798,8 @@ mod tests {
         let mut bs_node = AnimGraphNode::Base(AnimationTreeNode::BlendSpace1D(bs1));
         let mut times = BTreeMap::new();
         let params = BTreeMap::new();
-        let d_bs = bs_node.evaluate_root_motion(
-            &clips,
-            "Root",
-            0.5,
-            0.5,
-            [0.0, 0.0],
-            &mut times,
-            &params,
-        );
+        let d_bs =
+            bs_node.evaluate_root_motion(&clips, "Root", 0.5, 0.5, [0.0, 0.0], &mut times, &params);
         assert!((d_bs.translation.z - 3.0).abs() < 1e-4);
 
         // Add2 + Sub2 + Transition + StateMachine
@@ -1788,21 +1810,34 @@ mod tests {
         sm.travel("Walk").unwrap();
 
         let mut trans = AnimationNodeTransition::new(0.2);
-        trans.add_input("Locomotion", AnimGraphNode::Base(AnimationTreeNode::StateMachine(sm)));
-        trans.add_input("Dash", AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new("Dash"))));
+        trans.add_input(
+            "Locomotion",
+            AnimGraphNode::Base(AnimationTreeNode::StateMachine(sm)),
+        );
+        trans.add_input(
+            "Dash",
+            AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new(
+                "Dash",
+            ))),
+        );
         assert!(trans.transition_to("Dash"));
 
         let mut graph = AnimGraphNode::Add2(AnimationNodeAdd2::new(
             AnimGraphNode::Transition(trans),
             AnimGraphNode::Sub2(AnimationNodeSub2::new(
-                AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new("Dash"))),
-                AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new("Walk"))),
+                AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new(
+                    "Dash",
+                ))),
+                AnimGraphNode::Base(AnimationTreeNode::Animation(AnimationNodeAnimation::new(
+                    "Walk",
+                ))),
                 0.5,
             )),
             0.5,
         ));
         let mut times2 = BTreeMap::new();
-        let d_graph = graph.evaluate_root_motion(&clips, "Root", 0.1, 0.0, [0.0, 0.0], &mut times2, &params);
+        let d_graph =
+            graph.evaluate_root_motion(&clips, "Root", 0.1, 0.0, [0.0, 0.0], &mut times2, &params);
         assert!(d_graph.translation.z > 0.2);
         assert!(d_graph.translation.is_finite());
 

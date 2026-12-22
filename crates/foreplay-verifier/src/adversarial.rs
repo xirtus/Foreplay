@@ -5,28 +5,36 @@
 //! and aggregates receipts across all verifier suites.
 
 use crate::VerificationReceipt;
+use crate::megawave_suites::{
+    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
+    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
+    verify_megawave_sparse_sdf_and_rock_forge_suite,
+    verify_megawave_spz_fhda_micro64k_glassbox_suite,
+    verify_megawave_terrain3d_polycop_wavelet_suite,
+    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
+    verify_megawave_wrangle_egraph_naga_autodiff_suite,
+};
 use crate::parser_fuzzers::{
     verify_archive_pak_hostile_suite, verify_fscn_hostile_suite, verify_gdscript_hostile_suite,
     verify_replay_frame_codec_suite, verify_stick_calibration_suite, verify_tscn_hostile_suite,
     verify_wav_codec_hostile_suite,
 };
+use crate::scene_tree_fuzzer::{
+    build_sample_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
+    verify_hierarchy_relations, verify_rebuild_world_equivalence,
+};
 use crate::subsystem_fuzzers::{
     verify_animation_state_machine_fuzzer_suite, verify_navigation_and_autotile_fuzzer_suite,
     verify_physics_and_audio_dsp_fuzzer_suite, verify_ui_layout_container_solver_suite,
 };
-use crate::v2_worldclass_fuzzers::{
-    verify_meshlet_and_pbr_perceptual_suite,
-    verify_polyamour_blend_io_and_polyops_hostile_suite,
-    verify_polyamour_topology_and_modifiers_suite,
-    verify_threejs_compiler_and_bidirectional_roundtrip_suite,
-    verify_trimesh_gjk_ragdoll_and_moan_timeline_suite,
-    verify_ue6_speculative_rollback_determinism_suite,
+use crate::undo_redo_fuzzer::{
+    FuzzOperation, make_test_node, rich_fuzz_strings, run_stateful_fuzz_sequence,
+    sample_adversarial_ir_values, verify_10k_step_undo_redo_marathon,
 };
 use crate::v1_1_polyamour_nextgen_fuzzers::{
     verify_gpu_bvh_pathtracer_and_radiance_cascades_suite,
     verify_player_live_polyamour_and_threejs_parametric_suite,
-    verify_plnk_livelink_wire_protocol_fuzz_suite,
-    verify_polyops_v2_parser_and_replay_fuzz_suite,
+    verify_plnk_livelink_wire_protocol_fuzz_suite, verify_polyops_v2_parser_and_replay_fuzz_suite,
     verify_rust_hot_reload_schema_migration_suite,
     verify_sculpt_symmetry_and_heat_bone_weights_suite,
     verify_semantic_grind_splines_and_uv2_atlas_suite,
@@ -35,18 +43,19 @@ use crate::v1_1_polyamour_nextgen_fuzzers::{
     verify_wasm_custom_section_adversarial_suite,
 };
 use crate::v1_godot_parity_fuzzers::{
-    verify_audio_ringbuffer_and_input_deadzone_suite,
-    verify_bbcode_and_terrain_autotiler_suite,
-    verify_classdb_hierarchy_invariants_suite,
-    verify_fpckexec_binary_trailer_adversarial_suite,
-    verify_gdextension_c_abi_boundary_suite,
-    verify_gdextension_manifest_fuzzing_suite,
-    verify_gdscript_coroutine_resumption_suite,
-    verify_gdscript_match_and_typed_collections_suite,
-    verify_gdlsp_analyzer_bounds_suite,
-    verify_hostile_glb_fuzzing_suite,
-    verify_rapier_port_hotswap_and_controller_proptest_suite,
-    verify_tres_manifest_fuzzing_suite,
+    verify_audio_ringbuffer_and_input_deadzone_suite, verify_bbcode_and_terrain_autotiler_suite,
+    verify_classdb_hierarchy_invariants_suite, verify_fpckexec_binary_trailer_adversarial_suite,
+    verify_gdextension_c_abi_boundary_suite, verify_gdextension_manifest_fuzzing_suite,
+    verify_gdlsp_analyzer_bounds_suite, verify_gdscript_coroutine_resumption_suite,
+    verify_gdscript_match_and_typed_collections_suite, verify_hostile_glb_fuzzing_suite,
+    verify_rapier_port_hotswap_and_controller_proptest_suite, verify_tres_manifest_fuzzing_suite,
+};
+use crate::v2_worldclass_fuzzers::{
+    verify_meshlet_and_pbr_perceptual_suite, verify_polyamour_blend_io_and_polyops_hostile_suite,
+    verify_polyamour_topology_and_modifiers_suite,
+    verify_threejs_compiler_and_bidirectional_roundtrip_suite,
+    verify_trimesh_gjk_ragdoll_and_moan_timeline_suite,
+    verify_ue6_speculative_rollback_determinism_suite,
 };
 use crate::wave2b_fuzzers::{
     verify_1000_frame_physics_differential_gate, verify_fpck_archive_adversarial_suite,
@@ -165,23 +174,6 @@ use crate::wave28_cloth_fluid_suites::{
     verify_neural_deform_fp16_fixed64_dat_and_sdf_suite,
     verify_wave28_ir_catalog_and_efficiency_gates_suite,
 };
-use crate::megawave_suites::{
-    verify_megawave_causal_audio_sim_net_splats_suite, verify_megawave_continuum_suite,
-    verify_megawave_geodetail_sop_csg_suite, verify_megawave_license_and_hygiene_suite,
-    verify_megawave_sparse_sdf_and_rock_forge_suite,
-    verify_megawave_spz_fhda_micro64k_glassbox_suite,
-    verify_megawave_terrain3d_polycop_wavelet_suite,
-    verify_megawave_tessera_fntcv2_ttbtf_bobbin_suite,
-    verify_megawave_wrangle_egraph_naga_autodiff_suite,
-};
-use crate::scene_tree_fuzzer::{
-    build_sample_tree_scene, verify_bijective_ecs_entities, verify_fscn_emission_stability,
-    verify_hierarchy_relations, verify_rebuild_world_equivalence,
-};
-use crate::undo_redo_fuzzer::{
-    FuzzOperation, make_test_node, rich_fuzz_strings, run_stateful_fuzz_sequence,
-    sample_adversarial_ir_values, verify_10k_step_undo_redo_marathon,
-};
 use foreplay_core::SceneTree;
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId, PhysicsBackend};
 use foreplay_physics::PhysicsServer3D;
@@ -222,7 +214,10 @@ impl PhysicsBackend for MockRapierBackend {
     fn step(&mut self, dt_seconds: f32) {
         self.step_count += 1;
         self.total_dt += dt_seconds;
-        self.contact_hash = self.contact_hash.wrapping_mul(6364136223846793005).wrapping_add(1);
+        self.contact_hash = self
+            .contact_hash
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1);
     }
 }
 
@@ -293,7 +288,8 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
 
     for (pos_err, vel_err, eps) in nan_cases {
         cases_executed += 1;
-        let verdict = FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
+        let verdict =
+            FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
         if verdict.within_epsilon {
             invariants_held = false;
         }
@@ -306,7 +302,7 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
         (inf, 0.0, 0.001, false),
         (0.0, inf, 0.001, false),
         (inf, inf, 0.001, false),
-        (inf, 0.0, inf, true),   // inf <= inf is true in IEEE 754
+        (inf, 0.0, inf, true), // inf <= inf is true in IEEE 754
         (0.0, inf, inf, true),
         (neg_inf, 0.0, 0.001, true), // neg_inf <= eps is true mathematically
         (0.0, neg_inf, 0.001, true),
@@ -314,7 +310,8 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
 
     for (pos_err, vel_err, eps, expected) in inf_cases {
         cases_executed += 1;
-        let verdict = FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
+        let verdict =
+            FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
         if verdict.within_epsilon != expected {
             invariants_held = false;
         }
@@ -322,13 +319,28 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
 
     // 3. Subnormal epsilons and errors
     let smallest_subnormal = f32::from_bits(1); // ~1.4e-45
-    let larger_subnormal = f32::from_bits(2);   // ~2.8e-45
+    let larger_subnormal = f32::from_bits(2); // ~2.8e-45
     let subnormal_cases = [
         // error equals subnormal epsilon -> true
-        (smallest_subnormal, smallest_subnormal, smallest_subnormal, true),
+        (
+            smallest_subnormal,
+            smallest_subnormal,
+            smallest_subnormal,
+            true,
+        ),
         // error exceeds subnormal epsilon -> false
-        (larger_subnormal, smallest_subnormal, smallest_subnormal, false),
-        (smallest_subnormal, larger_subnormal, smallest_subnormal, false),
+        (
+            larger_subnormal,
+            smallest_subnormal,
+            smallest_subnormal,
+            false,
+        ),
+        (
+            smallest_subnormal,
+            larger_subnormal,
+            smallest_subnormal,
+            false,
+        ),
         // zero error within subnormal epsilon -> true
         (0.0, 0.0, smallest_subnormal, true),
         // negative zero error within subnormal epsilon -> true
@@ -337,7 +349,8 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
 
     for (pos_err, vel_err, eps, expected) in subnormal_cases {
         cases_executed += 1;
-        let verdict = FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
+        let verdict =
+            FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
         if verdict.within_epsilon != expected {
             invariants_held = false;
         }
@@ -353,7 +366,8 @@ pub fn verify_frame_differential_verdict_adversarial() -> VerificationReceipt {
 
     for (pos_err, vel_err, eps, expected) in negative_cases {
         cases_executed += 1;
-        let verdict = FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
+        let verdict =
+            FrameDifferentialVerdict::evaluate(cases_executed as u64, pos_err, vel_err, eps);
         if verdict.within_epsilon != expected {
             invariants_held = false;
         }
@@ -499,7 +513,11 @@ pub fn verify_undo_redo_suite(cases: usize) -> VerificationReceipt {
                 n,
                 1,
                 format!("Node_{n}"),
-                if n % 3 == 0 { "CharacterBody3D" } else { "Node3D" },
+                if n % 3 == 0 {
+                    "CharacterBody3D"
+                } else {
+                    "Node3D"
+                },
                 parent_id,
             );
             let val = rich_values[(case_idx + n as usize) % rich_values.len()].clone();

@@ -512,7 +512,10 @@ fn export_character_document_operation_refuses_unknown_licence_then_passes_clear
 
     // No document: the actual export operation refuses before returning a receipt.
     let error = program.export_character_document(&policy()).unwrap_err();
-    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::RightsViolation(_)),
+        "{error:?}"
+    );
     assert_eq!(program.revision(), 0);
 
     program
@@ -551,7 +554,10 @@ fn export_character_document_operation_refuses_unknown_licence_then_passes_clear
         .unwrap();
     let before_refused_export = program.snapshot().clone();
     let error = program.export_character_document(&policy()).unwrap_err();
-    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::RightsViolation(_)),
+        "{error:?}"
+    );
     assert!(error.to_string().contains("unknown licence"));
     // The refusal is atomic and there is no partial export payload.
     assert_eq!(program.snapshot(), &before_refused_export);

@@ -798,7 +798,11 @@ impl MotionLibrary {
 
     /// Find a clip by domain and canonical `action_tag`.
     #[must_use]
-    pub fn find_by_tag(&self, domain: MotionDomain, action_tag: &str) -> Option<&MotionClipDescriptor> {
+    pub fn find_by_tag(
+        &self,
+        domain: MotionDomain,
+        action_tag: &str,
+    ) -> Option<&MotionClipDescriptor> {
         self.clips
             .iter()
             .find(|clip| clip.domain == domain && clip.action_tag == action_tag)
@@ -834,7 +838,8 @@ impl MotionLibrary {
                 let vert_diff = (vert - clip.nominal_vertical_mps) / speed_scale;
                 let lat_diff = (lateral - clip.nominal_lateral_bias) * 2.0;
 
-                let mut cost = speed_diff * speed_diff + vert_diff * vert_diff + lat_diff * lat_diff;
+                let mut cost =
+                    speed_diff * speed_diff + vert_diff * vert_diff + lat_diff * lat_diff;
 
                 if let Some(hint) = query.action_hint.as_deref() {
                     if clip.action_tag == hint || clip.name == hint {
@@ -1072,7 +1077,10 @@ mod tests {
         };
         let res_a = lib.query_best_clip(&q_left).expect("wallrun left match");
         let res_b = lib.query_best_clip(&q_left).expect("wallrun left repeat");
-        assert_eq!(res_a, res_b, "motion matching must be bit-exact deterministic");
+        assert_eq!(
+            res_a, res_b,
+            "motion matching must be bit-exact deterministic"
+        );
         assert_eq!(res_a.clip_name, "parkour_wallrun_left");
         assert!(res_a.foot_lock_mask.left_foot_locked());
         assert!(!res_a.foot_lock_mask.right_foot_locked());
@@ -1175,7 +1183,9 @@ mod tests {
             blend_temperature: f32::NAN,
             max_blend_clips: 3,
         };
-        let res = lib.query_best_clip(&query).expect("sanitized query succeeds");
+        let res = lib
+            .query_best_clip(&query)
+            .expect("sanitized query succeeds");
         assert!(res.blend_weight.is_finite());
         assert!(res.normalized_phase.is_finite());
         let sum: f32 = res.blend_entries.iter().map(|e| e.weight).sum();

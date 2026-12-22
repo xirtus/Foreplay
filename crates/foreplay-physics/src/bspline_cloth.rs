@@ -539,7 +539,8 @@ impl BSplineClothPatch {
                         let w_b = 0.25 * du_span * dv_span * jac_b;
                         if w_b > 1.0e-10 {
                             let dm_inv = rest_orthonormal_dm_inv(rest_b.du, rest_b.dv);
-                            let rest_curvature = eval_second_fundamental_orthonormal(&rest_b, dm_inv);
+                            let rest_curvature =
+                                eval_second_fundamental_orthonormal(&rest_b, dm_inv);
                             self.bending_qps.push(BendingGaussPoint {
                                 span_u: su,
                                 span_v: sv,
@@ -929,7 +930,8 @@ impl BSplineClothPatch {
                     Vec2::Y
                 };
                 let wrinkle_dir_uv = Vec2::new(-comp_dir.y, comp_dir.x).normalize_or_zero();
-                let wrinkle_dir_world = (f0 * wrinkle_dir_uv.x + f1 * wrinkle_dir_uv.y).normalize_or_zero();
+                let wrinkle_dir_world =
+                    (f0 * wrinkle_dir_uv.x + f1 * wrinkle_dir_uv.y).normalize_or_zero();
 
                 samples.push(MicroWrinkleSample {
                     uv: Vec2::new(u, v),
@@ -1101,7 +1103,10 @@ impl BSplineClothPatch {
         out_positions: &mut [Vec3],
         out_normals: &mut [Vec3],
     ) {
-        let n = weights.len().min(out_positions.len()).min(out_normals.len());
+        let n = weights
+            .len()
+            .min(out_positions.len())
+            .min(out_normals.len());
         for idx in 0..n {
             let w = &weights[idx];
             let width = (w.stencil_width as usize).clamp(1, 4);
@@ -1250,11 +1255,7 @@ pub fn eval_quadratic_basis_derivs(
             }
 
             let j1 = if rk >= -1 { 1 } else { (-rk) as usize };
-            let j2 = if (r as isize - 1) <= pk {
-                k - 1
-            } else {
-                p - r
-            };
+            let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
 
             for j in j1..=j2 {
                 let idx = (rk + j as isize) as usize;
@@ -1371,11 +1372,7 @@ pub fn eval_cubic_basis_derivs(
             }
 
             let j1 = if rk >= -1 { 1 } else { (-rk) as usize };
-            let j2 = if (r as isize - 1) <= pk {
-                k - 1
-            } else {
-                p - r
-            };
+            let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
 
             for j in j1..=j2 {
                 let idx = (rk + j as isize) as usize;
@@ -1631,7 +1628,8 @@ mod tests {
         );
         for j in 0..5 {
             for i in 0..5 {
-                patch.control_points[j * 5 + i].y += 0.2 * ((i as f32 / 4.0) * std::f32::consts::PI).sin();
+                patch.control_points[j * 5 + i].y +=
+                    0.2 * ((i as f32 / 4.0) * std::f32::consts::PI).sin();
             }
         }
         // Interior knot at u = 1/3 for n=5, p=2

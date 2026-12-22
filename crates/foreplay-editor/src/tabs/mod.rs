@@ -1,41 +1,41 @@
 //! Dockable tab definitions and viewer implementation (`foreplay-editor`).
 
-pub mod hierarchy;
-pub mod viewport_3d;
-pub mod viewport_2d;
-pub mod inspector;
-pub mod atlas;
-pub mod script;
-pub mod port_diff;
-pub mod console;
-pub mod asset_lib;
-pub mod node_dock;
-pub mod history_dock;
-pub mod filesystem;
-pub mod animation;
-pub mod audio_mixer;
-pub mod shader_editor;
-pub mod tilemap;
-pub mod debugger;
 pub mod ai_harness;
-pub mod polyamour_model;
-pub mod threejs_studio;
+pub mod animation;
+pub mod asset_lib;
+pub mod atlas;
+pub mod audio_mixer;
 pub mod canvas_dock;
-pub mod living_world_dock;
-pub mod world_forge_dock;
-pub(crate) mod hornbeam;
-pub mod mandala_graph;
-pub mod spreadsheet;
 pub mod causal_strip;
+pub mod console;
+pub mod debugger;
+pub mod filesystem;
+pub mod hierarchy;
+pub mod history_dock;
+pub(crate) mod hornbeam;
+pub mod inspector;
+pub mod living_world_dock;
+pub mod mandala_graph;
 pub mod neptune_builder;
+pub mod node_dock;
+pub mod polyamour_model;
+pub mod port_diff;
+pub(crate) mod rock_cave;
 pub(crate) mod rock_forge;
 pub(crate) mod rock_terrain;
-pub(crate) mod rock_cave;
+pub mod script;
+pub mod shader_editor;
+pub mod spreadsheet;
 pub(crate) mod terrain_brush;
+pub mod threejs_studio;
+pub mod tilemap;
+pub mod viewport_2d;
+pub mod viewport_3d;
+pub mod world_forge_dock;
 
+use crate::ForeplayEditorApp;
 use egui::{Id, WidgetText};
 use egui_dock::{DockState, NodeIndex, TabViewer};
-use crate::ForeplayEditorApp;
 
 /// Dock tabs matching Godot 4 + 3JSE Atlas + RustPorts Differential Inspector + Polyamour + Three.js Studio.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -127,14 +127,17 @@ pub fn build_default_dock_state() -> DockState<EditorTab> {
     let mut state = DockState::new(center_tabs);
 
     // Split Left: SceneHierarchy (20% width)
-    let [left_node, center_node] = state
-        .main_surface_mut()
-        .split_left(NodeIndex::root(), 0.20, vec![EditorTab::SceneHierarchy]);
+    let [left_node, center_node] = state.main_surface_mut().split_left(
+        NodeIndex::root(),
+        0.20,
+        vec![EditorTab::SceneHierarchy],
+    );
 
     // Split Left-Bottom: FileSystem under SceneHierarchy (55% height of left dock)
-    let [_hierarchy_node, _fs_node] = state
-        .main_surface_mut()
-        .split_below(left_node, 0.55, vec![EditorTab::FileSystem]);
+    let [_hierarchy_node, _fs_node] =
+        state
+            .main_surface_mut()
+            .split_below(left_node, 0.55, vec![EditorTab::FileSystem]);
 
     // Split Right off the center: Inspector, NodeSignalsGroups, History, FeelSpec (26% width of remaining)
     let [_center_node, _right_node] = state.main_surface_mut().split_right(

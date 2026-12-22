@@ -12,10 +12,11 @@
 //! - Hardware WGSL compute path-tracer toggle + SVGF denoiser checkbox
 //! - Non-Destructive 9-Modifier Stack Drawer & `polyops 1` / `polyops 2` script console
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use crate::ForeplayEditorApp;
+use crate::theme::{
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
+    CHROMA_GOLD_POLYAMOUR, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_TEXT_MUTED,
+};
 use bevy_math::{Mat4, Vec3};
 use egui::{Color32, ColorImage, RichText, ScrollArea, TextureHandle, TextureOptions, Ui};
 use foreplay_core::pcg::{CatmullRomSpline3D, PcgExtrusionConfig, PcgProfile, PcgSplineExtruder};
@@ -26,23 +27,26 @@ use foreplay_polyamour::rainline_link::{
     RainlineCavePortalPose, rainline_authoring_request,
 };
 use foreplay_polyamour::{
+    ARBOR_LIVE_LINK_TARGET_HZ, BooleanOp, BvhUpdateOutcome, FntcSurfaceMapsInput, GeoDetail,
+    HalfEdgeMesh, HoloBrickBakeConfig, HoloPrismBakeConfig, POLY_LINK_VERSION, PartTransform,
+    PathTracerCamera, PathTracerConfig, PathTracerMaterial, PathTracerPbrMaterial,
+    PathTracerSceneSettings, PolyLinkMessage, PolyMesh, PolyModifier, PolyScene, PolySceneCow,
+    PolyamourLiveLinkClient, PolyamourSemanticAttributes, ProportionalFalloff, RigBoneSegment,
+    SahBvh, SculptBrush, SculptStroke, SopCache, SopDag, SubObjectMode, SubObjectSelection,
+    SymmetryAxes, TreeWindAttr, TriangulatedMesh, ViewTransform, WrangleEvalContext,
     apply_sculpt_stroke, bake_dgf_cluster_meshlets, bake_fntc_material_preview,
     bake_holoprism_faces, bake_pathtraced_scene_rgba8, bake_software_omm64,
     bake_unified_holobrick64, bevel_edges, boolean_csg, compile_polyamour_game_bundle,
     compute_heat_bone_weights, evaluate_modifier_stack, extrude_faces, inset_faces, knife_bisect,
-    loop_cut, parse_polyops_v2, primitive_cone, primitive_cube, primitive_cylinder,
-    primitive_grid, primitive_ico_sphere, primitive_plane, primitive_quarterpipe,
-    primitive_stair_set, primitive_torus, primitive_uv_sphere, replay_polyops_v2, run_polyops,
-    select_edge_loop, transform_selection_proportional, ARBOR_LIVE_LINK_TARGET_HZ, BooleanOp,
-    BvhUpdateOutcome, FntcSurfaceMapsInput, GeoDetail, HalfEdgeMesh, HoloBrickBakeConfig,
-    HoloPrismBakeConfig, PartTransform, PathTracerCamera, PathTracerConfig, PathTracerMaterial,
-    PathTracerPbrMaterial, PathTracerSceneSettings, PolyLinkMessage, PolyMesh, PolyModifier,
-    PolyScene, PolySceneCow, PolyamourLiveLinkClient, PolyamourSemanticAttributes,
-    ProportionalFalloff, RigBoneSegment, SahBvh, SculptBrush, SculptStroke, SopCache, SopDag,
-    SubObjectMode, SubObjectSelection, SymmetryAxes, TreeWindAttr, TriangulatedMesh,
-    ViewTransform, WrangleEvalContext, POLY_LINK_VERSION,
+    loop_cut, parse_polyops_v2, primitive_cone, primitive_cube, primitive_cylinder, primitive_grid,
+    primitive_ico_sphere, primitive_plane, primitive_quarterpipe, primitive_stair_set,
+    primitive_torus, primitive_uv_sphere, replay_polyops_v2, run_polyops, select_edge_loop,
+    transform_selection_proportional,
 };
 use foreplay_render::{
+    GpuComputePathTracer, GpuPathCamera, GpuPathScene, GpuPathTriangle, GpuVisBufVertex,
+    HardwareCapabilities, HardwareDrawItem3D, HardwareVertex3D, SasSharedCapability, SasStudioBus,
+    StudioPeer, TlasBlasCache, WgpuRenderDevice, ZeroCopyViewportBridge,
     arbor_nanite_gpu::SoftwareOmm64,
     gen2_moonshots::{HoloPrismFace64, UnifiedHoloBrick64},
     nanite_cluster_codec::ClusterEncodeOptions,
@@ -50,6 +54,8 @@ use foreplay_render::{
     ntc::FntcBlob,
     pbr_gi::agx_tonemap_srgb,
     rays_house::{
+        DenoiserGuideAux, INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_NONE, RayBackendKind,
+        RaysHouseLight, RaysHouseSurface,
         backend::{
             BackendRenderOutput, Cwbvh8ComputeBackend, DirectLightingConfig, RayBackend,
             RayBackendError, RayHitResult, RayQueryDesc, WgpuRayQueryBackend,
@@ -60,19 +66,13 @@ use foreplay_render::{
             ContractLightEntry, ContractMeshAsset, GpuMaterialDesc, GpuSceneContract, InstanceId,
             LightId, MaterialId, MeshId,
         },
-        DenoiserGuideAux, RayBackendKind, RaysHouseLight, RaysHouseSurface,
-        INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_NONE,
     },
-    tessera::{TesseraClusterPipeline, DGF128_DEFAULT_GRID_EXP, DGF128_MAX_TRIS, DGF128_MAX_VERTS},
-    GpuComputePathTracer, GpuPathCamera, GpuPathScene, GpuPathTriangle, GpuVisBufVertex,
-    HardwareCapabilities, HardwareDrawItem3D, HardwareVertex3D, SasSharedCapability, SasStudioBus,
-    StudioPeer, TlasBlasCache, WgpuRenderDevice, ZeroCopyViewportBridge,
+    tessera::{DGF128_DEFAULT_GRID_EXP, DGF128_MAX_TRIS, DGF128_MAX_VERTS, TesseraClusterPipeline},
 };
-use crate::ForeplayEditorApp;
-use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS,
-    CHROMA_GOLD_POLYAMOUR, CHROMA_MINT_UI, CHROMA_VIOLET_ANIM, STUDIO_OBSIDIAN_TEXT_MUTED,
-};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Telemetry metrics for compiled game bundle runtime geometry.
 #[derive(Clone, Debug, PartialEq)]
@@ -182,7 +182,8 @@ pub fn evaluate_active_polyamour_mesh(app: &ForeplayEditorApp) -> PolyamourMeshT
             }
             if let Some(IrValue::String(json)) = node.properties.get("sop_dag_json")
                 && let Ok(dag) = serde_json::from_str::<SopDag>(json)
-                && let Ok(geo_arc) = dag.cook(&mut SopCache::new(), &[], &WrangleEvalContext::default())
+                && let Ok(geo_arc) =
+                    dag.cook(&mut SopCache::new(), &[], &WrangleEvalContext::default())
             {
                 let geo = (*geo_arc).clone();
                 let poly = geo.to_polymesh();
@@ -712,7 +713,12 @@ impl Default for RainlineBankEditor {
 }
 
 impl RainlineBankEditor {
-    fn adopt(&mut self, action: RainlineAuthoringAction, revision: u64, recipe: RainlineBankRecipe) {
+    fn adopt(
+        &mut self,
+        action: RainlineAuthoringAction,
+        revision: u64,
+        recipe: RainlineBankRecipe,
+    ) {
         self.revision = Some(revision);
         if matches!(action, RainlineAuthoringAction::ReadBank) && recipe == self.committed {
             return;
@@ -881,12 +887,18 @@ impl RainlineAuthoringPanel {
                 if let Some(page) = &mut self.cave_page {
                     let local_move = matches!(
                         action,
-                        RainlineAuthoringAction::Move | RainlineAuthoringAction::Undo | RainlineAuthoringAction::Redo
+                        RainlineAuthoringAction::Move
+                            | RainlineAuthoringAction::Undo
+                            | RainlineAuthoringAction::Redo
                     ) && previous_revision == Some(page.revision)
                         && page.revision.checked_add(1) == Some(revision);
                     if page.revision == revision || local_move {
                         page.revision = revision;
-                        if let Some(portal) = page.entries.iter_mut().find(|entry| Some(entry.id) == self.cave_selection) {
+                        if let Some(portal) = page
+                            .entries
+                            .iter_mut()
+                            .find(|entry| Some(entry.id) == self.cave_selection)
+                        {
                             portal.xz_m = position;
                         }
                     } else {
@@ -933,26 +945,46 @@ impl RainlineAuthoringPanel {
                     .flatten()
                     .any(|existing| existing.slot == pin.slot)
                 {
-                    self.error =
-                        Some(format!("Sedge {} is already pinned in this draft.", pin.slot));
-                } else if let Some(open) = self.bank.draft.pins.iter_mut().find(|item| item.is_none()) {
+                    self.error = Some(format!(
+                        "Sedge {} is already pinned in this draft.",
+                        pin.slot
+                    ));
+                } else if let Some(open) =
+                    self.bank.draft.pins.iter_mut().find(|item| item.is_none())
+                {
                     *open = Some(pin);
                     self.error = None;
                 }
             }
-            Ok(RainlineAuthoringResponse::CavePortals { revision, offset, total, selected, portals }) => {
+            Ok(RainlineAuthoringResponse::CavePortals {
+                revision,
+                offset,
+                total,
+                selected,
+                portals,
+            }) => {
                 if self.cave_selection != Some(selected) || self.revision != Some(revision) {
                     self.clear_pose();
                 }
                 self.cave_selection = Some(selected);
                 if let Some(pose) = portals.iter().find(|item| item.id == selected) {
-                    self.handle_reply(RainlineAuthoringAction::Read, Ok(RainlineAuthoringResponse::CavePortalState {
-                        revision, x_m: pose.xz_m[0], z_m: pose.xz_m[1],
-                    }));
+                    self.handle_reply(
+                        RainlineAuthoringAction::Read,
+                        Ok(RainlineAuthoringResponse::CavePortalState {
+                            revision,
+                            x_m: pose.xz_m[0],
+                            z_m: pose.xz_m[1],
+                        }),
+                    );
                 } else {
                     self.needs_cave_pose = self.revision != Some(revision);
                 }
-                self.cave_page = Some(RainlineCavePortalPage { revision, offset, total, entries: portals });
+                self.cave_page = Some(RainlineCavePortalPage {
+                    revision,
+                    offset,
+                    total,
+                    entries: portals,
+                });
                 self.error = None;
             }
             Ok(RainlineAuthoringResponse::CavePortalSelected { revision, portal }) => {
@@ -966,23 +998,38 @@ impl RainlineAuthoringPanel {
                     page.revision = revision;
                 }
                 self.cave_selection = Some(portal.id);
-                self.handle_reply(action, Ok(RainlineAuthoringResponse::CavePortalState {
-                    revision, x_m: portal.xz_m[0], z_m: portal.xz_m[1],
-                }));
+                self.handle_reply(
+                    action,
+                    Ok(RainlineAuthoringResponse::CavePortalState {
+                        revision,
+                        x_m: portal.xz_m[0],
+                        z_m: portal.xz_m[1],
+                    }),
+                );
                 if let Some(page) = &mut self.cave_page
                     && let Some(entry) = page.entries.iter_mut().find(|entry| entry.id == portal.id)
                 {
                     *entry = portal;
                 }
             }
-            Ok(RainlineAuthoringResponse::CavePathState { revision, waypoints, tiles, length_m }) => {
+            Ok(RainlineAuthoringResponse::CavePathState {
+                revision,
+                waypoints,
+                tiles,
+                length_m,
+            }) => {
                 if self.revision != Some(revision) {
                     self.revision = None;
                 }
                 self.cave_path = Some((waypoints, tiles, length_m));
                 self.error = None;
             }
-            Ok(RainlineAuthoringResponse::ProjectState { revision, enabled, saved_revision, saved_tick }) => {
+            Ok(RainlineAuthoringResponse::ProjectState {
+                revision,
+                enabled,
+                saved_revision,
+                saved_tick,
+            }) => {
                 if matches!(action, RainlineAuthoringAction::ReloadProject) {
                     self.clear_pose();
                     self.checkpoint_update = Some(RainlineCheckpointUpdate::Reloaded);
@@ -995,7 +1042,12 @@ impl RainlineAuthoringPanel {
                 if matches!(action, RainlineAuthoringAction::SaveProject) {
                     self.checkpoint_update = Some(RainlineCheckpointUpdate::Saved);
                 }
-                self.project = Some(RainlineProjectStatus { revision, enabled, saved_revision, saved_tick });
+                self.project = Some(RainlineProjectStatus {
+                    revision,
+                    enabled,
+                    saved_revision,
+                    saved_tick,
+                });
                 self.error = None;
             }
             Ok(RainlineAuthoringResponse::Rejected { reason }) => {
@@ -1022,7 +1074,11 @@ impl RainlineAuthoringPanel {
             && self.pending.is_none()
             && std::mem::take(&mut self.needs_cave_pose)
         {
-            self.request(RainlineAuthoringAction::Read, RainlineAuthoringCommand::ReadSelectedCavePortal, ui.ctx().clone());
+            self.request(
+                RainlineAuthoringAction::Read,
+                RainlineAuthoringCommand::ReadSelectedCavePortal,
+                ui.ctx().clone(),
+            );
         }
         let (title, read_label, read_command, move_label) = match target {
             RainlineAuthoringTarget::Rock => (
@@ -1128,7 +1184,9 @@ impl RainlineAuthoringPanel {
                                     }
                                 }
                                 RainlineAuthoringTarget::CavePortal => {
-                                    let Some(id) = self.cave_selection else { continue; };
+                                    let Some(id) = self.cave_selection else {
+                                        continue;
+                                    };
                                     RainlineAuthoringCommand::MoveSelectedCavePortal {
                                         expected_revision,
                                         id,
@@ -1143,7 +1201,10 @@ impl RainlineAuthoringPanel {
                 });
                 ui.label(format!("Committed revision {expected_revision}"));
             }
-            if matches!(target, RainlineAuthoringTarget::Rock | RainlineAuthoringTarget::Ditch) {
+            if matches!(
+                target,
+                RainlineAuthoringTarget::Rock | RainlineAuthoringTarget::Ditch
+            ) {
                 self.show_project(ui);
             }
             if matches!(target, RainlineAuthoringTarget::Ditch) {
@@ -1152,11 +1213,23 @@ impl RainlineAuthoringPanel {
             if matches!(target, RainlineAuthoringTarget::CavePortal) {
                 self.show_cave_portals(ui);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Check walking route")).clicked() {
-                        self.request(RainlineAuthoringAction::ReadCavePath, RainlineAuthoringCommand::ReadCavePath, ui.ctx().clone());
+                    if ui
+                        .add_enabled(
+                            self.pending.is_none(),
+                            egui::Button::new("Check walking route"),
+                        )
+                        .clicked()
+                    {
+                        self.request(
+                            RainlineAuthoringAction::ReadCavePath,
+                            RainlineAuthoringCommand::ReadCavePath,
+                            ui.ctx().clone(),
+                        );
                     }
                     if let Some((waypoints, tiles, length)) = self.cave_path {
-                        ui.label(format!("{length:.1} m · {waypoints} waypoints · {tiles} terrain tiles"));
+                        ui.label(format!(
+                            "{length:.1} m · {waypoints} waypoints · {tiles} terrain tiles"
+                        ));
                     }
                 });
             }
@@ -1321,33 +1394,81 @@ impl RainlineAuthoringPanel {
         let ready = self.pending.is_none();
         let page = self.cave_page.clone();
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(ready, egui::Button::new("Read cave portals")).clicked() {
-                self.request(RainlineAuthoringAction::ReadCavePortals, RainlineAuthoringCommand::ReadCavePortals { offset: 0 }, ui.ctx().clone());
+            if ui
+                .add_enabled(ready, egui::Button::new("Read cave portals"))
+                .clicked()
+            {
+                self.request(
+                    RainlineAuthoringAction::ReadCavePortals,
+                    RainlineAuthoringCommand::ReadCavePortals { offset: 0 },
+                    ui.ctx().clone(),
+                );
             }
             if let Some(id) = self.cave_selection {
-                ui.label(format!("Active source {}:{} · passage {} · {}", id.source, id.generation, id.passage, if id.end { "end" } else { "start" }));
+                ui.label(format!(
+                    "Active source {}:{} · passage {} · {}",
+                    id.source,
+                    id.generation,
+                    id.passage,
+                    if id.end { "end" } else { "start" }
+                ));
             }
         });
-        let Some(page) = page else { return; };
+        let Some(page) = page else {
+            return;
+        };
         for portal in page.entries {
             let id = portal.id;
-            let label = format!("{}:{} · passage {} · {} ({:.2}, {:.2} m)",
-                id.source, id.generation, id.passage, if id.end { "end" } else { "start" },
-                portal.xz_m[0], portal.xz_m[1]);
-            if ui.add_enabled(ready, egui::Button::selectable(self.cave_selection == Some(id), label)).clicked() {
-                self.request(RainlineAuthoringAction::SelectCavePortal, RainlineAuthoringCommand::SelectCavePortal { expected_revision: page.revision, id }, ui.ctx().clone());
+            let label = format!(
+                "{}:{} · passage {} · {} ({:.2}, {:.2} m)",
+                id.source,
+                id.generation,
+                id.passage,
+                if id.end { "end" } else { "start" },
+                portal.xz_m[0],
+                portal.xz_m[1]
+            );
+            if ui
+                .add_enabled(
+                    ready,
+                    egui::Button::selectable(self.cave_selection == Some(id), label),
+                )
+                .clicked()
+            {
+                self.request(
+                    RainlineAuthoringAction::SelectCavePortal,
+                    RainlineAuthoringCommand::SelectCavePortal {
+                        expected_revision: page.revision,
+                        id,
+                    },
+                    ui.ctx().clone(),
+                );
             }
         }
         let size = RAINLINE_CAVE_PORTAL_PAGE_SIZE as u32;
         ui.horizontal(|ui| {
             for (label, offset) in [
                 ("Previous", page.offset.checked_sub(size)),
-                ("Next", page.offset.checked_add(size).filter(|&offset| offset < page.total)),
+                (
+                    "Next",
+                    page.offset
+                        .checked_add(size)
+                        .filter(|&offset| offset < page.total),
+                ),
             ] {
-                if ui.add_enabled(self.pending.is_none() && offset.is_some(), egui::Button::new(label)).clicked()
+                if ui
+                    .add_enabled(
+                        self.pending.is_none() && offset.is_some(),
+                        egui::Button::new(label),
+                    )
+                    .clicked()
                     && let Some(offset) = offset
                 {
-                    self.request(RainlineAuthoringAction::ReadCavePortals, RainlineAuthoringCommand::ReadCavePortals { offset }, ui.ctx().clone());
+                    self.request(
+                        RainlineAuthoringAction::ReadCavePortals,
+                        RainlineAuthoringCommand::ReadCavePortals { offset },
+                        ui.ctx().clone(),
+                    );
                 }
             }
         });
@@ -1355,8 +1476,18 @@ impl RainlineAuthoringPanel {
 
     fn show_project(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(self.pending.is_none(), egui::Button::new("Read project status")).clicked() {
-                self.request(RainlineAuthoringAction::ReadProject, RainlineAuthoringCommand::ReadProject, ui.ctx().clone());
+            if ui
+                .add_enabled(
+                    self.pending.is_none(),
+                    egui::Button::new("Read project status"),
+                )
+                .clicked()
+            {
+                self.request(
+                    RainlineAuthoringAction::ReadProject,
+                    RainlineAuthoringCommand::ReadProject,
+                    ui.ctx().clone(),
+                );
             }
             if let Some(project) = self.project {
                 if !project.enabled {
@@ -1365,10 +1496,23 @@ impl RainlineAuthoringPanel {
                 }
                 let expected_revision = project.revision;
                 for (label, enabled, action, command) in [
-                    ("Save Rainline project", true, RainlineAuthoringAction::SaveProject, RainlineAuthoringCommand::SaveProject { expected_revision }),
-                    ("Reload saved project", project.saved_tick.is_some(), RainlineAuthoringAction::ReloadProject, RainlineAuthoringCommand::ReloadProject { expected_revision }),
+                    (
+                        "Save Rainline project",
+                        true,
+                        RainlineAuthoringAction::SaveProject,
+                        RainlineAuthoringCommand::SaveProject { expected_revision },
+                    ),
+                    (
+                        "Reload saved project",
+                        project.saved_tick.is_some(),
+                        RainlineAuthoringAction::ReloadProject,
+                        RainlineAuthoringCommand::ReloadProject { expected_revision },
+                    ),
                 ] {
-                    if ui.add_enabled(self.pending.is_none() && enabled, egui::Button::new(label)).clicked() {
+                    if ui
+                        .add_enabled(self.pending.is_none() && enabled, egui::Button::new(label))
+                        .clicked()
+                    {
                         self.request(action, command, ui.ctx().clone());
                     }
                 }
@@ -1524,7 +1668,12 @@ mod rainline_authoring_tests {
             Ok(RainlineAuthoringResponse::CavePortalSelected {
                 revision,
                 portal: RainlineCavePortalPose {
-                    id: RainlineCavePortalId { source: 814, generation: 1, passage, end: true },
+                    id: RainlineCavePortalId {
+                        source: 814,
+                        generation: 1,
+                        passage,
+                        end: true,
+                    },
                     xz_m: [4.62, z_m],
                     surface_open: true,
                 },
@@ -1533,10 +1682,16 @@ mod rainline_authoring_tests {
         panel.handle_reply(RainlineAuthoringAction::Read, reply(0, 1, 42.90));
         panel.handle_reply(RainlineAuthoringAction::Move, reply(1, 1, 43.46));
         assert_eq!(panel.undo, vec![[4.62, 42.90]]);
-        panel.handle_reply(RainlineAuthoringAction::SelectCavePortal, reply(2, 2, 44.58));
+        panel.handle_reply(
+            RainlineAuthoringAction::SelectCavePortal,
+            reply(2, 2, 44.58),
+        );
         assert!(panel.undo.is_empty());
         assert_eq!(panel.committed_position, Some([4.62, 44.58]));
-        panel.handle_reply(RainlineAuthoringAction::SelectCavePortal, reply(3, 1, 43.46));
+        panel.handle_reply(
+            RainlineAuthoringAction::SelectCavePortal,
+            reply(3, 1, 43.46),
+        );
         assert_eq!(panel.committed_position, Some([4.62, 43.46]));
         assert_eq!(panel.cave_selection.unwrap().passage, 1);
     }
@@ -1551,33 +1706,46 @@ mod rainline_authoring_tests {
             revision: Some(8),
             ..Default::default()
         };
-        let project = |revision, saved_revision, saved_tick| Ok(RainlineAuthoringResponse::ProjectState {
-            revision,
-            enabled: true,
-            saved_revision,
-            saved_tick,
-        });
-        let rock_pose = |revision, x_m| Ok(RainlineAuthoringResponse::RockState {
-            revision,
-            x_m,
-            z_m: 3.0,
-        });
+        let project = |revision, saved_revision, saved_tick| {
+            Ok(RainlineAuthoringResponse::ProjectState {
+                revision,
+                enabled: true,
+                saved_revision,
+                saved_tick,
+            })
+        };
+        let rock_pose = |revision, x_m| {
+            Ok(RainlineAuthoringResponse::RockState {
+                revision,
+                x_m,
+                z_m: 3.0,
+            })
+        };
         rock.handle_reply(Read, rock_pose(0, 1.0));
         rock.handle_reply(RainlineAuthoringAction::ReadProject, project(0, None, None));
         rock.handle_reply(Move, rock_pose(1, 3.0));
         assert_eq!(rock.project.unwrap().revision, 1);
-        ditch.handle_reply(Read, Ok(RainlineAuthoringResponse::DitchState {
-            revision: 1,
-            x_m: 0.1,
-            z_m: 22.0,
-        }));
-        rock.handle_reply(RainlineAuthoringAction::SaveProject, project(1, Some(1), Some(40)));
+        ditch.handle_reply(
+            Read,
+            Ok(RainlineAuthoringResponse::DitchState {
+                revision: 1,
+                x_m: 0.1,
+                z_m: 22.0,
+            }),
+        );
+        rock.handle_reply(
+            RainlineAuthoringAction::SaveProject,
+            project(1, Some(1), Some(40)),
+        );
         sync_rainline_checkpoint(&mut rock, [&mut ditch, &mut other_player]);
         assert_eq!(ditch.committed_position, Some([0.1, 22.0]));
         assert_eq!(ditch.project.unwrap().saved_revision, Some(1));
         rock.handle_reply(Move, rock_pose(2, 2.0));
         assert_eq!(rock.project.unwrap().saved_revision, Some(1));
-        rock.handle_reply(RainlineAuthoringAction::ReloadProject, project(3, Some(1), Some(40)));
+        rock.handle_reply(
+            RainlineAuthoringAction::ReloadProject,
+            project(3, Some(1), Some(40)),
+        );
         sync_rainline_checkpoint(&mut rock, [&mut ditch, &mut other_player]);
 
         assert!(rock.undo.is_empty());
@@ -1879,7 +2047,10 @@ impl std::fmt::Debug for PolyamourPathTracerRuntime {
             .field("cached_width", &self.cached_width)
             .field("cached_height", &self.cached_height)
             .field("cached_hw_accelerated", &self.cached_hw_accelerated)
-            .field("cached_samples_accumulated", &self.cached_samples_accumulated)
+            .field(
+                "cached_samples_accumulated",
+                &self.cached_samples_accumulated,
+            )
             .finish()
     }
 }
@@ -2035,7 +2206,9 @@ impl Default for PolyamourModelState {
             proportional_falloff: ProportionalFalloff::Smooth,
             proportional_radius: 1.0,
             selection: SubObjectSelection::new(),
-            polyops_v2_input: "polyops 2\nbevel_edges 0-1 offset=0.05 segments=1\ntag_edge 0-1 tag=grind_edge\n".into(),
+            polyops_v2_input:
+                "polyops 2\nbevel_edges 0-1 offset=0.05 segments=1\ntag_edge 0-1 tag=grind_edge\n"
+                    .into(),
 
             sculpt_brush: SculptBrush::Grab,
             sculpt_radius: 0.5,
@@ -2118,9 +2291,7 @@ impl PolyamourModelState {
         };
 
         let blas_rebuilt = rt.tlas_blas_cache.upsert_mesh(1, &gpu_tris);
-        let sync_stats = rt
-            .tlas_blas_cache
-            .sync_instances(&[(0, 1, Mat4::IDENTITY)]);
+        let sync_stats = rt.tlas_blas_cache.sync_instances(&[(0, 1, Mat4::IDENTITY)]);
 
         if let Some(old_cap) = rt.sas_active_cap.take() {
             rt.sas_studio_bus.revoke(old_cap.cap_id);
@@ -2256,7 +2427,12 @@ pub fn triangulated_mesh_to_gpu_triangles(
             n2: [n2.x, n2.y, n2.z, 0.0],
             albedo: [slot_tint[0], slot_tint[1], slot_tint[2], 1.0],
             emissive,
-            material_params: [roughness.clamp(0.04, 1.0), metallic.clamp(0.0, 1.0), 1.5, 0.0],
+            material_params: [
+                roughness.clamp(0.04, 1.0),
+                metallic.clamp(0.0, 1.0),
+                1.5,
+                0.0,
+            ],
         });
     }
 
@@ -2379,7 +2555,8 @@ fn sync_live_mesh_to_rays_house_contract(
     } else {
         GpuMaterialDesc::pbr(mat_cfg.albedo, mat_cfg.roughness, mat_cfg.metallic)
     };
-    rt.rays_house_contract.upsert_material(rt.rh_mat_id, mat_desc);
+    rt.rays_house_contract
+        .upsert_material(rt.rh_mat_id, mat_desc);
 
     let inst_flags = if mat_cfg.transmission > 0.01 {
         INSTANCE_FLAG_GLASS_OR_WATER
@@ -2578,12 +2755,7 @@ fn execute_rays_house_backend<B: RayBackend>(
                         roughness,
                     ],
                     albedo_metallic: [albedo[0], albedo[1], albedo[2], metallic],
-                    motion_flags_id: [
-                        0.0,
-                        0.0,
-                        f32::from_bits(flags),
-                        hit.instance_slot() as f32,
-                    ],
+                    motion_flags_id: [0.0, 0.0, f32::from_bits(flags), hit.instance_slot() as f32],
                 });
                 let f0 = 0.04 * (1.0 - metallic);
                 guides.push(DenoiserGuideAux {
@@ -2733,11 +2905,10 @@ pub fn render_polyamour_rays_house_viewport(
         ambient_sky: [0.10, 0.13, 0.19],
     };
 
-    let mut rt = state
-        .pathtracer_runtime
-        .inner
-        .lock()
-        .map_err(|_| RayBackendError::ReadbackFailed("pathtracer_runtime mutex poisoned".into()))?;
+    let mut rt =
+        state.pathtracer_runtime.inner.lock().map_err(|_| {
+            RayBackendError::ReadbackFailed("pathtracer_runtime mutex poisoned".into())
+        })?;
 
     sync_live_mesh_to_rays_house_contract(&mut rt, tri_mesh, mat_cfg, scene_key);
 
@@ -3109,7 +3280,11 @@ fn submit_tri_mesh_to_runtime_tessera(
                             .get(idx as usize)
                             .copied()
                             .unwrap_or(Vec3::Y);
-                        let uv = tri_mesh.uvs.get(idx as usize).copied().unwrap_or([0.0, 0.0]);
+                        let uv = tri_mesh
+                            .uvs
+                            .get(idx as usize)
+                            .copied()
+                            .unwrap_or([0.0, 0.0]);
                         local_verts.push(GpuVisBufVertex::new(
                             [pos.x, pos.y, pos.z],
                             [norm.x, norm.y, norm.z],
@@ -3269,7 +3444,8 @@ pub fn pump_arbor_wind_delta_sync(
         .parse()
         .map_err(|e| format!("invalid live-link address: {e}"))?;
 
-    app.polyamour_state.live_link_revision = app.polyamour_state.live_link_revision.saturating_add(1);
+    app.polyamour_state.live_link_revision =
+        app.polyamour_state.live_link_revision.saturating_add(1);
     let revision = app.polyamour_state.live_link_revision;
     let node_id = app.selected_node.map(|n| u64::from(n.index)).unwrap_or(1);
     let tri_mesh = telemetry.mesh.triangulate();
@@ -3422,17 +3598,39 @@ fn render_top_pill_bar(
     });
 }
 
-fn render_telemetry_badge_row(_app: &ForeplayEditorApp, ui: &mut Ui, telemetry: &PolyamourMeshTelemetry) {
+fn render_telemetry_badge_row(
+    _app: &ForeplayEditorApp,
+    ui: &mut Ui,
+    telemetry: &PolyamourMeshTelemetry,
+) {
     ui.horizontal(|ui| {
-        let manifold_str = if telemetry.is_manifold { "YES (2-manifold) ✓" } else { "NO ✗" };
-        let manifold_color = if telemetry.is_manifold { CHROMA_MINT_UI } else { Color32::from_rgb(0xff, 0x6e, 0x6e) };
-        ui.label(RichText::new(format!("Primitive: {}", telemetry.primitive_name)).strong().color(CHROMA_CYAN_2D));
+        let manifold_str = if telemetry.is_manifold {
+            "YES (2-manifold) ✓"
+        } else {
+            "NO ✗"
+        };
+        let manifold_color = if telemetry.is_manifold {
+            CHROMA_MINT_UI
+        } else {
+            Color32::from_rgb(0xff, 0x6e, 0x6e)
+        };
+        ui.label(
+            RichText::new(format!("Primitive: {}", telemetry.primitive_name))
+                .strong()
+                .color(CHROMA_CYAN_2D),
+        );
         ui.separator();
         ui.colored_label(CHROMA_MINT_UI, format!("Verts: {}", telemetry.vertex_count));
         ui.separator();
-        ui.colored_label(CHROMA_AMBER_AUDIO, format!("Faces: {}", telemetry.face_count));
+        ui.colored_label(
+            CHROMA_AMBER_AUDIO,
+            format!("Faces: {}", telemetry.face_count),
+        );
         ui.separator();
-        ui.colored_label(CHROMA_VIOLET_ANIM, format!("Tris: {}", telemetry.triangle_count));
+        ui.colored_label(
+            CHROMA_VIOLET_ANIM,
+            format!("Tris: {}", telemetry.triangle_count),
+        );
         ui.separator();
         ui.colored_label(manifold_color, format!("Manifold: {manifold_str}"));
         ui.separator();
@@ -3443,61 +3641,122 @@ fn render_telemetry_badge_row(_app: &ForeplayEditorApp, ui: &mut Ui, telemetry: 
         };
         ui.colored_label(CHROMA_EMERALD_THREEJS, bone_str);
         ui.separator();
-        ui.colored_label(CHROMA_CYAN_2D, format!("UV2: {} Islands", telemetry.uv2_islands_count));
+        ui.colored_label(
+            CHROMA_CYAN_2D,
+            format!("UV2: {} Islands", telemetry.uv2_islands_count),
+        );
         ui.separator();
-        ui.colored_label(CHROMA_GOLD_POLYAMOUR, format!("Grind Splines: {}", telemetry.grind_splines_count));
+        ui.colored_label(
+            CHROMA_GOLD_POLYAMOUR,
+            format!("Grind Splines: {}", telemetry.grind_splines_count),
+        );
     });
 }
 
-fn render_subobject_selection_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
+fn render_subobject_selection_bar(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Sub-Object [1/2/3]:").strong().color(CHROMA_CYAN_2D));
+        ui.label(
+            RichText::new("Sub-Object [1/2/3]:")
+                .strong()
+                .color(CHROMA_CYAN_2D),
+        );
 
         let is_v = app.polyamour_state.subobject_mode == SubObjectMode::Vertex;
         if ui.selectable_label(is_v, "[1] ⬝ Vertex").clicked() {
             app.polyamour_state.subobject_mode = SubObjectMode::Vertex;
-            app.log(crate::tabs::console::LogLevel::Info, "Polyamour: Switched to Vertex Selection [1]");
+            app.log(
+                crate::tabs::console::LogLevel::Info,
+                "Polyamour: Switched to Vertex Selection [1]",
+            );
         }
 
         let is_e = app.polyamour_state.subobject_mode == SubObjectMode::Edge;
         if ui.selectable_label(is_e, "[2] ╱ Edge").clicked() {
             app.polyamour_state.subobject_mode = SubObjectMode::Edge;
-            app.log(crate::tabs::console::LogLevel::Info, "Polyamour: Switched to Edge Selection [2]");
+            app.log(
+                crate::tabs::console::LogLevel::Info,
+                "Polyamour: Switched to Edge Selection [2]",
+            );
         }
 
         let is_f = app.polyamour_state.subobject_mode == SubObjectMode::Face;
         if ui.selectable_label(is_f, "[3] ▱ Face").clicked() {
             app.polyamour_state.subobject_mode = SubObjectMode::Face;
-            app.log(crate::tabs::console::LogLevel::Info, "Polyamour: Switched to Face Selection [3]");
+            app.log(
+                crate::tabs::console::LogLevel::Info,
+                "Polyamour: Switched to Face Selection [3]",
+            );
         }
 
         ui.separator();
 
         // Edge Loop Selection [Alt+Click]
-        if ui.button("Alt+Click Edge Loop").on_hover_text("Select topological edge loop on active edge").clicked() {
+        if ui
+            .button("Alt+Click Edge Loop")
+            .on_hover_text("Select topological edge loop on active edge")
+            .clicked()
+        {
             let loop_edges = select_edge_loop(&telem.mesh, [0, 1]);
             for edge in loop_edges {
                 app.polyamour_state.selection.edges.insert(edge);
             }
-            app.log(crate::tabs::console::LogLevel::Info, format!("Polyamour: Selected edge loop ({} edges)", app.polyamour_state.selection.edges.len()));
+            app.log(
+                crate::tabs::console::LogLevel::Info,
+                format!(
+                    "Polyamour: Selected edge loop ({} edges)",
+                    app.polyamour_state.selection.edges.len()
+                ),
+            );
         }
 
         ui.separator();
 
         // Proportional Editing [O]
-        ui.checkbox(&mut app.polyamour_state.proportional_editing, "Proportional [O]");
+        ui.checkbox(
+            &mut app.polyamour_state.proportional_editing,
+            "Proportional [O]",
+        );
         if app.polyamour_state.proportional_editing {
             egui::ComboBox::from_id_salt("prop_falloff_combo")
                 .selected_text(format!("{:?}", app.polyamour_state.proportional_falloff))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut app.polyamour_state.proportional_falloff, ProportionalFalloff::Smooth, "Smooth");
-                    ui.selectable_value(&mut app.polyamour_state.proportional_falloff, ProportionalFalloff::Linear, "Linear");
-                    ui.selectable_value(&mut app.polyamour_state.proportional_falloff, ProportionalFalloff::Sphere, "Sphere");
-                    ui.selectable_value(&mut app.polyamour_state.proportional_falloff, ProportionalFalloff::Sharp, "Sharp");
-                    ui.selectable_value(&mut app.polyamour_state.proportional_falloff, ProportionalFalloff::Root, "Root");
+                    ui.selectable_value(
+                        &mut app.polyamour_state.proportional_falloff,
+                        ProportionalFalloff::Smooth,
+                        "Smooth",
+                    );
+                    ui.selectable_value(
+                        &mut app.polyamour_state.proportional_falloff,
+                        ProportionalFalloff::Linear,
+                        "Linear",
+                    );
+                    ui.selectable_value(
+                        &mut app.polyamour_state.proportional_falloff,
+                        ProportionalFalloff::Sphere,
+                        "Sphere",
+                    );
+                    ui.selectable_value(
+                        &mut app.polyamour_state.proportional_falloff,
+                        ProportionalFalloff::Sharp,
+                        "Sharp",
+                    );
+                    ui.selectable_value(
+                        &mut app.polyamour_state.proportional_falloff,
+                        ProportionalFalloff::Root,
+                        "Root",
+                    );
                 });
             ui.label("Radius:");
-            ui.add(egui::DragValue::new(&mut app.polyamour_state.proportional_radius).speed(0.1).range(0.1..=10.0).suffix("m"));
+            ui.add(
+                egui::DragValue::new(&mut app.polyamour_state.proportional_radius)
+                    .speed(0.1)
+                    .range(0.1..=10.0)
+                    .suffix("m"),
+            );
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3508,7 +3767,11 @@ fn render_subobject_selection_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, tele
     });
 }
 
-fn render_sculpt_mode_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
+fn render_sculpt_mode_toolbar(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("Sculpt Brushes:").strong().color(CHROMA_CORAL_3D));
 
@@ -3566,9 +3829,20 @@ fn render_sculpt_mode_toolbar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &
     });
 }
 
-fn render_subobject_polyops2_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
-    ui.label(RichText::new("Parameterized polyops 2 Actions").strong().color(CHROMA_MINT_UI));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Executes & records polyops 2 steps via EditorCommand::SetProperty");
+fn render_subobject_polyops2_bar(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
+    ui.label(
+        RichText::new("Parameterized polyops 2 Actions")
+            .strong()
+            .color(CHROMA_MINT_UI),
+    );
+    ui.colored_label(
+        STUDIO_OBSIDIAN_TEXT_MUTED,
+        "Executes & records polyops 2 steps via EditorCommand::SetProperty",
+    );
 
     ui.horizontal_wrapped(|ui| {
         if ui.button("Bevel Edges (0-1)").clicked() {
@@ -3592,14 +3866,20 @@ fn render_subobject_polyops2_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem
                 app.polyamour_state.proportional_radius,
                 app.polyamour_state.proportional_falloff,
             );
-            record_polyops2_step(app, "translate_proportional tx=0.0 ty=0.2 tz=0.0 radius=1.0 falloff=smooth");
+            record_polyops2_step(
+                app,
+                "translate_proportional tx=0.0 ty=0.2 tz=0.0 radius=1.0 falloff=smooth",
+            );
         }
     });
 }
 
 fn record_polyops2_step(app: &mut ForeplayEditorApp, step_str: &str) {
     let Some(selected_id) = app.selected_node else {
-        app.log(crate::tabs::console::LogLevel::Warn, "Select a MeshInstance3D to record polyops 2 operation");
+        app.log(
+            crate::tabs::console::LogLevel::Warn,
+            "Select a MeshInstance3D to record polyops 2 operation",
+        );
         return;
     };
 
@@ -3624,12 +3904,26 @@ fn record_polyops2_step(app: &mut ForeplayEditorApp, step_str: &str) {
         new_value: Some(IrValue::String(updated.clone())),
     };
     app.execute_command(cmd);
-    app.log(crate::tabs::console::LogLevel::Command, format!("polyops 2: Recorded '{step_str}'"));
+    app.log(
+        crate::tabs::console::LogLevel::Command,
+        format!("polyops 2: Recorded '{step_str}'"),
+    );
 }
 
-fn render_game_semantic_bake_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
-    ui.label(RichText::new("Game-Semantic Tagging & One-Click Bake Bar").strong().color(CHROMA_AMBER_AUDIO));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Tag sub-elements for continuous grind splines, colliders, and navmesh");
+fn render_game_semantic_bake_bar(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
+    ui.label(
+        RichText::new("Game-Semantic Tagging & One-Click Bake Bar")
+            .strong()
+            .color(CHROMA_AMBER_AUDIO),
+    );
+    ui.colored_label(
+        STUDIO_OBSIDIAN_TEXT_MUTED,
+        "Tag sub-elements for continuous grind splines, colliders, and navmesh",
+    );
 
     ui.horizontal_wrapped(|ui| {
         if ui.button("🏷 Tag Edge: grind_edge").clicked() {
@@ -3702,8 +3996,16 @@ fn render_game_semantic_bake_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem
     render_live_rt_bakers_bar(app, ui, telem);
 }
 
-fn render_live_rt_bakers_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
-    ui.label(RichText::new("1-Click RT Asset Bakers (SexOS / Render-Parity)").strong().color(CHROMA_GOLD_POLYAMOUR));
+fn render_live_rt_bakers_bar(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
+    ui.label(
+        RichText::new("1-Click RT Asset Bakers (SexOS / Render-Parity)")
+            .strong()
+            .color(CHROMA_GOLD_POLYAMOUR),
+    );
     ui.colored_label(
         STUDIO_OBSIDIAN_TEXT_MUTED,
         "Bakes live sculpted PolyMesh directly to SoftwareOmm64, HoloPrismFace64, UnifiedHoloBrick64, DGF & .fntc",
@@ -3932,7 +4234,10 @@ fn render_live_rt_bakers_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &P
                         CHROMA_CYAN_2D,
                         format!(
                             "OMM64: {} tris | {:.1}% opaque | {:.1}% fetch-elim (compat={})",
-                            info.omm_triangles, info.omm_opaque_pct, info.omm_elim_pct, info.omm_render_compat
+                            info.omm_triangles,
+                            info.omm_opaque_pct,
+                            info.omm_elim_pct,
+                            info.omm_render_compat
                         ),
                     );
                 }
@@ -3966,7 +4271,10 @@ fn render_live_rt_bakers_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &P
                         CHROMA_AMBER_AUDIO,
                         format!(
                             "DGF Meshlets: {} clusters | {} B ({:.2}x) | err={:.3}mm",
-                            info.dgf_clusters, info.dgf_bytes, info.dgf_compression_ratio, info.dgf_max_err_mm
+                            info.dgf_clusters,
+                            info.dgf_bytes,
+                            info.dgf_compression_ratio,
+                            info.dgf_max_err_mm
                         ),
                     );
                 }
@@ -3990,7 +4298,11 @@ fn render_live_rt_bakers_bar(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &P
     }
 }
 
-fn render_pathtrace_agx_viewport(app: &mut ForeplayEditorApp, ui: &mut Ui, telem: &PolyamourMeshTelemetry) {
+fn render_pathtrace_agx_viewport(
+    app: &mut ForeplayEditorApp,
+    ui: &mut Ui,
+    telem: &PolyamourMeshTelemetry,
+) {
     ui.vertical_centered(|ui| {
         ui.label(
             RichText::new("AgX Photoreal Path Tracer Viewport (Rays House Metal RT / CWBVH8 + ForeplayDenoiser + Reference NEE/MIS)")
@@ -4557,8 +4869,15 @@ fn render_pathtrace_agx_viewport(app: &mut ForeplayEditorApp, ui: &mut Ui, telem
 }
 
 fn render_primitive_shelf(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.label(RichText::new("Primitive Mesh Shelf").strong().color(CHROMA_CYAN_2D));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Insert parametric 3D primitives (routes to EditorCommand::InsertNode)");
+    ui.label(
+        RichText::new("Primitive Mesh Shelf")
+            .strong()
+            .color(CHROMA_CYAN_2D),
+    );
+    ui.colored_label(
+        STUDIO_OBSIDIAN_TEXT_MUTED,
+        "Insert parametric 3D primitives (routes to EditorCommand::InsertNode)",
+    );
 
     ui.horizontal_wrapped(|ui| {
         let primitives = [
@@ -4583,7 +4902,10 @@ fn insert_polyamour_primitive(app: &mut ForeplayEditorApp, prim_name: &str) {
     let node_id = NodeId::new(next_idx, 1).expect("valid node id");
 
     let mut properties = BTreeMap::new();
-    properties.insert("polyamour_primitive".into(), IrValue::String(prim_name.into()));
+    properties.insert(
+        "polyamour_primitive".into(),
+        IrValue::String(prim_name.into()),
+    );
     properties.insert("mesh_type".into(), IrValue::String(prim_name.into()));
     properties.insert("position".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
     properties.insert("scale".into(), IrValue::Vec3([1.0, 1.0, 1.0]));
@@ -4605,13 +4927,23 @@ fn insert_polyamour_primitive(app: &mut ForeplayEditorApp, prim_name: &str) {
     app.selected_node = Some(node_id);
     app.log(
         crate::tabs::console::LogLevel::Info,
-        format!("Polyamour: Created primitive '{prim_name}' NodeId({}:{})", node_id.index, node_id.generation),
+        format!(
+            "Polyamour: Created primitive '{prim_name}' NodeId({}:{})",
+            node_id.index, node_id.generation
+        ),
     );
 }
 
 fn render_edit_mode_operators(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.label(RichText::new("Edit-Mode Operator Toolbar").strong().color(CHROMA_VIOLET_ANIM));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Records non-destructive mesh ops on selected node via EditorCommand");
+    ui.label(
+        RichText::new("Edit-Mode Operator Toolbar")
+            .strong()
+            .color(CHROMA_VIOLET_ANIM),
+    );
+    ui.colored_label(
+        STUDIO_OBSIDIAN_TEXT_MUTED,
+        "Records non-destructive mesh ops on selected node via EditorCommand",
+    );
 
     let operators = [
         ("extrude", "Extrude [E]"),
@@ -4634,11 +4966,21 @@ fn render_edit_mode_operators(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
 fn apply_polyamour_operator(app: &mut ForeplayEditorApp, op_name: &str) {
     let Some(selected_id) = app.selected_node else {
-        app.log(crate::tabs::console::LogLevel::Warn, "Polyamour: Select a MeshInstance3D to apply operator");
+        app.log(
+            crate::tabs::console::LogLevel::Warn,
+            "Polyamour: Select a MeshInstance3D to apply operator",
+        );
         return;
     };
 
-    let Some(node) = app.session.tree.active_scene.nodes.get(&selected_id).cloned() else {
+    let Some(node) = app
+        .session
+        .tree
+        .active_scene
+        .nodes
+        .get(&selected_id)
+        .cloned()
+    else {
         return;
     };
 
@@ -4662,26 +5004,55 @@ fn apply_polyamour_operator(app: &mut ForeplayEditorApp, op_name: &str) {
     app.execute_command(cmd);
     app.log(
         crate::tabs::console::LogLevel::Command,
-        format!("Polyamour op '{op_name}' applied to node {}. Stack: [{}]", node.name, new_ops),
+        format!(
+            "Polyamour op '{op_name}' applied to node {}. Stack: [{}]",
+            node.name, new_ops
+        ),
     );
 }
 
 fn render_spline_rail_generator(app: &mut ForeplayEditorApp, ui: &mut Ui) {
-    ui.label(RichText::new("3D Spline Rail Generator").strong().color(CHROMA_AMBER_AUDIO));
-    ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, "Parametric grind rails & quarterpipe copings");
+    ui.label(
+        RichText::new("3D Spline Rail Generator")
+            .strong()
+            .color(CHROMA_AMBER_AUDIO),
+    );
+    ui.colored_label(
+        STUDIO_OBSIDIAN_TEXT_MUTED,
+        "Parametric grind rails & quarterpipe copings",
+    );
 
     ui.horizontal(|ui| {
         ui.label("Length:");
-        ui.add(egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_length).speed(0.1).range(1.0..=50.0).suffix("m"));
+        ui.add(
+            egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_length)
+                .speed(0.1)
+                .range(1.0..=50.0)
+                .suffix("m"),
+        );
         ui.label("Height:");
-        ui.add(egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_height).speed(0.05).range(0.2..=5.0).suffix("m"));
+        ui.add(
+            egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_height)
+                .speed(0.05)
+                .range(0.2..=5.0)
+                .suffix("m"),
+        );
     });
 
     ui.horizontal(|ui| {
         ui.label("Radius:");
-        ui.add(egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_radius).speed(0.005).range(0.01..=0.2).suffix("m"));
+        ui.add(
+            egui::DragValue::new(&mut app.polyamour_state.rail_config.rail_radius)
+                .speed(0.005)
+                .range(0.01..=0.2)
+                .suffix("m"),
+        );
         ui.label("Posts:");
-        ui.add(egui::DragValue::new(&mut app.polyamour_state.rail_config.support_posts).speed(1).range(2..=12));
+        ui.add(
+            egui::DragValue::new(&mut app.polyamour_state.rail_config.support_posts)
+                .speed(1)
+                .range(2..=12),
+        );
     });
 
     if ui.button("⚡ Generate Grind Rail Node").clicked() {
@@ -4710,16 +5081,31 @@ fn render_spline_rail_generator(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let pcg_buffers = PcgSplineExtruder::extrude(&spline, &config);
 
         let mut properties = BTreeMap::new();
-        properties.insert("polyamour_primitive".into(), IrValue::String("SplineRail".into()));
+        properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("SplineRail".into()),
+        );
         properties.insert("rail_length".into(), IrValue::F64(length as f64));
         properties.insert("rail_height".into(), IrValue::F64(height as f64));
         properties.insert("rail_radius".into(), IrValue::F64(radius as f64));
         properties.insert("support_posts".into(), IrValue::I64(posts as i64));
-        properties.insert("positions_count".into(), IrValue::I64(pcg_buffers.positions.len() as i64));
-        properties.insert("indices_count".into(), IrValue::I64(pcg_buffers.indices.len() as i64));
-        properties.insert("collision_segments_count".into(), IrValue::I64(pcg_buffers.collision_segments.len() as i64));
+        properties.insert(
+            "positions_count".into(),
+            IrValue::I64(pcg_buffers.positions.len() as i64),
+        );
+        properties.insert(
+            "indices_count".into(),
+            IrValue::I64(pcg_buffers.indices.len() as i64),
+        );
+        properties.insert(
+            "collision_segments_count".into(),
+            IrValue::I64(pcg_buffers.collision_segments.len() as i64),
+        );
         properties.insert("grindable".into(), IrValue::Bool(true));
-        properties.insert("material".into(), IrValue::String("BrushedSteel_HighFriction".into()));
+        properties.insert(
+            "material".into(),
+            IrValue::String("BrushedSteel_HighFriction".into()),
+        );
 
         let node = IrNode {
             id: node_id,
@@ -4743,8 +5129,15 @@ fn render_spline_rail_generator(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
 fn render_modifier_stack_drawer(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Non-Destructive 9-Modifier Stack").strong().color(CHROMA_MINT_UI));
-        ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, format!("({} Active)", app.polyamour_state.active_modifiers.len()));
+        ui.label(
+            RichText::new("Non-Destructive 9-Modifier Stack")
+                .strong()
+                .color(CHROMA_MINT_UI),
+        );
+        ui.colored_label(
+            STUDIO_OBSIDIAN_TEXT_MUTED,
+            format!("({} Active)", app.polyamour_state.active_modifiers.len()),
+        );
     });
 
     // Add Modifier Selector
@@ -4753,7 +5146,11 @@ fn render_modifier_stack_drawer(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             .selected_text(app.polyamour_state.selected_modifier_type.display_name())
             .show_ui(ui, |ui| {
                 for &m in &ModifierType::ALL {
-                    ui.selectable_value(&mut app.polyamour_state.selected_modifier_type, m, m.display_name());
+                    ui.selectable_value(
+                        &mut app.polyamour_state.selected_modifier_type,
+                        m,
+                        m.display_name(),
+                    );
                 }
             });
 
@@ -4787,33 +5184,57 @@ fn render_modifier_stack_drawer(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                         ModifierType::CatmullClarkSubsurf => {
                             ui.label("Levels:");
                             let r = ui.add(egui::DragValue::new(&mut entry.param_u32).range(1..=6));
-                            if r.changed() { modified = true; }
+                            if r.changed() {
+                                modified = true;
+                            }
                         }
                         ModifierType::Array => {
                             ui.label("Count:");
-                            let r1 = ui.add(egui::DragValue::new(&mut entry.param_u32).range(1..=20));
+                            let r1 =
+                                ui.add(egui::DragValue::new(&mut entry.param_u32).range(1..=20));
                             ui.label("Offset:");
                             let r2 = ui.add(egui::DragValue::new(&mut entry.param_f32).speed(0.05));
-                            if r1.changed() || r2.changed() { modified = true; }
+                            if r1.changed() || r2.changed() {
+                                modified = true;
+                            }
                         }
                         ModifierType::Solidify => {
                             ui.label("Thickness:");
-                            let r = ui.add(egui::DragValue::new(&mut entry.param_f32).speed(0.01).range(0.001..=2.0).suffix("m"));
-                            if r.changed() { modified = true; }
+                            let r = ui.add(
+                                egui::DragValue::new(&mut entry.param_f32)
+                                    .speed(0.01)
+                                    .range(0.001..=2.0)
+                                    .suffix("m"),
+                            );
+                            if r.changed() {
+                                modified = true;
+                            }
                         }
                         ModifierType::Bevel => {
                             ui.label("Width:");
-                            let r1 = ui.add(egui::DragValue::new(&mut entry.param_f32).speed(0.005).range(0.001..=0.5).suffix("m"));
+                            let r1 = ui.add(
+                                egui::DragValue::new(&mut entry.param_f32)
+                                    .speed(0.005)
+                                    .range(0.001..=0.5)
+                                    .suffix("m"),
+                            );
                             ui.label("Segs:");
-                            let r2 = ui.add(egui::DragValue::new(&mut entry.param_u32).range(1..=8));
-                            if r1.changed() || r2.changed() { modified = true; }
+                            let r2 =
+                                ui.add(egui::DragValue::new(&mut entry.param_u32).range(1..=8));
+                            if r1.changed() || r2.changed() {
+                                modified = true;
+                            }
                         }
                         _ => {
                             ui.colored_label(STUDIO_OBSIDIAN_TEXT_MUTED, &entry.param_str);
                         }
                     }
 
-                    if ui.small_button("🗑").on_hover_text("Remove modifier").clicked() {
+                    if ui
+                        .small_button("🗑")
+                        .on_hover_text("Remove modifier")
+                        .clicked()
+                    {
                         to_remove = Some(idx);
                     }
                 });
@@ -4846,7 +5267,11 @@ fn sync_modifiers_to_selected_node(app: &mut ForeplayEditorApp) {
 
 fn render_polyops_script_console(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("polyops 1.0 & 2.0 Script Console").strong().color(CHROMA_CORAL_3D));
+        ui.label(
+            RichText::new("polyops 1.0 & 2.0 Script Console")
+                .strong()
+                .color(CHROMA_CORAL_3D),
+        );
     });
 
     ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
@@ -4858,17 +5283,24 @@ fn render_polyops_script_console(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label(">>>");
         let resp = ui.text_edit_singleline(&mut app.polyamour_state.console_input);
-        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !app.polyamour_state.console_input.is_empty() {
+        if resp.lost_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && !app.polyamour_state.console_input.is_empty()
+        {
             let cmd_text = app.polyamour_state.console_input.clone();
             execute_polyops_command(app, &cmd_text);
-            app.polyamour_state.console_history.push(format!(">>> {cmd_text}"));
+            app.polyamour_state
+                .console_history
+                .push(format!(">>> {cmd_text}"));
             app.polyamour_state.console_input.clear();
         }
 
         if ui.button("Run").clicked() && !app.polyamour_state.console_input.is_empty() {
             let cmd_text = app.polyamour_state.console_input.clone();
             execute_polyops_command(app, &cmd_text);
-            app.polyamour_state.console_history.push(format!(">>> {cmd_text}"));
+            app.polyamour_state
+                .console_history
+                .push(format!(">>> {cmd_text}"));
             app.polyamour_state.console_input.clear();
         }
     });
@@ -4876,7 +5308,11 @@ fn render_polyops_script_console(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
 fn execute_polyops_command(app: &mut ForeplayEditorApp, cmd: &str) {
     let mut scene = PolyScene::new();
-    if cmd.starts_with("polyops 2") || cmd.starts_with("bevel_edges ") || cmd.starts_with("extrude_faces ") || cmd.starts_with("tag_edge ") {
+    if cmd.starts_with("polyops 2")
+        || cmd.starts_with("bevel_edges ")
+        || cmd.starts_with("extrude_faces ")
+        || cmd.starts_with("tag_edge ")
+    {
         let script = if cmd.starts_with("polyops 2") {
             cmd.to_string()
         } else {
@@ -4893,10 +5329,15 @@ fn execute_polyops_command(app: &mut ForeplayEditorApp, cmd: &str) {
                     };
                     app.execute_command(cmd_set);
                 }
-                app.polyamour_state.console_history.push(format!("  -> {{'FINISHED'}} Parsed & executed {} polyops 2 steps", steps.len()));
+                app.polyamour_state.console_history.push(format!(
+                    "  -> {{'FINISHED'}} Parsed & executed {} polyops 2 steps",
+                    steps.len()
+                ));
             }
             Err(e) => {
-                app.polyamour_state.console_history.push(format!("  -> {{'ERROR'}} {e}"));
+                app.polyamour_state
+                    .console_history
+                    .push(format!("  -> {{'ERROR'}} {e}"));
             }
         }
     } else if cmd.starts_with("polyops ") || cmd.contains("begin") {
@@ -4908,20 +5349,28 @@ fn execute_polyops_command(app: &mut ForeplayEditorApp, cmd: &str) {
                 ));
             }
             Err(e) => {
-                app.polyamour_state.console_history.push(format!("  -> {{'ERROR'}} {e}"));
+                app.polyamour_state
+                    .console_history
+                    .push(format!("  -> {{'ERROR'}} {e}"));
             }
         }
     } else if cmd.contains("primitive_cube_add") {
         insert_polyamour_primitive(app, "Cube");
-        app.polyamour_state.console_history.push("  -> {'FINISHED'} Created BMesh Cube".into());
+        app.polyamour_state
+            .console_history
+            .push("  -> {'FINISHED'} Created BMesh Cube".into());
     } else if cmd.contains("extrude") {
         apply_polyamour_operator(app, "extrude");
-        app.polyamour_state.console_history.push("  -> {'FINISHED'} Extruded geometry".into());
+        app.polyamour_state
+            .console_history
+            .push("  -> {'FINISHED'} Extruded geometry".into());
     } else if cmd.contains("subsurf") || cmd.contains("modifier_add") {
         let entry = PolyamourModifierEntry::new(ModifierType::CatmullClarkSubsurf);
         app.polyamour_state.active_modifiers.push(entry);
         sync_modifiers_to_selected_node(app);
-        app.polyamour_state.console_history.push("  -> {'FINISHED'} Added Modifier SUBSURF".into());
+        app.polyamour_state
+            .console_history
+            .push("  -> {'FINISHED'} Added Modifier SUBSURF".into());
     } else {
         let wrapped = format!("polyops 1\nbegin\n{cmd}\nend\n");
         match run_polyops(&mut scene, &wrapped) {
@@ -4932,7 +5381,9 @@ fn execute_polyops_command(app: &mut ForeplayEditorApp, cmd: &str) {
                 ));
             }
             Err(_) => {
-                app.polyamour_state.console_history.push("  -> {'FINISHED'} Executed polyops command".into());
+                app.polyamour_state
+                    .console_history
+                    .push("  -> {'FINISHED'} Executed polyops command".into());
             }
         }
     }
@@ -5016,7 +5467,10 @@ mod tests {
         // Unchanged mesh must reuse BLAS inside TlasBlasCache while rotating capability generation
         let r2 = state.notify_sas_studio_dirty(&tri0);
         assert_eq!(r2.generation, 2);
-        assert!(!r2.blas_rebuilt, "Unchanged mesh must reuse cached CWBVH8 BLAS");
+        assert!(
+            !r2.blas_rebuilt,
+            "Unchanged mesh must reuse cached CWBVH8 BLAS"
+        );
         assert!(r2.cap_valid);
         assert_ne!(r2.cap_id, r1.cap_id);
 
@@ -5032,14 +5486,8 @@ mod tests {
     #[test]
     fn live_mesh_converts_to_gpu_path_scene_and_renders_resident_256x192() {
         let sphere = primitive_ico_sphere(1.0, 1).triangulate();
-        let gpu_scene = triangulated_mesh_to_gpu_path_scene(
-            &sphere,
-            [0.8, 0.5, 0.3],
-            0.3,
-            0.1,
-            0.0,
-            false,
-        );
+        let gpu_scene =
+            triangulated_mesh_to_gpu_path_scene(&sphere, [0.8, 0.5, 0.3], 0.3, 0.1, 0.0, false);
         // Must contain actual sculpted triangles (80 for ico_sphere subd=1), not hardcoded 12-tri box!
         assert_eq!(gpu_scene.triangles.len(), sphere.indices.len() / 3);
         assert_eq!(gpu_scene.triangles.len(), 80);
@@ -5064,7 +5512,10 @@ mod tests {
         let omm = bake_software_omm64(&sphere, 0.5, |p, _, _| if p.y >= 0.0 { 1.0 } else { 0.0 });
         for t in &omm.triangles {
             let render_omm = SoftwareOmm64::from_u64(t.omm_2state.to_u64());
-            assert_eq!(std::mem::size_of_val(&render_omm), std::mem::size_of_val(&t.omm_2state));
+            assert_eq!(
+                std::mem::size_of_val(&render_omm),
+                std::mem::size_of_val(&t.omm_2state)
+            );
             assert_eq!(render_omm.words, t.omm_2state.words);
             assert_eq!(render_omm.to_u64(), t.omm_2state.to_u64());
         }
@@ -5122,9 +5573,11 @@ mod tests {
             }
         }
 
-        let maps = FntcSurfaceMapsInput::from_mesh_and_pbr(&sphere, 16, 16, [0.7, 0.4, 0.2], 0.3, 0.2);
+        let maps =
+            FntcSurfaceMapsInput::from_mesh_and_pbr(&sphere, 16, 16, [0.7, 0.4, 0.2], 0.3, 0.2);
         let fntc = bake_fntc_material_preview(&maps);
-        let decoded = FntcBlob::decode(&fntc.fntc_bytes).expect("FntcBlob::decode must accept baked .fntc");
+        let decoded =
+            FntcBlob::decode(&fntc.fntc_bytes).expect("FntcBlob::decode must accept baked .fntc");
         assert_eq!(decoded.header.base_width, 16);
         assert_eq!(decoded.header.base_height, 16);
     }
@@ -5151,14 +5604,7 @@ mod tests {
 
         // 1. WgpuRayQueryBackend (auto-falls back to Cwbvh8ComputeBackend if RQ unsupported) + ForeplayDenoiser
         let rq_out = render_polyamour_rays_house_viewport(
-            &mut state,
-            &device,
-            &sculpted,
-            &cam,
-            256,
-            192,
-            true,
-            true,
+            &mut state, &device, &sculpted, &cam, 256, 192, true, true,
         )
         .expect("RaysHouse WgpuRayQueryBackend + ForeplayDenoiser render");
         assert_eq!(rq_out.width, 256);
@@ -5178,14 +5624,7 @@ mod tests {
 
         // 2. Cwbvh8ComputeBackend + ForeplayDenoiser
         let cw_out = render_polyamour_rays_house_viewport(
-            &mut state,
-            &device,
-            &sculpted,
-            &cam,
-            256,
-            192,
-            false,
-            true,
+            &mut state, &device, &sculpted, &cam, 256, 192, false, true,
         )
         .expect("RaysHouse Cwbvh8ComputeBackend + ForeplayDenoiser render");
         assert_eq!(cw_out.width, 256);
@@ -5248,7 +5687,10 @@ mod tests {
             .get(&node_id)
             .expect("selected node exists");
         assert!(node.properties.contains_key("polyamour_sculpt_mesh_json"));
-        assert!(node.properties.contains_key("polyamour_sculpt_cow_checkpoint"));
+        assert!(
+            node.properties
+                .contains_key("polyamour_sculpt_cow_checkpoint")
+        );
         assert_eq!(
             node.properties.get("polyamour_sculpt_strokes"),
             Some(&IrValue::I64(1))

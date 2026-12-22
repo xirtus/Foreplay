@@ -217,7 +217,8 @@ pub struct ChebyshevKanReflexPolicy {
     pub layer2_bias: [f32; KAN_REFLEX_OUTPUT_DIM],
 }
 
-const _: () = assert!(std::mem::size_of::<ChebyshevKanReflexPolicy>() == KAN_REFLEX_PARAM_COUNT * 4);
+const _: () =
+    assert!(std::mem::size_of::<ChebyshevKanReflexPolicy>() == KAN_REFLEX_PARAM_COUNT * 4);
 const _: () = assert!(std::mem::size_of::<ChebyshevKanReflexPolicy>() == 1_976);
 const _: () = assert!(std::mem::size_of::<ChebyshevKanReflexPolicy>() <= KAN_REFLEX_MAX_BYTES);
 
@@ -295,7 +296,8 @@ impl ChebyshevKanReflexPolicy {
         Self {
             layer1_coeffs: [[[0.0; KAN_REFLEX_TERMS]; KAN_REFLEX_INPUT_DIM]; KAN_REFLEX_HIDDEN_DIM],
             layer1_bias: [0.0; KAN_REFLEX_HIDDEN_DIM],
-            layer2_coeffs: [[[0.0; KAN_REFLEX_TERMS]; KAN_REFLEX_HIDDEN_DIM]; KAN_REFLEX_OUTPUT_DIM],
+            layer2_coeffs: [[[0.0; KAN_REFLEX_TERMS]; KAN_REFLEX_HIDDEN_DIM];
+                KAN_REFLEX_OUTPUT_DIM],
             layer2_bias: [0.0; KAN_REFLEX_OUTPUT_DIM],
         }
     }
@@ -409,9 +411,7 @@ impl ChebyshevKanReflexPolicy {
 
             let mut x_in = [0.0_f32; KAN_REFLEX_INPUT_DIM];
             let mut t_x = [[0.0_f32; KAN_REFLEX_TERMS]; KAN_REFLEX_INPUT_DIM];
-            for (&s_val, (x_slot, tx_slot)) in state
-                .iter()
-                .zip(x_in.iter_mut().zip(t_x.iter_mut()))
+            for (&s_val, (x_slot, tx_slot)) in state.iter().zip(x_in.iter_mut().zip(t_x.iter_mut()))
             {
                 let xi = algebraic_squash(s_val);
                 *x_slot = xi;
@@ -821,8 +821,7 @@ mod tests {
                 "Clenshaw derivative mismatch at x={x}: {deriv} vs {direct_deriv}"
             );
 
-            let fd = (eval_clenshaw_deg4(&coeffs, x + eps)
-                - eval_clenshaw_deg4(&coeffs, x - eps))
+            let fd = (eval_clenshaw_deg4(&coeffs, x + eps) - eval_clenshaw_deg4(&coeffs, x - eps))
                 / (2.0 * eps);
             assert!(
                 (deriv - fd).abs() < 5e-3,
@@ -931,14 +930,24 @@ mod tests {
             );
         };
 
-        check_param(&mut policy, grads.grad_l2_bias[2], |p| &mut p.layer2_bias[2], "l2_bias[2]");
+        check_param(
+            &mut policy,
+            grads.grad_l2_bias[2],
+            |p| &mut p.layer2_bias[2],
+            "l2_bias[2]",
+        );
         check_param(
             &mut policy,
             grads.grad_l2_coeffs[2][1][4],
             |p| &mut p.layer2_coeffs[2][1][4],
             "l2_coeffs[2][1][4]",
         );
-        check_param(&mut policy, grads.grad_l1_bias[1], |p| &mut p.layer1_bias[1], "l1_bias[1]");
+        check_param(
+            &mut policy,
+            grads.grad_l1_bias[1],
+            |p| &mut p.layer1_bias[1],
+            "l1_bias[1]",
+        );
         check_param(
             &mut policy,
             grads.grad_l1_coeffs[1][2][4],
@@ -967,7 +976,10 @@ mod tests {
 
         let mut policy = ChebyshevKanReflexPolicy::default();
         let initial_mse = policy.mse_loss(&samples);
-        assert!(initial_mse > 10.0, "expected nontrivial initial LQR error: {initial_mse}");
+        assert!(
+            initial_mse > 10.0,
+            "expected nontrivial initial LQR error: {initial_mse}"
+        );
 
         // Verify strict/monotonic decrease per epoch across 40 single-epoch distillation steps.
         let mut prev_loss = initial_mse;

@@ -179,14 +179,13 @@ impl FernbankAudioBridge {
     pub(crate) fn update_from_campaign(&mut self, game: &Campaign, wetness: f32) {
         let pos = game.player.position;
         let speed = game.player.velocity.length();
-        let (shore_dist, underwater_depth) =
-            if let Some(surface_y) = game.water_surface_at(pos) {
-                let depth = (surface_y - (pos.y + 1.45)).max(0.0);
-                let elev_above = (pos.y - surface_y).max(0.0);
-                (elev_above * 2.5, depth)
-            } else {
-                (28.0, 0.0)
-            };
+        let (shore_dist, underwater_depth) = if let Some(surface_y) = game.water_surface_at(pos) {
+            let depth = (surface_y - (pos.y + 1.45)).max(0.0);
+            let elev_above = (pos.y - surface_y).max(0.0);
+            (elev_above * 2.5, depth)
+        } else {
+            (28.0, 0.0)
+        };
         self.update_telemetry(
             shore_dist,
             wetness,

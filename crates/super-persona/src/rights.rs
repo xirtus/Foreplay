@@ -220,13 +220,17 @@ pub struct RedistributableExport {
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RightsPolicyError {
     /// The asset has no licence id, an empty one, or an id the policy does not know.
-    #[error("asset '{asset_id}' has unknown licence {license_id:?}; refusing redistributable export")]
+    #[error(
+        "asset '{asset_id}' has unknown licence {license_id:?}; refusing redistributable export"
+    )]
     UnknownLicense {
         asset_id: String,
         license_id: Option<String>,
     },
     /// The asset's licence does not permit redistributable export.
-    #[error("asset '{asset_id}' is not redistributable ({redistribution:?}); refusing redistributable export")]
+    #[error(
+        "asset '{asset_id}' is not redistributable ({redistribution:?}); refusing redistributable export"
+    )]
     NotRedistributable {
         asset_id: String,
         redistribution: RedistributionClass,

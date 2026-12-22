@@ -251,9 +251,11 @@ impl CanonicalBone {
             Self::RightCalf => Some(Self::RightThigh),
             Self::RightFoot => Some(Self::RightCalf),
             Self::RightToe => Some(Self::RightFoot),
-            Self::LeftThumb1 | Self::LeftIndex1 | Self::LeftMiddle1 | Self::LeftRing1 | Self::LeftPinky1 => {
-                Some(Self::LeftHand)
-            }
+            Self::LeftThumb1
+            | Self::LeftIndex1
+            | Self::LeftMiddle1
+            | Self::LeftRing1
+            | Self::LeftPinky1 => Some(Self::LeftHand),
             Self::LeftThumb2 => Some(Self::LeftThumb1),
             Self::LeftThumb3 => Some(Self::LeftThumb2),
             Self::LeftIndex2 => Some(Self::LeftIndex1),
@@ -447,34 +449,18 @@ impl StandardSocket {
     pub fn default_spec(self, height_meters: f32) -> StandardSocketSpec {
         let s = (height_meters / 1.82).max(0.1);
         let (local_translation, local_rotation) = match self {
-            Self::RightHandWeapon => (
-                Vec3::new(-0.032 * s, -0.015 * s, 0.045 * s),
-                Quat::IDENTITY,
-            ),
-            Self::LeftHandProp => (
-                Vec3::new(0.032 * s, -0.015 * s, 0.045 * s),
-                Quat::IDENTITY,
-            ),
+            Self::RightHandWeapon => (Vec3::new(-0.032 * s, -0.015 * s, 0.045 * s), Quat::IDENTITY),
+            Self::LeftHandProp => (Vec3::new(0.032 * s, -0.015 * s, 0.045 * s), Quat::IDENTITY),
             Self::BackScabbard => (
                 Vec3::new(0.0, 0.04 * s, -0.145 * s),
                 Quat::from_rotation_z(-0.42),
             ),
-            Self::LeftHipHolster => (
-                Vec3::new(0.145 * s, -0.02 * s, 0.02 * s),
-                Quat::IDENTITY,
-            ),
-            Self::HeadLookEyeCenter => (
-                Vec3::new(0.0, 0.085 * s, 0.095 * s),
-                Quat::IDENTITY,
-            ),
-            Self::ChestHarness => (
-                Vec3::new(0.0, 0.03 * s, 0.125 * s),
-                Quat::IDENTITY,
-            ),
-            Self::LeftFootContact | Self::RightFootContact => (
-                Vec3::new(0.0, -0.080 * s, 0.055 * s),
-                Quat::IDENTITY,
-            ),
+            Self::LeftHipHolster => (Vec3::new(0.145 * s, -0.02 * s, 0.02 * s), Quat::IDENTITY),
+            Self::HeadLookEyeCenter => (Vec3::new(0.0, 0.085 * s, 0.095 * s), Quat::IDENTITY),
+            Self::ChestHarness => (Vec3::new(0.0, 0.03 * s, 0.125 * s), Quat::IDENTITY),
+            Self::LeftFootContact | Self::RightFootContact => {
+                (Vec3::new(0.0, -0.080 * s, 0.055 * s), Quat::IDENTITY)
+            }
         };
         StandardSocketSpec {
             socket: self,
@@ -710,7 +696,11 @@ pub fn standard_mannequin_spec(id: StandardCharacterId) -> StandardMannequinSpec
                 display_name: "Andreas Xirtus (UE5 Mannequin)".to_owned(),
                 vfs_path: "res://characters/andreas_xirtus.glb".to_owned(),
                 dialect: RigDialect::Ue5Mannequin,
-                compatible_dialects: vec![RigDialect::Ue5Mannequin, RigDialect::Mixamo, RigDialect::Anima44],
+                compatible_dialects: vec![
+                    RigDialect::Ue5Mannequin,
+                    RigDialect::Mixamo,
+                    RigDialect::Anima44,
+                ],
                 expected_bone_count: 25,
                 height_meters: h,
                 shoulder_width_ratio: 0.245,
@@ -733,7 +723,11 @@ pub fn standard_mannequin_spec(id: StandardCharacterId) -> StandardMannequinSpec
                 display_name: "Andreas Xirtus (Graphene Mixamo-54)".to_owned(),
                 vfs_path: "res://characters/andreas_graphene.glb".to_owned(),
                 dialect: RigDialect::Mixamo,
-                compatible_dialects: vec![RigDialect::Mixamo, RigDialect::Ue5Mannequin, RigDialect::Anima44],
+                compatible_dialects: vec![
+                    RigDialect::Mixamo,
+                    RigDialect::Ue5Mannequin,
+                    RigDialect::Anima44,
+                ],
                 expected_bone_count: 54,
                 height_meters: h,
                 shoulder_width_ratio: 0.245,
@@ -815,7 +809,11 @@ pub fn standard_mannequin_spec(id: StandardCharacterId) -> StandardMannequinSpec
                 display_name: "Rosebud Female (MHX/Daz)".to_owned(),
                 vfs_path: "res://characters/white_woman_mhx.glb".to_owned(),
                 dialect: RigDialect::MhxDaz,
-                compatible_dialects: vec![RigDialect::MhxDaz, RigDialect::Anima44, RigDialect::Mixamo],
+                compatible_dialects: vec![
+                    RigDialect::MhxDaz,
+                    RigDialect::Anima44,
+                    RigDialect::Mixamo,
+                ],
                 expected_bone_count: 54,
                 height_meters: h,
                 shoulder_width_ratio: 0.212,
@@ -948,7 +946,8 @@ impl RigSkeletonBind {
                 self.find_by_canonical(c),
                 self.find_by_canonical(f),
             ) {
-                let len = (world[ti].0 - world[ci].0).length() + (world[ci].0 - world[fi].0).length();
+                let len =
+                    (world[ti].0 - world[ci].0).length() + (world[ci].0 - world[fi].0).length();
                 if len > 1e-5 {
                     total += len;
                     count += 1;
@@ -1093,64 +1092,322 @@ fn build_dialect_bind_skeleton_proportioned(
     // Axial chain from pelvis (0.535 H) up to head (0.900 H)
     let (top_spine_idx, head_idx) = match dialect {
         RigDialect::Ue5Mannequin => {
-            let s1 = push_joint("spine_01".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.050 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("spine_02".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.050 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("spine_03".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            let s4 = push_joint("spine_04".into(), Some(CanonicalBone::Spine04), Some(s3), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            let s5 = push_joint("spine_05".into(), Some(CanonicalBone::Spine04), Some(s4), Vec3::new(0.0, 0.045 * h, 0.0), Quat::IDENTITY);
-            let n1 = push_joint("neck_01".into(), Some(CanonicalBone::Neck), Some(s5), Vec3::new(0.0, 0.040 * h, 0.0), Quat::IDENTITY);
-            let n2 = push_joint("neck_02".into(), Some(CanonicalBone::Neck02), Some(n1), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("head".into(), Some(CanonicalBone::Head), Some(n2), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
+            let s1 = push_joint(
+                "spine_01".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.050 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "spine_02".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.050 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "spine_03".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s4 = push_joint(
+                "spine_04".into(),
+                Some(CanonicalBone::Spine04),
+                Some(s3),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s5 = push_joint(
+                "spine_05".into(),
+                Some(CanonicalBone::Spine04),
+                Some(s4),
+                Vec3::new(0.0, 0.045 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n1 = push_joint(
+                "neck_01".into(),
+                Some(CanonicalBone::Neck),
+                Some(s5),
+                Vec3::new(0.0, 0.040 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n2 = push_joint(
+                "neck_02".into(),
+                Some(CanonicalBone::Neck02),
+                Some(n1),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "head".into(),
+                Some(CanonicalBone::Head),
+                Some(n2),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
             (s5, hd)
         }
         RigDialect::Mixamo => {
-            let s1 = push_joint("mixamorig:Spine".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.060 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("mixamorig:Spine1".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.095 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("mixamorig:Spine2".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.100 * h, 0.0), Quat::IDENTITY);
-            let nk = push_joint("mixamorig:Neck".into(), Some(CanonicalBone::Neck), Some(s3), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("mixamorig:Head".into(), Some(CanonicalBone::Head), Some(nk), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            push_joint("mixamorig:HeadTop_End".into(), None, Some(hd), Vec3::new(0.0, 0.100 * h, 0.0), Quat::IDENTITY);
-            push_joint("mixamorig:HeadFront".into(), None, Some(hd), Vec3::new(0.0, 0.040 * h, 0.080 * h), Quat::IDENTITY);
+            let s1 = push_joint(
+                "mixamorig:Spine".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.060 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "mixamorig:Spine1".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.095 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "mixamorig:Spine2".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.100 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let nk = push_joint(
+                "mixamorig:Neck".into(),
+                Some(CanonicalBone::Neck),
+                Some(s3),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "mixamorig:Head".into(),
+                Some(CanonicalBone::Head),
+                Some(nk),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            push_joint(
+                "mixamorig:HeadTop_End".into(),
+                None,
+                Some(hd),
+                Vec3::new(0.0, 0.100 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            push_joint(
+                "mixamorig:HeadFront".into(),
+                None,
+                Some(hd),
+                Vec3::new(0.0, 0.040 * h, 0.080 * h),
+                Quat::IDENTITY,
+            );
             (s3, hd)
         }
         RigDialect::Anima44 => {
-            let s1 = push_joint("spine_01.x".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.060 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("spine_02.x".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.095 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("spine_03.x".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.100 * h, 0.0), Quat::IDENTITY);
-            let nk = push_joint("neck.x".into(), Some(CanonicalBone::Neck), Some(s3), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("head.x".into(), Some(CanonicalBone::Head), Some(nk), Vec3::new(0.0, 0.055 * h, 0.0), Quat::IDENTITY);
-            let eyes = push_joint("eyes_ref.x".into(), None, Some(hd), Vec3::new(0.0, 0.045 * h, 0.04 * h), Quat::IDENTITY);
-            push_joint("eye_ref.L".into(), None, Some(eyes), Vec3::new(0.018 * h, 0.0, 0.02 * h), Quat::IDENTITY);
-            push_joint("eye_ref.R".into(), None, Some(eyes), Vec3::new(-0.018 * h, 0.0, 0.02 * h), Quat::IDENTITY);
-            push_joint("Jaw_ref.x".into(), None, Some(hd), Vec3::new(0.0, 0.012 * h, 0.03 * h), Quat::IDENTITY);
+            let s1 = push_joint(
+                "spine_01.x".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.060 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "spine_02.x".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.095 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "spine_03.x".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.100 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let nk = push_joint(
+                "neck.x".into(),
+                Some(CanonicalBone::Neck),
+                Some(s3),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "head.x".into(),
+                Some(CanonicalBone::Head),
+                Some(nk),
+                Vec3::new(0.0, 0.055 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let eyes = push_joint(
+                "eyes_ref.x".into(),
+                None,
+                Some(hd),
+                Vec3::new(0.0, 0.045 * h, 0.04 * h),
+                Quat::IDENTITY,
+            );
+            push_joint(
+                "eye_ref.L".into(),
+                None,
+                Some(eyes),
+                Vec3::new(0.018 * h, 0.0, 0.02 * h),
+                Quat::IDENTITY,
+            );
+            push_joint(
+                "eye_ref.R".into(),
+                None,
+                Some(eyes),
+                Vec3::new(-0.018 * h, 0.0, 0.02 * h),
+                Quat::IDENTITY,
+            );
+            push_joint(
+                "Jaw_ref.x".into(),
+                None,
+                Some(hd),
+                Vec3::new(0.0, 0.012 * h, 0.03 * h),
+                Quat::IDENTITY,
+            );
             (s3, hd)
         }
         RigDialect::MhxDaz => {
-            let s1 = push_joint("spine".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.060 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("spine-1".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.065 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("chest".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.065 * h, 0.0), Quat::IDENTITY);
-            let s4 = push_joint("chest-1".into(), Some(CanonicalBone::Spine04), Some(s3), Vec3::new(0.0, 0.065 * h, 0.0), Quat::IDENTITY);
-            let n1 = push_joint("neck".into(), Some(CanonicalBone::Neck), Some(s4), Vec3::new(0.0, 0.040 * h, 0.0), Quat::IDENTITY);
-            let n2 = push_joint("neck-1".into(), Some(CanonicalBone::Neck02), Some(n1), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("head".into(), Some(CanonicalBone::Head), Some(n2), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
+            let s1 = push_joint(
+                "spine".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.060 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "spine-1".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.065 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "chest".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.065 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s4 = push_joint(
+                "chest-1".into(),
+                Some(CanonicalBone::Spine04),
+                Some(s3),
+                Vec3::new(0.0, 0.065 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n1 = push_joint(
+                "neck".into(),
+                Some(CanonicalBone::Neck),
+                Some(s4),
+                Vec3::new(0.0, 0.040 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n2 = push_joint(
+                "neck-1".into(),
+                Some(CanonicalBone::Neck02),
+                Some(n1),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "head".into(),
+                Some(CanonicalBone::Head),
+                Some(n2),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
             (s4, hd)
         }
         RigDialect::Motifect => {
-            let s1 = push_joint("Spine1".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.065 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("Spine2".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.095 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("Chest".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.095 * h, 0.0), Quat::IDENTITY);
-            let n1 = push_joint("Neck1".into(), Some(CanonicalBone::Neck), Some(s3), Vec3::new(0.0, 0.040 * h, 0.0), Quat::IDENTITY);
-            let n2 = push_joint("Neck2".into(), Some(CanonicalBone::Neck02), Some(n1), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("Head".into(), Some(CanonicalBone::Head), Some(n2), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
+            let s1 = push_joint(
+                "Spine1".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.065 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "Spine2".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.095 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "Chest".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.095 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n1 = push_joint(
+                "Neck1".into(),
+                Some(CanonicalBone::Neck),
+                Some(s3),
+                Vec3::new(0.0, 0.040 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n2 = push_joint(
+                "Neck2".into(),
+                Some(CanonicalBone::Neck02),
+                Some(n1),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "Head".into(),
+                Some(CanonicalBone::Head),
+                Some(n2),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
             (s3, hd)
         }
         RigDialect::RigifyDef => {
-            let s1 = push_joint("DEF-spine.001".into(), Some(CanonicalBone::Spine01), Some(pelvis_idx), Vec3::new(0.0, 0.060 * h, 0.0), Quat::IDENTITY);
-            let s2 = push_joint("DEF-spine.002".into(), Some(CanonicalBone::Spine02), Some(s1), Vec3::new(0.0, 0.065 * h, 0.0), Quat::IDENTITY);
-            let s3 = push_joint("DEF-spine.003".into(), Some(CanonicalBone::Spine03), Some(s2), Vec3::new(0.0, 0.130 * h, 0.0), Quat::IDENTITY);
-            let n1 = push_joint("DEF-spine.004".into(), Some(CanonicalBone::Neck), Some(s3), Vec3::new(0.0, 0.040 * h, 0.0), Quat::IDENTITY);
-            let n2 = push_joint("DEF-spine.005".into(), Some(CanonicalBone::Neck02), Some(n1), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
-            let hd = push_joint("DEF-spine.006".into(), Some(CanonicalBone::Head), Some(n2), Vec3::new(0.0, 0.035 * h, 0.0), Quat::IDENTITY);
+            let s1 = push_joint(
+                "DEF-spine.001".into(),
+                Some(CanonicalBone::Spine01),
+                Some(pelvis_idx),
+                Vec3::new(0.0, 0.060 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s2 = push_joint(
+                "DEF-spine.002".into(),
+                Some(CanonicalBone::Spine02),
+                Some(s1),
+                Vec3::new(0.0, 0.065 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let s3 = push_joint(
+                "DEF-spine.003".into(),
+                Some(CanonicalBone::Spine03),
+                Some(s2),
+                Vec3::new(0.0, 0.130 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n1 = push_joint(
+                "DEF-spine.004".into(),
+                Some(CanonicalBone::Neck),
+                Some(s3),
+                Vec3::new(0.0, 0.040 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let n2 = push_joint(
+                "DEF-spine.005".into(),
+                Some(CanonicalBone::Neck02),
+                Some(n1),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
+            let hd = push_joint(
+                "DEF-spine.006".into(),
+                Some(CanonicalBone::Head),
+                Some(n2),
+                Vec3::new(0.0, 0.035 * h, 0.0),
+                Quat::IDENTITY,
+            );
             (s3, hd)
         }
     };
@@ -1170,10 +1427,26 @@ fn build_dialect_bind_skeleton_proportioned(
             BindStance::APose45 => Quat::from_rotation_z(-sign * FRAC_PI_4),
         };
         let (clav_name, ua_name, la_name, hand_name) = dialect_arm_names(dialect, is_left);
-        let clav_c = if is_left { CanonicalBone::LeftClavicle } else { CanonicalBone::RightClavicle };
-        let ua_c = if is_left { CanonicalBone::LeftUpperArm } else { CanonicalBone::RightUpperArm };
-        let la_c = if is_left { CanonicalBone::LeftLowerArm } else { CanonicalBone::RightLowerArm };
-        let h_c = if is_left { CanonicalBone::LeftHand } else { CanonicalBone::RightHand };
+        let clav_c = if is_left {
+            CanonicalBone::LeftClavicle
+        } else {
+            CanonicalBone::RightClavicle
+        };
+        let ua_c = if is_left {
+            CanonicalBone::LeftUpperArm
+        } else {
+            CanonicalBone::RightUpperArm
+        };
+        let la_c = if is_left {
+            CanonicalBone::LeftLowerArm
+        } else {
+            CanonicalBone::RightLowerArm
+        };
+        let h_c = if is_left {
+            CanonicalBone::LeftHand
+        } else {
+            CanonicalBone::RightHand
+        };
 
         let clav_idx = push_joint(
             clav_name,
@@ -1207,15 +1480,53 @@ fn build_dialect_bind_skeleton_proportioned(
         let finger_count = match dialect {
             RigDialect::Ue5Mannequin => 0,
             RigDialect::Anima44 => 2,
-            RigDialect::Mixamo | RigDialect::MhxDaz | RigDialect::Motifect | RigDialect::RigifyDef => 3,
+            RigDialect::Mixamo
+            | RigDialect::MhxDaz
+            | RigDialect::Motifect
+            | RigDialect::RigifyDef => 3,
         };
         if finger_count > 0 {
             let fingers = [
-                ("Thumb", 0.018, -0.010, 0.022, CanonicalBone::LeftThumb1, CanonicalBone::RightThumb1),
-                ("Index", 0.046, 0.0, 0.016, CanonicalBone::LeftIndex1, CanonicalBone::RightIndex1),
-                ("Middle", 0.048, 0.0, 0.005, CanonicalBone::LeftMiddle1, CanonicalBone::RightMiddle1),
-                ("Ring", 0.046, 0.0, -0.006, CanonicalBone::LeftRing1, CanonicalBone::RightRing1),
-                ("Pinky", 0.042, 0.0, -0.016, CanonicalBone::LeftPinky1, CanonicalBone::RightPinky1),
+                (
+                    "Thumb",
+                    0.018,
+                    -0.010,
+                    0.022,
+                    CanonicalBone::LeftThumb1,
+                    CanonicalBone::RightThumb1,
+                ),
+                (
+                    "Index",
+                    0.046,
+                    0.0,
+                    0.016,
+                    CanonicalBone::LeftIndex1,
+                    CanonicalBone::RightIndex1,
+                ),
+                (
+                    "Middle",
+                    0.048,
+                    0.0,
+                    0.005,
+                    CanonicalBone::LeftMiddle1,
+                    CanonicalBone::RightMiddle1,
+                ),
+                (
+                    "Ring",
+                    0.046,
+                    0.0,
+                    -0.006,
+                    CanonicalBone::LeftRing1,
+                    CanonicalBone::RightRing1,
+                ),
+                (
+                    "Pinky",
+                    0.042,
+                    0.0,
+                    -0.016,
+                    CanonicalBone::LeftPinky1,
+                    CanonicalBone::RightPinky1,
+                ),
             ];
             for (f_name, x0, y0, z0, lc1, rc1) in fingers {
                 let base_c = if is_left { lc1 } else { rc1 };
@@ -1232,7 +1543,13 @@ fn build_dialect_bind_skeleton_proportioned(
                         _ => CanonicalBone::ALL[base_c.index() + 2],
                     };
                     let f_bone_name = dialect_finger_name(dialect, is_left, f_name, phalanx);
-                    parent = push_joint(f_bone_name, Some(c_bone), Some(parent), offset, Quat::IDENTITY);
+                    parent = push_joint(
+                        f_bone_name,
+                        Some(c_bone),
+                        Some(parent),
+                        offset,
+                        Quat::IDENTITY,
+                    );
                 }
             }
         }
@@ -1243,10 +1560,26 @@ fn build_dialect_bind_skeleton_proportioned(
     for is_left in [true, false] {
         let sign = if is_left { 1.0 } else { -1.0 };
         let (thigh_name, calf_name, foot_name, toe_name) = dialect_leg_names(dialect, is_left);
-        let th_c = if is_left { CanonicalBone::LeftThigh } else { CanonicalBone::RightThigh };
-        let ca_c = if is_left { CanonicalBone::LeftCalf } else { CanonicalBone::RightCalf };
-        let fo_c = if is_left { CanonicalBone::LeftFoot } else { CanonicalBone::RightFoot };
-        let to_c = if is_left { CanonicalBone::LeftToe } else { CanonicalBone::RightToe };
+        let th_c = if is_left {
+            CanonicalBone::LeftThigh
+        } else {
+            CanonicalBone::RightThigh
+        };
+        let ca_c = if is_left {
+            CanonicalBone::LeftCalf
+        } else {
+            CanonicalBone::RightCalf
+        };
+        let fo_c = if is_left {
+            CanonicalBone::LeftFoot
+        } else {
+            CanonicalBone::RightFoot
+        };
+        let to_c = if is_left {
+            CanonicalBone::LeftToe
+        } else {
+            CanonicalBone::RightToe
+        };
 
         let th_idx = push_joint(
             thigh_name,
@@ -1289,7 +1622,11 @@ fn build_dialect_bind_skeleton_proportioned(
 }
 
 fn dialect_arm_names(dialect: RigDialect, is_left: bool) -> (String, String, String, String) {
-    let (s_low, s_cap, side) = if is_left { ("l", "L", "Left") } else { ("r", "R", "Right") };
+    let (s_low, s_cap, side) = if is_left {
+        ("l", "L", "Left")
+    } else {
+        ("r", "R", "Right")
+    };
     match dialect {
         RigDialect::Ue5Mannequin => (
             format!("clavicle_{s_low}"),
@@ -1334,7 +1671,11 @@ fn dialect_leg_names(
     dialect: RigDialect,
     is_left: bool,
 ) -> (String, String, String, Option<String>) {
-    let (s_low, s_cap, side) = if is_left { ("l", "L", "Left") } else { ("r", "R", "Right") };
+    let (s_low, s_cap, side) = if is_left {
+        ("l", "L", "Left")
+    } else {
+        ("r", "R", "Right")
+    };
     match dialect {
         RigDialect::Ue5Mannequin => (
             format!("thigh_{s_low}"),
@@ -1375,13 +1716,12 @@ fn dialect_leg_names(
     }
 }
 
-fn dialect_finger_name(
-    dialect: RigDialect,
-    is_left: bool,
-    finger: &str,
-    phalanx: usize,
-) -> String {
-    let (s_low, s_cap, side) = if is_left { ("l", "L", "Left") } else { ("r", "R", "Right") };
+fn dialect_finger_name(dialect: RigDialect, is_left: bool, finger: &str, phalanx: usize) -> String {
+    let (s_low, s_cap, side) = if is_left {
+        ("l", "L", "Left")
+    } else {
+        ("r", "R", "Right")
+    };
     let f_low = finger.to_ascii_lowercase();
     match dialect {
         RigDialect::Ue5Mannequin => format!("{f_low}_0{phalanx}_{s_low}"),
@@ -1461,7 +1801,10 @@ pub fn rig_bind_from_glb(asset: &LoadedGlbAsset, skin_index: usize) -> Option<Ri
                 let p_world = world_mats.get(p_node).copied().unwrap_or(Mat4::IDENTITY);
                 let (_, p_rot, p_pos) = p_world.to_scale_rotation_translation();
                 let p_rot = safe_normalize_quat(p_rot);
-                (p_rot.inverse() * (world_pos - p_pos), p_rot.inverse() * world_rot)
+                (
+                    p_rot.inverse() * (world_pos - p_pos),
+                    p_rot.inverse() * world_rot,
+                )
             }
             None => (world_pos, world_rot),
         };
@@ -1564,7 +1907,10 @@ pub fn detect_rig_dialect(bone_names: &[&str]) -> RigDialect {
         let stripped = strip_bone_namespace(raw);
         let lower_raw = raw.to_ascii_lowercase();
         let lower = stripped.to_ascii_lowercase();
-        let clean: String = lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let clean: String = lower
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
 
         if lower_raw.contains("mixamorig") {
             scores[1] += 4;
@@ -1579,7 +1925,11 @@ pub fn detect_rig_dialect(bone_names: &[&str]) -> RigDialect {
         }
 
         // Rigify DEF cues (`DEF-spine`, `DEF-thigh.L`, `DEF-upper_arm.L`, etc.)
-        if lower.starts_with("def-") || clean.starts_with("defspine") || clean.starts_with("defthigh") || clean.starts_with("defupperarm") {
+        if lower.starts_with("def-")
+            || clean.starts_with("defspine")
+            || clean.starts_with("defthigh")
+            || clean.starts_with("defupperarm")
+        {
             scores[5] += 10;
         }
 
@@ -1609,7 +1959,14 @@ pub fn detect_rig_dialect(bone_names: &[&str]) -> RigDialect {
             || lower.ends_with(".x")
             || matches!(
                 clean.as_str(),
-                "spine01x" | "spine02x" | "spine03x" | "neckx" | "headx" | "rootx" | "eyesrefx" | "jawrefx"
+                "spine01x"
+                    | "spine02x"
+                    | "spine03x"
+                    | "neckx"
+                    | "headx"
+                    | "rootx"
+                    | "eyesrefx"
+                    | "jawrefx"
             )
             || lower.starts_with("c_index")
             || lower.starts_with("c_middle")
@@ -2161,37 +2518,60 @@ impl OwnSkinRetargeter {
         let src_spines: Vec<usize> = src_topo
             .iter()
             .copied()
-            .filter(|&i| source_bind.joints[i].canonical.is_some_and(CanonicalBone::is_spine))
+            .filter(|&i| {
+                source_bind.joints[i]
+                    .canonical
+                    .is_some_and(CanonicalBone::is_spine)
+            })
             .collect();
         let dst_spines: Vec<usize> = dst_topo
             .iter()
             .copied()
-            .filter(|&i| target_bind.joints[i].canonical.is_some_and(CanonicalBone::is_spine))
+            .filter(|&i| {
+                target_bind.joints[i]
+                    .canonical
+                    .is_some_and(CanonicalBone::is_spine)
+            })
             .collect();
 
         let src_necks: Vec<usize> = src_topo
             .iter()
             .copied()
-            .filter(|&i| source_bind.joints[i].canonical.is_some_and(CanonicalBone::is_neck))
+            .filter(|&i| {
+                source_bind.joints[i]
+                    .canonical
+                    .is_some_and(CanonicalBone::is_neck)
+            })
             .collect();
         let dst_necks: Vec<usize> = dst_topo
             .iter()
             .copied()
-            .filter(|&i| target_bind.joints[i].canonical.is_some_and(CanonicalBone::is_neck))
+            .filter(|&i| {
+                target_bind.joints[i]
+                    .canonical
+                    .is_some_and(CanonicalBone::is_neck)
+            })
             .collect();
 
         let spine_map = map_chain_indices(&src_spines, &dst_spines);
         let neck_map = map_chain_indices(&src_necks, &dst_necks);
 
-        let mut target_links: Vec<Option<TargetRetargetLink>> = vec![None; target_bind.joints.len()];
+        let mut target_links: Vec<Option<TargetRetargetLink>> =
+            vec![None; target_bind.joints.len()];
         for dst_idx in 0..target_bind.joints.len() {
             let Some(canon) = target_bind.joints[dst_idx].canonical else {
                 continue;
             };
             let src_idx_opt = if canon.is_spine() {
-                spine_map.get(&dst_idx).copied().or_else(|| src_by_canonical.get(&canon).copied())
+                spine_map
+                    .get(&dst_idx)
+                    .copied()
+                    .or_else(|| src_by_canonical.get(&canon).copied())
             } else if canon.is_neck() {
-                neck_map.get(&dst_idx).copied().or_else(|| src_by_canonical.get(&canon).copied())
+                neck_map
+                    .get(&dst_idx)
+                    .copied()
+                    .or_else(|| src_by_canonical.get(&canon).copied())
             } else {
                 src_by_canonical.get(&canon).copied()
             };
@@ -2360,8 +2740,12 @@ pub fn prepare_anima_root_correction(bind: &mut RigSkeletonBind) -> AnimaRootCor
     let pelvis_idx = bind
         .find_by_canonical(CanonicalBone::Pelvis)
         .or_else(|| bind.joints.iter().position(|j| j.parent.is_none()));
-    let left_thigh_pos = bind.find_by_canonical(CanonicalBone::LeftThigh).map(|i| world[i].0);
-    let right_thigh_pos = bind.find_by_canonical(CanonicalBone::RightThigh).map(|i| world[i].0);
+    let left_thigh_pos = bind
+        .find_by_canonical(CanonicalBone::LeftThigh)
+        .map(|i| world[i].0);
+    let right_thigh_pos = bind
+        .find_by_canonical(CanonicalBone::RightThigh)
+        .map(|i| world[i].0);
 
     if let (Some(neck), Some(p_idx), Some(lt), Some(rt)) =
         (neck_pos, pelvis_idx, left_thigh_pos, right_thigh_pos)
@@ -2372,7 +2756,9 @@ pub fn prepare_anima_root_correction(bind: &mut RigSkeletonBind) -> AnimaRootCor
         let left = (left_raw - up * left_raw.dot(up)).normalize_or_zero();
         let forward = left.cross(up).normalize_or_zero();
 
-        if up.length_squared() > 0.5 && left.length_squared() > 0.5 && forward.length_squared() > 0.5
+        if up.length_squared() > 0.5
+            && left.length_squared() > 0.5
+            && forward.length_squared() > 0.5
         {
             let body_mat = Mat3::from_cols(left, up, forward);
             let q_square = Quat::from_mat3(&body_mat).inverse().normalize();
@@ -2725,7 +3111,10 @@ mod tests {
         for (idx, &bone) in CanonicalBone::ALL.iter().enumerate() {
             assert_eq!(bone.index(), idx);
             if let Some(p) = bone.parent() {
-                assert!(p.index() < bone.index(), "parent-first order violated for {bone:?}");
+                assert!(
+                    p.index() < bone.index(),
+                    "parent-first order violated for {bone:?}"
+                );
             } else {
                 assert_eq!(bone, CanonicalBone::Pelvis);
             }
@@ -2757,7 +3146,10 @@ mod tests {
         assert_eq!(andreas_bind.joints.len(), 25);
 
         let heroine = StandardCharacterId::BlondeHipsterFemale.spec();
-        assert_eq!(heroine.vfs_path, "res://characters/suprasurfer_blonde_hipster.glb");
+        assert_eq!(
+            heroine.vfs_path,
+            "res://characters/suprasurfer_blonde_hipster.glb"
+        );
         assert_eq!(heroine.dialect, RigDialect::Mixamo);
         assert_eq!(heroine.expected_bone_count, 54);
         assert!((heroine.height_meters - 1.71).abs() < 1e-6);
@@ -2794,35 +3186,69 @@ mod tests {
         assert_eq!(strip_bone_namespace("mixamorig:Hips"), "Hips");
         assert_eq!(strip_bone_namespace("mixamorigHips"), "Hips");
         assert_eq!(strip_bone_namespace("mixamorig_LeftUpLeg"), "LeftUpLeg");
-        assert_eq!(strip_bone_namespace("XM3_Prod_3F_1128:LeftShin"), "LeftShin");
-        assert_eq!(strip_bone_namespace("Armature|mixamorig:LeftFoot"), "LeftFoot");
+        assert_eq!(
+            strip_bone_namespace("XM3_Prod_3F_1128:LeftShin"),
+            "LeftShin"
+        );
+        assert_eq!(
+            strip_bone_namespace("Armature|mixamorig:LeftFoot"),
+            "LeftFoot"
+        );
         assert_eq!(strip_bone_namespace("DEF-thigh.L"), "DEF-thigh.L");
     }
 
     #[test]
     fn detects_all_six_rig_dialects_accurately() {
         assert_eq!(
-            detect_rig_dialect(&["pelvis", "spine_01", "spine_05", "thigh_l", "calf_l", "ball_l"]),
+            detect_rig_dialect(&[
+                "pelvis", "spine_01", "spine_05", "thigh_l", "calf_l", "ball_l"
+            ]),
             RigDialect::Ue5Mannequin
         );
         assert_eq!(
-            detect_rig_dialect(&["mixamorig:Hips", "mixamorig:LeftUpLeg", "mixamorig:LeftLeg", "mixamorig:LeftFoot"]),
+            detect_rig_dialect(&[
+                "mixamorig:Hips",
+                "mixamorig:LeftUpLeg",
+                "mixamorig:LeftLeg",
+                "mixamorig:LeftFoot"
+            ]),
             RigDialect::Mixamo
         );
         assert_eq!(
-            detect_rig_dialect(&["pelvis", "spine_01x", "arm_stretchl", "thigh_stretchl", "leg_stretchl"]),
+            detect_rig_dialect(&[
+                "pelvis",
+                "spine_01x",
+                "arm_stretchl",
+                "thigh_stretchl",
+                "leg_stretchl"
+            ]),
             RigDialect::Anima44
         );
         assert_eq!(
-            detect_rig_dialect(&["hip", "chest", "upper_armbendL", "thighbendL", "shinL", "f_index01L"]),
+            detect_rig_dialect(&[
+                "hip",
+                "chest",
+                "upper_armbendL",
+                "thighbendL",
+                "shinL",
+                "f_index01L"
+            ]),
             RigDialect::MhxDaz
         );
         assert_eq!(
-            detect_rig_dialect(&["Spine1", "Spine2", "Chest", "Neck1", "Neck2", "LeftLeg", "LeftShin", "LeftFoot"]),
+            detect_rig_dialect(&[
+                "Spine1", "Spine2", "Chest", "Neck1", "Neck2", "LeftLeg", "LeftShin", "LeftFoot"
+            ]),
             RigDialect::Motifect
         );
         assert_eq!(
-            detect_rig_dialect(&["DEF-spine", "DEF-spine.001", "DEF-thigh.L", "DEF-shin.L", "DEF-upper_arm.L"]),
+            detect_rig_dialect(&[
+                "DEF-spine",
+                "DEF-spine.001",
+                "DEF-thigh.L",
+                "DEF-shin.L",
+                "DEF-upper_arm.L"
+            ]),
             RigDialect::RigifyDef
         );
     }
@@ -2846,22 +3272,58 @@ mod tests {
             Some(CanonicalBone::LeftCalf)
         );
         // Suffixes / twist / non-deforming bones must never falsely collide.
-        assert_eq!(resolve_canonical_bone("LeftLeg_Twist", RigDialect::Mixamo), None);
-        assert_eq!(resolve_canonical_bone("mixamorig:LeftHandThumb4", RigDialect::Mixamo), None);
-        assert_eq!(resolve_canonical_bone("upper_arm.twist.L", RigDialect::MhxDaz), None);
-        assert_eq!(resolve_canonical_bone("DEF-upper_arm.L.001", RigDialect::RigifyDef), None);
+        assert_eq!(
+            resolve_canonical_bone("LeftLeg_Twist", RigDialect::Mixamo),
+            None
+        );
+        assert_eq!(
+            resolve_canonical_bone("mixamorig:LeftHandThumb4", RigDialect::Mixamo),
+            None
+        );
+        assert_eq!(
+            resolve_canonical_bone("upper_arm.twist.L", RigDialect::MhxDaz),
+            None
+        );
+        assert_eq!(
+            resolve_canonical_bone("DEF-upper_arm.L.001", RigDialect::RigifyDef),
+            None
+        );
     }
 
     #[test]
     fn resolves_all_canonical_joints_across_anima_mhx_and_rigify() {
-        assert_eq!(resolve_canonical_bone("root.x", RigDialect::Anima44), Some(CanonicalBone::Pelvis));
-        assert_eq!(resolve_canonical_bone("arm_stretchl", RigDialect::Anima44), Some(CanonicalBone::LeftUpperArm));
-        assert_eq!(resolve_canonical_bone("c_index2.r", RigDialect::Anima44), Some(CanonicalBone::RightIndex2));
-        assert_eq!(resolve_canonical_bone("upper_arm.bend.L", RigDialect::MhxDaz), Some(CanonicalBone::LeftUpperArm));
-        assert_eq!(resolve_canonical_bone("f_ring03R", RigDialect::MhxDaz), Some(CanonicalBone::RightRing3));
-        assert_eq!(resolve_canonical_bone("DEF-spine", RigDialect::RigifyDef), Some(CanonicalBone::Pelvis));
-        assert_eq!(resolve_canonical_bone("DEF-spine.006", RigDialect::RigifyDef), Some(CanonicalBone::Head));
-        assert_eq!(resolve_canonical_bone("DEF-shin.L", RigDialect::RigifyDef), Some(CanonicalBone::LeftCalf));
+        assert_eq!(
+            resolve_canonical_bone("root.x", RigDialect::Anima44),
+            Some(CanonicalBone::Pelvis)
+        );
+        assert_eq!(
+            resolve_canonical_bone("arm_stretchl", RigDialect::Anima44),
+            Some(CanonicalBone::LeftUpperArm)
+        );
+        assert_eq!(
+            resolve_canonical_bone("c_index2.r", RigDialect::Anima44),
+            Some(CanonicalBone::RightIndex2)
+        );
+        assert_eq!(
+            resolve_canonical_bone("upper_arm.bend.L", RigDialect::MhxDaz),
+            Some(CanonicalBone::LeftUpperArm)
+        );
+        assert_eq!(
+            resolve_canonical_bone("f_ring03R", RigDialect::MhxDaz),
+            Some(CanonicalBone::RightRing3)
+        );
+        assert_eq!(
+            resolve_canonical_bone("DEF-spine", RigDialect::RigifyDef),
+            Some(CanonicalBone::Pelvis)
+        );
+        assert_eq!(
+            resolve_canonical_bone("DEF-spine.006", RigDialect::RigifyDef),
+            Some(CanonicalBone::Head)
+        );
+        assert_eq!(
+            resolve_canonical_bone("DEF-shin.L", RigDialect::RigifyDef),
+            Some(CanonicalBone::LeftCalf)
+        );
     }
 
     #[test]
@@ -2877,8 +3339,12 @@ mod tests {
 
         let w_t = andreas_t.world_transforms(&andreas_t.local_rotations(), None);
         let w_a = andreas_a.world_transforms(&andreas_a.local_rotations(), None);
-        let ua = andreas_t.find_by_canonical(CanonicalBone::LeftUpperArm).unwrap();
-        let hand = andreas_t.find_by_canonical(CanonicalBone::LeftHand).unwrap();
+        let ua = andreas_t
+            .find_by_canonical(CanonicalBone::LeftUpperArm)
+            .unwrap();
+        let hand = andreas_t
+            .find_by_canonical(CanonicalBone::LeftHand)
+            .unwrap();
 
         let dir_t = (w_t[hand].0 - w_t[ua].0).normalize();
         let dir_a = (w_a[hand].0 - w_a[ua].0).normalize();
@@ -2898,7 +3364,8 @@ mod tests {
         assert!((retargeter.leg_length_scale() - 1.0).abs() < 1e-5);
         assert_eq!(retargeter.mapped_target_joint_count(), 25);
 
-        let pose = retargeter.retarget_pose(&src_bind.local_rotations(), src_bind.root_translation());
+        let pose =
+            retargeter.retarget_pose(&src_bind.local_rotations(), src_bind.root_translation());
         let expected = dst_bind.local_rotations();
         for (i, (&got, &want)) in pose.local_rotations.iter().zip(expected.iter()).enumerate() {
             assert!((got.length() - 1.0).abs() < 1e-5, "joint {i} non-unit");
@@ -2910,17 +3377,23 @@ mod tests {
 
         // Raising Mixamo T-pose left arm up +45 deg brings UE5 A-pose (-45 deg) arm to horizontal T-pose (0 deg).
         let mut src_rot = src_bind.local_rotations();
-        let src_la = src_bind.find_by_canonical(CanonicalBone::LeftUpperArm).unwrap();
+        let src_la = src_bind
+            .find_by_canonical(CanonicalBone::LeftUpperArm)
+            .unwrap();
         src_rot[src_la] = Quat::from_rotation_z(FRAC_PI_4);
         let animated = retargeter.retarget_pose(&src_rot, src_bind.root_translation());
-        let dst_ua = dst_bind.find_by_canonical(CanonicalBone::LeftUpperArm).unwrap();
+        let dst_ua = dst_bind
+            .find_by_canonical(CanonicalBone::LeftUpperArm)
+            .unwrap();
         assert!(animated.world_rotations[dst_ua].angle_between(Quat::IDENTITY) < 1e-5);
     }
 
     #[test]
     fn retarget_andreas_to_blonde_hipster_scales_hips_by_171_over_182() {
-        let src_bind = build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtusGraphene.spec());
-        let dst_bind = build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec());
+        let src_bind =
+            build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtusGraphene.spec());
+        let dst_bind =
+            build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec());
         let retargeter = OwnSkinRetargeter::calibrate(&src_bind, &dst_bind);
 
         let expected_ratio = 1.71_f32 / 1.82_f32;
@@ -2946,7 +3419,8 @@ mod tests {
     #[test]
     fn retarget_preserves_unmapped_twist_and_accessory_bones_at_native_bind() {
         let src_bind = build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtus.spec()); // 25 bones, no fingers
-        let mut dst_bind = build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec()); // 54 bones + accessory
+        let mut dst_bind =
+            build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec()); // 54 bones + accessory
         let spine_idx = dst_bind.find_by_canonical(CanonicalBone::Spine03).unwrap();
         let twist_rot = Quat::from_euler(bevy_math::EulerRot::XYZ, 0.15, -0.35, 0.2);
         dst_bind.joints.push(BindJoint {
@@ -2982,7 +3456,11 @@ mod tests {
         let res = prepare_anima_root_correction(&mut anima);
         assert!(res.added_left_toe);
         assert!(res.added_right_toe);
-        assert!(res.correction_rotation.angle_between(Quat::from_rotation_y(FRAC_PI_2)) < 1e-4);
+        assert!(
+            res.correction_rotation
+                .angle_between(Quat::from_rotation_y(FRAC_PI_2))
+                < 1e-4
+        );
 
         let post_world = anima.world_transforms(&anima.local_rotations(), None);
         let rt_idx = anima.find_by_canonical(CanonicalBone::RightThigh).unwrap();
@@ -3030,7 +3508,14 @@ mod tests {
             [0.2, 0.4, 0.1],
             [0.1, 0.6, 0.1],
         ];
-        let normals = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+        let normals = [
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+        ];
         let indices = [0, 1, 2, 3, 4, 5];
 
         let (shell_pos, shell_idx) = extract_garment_shell_mesh(
@@ -3052,13 +3537,21 @@ mod tests {
     #[test]
     fn spec_gloss_repair_fixes_dielectric_and_conductor_materials() {
         // Legacy Sketchfab character with white default specularFactor=[1,1,1] must NOT turn blank white or chrome.
-        let skin = convert_spec_gloss_to_metallic_roughness([0.82, 0.62, 0.48, 1.0], [1.0, 1.0, 1.0], 0.48);
+        let skin = convert_spec_gloss_to_metallic_roughness(
+            [0.82, 0.62, 0.48, 1.0],
+            [1.0, 1.0, 1.0],
+            0.48,
+        );
         assert!((skin.base_color_factor[0] - 0.82).abs() < 1e-6);
         assert!((skin.metallic_factor - 0.0).abs() < 1e-6);
         assert!((skin.roughness_factor - 0.52).abs() < 1e-6);
 
         // Dark-diffuse conductor (e.g. gold trim) maps specular tint into metallic PBR.
-        let gold = convert_spec_gloss_to_metallic_roughness([0.02, 0.02, 0.02, 1.0], [0.95, 0.78, 0.35], 0.85);
+        let gold = convert_spec_gloss_to_metallic_roughness(
+            [0.02, 0.02, 0.02, 1.0],
+            [0.95, 0.78, 0.35],
+            0.85,
+        );
         assert!((gold.base_color_factor[0] - 0.95).abs() < 1e-6);
         assert!(gold.metallic_factor > 0.7);
         assert!((gold.roughness_factor - 0.15).abs() < 1e-6);
@@ -3126,14 +3619,16 @@ mod tests {
 
         let dst_bind = build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtus.spec());
         let retargeter = OwnSkinRetargeter::calibrate(&glb_bind, &dst_bind);
-        let posed = retargeter.retarget_pose(&glb_bind.local_rotations(), glb_bind.root_translation());
+        let posed =
+            retargeter.retarget_pose(&glb_bind.local_rotations(), glb_bind.root_translation());
         assert_eq!(posed.local_rotations.len(), 25);
     }
 
     #[test]
     fn retarget_ue5_andreas_5_spines_to_mixamo_3_spines_preserves_chest_bend() {
         let src_bind = build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtus.spec());
-        let dst_bind = build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec());
+        let dst_bind =
+            build_procedural_bind_skeleton(&StandardCharacterId::BlondeHipsterFemale.spec());
         let retargeter = OwnSkinRetargeter::calibrate(&src_bind, &dst_bind);
 
         let mut src_rot = src_bind.local_rotations();
@@ -3166,7 +3661,11 @@ mod tests {
 
         let r2 = OwnSkinRetargeter::calibrate(&rigify, &anima);
         let p2 = r2.retarget_pose(&rigify.local_rotations(), rigify.root_translation());
-        for (got, want) in p2.local_rotations.iter().zip(anima.local_rotations().iter()) {
+        for (got, want) in p2
+            .local_rotations
+            .iter()
+            .zip(anima.local_rotations().iter())
+        {
             assert!(got.angle_between(*want) < 1e-5);
         }
     }
@@ -3176,7 +3675,11 @@ mod tests {
         let hipster = WardrobeLook::blonde_hipster_colorful();
         assert_eq!(
             hipster.top_target_regions(),
-            vec![BodyRegion::Torso, BodyRegion::Shoulder, BodyRegion::UpperArm]
+            vec![
+                BodyRegion::Torso,
+                BodyRegion::Shoulder,
+                BodyRegion::UpperArm
+            ]
         );
         assert_eq!(
             hipster.bottom_target_regions(),
@@ -3201,8 +3704,7 @@ mod tests {
         let s_male = StandardSocket::HeadLookEyeCenter.default_spec(1.82);
         let s_fem = StandardSocket::HeadLookEyeCenter.default_spec(1.71);
         assert!(
-            ((s_fem.local_translation.y / s_male.local_translation.y) - (1.71 / 1.82)).abs()
-                < 1e-5
+            ((s_fem.local_translation.y / s_male.local_translation.y) - (1.71 / 1.82)).abs() < 1e-5
         );
     }
 
@@ -3213,7 +3715,8 @@ mod tests {
         let decoded: StandardMannequinSpec = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, spec);
 
-        let src = build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtusGraphene.spec());
+        let src =
+            build_procedural_bind_skeleton(&StandardCharacterId::AndreasXirtusGraphene.spec());
         let dst = build_procedural_bind_skeleton(&spec);
         let retargeter = OwnSkinRetargeter::calibrate(&src, &dst);
         let r_json = serde_json::to_string(&retargeter).unwrap();

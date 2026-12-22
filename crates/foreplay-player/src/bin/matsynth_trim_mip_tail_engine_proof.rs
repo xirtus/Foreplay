@@ -352,9 +352,8 @@ fn load_region_maps(
                     full_path.display()
                 )
             })?;
-            let payload = decode_level_payload(level, channel, &bytes).map_err(|reason| {
-                format!("{} mip {}: {reason}", region.region_id, level.level)
-            })?;
+            let payload = decode_level_payload(level, channel, &bytes)
+                .map_err(|reason| format!("{} mip {}: {reason}", region.region_id, level.level))?;
             match channel {
                 Channel::Albedo => maps.albedo.push(payload),
                 Channel::Normal => maps.normal.push(payload),
@@ -541,7 +540,11 @@ fn difference_image(
     amplify: u32,
 ) -> RgbImage {
     let mut out = RgbImage::new(width, height);
-    for (index, (left, right)) in before.chunks_exact(4).zip(after.chunks_exact(4)).enumerate() {
+    for (index, (left, right)) in before
+        .chunks_exact(4)
+        .zip(after.chunks_exact(4))
+        .enumerate()
+    {
         let delta = (0..3)
             .map(|channel| left[channel].abs_diff(right[channel]))
             .max()
@@ -710,13 +713,22 @@ fn render_region(
         return Err("unified renderer did not use the hardware GPU (AO isolation)".into());
     }
 
-    let off_path = out.join(format!("mip_tail_engine_off_{}.png", manifest_region.region_id));
-    let on_path = out.join(format!("mip_tail_engine_on_{}.png", manifest_region.region_id));
+    let off_path = out.join(format!(
+        "mip_tail_engine_off_{}.png",
+        manifest_region.region_id
+    ));
+    let on_path = out.join(format!(
+        "mip_tail_engine_on_{}.png",
+        manifest_region.region_id
+    ));
     let comparison_path = out.join(format!(
         "mip_tail_engine_comparison_{}.png",
         manifest_region.region_id
     ));
-    let diff_path = out.join(format!("mip_tail_engine_diff_{}.png", manifest_region.region_id));
+    let diff_path = out.join(format!(
+        "mip_tail_engine_diff_{}.png",
+        manifest_region.region_id
+    ));
 
     save_rgba(&off.rgba8, out_w, out_h, &off_path)?;
     save_rgba(&on.rgba8, out_w, out_h, &on_path)?;
@@ -808,8 +820,12 @@ fn push_region_html(html: &mut String, record: &Value) {
          chain levels uploaded: {} per map (4 maps).</p>\
          <img src=\"mip_tail_engine_diff_{id}.png\" alt=\"off vs on absolute difference, x4\">\
          <p class=\"cap\">Abs max-channel diff off→on, ×4 amplified (black = identical).</p></div>",
-        record["wrap"]["u"], record["wrap"]["v"],
-        source[0], source[1], render[0], render[1],
+        record["wrap"]["u"],
+        record["wrap"]["v"],
+        source[0],
+        source[1],
+        render[0],
+        render[1],
         ppx["level0_width"].as_f64().unwrap_or_default(),
         ppx["render_width"].as_f64().unwrap_or_default(),
         ppx["estimated_lod"].as_f64().unwrap_or_default(),
@@ -860,7 +876,9 @@ fn write_index(
         report["artifact_count"],
         report["total_artifact_bytes"],
         verification["files_checked"],
-        manifest["contract"]["sampling"]["scope"].as_str().unwrap_or_default(),
+        manifest["contract"]["sampling"]["scope"]
+            .as_str()
+            .unwrap_or_default(),
         manifest["contract"]["sampling"]["cross_region_gutter_proof_required"],
         report["atlas_gutter_required_px"],
     );
@@ -925,9 +943,8 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = parse_args().map_err(std::io::Error::other)?;
-    let spec: TrimSheetSpec = serde_json::from_slice(
-        &fs::read(args.fixture.join("trim_sheet_spec.json"))?,
-    )?;
+    let spec: TrimSheetSpec =
+        serde_json::from_slice(&fs::read(args.fixture.join("trim_sheet_spec.json"))?)?;
     spec.validate().map_err(std::io::Error::other)?;
     let manifest_bytes = fs::read(&args.manifest)?;
     let manifest: TrimMipTailManifest = serde_json::from_slice(&manifest_bytes)?;
@@ -948,7 +965,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .regions
                 .iter()
                 .find(|candidate| candidate.id == region.region_id)
-                .ok_or_else(|| format!("region '{}' is not in trim_sheet_spec", region.region_id))?;
+                .ok_or_else(|| {
+                    format!("region '{}' is not in trim_sheet_spec", region.region_id)
+                })?;
             selected.push((region, spec_region));
         }
     } else {
@@ -972,7 +991,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .regions
                 .iter()
                 .find(|candidate| candidate.id == region.region_id)
-                .ok_or_else(|| format!("region '{}' is not in trim_sheet_spec", region.region_id))?;
+                .ok_or_else(|| {
+                    format!("region '{}' is not in trim_sheet_spec", region.region_id)
+                })?;
             selected.push((region, spec_region));
         }
     }
@@ -1015,11 +1036,19 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let total_pixels: u64 = records
         .iter()
-        .map(|record| record["mips_off_vs_on"]["total_pixels"].as_u64().unwrap_or(0))
+        .map(|record| {
+            record["mips_off_vs_on"]["total_pixels"]
+                .as_u64()
+                .unwrap_or(0)
+        })
         .sum();
     let changed_pixels: u64 = records
         .iter()
-        .map(|record| record["mips_off_vs_on"]["changed_pixels"].as_u64().unwrap_or(0))
+        .map(|record| {
+            record["mips_off_vs_on"]["changed_pixels"]
+                .as_u64()
+                .unwrap_or(0)
+        })
         .sum();
     let changed_ge_8: u64 = records
         .iter()
@@ -1178,7 +1207,8 @@ mod tests {
         let docs = crate_root.join("../../docs/design/matsynth-trim-mip-tail-contract-v1");
         let spec: TrimSheetSpec = serde_json::from_slice(
             &fs::read(
-                crate_root.join("../../docs/design/matsynth-trim-baseline-fixture/trim_sheet_spec.json"),
+                crate_root
+                    .join("../../docs/design/matsynth-trim-baseline-fixture/trim_sheet_spec.json"),
             )
             .expect("read fixture spec"),
         )
@@ -1202,8 +1232,14 @@ mod tests {
             let expected_levels = manifest.max_mip_level as usize + 1;
             for channel in Channel::ALL {
                 let chain = maps.channel(channel);
-                assert_eq!(chain.len(), expected_levels, "{} chain length", region.region_id);
-                for (index, (payload, level)) in chain.iter().zip(region.levels.iter()).enumerate() {
+                assert_eq!(
+                    chain.len(),
+                    expected_levels,
+                    "{} chain length",
+                    region.region_id
+                );
+                for (index, (payload, level)) in chain.iter().zip(region.levels.iter()).enumerate()
+                {
                     assert_eq!(
                         (payload.width, payload.height),
                         (level.width, level.height),

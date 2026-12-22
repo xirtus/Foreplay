@@ -24,11 +24,7 @@ pub const DEFAULT_SPATIAL_SAMPLE_RATE: f32 = 48_000.0;
 
 #[inline]
 fn sanitize_f32(x: f32, fallback: f32) -> f32 {
-    if x.is_finite() {
-        x
-    } else {
-        fallback
-    }
+    if x.is_finite() { x } else { fallback }
 }
 
 #[inline]
@@ -251,7 +247,8 @@ impl AudioStreamPlayer3D {
     /// Builder configuring sample rate in Hz.
     #[must_use]
     pub fn with_sample_rate(mut self, sample_rate: f32) -> Self {
-        self.sample_rate = sanitize_f32(sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_f32(sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
         self
     }
 
@@ -459,14 +456,18 @@ impl AudioStreamPlayer3D {
         if angle_deg <= half_cone {
             1.0
         } else {
-            db_to_linear(sanitize_f32(self.emission_angle_filter_attenuation_db, -12.0))
+            db_to_linear(sanitize_f32(
+                self.emission_angle_filter_attenuation_db,
+                -12.0,
+            ))
         }
     }
 
     /// Compute effective air-absorption LPF cutoff frequency in Hz for a given `distance`.
     #[must_use]
     pub fn air_absorption_cutoff_hz(&self, distance: f32) -> f32 {
-        let sr = sanitize_f32(self.sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        let sr =
+            sanitize_f32(self.sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
         if !self.air_absorption_enabled {
             return sr * 0.45;
         }
@@ -487,7 +488,8 @@ impl AudioStreamPlayer3D {
         listener: &AudioListener3D,
         input: [f32; 2],
     ) -> SpatialAudioFrame {
-        let sr = sanitize_f32(self.sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        let sr =
+            sanitize_f32(self.sample_rate, DEFAULT_SPATIAL_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
         let diff = sanitize_vec3(self.position) - sanitize_vec3(listener.position);
         let distance = diff.length();
 
@@ -511,20 +513,27 @@ impl AudioStreamPlayer3D {
             if self.doppler_xfade_rem == 0
                 && (self.doppler_delay < 64.0 || self.doppler_delay > (cap - 64) as f32)
             {
-                let valid_half = ((self.doppler_samples_written / 2) as f32)
-                    .clamp(128.0, (cap / 2) as f32);
+                let valid_half =
+                    ((self.doppler_samples_written / 2) as f32).clamp(128.0, (cap / 2) as f32);
                 self.doppler_old_delay = self.doppler_delay.clamp(1.0, (cap - 3) as f32);
                 self.doppler_delay = valid_half;
                 self.doppler_xfade_rem = 128;
             }
             self.doppler_delay = self.doppler_delay.clamp(1.0, (cap - 3) as f32);
 
-            let s_new = read_delay_linear(&self.doppler_buf, self.doppler_write_idx, self.doppler_delay);
+            let s_new = read_delay_linear(
+                &self.doppler_buf,
+                self.doppler_write_idx,
+                self.doppler_delay,
+            );
             let res = if self.doppler_xfade_rem > 0 {
                 self.doppler_old_delay =
                     (self.doppler_old_delay + delta_delay).clamp(1.0, (cap - 3) as f32);
-                let s_old =
-                    read_delay_linear(&self.doppler_buf, self.doppler_write_idx, self.doppler_old_delay);
+                let s_old = read_delay_linear(
+                    &self.doppler_buf,
+                    self.doppler_write_idx,
+                    self.doppler_old_delay,
+                );
                 let t = (129 - self.doppler_xfade_rem) as f32 / 128.0;
                 self.doppler_xfade_rem -= 1;
                 s_old * (1.0 - t) + s_new * t
@@ -763,7 +772,10 @@ impl AcousticReverbZone {
                 let q = p.abs() - b;
                 q.max(Vec3::ZERO).length() + q.x.max(q.y.max(q.z)).min(0.0)
             }
-            AcousticZoneShape::Capsule { radius, half_height } => {
+            AcousticZoneShape::Capsule {
+                radius,
+                half_height,
+            } => {
                 let hh = half_height.max(0.0);
                 let py_clamped = p.y.clamp(-hh, hh);
                 let pa = Vec3::new(p.x, p.y - py_clamped, p.z);
@@ -1215,12 +1227,7 @@ impl AcousticReverbZoneBlender {
 
     /// Process a stereo frame through all active `Area3D` reverb bus sends and mix
     /// the wet bus outputs back onto `dry_frame`.
-    pub fn process_frame(
-        &mut self,
-        listener_pos: Vec3,
-        dt: f32,
-        dry_frame: [f32; 2],
-    ) -> [f32; 2] {
+    pub fn process_frame(&mut self, listener_pos: Vec3, dt: f32, dry_frame: [f32; 2]) -> [f32; 2] {
         self.update(listener_pos, dt);
         let dl = sanitize_sample(dry_frame[0]);
         let dr = sanitize_sample(dry_frame[1]);
@@ -1363,19 +1370,28 @@ mod tests {
         // Listener approaches source (+Z)
         listener.velocity = Vec3::new(0.0, 0.0, 34.3);
         let pitch_approach = player.compute_doppler_pitch(&listener);
-        assert!((pitch_approach - 1.1).abs() < 1e-4, "Expected 1.1, got {pitch_approach}");
+        assert!(
+            (pitch_approach - 1.1).abs() < 1e-4,
+            "Expected 1.1, got {pitch_approach}"
+        );
 
         // Listener recedes (-Z)
         listener.velocity = Vec3::new(0.0, 0.0, -34.3);
         let pitch_recede = player.compute_doppler_pitch(&listener);
-        assert!((pitch_recede - 0.9).abs() < 1e-4, "Expected 0.9, got {pitch_recede}");
+        assert!(
+            (pitch_recede - 0.9).abs() < 1e-4,
+            "Expected 0.9, got {pitch_recede}"
+        );
 
         // Source approaches listener (-Z) while listener also approaches (+Z)
         listener.velocity = Vec3::new(0.0, 0.0, 34.3);
         player.velocity = Vec3::new(0.0, 0.0, -34.3);
         let combined = player.compute_doppler_pitch(&listener);
         // (343 + 34.3) / (343 - 34.3) = 1.1 / 0.9 = 1.2222...
-        assert!((combined - (1.1 / 0.9)).abs() < 1e-3, "Expected ~1.222, got {combined}");
+        assert!(
+            (combined - (1.1 / 0.9)).abs() < 1e-3,
+            "Expected ~1.222, got {combined}"
+        );
 
         // Supersonic clamping bounds
         player.velocity = Vec3::new(0.0, 0.0, -1000.0);
@@ -1426,11 +1442,17 @@ mod tests {
 
         // Woodworth ITD at 90 degrees right: ~0.656 ms (+ sign)
         let itd_ms = player.compute_binaural_itd_ms(&listener);
-        assert!(itd_ms > 0.55 && itd_ms < 0.75, "Unexpected Woodworth ITD: {itd_ms} ms");
+        assert!(
+            itd_ms > 0.55 && itd_ms < 0.75,
+            "Unexpected Woodworth ITD: {itd_ms} ms"
+        );
 
         // Head shadow: contralateral left ear must have much lower LPF cutoff than right ear
         let cutoffs = player.compute_head_shadow_cutoffs_hz(&listener);
-        assert!(cutoffs[0] < 3_000.0 && cutoffs[1] > 15_000.0, "Head shadow cutoffs: {cutoffs:?}");
+        assert!(
+            cutoffs[0] < 3_000.0 && cutoffs[1] > 15_000.0,
+            "Head shadow cutoffs: {cutoffs:?}"
+        );
 
         // Verify impulse arrives at right ear before left ear (~31 samples ITD at 48 kHz)
         player.reset_filter();
@@ -1479,7 +1501,10 @@ mod tests {
         };
         let rms_near = measure_hf(2.0);
         let rms_far = measure_hf(40.0);
-        assert!(rms_near > rms_far * 2.0, "Air absorption must damp 10 kHz at 40m: near={rms_near}, far={rms_far}");
+        assert!(
+            rms_near > rms_far * 2.0,
+            "Air absorption must damp 10 kHz at 40m: near={rms_near}, far={rms_far}"
+        );
     }
 
     #[test]
@@ -1538,9 +1563,21 @@ mod tests {
 
         // At tunnel boundary fade midpoint (x = 1.0 -> dist from center (5,0,0) = 4.0 -> 1.0 m into 2.0 m fade -> weight 0.5!)
         let s_blend = blender.evaluate_at(Vec3::new(1.0, 0.0, 0.0));
-        assert_eq!(s_blend.sends.len(), 2, "Boundary must smoothly crossfade both buses");
-        let tunnel_send = s_blend.sends.iter().find(|s| s.bus_name == "ReverbTunnel").unwrap();
-        let cavern_send = s_blend.sends.iter().find(|s| s.bus_name == "ReverbCavern").unwrap();
+        assert_eq!(
+            s_blend.sends.len(),
+            2,
+            "Boundary must smoothly crossfade both buses"
+        );
+        let tunnel_send = s_blend
+            .sends
+            .iter()
+            .find(|s| s.bus_name == "ReverbTunnel")
+            .unwrap();
+        let cavern_send = s_blend
+            .sends
+            .iter()
+            .find(|s| s.bus_name == "ReverbCavern")
+            .unwrap();
         assert!((tunnel_send.weight - 0.5).abs() < 1e-4);
         assert!((cavern_send.weight - 0.5).abs() < 1e-4);
         assert!((tunnel_send.weight + cavern_send.weight - 1.0).abs() < 1e-4);
@@ -1567,7 +1604,10 @@ mod tests {
             }
             dry = [0.0, 0.0];
         }
-        assert!(max_wet > 0.01, "Active reverb zone must generate reverberant tail");
+        assert!(
+            max_wet > 0.01,
+            "Active reverb zone must generate reverberant tail"
+        );
     }
 
     #[test]
@@ -1580,7 +1620,10 @@ mod tests {
         let frame = player.process_spatial_frame(&listener, [1.0, 1.0]);
 
         assert!(frame.distance > 0.0);
-        assert!(frame.right > frame.left, "Right ear must receive louder signal");
+        assert!(
+            frame.right > frame.left,
+            "Right ear must receive louder signal"
+        );
         assert!(frame.filter_alpha >= 0.0);
 
         let mut buf = vec![[0.8, 0.8]; 64];

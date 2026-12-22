@@ -10,9 +10,9 @@
 //! Additions: local dents that follow the exact impact point, per-pane side
 //! and rear glass, and debris that tumbles as real rigid boxes on the terrain.
 
-use crate::math::{hash11, Digest};
-use crate::vehicle::spec::VehicleSpec;
 use crate::WorldQuery;
+use crate::math::{Digest, hash11};
+use crate::vehicle::spec::VehicleSpec;
 use bevy_math::{Quat, Vec2, Vec3};
 
 pub const CRUSH_ZONE_COUNT: usize = 8;
@@ -82,7 +82,10 @@ impl PartKind {
     }
     #[must_use]
     pub const fn is_wheel(self) -> bool {
-        matches!(self, Self::WheelFL | Self::WheelFR | Self::WheelRL | Self::WheelRR)
+        matches!(
+            self,
+            Self::WheelFL | Self::WheelFR | Self::WheelRL | Self::WheelRR
+        )
     }
     /// Wheel corner (0 FL, 1 FR, 2 RL, 3 RR).
     #[must_use]
@@ -274,9 +277,12 @@ impl Damage {
             } else {
                 (0.36_f32, 4_000.0)
             };
-            let distance_sq = mounts.iter().filter_map(|&(kind, mount)| {
-                (kind == part && mount.is_finite()).then(|| mount.distance_squared(local))
-            }).fold(f32::INFINITY, f32::min);
+            let distance_sq = mounts
+                .iter()
+                .filter_map(|&(kind, mount)| {
+                    (kind == part && mount.is_finite()).then(|| mount.distance_squared(local))
+                })
+                .fold(f32::INFINITY, f32::min);
             if distance_sq > (sigma * 2.5).powi(2) {
                 continue;
             }
@@ -298,7 +304,12 @@ impl Damage {
     #[must_use]
     pub fn corner_strain(&self) -> [f32; 4] {
         let z = &self.zones;
-        [z[0].max(0.5 * z[7]).max(0.4 * z[1]), z[2].max(0.5 * z[3]).max(0.4 * z[1]), z[6].max(0.5 * z[7]).max(0.4 * z[5]), z[4].max(0.5 * z[3]).max(0.4 * z[5])]
+        [
+            z[0].max(0.5 * z[7]).max(0.4 * z[1]),
+            z[2].max(0.5 * z[3]).max(0.4 * z[1]),
+            z[6].max(0.5 * z[7]).max(0.4 * z[5]),
+            z[4].max(0.5 * z[3]).max(0.4 * z[5]),
+        ]
     }
 
     /// Mirrors the strain -> penalty map of `vehicle-damage.js`:
@@ -309,12 +320,18 @@ impl Damage {
         let c = self.corner_strain();
         // light scuffs (under 0.08) cost nothing
         let s = c.map(|x| ((x - 0.08) / 0.92).clamp(0.0, 1.0));
-        Penalties { travel_scale: s.map(|x| 1.0 - 0.5 * x), steer_bias: (s[1] - s[0]) * 0.18, steer_slop: (s[0] + s[1]) * 0.08 }
+        Penalties {
+            travel_scale: s.map(|x| 1.0 - 0.5 * x),
+            steer_bias: (s[1] - s[0]) * 0.18,
+            steer_slop: (s[0] + s[1]) * 0.08,
+        }
     }
 
     #[must_use]
     pub fn wheels_attached(&self) -> usize {
-        (0..4).filter(|&i| !self.detached(PartKind::wheel(i))).count()
+        (0..4)
+            .filter(|&i| !self.detached(PartKind::wheel(i)))
+            .count()
     }
 
     /// Mirrors `local_point_to_crush_zone`.
@@ -347,18 +364,32 @@ impl Damage {
 
     /// Apply a structural impulse at a body-local point. `local_n` is the
     /// body-local direction the hit pushes the skin (into the car).
-    pub fn apply_impact(&mut self, local: Vec3, local_in: Vec3, impulse: f32, spec: &VehicleSpec) -> ImpactOutcome {
+    pub fn apply_impact(
+        &mut self,
+        local: Vec3,
+        local_in: Vec3,
+        impulse: f32,
+        spec: &VehicleSpec,
+    ) -> ImpactOutcome {
         let mut out = ImpactOutcome::default();
-        if !local.is_finite() || !local_in.is_finite() || !impulse.is_finite() || impulse <= IMPACT_THRESHOLD {
+        if !local.is_finite()
+            || !local_in.is_finite()
+            || !impulse.is_finite()
+            || impulse <= IMPACT_THRESHOLD
+        {
             return out;
         }
         let z = Self::zone_of(local, spec);
         // Door skins have a fraction of the crumple depth of the nose and
         // tail rails, so the same impulse buckles a side zone further.
         let side = if z == 3 || z == 7 { 1.5 } else { 1.0 };
-        let delta = (side * (impulse - IMPACT_THRESHOLD) / (46_000.0 * spec.ram_resistance)).clamp(0.0, 0.95);
+        let delta = (side * (impulse - IMPACT_THRESHOLD) / (46_000.0 * spec.ram_resistance))
+            .clamp(0.0, 0.95);
         out.crush = delta;
-        let (prev, next) = ((z + CRUSH_ZONE_COUNT - 1) % CRUSH_ZONE_COUNT, (z + 1) % CRUSH_ZONE_COUNT);
+        let (prev, next) = (
+            (z + CRUSH_ZONE_COUNT - 1) % CRUSH_ZONE_COUNT,
+            (z + 1) % CRUSH_ZONE_COUNT,
+        );
         self.zones[z] = (self.zones[z] + delta).min(1.0);
         self.zones[prev] = (self.zones[prev] + delta * 0.58).min(1.0);
         self.zones[next] = (self.zones[next] + delta * 0.58).min(1.0);
@@ -374,7 +405,12 @@ impl Damage {
                 if self.dents.len() >= 24 {
                     self.dents.remove(0);
                 }
-                self.dents.push(Dent { at: local, dir, depth, radius: 0.45 + delta * 0.5 });
+                self.dents.push(Dent {
+                    at: local,
+                    dir,
+                    depth,
+                    radius: 0.45 + delta * 0.5,
+                });
             }
         }
         self.front_peak = self.zones[0].max(self.zones[1]).max(self.zones[2]);
@@ -382,7 +418,11 @@ impl Damage {
         self.engine_fire = self.front_peak > ENGINE_FIRE_CRUSH;
         let max_crush = self.zones.iter().copied().fold(0.0, f32::max);
         // glass
-        let set = |pane: Pane, crack: bool, shatter: bool, out: &mut ImpactOutcome, glass: &mut [GlassState; 4]| {
+        let set = |pane: Pane,
+                   crack: bool,
+                   shatter: bool,
+                   out: &mut ImpactOutcome,
+                   glass: &mut [GlassState; 4]| {
             let g = &mut glass[pane as usize];
             if shatter && *g != GlassState::Shattered {
                 *g = GlassState::Shattered;
@@ -393,10 +433,34 @@ impl Damage {
             }
         };
         let zs = self.zones;
-        set(Pane::Windshield, self.front_peak > 0.22 || max_crush > 0.45, self.front_peak > 0.5 || impulse > 30_000.0 && z <= 2, &mut out, &mut self.glass);
-        set(Pane::Rear, zs[5] > 0.2, zs[5] > 0.45 || zs[4].max(zs[6]) > 0.6, &mut out, &mut self.glass);
-        set(Pane::Left, zs[7] > 0.12 || zs[0] > 0.3, zs[7] > 0.3 || zs[6] > 0.55, &mut out, &mut self.glass);
-        set(Pane::Right, zs[3] > 0.12 || zs[2] > 0.3, zs[3] > 0.3 || zs[4] > 0.55, &mut out, &mut self.glass);
+        set(
+            Pane::Windshield,
+            self.front_peak > 0.22 || max_crush > 0.45,
+            self.front_peak > 0.5 || impulse > 30_000.0 && z <= 2,
+            &mut out,
+            &mut self.glass,
+        );
+        set(
+            Pane::Rear,
+            zs[5] > 0.2,
+            zs[5] > 0.45 || zs[4].max(zs[6]) > 0.6,
+            &mut out,
+            &mut self.glass,
+        );
+        set(
+            Pane::Left,
+            zs[7] > 0.12 || zs[0] > 0.3,
+            zs[7] > 0.3 || zs[6] > 0.55,
+            &mut out,
+            &mut self.glass,
+        );
+        set(
+            Pane::Right,
+            zs[3] > 0.12 || zs[2] > 0.3,
+            zs[3] > 0.3 || zs[4] > 0.55,
+            &mut out,
+            &mut self.glass,
+        );
         // parts
         for p in PartKind::ALL {
             let i = p.index();
@@ -421,8 +485,16 @@ impl Damage {
     /// metal buckle), plus the dents.
     #[must_use]
     pub fn deform(&self, p: Vec3, spec: &VehicleSpec) -> Vec3 {
-        const ANCHORS: [[f32; 2]; CRUSH_ZONE_COUNT] =
-            [[-0.85, 0.9], [0.0, 1.0], [0.85, 0.9], [1.0, 0.0], [0.85, -0.9], [0.0, -1.0], [-0.85, -0.9], [-1.0, 0.0]];
+        const ANCHORS: [[f32; 2]; CRUSH_ZONE_COUNT] = [
+            [-0.85, 0.9],
+            [0.0, 1.0],
+            [0.85, 0.9],
+            [1.0, 0.0],
+            [0.85, -0.9],
+            [0.0, -1.0],
+            [-0.85, -0.9],
+            [-1.0, 0.0],
+        ];
         let hx = spec.half_extents[0].max(0.1);
         let hz = spec.half_extents[2].max(0.1);
         let nx = (-p.x / hx).clamp(-1.2, 1.2);
@@ -435,7 +507,11 @@ impl Damage {
             wc += self.zones[i] * w;
             ws += w;
         }
-        let crush = if ws > 1e-5 { (wc / ws).clamp(0.0, 1.0) } else { 0.0 };
+        let crush = if ws > 1e-5 {
+            (wc / ws).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         // the outer skin moves, the cabin core holds
         let edge = (nx.abs().max(nz.abs()) - 0.25).max(0.0) / 0.75;
         let mut q = p;
@@ -493,7 +569,11 @@ pub struct Debris {
 impl Debris {
     #[must_use]
     pub fn new(part: PartKind, pos: Vec3, rot: Quat, vel: Vec3, half: Vec3, seed: u32) -> Self {
-        let ang = Vec3::new(hash11(seed) * 7.0, hash11(seed + 1) * 6.0, hash11(seed + 2) * 8.0);
+        let ang = Vec3::new(
+            hash11(seed) * 7.0,
+            hash11(seed + 1) * 6.0,
+            hash11(seed + 2) * 8.0,
+        );
         let vol = 8.0 * half.x * half.y * half.z;
         let mass = match part {
             PartKind::SideMirrorLeft | PartKind::SideMirrorRight => 0.85,
@@ -501,12 +581,29 @@ impl Debris {
             part if part.is_wheel() => 22.0,
             _ => (vol * 260.0).clamp(6.0, 40.0),
         };
-        Self { part, pos, rot, vel, ang, half, center: Vec3::ZERO, mass, age: 0.0, sleeping: false }
+        Self {
+            part,
+            pos,
+            rot,
+            vel,
+            ang,
+            half,
+            center: Vec3::ZERO,
+            mass,
+            age: 0.0,
+            sleeping: false,
+        }
     }
 
     /// Keep a released panel outside the parent chassis while it is in flight.
     /// Project the oriented part bounds onto the body's three local axes.
-    pub(super) fn contact_chassis(&mut self, origin: Vec3, rotation: Quat, half: Vec3, velocity: Vec3) {
+    pub(super) fn contact_chassis(
+        &mut self,
+        origin: Vec3,
+        rotation: Quat,
+        half: Vec3,
+        velocity: Vec3,
+    ) {
         let inverse = rotation.inverse();
         let relative_rotation = inverse * self.rot;
         let extent = (relative_rotation * Vec3::X).abs() * self.half.x
@@ -514,9 +611,16 @@ impl Debris {
             + (relative_rotation * Vec3::Z).abs() * self.half.z;
         let local = inverse * (self.pos + self.rot * self.center - origin);
         let overlap = half + extent - local.abs();
-        if overlap.min_element() <= 0.0 { return; }
-        let axis = if overlap.x <= overlap.y && overlap.x <= overlap.z { Vec3::X }
-                   else if overlap.y <= overlap.z { Vec3::Y } else { Vec3::Z };
+        if overlap.min_element() <= 0.0 {
+            return;
+        }
+        let axis = if overlap.x <= overlap.y && overlap.x <= overlap.z {
+            Vec3::X
+        } else if overlap.y <= overlap.z {
+            Vec3::Y
+        } else {
+            Vec3::Z
+        };
         let normal = rotation * axis * if local.dot(axis) >= 0.0 { 1.0 } else { -1.0 };
         self.pos += normal * (overlap.dot(axis) + 0.002);
         let inbound = (self.vel - velocity).dot(normal).min(0.0);
@@ -556,7 +660,11 @@ impl Debris {
                         continue;
                     }
                     contacts += 1;
-                    let n = if (g - world.height(c.x, c.z)).abs() < 0.05 { world.normal(c.x, c.z) } else { Vec3::Y };
+                    let n = if (g - world.height(c.x, c.z)).abs() < 0.05 {
+                        world.normal(c.x, c.z)
+                    } else {
+                        Vec3::Y
+                    };
                     self.pos.y += (g - c.y) * 0.5;
                     let vc = self.vel + self.ang.cross(r);
                     let vn = vc.dot(n);
@@ -590,7 +698,11 @@ impl Debris {
         if contacts > 0 {
             self.ang *= 1.0 - 2.0 * dt;
         }
-        if contacts >= 3 && self.vel.length_squared() < 0.04 && self.ang.length_squared() < 0.04 && self.age > 1.0 {
+        if contacts >= 3
+            && self.vel.length_squared() < 0.04
+            && self.ang.length_squared() < 0.04
+            && self.age > 1.0
+        {
             self.sleeping = true;
             self.vel = Vec3::ZERO;
             self.ang = Vec3::ZERO;

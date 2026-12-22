@@ -50,10 +50,7 @@ USAGE:
                       to make the hardware sampler choose a minified mip).
 ";
 
-const DEFAULT_REGIONS: [&str; 2] = [
-    "trim_mid_medieval_blocks_05",
-    "trim_bottom_cobblestone_01",
-];
+const DEFAULT_REGIONS: [&str; 2] = ["trim_mid_medieval_blocks_05", "trim_bottom_cobblestone_01"];
 
 #[derive(Clone, Debug)]
 struct Args {
@@ -106,12 +103,15 @@ fn parse_args() -> Result<Args, String> {
                 std::process::exit(0);
             }
             "--fixture" => {
-                fixture =
-                    Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?))
+                fixture = Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?))
             }
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
             "--region" => regions.push(args.next().ok_or("--region needs an id")?),
-            "--mips" => mips = Some(PathBuf::from(args.next().ok_or("--mips needs a directory")?)),
+            "--mips" => {
+                mips = Some(PathBuf::from(
+                    args.next().ok_or("--mips needs a directory")?,
+                ))
+            }
             "--render-width" => {
                 render_width = args
                     .next()
@@ -130,7 +130,13 @@ fn parse_args() -> Result<Args, String> {
     if render_width == 0 {
         return Err("--render-width must be positive".into());
     }
-    Ok(Args { fixture, out, regions, mips, render_width })
+    Ok(Args {
+        fixture,
+        out,
+        regions,
+        mips,
+        render_width,
+    })
 }
 
 fn load_region(
@@ -181,8 +187,10 @@ fn load_region(
             let mw = (px.width >> level).max(1);
             let mh = (px.height >> level).max(1);
             let albedo_img = image::open(&albedo_path)?.to_rgb8();
-            let normal_img = image::open(dir.join(format!("mip_{level}_normal_from_height.png")))?.to_rgb8();
-            let roughness_img = image::open(dir.join(format!("mip_{level}_roughness.png")))?.to_luma8();
+            let normal_img =
+                image::open(dir.join(format!("mip_{level}_normal_from_height.png")))?.to_rgb8();
+            let roughness_img =
+                image::open(dir.join(format!("mip_{level}_roughness.png")))?.to_luma8();
             if albedo_img.dimensions() != (mw, mh)
                 || normal_img.dimensions() != (mw, mh)
                 || roughness_img.dimensions() != (mw, mh)
@@ -213,7 +221,9 @@ fn load_region(
             }
         }
         if level == 1 {
-            return Err(format!("--mips supplied but no mip_1_albedo.png found for {region_id}").into());
+            return Err(
+                format!("--mips supplied but no mip_1_albedo.png found for {region_id}").into(),
+            );
         }
         mips = Some(chain);
     }
@@ -398,7 +408,11 @@ fn render_region(
     let full_maps = ImportedPbrTextures {
         albedo: Some(image_from_rgba(crop.width, crop.height, &crop.albedo_rgba)?),
         normal: Some(image_from_rgba(crop.width, crop.height, &crop.normal_rgba)?),
-        roughness: Some(image_from_rgba(crop.width, crop.height, &crop.roughness_rgba)?),
+        roughness: Some(image_from_rgba(
+            crop.width,
+            crop.height,
+            &crop.roughness_rgba,
+        )?),
         uv_sampler: Some(region_sampler(crop.wrap_u, crop.wrap_v)),
     };
     input.imported_pbr_textures = vec![Some(Arc::new(full_maps))];
@@ -448,7 +462,10 @@ fn render_region(
         let mips_comparison_path = out.join(format!("engine_mips_comparison_{}.png", crop.id));
         side_by_side(&full_rgb, &mip_rgb).save(&mips_comparison_path)?;
         artifacts.push(artifact_record(&mips_path, "full_with_mips")?);
-        artifacts.push(artifact_record(&mips_comparison_path, "mips_off_vs_on_comparison")?);
+        artifacts.push(artifact_record(
+            &mips_comparison_path,
+            "mips_off_vs_on_comparison",
+        )?);
         mip_record = json!({
             "level_count": 1 + chain.albedo.len(),
             "textures_with_mips": ["albedo", "normal_from_height", "roughness"],
@@ -528,7 +545,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut records = Vec::new();
     for id in &args.regions {
         let crop = load_region(&args.fixture, &spec, id, args.mips.as_deref())?;
-        records.push(render_region(&device, &mut renderer, &crop, &args.out, args.render_width)?);
+        records.push(render_region(
+            &device,
+            &mut renderer,
+            &crop,
+            &args.out,
+            args.render_width,
+        )?);
     }
     let limitations = if args.mips.is_some() {
         vec![

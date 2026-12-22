@@ -14,11 +14,7 @@ fn policy() -> RightsPolicy {
 }
 
 fn redistributable(asset_id: &str, license_id: &str) -> RightsRecord {
-    RightsRecord::new(
-        asset_id,
-        license_id,
-        RedistributionClass::Redistributable,
-    )
+    RightsRecord::new(asset_id, license_id, RedistributionClass::Redistributable)
 }
 
 #[test]
@@ -99,12 +95,18 @@ fn missing_empty_and_narrow_licences_are_refused() {
 
     // A record with no explicit redistribution class defaults to Unknown and
     // therefore is refused too.
-    let mut defaulted: serde_json::Value =
-        serde_json::to_value(RightsRecord::new("assets/x.png", "MPL-2.0", RedistributionClass::Redistributable))
-            .unwrap();
+    let mut defaulted: serde_json::Value = serde_json::to_value(RightsRecord::new(
+        "assets/x.png",
+        "MPL-2.0",
+        RedistributionClass::Redistributable,
+    ))
+    .unwrap();
     defaulted.as_object_mut().unwrap().remove("redistribution");
     let defaulted_record: RightsRecord = serde_json::from_value(defaulted).unwrap();
-    assert_eq!(defaulted_record.redistribution, RedistributionClass::Unknown);
+    assert_eq!(
+        defaulted_record.redistribution,
+        RedistributionClass::Unknown
+    );
 }
 
 fn ledger_with(record: RightsRecord) -> RightsLedger {

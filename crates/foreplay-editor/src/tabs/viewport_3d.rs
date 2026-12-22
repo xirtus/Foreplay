@@ -186,18 +186,15 @@ impl std::fmt::Debug for Viewport3dResidentState {
 impl Viewport3dResidentState {
     #[must_use]
     pub fn new(render_device: Option<&foreplay_render::WgpuRenderDevice>) -> Self {
-        let ray_query_supported = render_device
-            .is_some_and(|d| d.hardware_capabilities().has_ray_query);
+        let ray_query_supported =
+            render_device.is_some_and(|d| d.hardware_capabilities().has_ray_query);
         let default_backend = if ray_query_supported {
             RayBackendKind::WgpuRayQuery
         } else {
             RayBackendKind::ComputeCwbvh8
         };
-        let default_cam = foreplay_render::PerspectiveCamera3D::new(
-            Vec3::new(0.0, 4.0, 8.0),
-            60.0,
-            16.0 / 10.0,
-        );
+        let default_cam =
+            foreplay_render::PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 8.0), 60.0, 16.0 / 10.0);
         let mut frame_input = UnifiedRenderFrameInput::new(320, 200, default_cam);
         frame_input.config = Self::base_pipeline_config();
         let workspace_clear_color = frame_input.config.scene.clear_color;
@@ -249,7 +246,10 @@ impl Viewport3dResidentState {
         app.viewport_history_revision.hash(&mut h);
         super::terrain_brush::visible_revision(app).hash(&mut h);
         app.rock_cave.visible_epoch(app).hash(&mut h);
-        app.world_forge_state.hornbeam.viewport_revision.hash(&mut h);
+        app.world_forge_state
+            .hornbeam
+            .viewport_revision
+            .hash(&mut h);
         app.active_scene_index.hash(&mut h);
         app.session.tree.tick_count.hash(&mut h);
         app.selected_node.hash(&mut h);
@@ -261,8 +261,9 @@ impl Viewport3dResidentState {
             id.hash(&mut h);
             node.class_name.hash(&mut h);
             visible_3d(node).hash(&mut h);
-            if let Some(IrValue::String(recipe)) =
-                node.properties.get(foreplay_ir::flora_recipe::FLORA_RECIPE_PROPERTY)
+            if let Some(IrValue::String(recipe)) = node
+                .properties
+                .get(foreplay_ir::flora_recipe::FLORA_RECIPE_PROPERTY)
             {
                 recipe.hash(&mut h);
             }
@@ -313,13 +314,15 @@ impl Viewport3dResidentState {
                     Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
                     _ => [1.0, 0.94, 0.86],
                 };
-                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::point(
-                    [pos.x, pos.y, pos.z],
-                    col,
-                    18.0,
-                    24.0,
-                    true,
-                ));
+                self.frame_input
+                    .lights
+                    .push(foreplay_render::ClusteredLight3D::point(
+                        [pos.x, pos.y, pos.z],
+                        col,
+                        18.0,
+                        24.0,
+                        true,
+                    ));
                 continue;
             }
             if node.class_name.contains("SpotLight") {
@@ -328,16 +331,18 @@ impl Viewport3dResidentState {
                     Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
                     _ => [1.0, 0.95, 0.88],
                 };
-                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::spot(
-                    [pos.x, pos.y, pos.z],
-                    [0.0, -1.0, 0.0],
-                    col,
-                    22.0,
-                    30.0,
-                    0.35,
-                    0.65,
-                    true,
-                ));
+                self.frame_input
+                    .lights
+                    .push(foreplay_render::ClusteredLight3D::spot(
+                        [pos.x, pos.y, pos.z],
+                        [0.0, -1.0, 0.0],
+                        col,
+                        22.0,
+                        30.0,
+                        0.35,
+                        0.65,
+                        true,
+                    ));
                 continue;
             }
             if node.class_name.contains("DirectionalLight") {
@@ -345,12 +350,14 @@ impl Viewport3dResidentState {
                     Some(IrValue::Color(c)) => [c[0], c[1], c[2]],
                     _ => [1.0, 0.95, 0.85],
                 };
-                self.frame_input.lights.push(foreplay_render::ClusteredLight3D::directional(
-                    [-0.5, -1.0, -0.5],
-                    col,
-                    3.5,
-                    true,
-                ));
+                self.frame_input
+                    .lights
+                    .push(foreplay_render::ClusteredLight3D::directional(
+                        [-0.5, -1.0, -0.5],
+                        col,
+                        3.5,
+                        true,
+                    ));
                 continue;
             }
             if crate::worldcraft::persona_sandbox::is_person(node) {
@@ -359,12 +366,21 @@ impl Viewport3dResidentState {
                     node_model_rotation(node),
                     get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO),
                 );
-                self.frame_input.imported_pbr_textures.resize(self.frame_input.draw_items.len(), None);
-                for (item, material) in app.persona_sandbox.draw_textured_items(node, app.active_scene_index, crate::worldcraft::persona_sandbox::active_scene_file(app), transform) {
+                self.frame_input
+                    .imported_pbr_textures
+                    .resize(self.frame_input.draw_items.len(), None);
+                for (item, material) in app.persona_sandbox.draw_textured_items(
+                    node,
+                    app.active_scene_index,
+                    crate::worldcraft::persona_sandbox::active_scene_file(app),
+                    transform,
+                ) {
                     self.frame_input.draw_items.push(item);
                     self.frame_input.imported_pbr_textures.push(material);
                 }
-                if let Some(groom) = app.persona_sandbox.clip_preview_frame(node, app.active_scene_index)
+                if let Some(groom) = app
+                    .persona_sandbox
+                    .clip_preview_frame(node, app.active_scene_index)
                     .and_then(|frame| frame.groom.as_ref())
                 {
                     self.frame_input.authored_grooms.push(groom.clone());
@@ -381,13 +397,22 @@ impl Viewport3dResidentState {
             if app.worldcraft.character_studio_lighting {
                 self.frame_input.lights.extend([
                     ClusteredLight3D::directional(
-                        CHARACTER_STUDIO_KEY, CHARACTER_STUDIO_KEY_COLOR, CHARACTER_STUDIO_KEY_ENERGY, false,
+                        CHARACTER_STUDIO_KEY,
+                        CHARACTER_STUDIO_KEY_COLOR,
+                        CHARACTER_STUDIO_KEY_ENERGY,
+                        false,
                     ),
                     ClusteredLight3D::directional(
-                        [0.85, -0.33, -0.46], [0.84, 0.92, 1.0], 0.72, false,
+                        [0.85, -0.33, -0.46],
+                        [0.84, 0.92, 1.0],
+                        0.72,
+                        false,
                     ),
                     ClusteredLight3D::directional(
-                        [-0.15, -0.76, 0.63], [0.91, 0.95, 1.0], 0.82, false,
+                        [-0.15, -0.76, 0.63],
+                        [0.91, 0.95, 1.0],
+                        0.82,
+                        false,
                     ),
                 ]);
             } else {
@@ -469,11 +494,27 @@ impl Viewport3dResidentState {
                 height: h,
                 camera: &cam,
                 meshes: &fallback_meshes,
-                sun_dir: Vec3::from_array(if studio { CHARACTER_STUDIO_KEY } else { [-0.5, -1.0, -0.5] })
-                    .normalize_or_zero(),
-                sun_color: if studio { CHARACTER_STUDIO_KEY_COLOR } else { [1.0, 0.95, 0.85] },
-                sun_intensity: if studio { CHARACTER_STUDIO_KEY_ENERGY } else { 3.5 },
-                sky_color: if studio { [0.018, 0.025, 0.04] } else { [0.05, 0.06, 0.08] },
+                sun_dir: Vec3::from_array(if studio {
+                    CHARACTER_STUDIO_KEY
+                } else {
+                    [-0.5, -1.0, -0.5]
+                })
+                .normalize_or_zero(),
+                sun_color: if studio {
+                    CHARACTER_STUDIO_KEY_COLOR
+                } else {
+                    [1.0, 0.95, 0.85]
+                },
+                sun_intensity: if studio {
+                    CHARACTER_STUDIO_KEY_ENERGY
+                } else {
+                    3.5
+                },
+                sky_color: if studio {
+                    [0.018, 0.025, 0.04]
+                } else {
+                    [0.05, 0.06, 0.08]
+                },
                 voxel_gi: None,
                 radiance_cascade: None,
                 selected_mesh_index: None,
@@ -517,8 +558,7 @@ impl Viewport3dResidentState {
             return false;
         }
 
-        let digest =
-            crate::tessera_view::scene_digest(&self.frame_input.draw_items, width, height);
+        let digest = crate::tessera_view::scene_digest(&self.frame_input.draw_items, width, height);
         let rebuild = self.tessera_view.as_ref().map_or(true, |view| {
             view.width != width || view.height != height || view.scene_digest != digest
         });
@@ -680,7 +720,8 @@ pub fn configure_flora_workspace_preview(ctx: &egui::Context, app: &ForeplayEdit
 fn collect_fallback_meshes(
     app: &ForeplayEditorApp,
 ) -> Vec<foreplay_render::pbr_gi::RenderTriangleMesh> {
-    let mut meshes: Vec<_> = app.session
+    let mut meshes: Vec<_> = app
+        .session
         .tree
         .active_scene
         .nodes
@@ -726,20 +767,33 @@ fn collect_fallback_meshes(
             node_model_rotation(node),
             get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO),
         );
-        meshes.extend(app.persona_sandbox.draw_items(node, app.active_scene_index, crate::worldcraft::persona_sandbox::active_scene_file(app), transform).into_iter().map(|item| {
-            let color_sum = item.vertices.iter().fold(Vec3::ZERO, |sum, vertex| {
-                let [r, g, b, _] = vertex.color;
-                sum + Vec3::new(r, g, b)
-            });
-            let color = color_sum / item.vertices.len().max(1) as f32;
-            foreplay_render::pbr_gi::RenderTriangleMesh::new(
-                item.vertices.iter().map(|v| v.position).collect(),
-                item.vertices.iter().map(|v| v.normal).collect(),
-                item.indices,
-                foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(color.to_array(), item.roughness),
-                item.model_matrix,
-            )
-        }));
+        meshes.extend(
+            app.persona_sandbox
+                .draw_items(
+                    node,
+                    app.active_scene_index,
+                    crate::worldcraft::persona_sandbox::active_scene_file(app),
+                    transform,
+                )
+                .into_iter()
+                .map(|item| {
+                    let color_sum = item.vertices.iter().fold(Vec3::ZERO, |sum, vertex| {
+                        let [r, g, b, _] = vertex.color;
+                        sum + Vec3::new(r, g, b)
+                    });
+                    let color = color_sum / item.vertices.len().max(1) as f32;
+                    foreplay_render::pbr_gi::RenderTriangleMesh::new(
+                        item.vertices.iter().map(|v| v.position).collect(),
+                        item.vertices.iter().map(|v| v.normal).collect(),
+                        item.indices,
+                        foreplay_render::pbr_gi::PbrMaterialDesc::dielectric(
+                            color.to_array(),
+                            item.roughness,
+                        ),
+                        item.model_matrix,
+                    )
+                }),
+        );
     }
     meshes
 }
@@ -933,12 +987,18 @@ pub(crate) fn view_options(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.separator();
     rays_house_controls(app, ui);
     ui.separator();
-    ui.checkbox(&mut app.worldcraft.lenses.foliage_lods, "Foliage LODs (LOD0/1/2/3DGS)");
+    ui.checkbox(
+        &mut app.worldcraft.lenses.foliage_lods,
+        "Foliage LODs (LOD0/1/2/3DGS)",
+    );
     ui.checkbox(&mut app.worldcraft.lenses.wind_vectors, "LBM Wind Vectors");
     ui.checkbox(&mut app.worldcraft.lenses.overdraw, "Software-OMM Overdraw");
     ui.separator();
     ui.checkbox(&mut app.worldcraft.viewport_stats, "Viewport statistics");
-    ui.checkbox(&mut app.worldcraft.character_studio_lighting, "Character studio lighting");
+    ui.checkbox(
+        &mut app.worldcraft.character_studio_lighting,
+        "Character studio lighting",
+    );
     ui.checkbox(&mut app.worldcraft.origin_axes, "World origin axes");
     ui.checkbox(&mut app.worldcraft.orientation_axes, "Orientation gizmo");
     ui.checkbox(&mut app.worldcraft.all_object_labels, "All object names");
@@ -950,7 +1010,10 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let worldcraft = app.worldcraft.shell == crate::worldcraft::WorkspaceShell::Worldcraft;
     if !worldcraft {
         studio_toolbar(app, ui);
-        if ui.selectable_label(app.road_tool.is_open(), "Draw road").clicked() {
+        if ui
+            .selectable_label(app.road_tool.is_open(), "Draw road")
+            .clicked()
+        {
             crate::worldcraft::road_tool::begin(app);
         }
         crate::worldcraft::road_tool::controls(app, ui);
@@ -1058,11 +1121,19 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             .hover_pos()
             .is_some_and(|p| orientation_rect(gizmo_bounds).contains(p));
     let road_active = app.road_tool.is_open();
-    let road_clicked =
-        crate::worldcraft::road_tool::show_canvas(app, ui, &painter, &response, rect, canvas, over_axes);
-    let brush_blocked = over_axes || app.active_modal.is_some() || egui::Popup::is_any_open(ui.ctx());
+    let road_clicked = crate::worldcraft::road_tool::show_canvas(
+        app, ui, &painter, &response, rect, canvas, over_axes,
+    );
+    let brush_blocked =
+        over_axes || app.active_modal.is_some() || egui::Popup::is_any_open(ui.ctx());
     let brush_active = super::terrain_brush::show_viewport(
-        app, ui, &painter, &response, rect, canvas, brush_blocked,
+        app,
+        ui,
+        &painter,
+        &response,
+        rect,
+        canvas,
+        brush_blocked,
     );
     let clicked = response.clicked_by(PointerButton::Primary);
     let hovered = if worldcraft
@@ -1070,20 +1141,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         && app.active_modal.is_none()
         && !egui::Popup::is_any_open(ui.ctx())
     {
-        response
-            .hover_pos()
-            .and_then(|mouse| {
-                pick_scene_node(
-                    app,
-                    rect,
-                    mouse,
-                    clicked
-                        && matches!(
-                            app.view_mode_3d,
-                            ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
-                        ),
-                )
-            })
+        response.hover_pos().and_then(|mouse| {
+            pick_scene_node(
+                app,
+                rect,
+                mouse,
+                clicked
+                    && matches!(
+                        app.view_mode_3d,
+                        ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+                    ),
+            )
+        })
     } else {
         None
     };
@@ -1141,15 +1210,25 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
             || (selected && app.worldcraft.quad_viewport)
             || (!selected && (app.worldcraft.all_object_labels || hovered == Some(id))))
         .then_some(node.name.as_str());
-        if matches!(app.view_mode_3d, ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf)
-            && (!selected || app.play_in_editor_running
-                || crate::worldcraft::persona_sandbox::is_person(node))
+        if matches!(
+            app.view_mode_3d,
+            ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+        ) && (!selected
+            || app.play_in_editor_running
+            || crate::worldcraft::persona_sandbox::is_person(node))
         {
             if let Some(name) = name
-                && let Some(label) = app.camera_3d.project(pos + Vec3::Y * (scale.y * 0.56), rect)
+                && let Some(label) = app
+                    .camera_3d
+                    .project(pos + Vec3::Y * (scale.y * 0.56), rect)
             {
-                painter.text(label, Align2::CENTER_BOTTOM, name,
-                    FontId::proportional(12.0), Color32::WHITE);
+                painter.text(
+                    label,
+                    Align2::CENTER_BOTTOM,
+                    name,
+                    FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
             }
             continue;
         }
@@ -1167,7 +1246,12 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     }
 
     if app.view_mode_3d == ViewMode3D::FoliageLods || app.worldcraft.lenses.foliage_lods {
-        draw_foliage_lod_lens(&painter, &app.camera_3d, rect, &app.session.tree.active_scene);
+        draw_foliage_lod_lens(
+            &painter,
+            &app.camera_3d,
+            rect,
+            &app.session.tree.active_scene,
+        );
     }
     if app.view_mode_3d == ViewMode3D::WindVectors || app.worldcraft.lenses.wind_vectors {
         draw_wind_curl_lens(
@@ -1179,10 +1263,16 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         );
     }
     if app.view_mode_3d == ViewMode3D::Overdraw || app.worldcraft.lenses.overdraw {
-        draw_omm_overdraw_lens(&painter, &app.camera_3d, rect, &app.session.tree.active_scene);
+        draw_omm_overdraw_lens(
+            &painter,
+            &app.camera_3d,
+            rect,
+            &app.session.tree.active_scene,
+        );
     }
 
-    let gizmo_drag_consumed = road_active || brush_active
+    let gizmo_drag_consumed = road_active
+        || brush_active
         || crate::godot_gizmos::draw_viewport_3d_overlays(app, &painter, rect, &response);
 
     if !gizmo_drag_consumed
@@ -1218,7 +1308,12 @@ fn visible_3d(node: &foreplay_ir::IrNode) -> bool {
 
 /// Use the displayed Persona geometry for a deliberate click. Hover and other
 /// scene nodes use the inexpensive proxy boxes.
-fn pick_scene_node(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2, select: bool) -> Option<NodeId> {
+fn pick_scene_node(
+    app: &ForeplayEditorApp,
+    rect: Rect,
+    mouse: Pos2,
+    select: bool,
+) -> Option<NodeId> {
     let cam = app.camera_3d;
     let xy = (mouse - rect.center()) * (2.0 * (cam.fov_y * 0.5).tan() / rect.height().max(1.0));
     let direction = cam.forward() + cam.right() * xy.x - cam.up() * xy.y;
@@ -1239,17 +1334,26 @@ fn pick_scene_node(app: &ForeplayEditorApp, rect: Rect, mouse: Pos2, select: boo
             let scale = get_vec3_prop(node, "scale").unwrap_or(Vec3::ONE);
             let near = if select && crate::worldcraft::persona_sandbox::is_person(node) {
                 let transform = bevy_math::Mat4::from_scale_rotation_translation(
-                    scale, node_model_rotation(node), position,
+                    scale,
+                    node_model_rotation(node),
+                    position,
                 );
                 let items = app.persona_sandbox.draw_textured_items(
-                    node, app.active_scene_index,
+                    node,
+                    app.active_scene_index,
                     crate::worldcraft::persona_sandbox::active_scene_file(app),
                     transform,
                 );
-                items.iter().filter_map(|(item, _)| pick_persona_mesh(item, eye, direction))
+                items
+                    .iter()
+                    .filter_map(|(item, _)| pick_persona_mesh(item, eye, direction))
                     .min_by(f32::total_cmp)?
             } else {
-                pick_proxy_box(eye - position, direction, (scale * 0.5).max(Vec3::splat(0.1)))?
+                pick_proxy_box(
+                    eye - position,
+                    direction,
+                    (scale * 0.5).max(Vec3::splat(0.1)),
+                )?
             };
             Some((near, id))
         })
@@ -1296,11 +1400,23 @@ fn pick_persona_mesh(
         origin: inverse.transform_point3(eye),
         direction: inverse.transform_vector3(direction),
     };
-    item.indices.chunks_exact(3).filter_map(|indices| {
-        let vertex = |index| item.vertices.get(index as usize).map(|v| Vec3::from_array(v.position));
-        let hit = ray_triangle_intersect(ray, vertex(indices[0])?, vertex(indices[1])?, vertex(indices[2])?)?;
-        (hit >= 0.15).then_some(hit)
-    }).min_by(f32::total_cmp)
+    item.indices
+        .chunks_exact(3)
+        .filter_map(|indices| {
+            let vertex = |index| {
+                item.vertices
+                    .get(index as usize)
+                    .map(|v| Vec3::from_array(v.position))
+            };
+            let hit = ray_triangle_intersect(
+                ray,
+                vertex(indices[0])?,
+                vertex(indices[1])?,
+                vertex(indices[2])?,
+            )?;
+            (hit >= 0.15).then_some(hit)
+        })
+        .min_by(f32::total_cmp)
 }
 
 fn draw_ground_grid(painter: &egui::Painter, camera: &crate::camera::Camera3D, rect: Rect) {
@@ -1880,7 +1996,10 @@ fn draw_rays_house_status_bar(painter: &egui::Painter, rect: Rect, app: &Forepla
     let bar_h = 22.0;
     let bar_rect = Rect::from_min_max(
         Pos2::new(rect.min.x + 8.0, (rect.max.y - bar_h - 8.0).max(rect.min.y)),
-        Pos2::new((rect.max.x - 8.0).max(rect.min.x + 120.0), (rect.max.y - 8.0).max(rect.min.y + bar_h)),
+        Pos2::new(
+            (rect.max.x - 8.0).max(rect.min.x + 120.0),
+            (rect.max.y - 8.0).max(rect.min.y + bar_h),
+        ),
     );
     painter.rect_filled(
         bar_rect,
@@ -1961,7 +2080,11 @@ pub fn resolve_node_tri_mesh(
             || node.properties.contains_key("polyamour_ops")
             || node.properties.contains_key("polyamour_polyops_v2"))
     {
-        return Some(crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(app).mesh.triangulate());
+        return Some(
+            crate::tabs::polyamour_model::evaluate_active_polyamour_mesh(app)
+                .mesh
+                .triangulate(),
+        );
     }
 
     if let Some(IrValue::String(json)) = node.properties.get("polyamour_sculpt_mesh_json")
@@ -2099,7 +2222,13 @@ pub fn resolve_node_tri_mesh(
             normals.push(Vec3::new(n[0], n[1], n[2]));
             uvs.push(*uv);
         }
-        indices.extend(arbor_out.canopy_mesh.indices.iter().map(|i| i + canopy_offset));
+        indices.extend(
+            arbor_out
+                .canopy_mesh
+                .indices
+                .iter()
+                .map(|i| i + canopy_offset),
+        );
         if !positions.is_empty() && !indices.is_empty() {
             return Some(foreplay_polyamour::TriangulatedMesh {
                 positions,
@@ -2149,14 +2278,13 @@ pub fn resolve_node_hardware_draw_item(
     } else {
         ([0.37, 0.51, 1.0, 1.0], 0.35)
     };
-    let model_matrix = bevy_math::Mat4::from_scale_rotation_translation(
-        scale,
-        node_model_rotation(node),
-        pos,
-    );
+    let model_matrix =
+        bevy_math::Mat4::from_scale_rotation_translation(scale, node_model_rotation(node), pos);
     if let Some(recipe) = app.world_forge_state.hornbeam.preview_recipe(node)
         && let Some(draw_item) = super::hornbeam::draw_item(
-            &recipe, model_matrix, app.world_forge_state.hornbeam.preview_patch(node).as_ref(),
+            &recipe,
+            model_matrix,
+            app.world_forge_state.hornbeam.preview_patch(node).as_ref(),
         )
     {
         return draw_item;
@@ -2164,21 +2292,30 @@ pub fn resolve_node_hardware_draw_item(
     if let Ok(binding) = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
         && let Ok(mesh) = app.rock_authoring.committed_mesh(&binding.recipe)
     {
-        let material = foreplay_render::rays_house::causal_matsynth::rock_material::RockMaterial::from_recipe(&binding.recipe);
+        let material =
+            foreplay_render::rays_house::causal_matsynth::rock_material::RockMaterial::from_recipe(
+                &binding.recipe,
+            );
         let tri = &mesh.triangles;
         let mut roughness_sum = 0.0;
-        let vertices = tri.positions.iter().enumerate().map(|(index, &position)| {
-            let sample = super::rock_forge::sample_material(&material, position, mesh.masks[index]);
-            roughness_sum += sample.roughness;
-            let [r, g, b] = sample.albedo;
-            foreplay_render::HardwareVertex3D {
-                position: position.to_array(),
-                normal: tri.normals[index].to_array(),
-                uv: tri.uvs[index],
-                color: [r, g, b, 1.0],
-                ..Default::default()
-            }
-        }).collect::<Vec<_>>();
+        let vertices = tri
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(index, &position)| {
+                let sample =
+                    super::rock_forge::sample_material(&material, position, mesh.masks[index]);
+                roughness_sum += sample.roughness;
+                let [r, g, b] = sample.albedo;
+                foreplay_render::HardwareVertex3D {
+                    position: position.to_array(),
+                    normal: tri.normals[index].to_array(),
+                    uv: tri.uvs[index],
+                    color: [r, g, b, 1.0],
+                    ..Default::default()
+                }
+            })
+            .collect::<Vec<_>>();
         let mut indices = tri.indices.clone();
         if scale.x.signum() * scale.y.signum() * scale.z.signum() < 0.0 {
             for triangle in indices.chunks_exact_mut(3) {
@@ -2235,9 +2372,13 @@ pub fn resolve_node_hardware_draw_item(
     foreplay_render::HardwareDrawItem3D::new_cube(1.0, model_matrix, color, roughness, 0.0)
 }
 
-fn rock_material_profile(node: &foreplay_ir::IrNode) -> Option<foreplay_ir::rock_finish::RockMaterialProfile> {
+fn rock_material_profile(
+    node: &foreplay_ir::IrNode,
+) -> Option<foreplay_ir::rock_finish::RockMaterialProfile> {
     let binding = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node).ok()?;
-    Some(foreplay_ir::rock_finish::RockMaterialProfile::from_recipe(&binding.recipe))
+    Some(foreplay_ir::rock_finish::RockMaterialProfile::from_recipe(
+        &binding.recipe,
+    ))
 }
 
 pub(super) fn node_model_rotation(node: &foreplay_ir::IrNode) -> bevy_math::Quat {
@@ -2274,11 +2415,19 @@ fn selected_flora_tree(app: &ForeplayEditorApp) -> bool {
         .is_some_and(|node| node.class_name == foreplay_ir::flora_recipe::FLORA_TREE_CLASS)
 }
 
-pub(crate) fn pbr_viewport_size(app: &ForeplayEditorApp, rect: Rect, pixels_per_point: f32) -> (u32, u32) {
-    let selected_person = app.selected_node
+pub(crate) fn pbr_viewport_size(
+    app: &ForeplayEditorApp,
+    rect: Rect,
+    pixels_per_point: f32,
+) -> (u32, u32) {
+    let selected_person = app
+        .selected_node
         .and_then(|id| app.session.tree.active_scene.nodes.get(&id))
         .is_some_and(crate::worldcraft::persona_sandbox::is_person);
-    let hardware = app.render_device.as_ref().is_some_and(|device| device.is_hardware_accelerated());
+    let hardware = app
+        .render_device
+        .as_ref()
+        .is_some_and(|device| device.is_hardware_accelerated());
     let (max_width, max_height, pixel_scale) = if selected_person && hardware {
         (1120.0, 720.0, pixels_per_point)
     } else if selected_flora_tree(app) {
@@ -2458,7 +2607,10 @@ fn is_botanical_node(node: &foreplay_ir::IrNode) -> bool {
         || node.class_name.contains("Botanical")
         || node.class_name.contains("Arbor")
         || node.groups.iter().any(|g| {
-            g.contains("botanical") || g.contains("foliage") || g.contains("arbor") || g.contains("forest")
+            g.contains("botanical")
+                || g.contains("foliage")
+                || g.contains("arbor")
+                || g.contains("forest")
         })
 }
 
@@ -2545,7 +2697,11 @@ fn draw_wind_curl_lens(
             let p = get_vec3_prop(node, "position").unwrap_or(Vec3::ZERO) + Vec3::Y * 2.0;
             let tip = p + Vec3::from_array(*w) * 0.5;
             if let (Some(a), Some(b)) = (camera.project(p, rect), camera.project(tip, rect)) {
-                painter.arrow(a, b - a, Stroke::new(2.0, Color32::from_rgb(0xfb, 0xbf, 0x24)));
+                painter.arrow(
+                    a,
+                    b - a,
+                    Stroke::new(2.0, Color32::from_rgb(0xfb, 0xbf, 0x24)),
+                );
             }
         }
     }
@@ -2613,16 +2769,28 @@ mod tests {
 
     #[test]
     fn a_personas_proxy_box_cannot_steal_a_click_from_a_visible_person() {
-        use std::{borrow::Cow, time::{SystemTime, UNIX_EPOCH}};
+        use std::{
+            borrow::Cow,
+            time::{SystemTime, UNIX_EPOCH},
+        };
 
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!("foreplay-pick-person-{stamp}.glb"));
         let json = br#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"buffers":[{"byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.15,-0.4,0],"max":[0.15,0.4,0]}]}"#;
         let vertices = [-0.15_f32, -0.4, 0.0, 0.15, -0.4, 0.0, 0.0, 0.4, 0.0];
         let glb = gltf::binary::Glb {
-            header: gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 },
+            header: gltf::binary::Header {
+                magic: *b"glTF",
+                version: 2,
+                length: 0,
+            },
             json: Cow::Borrowed(json),
-            bin: Some(Cow::Owned(vertices.into_iter().flat_map(f32::to_le_bytes).collect())),
+            bin: Some(Cow::Owned(
+                vertices.into_iter().flat_map(f32::to_le_bytes).collect(),
+            )),
         };
         std::fs::write(&path, glb.to_vec().unwrap()).unwrap();
 
@@ -2630,7 +2798,10 @@ mod tests {
         let near = crate::worldcraft::persona_sandbox::add_person(&mut app, &path).unwrap();
         let far = crate::worldcraft::persona_sandbox::add_person(&mut app, &path).unwrap();
         for (id, position) in [(near, [0.0, 0.89, 0.7]), (far, [0.52, 0.89, 0.0])] {
-            let old_value = app.session.tree.active_scene.nodes[&id].properties.get("position").cloned();
+            let old_value = app.session.tree.active_scene.nodes[&id]
+                .properties
+                .get("position")
+                .cloned();
             app.execute_command(EditorCommand::SetProperty {
                 node_id: id,
                 key: "position".into(),
@@ -2646,8 +2817,14 @@ mod tests {
             ..crate::camera::Camera3D::default()
         };
         let canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 480.0));
-        let near_screen = app.camera_3d.project(Vec3::new(0.0, 0.89, 0.7), canvas).unwrap();
-        let far_screen = app.camera_3d.project(Vec3::new(0.52, 0.89, 0.0), canvas).unwrap();
+        let near_screen = app
+            .camera_3d
+            .project(Vec3::new(0.0, 0.89, 0.7), canvas)
+            .unwrap();
+        let far_screen = app
+            .camera_3d
+            .project(Vec3::new(0.52, 0.89, 0.0), canvas)
+            .unwrap();
         assert_eq!(pick_scene_node(&app, canvas, far_screen, false), Some(near));
         assert_eq!(pick_scene_node(&app, canvas, far_screen, true), Some(far));
         assert_eq!(pick_scene_node(&app, canvas, near_screen, true), Some(near));
@@ -2801,11 +2978,8 @@ mod tests {
         app.populate_starter_scene();
         app.view_mode_3d = ViewMode3D::LitPbrAgx;
 
-        let cam = foreplay_render::PerspectiveCamera3D::new(
-            Vec3::new(0.0, 4.0, 8.0),
-            60.0,
-            16.0 / 10.0,
-        );
+        let cam =
+            foreplay_render::PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 8.0), 60.0, 16.0 / 10.0);
         let mut state = Viewport3dResidentState::new(app.render_device.as_ref());
 
         for tier in RaysHouseTier::ALL {
@@ -2832,8 +3006,7 @@ mod tests {
         }
         let alloc_steady = state.renderer.gpu_alloc_metrics();
         assert_eq!(
-            alloc_steady.buffers_created,
-            alloc_after_warmup.buffers_created,
+            alloc_steady.buffers_created, alloc_after_warmup.buffers_created,
             "steady-state camera orbit must not allocate GPU buffers"
         );
 
@@ -2853,9 +3026,7 @@ mod tests {
             .as_ref()
             .is_some_and(|d| d.is_hardware_accelerated())
         {
-            eprintln!(
-                "skipping: no hardware wgpu adapter for the Tessera VisBuf view-mode test"
-            );
+            eprintln!("skipping: no hardware wgpu adapter for the Tessera VisBuf view-mode test");
             return;
         }
         app.set_workspace(crate::EditorWorkspace::Workspace3D);
@@ -2899,15 +3070,17 @@ mod tests {
         // One egui Context for all frames: the resident viewport state and the persistent
         // HardwareCompressedVisBufRenderer must survive across frames.
         let ctx = egui::Context::default();
-        let rect =
-            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
         for step in 0..4u32 {
             let input = egui::RawInput {
                 screen_rect: Some(rect),
                 time: Some(f64::from(step) / 60.0),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| app.render_ui(ui));
+            let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+            // No egui_wgpu renderer here: acknowledge the texture deltas explicitly (same as
+            // `run_headless_frame`), otherwise epaint asserts on an unapplied delta.
+            output.textures_delta.clear();
         }
 
         let (builds, view_facts, error) =
@@ -2934,17 +3107,34 @@ mod tests {
         );
         let (frames, presentation, width, height, len, dispatch, counts) =
             view_facts.expect("the editor viewport must render a Tessera VisBuf frame");
-        assert!(frames >= 4, "expected a frame per editor frame, got {frames}");
+        assert!(
+            frames >= 4,
+            "expected a frame per editor frame, got {frames}"
+        );
         assert_eq!(presentation, frames);
         assert_eq!(len, (width * height * 4) as usize);
-        assert_eq!(width % 64, 0, "visbuf output width must stay 64-pixel aligned");
-        assert!(counts.triangles > 100, "sphere scene triangles: {}", counts.triangles);
+        assert_eq!(
+            width % 64,
+            0,
+            "visbuf output width must stay 64-pixel aligned"
+        );
+        assert!(
+            counts.triangles > 100,
+            "sphere scene triangles: {}",
+            counts.triangles
+        );
         assert_eq!(dispatch.raster_workgroups[0], counts.clusters as u32);
-        assert_eq!((dispatch.composite_vertices, dispatch.composite_instances), (3, 1));
+        assert_eq!(
+            (dispatch.composite_vertices, dispatch.composite_instances),
+            (3, 1)
+        );
         let has_tex = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
             state.tessera_view_tex.is_some()
         });
-        assert!(has_tex, "the view-mode frame must be uploaded to an egui texture");
+        assert!(
+            has_tex,
+            "the view-mode frame must be uploaded to an egui texture"
+        );
 
         // The very same CPU scene drives the legacy UnifiedSceneRenderer at the same camera
         // and size (coverage sanity only; full receipt lives in the capture example).

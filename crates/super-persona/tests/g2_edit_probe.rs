@@ -165,7 +165,9 @@ fn two_opens_both_apply_before_save_but_only_one_can_persist() {
 
     // Both in-memory optimistic checks were made against the same unchanged
     // file. The save CAS is the final guard: only one write may win.
-    first.apply(0, title("First writer"), "first", None).unwrap();
+    first
+        .apply(0, title("First writer"), "first", None)
+        .unwrap();
     second
         .apply(0, title("Second writer"), "second", None)
         .unwrap();
@@ -197,7 +199,9 @@ fn concurrent_saves_from_the_same_base_have_exactly_one_winner() {
     let (dir, path) = saved_new_project("concurrent-save");
     let mut first = SuperPersonaProgram::open(&path).unwrap();
     let mut second = SuperPersonaProgram::open(&path).unwrap();
-    first.apply(0, title("First writer"), "first", None).unwrap();
+    first
+        .apply(0, title("First writer"), "first", None)
+        .unwrap();
     second
         .apply(0, title("Second writer"), "second", None)
         .unwrap();
@@ -266,7 +270,9 @@ fn rights_gate_maps_policy_denial_to_typed_rights_violation() {
         "MPL-2.0",
         RedistributionClass::Redistributable,
     ));
-    let cleared = program.gate_redistributable_export(&policy, &allowed).unwrap();
+    let cleared = program
+        .gate_redistributable_export(&policy, &allowed)
+        .unwrap();
     assert_eq!(cleared.asset_ids, vec!["textures/skin.png"]);
 
     let mut unknown = RightsLedger::new();
@@ -278,7 +284,10 @@ fn rights_gate_maps_policy_denial_to_typed_rights_violation() {
     let error = program
         .gate_redistributable_export(&policy, &unknown)
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::RightsViolation(_)),
+        "{error:?}"
+    );
     assert!(error.to_string().contains("unknown licence"));
 
     let mut local_only = RightsLedger::new();
@@ -290,7 +299,10 @@ fn rights_gate_maps_policy_denial_to_typed_rights_violation() {
     let error = program
         .gate_redistributable_export(&policy, &local_only)
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::RightsViolation(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::RightsViolation(_)),
+        "{error:?}"
+    );
     assert!(error.to_string().contains("not redistributable"));
     assert_eq!(program.revision(), 0);
 }
@@ -318,8 +330,15 @@ fn replace_look_with_unresolved_texture_ref_is_typed_and_atomic() {
             None,
         )
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::UnresolvedRefs(_)), "{error:?}");
-    assert!(error.to_string().contains("unresolved look texture override"));
+    assert!(
+        matches!(error, SuperPersonaError::UnresolvedRefs(_)),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("unresolved look texture override")
+    );
     assert_eq!(program.snapshot(), &before);
     assert_eq!(program.revision(), 0);
     assert!(program.history().is_empty());
@@ -361,7 +380,10 @@ fn identity_sculpt_topology_mismatch_is_typed() {
         &other_triangles,
     )
     .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::TopologyMismatch(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::TopologyMismatch(_)),
+        "{error:?}"
+    );
 
     let short_sculpt = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let error = SuperPersonaProgram::validate_identity_sculpt_topology(
@@ -371,7 +393,10 @@ fn identity_sculpt_topology_mismatch_is_typed() {
         &triangles,
     )
     .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::TopologyMismatch(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::TopologyMismatch(_)),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -390,9 +415,12 @@ fn look_unsupported_setting_is_typed_unsupported_capability() {
         "{error:?}"
     );
     assert!(error.to_string().contains("retained but not supported"));
-    let error = SuperPersonaProgram::check_look_setting_capability(&look, "not.a.setting")
-        .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::Validation(_)), "{error:?}");
+    let error =
+        SuperPersonaProgram::check_look_setting_capability(&look, "not.a.setting").unwrap_err();
+    assert!(
+        matches!(error, SuperPersonaError::Validation(_)),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -435,7 +463,10 @@ fn determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions() {
     let error = program
         .require_canonical_digest(&"0".repeat(64))
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::DeterminismMismatch(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::DeterminismMismatch(_)),
+        "{error:?}"
+    );
 
     let mut ledger = ProviderJobLedger::default();
     let request = ProviderRequest {
@@ -449,15 +480,19 @@ fn determinism_mismatch_and_unapproved_provider_job_are_typed_preconditions() {
         },
     };
     ledger.draft("job-1", request).unwrap();
-    let error =
-        SuperPersonaProgram::require_provider_job_approved(&ledger, "job-1").unwrap_err();
-    assert!(matches!(error, SuperPersonaError::JobNotApproved(_)), "{error:?}");
+    let error = SuperPersonaProgram::require_provider_job_approved(&ledger, "job-1").unwrap_err();
+    assert!(
+        matches!(error, SuperPersonaError::JobNotApproved(_)),
+        "{error:?}"
+    );
     let review_digest = ledger.get("job-1").unwrap().review_digest();
     ledger.approve("job-1", &review_digest).unwrap();
     SuperPersonaProgram::require_provider_job_approved(&ledger, "job-1").unwrap();
-    let error =
-        SuperPersonaProgram::require_provider_job_approved(&ledger, "missing").unwrap_err();
-    assert!(matches!(error, SuperPersonaError::Validation(_)), "{error:?}");
+    let error = SuperPersonaProgram::require_provider_job_approved(&ledger, "missing").unwrap_err();
+    assert!(
+        matches!(error, SuperPersonaError::Validation(_)),
+        "{error:?}"
+    );
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -490,7 +525,10 @@ fn identity_sculpt_command_owns_typed_topology_rejection_atomically() {
             Some("sculpt-next"),
         )
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::TopologyMismatch(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::TopologyMismatch(_)),
+        "{error:?}"
+    );
     assert_eq!(program.snapshot(), &before);
     assert_eq!(program.revision(), 0);
     assert!(program.history().is_empty());
@@ -499,19 +537,27 @@ fn identity_sculpt_command_owns_typed_topology_rejection_atomically() {
     let receipt = program
         .apply(
             0,
-            SuperPersonaCommand::SetIdentitySculpt { sculpt: good.clone() },
+            SuperPersonaCommand::SetIdentitySculpt {
+                sculpt: good.clone(),
+            },
             "g2-probe",
             Some("sculpt-next"),
         )
         .unwrap();
     assert_eq!(receipt.new_revision, 1);
-    assert_eq!(receipt.changed_components, vec!["identity_sculpt".to_string()]);
+    assert_eq!(
+        receipt.changed_components,
+        vec!["identity_sculpt".to_string()]
+    );
     assert_eq!(program.snapshot().identity_sculpt.as_ref(), Some(&good));
 
     let undo = program.undo(1).unwrap();
     assert_eq!(undo.new_revision, 2);
     assert!(program.snapshot().identity_sculpt.is_none());
-    assert_eq!(program.editable_digest().unwrap(), before.editable_digest().unwrap());
+    assert_eq!(
+        program.editable_digest().unwrap(),
+        before.editable_digest().unwrap()
+    );
 }
 
 #[test]
@@ -544,7 +590,10 @@ fn provider_job_submission_command_owns_typed_job_not_approved_atomically() {
             Some("job-next"),
         )
         .unwrap_err();
-    assert!(matches!(error, SuperPersonaError::JobNotApproved(_)), "{error:?}");
+    assert!(
+        matches!(error, SuperPersonaError::JobNotApproved(_)),
+        "{error:?}"
+    );
     assert_eq!(program.snapshot(), &before);
     assert_eq!(program.revision(), 0);
     assert!(program.history().is_empty());
@@ -564,7 +613,10 @@ fn provider_job_submission_command_owns_typed_job_not_approved_atomically() {
         )
         .unwrap();
     assert_eq!(receipt.new_revision, 1);
-    assert_eq!(receipt.changed_components, vec!["provider_job_ledger".to_string()]);
+    assert_eq!(
+        receipt.changed_components,
+        vec!["provider_job_ledger".to_string()]
+    );
     assert!(matches!(
         program
             .snapshot()
@@ -580,5 +632,8 @@ fn provider_job_submission_command_owns_typed_job_not_approved_atomically() {
     let undo = program.undo(1).unwrap();
     assert_eq!(undo.new_revision, 2);
     assert!(program.snapshot().provider_job_ledger.is_none());
-    assert_eq!(program.editable_digest().unwrap(), before.editable_digest().unwrap());
+    assert_eq!(
+        program.editable_digest().unwrap(),
+        before.editable_digest().unwrap()
+    );
 }

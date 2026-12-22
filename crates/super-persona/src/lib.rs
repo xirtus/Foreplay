@@ -31,9 +31,9 @@ pub mod mhr_static_report;
 mod program;
 pub mod program_cli;
 mod project;
-pub mod rights;
 #[cfg(all(feature = "provider-http", not(target_arch = "wasm32")))]
 pub mod provider_http;
+pub mod rights;
 pub mod wizard;
 
 pub use character::{
@@ -56,13 +56,13 @@ pub use program::{
     SuperPersonaEditableState, SuperPersonaExportReceipt, SuperPersonaIdentitySculpt,
     SuperPersonaProgram, SuperPersonaRevisionRecord,
 };
-pub use rights::{
-    RedistributionClass, RedistributableExport, RightsLedger, RightsPolicy, RightsPolicyError,
-    RightsLedgerError, RightsRecord,
-};
 pub use project::{
     MAX_DNA_STREAM_BYTES, SUPER_PERSONA_PROJECT_FILE, SUPER_PERSONA_PROJECT_SCHEMA,
     SuperPersonaCapabilities, SuperPersonaControlLayout, SuperPersonaDnaLayerSummary,
     SuperPersonaDnaLodSummary, SuperPersonaDnaRole, SuperPersonaDnaSummary, SuperPersonaError,
     SuperPersonaProject, SuperPersonaSource, default_project_title, deterministic_project_id,
+};
+pub use rights::{
+    RedistributableExport, RedistributionClass, RightsLedger, RightsLedgerError, RightsPolicy,
+    RightsPolicyError, RightsRecord,
 };

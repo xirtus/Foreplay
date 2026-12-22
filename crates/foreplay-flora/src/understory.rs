@@ -531,15 +531,17 @@ mod tests {
                 near.indices.len() > medium.indices.len()
                     && medium.indices.len() > far.indices.len()
             );
-            assert!(near
-                .indices
-                .iter()
-                .all(|i| (*i as usize) < near.vertices.len()));
-            assert!(near
-                .vertices
-                .iter()
-                .all(|v| Vec3::from(v.position).is_finite()
-                    && (Vec3::from(v.normal).length_squared() - 1.0).abs() < 1e-3));
+            assert!(
+                near.indices
+                    .iter()
+                    .all(|i| (*i as usize) < near.vertices.len())
+            );
+            assert!(
+                near.vertices
+                    .iter()
+                    .all(|v| Vec3::from(v.position).is_finite()
+                        && (Vec3::from(v.normal).length_squared() - 1.0).abs() < 1e-3)
+            );
         }
     }
 
@@ -565,11 +567,13 @@ mod tests {
             };
             assert!(center(&still).distance(center(&windy)) < 1e-6);
             assert_eq!(still.indices, windy.indices);
-            assert!(still
-                .vertices
-                .iter()
-                .zip(windy.vertices)
-                .any(|(a, b)| Vec3::from(a.position).distance(Vec3::from(b.position)) > 0.002));
+            assert!(
+                still
+                    .vertices
+                    .iter()
+                    .zip(windy.vertices)
+                    .any(|(a, b)| Vec3::from(a.position).distance(Vec3::from(b.position)) > 0.002)
+            );
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::env::Env;
 use crate::rng::Rng;
 use crate::species::{Form, LeafShape, Species};
 use crate::splat::{
-    pack_f16x2, pack_pbr_u8x4, pack_r11g11b10f, unpack_pbr_u8x4, RelightableFloraSplat48,
+    RelightableFloraSplat48, pack_f16x2, pack_pbr_u8x4, pack_r11g11b10f, unpack_pbr_u8x4,
 };
 use bevy_math::{Vec2, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -236,7 +236,8 @@ impl FloraDynamicState {
         // Sub-pixel needle jitter attenuation: fade high-frequency oscillation below 4 px.
         let t_px = ((projected_px - 0.5) / 3.5).clamp(0.0, 1.0);
         let subpx_atten = t_px * t_px * (3.0 - 2.0 * t_px);
-        let eff_flex = flex.clamp(0.0, 1.0) * stiffness_scale * snow_damp * (0.25 + 0.75 * subpx_atten);
+        let eff_flex =
+            flex.clamp(0.0, 1.0) * stiffness_scale * snow_damp * (0.25 + 0.75 * subpx_atten);
 
         let eval_at = |t: f32| -> Vec3 {
             let base = self.koopman.evaluate_displacement(
@@ -389,11 +390,7 @@ impl FloraCausalResponse {
         } else {
             0.0
         };
-        let emissive_rgb = [
-            ember_glow * 1.0,
-            ember_glow * 0.28,
-            ember_glow * 0.03,
-        ];
+        let emissive_rgb = [ember_glow * 1.0, ember_glow * 0.28, ember_glow * 0.03];
         let leaf_loss = (char_s * 0.92 + active_burn * 0.65).clamp(0.0, 1.0);
         let leaf_retention = (1.0 - leaf_loss).clamp(0.0, 1.0);
 
@@ -433,10 +430,11 @@ impl FloraCausalResponse {
 
         // PBR update: wet sheen lowers roughness, char reduces translucency
         let [rough, trans, por, ao] = unpack_pbr_u8x4(splat.pbr_u8x4);
-        let new_rough = (rough * (1.0 - 0.65 * self.wet_sheen) + 0.35 * self.char_blackening)
-            .clamp(0.05, 1.0);
-        let new_trans = (trans * (1.0 - self.chlorophyll_browning * 0.6) * (1.0 - self.char_blackening))
-            .clamp(0.0, 1.0);
+        let new_rough =
+            (rough * (1.0 - 0.65 * self.wet_sheen) + 0.35 * self.char_blackening).clamp(0.05, 1.0);
+        let new_trans =
+            (trans * (1.0 - self.chlorophyll_browning * 0.6) * (1.0 - self.char_blackening))
+                .clamp(0.0, 1.0);
         let new_por = (por.max(self.wet_sheen * 0.5)).clamp(0.0, 1.0);
         out.pbr_u8x4 = pack_pbr_u8x4(new_rough, new_trans, new_por, ao);
 
@@ -480,7 +478,10 @@ mod tests {
 
     #[test]
     fn jitter_guard_clamps_extreme_storm_needle_motion_for_taa() {
-        let env = Env { wind: 25.0, ..Default::default() }; // extreme gale
+        let env = Env {
+            wind: 25.0,
+            ..Default::default()
+        }; // extreme gale
         let dyn_state = FloraDynamicState::from_species_and_env(&species::SPRUCE, &env, 99);
         assert_ne!(dyn_state.instance_flags & GPU_INSTANCE_LEANS, 0);
 

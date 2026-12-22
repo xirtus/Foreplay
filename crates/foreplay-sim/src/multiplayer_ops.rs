@@ -153,11 +153,7 @@ impl ChatRateLimitConfig {
         let hz = f64::from(sim_hz.max(1));
         let burst = u64::from(burst_messages.max(1));
         let refill_f = ((msgs_per_sec.max(0.0) * 1000.0) / hz).round();
-        let refill_per_tick_milli = if refill_f <= 0.0 {
-            0
-        } else {
-            refill_f as u64
-        };
+        let refill_per_tick_milli = if refill_f <= 0.0 { 0 } else { refill_f as u64 };
         Self {
             capacity_milli: burst.saturating_mul(1000),
             refill_per_tick_milli,
@@ -228,7 +224,9 @@ pub enum ChatError {
         sender: StableSimId,
         until_tick: Option<u64>,
     },
-    #[error("sender {sender:?} is rate limited ({available_milli} < {required_milli} milli-tokens)")]
+    #[error(
+        "sender {sender:?} is rate limited ({available_milli} < {required_milli} milli-tokens)"
+    )]
     RateLimited {
         sender: StableSimId,
         available_milli: u64,
@@ -1184,7 +1182,9 @@ fn parse_typed_arg(
 // ============================================================================
 
 /// Interned emote definition identifier.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct EmoteId(pub u32);
 
 /// Static definition of a character emote.
@@ -1537,11 +1537,15 @@ pub fn step_emotes_system(
 pub const DEFAULT_GUILD_BANK_LOG_CAP: usize = 128;
 
 /// Interned guild identifier.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct GuildId(pub u32);
 
 /// Guild rank tier identifier (`0` = highest authority / Leader; larger numbers = lower authority).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct GuildRankId(pub u8);
 
 /// Deterministic bitflags governing guild member permissions.
@@ -1769,7 +1773,9 @@ pub enum GuildError {
     MissingPermission(StableSimId, GuildPermission),
     #[error("unknown guild rank {0:?}")]
     UnknownRank(GuildRankId),
-    #[error("actor {actor:?} (rank {actor_rank:?}) lacks authority over target {target:?} (rank {target_rank:?})")]
+    #[error(
+        "actor {actor:?} (rank {actor_rank:?}) lacks authority over target {target:?} (rank {target_rank:?})"
+    )]
     InsufficientRankAuthority {
         actor: StableSimId,
         actor_rank: GuildRankId,
@@ -1961,7 +1967,10 @@ impl GuildRegistry {
             return Err(GuildError::NotMember(actor, guild_id));
         }
         if !guild.has_permission(actor, GuildPermission::INVITE) {
-            return Err(GuildError::MissingPermission(actor, GuildPermission::INVITE));
+            return Err(GuildError::MissingPermission(
+                actor,
+                GuildPermission::INVITE,
+            ));
         }
         guild.pending_invites.insert(target, tick);
         Ok(())
@@ -2258,7 +2267,11 @@ impl GuildRegistry {
     }
 
     /// Allows a non-leader member to leave their guild voluntarily.
-    pub fn leave_guild(&mut self, guild_id: GuildId, player: StableSimId) -> Result<(), GuildError> {
+    pub fn leave_guild(
+        &mut self,
+        guild_id: GuildId,
+        player: StableSimId,
+    ) -> Result<(), GuildError> {
         let guild = self
             .guilds
             .get_mut(&guild_id)
@@ -2695,7 +2708,10 @@ impl WaveDirector {
         let mut events = Vec::new();
 
         if self.objective_hp <= 0
-            && !matches!(self.phase, WavePhase::Idle | WavePhase::Completed | WavePhase::Failed)
+            && !matches!(
+                self.phase,
+                WavePhase::Idle | WavePhase::Completed | WavePhase::Failed
+            )
         {
             self.phase = WavePhase::Failed;
             self.remaining_budget = 0;
@@ -2852,10 +2868,7 @@ impl WaveDirector {
                 .iter()
                 .copied()
                 .filter(|a| {
-                    a.is_boss
-                        && a.min_wave <= wave
-                        && a.cost_points > 0
-                        && a.cost_points <= budget
+                    a.is_boss && a.min_wave <= wave && a.cost_points > 0 && a.cost_points <= budget
                 })
                 .collect();
             if !bosses.is_empty() {
@@ -3653,10 +3666,7 @@ mod tests {
 
         // Tick 0: Started broadcast triggers nearby NPC reaction, elapsed 0 -> 1
         schedule.run(&mut world);
-        assert_eq!(
-            world.get::<EmoteState>(actor_ent).unwrap().elapsed_ticks,
-            1
-        );
+        assert_eq!(world.get::<EmoteState>(actor_ent).unwrap().elapsed_ticks, 1);
         assert_eq!(
             world
                 .get::<EmoteNpcListener>(npc_ent)
@@ -3676,7 +3686,10 @@ mod tests {
         assert_eq!(st.active_emote, None);
         assert_eq!(st.elapsed_ticks, 0);
         let q = world.resource::<EmoteEventQueue>();
-        assert_eq!(q.broadcasts.last().unwrap().kind, EmoteBroadcastKind::Completed);
+        assert_eq!(
+            q.broadcasts.last().unwrap().kind,
+            EmoteBroadcastKind::Completed
+        );
 
         // Looping emote cancels immediately when is_moving becomes true
         world.resource_mut::<SimClock>().advance();
@@ -3684,8 +3697,16 @@ mod tests {
         let mut st_copy = *world.get::<EmoteState>(actor_ent).unwrap();
         let cat_clone = world.resource::<EmoteCatalog>().clone();
         let mut q_clone = world.resource::<EmoteEventQueue>().clone();
-        trigger_emote(actor_id, dance_id, None, &mut st_copy, &cat_clone, &mut q_clone, tick)
-            .unwrap();
+        trigger_emote(
+            actor_id,
+            dance_id,
+            None,
+            &mut st_copy,
+            &cat_clone,
+            &mut q_clone,
+            tick,
+        )
+        .unwrap();
         *world.get_mut::<EmoteState>(actor_ent).unwrap() = st_copy;
         *world.resource_mut::<EmoteEventQueue>() = q_clone;
 
@@ -3718,8 +3739,12 @@ mod tests {
         let member = StableSimId(3);
         let recruit = StableSimId(4);
 
-        let gid = reg.create_guild(leader, "Iron Vanguard", "IRON", 0).unwrap();
-        let gid2 = reg.create_guild(StableSimId(99), "Shadow Pact", "SHAD", 0).unwrap();
+        let gid = reg
+            .create_guild(leader, "Iron Vanguard", "IRON", 0)
+            .unwrap();
+        let gid2 = reg
+            .create_guild(StableSimId(99), "Shadow Pact", "SHAD", 0)
+            .unwrap();
 
         for &p in &[officer, member, recruit] {
             reg.invite(gid, leader, p, 1).unwrap();
@@ -3744,7 +3769,8 @@ mod tests {
             Err(GuildError::MissingPermission(..))
         ));
         // Officer CAN kick recruit
-        reg.kick_with_authority_check(gid, officer, recruit).unwrap();
+        reg.kick_with_authority_check(gid, officer, recruit)
+            .unwrap();
         assert_eq!(reg.guild_of(recruit), None);
 
         // Shared bank atomic deposit/withdraw & permission checks
@@ -3839,7 +3865,14 @@ mod tests {
         let ev = dir.tick();
         assert!(!dir.is_shop_open());
         assert_eq!(dir.current_wave(), 1);
-        assert!(ev.iter().any(|e| matches!(e, WaveEvent::WaveStarted { wave: 1, budget: 15, is_boss_wave: false })));
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            WaveEvent::WaveStarted {
+                wave: 1,
+                budget: 15,
+                is_boss_wave: false
+            }
+        )));
         assert_eq!(dir.alive_enemies(), 1);
 
         // Concurrent alive cap = 2: next tick spawns 2nd enemy, 3rd wait blocked by cap
@@ -3858,7 +3891,11 @@ mod tests {
         // Clear remaining 2 enemies -> enters intermission before Wave 2
         dir.notify_enemy_died(1);
         let clear_ev = dir.notify_enemy_died(1);
-        assert!(clear_ev.iter().any(|e| matches!(e, WaveEvent::WaveCleared { wave: 1 })));
+        assert!(
+            clear_ev
+                .iter()
+                .any(|e| matches!(e, WaveEvent::WaveCleared { wave: 1 }))
+        );
         assert!(dir.is_shop_open());
 
         // Skip shop -> Wave 2 (boss wave) spawns boss first
@@ -3877,7 +3914,13 @@ mod tests {
         // Objective HP fail gate
         let fail_ev = dir.apply_objective_damage(100);
         assert_eq!(dir.phase(), WavePhase::Failed);
-        assert!(fail_ev.iter().any(|e| matches!(e, WaveEvent::MatchFailed { wave: 2, objective_hp: 0 })));
+        assert!(fail_ev.iter().any(|e| matches!(
+            e,
+            WaveEvent::MatchFailed {
+                wave: 2,
+                objective_hp: 0
+            }
+        )));
         assert!(dir.tick().is_empty());
 
         // ScoreTracker: assists preserve streak, death resets streak
@@ -3977,7 +4020,8 @@ mod tests {
                 is_boss: false,
             },
         ];
-        let mut wave_a = WaveDirector::new(WaveScheduleDef::default(), archetypes.clone(), 2, 100, 777);
+        let mut wave_a =
+            WaveDirector::new(WaveScheduleDef::default(), archetypes.clone(), 2, 100, 777);
         let mut wave_b = WaveDirector::new(WaveScheduleDef::default(), archetypes, 2, 100, 777);
         wave_a.start();
         wave_b.start();
@@ -3991,12 +4035,7 @@ mod tests {
         scores_a.record_kill(p1, 25);
 
         let digest_before = compute_multiplayer_ops_digest(
-            &chat_a,
-            &console_a,
-            &emotes_a,
-            &guilds_a,
-            &wave_a,
-            &scores_a,
+            &chat_a, &console_a, &emotes_a, &guilds_a, &wave_a, &scores_a,
         );
 
         let chat_b: ChatRouter =
@@ -4035,7 +4074,9 @@ mod tests {
 
         let mut server = SimWorld::new(SimConfig::default());
         {
-            let mut wf = server.world_mut().resource_mut::<CausalWorldFieldResource>();
+            let mut wf = server
+                .world_mut()
+                .resource_mut::<CausalWorldFieldResource>();
             for x in 0..8 {
                 for z in 0..8 {
                     let card = if x < 4 {
@@ -4077,8 +4118,16 @@ mod tests {
                 }
                 360 => {
                     // Causal rain + moisture injection
-                    server.world_mut().resource_mut::<CausalEnvResource>().0.precip_rate = 0.85;
-                    server.world_mut().resource_mut::<CausalEnvResource>().0.humidity = 0.92;
+                    server
+                        .world_mut()
+                        .resource_mut::<CausalEnvResource>()
+                        .0
+                        .precip_rate = 0.85;
+                    server
+                        .world_mut()
+                        .resource_mut::<CausalEnvResource>()
+                        .0
+                        .humidity = 0.92;
                     server.push_phys_talk_cmd(PhysTalkCommand::InjectMoisture {
                         center: Vec3::new(2.5, 0.5, 2.5),
                         radius_m: 2.5,
@@ -4138,7 +4187,9 @@ mod tests {
         // Verify deterministic full-world replay produces identical checkpoint digest
         let mut replay = SimWorld::new(SimConfig::default());
         {
-            let mut wf = replay.world_mut().resource_mut::<CausalWorldFieldResource>();
+            let mut wf = replay
+                .world_mut()
+                .resource_mut::<CausalWorldFieldResource>();
             for x in 0..8 {
                 for z in 0..8 {
                     let card = if x < 4 {
@@ -4165,8 +4216,16 @@ mod tests {
                     fuel_boost: 0.15,
                 }),
                 360 => {
-                    replay.world_mut().resource_mut::<CausalEnvResource>().0.precip_rate = 0.85;
-                    replay.world_mut().resource_mut::<CausalEnvResource>().0.humidity = 0.92;
+                    replay
+                        .world_mut()
+                        .resource_mut::<CausalEnvResource>()
+                        .0
+                        .precip_rate = 0.85;
+                    replay
+                        .world_mut()
+                        .resource_mut::<CausalEnvResource>()
+                        .0
+                        .humidity = 0.92;
                     replay.push_phys_talk_cmd(PhysTalkCommand::InjectMoisture {
                         center: Vec3::new(2.5, 0.5, 2.5),
                         radius_m: 2.5,

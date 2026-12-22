@@ -595,9 +595,21 @@ impl FernbankVfxPass {
             [0.0, 0.0, -1.0]
         };
         let safe_origin = [
-            if origin[0].is_finite() { origin[0] } else { 0.0 },
-            if origin[1].is_finite() { origin[1] } else { 0.0 },
-            if origin[2].is_finite() { origin[2] } else { 0.0 },
+            if origin[0].is_finite() {
+                origin[0]
+            } else {
+                0.0
+            },
+            if origin[1].is_finite() {
+                origin[1]
+            } else {
+                0.0
+            },
+            if origin[2].is_finite() {
+                origin[2]
+            } else {
+                0.0
+            },
         ];
         let safe_color = [
             if color[0].is_finite() {
@@ -712,11 +724,7 @@ impl FernbankVfxPass {
                 break;
             }
             // Shorter lifetimes correspond to compact flashes/sparks; longer ones stretch into full tracer streaks.
-            let streak_len_m = if burst.max_age_s < 0.09 {
-                0.42
-            } else {
-                1.65
-            };
+            let streak_len_m = if burst.max_age_s < 0.09 { 0.42 } else { 1.65 };
             table.entries[count] = GpuTracer {
                 origin_age: [
                     burst.origin[0],
@@ -755,7 +763,11 @@ impl FernbankVfxPass {
                 VOLUME_EXTENT_M[0],
                 VOLUME_EXTENT_M[1],
                 VOLUME_EXTENT_M[2],
-                if self.color_format.is_srgb() { 1.0 } else { 0.0 },
+                if self.color_format.is_srgb() {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&data));
@@ -795,7 +807,10 @@ mod tests {
     fn fernbank_vfx_sun_tint_shifts_warm_at_golden_hour_and_cool_at_night() {
         let golden = sun_tint_for_sky(Vec3::new(0.95, 0.12, 0.28).normalize(), 1.0);
         let night = sun_tint_for_sky(Vec3::new(0.0, -0.4, 0.9).normalize(), 0.0);
-        assert!(golden[0] > golden[2], "golden hour should be warm: {golden:?}");
+        assert!(
+            golden[0] > golden[2],
+            "golden hour should be warm: {golden:?}"
+        );
         assert!(night[2] > night[0], "night tint should be cool: {night:?}");
     }
 

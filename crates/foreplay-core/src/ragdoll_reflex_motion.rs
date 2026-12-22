@@ -178,12 +178,9 @@ fn build_humanoid16_motors(p: Humanoid16DeltaParams) -> [PgaMotor3D; HUMANOID_RI
             p.pelvis_rot.z,
         ),
     );
-    out[HumanoidBoneIdx::Spine as usize] =
-        PgaMotor3D::from_axis_angle(Vec3::X, p.spine_pitch);
-    out[HumanoidBoneIdx::Chest as usize] =
-        PgaMotor3D::from_axis_angle(Vec3::X, p.chest_pitch);
-    out[HumanoidBoneIdx::Head as usize] =
-        PgaMotor3D::from_axis_angle(Vec3::X, p.head_pitch);
+    out[HumanoidBoneIdx::Spine as usize] = PgaMotor3D::from_axis_angle(Vec3::X, p.spine_pitch);
+    out[HumanoidBoneIdx::Chest as usize] = PgaMotor3D::from_axis_angle(Vec3::X, p.chest_pitch);
+    out[HumanoidBoneIdx::Head as usize] = PgaMotor3D::from_axis_angle(Vec3::X, p.head_pitch);
     out[HumanoidBoneIdx::LeftUpperArm as usize] = PgaMotor3D::from_pos_quat(
         Vec3::ZERO,
         Quat::from_euler(
@@ -421,8 +418,7 @@ impl FullBodyPgaInertializer {
         let t_query = sanitize_dt(time_since_switch);
         let n = self.joints.len().min(target_pose.len()).min(out_pose.len());
         for i in 0..n {
-            out_pose[i] =
-                eval_joint_motor(&self.joints[i], target_pose[i], t_query, self.curve);
+            out_pose[i] = eval_joint_motor(&self.joints[i], target_pose[i], t_query, self.curve);
         }
         let m = target_pose.len().min(out_pose.len());
         for i in n..m {
@@ -677,7 +673,11 @@ impl AirborneJumpLandController {
 
     /// Computes exact ballistic time-to-impact `t = (v_y + sqrt(v_y^2 + 2*g*h)) / g` in seconds.
     #[must_use]
-    pub fn predict_time_to_impact(ground_distance_m: f32, vertical_vel_mps: f32, gravity: f32) -> f32 {
+    pub fn predict_time_to_impact(
+        ground_distance_m: f32,
+        vertical_vel_mps: f32,
+        gravity: f32,
+    ) -> f32 {
         let g = if gravity.is_finite() && gravity > 0.1 {
             gravity
         } else {
@@ -803,7 +803,8 @@ impl AirborneJumpLandController {
                 let tti = time_to_impact_s.unwrap_or(1.0);
                 let pred_impact = (vel.y * vel.y + 2.0 * g * ground_dist).sqrt();
                 out.impact_speed_m_s = pred_impact;
-                out.air_pitch_correction_rad = (-0.55 * pitch - 0.18 * pitch_vel).clamp(-0.65, 0.65);
+                out.air_pitch_correction_rad =
+                    (-0.55 * pitch - 0.18 * pitch_vel).clamp(-0.65, 0.65);
 
                 let instability = (pitch.abs() * 1.4 + pitch_vel.abs() * 0.25).clamp(0.25, 1.25);
                 let omega = 6.5 + 0.35 * vel.y.abs();
@@ -823,7 +824,8 @@ impl AirborneJumpLandController {
                     AirbornePhase::Descending => {
                         let landing_prep = ((0.38 - tti) / 0.38).clamp(0.0, 1.0);
                         out.knee_flex_rad = 0.20 + 0.28 * landing_prep;
-                        out.spine_pitch_rad = 0.18 * landing_prep + 0.30 * out.air_pitch_correction_rad;
+                        out.spine_pitch_rad =
+                            0.18 * landing_prep + 0.30 * out.air_pitch_correction_rad;
                     }
                     _ => {}
                 }
@@ -868,9 +870,17 @@ impl AirborneJumpLandController {
             spine_pitch: 0.55 * out.spine_pitch_rad,
             chest_pitch: 0.45 * out.spine_pitch_rad,
             head_pitch: -0.35 * out.spine_pitch_rad,
-            left_upper_arm_euler: Vec3::new(out.left_arm_windmill_rad, 0.0, -0.35 * out.tuck_factor),
+            left_upper_arm_euler: Vec3::new(
+                out.left_arm_windmill_rad,
+                0.0,
+                -0.35 * out.tuck_factor,
+            ),
             left_forearm_flex: -0.5 - 1.1 * out.tuck_factor,
-            right_upper_arm_euler: Vec3::new(out.right_arm_windmill_rad, 0.0, 0.35 * out.tuck_factor),
+            right_upper_arm_euler: Vec3::new(
+                out.right_arm_windmill_rad,
+                0.0,
+                0.35 * out.tuck_factor,
+            ),
             right_forearm_flex: -0.5 - 1.1 * out.tuck_factor,
             left_thigh_pitch: thigh_counter,
             left_knee_flex: out.knee_flex_rad,
@@ -910,8 +920,9 @@ impl AirborneJumpLandController {
             1.0
         };
 
-        let friction_capacity =
-            self.config.roll_impact_threshold_mps * self.config.foot_plant_friction_coeff * mu_scale;
+        let friction_capacity = self.config.roll_impact_threshold_mps
+            * self.config.foot_plant_friction_coeff
+            * mu_scale;
         let combined_load = 0.70 * horiz_speed + 0.85 * impact_v;
 
         self.impact_speed_m_s = impact_v;
@@ -1203,7 +1214,8 @@ impl VehicleImpactReflex {
             && sensor.time_to_collision_s <= self.config.anticipation_horizon_s
         {
             let horizon = self.config.anticipation_horizon_s.max(0.1);
-            let proximity = ((horizon - sensor.time_to_collision_s.max(0.0)) / horizon).clamp(0.0, 1.0);
+            let proximity =
+                ((horizon - sensor.time_to_collision_s.max(0.0)) / horizon).clamp(0.0, 1.0);
             let speed_scale = (sensor.approach_speed_mps / 10.0).clamp(0.35, 1.0);
             (proximity * speed_scale).clamp(0.0, 1.0)
         } else {
@@ -1261,19 +1273,19 @@ impl VehicleImpactReflex {
         let r_rel = Vec3::new(0.0, bumper_h - self.config.com_height_m, 0.0);
         let whip_axis_torque = r_rel.cross(impact_dir);
 
-        let low_band = ((self.config.pelvis_height_m - bumper_h) / self.config.pelvis_height_m.max(0.2))
-            .clamp(0.0, 1.0);
+        let low_band = ((self.config.pelvis_height_m - bumper_h)
+            / self.config.pelvis_height_m.max(0.2))
+        .clamp(0.0, 1.0);
         let impulse_scale = speed.clamp(0.5, 45.0) * mass_ratio;
 
-        self.leg_sweep_torque =
-            Vec3::new(0.0, -low_band, 0.0).cross(impact_dir) * (impulse_scale * self.config.leg_sweep_gain);
+        self.leg_sweep_torque = Vec3::new(0.0, -low_band, 0.0).cross(impact_dir)
+            * (impulse_scale * self.config.leg_sweep_gain);
         self.hip_whip_torque = whip_axis_torque * (impulse_scale * self.config.hip_whip_gain);
 
         // Positive torso_pitch_toward_hood_rad indicates wrapping back onto the hood/windshield.
         let sign_toward_hood = if r_rel.y < 0.0 { 1.0 } else { -0.5 };
         let speed_wrap = (speed / 12.0).clamp(0.25, 1.4);
-        self.torso_pitch_toward_hood_rad =
-            sign_toward_hood * (0.35 + 0.85 * low_band) * speed_wrap;
+        self.torso_pitch_toward_hood_rad = sign_toward_hood * (0.35 + 0.85 * low_band) * speed_wrap;
 
         self.phase = VehicleReflexPhase::BraceForImpact;
         self.phase_timer_s = 0.0;
@@ -1337,7 +1349,8 @@ impl VehicleImpactReflex {
                     self.phase = VehicleReflexPhase::HoodSlide;
                     self.phase_timer_s = 0.0;
                 } else if input.is_grounded {
-                    self.phase = VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::Settling);
+                    self.phase =
+                        VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::Settling);
                     self.phase_timer_s = 0.0;
                     self.settled_timer_s = 0.0;
                 }
@@ -1483,8 +1496,12 @@ impl VehicleImpactReflex {
                     _ => 0.25 * (1.0 - ((u - 0.72) / 0.28).clamp(0.0, 1.0)),
                 };
                 let (l_knee, r_knee) = match self.phase {
-                    VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::PushUp) => (0.45, 0.35),
-                    VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::Kneel) => (1.55, 0.85),
+                    VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::PushUp) => {
+                        (0.45, 0.35)
+                    }
+                    VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::Kneel) => {
+                        (1.55, 0.85)
+                    }
                     _ => {
                         let rise = ((u - 0.72) / 0.28).clamp(0.0, 1.0);
                         let k = (1.0 - smoothstep01(rise)) * 0.85;
@@ -1738,7 +1755,9 @@ impl CombatPartialPhysicsBlender {
     /// Effective blend weight `[0.0, 1.0]` for `group` including decaying hit compliance boost.
     #[must_use]
     pub fn effective_compliance(&self, group: LimbGroup) -> f32 {
-        let base = self.limb_compliance[group as usize].compliance.clamp(0.0, 1.0);
+        let base = self.limb_compliance[group as usize]
+            .compliance
+            .clamp(0.0, 1.0);
         let boost = self.transient_compliance_boost[group as usize].clamp(0.0, 1.0);
         (base + boost).clamp(0.0, 1.0)
     }
@@ -1771,7 +1790,10 @@ impl CombatPartialPhysicsBlender {
         // Sympathetic upper-body spill when torso/arms/head are struck.
         if matches!(
             hit.hit_limb,
-            LimbGroup::SpineChest | LimbGroup::Head | LimbGroup::LeftArm | LimbGroup::RightArmWeapon
+            LimbGroup::SpineChest
+                | LimbGroup::Head
+                | LimbGroup::LeftArm
+                | LimbGroup::RightArmWeapon
         ) {
             let spine_idx = LimbGroup::SpineChest as usize;
             let head_idx = LimbGroup::Head as usize;
@@ -1786,7 +1808,10 @@ impl CombatPartialPhysicsBlender {
                 1.0
             } else if matches!(
                 hit.hit_limb,
-                LimbGroup::SpineChest | LimbGroup::Head | LimbGroup::LeftArm | LimbGroup::RightArmWeapon
+                LimbGroup::SpineChest
+                    | LimbGroup::Head
+                    | LimbGroup::LeftArm
+                    | LimbGroup::RightArmWeapon
             ) && matches!(group, LimbGroup::SpineChest | LimbGroup::Head)
             {
                 0.55
@@ -2053,7 +2078,8 @@ impl AnticipatoryZmpStepper {
             (false, true) => capture_point_xz.distance(r_xz),
             (false, false) => capture_point_xz.distance(support_center_xz) + 0.30,
         };
-        let support_overflow_m = (dist_to_support - self.config.support_margin_m.max(0.02)).max(0.0);
+        let support_overflow_m =
+            (dist_to_support - self.config.support_margin_m.max(0.02)).max(0.0);
 
         // Update adrenaline on sudden destabilization & fatigue under sustained corrective load.
         let vel_xz_mag = Vec2::new(vel.x, vel.z).length();
@@ -2062,14 +2088,15 @@ impl AnticipatoryZmpStepper {
             let shock = ((support_overflow_m * 1.5) + (acc_xz_mag / 20.0)).clamp(0.0, 1.0);
             self.adrenaline = self.adrenaline.max(shock).clamp(0.0, 1.0);
         } else {
-            self.adrenaline = (self.adrenaline - self.config.adrenaline_decay_rate * safe_dt).max(0.0);
+            self.adrenaline =
+                (self.adrenaline - self.config.adrenaline_decay_rate * safe_dt).max(0.0);
         }
 
         let exertion = (vel_xz_mag / 4.5 + support_overflow_m * 2.0).clamp(0.0, 1.5);
         if exertion > 0.35 {
-            self.fatigue =
-                (self.fatigue + self.config.fatigue_buildup_rate * (exertion - 0.35) * safe_dt)
-                    .clamp(0.0, 1.0);
+            self.fatigue = (self.fatigue
+                + self.config.fatigue_buildup_rate * (exertion - 0.35) * safe_dt)
+                .clamp(0.0, 1.0);
         } else {
             self.fatigue = (self.fatigue - self.config.fatigue_recovery_rate * safe_dt).max(0.0);
         }
@@ -2084,16 +2111,17 @@ impl AnticipatoryZmpStepper {
                     Vec2::new(vel.x, vel.z).normalize_or_zero()
                 };
 
-                let desired_dist =
-                    (cp_dist + self.config.step_overshoot_m).min(self.config.max_stride_radius_m.max(0.25));
+                let desired_dist = (cp_dist + self.config.step_overshoot_m)
+                    .min(self.config.max_stride_radius_m.max(0.25));
                 let target_xz = support_center_xz + cp_dir * desired_dist;
 
                 let foot = match (input.left_planted, input.right_planted) {
                     (true, false) => RecoveryStepFoot::Right,
                     (false, true) => RecoveryStepFoot::Left,
                     _ => {
-                        let right2 = Vec2::new(input.character_right_dir.x, input.character_right_dir.z)
-                            .normalize_or_zero();
+                        let right2 =
+                            Vec2::new(input.character_right_dir.x, input.character_right_dir.z)
+                                .normalize_or_zero();
                         if cp_dir.dot(right2) >= 0.0 {
                             RecoveryStepFoot::Right
                         } else {
@@ -2332,9 +2360,7 @@ impl SdfAffordanceGrasper {
                 + ctx.torso_up * (0.50 * r_eff)
                 + ctx.torso_fwd * (0.58 * r_eff),
             // Forward-down car hood / waist-rail brace
-            ctx.com
-                + ctx.torso_right * (side * 0.28 * r_eff)
-                - ctx.torso_up * (0.14 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.28 * r_eff) - ctx.torso_up * (0.14 * r_eff)
                 + ctx.torso_fwd * (0.64 * r_eff),
             // Lateral wall catches (far & close)
             ctx.com
@@ -2346,9 +2372,7 @@ impl SdfAffordanceGrasper {
                 + ctx.torso_up * (0.18 * r_eff)
                 + ctx.torso_fwd * (0.10 * r_eff),
             // Lateral low rail/hood brace
-            ctx.com
-                + ctx.torso_right * (side * 0.62 * r_eff)
-                - ctx.torso_up * (0.18 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.62 * r_eff) - ctx.torso_up * (0.18 * r_eff)
                 + ctx.torso_fwd * (0.30 * r_eff),
             // Velocity-biased catches & downward hood dive brace
             ctx.com
@@ -2356,9 +2380,7 @@ impl SdfAffordanceGrasper {
                 + ctx.vel_side * (side * 0.24 * r_eff)
                 + ctx.torso_up * (0.20 * r_eff),
             ctx.com + ctx.vel_dir * (0.72 * r_eff) + ctx.vel_side * (side * 0.22 * r_eff),
-            ctx.com
-                + ctx.vel_dir * (0.62 * r_eff)
-                + ctx.vel_side * (side * 0.26 * r_eff)
+            ctx.com + ctx.vel_dir * (0.62 * r_eff) + ctx.vel_side * (side * 0.26 * r_eff)
                 - ctx.torso_up * (0.22 * r_eff),
         ];
 
@@ -2373,44 +2395,30 @@ impl SdfAffordanceGrasper {
         sdf: &dyn SdfWorldSample,
     ) -> Option<SdfGrabTarget> {
         let r_eff = ctx.r_eff;
-        let hip = ctx.com
-            + ctx.torso_right * (side * 0.12 * ctx.anat_scale)
+        let hip = ctx.com + ctx.torso_right * (side * 0.12 * ctx.anat_scale)
             - ctx.torso_up * (0.06 * ctx.anat_scale);
         let candidates = [
             // Direct ground stance plant
             ctx.com + ctx.torso_right * (side * 0.15 * r_eff) - ctx.torso_up * (0.82 * r_eff),
             // Forward stride / hood plant
-            ctx.com
-                + ctx.torso_right * (side * 0.16 * r_eff)
-                - ctx.torso_up * (0.68 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.16 * r_eff) - ctx.torso_up * (0.68 * r_eff)
                 + ctx.torso_fwd * (0.42 * r_eff),
             // Tucked forward wall / bumper / hood brace
-            ctx.com
-                + ctx.torso_right * (side * 0.18 * r_eff)
-                - ctx.torso_up * (0.36 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.18 * r_eff) - ctx.torso_up * (0.36 * r_eff)
                 + ctx.torso_fwd * (0.60 * r_eff),
             // Close wall/bumper brace
-            ctx.com
-                + ctx.torso_right * (side * 0.15 * r_eff)
-                - ctx.torso_up * (0.30 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.15 * r_eff) - ctx.torso_up * (0.30 * r_eff)
                 + ctx.torso_fwd * (0.32 * r_eff),
             // Lateral stumble / side-wall foot brace
-            ctx.com
-                + ctx.torso_right * (side * 0.52 * r_eff)
-                - ctx.torso_up * (0.55 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.52 * r_eff) - ctx.torso_up * (0.55 * r_eff)
                 + ctx.torso_fwd * (0.14 * r_eff),
             // Velocity-biased landing / hood brace
-            ctx.com
-                + ctx.vel_dir * (0.55 * r_eff)
-                + ctx.vel_side * (side * 0.16 * r_eff)
+            ctx.com + ctx.vel_dir * (0.55 * r_eff) + ctx.vel_side * (side * 0.16 * r_eff)
                 - ctx.torso_up * (0.64 * r_eff),
-            ctx.com
-                + ctx.vel_dir * (0.65 * r_eff)
-                + ctx.vel_side * (side * 0.18 * r_eff)
+            ctx.com + ctx.vel_dir * (0.65 * r_eff) + ctx.vel_side * (side * 0.18 * r_eff)
                 - ctx.torso_up * (0.28 * r_eff),
             // Backward recovery plant
-            ctx.com
-                + ctx.torso_right * (side * 0.16 * r_eff)
+            ctx.com + ctx.torso_right * (side * 0.16 * r_eff)
                 - ctx.torso_up * (0.72 * r_eff)
                 - ctx.torso_fwd * (0.38 * r_eff),
         ];
@@ -2490,8 +2498,7 @@ impl SdfAffordanceGrasper {
             let dist_ratio = (dist / ctx.max_reach).clamp(0.0, 1.0);
             let proximity = 1.0 - 0.35 * dist_ratio;
             let vel_align = ctx.vel_alpha
-                * (0.45 * dir.dot(ctx.vel_dir).max(0.0)
-                    + 0.35 * (-n).dot(ctx.vel_dir).max(0.0));
+                * (0.45 * dir.dot(ctx.vel_dir).max(0.0) + 0.35 * (-n).dot(ctx.vel_dir).max(0.0));
             let side_norm = (side_signed / ctx.max_reach).clamp(-1.0, 1.0);
             let side_score = 0.30 * side_norm.max(0.0) - 0.45 * (-side_norm).max(0.0);
 
@@ -2515,9 +2522,9 @@ impl SdfAffordanceGrasper {
                 best_score = score;
                 let approach_speed = ctx.vel.dot(dir).max(0.0);
                 let vel_urgency = (approach_speed / 5.0).clamp(0.0, 1.0);
-                let reach_weight =
-                    (0.55 * (1.0 - 0.55 * dist_ratio) + 0.45 * (0.35 + 0.65 * vel_urgency))
-                        .clamp(0.15, 1.0);
+                let reach_weight = (0.55 * (1.0 - 0.55 * dist_ratio)
+                    + 0.45 * (0.35 + 0.65 * vel_urgency))
+                    .clamp(0.15, 1.0);
                 let normal_factor = 0.45 + 0.55 * normal_quality;
                 let reach_margin = (1.0 - 0.50 * dist_ratio).clamp(0.35, 1.0);
                 let grip_strength = (normal_factor * reach_margin).clamp(0.15, 1.0);
@@ -2774,7 +2781,10 @@ mod tests {
             },
             0.10,
         );
-        assert_eq!(supine_push.body_orientation, GroundedBodyOrientation::Supine);
+        assert_eq!(
+            supine_push.body_orientation,
+            GroundedBodyOrientation::Supine
+        );
         assert_eq!(
             supine_push.phase,
             VehicleReflexPhase::AdaptiveStandUp(AdaptiveStandUpPhase::PushUp)
@@ -2832,7 +2842,10 @@ mod tests {
             InertialDecayCurve::CriticallyDampedSpringHermite { omega_scale: 4.0 },
         );
         let dt = 1.0 / 60.0;
-        let prev_prev = [PgaMotor3D::IDENTITY, PgaMotor3D::from_translation(Vec3::X * 0.2)];
+        let prev_prev = [
+            PgaMotor3D::IDENTITY,
+            PgaMotor3D::from_translation(Vec3::X * 0.2),
+        ];
         let prev = [
             PgaMotor3D::from_translation(Vec3::Z * 0.04),
             PgaMotor3D::from_translation(Vec3::X * 0.24),
@@ -2976,8 +2989,14 @@ mod tests {
     #[test]
     fn unified_anim_rig_pipeline_integrates_inertializer_and_partial_combat_blend() {
         let mut pipe = UnifiedAnimRigPipeline::new();
-        let hero = pipe.add_humanoid_actor(1, AnimLodTier::HeroLod0, Vec3::ZERO, Quat::IDENTITY, false);
-        pipe.set_actor_motion(hero, Vec3::new(0.0, 0.0, 2.5), Vec3::new(0.0, 0.0, 2.5), 0.0);
+        let hero =
+            pipe.add_humanoid_actor(1, AnimLodTier::HeroLod0, Vec3::ZERO, Quat::IDENTITY, false);
+        pipe.set_actor_motion(
+            hero,
+            Vec3::new(0.0, 0.0, 2.5),
+            Vec3::new(0.0, 0.0, 2.5),
+            0.0,
+        );
 
         let dt = 1.0 / 60.0;
         let _ = pipe.step(dt);
@@ -3113,7 +3132,9 @@ mod tests {
 
         // Tucked feet also brace onto the wall within max_reach_m.
         let lf = sol.left_foot.expect("left foot should brace against wall");
-        let rf = sol.right_foot.expect("right foot should brace against wall");
+        let rf = sol
+            .right_foot
+            .expect("right foot should brace against wall");
         assert_eq!(lf.limb, LimbGroup::LeftLeg);
         assert_eq!(rf.limb, LimbGroup::RightLeg);
         assert!(lf.contact_point.distance(com_pos) <= grasper.max_reach_m + 1e-4);
@@ -3172,7 +3193,9 @@ mod tests {
         assert!(!combined.fallback_air_brace);
         assert!(combined.left_hand.is_some_and(|h| h.contact_point.y > 0.9));
         let lf = combined.left_foot.expect("left foot should plant on floor");
-        let rf = combined.right_foot.expect("right foot should plant on floor");
+        let rf = combined
+            .right_foot
+            .expect("right foot should plant on floor");
         assert!(lf.contact_point.y.abs() < 1e-3 && rf.contact_point.y.abs() < 1e-3);
         assert!(lf.contact_point.distance(com_pos) <= grasper.max_reach_m + 1e-4);
     }
@@ -3200,7 +3223,10 @@ mod tests {
 
         for target in [lh, rh, lf, rf] {
             let (d, _) = hood.sample_sdf_and_normal(target.contact_point);
-            assert!(d.abs() < 1e-3, "projected point must lie on hood surface, d={d}");
+            assert!(
+                d.abs() < 1e-3,
+                "projected point must lie on hood surface, d={d}"
+            );
             assert!(target.surface_normal.y > 0.85);
             assert!(target.contact_point.distance(com_pos) <= grasper.max_reach_m + 1e-4);
             assert!(target.grip_strength > 0.5);
@@ -3220,8 +3246,12 @@ mod tests {
             &x_wall,
         );
         assert!(!rot_sol.fallback_air_brace);
-        let rlh = rot_sol.left_hand.expect("rotated left hand catches +X wall");
-        let rrh = rot_sol.right_hand.expect("rotated right hand catches +X wall");
+        let rlh = rot_sol
+            .left_hand
+            .expect("rotated left hand catches +X wall");
+        let rrh = rot_sol
+            .right_hand
+            .expect("rotated right hand catches +X wall");
         assert!((rlh.contact_point.x - 0.70).abs() < 1e-4);
         assert!((rrh.contact_point.x - 0.70).abs() < 1e-4);
         assert!(rlh.contact_point.z > rrh.contact_point.z);
@@ -3239,12 +3269,21 @@ mod tests {
 
         // Strict upward normal threshold rejects vertical walls while keeping upward-sloped car hoods.
         let strict_grasper = SdfAffordanceGrasper::new(1.10, 0.50, 1.05);
-        assert!(strict_grasper
-            .solve_affordance_grabs(Vec3::new(0.0, 1.0, 0.0), Vec3::ZERO, Quat::IDENTITY, &x_wall)
-            .fallback_air_brace);
-        assert!(!strict_grasper
-            .solve_affordance_grabs(com_pos, com_vel, Quat::IDENTITY, &hood)
-            .fallback_air_brace);
+        assert!(
+            strict_grasper
+                .solve_affordance_grabs(
+                    Vec3::new(0.0, 1.0, 0.0),
+                    Vec3::ZERO,
+                    Quat::IDENTITY,
+                    &x_wall
+                )
+                .fallback_air_brace
+        );
+        assert!(
+            !strict_grasper
+                .solve_affordance_grabs(com_pos, com_vel, Quat::IDENTITY, &hood)
+                .fallback_air_brace
+        );
     }
 
     #[test]

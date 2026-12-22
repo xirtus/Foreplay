@@ -18,11 +18,7 @@ use foreplay_core::causal_field::FieldChunkCoord;
 
 #[inline]
 fn sanitize_f32(val: f32, fallback: f32) -> f32 {
-    if val.is_finite() {
-        val
-    } else {
-        fallback
-    }
+    if val.is_finite() { val } else { fallback }
 }
 
 #[inline]
@@ -179,8 +175,12 @@ impl ReplicationGraphGrid2D {
     #[inline]
     fn cell_for_pos(&self, pos: [f32; 3]) -> (i32, i32) {
         let (x, y) = self.extract_2d(pos);
-        let cx = (x / self.cell_size_m).floor().clamp(-1_000_000.0, 1_000_000.0) as i32;
-        let cy = (y / self.cell_size_m).floor().clamp(-1_000_000.0, 1_000_000.0) as i32;
+        let cx = (x / self.cell_size_m)
+            .floor()
+            .clamp(-1_000_000.0, 1_000_000.0) as i32;
+        let cy = (y / self.cell_size_m)
+            .floor()
+            .clamp(-1_000_000.0, 1_000_000.0) as i32;
         (cx, cy)
     }
 
@@ -313,8 +313,7 @@ impl ReplicationGraphGrid2D {
         self.detach_from_current_bucket(actor_id, rec);
         self.client_dormancy_epochs
             .retain(|&(_, aid), _| aid != actor_id);
-        self.tear_off_delivered
-            .retain(|&(_, aid)| aid != actor_id);
+        self.tear_off_delivered.retain(|&(_, aid)| aid != actor_id);
         true
     }
 
@@ -722,7 +721,10 @@ impl GaussianVisualEnvelope {
         {
             return None;
         }
-        Some(Self { orientation, radii_m })
+        Some(Self {
+            orientation,
+            radii_m,
+        })
     }
 }
 
@@ -900,7 +902,9 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
         let oldest_retained_tick = latest_tick.saturating_sub((self.entries.len() - 1) as u64);
         let slot = (server_tick as usize) & self.mask;
 
-        let Some(predicted_entry) = self.entries[slot].as_ref().filter(|e| e.tick == server_tick)
+        let Some(predicted_entry) = self.entries[slot]
+            .as_ref()
+            .filter(|e| e.tick == server_tick)
         else {
             return ReconcileOutcome::StaleServerTick {
                 server_tick,
@@ -1000,7 +1004,10 @@ impl<S: Clone, I: Clone> NetworkPredictionBuffer<S, I> {
 
     /// Compute rendered world position (`latest_state_pos + visual_smoothing_offset`) without camera pop.
     #[must_use]
-    pub fn smoothed_render_position(&self, extract_pos: impl Fn(&S) -> [f32; 3]) -> Option<[f32; 3]> {
+    pub fn smoothed_render_position(
+        &self,
+        extract_pos: impl Fn(&S) -> [f32; 3],
+    ) -> Option<[f32; 3]> {
         let pos = sanitize_pos(extract_pos(self.latest_state()?));
         Some([
             pos[0] + self.visual_smoothing_offset[0],
@@ -1016,24 +1023,41 @@ mod tests {
 
     #[test]
     fn gaussian_presentation_envelope_preserves_exact_prediction_and_teleports() {
-        let mut buffer = NetworkPredictionBuffer::<[f32; 3], ()>::new(8, NetworkPredictionConfig::default());
+        let mut buffer =
+            NetworkPredictionBuffer::<[f32; 3], ()>::new(8, NetworkPredictionConfig::default());
         buffer.record_predicted_tick(1, [1.0, 0.0, 1.0], ());
         buffer.reconcile_with_server(1, [0.0; 3], |a, b| a == b, |_, _, _| {}, |pos| *pos);
         let mut forward = buffer.clone();
         let mut sideways = buffer.clone();
         forward.visual_smoothing_offset = [0.0, 0.0, 1.0];
         sideways.visual_smoothing_offset = [1.0, 0.0, 0.0];
-        let envelope = GaussianVisualEnvelope::new(Quat::IDENTITY, Vec3::new(0.15, 0.2, 1.0), 2.0).unwrap();
+        let envelope =
+            GaussianVisualEnvelope::new(Quat::IDENTITY, Vec3::new(0.15, 0.2, 1.0), 2.0).unwrap();
         forward.clamp_visual_smoothing_to(envelope);
         sideways.clamp_visual_smoothing_to(envelope);
-        assert_eq!(forward.smoothed_render_position(|pos| *pos), Some([0.0, 0.0, 1.0]));
-        assert_eq!(sideways.smoothed_render_position(|pos| *pos), Some([0.3, 0.0, 0.0]));
+        assert_eq!(
+            forward.smoothed_render_position(|pos| *pos),
+            Some([0.0, 0.0, 1.0])
+        );
+        assert_eq!(
+            sideways.smoothed_render_position(|pos| *pos),
+            Some([0.3, 0.0, 0.0])
+        );
         assert_eq!(forward.latest_state(), sideways.latest_state());
         assert_eq!(sideways.latest_state(), Some(&[0.0; 3]));
 
-        sideways.reconcile_with_server(1, [80.0, 0.0, 0.0], |a, b| a == b, |_, _, _| {}, |pos| *pos);
+        sideways.reconcile_with_server(
+            1,
+            [80.0, 0.0, 0.0],
+            |a, b| a == b,
+            |_, _, _| {},
+            |pos| *pos,
+        );
         sideways.clamp_visual_smoothing_to(envelope);
-        assert_eq!(sideways.smoothed_render_position(|pos| *pos), Some([80.0, 0.0, 0.0]));
+        assert_eq!(
+            sideways.smoothed_render_position(|pos| *pos),
+            Some([80.0, 0.0, 0.0])
+        );
     }
 
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1137,7 +1161,11 @@ mod tests {
         for i in 0..1_000_u64 {
             let gx = ((i % 50) as f32) * 40.0;
             let gz = ((i / 50) as f32) * 100.0;
-            graph.add_actor(1000 + i, [gx, 0.0, gz], RepActorRoutingClass::SpatialDynamic);
+            graph.add_actor(
+                1000 + i,
+                [gx, 0.0, gz],
+                RepActorRoutingClass::SpatialDynamic,
+            );
         }
 
         // Client at origin with 60 m radius should scan only nearby cells, not all 1,000 actors
@@ -1195,13 +1223,7 @@ mod tests {
             pos: [0.0; 3],
             vel: [0.0; 3],
         };
-        buf.record_predicted_tick(
-            0,
-            init_state,
-            TestPlayerInput {
-                accel: [0.0; 3],
-            },
-        );
+        buf.record_predicted_tick(0, init_state, TestPlayerInput { accel: [0.0; 3] });
 
         for _ in 1..=6 {
             buf.step_and_record(
@@ -1353,7 +1375,10 @@ mod tests {
             sim_step,
             |s| s.pos,
         );
-        assert!(matches!(outcome, ReconcileOutcome::MispredictedReplayed { .. }));
+        assert!(matches!(
+            outcome,
+            ReconcileOutcome::MispredictedReplayed { .. }
+        ));
         assert_eq!(buf.visual_smoothing_offset, [0.0; 3]);
         assert!((buf.smoothed_render_position(|s| s.pos).unwrap()[0] - 100.0).abs() < 1e-4);
     }
@@ -1427,7 +1452,11 @@ mod tests {
     fn repgraph_flush_dormancy_respects_cull_radius_and_xy_plane_mode() {
         let mut graph = ReplicationGraphGrid2D::with_plane(30.0, RepGridPlane2D::XY);
         graph.add_actor(10, [15.0, 15.0, 0.0], RepActorRoutingClass::SpatialDormant);
-        graph.add_actor(20, [200.0, 200.0, 0.0], RepActorRoutingClass::SpatialDormant);
+        graph.add_actor(
+            20,
+            [200.0, 200.0, 0.0],
+            RepActorRoutingClass::SpatialDormant,
+        );
 
         assert!(graph.flush_dormancy(10));
         assert!(graph.flush_dormancy(20));
@@ -1446,10 +1475,16 @@ mod tests {
     fn repgraph_causal_chunk_actor_roundtrip_and_dormant_flush() {
         let mut graph = ReplicationGraphGrid2D::new(32.0);
         let near = FieldChunkCoord { x: 0, y: 0, z: 0 };
-        let far = FieldChunkCoord { x: -42, y: 3, z: 19 };
+        let far = FieldChunkCoord {
+            x: -42,
+            y: 3,
+            z: 19,
+        };
 
         let near_id = graph.register_causal_chunk(near, [4.0, 2.0, 4.0]).unwrap();
-        let far_id = graph.register_causal_chunk(far, [-336.0, 12.0, 152.0]).unwrap();
+        let far_id = graph
+            .register_causal_chunk(far, [-336.0, 12.0, 152.0])
+            .unwrap();
         assert_eq!(decode_causal_chunk_actor_id(near_id), Some(near));
         assert_eq!(decode_causal_chunk_actor_id(far_id), Some(far));
         assert_eq!(decode_causal_chunk_actor_id(42), None);

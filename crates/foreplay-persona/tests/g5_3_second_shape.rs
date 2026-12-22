@@ -43,7 +43,10 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
     let baseline_body = read_positions(&base_path, 1);
     let g1_body = read_positions(&g1_path, 1);
     assert_eq!(baseline_body.len(), 32334);
-    assert_eq!(baseline_body, g1_body, "body rest differs between baseline and G1 GLBs");
+    assert_eq!(
+        baseline_body, g1_body,
+        "body rest differs between baseline and G1 GLBs"
+    );
     let baseline_top = read_positions(&base_path, 2);
     let g1_top = read_positions(&g1_path, 2);
     assert_eq!(baseline_top.len(), 5184);
@@ -58,8 +61,7 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
     let base = BodyControlBase::new(baseline_body.clone(), BodyMeasurements::default());
     let (body_eval, baseline_top_after) =
         evaluate_body_controls_with_attachment(&base, &state, &baseline_top).unwrap();
-    let (_, g1_top_after) =
-        evaluate_body_controls_with_attachment(&base, &state, &g1_top).unwrap();
+    let (_, g1_top_after) = evaluate_body_controls_with_attachment(&base, &state, &g1_top).unwrap();
     assert_eq!(body_eval.vertices.len(), 32334);
 
     let max_shift = |a: &[[f32; 3]], b: &[[f32; 3]]| {
@@ -82,7 +84,10 @@ fn g5_3_evaluate_muscle_shape_on_tina() {
     assert!(g1_shift > 0.001);
 
     write_f32(&format!("{ROOT}/shape2_body_f32.bin"), &body_eval.vertices);
-    write_f32(&format!("{ROOT}/shape2_baseline_top_f32.bin"), &baseline_top_after);
+    write_f32(
+        &format!("{ROOT}/shape2_baseline_top_f32.bin"),
+        &baseline_top_after,
+    );
     write_f32(&format!("{ROOT}/shape2_g1_top_f32.bin"), &g1_top_after);
     let metrics = serde_json::json!({
         "schema": "foreplay.persona.g5-3-shape2-evaluation/1",

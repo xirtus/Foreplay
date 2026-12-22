@@ -319,7 +319,11 @@ impl TrailDrainage {
         if !point.is_finite() || !amount_m3.is_finite() || amount_m3 <= 0.0 {
             return 0.0;
         }
-        if !self.receivers.iter().any(|receiver| point.distance_squared(receiver.position) <= CATCHMENT_RADIUS_M.powi(2)) {
+        if !self
+            .receivers
+            .iter()
+            .any(|receiver| point.distance_squared(receiver.position) <= CATCHMENT_RADIUS_M.powi(2))
+        {
             return 0.0;
         }
         let head_y_m = base_height(point);

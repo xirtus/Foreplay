@@ -401,14 +401,7 @@ impl VoyagerVfxSim {
             );
         }
 
-        self.upsert_transient_light(
-            muzzle + fwd * 1.35,
-            [1.0, 0.56, 0.18],
-            14.5,
-            7.5,
-            0.09,
-            0.9,
-        );
+        self.upsert_transient_light(muzzle + fwd * 1.35, [1.0, 0.56, 0.18], 14.5, 7.5, 0.09, 0.9);
     }
 
     /// Emit `NS_CharBurn` fire, rising soot smoke, and hot embers on burning characters or barrels.
@@ -672,9 +665,21 @@ impl VoyagerVfxSim {
             1.0
         };
         let c = [
-            if color[0].is_finite() { color[0].clamp(0.0, 6.0) } else { 1.0 },
-            if color[1].is_finite() { color[1].clamp(0.0, 6.0) } else { 0.6 },
-            if color[2].is_finite() { color[2].clamp(0.0, 6.0) } else { 0.2 },
+            if color[0].is_finite() {
+                color[0].clamp(0.0, 6.0)
+            } else {
+                1.0
+            },
+            if color[1].is_finite() {
+                color[1].clamp(0.0, 6.0)
+            } else {
+                0.6
+            },
+            if color[2].is_finite() {
+                color[2].clamp(0.0, 6.0)
+            } else {
+                0.2
+            },
         ];
         let is_plasma = c[2] > c[0] * 1.4;
         let star_roll = self.rng.next_f32() * TAU;
@@ -683,7 +688,11 @@ impl VoyagerVfxSim {
         // Dual crossed procedural 4-point RendStar glints at the muzzle.
         for i in 0..2 {
             let size = if i == 0 { 0.34 * s } else { 0.24 * s };
-            let roll = if i == 0 { star_roll } else { star_roll + PI * 0.25 };
+            let roll = if i == 0 {
+                star_roll
+            } else {
+                star_roll + PI * 0.25
+            };
             let life = if i == 0 { 0.065 } else { 0.05 };
             Self::push_particle_into(
                 &mut self.particles,
@@ -709,7 +718,11 @@ impl VoyagerVfxSim {
         }
 
         // Small directional muzzle flame burst.
-        let flame_tint = [c[0].clamp(0.2, 1.3), c[1].clamp(0.2, 1.3), c[2].clamp(0.2, 1.3)];
+        let flame_tint = [
+            c[0].clamp(0.2, 1.3),
+            c[1].clamp(0.2, 1.3),
+            c[2].clamp(0.2, 1.3),
+        ];
         for _ in 0..3 {
             let p_dir = sample_cone_dir(
                 fwd,
@@ -745,7 +758,11 @@ impl VoyagerVfxSim {
 
         self.upsert_transient_light(
             pos + fwd * (0.25 * s),
-            [c[0].clamp(0.0, 1.5), c[1].clamp(0.0, 1.5), c[2].clamp(0.0, 1.5)],
+            [
+                c[0].clamp(0.0, 1.5),
+                c[1].clamp(0.0, 1.5),
+                c[2].clamp(0.0, 1.5),
+            ],
             8.5 * s,
             (4.5 * s).clamp(2.5, 9.0),
             0.065,
@@ -759,9 +776,21 @@ impl VoyagerVfxSim {
             return;
         }
         let c = [
-            if color[0].is_finite() { color[0].clamp(0.0, 6.0) } else { 1.0 },
-            if color[1].is_finite() { color[1].clamp(0.0, 6.0) } else { 0.75 },
-            if color[2].is_finite() { color[2].clamp(0.0, 6.0) } else { 0.35 },
+            if color[0].is_finite() {
+                color[0].clamp(0.0, 6.0)
+            } else {
+                1.0
+            },
+            if color[1].is_finite() {
+                color[1].clamp(0.0, 6.0)
+            } else {
+                0.75
+            },
+            if color[2].is_finite() {
+                color[2].clamp(0.0, 6.0)
+            } else {
+                0.35
+            },
         ];
         let is_plasma = c[2] > c[0] * 1.4;
         let spark_count = if is_metal { 10 } else { 4 };
@@ -872,7 +901,11 @@ impl VoyagerVfxSim {
         if is_metal {
             self.upsert_transient_light(
                 pos + Vec3::Y * 0.08,
-                [c[0].clamp(0.0, 1.5), c[1].clamp(0.0, 1.5), c[2].clamp(0.0, 1.5)],
+                [
+                    c[0].clamp(0.0, 1.5),
+                    c[1].clamp(0.0, 1.5),
+                    c[2].clamp(0.0, 1.5),
+                ],
                 4.0,
                 3.2,
                 0.08,
@@ -893,9 +926,21 @@ impl VoyagerVfxSim {
             2.5
         };
         let c = [
-            if color[0].is_finite() { color[0].clamp(0.0, 6.0) } else { 1.8 },
-            if color[1].is_finite() { color[1].clamp(0.0, 6.0) } else { 1.1 },
-            if color[2].is_finite() { color[2].clamp(0.0, 6.0) } else { 0.4 },
+            if color[0].is_finite() {
+                color[0].clamp(0.0, 6.0)
+            } else {
+                1.8
+            },
+            if color[1].is_finite() {
+                color[1].clamp(0.0, 6.0)
+            } else {
+                1.1
+            },
+            if color[2].is_finite() {
+                color[2].clamp(0.0, 6.0)
+            } else {
+                0.4
+            },
         ];
         let is_plasma = c[2] > c[0] * 1.4;
         let duration_s = (0.34 + max_r * 0.032).clamp(0.32, 0.65);
@@ -1186,8 +1231,8 @@ impl VoyagerVfxSim {
         for (idx, patch) in self.patches.iter().enumerate() {
             let fade = (patch.remaining_s / 0.85).clamp(0.0, 1.0);
             let idx_f = idx as f32;
-            let flicker =
-                0.80 + 0.20 * ((t * 21.0 + idx_f * 2.3).sin() * 0.6 + (t * 39.0 + idx_f).cos() * 0.4);
+            let flicker = 0.80
+                + 0.20 * ((t * 21.0 + idx_f * 2.3).sin() * 0.6 + (t * 39.0 + idx_f).cos() * 0.4);
             let intensity = 6.5 * fade * flicker;
             if intensity > 0.05 {
                 out.push(VfxLightPulse {
@@ -1359,7 +1404,13 @@ impl VoyagerVfxSim {
         }
     }
 
-    fn emit_ground_patch_particles(&mut self, pos: Vec3, normal: Vec3, radius_m: f32, emit_smoke: bool) {
+    fn emit_ground_patch_particles(
+        &mut self,
+        pos: Vec3,
+        normal: Vec3,
+        radius_m: f32,
+        emit_smoke: bool,
+    ) {
         let (t1, t2) = orthonormal_basis(normal);
         let angle = self.rng.next_f32() * TAU;
         let rad = radius_m * 0.55 * self.rng.next_f32().sqrt();
@@ -1508,7 +1559,14 @@ fn orthonormal_basis(fwd: Vec3) -> (Vec3, Vec3) {
 }
 
 #[inline]
-fn sample_cone_dir(fwd: Vec3, right: Vec3, up: Vec3, half_angle_rad: f32, u0: f32, u1: f32) -> Vec3 {
+fn sample_cone_dir(
+    fwd: Vec3,
+    right: Vec3,
+    up: Vec3,
+    half_angle_rad: f32,
+    u0: f32,
+    u1: f32,
+) -> Vec3 {
     let phi = u0 * TAU;
     let theta = half_angle_rad * u1.sqrt();
     let (sin_t, cos_t) = theta.sin_cos();
@@ -2156,7 +2214,11 @@ impl VoyagerVfxGpu {
 
         for (slot, rel_path) in VFX_TEXTURE_REL_PATHS.iter().enumerate() {
             // SubUV atlases (slots 0, 1, 2) use mip_level_count = 1 to eliminate cross-cell bleed.
-            let max_mips = if slot <= VFX_TEX_EXPLOSION as usize { 1 } else { u32::MAX };
+            let max_mips = if slot <= VFX_TEX_EXPLOSION as usize {
+                1
+            } else {
+                u32::MAX
+            };
             let (tex, view, loaded_real) =
                 load_vfx_texture_or_fallback(device, queue, archive_dir, rel_path, max_mips);
             if loaded_real {
@@ -2437,7 +2499,8 @@ impl VoyagerVfxGpu {
         for p in sim.particles() {
             if p.kind.is_alpha_blended() {
                 let d2 = (p.pos - cam_pos).length_squared();
-                self.staging_alpha.push((d2, GpuVfxInstance::from_particle(p)));
+                self.staging_alpha
+                    .push((d2, GpuVfxInstance::from_particle(p)));
             }
         }
         self.staging_alpha.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -2449,7 +2512,8 @@ impl VoyagerVfxGpu {
 
         for p in sim.particles() {
             if !p.kind.is_alpha_blended() {
-                self.staging_instances.push(GpuVfxInstance::from_particle(p));
+                self.staging_instances
+                    .push(GpuVfxInstance::from_particle(p));
             }
         }
 
@@ -2765,7 +2829,9 @@ mod tests {
             PathBuf::from("port_mounts/port-archives/voyager-fps"),
             PathBuf::from("../../port_mounts/port-archives/voyager-fps"),
         ];
-        candidates.into_iter().find(|p| p.join("scene/textures").is_dir())
+        candidates
+            .into_iter()
+            .find(|p| p.join("scene/textures").is_dir())
     }
 
     #[test]
@@ -2874,11 +2940,16 @@ mod tests {
         }
         assert!(!sim.ground_fire_patches().is_empty());
         let patch_lights = sim.dynamic_lights();
-        assert!(!patch_lights.is_empty(), "GroundFirePatch should emit dynamic lights");
+        assert!(
+            !patch_lights.is_empty(),
+            "GroundFirePatch should emit dynamic lights"
+        );
         // Advance past particle lifetimes (0.6s) while patch (3.6s) is still alive -> patch must keep emitting flames.
         sim.step(0.75, |_, _, _| None);
         assert!(
-            sim.particles().iter().any(|p| p.kind == VfxKind::FlamePlume),
+            sim.particles()
+                .iter()
+                .any(|p| p.kind == VfxKind::FlamePlume),
             "active GroundFirePatch should continuously emit fresh FlamePlume particles"
         );
         // Advance past patch lifetime -> everything clears.
@@ -2951,12 +3022,16 @@ mod tests {
             .filter(|p| p.kind == VfxKind::SmokePlume)
             .map(|p| p.vel.y)
             .sum::<f32>()
-            / sim.particles()
+            / sim
+                .particles()
                 .iter()
                 .filter(|p| p.kind == VfxKind::SmokePlume)
                 .count()
                 .max(1) as f32;
-        assert!(avg_smoke_vy > 0.5, "thermal buoyancy should keep SmokePlume rising");
+        assert!(
+            avg_smoke_vy > 0.5,
+            "thermal buoyancy should keep SmokePlume rising"
+        );
 
         let spark = sim
             .particles()
@@ -2981,7 +3056,11 @@ mod tests {
             .iter()
             .filter(|p| p.kind == VfxKind::PyroExplosion)
             .collect();
-        assert_eq!(pyro_lobes.len(), 10, "expected 10 overlapping pyro explosion lobes");
+        assert_eq!(
+            pyro_lobes.len(),
+            10,
+            "expected 10 overlapping pyro explosion lobes"
+        );
         for lobe in &pyro_lobes {
             assert!(
                 (3.0 * 0.25..=3.0 * 0.45).contains(&lobe.size),
@@ -3000,8 +3079,16 @@ mod tests {
             1,
             "spawn_explosion must emit 1 ShockwaveRing"
         );
-        assert!(sim.particles().iter().any(|p| p.kind == VfxKind::SmokePlume));
-        assert!(sim.particles().iter().any(|p| p.kind == VfxKind::SparkEmber));
+        assert!(
+            sim.particles()
+                .iter()
+                .any(|p| p.kind == VfxKind::SmokePlume)
+        );
+        assert!(
+            sim.particles()
+                .iter()
+                .any(|p| p.kind == VfxKind::SparkEmber)
+        );
 
         // Plasma explosion sets VFX_FLAG_PLASMA on plasma lobes.
         sim.spawn_explosion(Vec3::new(6.0, 1.0, -5.0), 2.5, true);
@@ -3043,7 +3130,11 @@ mod tests {
         assert!(sim.particles().iter().any(|p| p.is_trail && p.is_ribbon));
 
         let lights = sim.dynamic_lights();
-        assert!(lights.len() >= 3, "expected explosion + arc pulses, got {}", lights.len());
+        assert!(
+            lights.len() >= 3,
+            "expected explosion + arc pulses, got {}",
+            lights.len()
+        );
         assert!(lights.iter().any(|l| l.color[0] > l.color[2])); // pyro orange
         assert!(lights.iter().any(|l| l.color[2] > l.color[0])); // plasma / electric cyan-blue
 
@@ -3187,7 +3278,10 @@ mod tests {
             "VoyagerVfxGpu offline draw should produce zero wgpu validation errors"
         );
         let (alpha_n, add_n) = gpu_offline.last_instance_counts();
-        assert!(alpha_n > 0 && add_n > 0, "expected both alpha & additive draws");
+        assert!(
+            alpha_n > 0 && add_n > 0,
+            "expected both alpha & additive draws"
+        );
 
         if let Some(ref mut gpu) = gpu_archive {
             let guard2 = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -3235,7 +3329,12 @@ mod tests {
         let mut sim = VoyagerVfxSim::new();
 
         // 1. Muzzle flash: procedural 4-point star SparkEmber + compact FlamePlume burst.
-        sim.spawn_muzzle_flash(Vec3::new(0.0, 1.4, -0.5), Vec3::NEG_Z, [1.4, 0.7, 0.25], 1.1);
+        sim.spawn_muzzle_flash(
+            Vec3::new(0.0, 1.4, -0.5),
+            Vec3::NEG_Z,
+            [1.4, 0.7, 0.25],
+            1.1,
+        );
         assert!(
             sim.particles()
                 .iter()
@@ -3384,7 +3483,12 @@ mod tests {
         let mut sim = VoyagerVfxSim::new();
         sim.spawn_flamethrower_burst(Vec3::new(0.0, 1.5, 0.0), Vec3::NEG_Z, 0.04);
         sim.spawn_explosion(Vec3::new(2.0, 1.2, -5.0), 2.5, true);
-        sim.spawn_muzzle_flash(Vec3::new(-0.5, 1.5, -1.0), Vec3::NEG_Z, [1.5, 0.9, 0.3], 1.0);
+        sim.spawn_muzzle_flash(
+            Vec3::new(-0.5, 1.5, -1.0),
+            Vec3::NEG_Z,
+            [1.5, 0.9, 0.3],
+            1.0,
+        );
         sim.spawn_bullet_impact(Vec3::new(1.2, 1.0, -3.5), [1.8, 1.0, 0.4], true);
         sim.spawn_shockwave_ring(Vec3::new(0.0, 0.5, -4.0), 3.0, [0.4, 1.6, 3.2]);
         sim.spawn_electric_arc(Vec3::new(-1.5, 1.4, -1.0), Vec3::new(-1.5, 1.8, -6.0), 1.0);

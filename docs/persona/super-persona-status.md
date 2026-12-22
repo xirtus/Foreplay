@@ -1,7 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-21 **17:49 CST**, round-41 status refresh (after the
-round-40 G5 audit and round-40 G4-4 missing-data work). [super-persona.md](super-persona.md) is the target specification; [super-persona-gap-audit.md](super-persona-gap-audit.md)
+**Snapshot:** 2026-12-21 **20:11 CST**, round-42 status refresh (after
+round-41 partial G5 groom/LOD/second-shape work). [super-persona.md](super-persona.md)
+is the target specification; [super-persona-gap-audit.md](super-persona-gap-audit.md)
 is the gap register. Counts are reported evidence; this docs-only refresh did
 not re-run suites. Gate receipts were not modified. “Verified” is component
 evidence, not a signed gate.
@@ -10,140 +11,140 @@ evidence, not a signed gate.
 
 **G0–G3 candidate PASS, unsigned. G4 round-39 re-audit remains FAIL — 3 PASS /
 1 FAIL: G4-1 PASS, G4-2 PASS, G4-3 PASS, G4-4 FAIL. No G4 candidate. G5
-round-40 audit: FAIL — 0 PASS / 4 FAIL (partial evidence only), no candidate.**
-No G6–G8 receipt; no signed gate, parity or release-clearance claim. **Keep
-current gate states; no G4 or G5 pass claim.**
+round-40 audit remains FAIL — 0 PASS / 4 FAIL (partial evidence only), no
+candidate.** No G6–G8 receipt; no signed gate, parity or release-clearance
+claim. **Round-41 G5 work is partial and not re-audited; gate states are
+unchanged. Keep current states; no G4 or G5 pass.**
 
-**G4-4 blocker is now characterized as primarily missing source data.** Round40
-channel inventory (`MC_TINA_SURFACE_CHANNEL_COVERAGE` 16 rows;
-`mhpkg_material` **11 tests pass**) finds **no authored face SRMF, face
-Scatter, teeth SRMF, teeth Scatter, eyes normal, eyes SRMF or eyes Scatter**
-in the real MC Tina package (7 explicit warnings; never fabricated). Face
-basecolor/normal overrides and all body channels exist; gray default teeth
-`T_Gray_Teeth_D`, teeth `T_Gray_N` and eye `T_Gray_Eyes_D` exist as material
-defaults (not authored beauty data; not yet sampled by the textured
-diagnostic). The gate should record these channels explicitly unavailable and
-accept the documented fallback or narrow the clause; code cannot manufacture
-them. Smaller code slice: sample existing gray teeth/eye default maps and
-produce the final signed per-surface channel receipt. **G4 remains 3/4; no G4
-pass.**
+**G4-4 is primarily missing source data.** No authored face SRMF/Scatter or
+teeth/eye SRMF/normal (7 explicit warnings; no fabrication). Face
+basecolor/normal overrides and all body channels exist; gray
+T_Gray_Teeth_D/T_Gray_N/T_Gray_Eyes_D are defaults, not authored beauty data
+and not yet sampled by the textured diagnostic. Code cannot manufacture the
+missing channels; record them explicitly unavailable and accept documented
+fallback or narrow the clause. Round40 authored iris wires17/19 numeric
+fields but the Iris006 pattern/palette is absent (procedural interpretation
+only). **G4 remains 3/4.**
 
-**Round-40 G4-4 authored iris is partial:** `v40-authored-iris` carries 19
-numeric iris components + pattern_id6/Radial and WGSL consumes17/19 numeric
-fields with the v38-cal sclera/pupil; eye-band-v2 stays 140/29/18.3/1.00/606
-(pass), band39.0, v38cal→v40 795px>6 (iris regions only), face_refinement
-**13 tests pass**. But two U palette coordinates are undecoded and the actual
-`Iris006` pattern atlas/palette is absent; this is an owned procedural
-interpretation, **not authored-pattern parity**. No G4-4 pass. No eye
-normal/SRMF/limbus/cornea maps.
+## Round-41 G5 partial work (not re-audited; G5 still 0/4)
 
-**Round-40 G4-1 Studio control:** opt-in `super_persona_preview_use_runtime_look`
-(default false) applies the 12/158 active fields, shows 146 unsupported; its
-headless test **1 passed,0 failed (241 filtered,26.81 s)**, enabling >500px
-change, disabling byte-identical legacy. Default path unchanged; this does not
-close G4-4.
+Source: [tina-hair-round41-g5-groom.md](tina-hair-round41-g5-groom.md) and
+[research/g5-4-hair-lod-continuity.md](research/g5-4-hair-lod-continuity.md).
+Round-40 G5 receipt still says **FAIL0/4**; the round41 note appended there
+covers only the bounded hair-LOD continuity probe. No new gate receipt exists.
 
-## G5 round-40 audit receipt — FAIL 0/4
+### G5-1 — count authentication DONE; Wavy full-body ONLY; still FAIL
+
+**All counts authenticated** by new `scripts/verify_g5_groom_full_counts.py`
+against the round-8 UE C++ dump/records and manifest (manifest byte sizes and
+two SHA-256 digests checked). Receipt sha `a5b7e7c5…`; meta sha
+`e31de655…`, vertices sha `5fce6f92…`.
+
+| groom | strands | guides | vertices | guide vertices | groups |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hair_M_UpdoDutchBraid | 112,791 | 1,087 | 5,702,644 | 54,911 | 2 |
+| Hair_L_HighPonytail | 101,071 | 1,578 | 2,657,543 | 34,991 | 2 |
+| G_Hair_F_Ponytail_MessyWavy_01 | 68,005 | 715 | 3,115,191 | 9,279 | 1 |
+| **total** | **281,867** | **3,380** | **11,475,378** | **99,181** | |
+
+**One assembled full-follower capture: MessyWavy 68,005 curves.**
+`studio-wavy-fullbody-front.png` 512×512,118,643 B,sha `299024bb…`; log:
+`Authored groom · 68005 rendered curves · 68005 packed · 68005 pinned roots`;
+6,094,372 packed segments,585,059,712 bytes,capacity805,306,368. Not all
+three: no `.pgbind`/`.pgdraw` packet exists for UpdoDutchBraid or HighPonytail,
+the clay diagnostic's all-three block compiles but the run was stopped after
+158 pre-G5 log lines and wrote no `g5-full-*.png`. Right-scalp see-through not
+rechecked. **G5-1 still FAIL — no all-three full-count assembled render.**
+
+### G5-2 — still FAIL
+
+One authored groom packet (MessyWavy `.pgbind`+`.pgdraw`) persists/reopens
+through CharacterDocument and existing groom receipt tests (binding/curve
+SHA/bytes; serde+program/undo). It stores width, per-strand tint and geometry
+only — **no cards, no strand-LOD, no physics fields**; structured groom LOD is
+absent; StrandToCardBaker is a separate library; round24 compact tier is a
+transient render option. No persist/reopen evidence for those three.
+**G5-2 still FAIL.**
+
+### G5-3 — second-shape WIP; no settlement result
+
+Round-41 second-shape artifacts exist (`g5_3_second_shape.rs`,
+`shape2_evaluation.json`, GLBs/scenes, thresholds declared before
+measurement): `build.muscle_mass=1.0` direct public evaluator on Tina;
+body32,334 vertices, moved32,334, max displacement **0.028564823791384697 m**,
+baseline top max shift **0.01395909208804369 m**, G1 top max shift
+**0.014247341081500053 m**. Warning: Player's body_controls branch rejects the
+Tina GLB (not canonical MHR starter digest); direct evaluator used. Thresholds were declared before measurement (121frames,31,808 samples/frame,
+0.20mm clearance,0 overlap,0 flipped,area[0.80,1.35],max edge1.1,max seam
+1.0mm), but **no two-body-shape cloth settlement was run/satisfied**. G5-3 remains FAIL — 33/121 synthetic
+shoulder fails; one-shape121/121 only; CA_Casual_M_Outfit all4 LOD
+simPatterns=0.
+
+### G5-4 — bounded hair-LOD continuity measured; still FAIL
+
+New `crates/foreplay-editor/src/hair_lod_continuity.rs`; existing pinned
+round24 LOD0(subdiv2)/LOD1(subdiv1) 512² front neutral captures, hair mask
+from groomless baseline >2/255: LOD0 **35,362**,LOD1 **35,260**; intersection
+**34,886**,union **35,736**,symmetric difference **850**, **IoU 0.976214**,
+area ratio0.997116(−0.29%),bbox shift [0,0,−1,0]px. **Still FAIL:** one fixed
+neutral front pose, hair only/no cloth, Studio-only LOD0/1 (not Player), no
+intersection/tolerance/no multi-pose/no silhouette identity acceptance.
+Targeted cargo test compiled >20 min under shared cargo-lock contention and
+had not returned a test result at round41 wrap; numbers came independently from
+same PNGs via ffmpeg raw-RGBA probe. No G5-4 pass.
+
+## G4 round-39 receipt (current G4 record)
+
+[G4-look-receipt.md](gates/G4-look-receipt.md)/JSON: **FAIL 3 PASS /1 FAIL:
+G4-1 PASS,G4-2 PASS,G4-3 PASS,G4-4 FAIL; no candidate.** Attempted22:51:16Z,
+recorded23:13:00Z; snapshot HEAD`169b2b3…`, digest`32eb10d7…` at23:10:20Z
+(4,790 files/858,698,452 B). Round39 test attempt blocked by cargo lock; no
+round39 test result from that attempt. Accepted round38 evidence: v38-cal140/
+29/18.3/1.00/606,teeth8,872px>6,channel shading metallic/fuzz/MFP, preview
+consumer12/158. Round40 channel coverage: `MC_TINA_SURFACE_CHANNEL_COVERAGE`16
+rows, `mhpkg_material`11 pass; missing authored face SRMF,face Scatter,teeth
+SRMF,teeth Scatter,eyes normal,eyes SRMF,eyes Scatter; gray teeth/eye maps
+not authored beauty data and not sampled yet. Round40 authored iris:
+`face_refinement`13 pass,17/19 numeric components, but Iris006 pattern/palette
+missing; no authored-pattern parity. Round40 Studio runtime-look opt-in
+control:1 pass(241 filtered),defaultfalse,12/158. **No G4-4 pass; G4 remains
+3/4.**
+
+## G5 round-40 audit receipt (current G5 gate record)
 
 [G5-groom-cloth-receipt.md](gates/G5-groom-cloth-receipt.md) / [JSON](gates/G5-groom-cloth-receipt.json):
 **FAIL — 0 PASS / 4 FAIL, partial evidence only. No candidate; no G6.**
-Attempted 2026-12-21T23:16:13Z; recorded 23:22:00Z. Snapshot HEAD
-`0afa961…` (clean-tree digest `33b10a12…` at23:21:17Z, 4,809 files /
-859,582,001 B); eight unrelated dirty files excluded. No heavy cloth/groom
-fixtures or renders were re-run; evidence is existing checked-in UE C++ probe
-findings/docs/receipts/code reads.
+Attempted23:16:13Z; recorded23:22:00Z. HEAD `0afa961…`; clean-tree digest
+`33b10a12…` at23:21:17Z (4,809 files/859,582,001 B);8 unrelated dirty files
+excluded. No heavy cloth/groom fixtures/renders were re-run; evidence is
+existing checked-in UE probes/docs/code reads.
 
-- **G5-1 FAIL:** full counts exist (all three grooms: **281,867 strands**
-  incl **3,380 guides**, **11,475,378 vertices**; per-strand counts/guide
-  flags/groups authenticated). All3,380 guides shown for three alternative
-  styles; a later diagnostic rendered all68,005 MessyWavy strands. But there is
-  **no assembled-character render of all three full-count grooms**; full
-  follower rendering is MessyWavy-only; guide-only combined board shows
-  right-scalp see-through/cheek curves. No single checked test authenticates
-  all per-strand counts. Smallest gap: render all three full-count grooms
-  assembled and record count/guide/group authentication.
-- **G5-2 FAIL:** Round8 mapping covers source Width/Color/root-normal
-  (zero-width/zero-colour fallbacks documented). No reopen evidence for cards,
-  strand LODs, physics and authored colour; guide boards exclude cards,
-  textures, clumping/collision/physics/dynamic deformation and show
-  right-scalp see-through/cheek crossers. No fixed-camera all-three
-  no-hole/bald-strip validation. Smallest: persist/reopen one groom packet with
-  cards/LOD/physics/authored colour and capture fixed-camera assembled views.
-- **G5-3 FAIL:** cloth probe verifies **60,196 render vertices / 106,891
-  triangles**,18 render patterns, geometry/material references, per-LOD
-  hasSim; `CA_Casual_M_Outfit` all4 LODs report simPatterns=0 (missing sim
-  data, not simulated). Accepted top passes original121-frame one-shape gate
-  and gravity-on121/121; independent synthetic shoulder clip still fails
-  (best strain33/121 fail,33 flips; round22 35/121 fail). No two-body-shape
-  settlement; recorded thresholds (0.20mm clearance,area[0.80,1.35]) not
-  satisfied by any run. Smallest: settle accepted garment on a second body
-  shape with predeclared thresholds (+ missing-sim LOD note).
-- **G5-4 FAIL:** only isolated pieces: one groom root anchor moved7.092mm in a
-  neck pose and returned; Studio hair LOD1 compact halves segments with
-  near-lossless front-view metrics (both68,005 curves), Studio-only. No
-  combined head/body cloth+hair pose-change stability test; no agreed
-  tolerance for garment/hair-card intersections with body; no silhouette-pop/
-  identity LOD continuity evidence across views/poses. Smallest: fixed pose/LOD
-  sweep on one assembled character, intersections vs predeclared tolerance,
-  silhouette continuity across LOD transitions.
+- **G5-1 FAIL:** counts exist (281,867 strands incl3,380 guides;11,475,378
+  vertices; per-strand/guide/group authentication now complete in round41),
+  but no all-three assembled full-count render (round41 adds MessyWavy-only
+  full-body capture; see above).
+- **G5-2 FAIL:** no cards/LOD/physics/authored-colour reopen evidence; round41
+  confirms packet stores width/tint/geometry only (no cards/LOD/physics).
+- **G5-3 FAIL:** cloth60,196 render vertices/106,891 triangles; one-shape
+  121/121 pass and gravity-on121/121; synthetic shoulder33/121 fail; no
+  two-body-shape settlement (round41 second-shape evaluator only WIP).
+- **G5-4 FAIL:** only isolated probe evidence; round41 hair-LOD front IoU
+  0.976214 is bounded, hair-only, Studio-only; no combined cloth+hair pose/
+  intersection/full-character LOD continuity proof.
 
-## G4 round-39 receipt (current G4 gate record)
-
-[G4-look-receipt.md](gates/G4-look-receipt.md)/JSON: **FAIL 3 PASS /1 FAIL:
-G4-1 PASS,G4-2 PASS,G4-3 PASS,G4-4 FAIL; no candidate; no G5.**
-Attempted22:51:16Z, recorded23:13:00Z; snapshot HEAD`169b2b3…` (round38
-commits included), digest`32eb10d7…` at23:10:20Z (4,790 files/858,698,452 B).
-Round39 test attempt blocked by another agent's cargo lock; no round39 test
-result from that attempt. Evidence accepted: v38-cal140/29/18.3/1.00/606,
-jaw-open teeth8,872px>6, channel shading metallic/fuzz/MFP, preview
-consumer12/158, runtime_look2. **No round40 G4 re-audit receipt**; G4 remains
-3/4.
-
-### Round-40 G4-4 missing-data and authored-iris detail
-
-- **Channel coverage** — [gates/G4-look-r40-channel-coverage.md](gates/G4-look-r40-channel-coverage.md)
-  and [mhpkg-material-contract §12](mhpkg-material-contract.md#12-round-40-faceteetheye-channel-availability-real-assets).
-  Foundation: 97 texture assets/87 unique source ids,28 materials/168
-  bindings. Face basecolor override `Head.png`+normal `2__5a7ff111.png` wired
-  (green inverted); all body channels exist (basecolor,flat normal override,
-  T_Body_SRMF,T_Body_Scatter). Missing authored: **face SRMF, face Scatter,
-  teeth SRMF, teeth Scatter, eyes normal, eyes SRMF, eyes Scatter** (7
-  warnings). Face SRMF instance is T_Flat_Black_M all-zero placeholder, face
-  Scatter T_Flat_White_C all255 placeholder — not authored data. Gray
-  T_Gray_Teeth_D/T_Gray_N/T_Gray_Eyes_D are material defaults, not authored
-  beauty maps. Round38 removed has_metallic/has_fuzz data-consumption blocker
-  for body. `mhpkg_material` **11 tests pass** (new coverage test).
-- **Authored iris** — [research/face-skin-round40-authored-iris.md](research/face-skin-round40-authored-iris.md):
-  `PersonaEyeIrisAuthored` 19 numeric components + pattern_id6 `Iris006` +
-  radial_blend; personau uniforms384→464 bytes; WGSL consumes17/19 numerics
-  (rotation/pattern phase,tint/value,secondary blend,softness,blend method,
-  shadow,limbal ring/size/softness,saturation). Two `_color_u` palette coords
-  are not decoded (no LUT). v40 keeps v38-cal eye-band-v2 gates green:
-  140/29/18.3/1.00/606,band39.0; v38cal→v40 795px>6 (iris only),
-  v18→v40 2,513px>6. `face_refinement` **13 passed**; WGSL default1,
-  alignment1. Actual Iris006 pattern/palette missing → procedural fallback,
-  no authored-pattern parity.
-- **Studio runtime-look control** — [research/g4-1-runtime-look.md Round40](research/g4-1-runtime-look.md#round-40--bounded-studio-opt-in-control-consumer-proof):
-  `super_persona_preview_use_runtime_look` default false; enabled only with
-  attached look + skin look; summary12 applied source fields/158 active/
-  146 unsupported; headless test
-  `studio_runtime_look_preview_is_opt_in_and_renders_with_authored_params`
-  **1 passed,0 failed(241 filtered,26.81s)**, enable>500px, disable
-  byte-identical legacy. Clay ignores flag; default path unchanged.
-
-## Evidence and test counts (reported round 41)
+## Evidence and test counts (reported round 42)
 
 | Check | Result | Scope |
 | --- | ---: | --- |
-| G5 round40 audit | **FAIL 0 PASS / 4 FAIL** | no candidate; no G6; partial evidence only |
-| G5 round40 snapshot | HEAD`0afa961…`; digest`33b10a12…` at23:21:17Z | 4,809 files/859,582,001 B; 8 unrelated dirty files excluded |
-| G5 grooms | 281,867 strands incl3,380 guides; 11,475,378 vertices | counts exist; no all-three assembled render |
-| G5 cloth | 60,196 verts/106,891 tris; one-shape121/121; synthetic33/121 fail | CA_Casual_M_Outfit simPatterns=0; no two-shape settlement |
+| G5 round40 audit | **FAIL 0 PASS /4 FAIL** | no candidate; no G6; still current |
+| G5 round41 count auth | **all checks pass** | 281,867 strands/3,380 guides/11,475,378 verts/99,181 guide verts |
+| G5 round41 Wavy full-body | **68,005 curves rendered** | one full-follower,512²,118,643B; not all three |
+| G5 round41 hair LOD | **IoU0.976214; diff850px** | bounded front hair-only; no test-result return |
+| G5 round41 second shape | **WIP only** | body shift0.02856m; no cloth settlement |
 | G4 round39 receipt | **FAIL3/4, no candidate** | G4-1,G4-2,G4-3 PASS;G4-4 FAIL |
-| G4 round39 snapshot | HEAD`169b2b3…`; digest`32eb10d7…` at23:10:20Z | 4,790 files/858,698,452 B |
-| Round40 G4 coverage | `mhpkg_material` **11 passed** | 16-row coverage;7 missing authored channels |
-| Round40 authored iris | `face_refinement` **13 passed** |17/19 numerics; Iris006 atlas/palette missing |
-| Round40 Studio runtime-look | **1 passed** (241 filtered,26.81s) | default false; >500px enable; byte-identical disable |
+| G4 round40 channel coverage | `mhpkg_material` **11 passed** | 7 missing authored channels; no fabrication |
+| Round40 face_refinement | **13 passed** | authored iris17/19 numeric;Iris006 missing |
+| Round40 Studio runtime-look | **1 passed** | default false;12/158 fields |
 | G3 round35 | **candidate PASS4/4, signed:false** | snapshot0b386904…; Player9,assets5,Studio5 |
 | G2 round32 | **candidate PASS4/4, signed:false** | snapshot232bcd89…; focused56,Studio41,harness20 |
 | exposure | CLI28 / harness30 tools / Studio25/25 | all25 commands |
@@ -159,46 +160,49 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 - **G4:** **FAIL — 3 PASS / 1 FAIL** (round39 receipt): G4-1,G4-2,G4-3 PASS;
   G4-4 FAIL. No candidate.
 - **G5:** **FAIL — 0 PASS / 4 FAIL** (round40 audit, `0afa961…`): no candidate.
-- **G6–G8:** no receipt. No G6 claim; no signed gate/release clearance.
+  Round41 partial evidence is not re-audited; gate unchanged.
+- **G6–G8:** no receipt; no G6 claim.
 
 ## Top remaining gates / latest priorities
 
-1. **G4-4 is the only remaining G4 clause and is missing source data.**
-   Missing authored face SRMF/Scatter and teeth/eye SRMF/normal cannot be
-   manufactured; record explicitly unavailable + documented fallback or narrow
-   the clause. Code slice: sample existing gray T_Gray_Teeth_D/T_Gray_N/
-   T_Gray_Eyes_D maps; produce final signed per-surface channel receipt. The
-   actual Iris006 pattern/palette is absent; v40 numeric iris is procedural
-   interpretation only. Do not promote G4-4 until this is resolved per the
-   gate wording. Owner signatures G0–G3 remain required.
-2. **G5 after 0/4:** render all three full-count grooms assembled with
-   per-strand/guide/group authentication; persist/reopen cards/LOD/physics/
-   authored colour and fixed-camera views; settle one garment on a second body
-   shape with predeclared thresholds; fixed pose/LOD sweep for cloth+hair
-   intersections and silhouette continuity. No G5 candidate.
+1. **G5 after 0/4, now with round41 partial evidence.** G5-1: render all three
+   full-count grooms assembled with per-strand/guide/group authentication
+   (MessyWavy alone done; Updo/High full-follower still absent). G5-2:
+   persist/reopen authored packet with cards/LOD/physics/authored colour +
+   fixed-camera all-three no-hole views (currently width/tint/geometry only).
+   G5-3: complete second-shape cloth settlement against predeclared thresholds
+   (WIP evaluator only). G5-4: combined hair+cloth multi-pose intersection/
+   silhouette LOD continuity (hair-only front IoU is partial). No G5 candidate.
+2. **G4-4 missing data is the only G4 blocker.** Record explicitly unavailable
+   face SRMF/Scatter and teeth/eye SRMF/normal + documented fallback or narrow
+   clause; code slice samples gray teeth/eye maps + final signed receipt.
+   Round40 Iris006 pattern/palette missing → procedural numeric iris only. No
+   G4 pass. Owner signatures G0–G3 remain required.
 3. **G0/G1/G2/G3 candidate PASS await owner signatures.** G2/G3 4/4 candidate,
    signed:false; all25 commands exposed CLI28/harness30/Studio25.
 4. **Deeper capabilities beyond G2 minimal standard:** source/import plans;
-   anatomy measurement/locks/sculpt/asymmetry/blend; look layers; groom
-   editing; garment layer/seams/grading/fit/cloth simulation; animation
+   anatomy measurements/locks/regional sculpt/asymmetry/blend; look layers;
+   groom editing; garment layer/seams/grading/fit/cloth simulation; animation
    retarget/face curves/playback; notice/export policy/generic publish.
-5. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121
-   fail/35flips, no adopted solver; ANSUR A3 fails; H06 opt-in; LOD1
-   Studio-only; iris opt-in/procedural; no authored maps/parity.
+5. **Cloth generality / MHR-ANSUR / hair / face:** cloth best35/121 fail/
+   35flips, no adopted solver; ANSUR A3 fails; H06 opt-in; LOD1 Studio-only;
+   iris opt-in/procedural; no authored maps/parity.
 6. **Release:** no G6–G8 receipt; no legal clearance.
 
 ## Stale claims still in other docs (not rewritten here)
 
-- Pre-round41 G5 text says “audit starting, no receipt”; the round40 G5
-  receipt is now **FAIL0/4** (no candidate; no G6).
-- Pre-round41 G4-4 text says no authored iris at all; round40 wires 17/19
-  numeric iris fields but the Iris006 pattern/palette and authored eye/teeth
-  SRMF/normal etc remain missing source data. G4 stays FAIL3/4.
+- Pre-round42 G5 text says counts/no all-three untouched; round41 has count
+  authentication + MessyWavy full-body + bounded hair-LOD numbers + second-
+  shape WIP, but **G5 still FAIL0/4** and no gate receipt changes.
+- Pre-round41 G5 text says “audit starting”; round40 G5 receipt is **FAIL0/4**.
+- Pre-round41 G4-4 text says no authored iris at all; round40 wires17/19
+  numeric fields but Iris006 pattern/palette and authored face/teeth/eye
+  SRMF/Scatter remain missing source data. G4 stays FAIL3/4.
 - Pre-round39 G4-4 text says raw authored eyes fail372/166; round38 v38-cal
-  passes prior eye gates, but gating is unchanged. Older snapshots historical.
+  passes prior eye gates but gates unchanged. Older snapshots historical.
 - Pre-round35 G3 text says round34 FAIL3/4; round35 candidate PASS4/4
-  supersedes it. Pre-round38 G4 text says “G4 in progress”/round36 FAIL0/4.
-- Studio doc old “no cross-process file freshness/lock check” stale (round22
-  lock/CAS, round32 revalidation); body-controls docs old limits.
+  supersedes it; pre-round38 G4 “in progress”/round36 FAIL0/4 is historical.
+- Studio doc old “no cross-process file freshness/lock check” stale; round22
+  lock/CAS (revalidated round32); old body-controls docs limits.
 
 See [super-persona-gap-audit.md](super-persona-gap-audit.md) for the evidence register.

@@ -673,12 +673,15 @@ mod tests {
                         "{game:?} {points:?}"
                     );
                     // Hyper adds crop leaves, plaster, brick and lit panes.
-                    assert!(matches!(color >> 24, 2 | 3 | 5..=10)
-                        || (game==Game::Hyper && matches!(color>>24,1|24|25|27)),
-                        "{game:?} material {}", color>>24);
+                    assert!(
+                        matches!(color >> 24, 2 | 3 | 5..=10)
+                            || (game == Game::Hyper && matches!(color >> 24, 1 | 24 | 25 | 27)),
+                        "{game:?} material {}",
+                        color >> 24
+                    );
                     for p in points {
                         let outside = match game {
-                            Game::Hyper => p.x.abs()>=2.5 || p.z< -39. || p.y<=0.12,
+                            Game::Hyper => p.x.abs() >= 2.5 || p.z < -39. || p.y <= 0.12,
                             Game::Adventure => p.z < -17.5 || p.y <= 0.041,
                             Game::Driving => p.x.abs() >= 12.,
                             Game::Skating => p.x.abs() >= 6.,
@@ -696,8 +699,8 @@ mod tests {
             };
             let first = audit(&session.view());
             println!("{game:?} {first:?}");
-            let cap=if game==Game::Hyper {50000} else {35000};
-            assert!((10000..=cap).contains(&first.0), "{game:?} {}",first.0);
+            let cap = if game == Game::Hyper { 50000 } else { 35000 };
+            assert!((10000..=cap).contains(&first.0), "{game:?} {}", first.0);
             for _ in 0..game.replay_ticks() / 2 {
                 session.step(Default::default());
             }

@@ -19,9 +19,9 @@ use foreplay_terrain::{
     AeolianDunesConfig, Cliff27DConfig, ColorizeConfig, CombineConfig, CombineOp,
     CpuParallelBackend, EvalReport, GlaciationConfig, GpuComputePool, GraphCache,
     HydraulicErosionConfig, LivingWeatheringConfig, MerkleHash, MountainConfig, MountainMode,
-    NodeId, NoiseBasis, NoiseFbmConfig, NoiseMode, OutputConfig, ResolutionTier,
-    RoadNetworkConfig, SRiverConfig, StochasticTransportConfig, TerrainComputeBackend,
-    TerrainGraph, TerrainNodeKind, ThermalErosionConfig, VectorReshapeConfig,
+    NodeId, NoiseBasis, NoiseFbmConfig, NoiseMode, OutputConfig, ResolutionTier, RoadNetworkConfig,
+    SRiverConfig, StochasticTransportConfig, TerrainComputeBackend, TerrainGraph, TerrainNodeKind,
+    ThermalErosionConfig, VectorReshapeConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -138,16 +138,15 @@ impl TerrainGraphPanelState {
             ridge_sharpness: 1.65,
             uplift_iterations: 12,
         }));
-        let erosion_id = graph.add_node(TerrainNodeKind::HydraulicErosion(
-            HydraulicErosionConfig {
+        let erosion_id =
+            graph.add_node(TerrainNodeKind::HydraulicErosion(HydraulicErosionConfig {
                 iterations: 16,
                 rain_rate: 0.018,
                 evaporation: 0.14,
                 sediment_capacity: 1.6,
                 erode_rate: 0.25,
                 deposit_rate: 0.35,
-            },
-        ));
+            }));
         let road_id = graph.add_node(TerrainNodeKind::RoadNetwork(RoadNetworkConfig {
             waypoints: vec![
                 BevyVec2::new(40.0, 390.0),
@@ -385,10 +384,9 @@ impl TerrainGraphPanelState {
     pub fn trigger_walkthrough(&mut self) {
         self.walkthrough_requested = true;
         let center = self.graph.bounds_min + BevyVec2::splat(self.graph.world_size_m * 0.5);
-        let spawn_y = self
-            .last_eval_report
-            .as_ref()
-            .map_or(0.0, |rep| rep.output.heightfield.sample_bilinear(center) + 1.8);
+        let spawn_y = self.last_eval_report.as_ref().map_or(0.0, |rep| {
+            rep.output.heightfield.sample_bilinear(center) + 1.8
+        });
         self.status_message = format!(
             "1P Walkthrough requested at ({:.1}, {:.1}, {:.1})m{}",
             center.x,
@@ -534,13 +532,9 @@ fn draw_header_and_actions(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
             let _ = state.evaluate_dirty();
         }
 
-        if action_pill_button(
-            ui,
-            &format!("{} Bake 8K", icon("zap")),
-            CHROMA_AMBER_AUDIO,
-        )
-        .on_hover_text("Set Output node to 8192x8192 and stage GpuComputePool VRAM plan")
-        .clicked()
+        if action_pill_button(ui, &format!("{} Bake 8K", icon("zap")), CHROMA_AMBER_AUDIO)
+            .on_hover_text("Set Output node to 8192x8192 and stage GpuComputePool VRAM plan")
+            .clicked()
         {
             let _ = state.stage_bake_8k();
         }
@@ -657,14 +651,13 @@ fn draw_node_list_section(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
                                     // Selectable node title & kind
                                     let label_resp = ui.selectable_label(
                                         is_selected,
-                                        RichText::new(&snap.label)
-                                            .size(12.0)
-                                            .strong()
-                                            .color(if is_selected {
+                                        RichText::new(&snap.label).size(12.0).strong().color(
+                                            if is_selected {
                                                 Color32::WHITE
                                             } else {
                                                 STUDIO_OBSIDIAN_TEXT_NORMAL
-                                            }),
+                                            },
+                                        ),
                                     );
                                     if label_resp.clicked() {
                                         state.selected_node = Some(snap.id);
@@ -698,21 +691,26 @@ fn draw_node_list_section(ui: &mut Ui, state: &mut TerrainGraphPanelState) {
                                             ))
                                             .selected_text(combo_label)
                                             .width(98.0)
-                                            .show_ui(ui, |ui| {
-                                                for option in ALL_RESOLUTION_TIERS {
-                                                    let text = match option {
-                                                        ResolutionTier::Inherit => {
-                                                            "Inherit".to_owned()
-                                                        }
-                                                        other => format!(
-                                                            "{} ({}px)",
-                                                            resolution_tier_label(other),
-                                                            other.pixels().unwrap_or(0)
-                                                        ),
-                                                    };
-                                                    ui.selectable_value(&mut tier, option, text);
-                                                }
-                                            });
+                                            .show_ui(
+                                                ui,
+                                                |ui| {
+                                                    for option in ALL_RESOLUTION_TIERS {
+                                                        let text = match option {
+                                                            ResolutionTier::Inherit => {
+                                                                "Inherit".to_owned()
+                                                            }
+                                                            other => format!(
+                                                                "{} ({}px)",
+                                                                resolution_tier_label(other),
+                                                                other.pixels().unwrap_or(0)
+                                                            ),
+                                                        };
+                                                        ui.selectable_value(
+                                                            &mut tier, option, text,
+                                                        );
+                                                    }
+                                                },
+                                            );
                                             if tier != snap.resolution {
                                                 let _ = state.set_node_resolution(snap.id, tier);
                                             }
@@ -907,12 +905,12 @@ fn draw_mountain_params(ui: &mut Ui, cfg: &mut MountainConfig) {
                 .size(11.0)
                 .color(STUDIO_OBSIDIAN_TEXT_MUTED),
         );
-        ui.selectable_value(&mut cfg.mode, MountainMode::Imposing, "Imposing (Hero Peak)");
         ui.selectable_value(
             &mut cfg.mode,
-            MountainMode::Expansive,
-            "Expansive (Range)",
+            MountainMode::Imposing,
+            "Imposing (Hero Peak)",
         );
+        ui.selectable_value(&mut cfg.mode, MountainMode::Expansive, "Expansive (Range)");
         ui.label(
             RichText::new("Seed")
                 .size(11.0)
@@ -1139,41 +1137,75 @@ fn draw_road_params(ui: &mut Ui, cfg: &mut RoadNetworkConfig) {
         ("Asphalt", RoadCorridorStyle::ASPHALT_ROAD),
     ];
     let selected = cfg.corridor_style.map(|style| style.material);
-    let label = presets.iter().find(|(_, style)| Some(style.material) == selected)
+    let label = presets
+        .iter()
+        .find(|(_, style)| Some(style.material) == selected)
         .map_or("Custom grading", |(label, _)| *label);
-    egui::ComboBox::from_label("Road preset").selected_text(label).show_ui(ui, |ui| {
-        if ui.selectable_label(selected.is_none(), "Custom grading").clicked() {
-            cfg.corridor_style = None;
-        }
-        for (label, style) in presets {
-            if ui.selectable_label(selected == Some(style.material), label).clicked() {
-                cfg.corridor_style = Some(style);
-                cfg.road_half_width_m = if style.material == RoadMaterial::Dirt { 1.0 } else { 2.65 };
+    egui::ComboBox::from_label("Road preset")
+        .selected_text(label)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(selected.is_none(), "Custom grading")
+                .clicked()
+            {
+                cfg.corridor_style = None;
             }
-        }
-    });
+            for (label, style) in presets {
+                if ui
+                    .selectable_label(selected == Some(style.material), label)
+                    .clicked()
+                {
+                    cfg.corridor_style = Some(style);
+                    cfg.road_half_width_m = if style.material == RoadMaterial::Dirt {
+                        1.0
+                    } else {
+                        2.65
+                    };
+                }
+            }
+        });
     if let Some(style) = &mut cfg.corridor_style {
         ui.horizontal_wrapped(|ui| {
-            for (label, side) in ["Negative spline side", "Positive spline side"].into_iter().zip(&mut style.edges) {
+            for (label, side) in ["Negative spline side", "Positive spline side"]
+                .into_iter()
+                .zip(&mut style.edges)
+            {
                 let edges = [
                     ("Soft verge", RoadEdge::SoftVerge),
                     ("Raised bank", RoadEdge::RaisedBank),
                     ("Angled ditch", RoadEdge::AngledDitch),
                     ("Raised divider", RoadEdge::Divider),
                 ];
-                let current = edges.iter().find(|(_, edge)| *edge == *side).map_or("", |(label, _)| *label);
-                egui::ComboBox::from_label(label).selected_text(current).show_ui(ui, |ui| {
-                    for (label, edge) in edges {
-                        ui.selectable_value(side, edge, label);
-                    }
-                });
+                let current = edges
+                    .iter()
+                    .find(|(_, edge)| *edge == *side)
+                    .map_or("", |(label, _)| *label);
+                egui::ComboBox::from_label(label)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (label, edge) in edges {
+                            ui.selectable_value(side, edge, label);
+                        }
+                    });
             }
         });
         scrub_f32(
-            ui, "Shoulder width", &mut style.shoulder_m, 0.0..=6.0, 0.75, " m", CHROMA_GOLD_POLYAMOUR,
+            ui,
+            "Shoulder width",
+            &mut style.shoulder_m,
+            0.0..=6.0,
+            0.75,
+            " m",
+            CHROMA_GOLD_POLYAMOUR,
         );
         scrub_f32(
-            ui, "Terrain transition", &mut style.transition_m, 1.0..=12.0, 5.5, " m", CHROMA_MINT_UI,
+            ui,
+            "Terrain transition",
+            &mut style.transition_m,
+            1.0..=12.0,
+            5.5,
+            " m",
+            CHROMA_MINT_UI,
         );
         return;
     }
@@ -1672,15 +1704,20 @@ fn scrub_f32(
 }
 
 fn action_pill_button(ui: &mut Ui, label: &str, accent: Color32) -> egui::Response {
-    let btn = egui::Button::new(RichText::new(label).size(11.5).strong().color(Color32::WHITE))
-        .fill(Color32::from_rgba_unmultiplied(
-            accent.r(),
-            accent.g(),
-            accent.b(),
-            52,
-        ))
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(9));
+    let btn = egui::Button::new(
+        RichText::new(label)
+            .size(11.5)
+            .strong()
+            .color(Color32::WHITE),
+    )
+    .fill(Color32::from_rgba_unmultiplied(
+        accent.r(),
+        accent.g(),
+        accent.b(),
+        52,
+    ))
+    .stroke(Stroke::NONE)
+    .corner_radius(CornerRadius::same(9));
     ui.add(btn)
 }
 
@@ -1764,9 +1801,9 @@ fn kind_display_name(kind: &TerrainNodeKind) -> &'static str {
 
 fn kind_accent(kind: &TerrainNodeKind) -> Color32 {
     match kind {
-        TerrainNodeKind::NoiseFbm(_) | TerrainNodeKind::SRiver(_) | TerrainNodeKind::Glaciation(_) => {
-            CHROMA_CYAN_2D
-        }
+        TerrainNodeKind::NoiseFbm(_)
+        | TerrainNodeKind::SRiver(_)
+        | TerrainNodeKind::Glaciation(_) => CHROMA_CYAN_2D,
         TerrainNodeKind::Mountain(_) | TerrainNodeKind::Cliff27D(_) => CHROMA_CORAL_3D,
         TerrainNodeKind::RoadNetwork(_)
         | TerrainNodeKind::LivingWeathering(_)
@@ -1844,7 +1881,9 @@ mod tests {
         assert_eq!(first.hits, 0);
 
         // 1. Change downstream Colorize preset + snow altitude: Noise..SRiver stay cached!
-        if let TerrainNodeKind::Colorize(cfg) = &mut state.graph.get_node_mut(colorize_id).unwrap().kind {
+        if let TerrainNodeKind::Colorize(cfg) =
+            &mut state.graph.get_node_mut(colorize_id).unwrap().kind
+        {
             cfg.preset = ColorizePreset::RealisticAlpine;
             cfg.snow_altitude_m = 185.0;
         }
@@ -1875,7 +1914,10 @@ mod tests {
             rep_res.cached_nodes,
             vec![noise_id, mountain_id, erosion_id, road_id]
         );
-        assert_eq!(rep_res.evaluated_nodes, vec![river_id, colorize_id, output_id]);
+        assert_eq!(
+            rep_res.evaluated_nodes,
+            vec![river_id, colorize_id, output_id]
+        );
         assert_eq!(rep_res.output.heightfield.width, 512);
         assert_eq!(rep_res.output.heightfield.height, 512);
     }
@@ -1939,7 +1981,11 @@ mod tests {
     #[test]
     fn preview_resolution_and_insert_before_output_guards() {
         let mut state = TerrainGraphPanelState::default();
-        assert!(state.set_preview_resolution(ResolutionTier::Inherit).is_err());
+        assert!(
+            state
+                .set_preview_resolution(ResolutionTier::Inherit)
+                .is_err()
+        );
         state
             .set_preview_resolution(ResolutionTier::Res512)
             .expect("explicit preview resolution must succeed");

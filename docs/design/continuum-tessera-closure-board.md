@@ -78,3 +78,16 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 **Lead verification:** ir tests 61+4 pass; REA validator OK + 16 self-tests OK; the agents' latest tests for Tessera (10 pass), Continuum producer (3+4), trim route (3+2), and parity cleanup (4 pass) are recorded in their README/manifests. Evidence verifier still hashes 486 proof artifacts.
 
 **Remaining after Wave D:** production/live app integration and perf for Tessera/Continuum (T-01/C-02 open), DAG/streaming/1M gate, indirect particle draw, Continuum scene node/cook, Tessera recipe consumer, trim runtime/cook route, REA verified claims beyond 3 proof-scoped, CI actual run, T3/AO/silhouette, broad T/C/P ledger. Not claiming complete.
+
+---
+
+## Wave E — hard gates (Tessera T-A, Continuum scale, IR consumers, T3)
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3c Tessera T-A residual | Diagnose/fix editor view mask artifact & low IoU; add wgpu error-scope instrumentation; attempt same-device/zero-copy present path. | `foreplay-editor/src/tessera_view.rs`, `viewport_3d.rs`, proof example + docs | sphere artifact explained/fixed or measured; error scope clean; present path truth; T-A gate met or exact unresolved listed |
+| G3d Tessera DAG/high-count | First real cluster DAG / 1M gate slice: use `ClusterDagBuilder` and `PackedClusterPool` hierarchy or GPU queue consumer; don't fake 1M by struct arithmetic. | `tessera.rs`, `nanite_cluster_gpu.rs`, `nanite_compressed_visbuf.rs`, new docs | measured high-count geometry and DAG/cull receipt, or exact blockers |
+| G4c Continuum indirect/scale | Alive compaction + indirect draw for `AdvancedParticlesGpuRunner`; measure 100k/60Hz if feasible; no per-frame state upload. | `gpu_particles_advanced.rs`, `unified_pipeline.rs`, new proof/docs | indirect args and alive list observed; count/GPU timing measured; scale gate status |
+| G1c IR consumer | Consume `ContinuumRecipe` as the real `ContinuumParticleProducer` source rather than proof-local JSON; keep canonical 5 effects. | `continuum_producer.rs`, proof + docs; no renderer shader changes | runtime path builds from IR recipe; tests old producer behavior; no schema fork |
+| G7b T3 dense truth | Build a T3 own-asset displaced-mesh/ray-traced reference for silhouette + depth truth (not AAA screenshot), measure silhouette p95 gate; AO if feasible. | scripts + new docs; no core renderer change | T3 artifact exists, silhouette metric measured and label vs T1/T2 explicit |
+| G6b Cargo CI gate | Extend convergence-gates workflow with real cargo checks/tests (unit-level, path-filtered, documented commands) and local dry-run receipts; no GPU requirement claim. | `.github/workflows/**`, `scripts/run_ci_gate.sh`, docs | workflow has cargo job; local command passes; reported CI-unrun status |

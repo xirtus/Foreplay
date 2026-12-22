@@ -40,11 +40,7 @@ fn sanitize_sample(x: f32) -> f32 {
 /// Sanitize a scalar parameter, replacing `NaN`/`±Inf` with `fallback`.
 #[inline]
 fn sanitize_param(x: f32, fallback: f32) -> f32 {
-    if x.is_finite() {
-        x
-    } else {
-        fallback
-    }
+    if x.is_finite() { x } else { fallback }
 }
 
 /// Flush denormal/non-finite IIR filter state to `0.0`.
@@ -212,7 +208,14 @@ impl StereoBiquadCore {
     }
 
     #[inline]
-    fn process(&mut self, cutoff_hz: f32, resonance: f32, gain: f32, in_l: f32, in_r: f32) -> (f32, f32) {
+    fn process(
+        &mut self,
+        cutoff_hz: f32,
+        resonance: f32,
+        gain: f32,
+        in_l: f32,
+        in_r: f32,
+    ) -> (f32, f32) {
         self.sync(cutoff_hz, resonance);
         let l = sanitize_sample(in_l);
         let r = sanitize_sample(in_r);
@@ -373,10 +376,7 @@ impl AudioEffectReverb {
             vec![0.0; comb_lens_l[3] + spread_offset],
         ];
 
-        let allpass_buffers_l = [
-            vec![0.0; allpass_lens_l[0]],
-            vec![0.0; allpass_lens_l[1]],
-        ];
+        let allpass_buffers_l = [vec![0.0; allpass_lens_l[0]], vec![0.0; allpass_lens_l[1]]];
         let allpass_buffers_r = [
             vec![0.0; allpass_lens_l[0] + spread_offset],
             vec![0.0; allpass_lens_l[1] + spread_offset],
@@ -524,7 +524,8 @@ impl AudioEffect for AudioEffectReverb {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -677,20 +678,40 @@ impl AudioEffect for AudioEffectEq3Band {
         let x_r = sanitize_sample(in_r);
 
         // First LR4 split: Low vs (Mid + High)
-        let low_l_raw = self.lp_low_2_l.process(self.lp_low_1_l.process(x_l, &self.c_lp_low), &self.c_lp_low);
-        let low_r_raw = self.lp_low_2_r.process(self.lp_low_1_r.process(x_r, &self.c_lp_low), &self.c_lp_low);
-        let mh_l = self.hp_low_2_l.process(self.hp_low_1_l.process(x_l, &self.c_hp_low), &self.c_hp_low);
-        let mh_r = self.hp_low_2_r.process(self.hp_low_1_r.process(x_r, &self.c_hp_low), &self.c_hp_low);
+        let low_l_raw = self
+            .lp_low_2_l
+            .process(self.lp_low_1_l.process(x_l, &self.c_lp_low), &self.c_lp_low);
+        let low_r_raw = self
+            .lp_low_2_r
+            .process(self.lp_low_1_r.process(x_r, &self.c_lp_low), &self.c_lp_low);
+        let mh_l = self
+            .hp_low_2_l
+            .process(self.hp_low_1_l.process(x_l, &self.c_hp_low), &self.c_hp_low);
+        let mh_r = self
+            .hp_low_2_r
+            .process(self.hp_low_1_r.process(x_r, &self.c_hp_low), &self.c_hp_low);
 
         // Phase-align Low band to High crossover allpass so Low + Mid + High sums with flat 0 dB magnitude
         let low_l = self.ap_low_l.process(low_l_raw, &self.c_ap_high);
         let low_r = self.ap_low_r.process(low_r_raw, &self.c_ap_high);
 
         // Second LR4 split: Mid vs High
-        let mid_l = self.lp_high_2_l.process(self.lp_high_1_l.process(mh_l, &self.c_lp_high), &self.c_lp_high);
-        let mid_r = self.lp_high_2_r.process(self.lp_high_1_r.process(mh_r, &self.c_lp_high), &self.c_lp_high);
-        let high_l = self.hp_high_2_l.process(self.hp_high_1_l.process(mh_l, &self.c_hp_high), &self.c_hp_high);
-        let high_r = self.hp_high_2_r.process(self.hp_high_1_r.process(mh_r, &self.c_hp_high), &self.c_hp_high);
+        let mid_l = self.lp_high_2_l.process(
+            self.lp_high_1_l.process(mh_l, &self.c_lp_high),
+            &self.c_lp_high,
+        );
+        let mid_r = self.lp_high_2_r.process(
+            self.lp_high_1_r.process(mh_r, &self.c_lp_high),
+            &self.c_lp_high,
+        );
+        let high_l = self.hp_high_2_l.process(
+            self.hp_high_1_l.process(mh_l, &self.c_hp_high),
+            &self.c_hp_high,
+        );
+        let high_r = self.hp_high_2_r.process(
+            self.hp_high_1_r.process(mh_r, &self.c_hp_high),
+            &self.c_hp_high,
+        );
 
         let g_low = db_to_linear(sanitize_param(self.low_gain_db, 0.0).clamp(-60.0, 24.0));
         let g_mid = db_to_linear(sanitize_param(self.mid_gain_db, 0.0).clamp(-60.0, 24.0));
@@ -724,7 +745,8 @@ impl AudioEffect for AudioEffectEq3Band {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
         self.sync_coeffs();
     }
 }
@@ -786,7 +808,8 @@ impl AudioEffect for AudioEffectLimiter {
             );
         }
 
-        let ceiling_lin = db_to_linear(sanitize_param(self.ceiling_db, -0.1).clamp(-60.0, 0.0)).max(1e-5);
+        let ceiling_lin =
+            db_to_linear(sanitize_param(self.ceiling_db, -0.1).clamp(-60.0, 0.0)).max(1e-5);
         let gain = if self.envelope > ceiling_lin && self.envelope > 1e-6 {
             ceiling_lin / self.envelope
         } else {
@@ -805,7 +828,8 @@ impl AudioEffect for AudioEffectLimiter {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
         // ~45 ms release time constant
         self.release_coeff = (-1.0 / (0.045 * self.sample_rate)).exp();
     }
@@ -854,7 +878,8 @@ impl AudioEffectLowPassFilter {
 
 impl AudioEffect for AudioEffectLowPassFilter {
     fn process_stereo(&mut self, in_l: f32, in_r: f32) -> (f32, f32) {
-        self.core.process(self.cutoff_hz, self.resonance, 1.0, in_l, in_r)
+        self.core
+            .process(self.cutoff_hz, self.resonance, 1.0, in_l, in_r)
     }
 
     fn reset(&mut self) {
@@ -930,8 +955,10 @@ impl AudioEffect for AudioEffectChorus {
 
         let ms_to_samples = self.sample_rate * 0.001;
         let depth = sanitize_param(self.depth_ms, 4.0).clamp(0.1, 40.0);
-        let delay_samples_l = (2.0 + depth * ms_to_samples * lfo_l).clamp(1.0, (max_len - 2) as f32);
-        let delay_samples_r = (2.0 + depth * ms_to_samples * lfo_r).clamp(1.0, (max_len - 2) as f32);
+        let delay_samples_l =
+            (2.0 + depth * ms_to_samples * lfo_l).clamp(1.0, (max_len - 2) as f32);
+        let delay_samples_r =
+            (2.0 + depth * ms_to_samples * lfo_r).clamp(1.0, (max_len - 2) as f32);
 
         let delayed_l = read_circular_linear(&self.buffer_l, self.idx, delay_samples_l);
         let delayed_r = read_circular_linear(&self.buffer_r, self.idx, delay_samples_r);
@@ -953,7 +980,8 @@ impl AudioEffect for AudioEffectChorus {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -1176,7 +1204,8 @@ impl AudioEffect for AudioEffectCompressor {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -1238,7 +1267,8 @@ impl AudioEffectDelay {
             tap2_level_db: -12.0,
             tap2_pan: -0.4,
             feedback_active: false,
-            feedback_delay_ms: sanitize_param(feedback_delay_ms, 340.0).clamp(1.0, Self::MAX_DELAY_MS),
+            feedback_delay_ms: sanitize_param(feedback_delay_ms, 340.0)
+                .clamp(1.0, Self::MAX_DELAY_MS),
             feedback_level_db: -6.0,
             feedback_lowpass_hz: 16_000.0,
             ping_pong: false,
@@ -1287,7 +1317,8 @@ impl AudioEffect for AudioEffectDelay {
         let mut out_r = r * dry;
 
         if self.tap1_active {
-            let d1 = (sanitize_param(self.tap1_delay_ms, 250.0) * ms_to_samples).clamp(1.0, max_samples);
+            let d1 =
+                (sanitize_param(self.tap1_delay_ms, 250.0) * ms_to_samples).clamp(1.0, max_samples);
             let t1_l = read_circular_linear(&self.tap_buf_l, self.write_idx, d1);
             let t1_r = read_circular_linear(&self.tap_buf_r, self.write_idx, d1);
             let g1 = db_to_linear(sanitize_param(self.tap1_level_db, -6.0).clamp(-80.0, 12.0));
@@ -1302,7 +1333,8 @@ impl AudioEffect for AudioEffectDelay {
         }
 
         if self.tap2_active {
-            let d2 = (sanitize_param(self.tap2_delay_ms, 500.0) * ms_to_samples).clamp(1.0, max_samples);
+            let d2 =
+                (sanitize_param(self.tap2_delay_ms, 500.0) * ms_to_samples).clamp(1.0, max_samples);
             let t2_l = read_circular_linear(&self.tap_buf_l, self.write_idx, d2);
             let t2_r = read_circular_linear(&self.tap_buf_r, self.write_idx, d2);
             let g2 = db_to_linear(sanitize_param(self.tap2_level_db, -12.0).clamp(-80.0, 12.0));
@@ -1316,12 +1348,16 @@ impl AudioEffect for AudioEffectDelay {
         }
 
         if self.feedback_active {
-            let d_fb = (sanitize_param(self.feedback_delay_ms, 340.0) * ms_to_samples).clamp(1.0, max_samples);
+            let d_fb = (sanitize_param(self.feedback_delay_ms, 340.0) * ms_to_samples)
+                .clamp(1.0, max_samples);
             let fb_read_l = read_circular_linear(&self.fb_buf_l, self.write_idx, d_fb);
             let fb_read_r = read_circular_linear(&self.fb_buf_r, self.write_idx, d_fb);
-            let fb_gain = db_to_linear(sanitize_param(self.feedback_level_db, -6.0).clamp(-80.0, -0.05)).min(0.985);
+            let fb_gain =
+                db_to_linear(sanitize_param(self.feedback_level_db, -6.0).clamp(-80.0, -0.05))
+                    .min(0.985);
 
-            let lp_fc = sanitize_param(self.feedback_lowpass_hz, 16_000.0).clamp(100.0, self.sample_rate * 0.45);
+            let lp_fc = sanitize_param(self.feedback_lowpass_hz, 16_000.0)
+                .clamp(100.0, self.sample_rate * 0.45);
             let lp_alpha = (1.0 - (-TAU * lp_fc / self.sample_rate).exp()).clamp(0.001, 1.0);
             self.fb_lp_l = flush_denormal(self.fb_lp_l + lp_alpha * (fb_read_l - self.fb_lp_l));
             self.fb_lp_r = flush_denormal(self.fb_lp_r + lp_alpha * (fb_read_r - self.fb_lp_r));
@@ -1358,7 +1394,8 @@ impl AudioEffect for AudioEffectDelay {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -1430,7 +1467,13 @@ impl PhaseVocoderChannel {
         self.rover = fft_size - hop;
     }
 
-    fn process_sample(&mut self, x: f32, pitch_scale: f32, hann: &[f32], oversampling: usize) -> f32 {
+    fn process_sample(
+        &mut self,
+        x: f32,
+        pitch_scale: f32,
+        hann: &[f32],
+        oversampling: usize,
+    ) -> f32 {
         let fft_size = hann.len();
         let hop = (fft_size / oversampling).max(1);
         let latency = fft_size - hop;
@@ -1600,8 +1643,12 @@ impl AudioEffect for AudioEffectPitchShift {
         let l = sanitize_sample(in_l);
         let r = sanitize_sample(in_r);
         let scale = sanitize_param(self.pitch_scale, 1.0).clamp(0.25, 4.0);
-        let out_l = self.ch_l.process_sample(l, scale, &self.hann, self.oversampling);
-        let out_r = self.ch_r.process_sample(r, scale, &self.hann, self.oversampling);
+        let out_l = self
+            .ch_l
+            .process_sample(l, scale, &self.hann, self.oversampling);
+        let out_r = self
+            .ch_r
+            .process_sample(r, scale, &self.hann, self.oversampling);
         (out_l, out_r)
     }
 
@@ -1644,7 +1691,13 @@ impl Default for AudioEffectPhaser {
 impl AudioEffectPhaser {
     /// Construct a 6-stage stereo phaser with sweep range, LFO rate, feedback, and depth.
     #[must_use]
-    pub fn new(range_min_hz: f32, range_max_hz: f32, rate_hz: f32, feedback: f32, depth: f32) -> Self {
+    pub fn new(
+        range_min_hz: f32,
+        range_max_hz: f32,
+        rate_hz: f32,
+        feedback: f32,
+        depth: f32,
+    ) -> Self {
         let stages = 6usize;
         Self {
             range_min_hz: sanitize_param(range_min_hz, 440.0).clamp(20.0, 18_000.0),
@@ -1683,7 +1736,9 @@ impl AudioEffectPhaser {
     #[must_use]
     pub fn current_lfo_hz(&self) -> f32 {
         let f_min = sanitize_param(self.range_min_hz, 440.0).clamp(20.0, 18_000.0);
-        let f_max = sanitize_param(self.range_max_hz, 1600.0).max(f_min + 1.0).min(20_000.0);
+        let f_max = sanitize_param(self.range_max_hz, 1600.0)
+            .max(f_min + 1.0)
+            .min(20_000.0);
         let t = 0.5 * (self.lfo_phase.sin() + 1.0);
         f_min * (f_max / f_min).powf(t)
     }
@@ -1698,12 +1753,15 @@ impl AudioEffect for AudioEffectPhaser {
         self.lfo_phase = (self.lfo_phase + TAU * rate / self.sample_rate) % TAU;
 
         let f_min = sanitize_param(self.range_min_hz, 440.0).clamp(20.0, 18_000.0);
-        let f_max = sanitize_param(self.range_max_hz, 1600.0).max(f_min + 1.0).min(self.sample_rate * 0.45);
+        let f_max = sanitize_param(self.range_max_hz, 1600.0)
+            .max(f_min + 1.0)
+            .min(self.sample_rate * 0.45);
         let depth = sanitize_param(self.depth, 1.0).clamp(0.0, 4.0);
         let fb = sanitize_param(self.feedback, 0.7).clamp(-0.95, 0.95);
 
         let mod_l = (0.5 * (self.lfo_phase.sin() + 1.0) * depth).clamp(0.0, 1.0);
-        let mod_r = (0.5 * ((self.lfo_phase + std::f32::consts::FRAC_PI_2).sin() + 1.0) * depth).clamp(0.0, 1.0);
+        let mod_r = (0.5 * ((self.lfo_phase + std::f32::consts::FRAC_PI_2).sin() + 1.0) * depth)
+            .clamp(0.0, 1.0);
         let freq_l = f_min * (f_max / f_min).powf(mod_l);
         let freq_r = f_min * (f_max / f_min).powf(mod_r);
 
@@ -1742,7 +1800,8 @@ impl AudioEffect for AudioEffectPhaser {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -1951,8 +2010,8 @@ impl AudioEffect for AudioEffectStereoEnhance {
         // Haas micro-delay on right channel + optional surround anti-phase reflection
         self.delay_buf[self.write_idx] = ms_r;
         let delay_ms = sanitize_param(self.time_pullout_ms, 0.0).clamp(0.0, 50.0);
-        let delay_samples = (delay_ms * 0.001 * self.sample_rate)
-            .clamp(0.0, (self.delay_buf.len() - 2) as f32);
+        let delay_samples =
+            (delay_ms * 0.001 * self.sample_rate).clamp(0.0, (self.delay_buf.len() - 2) as f32);
 
         let surround = sanitize_param(self.surround, 0.0).clamp(0.0, 1.0);
         let mut out_l = ms_l;
@@ -1976,7 +2035,8 @@ impl AudioEffect for AudioEffectStereoEnhance {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -2182,7 +2242,11 @@ impl AudioEffectSpectrumAnalyzer {
     }
 
     /// Compute `band_count` logarithmically spaced frequency bands from `20 Hz` to `20 kHz`.
-    pub fn band_magnitudes(&mut self, band_count: usize, mode: SpectrumMagnitudeMode) -> Vec<[f32; 2]> {
+    pub fn band_magnitudes(
+        &mut self,
+        band_count: usize,
+        mode: SpectrumMagnitudeMode,
+    ) -> Vec<[f32; 2]> {
         self.band_magnitudes_slice(band_count, mode).to_vec()
     }
 }
@@ -2217,7 +2281,8 @@ impl AudioEffect for AudioEffectSpectrumAnalyzer {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -2336,7 +2401,8 @@ impl AudioEffect for AudioEffectCapture {
     }
 
     fn set_sample_rate(&mut self, sample_rate: f32) {
-        self.sample_rate = sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
+        self.sample_rate =
+            sanitize_param(sample_rate, DEFAULT_EFFECT_SAMPLE_RATE).clamp(8_000.0, 192_000.0);
     }
 }
 
@@ -2348,7 +2414,12 @@ impl AudioEffect for AudioEffectCapture {
 mod tests {
     use super::*;
 
-    fn sine_rms(effect: &mut dyn AudioEffect, freq_hz: f32, sample_rate: f32, total_samples: usize) -> f32 {
+    fn sine_rms(
+        effect: &mut dyn AudioEffect,
+        freq_hz: f32,
+        sample_rate: f32,
+        total_samples: usize,
+    ) -> f32 {
         effect.set_sample_rate(sample_rate);
         effect.reset();
         let warmup = total_samples / 2;
@@ -2375,7 +2446,10 @@ mod tests {
         let lp_low = sine_rms(&mut lpf, 150.0, sr, 4096);
         let lp_high = sine_rms(&mut lpf, 8000.0, sr, 4096);
         assert!(lp_low > 0.68, "LPF should pass 150 Hz: {lp_low}");
-        assert!(lp_high < 0.03, "LPF should attenuate 8000 Hz (-36 dB @ 3 octaves): {lp_high}");
+        assert!(
+            lp_high < 0.03,
+            "LPF should attenuate 8000 Hz (-36 dB @ 3 octaves): {lp_high}"
+        );
 
         // HighPass at 1000 Hz attenuates 100 Hz and passes 8000 Hz
         let mut hpf = AudioEffectHighPassFilter::new(1000.0);
@@ -2389,8 +2463,14 @@ mod tests {
         let bp_center = sine_rms(&mut bpf, 1000.0, sr, 4096);
         let bp_low = sine_rms(&mut bpf, 100.0, sr, 4096);
         let bp_high = sine_rms(&mut bpf, 8000.0, sr, 4096);
-        assert!(bp_center > 0.65, "BPF should have ~0 dB peak at 1000 Hz: {bp_center}");
-        assert!(bp_low < 0.05 && bp_high < 0.05, "BPF stopband must reject far frequencies: {bp_low}, {bp_high}");
+        assert!(
+            bp_center > 0.65,
+            "BPF should have ~0 dB peak at 1000 Hz: {bp_center}"
+        );
+        assert!(
+            bp_low < 0.05 && bp_high < 0.05,
+            "BPF stopband must reject far frequencies: {bp_low}, {bp_high}"
+        );
 
         // Eq3Band Linkwitz-Riley flat unity sum when all gains = 0 dB
         let mut eq_flat = AudioEffectEq3Band::new(0.0, 0.0, 0.0);
@@ -2423,8 +2503,14 @@ mod tests {
         let gr_knee = comp.compute_gain_reduction_db(-12.0);
         let gr_above = comp.compute_gain_reduction_db(0.0);
         assert_eq!(gr_below, 0.0);
-        assert!((gr_knee - 0.5625).abs() < 1e-4, "Soft knee at threshold: {gr_knee}");
-        assert!((gr_above - 9.0).abs() < 1e-4, "12 dB over at 4:1 -> 9 dB GR: {gr_above}");
+        assert!(
+            (gr_knee - 0.5625).abs() < 1e-4,
+            "Soft knee at threshold: {gr_knee}"
+        );
+        assert!(
+            (gr_above - 9.0).abs() < 1e-4,
+            "12 dB over at 4:1 -> 9 dB GR: {gr_above}"
+        );
 
         // Sidechain ducking test: constant quiet music bed ducked by loud voice impulse
         let mut duck = AudioEffectCompressor::new(-18.0, 6.0)
@@ -2434,14 +2520,20 @@ mod tests {
         duck.set_sample_rate(sr);
 
         let (un_l, _) = duck.process_stereo_sidechain(0.5, 0.5, 0.0, 0.0);
-        assert!((un_l - 0.5).abs() < 1e-4, "Silent sidechain must not duck main: {un_l}");
+        assert!(
+            (un_l - 0.5).abs() < 1e-4,
+            "Silent sidechain must not duck main: {un_l}"
+        );
 
         let mut ducked_l = 0.5;
         for _ in 0..2000 {
             let (l, _) = duck.process_stereo_sidechain(0.5, 0.5, 1.0, 1.0);
             ducked_l = l;
         }
-        assert!(ducked_l < 0.25, "Loud sidechain must duck music bed cleanly: {ducked_l}");
+        assert!(
+            ducked_l < 0.25,
+            "Loud sidechain must duck music bed cleanly: {ducked_l}"
+        );
         assert!(duck.current_gain_reduction_db() > 6.0);
     }
 
@@ -2463,13 +2555,28 @@ mod tests {
         // Dry impulse at sample 0
         assert!((outputs[0].0 - 1.0).abs() < 1e-4);
         // First ping-pong echo arrives at ~480 samples in Left (mono injected into fb_buf_l)
-        let peak_1_l = outputs[478..=482].iter().map(|s| s.0.abs()).fold(0.0_f32, f32::max);
-        let peak_1_r = outputs[478..=482].iter().map(|s| s.1.abs()).fold(0.0_f32, f32::max);
-        assert!(peak_1_l > 0.2 && peak_1_r < 0.01, "First echo on L: {peak_1_l}, R: {peak_1_r}");
+        let peak_1_l = outputs[478..=482]
+            .iter()
+            .map(|s| s.0.abs())
+            .fold(0.0_f32, f32::max);
+        let peak_1_r = outputs[478..=482]
+            .iter()
+            .map(|s| s.1.abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            peak_1_l > 0.2 && peak_1_r < 0.01,
+            "First echo on L: {peak_1_l}, R: {peak_1_r}"
+        );
 
         // Second echo bounces L -> R at ~960 samples!
-        let peak_2_r = outputs[958..=962].iter().map(|s| s.1.abs()).fold(0.0_f32, f32::max);
-        assert!(peak_2_r > 0.08, "Second ping-pong bounce must land on Right channel: {peak_2_r}");
+        let peak_2_r = outputs[958..=962]
+            .iter()
+            .map(|s| s.1.abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            peak_2_r > 0.08,
+            "Second ping-pong bounce must land on Right channel: {peak_2_r}"
+        );
     }
 
     #[test]
@@ -2491,15 +2598,18 @@ mod tests {
         }
         analyzer.compute_fft_now();
 
-        let mag_440 = analyzer.get_magnitude_for_frequency_range(380.0, 500.0, SpectrumMagnitudeMode::Max)[0];
-        let mag_880 = analyzer.get_magnitude_for_frequency_range(820.0, 940.0, SpectrumMagnitudeMode::Max)[0];
+        let mag_440 =
+            analyzer.get_magnitude_for_frequency_range(380.0, 500.0, SpectrumMagnitudeMode::Max)[0];
+        let mag_880 =
+            analyzer.get_magnitude_for_frequency_range(820.0, 940.0, SpectrumMagnitudeMode::Max)[0];
         assert!(
             mag_880 > 0.35 && mag_880 > mag_440 * 5.0,
             "2.0x pitch shift must shift 440 Hz -> 880 Hz (880 Hz mag={mag_880}, 440 Hz mag={mag_440})"
         );
 
         // Downward pitch shift 0.5x: 880 Hz -> 440 Hz
-        let mut down_shifter = AudioEffectPitchShift::with_config(0.5, PitchShiftFftSize::Fft1024, 4);
+        let mut down_shifter =
+            AudioEffectPitchShift::with_config(0.5, PitchShiftFftSize::Fft1024, 4);
         analyzer.reset();
         for i in 0..total {
             let x = (TAU * 880.0 * (i as f32) / sr).sin() * 0.8;
@@ -2509,8 +2619,10 @@ mod tests {
             }
         }
         analyzer.compute_fft_now();
-        let down_440 = analyzer.get_magnitude_for_frequency_range(380.0, 500.0, SpectrumMagnitudeMode::Max)[0];
-        let down_880 = analyzer.get_magnitude_for_frequency_range(820.0, 940.0, SpectrumMagnitudeMode::Max)[0];
+        let down_440 =
+            analyzer.get_magnitude_for_frequency_range(380.0, 500.0, SpectrumMagnitudeMode::Max)[0];
+        let down_880 =
+            analyzer.get_magnitude_for_frequency_range(820.0, 940.0, SpectrumMagnitudeMode::Max)[0];
         assert!(
             down_440 > 0.35 && down_440 > down_880 * 4.0,
             "0.5x pitch shift must shift 880 Hz -> 440 Hz (440 Hz mag={down_440}, 880 Hz mag={down_880})"
@@ -2535,8 +2647,14 @@ mod tests {
                 late_energy += e;
             }
         }
-        assert!(early_energy > 0.05, "Reverb should generate early tail energy: {early_energy}");
-        assert!(late_energy < early_energy * 0.25, "Reverb tail must decay stably: early={early_energy}, late={late_energy}");
+        assert!(
+            early_energy > 0.05,
+            "Reverb should generate early tail energy: {early_energy}"
+        );
+        assert!(
+            late_energy < early_energy * 0.25,
+            "Reverb tail must decay stably: early={early_energy}, late={late_energy}"
+        );
     }
 
     #[test]
@@ -2560,7 +2678,10 @@ mod tests {
             let inp = if i == 0 { 1.0 } else { 0.0 };
             haas_r.push(haas.process_stereo(inp, inp).1);
         }
-        assert!(haas_r[480].abs() > 0.5, "Haas 10 ms delay must arrive on right channel at ~480 samples");
+        assert!(
+            haas_r[480].abs() > 0.5,
+            "Haas 10 ms delay must arrive on right channel at ~480 samples"
+        );
 
         // Phaser notch cascade stays finite & bounded
         let mut phaser = AudioEffectPhaser::default();
@@ -2578,15 +2699,26 @@ mod tests {
             let x = (TAU * 1000.0 * (i as f32) / sr).sin();
             spec.process_stereo(x, x);
         }
-        let peak_1k = spec.get_magnitude_for_frequency_range(900.0, 1100.0, SpectrumMagnitudeMode::Max)[0];
-        let noise_5k = spec.get_magnitude_for_frequency_range(4500.0, 5500.0, SpectrumMagnitudeMode::Max)[0];
-        assert!(peak_1k > 0.7 && noise_5k < 0.05, "1 kHz FFT peak={peak_1k}, 5 kHz={noise_5k}");
-        let bands_len = spec.band_magnitudes_slice(16, SpectrumMagnitudeMode::Max).len();
+        let peak_1k =
+            spec.get_magnitude_for_frequency_range(900.0, 1100.0, SpectrumMagnitudeMode::Max)[0];
+        let noise_5k =
+            spec.get_magnitude_for_frequency_range(4500.0, 5500.0, SpectrumMagnitudeMode::Max)[0];
+        assert!(
+            peak_1k > 0.7 && noise_5k < 0.05,
+            "1 kHz FFT peak={peak_1k}, 5 kHz={noise_5k}"
+        );
+        let bands_len = spec
+            .band_magnitudes_slice(16, SpectrumMagnitudeMode::Max)
+            .len();
         assert_eq!(bands_len, 16);
         let band_ptr = spec.band_scratch.as_ptr();
         let band_cap = spec.band_scratch.capacity();
         for _ in 0..8 {
-            assert_eq!(spec.band_magnitudes_slice(16, SpectrumMagnitudeMode::Average).len(), 16);
+            assert_eq!(
+                spec.band_magnitudes_slice(16, SpectrumMagnitudeMode::Average)
+                    .len(),
+                16
+            );
             assert_eq!(spec.band_scratch.as_ptr(), band_ptr);
             assert_eq!(spec.band_scratch.capacity(), band_cap);
         }
@@ -2640,7 +2772,11 @@ mod tests {
             eff.reset();
             for &(l, r) in &poison {
                 let (ol, or) = eff.process_stereo(l, r);
-                assert!(ol.is_finite() && or.is_finite(), "Non-finite output from {:?}", eff);
+                assert!(
+                    ol.is_finite() && or.is_finite(),
+                    "Non-finite output from {:?}",
+                    eff
+                );
             }
             for _ in 0..32 {
                 let (ol, or) = eff.process_stereo(0.25, -0.25);

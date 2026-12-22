@@ -69,28 +69,39 @@ impl LocalControl {
         let udp_stop = Arc::clone(&stopped);
         let udp_queue = Arc::clone(&datagrams);
         let udp_wake = Arc::clone(&wake);
-        let datagram_reader = thread::Builder::new().name("local-control-udp".into()).spawn(move || {
-            receive_datagrams(udp, udp_queue, &udp_stop, &*udp_wake);
-        })?;
+        let datagram_reader = thread::Builder::new()
+            .name("local-control-udp".into())
+            .spawn(move || {
+                receive_datagrams(udp, udp_queue, &udp_stop, &*udp_wake);
+            })?;
         let stop = stopped.clone();
-        let command_reader = thread::Builder::new().name("local-control-tcp".into()).spawn(move || {
-            while !stop.load(Ordering::Acquire) {
-                match listener.accept() {
-                    Ok((stream, _)) => { let _ = serve(stream, &sender, &*wake, reply_timeout); }
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(4));
+        let command_reader = thread::Builder::new()
+            .name("local-control-tcp".into())
+            .spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            let _ = serve(stream, &sender, &*wake, reply_timeout);
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(4));
+                        }
+                        Err(_) => break,
                     }
-                    Err(_) => break,
                 }
-            }
-        });
+            });
         if let Err(error) = command_reader {
             stopped.store(true, Ordering::Release);
             let _ = datagram_reader.join();
             return Err(error);
         }
         Ok(Self {
-            datagrams, commands, stopped, datagram_reader: Some(datagram_reader), udp_port, command_port,
+            datagrams,
+            commands,
+            stopped,
+            datagram_reader: Some(datagram_reader),
+            udp_port,
+            command_port,
         })
     }
 
@@ -103,7 +114,10 @@ impl LocalControl {
 
     /// Take the currently queued batch. The first later packet wakes the event loop again.
     pub fn take_datagrams(&self) -> VecDeque<Vec<u8>> {
-        let mut queue = self.datagrams.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut queue = self
+            .datagrams
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         std::mem::take(&mut *queue)
     }
 
@@ -125,12 +139,19 @@ impl Drop for LocalControl {
     }
 }
 
-fn receive_datagrams(udp: UdpSocket, datagrams: DatagramQueue, stop: &AtomicBool, wake: &impl Fn()) {
+fn receive_datagrams(
+    udp: UdpSocket,
+    datagrams: DatagramQueue,
+    stop: &AtomicBool,
+    wake: &impl Fn(),
+) {
     let mut buffer = [0; MAX_LOCAL_DATAGRAM_BYTES + 1];
     while !stop.load(Ordering::Acquire) {
         match udp.recv(&mut buffer) {
             Ok(len) if len <= MAX_LOCAL_DATAGRAM_BYTES => {
-                let mut queue = datagrams.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut queue = datagrams
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let needs_wake = queue.is_empty();
                 if queue.len() == DATAGRAM_CAPACITY {
                     queue.pop_front();
@@ -142,7 +163,13 @@ fn receive_datagrams(udp: UdpSocket, datagrams: DatagramQueue, stop: &AtomicBool
                 }
             }
             Ok(_) => {}
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
             Err(_) => break,
         }
     }
@@ -150,16 +177,24 @@ fn receive_datagrams(udp: UdpSocket, datagrams: DatagramQueue, stop: &AtomicBool
 
 fn read_line(stream: &TcpStream) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
-    BufReader::new(stream).take(MAX_LINE + 1).read_until(b'\n', &mut line)?;
+    BufReader::new(stream)
+        .take(MAX_LINE + 1)
+        .read_until(b'\n', &mut line)?;
     if line.len() as u64 > MAX_LINE || line.pop() != Some(b'\n') {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Incomplete local control line"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Incomplete local control line",
+        ));
     }
     Ok(line)
 }
 
 fn send_line(stream: &mut TcpStream, line: &[u8]) -> io::Result<()> {
     if line.len() as u64 >= MAX_LINE || line.contains(&b'\n') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid local control line"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid local control line",
+        ));
     }
     stream.write_all(line)?;
     stream.write_all(b"\n")
@@ -172,14 +207,21 @@ fn configure(stream: &TcpStream) -> io::Result<()> {
     stream.set_write_timeout(Some(TIMEOUT))
 }
 
-fn serve(mut stream: TcpStream, sender: &SyncSender<LocalRequest>, wake: &impl Fn(), reply_timeout: Duration) -> io::Result<()> {
+fn serve(
+    mut stream: TcpStream,
+    sender: &SyncSender<LocalRequest>,
+    wake: &impl Fn(),
+    reply_timeout: Duration,
+) -> io::Result<()> {
     configure(&stream)?;
     let bytes = read_line(&stream)?;
     let (reply, response) = mpsc::sync_channel(1);
-    sender.try_send(LocalRequest { bytes, reply })
+    sender
+        .try_send(LocalRequest { bytes, reply })
         .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "Local editor is busy"))?;
     wake();
-    let line = response.recv_timeout(reply_timeout)
+    let line = response
+        .recv_timeout(reply_timeout)
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Local editor did not respond"))?;
     send_line(&mut stream, &line)
 }
@@ -188,7 +230,11 @@ pub fn request_local_control(port: u16, line: &[u8]) -> io::Result<Vec<u8>> {
     request_local_control_with_reply_timeout(port, line, TIMEOUT)
 }
 
-pub fn request_local_control_with_reply_timeout(port: u16, line: &[u8], reply_timeout: Duration) -> io::Result<Vec<u8>> {
+pub fn request_local_control_with_reply_timeout(
+    port: u16,
+    line: &[u8],
+    reply_timeout: Duration,
+) -> io::Result<Vec<u8>> {
     let address = (Ipv4Addr::LOCALHOST, port).into();
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
     configure(&stream)?;
@@ -204,7 +250,10 @@ mod tests {
     #[test]
     fn datagrams_wake_and_survive_a_waiting_tcp_command() {
         let (woke, wake_signal) = mpsc::sync_channel(8);
-        let control = LocalControl::bind_waking(0, 0, move || { let _ = woke.try_send(()); }).unwrap();
+        let control = LocalControl::bind_waking(0, 0, move || {
+            let _ = woke.try_send(());
+        })
+        .unwrap();
         let (udp_port, command_port) = control.ports().unwrap();
         let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, command_port)).unwrap();
         configure(&client).unwrap();
@@ -213,14 +262,29 @@ mod tests {
         let request = control.command().unwrap();
 
         let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        sender.send_to(b"first", (Ipv4Addr::LOCALHOST, udp_port)).unwrap();
+        sender
+            .send_to(b"first", (Ipv4Addr::LOCALHOST, udp_port))
+            .unwrap();
         wake_signal.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(control.take_datagrams().into_iter().collect::<Vec<_>>(), [b"first".to_vec()]);
+        assert_eq!(
+            control.take_datagrams().into_iter().collect::<Vec<_>>(),
+            [b"first".to_vec()]
+        );
 
-        sender.send_to(&[0; MAX_LOCAL_DATAGRAM_BYTES + 1], (Ipv4Addr::LOCALHOST, udp_port)).unwrap();
-        sender.send_to(b"second", (Ipv4Addr::LOCALHOST, udp_port)).unwrap();
+        sender
+            .send_to(
+                &[0; MAX_LOCAL_DATAGRAM_BYTES + 1],
+                (Ipv4Addr::LOCALHOST, udp_port),
+            )
+            .unwrap();
+        sender
+            .send_to(b"second", (Ipv4Addr::LOCALHOST, udp_port))
+            .unwrap();
         wake_signal.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(control.take_datagrams().into_iter().collect::<Vec<_>>(), [b"second".to_vec()]);
+        assert_eq!(
+            control.take_datagrams().into_iter().collect::<Vec<_>>(),
+            [b"second".to_vec()]
+        );
         request.reply.send(b"done".to_vec()).unwrap();
         assert_eq!(read_line(&client).unwrap(), b"done");
 
@@ -231,7 +295,10 @@ mod tests {
     #[test]
     fn local_control_waits_for_the_request_after_accept() {
         let (woke, wake_signal) = mpsc::sync_channel(1);
-        let control = LocalControl::bind_waking(0, 0, move || { let _ = woke.try_send(()); }).unwrap();
+        let control = LocalControl::bind_waking(0, 0, move || {
+            let _ = woke.try_send(());
+        })
+        .unwrap();
         let (_, port) = control.ports().unwrap();
         let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         configure(&client).unwrap();
@@ -243,7 +310,10 @@ mod tests {
             if let Some(request) = control.command() {
                 break request;
             }
-            assert!(std::time::Instant::now() < limit, "request never reached the editor");
+            assert!(
+                std::time::Instant::now() < limit,
+                "request never reached the editor"
+            );
             thread::sleep(Duration::from_millis(4));
         };
         assert_eq!(request.bytes, b"request");

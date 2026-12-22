@@ -236,7 +236,11 @@ impl InfluenceMap2D {
     /// Returns the world-space center of cell `(gx, gy)`.
     #[inline]
     pub fn cell_center_world(&self, gx: usize, gy: usize) -> Vec2 {
-        self.origin + Vec2::new((gx as f32 + 0.5) * self.cell_size, (gy as f32 + 0.5) * self.cell_size)
+        self.origin
+            + Vec2::new(
+                (gx as f32 + 0.5) * self.cell_size,
+                (gy as f32 + 0.5) * self.cell_size,
+            )
     }
 
     /// Reads cell `(gx, gy)` in `channel`, returning `0.0` if out of bounds.
@@ -773,13 +777,8 @@ impl AthenaBatchPlanner {
         let base_shelter_urgency = weather.shelter_urgency();
 
         for agent in agents.iter_mut() {
-            let decision = self.evaluate_single(
-                agent,
-                influence,
-                vis_mult,
-                hear_mult,
-                base_shelter_urgency,
-            );
+            let decision =
+                self.evaluate_single(agent, influence, vis_mult, hear_mult, base_shelter_urgency);
 
             hash = fnv1a_update(hash, &decision.entity_id.0.to_le_bytes());
             hash = fnv1a_update(
@@ -923,16 +922,17 @@ impl AthenaBatchPlanner {
         let clears_hysteresis =
             best_challenger_score > current_effective + self.config.switch_threshold.max(0.0);
 
-        let (selected_goal, selected_score, switched) =
-            if best_challenger != prev_goal && clears_hysteresis && (commit_satisfied || emergency_flee)
-            {
-                agent.current_goal = best_challenger;
-                agent.goal_commit_ticks = 0;
-                (best_challenger, best_challenger_score, true)
-            } else {
-                agent.goal_commit_ticks = agent.goal_commit_ticks.saturating_add(1);
-                (prev_goal, current_effective, false)
-            };
+        let (selected_goal, selected_score, switched) = if best_challenger != prev_goal
+            && clears_hysteresis
+            && (commit_satisfied || emergency_flee)
+        {
+            agent.current_goal = best_challenger;
+            agent.goal_commit_ticks = 0;
+            (best_challenger, best_challenger_score, true)
+        } else {
+            agent.goal_commit_ticks = agent.goal_commit_ticks.saturating_add(1);
+            (prev_goal, current_effective, false)
+        };
 
         let desired_move_dir = match selected_goal {
             AthenaGoal::Patrol => influence.sample_descent_dir(InfluenceChannel::FootTraffic, pos),
@@ -1043,9 +1043,18 @@ mod tests {
         let s_storm = heavy_storm.effective_sight_range_m(base_sight);
 
         assert!(s_clear > 39.0);
-        assert!(s_fog < s_clear * 0.5, "fog should sharply reduce sight: {s_fog}");
-        assert!(s_night < s_clear * 0.5, "night should sharply reduce sight: {s_night}");
-        assert!(s_storm < s_fog, "combined storm should reduce sight further: {s_storm}");
+        assert!(
+            s_fog < s_clear * 0.5,
+            "fog should sharply reduce sight: {s_fog}"
+        );
+        assert!(
+            s_night < s_clear * 0.5,
+            "night should sharply reduce sight: {s_night}"
+        );
+        assert!(
+            s_storm < s_fog,
+            "combined storm should reduce sight further: {s_storm}"
+        );
 
         let h_clear = clear_day.effective_hearing_range_m(base_hearing);
         let h_storm = heavy_storm.effective_hearing_range_m(base_hearing);

@@ -148,12 +148,7 @@ fn quat_from_axis_angle(axis: [f32; 3], angle_rad: f32) -> [f32; 4] {
 fn quat_from_rotation_vector(rot_vec: [f32; 3]) -> [f32; 4] {
     let angle = vec3_len(rot_vec);
     if !angle.is_finite() || angle <= 1e-7 {
-        quat_normalize([
-            0.5 * rot_vec[0],
-            0.5 * rot_vec[1],
-            0.5 * rot_vec[2],
-            1.0,
-        ])
+        quat_normalize([0.5 * rot_vec[0], 0.5 * rot_vec[1], 0.5 * rot_vec[2], 1.0])
     } else {
         quat_from_axis_angle(vec3_scale(rot_vec, 1.0 / angle), angle)
     }
@@ -231,7 +226,10 @@ impl XrTransform {
     #[must_use]
     pub fn mul(&self, child: &Self) -> Self {
         Self {
-            position: vec3_add(self.position, quat_rotate_vec3(self.orientation, child.position)),
+            position: vec3_add(
+                self.position,
+                quat_rotate_vec3(self.orientation, child.position),
+            ),
             orientation: quat_normalize(quat_mul(self.orientation, child.orientation)),
         }
     }
@@ -302,7 +300,9 @@ pub enum TrackingOrigin {
 /// Tracking confidence level reported by the XR runtime for a pose.
 ///
 /// Mirrors `XRPose::TrackingConfidence` (`servers/xr/xr_pose.h`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 pub enum XrTrackingConfidence {
     #[default]
     None,
@@ -701,10 +701,8 @@ pub fn compute_eye_view_proj_with_options(
     } else {
         1.0
     };
-    let local_eye = XrTransform::from_position_yaw(
-        [eye.half_ipd_sign() * ipd * scale, 0.0, 0.0],
-        cant_yaw_rad,
-    );
+    let local_eye =
+        XrTransform::from_position_yaw([eye.half_ipd_sign() * ipd * scale, 0.0, 0.0], cant_yaw_rad);
     let eye_world_pose = head_world.mul(&local_eye);
     let view_matrix = eye_world_pose.to_view_matrix();
     let projection_matrix = fov.projection_matrix(near * scale, far * scale, depth_range);
@@ -1120,10 +1118,9 @@ impl XrHandJoint {
     #[must_use]
     pub const fn finger(self) -> Option<XrFinger> {
         match self {
-            Self::ThumbMetacarpal
-            | Self::ThumbProximal
-            | Self::ThumbDistal
-            | Self::ThumbTip => Some(XrFinger::Thumb),
+            Self::ThumbMetacarpal | Self::ThumbProximal | Self::ThumbDistal | Self::ThumbTip => {
+                Some(XrFinger::Thumb)
+            }
             Self::IndexMetacarpal
             | Self::IndexProximal
             | Self::IndexIntermediate
@@ -1251,7 +1248,11 @@ impl XRHandTracker {
             return 0.0;
         }
         // ~150 degrees total flexion across 2..3 joints corresponds to a tight curl (~2.6 rad).
-        let max_curl_rad = if finger == XrFinger::Thumb { 1.65 } else { 2.65 };
+        let max_curl_rad = if finger == XrFinger::Thumb {
+            1.65
+        } else {
+            2.65
+        };
         (bend_sum_rad / max_curl_rad).clamp(0.0, 1.0)
     }
 
@@ -1354,7 +1355,7 @@ impl XRHandTracker {
 
         let lateral_offsets = [0.032, 0.022, 0.004, -0.014, -0.030];
         let seg_lengths: [&[f32]; 5] = [
-            &[0.035, 0.030, 0.024],       // Thumb: meta->prox->dist->tip
+            &[0.035, 0.030, 0.024],        // Thumb: meta->prox->dist->tip
             &[0.055, 0.038, 0.024, 0.018], // Index: meta->prox->inter->dist->tip
             &[0.058, 0.042, 0.026, 0.019], // Middle
             &[0.054, 0.039, 0.024, 0.018], // Ring
@@ -1421,7 +1422,9 @@ impl XRHandTracker {
         if thumb_index_pinch {
             let index_pos = tracker.joint(XrHandJoint::IndexTip).transform.position;
             let thumb_pos = vec3_add(index_pos, [0.0, -0.004, 0.002]);
-            tracker.joints[XrHandJoint::ThumbTip.index()].transform.position = thumb_pos;
+            tracker.joints[XrHandJoint::ThumbTip.index()]
+                .transform
+                .position = thumb_pos;
         }
 
         tracker
@@ -1615,8 +1618,7 @@ pub fn map_openxr_path_to_triggers(
             InputTrigger::gamepad_axis(pad, axis, 1.0),
             InputTrigger::gamepad_axis(pad, axis, -1.0),
         ]
-    } else if openxr_path.ends_with("/input/thumbstick")
-        || openxr_path.ends_with("/input/trackpad")
+    } else if openxr_path.ends_with("/input/thumbstick") || openxr_path.ends_with("/input/trackpad")
     {
         let (ax, ay) = match hand {
             Some(XrHandSide::Right) => (GamepadAxisId::RightStickX, GamepadAxisId::RightStickY),
@@ -1698,11 +1700,23 @@ impl XrInteractionProfile {
     pub fn oculus_touch_default() -> Self {
         let mut p = Self::new("/interaction_profiles/oculus/touch_controller");
         p.bind_path("gameplay", "trigger", "/user/hand/left/input/trigger/value");
-        p.bind_path("gameplay", "trigger", "/user/hand/right/input/trigger/value");
+        p.bind_path(
+            "gameplay",
+            "trigger",
+            "/user/hand/right/input/trigger/value",
+        );
         p.bind_path("gameplay", "grip", "/user/hand/left/input/squeeze/value");
         p.bind_path("gameplay", "grip", "/user/hand/right/input/squeeze/value");
-        p.bind_path("gameplay", "primary_click", "/user/hand/right/input/a/click");
-        p.bind_path("gameplay", "secondary_click", "/user/hand/right/input/b/click");
+        p.bind_path(
+            "gameplay",
+            "primary_click",
+            "/user/hand/right/input/a/click",
+        );
+        p.bind_path(
+            "gameplay",
+            "secondary_click",
+            "/user/hand/right/input/b/click",
+        );
         p.bind_path("gameplay", "x_click", "/user/hand/left/input/x/click");
         p.bind_path("gameplay", "y_click", "/user/hand/left/input/y/click");
         p.bind_path("gameplay", "menu", "/user/hand/left/input/menu/click");
@@ -1736,11 +1750,23 @@ impl XrInteractionProfile {
     pub fn valve_index_default() -> Self {
         let mut p = Self::new("/interaction_profiles/valve/index_controller");
         p.bind_path("gameplay", "trigger", "/user/hand/left/input/trigger/value");
-        p.bind_path("gameplay", "trigger", "/user/hand/right/input/trigger/value");
+        p.bind_path(
+            "gameplay",
+            "trigger",
+            "/user/hand/right/input/trigger/value",
+        );
         p.bind_path("gameplay", "grip", "/user/hand/left/input/squeeze/value");
         p.bind_path("gameplay", "grip", "/user/hand/right/input/squeeze/value");
-        p.bind_path("gameplay", "primary_click", "/user/hand/right/input/a/click");
-        p.bind_path("gameplay", "secondary_click", "/user/hand/right/input/b/click");
+        p.bind_path(
+            "gameplay",
+            "primary_click",
+            "/user/hand/right/input/a/click",
+        );
+        p.bind_path(
+            "gameplay",
+            "secondary_click",
+            "/user/hand/right/input/b/click",
+        );
         p.bind_vector2_path(
             "gameplay",
             "move",
@@ -2357,7 +2383,9 @@ impl XRServer {
         let mut profiles_to_apply: Vec<&XrInteractionProfile> = Vec::new();
         for active_path in self.active_hand_profiles.iter().flatten() {
             if let Some(p) = self.interaction_profiles.get(active_path)
-                && !profiles_to_apply.iter().any(|x| x.profile_path == p.profile_path)
+                && !profiles_to_apply
+                    .iter()
+                    .any(|x| x.profile_path == p.profile_path)
             {
                 profiles_to_apply.push(p);
             }
@@ -2392,9 +2420,7 @@ impl XRServer {
                     continue;
                 };
 
-                let pad = binding
-                    .hand
-                    .map_or(XR_PAD_LEFT, XrHandSide::default_pad_id);
+                let pad = binding.hand.map_or(XR_PAD_LEFT, XrHandSide::default_pad_id);
                 let dz = set
                     .actions
                     .get(&binding.action_name)
@@ -2609,7 +2635,12 @@ mod tests {
         // Recenter without keep_height should put head world position cleanly at (0, 0, 0)
         server.center_on_hmd(false, true);
         let floor_recentered = server.to_world_pose(&server.head_pose);
-        assert_approx(floor_recentered.transform.position[1], 0.0, 1e-4, "floor recentered y");
+        assert_approx(
+            floor_recentered.transform.position[1],
+            0.0,
+            1e-4,
+            "floor recentered y",
+        );
     }
 
     #[test]
@@ -2684,11 +2715,20 @@ mod tests {
         let gaze_uv = FoveationProfile::gaze_ray_to_uv(&fov, [0.5, 0.25, -1.0]).unwrap();
         assert!(gaze_uv[0] > 0.7 && gaze_uv[1] > 0.6);
 
-        let none_mask = FoveationProfile::new(FoveationLevel::None, false).generate_vrs_mask(16, 16, None);
-        assert_approx(none_mask.estimated_shading_ratio(), 1.0, 1e-5, "none foveation ratio");
+        let none_mask =
+            FoveationProfile::new(FoveationLevel::None, false).generate_vrs_mask(16, 16, None);
+        assert_approx(
+            none_mask.estimated_shading_ratio(),
+            1.0,
+            1e-5,
+            "none foveation ratio",
+        );
 
-        let high_mask =
-            FoveationProfile::new(FoveationLevel::High, true).generate_vrs_mask(16, 16, Some(gaze_uv));
+        let high_mask = FoveationProfile::new(FoveationLevel::High, true).generate_vrs_mask(
+            16,
+            16,
+            Some(gaze_uv),
+        );
         assert!(high_mask.estimated_shading_ratio() < 0.45);
         assert_eq!(high_mask.rate_at(12, 10), Some(ShadingRate::Rate1x1));
         assert_ne!(high_mask.rate_at(0, 0), Some(ShadingRate::Rate1x1));

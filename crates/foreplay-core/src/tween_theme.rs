@@ -196,7 +196,13 @@ impl TweenValue {
                 let qb = Quat::from_array(b).normalize();
                 Self::Quat(qa.slerp(qb, wf.clamp(0.0, 1.0)).to_array())
             }
-            _ => if w >= 0.5 { to } else { from },
+            _ => {
+                if w >= 0.5 {
+                    to
+                } else {
+                    from
+                }
+            }
         }
     }
 
@@ -208,9 +214,11 @@ impl TweenValue {
             (Self::Vec3(a), Self::Vec3(b)) => Self::Vec3(add_arr(a, b)),
             (Self::Vec4(a), Self::Vec4(b)) => Self::Vec4(add_arr(a, b)),
             (Self::Color(a), Self::Color(b)) => Self::Color(add_arr(a, b)),
-            (Self::Quat(a), Self::Quat(b)) => {
-                Self::Quat((Quat::from_array(a) * Quat::from_array(b)).normalize().to_array())
-            }
+            (Self::Quat(a), Self::Quat(b)) => Self::Quat(
+                (Quat::from_array(a) * Quat::from_array(b))
+                    .normalize()
+                    .to_array(),
+            ),
             _ => delta,
         }
     }
@@ -696,7 +704,8 @@ impl Tween {
         duration: f64,
     ) -> &mut PropertyTweener {
         let mut pt = PropertyTweener::new(target_id, property, final_val, duration);
-        pt.with_trans(self.default_trans).with_ease(self.default_ease);
+        pt.with_trans(self.default_trans)
+            .with_ease(self.default_ease);
         self.push_tweener(Tweener::Property(pt));
         match self.last_tweener_mut() {
             Tweener::Property(p) => p,
@@ -729,7 +738,8 @@ impl Tween {
         duration: f64,
     ) -> &mut MethodTweener {
         let mut mt = MethodTweener::new(target_id, method, from, to, duration);
-        mt.with_trans(self.default_trans).with_ease(self.default_ease);
+        mt.with_trans(self.default_trans)
+            .with_ease(self.default_ease);
         self.push_tweener(Tweener::Method(mt));
         match self.last_tweener_mut() {
             Tweener::Method(m) => m,
@@ -960,7 +970,8 @@ impl Tween {
             if let Some(nid) = id_map.get(&ch.target_id)
                 && let Some(node) = scene.nodes.get_mut(nid)
             {
-                node.properties.insert(ch.property.clone(), ch.value.to_ir());
+                node.properties
+                    .insert(ch.property.clone(), ch.value.to_ir());
             }
         }
 
@@ -1031,10 +1042,26 @@ impl StyleMargins {
     #[inline]
     fn resolve_with(self, fallback: [f32; 4]) -> Self {
         Self {
-            left: if self.left < 0.0 { fallback[0] } else { self.left },
-            top: if self.top < 0.0 { fallback[1] } else { self.top },
-            right: if self.right < 0.0 { fallback[2] } else { self.right },
-            bottom: if self.bottom < 0.0 { fallback[3] } else { self.bottom },
+            left: if self.left < 0.0 {
+                fallback[0]
+            } else {
+                self.left
+            },
+            top: if self.top < 0.0 {
+                fallback[1]
+            } else {
+                self.top
+            },
+            right: if self.right < 0.0 {
+                fallback[2]
+            } else {
+                self.right
+            },
+            bottom: if self.bottom < 0.0 {
+                fallback[3]
+            } else {
+                self.bottom
+            },
         }
     }
 
@@ -1136,7 +1163,8 @@ impl Default for StyleBoxFlat {
 impl StyleBoxFlat {
     pub fn effective_content_margins(&self) -> StyleMargins {
         let b = &self.border_width;
-        self.content_margin.resolve_with([b.left, b.top, b.right, b.bottom])
+        self.content_margin
+            .resolve_with([b.left, b.top, b.right, b.bottom])
     }
 
     pub fn outer_draw_rect(&self, control_rect: ControlRect) -> ControlRect {
@@ -1193,7 +1221,8 @@ impl Default for StyleBoxTexture {
 
 impl StyleBoxTexture {
     pub fn effective_content_margins(&self) -> StyleMargins {
-        self.content_margin.resolve_with(self.texture_margins.to_array())
+        self.content_margin
+            .resolve_with(self.texture_margins.to_array())
     }
 
     pub fn outer_draw_rect(&self, control_rect: ControlRect) -> ControlRect {
@@ -1534,11 +1563,13 @@ impl Theme {
     }
 
     pub fn get_color(&self, theme_type: &str, name: &str) -> Option<[f32; 4]> {
-        self.lookup_in_chain(&self.colors, theme_type, name).copied()
+        self.lookup_in_chain(&self.colors, theme_type, name)
+            .copied()
     }
 
     pub fn get_constant(&self, theme_type: &str, name: &str) -> Option<i32> {
-        self.lookup_in_chain(&self.constants, theme_type, name).copied()
+        self.lookup_in_chain(&self.constants, theme_type, name)
+            .copied()
     }
 
     pub fn get_font_size(&self, theme_type: &str, name: &str) -> Option<i32> {
@@ -1692,7 +1723,7 @@ pub fn apply_themed_stylebox_to_layout(node: &mut ControlLayoutNode, style: &Sty
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui_layout::{solve_control_hierarchy, AnchorPreset};
+    use crate::ui_layout::{AnchorPreset, solve_control_hierarchy};
     use foreplay_ir::IrNode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1762,14 +1793,17 @@ mod tests {
             .with_ease(EaseType::Out);
         tween
             .parallel()
-            .tween_property(packed, "translation", TweenValue::Vec3([4.0, 0.0, 0.0]), 0.5)
+            .tween_property(
+                packed,
+                "translation",
+                TweenValue::Vec3([4.0, 0.0, 0.0]),
+                0.5,
+            )
             .as_relative();
         tween.chain().tween_interval(0.25);
-        tween
-            .tween_callback("step_done")
-            .with_callback(move || {
-                cb_hits_clone.fetch_add(1, Ordering::SeqCst);
-            });
+        tween.tween_callback("step_done").with_callback(move || {
+            cb_hits_clone.fetch_add(1, Ordering::SeqCst);
+        });
         tween.tween_method(
             packed,
             "set_progress",
@@ -1834,7 +1868,10 @@ mod tests {
             .with_local_overrides(&overrides);
 
         // Local override wins over default_theme
-        assert_eq!(cascade.get_constant("PrimaryButton", "h_separation"), Some(10));
+        assert_eq!(
+            cascade.get_constant("PrimaryButton", "h_separation"),
+            Some(10)
+        );
         // Type variation PrimaryButton -> Button resolves in fallback theme
         assert_eq!(
             cascade.get_color("PrimaryButton", "font_color"),
@@ -1846,10 +1883,8 @@ mod tests {
 
         // 9-patch slice test on StyleBoxTexture
         if let StyleBox::Texture(tb) = resolved_sb {
-            let quads = tb.compute_nine_patch_slices(
-                ControlRect::new(10.0, 10.0, 100.0, 40.0),
-                [64.0, 64.0],
-            );
+            let quads = tb
+                .compute_nine_patch_slices(ControlRect::new(10.0, 10.0, 100.0, 40.0), [64.0, 64.0]);
             assert_eq!(quads.len(), 9);
             // Outer draw rect expands by 2px on each side -> width = 104, height = 44
             assert_eq!(quads[0].dst_rect, ControlRect::new(8.0, 8.0, 8.0, 8.0));
@@ -1861,9 +1896,7 @@ mod tests {
         let child_id = NodeId::new(2, 1).unwrap();
         let mut margin = ControlLayoutNode::new(
             root_id,
-            ContainerKind::MarginContainer {
-                margins: [0.0; 4],
-            },
+            ContainerKind::MarginContainer { margins: [0.0; 4] },
         )
         .with_preset(AnchorPreset::FullRect);
         margin.add_child(ControlLayoutNode::new(child_id, ContainerKind::Control));

@@ -12,9 +12,7 @@
 use crate::rpc::RpcError;
 use bevy_math::{EulerRot, Mat4, Quat, Vec3};
 use foreplay_core::csg::{CsgOperation, CsgPolygonMode, CsgPrimitive, csg_boolean};
-use foreplay_core::nav_baker::{
-    NavBakeConfig, NavGeometryInput, bake_navmesh, bake_tiled_navmesh,
-};
+use foreplay_core::nav_baker::{NavBakeConfig, NavGeometryInput, bake_navmesh, bake_tiled_navmesh};
 use foreplay_core::nav_crowd::{
     CrowdAgent, NavCrowdManager, NavLinkKind, NavMapQuery, NavWaypoint, NavigationLayers,
     NavigationLink3D,
@@ -986,9 +984,8 @@ fn default_mask_all() -> u32 {
 
 /// MCP tool `physics_raycast_3d`: populates a [`RapierSpace3D`] and executes `direct_state().intersect_ray`.
 pub fn handle_physics_raycast_3d(params: &Value) -> Result<Value, RpcError> {
-    let req: PhysicsRaycastParams = serde_json::from_value(params.clone()).map_err(|e| {
-        RpcError::invalid_params(format!("invalid physics_raycast_3d params: {e}"))
-    })?;
+    let req: PhysicsRaycastParams = serde_json::from_value(params.clone())
+        .map_err(|e| RpcError::invalid_params(format!("invalid physics_raycast_3d params: {e}")))?;
 
     let mut space = RapierSpace3D::new();
     for b in req.bodies {
@@ -1178,11 +1175,8 @@ pub fn handle_curve3d_sample_and_noise(params: &Value) -> Result<Value, RpcError
         let frac = (i as f32) / ((sample_n - 1) as f32);
         let target_dist = frac * total_len;
         let sample = curve.sample_baked_with_rotation(target_dist, false, false);
-        let noise_val = noise.get_noise_3d(
-            sample.position[0],
-            sample.position[1],
-            sample.position[2],
-        );
+        let noise_val =
+            noise.get_noise_3d(sample.position[0], sample.position[1], sample.position[2]);
         let displaced = [
             sample.position[0],
             sample.position[1] + noise_val * req.noise.amplitude,
@@ -1281,7 +1275,10 @@ mod tests {
         assert_eq!(find_res["result"]["found"], true);
         assert_eq!(find_res["result"]["off_mesh_links_used"], 1);
         assert!(find_res["result"]["waypoint_count"].as_u64().unwrap() >= 3);
-        assert_eq!(find_res["result"]["crowd_agents"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            find_res["result"]["crowd_agents"].as_array().unwrap().len(),
+            2
+        );
     }
 
     #[test]
@@ -1449,7 +1446,10 @@ mod tests {
         .unwrap();
         assert_eq!(step_res["result"]["is_on_floor"], true);
         let x = step_res["result"]["position"][0].as_f64().unwrap();
-        assert!(x <= 0.55, "character should stop/slide against wall at x=1-0.5=0.5, got {x}");
+        assert!(
+            x <= 0.55,
+            "character should stop/slide against wall at x=1-0.5=0.5, got {x}"
+        );
 
         // Raycast 3D against RapierSpace3D cuboid
         let ray_req = json!({
@@ -1475,7 +1475,10 @@ mod tests {
         assert_eq!(ray_res["result"]["hit"], true);
         assert_eq!(ray_res["result"]["body_id"], 9);
         let hit_z = ray_res["result"]["point"][2].as_f64().unwrap();
-        assert!((hit_z - 1.0).abs() < 1e-3, "expected hit z=1.0, got {hit_z}");
+        assert!(
+            (hit_z - 1.0).abs() < 1e-3,
+            "expected hit z=1.0, got {hit_z}"
+        );
         let nz = ray_res["result"]["normal"][2].as_f64().unwrap();
         assert!((nz - 1.0).abs() < 1e-3, "expected normal +Z, got {nz}");
     }

@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_math::Vec3;
 use egui::{Color32, DragValue, RichText, ScrollArea, Ui};
 use foreplay_export::causal_compiler::{
-    CapturedScan, ScanPointSample, SpatialMaterialCluster, VompClusterConfig,
-    VompMaterialEstimate, VompPhysGsEstimator,
+    CapturedScan, ScanPointSample, SpatialMaterialCluster, VompClusterConfig, VompMaterialEstimate,
+    VompPhysGsEstimator,
 };
 use foreplay_ir::{EditorCommand, IrValue};
 use foreplay_polyamour::geo_detail::{
@@ -28,9 +28,9 @@ use crate::ForeplayEditorApp;
 use crate::tabs::console::LogLevel;
 use crate::tabs::polyamour_model::evaluate_active_polyamour_mesh;
 use crate::theme::{
-    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR,
-    CHROMA_MAGENTA_AI, CHROMA_MINT_UI, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL,
-    STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
+    CHROMA_AMBER_AUDIO, CHROMA_CORAL_3D, CHROMA_CYAN_2D, CHROMA_GOLD_POLYAMOUR, CHROMA_MAGENTA_AI,
+    CHROMA_MINT_UI, STUDIO_OBSIDIAN_CARD, STUDIO_OBSIDIAN_PANEL, STUDIO_OBSIDIAN_TEXT_MUTED,
+    STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
 
 /// Source geometry selector for the GA4 Geometry Spreadsheet.
@@ -120,40 +120,55 @@ pub fn resolve_spreadsheet_geo(app: &ForeplayEditorApp) -> GeoDetail {
     let had_moisture = geo.point_attrs.contains_key("moisture");
     let had_scree = geo.point_attrs.contains_key("scree");
 
-    geo.ensure_attr(AttrDomain::Point, "N", AttrType::Vec3, AttrInterpRule::RecomputeNormal);
-    geo.ensure_attr(AttrDomain::Point, "pscale", AttrType::F32, AttrInterpRule::Lerp);
-    geo.ensure_attr(AttrDomain::Point, "mineral", AttrType::F32, AttrInterpRule::Lerp);
-    geo.ensure_attr(AttrDomain::Point, "moisture", AttrType::F32, AttrInterpRule::Lerp);
-    geo.ensure_attr(AttrDomain::Point, "scree", AttrType::F32, AttrInterpRule::Lerp);
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "N",
+        AttrType::Vec3,
+        AttrInterpRule::RecomputeNormal,
+    );
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "pscale",
+        AttrType::F32,
+        AttrInterpRule::Lerp,
+    );
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "mineral",
+        AttrType::F32,
+        AttrInterpRule::Lerp,
+    );
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "moisture",
+        AttrType::F32,
+        AttrInterpRule::Lerp,
+    );
+    geo.ensure_attr(
+        AttrDomain::Point,
+        "scree",
+        AttrType::F32,
+        AttrInterpRule::Lerp,
+    );
 
     for pt in 0..geo.point_count {
         let p = geo.point_position(pt);
-        if !had_n
-            && let Some(AttrColumn::Vec3(c)) = geo.point_attrs.get_mut("N")
-        {
+        if !had_n && let Some(AttrColumn::Vec3(c)) = geo.point_attrs.get_mut("N") {
             let n = p.normalize_or(Vec3::Y);
             c.set(pt, n.to_array());
         }
-        if !had_pscale
-            && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("pscale")
-        {
+        if !had_pscale && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("pscale") {
             c.set(pt, 1.0);
         }
-        if !had_mineral
-            && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("mineral")
-        {
+        if !had_mineral && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("mineral") {
             let m = ((p.x * 0.25 + p.z * 0.15).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
             c.set(pt, m);
         }
-        if !had_moisture
-            && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("moisture")
-        {
+        if !had_moisture && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("moisture") {
             let w = (0.45 - p.y * 0.12).clamp(0.05, 0.95);
             c.set(pt, w);
         }
-        if !had_scree
-            && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("scree")
-        {
+        if !had_scree && let Some(AttrColumn::F32(c)) = geo.point_attrs.get_mut("scree") {
             let s = (0.6 - p.y * 0.18).clamp(0.0, 1.0);
             c.set(pt, s);
         }
@@ -256,8 +271,8 @@ pub fn evaluate_geo_vomp_uncertainty(
         });
     }
 
-    let scan = CapturedScan::from_point_cloud("GeoDetailVompScan", samples)
-        .map_err(|e| e.to_string())?;
+    let scan =
+        CapturedScan::from_point_cloud("GeoDetailVompScan", samples).map_err(|e| e.to_string())?;
     let est = VompPhysGsEstimator::new(VompClusterConfig {
         ambiguity_threshold,
         ..Default::default()
@@ -360,9 +375,8 @@ pub fn flag_high_epistemic_regions_via_command(
         label: "FlagVoMpEpistemicUncertainty".into(),
         commands: cmds,
     });
-    app.spreadsheet_state.last_status = format!(
-        "VoMP flagged {flagged_count} high-epistemic clusters (max={max_epistemic:.3})"
-    );
+    app.spreadsheet_state.last_status =
+        format!("VoMP flagged {flagged_count} high-epistemic clusters (max={max_epistemic:.3})");
     app.log(LogLevel::Command, app.spreadsheet_state.last_status.clone());
     Ok((flagged_count, max_epistemic))
 }
@@ -625,7 +639,11 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                     ui.label(RichText::new("VoMP Heat").strong().color(CHROMA_MAGENTA_AI));
                 }
                 for col in &table.column_names {
-                    ui.label(RichText::new(format!("@{col}")).strong().color(CHROMA_CYAN_2D));
+                    ui.label(
+                        RichText::new(format!("@{col}"))
+                            .strong()
+                            .color(CHROMA_CYAN_2D),
+                    );
                 }
                 ui.end_row();
 
@@ -646,11 +664,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
                     let cluster_opt: Option<&SpatialMaterialCluster> = mapped_pt.and_then(|pt| {
                         let cid = *app.spreadsheet_state.last_point_cluster_map.get(pt)?;
-                        app.spreadsheet_state
-                            .last_vomp
-                            .as_ref()?
-                            .clusters
-                            .get(cid)
+                        app.spreadsheet_state.last_vomp.as_ref()?.clusters.get(cid)
                     });
 
                     let is_high_epistemic = cluster_opt.is_some_and(|cl| {
@@ -776,8 +790,7 @@ mod tests {
         assert!(!pt_slice.rows.is_empty());
         assert!(pt_slice.rows.len() <= (pt_len / 2).max(1));
 
-        let prim_slice =
-            query_spreadsheet_slice(&resolved, AttrDomain::Primitive, 0, 12, "", "");
+        let prim_slice = query_spreadsheet_slice(&resolved, AttrDomain::Primitive, 0, 12, "", "");
         assert!(!prim_slice.rows.is_empty());
 
         let detail_slice = query_spreadsheet_slice(&resolved, AttrDomain::Detail, 0, 4, "", "");
@@ -801,7 +814,9 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            app.session.tree.active_scene.nodes[&node_id].properties.get("vomp_ambiguous_count"),
+            app.session.tree.active_scene.nodes[&node_id]
+                .properties
+                .get("vomp_ambiguous_count"),
             Some(&IrValue::I64(flagged_clusters as i64)),
         );
 

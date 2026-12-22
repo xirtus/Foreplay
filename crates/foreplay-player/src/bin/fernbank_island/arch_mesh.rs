@@ -14,16 +14,16 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 
+use super::ford::alpine_sample;
+use super::paved_causeway::{APRON, EDGE, FIRST_KNOT, LAST_KNOT, PavedCauseway, SupportId};
 use super::types::{
     ALPINE_LAKE_POS, BUNKER_DOOR_POS, DARK_OPS_CORE_POS, HARBOR_VILLAGE_POS, IslandVertex,
-    LOOKOUT_SPIRE_POS, MAT_ASPHALT_ROAD, MAT_BASALT_CLIFF, MAT_CAUSEWAY_PAVEMENT, MAT_COBBLESTONE, MAT_DARK_GUNMETAL,
-    MAT_EMISSIVE_AMBER, MAT_EMISSIVE_CYAN, MAT_EMISSIVE_CRIMSON, MAT_GRASS_MOSS,
+    LOOKOUT_SPIRE_POS, MAT_ASPHALT_ROAD, MAT_BASALT_CLIFF, MAT_CAUSEWAY_PAVEMENT, MAT_COBBLESTONE,
+    MAT_DARK_GUNMETAL, MAT_EMISSIVE_AMBER, MAT_EMISSIVE_CRIMSON, MAT_EMISSIVE_CYAN, MAT_GRASS_MOSS,
     MAT_LIMESTONE_WALL, MAT_SAND, MAT_TERRACOTTA_ROOF, MAT_TIMBER_DOCK, MAT_VEHICLE_PAINT,
     OBS_DOME_SE_POS, OBS_DOME_SW_POS, OLD_TOWN_POS, PLUNGE_POOL_POS, SDF_CAVE_POS, SEA_LEVEL_M,
     SURF_COVE_POS, TUNNEL_RADIUS_M, TranslucentVertex,
 };
-use super::ford::alpine_sample;
-use super::paved_causeway::{APRON, EDGE, FIRST_KNOT, LAST_KNOT, PavedCauseway, SupportId};
 use super::world_gen::{COASTAL_ROAD_HALF_WIDTH_M, IslandWorld, ROAD_RIBBON_LIFT_M};
 
 /// Combined static solid + translucent island geometry ready for GPU buffer upload.
@@ -129,7 +129,9 @@ fn terrain_mesh_axes(world: &IslandWorld) -> (Vec<f32>, Vec<f32>) {
 
 fn terrain_vertex(world: &IslandWorld, x: f32, z: f32) -> IslandVertex {
     let terrain_y = world.terrain_height(x, z);
-    let mut y = world.paved.as_ref()
+    let mut y = world
+        .paved
+        .as_ref()
         .and_then(|road| road.support_at(Vec2::new(x, z)))
         .filter(|hit| hit.id != SupportId::BridgeDeck)
         .map_or(terrain_y, |hit| {
@@ -147,9 +149,17 @@ fn terrain_vertex(world: &IslandWorld, x: f32, z: f32) -> IslandVertex {
         y -= 0.12;
     }
     let shore_wet = smoothstep(2.2, -0.3, y);
-    let pool_wet = smoothstep(38.0, 14.0, p2.distance(Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z)));
+    let pool_wet = smoothstep(
+        38.0,
+        14.0,
+        p2.distance(Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z)),
+    );
     let lake_wet = if y > 32.0 {
-        smoothstep(38.0, 24.0, p2.distance(Vec2::new(ALPINE_LAKE_POS.x, ALPINE_LAKE_POS.z))) * 0.85
+        smoothstep(
+            38.0,
+            24.0,
+            p2.distance(Vec2::new(ALPINE_LAKE_POS.x, ALPINE_LAKE_POS.z)),
+        ) * 0.85
     } else {
         0.0
     };
@@ -158,11 +168,19 @@ fn terrain_vertex(world: &IslandWorld, x: f32, z: f32) -> IslandVertex {
     } else {
         0.0
     };
-    let wetness = shore_wet.max(pool_wet).max(lake_wet).max(cliff_mist).clamp(0.0, 1.0);
+    let wetness = shore_wet
+        .max(pool_wet)
+        .max(lake_wet)
+        .max(cliff_mist)
+        .clamp(0.0, 1.0);
 
     // Subtle ambient occlusion from slope & underwater depth
     let slope_ao = (0.55 + 0.45 * n.y).clamp(0.45, 1.0);
-    let depth_ao = if y < -1.0 { (1.0 + y * 0.025).clamp(0.6, 1.0) } else { 1.0 };
+    let depth_ao = if y < -1.0 {
+        (1.0 + y * 0.025).clamp(0.6, 1.0)
+    } else {
+        1.0
+    };
     let ao = slope_ao * depth_ao;
 
     // Subtle natural material tint variation
@@ -220,7 +238,10 @@ pub(super) fn prepare_terrain_vertex_patches(
     for (z, &wz) in rows.iter().enumerate().take(z1).skip(z0) {
         let start = z * cols.len() + x0;
         if x0 < x1 {
-            let vertices = cols[x0..x1].iter().map(|&wx| terrain_vertex(world, wx, wz)).collect();
+            let vertices = cols[x0..x1]
+                .iter()
+                .map(|&wx| terrain_vertex(world, wx, wz))
+                .collect();
             writes.push((start, vertices));
         }
     }
@@ -254,7 +275,8 @@ fn build_terrain_mesh(world: &IslandWorld, g: &mut IslandGeometry) {
             let i01 = i00 + stride;
             let i11 = i01 + 1;
             // Counter-clockwise upward-facing (+Y) winding
-            g.solid_indices.extend_from_slice(&[i00, i01, i10, i10, i01, i11]);
+            g.solid_indices
+                .extend_from_slice(&[i00, i01, i10, i10, i01, i11]);
         }
     }
 }
@@ -291,11 +313,16 @@ fn build_roads_and_bridges(world: &IslandWorld, g: &mut IslandGeometry) {
             let next = road[(index + 1) % n];
             let dir = (next - prev).with_y(0.0).normalize_or_zero();
             let right = Vec3::new(dir.z, 0.0, -dir.x);
-            let outward = if p.xz().dot(right.xz()) >= 0.0 { right } else { -right };
+            let outward = if p.xz().dot(right.xz()) >= 0.0 {
+                right
+            } else {
+                -right
+            };
             let post = p + outward * 4.75;
-            let seat = world.paved.as_ref().and_then(|cook| {
-                cook.support_at((p + outward * 4.42).xz())
-            });
+            let seat = world
+                .paved
+                .as_ref()
+                .and_then(|cook| cook.support_at((p + outward * 4.42).xz()));
             seat.map_or(post, |hit| post.with_y(hit.point.y))
         };
         let p_a = post(i);
@@ -445,13 +472,32 @@ fn build_roads_and_bridges(world: &IslandWorld, g: &mut IslandGeometry) {
 fn append_paved_causeway(g: &mut IslandGeometry, road: &PavedCauseway) {
     let cols = road.columns();
     let rows = road.sections.len();
-    let col_at = |offset| (0..cols).find(|&col| PavedCauseway::offset(col) == offset).unwrap();
+    let col_at = |offset| {
+        (0..cols)
+            .find(|&col| PavedCauseway::offset(col) == offset)
+            .unwrap()
+    };
     let pavement = col_at(-EDGE)..=col_at(EDGE);
     let bands = [
         (0, col_at(-5.5), MAT_GRASS_MOSS, [183, 200, 152, 255]),
-        (col_at(-5.5), *pavement.start(), MAT_BASALT_CLIFF, [163, 151, 131, 255]),
-        (*pavement.start(), *pavement.end(), MAT_CAUSEWAY_PAVEMENT, WHITE),
-        (*pavement.end(), col_at(5.5), MAT_BASALT_CLIFF, [163, 151, 131, 255]),
+        (
+            col_at(-5.5),
+            *pavement.start(),
+            MAT_BASALT_CLIFF,
+            [163, 151, 131, 255],
+        ),
+        (
+            *pavement.start(),
+            *pavement.end(),
+            MAT_CAUSEWAY_PAVEMENT,
+            WHITE,
+        ),
+        (
+            *pavement.end(),
+            col_at(5.5),
+            MAT_BASALT_CLIFF,
+            [163, 151, 131, 255],
+        ),
         (col_at(5.5), cols - 1, MAT_GRASS_MOSS, [183, 200, 152, 255]),
     ];
     // Duplicate material seams without changing any of the support positions.
@@ -466,9 +512,13 @@ fn append_paved_causeway(g: &mut IslandGeometry, road: &PavedCauseway) {
                 let along = road.vertices[(row + 1).min(rows - 1) * cols + col]
                     - road.vertices[row.saturating_sub(1) * cols + col];
                 g.solid_vertices.push(IslandVertex::new(
-                    point, along.cross(cross).normalize_or_zero(), material,
+                    point,
+                    along.cross(cross).normalize_or_zero(),
+                    material,
                     Vec2::new(PavedCauseway::offset(col), road.sections[row].arc),
-                    road.water_depth(point.xz()).mul_add(75.0, 0.03).min(0.95), 0.92, tint,
+                    road.water_depth(point.xz()).mul_add(75.0, 0.03).min(0.95),
+                    0.92,
+                    tint,
                 ));
             }
         }
@@ -493,8 +543,20 @@ fn append_paved_causeway(g: &mut IslandGeometry, road: &PavedCauseway) {
             let right = road.sections[row].tangent;
             let outward = Vec3::new(right.y, 0.0, -right.x) * side;
             let underside = Vec3::Y * 0.42;
-            push_quad(g, a, b, b - underside, a - underside, outward,
-                MAT_LIMESTONE_WALL, Vec2::ZERO, Vec2::ONE, 0.1, 0.87, [217, 211, 193, 255]);
+            push_quad(
+                g,
+                a,
+                b,
+                b - underside,
+                a - underside,
+                outward,
+                MAT_LIMESTONE_WALL,
+                Vec2::ZERO,
+                Vec2::ONE,
+                0.1,
+                0.87,
+                [217, 211, 193, 255],
+            );
         }
     }
     let (outlet, _, _) = road.outlet_survey();
@@ -502,8 +564,16 @@ fn append_paved_causeway(g: &mut IslandGeometry, road: &PavedCauseway) {
     if let Some(hit) = road.support_at(inlet) {
         for bar in -2..=2 {
             let center = hit.point + Vec3::new(bar as f32 * 0.065, 0.006, 0.0);
-            push_box(g, center, Vec3::new(0.028, 0.008, 0.26), 0.0,
-                MAT_DARK_GUNMETAL, 0.8, 0.8, [79, 80, 78, 255]);
+            push_box(
+                g,
+                center,
+                Vec3::new(0.028, 0.008, 0.26),
+                0.0,
+                MAT_DARK_GUNMETAL,
+                0.8,
+                0.8,
+                [79, 80, 78, 255],
+            );
         }
     }
 }
@@ -564,7 +634,20 @@ fn extrude_road_ribbon(
         let br = b + b_right * half_width + lift;
 
         // Top deck quad
-        push_quad(g, al, bl, br, ar, up, deck_mat, Vec2::new(0.0, v0), Vec2::new(1.0, v1), 0.12, 0.95, tint);
+        push_quad(
+            g,
+            al,
+            bl,
+            br,
+            ar,
+            up,
+            deck_mat,
+            Vec2::new(0.0, v0),
+            Vec2::new(1.0, v1),
+            0.12,
+            0.95,
+            tint,
+        );
 
         // Side skirt faces so road never appears paper-thin
         let drop = Vec3::Y * thickness;
@@ -1384,9 +1467,13 @@ fn build_hydrology_meshes(world: &IslandWorld, g: &mut IslandGeometry) {
     for z in 0..grid.height - 1 {
         for x in 0..grid.width - 1 {
             let i = z * grid.width + x;
-            for triangle in [[i, i + 1, i + grid.width], [i + 1, i + grid.width + 1, i + grid.width]] {
+            for triangle in [
+                [i, i + 1, i + grid.width],
+                [i + 1, i + grid.width + 1, i + grid.width],
+            ] {
                 if triangle.iter().all(|&vertex| wet[vertex]) {
-                    g.translucent_indices.extend(triangle.map(|vertex| lake_base + vertex as u32));
+                    g.translucent_indices
+                        .extend(triangle.map(|vertex| lake_base + vertex as u32));
                 }
             }
         }
@@ -1865,7 +1952,11 @@ fn build_underwater_tunnel_network(world: &IslandWorld, g: &mut IslandGeometry) 
         // 8 Structural dark gunmetal meridian ribs arching over the dome
         for k in 0..8 {
             let a = (k as f32 / 8.0) * TAU;
-            let mut prev = Vec3::new(dome_c.x + a.cos() * 11.2, floor_y, dome_c.z + a.sin() * 11.2);
+            let mut prev = Vec3::new(
+                dome_c.x + a.cos() * 11.2,
+                floor_y,
+                dome_c.z + a.sin() * 11.2,
+            );
             for s in 1..=6 {
                 let phi = (s as f32 / 6.0) * FRAC_PI_2;
                 let r_p = 11.2 * phi.cos();
@@ -2100,12 +2191,48 @@ fn push_quad(
     tint: [u8; 4],
 ) {
     let n = normal.normalize_or_zero();
-    let n = if n.length_squared() < 1e-4 { Vec3::Y } else { n };
+    let n = if n.length_squared() < 1e-4 {
+        Vec3::Y
+    } else {
+        n
+    };
     let base = g.solid_vertices.len() as u32;
-    g.solid_vertices.push(IslandVertex::new(p0, n, mat, Vec2::new(uv0.x, uv0.y), wetness, ao, tint));
-    g.solid_vertices.push(IslandVertex::new(p1, n, mat, Vec2::new(uv0.x, uv1.y), wetness, ao, tint));
-    g.solid_vertices.push(IslandVertex::new(p2, n, mat, Vec2::new(uv1.x, uv1.y), wetness, ao, tint));
-    g.solid_vertices.push(IslandVertex::new(p3, n, mat, Vec2::new(uv1.x, uv0.y), wetness, ao, tint));
+    g.solid_vertices.push(IslandVertex::new(
+        p0,
+        n,
+        mat,
+        Vec2::new(uv0.x, uv0.y),
+        wetness,
+        ao,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p1,
+        n,
+        mat,
+        Vec2::new(uv0.x, uv1.y),
+        wetness,
+        ao,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p2,
+        n,
+        mat,
+        Vec2::new(uv1.x, uv1.y),
+        wetness,
+        ao,
+        tint,
+    ));
+    g.solid_vertices.push(IslandVertex::new(
+        p3,
+        n,
+        mat,
+        Vec2::new(uv1.x, uv0.y),
+        wetness,
+        ao,
+        tint,
+    ));
     g.solid_indices
         .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
@@ -2124,7 +2251,11 @@ fn push_translucent_quad(
     uv1: Vec2,
 ) {
     let n = normal.normalize_or_zero();
-    let n = if n.length_squared() < 1e-4 { Vec3::Y } else { n };
+    let n = if n.length_squared() < 1e-4 {
+        Vec3::Y
+    } else {
+        n
+    };
     let base = g.translucent_vertices.len() as u32;
     g.translucent_vertices.push(TranslucentVertex {
         position: p0.to_array(),
@@ -2180,12 +2311,12 @@ fn push_box(
     let z_axis = rot(Vec3::Z);
 
     let faces: [(Vec3, Vec3, Vec3, Vec3); 6] = [
-        (x_axis, z_axis, y_axis, Vec3::new(hx, hz, hy)),   // +X
+        (x_axis, z_axis, y_axis, Vec3::new(hx, hz, hy)), // +X
         (-x_axis, -z_axis, y_axis, Vec3::new(hx, hz, hy)), // -X
-        (y_axis, x_axis, -z_axis, Vec3::new(hy, hx, hz)),  // +Y
-        (-y_axis, x_axis, z_axis, Vec3::new(hy, hx, hz)),  // -Y
-        (z_axis, -x_axis, y_axis, Vec3::new(hz, hx, hy)),  // +Z
-        (-z_axis, x_axis, y_axis, Vec3::new(hz, hx, hy)),  // -Z
+        (y_axis, x_axis, -z_axis, Vec3::new(hy, hx, hz)), // +Y
+        (-y_axis, x_axis, z_axis, Vec3::new(hy, hx, hz)), // -Y
+        (z_axis, -x_axis, y_axis, Vec3::new(hz, hx, hy)), // +Z
+        (-z_axis, x_axis, y_axis, Vec3::new(hz, hx, hy)), // -Z
     ];
 
     for (n, u, v, ext) in faces {
@@ -2243,10 +2374,62 @@ fn push_beam(
     let b2 = b + right * hw + up * hh;
     let b3 = b - right * hw + up * hh;
 
-    push_quad(g, a3, b3, b2, a2, up, mat, Vec2::ZERO, Vec2::ONE, wetness, ao, tint);
-    push_quad(g, a0, a1, b1, b0, -up, mat, Vec2::ZERO, Vec2::ONE, wetness, ao, tint);
-    push_quad(g, a1, a2, b2, b1, right, mat, Vec2::ZERO, Vec2::ONE, wetness, ao, tint);
-    push_quad(g, a0, b0, b3, a3, -right, mat, Vec2::ZERO, Vec2::ONE, wetness, ao, tint);
+    push_quad(
+        g,
+        a3,
+        b3,
+        b2,
+        a2,
+        up,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        wetness,
+        ao,
+        tint,
+    );
+    push_quad(
+        g,
+        a0,
+        a1,
+        b1,
+        b0,
+        -up,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        wetness,
+        ao,
+        tint,
+    );
+    push_quad(
+        g,
+        a1,
+        a2,
+        b2,
+        b1,
+        right,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        wetness,
+        ao,
+        tint,
+    );
+    push_quad(
+        g,
+        a0,
+        b0,
+        b3,
+        a3,
+        -right,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        wetness,
+        ao,
+        tint,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2294,13 +2477,35 @@ fn push_cylinder(
 
         // Top cap triangle
         let base = g.solid_vertices.len() as u32;
-        g.solid_vertices
-            .push(IslandVertex::new(Vec3::new(center.x, top_y, center.z), Vec3::Y, mat, Vec2::splat(0.5), wetness, ao, tint));
-        g.solid_vertices
-            .push(IslandVertex::new(t1, Vec3::Y, mat, Vec2::new(0.5 + 0.5 * a1.cos(), 0.5 + 0.5 * a1.sin()), wetness, ao, tint));
-        g.solid_vertices
-            .push(IslandVertex::new(t0, Vec3::Y, mat, Vec2::new(0.5 + 0.5 * a0.cos(), 0.5 + 0.5 * a0.sin()), wetness, ao, tint));
-        g.solid_indices.extend_from_slice(&[base, base + 1, base + 2]);
+        g.solid_vertices.push(IslandVertex::new(
+            Vec3::new(center.x, top_y, center.z),
+            Vec3::Y,
+            mat,
+            Vec2::splat(0.5),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            t1,
+            Vec3::Y,
+            mat,
+            Vec2::new(0.5 + 0.5 * a1.cos(), 0.5 + 0.5 * a1.sin()),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            t0,
+            Vec3::Y,
+            mat,
+            Vec2::new(0.5 + 0.5 * a0.cos(), 0.5 + 0.5 * a0.sin()),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_indices
+            .extend_from_slice(&[base, base + 1, base + 2]);
     }
 }
 
@@ -2321,19 +2526,49 @@ fn push_cone(
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * TAU;
-        let p0 = Vec3::new(center.x + a0.cos() * radius, bot_y, center.z + a0.sin() * radius);
-        let p1 = Vec3::new(center.x + a1.cos() * radius, bot_y, center.z + a1.sin() * radius);
+        let p0 = Vec3::new(
+            center.x + a0.cos() * radius,
+            bot_y,
+            center.z + a0.sin() * radius,
+        );
+        let p1 = Vec3::new(
+            center.x + a1.cos() * radius,
+            bot_y,
+            center.z + a1.sin() * radius,
+        );
         let n = (p1 - p0).cross(apex - p0).normalize_or_zero();
         let n = if n.y < 0.0 { -n } else { n };
 
         let base = g.solid_vertices.len() as u32;
-        g.solid_vertices
-            .push(IslandVertex::new(p0, n, mat, Vec2::new(0.0, 0.0), wetness, ao, tint));
-        g.solid_vertices
-            .push(IslandVertex::new(p1, n, mat, Vec2::new(1.0, 0.0), wetness, ao, tint));
-        g.solid_vertices
-            .push(IslandVertex::new(apex, n, mat, Vec2::new(0.5, 1.0), wetness, ao, tint));
-        g.solid_indices.extend_from_slice(&[base, base + 1, base + 2]);
+        g.solid_vertices.push(IslandVertex::new(
+            p0,
+            n,
+            mat,
+            Vec2::new(0.0, 0.0),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            p1,
+            n,
+            mat,
+            Vec2::new(1.0, 0.0),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            apex,
+            n,
+            mat,
+            Vec2::new(0.5, 1.0),
+            wetness,
+            ao,
+            tint,
+        ));
+        g.solid_indices
+            .extend_from_slice(&[base, base + 1, base + 2]);
     }
 }
 
@@ -2375,7 +2610,10 @@ fn push_hemisphere(
                 avg_n,
                 mat,
                 Vec2::new(lon as f32 / lon_segs as f32, lat as f32 / lat_segs as f32),
-                Vec2::new((lon + 1) as f32 / lon_segs as f32, (lat + 1) as f32 / lat_segs as f32),
+                Vec2::new(
+                    (lon + 1) as f32 / lon_segs as f32,
+                    (lat + 1) as f32 / lat_segs as f32,
+                ),
                 wetness,
                 ao,
                 tint,
@@ -2413,20 +2651,68 @@ fn push_gable_roof(
     let nr = if nr.y < 0.0 { -nr } else { nr };
 
     // Left & right roof slopes
-    push_quad(g, fl, bl, rb, rf, nl, mat, Vec2::ZERO, Vec2::ONE, 0.05, 0.94, tint);
-    push_quad(g, br, fr, rf, rb, nr, mat, Vec2::ZERO, Vec2::ONE, 0.05, 0.94, tint);
+    push_quad(
+        g,
+        fl,
+        bl,
+        rb,
+        rf,
+        nl,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        0.05,
+        0.94,
+        tint,
+    );
+    push_quad(
+        g,
+        br,
+        fr,
+        rf,
+        rb,
+        nr,
+        mat,
+        Vec2::ZERO,
+        Vec2::ONE,
+        0.05,
+        0.94,
+        tint,
+    );
 
     // Front & back triangular gables
     for (a, b, apex) in [(fl, fr, rf), (br, bl, rb)] {
         let gn = (b - a).cross(apex - a).normalize_or_zero();
         let base = g.solid_vertices.len() as u32;
-        g.solid_vertices
-            .push(IslandVertex::new(a, gn, MAT_LIMESTONE_WALL, Vec2::ZERO, 0.05, 0.9, [242, 236, 224, 255]));
-        g.solid_vertices
-            .push(IslandVertex::new(b, gn, MAT_LIMESTONE_WALL, Vec2::new(1.0, 0.0), 0.05, 0.9, [242, 236, 224, 255]));
-        g.solid_vertices
-            .push(IslandVertex::new(apex, gn, MAT_LIMESTONE_WALL, Vec2::new(0.5, 1.0), 0.05, 0.9, [242, 236, 224, 255]));
-        g.solid_indices.extend_from_slice(&[base, base + 1, base + 2]);
+        g.solid_vertices.push(IslandVertex::new(
+            a,
+            gn,
+            MAT_LIMESTONE_WALL,
+            Vec2::ZERO,
+            0.05,
+            0.9,
+            [242, 236, 224, 255],
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            b,
+            gn,
+            MAT_LIMESTONE_WALL,
+            Vec2::new(1.0, 0.0),
+            0.05,
+            0.9,
+            [242, 236, 224, 255],
+        ));
+        g.solid_vertices.push(IslandVertex::new(
+            apex,
+            gn,
+            MAT_LIMESTONE_WALL,
+            Vec2::new(0.5, 1.0),
+            0.05,
+            0.9,
+            [242, 236, 224, 255],
+        ));
+        g.solid_indices
+            .extend_from_slice(&[base, base + 1, base + 2]);
     }
 }
 
@@ -2463,7 +2749,9 @@ fn push_whitewater_foam_collar(
         g.translucent_vertices.push(TranslucentVertex {
             position: p_in.to_array(),
             kind: 2,
-            normal: Vec3::new(-ca * 0.25, 0.96, -sa * 0.25).normalize().to_array(),
+            normal: Vec3::new(-ca * 0.25, 0.96, -sa * 0.25)
+                .normalize()
+                .to_array(),
             foam: 0.46,
             uv: [0.35, 0.16],
         });
@@ -2525,7 +2813,14 @@ fn push_whitewater_foam_collar(
     }
 }
 
-fn push_translucent_disc(g: &mut IslandGeometry, center: Vec3, radius: f32, segs: usize, kind: u32, foam: f32) {
+fn push_translucent_disc(
+    g: &mut IslandGeometry,
+    center: Vec3,
+    radius: f32,
+    segs: usize,
+    kind: u32,
+    foam: f32,
+) {
     let c_idx = g.translucent_vertices.len() as u32;
     g.translucent_vertices.push(TranslucentVertex {
         position: center.to_array(),
@@ -2537,7 +2832,11 @@ fn push_translucent_disc(g: &mut IslandGeometry, center: Vec3, radius: f32, segs
     for i in 0..segs {
         let a = (i as f32 / segs as f32) * TAU;
         g.translucent_vertices.push(TranslucentVertex {
-            position: [center.x + a.cos() * radius, center.y, center.z + a.sin() * radius],
+            position: [
+                center.x + a.cos() * radius,
+                center.y,
+                center.z + a.sin() * radius,
+            ],
             kind,
             normal: [0.0, 1.0, 0.0],
             foam,
@@ -2586,7 +2885,10 @@ fn push_translucent_hemisphere(
                 kind,
                 0.05,
                 Vec2::new(lon as f32 / lon_segs as f32, lat as f32 / lat_segs as f32),
-                Vec2::new((lon + 1) as f32 / lon_segs as f32, (lat + 1) as f32 / lat_segs as f32),
+                Vec2::new(
+                    (lon + 1) as f32 / lon_segs as f32,
+                    (lat + 1) as f32 / lat_segs as f32,
+                ),
             );
         }
     }
@@ -2623,8 +2925,8 @@ fn angle_diff(a: f32, b: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::types::ISLAND_SEED;
+    use super::*;
 
     #[test]
     fn open_road_segments_share_the_cross_section_through_a_bend() {
@@ -2634,8 +2936,22 @@ mod tests {
             translucent_vertices: Vec::new(),
             translucent_indices: Vec::new(),
         };
-        extrude_road_ribbon(&mut g, &[Vec3::ZERO, Vec3::new(0.0, 0.2, 4.0), Vec3::new(4.0, 0.6, 8.0)],
-            false, 1.5, 0.25, MAT_ASPHALT_ROAD, MAT_BASALT_CLIFF, WHITE, false, None);
+        extrude_road_ribbon(
+            &mut g,
+            &[
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.2, 4.0),
+                Vec3::new(4.0, 0.6, 8.0),
+            ],
+            false,
+            1.5,
+            0.25,
+            MAT_ASPHALT_ROAD,
+            MAT_BASALT_CLIFF,
+            WHITE,
+            false,
+            None,
+        );
         assert_eq!(g.solid_vertices[1].position, g.solid_vertices[12].position);
         assert_eq!(g.solid_vertices[2].position, g.solid_vertices[15].position);
     }
@@ -2667,11 +2983,17 @@ mod tests {
         let geo = build_island_geometry(&world);
 
         // Non-empty solid & translucent meshes
-        assert!(geo.solid_vertices.len() > 40_000, "Expected rich solid mesh");
+        assert!(
+            geo.solid_vertices.len() > 40_000,
+            "Expected rich solid mesh"
+        );
         assert!(geo.solid_indices.len() > 100_000);
         assert_eq!(geo.solid_indices.len() % 3, 0);
 
-        assert!(geo.translucent_vertices.len() > 8_000, "Expected ocean + waterfalls + glass tunnel");
+        assert!(
+            geo.translucent_vertices.len() > 8_000,
+            "Expected ocean + waterfalls + glass tunnel"
+        );
         assert!(geo.translucent_indices.len() > 20_000);
         assert_eq!(geo.translucent_indices.len() % 3, 0);
 
@@ -2712,8 +3034,14 @@ mod tests {
             }
         }
         for &i in &geo.translucent_indices {
-            assert!(i < trans_len, "Translucent index {i} out of bounds ({trans_len})");
+            assert!(
+                i < trans_len,
+                "Translucent index {i} out of bounds ({trans_len})"
+            );
         }
-        assert!(seen_kinds.iter().all(|&k| k), "Expected translucent kinds 0,1,2,3 present: {seen_kinds:?}");
+        assert!(
+            seen_kinds.iter().all(|&k| k),
+            "Expected translucent kinds 0,1,2,3 present: {seen_kinds:?}"
+        );
     }
 }

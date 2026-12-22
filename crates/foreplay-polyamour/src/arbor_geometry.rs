@@ -730,15 +730,14 @@ pub fn decimate_flora_lod(
     }
 
     let indexed = QemIndexedMesh::from_polymesh(&poly);
-    let (final_mesh, qem_err) =
-        if config.qem_target_ratio < 0.999 && indexed.triangle_count() > 4 {
-            let target_tris = ((indexed.triangle_count() as f32) * config.qem_target_ratio)
-                .round()
-                .max(4.0) as usize;
-            QemMeshSimplifier::simplify_to_target(&indexed, target_tris, qem_config)
-        } else {
-            (indexed, 0.0)
-        };
+    let (final_mesh, qem_err) = if config.qem_target_ratio < 0.999 && indexed.triangle_count() > 4 {
+        let target_tris = ((indexed.triangle_count() as f32) * config.qem_target_ratio)
+            .round()
+            .max(4.0) as usize;
+        QemMeshSimplifier::simplify_to_target(&indexed, target_tris, qem_config)
+    } else {
+        (indexed, 0.0)
+    };
 
     let meshlets = cluster_mesh_to_meshlets(&final_mesh);
     ProportionalFloraLodResult {
@@ -956,7 +955,10 @@ pub struct FloraAtlasPack {
 
 /// Generates a deterministic procedural multi-channel leaf sprite (`SeedThree` helper).
 #[must_use]
-pub fn generate_procedural_leaf_sprite(name: impl Into<String>, size: u32) -> FloraAtlasSpriteInput {
+pub fn generate_procedural_leaf_sprite(
+    name: impl Into<String>,
+    size: u32,
+) -> FloraAtlasSpriteInput {
     let s = size.max(4);
     let count = (s * s) as usize;
     let mut albedo_rgba = vec![0u8; count * 4];
@@ -1038,7 +1040,11 @@ pub fn pack_flora_atlas(sprites: &[FloraAtlasSpriteInput], padding: u32) -> Flor
         .iter()
         .map(|s| (s.width + pad) * (s.height + pad))
         .sum();
-    let max_sprite_w = sprites.iter().map(|s| s.width + pad * 2).max().unwrap_or(16);
+    let max_sprite_w = sprites
+        .iter()
+        .map(|s| s.width + pad * 2)
+        .max()
+        .unwrap_or(16);
     let raw_side = ((total_area as f32).sqrt() * 1.25).ceil() as u32;
     let atlas_w = raw_side.max(max_sprite_w).next_power_of_two().max(16);
 
@@ -1283,15 +1289,11 @@ pub fn fit_eigen_foliage_basis(
     for m in 0..k {
         // Initialize deterministically from the residual row with maximum L2 norm (or seeded basis).
         let mut v = vec![0.0f64; d];
-        if let Some((best_row, _)) = centered
-            .iter()
-            .enumerate()
-            .max_by(|(_, a), (_, b)| {
-                let na: f64 = a.iter().map(|x| x * x).sum();
-                let nb: f64 = b.iter().map(|x| x * x).sum();
-                na.total_cmp(&nb)
-            })
-        {
+        if let Some((best_row, _)) = centered.iter().enumerate().max_by(|(_, a), (_, b)| {
+            let na: f64 = a.iter().map(|x| x * x).sum();
+            let nb: f64 = b.iter().map(|x| x * x).sum();
+            na.total_cmp(&nb)
+        }) {
             v.copy_from_slice(&centered[best_row]);
         }
         // Add tiny deterministic perturbation so linearly dependent residuals stay full-rank.
@@ -1561,7 +1563,11 @@ impl LightFieldKan2KiB {
         let x = encode_view_sun_4d(view_dir, sun_dir, self.projection_mode);
         let raw = eval_kan_f32(&w, &x);
         let n = Vec3::new(raw[3], raw[4], raw[5]).normalize_or_zero();
-        let n = if n.length_squared() > 1e-8 { n } else { Vec3::Y };
+        let n = if n.length_squared() > 1e-8 {
+            n
+        } else {
+            Vec3::Y
+        };
         LightFieldPrediction {
             albedo: [
                 raw[0].clamp(0.0, 1.0),
@@ -1603,7 +1609,10 @@ fn cheb_basis(x: f32) -> ([f32; KAN_BASIS_LEN], [f32; KAN_BASIS_LEN]) {
     let u2 = 2.0 * xc * u1 - u0;
     let u3 = 2.0 * xc * u2 - u1;
 
-    ([t0, t1, t2, t3, t4], [0.0, 1.0, 2.0 * u1, 3.0 * u2, 4.0 * u3])
+    (
+        [t0, t1, t2, t3, t4],
+        [0.0, 1.0, 2.0 * u1, 3.0 * u2, 4.0 * u3],
+    )
 }
 
 fn eval_kan_f32(w: &[f32], x: &[f32; KAN_IN]) -> [f32; KAN_OUT] {
@@ -1989,8 +1998,8 @@ pub fn invert_point_cloud_to_dna(
     let mid_r = avg_radius_above(&crown_pts, base_xz, crown_base_y, mid_y).max(1e-3);
     let top_r = avg_radius_above(&crown_pts, base_xz, top_y, max_p.y + 1.0);
     let taper_ratio = (top_r / mid_r).clamp(0.0, 2.0);
-    let apical_dominance = (1.0 - 0.35 * crown_aspect + 0.25 * (1.0 - taper_ratio.min(1.0)))
-        .clamp(0.1, 0.98);
+    let apical_dominance =
+        (1.0 - 0.35 * crown_aspect + 0.25 * (1.0 - taper_ratio.min(1.0))).clamp(0.1, 0.98);
 
     // Branch angle & droop from radial/vertical ratios and optional splat normals.
     let mut angle_sum = 0.0f32;
@@ -2112,7 +2121,9 @@ impl KoopmanWindModes64 {
                 if m.amplitude.abs() <= 1e-8 {
                     0.0
                 } else {
-                    m.amplitude * (-m.damping_sigma * t).exp() * (m.omega_rad_s * t + m.phase_rad).cos()
+                    m.amplitude
+                        * (-m.damping_sigma * t).exp()
+                        * (m.omega_rad_s * t + m.phase_rad).cos()
                 }
             })
             .sum()
@@ -2274,7 +2285,10 @@ mod tests {
             let n_dot = w[0].normal.dot(w[1].normal);
             let b_dot = w[0].binormal.dot(w[1].binormal);
             assert!(n_dot > 0.9, "PTF normal flipped at inflection: dot={n_dot}");
-            assert!(b_dot > 0.9, "PTF binormal flipped at inflection: dot={b_dot}");
+            assert!(
+                b_dot > 0.9,
+                "PTF binormal flipped at inflection: dot={b_dot}"
+            );
             assert!((w[1].normal.length() - 1.0).abs() < 1e-5);
             assert!(w[1].tangent.dot(w[1].normal).abs() < 1e-5);
         }
@@ -2312,7 +2326,10 @@ mod tests {
 
         let (mesh, he) = build_plaited_branch_fork_mesh(&spec, true);
         assert!(!mesh.faces.is_empty());
-        assert!(he.is_manifold(), "plaited branch fork must be strictly 2-manifold");
+        assert!(
+            he.is_manifold(),
+            "plaited branch fork must be strictly 2-manifold"
+        );
         assert!(
             he.boundary_edges().is_empty(),
             "capped plaited branch fork must have zero boundary edges, got {}",
@@ -2326,7 +2343,9 @@ mod tests {
     #[test]
     fn proportional_flora_lod_scales_leaves_and_feeds_meshlets() {
         let branch = FloraBranchInput {
-            spine: (0..=8).map(|i| Vec3::new(0.0, i as f32 * 0.5, 0.0)).collect(),
+            spine: (0..=8)
+                .map(|i| Vec3::new(0.0, i as f32 * 0.5, 0.0))
+                .collect(),
             radii: (0..=8).map(|i| 0.3 - i as f32 * 0.025).collect(),
             radial_segments: 10,
             material_slot: 0,
@@ -2434,7 +2453,11 @@ mod tests {
 
         // Verify basis vectors are mutually orthogonal and unit length.
         for i in 0..pack.k {
-            let norm: f32 = pack.basis_vectors[i].iter().map(|x| x * x).sum::<f32>().sqrt();
+            let norm: f32 = pack.basis_vectors[i]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                .sqrt();
             assert!((norm - 1.0).abs() < 1e-3);
             for j in (i + 1)..pack.k {
                 let dot: f32 = pack.basis_vectors[i]
@@ -2453,7 +2476,10 @@ mod tests {
             .zip(clusters[7].iter())
             .map(|(&r, &o)| (r - o).abs())
             .fold(0.0f32, f32::max);
-        assert!(max_err < 0.02, "EigenFoliage max reconstruction error {max_err} too large");
+        assert!(
+            max_err < 0.02,
+            "EigenFoliage max reconstruction error {max_err} too large"
+        );
         assert!(8.0 / (dim * 4) as f32 <= 0.03);
     }
 
@@ -2479,7 +2505,12 @@ mod tests {
             }
         }
 
-        let kan = distill_light_field_kan(&samples, OctahedralProjectionMode::UpperHemisphere, 3.0, 260);
+        let kan = distill_light_field_kan(
+            &samples,
+            OctahedralProjectionMode::UpperHemisphere,
+            3.0,
+            260,
+        );
         assert!(
             kan.weight_bytes() <= 2048,
             "LightFieldKan2KiB exceeded 2 KiB budget: {} bytes",
@@ -2530,7 +2561,11 @@ mod tests {
 
         let (dna, env) = invert_point_cloud_to_dna(&splats, 42);
         assert!((dna.height - 10.0).abs() < 0.3, "height={}", dna.height);
-        assert!((env.trunk_radius - 0.25).abs() < 0.1, "trunk_r={}", env.trunk_radius);
+        assert!(
+            (env.trunk_radius - 0.25).abs() < 0.1,
+            "trunk_r={}",
+            env.trunk_radius
+        );
         assert!(env.crown_radius > 2.0 && env.crown_radius < 3.0);
         assert!(env.crown_base_y >= 3.8 && env.crown_base_y <= 4.3);
         assert_eq!(dna.seed, 42);

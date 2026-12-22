@@ -121,12 +121,12 @@ fn fbm_2d_curl(x: f32, z: f32, frequency: f32, octaves: u8, seed: u64) -> [f32; 
         let oct_seed = seed.wrapping_add((oct as u64 + 1).wrapping_mul(0x517C_C1B7_2722_0A95));
         let sx = x * freq;
         let sz = z * freq;
-        let dn_dz =
-            (value_noise_2d(sx, sz + eps, oct_seed) - value_noise_2d(sx, sz - eps, oct_seed))
-                / (2.0 * eps);
-        let dn_dx =
-            (value_noise_2d(sx + eps, sz, oct_seed) - value_noise_2d(sx - eps, sz, oct_seed))
-                / (2.0 * eps);
+        let dn_dz = (value_noise_2d(sx, sz + eps, oct_seed)
+            - value_noise_2d(sx, sz - eps, oct_seed))
+            / (2.0 * eps);
+        let dn_dx = (value_noise_2d(sx + eps, sz, oct_seed)
+            - value_noise_2d(sx - eps, sz, oct_seed))
+            / (2.0 * eps);
         curl_x += dn_dz * amp;
         curl_z -= dn_dx * amp;
         norm += amp;
@@ -396,10 +396,7 @@ impl LandmassSplineBrush {
             min_z = min_z.min(p[2]);
             max_z = max_z.max(p[2]);
         }
-        let curl_pad = self
-            .curl
-            .map(|c| c.amplitude.abs() * 1.5)
-            .unwrap_or(0.0);
+        let curl_pad = self.curl.map(|c| c.amplitude.abs() * 1.5).unwrap_or(0.0);
         let pad = self.half_width.max(0.0) + self.falloff_width.max(0.0) + curl_pad;
         Some([min_x - pad, max_x + pad, min_z - pad, max_z + pad])
     }
@@ -511,7 +508,13 @@ pub struct LandmassHeightfieldCompositor {
 impl LandmassHeightfieldCompositor {
     /// Creates a new heightfield compositor with flat `initial_height`.
     #[must_use]
-    pub fn new(width: usize, height: usize, origin_xz: [f32; 2], cell_size: f32, initial_height: f32) -> Self {
+    pub fn new(
+        width: usize,
+        height: usize,
+        origin_xz: [f32; 2],
+        cell_size: f32,
+        initial_height: f32,
+    ) -> Self {
         let len = width.saturating_mul(height);
         let base_heights = vec![initial_height; len];
         let composed_heights = base_heights.clone();
@@ -861,15 +864,9 @@ impl DaySequenceCurveTrack {
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum DaySequenceVolumeShape {
     /// Axis-aligned box defined by center and half-extents.
-    Box {
-        center: Vec3,
-        half_extents: Vec3,
-    },
+    Box { center: Vec3, half_extents: Vec3 },
     /// Sphere defined by center and radius.
-    Sphere {
-        center: Vec3,
-        radius: f32,
-    },
+    Sphere { center: Vec3, radius: f32 },
 }
 
 impl DaySequenceVolumeShape {
@@ -1056,16 +1053,16 @@ impl DaySequenceDirector {
             day_length_hours: 24.0,
             time_scale_hours_per_sec: 1.0 / 60.0,
             sun_pitch_deg: DaySequenceCurveTrack::from_keyframes(
-                vec![
-                    kf(0.0, -70.0),
-                    kf(6.0, 0.0),
-                    kf(12.0, 72.0),
-                    kf(18.0, 0.0),
-                ],
+                vec![kf(0.0, -70.0), kf(6.0, 0.0), kf(12.0, 72.0), kf(18.0, 0.0)],
                 CubicSmooth,
             ),
             sun_azimuth_deg: DaySequenceCurveTrack::from_keyframes(
-                vec![kf(0.0, 0.0), kf(6.0, 90.0), kf(12.0, 180.0), kf(18.0, 270.0)],
+                vec![
+                    kf(0.0, 0.0),
+                    kf(6.0, 90.0),
+                    kf(12.0, 180.0),
+                    kf(18.0, 270.0),
+                ],
                 Linear,
             ),
             directional_lux: DaySequenceCurveTrack::from_keyframes(
@@ -1135,8 +1132,8 @@ impl DaySequenceDirector {
     /// Advances world time by `dt_seconds`, wrapping seamlessly modulo `day_length_hours`.
     pub fn step(&mut self, dt_seconds: f32) {
         let cycle = self.day_length_hours.max(1e-3);
-        self.time_hours =
-            (self.time_hours + dt_seconds.max(0.0) * self.time_scale_hours_per_sec).rem_euclid(cycle);
+        self.time_hours = (self.time_hours + dt_seconds.max(0.0) * self.time_scale_hours_per_sec)
+            .rem_euclid(cycle);
     }
 
     /// Sets global world time of day modulo `day_length_hours`.
@@ -1375,7 +1372,11 @@ impl CameraDeadzoneFramer {
     /// Projects a `world_target` into normalized screen coordinates (`(0,0)` top-left, `(1,1)` bottom-right).
     /// Returns `None` if the target is behind the camera near plane.
     #[must_use]
-    pub fn project_world_to_screen(&self, pose: &GameplayCameraPose, world_target: Vec3) -> Option<Vec2> {
+    pub fn project_world_to_screen(
+        &self,
+        pose: &GameplayCameraPose,
+        world_target: Vec3,
+    ) -> Option<Vec2> {
         let local = pose.rotation.conjugate() * (world_target - pose.location);
         let depth = -local.z;
         if depth <= 1e-4 {
@@ -1545,7 +1546,8 @@ impl TraumaPerlinShake {
         let mut amp_norm = 0.0_f32;
 
         for oct in 0..oct_count {
-            let oct_seed = channel_seed.wrapping_add((oct as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let oct_seed =
+                channel_seed.wrapping_add((oct as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let p = self.phase * freq_scale;
             let idx = p.floor() as i64;
             let frac = p - (idx as f32);
@@ -1630,7 +1632,8 @@ impl GameplayCameraStackEntry {
         blend_mode: CameraBlendMode,
         blend_duration: f32,
     ) -> Self {
-        let immediate = blend_duration <= 1e-6 && !matches!(blend_mode, CameraBlendMode::SpringDamped { .. });
+        let immediate =
+            blend_duration <= 1e-6 && !matches!(blend_mode, CameraBlendMode::SpringDamped { .. });
         Self {
             rig_id: rig_id.into(),
             pose,
@@ -1779,8 +1782,12 @@ impl GameplayCameraStack {
                     }
                 }
                 CameraBlendMode::SpringDamped { angular_freq } => {
-                    let (nx, nv) =
-                        step_critical_damper(entry.spring_x, entry.spring_v, angular_freq, dt_clamped);
+                    let (nx, nv) = step_critical_damper(
+                        entry.spring_x,
+                        entry.spring_v,
+                        angular_freq,
+                        dt_clamped,
+                    );
                     entry.spring_x = nx;
                     entry.spring_v = nv;
                     if nx.abs() < 1e-4 && nv.abs() < 1e-3 {
@@ -1795,10 +1802,7 @@ impl GameplayCameraStack {
         }
 
         // Prune rigs fully covered by a 100%-blended rig above them.
-        if let Some(full_idx) = self
-            .entries
-            .iter()
-            .rposition(|e| e.weight >= 1.0 - 1e-5)
+        if let Some(full_idx) = self.entries.iter().rposition(|e| e.weight >= 1.0 - 1e-5)
             && full_idx > 0
         {
             self.entries.drain(0..full_idx);
@@ -1832,15 +1836,15 @@ impl GameplayCameraStack {
         if arm_len > self.occlusion.min_distance.max(1e-4) {
             let dir = arm_vec / arm_len;
             let safe_span = (arm_len - self.occlusion.min_distance).max(1e-4);
-            let target_push = match sphere_cast(out.pivot, dir, arm_len, self.occlusion.probe_radius)
-            {
-                Some(hit_dist) => {
-                    let allowed_len = (hit_dist - self.occlusion.probe_radius)
-                        .clamp(self.occlusion.min_distance, arm_len);
-                    ((arm_len - allowed_len) / safe_span).clamp(0.0, 1.0)
-                }
-                None => 0.0,
-            };
+            let target_push =
+                match sphere_cast(out.pivot, dir, arm_len, self.occlusion.probe_radius) {
+                    Some(hit_dist) => {
+                        let allowed_len = (hit_dist - self.occlusion.probe_radius)
+                            .clamp(self.occlusion.min_distance, arm_len);
+                        ((arm_len - allowed_len) / safe_span).clamp(0.0, 1.0)
+                    }
+                    None => 0.0,
+                };
 
             let rate = if target_push > self.current_push_factor {
                 self.occlusion.push_in_speed.max(0.0)
@@ -1937,7 +1941,13 @@ impl MassSoaChunk {
     }
 
     /// Appends an entity to this chunk, returning its slot index or `None` if full.
-    pub fn push(&mut self, entity_id: u64, position: [f32; 3], velocity: [f32; 3], lod: u8) -> Option<usize> {
+    pub fn push(
+        &mut self,
+        entity_id: u64,
+        position: [f32; 3],
+        velocity: [f32; 3],
+        lod: u8,
+    ) -> Option<usize> {
         if self.is_full() {
             return None;
         }
@@ -1969,7 +1979,11 @@ impl MassSoaChunk {
     /// Contiguous SIMD-friendly position integration kernel over all active entities with `lod <= max_lod`.
     /// Returns the number of entities integrated.
     pub fn integrate_slice_dt(&mut self, dt: f32, max_lod: u8) -> usize {
-        let len = self.positions.len().min(self.velocities.len()).min(self.lods.len());
+        let len = self
+            .positions
+            .len()
+            .min(self.velocities.len())
+            .min(self.lods.len());
         let mut updated = 0_usize;
         for ((pos, vel), &lod) in self.positions[..len]
             .iter_mut()
@@ -2027,7 +2041,13 @@ impl MassChunkArchetype {
     }
 
     /// Inserts or updates an entity in the first non-full chunk (allocating a new chunk if needed).
-    pub fn spawn_or_update(&mut self, entity_id: u64, position: [f32; 3], velocity: [f32; 3], lod: u8) -> MassChunkLocation {
+    pub fn spawn_or_update(
+        &mut self,
+        entity_id: u64,
+        position: [f32; 3],
+        velocity: [f32; 3],
+        lod: u8,
+    ) -> MassChunkLocation {
         if let Some(&loc) = self.locations.get(&entity_id) {
             let chunk = &mut self.chunks[loc.chunk_idx];
             chunk.positions[loc.slot_idx] = position;
@@ -2128,7 +2148,9 @@ impl MassChunkArchetype {
 /// Mirrors `EMassLOD` + `TMassLODTickRateController` (`MassLODTypes.h`, `MassLODTickRateController.h`)
 /// + `FOrderedBudget` (`OrderedBudget.h`).
 #[allow(non_camel_case_types)]
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 #[repr(u8)]
 pub enum SignificanceBucket {
     /// Highest-priority nearby/boss actors ticking every frame (`120 Hz` cadence).
@@ -2495,7 +2517,10 @@ mod tests {
         let mut dir = DaySequenceDirector::standard_24h_cycle(0.0);
         let s_zero = dir.evaluate(Vec3::ZERO);
         let s_24 = dir.evaluate_at_time(24.0, Vec3::ZERO);
-        assert_eq!(s_zero.directional_lux.to_bits(), s_24.directional_lux.to_bits());
+        assert_eq!(
+            s_zero.directional_lux.to_bits(),
+            s_24.directional_lux.to_bits()
+        );
         assert_eq!(s_zero.sun_pitch_deg.to_bits(), s_24.sun_pitch_deg.to_bits());
 
         dir.set_time_hours(23.9);
@@ -2540,7 +2565,10 @@ mod tests {
 
         // Exiting back outside restores exact outdoor values!
         let exited = dir.evaluate(Vec3::new(15.0, 0.0, 0.0));
-        assert_eq!(exited.directional_lux.to_bits(), outdoor.directional_lux.to_bits());
+        assert_eq!(
+            exited.directional_lux.to_bits(),
+            outdoor.directional_lux.to_bits()
+        );
         assert_eq!(exited.fog_density.to_bits(), outdoor.fog_density.to_bits());
     }
 
@@ -2619,7 +2647,10 @@ mod tests {
         // Move target outside deadzone into softzone (x=+3.5 at z=-10 -> ndc_x=+0.35 -> sx=0.675 in (0.60, 0.80])
         framer.apply_to_pose(&mut pose, Vec3::new(3.5, 0.0, -10.0), 1.0 / 60.0);
         assert_eq!(framer.last_zone_state, CameraDeadzoneZoneState::InSoftZone);
-        assert!(pose.forward().x > 0.0, "camera should smoothly pan right (+X)");
+        assert!(
+            pose.forward().x > 0.0,
+            "camera should smoothly pan right (+X)"
+        );
 
         // Hard jump far outside softzone (sx > 0.80) -> immediate hardzone clamp!
         let mut pose_hard = GameplayCameraPose {
@@ -2700,9 +2731,15 @@ mod tests {
 
         // 1. Obstruction hits at distance 3.0m (allowed = 2.75m, down from 10.0m) -> fast-in pull-in
         let p_in = stack.evaluate(0.05, None, |_, _, _, _| Some(3.0));
-        assert!((p_in.fov_deg - 72.5).abs() < 1e-6, "FOV must remain invariant!");
+        assert!(
+            (p_in.fov_deg - 72.5).abs() < 1e-6,
+            "FOV must remain invariant!"
+        );
         let dist_after_push = p_in.location.distance(p_in.pivot);
-        assert!(dist_after_push < 4.5, "fast-in should pull close rapidly, got {dist_after_push}");
+        assert!(
+            dist_after_push < 4.5,
+            "fast-in should pull close rapidly, got {dist_after_push}"
+        );
 
         // 2. Obstruction clears -> slow-out recovery over same dt=0.05s moves much less per step
         let p_out_1 = stack.evaluate(0.05, None, |_, _, _, _| None);
@@ -2737,7 +2774,10 @@ mod tests {
         // Quadratic trauma^2 ratio: (0.8 / 0.4)^2 == 4.0
         assert!(sample_full.offset.length() > 1e-4);
         let ratio = sample_full.roll_rad.abs() / sample_half.roll_rad.abs().max(1e-9);
-        assert!((ratio - 4.0).abs() < 1e-4, "expected trauma^2 ratio 4.0, got {ratio}");
+        assert!(
+            (ratio - 4.0).abs() < 1e-4,
+            "expected trauma^2 ratio 4.0, got {ratio}"
+        );
 
         // Replay determinism
         let mut replay = TraumaPerlinShake::default();
@@ -2922,6 +2962,9 @@ mod tests {
         let p = stack.evaluate(0.25, None, |_, _, _, _| None);
         // CubicInOut(0.25) = 4 * (0.25)^3 = 0.0625 -> y near 1.25 + shake offset, fov near 61.875
         assert!((p.fov_deg - 61.875).abs() < 1e-3);
-        assert!(p.rotation != Quat::IDENTITY, "active trauma must perturb camera rotation");
+        assert!(
+            p.rotation != Quat::IDENTITY,
+            "active trauma must perturb camera rotation"
+        );
     }
 }

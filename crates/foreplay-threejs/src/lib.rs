@@ -31,10 +31,9 @@ pub use godot_extensions::{
     FogVolumeShapeKind, GdShaderMaterialSpec, GdShaderUniformKind, GdShaderUniformSpec,
     GodotLightExtensionSpec, GodotLightKind, GodotThreeExtensionBundle, GpuParticles3DSpec,
     MultiMesh3DSpec, MultiMeshInstanceRecord, ParticleEmissionShapeSpec, PathFollow3DSpec,
-    PathFollowRotationMode, ReflectionProbeSpec, ThreeMaterialTarget, TweenEaseKind,
-    TweenStepSpec, TweenTimelineSpec, TweenTransitionKind,
-    compile_ir_with_godot_extensions_to_threejs_project, compute_csm_split_ratios,
-    export_ir_to_gltf_json, export_ir_with_extensions_to_threejs_json,
+    PathFollowRotationMode, ReflectionProbeSpec, ThreeMaterialTarget, TweenEaseKind, TweenStepSpec,
+    TweenTimelineSpec, TweenTransitionKind, compile_ir_with_godot_extensions_to_threejs_project,
+    compute_csm_split_ratios, export_ir_to_gltf_json, export_ir_with_extensions_to_threejs_json,
     extract_godot_extensions_from_scene, generate_godot_extensions_ts,
     import_threejs_or_gltf_to_ir, map_gdshader_to_threejs_material,
 };

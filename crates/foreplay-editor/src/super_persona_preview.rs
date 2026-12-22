@@ -37,13 +37,13 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_persona::body_controls::{BodyControlBase, BodyControlState, BodyControlSymmetry};
 use foreplay_persona::body_mhr::BodyMeasurements;
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
-use foreplay_persona::runtime_look::{RuntimeLookDocument, RuntimeLookPreviewParams};
 use foreplay_persona::mhr_static::{
     MHR_STATIC_IDENTITY_COEFFICIENTS, MHR_STATIC_MODEL_PARAMETERS, MhrStaticModel,
 };
 pub use foreplay_persona::mhr_static::{
     MHR_STATIC_TRIANGLE_COUNT, MHR_STATIC_UV_SPLIT_VERTEX_COUNT, MHR_STATIC_VERTEX_COUNT,
 };
+use foreplay_persona::runtime_look::{RuntimeLookDocument, RuntimeLookPreviewParams};
 use foreplay_persona::{
     PersonaLodTier, PersonaSkinAlbedoSwatch, PersonaSkinRegion, PersonaSkinSurfaceSpec,
     SkinComplexionParams,
@@ -816,7 +816,8 @@ fn look_surface_spec(size: u32, params: &RuntimeLookPreviewParams) -> PersonaSki
 
 fn look_albedo_swatch(params: &RuntimeLookPreviewParams) -> PersonaSkinAlbedoSwatch {
     let mut swatch = PersonaSkinAlbedoSwatch::default();
-    if let (Some(rgb), Some(intensity)) = (params.foundation_linear_rgb, params.foundation_intensity)
+    if let (Some(rgb), Some(intensity)) =
+        (params.foundation_linear_rgb, params.foundation_intensity)
     {
         let t = intensity.clamp(0.0, 1.0);
         for (base, tint) in swatch.base_linear_rgb.iter_mut().zip(rgb) {
@@ -830,9 +831,7 @@ fn look_albedo_swatch(params: &RuntimeLookPreviewParams) -> PersonaSkinAlbedoSwa
 /// authored `freckles.density` -> `freckle_density`, mean accent redness ->
 /// `hemoglobin_flush`; all other fields stay the legacy defaults.
 #[must_use]
-pub fn preview_look_complexion(
-    params: Option<&RuntimeLookPreviewParams>,
-) -> SkinComplexionParams {
+pub fn preview_look_complexion(params: Option<&RuntimeLookPreviewParams>) -> SkinComplexionParams {
     let mut complexion = SkinComplexionParams::default();
     let Some(params) = params else {
         return complexion;
@@ -1142,7 +1141,10 @@ fn render_preview_vertices_look(
                         .to_owned(),
                 );
             }
-            Some(skin_preview_textures_with_look(skin_texture_size, look_params)?)
+            Some(skin_preview_textures_with_look(
+                skin_texture_size,
+                look_params,
+            )?)
         }
     };
     let normals = recompute_normals(vertices, base.indices());
@@ -2193,8 +2195,14 @@ mod tests {
 
         let base_textures = skin_preview_textures_with_look(128, None).unwrap();
         let look_textures = skin_preview_textures_with_look(128, Some(&params)).unwrap();
-        assert_ne!(base_textures.srmf_rgba, look_textures.srmf_rgba, "roughness/base_flush must change SRMF");
-        assert_ne!(base_textures.albedo_rgba, look_textures.albedo_rgba, "foundation tint must change albedo");
+        assert_ne!(
+            base_textures.srmf_rgba, look_textures.srmf_rgba,
+            "roughness/base_flush must change SRMF"
+        );
+        assert_ne!(
+            base_textures.albedo_rgba, look_textures.albedo_rgba,
+            "foundation tint must change albedo"
+        );
 
         let Some(starter) = local_mhr_starter_for_test() else {
             return;
@@ -2203,14 +2211,27 @@ mod tests {
         let preview = base
             .evaluate_preview(&BodyControlState::default(), 1)
             .unwrap();
-        let legacy = render_preview_rgba_look(&base, &preview, 128, 128, PreviewLook::Skin, 128).unwrap();
+        let legacy =
+            render_preview_rgba_look(&base, &preview, 128, 128, PreviewLook::Skin, 128).unwrap();
         let with_none = render_preview_rgba_look_with_look_params(
-            &base, &preview, 128, 128, PreviewLook::Skin, 128, Some(&RuntimeLookPreviewParams::default()),
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Skin,
+            128,
+            Some(&RuntimeLookPreviewParams::default()),
         )
         .unwrap();
         assert_eq!(legacy, with_none, "empty params must equal the legacy path");
         let with_params = render_preview_rgba_look_with_look_params(
-            &base, &preview, 128, 128, PreviewLook::Skin, 128, Some(&params),
+            &base,
+            &preview,
+            128,
+            128,
+            PreviewLook::Skin,
+            128,
+            Some(&params),
         )
         .unwrap();
         let changed = legacy
@@ -2218,7 +2239,10 @@ mod tests {
             .zip(with_params.chunks_exact(4))
             .filter(|(left, right)| left != right)
             .count();
-        assert!(changed > 500, "authored look must visibly change the preview (changed {changed} px)");
+        assert!(
+            changed > 500,
+            "authored look must visibly change the preview (changed {changed} px)"
+        );
 
         let document = look_document_for_params_test();
         let from_document = render_preview_rgba_look_from_runtime_look(
@@ -2241,5 +2265,4 @@ mod tests {
         let spec = foreplay_persona::mhpkg_look::MhpkgLookSpec::from_json_str(&json).unwrap();
         spec.to_runtime_look()
     }
-
 }

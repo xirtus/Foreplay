@@ -273,7 +273,8 @@ impl PowerslideSlip {
             // Kinetic powerslide: reduced lateral bite + strong speed scrub along velocity.
             let slide_grip = self.grip_coefficient * (1.0 - 0.55 * raw_ratio);
             let lat_accel = -board_right * v_lat.clamp(-6.0, 6.0) * (slide_grip * 4.0);
-            let scrub = -velocity.normalize_or_zero() * (self.powerslide_drag * (0.45 + 0.55 * raw_ratio));
+            let scrub =
+                -velocity.normalize_or_zero() * (self.powerslide_drag * (0.45 + 0.55 * raw_ratio));
             lat_accel + scrub
         } else {
             // High urethane lateral grip: strongly cancels sideways drift while carving cleanly.
@@ -427,7 +428,8 @@ impl FlickItBuffer {
             // Stick exited lower hemisphere: evaluate flick or scoop.
             let load_duration_s = self.load_duration_s();
             let pop_strength = ((load_duration_s - 0.03) / 0.32).clamp(0.15, 1.0);
-            let has_scoop = self.scoop_travel >= 0.55 || (self.peak_load_x.abs() >= 0.45 && (stick.x - self.peak_load_x).abs() >= 0.45);
+            let has_scoop = self.scoop_travel >= 0.55
+                || (self.peak_load_x.abs() >= 0.45 && (stick.x - self.peak_load_x).abs() >= 0.45);
             let stance_x = stick.x * stance.lateral_sign();
 
             // Check upward flick completion.
@@ -958,21 +960,12 @@ impl SkateRigV2 {
     }
 
     /// Advance the skate rig by one deterministic 120 Hz fixed step.
-    pub fn step_120hz(
-        &mut self,
-        input: &SkateInput,
-        env: &SkateEnvironment,
-    ) -> SkateStepEvents {
+    pub fn step_120hz(&mut self, input: &SkateInput, env: &SkateEnvironment) -> SkateStepEvents {
         self.step(FIXED_DT_120HZ, input, env)
     }
 
     /// Advance the skate rig by `dt` seconds.
-    pub fn step(
-        &mut self,
-        dt: f32,
-        input: &SkateInput,
-        env: &SkateEnvironment,
-    ) -> SkateStepEvents {
+    pub fn step(&mut self, dt: f32, input: &SkateInput, env: &SkateEnvironment) -> SkateStepEvents {
         let mut events = SkateStepEvents::default();
         if dt <= 0.0 || !dt.is_finite() {
             return events;
@@ -986,7 +979,9 @@ impl SkateRigV2 {
         }
 
         // Feed right stick into the 120 Hz flick recognizer.
-        let recognized = self.flick_buffer.push(input.right_stick, self.tick, self.stance);
+        let recognized = self
+            .flick_buffer
+            .push(input.right_stick, self.tick, self.stance);
 
         // Update rider crouch depth from load state or pump input.
         let target_crouch = if self.flick_buffer.is_loading() {
@@ -1076,10 +1071,7 @@ impl SkateRigV2 {
         // 3. Check entry into Manual / NoseManual via gentle right-stick deflection.
         let rs_y = input.right_stick.y;
         let rs_x = input.right_stick.x;
-        if !self.flick_buffer.is_loading()
-            && rs_x.abs() < 0.30
-            && self.rider_vel.length() > 1.0
-        {
+        if !self.flick_buffer.is_loading() && rs_x.abs() < 0.30 && self.rider_vel.length() > 1.0 {
             if (-0.52..=-0.22).contains(&rs_y) {
                 self.state = SkateState::Manual;
                 self.active_trick = Some(SkateTrick::Manual);
@@ -1127,7 +1119,9 @@ impl SkateRigV2 {
         }
 
         // 7. Wheel grip / powerslide slip curve.
-        let slip_accel = self.slip.evaluate(surf_fwd, surf_right, self.rider_vel, input.powerslide);
+        let slip_accel = self
+            .slip
+            .evaluate(surf_fwd, surf_right, self.rider_vel, input.powerslide);
         self.rider_vel += slip_accel * dt;
 
         // Rolling resistance.
@@ -1183,8 +1177,8 @@ impl SkateRigV2 {
 
         self.surface_normal = next_surface.normal;
         self.sync_board_orientation_grounded(next_surface.normal, lean * 0.18);
-        self.rider_pos = self.board.position
-            + next_surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
+        self.rider_pos =
+            self.board.position + next_surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
     }
 
     fn step_manual(
@@ -1237,11 +1231,12 @@ impl SkateRigV2 {
 
         // Gentle carve while holding manual.
         let lean = input.left_stick.x.clamp(-1.0, 1.0);
-        self.rider_yaw = wrap_angle_rad(
-            self.rider_yaw - lean * self.config.carve_turn_rate * 0.55 * dt,
-        );
+        self.rider_yaw =
+            wrap_angle_rad(self.rider_yaw - lean * self.config.carve_turn_rate * 0.55 * dt);
         let (surf_fwd, surf_right) = self.surface_basis(surface.normal);
-        let slip_accel = self.slip.evaluate(surf_fwd, surf_right, self.rider_vel, false);
+        let slip_accel = self
+            .slip
+            .evaluate(surf_fwd, surf_right, self.rider_vel, false);
         self.rider_vel += slip_accel * dt;
         self.rider_vel *= (-self.config.rolling_drag * 1.15 * dt).exp();
         self.rider_vel -= surface.normal * self.rider_vel.dot(surface.normal);
@@ -1264,8 +1259,8 @@ impl SkateRigV2 {
         self.board.board_caught = true;
 
         self.sync_board_orientation_grounded(next_surface.normal, lean * 0.12);
-        self.rider_pos = self.board.position
-            + next_surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
+        self.rider_pos =
+            self.board.position + next_surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
     }
 
     fn launch_pop(
@@ -1396,11 +1391,15 @@ impl SkateRigV2 {
         // 1. Check wallride adhesion.
         if self.air_time_s > 0.04 {
             for (idx, wall) in env.walls.iter().enumerate() {
-                if let Some((contact_pt, wall_normal)) = wall.sample_contact(self.board.position, 0.35) {
-                    let vel_tangent = self.rider_vel - wall_normal * self.rider_vel.dot(wall_normal);
+                if let Some((contact_pt, wall_normal)) =
+                    wall.sample_contact(self.board.position, 0.35)
+                {
+                    let vel_tangent =
+                        self.rider_vel - wall_normal * self.rider_vel.dot(wall_normal);
                     let horiz_tangent_speed = Vec2::new(vel_tangent.x, vel_tangent.z).length();
                     let approach_dot = self.rider_vel.normalize_or_zero().dot(-wall_normal);
-                    if horiz_tangent_speed >= self.config.wallride_min_speed && approach_dot < 0.72 {
+                    if horiz_tangent_speed >= self.config.wallride_min_speed && approach_dot < 0.72
+                    {
                         self.state = SkateState::Wallride;
                         self.active_wall_index = Some(idx);
                         self.wallride_normal = wall_normal;
@@ -1414,12 +1413,17 @@ impl SkateRigV2 {
                         self.board.flip_angle = 0.0;
                         self.board.shuv_angle = 0.0;
                         let fwd = vel_tangent.normalize_or_zero();
-                        let fwd = if fwd.length_squared() > 1e-6 { fwd } else { Vec3::Z };
+                        let fwd = if fwd.length_squared() > 1e-6 {
+                            fwd
+                        } else {
+                            Vec3::Z
+                        };
                         self.rider_yaw = fwd.x.atan2(fwd.z);
                         let align = Quat::from_rotation_arc(Vec3::Y, wall_normal);
                         self.board.orientation =
                             (align * Quat::from_rotation_y(self.rider_yaw)).normalize();
-                        self.rider_pos = self.board.position + wall_normal * (RIDER_COM_HEIGHT * 0.85);
+                        self.rider_pos =
+                            self.board.position + wall_normal * (RIDER_COM_HEIGHT * 0.85);
                         events.triggered_trick = Some(SkateTrick::Wallride);
                         return;
                     }
@@ -1432,7 +1436,9 @@ impl SkateRigV2 {
             for (idx, rail) in env.rails.iter().enumerate() {
                 if let Some(sample) = rail.closest_point(self.board.position) {
                     let snap_dist = rail.radius + self.config.rail_snap_radius;
-                    if sample.distance <= snap_dist && self.board.position.y >= sample.point.y - 0.15 {
+                    if sample.distance <= snap_dist
+                        && self.board.position.y >= sample.point.y - 0.15
+                    {
                         self.enter_grind(idx, sample, events);
                         return;
                     }
@@ -1463,12 +1469,7 @@ impl SkateRigV2 {
         flip_ok && shuv_ok
     }
 
-    fn enter_grind(
-        &mut self,
-        rail_idx: usize,
-        sample: RailSample,
-        events: &mut SkateStepEvents,
-    ) {
+    fn enter_grind(&mut self, rail_idx: usize, sample: RailSample, events: &mut SkateStepEvents) {
         self.state = SkateState::Grinding;
         self.active_rail_index = Some(rail_idx);
         self.active_rail_arc_t = sample.arc_t;
@@ -1560,7 +1561,9 @@ impl SkateRigV2 {
 
         if self.balance_meter.abs() > 1.0 {
             // Lost balance on rail -> bail off to the side.
-            let side = Vec3::Y.cross(self.rider_vel.normalize_or_zero()).normalize_or_zero();
+            let side = Vec3::Y
+                .cross(self.rider_vel.normalize_or_zero())
+                .normalize_or_zero();
             self.rider_vel += side * (self.balance_meter.signum() * 2.5);
             self.active_rail_index = None;
             self.rail_regrab_cooldown = 30;
@@ -1589,9 +1592,11 @@ impl SkateRigV2 {
 
         // Exit rail cleanly at either end or when momentum stops.
         let reached_end = match next_sample {
-            Some(ns) => (ns.arc_t >= 0.995 && travel_sign > 0.0)
-                || (ns.arc_t <= 0.005 && travel_sign < 0.0)
-                || new_speed < 0.4,
+            Some(ns) => {
+                (ns.arc_t >= 0.995 && travel_sign > 0.0)
+                    || (ns.arc_t <= 0.005 && travel_sign < 0.0)
+                    || new_speed < 0.4
+            }
             None => true,
         };
 
@@ -1643,7 +1648,8 @@ impl SkateRigV2 {
             self.active_wall_index = None;
             self.state = SkateState::Airborne;
             self.air_time_s = 0.0;
-            self.rider_vel += self.wallride_normal * 3.2 + Vec3::Y * (3.5 + flick.pop_strength * 1.5);
+            self.rider_vel +=
+                self.wallride_normal * 3.2 + Vec3::Y * (3.5 + flick.pop_strength * 1.5);
             self.last_landed_trick = Some(SkateTrick::Wallride);
             self.trick_history.push(SkateTrick::Wallride);
             events.landed_trick = Some(SkateTrick::Wallride);
@@ -1667,7 +1673,11 @@ impl SkateRigV2 {
             self.surface_normal = n;
             self.board.position = contact_pt + n * DECK_RIDE_HEIGHT;
             let fwd = self.rider_vel.normalize_or_zero();
-            let fwd = if fwd.length_squared() > 1e-6 { fwd } else { Vec3::Z };
+            let fwd = if fwd.length_squared() > 1e-6 {
+                fwd
+            } else {
+                Vec3::Z
+            };
             self.rider_yaw = fwd.x.atan2(fwd.z);
             // Align deck up-axis with wall outward normal.
             let align = Quat::from_rotation_arc(Vec3::Y, n);
@@ -1712,14 +1722,13 @@ impl SkateRigV2 {
 
         // Clean landing! Detect AcidDrop when dropping from height onto a sloped transition.
         let drop_height = (self.air_peak_y - self.board.position.y).max(0.0);
-        let landed = if self.active_trick.is_none()
-            && surface.slope_angle_rad > 0.22
-            && drop_height >= 0.85
-        {
-            Some(SkateTrick::AcidDrop)
-        } else {
-            self.active_trick
-        };
+        let landed =
+            if self.active_trick.is_none() && surface.slope_angle_rad > 0.22 && drop_height >= 0.85
+            {
+                Some(SkateTrick::AcidDrop)
+            } else {
+                self.active_trick
+            };
 
         self.state = SkateState::Rolling;
         self.rider_vel -= surface.normal * self.rider_vel.dot(surface.normal);
@@ -1742,7 +1751,8 @@ impl SkateRigV2 {
         }
 
         self.sync_board_orientation_grounded(surface.normal, 0.0);
-        self.rider_pos = self.board.position + surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
+        self.rider_pos =
+            self.board.position + surface.normal * (RIDER_COM_HEIGHT - self.crouch_depth);
     }
 
     fn trigger_bail(
@@ -1853,10 +1863,8 @@ impl SkateRigV2 {
         } else {
             let front_bolt = 0.22_f32;
             let back_bolt = -0.24_f32;
-            self.front_foot_target =
-                self.board.position + deck_fwd * front_bolt + deck_up * 0.03;
-            self.back_foot_target =
-                self.board.position + deck_fwd * back_bolt + deck_up * 0.03;
+            self.front_foot_target = self.board.position + deck_fwd * front_bolt + deck_up * 0.03;
+            self.back_foot_target = self.board.position + deck_fwd * back_bolt + deck_up * 0.03;
         }
     }
 
@@ -1960,7 +1968,10 @@ mod tests {
 
         for _ in 0..180 {
             let ev = rig.step_120hz(&neutral_input(), &env);
-            if rig.state == SkateState::Airborne && !rig.board.board_caught && rig.board.flip_angle.abs() > 1.0 {
+            if rig.state == SkateState::Airborne
+                && !rig.board.board_caught
+                && rig.board.flip_angle.abs() > 1.0
+            {
                 // Feet hover clear above flipping deck.
                 assert!(rig.front_foot_target.y > rig.board.position.y + 0.15);
                 saw_decoupled_spin = true;
@@ -1973,7 +1984,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_decoupled_spin, "board should spin independently while feet hover");
+        assert!(
+            saw_decoupled_spin,
+            "board should spin independently while feet hover"
+        );
         assert!(saw_catch, "auto_catch should catch the Kickflip cleanly");
         assert_eq!(landed_trick, Some(SkateTrick::Kickflip));
         assert_eq!(rig.state, SkateState::Rolling);
@@ -2124,7 +2138,10 @@ mod tests {
             }
         }
         assert!(entered_grind, "rider should snap onto the rail");
-        assert!(exited_cleanly, "rider should grind to rail end and exit cleanly");
+        assert!(
+            exited_cleanly,
+            "rider should grind to rail end and exit cleanly"
+        );
 
         // Second rail test: deliberately lean off balance to trigger GrindBalanceLoss bail.
         let mut bail_rig = SkateRigV2::new(Vec3::new(0.0, 0.0, 0.0), FootStance::Regular);
@@ -2161,7 +2178,10 @@ mod tests {
                 break;
             }
         }
-        assert!(bailed_from_grind, "losing grind balance should trigger bail handoff");
+        assert!(
+            bailed_from_grind,
+            "losing grind balance should trigger bail handoff"
+        );
     }
 
     #[test]
@@ -2241,7 +2261,10 @@ mod tests {
                 break;
             }
         }
-        assert!(triggered_spine, "should launch into SpineTransfer at spine coping");
+        assert!(
+            triggered_spine,
+            "should launch into SpineTransfer at spine coping"
+        );
         assert!(landed_spine, "should land cleanly on opposite spine face");
         assert!(spine_rig.board.position.z > coping_z);
     }
@@ -2348,7 +2371,10 @@ mod tests {
                 assert!(board_up.dot(Vec3::NEG_X) > 0.85);
             }
         }
-        assert!(wallride_ticks >= 15, "rider should adhere to wallride for multiple ticks");
+        assert!(
+            wallride_ticks >= 15,
+            "rider should adhere to wallride for multiple ticks"
+        );
         assert!(max_wall_z > 2.5);
     }
 
@@ -2651,9 +2677,7 @@ mod tests {
             if frame < 80 {
                 max_push_speed = max_push_speed.max(rig_a.rider_vel.length());
             }
-            if (470..550).contains(&frame)
-                && rig_a.rider_yaw.abs() > 0.15
-                && !rig_a.slip.is_sliding
+            if (470..550).contains(&frame) && rig_a.rider_yaw.abs() > 0.15 && !rig_a.slip.is_sliding
             {
                 saw_carve_turn_with_grip = true;
             }
@@ -2701,11 +2725,15 @@ mod tests {
         assert!(saw_kickflip_land, "gauntlet must land a Kickflip cleanly");
         assert!(saw_rail_grind, "gauntlet must snap into rail grind");
         assert!(saw_grind_exit, "gauntlet must exit rail grind cleanly");
-        assert!(saw_manual_state && saw_manual_land, "gauntlet must hold and land a Manual");
+        assert!(
+            saw_manual_state && saw_manual_land,
+            "gauntlet must hold and land a Manual"
+        );
         assert!(saw_revert_land, "gauntlet must execute a 180° Revert");
         assert_eq!(rig_a.stance, FootStance::Fakie);
 
-        let handoff = bail_handoff_opt.expect("high-speed sideways landing must trigger bail handoff");
+        let handoff =
+            bail_handoff_opt.expect("high-speed sideways landing must trigger bail handoff");
         assert_eq!(rig_a.state, SkateState::Bailed);
         assert_eq!(handoff.reason, BailReason::SidewaysLanding);
         assert!(handoff.linear_impulse.length() > 150.0);

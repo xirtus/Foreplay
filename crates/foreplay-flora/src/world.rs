@@ -6,7 +6,7 @@
 //! with [`Forest::trees_in`]; the renderer reads [`Forest::instances`].
 
 use crate::grow::TreeModel;
-use crate::rng::{fbm, hash2, Rng};
+use crate::rng::{Rng, fbm, hash2};
 use crate::species::{self, Form, Species};
 use bevy_math::{Vec2, Vec3};
 
@@ -25,7 +25,13 @@ pub struct WorldConfig {
 
 impl Default for WorldConfig {
     fn default() -> Self {
-        Self { seed: 1, size: 4096.0, grid: 1025, trees: 500_000, understory: 350_000 }
+        Self {
+            seed: 1,
+            size: 4096.0,
+            grid: 1025,
+            trees: 500_000,
+            understory: 350_000,
+        }
     }
 }
 
@@ -56,10 +62,12 @@ impl Terrain {
         let s = 1.0 / 1400.0;
         let hills = fbm(x * s, z * s, 6, seed) - 0.5;
         // ridged mountains to one side, a broad valley through the middle
-        let ridge = 1.0 - (fbm(x * s * 0.6 + 3.1, z * s * 0.6 - 1.7, 5, seed ^ 0x55) * 2.0 - 1.0).abs();
+        let ridge =
+            1.0 - (fbm(x * s * 0.6 + 3.1, z * s * 0.6 - 1.7, 5, seed ^ 0x55) * 2.0 - 1.0).abs();
         let side = ((x + z * 0.3) / 2200.0).clamp(-1.0, 1.0);
         let valley = (-(((z + 0.18 * x) / 380.0).powi(2))).exp();
-        hills * 160.0 + ridge * ridge * 140.0 * (0.4 + 0.6 * side.max(0.0)) - valley * 35.0 + fbm(x / 160.0, z / 160.0, 4, seed ^ 0x99) * 9.0
+        hills * 160.0 + ridge * ridge * 140.0 * (0.4 + 0.6 * side.max(0.0)) - valley * 35.0
+            + fbm(x / 160.0, z / 160.0, 4, seed ^ 0x99) * 9.0
     }
 
     #[must_use]
@@ -84,7 +92,12 @@ impl Terrain {
     #[must_use]
     pub fn normal(&self, x: f32, z: f32) -> Vec3 {
         let e = self.cell();
-        Vec3::new(self.height(x - e, z) - self.height(x + e, z), 2.0 * e, self.height(x, z - e) - self.height(x, z + e)).normalize()
+        Vec3::new(
+            self.height(x - e, z) - self.height(x + e, z),
+            2.0 * e,
+            self.height(x, z - e) - self.height(x, z + e),
+        )
+        .normalize()
     }
 
     /// Moisture 0..1 (valleys and hollows are wet).
@@ -172,7 +185,12 @@ pub struct ArchInfo {
 impl ArchInfo {
     #[must_use]
     pub fn of(species: u8, m: &TreeModel) -> Self {
-        Self { species, height: m.height, trunk_radius: m.trunk_radius, crown_radius: m.crown_radius }
+        Self {
+            species,
+            height: m.height,
+            trunk_radius: m.trunk_radius,
+            crown_radius: m.crown_radius,
+        }
     }
 }
 
@@ -251,7 +269,14 @@ impl Forest {
     /// inspecting one tree.
     #[must_use]
     pub fn solo(cfg: WorldConfig, archs: Vec<ArchInfo>, arch: usize) -> Self {
-        let mut f = Self::new(WorldConfig { trees: 0, understory: 0, ..cfg }, archs);
+        let mut f = Self::new(
+            WorldConfig {
+                trees: 0,
+                understory: 0,
+                ..cfg
+            },
+            archs,
+        );
         let sp = f.archs[arch].species as usize;
         let id = f.add_plant(sp, 0.0, 0.0, 400.0, 0.0);
         f.plants[id as usize].arch = arch as u16;
@@ -323,7 +348,13 @@ impl Forest {
                 }
                 let sp = self.tree_species_at(x, z, hash2(gx, gz, seed ^ 0xA4));
                 let age_r = hash2(gx, gz, seed ^ 0xA5);
-                self.add_plant(sp, x, z, 4.0 + age_r.powf(1.8) * 220.0, hash2(gx, gz, seed ^ 0xA6));
+                self.add_plant(
+                    sp,
+                    x,
+                    z,
+                    4.0 + age_r.powf(1.8) * 220.0,
+                    hash2(gx, gz, seed ^ 0xA6),
+                );
                 planted += 1;
             }
         }
@@ -350,7 +381,13 @@ impl Forest {
                 } else {
                     continue;
                 };
-                self.add_plant(sp, x, z, 3.0 + hash2(gx, gz, seed ^ 0xB4) * 30.0, hash2(gx, gz, seed ^ 0xB5));
+                self.add_plant(
+                    sp,
+                    x,
+                    z,
+                    3.0 + hash2(gx, gz, seed ^ 0xB4) * 30.0,
+                    hash2(gx, gz, seed ^ 0xB5),
+                );
                 planted += 1;
             }
         }
@@ -435,13 +472,22 @@ impl Forest {
                     let c = self.cell_of(p.pos);
                     for &j in &self.grid[c] {
                         let q = &self.plants[j as usize];
-                        if j as usize != i && q.life == Life::Growing && q.species < species::FIRST_UNDERSTORY as u8 && q.pos.distance_squared(p.pos) < 36.0 && self.height_of(q) > h * 1.3 {
+                        if j as usize != i
+                            && q.life == Life::Growing
+                            && q.species < species::FIRST_UNDERSTORY as u8
+                            && q.pos.distance_squared(p.pos) < 36.0
+                            && self.height_of(q) > h * 1.3
+                        {
                             taller += 1;
                         }
                     }
                     let understory = p.species as usize >= species::FIRST_UNDERSTORY;
                     let age_risk = (p.age / p.max_age).powi(6) * 0.08;
-                    let shade_risk = if understory { 0.0 } else { taller as f32 * 0.012 };
+                    let shade_risk = if understory {
+                        0.0
+                    } else {
+                        taller as f32 * 0.012
+                    };
                     let risk = (0.0015 + age_risk + shade_risk) * years;
                     if self.rng.f() < risk {
                         if understory {
@@ -527,7 +573,18 @@ impl Forest {
                     Life::Log(y) => (1.0, 2, 0.0, (y / 22.0).clamp(0.0, 1.0)),
                     Life::Gone => (0.0, 0, 0.0, 0.0),
                 };
-                Instance { pos: p.pos.to_array(), yaw: p.yaw, scale, arch: u32::from(p.arch), fall, fall_dir: p.fall_dir, leaf_mul, hue: p.hue, state, decay }
+                Instance {
+                    pos: p.pos.to_array(),
+                    yaw: p.yaw,
+                    scale,
+                    arch: u32::from(p.arch),
+                    fall,
+                    fall_dir: p.fall_dir,
+                    leaf_mul,
+                    hue: p.hue,
+                    state,
+                    decay,
+                }
             })
             .collect()
     }
@@ -536,10 +593,14 @@ impl Forest {
     #[must_use]
     pub fn trees_in(&self, min: Vec2, max: Vec2) -> Vec<TrunkCollider> {
         let mut out = Vec::new();
-        let g0x = (((min.x + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize).min(self.grid_n - 1);
-        let g1x = (((max.x + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize).min(self.grid_n - 1);
-        let g0z = (((min.y + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize).min(self.grid_n - 1);
-        let g1z = (((max.y + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize).min(self.grid_n - 1);
+        let g0x = (((min.x + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize)
+            .min(self.grid_n - 1);
+        let g1x = (((max.x + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize)
+            .min(self.grid_n - 1);
+        let g0z = (((min.y + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize)
+            .min(self.grid_n - 1);
+        let g1z = (((max.y + self.cfg.size * 0.5) / GRID_CELL).floor().max(0.0) as usize)
+            .min(self.grid_n - 1);
         for gz in g0z..=g1z {
             for gx in g0x..=g1x {
                 for &i in &self.grid[gz * self.grid_n + gx] {
@@ -555,10 +616,21 @@ impl Forest {
                     let s = self.scale_of(p);
                     let (axis, fallen) = match p.life {
                         Life::Growing => (Vec3::Y, false),
-                        Life::Falling(_) | Life::Log(_) => (Vec3::new(p.fall_dir.cos(), 0.08, p.fall_dir.sin()).normalize(), true),
+                        Life::Falling(_) | Life::Log(_) => (
+                            Vec3::new(p.fall_dir.cos(), 0.08, p.fall_dir.sin()).normalize(),
+                            true,
+                        ),
                         Life::Gone => continue,
                     };
-                    out.push(TrunkCollider { id: i, base: p.pos, axis, radius: a.trunk_radius * s, height: a.height * s * 0.7, species: sp.name, fallen });
+                    out.push(TrunkCollider {
+                        id: i,
+                        base: p.pos,
+                        axis,
+                        radius: a.trunk_radius * s,
+                        height: a.height * s * 0.7,
+                        species: sp.name,
+                        fallen,
+                    });
                 }
             }
         }
@@ -573,7 +645,11 @@ impl Forest {
         let mut logs = 0;
         for p in &self.plants {
             match p.life {
-                Life::Growing | Life::Falling(_) if (p.species as usize) < species::FIRST_UNDERSTORY => t += 1,
+                Life::Growing | Life::Falling(_)
+                    if (p.species as usize) < species::FIRST_UNDERSTORY =>
+                {
+                    t += 1
+                }
                 Life::Growing => u += 1,
                 Life::Log(_) => logs += 1,
                 _ => {}

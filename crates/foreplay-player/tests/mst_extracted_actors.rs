@@ -216,7 +216,8 @@ fn mst_extracted_actors_motion_and_creatures_decode_cleanly() {
         assert_eq!(clip.joint_names.len(), row.joints);
         let mut world = vec![Mat4::IDENTITY; row.joints];
         clip.sample_world(0.0, false, &mut world).unwrap();
-        clip.sample_world(0.5 * row.duration, false, &mut world).unwrap();
+        clip.sample_world(0.5 * row.duration, false, &mut world)
+            .unwrap();
         assert!(world.iter().all(|m| m.is_finite()));
     }
     assert_eq!(deer_count, 14);
@@ -237,7 +238,11 @@ fn mst_extracted_actors_motion_and_creatures_decode_cleanly() {
         serde_json::from_slice(&std::fs::read(archive.join("scene/creatures.json")).unwrap())
             .unwrap();
     assert_eq!(creatures.schema, "foreplay.mst_creatures/1");
-    assert!(creatures.controllers.contains_key("BP_AIController_Perception"));
+    assert!(
+        creatures
+            .controllers
+            .contains_key("BP_AIController_Perception")
+    );
     assert_eq!(creatures.archetypes.len(), 6);
     assert_eq!(creatures.spawns.len(), 18);
     for sp in &creatures.spawns {

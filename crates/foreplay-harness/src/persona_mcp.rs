@@ -24,15 +24,35 @@ pub(crate) fn schemas() -> [Value; 2] {
     let positive = json!({"type": "number", "exclusiveMinimum": 0});
     let grid_dimension = json!({"type": "integer", "minimum": 1});
     let commands = [
-        variant("SetFaceIdentity", json!({
-            "identity": {"type": "string", "enum": foreplay_persona::face_library::PersonaFaceId::ALL.map(|identity| identity.name())}
-        }), &["identity"]),
-        variant("SetExpressionChannel", json!({
-            "index": {"type": "integer", "minimum": 0, "maximum": RAW_EXPRESSION_COUNT - 1}, "value": normalized
-        }), &["index", "value"]),
-        variant("SetBodyMeasurement", json!({"height_cm": positive, "waist_cm": positive}), &["height_cm", "waist_cm"]),
-        variant("SetComplexion", json!({"melanin": normalized, "flush": normalized}), &["melanin", "flush"]),
-        variant("BakeHairCards", json!({"atlas_cols": grid_dimension, "atlas_rows": grid_dimension}), &["atlas_cols", "atlas_rows"]),
+        variant(
+            "SetFaceIdentity",
+            json!({
+                "identity": {"type": "string", "enum": foreplay_persona::face_library::PersonaFaceId::ALL.map(|identity| identity.name())}
+            }),
+            &["identity"],
+        ),
+        variant(
+            "SetExpressionChannel",
+            json!({
+                "index": {"type": "integer", "minimum": 0, "maximum": RAW_EXPRESSION_COUNT - 1}, "value": normalized
+            }),
+            &["index", "value"],
+        ),
+        variant(
+            "SetBodyMeasurement",
+            json!({"height_cm": positive, "waist_cm": positive}),
+            &["height_cm", "waist_cm"],
+        ),
+        variant(
+            "SetComplexion",
+            json!({"melanin": normalized, "flush": normalized}),
+            &["melanin", "flush"],
+        ),
+        variant(
+            "BakeHairCards",
+            json!({"atlas_cols": grid_dimension, "atlas_rows": grid_dimension}),
+            &["atlas_cols", "atlas_rows"],
+        ),
     ];
     [
         json!({
@@ -144,7 +164,9 @@ impl PersonaMcpSession {
                 waist_cm,
             } => {
                 if !height_cm.is_finite() || height_cm <= 0.0 {
-                    return Err(format!("height_cm must be finite and > 0 (got {height_cm})"));
+                    return Err(format!(
+                        "height_cm must be finite and > 0 (got {height_cm})"
+                    ));
                 }
                 if !waist_cm.is_finite() || waist_cm <= 0.0 {
                     return Err(format!("waist_cm must be finite and > 0 (got {waist_cm})"));
@@ -196,7 +218,9 @@ impl PersonaMcpSession {
 
     fn refresh_identity_key(&mut self) {
         let body = self.archetype.body.identity_key();
-        self.archetype.identity_hash = self.archetype.face_identity
+        self.archetype.identity_hash = self
+            .archetype
+            .face_identity
             .map_or(body, |identity| identity.identity_key(body));
     }
 
@@ -427,7 +451,10 @@ mod tests {
         assert_eq!(json["archetype"]["name"], "InspectHero");
         assert_eq!(json["archetype"]["body"]["height_cm"], 190.0);
         assert_eq!(json["archetype"]["body"]["waist_cm"], 82.0);
-        assert_eq!(json["expression"]["raw_expression_count"], RAW_EXPRESSION_COUNT);
+        assert_eq!(
+            json["expression"]["raw_expression_count"],
+            RAW_EXPRESSION_COUNT
+        );
         let active = json["expression"]["active_channels"]
             .as_array()
             .expect("active_channels should be an array");
@@ -481,7 +508,10 @@ mod tests {
 
         // Undo body
         assert!(session.undo());
-        assert_eq!(session.archetype.body.measurements.height_cm, default_height);
+        assert_eq!(
+            session.archetype.body.measurements.height_cm,
+            default_height
+        );
         assert_eq!(session.archetype.identity_hash, default_hash);
         assert!(!session.undo());
         assert_eq!(session.redo_depth(), 3);

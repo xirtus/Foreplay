@@ -40,10 +40,7 @@ USAGE:
     --help            Show this text
 ";
 
-const DEFAULT_REGIONS: [&str; 2] = [
-    "trim_mid_medieval_blocks_05",
-    "trim_bottom_cobblestone_01",
-];
+const DEFAULT_REGIONS: [&str; 2] = ["trim_mid_medieval_blocks_05", "trim_bottom_cobblestone_01"];
 
 const LIGHT_X: f32 = -0.58;
 const LIGHT_Y: f32 = 0.48;
@@ -123,7 +120,8 @@ fn add3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 fn validate_spec(spec: &TrimSheetSpec) -> Result<(), String> {
-    spec.validate().map_err(|e| format!("invalid trim_sheet_spec: {e}"))?;
+    spec.validate()
+        .map_err(|e| format!("invalid trim_sheet_spec: {e}"))?;
     spec.validate_full_coverage()
         .map_err(|e| format!("trim sheet does not fully cover its atlas: {e}"))
 }
@@ -177,8 +175,16 @@ fn load_atlas(fixture: &Path) -> Result<(Atlas, TrimSheetSpec, f32, f32), Box<dy
             f32::from(p[2]) / 127.5 - 1.0,
         ]));
     }
-    let roughness = rough_img.as_raw().iter().map(|v| f32::from(*v) / 255.0).collect();
-    let ao = ao_img.as_raw().iter().map(|v| f32::from(*v) / 255.0).collect();
+    let roughness = rough_img
+        .as_raw()
+        .iter()
+        .map(|v| f32::from(*v) / 255.0)
+        .collect();
+    let ao = ao_img
+        .as_raw()
+        .iter()
+        .map(|v| f32::from(*v) / 255.0)
+        .collect();
     let height_range = max_m - min_m;
     let height_m = height_img
         .as_raw()
@@ -203,11 +209,7 @@ fn load_atlas(fixture: &Path) -> Result<(Atlas, TrimSheetSpec, f32, f32), Box<dy
     ))
 }
 
-fn crop_region(
-    atlas: &Atlas,
-    spec: &TrimSheetSpec,
-    region_id: &str,
-) -> Result<RegionView, String> {
+fn crop_region(atlas: &Atlas, spec: &TrimSheetSpec, region_id: &str) -> Result<RegionView, String> {
     let region = spec
         .regions
         .iter()
@@ -241,7 +243,10 @@ fn crop_region(
         return Err(format!("region '{region_id}' has no usable height range"));
     }
     let span = hmax - hmin;
-    let height_norm = height_m.iter().map(|h| ((h - hmin) / span).clamp(0.0, 1.0)).collect();
+    let height_norm = height_m
+        .iter()
+        .map(|h| ((h - hmin) / span).clamp(0.0, 1.0))
+        .collect();
     let px_per_m = px.width as f32 / region.physical_rect.width;
     Ok(RegionView {
         id: region.id.clone(),
@@ -345,27 +350,52 @@ fn parallax_sample(
     let w = region.width as f32;
     let h = region.height as f32;
     let direction = [view[0] / view[2], -view[1] / view[2]];
-    let shift_px = [direction[0] * max_uv_shift * w, direction[1] * max_uv_shift * h];
+    let shift_px = [
+        direction[0] * max_uv_shift * w,
+        direction[1] * max_uv_shift * h,
+    ];
     let step = [shift_px[0] / layers as f32, shift_px[1] / layers as f32];
     let mut uv = [x, y];
     let mut layer_depth = 0.0;
     let layer_step = 1.0 / layers as f32;
-    let mut sampled_height = bilinear_scalar(&region.height_norm, region.width, region.height, uv[0], uv[1]);
+    let mut sampled_height = bilinear_scalar(
+        &region.height_norm,
+        region.width,
+        region.height,
+        uv[0],
+        uv[1],
+    );
     let mut steps = 0;
     while layer_depth < sampled_height && steps < layers {
         uv[0] -= step[0];
         uv[1] -= step[1];
-        sampled_height = bilinear_scalar(&region.height_norm, region.width, region.height, uv[0], uv[1]);
+        sampled_height = bilinear_scalar(
+            &region.height_norm,
+            region.width,
+            region.height,
+            uv[0],
+            uv[1],
+        );
         layer_depth += layer_step;
         steps += 1;
     }
     let prev_uv = [uv[0] + step[0], uv[1] + step[1]];
     let prev_depth = (layer_depth - layer_step).max(0.0);
-    let prev_h = bilinear_scalar(&region.height_norm, region.width, region.height, prev_uv[0], prev_uv[1]);
+    let prev_h = bilinear_scalar(
+        &region.height_norm,
+        region.width,
+        region.height,
+        prev_uv[0],
+        prev_uv[1],
+    );
     let after = sampled_height - layer_depth;
     let before = prev_h - prev_depth;
     let denom = after - before;
-    let t = if denom.abs() > 1e-7 { (after / denom).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if denom.abs() > 1e-7 {
+        (after / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     (
         prev_uv[0] + (uv[0] - prev_uv[0]) * t,
         prev_uv[1] + (uv[1] - prev_uv[1]) * t,
@@ -391,7 +421,8 @@ fn normal_height_angle(region: &RegionView) -> (f32, f32) {
         for x in 2..w - 2 {
             let i = (y * w + x) as usize;
             let dx = (region.height_m[i + 1] - region.height_m[i - 1]) / (2.0 * texel_m);
-            let dy_up = (region.height_m[i - w as usize] - region.height_m[i + w as usize]) / (2.0 * texel_m);
+            let dy_up = (region.height_m[i - w as usize] - region.height_m[i + w as usize])
+                / (2.0 * texel_m);
             let predicted = normalize3([-dx, -dy_up, 1.0]);
             let stored = region.normal[i];
             let c = dot3(predicted, stored).clamp(-1.0, 1.0);
@@ -426,7 +457,9 @@ fn parse_args() -> Result<ProofArgs, String> {
                 print!("{USAGE}");
                 std::process::exit(0);
             }
-            "--fixture" => fixture = Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?)),
+            "--fixture" => {
+                fixture = Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?))
+            }
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
             "--region" => regions.push(args.next().ok_or("--region needs an id")?),
             "--parallax" => {
@@ -447,7 +480,12 @@ fn parse_args() -> Result<ProofArgs, String> {
     if regions.is_empty() {
         regions = DEFAULT_REGIONS.iter().map(|s| s.to_string()).collect();
     }
-    Ok(ProofArgs { fixture, out, regions, parallax_uv })
+    Ok(ProofArgs {
+        fixture,
+        out,
+        regions,
+        parallax_uv,
+    })
 }
 
 fn render_region(
@@ -483,7 +521,14 @@ fn render_region(
             );
             shaded.put_pixel(x, y, Rgb(s));
 
-            let (sx, sy) = parallax_sample(region, x as f32, y as f32, view, args.parallax_uv, PARALLAX_LAYERS);
+            let (sx, sy) = parallax_sample(
+                region,
+                x as f32,
+                y as f32,
+                view,
+                args.parallax_uv,
+                PARALLAX_LAYERS,
+            );
             let albedo = bilinear_vec3(&region.albedo_linear, w, h, sx, sy);
             let normal = normalize3(bilinear_vec3(&region.normal, w, h, sx, sy));
             let rough = bilinear_scalar(&region.roughness, w, h, sx, sy);
@@ -506,7 +551,16 @@ fn render_region(
             comparison.put_pixel(w + 4 + x, y, *shaded.get_pixel(x, y));
             comparison.put_pixel((w + 4) * 2 + x, y, *parallax.get_pixel(x, y));
         }
-        for x in [w, w + 1, w + 2, w + 3, (w + 4) * 2, (w + 4) * 2 + 1, (w + 4) * 2 + 2, (w + 4) * 2 + 3] {
+        for x in [
+            w,
+            w + 1,
+            w + 2,
+            w + 3,
+            (w + 4) * 2,
+            (w + 4) * 2 + 1,
+            (w + 4) * 2 + 2,
+            (w + 4) * 2 + 3,
+        ] {
             comparison.put_pixel(x, y, Rgb([255, 255, 255]));
         }
     }
@@ -521,7 +575,11 @@ fn render_region(
         ("parallax", &parallax_path),
         ("comparison", &comparison_path),
     ] {
-        let out_w = if role == "comparison" { comparison.width() } else { w };
+        let out_w = if role == "comparison" {
+            comparison.width()
+        } else {
+            w
+        };
         artifacts.push(json!({
             "role": role,
             "file": path.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
@@ -566,7 +624,9 @@ fn write_contact_sheet(records: &[Value], out: &Path) -> Result<(), Box<dyn Erro
         let id = record["region_id"].as_str().unwrap_or_default();
         let recipe = record["recipe"].as_str().unwrap_or_default();
         let comp = format!("comparison_{id}.png");
-        let angle = record["normal_vs_height_angle_median_deg"].as_f64().unwrap_or(f64::NAN);
+        let angle = record["normal_vs_height_angle_median_deg"]
+            .as_f64()
+            .unwrap_or(f64::NAN);
         html.push_str(&format!(
             "<div class=\"pair\"><h2>{id}</h2><p class=\"cap\">recipe <code>{recipe}</code> · \
              {:.2} px/m · height range {:.4} m · normal-vs-height median angle {:.2}°</p>\
@@ -620,8 +680,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             "proof_manifest.json"
         ],
     });
-    fs::write(args.out.join("proof_manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
-    write_contact_sheet(&manifest["regions"].as_array().cloned().unwrap_or_default(), &args.out)?;
+    fs::write(
+        args.out.join("proof_manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    write_contact_sheet(
+        &manifest["regions"].as_array().cloned().unwrap_or_default(),
+        &args.out,
+    )?;
     println!(
         "wrote {} region proof(s) to {} (CPU preview only)",
         args.regions.len(),
@@ -645,9 +711,23 @@ mod tests {
     fn shading_changes_flat_control_and_keeps_output_in_range() {
         let albedo = [0.25, 0.20, 0.15];
         let normal = normalize3([0.2, 0.3, 0.9]);
-        let lit = shade(albedo, normal, 0.6, 0.8, normalize3([-0.58, 0.48, 0.66]), [0.0, 0.0, 1.0]);
-        assert!(lit.iter().any(|&v| v > 0), "shaded output must not be black");
-        let unlit = [linear_to_srgb(albedo[0]), linear_to_srgb(albedo[1]), linear_to_srgb(albedo[2])];
+        let lit = shade(
+            albedo,
+            normal,
+            0.6,
+            0.8,
+            normalize3([-0.58, 0.48, 0.66]),
+            [0.0, 0.0, 1.0],
+        );
+        assert!(
+            lit.iter().any(|&v| v > 0),
+            "shaded output must not be black"
+        );
+        let unlit = [
+            linear_to_srgb(albedo[0]),
+            linear_to_srgb(albedo[1]),
+            linear_to_srgb(albedo[2]),
+        ];
         let flat = [
             (unlit[0] * 255.0 + 0.5) as u8,
             (unlit[1] * 255.0 + 0.5) as u8,

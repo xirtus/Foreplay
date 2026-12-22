@@ -6,10 +6,12 @@
 //! - Double-click opening into Scene view or Script editor.
 //! - Import settings tab with mipmaps/compression/loop presets and `Reimport` button.
 
-use egui::{Color32, RichText, ScrollArea, Ui};
-use crate::ForeplayEditorApp;
 use crate::EditorWorkspace;
-use crate::theme::{COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW};
+use crate::ForeplayEditorApp;
+use crate::theme::{
+    COLOR_ACCENT_BLUE, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED, COLOR_TEXT_NORMAL, COLOR_WARN_YELLOW,
+};
+use egui::{Color32, RichText, ScrollArea, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileSystemDockTab {
@@ -117,8 +119,16 @@ pub fn all_vfs_files() -> &'static [VfsFileEntry] {
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut app.filesystem_state.active_tab, FileSystemDockTab::FileSystem, "📁 FileSystem");
-        ui.selectable_value(&mut app.filesystem_state.active_tab, FileSystemDockTab::ImportSettings, "⚙ Import Settings");
+        ui.selectable_value(
+            &mut app.filesystem_state.active_tab,
+            FileSystemDockTab::FileSystem,
+            "📁 FileSystem",
+        );
+        ui.selectable_value(
+            &mut app.filesystem_state.active_tab,
+            FileSystemDockTab::ImportSettings,
+            "⚙ Import Settings",
+        );
     });
 
     ui.separator();
@@ -188,26 +198,52 @@ fn show_filesystem(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
 fn show_import_settings(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ScrollArea::vertical().show(ui, |ui| {
-        ui.label(RichText::new(format!("Import: {}", app.filesystem_state.selected_file)).strong().color(COLOR_ACCENT_BLUE));
+        ui.label(
+            RichText::new(format!("Import: {}", app.filesystem_state.selected_file))
+                .strong()
+                .color(COLOR_ACCENT_BLUE),
+        );
         ui.separator();
 
         ui.label(RichText::new("3D Mesh & Geometry Options").strong());
-        ui.checkbox(&mut app.filesystem_state.import_generate_colliders, "Generate StaticBody Colliders from Mesh");
+        ui.checkbox(
+            &mut app.filesystem_state.import_generate_colliders,
+            "Generate StaticBody Colliders from Mesh",
+        );
 
         ui.separator();
         ui.label(RichText::new("Texture & Compression Options").strong());
-        ui.checkbox(&mut app.filesystem_state.import_generate_mipmaps, "Generate Mipmaps (GPU Trilinear)");
-        ui.checkbox(&mut app.filesystem_state.import_vram_compression, "VRAM Compression (BC7 / ASTC)");
+        ui.checkbox(
+            &mut app.filesystem_state.import_generate_mipmaps,
+            "Generate Mipmaps (GPU Trilinear)",
+        );
+        ui.checkbox(
+            &mut app.filesystem_state.import_vram_compression,
+            "VRAM Compression (BC7 / ASTC)",
+        );
 
         ui.separator();
         ui.label(RichText::new("Audio Options").strong());
-        ui.checkbox(&mut app.filesystem_state.import_audio_loop, "Enable Seamless Loop Point");
+        ui.checkbox(
+            &mut app.filesystem_state.import_audio_loop,
+            "Enable Seamless Loop Point",
+        );
 
         ui.add_space(10.0);
-        if ui.button(RichText::new("🔄 Reimport Asset").strong().color(COLOR_SUCCESS_GREEN)).clicked() {
+        if ui
+            .button(
+                RichText::new("🔄 Reimport Asset")
+                    .strong()
+                    .color(COLOR_SUCCESS_GREEN),
+            )
+            .clicked()
+        {
             app.log(
                 crate::tabs::console::LogLevel::Info,
-                format!("Reimported '{}' with updated VFS parameters", app.filesystem_state.selected_file),
+                format!(
+                    "Reimported '{}' with updated VFS parameters",
+                    app.filesystem_state.selected_file
+                ),
             );
         }
     });

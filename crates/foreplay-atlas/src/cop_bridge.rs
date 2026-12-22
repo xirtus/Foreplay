@@ -5,17 +5,14 @@
 //! Wave 1C's authoritative GPU-first `PolyCopGpu`, `PolyCopGraph`, `CopCable`,
 //! `PolyCopCache`, and `validate_wgsl_naga` (17 terrain/COP WGSL compute pipelines).
 
-pub use foreplay_terrain::gpu_pool::{
-    GpuExecutionMode, WgslReflectionSummary, validate_wgsl_naga,
-};
+pub use foreplay_terrain::gpu_pool::{GpuExecutionMode, WgslReflectionSummary, validate_wgsl_naga};
 pub use foreplay_terrain::poly_cop::{
     ChannelPackConfig, CopBlendMode, CopCable, CopCableKind, CopEvalReport, CopInputConfig,
     CopNode, CopNodeId, CopNodeKind, CopRaster, CurlWarpConfig, CurvatureWearConfig, GeoAttrPixel,
     HeightToNormalConfig, MixBlendConfig, OpenPbrSurfaceBundle, PbrAssembleConfig, PolyCopCache,
     PolyCopGpu, PolyCopGraph, SdfBrickSliceData, SlapCompConfig, SlapCompMode, SlapCompState,
     SlopeBlurConfig, SlopeBlurMode, StrataRampConfig, StrataRampStop, WgslCopNodeConfig,
-    WorleyCellConfig, WorleyMode, build_geo_attr_cable, compile_wgsl_cop_source,
-    eval_cop_node_cpu,
+    WorleyCellConfig, WorleyMode, build_geo_attr_cable, compile_wgsl_cop_source, eval_cop_node_cpu,
 };
 pub use foreplay_terrain::{MerkleHash as CopMerkleHash, TerrainError};
 
@@ -57,7 +54,10 @@ mod tests {
     fn authoritative_poly_cop_validates_wgsl_with_naga_and_caches_merkle_outputs() {
         let mut graph = PolyCopGraph::new(16, 16, Vec2::ZERO, 1.0);
         let worley = graph
-            .add_node("cells", CopNodeKind::WorleyCell(WorleyCellConfig::default()))
+            .add_node(
+                "cells",
+                CopNodeKind::WorleyCell(WorleyCellConfig::default()),
+            )
             .unwrap();
         let good_wgsl = r#"// #bind u_cop : uniform
 // #bind in_a : storage_ro_rgba

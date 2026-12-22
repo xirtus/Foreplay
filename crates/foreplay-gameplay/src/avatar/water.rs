@@ -18,10 +18,20 @@ const FLOAT_DEPTH: f32 = 1.42;
 const WADE_OUT_DEPTH: f32 = 1.15;
 
 impl Avatar {
-    pub(crate) fn step_swim(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, t: f32, dt: f32) {
+    pub(crate) fn step_swim(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        t: f32,
+        dt: f32,
+    ) {
         let tu = self.tuning;
         let probe = self.pos + Vec3::Y * 0.9;
-        let Some(ws) = world.water_at(probe, t).or_else(|| world.water_at(self.pos + Vec3::Y * 1.6, t)) else {
+        let Some(ws) = world
+            .water_at(probe, t)
+            .or_else(|| world.water_at(self.pos + Vec3::Y * 1.6, t))
+        else {
             // the water is gone (ran up a beach, tunnel air pocket)
             self.grounded = false;
             self.set_mode(AvatarMode::Air);
@@ -128,12 +138,16 @@ impl Avatar {
             self.vel.y = self.vel.y.max(0.0);
         }
         // climb out onto a pier / pool edge: jump at a ledge just above the water
-        if self.mode == AvatarMode::Swim && pr.jump
+        if self.mode == AvatarMode::Swim
+            && pr.jump
             && let Some(dir) = inp.mv.try_normalize()
         {
             let p = xz(self.pos) + dir * (tu.radius + 0.5);
             let top = world.ground_below(Vec3::new(p.x, ws.height + 1.3, p.y));
-            if top > ws.height - 0.3 && top < ws.height + 1.3 && !world.blocked(Vec3::new(p.x, top + 0.1, p.y), tu.radius * 0.8) {
+            if top > ws.height - 0.3
+                && top < ws.height + 1.3
+                && !world.blocked(Vec3::new(p.x, top + 0.1, p.y), tu.radius * 0.8)
+            {
                 self.turn_towards(dir, 100.0, 1.0);
                 self.start_mantle(Vec3::new(p.x, top, p.y), 0.6, 1.0);
                 self.set_mode(AvatarMode::Walk);
@@ -141,10 +155,24 @@ impl Avatar {
             }
         }
         self.grounded = false;
-        self.lean = Vec2::new(0.0, if self.mode == AvatarMode::Dive { (-self.vel.y * 0.4).clamp(-0.8, 0.8) } else { 0.0 });
+        self.lean = Vec2::new(
+            0.0,
+            if self.mode == AvatarMode::Dive {
+                (-self.vel.y * 0.4).clamp(-0.8, 0.8)
+            } else {
+                0.0
+            },
+        );
     }
 
-    pub(crate) fn step_board(&mut self, inp: &AvatarInput, pr: Pressed, world: &dyn WorldQuery, t: f32, _dt: f32) {
+    pub(crate) fn step_board(
+        &mut self,
+        inp: &AvatarInput,
+        pr: Pressed,
+        world: &dyn WorldQuery,
+        t: f32,
+        _dt: f32,
+    ) {
         let Some(mut b) = self.board.take() else {
             self.set_mode(AvatarMode::Swim);
             return;
@@ -153,7 +181,10 @@ impl Avatar {
         let (steer, paddle) = match inp.mv.try_normalize() {
             Some(d) => {
                 let err = wrap_pi(d.x.atan2(d.y) - b.yaw);
-                (( -err * 1.8).clamp(-1.0, 1.0), inp.mv.length() * err.cos().max(0.0))
+                (
+                    (-err * 1.8).clamp(-1.0, 1.0),
+                    inp.mv.length() * err.cos().max(0.0),
+                )
             }
             None => (0.0, 0.0),
         };
@@ -165,7 +196,13 @@ impl Avatar {
             self.set_mode(AvatarMode::Swim);
             return;
         }
-        let si = SurfInput { steer, paddle, pop: pr.surf || pr.jump, pump: pr.pump || (inp.sprint && !self.prev.sprint), tuck: inp.crouch };
+        let si = SurfInput {
+            steer,
+            paddle,
+            pop: pr.surf || pr.jump,
+            pump: pr.pump || (inp.sprint && !self.prev.sprint),
+            tuck: inp.crouch,
+        };
         let ev = b.step_120hz(&si, world, t);
         match ev {
             Some(SurfEvent::PopUp) => self.emit(AvatarEvent::PopUp),
@@ -195,12 +232,20 @@ impl Avatar {
     }
 
     /// Tumbling in the whitewater, then back to swimming with the board on the leash.
-    pub(crate) fn step_board_wipeout(&mut self, inp: &AvatarInput, world: &dyn WorldQuery, t: f32, dt: f32) {
+    pub(crate) fn step_board_wipeout(
+        &mut self,
+        inp: &AvatarInput,
+        world: &dyn WorldQuery,
+        t: f32,
+        dt: f32,
+    ) {
         if let Some(b) = &mut self.board {
             let _ = b.step_120hz(&SurfInput::default(), world, t);
         }
         let ws = world.water_at(self.pos + Vec3::Y * 0.9, t);
-        let (flow, surf) = ws.map_or((Vec2::ZERO, self.pos.y + FLOAT_DEPTH), |w| (w.flow, w.height));
+        let (flow, surf) = ws.map_or((Vec2::ZERO, self.pos.y + FLOAT_DEPTH), |w| {
+            (w.flow, w.height)
+        });
         // held under for a moment, dragged by the whitewater
         let under = surf - FLOAT_DEPTH - 0.9;
         self.vel.y = approach_exp(self.vel.y, (under - self.pos.y) * 2.0, 3.0, dt);

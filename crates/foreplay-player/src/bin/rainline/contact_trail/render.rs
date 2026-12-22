@@ -65,8 +65,14 @@ impl LiveProjection {
         let receipt = window.and_then(|window| {
             refinement::refine(
                 &mut ground,
-                self.soil.axes.each_ref().map(|axis| axis.positions.as_slice()),
-                Rect { min: window.min, max: window.max() },
+                self.soil
+                    .axes
+                    .each_ref()
+                    .map(|axis| axis.positions.as_slice()),
+                Rect {
+                    min: window.min,
+                    max: window.max(),
+                },
                 |rect| window.overlaps(rect.min, rect.max),
             )
         });
@@ -90,7 +96,11 @@ impl LiveProjection {
     ) -> (Mesh, Mesh) {
         let (mut ground, mut water) = self.meshes(tires);
         let visible = |patch: &&FootPatch| {
-            if patch.zone.material == TrailMaterial::Snow { legacy_snow } else { warm_patches }
+            if patch.zone.material == TrailMaterial::Snow {
+                legacy_snow
+            } else {
+                warm_patches
+            }
         };
         for patch in self.feet.iter().filter(visible) {
             clear_patch_with_sides(&mut ground, patch.bounds, patch.sides(), &[SOIL]);

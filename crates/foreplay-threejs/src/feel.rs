@@ -4,10 +4,7 @@ use foreplay_ir::{FeelSpecKnob, IrScene};
 use std::collections::BTreeMap;
 
 /// Collects all feel knobs across scene overrides and script modules, ensuring deterministic ordering.
-pub fn collect_feel_knobs(
-    scene: &IrScene,
-    script_knobs: &[FeelSpecKnob],
-) -> Vec<FeelSpecKnob> {
+pub fn collect_feel_knobs(scene: &IrScene, script_knobs: &[FeelSpecKnob]) -> Vec<FeelSpecKnob> {
     let mut knob_map: BTreeMap<String, FeelSpecKnob> = BTreeMap::new();
 
     // 1. Script-declared @export_range knobs
@@ -78,7 +75,11 @@ pub fn generate_feel_ts(knobs: &[FeelSpecKnob], overrides: &BTreeMap<String, f64
             \x20       unit: {:?},\n\
             \x20   }},\n",
             k.key,
-            if k.intent.is_empty() { &k.key } else { &k.intent },
+            if k.intent.is_empty() {
+                &k.key
+            } else {
+                &k.intent
+            },
             format_f64(k.min),
             format_f64(k.max),
             format_f64(step),

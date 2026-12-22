@@ -394,10 +394,11 @@ impl SimSnapshot {
         let world_field_digest = world
             .get_resource::<CausalWorldFieldResource>()
             .map(|wf| wf.0.digest_fnv1a());
-        let clock = world.get_resource::<SimClock>().copied().unwrap_or_default();
-        let rng_state = world
-            .get_resource::<SimRng>()
-            .map_or(0, SimRng::state);
+        let clock = world
+            .get_resource::<SimClock>()
+            .copied()
+            .unwrap_or_default();
+        let rng_state = world.get_resource::<SimRng>().map_or(0, SimRng::state);
         let build_pieces = world
             .get_resource::<BuildGridGraph>()
             .map(|g| g.pieces().cloned().collect())

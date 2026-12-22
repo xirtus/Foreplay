@@ -24,35 +24,51 @@ use thiserror::Error;
 use crate::digest::SimHasher;
 
 /// Dense interned episode identifier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct EpisodeId(pub u32);
 
 /// Dense interned narrative beat identifier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct BeatId(pub u32);
 
 /// Dense interned choice identifier within a beat.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct ChoiceId(pub u32);
 
 /// Dense interned speaker identifier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct SpeakerId(pub u32);
 
 /// Dense interned speaker gesture / animation cue identifier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct GestureId(pub u32);
 
 /// Dense interned narrative memory flag identifier.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct FlagId(pub u32);
 
 /// Dense interned quest identifier referenced by gates and effects.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct QuestId(pub u32);
 
 /// Dense interned dialogue graph identifier for dialogue handoffs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct DialogueId(pub u32);
 
 /// Typed side-effect executed atomically upon entering a beat or resolving a choice.
@@ -562,9 +578,7 @@ impl NarrativeOrchestrator {
 
         let speaker = resolved_beat.speaker;
         let gesture = resolved_beat.gesture;
-        let timer = resolved_beat
-            .timed_window
-            .map(|w| w.duration_ticks.max(1));
+        let timer = resolved_beat.timed_window.map(|w| w.duration_ticks.max(1));
         let effects = resolved_beat.on_enter_effects.clone();
 
         let visit_count = self.beat_visit_count(resolved_beat_id).saturating_add(1);
@@ -600,14 +614,12 @@ impl NarrativeOrchestrator {
                 beat: beat_id,
             })?;
 
-        let choice = beat
-            .choices
-            .iter()
-            .find(|c| c.id == choice_id)
-            .ok_or(NarrativeError::UnknownChoice {
+        let choice = beat.choices.iter().find(|c| c.id == choice_id).ok_or(
+            NarrativeError::UnknownChoice {
                 beat: beat_id,
                 choice: choice_id,
-            })?;
+            },
+        )?;
 
         let visit_count = self.beat_visit_count(beat_id);
         if !choice
@@ -696,8 +708,9 @@ impl NarrativeOrchestrator {
         self.active_beat = None;
         self.choice_timer_ticks = None;
         self.completed_episodes.insert(episode_id);
-        self.pending_events
-            .push(NarrativeEvent::EpisodeCompleted { episode: episode_id });
+        self.pending_events.push(NarrativeEvent::EpisodeCompleted {
+            episode: episode_id,
+        });
     }
 }
 

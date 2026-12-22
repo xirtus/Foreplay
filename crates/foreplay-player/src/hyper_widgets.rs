@@ -786,7 +786,8 @@ impl Widgets {
             status::conditions(&c, state.conditions(), pack, !rows.is_empty());
         }
         let status = self.surface_label(&state.status());
-        let action = if (game.player.mounted && state.walking()) || game.gate_prompt().is_some()
+        let action = if (game.player.mounted && state.walking())
+            || game.gate_prompt().is_some()
             || rows
                 .first()
                 .is_some_and(|r| matches!(r.0.as_str(), "Loadouts" | "Local classes"))
@@ -1106,7 +1107,9 @@ impl Widgets {
     /// Clean Studio Obsidian & Chroma HUD overlay for active `HyperDemoWorld` gameplay.
     pub(crate) fn demo_hud(&self, ui: &egui::Ui, state: &DemoHudState) {
         let rect = ui.max_rect();
-        let scale = (rect.width() / 1280.0).min(rect.height() / 720.0).clamp(0.65, 1.8);
+        let scale = (rect.width() / 1280.0)
+            .min(rect.height() / 720.0)
+            .clamp(0.65, 1.8);
         let painter = ui.painter();
         let dark_bg = Color::from_rgba_unmultiplied(10, 17, 24, 224);
         let border_gold = GOLD.gamma_multiply(0.42);
@@ -1119,7 +1122,10 @@ impl Widgets {
             if boss.victory || boss.defeated {
                 let banner_w = 420.0 * scale;
                 let banner_h = 56.0 * scale;
-                let center_x = rect.center().x.max(rect.min.x + 510.0 * scale + banner_w * 0.5);
+                let center_x = rect
+                    .center()
+                    .x
+                    .max(rect.min.x + 510.0 * scale + banner_w * 0.5);
                 let top_left = pos2(
                     (center_x - banner_w * 0.5).min(rect.max.x - banner_w - 20.0 * scale),
                     rect.min.y + 24.0 * scale,
@@ -1166,7 +1172,10 @@ impl Widgets {
                     desired_x.max(rect.min.x + 24.0 * scale)
                 };
                 let box_rect = Rect::from_min_size(
-                    pos2(safe_min_x.min(rect.max.x - bar_w - 24.0 * scale), rect.min.y + 24.0 * scale),
+                    pos2(
+                        safe_min_x.min(rect.max.x - bar_w - 24.0 * scale),
+                        rect.min.y + 24.0 * scale,
+                    ),
                     vec2(bar_w, bar_h),
                 );
                 painter.rect_filled(box_rect, 7.0 * scale, dark_bg);
@@ -1186,7 +1195,12 @@ impl Widgets {
                 painter.text(
                     pos2(box_rect.max.x - 12.0 * scale, box_rect.min.y + 14.0 * scale),
                     Align2::RIGHT_CENTER,
-                    &format!("{}  ·  {:.0}/{:.0}", boss.state_label, boss.hp.max(0.0), boss.max_hp),
+                    &format!(
+                        "{}  ·  {:.0}/{:.0}",
+                        boss.state_label,
+                        boss.hp.max(0.0),
+                        boss.max_hp
+                    ),
                     font_ui(12.5),
                     boss.alert_color,
                 );
@@ -1219,7 +1233,10 @@ impl Widgets {
         let pill_w = 508.0 * scale;
         let pill_h = 112.0 * scale;
         let pill_rect = Rect::from_min_size(
-            pos2(rect.min.x + 24.0 * scale, rect.max.y - pill_h - 24.0 * scale),
+            pos2(
+                rect.min.x + 24.0 * scale,
+                rect.max.y - pill_h - 24.0 * scale,
+            ),
             vec2(pill_w, pill_h),
         );
         if let Some(prompt) = &state.nearby_prompt {
@@ -1255,12 +1272,20 @@ impl Widgets {
         painter.text(
             pill_rect.min + vec2(14.0, 17.0) * scale,
             Align2::LEFT_CENTER,
-            &format!("{}  ·  {}{}", state.hero_name.to_uppercase(), state.weapon_name, guard_tag),
+            &format!(
+                "{}  ·  {}{}",
+                state.hero_name.to_uppercase(),
+                state.weapon_name,
+                guard_tag
+            ),
             font_ui(14.0),
             GOLD,
         );
         painter.text(
-            pos2(pill_rect.max.x - 14.0 * scale, pill_rect.min.y + 17.0 * scale),
+            pos2(
+                pill_rect.max.x - 14.0 * scale,
+                pill_rect.min.y + 17.0 * scale,
+            ),
             Align2::RIGHT_CENTER,
             &format!(
                 "Arr {}   Ton {}   W {}  S {}  H {}  Fe {}",
@@ -1282,7 +1307,10 @@ impl Widgets {
         );
         draw_hud_bar(
             painter,
-            Rect::from_min_size(pos2(pill_rect.min.x + 14.0 * scale, hp_y + 10.0 * scale), vec2(half_w, 7.0 * scale)),
+            Rect::from_min_size(
+                pos2(pill_rect.min.x + 14.0 * scale, hp_y + 10.0 * scale),
+                vec2(half_w, 7.0 * scale),
+            ),
             state.hp / state.max_hp.max(1.0),
             Color::from_rgb(94, 212, 134),
             track_bg,
@@ -1292,7 +1320,11 @@ impl Widgets {
         painter.text(
             pos2(stam_x, hp_y),
             Align2::LEFT_CENTER,
-            &format!("STAM {:.0}/{:.0}", state.stamina.max(0.0), state.max_stamina),
+            &format!(
+                "STAM {:.0}/{:.0}",
+                state.stamina.max(0.0),
+                state.max_stamina
+            ),
             font_ui(12.0),
             LIGHT,
         );

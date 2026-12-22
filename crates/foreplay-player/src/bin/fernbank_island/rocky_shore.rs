@@ -21,11 +21,11 @@ use super::{
     pcg_flora::GrassInstance,
     renderer::IslandRenderer,
     rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave},
+    shore_bed::{self, ShoreBed},
     shore_breakers::ShoreBreakers,
     shore_camps::{
         CAMP_ANCHORS, CampAnchor, CampConditions, CampId, RestOutcome, assess_rest, select_rest,
     },
-    shore_bed::{self, ShoreBed},
     shore_checkpoint,
     shore_dragon::ShoreDragon,
     shore_hearth::ShoreHearth,
@@ -599,10 +599,10 @@ impl Study {
                 let surface = &self.breakers.surface;
                 let y = sample(surface, fx, fz);
                 let water_depth = sample(&grid.water_depth, fx, fz);
-                let dhdx = (sample(surface, fx + 1.0, fz) - sample(surface, fx - 1.0, fz))
-                    / (2.0 * pitch);
-                let dhdz = (sample(surface, fx, fz + 1.0) - sample(surface, fx, fz - 1.0))
-                    / (2.0 * pitch);
+                let dhdx =
+                    (sample(surface, fx + 1.0, fz) - sample(surface, fx - 1.0, fz)) / (2.0 * pitch);
+                let dhdz =
+                    (sample(surface, fx, fz + 1.0) - sample(surface, fx, fz - 1.0)) / (2.0 * pitch);
                 let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
                 let velocity = sample(&grid.flux_z, fx, fz) / water_depth.max(0.08);
                 let edge = (1.0 - water_depth / 0.19).clamp(0.0, 1.0);
@@ -717,7 +717,11 @@ impl Study {
         let contact = self.sim.contact_field();
         let max_film = contact.film().iter().copied().fold(0.0_f32, f32::max);
         let max_pore = contact.pore().iter().copied().fold(0.0_f32, f32::max);
-        let mean_pore = contact.pore().iter().map(|&value| f64::from(value)).sum::<f64>()
+        let mean_pore = contact
+            .pore()
+            .iter()
+            .map(|&value| f64::from(value))
+            .sum::<f64>()
             / contact.cell_count().max(1) as f64;
         let head = contact.head_m();
         let head_min = head.iter().copied().fold(f32::INFINITY, f32::min);
@@ -1090,8 +1094,7 @@ fn choose_footprint_line(_study: &Study) -> (Vec2, Vec2) {
 /// Close, grazing camera aimed at the midpoint of the staged footprint line.
 fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
     let site = from.lerp(to, 0.5);
-    let target =
-        SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
+    let target = SURF_COVE_POS + Vec3::new(site.x, terrain_height(site.x, site.y) + 0.02, site.y);
     // Seaward, low and close: the line fills the foreground while the dune
     // rises behind it (no grass or dune surface in front of the lens).
     let mut eye = target + Vec3::new(0.42, 0.55, -1.9);
@@ -1118,12 +1121,7 @@ fn footprint_camera(from: Vec2, to: Vec2) -> CameraFrame {
 /// live walker, with the live contact wetness at each foot. `TrackTrail`
 /// requires strictly increasing ticks, so the staged walk advances one tick
 /// per sample (the bed tick is restored to the simulation tick afterwards).
-fn stage_footprint_trail(
-    study: &mut Study,
-    tick: u32,
-    from: Vec2,
-    to: Vec2,
-) -> serde_json::Value {
+fn stage_footprint_trail(study: &mut Study, tick: u32, from: Vec2, to: Vec2) -> serde_json::Value {
     let mut trail = TrackTrail::default();
     let mut applied = 0_u32;
     let mut wet_sum = 0.0_f32;
@@ -1213,11 +1211,10 @@ fn inspection(sim: &Study) -> Result<(), String> {
 /// T5 gate shared by the live sweep and the deterministic footprint fixture.
 fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
     let bed = &study.bed;
-    bed.validate().map_err(|reason| format!("{label}: {reason}"))?;
+    bed.validate()
+        .map_err(|reason| format!("{label}: {reason}"))?;
     let ledger = bed.ledger();
-    let moved = ledger.stamp_cut_m3
-        + ledger.flow_eroded_m3
-        + ledger.avalanche_moved_m3;
+    let moved = ledger.stamp_cut_m3 + ledger.flow_eroded_m3 + ledger.avalanche_moved_m3;
     let closure = bed.closure_error_m3().abs();
     if !closure.is_finite() || closure > 1e-6 + 0.005 * moved {
         return Err(format!(
@@ -1226,7 +1223,9 @@ fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
     }
     let (lo, hi) = bed.delta_min_max();
     if lo < -shore_bed::MAX_CUT_M - 1e-5 || hi > shore_bed::MAX_FILL_M + 1e-5 {
-        return Err(format!("{label}: shore bed delta out of bounds ({lo}, {hi})"));
+        return Err(format!(
+            "{label}: shore bed delta out of bounds ({lo}, {hi})"
+        ));
     }
     if !(bed.max_shear_pa().is_finite()
         && bed.max_shear_excess().is_finite()
@@ -1281,8 +1280,8 @@ fn footprint_fixture(study: &mut Study) -> Result<serde_json::Value, String> {
             stats.rim_height_m * 1000.0
         ));
     }
-    let balance = (stats.cut_volume_m3 - stats.rim_volume_m3).abs()
-        / stats.cut_volume_m3.max(f64::EPSILON);
+    let balance =
+        (stats.cut_volume_m3 - stats.rim_volume_m3).abs() / stats.cut_volume_m3.max(f64::EPSILON);
     if balance > 0.005 {
         return Err(format!("footprint cut/rim volume imbalance {balance:.4}"));
     }
@@ -1411,7 +1410,8 @@ pub(super) fn verify() -> Result<(), String> {
         || feedback.sim.contact_field().state_hash() == frozen.sim.contact_field().state_hash()
     {
         return Err(
-            "shore contact feedback-off control did not isolate field state from water/volume".into(),
+            "shore contact feedback-off control did not isolate field state from water/volume"
+                .into(),
         );
     }
     let mut live = Study::new(true)?;
@@ -1441,7 +1441,9 @@ pub(super) fn verify() -> Result<(), String> {
         || restored.sim.grid.water_depth != live.sim.grid.water_depth
         || restored.sim.memory_snapshot() != saved_memory
     {
-        return Err("checkpoint replay diverged from continuous fuel, foam, water or contact state".into());
+        return Err(
+            "checkpoint replay diverged from continuous fuel, foam, water or contact state".into(),
+        );
     }
     // Restore the saved contact/foam memory exactly as the checkpoint path does,
     // then prove 10 s of continued simulation stays bit-identical.
@@ -1464,8 +1466,7 @@ pub(super) fn verify() -> Result<(), String> {
         return Err("shore contact state diverged in the 10 s after checkpoint reload".into());
     }
     let mut receipt = study.receipt();
-    receipt["s0_wetness_fixture"] =
-        serde_json::to_value(&s0).map_err(|err| err.to_string())?;
+    receipt["s0_wetness_fixture"] = serde_json::to_value(&s0).map_err(|err| err.to_string())?;
     receipt["shore_memory_snapshot_bytes"] = saved_memory_bytes.into();
     while study.sim.tick < 1200 {
         study.step();
@@ -1721,8 +1722,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         weather,
     )?;
     let footprint_tick = study.sim.tick;
-    let footprint_staging =
-        stage_footprint_trail(&mut study, footprint_tick, line_from, line_to);
+    let footprint_staging = stage_footprint_trail(&mut study, footprint_tick, line_from, line_to);
     capture_bed_frame(
         out,
         "10-footprint-bed.png",

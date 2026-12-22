@@ -9,7 +9,7 @@
 //! `R11G11B10F` intrinsic albedo & emissive, octahedral normals, PBR `u8x4`, and
 //! `cluster_binding_idx` for CausalField + Rays House CWBVH8 integration.
 
-use crate::grow::{oct, TreeModel};
+use crate::grow::{TreeModel, oct};
 use crate::species::{self, Form, Species};
 use crate::world::{Forest, Life};
 use bevy_math::{Mat3, Quat, Vec3};
@@ -96,7 +96,11 @@ pub fn f16_to_f32(bits: u16) -> f32 {
         return f32::from_bits(sign | ((e as u32) << 23) | (m << 13));
     }
     if exp == 31 {
-        let f32_mant = if mant != 0 { (mant << 13) | 0x0040_0000 } else { 0 };
+        let f32_mant = if mant != 0 {
+            (mant << 13) | 0x0040_0000
+        } else {
+            0
+        };
         return f32::from_bits(sign | 0x7F80_0000 | f32_mant);
     }
     let f_exp = exp + 127 - 15;
@@ -514,7 +518,8 @@ pub fn relight_flora_splat(
 
     let ndl = n.dot(l);
     let diff = ndl.max(0.0);
-    let back_trans = ((-ndl).max(0.0) * 0.5 + ((-v).dot(l).max(0.0)).powf(4.0) * 0.8) * translucency;
+    let back_trans =
+        ((-ndl).max(0.0) * 0.5 + ((-v).dot(l).max(0.0)).powf(4.0) * 0.8) * translucency;
 
     let h = (v + l).normalize_or(n);
     let ndh = n.dot(h).max(0.0);
@@ -580,9 +585,13 @@ pub fn blue_noise_splat_blend(px_x: u32, px_y: u32, dist_m: f32) -> f32 {
     if dist_m >= FAR_CANOPY_SPLAT_END_M {
         return 1.0;
     }
-    let t = (dist_m - FAR_CANOPY_SPLAT_START_M)
-        / (FAR_CANOPY_SPLAT_END_M - FAR_CANOPY_SPLAT_START_M);
-    if t > r2_blue_noise(px_x, px_y) { 1.0 } else { 0.0 }
+    let t =
+        (dist_m - FAR_CANOPY_SPLAT_START_M) / (FAR_CANOPY_SPLAT_END_M - FAR_CANOPY_SPLAT_START_M);
+    if t > r2_blue_noise(px_x, px_y) {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 /// 4-tier botanical continuity selector across distance (`< 35 m`, `35–140 m`, `140–200 m`, `> 200 m`).
@@ -751,7 +760,11 @@ impl LightFieldKan2KiB {
 
         // Seasonal color blend (0 spring -> 0.25 summer -> 0.5 autumn)
         let ph = season_phase.rem_euclid(1.0);
-        let spring_w = if ph < 0.25 { (1.0 - ph / 0.25).clamp(0.0, 1.0) } else { 0.0 };
+        let spring_w = if ph < 0.25 {
+            (1.0 - ph / 0.25).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let autumn_w = if evergreen < 0.5 && ph > 0.35 && ph < 0.80 {
             ((ph - 0.35) / 0.25).clamp(0.0, 1.0) * (1.0 - ((ph - 0.65) / 0.15).clamp(0.0, 1.0))
         } else {
@@ -760,7 +773,8 @@ impl LightFieldKan2KiB {
         let mut base = Vec3::new(r0, g0, b0).lerp(Vec3::new(sp_r, sp_g, sp_b), spring_w);
         base = base.lerp(Vec3::new(au_r, au_g, au_b), autumn_w);
 
-        let scale = mod_val * dir_gain.max(0.4) * (0.45 + 0.55 * ndl + rim * (1.0 - ndl) + back_scatter);
+        let scale =
+            mod_val * dir_gain.max(0.4) * (0.45 + 0.55 * ndl + rim * (1.0 - ndl) + back_scatter);
         [
             (base.x * scale).clamp(0.0, 4.0),
             (base.y * scale).clamp(0.0, 4.0),
@@ -896,7 +910,10 @@ impl FarCanopyHierarchy {
                 child_start: 0,
                 child_count: 0,
                 causal_cluster_idx: u32::MAX,
-                density_opacity_fp16: pack_f16x2(cover, (1.0 - (-lai * 0.5).exp()).clamp(0.1, 0.99)),
+                density_opacity_fp16: pack_f16x2(
+                    cover,
+                    (1.0 - (-lai * 0.5).exp()).clamp(0.1, 0.99),
+                ),
             });
             macro_map
                 .entry((gx.div_euclid(2), gz.div_euclid(2)))
@@ -950,7 +967,10 @@ impl FarCanopyHierarchy {
                 child_start,
                 child_count,
                 causal_cluster_idx: u32::MAX,
-                density_opacity_fp16: pack_f16x2((fc / 4.0).clamp(0.1, 1.0), (sum_op / fc).clamp(0.1, 0.99)),
+                density_opacity_fp16: pack_f16x2(
+                    (fc / 4.0).clamp(0.1, 1.0),
+                    (sum_op / fc).clamp(0.1, 0.99),
+                ),
             });
         }
 
@@ -1242,23 +1262,51 @@ mod tests {
             Vec3::new(0.2, 0.3, 0.5),
             1.0,
         );
-        assert!(dry_lit[1] > dry_lit[0], "healthy birch foliage should be green-dominant");
-        assert!(wet_lit != dry_lit, "wet porosity should modulate splat relighting");
+        assert!(
+            dry_lit[1] > dry_lit[0],
+            "healthy birch foliage should be green-dominant"
+        );
+        assert!(
+            wet_lit != dry_lit,
+            "wet porosity should modulate splat relighting"
+        );
 
         assert_eq!(select_foliage_tier(15.0, 10, 10), FoliageTier::NearMesh);
-        assert_eq!(select_foliage_tier(80.0, 10, 10), FoliageTier::StochasticRankPruned);
-        assert_eq!(select_foliage_tier(240.0, 10, 10), FoliageTier::RelightableSplat48);
-        assert_eq!(select_foliage_tier(400.0, 10, 10), FoliageTier::FarKanAggregate);
+        assert_eq!(
+            select_foliage_tier(80.0, 10, 10),
+            FoliageTier::StochasticRankPruned
+        );
+        assert_eq!(
+            select_foliage_tier(240.0, 10, 10),
+            FoliageTier::RelightableSplat48
+        );
+        assert_eq!(
+            select_foliage_tier(400.0, 10, 10),
+            FoliageTier::FarKanAggregate
+        );
     }
 
     #[test]
     fn light_field_kan_and_far_canopy_hierarchy_build_cleanly() {
         let birch = grow::grow(&species::BIRCH, 11);
         let kan = LightFieldKan2KiB::from_species(&species::BIRCH, Some(&birch));
-        let summer = kan.evaluate(Vec3::new(0.0, 0.3, 1.0), Vec3::new(0.3, 0.9, 0.2), [0.5, 0.5], 0.25);
-        let autumn = kan.evaluate(Vec3::new(0.0, 0.3, 1.0), Vec3::new(0.3, 0.9, 0.2), [0.5, 0.5], 0.55);
+        let summer = kan.evaluate(
+            Vec3::new(0.0, 0.3, 1.0),
+            Vec3::new(0.3, 0.9, 0.2),
+            [0.5, 0.5],
+            0.25,
+        );
+        let autumn = kan.evaluate(
+            Vec3::new(0.0, 0.3, 1.0),
+            Vec3::new(0.3, 0.9, 0.2),
+            [0.5, 0.5],
+            0.55,
+        );
         assert!(summer[1] > summer[0] && summer[3] > 0.5);
-        assert!(autumn[0] > autumn[1], "autumn birch KAN should turn gold/yellow");
+        assert!(
+            autumn[0] > autumn[1],
+            "autumn birch KAN should turn gold/yellow"
+        );
 
         // Build a compact mini-forest and verify 2-level hierarchical voxel aggregates
         let mut archs = Vec::new();

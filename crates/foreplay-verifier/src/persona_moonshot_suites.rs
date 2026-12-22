@@ -53,8 +53,7 @@ use foreplay_render::persona_skin_eye_gpu::{
     PERSONA_EYE_WGSL, PERSONA_KAN_FASCIA_WGSL, PERSONA_SKIN_MICRO_WGSL, PersonaEyeUniforms,
     PersonaFasciaVertexInGpu, PersonaFasciaVertexOutGpu, PersonaKanFasciaUniforms,
     PersonaSkinMicroUniforms, TEAR_FILM_IOR, TightGarmentContactVertex,
-    eval_chebyshev_deg4_clenshaw, pack_tight_garment_contact_u32,
-    unpack_tight_garment_contact_u32,
+    eval_chebyshev_deg4_clenshaw, pack_tight_garment_contact_u32, unpack_tight_garment_contact_u32,
 };
 use foreplay_render::{PerspectiveCamera3D, WgpuRenderDevice};
 use wgpu::util::DeviceExt;
@@ -109,10 +108,10 @@ pub fn check_pga_motor3d_unitarity_and_sclerp(
         ));
     }
 
-    let rot_a = Quat::from_euler(bevy_math::EulerRot::XYZ, euler_a.0, euler_a.1, euler_a.2)
-        .normalize();
-    let rot_b = Quat::from_euler(bevy_math::EulerRot::XYZ, euler_b.0, euler_b.1, euler_b.2)
-        .normalize();
+    let rot_a =
+        Quat::from_euler(bevy_math::EulerRot::XYZ, euler_a.0, euler_a.1, euler_a.2).normalize();
+    let rot_b =
+        Quat::from_euler(bevy_math::EulerRot::XYZ, euler_b.0, euler_b.1, euler_b.2).normalize();
 
     let motor_a = PgaMotor3D::from_pos_quat(pos_a, rot_a);
     let motor_b = PgaMotor3D::from_pos_quat(pos_b, rot_b);
@@ -121,8 +120,10 @@ pub fn check_pga_motor3d_unitarity_and_sclerp(
         if !m.real.iter().chain(m.dual.iter()).all(|v| v.is_finite()) {
             return Err(format!("{label}: non-finite motor coordinates: {m:?}"));
         }
-        let norm2 =
-            m.real[0] * m.real[0] + m.real[1] * m.real[1] + m.real[2] * m.real[2] + m.real[3] * m.real[3];
+        let norm2 = m.real[0] * m.real[0]
+            + m.real[1] * m.real[1]
+            + m.real[2] * m.real[2]
+            + m.real[3] * m.real[3];
         if (norm2 - 1.0).abs() > 1e-4 {
             return Err(format!("{label}: rotor norm^2 {norm2} != 1.0"));
         }
@@ -420,7 +421,10 @@ pub fn check_neptune_wetness_and_packed_strain(
         let mut max_v = Vec2::splat(f32::NEG_INFINITY);
         for &v in &panel.vertices_2d {
             if !v.is_finite() {
-                return Err(format!("panel '{}' emitted non-finite vertex {v:?}", panel.name));
+                return Err(format!(
+                    "panel '{}' emitted non-finite vertex {v:?}",
+                    panel.name
+                ));
             }
             min_v = min_v.min(v);
             max_v = max_v.max(v);
@@ -526,9 +530,7 @@ pub fn check_hair_groom_abi_and_volume_grid(input: HairGroomCheckInput) -> Resul
         || !band_w.is_finite()
         || !(0.0..=1.0).contains(&band_w)
     {
-        return Err(format!(
-            "invalid XPBD weights hold={hold_w}, band={band_w}"
-        ));
+        return Err(format!("invalid XPBD weights hold={hold_w}, band={band_w}"));
     }
 
     // 2. `GroomNodeGraph` non-destructive evaluation + `HairAgingMelanin`.
@@ -602,8 +604,7 @@ pub fn check_hair_groom_abi_and_volume_grid(input: HairGroomCheckInput) -> Resul
             gray_ratio,
         },
     );
-    let (aged_strands, aged_attrs) =
-        aged_graph.evaluate_with_xpbd_attrs(&guides, &[attrs, attrs]);
+    let (aged_strands, aged_attrs) = aged_graph.evaluate_with_xpbd_attrs(&guides, &[attrs, attrs]);
     if guides != guides_snapshot {
         return Err("aged GroomNodeGraph mutated caller's base_guides".into());
     }
@@ -618,7 +619,9 @@ pub fn check_hair_groom_abi_and_volume_grid(input: HairGroomCheckInput) -> Resul
             || strand.tint.cmplt(Vec3::ZERO).any()
             || strand.tint.cmpgt(Vec3::ONE).any()
         {
-            return Err(format!("aged strand {idx} produced invalid state: {strand:?}"));
+            return Err(format!(
+                "aged strand {idx} produced invalid state: {strand:?}"
+            ));
         }
         if strand.control_points.iter().any(|cp| !cp.is_finite()) {
             return Err(format!("aged strand {idx} has non-finite control points"));
@@ -669,7 +672,9 @@ pub fn check_hair_groom_abi_and_volume_grid(input: HairGroomCheckInput) -> Resul
     );
     let (braided_strands, braided_attrs) = braid_graph.evaluate_with_xpbd_attrs(&guides, &[]);
     if guides != guides_snapshot || braided_strands.len() != braided_attrs.len() {
-        return Err("braid GroomNodeGraph evaluation broke non-destructiveness or attr parity".into());
+        return Err(
+            "braid GroomNodeGraph evaluation broke non-destructiveness or attr parity".into(),
+        );
     }
     for (idx, b_attr) in braided_attrs.iter().enumerate() {
         if !b_attr.is_tied() {
@@ -730,7 +735,9 @@ pub fn check_hair_groom_abi_and_volume_grid(input: HairGroomCheckInput) -> Resul
         HairVolumeVoxelGrid::pack_vkhr_tangent_density(vkhr_tangent, vkhr_density, vkhr_coherence);
     let (u_tan, u_den, u_coh) = HairVolumeVoxelGrid::unpack_vkhr_tangent_density(packed_vkhr);
     if !u_tan.is_finite() || (u_tan.length() - 1.0).abs() > 1e-4 {
-        return Err(format!("unpacked vkhr tangent is not unit length: {u_tan:?}"));
+        return Err(format!(
+            "unpacked vkhr tangent is not unit length: {u_tan:?}"
+        ));
     }
     if vkhr_tangent.length_squared() > 1e-4 {
         let tan_err = u_tan.distance(vkhr_tangent.normalize());
@@ -844,11 +851,26 @@ fn verify_unified_anim_rig_subpipeline() -> (u64, usize) {
             false,
         );
 
-        pipe.set_actor_motion(hero, Vec3::new(0.0, 0.0, 1.6), Vec3::new(0.0, 0.0, 1.6), 0.0);
+        pipe.set_actor_motion(
+            hero,
+            Vec3::new(0.0, 0.0, 1.6),
+            Vec3::new(0.0, 0.0, 1.6),
+            0.0,
+        );
         pipe.set_actor_balance_state(hero, [0.08, -0.04, 0.15, -0.1, 0.05, -0.03], true);
         pipe.bind_contextual_scene(hero, scene_idx, ContextualRole::Initiator, Some(near));
-        pipe.set_actor_motion(crowd, Vec3::new(0.0, 0.0, 3.2), Vec3::new(0.0, 0.0, 3.2), 0.05);
-        pipe.set_actor_motion(impostor, Vec3::new(1.4, 0.0, 0.0), Vec3::new(1.4, 0.0, 0.0), 0.0);
+        pipe.set_actor_motion(
+            crowd,
+            Vec3::new(0.0, 0.0, 3.2),
+            Vec3::new(0.0, 0.0, 3.2),
+            0.05,
+        );
+        pipe.set_actor_motion(
+            impostor,
+            Vec3::new(1.4, 0.0, 0.0),
+            Vec3::new(1.4, 0.0, 0.0),
+            0.0,
+        );
 
         pipe
     };
@@ -1176,19 +1198,19 @@ fn verify_hair_gpu_subpipeline(render_device: &WgpuRenderDevice) -> bool {
         .expect("PersonaHairGpuPipeline Naga/Metal validation must succeed");
 
     let sim_uniforms = HairXpbdSimUniformsGpu {
-        voxel_bounds_min_pressure: [
-            grid.bounds_min.x,
-            grid.bounds_min.y,
-            grid.bounds_min.z,
-            1.0,
-        ],
+        voxel_bounds_min_pressure: [grid.bounds_min.x, grid.bounds_min.y, grid.bounds_min.z, 1.0],
         voxel_bounds_max_hold: [
             grid.bounds_max.x,
             grid.bounds_max.y,
             grid.bounds_max.z,
             0.85,
         ],
-        voxel_dims_and_counts: [grid.dims[0], grid.dims[1], grid.dims[2], strands.len() as u32],
+        voxel_dims_and_counts: [
+            grid.dims[0],
+            grid.dims[1],
+            grid.dims[2],
+            strands.len() as u32,
+        ],
         tie_anchor_pos_stiffness: [0.0, 1.60, -0.11, 0.95],
         ..Default::default()
     };
@@ -1221,7 +1243,15 @@ fn verify_hair_gpu_subpipeline(render_device: &WgpuRenderDevice) -> bool {
         cwbvh_upload.nodes.len() as u32,
     );
     let pixels = pipeline
-        .dispatch_marschner_trace(device, queue, &marschner_uniforms, &cwbvh_upload, &grid, 16, 16)
+        .dispatch_marschner_trace(
+            device,
+            queue,
+            &marschner_uniforms,
+            &cwbvh_upload,
+            &grid,
+            16,
+            16,
+        )
         .expect("GPU Marschner CWBVH8 + vkhr trace must succeed");
     assert_eq!(pixels.len(), 256);
     assert!(
@@ -1310,13 +1340,18 @@ pub fn run_mhpkg_rea_parity_gate() -> Result<(MhpkgParityReport, MhpkgParityRepo
     let mhc_nr = audit_mhpkg_manifest_and_filelist(mhc_nr_manifest, &mhc_nr_files, None)?;
 
     if mhc_nr.package_name != "MHC_NR" {
-        return Err(format!("unexpected MHC_NR package_name: {}", mhc_nr.package_name));
+        return Err(format!(
+            "unexpected MHC_NR package_name: {}",
+            mhc_nr.package_name
+        ));
     }
     if mhc_nr.texture_asset_count != 0
         || mhc_nr.groom_asset_count != 0
         || mhc_nr.outfit_asset_count != 0
     {
-        return Err(format!("expected zero aux assets for MHC_NR, got {mhc_nr:?}"));
+        return Err(format!(
+            "expected zero aux assets for MHC_NR, got {mhc_nr:?}"
+        ));
     }
     if mhc_nr.has_embedded_dna || mhc_nr.dna_endianness.is_some() {
         return Err("MHC_NR without sample uasset must not report embedded DNA".into());
@@ -1342,7 +1377,10 @@ pub fn run_mhpkg_rea_parity_gate() -> Result<(MhpkgParityReport, MhpkgParityRepo
         || check_flag(&mhc_nr, "has_outfit_assets")?
         || check_flag(&mhc_nr, "has_embedded_dna")?
     {
-        return Err(format!("MHC_NR checklist mismatch: {:?}", mhc_nr.parity_checklist));
+        return Err(format!(
+            "MHC_NR checklist mismatch: {:?}",
+            mhc_nr.parity_checklist
+        ));
     }
 
     let mc_tina_manifest = r#"{
@@ -1419,7 +1457,9 @@ pub fn run_mhpkg_rea_parity_gate() -> Result<(MhpkgParityReport, MhpkgParityRepo
         || !mc_tina.compression_ratio.is_finite()
         || mc_tina.compression_ratio <= 500.0
     {
-        return Err(format!("MC_Tina parity report failed assertions: {mc_tina:?}"));
+        return Err(format!(
+            "MC_Tina parity report failed assertions: {mc_tina:?}"
+        ));
     }
     if !mc_tina.parity_checklist.iter().all(|(_, ok)| *ok) {
         return Err(format!(
@@ -1562,7 +1602,11 @@ pub fn check_segment_deformer_all_presets(input: SegmentDeformerCheckInput) -> R
     normals.push(Vec3::new(-0.7, -0.7, 0.0).normalize());
     positions.push(head.start + Vec3::new(0.06, 0.04, 0.0));
     normals.push(Vec3::new(0.7, -0.7, 0.0).normalize());
-    indices.extend_from_slice(&[head_base as u32, (head_base + 1) as u32, (head_base + 2) as u32]);
+    indices.extend_from_slice(&[
+        head_base as u32,
+        (head_base + 1) as u32,
+        (head_base + 2) as u32,
+    ]);
 
     // Grounded bilateral foot sole quads strictly at y = 0.0.
     for foot_seg in [BodyBoneSegment::FootL, BodyBoneSegment::FootR] {
@@ -1590,7 +1634,9 @@ pub fn check_segment_deformer_all_presets(input: SegmentDeformerCheckInput) -> R
         let mut max_y = f32::NEG_INFINITY;
         for (idx, (v, n)) in out_pos.iter().zip(out_nrm.iter()).enumerate() {
             if !v.is_finite() {
-                return Err(format!("preset {preset:?}: non-finite deform_mesh pos[{idx}]={v:?}"));
+                return Err(format!(
+                    "preset {preset:?}: non-finite deform_mesh pos[{idx}]={v:?}"
+                ));
             }
             if !n.is_finite() || (n.length() - 1.0).abs() > 1e-3 {
                 return Err(format!(
@@ -1613,7 +1659,9 @@ pub fn check_segment_deformer_all_presets(input: SegmentDeformerCheckInput) -> R
 
         let (idx_pos, idx_nrm) = deformer.deform_indexed_mesh(&positions, &indices, &pheno, &meas);
         if idx_pos.len() != positions.len() || idx_nrm.len() != positions.len() {
-            return Err(format!("preset {preset:?}: deform_indexed_mesh length mismatch"));
+            return Err(format!(
+                "preset {preset:?}: deform_indexed_mesh length mismatch"
+            ));
         }
         let mut idx_min_y = f32::INFINITY;
         for (idx, (v, n)) in idx_pos.iter().zip(idx_nrm.iter()).enumerate() {
@@ -1947,8 +1995,11 @@ mod tests {
             blendshape_drives: vec![],
             wrinkle_mappings: vec![],
         };
-        let partial_bytes =
-            DnaWriter::write_synthetic_full_dna(&def_partial, &behv_partial, &DnaGeometryData::default());
+        let partial_bytes = DnaWriter::write_synthetic_full_dna(
+            &def_partial,
+            &behv_partial,
+            &DnaGeometryData::default(),
+        );
         let partial = audit_metahuman_dna_parity("fernbank_partial", &partial_bytes)
             .expect("partial synthetic DNA must audit cleanly");
 

@@ -431,8 +431,16 @@ impl QemIndexedMesh {
         self.boundary_edges()
             .into_iter()
             .map(|[a, b]| {
-                let pa = self.positions.get(a as usize).copied().unwrap_or(Vec3::ZERO);
-                let pb = self.positions.get(b as usize).copied().unwrap_or(Vec3::ZERO);
+                let pa = self
+                    .positions
+                    .get(a as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                let pb = self
+                    .positions
+                    .get(b as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
                 pa.distance(pb)
             })
             .sum()
@@ -1189,7 +1197,8 @@ impl<'a> SimplifierState<'a> {
         if let Some((uk, _, ub)) = uv_blend {
             for &ti in &self.vert_tris[ku] {
                 for k in 0..3 {
-                    if self.tris[ti].verts[k] == keep && uv_dist_sq(self.tris[ti].uvs[k], uk) < 1e-5 {
+                    if self.tris[ti].verts[k] == keep && uv_dist_sq(self.tris[ti].uvs[k], uk) < 1e-5
+                    {
                         self.tris[ti].uvs[k] = ub;
                     }
                 }
@@ -1290,7 +1299,12 @@ impl<'a> SimplifierState<'a> {
     }
 }
 
-fn boundary_edge_quadrics(origin: Vec3, edge_dir: Vec3, face_normal: Vec3, weight: f64) -> QemQuadric {
+fn boundary_edge_quadrics(
+    origin: Vec3,
+    edge_dir: Vec3,
+    face_normal: Vec3,
+    weight: f64,
+) -> QemQuadric {
     let wall = edge_dir.cross(face_normal);
     let n1 = if wall.length_squared() > 1e-12 {
         wall.normalize()
@@ -1481,12 +1495,7 @@ pub fn cluster_mesh_to_meshlets(mesh: &QemIndexedMesh) -> Vec<BakedMeshletCluste
         frontier.retain(|&cand_t| !emitted[cand_t]);
         seed_hint = frontier.first().copied();
 
-        let cluster = finalize_baked_meshlet(
-            mesh,
-            cluster_verts,
-            cluster_tris,
-            &cluster_tri_ids,
-        );
+        let cluster = finalize_baked_meshlet(mesh, cluster_verts, cluster_tris, &cluster_tri_ids);
         out.push(cluster);
     }
 
@@ -1502,7 +1511,11 @@ fn finalize_baked_meshlet(
     // 1. Tight bounding sphere using centroid + radius.
     let mut center = Vec3::ZERO;
     for &vi in &vertices {
-        center += mesh.positions.get(vi as usize).copied().unwrap_or(Vec3::ZERO);
+        center += mesh
+            .positions
+            .get(vi as usize)
+            .copied()
+            .unwrap_or(Vec3::ZERO);
     }
     if !vertices.is_empty() {
         center /= vertices.len() as f32;
@@ -1510,7 +1523,11 @@ fn finalize_baked_meshlet(
 
     let mut max_r2 = 0.0f32;
     for &vi in &vertices {
-        let p = mesh.positions.get(vi as usize).copied().unwrap_or(Vec3::ZERO);
+        let p = mesh
+            .positions
+            .get(vi as usize)
+            .copied()
+            .unwrap_or(Vec3::ZERO);
         max_r2 = max_r2.max(center.distance_squared(p));
     }
     let radius = max_r2.sqrt();
@@ -1541,7 +1558,8 @@ fn finalize_baked_meshlet(
         .max_by_key(|&(_, count)| count)
         .map_or(0, |(mat, _)| mat);
 
-    let (cone_axis, cone_cutoff, cone_sin_half_angle, cone_apex) = if avg_n.length_squared() > 1e-12 {
+    let (cone_axis, cone_cutoff, cone_sin_half_angle, cone_apex) = if avg_n.length_squared() > 1e-12
+    {
         let axis = avg_n.normalize();
         let mut min_dot = 1.0f32;
         for (n, _, _, _) in &tri_normals {
@@ -1937,7 +1955,11 @@ impl BakedOctahedralImpostorSheet {
         } else {
             (
                 [[x1, y1], [x1, y0], [x0, y1]],
-                [(fx + fy - 1.0).max(0.0), (1.0 - fy).max(0.0), (1.0 - fx).max(0.0)],
+                [
+                    (fx + fy - 1.0).max(0.0),
+                    (1.0 - fy).max(0.0),
+                    (1.0 - fx).max(0.0),
+                ],
             )
         };
 
@@ -1991,7 +2013,11 @@ impl BakedOctahedralImpostorSheet {
     /// Blends albedo, world normal, normalized depth, roughness, and translucency across the
     /// 3 canonical Y-up octahedral neighbor views.
     #[must_use]
-    pub fn sample_blended_texel(&self, view_dir: Vec3, billboard_uv: [f32; 2]) -> ImpostorTexelSample {
+    pub fn sample_blended_texel(
+        &self,
+        view_dir: Vec3,
+        billboard_uv: [f32; 2],
+    ) -> ImpostorTexelSample {
         let tri = self.sample_impostor_triplanar_octahedral(view_dir);
         let mut rgba = [0.0f32; 4];
         let mut n_acc = Vec3::ZERO;
@@ -2056,14 +2082,19 @@ impl BakedOctahedralImpostorSheet {
             || self.roughness.len() != expected_len
             || self.translucency.len() != expected_len
         {
-            return Err("octahedral G-buffer channel lengths do not match atlas_width * atlas_height".into());
+            return Err(
+                "octahedral G-buffer channel lengths do not match atlas_width * atlas_height"
+                    .into(),
+            );
         }
 
         // Canonical Y-up pole must map to center [0.5, 0.5] in both FullSphere and UpperHemisphere.
         let y_up = Vec3::from_array(OCTAHEDRAL_ABI_UP_AXIS);
         let uv_pole = Self::encode_octahedral_uv(y_up, self.projection_mode);
         if (uv_pole[0] - 0.5).abs() > 1e-5 || (uv_pole[1] - 0.5).abs() > 1e-5 {
-            return Err(format!("Y-up pole ABI violation: got {uv_pole:?}, expected [0.5, 0.5]"));
+            return Err(format!(
+                "Y-up pole ABI violation: got {uv_pole:?}, expected [0.5, 0.5]"
+            ));
         }
         let decoded = Self::decode_octahedral_uv(uv_pole, self.projection_mode);
         if decoded.dot(y_up) < 0.999 {
@@ -2076,7 +2107,9 @@ impl BakedOctahedralImpostorSheet {
         }
         let w_sum: f32 = probe.weights.iter().sum();
         if (w_sum - 1.0).abs() > 1e-4 {
-            return Err(format!("3-sample barycentric weights do not sum to 1.0: {w_sum}"));
+            return Err(format!(
+                "3-sample barycentric weights do not sum to 1.0: {w_sum}"
+            ));
         }
         Ok(())
     }
@@ -2200,16 +2233,24 @@ pub fn bake_octahedral_impostor_sheet(
                             let c2 = config.per_vertex_colors[hit.vert_indices[2] as usize];
                             let [bw, bu, bv] = hit.bary;
                             [
-                                (f32::from(c0[0]) * bw + f32::from(c1[0]) * bu + f32::from(c2[0]) * bv)
+                                (f32::from(c0[0]) * bw
+                                    + f32::from(c1[0]) * bu
+                                    + f32::from(c2[0]) * bv)
                                     .round()
                                     .clamp(0.0, 255.0) as u8,
-                                (f32::from(c0[1]) * bw + f32::from(c1[1]) * bu + f32::from(c2[1]) * bv)
+                                (f32::from(c0[1]) * bw
+                                    + f32::from(c1[1]) * bu
+                                    + f32::from(c2[1]) * bv)
                                     .round()
                                     .clamp(0.0, 255.0) as u8,
-                                (f32::from(c0[2]) * bw + f32::from(c1[2]) * bu + f32::from(c2[2]) * bv)
+                                (f32::from(c0[2]) * bw
+                                    + f32::from(c1[2]) * bu
+                                    + f32::from(c2[2]) * bv)
                                     .round()
                                     .clamp(0.0, 255.0) as u8,
-                                (f32::from(c0[3]) * bw + f32::from(c1[3]) * bu + f32::from(c2[3]) * bv)
+                                (f32::from(c0[3]) * bw
+                                    + f32::from(c1[3]) * bu
+                                    + f32::from(c2[3]) * bv)
                                     .round()
                                     .clamp(0.0, 255.0) as u8,
                             ]
@@ -2232,7 +2273,12 @@ pub fn bake_octahedral_impostor_sheet(
                                 [tex[0], tex[1], tex[2], tex[3].max(1)]
                             }
                         } else {
-                            [base_rgba[0], base_rgba[1], base_rgba[2], base_rgba[3].max(1)]
+                            [
+                                base_rgba[0],
+                                base_rgba[1],
+                                base_rgba[2],
+                                base_rgba[3].max(1),
+                            ]
                         };
 
                         let r_val = if has_vrough {
@@ -2394,7 +2440,12 @@ impl ImpostorBvh {
         Self { tris, nodes }
     }
 
-    fn build_node(tris: &mut [BvhTri], nodes: &mut Vec<BvhNode>, start: usize, end: usize) -> usize {
+    fn build_node(
+        tris: &mut [BvhTri],
+        nodes: &mut Vec<BvhNode>,
+        start: usize,
+        end: usize,
+    ) -> usize {
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
         let mut c_min = Vec3::splat(f32::INFINITY);
@@ -2473,9 +2524,21 @@ impl ImpostorBvh {
             return None;
         }
         let inv_dir = Vec3::new(
-            if dir.x.abs() > 1e-9 { 1.0 / dir.x } else { f32::INFINITY },
-            if dir.y.abs() > 1e-9 { 1.0 / dir.y } else { f32::INFINITY },
-            if dir.z.abs() > 1e-9 { 1.0 / dir.z } else { f32::INFINITY },
+            if dir.x.abs() > 1e-9 {
+                1.0 / dir.x
+            } else {
+                f32::INFINITY
+            },
+            if dir.y.abs() > 1e-9 {
+                1.0 / dir.y
+            } else {
+                f32::INFINITY
+            },
+            if dir.z.abs() > 1e-9 {
+                1.0 / dir.z
+            } else {
+                f32::INFINITY
+            },
         );
 
         let mut stack = [0usize; 64];
@@ -2612,8 +2675,14 @@ mod tests {
             let i0 = mesh.indices[t * 3];
             let i1 = mesh.indices[t * 3 + 1];
             let i2 = mesh.indices[t * 3 + 2];
-            assert!(i0 < v_len && i1 < v_len && i2 < v_len, "out-of-bounds vertex index");
-            assert!(i0 != i1 && i1 != i2 && i2 != i0, "degenerate repeated index");
+            assert!(
+                i0 < v_len && i1 < v_len && i2 < v_len,
+                "out-of-bounds vertex index"
+            );
+            assert!(
+                i0 != i1 && i1 != i2 && i2 != i0,
+                "degenerate repeated index"
+            );
             let p0 = mesh.positions[i0 as usize];
             let p1 = mesh.positions[i1 as usize];
             let p2 = mesh.positions[i2 as usize];
@@ -2629,7 +2698,10 @@ mod tests {
         let sphere_poly = primitive_uv_sphere(2.0, 32, 16);
         let mesh = QemIndexedMesh::from_polymesh(&sphere_poly);
         let orig_tris = mesh.triangle_count();
-        assert!(orig_tris >= 800, "expected high-tessellation sphere, got {orig_tris}");
+        assert!(
+            orig_tris >= 800,
+            "expected high-tessellation sphere, got {orig_tris}"
+        );
 
         let chain = build_qem_lod_chain(
             &mesh,
@@ -2672,8 +2744,11 @@ mod tests {
         let orig_tris = mesh.triangle_count();
         assert_eq!(orig_tris, 32 * 16 * 2);
 
-        let (lod_20, err) =
-            QemMeshSimplifier::simplify_to_target(&mesh, orig_tris / 5, &QemSimplifierConfig::default());
+        let (lod_20, err) = QemMeshSimplifier::simplify_to_target(
+            &mesh,
+            orig_tris / 5,
+            &QemSimplifierConfig::default(),
+        );
         assert_valid_indexed_mesh(&lod_20);
         assert!(
             lod_20.triangle_count() <= orig_tris / 4,
@@ -2731,7 +2806,10 @@ mod tests {
         }
         let chain = build_qem_lod_chain(&mesh, &[1.0, 0.5], &QemSimplifierConfig::default());
         assert!(chain.boundary_edges_lod0 > 0);
-        assert!(chain.seam_edges_lod0 > 0, "material seam edges must be detected");
+        assert!(
+            chain.seam_edges_lod0 > 0,
+            "material seam edges must be detected"
+        );
         assert_valid_indexed_mesh(&chain.levels[1].mesh);
     }
 
@@ -2767,7 +2845,11 @@ mod tests {
         let tri_soup = primitive_uv_sphere(1.0, 20, 12).triangulate();
         let qem_in = QemIndexedMesh::from_triangulated_mesh(&tri_soup, 1e-5);
         assert_eq!(qem_in.triangle_count(), tri_soup.indices.len() / 3);
-        let chain = build_qem_lod_chain(&qem_in, &[1.0, 0.5, 0.25, 0.1], &QemSimplifierConfig::default());
+        let chain = build_qem_lod_chain(
+            &qem_in,
+            &[1.0, 0.5, 0.25, 0.1],
+            &QemSimplifierConfig::default(),
+        );
         assert_eq!(chain.levels.len(), 4);
         assert!(chain.levels[3].triangle_count < chain.levels[0].triangle_count / 4);
         let exported = chain.levels[2].mesh.to_triangulated_mesh();
@@ -2819,8 +2901,14 @@ mod tests {
         // Grid is in XZ plane with normal +Y (or -Y depending on winding); verify front vs back!
         let front_cam = c.sphere_center + c.cone_axis * 10.0;
         let back_cam = c.sphere_center - c.cone_axis * 10.0;
-        assert!(!c.can_backface_cull(front_cam), "front-facing cluster must NOT be culled");
-        assert!(c.can_backface_cull(back_cam), "strictly backfacing cluster should be culled");
+        assert!(
+            !c.can_backface_cull(front_cam),
+            "front-facing cluster must NOT be culled"
+        );
+        assert!(
+            c.can_backface_cull(back_cam),
+            "strictly backfacing cluster should be culled"
+        );
     }
 
     #[test]
@@ -2850,7 +2938,11 @@ mod tests {
             );
         }
 
-        for dir in [Vec3::Y, Vec3::new(0.6, 0.7, -0.38).normalize(), Vec3::new(-0.5, 0.2, 0.84).normalize()] {
+        for dir in [
+            Vec3::Y,
+            Vec3::new(0.6, 0.7, -0.38).normalize(),
+            Vec3::new(-0.5, 0.2, 0.84).normalize(),
+        ] {
             let uv = BakedOctahedralImpostorSheet::encode_octahedral_uv(
                 dir,
                 OctahedralProjectionMode::UpperHemisphere,
@@ -2877,7 +2969,9 @@ mod tests {
             ..Default::default()
         };
         let sheet = bake_octahedral_impostor_sheet(&sphere, &cfg);
-        sheet.verify_canonical_octahedral_abi().expect("valid full-sphere ABI");
+        sheet
+            .verify_canonical_octahedral_abi()
+            .expect("valid full-sphere ABI");
 
         assert_eq!(sheet.grid_dim, 8);
         assert_eq!(sheet.tile_res, 12);
@@ -2888,7 +2982,10 @@ mod tests {
 
         // Every single one of the 64 octahedral views must hit the sphere.
         for (tile_idx, &hits) in sheet.occupied_texels_per_tile.iter().enumerate() {
-            assert!(hits > 10, "tile {tile_idx} had too few opaque impostor texels ({hits})");
+            assert!(
+                hits > 10,
+                "tile {tile_idx} had too few opaque impostor texels ({hits})"
+            );
         }
 
         // Center texel of arbitrary tiles must have valid world normal and depth in [0, 1).
@@ -2921,7 +3018,9 @@ mod tests {
             ..Default::default()
         };
         let sheet = bake_octahedral_impostor_sheet(&torus, &cfg);
-        sheet.verify_canonical_octahedral_abi().expect("valid upper-hemisphere ABI");
+        sheet
+            .verify_canonical_octahedral_abi()
+            .expect("valid upper-hemisphere ABI");
         assert_eq!(sheet.occupied_texels_per_tile.len(), 64);
         let non_empty_tiles = sheet
             .occupied_texels_per_tile
@@ -3006,7 +3105,8 @@ mod tests {
             alpha_mask_cutoff: 0.5,
         };
 
-        let cooked = surface.to_lod_chain_and_meshlets(&[1.0, 0.5], &QemSimplifierConfig::default());
+        let cooked =
+            surface.to_lod_chain_and_meshlets(&[1.0, 0.5], &QemSimplifierConfig::default());
         assert!(!cooked.lod0_meshlets.is_empty());
         for m in &cooked.lod0_meshlets {
             assert!(m.vertices.len() <= QEM_MAX_MESHLET_VERTICES);
@@ -3019,18 +3119,26 @@ mod tests {
             16,
             OctahedralProjectionMode::FullSphere,
         );
-        sheet.verify_canonical_octahedral_abi().expect("valid botanical ABI");
+        sheet
+            .verify_canonical_octahedral_abi()
+            .expect("valid botanical ABI");
 
         // View straight down -Z from +Z: center of tile hits transparent hole in front card and sees back red quad!
         let tri = sheet.sample_impostor_triplanar_octahedral(Vec3::Z);
         let center = sheet.sample_tile_texel(tri.tiles[0][0], tri.tiles[0][1], [0.5, 0.5]);
-        assert!(center.albedo_rgba[0] > center.albedo_rgba[1], "center cutout should expose red back quad: {center:?}");
+        assert!(
+            center.albedo_rgba[0] > center.albedo_rgba[1],
+            "center cutout should expose red back quad: {center:?}"
+        );
         assert!(center.roughness > 0.75);
         assert!(center.translucency < 0.2);
 
         // Outer corner hits green front leaf card with high translucency.
         let leaf_hit = sheet.sample_tile_texel(tri.tiles[0][0], tri.tiles[0][1], [0.28, 0.28]);
-        assert!(leaf_hit.albedo_rgba[1] > leaf_hit.albedo_rgba[0], "leaf border should sample green front card: {leaf_hit:?}");
+        assert!(
+            leaf_hit.albedo_rgba[1] > leaf_hit.albedo_rgba[0],
+            "leaf border should sample green front card: {leaf_hit:?}"
+        );
         assert!(leaf_hit.translucency > 0.5);
     }
 }

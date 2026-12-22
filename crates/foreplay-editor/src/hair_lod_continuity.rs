@@ -171,11 +171,9 @@ mod tests {
     #[test]
     fn mc_tina_hair_lod0_vs_lod1_fixed_pose_hair_silhouette_continuity() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let baseline_path = root.join(
-            "port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png",
-        );
-        let lod0_path =
-            root.join("port_mounts/persona-mc-tina-hair-round24/verify-default.png");
+        let baseline_path =
+            root.join("port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png");
+        let lod0_path = root.join("port_mounts/persona-mc-tina-hair-round24/verify-default.png");
         let lod1_path = root.join("port_mounts/persona-mc-tina-hair-round24/lod-subdiv1.png");
         if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
             eprintln!("skipping hair LOD silhouette continuity: pinned PNGs are absent");

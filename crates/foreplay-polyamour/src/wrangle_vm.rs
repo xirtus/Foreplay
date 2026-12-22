@@ -206,7 +206,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
         if c == '$' {
             i += 1;
             let start = i;
-            while i < bytes.len() && (bytes[i] as char).is_ascii_alphanumeric() || (i < bytes.len() && bytes[i] as char == '_') {
+            while i < bytes.len() && (bytes[i] as char).is_ascii_alphanumeric()
+                || (i < bytes.len() && bytes[i] as char == '_')
+            {
                 i += 1;
             }
             out.push(Tok::Param(src[start..i].to_string()));
@@ -226,7 +228,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             };
             i += 2;
             let start = i;
-            while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_') {
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_')
+            {
                 i += 1;
             }
             out.push(Tok::Attr {
@@ -239,7 +243,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
         if c == '@' {
             i += 1;
             let start = i;
-            while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_') {
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_')
+            {
                 i += 1;
             }
             out.push(Tok::Attr {
@@ -249,7 +255,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
             continue;
         }
         // Numbers
-        if c.is_ascii_digit() || (c == '.' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit()) {
+        if c.is_ascii_digit()
+            || (c == '.' && i + 1 < bytes.len() && (bytes[i + 1] as char).is_ascii_digit())
+        {
             let start = i;
             let mut has_dot = c == '.';
             i += 1;
@@ -284,7 +292,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, WrangleError> {
         if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
             i += 1;
-            while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_') {
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_')
+            {
                 i += 1;
             }
             out.push(Tok::Ident(src[start..i].to_string()));
@@ -554,22 +564,26 @@ impl Parser {
                 }
                 Tok::PlusEq => {
                     self.bump();
-                    let rhs = Expr::Binary(BinOp::Add, Box::new(lhs_expr), Box::new(self.parse_expr()?));
+                    let rhs =
+                        Expr::Binary(BinOp::Add, Box::new(lhs_expr), Box::new(self.parse_expr()?));
                     return Ok(Stmt::AssignVar { name, swizzle, rhs });
                 }
                 Tok::MinusEq => {
                     self.bump();
-                    let rhs = Expr::Binary(BinOp::Sub, Box::new(lhs_expr), Box::new(self.parse_expr()?));
+                    let rhs =
+                        Expr::Binary(BinOp::Sub, Box::new(lhs_expr), Box::new(self.parse_expr()?));
                     return Ok(Stmt::AssignVar { name, swizzle, rhs });
                 }
                 Tok::StarEq => {
                     self.bump();
-                    let rhs = Expr::Binary(BinOp::Mul, Box::new(lhs_expr), Box::new(self.parse_expr()?));
+                    let rhs =
+                        Expr::Binary(BinOp::Mul, Box::new(lhs_expr), Box::new(self.parse_expr()?));
                     return Ok(Stmt::AssignVar { name, swizzle, rhs });
                 }
                 Tok::SlashEq => {
                     self.bump();
-                    let rhs = Expr::Binary(BinOp::Div, Box::new(lhs_expr), Box::new(self.parse_expr()?));
+                    let rhs =
+                        Expr::Binary(BinOp::Div, Box::new(lhs_expr), Box::new(self.parse_expr()?));
                     return Ok(Stmt::AssignVar { name, swizzle, rhs });
                 }
                 _ => {
@@ -956,7 +970,8 @@ impl EGraph {
     fn rebuild(&mut self) {
         while !self.pending.is_empty() {
             self.pending.clear();
-            let old_memo: Vec<(ENode, EId)> = self.memo.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            let old_memo: Vec<(ENode, EId)> =
+                self.memo.iter().map(|(k, v)| (k.clone(), *v)).collect();
             self.memo.clear();
             for (node, id) in old_memo {
                 let canon = node.map_children(|c| self.find_mut(c));
@@ -1398,7 +1413,11 @@ impl CompiledWrangle {
     }
 
     /// Backend 1: Fast chunked CPU evaluator over `PAGE_SIZE = 1024` [`AttrPage`] slices.
-    pub fn execute(&self, geo: &mut GeoDetail, ctx: &WrangleEvalContext) -> Result<(), WrangleError> {
+    pub fn execute(
+        &self,
+        geo: &mut GeoDetail,
+        ctx: &WrangleEvalContext,
+    ) -> Result<(), WrangleError> {
         let len = geo.domain_len(self.domain);
         if len == 0 || self.ir.stores.is_empty() {
             return Ok(());
@@ -1407,7 +1426,9 @@ impl CompiledWrangle {
         // Ensure target attribute columns exist before chunk evaluation
         let mut attr_types: BTreeMap<String, AttrType> = BTreeMap::new();
         for store in &self.ir.stores {
-            let entry = attr_types.entry(store.attr_name.clone()).or_insert(store.attr_type);
+            let entry = attr_types
+                .entry(store.attr_name.clone())
+                .or_insert(store.attr_type);
             if store.lane >= 3 {
                 *entry = AttrType::Vec4;
             } else if store.lane >= 2 && *entry == AttrType::F32 {
@@ -1455,7 +1476,15 @@ impl CompiledWrangle {
                         _ => chunk_regs[r_idx][..count].fill(0.0),
                     },
                     IrInstr::LoadAttr { name, lane } => {
-                        load_attr_chunk(&snapshot, self.domain, name, *lane, start, count, &mut chunk_regs[r_idx]);
+                        load_attr_chunk(
+                            &snapshot,
+                            self.domain,
+                            name,
+                            *lane,
+                            start,
+                            count,
+                            &mut chunk_regs[r_idx],
+                        );
                     }
                     IrInstr::Add(a, b) => {
                         let (a, b) = (*a, *b);
@@ -1840,8 +1869,12 @@ impl CompiledWrangle {
                         primal[*f]
                     }
                 }
-                IrInstr::Noise3(x, y, z) => eval_noise3(Vec3::new(primal[*x], primal[*y], primal[*z])),
-                IrInstr::Fbm3(x, y, z) => eval_fbm3(Vec3::new(primal[*x], primal[*y], primal[*z]), 4),
+                IrInstr::Noise3(x, y, z) => {
+                    eval_noise3(Vec3::new(primal[*x], primal[*y], primal[*z]))
+                }
+                IrInstr::Fbm3(x, y, z) => {
+                    eval_fbm3(Vec3::new(primal[*x], primal[*y], primal[*z]), 4)
+                }
                 IrInstr::Curl3(x, y, z, lane) => {
                     crate::sparse_sdf::curl_noise_3d(Vec3::new(primal[*x], primal[*y], primal[*z]))
                         [*lane as usize]
@@ -1849,10 +1882,11 @@ impl CompiledWrangle {
                 IrInstr::XyzDist(x, y, z) => {
                     eval_xyzdist(geo, Vec3::new(primal[*x], primal[*y], primal[*z]))
                 }
-                IrInstr::NearPoints(x, y, z, r) => {
-                    eval_nearpoints_count(geo, Vec3::new(primal[*x], primal[*y], primal[*z]), primal[*r])
-                        as f32
-                }
+                IrInstr::NearPoints(x, y, z, r) => eval_nearpoints_count(
+                    geo,
+                    Vec3::new(primal[*x], primal[*y], primal[*z]),
+                    primal[*r],
+                ) as f32,
             };
         }
 
@@ -1861,9 +1895,7 @@ impl CompiledWrangle {
             .stores
             .iter()
             .rfind(|st| st.attr_name == target_attr && st.lane == target_lane)
-            .ok_or_else(|| {
-                WrangleError::UnknownSymbol(format!("{target_attr}[{target_lane}]"))
-            })?;
+            .ok_or_else(|| WrangleError::UnknownSymbol(format!("{target_attr}[{target_lane}]")))?;
 
         let out_val = primal[target_store.ssa_idx];
         let mut adj = vec![0.0f32; n];
@@ -2134,13 +2166,8 @@ impl Lowerer {
                             lanes[li] = rval.lanes.get(si).copied().unwrap_or(rval.lanes[0]);
                         }
                     }
-                    self.vars.insert(
-                        name.clone(),
-                        LowerVal {
-                            ty: cur.ty,
-                            lanes,
-                        },
-                    );
+                    self.vars
+                        .insert(name.clone(), LowerVal { ty: cur.ty, lanes });
                 } else {
                     self.vars.insert(name.clone(), rval);
                 }
@@ -2375,7 +2402,10 @@ impl Lowerer {
                     });
                 }
                 if eval_args.len() != 3 {
-                    return Err(WrangleError::Arity(name.into(), "expected 1 or 3 args".into()));
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected 1 or 3 args".into(),
+                    ));
                 }
                 Ok(LowerVal {
                     ty: ValType::Vec3,
@@ -2524,7 +2554,10 @@ impl Lowerer {
                     || eval_args[0].lanes.len() < 3
                     || eval_args[1].lanes.len() < 3
                 {
-                    return Err(WrangleError::Arity(name.into(), "expected two vec3 args".into()));
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected two vec3 args".into(),
+                    ));
                 }
                 let a = &eval_args[0].lanes;
                 let b = &eval_args[1].lanes;
@@ -2576,7 +2609,10 @@ impl Lowerer {
             }
             "noise" | "fbm" => {
                 if eval_args.len() != 1 {
-                    return Err(WrangleError::Arity(name.into(), "expected 1 vec3/f32 arg".into()));
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected 1 vec3/f32 arg".into(),
+                    ));
                 }
                 let p = &eval_args[0];
                 let x = p.lanes[0];
@@ -2594,7 +2630,10 @@ impl Lowerer {
             }
             "curl" => {
                 if eval_args.len() != 1 {
-                    return Err(WrangleError::Arity(name.into(), "expected 1 vec3 arg".into()));
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected 1 vec3 arg".into(),
+                    ));
                 }
                 let p = &eval_args[0];
                 let x = p.lanes[0];
@@ -2611,7 +2650,10 @@ impl Lowerer {
             "xyzdist" => {
                 self.uses_spatial = true;
                 if eval_args.len() != 1 {
-                    return Err(WrangleError::Arity(name.into(), "expected 1 vec3 arg".into()));
+                    return Err(WrangleError::Arity(
+                        name.into(),
+                        "expected 1 vec3 arg".into(),
+                    ));
                 }
                 let p = &eval_args[0];
                 let x = p.lanes[0];
@@ -2834,13 +2876,7 @@ fn swizzle_char_to_lane(ch: char) -> Option<usize> {
 // Attribute Chunk Readers / Writers & Spatial / Noise Helpers
 // ============================================================================
 
-fn read_attr_scalar(
-    geo: &GeoDetail,
-    domain: AttrDomain,
-    name: &str,
-    lane: u8,
-    idx: usize,
-) -> f32 {
+fn read_attr_scalar(geo: &GeoDetail, domain: AttrDomain, name: &str, lane: u8, idx: usize) -> f32 {
     let Some(col) = geo.domain_attrs(domain).get(name) else {
         return if name == "pscale" { 1.0 } else { 0.0 };
     };
@@ -2848,12 +2884,26 @@ fn read_attr_scalar(
         AttrColumn::F32(c) => c.get_or_default(idx),
         AttrColumn::I32(c) => c.get_or_default(idx) as f32,
         AttrColumn::U32(c) => c.get_or_default(idx) as f32,
-        AttrColumn::Vec2(c) => c.get_or_default(idx).get(lane as usize).copied().unwrap_or(0.0),
-        AttrColumn::Vec3(c) => c.get_or_default(idx).get(lane as usize).copied().unwrap_or(0.0),
-        AttrColumn::Vec4(c) | AttrColumn::Quat(c) => {
-            c.get_or_default(idx).get(lane as usize).copied().unwrap_or(0.0)
-        }
-        AttrColumn::Mat4(c) => c.get_or_default(idx).get(lane as usize).copied().unwrap_or(0.0),
+        AttrColumn::Vec2(c) => c
+            .get_or_default(idx)
+            .get(lane as usize)
+            .copied()
+            .unwrap_or(0.0),
+        AttrColumn::Vec3(c) => c
+            .get_or_default(idx)
+            .get(lane as usize)
+            .copied()
+            .unwrap_or(0.0),
+        AttrColumn::Vec4(c) | AttrColumn::Quat(c) => c
+            .get_or_default(idx)
+            .get(lane as usize)
+            .copied()
+            .unwrap_or(0.0),
+        AttrColumn::Mat4(c) => c
+            .get_or_default(idx)
+            .get(lane as usize)
+            .copied()
+            .unwrap_or(0.0),
         AttrColumn::InternedStr(c) => c.get_or_default(idx) as f32,
     }
 }
@@ -3008,12 +3058,7 @@ fn eval_fbm3(mut p: Vec3, octaves: u32) -> f32 {
 }
 
 /// Evaluates `nearpoints` / `pcfind` returning sorted neighbor indices within `radius`.
-pub fn query_nearpoints(
-    geo: &GeoDetail,
-    pos: Vec3,
-    radius: f32,
-    max_pts: usize,
-) -> Vec<u32> {
+pub fn query_nearpoints(geo: &GeoDetail, pos: Vec3, radius: f32, max_pts: usize) -> Vec<u32> {
     let r2 = radius * radius;
     let mut hits: Vec<(f32, u32)> = Vec::new();
     for pt in 0..geo.point_count {
@@ -3046,11 +3091,7 @@ fn eval_xyzdist(geo: &GeoDetail, pos: Vec3) -> f32 {
             best = d2;
         }
     }
-    if best.is_finite() {
-        best.sqrt()
-    } else {
-        0.0
-    }
+    if best.is_finite() { best.sqrt() } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -3091,10 +3132,7 @@ mod tests {
 
         // Test chained wrangle fusion
         let fused = CompiledWrangle::compile_fused(
-            &[
-                "@P.y = @P.y + 2.0;",
-                "@P.y = @P.y * 0.5;",
-            ],
+            &["@P.y = @P.y + 2.0;", "@P.y = @P.y * 0.5;"],
             AttrDomain::Point,
         )
         .expect("fused");
@@ -3118,12 +3156,18 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
         let module = naga_wgsl::parse_str(&wgsl).unwrap_or_else(|e| {
-            panic!("Wrangle WGSL parse failed:\n{}\n--- WGSL ---\n{wgsl}", e.emit_to_string(&wgsl));
+            panic!(
+                "Wrangle WGSL parse failed:\n{}\n--- WGSL ---\n{wgsl}",
+                e.emit_to_string(&wgsl)
+            );
         });
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .unwrap_or_else(|e| {
-                panic!("Wrangle WGSL validation failed:\n{}\n--- WGSL ---\n{wgsl}", e.emit_to_string(&wgsl));
+                panic!(
+                    "Wrangle WGSL validation failed:\n{}\n--- WGSL ---\n{wgsl}",
+                    e.emit_to_string(&wgsl)
+                );
             });
     }
 

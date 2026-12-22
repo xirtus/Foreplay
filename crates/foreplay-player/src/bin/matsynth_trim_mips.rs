@@ -39,10 +39,7 @@ USAGE:
     --region <id>     Region to build mips for; repeat for several. Defaults to
                       trim_mid_medieval_blocks_05 and trim_bottom_cobblestone_01.
 ";
-const DEFAULT_REGIONS: [&str; 2] = [
-    "trim_mid_medieval_blocks_05",
-    "trim_bottom_cobblestone_01",
-];
+const DEFAULT_REGIONS: [&str; 2] = ["trim_mid_medieval_blocks_05", "trim_bottom_cobblestone_01"];
 
 #[derive(Clone, Debug)]
 struct Args {
@@ -103,7 +100,9 @@ fn parse_args() -> Result<Args, String> {
                 print!("{USAGE}");
                 std::process::exit(0);
             }
-            "--fixture" => fixture = Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?)),
+            "--fixture" => {
+                fixture = Some(PathBuf::from(args.next().ok_or("--fixture needs a path")?))
+            }
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a path")?)),
             "--region" => regions.push(args.next().ok_or("--region needs an id")?),
             "--max-mip" => {
@@ -124,7 +123,12 @@ fn parse_args() -> Result<Args, String> {
     if regions.is_empty() {
         regions = DEFAULT_REGIONS.iter().map(|s| s.to_string()).collect();
     }
-    Ok(Args { fixture, out, regions, max_mip })
+    Ok(Args {
+        fixture,
+        out,
+        regions,
+        max_mip,
+    })
 }
 
 fn downsample_scalar(
@@ -149,8 +153,12 @@ fn downsample_scalar(
                     // wrap is used only when the authored region actually tiles.
                     let mut sx = 2 * x + dx;
                     let mut sy = 2 * y + dy;
-                    if wrap_u && sx >= w { sx -= w; }
-                    if wrap_v && sy >= h { sy -= h; }
+                    if wrap_u && sx >= w {
+                        sx -= w;
+                    }
+                    if wrap_v && sy >= h {
+                        sy -= h;
+                    }
                     sum += src[(sy * w + sx) as usize];
                 }
             }
@@ -180,8 +188,12 @@ fn downsample_vec3(
                 for dx in 0..2 {
                     let mut sx = 2 * x + dx;
                     let mut sy = 2 * y + dy;
-                    if wrap_u && sx >= w { sx -= w; }
-                    if wrap_v && sy >= h { sy -= h; }
+                    if wrap_u && sx >= w {
+                        sx -= w;
+                    }
+                    if wrap_v && sy >= h {
+                        sy -= h;
+                    }
                     let p = src[(sy * w + sx) as usize];
                     sum[0] += p[0];
                     sum[1] += p[1];
@@ -230,7 +242,11 @@ fn normals_from_height(
 }
 
 fn height_range(height: &[f32]) -> (f32, f32) {
-    height.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
+    height
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        })
 }
 
 fn angular_difference_deg(a: &[[f32; 3]], b: &[[f32; 3]]) -> (f32, f32) {
@@ -251,19 +267,30 @@ fn region_gutter_px(spec: &TrimSheetSpec) -> Vec<Value> {
     let mut rows = Vec::new();
     for region in &spec.regions {
         let r = &region.pixel_rect;
-        let mut min_gap = r.x.min(r.y).min(spec.pixel_width - (r.x + r.width)).min(spec.pixel_height - (r.y + r.height));
+        let mut min_gap =
+            r.x.min(r.y)
+                .min(spec.pixel_width - (r.x + r.width))
+                .min(spec.pixel_height - (r.y + r.height));
         for other in &spec.regions {
-            if other.id == region.id { continue; }
+            if other.id == region.id {
+                continue;
+            }
             let o = &other.pixel_rect;
             let x_overlap = r.x < o.x + o.width && o.x < r.x + r.width;
             let y_overlap = r.y < o.y + o.height && o.y < r.y + r.height;
             if x_overlap {
-                if o.y >= r.y + r.height { min_gap = min_gap.min(o.y - (r.y + r.height)); }
-                else if r.y >= o.y + o.height { min_gap = min_gap.min(r.y - (o.y + o.height)); }
+                if o.y >= r.y + r.height {
+                    min_gap = min_gap.min(o.y - (r.y + r.height));
+                } else if r.y >= o.y + o.height {
+                    min_gap = min_gap.min(r.y - (o.y + o.height));
+                }
             }
             if y_overlap {
-                if o.x >= r.x + r.width { min_gap = min_gap.min(o.x - (r.x + r.width)); }
-                else if r.x >= o.x + o.width { min_gap = min_gap.min(r.x - (o.x + o.width)); }
+                if o.x >= r.x + r.width {
+                    min_gap = min_gap.min(o.x - (r.x + r.width));
+                } else if r.x >= o.x + o.width {
+                    min_gap = min_gap.min(r.x - (o.x + o.width));
+                }
             }
         }
         rows.push(json!({
@@ -285,15 +312,27 @@ fn write_level_png(level: &Level, path: &Path, which: &str) -> Result<(), Box<dy
             let rgb = match which {
                 "albedo" => {
                     let p = level.albedo_srgb[i];
-                    Rgb([(p[0] * 255.0 + 0.5) as u8, (p[1] * 255.0 + 0.5) as u8, (p[2] * 255.0 + 0.5) as u8])
+                    Rgb([
+                        (p[0] * 255.0 + 0.5) as u8,
+                        (p[1] * 255.0 + 0.5) as u8,
+                        (p[2] * 255.0 + 0.5) as u8,
+                    ])
                 }
                 "normal_from_height" => {
                     let p = level.normal_from_height[i];
-                    Rgb([((p[0] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[1] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[2] * 0.5 + 0.5) * 255.0 + 0.5) as u8])
+                    Rgb([
+                        ((p[0] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                        ((p[1] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                        ((p[2] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                    ])
                 }
                 "normal_naive" => {
                     let p = level.naive_normal[i];
-                    Rgb([((p[0] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[1] * 0.5 + 0.5) * 255.0 + 0.5) as u8, ((p[2] * 0.5 + 0.5) * 255.0 + 0.5) as u8])
+                    Rgb([
+                        ((p[0] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                        ((p[1] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                        ((p[2] * 0.5 + 0.5) * 255.0 + 0.5) as u8,
+                    ])
                 }
                 "roughness" => {
                     let c = (level.roughness[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
@@ -315,7 +354,11 @@ fn build_region(
     region_id: &str,
     max_mip: u32,
 ) -> Result<Value, Box<dyn Error>> {
-    let region = spec.regions.iter().find(|r| r.id == region_id).ok_or_else(|| format!("unknown region {region_id}"))?;
+    let region = spec
+        .regions
+        .iter()
+        .find(|r| r.id == region_id)
+        .ok_or_else(|| format!("unknown region {region_id}"))?;
     let w0 = region.pixel_rect.width;
     let h0 = region.pixel_rect.height;
     let px_per_m = w0 as f32 / region.physical_rect.width;
@@ -324,9 +367,14 @@ fn build_region(
     let roughness = image::open(fixture.join("roughness.png"))?.to_luma8();
     let ao = image::open(fixture.join("ao.png"))?.to_luma8();
     let height = image::open(fixture.join("height16.png"))?.to_luma16();
-    let manifest: Value = serde_json::from_slice(&fs::read(fixture.join("trim_sheet_manifest.json"))?)?;
-    let min_m = manifest["height"]["min_m"].as_f64().ok_or("manifest height.min_m")? as f32;
-    let max_m = manifest["height"]["max_m"].as_f64().ok_or("manifest height.max_m")? as f32;
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(fixture.join("trim_sheet_manifest.json"))?)?;
+    let min_m = manifest["height"]["min_m"]
+        .as_f64()
+        .ok_or("manifest height.min_m")? as f32;
+    let max_m = manifest["height"]["max_m"]
+        .as_f64()
+        .ok_or("manifest height.max_m")? as f32;
     let range = max_m - min_m;
     let mut albedo_linear = Vec::with_capacity((w0 * h0) as usize);
     let mut albedo_srgb = Vec::with_capacity((w0 * h0) as usize);
@@ -338,19 +386,47 @@ fn build_region(
     for y in px.y..px.y + px.height {
         for x in px.x..px.x + px.width {
             let a = albedo.get_pixel(x, y);
-            let lin = [srgb_to_linear(a[0] as f32 / 255.0), srgb_to_linear(a[1] as f32 / 255.0), srgb_to_linear(a[2] as f32 / 255.0)];
+            let lin = [
+                srgb_to_linear(a[0] as f32 / 255.0),
+                srgb_to_linear(a[1] as f32 / 255.0),
+                srgb_to_linear(a[2] as f32 / 255.0),
+            ];
             albedo_linear.push(lin);
-            albedo_srgb.push([a[0] as f32 / 255.0, a[1] as f32 / 255.0, a[2] as f32 / 255.0]);
+            albedo_srgb.push([
+                a[0] as f32 / 255.0,
+                a[1] as f32 / 255.0,
+                a[2] as f32 / 255.0,
+            ]);
             let n = normal.get_pixel(x, y);
-            naive_normal.push(normalize3([n[0] as f32 / 127.5 - 1.0, n[1] as f32 / 127.5 - 1.0, n[2] as f32 / 127.5 - 1.0]));
+            naive_normal.push(normalize3([
+                n[0] as f32 / 127.5 - 1.0,
+                n[1] as f32 / 127.5 - 1.0,
+                n[2] as f32 / 127.5 - 1.0,
+            ]));
             rough.push(roughness.get_pixel(x, y)[0] as f32 / 255.0);
             aos.push(ao.get_pixel(x, y)[0] as f32 / 255.0);
             height_m.push(min_m + (height.get_pixel(x, y)[0] as f32 / 65535.0) * range);
         }
     }
-    let normal_from_height =
-        normals_from_height(&height_m, w0, h0, 1.0 / px_per_m, region.wrap_u, region.wrap_v);
-    let mut level = Level { width: w0, height: h0, albedo_linear, albedo_srgb, normal_from_height, naive_normal, roughness: rough, ao: aos, height_m };
+    let normal_from_height = normals_from_height(
+        &height_m,
+        w0,
+        h0,
+        1.0 / px_per_m,
+        region.wrap_u,
+        region.wrap_v,
+    );
+    let mut level = Level {
+        width: w0,
+        height: h0,
+        albedo_linear,
+        albedo_srgb,
+        normal_from_height,
+        naive_normal,
+        roughness: rough,
+        ao: aos,
+        height_m,
+    };
     let dir = out.join("mips").join(region_id);
     fs::create_dir_all(&dir)?;
     let mut levels = Vec::new();
@@ -358,10 +434,26 @@ fn build_region(
         let (lo, hi) = height_range(&level.height_m);
         let (median, p95) = angular_difference_deg(&level.normal_from_height, &level.naive_normal);
         let base_name = format!("mip_{l}");
-        write_level_png(&level, &dir.join(format!("{base_name}_albedo.png")), "albedo")?;
-        write_level_png(&level, &dir.join(format!("{base_name}_normal_from_height.png")), "normal_from_height")?;
-        write_level_png(&level, &dir.join(format!("{base_name}_normal_naive.png")), "normal_naive")?;
-        write_level_png(&level, &dir.join(format!("{base_name}_roughness.png")), "roughness")?;
+        write_level_png(
+            &level,
+            &dir.join(format!("{base_name}_albedo.png")),
+            "albedo",
+        )?;
+        write_level_png(
+            &level,
+            &dir.join(format!("{base_name}_normal_from_height.png")),
+            "normal_from_height",
+        )?;
+        write_level_png(
+            &level,
+            &dir.join(format!("{base_name}_normal_naive.png")),
+            "normal_naive",
+        )?;
+        write_level_png(
+            &level,
+            &dir.join(format!("{base_name}_roughness.png")),
+            "roughness",
+        )?;
         levels.push(json!({
             "level": l,
             "width": level.width,
@@ -375,16 +467,58 @@ fn build_region(
             "normal_naive": format!("mips/{region_id}/{base_name}_normal_naive.png"),
             "roughness": format!("mips/{region_id}/{base_name}_roughness.png"),
         }));
-        if l == max_mip { break; }
-        let (new_albedo, nw, nh) = downsample_vec3(&level.albedo_linear, level.width, level.height, region.wrap_u, region.wrap_v)?;
-        let (new_rough, _, _) = downsample_scalar(&level.roughness, level.width, level.height, region.wrap_u, region.wrap_v)?;
-        let (new_ao, _, _) = downsample_scalar(&level.ao, level.width, level.height, region.wrap_u, region.wrap_v)?;
-        let (new_height, _, _) = downsample_scalar(&level.height_m, level.width, level.height, region.wrap_u, region.wrap_v)?;
-        let (new_naive, _, _) = downsample_vec3(&level.naive_normal, level.width, level.height, region.wrap_u, region.wrap_v)?;
+        if l == max_mip {
+            break;
+        }
+        let (new_albedo, nw, nh) = downsample_vec3(
+            &level.albedo_linear,
+            level.width,
+            level.height,
+            region.wrap_u,
+            region.wrap_v,
+        )?;
+        let (new_rough, _, _) = downsample_scalar(
+            &level.roughness,
+            level.width,
+            level.height,
+            region.wrap_u,
+            region.wrap_v,
+        )?;
+        let (new_ao, _, _) = downsample_scalar(
+            &level.ao,
+            level.width,
+            level.height,
+            region.wrap_u,
+            region.wrap_v,
+        )?;
+        let (new_height, _, _) = downsample_scalar(
+            &level.height_m,
+            level.width,
+            level.height,
+            region.wrap_u,
+            region.wrap_v,
+        )?;
+        let (new_naive, _, _) = downsample_vec3(
+            &level.naive_normal,
+            level.width,
+            level.height,
+            region.wrap_u,
+            region.wrap_v,
+        )?;
         let new_naive = new_naive.into_iter().map(normalize3).collect();
         let spacing_m = (1u64 << (l + 1)) as f32 / px_per_m;
-        let new_normal_from_height = normals_from_height(&new_height, nw, nh, spacing_m, region.wrap_u, region.wrap_v);
-        let new_srgb = new_albedo.iter().map(|p| [linear_to_srgb(p[0]), linear_to_srgb(p[1]), linear_to_srgb(p[2])]).collect();
+        let new_normal_from_height =
+            normals_from_height(&new_height, nw, nh, spacing_m, region.wrap_u, region.wrap_v);
+        let new_srgb = new_albedo
+            .iter()
+            .map(|p| {
+                [
+                    linear_to_srgb(p[0]),
+                    linear_to_srgb(p[1]),
+                    linear_to_srgb(p[2]),
+                ]
+            })
+            .collect();
         level = Level {
             width: nw,
             height: nh,
@@ -410,16 +544,28 @@ fn build_region(
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = parse_args().map_err(std::io::Error::other)?;
-    let spec: TrimSheetSpec = serde_json::from_slice(&fs::read(args.fixture.join("trim_sheet_spec.json"))?)?;
+    let spec: TrimSheetSpec =
+        serde_json::from_slice(&fs::read(args.fixture.join("trim_sheet_spec.json"))?)?;
     spec.validate().map_err(std::io::Error::other)?;
-    spec.validate_full_coverage().map_err(std::io::Error::other)?;
+    spec.validate_full_coverage()
+        .map_err(std::io::Error::other)?;
     fs::create_dir_all(&args.out)?;
     let mut region_records = Vec::new();
     for id in &args.regions {
-        region_records.push(build_region(&spec, &args.fixture, &args.out, id, args.max_mip)?);
+        region_records.push(build_region(
+            &spec,
+            &args.fixture,
+            &args.out,
+            id,
+            args.max_mip,
+        )?);
     }
     let gutter = region_gutter_px(&spec);
-    let any_safe = gutter.iter().any(|r| r["safe_for_atlas_sampler_through_mip6"].as_bool().unwrap_or(false));
+    let any_safe = gutter.iter().any(|r| {
+        r["safe_for_atlas_sampler_through_mip6"]
+            .as_bool()
+            .unwrap_or(false)
+    });
     let manifest = json!({
         "schema": "foreplay.matsynth_trim_mip_audit",
         "schema_version": 1,
@@ -439,7 +585,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             "Normal-from-height comparison is an angular sanity check, not an image-quality claim."
         ],
     });
-    fs::write(args.out.join("mip_audit_manifest.json"), serde_json::to_vec_pretty(&manifest)?)?;
+    fs::write(
+        args.out.join("mip_audit_manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
     let mut html = String::from(
         "<!doctype html><meta charset=\"utf-8\"><title>MatSynth trim mip audit</title>\
          <style>body{font:14px system-ui;background:#111;color:#eee;margin:24px;max-width:1500px}\
@@ -450,7 +599,11 @@ fn run() -> Result<(), Box<dyn Error>> {
          <h1>MatSynth trim — per-region height-aware mip demo</h1>\
          <p>Diagnostic only: the packed baseline has zero gutter. These per-region mip tails are the bleed-safe alternative.</p>",
     );
-    for record in manifest["per_region_demo"].as_array().cloned().unwrap_or_default() {
+    for record in manifest["per_region_demo"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
         let id = record["region_id"].as_str().unwrap_or_default();
         html.push_str(&format!("<h2>{id}</h2><div class=\"row\">"));
         for level in record["levels"].as_array().cloned().unwrap_or_default() {
@@ -467,7 +620,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         html.push_str("</div>");
     }
     fs::write(args.out.join("index.html"), html)?;
-    println!("wrote per-region mips and gutter audit to {} (diagnostic only)", args.out.display());
+    println!(
+        "wrote per-region mips and gutter audit to {} (diagnostic only)",
+        args.out.display()
+    );
     Ok(())
 }
 
@@ -514,6 +670,10 @@ mod tests {
             }
         }
         let n = normals_from_height(&height, 4, 4, 0.01, false, false);
-        assert!(n[1 * 4 + 1][0] < -0.5, "normal should lean toward -x: {:?}", n[5]);
+        assert!(
+            n[1 * 4 + 1][0] < -0.5,
+            "normal should lean toward -x: {:?}",
+            n[5]
+        );
     }
 }

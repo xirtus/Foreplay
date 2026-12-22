@@ -1494,7 +1494,10 @@ mod tests {
         );
         assert_eq!(provenance.producer_digest.len(), 64);
         assert_eq!(provenance.input_digests.len(), 2);
-        assert_eq!(provenance.input_digests[0], reference_positions_digest(&ref_pos));
+        assert_eq!(
+            provenance.input_digests[0],
+            reference_positions_digest(&ref_pos)
+        );
         assert_eq!(provenance.input_digests[1], frame_rate_digest(60.0));
         assert!(provenance.is_reported());
 
@@ -1504,9 +1507,15 @@ mod tests {
         let mut moved_positions = ref_pos.clone();
         moved_positions[0].x += 0.001;
         let moved = GarmentBakeCache::new(moved_positions, 60.0);
-        assert_ne!(moved.provenance.input_digests[0], provenance.input_digests[0]);
+        assert_ne!(
+            moved.provenance.input_digests[0],
+            provenance.input_digests[0]
+        );
         let rate = GarmentBakeCache::new(ref_pos, 120.0);
-        assert_ne!(rate.provenance.input_digests[1], provenance.input_digests[1]);
+        assert_ne!(
+            rate.provenance.input_digests[1],
+            provenance.input_digests[1]
+        );
 
         // JSON carries the provenance; older JSON without the field defaults to
         // an empty record instead of failing to deserialize.

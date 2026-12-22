@@ -75,7 +75,11 @@ impl TrackTrail {
         let heading = displacement / distance;
         let right = Vec2::new(heading.y, -heading.x);
         while self.remaining_m <= distance {
-            let gait_offset = if self.left { -GAIT_HALF_WIDTH_M } else { GAIT_HALF_WIDTH_M };
+            let gait_offset = if self.left {
+                -GAIT_HALF_WIDTH_M
+            } else {
+                GAIT_HALF_WIDTH_M
+            };
             on_foot(FootPlacement {
                 center: previous + heading * self.remaining_m + right * gait_offset,
                 heading,
@@ -111,9 +115,12 @@ mod tests {
         trail.step(Vec2::ZERO, 1, 0.7, |event| events.push(event));
         assert!(events.is_empty());
         for tick in 2..38 {
-            trail.step(Vec2::new(0.0, (tick - 1) as f32 * 0.045), tick, 0.7, |event| {
-                events.push(event)
-            });
+            trail.step(
+                Vec2::new(0.0, (tick - 1) as f32 * 0.045),
+                tick,
+                0.7,
+                |event| events.push(event),
+            );
         }
         assert_eq!(events.len(), 3);
         assert!(events.len() == trail.emitted() as usize);
@@ -123,7 +130,11 @@ mod tests {
                 && pair[0].center.x.abs() > 0.05
         }));
         assert!(events.iter().all(|foot| (foot.wetness - 0.7).abs() < 1e-6));
-        assert!(events.iter().all(|foot| (foot.heading.length() - 1.0).abs() < 1e-4));
+        assert!(
+            events
+                .iter()
+                .all(|foot| (foot.heading.length() - 1.0).abs() < 1e-4)
+        );
 
         // A teleport breaks the cadence and does not emit a bridge.
         let count = events.len();
@@ -140,7 +151,9 @@ mod tests {
         let mut events = Vec::new();
         trail.step(Vec2::new(0.0, 0.0), 0, 2.0, |event| events.push(event));
         for tick in 1..=120 {
-            trail.step(Vec2::new(tick as f32 * 0.04, 0.0), tick, -1.0, |event| events.push(event));
+            trail.step(Vec2::new(tick as f32 * 0.04, 0.0), tick, -1.0, |event| {
+                events.push(event)
+            });
         }
         assert!(events.len() >= 7);
         for pair in events.windows(2) {

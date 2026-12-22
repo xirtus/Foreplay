@@ -115,7 +115,9 @@ impl CsgMesh {
         if edges.windows(2).any(|w| w[0] == w[1]) {
             return false;
         }
-        edges.iter().all(|&(u, v)| edges.binary_search(&(v, u)).is_ok())
+        edges
+            .iter()
+            .all(|&(u, v)| edges.binary_search(&(v, u)).is_ok())
     }
 
     /// Checks closed 2-manifold topology (watertight + every vertex neighborhood forms a single fan).
@@ -681,8 +683,7 @@ impl CsgBrush {
             let mut verts = Vec::with_capacity(p.vertices.len());
             let mut all_finite = true;
             for v in &p.vertices {
-                let vf =
-                    transform.transform_point3(Vec3::new(v.x as f32, v.y as f32, v.z as f32));
+                let vf = transform.transform_point3(Vec3::new(v.x as f32, v.y as f32, v.z as f32));
                 let dv = DVec3::new(vf.x as f64, vf.y as f64, vf.z as f64);
                 if !dv.is_finite() {
                     all_finite = false;
@@ -892,9 +893,11 @@ fn intern_welded_vertex(
     for dz in -1_i64..=1 {
         for dy in -1_i64..=1 {
             for dx in -1_i64..=1 {
-                if let Some(bucket) =
-                    spatial.get(&(cx.saturating_add(dx), cy.saturating_add(dy), cz.saturating_add(dz)))
-                {
+                if let Some(bucket) = spatial.get(&(
+                    cx.saturating_add(dx),
+                    cy.saturating_add(dy),
+                    cz.saturating_add(dz),
+                )) {
                     for &vid in bucket {
                         if weld_positions[vid as usize].distance_squared(p) <= WELD_EPS * WELD_EPS {
                             return vid;
@@ -1123,8 +1126,16 @@ fn build_polygon_prism_polys(points: &[[f32; 2]], depth: f32, mat: u32) -> Vec<C
     let mut polys = Vec::with_capacity(cap_tris.len() * 2 + pts.len());
     for [i0, i1, i2] in cap_tris {
         let pt_z = |idx: usize, z: f64| DVec3::new(pts[idx][0], pts[idx][1], z);
-        push_csg_poly(&mut polys, vec![pt_z(i0, hz), pt_z(i1, hz), pt_z(i2, hz)], mat);
-        push_csg_poly(&mut polys, vec![pt_z(i2, -hz), pt_z(i1, -hz), pt_z(i0, -hz)], mat);
+        push_csg_poly(
+            &mut polys,
+            vec![pt_z(i0, hz), pt_z(i1, hz), pt_z(i2, hz)],
+            mat,
+        );
+        push_csg_poly(
+            &mut polys,
+            vec![pt_z(i2, -hz), pt_z(i1, -hz), pt_z(i0, -hz)],
+            mat,
+        );
     }
 
     let n = pts.len();
@@ -1261,7 +1272,13 @@ mod tests {
                 ring_segments: 8,
             },
             CsgPrimitive::Polygon {
-                points: vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, 0.2], [-1.0, 1.0]],
+                points: vec![
+                    [-1.0, -1.0],
+                    [1.0, -1.0],
+                    [1.0, 1.0],
+                    [0.0, 0.2],
+                    [-1.0, 1.0],
+                ],
                 depth: 1.0,
                 mode: CsgPolygonMode::Depth,
             },
@@ -1334,7 +1351,11 @@ mod tests {
             Mat4::IDENTITY,
             CsgOperation::Union,
         );
-        assert!(res.positions.iter().all(|p| p.iter().all(|c| c.is_finite())));
+        assert!(
+            res.positions
+                .iter()
+                .all(|p| p.iter().all(|c| c.is_finite()))
+        );
         assert!(res.signed_volume().is_finite());
 
         // Stress MAX_BSP_DEPTH on 256 near-degenerate overlapping triangles
@@ -1360,6 +1381,10 @@ mod tests {
             Mat4::IDENTITY,
             CsgOperation::Subtraction,
         );
-        assert!(sub.positions.iter().all(|p| p.iter().all(|c| c.is_finite())));
+        assert!(
+            sub.positions
+                .iter()
+                .all(|p| p.iter().all(|c| c.is_finite()))
+        );
     }
 }

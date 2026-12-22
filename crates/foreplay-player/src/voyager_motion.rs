@@ -320,8 +320,7 @@ impl MontagePlayback {
 
     /// Advances playback by `dt` seconds. Ignores non-finite or non-positive steps.
     pub fn step(&mut self, dt: f32) {
-        if !dt.is_finite() || dt <= 0.0 || !self.duration_s.is_finite() || self.duration_s <= 0.0
-        {
+        if !dt.is_finite() || dt <= 0.0 || !self.duration_s.is_finite() || self.duration_s <= 0.0 {
             return;
         }
         if !self.elapsed_s.is_finite() || self.elapsed_s < 0.0 {
@@ -395,8 +394,7 @@ impl MontagePlayback {
 
     #[inline]
     fn holds_pose_at_end(&self) -> bool {
-        self.slot.holds_final_frame()
-            && (!self.blend_out_s.is_finite() || self.blend_out_s <= 1e-5)
+        self.slot.holds_final_frame() && (!self.blend_out_s.is_finite() || self.blend_out_s <= 1e-5)
     }
 }
 
@@ -917,13 +915,13 @@ pub fn viewmodel_reload_transform(arch: VoyagerWeaponArchetype, progress: f32) -
     let mag_in = stage_bell(0.40, 0.56, 0.68, p);
     let bolt_rack = stage_bell(0.68, 0.78, 0.88, p);
 
-    let shell_pulse = if matches!(arch, VoyagerWeaponArchetype::Shotgun) && (0.14..=0.68).contains(&p)
-    {
-        let u = (p - 0.14) / 0.54;
-        (u * 2.0 * PI).sin().abs() * 0.018
-    } else {
-        0.0
-    };
+    let shell_pulse =
+        if matches!(arch, VoyagerWeaponArchetype::Shotgun) && (0.14..=0.68).contains(&p) {
+            let u = (p - 0.14) / 0.54;
+            (u * 2.0 * PI).sin().abs() * 0.018
+        } else {
+            0.0
+        };
 
     let pos = profile.hold_offset * base_env
         + profile.mag_out_offset * mag_out
@@ -1129,7 +1127,10 @@ fn apply_procedural_montage_fallback(
             }
             AnimClipSlot::HitReact => {
                 let flinch = 0.34 * pulse * weight;
-                if matches_any_ci(name, &["pelvis", "spine_01", "spine_02", "spine_03", "head"]) {
+                if matches_any_ci(
+                    name,
+                    &["pelvis", "spine_01", "spine_02", "spine_03", "head"],
+                ) {
                     pose[i].rotation =
                         safe_normalize_quat(pose[i].rotation * Quat::from_rotation_x(-flinch));
                 }
@@ -1138,13 +1139,11 @@ fn apply_procedural_montage_fallback(
                 let slump = smoothstep01(progress) * weight;
                 if i == 1 || name.eq_ignore_ascii_case("pelvis") {
                     pose[i].translation.y -= 0.72 * slump;
-                    pose[i].rotation = safe_normalize_quat(
-                        pose[i].rotation * Quat::from_rotation_x(1.35 * slump),
-                    );
+                    pose[i].rotation =
+                        safe_normalize_quat(pose[i].rotation * Quat::from_rotation_x(1.35 * slump));
                 } else if matches_any_ci(name, &["spine_01", "spine_02", "head"]) {
-                    pose[i].rotation = safe_normalize_quat(
-                        pose[i].rotation * Quat::from_rotation_x(0.28 * slump),
-                    );
+                    pose[i].rotation =
+                        safe_normalize_quat(pose[i].rotation * Quat::from_rotation_x(0.28 * slump));
                 }
             }
             AnimClipSlot::MeleeAttack => {
@@ -1253,7 +1252,8 @@ mod tests {
             PathBuf::from("port_mounts/port-archives/voyager-fps"),
             PathBuf::from("../port_mounts/port-archives/voyager-fps"),
             PathBuf::from("../../port_mounts/port-archives/voyager-fps"),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/port-archives/voyager-fps"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../port_mounts/port-archives/voyager-fps"),
         ];
         candidates
             .into_iter()
@@ -1427,7 +1427,10 @@ mod tests {
         assert_eq!(m.elapsed_s, 0.0);
         m.step(0.10);
         let peak = m.weight();
-        assert!(peak > 0.70 && peak <= 1.0, "expected smooth peak, got {peak}");
+        assert!(
+            peak > 0.70 && peak <= 1.0,
+            "expected smooth peak, got {peak}"
+        );
 
         // Death with blend_out_s == 0 holds final frame at weight 1.0 indefinitely.
         m.trigger(AnimClipSlot::Death, 2.0, 0.1, 0.0);
@@ -1583,7 +1586,10 @@ mod tests {
             .position(|n| n.eq_ignore_ascii_case("hand_r"))
             .unwrap();
         assert_eq!(loco_pose[thigh_l_idx], reload_pose[thigh_l_idx]);
-        assert_ne!(loco_pose[hand_r_idx].rotation, reload_pose[hand_r_idx].rotation);
+        assert_ne!(
+            loco_pose[hand_r_idx].rotation,
+            reload_pose[hand_r_idx].rotation
+        );
 
         // Additive FireRifleHip layers cleanly onto locomotion and produces zero delta at t=0.
         let fire_dur = bank
@@ -1641,14 +1647,8 @@ mod tests {
             .clip_duration_s(AnimRigKind::Soldier, AnimClipSlot::Death)
             .expect("Soldier Death duration");
         assert!((soldier_death_dur - 2.066_667).abs() < 0.02);
-        let soldier_idle = bank.evaluate_pose_with_montage(
-            SKEL_HERO_ID,
-            &soldier_skel,
-            0.0,
-            false,
-            0.2,
-            None,
-        );
+        let soldier_idle =
+            bank.evaluate_pose_with_montage(SKEL_HERO_ID, &soldier_skel, 0.0, false, 0.2, None);
         let mut soldier_death = MontagePlayback::default();
         soldier_death.trigger_default(AnimClipSlot::Death, soldier_death_dur);
         soldier_death.step(soldier_death_dur + 1.0);
@@ -1667,14 +1667,8 @@ mod tests {
             .clip_duration_s(AnimRigKind::Spider, AnimClipSlot::MeleeAttack)
             .expect("Spider MeleeAttack duration");
         assert!((spider_melee_dur - 2.466_667).abs() < 0.02);
-        let spider_idle = bank.evaluate_pose_with_montage(
-            SKEL_SPIDER_ID,
-            &spider_skel,
-            0.0,
-            false,
-            0.1,
-            None,
-        );
+        let spider_idle =
+            bank.evaluate_pose_with_montage(SKEL_SPIDER_ID, &spider_skel, 0.0, false, 0.1, None);
         let mut spider_melee = MontagePlayback::default();
         spider_melee.trigger_default(AnimClipSlot::MeleeAttack, spider_melee_dur);
         spider_melee.step(0.6);

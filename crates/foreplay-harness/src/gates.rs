@@ -12,29 +12,42 @@
 //! 9. Polyamour Live-Link, Sub-Object Raycast, BVH Sculpt, Heat Bone Weights & Semantic Game Tags Gate
 //! 10. Hardware WGSL Compute Path-Tracer, SVGF Denoiser, Native Rust Hot-Reload, WASM FPCK & SexLife Suite Gate
 
+use crate::HarnessRpcServer;
 use crate::HarnessSession;
 use bevy_math::Vec3;
+use foreplay_atlas::{
+    GlassBoxWorkspaceState, SemanticSpatialQuery, build_default_causal_semantic_dict,
+    resolve_langsplat_spatial_query, validate_wrangle_wgsl_naga,
+};
+use foreplay_core::causal_field::{PhysTalkCommand, ResponseCardId, ResponseEnv, ResponsePalette};
+use foreplay_core::rock_forge::{RockArchetype, RockForgeConfig, RockForgeGenerator};
 use foreplay_core::{
     BbCodeRichText, ClassDb, Skeleton3D, TerrainMode, TerrainSet, TerrainTileDef, TextServer,
     TileMapTerrainAutotiler, TileSetTerrainCatalog,
 };
+use foreplay_export::causal_compiler::{
+    CapturedScan, MAX_FHDA_RECIPE_BYTES, ScanPointSample, ScanToFhdaCompiler, VompPhysGsEstimator,
+};
 use foreplay_export::{
-    extract_and_verify_wasm_fpck_section, ExportConfig, ExportTarget, FpckArchive,
-    ProjectExporter, WasmWebGpuPackager,
+    ExportConfig, ExportTarget, FpckArchive, ProjectExporter, WasmWebGpuPackager,
+    extract_and_verify_wasm_fpck_section,
 };
-use foreplay_gdext::{sample_rust_gdextension_entry, supported_proc_names, GdExtensionHost};
-use foreplay_gdscript::{builtin_catalog, GdLspAnalyzer, GdVm};
+use foreplay_gdext::{GdExtensionHost, sample_rust_gdextension_entry, supported_proc_names};
+use foreplay_gdscript::{GdLspAnalyzer, GdVm, builtin_catalog};
 use foreplay_ir::{EditorCommand, IrNode, IrScene, IrValue, NodeId, SignalConnection};
-use foreplay_physics::{
-    CharacterBody3DController, HotswapPhysicsBridge3D, RapierSpace3D,
+use foreplay_physics::{CharacterBody3DController, HotswapPhysicsBridge3D, RapierSpace3D};
+use foreplay_player::{DebugCommand, DebugEvent, DebugIpcClient, PlayerRuntime, pack_node_id};
+use foreplay_polyamour::geo_detail::{AttrDomain, SpreadsheetSlice};
+use foreplay_polyamour::sop_dag::{
+    FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue, SopCache, SopDag, SopOp,
 };
-use foreplay_player::{pack_node_id, DebugCommand, DebugEvent, DebugIpcClient, PlayerRuntime};
+use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use foreplay_polyamour::{
-    apply_sculpt_stroke, compile_polyamour_game_bundle,
-    compute_heat_bone_weights, parse_polyops_v2, pick_edge_ray, pick_face_ray,
-    pick_vertex_ray, primitive_cube, primitive_quarterpipe, replay_polyops_v2,
-    select_edge_loop, PolyLinkMessage, PolyamourLiveLinkClient, PolyamourSemanticAttributes,
-    Ray3D, RigBoneSegment, SculptBrush, SculptStroke, ShapeKeySet, SymmetryAxes,
+    PolyLinkMessage, PolyamourLiveLinkClient, PolyamourSemanticAttributes, Ray3D, RigBoneSegment,
+    SculptBrush, SculptStroke, ShapeKeySet, SymmetryAxes, apply_sculpt_stroke,
+    compile_polyamour_game_bundle, compute_heat_bone_weights, parse_polyops_v2, pick_edge_ray,
+    pick_face_ray, pick_vertex_ray, primitive_cube, primitive_quarterpipe, replay_polyops_v2,
+    select_edge_loop,
 };
 use foreplay_render::{
     CanvasItemBatcher2D, GpuComputePathTracer, GpuEmitter, GpuPathCamera, GpuPathScene,
@@ -43,25 +56,10 @@ use foreplay_render::{
     WgpuRenderDevice,
 };
 use foreplay_script::{
-    compile_rust_plugin_source_to_cdylib, AudioTrackClip, CameraKeyframe, CameraShotClip,
-    MoanProjectStemLink, RustHotReloadHost, SplicyCutsceneEdl,
+    AudioTrackClip, CameraKeyframe, CameraShotClip, MoanProjectStemLink, RustHotReloadHost,
+    SplicyCutsceneEdl, compile_rust_plugin_source_to_cdylib,
 };
 use foreplay_threejs::ThreeJsParametricPolyamourAsset;
-use crate::HarnessRpcServer;
-use foreplay_atlas::{
-    GlassBoxWorkspaceState, SemanticSpatialQuery, build_default_causal_semantic_dict,
-    resolve_langsplat_spatial_query, validate_wrangle_wgsl_naga,
-};
-use foreplay_core::causal_field::{PhysTalkCommand, ResponseCardId, ResponseEnv, ResponsePalette};
-use foreplay_core::rock_forge::{RockArchetype, RockForgeConfig, RockForgeGenerator};
-use foreplay_export::causal_compiler::{
-    CapturedScan, MAX_FHDA_RECIPE_BYTES, ScanPointSample, ScanToFhdaCompiler, VompPhysGsEstimator,
-};
-use foreplay_polyamour::geo_detail::{AttrDomain, SpreadsheetSlice};
-use foreplay_polyamour::sop_dag::{
-    FhdaAsset, FhdaParamDef, FhdaParamType, FhdaParamValue, SopCache, SopDag, SopOp,
-};
-use foreplay_polyamour::wrangle_vm::{CompiledWrangle, WrangleEvalContext};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -234,8 +232,18 @@ pub fn run_headless_agent_playtest_gate() -> GateResult {
     let atlas = session.observe_atlas();
     let invariant_ok = total_ticks == 300
         && atlas.affected_nodes.contains(&player_id)
-        && session.tree.active_scene.feel_overrides.get("ollie_pop_force") == Some(&8.5)
-        && session.tree.active_scene.feel_overrides.get("skate_acceleration") == Some(&12.0);
+        && session
+            .tree
+            .active_scene
+            .feel_overrides
+            .get("ollie_pop_force")
+            == Some(&8.5)
+        && session
+            .tree
+            .active_scene
+            .feel_overrides
+            .get("skate_acceleration")
+            == Some(&12.0);
 
     GateResult {
         gate_number: 2,
@@ -294,7 +302,8 @@ pub fn run_export_bundle_gate() -> GateResult {
                 return GateResult {
                     gate_number: 4,
                     name: "Phase 6 One-Click Export Bundle Gate".into(),
-                    description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
+                    description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                        .into(),
                     passed: false,
                     details: format!("Export failed for {target:?}: {e}"),
                     duration_ms: start.elapsed().as_millis() as u64,
@@ -308,7 +317,8 @@ pub fn run_export_bundle_gate() -> GateResult {
                 return GateResult {
                     gate_number: 4,
                     name: "Phase 6 One-Click Export Bundle Gate".into(),
-                    description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
+                    description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                        .into(),
                     passed: false,
                     details: format!("Unpack failed for {target:?}: {e}"),
                     duration_ms: start.elapsed().as_millis() as u64,
@@ -320,7 +330,8 @@ pub fn run_export_bundle_gate() -> GateResult {
             return GateResult {
                 gate_number: 4,
                 name: "Phase 6 One-Click Export Bundle Gate".into(),
-                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
+                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                    .into(),
                 passed: false,
                 details: format!("Unpacked archive missing 'scenes/park.fscn' for {target:?}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -344,7 +355,8 @@ pub fn run_export_bundle_gate() -> GateResult {
                     return GateResult {
                         gate_number: 4,
                         name: "Phase 6 One-Click Export Bundle Gate".into(),
-                        description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
+                        description:
+                            "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
                         passed: false,
                         details: format!("ThreeJsWebProject missing required bundle file: {req}"),
                         duration_ms: start.elapsed().as_millis() as u64,
@@ -362,7 +374,8 @@ pub fn run_export_bundle_gate() -> GateResult {
             return GateResult {
                 gate_number: 4,
                 name: "Phase 6 One-Click Export Bundle Gate".into(),
-                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
+                description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON"
+                    .into(),
                 passed: false,
                 details: format!("Bidirectional Three.js JSON import error: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -376,7 +389,9 @@ pub fn run_export_bundle_gate() -> GateResult {
         name: "Phase 6 One-Click Export Bundle Gate".into(),
         description: "All 6 targets + ThreeJsWebProject + bidirectional Three.js JSON".into(),
         passed: pass,
-        details: "Linux, Windows, macOS .app, WebGPU, SexOS, 3JSE Three.js & bidirectional JSON verified".into(),
+        details:
+            "Linux, Windows, macOS .app, WebGPU, SexOS, 3JSE Three.js & bidirectional JSON verified"
+                .into(),
         duration_ms: start.elapsed().as_millis() as u64,
     }
 }
@@ -414,13 +429,15 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         cast_shadows: true,
     };
 
-    let frame_3d = match device.render_scene_offscreen_rgba(128, 128, &cam, &[cube], &[light], &[]) {
+    let frame_3d = match device.render_scene_offscreen_rgba(128, 128, &cam, &[cube], &[light], &[])
+    {
         Ok(f) => f,
         Err(e) => {
             return GateResult {
                 gate_number: 5,
                 name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                    .into(),
                 passed: false,
                 details: format!("render_scene_offscreen_rgba failed: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -432,7 +449,8 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         return GateResult {
             gate_number: 5,
             name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                .into(),
             passed: false,
             details: format!(
                 "Invalid 3D frame dimensions: {}x{} (bytes: {})",
@@ -464,13 +482,19 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         shadow_smoothness: 0.0,
     });
 
-    let frame_2d = match device.render_canvas2d_offscreen_rgba(128, 128, &batcher, Some(&lightfield)) {
+    let frame_2d = match device.render_canvas2d_offscreen_rgba(
+        128,
+        128,
+        &batcher,
+        Some(&lightfield),
+    ) {
         Ok(f) => f,
         Err(e) => {
             return GateResult {
                 gate_number: 5,
                 name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                    .into(),
                 passed: false,
                 details: format!("render_canvas2d_offscreen_rgba failed: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -482,7 +506,8 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         return GateResult {
             gate_number: 5,
             name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                .into(),
             passed: false,
             details: format!(
                 "Invalid 2D frame dimensions: {}x{} (bytes: {})",
@@ -507,7 +532,8 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
             return GateResult {
                 gate_number: 5,
                 name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                    .into(),
                 passed: false,
                 details: format!("create_checkerboard_png error: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -515,13 +541,18 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         }
     };
 
-    let decoded = match TextureAssetLoader::load_from_memory(&png_bytes, true, foreplay_render::MipFilter::Box) {
+    let decoded = match TextureAssetLoader::load_from_memory(
+        &png_bytes,
+        true,
+        foreplay_render::MipFilter::Box,
+    ) {
         Ok(d) => d,
         Err(e) => {
             return GateResult {
                 gate_number: 5,
                 name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+                description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                    .into(),
                 passed: false,
                 details: format!("load_from_memory error: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -533,9 +564,13 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
         return GateResult {
             gate_number: 5,
             name: "Gate 5: Hardware wgpu 30.0.2 & 2D SDF Lightfield Gate".into(),
-            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline".into(),
+            description: "Clustered PBR Forward+, 2D SDF lightfield & mipmap texture pipeline"
+                .into(),
             passed: false,
-            details: format!("Expected 7 mip levels for 64x64, got {}", decoded.mip_level_count()),
+            details: format!(
+                "Expected 7 mip levels for 64x64, got {}",
+                decoded.mip_level_count()
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -544,7 +579,11 @@ pub fn run_hardware_wgpu_and_2d_sdf_gate() -> GateResult {
     let details = format!(
         "wgpu device: '{}' [{}] | 3D & 2D offscreen OK | 7-level mipmap pyramid verified",
         adapter_summary,
-        if is_hw { "Hardware GPU" } else { "Software Bridge" }
+        if is_hw {
+            "Hardware GPU"
+        } else {
+            "Software Bridge"
+        }
     );
 
     GateResult {
@@ -568,14 +607,19 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
             details: "build_sample_rigged_character_glb produced empty bytes".into(),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
 
-    let imported_bundle = match foreplay_porthost::import_glb_bytes_to_ir(&glb_bytes, Some("RiggedHero")) {
+    let imported_bundle = match foreplay_porthost::import_glb_bytes_to_ir(
+        &glb_bytes,
+        Some("RiggedHero"),
+    ) {
         Ok(bundle) => bundle,
         Err(e) => {
             return GateResult {
@@ -593,7 +637,9 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
             details: "Imported GLB scene has 0 nodes".into(),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -611,7 +657,9 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
             details: format!("Expected 2 bone skin matrices, got {}", skin_mats.len()),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -633,9 +681,14 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
-            details: format!("Character controller did not integrate gravity downward: y={}", controller.position.y),
+            details: format!(
+                "Character controller did not integrate gravity downward: y={}",
+                controller.position.y
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -652,9 +705,14 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
-            details: format!("Invalid TextServer rasterization buffer size: {}", text_pixels.len()),
+            details: format!(
+                "Invalid TextServer rasterization buffer size: {}",
+                text_pixels.len()
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -672,7 +730,9 @@ pub fn run_rapier_glb_animtree_text_gate() -> GateResult {
         return GateResult {
             gate_number: 6,
             name: "Gate 6: Rapier3D, Rigged GLB, Skeleton3D, TextServer & Autotiler Gate".into(),
-            description: "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler".into(),
+            description:
+                "Rapier move_and_slide, GLB skeletal import, AnimTree, TextServer BBCode, Autotiler"
+                    .into(),
             passed: false,
             details: format!("Autotiler placed only {placed} tiles, expected >= 4"),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -717,7 +777,9 @@ func _ready():
             return GateResult {
                 gate_number: 7,
                 name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-                description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+                description:
+                    "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                        .into(),
                 passed: false,
                 details: format!("GdVm from_source parse error: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -739,7 +801,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: format!("GdVm ready execution error: {e}"),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -753,7 +817,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: format!(
                 "Expected result == 200, got vm={:?}, node={:?}",
@@ -770,9 +836,14 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
-            details: format!("Builtins catalog had only {} items, expected >= 400", cat.len()),
+            details: format!(
+                "Builtins catalog had only {} items, expected >= 400",
+                cat.len()
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -784,7 +855,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: "LSP complete_at returned 0 completion suggestions".into(),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -796,7 +869,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: "LSP hover_at returned None for built-in sin".into(),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -809,9 +884,14 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
-            details: format!("supported_proc_names had only {}, expected >= 60", procs.len()),
+            details: format!(
+                "supported_proc_names had only {}, expected >= 60",
+                procs.len()
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -821,9 +901,14 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
-            details: format!("ClassDb had only {} classes, expected >= 400", class_db.class_count()),
+            details: format!(
+                "ClassDb had only {} classes, expected >= 400",
+                class_db.class_count()
+            ),
             duration_ms: start.elapsed().as_millis() as u64,
         };
     }
@@ -833,7 +918,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: format!("GdExtensionHost load_plugin failed: {e}"),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -847,7 +934,9 @@ func _ready():
             return GateResult {
                 gate_number: 7,
                 name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-                description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+                description:
+                    "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                        .into(),
                 passed: false,
                 details: format!("Failed to instantiate SkatePhysicsExtensionNode: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -855,13 +944,20 @@ func _ready():
         }
     };
 
-    let kickflip_val = match host.invoke_extension_method("SkatePhysicsExtensionNode", handle, "apply_kickflip", &[IrValue::F64(20.0)]) {
+    let kickflip_val = match host.invoke_extension_method(
+        "SkatePhysicsExtensionNode",
+        handle,
+        "apply_kickflip",
+        &[IrValue::F64(20.0)],
+    ) {
         Ok(v) => v,
         Err(e) => {
             return GateResult {
                 gate_number: 7,
                 name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-                description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+                description:
+                    "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                        .into(),
                 passed: false,
                 details: format!("apply_kickflip invocation failed: {e}"),
                 duration_ms: start.elapsed().as_millis() as u64,
@@ -873,7 +969,9 @@ func _ready():
         return GateResult {
             gate_number: 7,
             name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-            description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+            description:
+                "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB"
+                    .into(),
             passed: false,
             details: format!("Expected kickflip return 130.0, got {kickflip_val:?}"),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -889,7 +987,8 @@ func _ready():
     GateResult {
         gate_number: 7,
         name: "Gate 7: GDScript 2.0, LSP Analyzer & GDExtension Host Gate".into(),
-        description: "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
+        description:
+            "GDScript 2.0 match/coroutines, 400+ builtins, LSP analyzer & 471-class ClassDB".into(),
         passed: true,
         details,
         duration_ms: start.elapsed().as_millis() as u64,
@@ -925,7 +1024,10 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
                 .into(),
         ),
     );
-    node.properties.insert("script_path".into(), IrValue::String("res://scripts/player.gd".into()));
+    node.properties.insert(
+        "script_path".into(),
+        IrValue::String("res://scripts/player.gd".into()),
+    );
     scene.nodes.insert(node_id, node);
 
     // 2. Start PlayerRuntime and bind debug server
@@ -963,7 +1065,9 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
         return GateResult {
             gate_number: 8,
             name: "Gate 8: Standalone Player & Loopback TCP Debug IPC Gate".into(),
-            description: "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle".into(),
+            description:
+                "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle"
+                    .into(),
             passed: false,
             details: format!("send Ping failed: {e}"),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -1012,15 +1116,10 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
     let _ = client.read_event();
 
     // 3. Standalone self-contained export bundle verification
-    let mut export_cfg = ExportConfig::new(
-        "Gate8Project",
-        "com.foreplay.gate8",
-        "res://main.fscn",
-    );
-    export_cfg.files.insert(
-        "main.fscn".into(),
-        scene.to_fscn_string().into_bytes(),
-    );
+    let mut export_cfg = ExportConfig::new("Gate8Project", "com.foreplay.gate8", "res://main.fscn");
+    export_cfg
+        .files
+        .insert("main.fscn".into(), scene.to_fscn_string().into_bytes());
     let out = match ProjectExporter::export_project(&export_cfg, ExportTarget::LinuxSteamDeckX64) {
         Ok(o) => o,
         Err(e) => {
@@ -1053,7 +1152,9 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
         return GateResult {
             gate_number: 8,
             name: "Gate 8: Standalone Player & Loopback TCP Debug IPC Gate".into(),
-            description: "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle".into(),
+            description:
+                "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle"
+                    .into(),
             passed: false,
             details: "Unpacked archive missing required files".into(),
             duration_ms: start.elapsed().as_millis() as u64,
@@ -1063,7 +1164,9 @@ pub fn run_standalone_player_and_pie_ipc_gate() -> GateResult {
     GateResult {
         gate_number: 8,
         name: "Gate 8: Standalone Player & Loopback TCP Debug IPC Gate".into(),
-        description: "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle".into(),
+        description:
+            "Loopback TCP IPC, Ping/Pong, Breakpoints, FeelKnobs, StepFrame & Standalone bundle"
+                .into(),
         passed: true,
         details: format!(
             "TCP DebugIpc connected on {addr} | Ping/Pong, Breakpoints, FeelKnobs & StepFrame OK | Fpck archive verified"
@@ -1171,8 +1274,18 @@ pub fn run_polyamour_livelink_subobject_sculpt_and_tags_gate() -> GateResult {
     apply_sculpt_stroke(&mut qpipe, &sculpt_stroke);
 
     let bones = vec![
-        RigBoneSegment::new("CopingJoint", Vec3::new(-2.0, 2.0, 0.0), Vec3::new(2.0, 2.0, 0.0), 1.0),
-        RigBoneSegment::new("BaseJoint", Vec3::new(-2.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0), 1.0),
+        RigBoneSegment::new(
+            "CopingJoint",
+            Vec3::new(-2.0, 2.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            1.0,
+        ),
+        RigBoneSegment::new(
+            "BaseJoint",
+            Vec3::new(-2.0, 0.0, 2.0),
+            Vec3::new(2.0, 0.0, 2.0),
+            1.0,
+        ),
     ];
     let skin_weights = compute_heat_bone_weights(&qpipe, &bones);
     if skin_weights.len() != qpipe.positions.len() {
@@ -1239,11 +1352,17 @@ pub fn run_polyamour_livelink_subobject_sculpt_and_tags_gate() -> GateResult {
 
     // ThreeJsParametricPolyamourAsset verification
     let mut ramp_props = BTreeMap::new();
-    ramp_props.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+    ramp_props.insert(
+        "polyamour_primitive".into(),
+        IrValue::String("Quarterpipe".into()),
+    );
     ramp_props.insert("radius".into(), IrValue::F64(2.0));
     ramp_props.insert("width".into(), IrValue::F64(4.0));
     ramp_props.insert("segments".into(), IrValue::I64(4));
-    ramp_props.insert("grind_edges".into(), IrValue::String("[[0, 1], [1, 2]]".into()));
+    ramp_props.insert(
+        "grind_edges".into(),
+        IrValue::String("[[0, 1], [1, 2]]".into()),
+    );
     let ramp_node = IrNode {
         id: NodeId::new(10, 1).unwrap(),
         name: "TestQuarterpipe".into(),
@@ -1306,7 +1425,10 @@ pub fn run_polyamour_livelink_subobject_sculpt_and_tags_gate() -> GateResult {
         }
     };
 
-    let mut client = match PolyamourLiveLinkClient::connect_timeout(addr, std::time::Duration::from_secs(2)) {
+    let mut client = match PolyamourLiveLinkClient::connect_timeout(
+        addr,
+        std::time::Duration::from_secs(2),
+    ) {
         Ok(c) => c,
         Err(e) => {
             return GateResult {
@@ -1360,7 +1482,10 @@ pub fn run_polyamour_livelink_subobject_sculpt_and_tags_gate() -> GateResult {
     // Mid-gameplay tick stepping with hot-updated collider and zero momentum loss
     runtime.step_frame(1.0 / 60.0);
 
-    let has_collider = runtime.physics_space.node_to_collider.contains_key(&ground_id);
+    let has_collider = runtime
+        .physics_space
+        .node_to_collider
+        .contains_key(&ground_id);
     let has_live_mesh = runtime.live_polyamour_meshes().contains_key(&ground_id);
     if !has_collider || !has_live_mesh {
         return GateResult {
@@ -1429,7 +1554,12 @@ pub fn run_gpu_pathtracer_rust_hotreload_wasm_and_sexlife_gate() -> GateResult {
 
     // GpuRadianceCascadesSolver dispatch
     let mut rc = GpuRadianceCascadesSolver::new();
-    let emitters = vec![GpuEmitter::new(Vec3::new(0.0, 2.0, 0.0), 1.0, [1.0, 0.9, 0.8], 8.0)];
+    let emitters = vec![GpuEmitter::new(
+        Vec3::new(0.0, 2.0, 0.0),
+        1.0,
+        [1.0, 0.9, 0.8],
+        8.0,
+    )];
     let rc_out = match rc.solve_radiance_cascades(
         &device,
         &emitters,
@@ -1469,7 +1599,10 @@ pub fn run_gpu_pathtracer_rust_hotreload_wasm_and_sexlife_gate() -> GateResult {
         "foreplay_hotreload_gate10_{}_{}_{}",
         std::process::id(),
         run_id,
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
     ));
     let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -1509,7 +1642,8 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
 }
 "#;
 
-    let dylib_v1 = match compile_rust_plugin_source_to_cdylib(src_v1, &temp_dir, "gate10_skater_v1") {
+    let dylib_v1 = match compile_rust_plugin_source_to_cdylib(src_v1, &temp_dir, "gate10_skater_v1")
+    {
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1601,7 +1735,8 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
 }
 "#;
 
-    let dylib_v2 = match compile_rust_plugin_source_to_cdylib(src_v2, &temp_dir, "gate10_skater_v2") {
+    let dylib_v2 = match compile_rust_plugin_source_to_cdylib(src_v2, &temp_dir, "gate10_skater_v2")
+    {
         Ok(p) => p,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1648,8 +1783,14 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
 
     // 3. WasmWebGpuPackager & extract_and_verify_wasm_fpck_section custom section verification
     let mut archive_files = BTreeMap::new();
-    archive_files.insert("project.foreplay".into(), b"title=Gate10WasmGame\n".to_vec());
-    archive_files.insert("main.fscn".into(), b"[scene name=\"Main\"]\n[node name=\"Player\" type=\"CharacterBody3D\"]\n".to_vec());
+    archive_files.insert(
+        "project.foreplay".into(),
+        b"title=Gate10WasmGame\n".to_vec(),
+    );
+    archive_files.insert(
+        "main.fscn".into(),
+        b"[scene name=\"Main\"]\n[node name=\"Player\" type=\"CharacterBody3D\"]\n".to_vec(),
+    );
     let fpck_archive_bytes = match FpckArchive::pack_bytes(&archive_files) {
         Ok(b) => b,
         Err(e) => {
@@ -1678,7 +1819,9 @@ pub unsafe extern "C" fn foreplay_rust_plugin_entry() -> ForeplayRustPluginVTabl
             };
         }
     };
-    if !extracted_files.contains_key("project.foreplay") || !extracted_files.contains_key("main.fscn") {
+    if !extracted_files.contains_key("project.foreplay")
+        || !extracted_files.contains_key("main.fscn")
+    {
         return GateResult {
             gate_number: 10,
             name: "Gate 10: Hardware WGSL Compute Path-Tracer, SVGF Denoiser, Native Rust Hot-Reload, WASM FPCK & SexLife Suite Gate".into(),
@@ -1839,7 +1982,9 @@ pub fn verify_fhda_roundtrip_cook_gate() -> Result<String, String> {
         target_field: "radius_m".into(),
     });
 
-    let encoded = asset.to_json().map_err(|e| format!("to_json failed: {e}"))?;
+    let encoded = asset
+        .to_json()
+        .map_err(|e| format!("to_json failed: {e}"))?;
     if encoded.len() >= MAX_FHDA_RECIPE_BYTES {
         return Err(format!(
             "authored .fhda JSON {} B exceeded {} B",
@@ -1997,7 +2142,8 @@ pub fn verify_phystalk_langsplat_gate() -> Result<String, String> {
         max_distance_m: 15.0,
         top_k: 2,
     };
-    let targets = resolve_langsplat_spatial_query(&ws.lang_dict, None, &query, &ws.semantic_clusters);
+    let targets =
+        resolve_langsplat_spatial_query(&ws.lang_dict, None, &query, &ws.semantic_clusters);
     if targets.is_empty() || targets[0].card_id != ResponseCardId::DryPineNeedles {
         return Err("LangSplat V2 failed to resolve DryPineNeedles downwind target".into());
     }
@@ -2046,8 +2192,11 @@ pub fn verify_phystalk_langsplat_gate() -> Result<String, String> {
     for cmd in &cmds {
         ws.world_field.apply_command(cmd);
     }
-    ws.world_field
-        .step(0.1, &ResponsePalette::curated_default(), &ResponseEnv::default());
+    ws.world_field.step(
+        0.1,
+        &ResponsePalette::curated_default(),
+        &ResponseEnv::default(),
+    );
     let after_digest = ws.world_field.digest_fnv1a();
     if after_digest == before_digest || ws.world_field.populated_cell_count() == 0 {
         return Err("PhysTalkCommands did not mutate WorldField state".into());

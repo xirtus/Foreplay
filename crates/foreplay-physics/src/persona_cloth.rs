@@ -60,8 +60,12 @@ impl PersonaClothRig {
     /// Advances the garment simulation by a fixed timestep `dt` split into `substeps`
     /// XPBD iterations, resolving collisions against [`Self::capsules`].
     pub fn step_fixed(&mut self, dt: f32, substeps: u32, gravity: Vec3) {
-        let capsule_tuples: Vec<(Vec3, Vec3, f32)> =
-            self.capsules.iter().copied().map(PersonaBodyCapsule::as_tuple).collect();
+        let capsule_tuples: Vec<(Vec3, Vec3, f32)> = self
+            .capsules
+            .iter()
+            .copied()
+            .map(PersonaBodyCapsule::as_tuple)
+            .collect();
         self.solver
             .step_xpbd(dt, substeps, &capsule_tuples, gravity);
     }

@@ -53,7 +53,9 @@ fn parse_args() -> Result<Args, String> {
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
-            "--groomed" => groomed = Some(PathBuf::from(next_value(&args, &mut index, "--groomed")?)),
+            "--groomed" => {
+                groomed = Some(PathBuf::from(next_value(&args, &mut index, "--groomed")?))
+            }
             "--baseline" => {
                 baseline = Some(PathBuf::from(next_value(&args, &mut index, "--baseline")?))
             }
@@ -138,7 +140,10 @@ struct LogStats {
 fn parse_log(path: &Path) -> Result<LogStats, String> {
     let log = fs::read_to_string(path).map_err(|error| error.to_string())?;
     let mut stats = LogStats::default();
-    if let Some(line) = log.lines().find(|line| line.starts_with("Authored groom · ")) {
+    if let Some(line) = log
+        .lines()
+        .find(|line| line.starts_with("Authored groom · "))
+    {
         let tokens: Vec<&str> = line.split_whitespace().collect();
         // Authored groom · N rendered curves · M packed · K pinned roots
         stats.rendered_curves = tokens.get(3).and_then(|t| t.parse().ok());
@@ -236,11 +241,8 @@ fn run() -> Result<(), String> {
             if !(mask[l] && mask[r] && mask[u] && mask[d]) {
                 continue;
             }
-            let laplacian = 4.0 * luma_grid[i]
-                - luma_grid[l]
-                - luma_grid[r]
-                - luma_grid[u]
-                - luma_grid[d];
+            let laplacian =
+                4.0 * luma_grid[i] - luma_grid[l] - luma_grid[r] - luma_grid[u] - luma_grid[d];
             hf_sum += laplacian * laplacian;
             hf_count += 1;
         }
@@ -295,12 +297,10 @@ fn run() -> Result<(), String> {
     ));
     json.push_str(&format!("  \"hf_luma_samples\": {hf_count},\n"));
     json.push_str(&format!("  \"hf_luma_energy\": {hf_luma_energy:.9},\n"));
-    let option_u64 = |value: Option<u64>| {
-        value.map_or_else(|| "null".to_string(), |v| v.to_string())
-    };
-    let option_f64 = |value: Option<f64>| {
-        value.map_or_else(|| "null".to_string(), |v| format!("{v:.3}"))
-    };
+    let option_u64 =
+        |value: Option<u64>| value.map_or_else(|| "null".to_string(), |v| v.to_string());
+    let option_f64 =
+        |value: Option<f64>| value.map_or_else(|| "null".to_string(), |v| format!("{v:.3}"));
     json.push_str(&format!(
         "  \"rendered_curves\": {},\n  \"packed_curves\": {},\n  \"pinned_roots\": {},\n",
         option_u64(stats.rendered_curves),

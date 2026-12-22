@@ -396,8 +396,12 @@ impl VcycleClusterHierarchy {
         super_target_size: usize,
     ) -> Self {
         let (csr_row_ptr, csr_neighbors) = build_csr_from_edges(num_verts, edges, true);
-        let (cluster_id, num_clusters, cluster_inv_size) =
-            coarsen_bfs(num_verts, &csr_row_ptr, &csr_neighbors, cluster_target_size.max(2));
+        let (cluster_id, num_clusters, cluster_inv_size) = coarsen_bfs(
+            num_verts,
+            &csr_row_ptr,
+            &csr_neighbors,
+            cluster_target_size.max(2),
+        );
 
         let mut coarse_edges = Vec::new();
         for &[a, b] in edges {
@@ -429,8 +433,7 @@ impl VcycleClusterHierarchy {
                 }
             }
         }
-        let (super_row_ptr, super_neighbors) =
-            build_csr_from_edges(num_supers, &super_edges, true);
+        let (super_row_ptr, super_neighbors) = build_csr_from_edges(num_supers, &super_edges, true);
 
         Self {
             num_verts,
@@ -944,14 +947,7 @@ impl PlanarDatSolver {
     }
 }
 
-fn plane_truncation_t(
-    v: Vec3,
-    dv: Vec3,
-    n: Vec3,
-    plane: Vec3,
-    gamma: f32,
-    eps: f32,
-) -> f32 {
+fn plane_truncation_t(v: Vec3, dv: Vec3, n: Vec3, plane: Vec3, gamma: f32, eps: f32) -> f32 {
     let s0 = n.dot(v - plane) - eps;
     let s1 = s0 + n.dot(dv);
     if s0 < 0.0 {
@@ -1063,7 +1059,12 @@ pub struct AnisotropicClothMembrane {
 impl AnisotropicClothMembrane {
     /// Builds an anisotropic cloth membrane from rest vertex positions and triangles.
     #[must_use]
-    pub fn from_rest_mesh(rest_positions: &[Vec3], faces: Vec<[u32; 3]>, mu: f32, bulk: f32) -> Self {
+    pub fn from_rest_mesh(
+        rest_positions: &[Vec3],
+        faces: Vec<[u32; 3]>,
+        mu: f32,
+        bulk: f32,
+    ) -> Self {
         let mut face_dm_inv = Vec::with_capacity(faces.len());
         let mut face_area = Vec::with_capacity(faces.len());
         let mut edge_to_opps: std::collections::BTreeMap<(u32, u32), Vec<u32>> =
@@ -1669,8 +1670,8 @@ impl TwoWayRigidCoupling {
                 grad_acc[i].add_vec3(g_col);
 
                 if b.inv_mass > 0.0 {
-                    let f_rb = (g_col * self.impulse_gain)
-                        .clamp(Vec3::splat(-400.0), Vec3::splat(400.0));
+                    let f_rb =
+                        (g_col * self.impulse_gain).clamp(Vec3::splat(-400.0), Vec3::splat(400.0));
                     let tau_rb = r_arm
                         .cross(f_rb)
                         .clamp(Vec3::splat(-200.0), Vec3::splat(200.0));
@@ -1700,7 +1701,8 @@ impl TwoWayRigidCoupling {
             let f_ext = Vec3::new(acc[0] as f32, acc[1] as f32, acc[2] as f32) * inv_s;
             let tau_ext = Vec3::new(acc[3] as f32, acc[4] as f32, acc[5] as f32) * inv_s;
 
-            let mut v = b.velocity * damp_l + dt * (f_ext * b.inv_mass + Vec3::new(0.0, -gravity, 0.0));
+            let mut v =
+                b.velocity * damp_l + dt * (f_ext * b.inv_mass + Vec3::new(0.0, -gravity, 0.0));
             let mut w = b.angular_velocity * damp_a + dt * (tau_ext * b.inv_inertia);
             v = v.clamp(Vec3::splat(-8.0), Vec3::splat(8.0));
             w = w.clamp(Vec3::splat(-10.0), Vec3::splat(10.0));
@@ -1728,7 +1730,8 @@ impl TwoWayRigidCoupling {
                 0.5 * dt * (w.x * q.y - w.y * q.x + w.z * q.w),
                 0.5 * dt * (-w.x * q.x - w.y * q.y - w.z * q.z),
             );
-            b.orientation = Quat::from_xyzw(q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w).normalize();
+            b.orientation =
+                Quat::from_xyzw(q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w).normalize();
             b.position = pos;
             b.velocity = v;
             b.angular_velocity = w;
@@ -1887,7 +1890,8 @@ impl SolidAngleMeshSdfBaker {
         for z in 0..rz {
             for y in 0..ry {
                 for x in 0..rx {
-                    let p = bmin + (Vec3::new(x as f32, y as f32, z as f32) + Vec3::splat(0.5)) * voxel_sz;
+                    let p = bmin
+                        + (Vec3::new(x as f32, y as f32, z as f32) + Vec3::splat(0.5)) * voxel_sz;
                     let sample = Self::query_point(p, triangles);
                     voxels.push([
                         sample.normal.x,
@@ -2019,12 +2023,7 @@ impl CoarseToFineCageUpsampler {
     }
 
     /// Evaluates skinned fine positions and normals from deformed coarse cage positions.
-    pub fn upsample(
-        &self,
-        coarse_pos: &[Vec3],
-        out_pos: &mut [Vec3],
-        out_normal: &mut [Vec3],
-    ) {
+    pub fn upsample(&self, coarse_pos: &[Vec3], out_pos: &mut [Vec3], out_normal: &mut [Vec3]) {
         for (i, b) in self.bindings.iter().enumerate() {
             let p0 = coarse_pos[b.indices[0] as usize];
             let p1 = coarse_pos[b.indices[1] as usize];
@@ -2032,8 +2031,10 @@ impl CoarseToFineCageUpsampler {
             let p3 = coarse_pos[b.indices[3] as usize];
 
             let (t1, t2, n) = local_tri_frame(p0, p1, p2);
-            let base_p = b.weights[0] * p0 + b.weights[1] * p1 + b.weights[2] * p2 + b.weights[3] * p3;
-            out_pos[i] = base_p + b.local_offset.x * t1 + b.local_offset.y * t2 + b.local_offset.z * n;
+            let base_p =
+                b.weights[0] * p0 + b.weights[1] * p1 + b.weights[2] * p2 + b.weights[3] * p3;
+            out_pos[i] =
+                base_p + b.local_offset.x * t1 + b.local_offset.y * t2 + b.local_offset.z * n;
             out_normal[i] = n;
         }
     }
@@ -2104,11 +2105,7 @@ pub struct TinyNedoDeformSolver {
 impl TinyNedoDeformSolver {
     /// Creates a new solver for `rest_positions` and topology `edges`.
     #[must_use]
-    pub fn new(
-        rest_positions: Vec<Vec3>,
-        edges: &[[u32; 2]],
-        weights: TinyNedoV3Weights,
-    ) -> Self {
+    pub fn new(rest_positions: Vec<Vec3>, edges: &[[u32; 2]], weights: TinyNedoV3Weights) -> Self {
         let n = rest_positions.len();
         let hierarchy = VcycleClusterHierarchy::from_mesh_edges(n, edges, 6, 4);
         let init_ls = weights.initial_scale.max(TINY_F32).ln();
@@ -2334,8 +2331,16 @@ impl TinyNedoDeformSolver {
         for (i, &grad_i) in grad.iter().enumerate() {
             let is_free = !self.pinned[i];
             let rg = if is_free { grad_i } else { Vec3::ZERO };
-            let lg = if is_free { self.last_grad[i] } else { Vec3::ZERO };
-            let lu = if is_free { self.last_update[i] } else { Vec3::ZERO };
+            let lg = if is_free {
+                self.last_grad[i]
+            } else {
+                Vec3::ZERO
+            };
+            let lu = if is_free {
+                self.last_update[i]
+            } else {
+                Vec3::ZERO
+            };
 
             let f = [
                 soft_clip(rg.x * inv_rms),
@@ -2374,14 +2379,14 @@ impl TinyNedoDeformSolver {
                 let d = val - mean;
                 var_sum += d * d;
             }
-            let inv_std = 1.0 / (var_sum * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
+            let inv_std =
+                1.0 / (var_sum * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
 
             let base = i * NEDO_WIDTH;
             for o in 0..NEDO_WIDTH {
                 let val = h0[o];
                 h0_buf[base + o] = val;
-                v_buf[base + o] =
-                    (val - mean) * inv_std * w[OFF_GAMMA1 + o] + w[OFF_BETA1 + o];
+                v_buf[base + o] = (val - mean) * inv_std * w[OFF_GAMMA1 + o] + w[OFF_BETA1 + o];
             }
         }
 
@@ -2554,7 +2559,8 @@ impl TinyNedoDeformSolver {
                 let d = val - r_mean;
                 r_var += d * d;
             }
-            let r_inv_std = 1.0 / (r_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
+            let r_inv_std =
+                1.0 / (r_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
             let mut r_ln = [0.0_f32; NEDO_WIDTH];
             for o in 0..NEDO_WIDTH {
                 r_ln[o] = (r[o] - r_mean) * r_inv_std;
@@ -2585,7 +2591,8 @@ impl TinyNedoDeformSolver {
                 let d = val - h_mean;
                 h_var += d * d;
             }
-            let h_inv_std = 1.0 / (h_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
+            let h_inv_std =
+                1.0 / (h_var * (1.0 / (NEDO_WIDTH as f32)) + self.weights.norm_eps).sqrt();
             let mut h_ln = [0.0_f32; NEDO_WIDTH];
             for o in 0..NEDO_WIDTH {
                 h_ln[o] = (h_out[o] - h_mean) * h_inv_std;
@@ -2653,7 +2660,6 @@ impl TinyNedoDeformSolver {
         (updates, next_ls)
     }
 }
-
 
 // ============================================================================
 // 3. XPBD Cloth, Cape & Long-Range-Attachment (LRA) Solver
@@ -2996,13 +3002,7 @@ impl XpbdClothMesh {
     }
 
     /// Step the cloth solver over `dt_seconds` using `substeps` XPBD sub-iterations.
-    pub fn step(
-        &mut self,
-        dt_seconds: f32,
-        substeps: u32,
-        gravity: Vec3,
-        wind_velocity: Vec3,
-    ) {
+    pub fn step(&mut self, dt_seconds: f32, substeps: u32, gravity: Vec3, wind_velocity: Vec3) {
         if dt_seconds <= 0.0 || !dt_seconds.is_finite() || self.particles.is_empty() {
             return;
         }
@@ -3257,11 +3257,7 @@ impl XpbdClothMesh {
                 let diff = p.predicted_position - closest;
                 let dist = diff.length();
                 if dist < min_r {
-                    let normal = if dist > 1e-6 {
-                        diff / dist
-                    } else {
-                        Vec3::Y
-                    };
+                    let normal = if dist > 1e-6 { diff / dist } else { Vec3::Y };
                     p.predicted_position = closest + normal * min_r;
                     // Coulomb tangential friction damping relative to prev_position.
                     let disp = p.predicted_position - p.prev_position;
@@ -3875,11 +3871,20 @@ fn solve_tet_element_xpbd(
 mod tests {
     use super::*;
 
-    fn make_grid_cloth(nx: usize, ny: usize, spacing: f32, y_height: f32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    fn make_grid_cloth(
+        nx: usize,
+        ny: usize,
+        spacing: f32,
+        y_height: f32,
+    ) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let mut verts = Vec::with_capacity(nx * ny);
         for j in 0..ny {
             for i in 0..nx {
-                verts.push(Vec3::new(i as f32 * spacing, y_height - j as f32 * spacing, 0.0));
+                verts.push(Vec3::new(
+                    i as f32 * spacing,
+                    y_height - j as f32 * spacing,
+                    0.0,
+                ));
             }
         }
         let mut faces = Vec::new();
@@ -4085,7 +4090,10 @@ mod tests {
         for (i, &p) in solver.pos_curr.iter().enumerate() {
             assert!(p.is_finite(), "rod node {i} non-finite: {p:?}");
         }
-        assert!(solver.pos_curr[3].x > 0.0, "expected cross-wind to deflect tip in +X");
+        assert!(
+            solver.pos_curr[3].x > 0.0,
+            "expected cross-wind to deflect tip in +X"
+        );
     }
 
     #[test]
@@ -4102,12 +4110,18 @@ mod tests {
             Vec3::new(-0.5, 0.5, 0.5),
         ];
         let tris = [
-            [v[0], v[2], v[1]], [v[0], v[3], v[2]], // -Z
-            [v[4], v[5], v[6]], [v[4], v[6], v[7]], // +Z
-            [v[0], v[1], v[5]], [v[0], v[5], v[4]], // -Y
-            [v[3], v[7], v[6]], [v[3], v[6], v[2]], // +Y
-            [v[0], v[4], v[7]], [v[0], v[7], v[3]], // -X
-            [v[1], v[2], v[6]], [v[1], v[6], v[5]], // +X
+            [v[0], v[2], v[1]],
+            [v[0], v[3], v[2]], // -Z
+            [v[4], v[5], v[6]],
+            [v[4], v[6], v[7]], // +Z
+            [v[0], v[1], v[5]],
+            [v[0], v[5], v[4]], // -Y
+            [v[3], v[7], v[6]],
+            [v[3], v[6], v[2]], // +Y
+            [v[0], v[4], v[7]],
+            [v[0], v[7], v[3]], // -X
+            [v[1], v[2], v[6]],
+            [v[1], v[6], v[5]], // +X
         ];
 
         let inside = SolidAngleMeshSdfBaker::query_point(Vec3::new(0.1, -0.1, 0.05), &tris);
@@ -4205,17 +4219,17 @@ mod tests {
         }
     }
 
-#[inline]
-fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
-    let ab = b - a;
-    let len_sq = ab.length_squared();
-    if len_sq <= 1e-8 {
-        return (p - a).length();
+    #[inline]
+    fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+        let ab = b - a;
+        let len_sq = ab.length_squared();
+        if len_sq <= 1e-8 {
+            return (p - a).length();
+        }
+        let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+        let closest = a + ab * t;
+        (p - closest).length()
     }
-    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
-    let closest = a + ab * t;
-    (p - closest).length()
-}
 
     #[test]
     fn xpbd_cloth_pinned_cape_with_lra_does_not_overstretch_under_high_g() {
@@ -4318,9 +4332,12 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
             );
         }
         let hem = cloth.particles[5 * 4 + 2].position;
-        assert!(hem.z > 0.4, "wind along +Z should billow cape hem downwind, z={}", hem.z);
+        assert!(
+            hem.z > 0.4,
+            "wind along +Z should billow cape hem downwind, z={}",
+            hem.z
+        );
     }
-
 
     #[test]
     fn xpbd_dihedral_bending_restores_folded_sheet_toward_flat_rest() {
@@ -4351,7 +4368,6 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
             "bending compliance should relax folded sheet back toward flat rest: before={z_before}, after={z_after}"
         );
     }
-
 
     #[test]
     fn xpbd_cloth_sphere_collider_pushes_particles_outside_radius() {
@@ -4389,7 +4405,6 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         }
     }
 
-
     fn unit_tetrahedron_mesh(youngs: f32, nu: f32) -> ChaosFleshTetMesh {
         let verts = vec![
             Vec3::new(0.0, 0.0, 0.0),
@@ -4416,7 +4431,12 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
             (mesh.total_current_volume() - rest_vol).abs() < 1e-5,
             "rest tet must stay at exact volume"
         );
-        assert!(mesh.elements[0].deviatoric_frobenius_error(&mesh.particles).abs() < 1e-5);
+        assert!(
+            mesh.elements[0]
+                .deviatoric_frobenius_error(&mesh.particles)
+                .abs()
+                < 1e-5
+        );
     }
 
     #[test]
@@ -4459,12 +4479,19 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         }
         let det_after = mesh.elements[0].det_f(&mesh.particles);
         let vol_after = mesh.total_current_volume();
-        assert!(det_after > 0.95, "inverted tet must un-invert, det(F)={det_after}");
+        assert!(
+            det_after > 0.95,
+            "inverted tet must un-invert, det(F)={det_after}"
+        );
         assert!(
             (vol_after - rest_vol).abs() < 0.01,
             "expected recovered rest volume ~={rest_vol}, got {vol_after}"
         );
-        assert!(mesh.particles.iter().all(|p| p.position.is_finite() && p.velocity.is_finite()));
+        assert!(
+            mesh.particles
+                .iter()
+                .all(|p| p.position.is_finite() && p.velocity.is_finite())
+        );
     }
 
     #[test]
@@ -4477,7 +4504,11 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         for _ in 0..90 {
             mesh_zero.step(1.0 / 60.0);
         }
-        assert!(mesh_zero.min_det_f() > 0.92, "det(F)={}", mesh_zero.min_det_f());
+        assert!(
+            mesh_zero.min_det_f() > 0.92,
+            "det(F)={}",
+            mesh_zero.min_det_f()
+        );
         assert!(mesh_zero.particles.iter().all(|p| p.position.is_finite()));
 
         let mut mesh_triple = unit_tetrahedron_mesh(300_000.0, 0.35);
@@ -4488,7 +4519,11 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         for _ in 0..90 {
             mesh_triple.step(1.0 / 60.0);
         }
-        assert!(mesh_triple.min_det_f() > 0.92, "det(F)={}", mesh_triple.min_det_f());
+        assert!(
+            mesh_triple.min_det_f() > 0.92,
+            "det(F)={}",
+            mesh_triple.min_det_f()
+        );
     }
 
     #[test]
@@ -4524,5 +4559,4 @@ fn point_to_segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
         assert!((cube.total_current_volume() - 1.0).abs() < 0.15);
         assert!(cube.particles.iter().all(|p| p.position.y >= -1e-4));
     }
-
 }

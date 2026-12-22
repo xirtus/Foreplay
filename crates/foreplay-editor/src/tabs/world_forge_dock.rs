@@ -16,7 +16,7 @@ use foreplay_core::arbor::{
     ArborGenerator, FloraGenome, KoopmanFloraModes64, PlanetEnvelope, StandCrownEnvelope,
 };
 use foreplay_core::city_sample_benchmark::{
-    run_city_sample_superiority_benchmark, CitySampleSuperiorityReceipt, MetropolisConfig,
+    CitySampleSuperiorityReceipt, MetropolisConfig, run_city_sample_superiority_benchmark,
 };
 use foreplay_core::pcg_botanical_tree::{BotanicalTreeStats, TreeSpeciesPreset};
 use foreplay_ir::{EditorCommand, IrNode, IrValue, NodeId};
@@ -24,16 +24,16 @@ use foreplay_render::fluid_houdini_upgrade::{
     DualRestAdvectConfig, NarrowBandReseedConfig, ViscosityPreset, ViscosityTensionConfig,
 };
 use foreplay_terrain::field::HeightField;
-use foreplay_terrain::genesis_ecology::{simulate_genesis_epoch, GenesisEpochConfig};
+use foreplay_terrain::genesis_ecology::{GenesisEpochConfig, simulate_genesis_epoch};
 use foreplay_terrain::hydrology::SRiverConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::ForeplayEditorApp;
 use crate::theme::{
     CHROMA_CYAN_2D, CHROMA_EMERALD_THREEJS, CHROMA_GOLD_POLYAMOUR, CHROMA_MINT_UI,
     CHROMA_VIOLET_ANIM, COLOR_SUCCESS_GREEN, STUDIO_OBSIDIAN_BORDER, STUDIO_OBSIDIAN_CARD,
     STUDIO_OBSIDIAN_PANEL, STUDIO_OBSIDIAN_TEXT_MUTED, STUDIO_OBSIDIAN_TEXT_NORMAL,
 };
-use crate::ForeplayEditorApp;
 
 /// Base `NodeId` index for WorldForge procedural tree & metropolis spawns.
 const WORLD_FORGE_NODE_BASE_INDEX: u32 = 10_000;
@@ -112,7 +112,7 @@ impl Default for NaniteFrameTelemetrySnapshot {
 }
 
 mod option_viscosity_preset_serde {
-    use super::{fluid_preset_slug, ViscosityPreset, HOUDINI_FLUID_PRESETS};
+    use super::{HOUDINI_FLUID_PRESETS, ViscosityPreset, fluid_preset_slug};
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(
@@ -262,8 +262,12 @@ pub struct WorldForgeDockState {
 
 impl Default for WorldForgeDockState {
     fn default() -> Self {
-        let default_fluid =
-            ViscosityTensionConfig::from_preset(ViscosityPreset::Water, [32, 32, 32], 0.25, 1.0 / 60.0);
+        let default_fluid = ViscosityTensionConfig::from_preset(
+            ViscosityPreset::Water,
+            [32, 32, 32],
+            0.25,
+            1.0 / 60.0,
+        );
         let default_reseed = NarrowBandReseedConfig::default();
         let default_dual_rest = DualRestAdvectConfig::default();
 
@@ -383,7 +387,8 @@ pub fn build_spawn_botanical_tree_command(
     let genome = FloraGenome::from_species(state.selected_species);
     let stand_env = StandCrownEnvelope::open(state.arbor_crown_radius_m.clamp(1.2, 24.0));
     let maturity = state.arbor_maturity.clamp(0.1, 1.0);
-    let output = ArborGenerator::generate(&genome, &env, maturity, Some(&stand_env), state.tree_seed);
+    let output =
+        ArborGenerator::generate(&genome, &env, maturity, Some(&stand_env), state.tree_seed);
     let stats = output.stats;
     let node_id = state.allocate_node_id();
     let scale = state.tree_scale.clamp(0.05, 100.0);
@@ -404,7 +409,10 @@ pub fn build_spawn_botanical_tree_command(
         IrValue::String(state.arbor_planet_preset.label().into()),
     );
     properties.insert("arbor_maturity".into(), IrValue::F64(f64::from(maturity)));
-    properties.insert("planet_aridity".into(), IrValue::F64(f64::from(env.aridity)));
+    properties.insert(
+        "planet_aridity".into(),
+        IrValue::F64(f64::from(env.aridity)),
+    );
     properties.insert(
         "hermite_segment_count".into(),
         IrValue::I64(output.hermite_segments.len() as i64),
@@ -581,7 +589,11 @@ pub fn build_genesis_epoch_preview_command(
                     parent: parent_id,
                     instance_scene: None,
                     properties: root_props,
-                    groups: vec!["world_forge".into(), "genesis_epoch".into(), "arbor_stand".into()],
+                    groups: vec![
+                        "world_forge".into(),
+                        "genesis_epoch".into(),
+                        "arbor_stand".into(),
+                    ],
                 },
             });
 
@@ -616,7 +628,11 @@ pub fn build_genesis_epoch_preview_command(
                         parent: Some(root_id),
                         instance_scene: None,
                         properties: props,
-                        groups: vec!["world_forge".into(), "genesis_epoch".into(), "arbor_flora".into()],
+                        groups: vec![
+                            "world_forge".into(),
+                            "genesis_epoch".into(),
+                            "arbor_flora".into(),
+                        ],
                     },
                 });
             }
@@ -674,7 +690,10 @@ pub fn build_spawn_metropolis_command(
         IrValue::I64(i64::from(receipt.total_buildings)),
     );
     properties.insert("road_km".into(), IrValue::F64(receipt.total_road_km));
-    properties.insert("sidewalk_km".into(), IrValue::F64(receipt.total_sidewalk_km));
+    properties.insert(
+        "sidewalk_km".into(),
+        IrValue::F64(receipt.total_sidewalk_km),
+    );
     properties.insert(
         "intersections".into(),
         IrValue::I64(i64::from(receipt.total_intersections)),
@@ -751,8 +770,7 @@ pub fn build_spawn_houdini_fluid_command(
 ) -> EditorCommand {
     let preset = state.selected_fluid_preset();
     let slug = fluid_preset_slug(preset);
-    let mut visc_cfg =
-        ViscosityTensionConfig::from_preset(preset, [32, 32, 32], 0.25, 1.0 / 60.0);
+    let mut visc_cfg = ViscosityTensionConfig::from_preset(preset, [32, 32, 32], 0.25, 1.0 / 60.0);
     visc_cfg.surface_tension_sigma = state.surface_tension_sigma.max(0.0);
 
     let reseed_cfg = NarrowBandReseedConfig {
@@ -873,8 +891,7 @@ pub fn build_prompt_world_mutation_commands(
             "slick",
         ],
     );
-    let waterfront_plaza =
-        contains_any(&lower, &["waterfront", "plaza", "promenade", "harbor"]);
+    let waterfront_plaza = contains_any(&lower, &["waterfront", "plaza", "promenade", "harbor"]);
     let boulevard = contains_any(&lower, &["boulevard", "avenue", "street", "road"]);
     let city_extent_m = if contains_any(&lower, &["4 km", "4km", "city sample", "metropolis"]) {
         Some(4_000.0)
@@ -947,7 +964,16 @@ pub fn build_prompt_world_mutation_commands(
         Some((3usize, ViscosityPreset::WetMud))
     } else if contains_any(
         &lower,
-        &["water", "waterfront", "river", "stream", "fountain", "canal", "rain", "puddle"],
+        &[
+            "water",
+            "waterfront",
+            "river",
+            "stream",
+            "fountain",
+            "canal",
+            "rain",
+            "puddle",
+        ],
     ) {
         Some((0usize, ViscosityPreset::Water))
     } else {
@@ -968,7 +994,10 @@ pub fn build_prompt_world_mutation_commands(
         let mut properties = BTreeMap::new();
         properties.insert("position".into(), IrValue::Vec3(state.spawn_position));
         properties.insert("city_seed".into(), IrValue::I64(state.city_seed as i64));
-        properties.insert("city_extent_m".into(), IrValue::F64(f64::from(config.span_x_m)));
+        properties.insert(
+            "city_extent_m".into(),
+            IrValue::F64(f64::from(config.span_x_m)),
+        );
         properties.insert("blocks_x".into(), IrValue::I64(i64::from(config.blocks_x)));
         properties.insert("blocks_z".into(), IrValue::I64(i64::from(config.blocks_z)));
         properties.insert("wet_asphalt".into(), IrValue::Bool(wet_asphalt_rain));
@@ -999,9 +1028,17 @@ pub fn build_prompt_world_mutation_commands(
         summary_parts.push(format!(
             "City({:.0}m{}{}{})",
             extent_m,
-            if waterfront_plaza { ", waterfront plaza" } else { "" },
+            if waterfront_plaza {
+                ", waterfront plaza"
+            } else {
+                ""
+            },
             if boulevard { ", boulevard" } else { "" },
-            if wet_asphalt_rain { ", wet asphalt/rain" } else { "" }
+            if wet_asphalt_rain {
+                ", wet asphalt/rain"
+            } else {
+                ""
+            }
         ));
     }
 
@@ -1059,7 +1096,10 @@ pub fn build_prompt_world_mutation_commands(
             node.groups.push("prompt_authored".into());
         }
         commands.push(cmd);
-        summary_parts.push(format!("FallbackTree({})", tree_species_label(state.selected_species)));
+        summary_parts.push(format!(
+            "FallbackTree({})",
+            tree_species_label(state.selected_species)
+        ));
     }
 
     let cook_time_ms = t0.elapsed().as_secs_f64() * 1_000.0;
@@ -1747,10 +1787,7 @@ mod tests {
             inserted.properties.get("species"),
             Some(&IrValue::String("japanese_maple".into()))
         );
-        assert_eq!(
-            inserted.properties.get("seed"),
-            Some(&IrValue::I64(1337))
-        );
+        assert_eq!(inserted.properties.get("seed"), Some(&IrValue::I64(1337)));
         assert_eq!(
             inserted.properties.get("bark_tris"),
             Some(&IrValue::I64(stats.bark_triangle_count as i64))
@@ -1928,10 +1965,7 @@ mod tests {
             inserted.properties.get("surface_tension_sigma"),
             Some(&IrValue::F64(f64::from(0.35_f32)))
         );
-        assert_eq!(
-            inserted.properties.get("mu_0"),
-            Some(&IrValue::F64(120.0))
-        );
+        assert_eq!(inserted.properties.get("mu_0"), Some(&IrValue::F64(120.0)));
 
         // Full Undo / Redo round-trip.
         assert_eq!(session.undo().expect("undo fluid"), true);
@@ -1984,8 +2018,7 @@ mod tests {
         let mut session = HarnessSession::new(IrScene::new("WorldForgePromptWaterfront"));
         let mut state = WorldForgeDockState::default();
 
-        let prompt =
-            "replace this block with a waterfront plaza, weeping willows, and a rain-slicked boulevard";
+        let prompt = "replace this block with a waterfront plaza, weeping willows, and a rain-slicked boulevard";
         let (cmds, receipt) = build_prompt_world_mutation_commands(&mut state, prompt, None);
 
         assert!(
@@ -1995,7 +2028,10 @@ mod tests {
         );
         assert_eq!(receipt.commands_emitted, 3);
         assert_eq!(cmds.len(), 3);
-        assert_eq!(receipt.matched_species, Some(TreeSpeciesPreset::WeepingWillow));
+        assert_eq!(
+            receipt.matched_species,
+            Some(TreeSpeciesPreset::WeepingWillow)
+        );
         assert_eq!(receipt.matched_fluid_preset, Some(ViscosityPreset::Water));
         assert_eq!(receipt.city_extent_m, Some(500.0));
         assert!(receipt.wet_asphalt_rain);

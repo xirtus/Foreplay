@@ -78,22 +78,23 @@ impl Controls {
             Digit4 => return self.restart(Game::Flying, false),
             Digit5 => return self.restart(Game::Hyper, false),
             KeyB | F5 => {
-                let label=match Session::save_slot(game).and_then(|slot|self.session.save_to(&slot)) {
-                    Ok(n)=>format!("Checkpoint {n} saved"),
-                    Err(e)=>format!("Save failed   {e}"),
-                };
+                let label =
+                    match Session::save_slot(game).and_then(|slot| self.session.save_to(&slot)) {
+                        Ok(n) => format!("Checkpoint {n} saved"),
+                        Err(e) => format!("Save failed   {e}"),
+                    };
                 self.session.announce(label);
             }
             KeyL | F9 => {
-                match Session::save_slot(game).and_then(|slot|Session::load_from(game,&slot)){
-                    Ok(restored)=>{
-                        self.session=restored;
+                match Session::save_slot(game).and_then(|slot| Session::load_from(game, &slot)) {
+                    Ok(restored) => {
+                        self.session = restored;
                         self.held.clear();
                         self.taps.clear();
-                        self.paused=false;
-                        self.accumulator=0.;
+                        self.paused = false;
+                        self.accumulator = 0.;
                     }
-                    Err(e)=>self.session.announce(format!("Load failed   {e}")),
+                    Err(e) => self.session.announce(format!("Load failed   {e}")),
                 }
             }
             _ if self.paused => {}
@@ -103,10 +104,10 @@ impl Controls {
                     KeyW | KeyA | KeyD | Space => true,
                     KeyS | ShiftLeft | ShiftRight => game != Game::Flying,
                     KeyF => matches!(game, Game::Adventure | Game::Skating | Game::Hyper),
-                    KeyE | KeyQ => matches!(game,Game::Flying | Game::Hyper),
-                    KeyG => matches!(game,Game::Adventure | Game::Hyper),
-                    KeyZ|KeyN|KeyC|KeyY|KeyV|KeyX|KeyI|KeyJ|KeyK|KeyH|KeyO|
-                    ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Digit6=>game==Game::Hyper,
+                    KeyE | KeyQ => matches!(game, Game::Flying | Game::Hyper),
+                    KeyG => matches!(game, Game::Adventure | Game::Hyper),
+                    KeyZ | KeyN | KeyC | KeyY | KeyV | KeyX | KeyI | KeyJ | KeyK | KeyH | KeyO
+                    | ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Digit6 => game == Game::Hyper,
                     _ => false,
                 };
                 if active && self.held.insert(code) {
@@ -132,25 +133,54 @@ impl Controls {
             let down = |k| self.held.contains(&k) || self.taps.contains(&k);
             let axis = |a, b| f32::from(u8::from(down(a))) - f32::from(u8::from(down(b)));
             use foreplay_player::showcase::beacon::keys::*;
-            let expedition=self.session.game()==Game::Hyper;
-            let pulse=|k|self.taps.contains(&k);
-            let buttons=if expedition {
-                [(KeyC,JUMP),(KeyY,VAULT),(KeyN,MOUNT),(KeyV,CAMERA),(KeyX,CLASS),
-                 (KeyH,CHART),(KeyI,PACK),(KeyJ,JOURNAL),(KeyK,SKILL),(Digit6,TONIC),(KeyO,CALL)]
-                    .into_iter().filter(|(key,_)|pulse(*key)).map(|(_,action)|action)
-                    .chain([(ArrowLeft,LEFT),(ArrowRight,RIGHT),(ArrowUp,UP),(ArrowDown,DOWN),(KeyZ,SPRINT)]
-                        .into_iter().filter(|(key,_)|down(*key)).map(|(_,action)|action))
-                    .fold(0,|a,b|a|b)
-            } else {0};
+            let expedition = self.session.game() == Game::Hyper;
+            let pulse = |k| self.taps.contains(&k);
+            let buttons = if expedition {
+                [
+                    (KeyC, JUMP),
+                    (KeyY, VAULT),
+                    (KeyN, MOUNT),
+                    (KeyV, CAMERA),
+                    (KeyX, CLASS),
+                    (KeyH, CHART),
+                    (KeyI, PACK),
+                    (KeyJ, JOURNAL),
+                    (KeyK, SKILL),
+                    (Digit6, TONIC),
+                    (KeyO, CALL),
+                ]
+                .into_iter()
+                .filter(|(key, _)| pulse(*key))
+                .map(|(_, action)| action)
+                .chain(
+                    [
+                        (ArrowLeft, LEFT),
+                        (ArrowRight, RIGHT),
+                        (ArrowUp, UP),
+                        (ArrowDown, DOWN),
+                        (KeyZ, SPRINT),
+                    ]
+                    .into_iter()
+                    .filter(|(key, _)| down(*key))
+                    .map(|(_, action)| action),
+                )
+                .fold(0, |a, b| a | b)
+            } else {
+                0
+            };
             self.session.step(LabInput {
                 buttons,
                 forward: axis(KeyW, KeyS),
                 right: axis(KeyD, KeyA),
-                lift: if expedition {f32::from(u8::from(pulse(KeyE)))-f32::from(u8::from(pulse(KeyQ)))} else {axis(KeyE,KeyQ)},
+                lift: if expedition {
+                    f32::from(u8::from(pulse(KeyE))) - f32::from(u8::from(pulse(KeyQ)))
+                } else {
+                    axis(KeyE, KeyQ)
+                },
                 primary: down(Space),
                 secondary: down(KeyF),
                 modifier: down(ShiftLeft) || down(ShiftRight),
-                interact: if expedition {pulse(KeyG)} else {down(KeyG)},
+                interact: if expedition { pulse(KeyG) } else { down(KeyG) },
             });
             self.taps.clear();
             self.accumulator -= 1.;
@@ -161,39 +191,50 @@ impl Controls {
 /// The chooser previews a separate frozen replay. Browsing cannot consume
 /// a tick, a keypress or a retry from the player's current run.
 struct Chooser {
-    scene:Session,
-    time:f32,
+    scene: Session,
+    time: f32,
 }
 impl Chooser {
-    fn new(game:Game) -> Result<Self,String>{
-        let mut scene=Session::new(game,true)?;
-        let tick=match game {
-            Game::Hyper=>72,
-            Game::Adventure=>68,
-            Game::Driving=>330,
-            Game::Skating=>170,
-            Game::Flying=>882,
+    fn new(game: Game) -> Result<Self, String> {
+        let mut scene = Session::new(game, true)?;
+        let tick = match game {
+            Game::Hyper => 72,
+            Game::Adventure => 68,
+            Game::Driving => 330,
+            Game::Skating => 170,
+            Game::Flying => 882,
         };
-        for _ in 0..tick {scene.step(LabInput::default());}
-        Ok(Self{scene,time:0.})
+        for _ in 0..tick {
+            scene.step(LabInput::default());
+        }
+        Ok(Self { scene, time: 0. })
     }
-    fn select(&mut self,key:KeyCode)->Result<(),String>{
+    fn select(&mut self, key: KeyCode) -> Result<(), String> {
         use KeyCode::*;
-        let i=Game::ALL.iter().position(|g|*g==self.scene.game()).unwrap();
-        let next=match key {
-            ArrowLeft|ArrowUp=>(i+Game::ALL.len()-1)%Game::ALL.len(),
-            ArrowRight|ArrowDown=>(i+1)%Game::ALL.len(),
-            Digit1=>0,Digit2=>1,Digit3=>2,Digit4=>3,Digit5=>4,
-            _=>i,
+        let i = Game::ALL
+            .iter()
+            .position(|g| *g == self.scene.game())
+            .unwrap();
+        let next = match key {
+            ArrowLeft | ArrowUp => (i + Game::ALL.len() - 1) % Game::ALL.len(),
+            ArrowRight | ArrowDown => (i + 1) % Game::ALL.len(),
+            Digit1 => 0,
+            Digit2 => 1,
+            Digit3 => 2,
+            Digit4 => 3,
+            Digit5 => 4,
+            _ => i,
         };
-        if i!=next{ *self=Self::new(Game::ALL[next])?; }
+        if i != next {
+            *self = Self::new(Game::ALL[next])?;
+        }
         Ok(())
     }
 }
 
 pub(crate) struct ShowcaseView {
-    chooser:Option<Chooser>,
-    audio:crate::showcase_audio::TrialSound,
+    chooser: Option<Chooser>,
+    audio: crate::showcase_audio::TrialSound,
     controls: Controls,
     graphics: Graphics,
     last: Instant,
@@ -208,16 +249,20 @@ impl ShowcaseView {
         format: wgpu::TextureFormat,
         game: Game,
         replay: bool,
-        chooser:bool,
-        mute:bool,
+        chooser: bool,
+        mute: bool,
     ) -> Result<Self, String> {
         let controls = Controls::new(game, replay)?;
         let last_focus = controls.session.view().focus;
         let mut graphics = Graphics::new(device, queue, format)?;
-        graphics.muted=mute;
+        graphics.muted = mute;
         Ok(Self {
-            audio:crate::showcase_audio::TrialSound::new(),
-            chooser:if chooser{Some(Chooser::new(game)?)}else{None},
+            audio: crate::showcase_audio::TrialSound::new(),
+            chooser: if chooser {
+                Some(Chooser::new(game)?)
+            } else {
+                None
+            },
             graphics,
             controls,
             last: Instant::now(),
@@ -226,23 +271,29 @@ impl ShowcaseView {
         })
     }
     pub fn key(&mut self, code: KeyCode, pressed: bool) -> Result<(), String> {
-        if pressed && code==KeyCode::Tab {
-            self.chooser=if self.chooser.is_some() { None } else {
+        if pressed && code == KeyCode::Tab {
+            self.chooser = if self.chooser.is_some() {
+                None
+            } else {
                 Some(Chooser::new(self.controls.session.game())?)
             };
             self.controls.held.clear();
             self.controls.taps.clear();
-            self.last=Instant::now();
+            self.last = Instant::now();
             return Ok(());
         }
-        if pressed && code==KeyCode::KeyU {
-            self.graphics.muted=!self.graphics.muted;
-            self.audio=crate::showcase_audio::TrialSound::new();
+        if pressed && code == KeyCode::KeyU {
+            self.graphics.muted = !self.graphics.muted;
+            self.audio = crate::showcase_audio::TrialSound::new();
             return Ok(());
         }
-        let hud=if self.controls.session.game()==Game::Hyper {KeyCode::F1} else {KeyCode::KeyH};
-        if pressed && code==hud && self.chooser.is_none(){
-            self.graphics.hidden=!self.graphics.hidden;
+        let hud = if self.controls.session.game() == Game::Hyper {
+            KeyCode::F1
+        } else {
+            KeyCode::KeyH
+        };
+        if pressed && code == hud && self.chooser.is_none() {
+            self.graphics.hidden = !self.graphics.hidden;
             return Ok(());
         }
         if code == KeyCode::KeyM {
@@ -251,23 +302,33 @@ impl ShowcaseView {
             }
             return Ok(());
         }
-        let selected=self.chooser.as_ref().map_or(self.controls.session.game(),|m|m.scene.game());
-        if code == KeyCode::KeyV && selected==Game::Driving {
+        let selected = self
+            .chooser
+            .as_ref()
+            .map_or(self.controls.session.game(), |m| m.scene.game());
+        if code == KeyCode::KeyV && selected == Game::Driving {
             if pressed {
                 self.graphics.switch_vehicle();
             }
             return Ok(());
         }
-        if let Some(m)=&mut self.chooser {
-            if !pressed {return Ok(());}
-            if matches!(code,KeyCode::Enter|KeyCode::NumpadEnter|KeyCode::KeyT|KeyCode::Space) {
-                self.controls.restart(selected,code==KeyCode::KeyT)?;
-                self.audio=crate::showcase_audio::TrialSound::new();
-                self.chooser=None;
-                self.last_focus=self.controls.session.view().focus;
-                self.movement=0.;
-                self.last=Instant::now();
-            }else{m.select(code)?;}
+        if let Some(m) = &mut self.chooser {
+            if !pressed {
+                return Ok(());
+            }
+            if matches!(
+                code,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::KeyT | KeyCode::Space
+            ) {
+                self.controls.restart(selected, code == KeyCode::KeyT)?;
+                self.audio = crate::showcase_audio::TrialSound::new();
+                self.chooser = None;
+                self.last_focus = self.controls.session.view().focus;
+                self.movement = 0.;
+                self.last = Instant::now();
+            } else {
+                m.select(code)?;
+            }
             return Ok(());
         }
         self.controls.key(code, pressed)?;
@@ -279,10 +340,15 @@ impl ShowcaseView {
                     | KeyCode::Digit1
                     | KeyCode::Digit2
                     | KeyCode::Digit3
-                    | KeyCode::Digit4 | KeyCode::Digit5 | KeyCode::F9 | KeyCode::KeyL | KeyCode::F5 | KeyCode::KeyB
+                    | KeyCode::Digit4
+                    | KeyCode::Digit5
+                    | KeyCode::F9
+                    | KeyCode::KeyL
+                    | KeyCode::F5
+                    | KeyCode::KeyB
             )
         {
-            self.audio=crate::showcase_audio::TrialSound::new();
+            self.audio = crate::showcase_audio::TrialSound::new();
             self.last_focus = self.controls.session.view().focus;
             self.movement = 0.;
             self.last = Instant::now();
@@ -298,41 +364,54 @@ impl ShowcaseView {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64().min(0.1);
         self.last = now;
-        let live=self.chooser.is_none() && !self.controls.paused && !runtime.is_paused();
-        let before=self.controls.session.tick();
-        if let Some(m)=&mut self.chooser {
-            m.time+=dt as f32;
-        }else if live {
+        let live = self.chooser.is_none() && !self.controls.paused && !runtime.is_paused();
+        let before = self.controls.session.tick();
+        if let Some(m) = &mut self.chooser {
+            m.time += dt as f32;
+        } else if live {
             self.controls.step(dt);
-        }else{
+        } else {
             self.controls.clear_taps();
         }
-        let session=self.chooser.as_ref().map_or(&self.controls.session,|m|&m.scene);
-        let view=session.view();
+        let session = self
+            .chooser
+            .as_ref()
+            .map_or(&self.controls.session, |m| &m.scene);
+        let view = session.view();
         if live {
-            let ticks=session.tick().saturating_sub(before);
-            if ticks>0 {
-                let speed=view.focus.distance(self.last_focus)*120./ticks as f32;
-                let motion=(speed/3.5).min(1.);
-                self.movement+=(motion-self.movement)*(ticks as f32*14./120.).min(1.);
-                self.last_focus=view.focus;
-                if !self.graphics.muted {self.audio.push(&runtime.audio_driver,session,&view,speed);}
-            }else if view.completed || view.failed {self.movement=0.;}
+            let ticks = session.tick().saturating_sub(before);
+            if ticks > 0 {
+                let speed = view.focus.distance(self.last_focus) * 120. / ticks as f32;
+                let motion = (speed / 3.5).min(1.);
+                self.movement += (motion - self.movement) * (ticks as f32 * 14. / 120.).min(1.);
+                self.last_focus = view.focus;
+                if !self.graphics.muted {
+                    self.audio
+                        .push(&runtime.audio_driver, session, &view, speed);
+                }
+            } else if view.completed || view.failed {
+                self.movement = 0.;
+            }
         }
         let device = runtime
             .render_device
             .device()
             .ok_or("missing trial device")?;
         let queue = runtime.render_device.queue().ok_or("missing trial queue")?;
-        self.graphics.selecting=self.chooser.as_ref().map(|m|m.time);
+        self.graphics.selecting = self.chooser.as_ref().map(|m| m.time);
         self.graphics.draw(
             device,
             queue,
             target,
             crate::showcase_draw::Frame {
-                session,view:&view,
-                paused:self.controls.paused || runtime.is_paused(),
-                motion:if self.chooser.is_some(){0.}else{self.movement},
+                session,
+                view: &view,
+                paused: self.controls.paused || runtime.is_paused(),
+                motion: if self.chooser.is_some() {
+                    0.
+                } else {
+                    self.movement
+                },
             },
         )
     }
@@ -369,10 +448,16 @@ pub(crate) fn verify(directory: Option<&Path>) -> Result<(), String> {
             (Game::Flying, 1110),
             (Game::Hyper, 92),
         ] {
-            if game==Game::Adventure {
-                graphics.selecting=Some(0.);
-                crate::showcase_draw::capture(&mut graphics,device,queue,&Chooser::new(game)?.scene,&dir.join("trials.png"))?;
-                graphics.selecting=None;
+            if game == Game::Adventure {
+                graphics.selecting = Some(0.);
+                crate::showcase_draw::capture(
+                    &mut graphics,
+                    device,
+                    queue,
+                    &Chooser::new(game)?.scene,
+                    &dir.join("trials.png"),
+                )?;
+                graphics.selecting = None;
             }
             let mut session = Session::new(game, true)?;
             for _ in 0..tick {
@@ -395,7 +480,10 @@ pub(crate) fn verify(directory: Option<&Path>) -> Result<(), String> {
         }
         let json = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("results.json"), json + "\n").map_err(|e| e.to_string())?;
-        println!("Saved the chooser, 10 GPU frames and replay results to {}", dir.display());
+        println!(
+            "Saved the chooser, 10 GPU frames and replay results to {}",
+            dir.display()
+        );
     }
     Ok(())
 }
@@ -452,7 +540,10 @@ mod tests {
     fn retry_and_hot_switch_preserve_movement_without_stale_actions() {
         let mut c = Controls::new(Game::Adventure, false).unwrap();
         c.key(KeyW, true).unwrap();
-        for (k, game) in [Digit1, Digit2, Digit3, Digit4, Digit5].into_iter().zip(Game::ALL) {
+        for (k, game) in [Digit1, Digit2, Digit3, Digit4, Digit5]
+            .into_iter()
+            .zip(Game::ALL)
+        {
             for key in [k, KeyR] {
                 c.key(Space, true).unwrap();
                 tap(&mut c, KeyA);
@@ -599,18 +690,23 @@ mod tests {
 }
 
 #[test]
-fn choosing_courses_does_not_advance_an_existing_session(){
-    let mut c=Controls::new(Game::Adventure,true).unwrap();
+fn choosing_courses_does_not_advance_an_existing_session() {
+    let mut c = Controls::new(Game::Adventure, true).unwrap();
     c.step(0.067);
-    let expected=(c.session.tick(),c.session.state_hash());
-    let mut menu=Chooser::new(c.session.game()).unwrap();
-    for (k,game) in [(KeyCode::ArrowUp,Game::Hyper),(KeyCode::ArrowRight,Game::Adventure),
-        (KeyCode::Digit2,Game::Driving),(KeyCode::Digit3,Game::Skating),(KeyCode::Digit4,Game::Flying)] {
+    let expected = (c.session.tick(), c.session.state_hash());
+    let mut menu = Chooser::new(c.session.game()).unwrap();
+    for (k, game) in [
+        (KeyCode::ArrowUp, Game::Hyper),
+        (KeyCode::ArrowRight, Game::Adventure),
+        (KeyCode::Digit2, Game::Driving),
+        (KeyCode::Digit3, Game::Skating),
+        (KeyCode::Digit4, Game::Flying),
+    ] {
         menu.select(k).unwrap();
-        assert_eq!(menu.scene.game(),game);
+        assert_eq!(menu.scene.game(), game);
         assert!(menu.scene.is_replay());
-        assert!(menu.scene.elapsed_ticks()>0);
+        assert!(menu.scene.elapsed_ticks() > 0);
         assert!(!menu.scene.view().failed);
-        assert_eq!(expected,(c.session.tick(),c.session.state_hash()));
+        assert_eq!(expected, (c.session.tick(), c.session.state_hash()));
     }
 }

@@ -2701,9 +2701,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut g5_tiles = Vec::new();
         for slug in ["updo-dutch-braid", "high-ponytail", "messy"] {
             let (name, groom_strands, count, guides, vertices, guide_vertices) =
-                load_groom_full_strands(&workspace, slug, &g5_manifest, &g5_meta, &g5_vertex_bytes)?;
+                load_groom_full_strands(
+                    &workspace,
+                    slug,
+                    &g5_manifest,
+                    &g5_meta,
+                    &g5_vertex_bytes,
+                )?;
             let g5_start = std::time::Instant::now();
-            let g5_rgba = render_full_body_scene(
+            let g5_rgba = render_full_body_scene_subdivided(
                 &gpu,
                 Some(&body_surface),
                 Some(&face_surface),
@@ -2714,9 +2720,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 false,
                 FULL_BODY_W,
                 FULL_BODY_H,
+                1,
             )
             .map_err(io::Error::other)?;
-            let g5_tile = tile_sized(&format!("G5 full-body {name}"), g5_rgba, FULL_BODY_W, FULL_BODY_H)?;
+            let g5_tile = tile_sized(
+                &format!("G5 full-body {name}"),
+                g5_rgba,
+                FULL_BODY_W,
+                FULL_BODY_H,
+            )?;
             let g5_path = output.join(format!("g5-full-{slug}-fullbody.png"));
             g5_tile.save(&g5_path)?;
             println!(
@@ -3678,6 +3690,37 @@ fn render_full_body_scene(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
+    render_full_body_scene_subdivided(
+        gpu,
+        body,
+        face,
+        shorts,
+        top,
+        hair,
+        bounds,
+        auto_bounds,
+        width,
+        height,
+        2,
+    )
+}
+
+/// Round 42: the full-source grooms exceed the 1 GiB storage binding limit at
+/// subdivisions=2 (Updo: next_power_of_two segments × 96 B = 1.5 GB). The
+/// Round-24 compact tier (subdivisions=1) halves the segments and fits.
+fn render_full_body_scene_subdivided(
+    gpu: &WgpuRenderDevice,
+    body: Option<&SurfaceMesh>,
+    face: Option<&SurfaceMesh>,
+    shorts: Option<&SurfaceMesh>,
+    top: Option<&SurfaceMesh>,
+    hair: Option<&[HairStrand]>,
+    bounds: (Vec3, Vec3),
+    auto_bounds: bool,
+    width: u32,
+    height: u32,
+    subdivisions: u32,
+) -> Result<Vec<u8>, String> {
     let mut submeshes = Vec::new();
     if let Some(mesh) = body {
         submeshes.push(full_body_submesh(mesh, &BODY_ALBEDO));
@@ -3715,6 +3758,7 @@ fn render_full_body_scene(
         dispatch = dispatch.with_hero_strands(hair.to_vec(), None);
         dispatch.hero_strand_radii_m = SOURCE_HAIR_RADIUS_BOUNDS_M;
     }
+    dispatch.hero_strand_subdivisions = subdivisions.clamp(1, 2);
     if auto_bounds {
         let entry = PersonaLineupEntry {
             dispatch: &dispatch,
@@ -4505,14 +4549,21 @@ fn load_groom_full_strands(
         if !matches {
             continue;
         }
-        let start = json_usize_after(groom, &["strand_start_index"]).ok_or("strand_start_index missing")?;
+        let start =
+            json_usize_after(groom, &["strand_start_index"]).ok_or("strand_start_index missing")?;
         let count = json_usize_after(groom, &["strand_count"]).ok_or("strand_count missing")?;
-        let vertex_start = json_usize_after(groom, &["vertex_start_index"]).ok_or("vertex_start_index missing")?;
-        let vertex_count_expected = json_usize_after(groom, &["vertex_count"]).ok_or("vertex_count missing")?;
-        let guide_expected = json_usize_after(groom, &["guide_strands"]).ok_or("guide_strands missing")?;
-        let guide_vertices_expected = json_usize_after(groom, &["guide_vertices"]).ok_or("guide_vertices missing")?;
+        let vertex_start =
+            json_usize_after(groom, &["vertex_start_index"]).ok_or("vertex_start_index missing")?;
+        let vertex_count_expected =
+            json_usize_after(groom, &["vertex_count"]).ok_or("vertex_count missing")?;
+        let guide_expected =
+            json_usize_after(groom, &["guide_strands"]).ok_or("guide_strands missing")?;
+        let guide_vertices_expected =
+            json_usize_after(groom, &["guide_vertices"]).ok_or("guide_vertices missing")?;
         if start.checked_add(count).is_none_or(|e| e > meta.len() / 12)
-            || vertex_start.checked_add(vertex_count_expected).is_none_or(|e| e > vertex_bytes.len() / 12)
+            || vertex_start
+                .checked_add(vertex_count_expected)
+                .is_none_or(|e| e > vertex_bytes.len() / 12)
         {
             return Err(io::Error::other(format!("groom {name} range out of bounds")).into());
         }
@@ -4532,11 +4583,15 @@ fn load_groom_full_strands(
         for record_index in start..start + count {
             let record_offset = record_index * 12;
             let vertex_count = usize::try_from(i32::from_le_bytes(
-                meta[record_offset..record_offset + 4].try_into().expect("meta vertex count"),
+                meta[record_offset..record_offset + 4]
+                    .try_into()
+                    .expect("meta vertex count"),
             ))
             .map_err(|_| io::Error::other("negative vertex count"))?;
             let guide_flag = i32::from_le_bytes(
-                meta[record_offset + 4..record_offset + 8].try_into().expect("meta guide flag"),
+                meta[record_offset + 4..record_offset + 8]
+                    .try_into()
+                    .expect("meta guide flag"),
             );
             if vertex_count < 2 {
                 return Err(io::Error::other(format!(
@@ -4562,14 +4617,19 @@ fn load_groom_full_strands(
                 }
                 points.push(point);
             }
-            let width_slice = widths.get(local..local + vertex_count).ok_or("width slice")?;
+            let width_slice = widths
+                .get(local..local + vertex_count)
+                .ok_or("width slice")?;
             let tint = mean_strand_linear_rgb(&colors, local, vertex_count);
             let root_normal = (points[1] - points[0]).normalize_or(Vec3::Y);
             strands.push(HairStrand {
                 root_pos: points[0],
                 root_normal,
                 control_points: points[1..].to_vec(),
-                widths: width_slice.iter().map(|&w| source_hair_radius_m(w, guide_flag == 1)).collect(),
+                widths: width_slice
+                    .iter()
+                    .map(|&w| source_hair_radius_m(w, guide_flag == 1))
+                    .collect(),
                 tint,
             });
             local += vertex_count;
@@ -4579,8 +4639,10 @@ fn load_groom_full_strands(
                 guide_vertices += vertex_count;
             }
         }
-        if local != vertex_count_expected || vertices != vertex_count_expected
-            || strands.len() != count || guides != guide_expected
+        if local != vertex_count_expected
+            || vertices != vertex_count_expected
+            || strands.len() != count
+            || guides != guide_expected
             || guide_vertices != guide_vertices_expected
         {
             return Err(io::Error::other(format!(
@@ -4589,7 +4651,10 @@ fn load_groom_full_strands(
             ))
             .into());
         }
-        println!("G5 full-count groom: {name} · {count} strands ({} guides, {} guide vertices) · {vertices} vertices · slug {slug}", guides, guide_vertices);
+        println!(
+            "G5 full-count groom: {name} · {count} strands ({} guides, {} guide vertices) · {vertices} vertices · slug {slug}",
+            guides, guide_vertices
+        );
         return Ok((name, strands, count, guides, vertices, guide_vertices));
     }
     Err(io::Error::other(format!("groom slug {slug} not found")).into())

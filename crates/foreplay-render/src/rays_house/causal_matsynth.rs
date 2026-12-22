@@ -78,19 +78,6 @@ pub const TILE_FLAG_DEFORM_TENSOR: u32 = 1 << 2;
 pub const TILE_FLAG_FABRIC_CHARLIE: u32 = 1 << 3;
 pub const TILE_FLAG_MICRO_GLINTS: u32 = 1 << 4;
 pub const TILE_FLAG_STRUCTURAL_COLOR: u32 = 1 << 5;
-
-/// Residual-parity experiment selector (temporary probe plumbing). `counts.w` is otherwise
-/// unused by the causal-matsynth shaders; the probe reads this environment variable once.
-fn relief_residual_probe_variant() -> u32 {
-    use std::sync::OnceLock;
-    static VARIANT: OnceLock<u32> = OnceLock::new();
-    *VARIANT.get_or_init(|| {
-        std::env::var("FOREPLAY_RELIEF_RESIDUAL_PROBE")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0)
-    })
-}
 pub const TILE_FLAGS_DEFAULT: u32 = TILE_FLAG_ACTIVE
     | TILE_FLAG_HOLOPRISM_RELIEF
     | TILE_FLAG_DEFORM_TENSOR
@@ -1443,16 +1430,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 2. HoloPrism horizon occlusion & directional self-shadowing along sun_dir
     let sun_dir = safe_normalize(u.sun_dir_ambient.xyz, vec3<f32>(0.4, 0.85, 0.3));
     let l_rest = safe_normalize(hit_f_inv * sun_dir, sun_dir);
-    // Residual-parity probe (temporary): counts.w is an otherwise unused uniform lane and
-    // selects the depth-definition / shadow-march-step experiment variant for a single build.
-    let probe = u.counts.w;
-    let env_mode = probe & 7u;
-    let local_step_mode = (probe >> 3u) & 7u;
-    let authored_env_amp = max(max(abs(tile.height_bounds_f0.x), abs(tile.height_bounds_f0.y)), 1e-4);
-    let holo_env_amp = max(bitcast<f32>(tile.holoprism_words[2].y), 1e-4);
-    var env_amp = select(holo_env_amp, authored_env_amp, uses_gaussian);
-    if (env_mode == 1u) { env_amp = authored_env_amp; }
-    if (env_mode == 2u) { env_amp = holo_env_amp; }
+    let env_amp = max(select(bitcast<f32>(tile.holoprism_words[2].y), max(abs(tile.height_bounds_f0.x), abs(tile.height_bounds_f0.y)), uses_gaussian), 1e-4);
     // `lip_s` is the certified Lipschitz bound used for conservative ray-march stepping.
     // For the Gaussian lobe sum it is additive over |amplitude| and therefore grows with the
     // lobe budget (2.568 at 24 lobes, 4.366 at 64) even though the field has the same slope
@@ -1464,10 +1442,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // same local slope for the same surface. `lip_s` stays in the shadow-march step below,
     // where the conservative bound is what keeps the step from skipping an occluder.
     let lip_s = max(select(bitcast<f32>(tile.holoprism_words[2].z), gaussian_slope_bound(), uses_gaussian), 1e-4);
-    var depth_def = clamp((env_amp - jet.h) / (2.0 * env_amp), 0.0, 1.0);
-    if (env_mode == 3u) {
-        depth_def = clamp((tile.height_bounds_f0.y - jet.h) / max(tile.height_bounds_f0.y - tile.height_bounds_f0.x, 1e-4), 0.0, 1.0);
-    }
+    let depth_def = clamp((env_amp - jet.h) / (2.0 * env_amp), 0.0, 1.0);
     let local_slope = max(sqrt(jet.dh_du * jet.dh_du + jet.dh_dv * jet.dh_dv), 1e-4);
     let slope_term = clamp(local_slope / (local_slope + 2.0), 0.0, 1.0);
     let holoprism_ao = clamp(1.0 - 0.55 * depth_def * slope_term, 0.20, 1.0) * clamp(tex.rough_ao_grain.y, 0.1, 1.0);
@@ -1494,24 +1469,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (p_s.x < 0.0 || p_s.x > 1.0 || p_s.y < 0.0 || p_s.y > 1.0 || p_s.z > env_amp * 2.5) {
                     break;
                 }
-                var sample_jet: HoloJet2;
+                var sample_height = 0.0;
                 if (uses_gaussian) {
-                    sample_jet = gaussian_jet(p_s.xy);
+                    sample_height = gaussian_jet(p_s.xy).h;
                 } else {
-                    sample_jet = eval_holoprism_jet2(tile.holoprism_words, p_s.xy);
+                    sample_height = eval_holoprism_jet2(tile.holoprism_words, p_s.xy).h;
                 }
-                let sample_height = sample_jet.h;
                 let fs = p_s.z - sample_height;
                 if (fs < -0.0004) {
                     holo_dir_shadow = holo_dir_shadow * 0.12;
                     break;
                 }
-                var march_slope = lip_s;
-                if (local_step_mode != 0u) {
-                    let sample_slope = max(sqrt(sample_jet.dh_du * sample_jet.dh_du + sample_jet.dh_dv * sample_jet.dh_dv), 1e-4);
-                    march_slope = sample_slope * (0.5 + 0.5 * f32(local_step_mode));
-                }
-                st = st + max(fs / max(abs(dl_uvw.z) + march_slope * length(dl_uvw.xy), 0.05), 0.025);
+                st = st + max(fs / max(abs(dl_uvw.z) + lip_s * length(dl_uvw.xy), 0.05), 0.025);
             }
         }
     }
@@ -2319,12 +2288,7 @@ impl CausalMatsynthPipeline {
 
         let u_data = CausalMatsynthUniforms {
             dims: [tw, th, tile_count, frame_index],
-            counts: [
-                cell_count,
-                card_count,
-                delta_count,
-                relief_residual_probe_variant(),
-            ],
+            counts: [cell_count, card_count, delta_count, 0],
             cam_pos_dt: [cam_pos.x, cam_pos.y, cam_pos.z, scene.dt_sec],
             sun_dir_ambient: [sun_dir.x, sun_dir.y, sun_dir.z, scene.ambient_temp_c],
         };
@@ -2638,9 +2602,8 @@ mod tests {
         // Mirror the two shader assemblies built by `CausalMatsynthGpuShaders::compile` and
         // `CausalMatsynthGaussianEval::compile`; the Gaussian pipeline needs the lobe helpers,
         // the HoloPrism-only pipeline needs the disabled Gaussian stubs.
-        let disabled = format!(
-            "{WGSL_CAUSAL_COMMON}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}"
-        );
+        let disabled =
+            format!("{WGSL_CAUSAL_COMMON}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}");
         let gaussian = format!(
             "{WGSL_CAUSAL_COMMON}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
             gaussian_relief::WGSL_GAUSSIAN_RELIEF_COMMON,
@@ -2660,9 +2623,7 @@ mod tests {
                 Capabilities::SHADER_FLOAT16_IN_FLOAT32,
             )
             .validate(&module)
-            .unwrap_or_else(|err| {
-                panic!("[{label}] Naga WGSL validation failed: {err:?}")
-            });
+            .unwrap_or_else(|err| panic!("[{label}] Naga WGSL validation failed: {err:?}"));
         }
     }
 
@@ -2690,7 +2651,10 @@ mod tests {
         let mut holo_slope_sum = 0.0_f64;
         for y in 0..GRID {
             for x in 0..GRID {
-                let uv = Vec2::new((x as f32 + 0.5) / GRID as f32, (y as f32 + 0.5) / GRID as f32);
+                let uv = Vec2::new(
+                    (x as f32 + 0.5) / GRID as f32,
+                    (y as f32 + 0.5) / GRID as f32,
+                );
                 let jet = tile.holoprism.eval_jet2_nyquist(uv, 0.0);
                 let local = (jet.dh_du * jet.dh_du + jet.dh_dv * jet.dh_dv).sqrt();
                 holo_slope_sum += f64::from(local);
@@ -2762,7 +2726,10 @@ mod tests {
             max_local_term <= min_local_term * 1.25,
             "local slope heuristic still tracks lobe budget: {min_local_term}..{max_local_term}"
         );
-        assert!(max_local_term < 0.2, "local slope term should be modest: {max_local_term}");
+        assert!(
+            max_local_term < 0.2,
+            "local slope term should be modest: {max_local_term}"
+        );
         assert!(holo_mean_term > 0.0);
     }
 

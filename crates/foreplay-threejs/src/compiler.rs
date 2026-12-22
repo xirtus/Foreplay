@@ -286,15 +286,22 @@ pub fn compile_ir_to_threejs_project(
     }
 
     let polyamour_assets = crate::parametric_polyamour::extract_polyamour_assets_from_scene(scene);
-    let baked_by_id: BTreeMap<_, _> = polyamour_assets.iter().map(|asset| (asset.node_id, asset)).collect();
+    let baked_by_id: BTreeMap<_, _> = polyamour_assets
+        .iter()
+        .map(|asset| (asset.node_id, asset))
+        .collect();
     for node in scene.nodes.values().filter(|node| {
         node.class_name == foreplay_ir::rock_recipe::ROCK_RECIPE_CLASS
             || node.properties.contains_key("rock_archetype")
     }) {
         if !baked_by_id.contains_key(&node.id) {
             let reason = foreplay_ir::rock_recipe::RockRecipeBinding::from_node(node)
-                .err().unwrap_or_else(|| "no preview mesh was produced".into());
-            return Err(ThreeJsError::CompilationError(format!("RockForge '{}': {reason}", node.name)));
+                .err()
+                .unwrap_or_else(|| "no preview mesh was produced".into());
+            return Err(ThreeJsError::CompilationError(format!(
+                "RockForge '{}': {reason}",
+                node.name
+            )));
         }
     }
     // 8. src/scene.ts
@@ -331,7 +338,13 @@ pub fn compile_ir_to_threejs_project(
 fn sanitize_slug(name: &str) -> String {
     let slug: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = slug.trim_matches('-');
     if trimmed.is_empty() {
@@ -498,7 +511,10 @@ fn generate_signals_ts(scene: &IrScene) -> String {
     ts
 }
 
-fn resolve_tsl_fabric_preset(props: &BTreeMap<String, IrValue>, material_kind_lower: &str) -> TslFabricPreset {
+fn resolve_tsl_fabric_preset(
+    props: &BTreeMap<String, IrValue>,
+    material_kind_lower: &str,
+) -> TslFabricPreset {
     let weave_prop = extract_string_prop(props, "fabric_preset", "");
     let weave_alt = extract_string_prop(props, "weave", "");
     let candidate = if !weave_prop.is_empty() {
@@ -968,7 +984,10 @@ fn generate_scene_ts(
         let id_idx = node.id.index;
         let node_var = format!("node_{id_idx}");
 
-        ts.push_str(&format!("    // Node [{}: {} ({})]\n", id_idx, node.name, node.class_name));
+        ts.push_str(&format!(
+            "    // Node [{}: {} ({})]\n",
+            id_idx, node.name, node.class_name
+        ));
 
         if let Some(asset) = baked.get(&node.id) {
             let asset_code = crate::parametric_polyamour::generate_node_scene_ts(asset);
@@ -1047,8 +1066,15 @@ fn generate_scene_ts(
                         ));
                     }
                 }
-                "MeshInstance3D" | "CSGBox3D" | "ClothMesh3D" | "FabricMesh3D" | "GarmentMesh3D"
-                | "CharlieFabric3D" | "VellumCloth3D" | "VellumFluid3D" | "ParticleFluid3D"
+                "MeshInstance3D"
+                | "CSGBox3D"
+                | "ClothMesh3D"
+                | "FabricMesh3D"
+                | "GarmentMesh3D"
+                | "CharlieFabric3D"
+                | "VellumCloth3D"
+                | "VellumFluid3D"
+                | "ParticleFluid3D"
                 | "FluidSurfaceField3D" => {
                     let (w, h, d) = extract_size_prop(&node.properties);
                     if use_tsl && tsl_by_id.contains_key(&id_idx) {
@@ -1140,18 +1166,28 @@ fn generate_scene_ts(
             node.id.generation.get()
         ));
         let groups_json = serde_json::to_string(&node.groups).unwrap_or_else(|_| "[]".into());
-        ts.push_str(&format!("    {node_var}.userData.groups = {groups_json};\n"));
+        ts.push_str(&format!(
+            "    {node_var}.userData.groups = {groups_json};\n"
+        ));
 
         // Position, Quaternion, Scale
         let (px, py, pz) = extract_vec3_prop(&node.properties, "position", (0.0, 0.0, 0.0));
         ts.push_str(&format!("    {node_var}.position.set({px}, {py}, {pz});\n"));
 
         if let Some(IrValue::Quat(q)) = node.properties.get("quaternion").or_else(|| {
-            node.properties.get("rotation").filter(|value| matches!(value, IrValue::Quat(_)))
+            node.properties
+                .get("rotation")
+                .filter(|value| matches!(value, IrValue::Quat(_)))
         }) {
-            ts.push_str(&format!("    {node_var}.quaternion.set({}, {}, {}, {});\n", q[0], q[1], q[2], q[3]));
+            ts.push_str(&format!(
+                "    {node_var}.quaternion.set({}, {}, {}, {});\n",
+                q[0], q[1], q[2], q[3]
+            ));
         } else if let Some(IrValue::Vec3(r)) = node.properties.get("rotation") {
-            ts.push_str(&format!("    {node_var}.rotation.set({}, {}, {});\n", r[0], r[1], r[2]));
+            ts.push_str(&format!(
+                "    {node_var}.rotation.set({}, {}, {});\n",
+                r[0], r[1], r[2]
+            ));
         }
 
         let (sx, sy, sz) = extract_vec3_prop(&node.properties, "scale", (1.0, 1.0, 1.0));
@@ -1398,10 +1434,7 @@ fn generate_main_ts(opts: &ThreeJsExportOptions, has_tsl_materials: bool) -> Str
     )
 }
 
-fn generate_atlas_json(
-    scene: &IrScene,
-    knobs: &[FeelSpecKnob],
-) -> Result<String, ThreeJsError> {
+fn generate_atlas_json(scene: &IrScene, knobs: &[FeelSpecKnob]) -> Result<String, ThreeJsError> {
     let task_context = AtlasTaskContext::from_scene(scene);
     let atlas_graph = AtlasGraph::from_scene(scene);
 
@@ -1519,8 +1552,6 @@ fn extract_color_hex(props: &BTreeMap<String, IrValue>) -> String {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1631,7 +1662,10 @@ mod tests {
         let mut scene = IrScene::new("SkateParkQuarterpipe");
         let qpipe_id = NodeId::new(1, 1).unwrap();
         let mut props = BTreeMap::new();
-        props.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+        props.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Quarterpipe".into()),
+        );
         props.insert("polyamour_subsurf".into(), IrValue::I64(1));
         props.insert("radius".into(), IrValue::F64(3.0));
         props.insert("width".into(), IrValue::F64(6.0));
@@ -1653,8 +1687,9 @@ mod tests {
         );
 
         let opts = ThreeJsExportOptions::default();
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("Compilation must succeed");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("Compilation must succeed");
 
         let scene_ts = &bundle.files["src/scene.ts"];
         assert!(scene_ts.contains("new THREE.BufferGeometry()"));
@@ -1671,17 +1706,26 @@ mod tests {
         let mut scene = IrScene::new("PolyamourFullSkate");
         let ramp_id = NodeId::new(20, 1).unwrap();
         let mut props = BTreeMap::new();
-        props.insert("polyamour_primitive".into(), IrValue::String("Quarterpipe".into()));
+        props.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Quarterpipe".into()),
+        );
         props.insert("radius".into(), IrValue::F64(4.0));
         props.insert("width".into(), IrValue::F64(8.0));
         props.insert("segments".into(), IrValue::I64(6));
-        props.insert("grind_edges".into(), IrValue::String("[[0, 1], [1, 2], [2, 3]]".into()));
+        props.insert(
+            "grind_edges".into(),
+            IrValue::String("[[0, 1], [1, 2], [2, 3]]".into()),
+        );
 
         // Shape key delta
         let deltas = vec![[0.0, 0.5, 0.0]; 16];
         let mut deltas_map = BTreeMap::new();
         deltas_map.insert("CopingLift".to_string(), deltas);
-        props.insert("shape_key_deltas".into(), IrValue::String(serde_json::to_string(&deltas_map).unwrap()));
+        props.insert(
+            "shape_key_deltas".into(),
+            IrValue::String(serde_json::to_string(&deltas_map).unwrap()),
+        );
 
         scene.nodes.insert(
             ramp_id,
@@ -1697,8 +1741,9 @@ mod tests {
         );
 
         let opts = ThreeJsExportOptions::default();
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("Compilation succeeds");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("Compilation succeeds");
 
         assert!(bundle.files.contains_key("src/polyamour_runtime.ts"));
         let scene_ts = &bundle.files["src/scene.ts"];
@@ -1744,8 +1789,9 @@ mod tests {
         );
 
         let opts = ThreeJsExportOptions::default();
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("Compilation succeeds");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("Compilation succeeds");
 
         assert!(bundle.files.contains_key("src/polyamour_runtime.ts"));
         let scene_ts = &bundle.files["src/scene.ts"];
@@ -1786,7 +1832,10 @@ mod tests {
         let board_id = NodeId::new(11, 1).unwrap();
         let mut board_props = BTreeMap::new();
         board_props.insert("shader_backend".into(), IrValue::String("tsl".into()));
-        board_props.insert("tsl_shader".into(), IrValue::String("iridescent_board_wax".into()));
+        board_props.insert(
+            "tsl_shader".into(),
+            IrValue::String("iridescent_board_wax".into()),
+        );
         board_props.insert("size".into(), IrValue::Vec3([0.55, 0.08, 1.95]));
         scene.nodes.insert(
             board_id,
@@ -1810,10 +1859,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGpuTsl);
-        assert_eq!(opts.render_backend().three_import_specifier(), "three/webgpu");
+        assert_eq!(
+            opts.render_backend().three_import_specifier(),
+            "three/webgpu"
+        );
 
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("WebGPU/TSL compilation succeeds");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("WebGPU/TSL compilation succeeds");
 
         let pkg = &bundle.files["package.json"];
         assert!(pkg.contains("\"three\": \"^0.186.0\""));
@@ -1827,7 +1880,15 @@ mod tests {
         assert!(tsl_ts.contains("MeshPhysicalNodeMaterial"));
         assert!(tsl_ts.contains("MeshStandardNodeMaterial"));
         assert!(tsl_ts.contains("from 'three/tsl'"));
-        for sym in ["Fn", "uniform", "positionLocal", "normalLocal", "color", "mix", "float"] {
+        for sym in [
+            "Fn",
+            "uniform",
+            "positionLocal",
+            "normalLocal",
+            "color",
+            "mix",
+            "float",
+        ] {
             assert!(
                 tsl_ts.contains(sym),
                 "expected TSL symbol `{sym}` in src/tsl_materials.ts"
@@ -1875,8 +1936,9 @@ mod tests {
         assert_eq!(opts.render_backend(), ThreeJsRenderBackend::WebGlLegacy);
         assert_eq!(opts.render_backend().three_import_specifier(), "three");
 
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("WebGL fallback compilation succeeds");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("WebGL fallback compilation succeeds");
 
         assert!(!bundle.files.contains_key("src/tsl_materials.ts"));
         let scene_ts = &bundle.files["src/scene.ts"];
@@ -1888,7 +1950,9 @@ mod tests {
     fn threejs_0186_json_roundtrip_preserves_feel_and_compiles_cleanly() {
         let mut scene = IrScene::new("SurfRoundTrip");
         scene.feel_overrides.insert("surf.max_speed".into(), 15.0);
-        scene.feel_overrides.insert("surf.carve_turn_rate".into(), 4.5);
+        scene
+            .feel_overrides
+            .insert("surf.carve_turn_rate".into(), 4.5);
 
         let cam_id = NodeId::new(1, 1).unwrap();
         let mut cam_props = BTreeMap::new();
@@ -1928,10 +1992,7 @@ mod tests {
             .expect("re-import from Three.js JSON succeeds");
 
         assert_eq!(reimported.nodes.len(), scene.nodes.len());
-        assert_eq!(
-            reimported.feel_overrides.get("surf.max_speed"),
-            Some(&15.0)
-        );
+        assert_eq!(reimported.feel_overrides.get("surf.max_speed"), Some(&15.0));
 
         let bundle = compile_ir_to_threejs_project(
             &reimported,
@@ -1954,7 +2015,10 @@ mod tests {
         assert!(opts.enable_occlusion_culling);
         assert!(!opts.drawing_pipeline.is_gpu_driven());
         assert_eq!(opts.drawing_pipeline.addon_module_specifier(), None);
-        assert_eq!(opts.drawing_pipeline.class_name(), "StandardDrawingPipeline");
+        assert_eq!(
+            opts.drawing_pipeline.class_name(),
+            "StandardDrawingPipeline"
+        );
 
         // Backward-compatible deserialization without the new drawing pipeline fields
         let legacy_json = r#"{
@@ -1966,7 +2030,10 @@ mod tests {
         }"#;
         let parsed: ThreeJsExportOptions =
             serde_json::from_str(legacy_json).expect("legacy JSON must deserialize cleanly");
-        assert_eq!(parsed.drawing_pipeline, ThreeJsDrawingPipelineMode::Standard);
+        assert_eq!(
+            parsed.drawing_pipeline,
+            ThreeJsDrawingPipelineMode::Standard
+        );
         assert_eq!(parsed.meshlet_lod_error_px, 1.0);
         assert!(parsed.enable_occlusion_culling);
 
@@ -2063,7 +2130,10 @@ mod tests {
         for (idx, name, preset_str) in presets {
             let id = NodeId::new(idx, 1).unwrap();
             let mut props = BTreeMap::new();
-            props.insert("material_kind".into(), IrValue::String("charlie_fabric".into()));
+            props.insert(
+                "material_kind".into(),
+                IrValue::String("charlie_fabric".into()),
+            );
             props.insert("fabric_preset".into(), IrValue::String(preset_str.into()));
             props.insert("size".into(), IrValue::Vec3([1.2, 1.5, 0.05]));
             scene.nodes.insert(
@@ -2082,7 +2152,10 @@ mod tests {
 
         let fluid_id = NodeId::new(210, 1).unwrap();
         let mut fluid_props = BTreeMap::new();
-        fluid_props.insert("material_kind".into(), IrValue::String("particle_fluid".into()));
+        fluid_props.insert(
+            "material_kind".into(),
+            IrValue::String("particle_fluid".into()),
+        );
         fluid_props.insert("size".into(), IrValue::Vec3([4.0, 2.0, 4.0]));
         scene.nodes.insert(
             fluid_id,
@@ -2099,11 +2172,26 @@ mod tests {
 
         let extracted = extract_tsl_materials_from_scene(&scene);
         assert_eq!(extracted.len(), 6);
-        assert_eq!(extracted[0].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Silk));
-        assert_eq!(extracted[1].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Linen));
-        assert_eq!(extracted[2].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Denim));
-        assert_eq!(extracted[3].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Velvet));
-        assert_eq!(extracted[4].kind, TslMaterialKind::CharlieFabric(TslFabricPreset::Wool));
+        assert_eq!(
+            extracted[0].kind,
+            TslMaterialKind::CharlieFabric(TslFabricPreset::Silk)
+        );
+        assert_eq!(
+            extracted[1].kind,
+            TslMaterialKind::CharlieFabric(TslFabricPreset::Linen)
+        );
+        assert_eq!(
+            extracted[2].kind,
+            TslMaterialKind::CharlieFabric(TslFabricPreset::Denim)
+        );
+        assert_eq!(
+            extracted[3].kind,
+            TslMaterialKind::CharlieFabric(TslFabricPreset::Velvet)
+        );
+        assert_eq!(
+            extracted[4].kind,
+            TslMaterialKind::CharlieFabric(TslFabricPreset::Wool)
+        );
         assert_eq!(extracted[5].kind, TslMaterialKind::VellumFluid);
 
         let opts = ThreeJsExportOptions {
@@ -2111,8 +2199,9 @@ mod tests {
             use_webgpu_renderer: true,
             ..Default::default()
         };
-        let bundle = compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
-            .expect("WebGPU TSL compilation succeeds for CharlieFabric and VellumFluid");
+        let bundle =
+            compile_ir_to_threejs_project(&scene, &BTreeMap::new(), &BTreeMap::new(), &opts)
+                .expect("WebGPU TSL compilation succeeds for CharlieFabric and VellumFluid");
 
         let tsl_ts = bundle
             .files

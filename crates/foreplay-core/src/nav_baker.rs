@@ -108,8 +108,7 @@ impl NavBakeConfig {
         if !self.agent_height.is_finite() || self.agent_height <= 0.0 {
             return Err(NavBakeError::InvalidConfig("agent_height must be > 0"));
         }
-        if !self.agent_max_slope_deg.is_finite()
-            || !(0.0..90.0).contains(&self.agent_max_slope_deg)
+        if !self.agent_max_slope_deg.is_finite() || !(0.0..90.0).contains(&self.agent_max_slope_deg)
         {
             return Err(NavBakeError::InvalidConfig(
                 "agent_max_slope_deg must be in [0, 90)",
@@ -330,7 +329,15 @@ impl VoxelHeightfield {
     /// Inserts and merges a solid span `[smin, smax]` into column `(x, z)`.
     ///
     /// Mirrors `rcAddSpan` (`RecastRasterization.cpp`).
-    pub fn add_span(&mut self, x: usize, z: usize, mut smin: u16, mut smax: u16, mut area: u8, merge_thr: u16) {
+    pub fn add_span(
+        &mut self,
+        x: usize,
+        z: usize,
+        mut smin: u16,
+        mut smax: u16,
+        mut area: u8,
+        merge_thr: u16,
+    ) {
         if x >= self.width || z >= self.depth {
             return;
         }
@@ -388,10 +395,14 @@ impl VoxelHeightfield {
         let inv_ch = 1.0 / self.cell_height;
         let by = self.bmax[1] - self.bmin[1];
 
-        let ix0 = (((min_x - self.bmin[0]) * inv_cs).floor() as isize).clamp(0, self.width as isize - 1) as usize;
-        let ix1 = (((max_x - self.bmin[0]) * inv_cs).floor() as isize).clamp(0, self.width as isize - 1) as usize;
-        let iz0 = (((min_z - self.bmin[2]) * inv_cs).floor() as isize).clamp(0, self.depth as isize - 1) as usize;
-        let iz1 = (((max_z - self.bmin[2]) * inv_cs).floor() as isize).clamp(0, self.depth as isize - 1) as usize;
+        let ix0 = (((min_x - self.bmin[0]) * inv_cs).floor() as isize)
+            .clamp(0, self.width as isize - 1) as usize;
+        let ix1 = (((max_x - self.bmin[0]) * inv_cs).floor() as isize)
+            .clamp(0, self.width as isize - 1) as usize;
+        let iz0 = (((min_z - self.bmin[2]) * inv_cs).floor() as isize)
+            .clamp(0, self.depth as isize - 1) as usize;
+        let iz1 = (((max_z - self.bmin[2]) * inv_cs).floor() as isize)
+            .clamp(0, self.depth as isize - 1) as usize;
 
         let tri = PolyBuf::from_slice(&[v0, v1, v2]);
         for z in iz0..=iz1 {
@@ -448,7 +459,10 @@ impl VoxelHeightfield {
             let mut prev_smax = 0u16;
             for span in col.iter_mut() {
                 let walkable = span.area != NULL_AREA;
-                if !walkable && prev_walkable && span.smax.saturating_sub(prev_smax) <= walkable_climb {
+                if !walkable
+                    && prev_walkable
+                    && span.smax.saturating_sub(prev_smax) <= walkable_climb
+                {
                     span.area = prev_area;
                 }
                 prev_walkable = walkable;
@@ -728,11 +742,7 @@ impl CompactHeightfield {
                     for (dir, &(dx, dz)) in DIR_OFFSETS.iter().enumerate() {
                         let nx = x as isize + dx;
                         let nz = z as isize + dz;
-                        if nx < 0
-                            || nz < 0
-                            || nx >= hf.width as isize
-                            || nz >= hf.depth as isize
-                        {
+                        if nx < 0 || nz < 0 || nx >= hf.width as isize || nz >= hf.depth as isize {
                             continue;
                         }
                         let ncell = cells[nz as usize * hf.width + nx as usize];
@@ -1047,9 +1057,9 @@ impl CompactHeightfield {
                 if sz < merge_area
                     && sz < smallest_sz
                     && let Some(adj) = neighbors.get(&rid)
-                    && let Some((&target_rid, _)) = adj
-                        .iter()
-                        .max_by_key(|&(nb_rid, &shared)| (shared, counts.get(nb_rid).copied().unwrap_or(0)))
+                    && let Some((&target_rid, _)) = adj.iter().max_by_key(|&(nb_rid, &shared)| {
+                        (shared, counts.get(nb_rid).copied().unwrap_or(0))
+                    })
                 {
                     smallest_sz = sz;
                     candidate = Some((rid, target_rid));
@@ -1293,7 +1303,11 @@ fn walk_contour(
     verts
 }
 
-fn simplify_contour(raw: &[ContourVertex], max_error: f32, max_edge_len: f32) -> Vec<ContourVertex> {
+fn simplify_contour(
+    raw: &[ContourVertex],
+    max_error: f32,
+    max_edge_len: f32,
+) -> Vec<ContourVertex> {
     let n = raw.len();
     if n < 3 {
         return raw.to_vec();
@@ -1471,11 +1485,7 @@ fn merge_region_holes(loops: Vec<Vec<ContourVertex>>) -> Vec<Vec<ContourVertex>>
     });
 
     for hole in holes {
-        let Some((h_idx, _)) = hole
-            .iter()
-            .enumerate()
-            .max_by_key(|&(_, v)| (v.x, v.z))
-        else {
+        let Some((h_idx, _)) = hole.iter().enumerate().max_by_key(|&(_, v)| (v.x, v.z)) else {
             continue;
         };
         let hv = hole[h_idx];
@@ -2041,8 +2051,12 @@ pub fn bake_navmesh(
         bmax[1] + config.cell_height * 2.0,
         bmax[2] + config.cell_size * 0.5,
     ];
-    let width = ((padded_max[0] - padded_min[0]) / config.cell_size).ceil().max(1.0) as usize;
-    let depth = ((padded_max[2] - padded_min[2]) / config.cell_size).ceil().max(1.0) as usize;
+    let width = ((padded_max[0] - padded_min[0]) / config.cell_size)
+        .ceil()
+        .max(1.0) as usize;
+    let depth = ((padded_max[2] - padded_min[2]) / config.cell_size)
+        .ceil()
+        .max(1.0) as usize;
     bake_tile_internal(input, config, padded_min, padded_max, width, depth, 0)
 }
 
@@ -2061,11 +2075,7 @@ pub fn bake_tiled_navmesh(
     let tile_world = tile_cells as f32 * config.cell_size;
 
     let world_bmin = [bmin[0], bmin[1] - config.cell_height, bmin[2]];
-    let world_bmax = [
-        bmax[0],
-        bmax[1] + config.cell_height * 2.0,
-        bmax[2],
-    ];
+    let world_bmax = [bmax[0], bmax[1] + config.cell_height * 2.0, bmax[2]];
 
     let tiles_x = (((world_bmax[0] - world_bmin[0]) - 1e-4) / tile_world)
         .ceil()
@@ -2094,13 +2104,7 @@ pub fn bake_tiled_navmesh(
             ];
 
             let baked = bake_tile_internal(
-                input,
-                config,
-                tile_min,
-                tile_max,
-                grid_dim,
-                grid_dim,
-                border,
+                input, config, tile_min, tile_max, grid_dim, grid_dim, border,
             )?;
 
             tiles.insert(
@@ -2109,7 +2113,11 @@ pub fn bake_tiled_navmesh(
                     tx,
                     tz,
                     bmin: [core_min_x, world_bmin[1], core_min_z],
-                    bmax: [core_min_x + tile_world, world_bmax[1], core_min_z + tile_world],
+                    bmax: [
+                        core_min_x + tile_world,
+                        world_bmax[1],
+                        core_min_z + tile_world,
+                    ],
                     poly_mesh: baked.poly_mesh,
                 },
             );
@@ -2304,7 +2312,10 @@ mod tests {
         };
         let tiled_a = bake_tiled_navmesh(&geom, &cfg).expect("tiled bake A");
         let tiled_b = bake_tiled_navmesh(&geom, &cfg).expect("tiled bake B");
-        assert_eq!(tiled_a.tiles, tiled_b.tiles, "tiled bake must be deterministic");
+        assert_eq!(
+            tiled_a.tiles, tiled_b.tiles,
+            "tiled bake must be deterministic"
+        );
         assert_eq!(tiled_a.tiles.len(), 4, "16m / 8m tile -> 2x2 tiles");
 
         let nav = tiled_a.to_nav_mesh();

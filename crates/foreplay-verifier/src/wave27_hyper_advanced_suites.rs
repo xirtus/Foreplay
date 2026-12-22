@@ -25,14 +25,14 @@ use foreplay_core::radial_menu::{
 };
 use foreplay_rpg::inventory::EquipSlot;
 use foreplay_sim::exploration_media::{
-    CodexCatalog, CodexCategory, CodexEntryDef, CodexEntryId, CodexJournal, DayPhase as MediaDayPhase,
-    HotspotId, InspectHotspot, InspectableDef, InspectableId, InspectionSession,
-    MusicDirectorConfig, MusicDirectorInput, MusicDirectorState, MusicMood,
+    CodexCatalog, CodexCategory, CodexEntryDef, CodexEntryId, CodexJournal,
+    DayPhase as MediaDayPhase, HotspotId, InspectHotspot, InspectableDef, InspectableId,
+    InspectionSession, MusicDirectorConfig, MusicDirectorInput, MusicDirectorState, MusicMood,
 };
 use foreplay_sim::multiplayer_ops::{
     ChatChannel, ChatRichToken, ChatRouter, CommandArgSpec, CommandDef, CommandPrivilege,
-    ConsoleCommandRegistry, GuildError, GuildRegistry, WaveDirector, WaveEnemyArchetype,
-    WavePhase, WaveScheduleDef,
+    ConsoleCommandRegistry, GuildError, GuildRegistry, WaveDirector, WaveEnemyArchetype, WavePhase,
+    WaveScheduleDef,
 };
 use foreplay_sim::npc_society::{
     CompanionController, CompanionRoster, EnhancedPerceptionAgent, ReputationLedger,
@@ -41,7 +41,7 @@ use foreplay_sim::npc_society::{
     resolve_theft_surrender,
 };
 use foreplay_sim::progression::{
-    AbilityCatalog, AbilityCasterState, AbilityCost, AbilityDelivery, AbilityEffectPayload,
+    AbilityCasterState, AbilityCatalog, AbilityCost, AbilityDelivery, AbilityEffectPayload,
     AbilityEffectTargets, AbilityGrantSource, AbilityResourceId, AbilityResourcePool, AbilitySpec,
     AbilitySpecId, ClassCatalog, ExampleRpgSkillTree, SkillTreeId, SkillTreeProgress, TagBitSet,
     UnlockId, UnlockState, try_cast_ability,
@@ -63,8 +63,8 @@ use foreplay_sim::world_interaction::{
 };
 use foreplay_sim::{
     SimClock, SimConfig, SimEventQueue, SimInventory, SimItemCatalog, SimItemDef, SimOutcome,
-    SimRng, SimWorld, StableEntityIndex, StableIdAllocator, StableSimId, StatId,
-    StatModifierStack, TagId,
+    SimRng, SimWorld, StableEntityIndex, StableIdAllocator, StableSimId, StatId, StatModifierStack,
+    TagId,
 };
 
 use crate::VerificationReceipt;
@@ -103,13 +103,22 @@ pub fn verify_security_acl_and_lockpick_alarm_suite() -> VerificationReceipt {
 
     let mut perms = PermissionSet::owned_by(owner_p);
     perms.set_scope_actions(PermissionScope::Public, PermissionAction::VIEW);
-    if perms.authorize(&owner_creds, PermissionAction::ALL).is_err() {
+    if perms
+        .authorize(&owner_creds, PermissionAction::ALL)
+        .is_err()
+    {
         invariants_held = false;
     }
-    if perms.authorize(&stranger_creds, PermissionAction::OPEN).is_ok() {
+    if perms
+        .authorize(&stranger_creds, PermissionAction::OPEN)
+        .is_ok()
+    {
         invariants_held = false;
     }
-    if perms.authorize(&stranger_creds, PermissionAction::VIEW).is_err() {
+    if perms
+        .authorize(&stranger_creds, PermissionAction::VIEW)
+        .is_err()
+    {
         invariants_held = false;
     }
     cases_executed += 1;
@@ -415,7 +424,15 @@ pub fn verify_progression_skill_dag_respec_and_ability_costs_suite() -> Verifica
         outcomes: &mut outcomes,
     };
     let mut cue_q = SimEventQueue::new();
-    if try_cast_ability(&ab_catalog, &mut caster, fireball, None, &mut targets, &mut cue_q).is_ok()
+    if try_cast_ability(
+        &ab_catalog,
+        &mut caster,
+        fireball,
+        None,
+        &mut targets,
+        &mut cue_q,
+    )
+    .is_ok()
     {
         invariants_held = false;
     }
@@ -664,7 +681,8 @@ pub fn verify_npc_society_theft_reputation_and_companion_pack_suite() -> Verific
     }
 
     // Witnessed theft creates bounty & drops reputation; surrender clears bounty & stolen tag.
-    let mut watcher = EnhancedPerceptionAgent::new([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], town_faction, 1);
+    let mut watcher =
+        EnhancedPerceptionAgent::new([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], town_faction, 1);
     watcher.config.foveal_range = 30.0;
     let mut witnessed = evaluate_theft_attempt(
         20,
@@ -745,8 +763,7 @@ pub fn verify_npc_society_theft_reputation_and_companion_pack_suite() -> Verific
 // Suite 6: Radial Menu, Inspection Idempotency, Codex, VN & Music Hysteresis
 // ============================================================================
 
-pub fn verify_exploration_radial_menu_codex_vn_and_music_hysteresis_suite() -> VerificationReceipt
-{
+pub fn verify_exploration_radial_menu_codex_vn_and_music_hysteresis_suite() -> VerificationReceipt {
     let mut cases_executed = 0usize;
     let mut invariants_held = true;
 
@@ -1008,10 +1025,7 @@ pub fn verify_unified_advanced_sim_world_determinism_and_license_gate_suite() ->
             rng_seed: 0x1337_C0DE_CAFE_BEEF,
             ..SimConfig::default()
         });
-        let e = sim.spawn_sim_entity((
-            SimInventory::new(16, 200.0),
-            RegionMembership::default(),
-        ));
+        let e = sim.spawn_sim_entity((SimInventory::new(16, 200.0), RegionMembership::default()));
         let _ = e;
         sim.step_n(60);
         digests.insert(sim.advanced_digest());

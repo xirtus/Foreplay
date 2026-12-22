@@ -66,7 +66,9 @@ impl ChemistryMaterial {
 }
 
 /// Discrete 3D integer cell coordinate inside [`ChemistryGrid`].
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, Serialize, Deserialize,
+)]
 pub struct CellCoord {
     pub x: i32,
     pub y: i32,
@@ -172,7 +174,8 @@ impl ElectricShockDome {
     /// Returns `true` if `pos` lies inside the active shock sphere.
     #[must_use]
     pub fn contains(&self, pos: Vec3) -> bool {
-        self.remaining_secs > 0.0 && (pos - self.center).length_squared() <= self.radius * self.radius
+        self.remaining_secs > 0.0
+            && (pos - self.center).length_squared() <= self.radius * self.radius
     }
 }
 
@@ -189,7 +192,10 @@ impl FrozenIcePlatform {
     /// Convert this ice platform into a world-space [`StaticAabb`] collider.
     #[must_use]
     pub fn to_static_aabb(&self) -> StaticAabb {
-        StaticAabb::new(self.center - self.half_extents, self.center + self.half_extents)
+        StaticAabb::new(
+            self.center - self.half_extents,
+            self.center + self.half_extents,
+        )
     }
 }
 
@@ -282,7 +288,8 @@ impl ChemistryGrid {
 
     /// Insert or replace a cell with the given [`ChemistryMaterial`].
     pub fn set_cell(&mut self, coord: CellCoord, material: ChemistryMaterial) {
-        self.cells.insert(coord, ChemistryCell::with_material(material));
+        self.cells
+            .insert(coord, ChemistryCell::with_material(material));
         if material != ChemistryMaterial::Ice {
             self.ice_platforms.remove(&coord);
         }
@@ -348,7 +355,10 @@ impl ChemistryGrid {
     /// Export all currently active [`FrozenIcePlatform`]s as world [`StaticAabb`] colliders.
     #[must_use]
     pub fn solid_ice_aabbs(&self) -> Vec<StaticAabb> {
-        self.ice_platforms.values().map(FrozenIcePlatform::to_static_aabb).collect()
+        self.ice_platforms
+            .values()
+            .map(FrozenIcePlatform::to_static_aabb)
+            .collect()
     }
 }
 
@@ -551,7 +561,12 @@ impl ElementalInteractionSolver {
                         effective_charge,
                         &mut events,
                     );
-                    self.conduct_shock_to_neighbors(grid, coord, effective_charge * 0.65, &mut events);
+                    self.conduct_shock_to_neighbors(
+                        grid,
+                        coord,
+                        effective_charge * 0.65,
+                        &mut events,
+                    );
                 }
             }
             Element::Ice => {
@@ -753,7 +768,10 @@ impl ElementalInteractionSolver {
                 }
                 if let Some(mat) = newly_ignited_mat {
                     events.push(ChemistryEvent::FireSpread { from: src, to: nb });
-                    events.push(ChemistryEvent::Ignited { cell: nb, material: mat });
+                    events.push(ChemistryEvent::Ignited {
+                        cell: nb,
+                        material: mat,
+                    });
                 }
             }
         }
@@ -761,8 +779,7 @@ impl ElementalInteractionSolver {
         // 3. Cool & damp ambient state gently
         for cell in grid.cells.values_mut() {
             if !cell.burning && cell.temperature_c > self.ambient_temp_c {
-                cell.temperature_c =
-                    (cell.temperature_c - 18.0 * dt).max(self.ambient_temp_c);
+                cell.temperature_c = (cell.temperature_c - 18.0 * dt).max(self.ambient_temp_c);
             }
             cell.charge = (cell.charge - 2.0 * dt).max(0.0);
             cell.wind_velocity *= (1.0 - 1.2 * dt).clamp(0.0, 1.0);
@@ -834,8 +851,8 @@ impl ElementalInteractionSolver {
                 if cell.material.is_conductive() || cell.wetness > 0.25 {
                     cell.charge = cell.charge.max(charge);
                     let center = grid.cell_center(nb);
-                    let r = (self.shock_base_radius * charge.sqrt())
-                        .clamp(1.5, self.shock_max_radius);
+                    let r =
+                        (self.shock_base_radius * charge.sqrt()).clamp(1.5, self.shock_max_radius);
                     self.spawn_or_expand_shock_dome(grid, nb, center, r, charge, events);
                     queue.push_back((nb, charge * 0.72));
                 }
@@ -843,11 +860,7 @@ impl ElementalInteractionSolver {
         }
     }
 
-    fn rebuild_thermal_updrafts(
-        &self,
-        grid: &mut ChemistryGrid,
-        events: &mut Vec<ChemistryEvent>,
-    ) {
+    fn rebuild_thermal_updrafts(&self, grid: &mut ChemistryGrid, events: &mut Vec<ChemistryEvent>) {
         let burning_coords: Vec<CellCoord> = grid
             .cells
             .iter()
@@ -1140,7 +1153,10 @@ impl WeldAssemblyGraph {
     /// Compute composite total mass, center of mass, and parallel-axis inertia tensor
     /// for the connected weld assembly containing `root`.
     #[must_use]
-    pub fn compute_composite_properties(&self, root: NodeId) -> Option<CompositeAssemblyProperties> {
+    pub fn compute_composite_properties(
+        &self,
+        root: NodeId,
+    ) -> Option<CompositeAssemblyProperties> {
         let poses = self.resolved_component_poses(root);
         if poses.is_empty() {
             return None;
@@ -1397,7 +1413,9 @@ impl RecallHistoryRing {
 
     /// Cancel active Recall and return to `RecallMode::Recording` with the chosen velocity policy.
     pub fn cancel_recall(&mut self, behavior: RecallCancelBehavior) -> Option<RecallCancelOutcome> {
-        let pose = self.active_sample.or_else(|| self.samples.back().copied())?;
+        let pose = self
+            .active_sample
+            .or_else(|| self.samples.back().copied())?;
         self.mode = RecallMode::Recording;
 
         let (output_velocity, output_angular_velocity) = match behavior {
@@ -1436,7 +1454,9 @@ impl RecallWorldCoordinator {
 
     /// Activate Recall rewind on a single prop while all other world bodies keep advancing forward.
     pub fn begin_recall(&mut self, body_id: NodeId) -> bool {
-        self.rings.get_mut(&body_id).is_some_and(RecallHistoryRing::begin_recall)
+        self.rings
+            .get_mut(&body_id)
+            .is_some_and(RecallHistoryRing::begin_recall)
     }
 
     /// Cancel Recall on `body_id`, applying the chosen velocity behavior directly to `world`.
@@ -1539,8 +1559,14 @@ mod tests {
         grid.set_cell(wood, ChemistryMaterial::Wood);
 
         let ev = solver.apply_element(&mut grid, grass, Element::Fire, 1.0);
-        assert!(ev.iter().any(|e| matches!(e, ChemistryEvent::Ignited { cell, .. } if *cell == grass)));
-        assert!(!grid.thermal_updrafts.is_empty(), "burning dry grass must spawn ThermalUpdraft");
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, ChemistryEvent::Ignited { cell, .. } if *cell == grass))
+        );
+        assert!(
+            !grid.thermal_updrafts.is_empty(),
+            "burning dry grass must spawn ThermalUpdraft"
+        );
 
         // Advance simulation -> fire spreads from DryGrass to adjacent Wood
         let mut spread_to_wood = false;
@@ -1554,11 +1580,18 @@ mod tests {
                 break;
             }
         }
-        assert!(spread_to_wood, "fire should spread from dry grass to adjacent wood");
+        assert!(
+            spread_to_wood,
+            "fire should spread from dry grass to adjacent wood"
+        );
         assert!(grid.get_cell(wood).unwrap().burning);
 
         // Verify ThermalUpdraft boosts glider upward velocity
-        let mut glider = PhysicsBody3D::new(nid(1), Vec3::new(0.8, 3.0, 0.5), Collider3D::Sphere { radius: 0.4 });
+        let mut glider = PhysicsBody3D::new(
+            nid(1),
+            Vec3::new(0.8, 3.0, 0.5),
+            Collider3D::Sphere { radius: 0.4 },
+        );
         glider.velocity = Vec3::new(4.0, -1.0, 0.0);
         for _ in 0..10 {
             grid.apply_updraft_to_body(&mut glider, 0.05);
@@ -1571,7 +1604,11 @@ mod tests {
 
         // Water douses fire and clears updraft
         let douse_ev = solver.apply_element(&mut grid, grass, Element::Water, 1.0);
-        assert!(douse_ev.iter().any(|e| matches!(e, ChemistryEvent::Doused { cell } if *cell == grass)));
+        assert!(
+            douse_ev
+                .iter()
+                .any(|e| matches!(e, ChemistryEvent::Doused { cell } if *cell == grass))
+        );
         assert!(!grid.get_cell(grass).unwrap().burning);
         assert!((grid.get_cell(grass).unwrap().wetness - 1.0).abs() < 1e-5);
     }
@@ -1593,9 +1630,11 @@ mod tests {
 
         // Electricity in water / wet metal -> ElectricShockDome AoE
         let shock_ev = solver.apply_element(&mut grid, water_a, Element::Electricity, 2.0);
-        assert!(shock_ev
-            .iter()
-            .any(|e| matches!(e, ChemistryEvent::ElectricShockDomeSpawned { .. })));
+        assert!(
+            shock_ev
+                .iter()
+                .any(|e| matches!(e, ChemistryEvent::ElectricShockDomeSpawned { .. }))
+        );
         assert!(!grid.shock_domes.is_empty());
         assert!(
             grid.sample_shock_at(grid.cell_center(metal) + Vec3::new(0.5, 0.0, 0.0)) > 0.0,
@@ -1607,14 +1646,24 @@ mod tests {
         assert!(freeze_ev
             .iter()
             .any(|e| matches!(e, ChemistryEvent::FrozenIcePlatformSpawned { cell, .. } if *cell == water_b)));
-        assert_eq!(grid.get_cell(water_b).unwrap().material, ChemistryMaterial::Ice);
+        assert_eq!(
+            grid.get_cell(water_b).unwrap().material,
+            ChemistryMaterial::Ice
+        );
         assert!(grid.ice_platforms.contains_key(&water_b));
         assert_eq!(grid.solid_ice_aabbs().len(), 1);
 
         // Fire melts Ice back to Water and removes FrozenIcePlatform
         let melt_ev = solver.apply_element(&mut grid, water_b, Element::Fire, 1.2);
-        assert!(melt_ev.iter().any(|e| matches!(e, ChemistryEvent::IceMelted { cell } if *cell == water_b)));
-        assert_eq!(grid.get_cell(water_b).unwrap().material, ChemistryMaterial::Water);
+        assert!(
+            melt_ev
+                .iter()
+                .any(|e| matches!(e, ChemistryEvent::IceMelted { cell } if *cell == water_b))
+        );
+        assert_eq!(
+            grid.get_cell(water_b).unwrap().material,
+            ChemistryMaterial::Water
+        );
         assert!(!grid.ice_platforms.contains_key(&water_b));
     }
 
@@ -1682,9 +1731,17 @@ mod tests {
         let prop_a = nid(100);
         let prop_b = nid(101);
 
-        let mut body_a = PhysicsBody3D::new(prop_a, Vec3::new(0.0, 2.0, 0.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body_a = PhysicsBody3D::new(
+            prop_a,
+            Vec3::new(0.0, 2.0, 0.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body_a.velocity = Vec3::new(6.0, 0.0, 0.0);
-        let mut body_b = PhysicsBody3D::new(prop_b, Vec3::new(0.0, 1.0, 5.0), Collider3D::Sphere { radius: 0.5 });
+        let mut body_b = PhysicsBody3D::new(
+            prop_b,
+            Vec3::new(0.0, 1.0, 5.0),
+            Collider3D::Sphere { radius: 0.5 },
+        );
         body_b.velocity = Vec3::new(4.0, 0.0, 0.0);
         body_b.grounded = true;
         world.add_body(body_a);
@@ -1719,10 +1776,16 @@ mod tests {
 
         // Cancel Recall restoring recorded forward velocity
         let outcome = coord
-            .cancel_recall(prop_a, &mut world, RecallCancelBehavior::RestoreRecordedVelocity)
+            .cancel_recall(
+                prop_a,
+                &mut world,
+                RecallCancelBehavior::RestoreRecordedVelocity,
+            )
             .unwrap();
         assert!(outcome.output_velocity.x > 5.0);
-        assert!((world.get_body(prop_a).unwrap().velocity.x - outcome.output_velocity.x).abs() < 1e-5);
+        assert!(
+            (world.get_body(prop_a).unwrap().velocity.x - outcome.output_velocity.x).abs() < 1e-5
+        );
 
         // Also test ZeroVelocity cancel policy
         assert!(coord.begin_recall(prop_a));
@@ -1769,9 +1832,11 @@ mod tests {
         let _ = graph.attach_at_current_poses(m1, m2, 200.0).unwrap();
 
         let events = solver.propagate_weld_conductivity(&mut grid, &graph, m1, 2.0);
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, ChemistryEvent::ElectricShockDomeSpawned { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ChemistryEvent::ElectricShockDomeSpawned { .. }))
+        );
         assert!(grid.sample_shock_at(Vec3::new(12.5, 0.5, 0.5)) > 0.0);
     }
 

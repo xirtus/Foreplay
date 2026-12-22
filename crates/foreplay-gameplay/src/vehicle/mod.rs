@@ -26,17 +26,16 @@ pub mod wreck;
 
 pub use damage::{Attach, Damage, Debris, GlassState, Pane, PartKind, Penalties};
 pub use mesh::{PartId, PartMesh, RenderMaterial, RenderPart};
-pub use spec::{surface_grip, VehicleArchetype, VehicleSpec};
-pub use wreck::{Hinge, HINGED};
+pub use spec::{VehicleArchetype, VehicleSpec, surface_grip};
+pub use wreck::{HINGED, Hinge};
 
-use crate::math::{approach_exp, lerp, smoothstep, Digest, G};
+use crate::math::{Digest, G, approach_exp, lerp, smoothstep};
 use crate::surface::{
     CausalFootprintFeedback, CausalFootprintSampling, apply_contact_to_world_field_with_slip,
 };
 use crate::{
-    surface_cell_coord, CausalSurfaceEvaluation,
-    CausalWorldOverlay, ContactFeedback, ContactKind, ContactPatch, Surface, SurfaceResponse,
-    WorldQuery, SIM_DT,
+    CausalSurfaceEvaluation, CausalWorldOverlay, ContactFeedback, ContactKind, ContactPatch,
+    SIM_DT, Surface, SurfaceResponse, WorldQuery, surface_cell_coord,
 };
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_core::causal_field::{ResponsePalette, WorldField};
@@ -58,18 +57,39 @@ pub struct VehicleInput {
 /// Things that happened this tick (audio, VFX, HUD, camera).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VehicleEvent {
-    Impact { point: Vec3, normal: Vec3, impulse: f32 },
-    PartDetached { part: PartKind, pos: Vec3 },
-    GlassCracked { pane: Pane },
-    GlassShattered { pane: Pane, pos: Vec3 },
+    Impact {
+        point: Vec3,
+        normal: Vec3,
+        impulse: f32,
+    },
+    PartDetached {
+        part: PartKind,
+        pos: Vec3,
+    },
+    GlassCracked {
+        pane: Pane,
+    },
+    GlassShattered {
+        pane: Pane,
+        pos: Vec3,
+    },
     EngineSmoke,
     EngineFire,
-    Landed { speed: f32 },
-    GearShift { gear: i8 },
+    Landed {
+        speed: f32,
+    },
+    GearShift {
+        gear: i8,
+    },
     /// Sparks from a bare hub or the body scraping the ground.
-    Scrape { pos: Vec3, intensity: f32 },
+    Scrape {
+        pos: Vec3,
+        intensity: f32,
+    },
     /// The engine fire reached the tank: fireball + blast at `pos`.
-    Exploded { pos: Vec3 },
+    Exploded {
+        pos: Vec3,
+    },
 }
 
 /// One wheel's live state.
@@ -180,7 +200,13 @@ impl HitSum {
             return;
         }
         let k = 1.0 / self.w;
-        car.structural_hit(self.p * k, (self.n * k).normalize_or(Vec3::Y), self.local * k, self.local_in * k, self.j * scale);
+        car.structural_hit(
+            self.p * k,
+            (self.n * k).normalize_or(Vec3::Y),
+            self.local * k,
+            self.local_in * k,
+            self.j * scale,
+        );
     }
 }
 const ROLL_CENTER: f32 = 0.6;
@@ -260,12 +286,14 @@ fn material_shoulder_probe(
     sink: f32,
 ) -> Option<Vec3> {
     let ground_y = support.y + sink;
-    let on_terrain = (ground_y - world.height(support.x, support.z)).abs() <= MATERIAL_PLANE_TOLERANCE_M;
+    let on_terrain =
+        (ground_y - world.height(support.x, support.z)).abs() <= MATERIAL_PLANE_TOLERANCE_M;
     let sample = |offset: Vec3| {
         let probe = support + offset;
         let expected_y = ground_y - normal.dot(offset) / normal.y;
         let y = world.ground_below(Vec3::new(probe.x, ray_y, probe.z));
-        let probe_on_terrain = (y - world.height(probe.x, probe.z)).abs() <= MATERIAL_PLANE_TOLERANCE_M;
+        let probe_on_terrain =
+            (y - world.height(probe.x, probe.z)).abs() <= MATERIAL_PLANE_TOLERANCE_M;
         ((y - expected_y).abs() <= MATERIAL_PLANE_TOLERANCE_M && probe_on_terrain == on_terrain)
             .then_some(Vec3::new(probe.x, y - sink, probe.z))
     };
@@ -296,11 +324,18 @@ impl Vehicle {
     /// its own extents, wheel positions, mass and tune). `archetype` only
     /// names the handling family.
     #[must_use]
-    pub fn with_spec(archetype: VehicleArchetype, spec: VehicleSpec, at: Vec3, yaw: f32, world: &dyn WorldQuery) -> Self {
+    pub fn with_spec(
+        archetype: VehicleArchetype,
+        spec: VehicleSpec,
+        at: Vec3,
+        yaw: f32,
+        world: &dyn WorldQuery,
+    ) -> Self {
         let hubs = mesh::wheel_hubs(&spec);
         let rot = Quat::from_rotation_y(yaw);
         let g = world.ground_below(at + Vec3::Y * 1.5);
-        let ride = spec.wheel_radius_m - hubs[0].y + spec.ride_offset - (spec.mass_kg * G * 0.25 / spec.suspension_stiffness) * 0.2;
+        let ride = spec.wheel_radius_m - hubs[0].y + spec.ride_offset
+            - (spec.mass_kg * G * 0.25 / spec.suspension_stiffness) * 0.2;
         let pos = Vec3::new(at.x, g + ride, at.z);
         let wheels = hubs.map(|h| Wheel {
             hub_rest: h,
@@ -392,9 +427,13 @@ impl Vehicle {
 
     /// Release a loaded wheel after its axle or suspension mount fails.
     pub fn break_wheel_mount(&mut self, corner: usize, normal: Vec3, impulse: f32) {
-        if corner >= self.wheels.len() { return; }
+        if corner >= self.wheels.len() {
+            return;
+        }
         let part = PartKind::wheel(corner);
-        if self.damage.detached(part) { return; }
+        if self.damage.detached(part) {
+            return;
+        }
         self.damage.parts[part.index()] = damage::Attach::Detached;
         self.damage.revision = self.damage.revision.wrapping_add(1);
         self.spawn_debris(part, normal, impulse);
@@ -449,7 +488,13 @@ impl Vehicle {
     /// Driver eye point for a first-person camera.
     #[must_use]
     pub fn seat_eye(&self) -> Vec3 {
-        self.pos + self.rot * Vec3::new(self.spec.half_extents[0] * 0.4, self.spec.half_extents[1] * 0.9 + 0.35, -0.15)
+        self.pos
+            + self.rot
+                * Vec3::new(
+                    self.spec.half_extents[0] * 0.4,
+                    self.spec.half_extents[1] * 0.9 + 0.35,
+                    -0.15,
+                )
     }
 
     /// Put the car back on its wheels at its current spot (keeps the damage).
@@ -473,7 +518,11 @@ impl Vehicle {
     /// Optional lateral force response over rolling distance. Zero uses the
     /// stock instant response. Changing the tune clears the old force history.
     pub fn set_lateral_relaxation_length_m(&mut self, length_m: f32) {
-        self.lateral_relaxation_length_m = if length_m.is_finite() { length_m.max(0.0) } else { 0.0 };
+        self.lateral_relaxation_length_m = if length_m.is_finite() {
+            length_m.max(0.0)
+        } else {
+            0.0
+        };
         self.lateral_force_n = [0.0; 4];
     }
 
@@ -517,7 +566,13 @@ impl Vehicle {
                 boost: input.boost,
             }
         } else {
-            VehicleInput { throttle: 0.0, brake: 1.0, steer: 0.0, handbrake: true, boost: false }
+            VehicleInput {
+                throttle: 0.0,
+                brake: 1.0,
+                steer: 0.0,
+                handbrake: true,
+                boost: false,
+            }
         };
         for i in 0..4 {
             self.wheels[i].attached = !self.damage.detached(PartKind::wheel(i));
@@ -551,8 +606,16 @@ impl Vehicle {
         let auth = 0.42 + 0.58 / (1.0 + (speed / 42.0).powi(2));
         // a bent front end pulls and wanders (damage penalties)
         let dp = self.damage.penalties();
-        let wander = dp.steer_slop * (self.time * 2.3).sin() * (0.6 + 0.4 * (self.time * 5.1).sin()) * smoothstep(2.0, 12.0, speed);
-        let steer_target = inp.steer * spec.max_steer_rad * auth + if self.occupied { dp.steer_bias + wander } else { 0.0 };
+        let wander = dp.steer_slop
+            * (self.time * 2.3).sin()
+            * (0.6 + 0.4 * (self.time * 5.1).sin())
+            * smoothstep(2.0, 12.0, speed);
+        let steer_target = inp.steer * spec.max_steer_rad * auth
+            + if self.occupied {
+                dp.steer_bias + wander
+            } else {
+                0.0
+            };
         let cur = self.wheels[0].steer;
         let steer = cur + (steer_target - cur).clamp(-3.2 * dt, 3.2 * dt);
 
@@ -563,27 +626,41 @@ impl Vehicle {
             g if g >= 1 => spec.gear_ratios[(g - 1) as usize],
             _ => 0.0,
         };
-        let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0) * if self.submerged > 0.6 { 0.0 } else { 1.0 };
+        let health = (1.0 - self.damage.front_peak * 0.58).clamp(0.32, 1.0)
+            * if self.submerged > 0.6 { 0.0 } else { 1.0 };
         self.boosting = inp.boost && drive > 0.1 && self.boost_charge > 0.02;
         if self.boosting {
             self.boost_charge = (self.boost_charge - dt * 0.28).max(0.0);
         } else {
             self.boost_charge = (self.boost_charge + dt * 0.05).min(1.0);
         }
-        let driven: Vec<usize> = (0..4).filter(|&i| self.wheels[i].attached && (spec.front_drive_bias > 0.0 || i >= 2)).collect();
+        let driven: Vec<usize> = (0..4)
+            .filter(|&i| self.wheels[i].attached && (spec.front_drive_bias > 0.0 || i >= 2))
+            .collect();
         let wheel_rpm = if driven.is_empty() {
             0.0
         } else {
-            driven.iter().map(|&i| self.wheels[i].omega).sum::<f32>() / driven.len() as f32 * 60.0 / std::f32::consts::TAU
+            driven.iter().map(|&i| self.wheels[i].omega).sum::<f32>() / driven.len() as f32 * 60.0
+                / std::f32::consts::TAU
         };
         let engine_from_wheels = (wheel_rpm * ratio * fd).abs();
         let launch = spec::IDLE_RPM + 2600.0 * drive;
-        let rpm_t = if self.shift_timer > 0.0 { self.rpm * 0.8 } else { engine_from_wheels.max(launch.min(spec.redline_rpm * 0.55)).max(spec::IDLE_RPM) };
+        let rpm_t = if self.shift_timer > 0.0 {
+            self.rpm * 0.8
+        } else {
+            engine_from_wheels
+                .max(launch.min(spec.redline_rpm * 0.55))
+                .max(spec::IDLE_RPM)
+        };
         self.rpm = approach_exp(self.rpm, rpm_t.min(spec.redline_rpm * 1.02), 18.0, dt);
         let t_engine = if self.shift_timer > 0.0 || ratio == 0.0 {
             0.0
         } else {
-            spec.peak_torque() * spec.torque_curve(self.rpm) * drive * health * if self.boosting { 1.42 } else { 1.0 }
+            spec.peak_torque()
+                * spec.torque_curve(self.rpm)
+                * drive
+                * health
+                * if self.boosting { 1.42 } else { 1.0 }
         };
         let t_axle = t_engine * ratio * fd;
         let wheel_inertia = spec.wheel_inertia();
@@ -639,9 +716,17 @@ impl Vehicle {
             let mut ns = 0;
             let mut best = f32::MAX;
             for a in 0..nu {
-                let u = if nu == 1 { 0.0 } else { -0.8 + 1.6 * a as f32 / (nu - 1) as f32 };
+                let u = if nu == 1 {
+                    0.0
+                } else {
+                    -0.8 + 1.6 * a as f32 / (nu - 1) as f32
+                };
                 for b in 0..nv {
-                    let sx = if nv == 1 { 0.0 } else { (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8 };
+                    let sx = if nv == 1 {
+                        0.0
+                    } else {
+                        (b as f32 / (nv - 1) as f32 - 0.5) * spec.wheel_width_m * 0.8
+                    };
                     let q = centre + wfh * (u * r) + wsh * sx;
                     let g = world.ground_below(Vec3::new(q.x, m.y + 0.05, q.z)) - w.sink;
                     // ground above the hub is a wall for the tyre, not a floor
@@ -693,22 +778,40 @@ impl Vehicle {
             w.normal = if w.edge {
                 // the tyre rides an edge (rock step, kerb): push from the edge to the hub
                 let n = (w.hub - cp).normalize_or(Vec3::Y);
-                if n.y < 0.7 { (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize() } else { n }
+                if n.y < 0.7 {
+                    (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize()
+                } else {
+                    n
+                }
             } else if on_terrain {
                 world.normal(cp.x, cp.z)
             } else {
                 // decks, domed rocks: slope of the walkable surface
                 let e = 0.15;
-                let gb = |dx: f32, dz: f32| world.ground_below(Vec3::new(cp.x + dx, m.y + 0.05, cp.z + dz));
-                tame(Vec3::new(gb(-e, 0.0) - gb(e, 0.0), 2.0 * e, gb(0.0, -e) - gb(0.0, e)).normalize_or(Vec3::Y))
+                let gb = |dx: f32, dz: f32| {
+                    world.ground_below(Vec3::new(cp.x + dx, m.y + 0.05, cp.z + dz))
+                };
+                tame(
+                    Vec3::new(gb(-e, 0.0) - gb(e, 0.0), 2.0 * e, gb(0.0, -e) - gb(0.0, e))
+                        .normalize_or(Vec3::Y),
+                )
             };
-            let patch = ContactPatch { center: cp, normal: w.normal, area_m2: tyre_area, load_n: w.load, velocity: self.vel, kind: ContactKind::Tire };
+            let patch = ContactPatch {
+                center: cp,
+                normal: w.normal,
+                area_m2: tyre_area,
+                load_n: w.load,
+                velocity: self.vel,
+                kind: ContactKind::Tire,
+            };
             let footprint = if let Some(field) = field
                 && self.causal_footprint_sampling != CausalFootprintSampling::Center
             {
                 let sigma_long = (0.4 * r).max(1e-3);
                 let sigma_lat = (0.2 * spec.wheel_width_m).max(1e-3);
-                let probes = samples[..ns].iter().filter(|&&(_, d, _)| d <= support_limit)
+                let probes = samples[..ns]
+                    .iter()
+                    .filter(|&&(_, d, _)| d <= support_limit)
                     .flat_map(|&(p, _, _)| {
                         if nv != 1 || w.edge || !w.normal.is_finite() || w.normal.y < 0.6 {
                             return [Some(p), None, None];
@@ -716,12 +819,16 @@ impl Vehicle {
                         // At speed, restore only the material footprint's lateral coverage.
                         // The 3×1 geometric support continues to set the load and contact point.
                         let shoulder = wsh * (spec.wheel_width_m * 0.4);
-                        let probe = |offset| material_shoulder_probe(world, p, offset, w.normal, m.y + 0.05, w.sink);
+                        let probe = |offset| {
+                            material_shoulder_probe(world, p, offset, w.normal, m.y + 0.05, w.sink)
+                        };
                         [Some(p), probe(-shoulder), probe(shoulder)]
                     })
                     .flatten()
                     .map(|p| {
-                        let weight = if self.causal_footprint_sampling == CausalFootprintSampling::Gaussian {
+                        let weight = if self.causal_footprint_sampling
+                            == CausalFootprintSampling::Gaussian
+                        {
                             let offset = p - cp;
                             let u = offset.dot(wfh) / sigma_long;
                             let v = offset.dot(wsh) / sigma_lat;
@@ -729,12 +836,17 @@ impl Vehicle {
                         } else {
                             1.0
                         };
-                        let covered_owner = if !w.edge && w.normal.is_finite() && w.normal.y >= 0.6
-                            && (p - cp).dot(w.normal).abs() <= MATERIAL_PLANE_TOLERANCE_M * w.normal.y
+                        let covered_owner = if !w.edge
+                            && w.normal.is_finite()
+                            && w.normal.y >= 0.6
+                            && (p - cp).dot(w.normal).abs()
+                                <= MATERIAL_PLANE_TOLERANCE_M * w.normal.y
                         {
                             let ground = p + Vec3::Y * w.sink;
-                            let terrain = (ground.y - world.height(ground.x, ground.z)).abs() <= MATERIAL_PLANE_TOLERANCE_M;
-                            (terrain == (terrain_gap <= MATERIAL_PLANE_TOLERANCE_M)).then_some(ground)
+                            let terrain = (ground.y - world.height(ground.x, ground.z)).abs()
+                                <= MATERIAL_PLANE_TOLERANCE_M;
+                            (terrain == (terrain_gap <= MATERIAL_PLANE_TOLERANCE_M))
+                                .then_some(ground)
                         } else {
                             None
                         };
@@ -750,7 +862,9 @@ impl Vehicle {
             } else {
                 world.causal_surface_response(&patch, self.time)
             };
-            w.response = w.causal_response.map_or_else(|| world.surface_response(&patch, self.time), |c| c.surface);
+            w.response = w
+                .causal_response
+                .map_or_else(|| world.surface_response(&patch, self.time), |c| c.surface);
             w.surface = w.response.legacy;
             w.water = w.response.water_depth_m;
             // sinking lowers the contact (smoothed: soft ground yields over time)
@@ -816,7 +930,11 @@ impl Vehicle {
             let rcp = cp - self.pos;
             // on an edge (kerb, rock step) the contact pushes along the edge
             // normal: part lifts the wheel, part stops it
-            let fs = if w.edge { w.normal * (n_load / w.normal.dot(up).max(0.6)) } else { up * n_load };
+            let fs = if w.edge {
+                w.normal * (n_load / w.normal.dot(up).max(0.6))
+            } else {
+                up * n_load
+            };
             force += fs;
             torque += (self.rot * w.hub_rest).cross(fs);
             // tyre frame on the contact plane
@@ -832,19 +950,31 @@ impl Vehicle {
                 landing_speed = landing_speed.max(-v_c.dot(n));
             }
             // load sensitivity: (N / N_static)^-0.10
-            let ls = if n_load > 1.0 { (n_load / static_n).powf(-0.10).clamp(0.65, 1.2) } else { 1.0 };
+            let ls = if n_load > 1.0 {
+                (n_load / static_n).powf(-0.10).clamp(0.65, 1.2)
+            } else {
+                1.0
+            };
             let grip = spec.tire_grip * ls;
             // shear-limited traction: soft ground tears before the rubber slips
-            let shear_lim = |mu: f32| resp.shear_strength_pa * tyre_area + 0.45 * mu * grip * n_load;
-            let lx_static = (resp.mu_static_long * grip * n_load).min(shear_lim(resp.mu_static_long));
+            let shear_lim =
+                |mu: f32| resp.shear_strength_pa * tyre_area + 0.45 * mu * grip * n_load;
+            let lx_static =
+                (resp.mu_static_long * grip * n_load).min(shear_lim(resp.mu_static_long));
             // drive + brake on the wheel spin
             let ww = &mut self.wheels[i];
             let front = i < 2;
-            let share = if front { spec.front_drive_bias } else { 1.0 - spec.front_drive_bias };
-            let n_axle = if front {
-                usize::from(self.damage.detached(PartKind::WheelFL)) + usize::from(self.damage.detached(PartKind::WheelFR))
+            let share = if front {
+                spec.front_drive_bias
             } else {
-                usize::from(self.damage.detached(PartKind::WheelRL)) + usize::from(self.damage.detached(PartKind::WheelRR))
+                1.0 - spec.front_drive_bias
+            };
+            let n_axle = if front {
+                usize::from(self.damage.detached(PartKind::WheelFL))
+                    + usize::from(self.damage.detached(PartKind::WheelFR))
+            } else {
+                usize::from(self.damage.detached(PartKind::WheelRL))
+                    + usize::from(self.damage.detached(PartKind::WheelRR))
             };
             let t_drive = t_axle * share / (2 - n_axle).max(1) as f32;
             ww.omega += t_drive / wheel_inertia * dt;
@@ -871,7 +1001,8 @@ impl Vehicle {
             let lx = (mu_l * grip * n_load).min(shear_lim(mu_l)).max(1.0);
             let ly = (mu_y * grip * n_load).max(1.0);
             let m_q = mass * 0.25;
-            let held = (t_brake > 1.0 || lock) && ww.omega == 0.0 && drive < 0.02 && v_long.abs() < 0.6;
+            let held =
+                (t_brake > 1.0 || lock) && ww.omega == 0.0 && drive < 0.02 && v_long.abs() < 0.6;
             let mut fx = if held {
                 // a braked, stopped wheel holds against gravity up to static friction
                 // (xtricky crawler brake hold; wet rock lets go)
@@ -883,14 +1014,21 @@ impl Vehicle {
             let alpha = v_lat.atan2(v_long.abs().max(1.0));
             let grip_lat = if lock { spec.drift_grip_scale } else { 1.0 };
             let slow = v_c.length() < 2.0;
-            let shape = if slow { 1.0 } else { pacejka(alpha.abs()).max(0.05) };
+            let shape = if slow {
+                1.0
+            } else {
+                pacejka(alpha.abs()).max(0.05)
+            };
             let g_lat = if slow { G * side.y } else { 0.0 };
             let lateral_limit_n = ly * shape * grip_lat;
             let mut fy = (m_q * (-v_lat / dt + g_lat)).clamp(-lateral_limit_n, lateral_limit_n);
             if self.lateral_relaxation_length_m > 0.0 && !slow && n_load > 0.0 {
                 fy = lateral_response::relax_force(
-                    previous_lateral_force_n[i], fy, lateral_limit_n,
-                    v_long.abs().max(1.0) * dt, self.lateral_relaxation_length_m,
+                    previous_lateral_force_n[i],
+                    fy,
+                    lateral_limit_n,
+                    v_long.abs().max(1.0) * dt,
+                    self.lateral_relaxation_length_m,
                 );
             }
             if lock {
@@ -919,8 +1057,14 @@ impl Vehicle {
             ww.slip_angle = alpha;
             ww.load = n_load;
             let sliding = (e > 0.9) as u8 as f32;
-            let slipping = (ww.slip_ratio.abs() - 0.15).max(0.0) * 2.0 + (alpha.abs() - 0.12).max(0.0) * 3.0;
-            ww.skid = approach_exp(ww.skid, (slipping * sliding.max(0.3)).clamp(0.0, 1.0) * smoothstep(1.0, 4.0, v_c.length()), 10.0, dt);
+            let slipping =
+                (ww.slip_ratio.abs() - 0.15).max(0.0) * 2.0 + (alpha.abs() - 0.12).max(0.0) * 3.0;
+            ww.skid = approach_exp(
+                ww.skid,
+                (slipping * sliding.max(0.3)).clamp(0.0, 1.0) * smoothstep(1.0, 4.0, v_c.length()),
+                10.0,
+                dt,
+            );
             let mut ft = f * fx + side * fy;
             if n_load > 0.0 {
                 let tread_slip = side * v_lat - f * slip_v;
@@ -951,7 +1095,8 @@ impl Vehicle {
             if resp.water_depth_m > 0.0 {
                 let imm = (resp.water_depth_m / (2.0 * r)).min(1.0);
                 let rho = 1000.0 + 250.0 * resp.mix.get(crate::Material::Mud);
-                let fb = Vec3::Y * rho * G * std::f32::consts::PI * r * r * spec.wheel_width_m * imm;
+                let fb =
+                    Vec3::Y * rho * G * std::f32::consts::PI * r * r * spec.wheel_width_m * imm;
                 force += fb;
                 torque += rcp.cross(fb);
             }
@@ -999,7 +1144,9 @@ impl Vehicle {
             self.airborne_time += dt;
         } else {
             if was_air && landing_speed > 4.0 {
-                self.events.push(VehicleEvent::Landed { speed: landing_speed });
+                self.events.push(VehicleEvent::Landed {
+                    speed: landing_speed,
+                });
                 self.trauma = (self.trauma + landing_speed / 20.0).min(1.0);
             }
             self.airborne_time = 0.0;
@@ -1021,7 +1168,12 @@ impl Vehicle {
         for d in &mut self.debris {
             d.body.step(world, dt);
             if !d.body.part.is_wheel() {
-                d.body.contact_chassis(self.pos, self.rot, Vec3::from_array(spec.half_extents), self.vel);
+                d.body.contact_chassis(
+                    self.pos,
+                    self.rot,
+                    Vec3::from_array(spec.half_extents),
+                    self.vel,
+                );
             }
         }
         if self.damage.engine_smoke && !self.smoke_sent {
@@ -1086,7 +1238,9 @@ impl Vehicle {
         let coord = surface_cell_coord(field, w.contact_point);
         let cell = field.get_cell(coord)?;
         let patch = self.wheel_patch(w);
-        Some(SurfaceResponse::evaluate_from_causal_cell(cell, palette, &patch))
+        Some(SurfaceResponse::evaluate_from_causal_cell(
+            cell, palette, &patch,
+        ))
     }
 
     /// Feeds each contacting wheel's load, slip velocity, and contact patch back into `field`
@@ -1106,7 +1260,9 @@ impl Vehicle {
             let coord = surface_cell_coord(field, w.contact_point);
             let patch = self.wheel_patch(w);
             let slip = self.tread_slip_velocity(w, &patch);
-            out[i] = apply_contact_to_world_field_with_slip(field, coord, &patch, slip, None, palette, dt);
+            out[i] = apply_contact_to_world_field_with_slip(
+                field, coord, &patch, slip, None, palette, dt,
+            );
         }
         out
     }
@@ -1142,7 +1298,12 @@ impl Vehicle {
             };
             if let Some(coverage) = coverage[i] {
                 return coverage.apply(
-                    field, &patch, sample.tread_slip_velocity_mps, sample.slip_work_j, palette, SIM_DT,
+                    field,
+                    &patch,
+                    sample.tread_slip_velocity_mps,
+                    sample.slip_work_j,
+                    palette,
+                    SIM_DT,
                 );
             }
             let coord = surface_cell_coord(field, patch.center);
@@ -1165,7 +1326,8 @@ impl Vehicle {
             self.shift_timer -= dt;
             if self.shift_timer <= 0.0 {
                 self.gear = self.target_gear;
-                self.events.push(VehicleEvent::GearShift { gear: self.gear });
+                self.events
+                    .push(VehicleEvent::GearShift { gear: self.gear });
             }
             return;
         }
@@ -1174,13 +1336,22 @@ impl Vehicle {
         }
         let red = self.spec.redline_rpm;
         let fd = self.spec.final_drive();
-        let rpm_in = |g: i8| v_fwd.max(0.0) / self.spec.wheel_radius_m * self.spec.gear_ratios[(g - 1) as usize] * fd * 60.0 / std::f32::consts::TAU;
+        let rpm_in = |g: i8| {
+            v_fwd.max(0.0) / self.spec.wheel_radius_m
+                * self.spec.gear_ratios[(g - 1) as usize]
+                * fd
+                * 60.0
+                / std::f32::consts::TAU
+        };
         let g = self.gear;
         if g < 6 && rpm_in(g) > red * 0.92 && drive > 0.1 {
             self.target_gear = g + 1;
             self.shift_timer = 0.16;
             self.gear = 0;
-        } else if g > 1 && rpm_in(g - 1) < red * 0.72 && (rpm_in(g) < red * 0.42 || drive > 0.8 && rpm_in(g - 1) < red * 0.62) {
+        } else if g > 1
+            && rpm_in(g - 1) < red * 0.72
+            && (rpm_in(g) < red * 0.42 || drive > 0.8 && rpm_in(g - 1) < red * 0.62)
+        {
             self.target_gear = g - 1;
             self.shift_timer = 0.12;
             self.gear = 0;
@@ -1236,7 +1407,11 @@ impl Vehicle {
             let p = car.pos + car.rot * lp;
             let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
             (p.y < g).then(|| {
-                let n = if (g - world.height(p.x, p.z)).abs() < 0.05 { world.normal(p.x, p.z) } else { Vec3::Y };
+                let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
+                    world.normal(p.x, p.z)
+                } else {
+                    Vec3::Y
+                };
                 (p, n, g - p.y)
             })
         };
@@ -1247,12 +1422,17 @@ impl Vehicle {
             }
         }
         for lp in pts {
-            let Some((p, n, d)) = probe(self, lp) else { continue };
+            let Some((p, n, d)) = probe(self, lp) else {
+                continue;
+            };
             let j = self.apply_contact(p, n, d, 0.12, 0.55);
             if j > 0.0 {
                 sum.j += j;
                 if j > 400.0 {
-                    self.events.push(VehicleEvent::Scrape { pos: p, intensity: (j / 6000.0).min(1.0) });
+                    self.events.push(VehicleEvent::Scrape {
+                        pos: p,
+                        intensity: (j / 6000.0).min(1.0),
+                    });
                 }
             }
         }
@@ -1288,7 +1468,9 @@ impl Vehicle {
             }
         }
         for lp in pts {
-            let Some((p, n, depth)) = probe(self, lp) else { continue };
+            let Some((p, n, depth)) = probe(self, lp) else {
+                continue;
+            };
             let j = self.apply_contact(p, n, depth, 0.2, 0.35);
             if j > 0.0 {
                 sum.j += j;
@@ -1308,7 +1490,10 @@ impl Vehicle {
             if h.y - g < 0.15 && sp > 1.5 {
                 // bare hub drags on the road: sparks + drag
                 self.vel -= self.vel.normalize_or_zero() * (3.0 * SIM_DT).min(sp);
-                self.events.push(VehicleEvent::Scrape { pos: Vec3::new(h.x, g, h.z), intensity: (sp / 18.0).min(1.0) });
+                self.events.push(VehicleEvent::Scrape {
+                    pos: Vec3::new(h.x, g, h.z),
+                    intensity: (sp / 18.0).min(1.0),
+                });
             }
         }
     }
@@ -1321,13 +1506,18 @@ impl Vehicle {
         let spec = self.spec;
         let out = self.damage.apply_impact(local, local_in, impulse, &spec);
         self.engine_hit(local, impulse);
-        self.events.push(VehicleEvent::Impact { point: p, normal: n, impulse });
+        self.events.push(VehicleEvent::Impact {
+            point: p,
+            normal: n,
+            impulse,
+        });
         self.trauma = (self.trauma + (out.crush * 1.35).clamp(0.18, 1.0)).min(1.0);
         for pane in out.cracked {
             self.events.push(VehicleEvent::GlassCracked { pane });
         }
         for pane in out.shattered {
-            let pos = self.pos + self.rot * Vec3::new(0.0, spec.half_extents[1] + spec.cabin_height_m * 0.5, 0.0);
+            let pos = self.pos
+                + self.rot * Vec3::new(0.0, spec.half_extents[1] + spec.cabin_height_m * 0.5, 0.0);
             self.events.push(VehicleEvent::GlassShattered { pane, pos });
         }
         for part in out.detached {
@@ -1356,8 +1546,18 @@ impl Vehicle {
                 Vec3::ZERO,
                 Vec3::ZERO,
                 vec![
-                    (PartId::Tyre(i as u8), RenderMaterial::Rubber, [0.06, 0.06, 0.065, 1.0], self.tyre.clone()),
-                    (PartId::Rim(i as u8), RenderMaterial::Chrome, spec.rim, self.rim.clone()),
+                    (
+                        PartId::Tyre(i as u8),
+                        RenderMaterial::Rubber,
+                        [0.06, 0.06, 0.065, 1.0],
+                        self.tyre.clone(),
+                    ),
+                    (
+                        PartId::Rim(i as u8),
+                        RenderMaterial::Chrome,
+                        spec.rim,
+                        self.rim.clone(),
+                    ),
                 ],
             )
         } else {
@@ -1377,19 +1577,33 @@ impl Vehicle {
                 vec![panel],
             )
         };
-        let seed = self.tick.wrapping_mul(31).wrapping_add(part.index() as u32 * 997);
+        let seed = self
+            .tick
+            .wrapping_mul(31)
+            .wrapping_add(part.index() as u32 * 997);
         let eject = (3.5 + impulse / 14_000.0).clamp(3.5, 12.0);
         let out = (self.rot * c).normalize_or(Vec3::Y) + n * 0.8;
         let out = Vec3::new(out.x, 0.0, out.z).normalize_or_zero();
         let v_point = self.vel + self.ang.cross(wp - self.pos) + hinge_velocity;
-        let vel = v_point + out * eject * 0.5 + Vec3::new(crate::math::hash11(seed) * 1.5, 2.5 + crate::math::hash01(seed + 1) * 3.0, crate::math::hash11(seed + 2) * 1.5);
+        let vel = v_point
+            + out * eject * 0.5
+            + Vec3::new(
+                crate::math::hash11(seed) * 1.5,
+                2.5 + crate::math::hash01(seed + 1) * 3.0,
+                crate::math::hash11(seed + 2) * 1.5,
+            );
         let mut body = Debris::new(part, wp, rot, vel, half, seed);
         body.ang = (body.ang + self.ang + inherited_spin).clamp_length_max(90.0);
         if self.debris.len() >= MAX_DEBRIS {
             self.debris.remove(0);
         }
-        self.debris.push(VehicleDebris { body, center_local, meshes });
-        self.events.push(VehicleEvent::PartDetached { part, pos: wp });
+        self.debris.push(VehicleDebris {
+            body,
+            center_local,
+            meshes,
+        });
+        self.events
+            .push(VehicleEvent::PartDetached { part, pos: wp });
     }
 
     /// Hinge pose for the procedural panel. Authored meshes can use their
@@ -1409,9 +1623,15 @@ impl Vehicle {
         if hinge.angle == 0.0 && hinge.omega == 0.0 {
             return (center, Quat::IDENTITY, Vec3::ZERO);
         }
-        let authored = self.panel_pivots.map_or(center + offset, |pivots| pivots[part.index()]);
+        let authored = self
+            .panel_pivots
+            .map_or(center + offset, |pivots| pivots[part.index()]);
         let pivot = self.damage.deform(authored, &self.spec);
-        (pivot, Quat::from_axis_angle(axis, hinge.angle), axis * hinge.omega)
+        (
+            pivot,
+            Quat::from_axis_angle(axis, hinge.angle),
+            axis * hinge.omega,
+        )
     }
 
     /// Mirrors `chase_camera_eye_and_target`: speed-reactive distance & FOV,
@@ -1437,13 +1657,22 @@ impl Vehicle {
         if self.trauma > 0.001 {
             let s = self.trauma * self.trauma * 0.42;
             let t = self.time;
-            let o = Vec3::new((t * 47.0).sin(), (t * 53.0 + 1.3).cos(), (t * 41.0 + 2.7).sin() * 0.6) * s;
+            let o = Vec3::new(
+                (t * 47.0).sin(),
+                (t * 53.0 + 1.3).cos(),
+                (t * 41.0 + 2.7).sin() * 0.6,
+            ) * s;
             eye += o;
             target += o * 0.4;
         }
         let sp = (self.vel.length() / self.spec.top_speed_mps).clamp(0.0, 1.0);
         let fov = (62.0 + 22.0 * sp + if self.boosting { 6.0 } else { 0.0 }).clamp(60.0, 92.0);
-        ChaseCamera { eye, target, fov_deg: fov, trauma: self.trauma }
+        ChaseCamera {
+            eye,
+            target,
+            fov_deg: fov,
+            trauma: self.trauma,
+        }
     }
 
     /// Everything to draw: body parts (car transform), wheels, debris.
@@ -1455,7 +1684,9 @@ impl Vehicle {
             .iter()
             .filter(|(id, ..)| match id {
                 PartId::Panel(part) => !self.damage.detached(*part),
-                PartId::Glass(pane) => self.damage.glass[*pane as usize] != damage::GlassState::Shattered,
+                PartId::Glass(pane) => {
+                    self.damage.glass[*pane as usize] != damage::GlassState::Shattered
+                }
                 _ => true,
             })
             .map(|(id, mat, col, m)| {
@@ -1465,7 +1696,14 @@ impl Vehicle {
                 } else {
                     car
                 };
-                RenderPart { id: *id, material: *mat, color: *col, mesh: m.clone(), model, debris: false }
+                RenderPart {
+                    id: *id,
+                    material: *mat,
+                    color: *col,
+                    mesh: m.clone(),
+                    model,
+                    debris: false,
+                }
             })
             .collect();
         for (i, w) in self.wheels.iter().enumerate() {
@@ -1473,14 +1711,39 @@ impl Vehicle {
                 continue;
             }
             let hub_local = self.rot.inverse() * (w.hub - self.pos);
-            let m = car * Mat4::from_translation(hub_local) * Mat4::from_rotation_y(-w.steer) * Mat4::from_rotation_x(w.spin);
-            out.push(RenderPart { id: PartId::Tyre(i as u8), material: RenderMaterial::Rubber, color: [0.06, 0.06, 0.065, 1.0], mesh: self.tyre.clone(), model: m, debris: false });
-            out.push(RenderPart { id: PartId::Rim(i as u8), material: RenderMaterial::Chrome, color: self.spec.rim, mesh: self.rim.clone(), model: m, debris: false });
+            let m = car
+                * Mat4::from_translation(hub_local)
+                * Mat4::from_rotation_y(-w.steer)
+                * Mat4::from_rotation_x(w.spin);
+            out.push(RenderPart {
+                id: PartId::Tyre(i as u8),
+                material: RenderMaterial::Rubber,
+                color: [0.06, 0.06, 0.065, 1.0],
+                mesh: self.tyre.clone(),
+                model: m,
+                debris: false,
+            });
+            out.push(RenderPart {
+                id: PartId::Rim(i as u8),
+                material: RenderMaterial::Chrome,
+                color: self.spec.rim,
+                mesh: self.rim.clone(),
+                model: m,
+                debris: false,
+            });
         }
         for d in &self.debris {
-            let m = Mat4::from_rotation_translation(d.body.rot, d.body.pos) * Mat4::from_translation(-d.center_local);
+            let m = Mat4::from_rotation_translation(d.body.rot, d.body.pos)
+                * Mat4::from_translation(-d.center_local);
             for (id, mat, col, mesh) in &d.meshes {
-                out.push(RenderPart { id: *id, material: *mat, color: *col, mesh: mesh.clone(), model: m, debris: true });
+                out.push(RenderPart {
+                    id: *id,
+                    material: *mat,
+                    color: *col,
+                    mesh: mesh.clone(),
+                    model: m,
+                    debris: true,
+                });
             }
         }
         out
@@ -1556,7 +1819,11 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         // shallowest exit axis of b's box
         let dx = hx - q.x.abs();
         let dz = hz - q.z.abs();
-        let (ln, depth) = if dx < dz { (Vec3::X * q.x.signum(), dx) } else { (Vec3::Z * q.z.signum(), dz) };
+        let (ln, depth) = if dx < dz {
+            (Vec3::X * q.x.signum(), dx)
+        } else {
+            (Vec3::Z * q.z.signum(), dz)
+        };
         Some((p, q, b.rot * ln, depth))
     };
     let binv = b.rot.inverse();
@@ -1570,7 +1837,9 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         }
     }
     for lp in pts {
-        let Some((p, _q, n, depth)) = probe(a, b, lp) else { continue };
+        let Some((p, _q, n, depth)) = probe(a, b, lp) else {
+            continue;
+        };
         let r_a = p - a.pos;
         let r_b = p - b.pos;
         let va = a.vel + a.ang.cross(r_a);
@@ -1584,7 +1853,10 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         if vn >= 0.0 {
             continue;
         }
-        let k = 1.0 / ma + 1.0 / mb + n.dot(inv_inertia(a.rot, &a.spec, r_a.cross(n)).cross(r_a)) + n.dot(inv_inertia(b.rot, &b.spec, r_b.cross(n)).cross(r_b));
+        let k = 1.0 / ma
+            + 1.0 / mb
+            + n.dot(inv_inertia(a.rot, &a.spec, r_a.cross(n)).cross(r_a))
+            + n.dot(inv_inertia(b.rot, &b.spec, r_b.cross(n)).cross(r_b));
         let j = -(1.0 + 0.15) * vn / k;
         let imp = n * j;
         a.vel += imp / ma;

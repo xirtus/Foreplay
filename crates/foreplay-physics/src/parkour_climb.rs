@@ -364,7 +364,9 @@ impl FreeClimbController {
         let cast_wall = |sample_origin: Vec3| {
             let from = sample_origin + hint_n * back_offset;
             let to = from + forward * max_dist;
-            world.ray_cast_3d(from, to, mask).filter(|hit| hit.normal.y.abs() < 0.72)
+            world
+                .ray_cast_3d(from, to, mask)
+                .filter(|hit| hit.normal.y.abs() < 0.72)
         };
 
         let chest = cast_wall(origin);
@@ -528,8 +530,8 @@ impl FreeClimbController {
 
         match self.state {
             ClimbState::Grounded => {
-                self.stamina =
-                    (self.stamina + self.feel.stamina_regen_per_s * dt_seconds).min(self.feel.max_stamina);
+                self.stamina = (self.stamina + self.feel.stamina_regen_per_s * dt_seconds)
+                    .min(self.feel.max_stamina);
                 ClimbActionResult::Stepped
             }
             ClimbState::Mantling => self.step_mantle(dt_seconds),
@@ -586,7 +588,10 @@ impl FreeClimbController {
         let alpha = (wrap.elapsed / wrap.duration).clamp(0.0, 1.0);
         let smooth = alpha * alpha * (3.0 - 2.0 * alpha);
         self.position = wrap.start_pos.lerp(wrap.target_pos, smooth);
-        self.wall_normal = wrap.start_normal.lerp(wrap.target_normal, smooth).normalize_or_zero();
+        self.wall_normal = wrap
+            .start_normal
+            .lerp(wrap.target_normal, smooth)
+            .normalize_or_zero();
 
         if alpha >= 1.0 {
             self.position = wrap.target_pos;
@@ -635,7 +640,10 @@ impl FreeClimbController {
     ) -> ClimbActionResult {
         if input.leap_requested {
             let res = self.trigger_climb_leap(input.move_right, input.move_up);
-            if matches!(res, ClimbActionResult::Leaped | ClimbActionResult::InsufficientStamina) {
+            if matches!(
+                res,
+                ClimbActionResult::Leaped | ClimbActionResult::InsufficientStamina
+            ) {
                 return res;
             }
         }
@@ -678,11 +686,12 @@ impl FreeClimbController {
         }
 
         // Prevent climbing above the top ledge lip when head probe is already clear.
-        let clamped_up_delta = if up_delta > 0.0 && !probe_now.head_hit && probe_now.ledge_lip_point.is_some() {
-            0.0
-        } else {
-            up_delta
-        };
+        let clamped_up_delta =
+            if up_delta > 0.0 && !probe_now.head_hit && probe_now.ledge_lip_point.is_some() {
+                0.0
+            } else {
+                up_delta
+            };
 
         let candidate_pos = self.position + right * right_delta + up * clamped_up_delta;
         let candidate_probe = self.probe_surface(world, candidate_pos, self.wall_normal);
@@ -732,9 +741,8 @@ impl FreeClimbController {
         }
 
         // Preserve clearance from the old wall face while snapping to the perpendicular inner face.
-        let target_pos = hit.point
-            + hit.normal * self.feel.standoff_distance
-            + self.wall_normal * 0.12;
+        let target_pos =
+            hit.point + hit.normal * self.feel.standoff_distance + self.wall_normal * 0.12;
         self.active_corner = Some(ActiveCornerWrap {
             kind: CornerTransitionKind::Inner90,
             start_pos: self.position,
@@ -745,7 +753,9 @@ impl FreeClimbController {
             duration: self.feel.corner_wrap_duration_s.max(0.02),
         });
         self.state = ClimbState::CornerWrapping;
-        Some(ClimbActionResult::WrappedCorner(CornerTransitionKind::Inner90))
+        Some(ClimbActionResult::WrappedCorner(
+            CornerTransitionKind::Inner90,
+        ))
     }
 
     fn try_detect_outer_corner(
@@ -774,7 +784,9 @@ impl FreeClimbController {
             duration: self.feel.corner_wrap_duration_s.max(0.02),
         });
         self.state = ClimbState::CornerWrapping;
-        Some(ClimbActionResult::WrappedCorner(CornerTransitionKind::Outer90))
+        Some(ClimbActionResult::WrappedCorner(
+            CornerTransitionKind::Outer90,
+        ))
     }
 }
 
@@ -1043,8 +1055,7 @@ impl GrapplePendulumSolver {
             }
             if input.swing_pump_dir.length_squared() > 1e-4 {
                 // Project player pump input onto the tangent plane orthogonal to the rope.
-                let tangent =
-                    input.swing_pump_dir - rope_dir * input.swing_pump_dir.dot(rope_dir);
+                let tangent = input.swing_pump_dir - rope_dir * input.swing_pump_dir.dot(rope_dir);
                 if tangent.length_squared() > 1e-5 {
                     self.velocity +=
                         tangent.normalize() * (self.feel.swing_pump_accel * dt_seconds);
@@ -1337,8 +1348,8 @@ impl SwimController {
         if submersion < 0.35 {
             self.mode = SwimMode::Dry;
         } else {
-            let dive_intent = input.vertical_input < -0.15
-                || (input.move_forward > 0.1 && clamped_pitch < -0.22);
+            let dive_intent =
+                input.vertical_input < -0.15 || (input.move_forward > 0.1 && clamped_pitch < -0.22);
             if self.mode == SwimMode::Dry {
                 self.mode = if submersion > 0.92 && dive_intent {
                     SwimMode::UnderwaterDive
@@ -1385,11 +1396,7 @@ impl SwimController {
             SwimMode::UnderwaterDive => {
                 // Full 3D pitch/yaw underwater propulsion.
                 let (sin_pitch, cos_pitch) = clamped_pitch.sin_cos();
-                let dive_forward = Vec3::new(
-                    -sin_yaw * cos_pitch,
-                    sin_pitch,
-                    -cos_yaw * cos_pitch,
-                );
+                let dive_forward = Vec3::new(-sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch);
                 let mut thrust = dive_forward * input.move_forward.clamp(-1.0, 1.0)
                     + right * input.move_right.clamp(-1.0, 1.0)
                     + Vec3::Y * input.vertical_input.clamp(-1.0, 1.0);
@@ -1460,8 +1467,8 @@ impl SwimController {
     fn apply_water_drag(&mut self, dt: f32, water: &WaterVolume) {
         let speed = self.velocity.length();
         if speed > 1e-5 {
-            let drag_factor = (1.0 - (water.linear_drag + water.quadratic_drag * speed) * dt)
-                .clamp(0.0, 1.0);
+            let drag_factor =
+                (1.0 - (water.linear_drag + water.quadratic_drag * speed) * dt).clamp(0.0, 1.0);
             self.velocity *= drag_factor;
         }
     }
@@ -1470,7 +1477,6 @@ impl SwimController {
 // ============================================================================
 // Tests
 // ============================================================================
-
 
 // ============================================================================
 // 4. Pendulum Web-Swing & Point-Launch Traversal (`spider-city`)
@@ -1715,7 +1721,8 @@ impl PendulumWebTether {
                 // Reel rope length monotonically within [min_rope_len_m, max_rope_len_m].
                 let reel = input.reel.clamp(-1.0, 1.0);
                 if reel.abs() > 1e-4 {
-                    self.rope_length = (self.rope_length - reel * self.config.reel_speed_mps * dt_seconds)
+                    self.rope_length = (self.rope_length
+                        - reel * self.config.reel_speed_mps * dt_seconds)
                         .clamp(self.config.min_rope_len_m, self.config.max_rope_len_m);
                 }
 
@@ -1732,13 +1739,15 @@ impl PendulumWebTether {
                         if pump > 0.0 {
                             let tang = *velocity - n * velocity.dot(n);
                             if tang.length_squared() > 1e-5 {
-                                *velocity += tang.normalize() * (pump * self.config.pump_accel_mps2 * h);
+                                *velocity +=
+                                    tang.normalize() * (pump * self.config.pump_accel_mps2 * h);
                             }
                         }
                         if steer.length_squared() > 1e-5 {
                             let steer_tang = steer - n * steer.dot(n);
                             if steer_tang.length_squared() > 1e-5 {
-                                *velocity += steer_tang.normalize() * (self.config.steer_accel_mps2 * h);
+                                *velocity +=
+                                    steer_tang.normalize() * (self.config.steer_accel_mps2 * h);
                             }
                         }
                     }
@@ -1815,9 +1824,21 @@ mod tests {
         }
 
         // Climber moved substantially +X, curved inward toward -Z, and wall_normal rotated +X!
-        assert!(climb.position.x > 1.2, "expected lateral shimmy +X, got {}", climb.position.x);
-        assert!(climb.position.z < 0.4, "expected curvature wrap toward -Z, got {}", climb.position.z);
-        assert!(climb.wall_normal.x > 0.2, "expected rotated normal +X, got {:?}", climb.wall_normal);
+        assert!(
+            climb.position.x > 1.2,
+            "expected lateral shimmy +X, got {}",
+            climb.position.x
+        );
+        assert!(
+            climb.position.z < 0.4,
+            "expected curvature wrap toward -Z, got {}",
+            climb.position.z
+        );
+        assert!(
+            climb.wall_normal.x > 0.2,
+            "expected rotated normal +X, got {:?}",
+            climb.wall_normal
+        );
 
         // Standoff distance from sphere center (radius + standoff) should remain tight.
         let dist_from_center = (climb.position - Vec3::new(0.0, climb.position.y, -5.0)).length();
@@ -1948,7 +1969,11 @@ mod tests {
             "expected mantled onto top platform, got y={}",
             climb.position.y
         );
-        assert!(climb.position.z < 0.0, "expected stepped onto ledge top (-Z), got z={}", climb.position.z);
+        assert!(
+            climb.position.z < 0.0,
+            "expected stepped onto ledge top (-Z), got z={}",
+            climb.position.z
+        );
     }
 
     #[test]
@@ -2056,7 +2081,10 @@ mod tests {
             assert_eq!(out.mode, SwimMode::UnderwaterDive);
         }
         assert!(swim.position.y < 8.0, "expected dive depth below surface");
-        assert!(swim.oxygen < initial_o2 - 1.0, "expected oxygen drain underwater");
+        assert!(
+            swim.oxygen < initial_o2 - 1.0,
+            "expected oxygen drain underwater"
+        );
 
         // 3. Release controls underwater: allow residual dive momentum to damp, then verify
         // neutral buoyancy trim = 0.0 holds depth stably!
@@ -2080,7 +2108,8 @@ mod tests {
         let out3 = swim.step(dt, &water, &SwimInput::default(), -9.81);
         let out4 = swim.step(dt, &water, &SwimInput::default(), -9.81);
         assert!(
-            out.hypoxia_damage + out2.hypoxia_damage + out3.hypoxia_damage + out4.hypoxia_damage > 0.0
+            out.hypoxia_damage + out2.hypoxia_damage + out3.hypoxia_damage + out4.hypoxia_damage
+                > 0.0
         );
     }
 
@@ -2176,7 +2205,6 @@ mod tests {
         }
         assert_eq!(tether.state, WebTetherState::Detached);
     }
-
 
     #[test]
     fn pendulum_web_reel_in_shortens_rope_and_pumps_speed() {

@@ -581,8 +581,8 @@ impl RaycastVehicle {
                 state.contact_normal = hit.normal;
 
                 let current_len = (hit.distance - cfg.wheel_radius).max(0.0);
-                let compression = (cfg.suspension_rest_length - current_len)
-                    .clamp(0.0, cfg.suspension_travel);
+                let compression =
+                    (cfg.suspension_rest_length - current_len).clamp(0.0, cfg.suspension_travel);
                 state.compression = compression;
 
                 let compression_vel = (compression - state.prev_compression) / dt;
@@ -625,8 +625,8 @@ impl RaycastVehicle {
                     f_lon_mag -= v_lon.signum() * brake_mag;
                 }
                 if input.handbrake && cfg.is_handbrake && v_lon.abs() > 0.1 {
-                    let hb_mag = (self.feel.brake_force * 0.25)
-                        .min((v_lon.abs() * self.mass) / (4.0 * dt));
+                    let hb_mag =
+                        (self.feel.brake_force * 0.25).min((v_lon.abs() * self.mass) / (4.0 * dt));
                     f_lon_mag -= v_lon.signum() * hb_mag;
                 }
                 // Rolling resistance.
@@ -761,8 +761,8 @@ impl RaycastVehicle {
                 state.contact_normal = hit.normal;
 
                 let current_len = (hit.distance - cfg.wheel_radius).max(0.0);
-                let compression = (cfg.suspension_rest_length - current_len)
-                    .clamp(0.0, cfg.suspension_travel);
+                let compression =
+                    (cfg.suspension_rest_length - current_len).clamp(0.0, cfg.suspension_travel);
                 state.compression = compression;
 
                 let compression_vel = (compression - state.prev_compression) / dt;
@@ -800,8 +800,8 @@ impl RaycastVehicle {
                     f_lon_mag -= v_lon.signum() * brake_mag;
                 }
                 if input.handbrake && cfg.is_handbrake && v_lon.abs() > 0.1 {
-                    let hb_mag = (self.feel.brake_force * 0.25)
-                        .min((v_lon.abs() * self.mass) / (4.0 * dt));
+                    let hb_mag =
+                        (self.feel.brake_force * 0.25).min((v_lon.abs() * self.mass) / (4.0 * dt));
                     f_lon_mag -= v_lon.signum() * hb_mag;
                 }
                 f_lon_mag -= v_lon * (self.feel.rolling_resistance / 4.0);
@@ -1026,8 +1026,10 @@ impl TransmissionGearbox {
         }
 
         // Compute coupled wheel-to-engine RPM (plus launch rev blend when launching from stop).
-        let wheel_coupled_rpm = self.rpm_for_gear(forward_speed_mps, wheel_radius, self.current_gear);
-        let launch_rpm = self.idle_rpm + (self.upshift_rpm - self.idle_rpm) * 0.35 * throttle_clamped.abs();
+        let wheel_coupled_rpm =
+            self.rpm_for_gear(forward_speed_mps, wheel_radius, self.current_gear);
+        let launch_rpm =
+            self.idle_rpm + (self.upshift_rpm - self.idle_rpm) * 0.35 * throttle_clamped.abs();
         self.current_rpm = if forward_speed_mps.abs() < 2.0 && throttle_clamped.abs() > 0.1 {
             wheel_coupled_rpm.max(launch_rpm)
         } else {
@@ -1074,8 +1076,7 @@ impl TransmissionGearbox {
 
         let aero_drag_n =
             self.aero_drag_coeff.max(0.0) * forward_speed_mps * forward_speed_mps.abs();
-        let downforce_n =
-            self.downforce_coeff.max(0.0) * forward_speed_mps * forward_speed_mps;
+        let downforce_n = self.downforce_coeff.max(0.0) * forward_speed_mps * forward_speed_mps;
 
         PowertrainStepOutput {
             gear: self.current_gear,
@@ -1169,8 +1170,8 @@ impl TrafficVehicleFollower {
         let delta_v = v - lead_speed_mps.max(0.0);
         let a = self.config.max_accel_mps2.max(0.1);
         let b = self.config.comfortable_decel_mps2.max(0.1);
-        let dynamic_term = v * self.config.time_headway_s.max(0.1)
-            + (v * delta_v) / (2.0 * (a * b).sqrt());
+        let dynamic_term =
+            v * self.config.time_headway_s.max(0.1) + (v * delta_v) / (2.0 * (a * b).sqrt());
         self.config.min_gap_m.max(0.5) + dynamic_term.max(0.0)
     }
 
@@ -1549,8 +1550,9 @@ impl BurnoutBoostAndTakedown {
                 && pass.relative_speed_mps >= self.config.min_near_miss_rel_speed_mps
             {
                 let closeness = (1.0 - pass.lateral_clearance_m / max_r).clamp(0.1, 1.0);
-                let speed_bonus =
-                    (pass.relative_speed_mps / self.config.min_near_miss_rel_speed_mps).clamp(1.0, 1.8);
+                let speed_bonus = (pass.relative_speed_mps
+                    / self.config.min_near_miss_rel_speed_mps)
+                    .clamp(1.0, 1.8);
                 near_miss_gain += self.config.near_miss_max_award * closeness * speed_bonus;
             }
         }
@@ -1667,8 +1669,7 @@ impl BurnoutBoostAndTakedown {
             }
             (Some(dist), None) => {
                 dist <= self.config.wall_pin_range_m
-                    && rival_post_vel.dot(impact_normal)
-                        >= self.config.wall_pin_speed_threshold_mps
+                    && rival_post_vel.dot(impact_normal) >= self.config.wall_pin_speed_threshold_mps
             }
             (None, Some(n)) => {
                 rival_post_vel.dot(-n.normalize_or(impact_normal))
@@ -2248,7 +2249,11 @@ impl TwoWheelDirtbikeRig {
             let state = &mut self.wheel_states[i];
 
             state.prev_compression = state.compression;
-            state.fork_steer_rad = if cfg.is_steerable { fork_steer_rad } else { 0.0 };
+            state.fork_steer_rad = if cfg.is_steerable {
+                fork_steer_rad
+            } else {
+                0.0
+            };
 
             let mount_world = self.position + self.rotation * cfg.mount_local;
             let ray_len = cfg.suspension_rest_length + cfg.wheel_radius;
@@ -2297,13 +2302,15 @@ impl TwoWheelDirtbikeRig {
                 }
                 if brake > 1e-4 && v_lon.abs() > 0.05 {
                     let max_brake = (v_lon.abs() * mass) / (2.0 * dt);
-                    f_lon_mag -= v_lon.signum() * (brake * (self.feel.brake_force * 0.5)).min(max_brake);
+                    f_lon_mag -=
+                        v_lon.signum() * (brake * (self.feel.brake_force * 0.5)).min(max_brake);
                 }
                 f_lon_mag -= v_lon * 3.5;
 
                 // Lateral tire grip (reduced slightly at steep lean angles).
                 let slip_angle = (-v_lat).atan2(v_lon.abs().max(1.2));
-                let raw_lat = susp_force * self.feel.lateral_grip * (1.3 * (6.0 * slip_angle).atan()).sin();
+                let raw_lat =
+                    susp_force * self.feel.lateral_grip * (1.3 * (6.0 * slip_angle).atan()).sin();
                 let max_stop_lat = (v_lat.abs() * mass) / (2.0 * dt);
                 let f_lat_mag = raw_lat.clamp(-max_stop_lat, max_stop_lat);
 
@@ -2455,12 +2462,14 @@ impl TwoWheelDirtbikeRig {
 
         let fwd_proj = (fwd - n * fwd.dot(n)).normalize_or_zero();
         let vel_proj = (self.linear_velocity - n * self.linear_velocity.dot(n)).normalize_or_zero();
-        let yaw_slip_error_deg =
-            if self.linear_velocity.length() > 2.0 && fwd_proj.length_squared() > 0.1 && vel_proj.length_squared() > 0.1 {
-                fwd_proj.dot(vel_proj).clamp(-1.0, 1.0).acos().to_degrees()
-            } else {
-                0.0
-            };
+        let yaw_slip_error_deg = if self.linear_velocity.length() > 2.0
+            && fwd_proj.length_squared() > 0.1
+            && vel_proj.length_squared() > 0.1
+        {
+            fwd_proj.dot(vel_proj).clamp(-1.0, 1.0).acos().to_degrees()
+        } else {
+            0.0
+        };
 
         let quality = if roll_error_deg > self.feel.crash_landing_roll_deg
             || pitch_error_deg > self.feel.crash_landing_pitch_deg
@@ -2492,7 +2501,6 @@ impl TwoWheelDirtbikeRig {
         }
     }
 }
-
 
 // ============================================================================
 // 2. ChaosModularVehicle Aerofoils, Thrusters & Differential Drivetrain
@@ -2581,7 +2589,8 @@ impl AerofoilSurface {
     #[must_use]
     pub fn lift_coefficient(&self, angle_of_attack_deg: f32, control_angle_deg: f32) -> f32 {
         let stall = self.stall_angle_deg.max(1.0);
-        let total = angle_of_attack_deg + self.pitch_offset_deg + self.camber_deg + control_angle_deg;
+        let total =
+            angle_of_attack_deg + self.pitch_offset_deg + self.camber_deg + control_angle_deg;
         if total.abs() > stall * 2.0 {
             return 0.0;
         }
@@ -2723,7 +2732,8 @@ impl ModularThruster {
             1.0
         };
 
-        let mag = self.max_thrust_force * throttle * (1.0 + boost * self.boost_multiplier) * speed_scale;
+        let mag =
+            self.max_thrust_force * throttle * (1.0 + boost * self.boost_multiplier) * speed_scale;
         let force_world = body_orientation * (dir_local * mag);
         let torque_world = (body_orientation * self.local_offset).cross(force_world);
         (force_world, torque_world)
@@ -2807,10 +2817,22 @@ impl Default for TorqueCurveDrivetrain {
     fn default() -> Self {
         Self {
             curve: vec![
-                TorqueCurvePoint { rpm: 1000.0, normalized_torque: 0.65 },
-                TorqueCurvePoint { rpm: 3500.0, normalized_torque: 0.95 },
-                TorqueCurvePoint { rpm: 5500.0, normalized_torque: 1.0 },
-                TorqueCurvePoint { rpm: 7000.0, normalized_torque: 0.72 },
+                TorqueCurvePoint {
+                    rpm: 1000.0,
+                    normalized_torque: 0.65,
+                },
+                TorqueCurvePoint {
+                    rpm: 3500.0,
+                    normalized_torque: 0.95,
+                },
+                TorqueCurvePoint {
+                    rpm: 5500.0,
+                    normalized_torque: 1.0,
+                },
+                TorqueCurvePoint {
+                    rpm: 7000.0,
+                    normalized_torque: 0.72,
+                },
             ],
             max_torque_nm: 450.0,
             idle_rpm: 1000.0,
@@ -2876,12 +2898,12 @@ impl TorqueCurveDrivetrain {
         let total_drive = self.sample_engine_torque(engine_rpm, throttle) * ratio;
         let rear_frac = self.front_rear_split.clamp(0.0, 1.0);
         let front_frac = 1.0 - rear_frac;
-        let (fl, fr) = self
-            .front_diff
-            .split_axle_torque(total_drive * front_frac, tractions[0], tractions[1]);
-        let (rl, rr) = self
-            .rear_diff
-            .split_axle_torque(total_drive * rear_frac, tractions[2], tractions[3]);
+        let (fl, fr) =
+            self.front_diff
+                .split_axle_torque(total_drive * front_frac, tractions[0], tractions[1]);
+        let (rl, rr) =
+            self.rear_diff
+                .split_axle_torque(total_drive * rear_frac, tractions[2], tractions[3]);
         [fl, fr, rl, rr]
     }
 }
@@ -3016,7 +3038,11 @@ impl ModularVehicleDynamics {
 
     /// Step aerodynamic surfaces, gimbaled thrusters, drivetrain torque splits, and airborne
     /// stabilization forward by `dt_seconds`.
-    pub fn step(&mut self, dt_seconds: f32, input: &ModularVehicleInput) -> ModularVehicleStepOutput {
+    pub fn step(
+        &mut self,
+        dt_seconds: f32,
+        input: &ModularVehicleInput,
+    ) -> ModularVehicleStepOutput {
         if dt_seconds <= 0.0 || !dt_seconds.is_finite() {
             return ModularVehicleStepOutput::default();
         }
@@ -3085,7 +3111,8 @@ impl ModularVehicleDynamics {
         self.angular_velocity += (self.orientation * local_alpha) * dt_seconds;
         let omega_len = self.angular_velocity.length();
         if omega_len > 1e-6 {
-            let dq = Quat::from_axis_angle(self.angular_velocity / omega_len, omega_len * dt_seconds);
+            let dq =
+                Quat::from_axis_angle(self.angular_velocity / omega_len, omega_len * dt_seconds);
             self.orientation = (dq * self.orientation).normalize();
         }
 
@@ -3118,7 +3145,10 @@ mod tests {
         assert!(vehicle.position.y > 0.3 && vehicle.position.y < 1.2);
         assert!(vehicle.linear_velocity.y.abs() < 0.05);
         for w in &vehicle.wheel_states {
-            assert!(w.suspension_force > 2_000.0, "each wheel should carry chassis load");
+            assert!(
+                w.suspension_force > 2_000.0,
+                "each wheel should carry chassis load"
+            );
         }
     }
 
@@ -3126,11 +3156,20 @@ mod tests {
     fn ackermann_steering_turns_inner_wheel_sharper_than_outer() {
         let vehicle = RaycastVehicle::default();
         let (fl_left, fr_left) = vehicle.compute_ackermann_angles(1.0);
-        assert!(fl_left > fr_left && fr_left > 0.0, "left turn: FL inner > FR outer");
+        assert!(
+            fl_left > fr_left && fr_left > 0.0,
+            "left turn: FL inner > FR outer"
+        );
 
         let (fl_right, fr_right) = vehicle.compute_ackermann_angles(-1.0);
-        assert!(fr_right < fl_right && fl_right < 0.0, "right turn: |FR inner| > |FL outer|");
-        assert!((fl_left + fr_right).abs() < 1e-5, "Ackermann geometry should be symmetric");
+        assert!(
+            fr_right < fl_right && fl_right < 0.0,
+            "right turn: |FR inner| > |FL outer|"
+        );
+        assert!(
+            (fl_left + fr_right).abs() < 1e-5,
+            "Ackermann geometry should be symmetric"
+        );
     }
 
     #[test]
@@ -3155,7 +3194,10 @@ mod tests {
             vehicle.step(dt, accel_input, &world);
         }
         let speed_after_accel = vehicle.forward_speed();
-        assert!(speed_after_accel > 8.0, "expected speed > 8 m/s, got {speed_after_accel}");
+        assert!(
+            speed_after_accel > 8.0,
+            "expected speed > 8 m/s, got {speed_after_accel}"
+        );
 
         // Steer left and confirm yaw turns toward -X
         let steer_input = VehicleInput {
@@ -3167,7 +3209,10 @@ mod tests {
         for _ in 0..45 {
             vehicle.step(dt, steer_input, &world);
         }
-        assert!(vehicle.position.x < -0.5, "left steering should curve toward -X");
+        assert!(
+            vehicle.position.x < -0.5,
+            "left steering should curve toward -X"
+        );
 
         // Brake to slow down
         let speed_before_brake = vehicle.forward_speed();
@@ -3203,7 +3248,11 @@ mod tests {
         let mut feel = VehicleFeelSpec::default();
         let knobs = feel.to_feel_spec_knobs();
         assert!(knobs.len() >= 10);
-        assert!(knobs.iter().any(|k| k.key == "vehicle.handbrake_drift_multiplier"));
+        assert!(
+            knobs
+                .iter()
+                .any(|k| k.key == "vehicle.handbrake_drift_multiplier")
+        );
 
         assert!(feel.apply_knob("vehicle.handbrake_drift_multiplier", 0.42));
         assert!((feel.handbrake_drift_multiplier - 0.42).abs() < 1e-5);
@@ -3267,20 +3316,35 @@ mod tests {
 
         // High speed in 1st gear triggers upshift after cooldown expires.
         let mut last_out = gb.step(dt, 25.0, wheel_radius, 1.0);
-        assert!(last_out.gear >= 2, "high speed should upshift out of 1st gear");
-        assert!(last_out.downforce_n > 1_000.0, "downforce scales with speed^2");
-        assert!(last_out.aero_drag_n > 200.0, "aero drag scales with speed^2");
+        assert!(
+            last_out.gear >= 2,
+            "high speed should upshift out of 1st gear"
+        );
+        assert!(
+            last_out.downforce_n > 1_000.0,
+            "downforce scales with speed^2"
+        );
+        assert!(
+            last_out.aero_drag_n > 200.0,
+            "aero drag scales with speed^2"
+        );
 
         // Rapidly crossing near shift point should not oscillate on consecutive ticks.
         let gear_before = last_out.gear;
         last_out = gb.step(dt, 24.8, wheel_radius, 1.0);
-        assert_eq!(last_out.gear, gear_before, "hysteresis + cooldown prevents gear hunting");
+        assert_eq!(
+            last_out.gear, gear_before,
+            "hysteresis + cooldown prevents gear hunting"
+        );
 
         // Slowing down triggers automatic downshift after cooldown.
         for _ in 0..40 {
             last_out = gb.step(dt, 5.0, wheel_radius, 0.2);
         }
-        assert_eq!(last_out.gear, 1, "low speed should downshift back to 1st gear");
+        assert_eq!(
+            last_out.gear, 1,
+            "low speed should downshift back to 1st gear"
+        );
 
         // Integrates cleanly with RaycastVehicle.
         let world = PhysicsWorldState::new();
@@ -3314,7 +3378,8 @@ mod tests {
         let dt = 1.0 / 60.0;
 
         for _ in 0..600 {
-            let net_gap = (stopped_lead_pos - cfg.vehicle_length_m) - follower.distance_along_lane_m;
+            let net_gap =
+                (stopped_lead_pos - cfg.vehicle_length_m) - follower.distance_along_lane_m;
             let obs = LeadVehicleObservation {
                 gap_m: net_gap,
                 speed_mps: 0.0,
@@ -3329,7 +3394,11 @@ mod tests {
 
         // Follower should settle near standstill respecting minimum headway gap.
         let final_gap = (stopped_lead_pos - cfg.vehicle_length_m) - follower.distance_along_lane_m;
-        assert!(follower.speed_mps < 0.25, "expected near-stop, got {}", follower.speed_mps);
+        assert!(
+            follower.speed_mps < 0.25,
+            "expected near-stop, got {}",
+            follower.speed_mps
+        );
         assert!(
             final_gap >= cfg.min_gap_m * 0.85,
             "expected final gap >= ~min_gap_m, got {final_gap}"
@@ -3379,7 +3448,10 @@ mod tests {
                 break;
             }
         }
-        assert!(chain_seen, "expected continuous full-bar drain to award Burnout chain");
+        assert!(
+            chain_seen,
+            "expected continuous full-bar drain to award Burnout chain"
+        );
         assert!(burnout.burnout_chains >= 1);
 
         // 2. Takedown outcomes: ShuntHit, WallTakedown, SlamTakedown.
@@ -3505,8 +3577,16 @@ mod tests {
                 &world,
             );
         }
-        assert!(steer_out.lean_angle_deg < -10.0, "expected left bank lean, got {}", steer_out.lean_angle_deg);
-        assert!(bike.position.x < -0.5, "expected bike to carve left toward -X, got x={}", bike.position.x);
+        assert!(
+            steer_out.lean_angle_deg < -10.0,
+            "expected left bank lean, got {}",
+            steer_out.lean_angle_deg
+        );
+        assert!(
+            bike.position.x < -0.5,
+            "expected bike to carve left toward -X, got x={}",
+            bike.position.x
+        );
 
         // 3. Self-stabilizing caster torque restores upright balance when steering released.
         for _ in 0..90 {
@@ -3527,7 +3607,8 @@ mod tests {
         );
 
         // 4. Mid-air gyro backflip + clean landing check vs crashed sideways landing check.
-        let mut jumper = TwoWheelDirtbikeRig::new(Vec3::new(0.0, 9.5, 0.0), DirtbikeFeelSpec::default());
+        let mut jumper =
+            TwoWheelDirtbikeRig::new(Vec3::new(0.0, 9.5, 0.0), DirtbikeFeelSpec::default());
         jumper.linear_velocity = Vec3::new(0.0, 6.0, -18.0);
         let mut landed = None;
         for _ in 0..240 {
@@ -3551,7 +3632,8 @@ mod tests {
         );
 
         // Sideways rolled drop triggers Crashed landing verdict.
-        let mut crasher = TwoWheelDirtbikeRig::new(Vec3::new(0.0, 2.2, 0.0), DirtbikeFeelSpec::default());
+        let mut crasher =
+            TwoWheelDirtbikeRig::new(Vec3::new(0.0, 2.2, 0.0), DirtbikeFeelSpec::default());
         crasher.rotation = Quat::from_axis_angle(Vec3::NEG_Z, 1.35); // ~77 deg roll misalignment
         crasher.linear_velocity = Vec3::new(0.0, -5.0, -12.0);
         crasher.was_airborne = true;
@@ -3576,14 +3658,30 @@ mod tests {
         let snap = bike.capture_snapshot();
         let h0 = bike.state_hash();
         for _ in 0..20 {
-            bike.step(dt, DirtbikeInput { throttle: 0.9, steer: -0.5, ..Default::default() }, &world);
+            bike.step(
+                dt,
+                DirtbikeInput {
+                    throttle: 0.9,
+                    steer: -0.5,
+                    ..Default::default()
+                },
+                &world,
+            );
         }
         let h1 = bike.state_hash();
         assert_ne!(h0, h1);
         bike.restore_snapshot(snap);
         assert_eq!(bike.state_hash(), h0);
         for _ in 0..20 {
-            bike.step(dt, DirtbikeInput { throttle: 0.9, steer: -0.5, ..Default::default() }, &world);
+            bike.step(
+                dt,
+                DirtbikeInput {
+                    throttle: 0.9,
+                    steer: -0.5,
+                    ..Default::default()
+                },
+                &world,
+            );
         }
         assert_eq!(bike.state_hash(), h1);
     }
@@ -3597,10 +3695,16 @@ mod tests {
         let w_slow = compute_aerofoil_wrench(&spoiler, Quat::IDENTITY, v_slow, Vec3::ZERO, 0.0);
         let w_fast = compute_aerofoil_wrench(&spoiler, Quat::IDENTITY, v_fast, Vec3::ZERO, 0.0);
 
-        assert!(w_slow.force_world.y < -100.0, "spoiler must generate downward -Y force");
+        assert!(
+            w_slow.force_world.y < -100.0,
+            "spoiler must generate downward -Y force"
+        );
         assert!(w_fast.force_world.y < w_slow.force_world.y * 3.9);
         let ratio = w_fast.force_world.y / w_slow.force_world.y;
-        assert!((ratio - 4.0).abs() < 1e-3, "downforce must scale as v^2, ratio={ratio}");
+        assert!(
+            (ratio - 4.0).abs() < 1e-3,
+            "downforce must scale as v^2, ratio={ratio}"
+        );
         // Rear spoiler at +Z pushing down (-Y) induces positive X pitch-up torque on front nose.
         assert!(w_fast.torque_world.x.abs() > 1.0);
     }
@@ -3616,7 +3720,10 @@ mod tests {
         let cd_post = wing.drag_coefficient(28.0, 0.0);
 
         assert!(cl_pre_stall > 0.5);
-        assert!(cl_post_stall < cl_peak_stall, "post-stall lift must drop off");
+        assert!(
+            cl_post_stall < cl_peak_stall,
+            "post-stall lift must drop off"
+        );
         assert_eq!(cl_deep_stall, 0.0);
         assert!(cd_post > cd_pre, "induced drag must increase at high AoA");
     }
@@ -3643,7 +3750,8 @@ mod tests {
 
     #[test]
     fn modular_vehicle_thruster_and_arcade_stabilization() {
-        let mut veh = ModularVehicleDynamics::new(1200.0, Vec3::splat(1500.0), Vec3::new(0.0, 10.0, 0.0));
+        let mut veh =
+            ModularVehicleDynamics::new(1200.0, Vec3::splat(1500.0), Vec3::new(0.0, 10.0, 0.0));
         veh.orientation = Quat::from_rotation_z(0.5); // Rolled 0.5 rad
         veh.thrusters.push(ModularThruster {
             local_offset: Vec3::new(0.0, 0.0, 1.5),
@@ -3667,11 +3775,19 @@ mod tests {
         };
         let out = veh.step(1.0 / 60.0, &input);
         assert!(out.net_thruster_force.length() > 15_000.0);
-        assert!(out.arcade_torque.length() > 100.0, "auto-leveling must generate corrective torque");
-        assert!(out.wheel_torques[2] > out.wheel_torques[3], "rear Torsen routes more torque to wheel 2");
-        assert!(veh.linear_velocity.z < 0.0, "forward -Z thrust accelerates forward");
+        assert!(
+            out.arcade_torque.length() > 100.0,
+            "auto-leveling must generate corrective torque"
+        );
+        assert!(
+            out.wheel_torques[2] > out.wheel_torques[3],
+            "rear Torsen routes more torque to wheel 2"
+        );
+        assert!(
+            veh.linear_velocity.z < 0.0,
+            "forward -Z thrust accelerates forward"
+        );
     }
-
 
     #[test]
     fn vehicle_torque_curve_interpolates_smoothly() {

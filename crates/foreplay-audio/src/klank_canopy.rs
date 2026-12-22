@@ -72,15 +72,9 @@ pub enum AcousticCanopyProxyKind {
         wetness: f32,
     },
     /// Solid bark cylinder/box proxy (high absorption/blockage, low specular reflection).
-    BarkProxy {
-        radius_m: f32,
-        length_m: f32,
-    },
+    BarkProxy { radius_m: f32, length_m: f32 },
     /// Wet cliff or rock wall reflector producing crisp early specular reflections.
-    WetCliff {
-        wetness: f32,
-        reflectivity: f32,
-    },
+    WetCliff { wetness: f32, reflectivity: f32 },
 }
 
 /// Axis-aligned acoustic proxy primitive stored inside [`CanopyCwbvh8`].
@@ -135,13 +129,7 @@ impl AcousticCanopyProxy {
 
     /// Construct a wet-cliff reflector proxy.
     #[must_use]
-    pub fn wet_cliff(
-        id: u32,
-        min: Vec3,
-        max: Vec3,
-        wetness: f32,
-        reflectivity: f32,
-    ) -> Self {
+    pub fn wet_cliff(id: u32, min: Vec3, max: Vec3, wetness: f32, reflectivity: f32) -> Self {
         Self {
             id,
             min: min.min(max),
@@ -246,9 +234,21 @@ impl CanopyCwbvh8 {
             return;
         }
         let inv_dir = Vec3::new(
-            if dir.x.abs() > 1e-8 { 1.0 / dir.x } else { 1e8_f32.copysign(dir.x) },
-            if dir.y.abs() > 1e-8 { 1.0 / dir.y } else { 1e8_f32.copysign(dir.y) },
-            if dir.z.abs() > 1e-8 { 1.0 / dir.z } else { 1e8_f32.copysign(dir.z) },
+            if dir.x.abs() > 1e-8 {
+                1.0 / dir.x
+            } else {
+                1e8_f32.copysign(dir.x)
+            },
+            if dir.y.abs() > 1e-8 {
+                1.0 / dir.y
+            } else {
+                1e8_f32.copysign(dir.y)
+            },
+            if dir.z.abs() > 1e-8 {
+                1.0 / dir.z
+            } else {
+                1e8_f32.copysign(dir.z)
+            },
         );
 
         let mut stack = [0usize; 64];
@@ -480,14 +480,7 @@ fn collapse_bvh2_to_cwbvh8(
             node.imask |= 1u8 << slot_idx;
             node.meta[slot_idx] = 0x20 | ((extra_child as u32 - child_base_idx) as u8).min(31);
             let _ = &mut prim_start_in_slot;
-            collapse_bvh2_to_cwbvh8(
-                bvh2,
-                ordered,
-                b_idx,
-                extra_child,
-                nodes,
-                reordered_prims,
-            );
+            collapse_bvh2_to_cwbvh8(bvh2, ordered, b_idx, extra_child, nodes, reordered_prims);
             slot_idx += 1;
         }
     }
@@ -514,8 +507,12 @@ fn quantize_child_bounds(
     cmin: Vec3,
     cmax: Vec3,
 ) {
-    let qlo = ((cmin - parent_min) / steps).floor().clamp(Vec3::ZERO, Vec3::splat(255.0));
-    let qhi = ((cmax - parent_min) / steps).ceil().clamp(Vec3::ZERO, Vec3::splat(255.0));
+    let qlo = ((cmin - parent_min) / steps)
+        .floor()
+        .clamp(Vec3::ZERO, Vec3::splat(255.0));
+    let qhi = ((cmax - parent_min) / steps)
+        .ceil()
+        .clamp(Vec3::ZERO, Vec3::splat(255.0));
     node.qlo_x[slot] = qlo.x as u8;
     node.qlo_y[slot] = qlo.y as u8;
     node.qlo_z[slot] = qlo.z as u8;
@@ -634,7 +631,14 @@ pub fn trace_canopy_rays(
     ray_count: usize,
     max_range_m: f32,
 ) -> CanopyAcousticFieldReport {
-    trace_canopy_rays_impl(bvh, None, listener_pos, listener_right, ray_count, max_range_m)
+    trace_canopy_rays_impl(
+        bvh,
+        None,
+        listener_pos,
+        listener_right,
+        ray_count,
+        max_range_m,
+    )
 }
 
 /// Trace `ray_count` (clamped to `64..=128`) acoustic rays from `listener_pos` through
@@ -677,10 +681,13 @@ fn trace_canopy_rays_impl(
     let air_base_moist = listener_cell.map_or(0.25, |c| c.moisture());
 
     if bvh.nodes.is_empty() {
-        let fog_factor = (air_base_moist * (1.0 + ((-air_base_temp + 15.0) / 35.0).clamp(0.0, 0.8)))
-            .clamp(0.0, 1.5);
+        let fog_factor = (air_base_moist
+            * (1.0 + ((-air_base_temp + 15.0) / 35.0).clamp(0.0, 0.8)))
+        .clamp(0.0, 1.5);
         let air_hf = if field.is_some() {
-            (-0.012 * fog_factor * range.min(25.0)).exp().clamp(0.25, 1.0)
+            (-0.012 * fog_factor * range.min(25.0))
+                .exp()
+                .clamp(0.25, 1.0)
         } else {
             1.0
         };
@@ -724,11 +731,13 @@ fn trace_canopy_rays_impl(
         bvh.trace_ray_hits(listener_pos, dir, range, &mut hits);
         if hits.is_empty() {
             sky_accum += 1.0;
-            let fog_factor =
-                (air_base_moist * (1.0 + ((-air_base_temp + 15.0) / 35.0).clamp(0.0, 0.8)))
-                    .clamp(0.0, 1.5);
+            let fog_factor = (air_base_moist
+                * (1.0 + ((-air_base_temp + 15.0) / 35.0).clamp(0.0, 0.8)))
+            .clamp(0.0, 1.5);
             let air_hf = if field.is_some() {
-                (-0.015 * fog_factor * range.min(25.0)).exp().clamp(0.20, 1.0)
+                (-0.015 * fog_factor * range.min(25.0))
+                    .exp()
+                    .clamp(0.20, 1.0)
             } else {
                 1.0
             };
@@ -765,7 +774,9 @@ fn trace_canopy_rays_impl(
                 let fog = (local_moist * (1.0 + ((-local_temp + 15.0) / 35.0).clamp(0.0, 0.8)))
                     .clamp(0.0, 1.5);
                 let smoke_atten = 1.0 + 0.25 * c_char * ((c_temp - 80.0).max(0.0) / 300.0).min(1.0);
-                let seg_hf = (-0.022 * fog * smoke_atten * dist.min(range)).exp().clamp(0.15, 1.0);
+                let seg_hf = (-0.022 * fog * smoke_atten * dist.min(range))
+                    .exp()
+                    .clamp(0.15, 1.0);
                 ray_air_hf = ray_air_hf.min(seg_hf);
             } else if field.is_some() {
                 let fog = (air_base_moist
@@ -799,8 +810,9 @@ fn trace_canopy_rays_impl(
                     wetness_sum += eff_wetness;
                     wetness_samples += 1;
 
-                    let leaf_abs = (density * (0.38 + 0.46 * eff_wetness) * (1.0 - 0.65 * char_clear))
-                        .clamp(0.04, 0.94);
+                    let leaf_abs =
+                        (density * (0.38 + 0.46 * eff_wetness) * (1.0 - 0.65 * char_clear))
+                            .clamp(0.04, 0.94);
                     surface_abs_sum += leaf_abs;
                     surface_abs_samples += 1;
                 }
@@ -817,7 +829,8 @@ fn trace_canopy_rays_impl(
                     ray_trans[0] *= (0.45 + 0.15 * char_clear).clamp(0.25, 0.85);
                     ray_trans[1] *= (0.18 + 0.12 * char_clear).clamp(0.10, 0.65);
                     ray_trans[2] *= (0.06 + 0.08 * char_clear).clamp(0.03, 0.40);
-                    surface_abs_sum += (0.78 - 0.12 * char_clear + 0.08 * eff_wetness).clamp(0.3, 0.95);
+                    surface_abs_sum +=
+                        (0.78 - 0.12 * char_clear + 0.08 * eff_wetness).clamp(0.3, 0.95);
                     surface_abs_samples += 1;
                     ray_free_path = ray_free_path.min(dist);
                     blocked_solid = true;
@@ -836,7 +849,11 @@ fn trace_canopy_rays_impl(
                                 .clamp(0.05, 0.98);
                             (w, refl, cell.temperature_c())
                         } else {
-                            (wetness.clamp(0.0, 1.0), reflectivity.clamp(0.05, 0.98), air_base_temp)
+                            (
+                                wetness.clamp(0.0, 1.0),
+                                reflectivity.clamp(0.05, 0.98),
+                                air_base_temp,
+                            )
                         };
 
                     // Wet rock cliff blocks direct path but generates crisp specular reflection!
@@ -1074,7 +1091,11 @@ struct XorShift64 {
 impl XorShift64 {
     const fn new(seed: u64) -> Self {
         Self {
-            state: if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed },
+            state: if seed == 0 {
+                0x9E37_79B9_7F4A_7C15
+            } else {
+                seed
+            },
         }
     }
 
@@ -1222,8 +1243,8 @@ impl KlankCanopySynth {
         let trans_m = acoustics.band_transmission[1].clamp(0.02, 1.0);
         let trans_h = acoustics.band_transmission[2].clamp(0.01, 1.0);
         let air_hf = acoustics.air_hf_attenuation.clamp(0.05, 1.0);
-        let air_cutoff_hz = (2_200.0 + 16_800.0 * air_hf * (1.0 - 0.30 * wetness))
-            .clamp(1_100.0, sr * 0.45);
+        let air_cutoff_hz =
+            (2_200.0 + 16_800.0 * air_hf * (1.0 - 0.30 * wetness)).clamp(1_100.0, sr * 0.45);
         let wet_leaf_hf_damp = (1.0 - 0.42 * wetness).clamp(0.35, 1.0);
 
         let cliff_gain = acoustics.wet_cliff_reflection_gain.clamp(0.0, 0.95);
@@ -1232,19 +1253,23 @@ impl KlankCanopySynth {
         let pan = acoustics.wet_cliff_pan.clamp(-1.0, 1.0);
         let cliff_pan_l = ((1.0 - pan) * 0.5).sqrt();
         let cliff_pan_r = ((1.0 + pan) * 0.5).sqrt();
-        let rt60_fb = (0.12 + 0.24 * (acoustics.estimated_rt60_secs / 2.5).clamp(0.0, 1.0))
-            .clamp(0.08, 0.36);
+        let rt60_fb =
+            (0.12 + 0.24 * (acoustics.estimated_rt60_secs / 2.5).clamp(0.0, 1.0)).clamp(0.08, 0.36);
 
         // Vorticity turbulence boost drives both leaf chatter and stick-slip bough creaking.
         let turb_energy = (vort_sq * 0.08 + wind * wind * 0.006).clamp(0.0, 2.5);
         let rustle_gain = (0.04 + 0.16 * turb_energy.sqrt()) * lad;
         let whistle_gain = if wind > 1.5 {
-            ((wind - 1.5) / 14.0).clamp(0.0, 1.0) * (0.35 + 0.65 * (vort_sq * 0.05).min(1.0)) * pine * 0.14
+            ((wind - 1.5) / 14.0).clamp(0.0, 1.0)
+                * (0.35 + 0.65 * (vort_sq * 0.05).min(1.0))
+                * pine
+                * 0.14
         } else {
             0.0
         };
         let creak_drive = if vort_sq > 1.5 || wind > 4.0 {
-            ((vort_sq * 0.04 + (wind - 3.0).max(0.0) * 0.08) * (1.0 + 0.25 * char_clear)).clamp(0.0, 1.0)
+            ((vort_sq * 0.04 + (wind - 3.0).max(0.0) * 0.08) * (1.0 + 0.25 * char_clear))
+                .clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -1257,7 +1282,8 @@ impl KlankCanopySynth {
             // 1. Procedural 3-band leaf rustle + Poisson leaf micro-impulses.
             let w_l = self.rng.next_bipolar();
             let w_r = self.rng.next_bipolar();
-            let imp_prob = ((0.002 + 0.015 * turb_energy) * (1.0 - 0.35 * wetness + 0.45 * char_clear))
+            let imp_prob = ((0.002 + 0.015 * turb_energy)
+                * (1.0 - 0.35 * wetness + 0.45 * char_clear))
                 .clamp(0.0, 0.10);
             let imp_l = if self.rng.next_unit() < imp_prob {
                 self.rng.next_bipolar() * (1.4 - 0.35 * wetness + 0.35 * char_clear)
@@ -1465,7 +1491,10 @@ mod tests {
         let mono: Vec<f32> = buf.iter().map(|f| 0.5 * (f[0] + f[1])).collect();
         let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
         assert!(mono.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
-        assert!(rms > 1e-4, "procedural canopy must synthesize nonzero audio: rms={rms}");
+        assert!(
+            rms > 1e-4,
+            "procedural canopy must synthesize nonzero audio: rms={rms}"
+        );
 
         let target_hz = KlankCanopySynth::strouhal_whistle_hz(11.0, 0.002);
         let e_target = spectral_energy_near(&mono, target_hz, 48_000.0);

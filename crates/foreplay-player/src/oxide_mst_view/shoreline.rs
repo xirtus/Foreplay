@@ -16,10 +16,14 @@ pub(super) fn shape_falls_left_bank(terrain: &mut super::Heightfield) {
     ];
     for iz in 0..terrain.height {
         let z = terrain.origin.z + iz as f32 * terrain.step_z;
-        if !(53.5..64.5).contains(&z) { continue; }
+        if !(53.5..64.5).contains(&z) {
+            continue;
+        }
         for ix in 0..terrain.width {
             let x = terrain.origin.x + ix as f32 * terrain.step_x;
-            if !(-68.0..-44.0).contains(&x) { continue; }
+            if !(-68.0..-44.0).contains(&x) {
+                continue;
+            }
             let p = Vec2::new(x, z);
             let mut rise = 0.0_f32;
             let mut weight = 0.0_f32;

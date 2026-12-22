@@ -40,8 +40,8 @@ use foreplay_ai::companion::{
     CompanionStance, CompanionTickOutput, LeaderState, SquadFormation,
 };
 use foreplay_ai::living_routines::{
-    ActionChannel, ChannelCandidate, Chronotype, OrthogonalChannelArbiter, RoutineSchedule,
-    Season, SmartObjectAffordanceRegistry, SmartObjectReservation, WorldClock, normalize_hour,
+    ActionChannel, ChannelCandidate, Chronotype, OrthogonalChannelArbiter, RoutineSchedule, Season,
+    SmartObjectAffordanceRegistry, SmartObjectReservation, WorldClock, normalize_hour,
 };
 
 use crate::SimError;
@@ -52,8 +52,7 @@ use crate::ids::{ItemId, StableSimId};
 use crate::inventory::{SimInventory, SimItemCatalog};
 use crate::social_economy::{
     AffiliationStanding, AlertnessTier, BASIS_POINTS_DENOM, FactionId, FactionMatrix,
-    PERCEPTION_CADENCE_TICKS, PerceivedTargetMemory, PerceptionEvent, PerceptionMemory,
-    Wallet,
+    PERCEPTION_CADENCE_TICKS, PerceivedTargetMemory, PerceptionEvent, PerceptionMemory, Wallet,
 };
 
 /// Minimum clamped reputation score per `(actor, faction)`.
@@ -278,9 +277,7 @@ impl ReputationLedger {
     /// Returns the raw reputation score for `(actor, faction)` (defaults to `0`).
     #[must_use]
     pub fn score(&self, actor: StableSimId, faction: FactionId) -> i32 {
-        self.entries
-            .get(&(actor, faction))
-            .map_or(0, |r| r.score)
+        self.entries.get(&(actor, faction)).map_or(0, |r| r.score)
     }
 
     /// Returns the full [`ReputationRecord`] for `(actor, faction)` if present.
@@ -304,9 +301,7 @@ impl ReputationLedger {
     /// Returns the active gold bounty owed by `actor` to `faction`.
     #[must_use]
     pub fn bounty(&self, actor: StableSimId, faction: FactionId) -> u64 {
-        self.entries
-            .get(&(actor, faction))
-            .map_or(0, |r| r.bounty)
+        self.entries.get(&(actor, faction)).map_or(0, |r| r.bounty)
     }
 
     /// Returns `true` if `actor` currently carries an active crime flag with `faction`.
@@ -775,10 +770,10 @@ impl EnhancedPerceptionAgent {
                     let range_att = (1.0 - 0.5 * (dist / eff_foveal.max(1e-3))).clamp(0.2, 1.0);
                     visual_gain = self.config.foveal_gain_per_step * conspicuity * range_att;
                     visible = true;
-                } else if dist <= eff_peripheral && cos_angle >= self.config.peripheral_half_angle_cos
+                } else if dist <= eff_peripheral
+                    && cos_angle >= self.config.peripheral_half_angle_cos
                 {
-                    let range_att =
-                        (1.0 - 0.5 * (dist / eff_peripheral.max(1e-3))).clamp(0.2, 1.0);
+                    let range_att = (1.0 - 0.5 * (dist / eff_peripheral.max(1e-3))).clamp(0.2, 1.0);
                     visual_gain = self.config.peripheral_gain_per_step * conspicuity * range_att;
                     visible = true;
                 }
@@ -1117,8 +1112,10 @@ pub fn step_enhanced_perception_8hz_system(
         }
     }
 
-    let mut pairs: Vec<(StableSimId, bevy_ecs::prelude::Mut<'_, EnhancedPerceptionAgent>)> =
-        observers.iter_mut().map(|(id, a)| (*id, a)).collect();
+    let mut pairs: Vec<(
+        StableSimId,
+        bevy_ecs::prelude::Mut<'_, EnhancedPerceptionAgent>,
+    )> = observers.iter_mut().map(|(id, a)| (*id, a)).collect();
     let mut refs: Vec<(StableSimId, &mut EnhancedPerceptionAgent)> =
         pairs.iter_mut().map(|(id, a)| (*id, &mut **a)).collect();
     for ev in share_squad_alert(clock.tick, &factions, &mut refs) {
@@ -1200,9 +1197,7 @@ pub const fn is_sellable_to_lawful_vendor(marker: Option<&StolenMarker>) -> bool
 }
 
 /// Classification of a theft or property crime.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TheftSeverity {
     Pickpocket,
     Trespass,
@@ -1244,9 +1239,7 @@ impl TheftSeverity {
 }
 
 /// Escalated NPC behavioral reaction to a witnessed theft.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TheftReaction {
     Warn,
     DemandReturn,
@@ -1462,10 +1455,16 @@ pub fn evaluate_theft_attempt(
         rep_delta,
         tick,
     );
-    reputation.add_bounty(input.perpetrator, input.ownership.owner_faction, bounty, true);
+    reputation.add_bounty(
+        input.perpetrator,
+        input.ownership.owner_faction,
+        bounty,
+        true,
+    );
 
     let post_tier = reputation.tier(input.perpetrator, input.ownership.owner_faction);
-    let reaction = determine_theft_reaction(effective_severity, input.ownership.value_gold, post_tier);
+    let reaction =
+        determine_theft_reaction(effective_severity, input.ownership.value_gold, post_tier);
 
     let witness_events = detected_by
         .iter()
@@ -1517,7 +1516,9 @@ pub fn resolve_theft_surrender(
     stolen_tags: Option<&mut StolenInventoryTags>,
 ) -> Result<u64, NpcSocietyError> {
     if incident.resolved {
-        return Err(NpcSocietyError::IncidentAlreadyResolved(incident.incident_id));
+        return Err(NpcSocietyError::IncidentAlreadyResolved(
+            incident.incident_id,
+        ));
     }
     let owed = reputation
         .bounty(incident.perpetrator, incident.victim_faction)
@@ -1543,9 +1544,7 @@ pub fn resolve_theft_surrender(
 // ============================================================================
 
 /// Reason an NPC's scheduled routine was interrupted.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum RoutineInterruptReason {
     Combat,
     TheftWitness,
@@ -1613,7 +1612,12 @@ impl SocietyWorldEnv {
     /// Converts current environment and `tick` into a [`WorldClock`].
     #[must_use]
     pub fn to_world_clock(&self, tick: u64) -> WorldClock {
-        WorldClock::new(tick, normalize_hour(self.hour_of_day), self.day, self.season)
+        WorldClock::new(
+            tick,
+            normalize_hour(self.hour_of_day),
+            self.day,
+            self.season,
+        )
     }
 
     /// Advances `hour_of_day` and `day` by `hours_per_tick`.
@@ -1944,10 +1948,7 @@ pub fn step_npc_routine_agent(
     agent.arbiter.arbitrate(clock, &candidates);
 
     for ch in ActionChannel::ALL {
-        let now_action = agent
-            .arbiter
-            .active_action(ch)
-            .map(|a| a.action_id.clone());
+        let now_action = agent.arbiter.active_action(ch).map(|a| a.action_id.clone());
         if now_action != prev_actions[ch.index()]
             && let Some(action_id) = now_action
         {
@@ -1981,12 +1982,9 @@ pub fn step_npc_routines_system(
 
     for npc_id in ordered_ids {
         if let Some((_, mut agent)) = agents.iter_mut().find(|(id, _)| **id == npc_id) {
-            for ev in step_npc_routine_agent(
-                &mut agent,
-                world_clock,
-                shelter,
-                &mut registry.registry,
-            ) {
+            for ev in
+                step_npc_routine_agent(&mut agent, world_clock, shelter, &mut registry.registry)
+            {
                 events.push(ev);
             }
         }
@@ -2129,7 +2127,10 @@ impl CompanionRoster {
     }
 
     /// Dismisses `companion_id` and compacts formation slots for remaining active companions.
-    pub fn dismiss(&mut self, companion_id: StableSimId) -> Result<CompanionRosterEntry, NpcSocietyError> {
+    pub fn dismiss(
+        &mut self,
+        companion_id: StableSimId,
+    ) -> Result<CompanionRosterEntry, NpcSocietyError> {
         let leader_id = {
             let entry = self
                 .entries
@@ -2603,13 +2604,11 @@ pub fn compute_npc_society_digest(world: &mut World) -> u64 {
 
         let stolen_digest = {
             let mut q = world.query::<(&StableSimId, &StolenInventoryTags)>();
-            q.iter(world)
-                .find(|(sid, _)| **sid == id)
-                .map(|(_, s)| {
-                    let mut sh = SimHasher::new();
-                    s.hash_into(&mut sh);
-                    sh.finish()
-                })
+            q.iter(world).find(|(sid, _)| **sid == id).map(|(_, s)| {
+                let mut sh = SimHasher::new();
+                s.hash_into(&mut sh);
+                sh.finish()
+            })
         };
         h.write_bool(stolen_digest.is_some());
         if let Some(d) = stolen_digest {
@@ -2695,10 +2694,7 @@ mod tests {
         assert_eq!(ev3.new_tier, ReputationTier::Exalted);
         assert_eq!(ledger.score(player, guild), MAX_REPUTATION_SCORE);
         assert_eq!(ledger.vendor_price_multiplier_bps(player, guild), 8_500);
-        assert_eq!(
-            apply_reputation_price_bps(100, ReputationTier::Exalted),
-            85
-        );
+        assert_eq!(apply_reputation_price_bps(100, ReputationTier::Exalted), 85);
 
         // Drop to Unfriendly -> Hated.
         ledger.set_reputation(player, guild, -150, 40);
@@ -2730,7 +2726,11 @@ mod tests {
         let guard_faction = FactionId(1);
         let bandit_faction = FactionId(2);
         let mut factions = FactionMatrix::new();
-        factions.set_standing_symmetric(guard_faction, bandit_faction, AffiliationStanding::Hostile);
+        factions.set_standing_symmetric(
+            guard_faction,
+            bandit_faction,
+            AffiliationStanding::Hostile,
+        );
 
         let guard_a_id = StableSimId(10);
         let guard_b_id = StableSimId(11);
@@ -2834,8 +2834,7 @@ mod tests {
         let guard_id = StableSimId(200);
         let chalice = ItemId(42);
 
-        let guard_perc =
-            EnhancedPerceptionAgent::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], town, 1);
+        let guard_perc = EnhancedPerceptionAgent::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], town, 1);
         let mut rep = ReputationLedger::new();
         let mut stolen_tags = StolenInventoryTags::default();
 
@@ -3034,12 +3033,15 @@ mod tests {
             .resource_mut::<SimEventQueue<RoutineEvent>>()
             .drain()
             .collect();
-        assert!(events_after_expiry
-            .iter()
-            .any(|e| matches!(e, RoutineEvent::SmartObjectLeaseExpired { object_id: 1, .. })));
+        assert!(events_after_expiry.iter().any(|e| matches!(
+            e,
+            RoutineEvent::SmartObjectLeaseExpired { object_id: 1, .. }
+        )));
 
         // Trigger weather storm: interrupts routine, releases anvil, acquires shelter.
-        world.resource_mut::<SocietyWorldEnv>().weather_shelter_required = true;
+        world
+            .resource_mut::<SocietyWorldEnv>()
+            .weather_shelter_required = true;
         world.resource_mut::<SimClock>().advance();
         schedule.run(&mut world);
         {
@@ -3061,7 +3063,9 @@ mod tests {
         }
 
         // Clear storm: interrupt pops and smith resumes "forge_iron" (after 1-tick hesitation).
-        world.resource_mut::<SocietyWorldEnv>().weather_shelter_required = false;
+        world
+            .resource_mut::<SocietyWorldEnv>()
+            .weather_shelter_required = false;
         for _ in 0..2 {
             world.resource_mut::<SimClock>().advance();
             schedule.run(&mut world);
@@ -3196,7 +3200,9 @@ mod tests {
             .dismiss(comp_a_id)
             .expect("dismiss comp A");
         assert_eq!(
-            world.resource::<CompanionRoster>().active_squad_size(leader_id),
+            world
+                .resource::<CompanionRoster>()
+                .active_squad_size(leader_id),
             1
         );
         assert_eq!(
@@ -3291,9 +3297,12 @@ mod tests {
             );
             world.spawn((comp_id, comp));
 
-            world
-                .resource_mut::<ReputationLedger>()
-                .adjust_reputation(StableSimId(1), FactionId(1), 125, 0);
+            world.resource_mut::<ReputationLedger>().adjust_reputation(
+                StableSimId(1),
+                FactionId(1),
+                125,
+                0,
+            );
 
             let mut schedule = Schedule::default();
             schedule.add_systems((
@@ -3313,13 +3322,19 @@ mod tests {
                 .expect("serialize reputation");
             let rep_back: ReputationLedger =
                 serde_json::from_str(&rep_json).expect("deserialize reputation");
-            assert_eq!(rep_back.digest(), world.resource::<ReputationLedger>().digest());
+            assert_eq!(
+                rep_back.digest(),
+                world.resource::<ReputationLedger>().digest()
+            );
 
             let roster_json = serde_json::to_string(world.resource::<CompanionRoster>())
                 .expect("serialize roster");
             let roster_back: CompanionRoster =
                 serde_json::from_str(&roster_json).expect("deserialize roster");
-            assert_eq!(roster_back.digest(), world.resource::<CompanionRoster>().digest());
+            assert_eq!(
+                roster_back.digest(),
+                world.resource::<CompanionRoster>().digest()
+            );
 
             (digest, format!("{rep_json}|{roster_json}"))
         }

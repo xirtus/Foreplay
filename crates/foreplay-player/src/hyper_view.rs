@@ -10,8 +10,8 @@ use crate::{
 };
 use egui::{Align2, Color32, FontFamily, FontId, Rect, pos2, vec2};
 use foreplay_core::rea_living_ecosystems::{
-    BirdSpecies, DynamicEncounterDirector, OceanAnimalConfig, OceanAnimalSchool,
-    OceanGpuTransform, OceanSpecies, SkyFlockConfig, SkyFlockOutput, SkyFlockSystem,
+    BirdSpecies, DynamicEncounterDirector, OceanAnimalConfig, OceanAnimalSchool, OceanGpuTransform,
+    OceanSpecies, SkyFlockConfig, SkyFlockOutput, SkyFlockSystem,
 };
 use foreplay_fps::voyager_port::{
     VoyagerWeaponArchetype, VoyagerWeaponController, VoyagerWeaponEvent, VoyagerWeaponInput,
@@ -28,8 +28,8 @@ use foreplay_player::{
 };
 use foreplay_rpg::inventory::EquipSlot;
 use foreplay_sim::fernbank_encounter::{
-    DEFAULT_LOOT_PICKUP_RADIUS_M, EncounterError, EncounterEvent, EncounterInput,
-    EnemyAiBehavior, FernbankEncounterDirector, GatherNode, StrikeKind,
+    DEFAULT_LOOT_PICKUP_RADIUS_M, EncounterError, EncounterEvent, EncounterInput, EnemyAiBehavior,
+    FernbankEncounterDirector, GatherNode, StrikeKind,
 };
 use foreplay_sim::hyper_demo::{
     ArrowProjectile, CraftingStationKind, DeerBehavior, DemoEvent, DemoInput, DemoPhase,
@@ -149,7 +149,10 @@ fn build_playtest_bug_dump_json(input: &PlaytestBugDumpInput<'_>) -> (String, se
     (state_digest_hex, payload)
 }
 
-fn write_playtest_bug_dump(dir: &Path, input: &PlaytestBugDumpInput<'_>) -> Result<PathBuf, String> {
+fn write_playtest_bug_dump(
+    dir: &Path,
+    input: &PlaytestBugDumpInput<'_>,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Bug dump dir error: {e}"))?;
     let (digest_hex, payload) = build_playtest_bug_dump_json(input);
     let filename = format!(
@@ -554,15 +557,11 @@ impl View {
         let id = project.resolve(&config.level)?;
         let menu = id == project.menu;
         // Log the menu map name from project metadata without instantiating a throwaway scene.
-        if menu
-            && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id)
-        {
+        if menu && let Some((_, name)) = project.maps().find(|&(map_id, _)| map_id == id) {
             println!("Startup {name}");
         }
-        let cave_menu = !config.isolated
-            && !config.vistas
-            && config.profile == AssetProfile::Hyper
-            && menu;
+        let cave_menu =
+            !config.isolated && !config.vistas && config.profile == AssetProfile::Hyper && menu;
         let start_map = if cave_menu {
             crate::hyper_survival_world::MAP_ID_CAVE_BLOCKOUT
         } else if menu {
@@ -661,92 +660,95 @@ impl View {
         let fernbank_waterfall_site =
             crate::fernbank_waterfall::WaterfallCliffSite::fernbank_coastal_overlook();
         let fernbank_flood_pulse = crate::fernbank_waterfall::FloodPulseState::default();
-        let (fernbank_ocean_school, fernbank_sky_flock) =
-            if config.profile == AssetProfile::Fernbank {
-                let water_y = game.water.map_or(0.0, |(_, h, _)| h);
-                let mut school = OceanAnimalSchool::new(OceanAnimalConfig {
-                    water_surface_y: water_y,
-                    min_depth_m: 0.6,
-                    max_depth_m: 18.0,
-                    domain_center_xz: bevy_math::Vec2::new(0.0, 20.0),
-                    domain_half_extents_xz: bevy_math::Vec2::new(85.0, 85.0),
-                    ..OceanAnimalConfig::default()
-                });
-                for i in 0..6u32 {
-                    let ang = (i as f32 / 6.0) * std::f32::consts::TAU;
-                    let (s, c) = ang.sin_cos();
-                    school.spawn_animal(
-                        i + 1,
-                        OceanSpecies::CoastalDolphin,
-                        bevy_math::Vec3::new(c * 24.0, water_y - 1.4, 20.0 + s * 24.0),
-                        bevy_math::Vec3::new(-s * 4.5, 0.0, c * 4.5),
-                    );
-                }
-                for i in 0..18u32 {
-                    let ang = (i as f32 / 18.0) * std::f32::consts::TAU;
-                    let r = 10.0 + (i % 3) as f32 * 5.0;
-                    let (s, c) = ang.sin_cos();
-                    school.spawn_animal(
-                        100 + i,
-                        OceanSpecies::SchoolingFish,
-                        bevy_math::Vec3::new(c * r, water_y - 1.8 - (i % 4) as f32 * 0.6, 16.0 + s * r),
-                        bevy_math::Vec3::new(-s * 2.4, 0.0, c * 2.4),
-                    );
-                }
-                let mut flock = SkyFlockSystem::new(SkyFlockConfig {
-                    orbit_center: bevy_math::Vec3::new(12.0, 24.0, -18.0),
-                    orbit_radius_m: 44.0,
-                    min_altitude_m: 12.0,
-                    max_altitude_m: 50.0,
-                    cliff_avoid_center: bevy_math::Vec3::from_array(
-                        crate::fernbank_zones::WATERFALL_CLIFF_LIP_POS,
+        let (fernbank_ocean_school, fernbank_sky_flock) = if config.profile
+            == AssetProfile::Fernbank
+        {
+            let water_y = game.water.map_or(0.0, |(_, h, _)| h);
+            let mut school = OceanAnimalSchool::new(OceanAnimalConfig {
+                water_surface_y: water_y,
+                min_depth_m: 0.6,
+                max_depth_m: 18.0,
+                domain_center_xz: bevy_math::Vec2::new(0.0, 20.0),
+                domain_half_extents_xz: bevy_math::Vec2::new(85.0, 85.0),
+                ..OceanAnimalConfig::default()
+            });
+            for i in 0..6u32 {
+                let ang = (i as f32 / 6.0) * std::f32::consts::TAU;
+                let (s, c) = ang.sin_cos();
+                school.spawn_animal(
+                    i + 1,
+                    OceanSpecies::CoastalDolphin,
+                    bevy_math::Vec3::new(c * 24.0, water_y - 1.4, 20.0 + s * 24.0),
+                    bevy_math::Vec3::new(-s * 4.5, 0.0, c * 4.5),
+                );
+            }
+            for i in 0..18u32 {
+                let ang = (i as f32 / 18.0) * std::f32::consts::TAU;
+                let r = 10.0 + (i % 3) as f32 * 5.0;
+                let (s, c) = ang.sin_cos();
+                school.spawn_animal(
+                    100 + i,
+                    OceanSpecies::SchoolingFish,
+                    bevy_math::Vec3::new(c * r, water_y - 1.8 - (i % 4) as f32 * 0.6, 16.0 + s * r),
+                    bevy_math::Vec3::new(-s * 2.4, 0.0, c * 2.4),
+                );
+            }
+            let mut flock = SkyFlockSystem::new(SkyFlockConfig {
+                orbit_center: bevy_math::Vec3::new(12.0, 24.0, -18.0),
+                orbit_radius_m: 44.0,
+                min_altitude_m: 12.0,
+                max_altitude_m: 50.0,
+                cliff_avoid_center: bevy_math::Vec3::from_array(
+                    crate::fernbank_zones::WATERFALL_CLIFF_LIP_POS,
+                ),
+                cliff_avoid_radius_m: 12.0,
+                ..SkyFlockConfig::default()
+            });
+            for i in 0..14u32 {
+                let ang = (i as f32 / 14.0) * std::f32::consts::TAU;
+                let (s, c) = ang.sin_cos();
+                flock.spawn_bird(
+                    i + 1,
+                    BirdSpecies::CoastalSeagull,
+                    bevy_math::Vec3::new(
+                        12.0 + c * 32.0,
+                        20.0 + (i % 4) as f32 * 3.5,
+                        -18.0 + s * 32.0,
                     ),
-                    cliff_avoid_radius_m: 12.0,
-                    ..SkyFlockConfig::default()
-                });
-                for i in 0..14u32 {
-                    let ang = (i as f32 / 14.0) * std::f32::consts::TAU;
-                    let (s, c) = ang.sin_cos();
-                    flock.spawn_bird(
-                        i + 1,
-                        BirdSpecies::CoastalSeagull,
-                        bevy_math::Vec3::new(12.0 + c * 32.0, 20.0 + (i % 4) as f32 * 3.5, -18.0 + s * 32.0),
-                        bevy_math::Vec3::new(-s * 7.5, 0.0, c * 7.5),
-                    );
-                }
-                for i in 0..3u32 {
-                    let ang = (i as f32 / 3.0) * std::f32::consts::TAU + 0.5;
-                    let (s, c) = ang.sin_cos();
-                    flock.spawn_bird(
-                        100 + i,
-                        BirdSpecies::BrownPelican,
-                        bevy_math::Vec3::new(12.0 + c * 40.0, 26.0 + i as f32 * 2.0, -18.0 + s * 40.0),
-                        bevy_math::Vec3::new(-s * 6.5, 0.0, c * 6.5),
-                    );
-                }
-                (school, flock)
-            } else {
-                (OceanAnimalSchool::default(), SkyFlockSystem::default())
-            };
+                    bevy_math::Vec3::new(-s * 7.5, 0.0, c * 7.5),
+                );
+            }
+            for i in 0..3u32 {
+                let ang = (i as f32 / 3.0) * std::f32::consts::TAU + 0.5;
+                let (s, c) = ang.sin_cos();
+                flock.spawn_bird(
+                    100 + i,
+                    BirdSpecies::BrownPelican,
+                    bevy_math::Vec3::new(12.0 + c * 40.0, 26.0 + i as f32 * 2.0, -18.0 + s * 40.0),
+                    bevy_math::Vec3::new(-s * 6.5, 0.0, c * 6.5),
+                );
+            }
+            (school, flock)
+        } else {
+            (OceanAnimalSchool::default(), SkyFlockSystem::default())
+        };
         let fernbank_waterfall_mesh = crate::fernbank_waterfall::WaterfallCascadeMesh::generate(
             &fernbank_waterfall_site,
             &fernbank_flood_pulse,
             16,
             6,
         );
-        let hyper_demo = if config.profile == AssetProfile::Hyper
-            && !config.isolated
-            && config.walk.is_none()
-        {
-            let hero = if prefs.live.secondary {
-                HeroKind::Quinn
+        let hyper_demo =
+            if config.profile == AssetProfile::Hyper && !config.isolated && config.walk.is_none() {
+                let hero = if prefs.live.secondary {
+                    HeroKind::Quinn
+                } else {
+                    HeroKind::Manny
+                };
+                Some(create_boxed_hyper_demo(hero))
             } else {
-                HeroKind::Manny
+                None
             };
-            Some(create_boxed_hyper_demo(hero))
-        } else {
-            None
-        };
         let mut view = Self {
             passage: Default::default(),
             preview: None,
@@ -1011,9 +1013,7 @@ impl View {
         }
         false
     }
-    fn fernbank_vehicle_compass_yaw(
-        v: &crate::fernbank_vehicles::FernbankVehicleMode,
-    ) -> f32 {
+    fn fernbank_vehicle_compass_yaw(v: &crate::fernbank_vehicles::FernbankVehicleMode) -> f32 {
         let fwd = v.forward_vec();
         fwd[0].atan2(-fwd[2])
     }
@@ -1054,20 +1054,17 @@ impl View {
         let hx_m = self.fernbank_effective_floor_at(pos.x - eps, pos.z, pos.y + 2.5);
         let hz_p = self.fernbank_effective_floor_at(pos.x, pos.z + eps, pos.y + 2.5);
         let hz_m = self.fernbank_effective_floor_at(pos.x, pos.z - eps, pos.y + 2.5);
-        let ground_normal = if hx_p.is_finite()
-            && hx_m.is_finite()
-            && hz_p.is_finite()
-            && hz_m.is_finite()
-        {
-            let dx = (hx_p - hx_m) / (2.0 * eps);
-            let dz = (hz_p - hz_m) / (2.0 * eps);
-            bevy_math::Vec3::new(-dx, 1.0, -dz)
-                .try_normalize()
-                .unwrap_or(bevy_math::Vec3::Y)
-                .to_array()
-        } else {
-            [0.0, 1.0, 0.0]
-        };
+        let ground_normal =
+            if hx_p.is_finite() && hx_m.is_finite() && hz_p.is_finite() && hz_m.is_finite() {
+                let dx = (hx_p - hx_m) / (2.0 * eps);
+                let dz = (hz_p - hz_m) / (2.0 * eps);
+                bevy_math::Vec3::new(-dx, 1.0, -dz)
+                    .try_normalize()
+                    .unwrap_or(bevy_math::Vec3::Y)
+                    .to_array()
+            } else {
+                [0.0, 1.0, 0.0]
+            };
 
         let elev_above_sea = sea_level.map_or(pos.y, |wy| pos.y - wy);
         let base_surface = if ground_normal[1] < 0.78 || elev_above_sea > 18.0 {
@@ -1271,7 +1268,9 @@ impl View {
         // Update live procedural Fernbank coastal soundscape beds.
         if let Some(sound) = &mut self.sound {
             let shore_prox = sea_level
-                .map_or(0.25, |wy| (1.0 - ((pos.y - wy).abs() / 45.0)).clamp(0.0, 1.0))
+                .map_or(0.25, |wy| {
+                    (1.0 - ((pos.y - wy).abs() / 45.0)).clamp(0.0, 1.0)
+                })
                 .max(waterfall_proximity);
             let wind_speed_mps = 3.5
                 + rain_intensity * 14.0
@@ -1408,7 +1407,8 @@ impl View {
     }
     fn fernbank_in_voyager_arena(&self) -> bool {
         self.fernbank_live_gameplay()
-            && self.fernbank_zones.current_zone() == crate::fernbank_zones::FernbankZone::VoyagerArena
+            && self.fernbank_zones.current_zone()
+                == crate::fernbank_zones::FernbankZone::VoyagerArena
             && !self.fernbank_vehicles.occupied
             && self.fernbank_sports.active_sport == crate::fernbank_sports::ActiveSport::None
     }
@@ -1475,8 +1475,8 @@ impl View {
                         wp.spawn_pos[2],
                     ]);
                 }
-                self.game.player.first_person =
-                    self.fernbank_voyager.perspective == crate::fernbank_zones::VoyagerPerspective::FirstPerson;
+                self.game.player.first_person = self.fernbank_voyager.perspective
+                    == crate::fernbank_zones::VoyagerPerspective::FirstPerson;
             }
             FernbankZone::CitySampleHighway => {
                 if floor_y.is_finite() && floor_y > wp.spawn_pos[1] {
@@ -1531,7 +1531,10 @@ impl View {
                 self.game.player.first_person = false;
             }
         }
-        self.tell(format!("Zone    /    {} — {}", wp.name, wp.recommended_mode));
+        self.tell(format!(
+            "Zone    /    {} — {}",
+            wp.name, wp.recommended_mode
+        ));
     }
     fn jump_to_fernbank_quick_warp(&mut self, warp: crate::fernbank_hud::FernbankQuickWarp) {
         use crate::fernbank_hud::FernbankQuickWarp;
@@ -1540,7 +1543,8 @@ impl View {
 
         match warp {
             FernbankQuickWarp::ApexGt => {
-                self.fernbank_vehicles.set_archetype(VehicleArchetype::ApexGT);
+                self.fernbank_vehicles
+                    .set_archetype(VehicleArchetype::ApexGT);
                 self.jump_to_fernbank_zone(FernbankZone::CitySampleHighway);
                 self.tell("Vehicle    /    Apex GT — Coastal Highway");
             }
@@ -1846,10 +1850,7 @@ impl View {
             || ((-62.0..=30.0).contains(&p[0]) && (p[2] - 174.0).abs() <= 4.8);
         let on_road_or_pad = crate::fernbank_zones::zone_floor_height_at(p).is_some()
             || on_paved_island_road
-            || self
-                .fernbank_raingame
-                .walkable_floor_at(p)
-                .is_some();
+            || self.fernbank_raingame.walkable_floor_at(p).is_some();
         let (surface, offroad) = if track_surf == DistrictSurface::RampSteel {
             (DistrictSurface::RampSteel, false)
         } else if on_road_or_pad {
@@ -1870,8 +1871,8 @@ impl View {
         // World obstacle collision probes (buildings, rocks, trees, parked vehicles, colliders).
         if self.fernbank_vehicles.occupied {
             let spec = self.fernbank_vehicles.archetype.spec();
-            let wheel_bottom_y = (self.fernbank_vehicles.position[1] - spec.ride_height_m())
-                .max(center_ground_y);
+            let wheel_bottom_y =
+                (self.fernbank_vehicles.position[1] - spec.ride_height_m()).max(center_ground_y);
             let probes = self.fernbank_vehicles.chassis_collision_probes();
             let mut best_hit: Option<([f32; 3], [f32; 3], f32)> = None;
             let mut best_closing = 0.0_f32;
@@ -1881,16 +1882,28 @@ impl View {
                 let test_y = wheel_bottom_y.max(probe_floor);
                 if self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2], 1.35) {
                     let d = 0.65_f32;
-                    let nx = (i32::from(
-                        self.fernbank_vehicle_obstacle_blocked(probe[0] - d, test_y, probe[2], 0.95),
-                    ) - i32::from(
-                        self.fernbank_vehicle_obstacle_blocked(probe[0] + d, test_y, probe[2], 0.95),
-                    )) as f32;
-                    let nz = (i32::from(
-                        self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2] - d, 0.95),
-                    ) - i32::from(
-                        self.fernbank_vehicle_obstacle_blocked(probe[0], test_y, probe[2] + d, 0.95),
-                    )) as f32;
+                    let nx = (i32::from(self.fernbank_vehicle_obstacle_blocked(
+                        probe[0] - d,
+                        test_y,
+                        probe[2],
+                        0.95,
+                    )) - i32::from(self.fernbank_vehicle_obstacle_blocked(
+                        probe[0] + d,
+                        test_y,
+                        probe[2],
+                        0.95,
+                    ))) as f32;
+                    let nz = (i32::from(self.fernbank_vehicle_obstacle_blocked(
+                        probe[0],
+                        test_y,
+                        probe[2] - d,
+                        0.95,
+                    )) - i32::from(self.fernbank_vehicle_obstacle_blocked(
+                        probe[0],
+                        test_y,
+                        probe[2] + d,
+                        0.95,
+                    ))) as f32;
                     let out_n = bevy_math::Vec3::new(nx, 0.0, nz)
                         .try_normalize()
                         .unwrap_or_else(|| {
@@ -1900,9 +1913,9 @@ impl View {
                                 self.fernbank_vehicles.position[2] - probe[2],
                             )
                             .try_normalize()
-                            .unwrap_or(
-                                -bevy_math::Vec3::from_array(self.fernbank_vehicles.forward_vec()),
-                            )
+                            .unwrap_or(-bevy_math::Vec3::from_array(
+                                self.fernbank_vehicles.forward_vec(),
+                            ))
                         });
                     let closing = -veh_vel.dot(out_n);
                     if closing > best_closing || best_hit.is_none() {
@@ -1954,7 +1967,8 @@ impl View {
             );
             self.renderer
                 .trigger_fernbank_causal_shockwave(impact_pos, 1.25, 18.0, 4.5, 26.0);
-            self.renderer.spawn_fernbank_parry_sparks(impact_pos, out_dir);
+            self.renderer
+                .spawn_fernbank_parry_sparks(impact_pos, out_dir);
             for i in 0..8 {
                 let ang = (i as f32 / 8.0) * std::f32::consts::TAU;
                 let radial =
@@ -2028,8 +2042,14 @@ impl View {
 
         // 1. Live CitySample Driving & Demolition Simulation (120 Hz + 4-wheel terrain + obstacle collision).
         self.step_fernbank_driving(dt_s);
-        let rg_veh_pos = self.fernbank_vehicles.occupied.then_some(self.fernbank_vehicles.position);
-        let rg_veh_vel = self.fernbank_vehicles.occupied.then_some(self.fernbank_vehicles.velocity);
+        let rg_veh_pos = self
+            .fernbank_vehicles
+            .occupied
+            .then_some(self.fernbank_vehicles.position);
+        let rg_veh_vel = self
+            .fernbank_vehicles
+            .occupied
+            .then_some(self.fernbank_vehicles.velocity);
         let rg_impact = self.fernbank_raingame.step_fixed_120hz(
             dt_s,
             self.game.player.position.to_array(),
@@ -2045,12 +2065,8 @@ impl View {
             let dir = bevy_math::Vec3::from_array(ev.velocity)
                 .try_normalize()
                 .unwrap_or(bevy_math::Vec3::Y);
-            self.renderer.spawn_fernbank_tracer_with_lifetime(
-                origin,
-                dir,
-                ev.color,
-                ev.lifetime_s,
-            );
+            self.renderer
+                .spawn_fernbank_tracer_with_lifetime(origin, dir, ev.color, ev.lifetime_s);
         }
 
         // 2. Live 1:1 Voyager Tactical Arena (lean, ADS, auto-fire, ballistics, targets, drones).
@@ -2234,13 +2250,13 @@ impl View {
                             } else {
                                 [0.72, 0.74, 0.78]
                             };
-                            let opacity = w
-                                .tire_smoke_intensity
-                                .max(if self.fernbank_vehicles.external_offroad {
+                            let opacity = w.tire_smoke_intensity.max(
+                                if self.fernbank_vehicles.external_offroad {
                                     (veh_speed / 24.0).clamp(0.22, 0.65)
                                 } else {
                                     0.0
-                                });
+                                },
+                            );
                             self.renderer.spawn_fernbank_causal_splat(
                                 contact,
                                 (-veh_fwd * (veh_speed * 0.18 + 1.2)) + bevy_math::Vec3::Y * 1.1,
@@ -2392,8 +2408,10 @@ impl View {
         self.refresh_hyper_demo_static_ground_cache();
     }
     fn refresh_hyper_demo_static_ground_cache(&mut self) {
-        let mut gather_positions = std::mem::take(&mut self.hyper_demo_static_cache.gather_positions);
-        let mut station_positions = std::mem::take(&mut self.hyper_demo_static_cache.station_positions);
+        let mut gather_positions =
+            std::mem::take(&mut self.hyper_demo_static_cache.gather_positions);
+        let mut station_positions =
+            std::mem::take(&mut self.hyper_demo_static_cache.station_positions);
         gather_positions.clear();
         station_positions.clear();
         self.hyper_demo_static_cache.valid = false;
@@ -2432,7 +2450,10 @@ impl View {
         let [dx, dz] = self.hyper_demo_local_to_world_xz(local[0], local[2]);
         let wx = self.hyper_demo_origin.x + dx;
         let wz = self.hyper_demo_origin.z + dz;
-        let fy = self.game.floor.floor(wx, wz, self.hyper_demo_origin.y + 8.0);
+        let fy = self
+            .game
+            .floor
+            .floor(wx, wz, self.hyper_demo_origin.y + 8.0);
         let ground_y = if fy.is_finite() {
             fy
         } else {
@@ -2452,11 +2473,11 @@ impl View {
             let dz = target[2] - p[2];
             dx * dx + dz * dz
         };
-        if demo
-            .loot_drops()
-            .iter()
-            .any(|l| !l.collected && dist_sq(l.position) <= DEFAULT_LOOT_PICKUP_RADIUS_M * DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0)
-        {
+        if demo.loot_drops().iter().any(|l| {
+            !l.collected
+                && dist_sq(l.position)
+                    <= DEFAULT_LOOT_PICKUP_RADIUS_M * DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0
+        }) {
             self.hyper_demo_pending_collect_loot = true;
             return true;
         }
@@ -2468,14 +2489,16 @@ impl View {
             self.hyper_demo_pending_gather = true;
             return true;
         }
-        if let Some(bench) = demo
-            .crafting_stations()
-            .into_iter()
-            .find(|s| s.kind == CraftingStationKind::Workbench && dist_sq(s.position) <= s.interact_radius_m.powi(2))
-        {
+        if let Some(bench) = demo.crafting_stations().into_iter().find(|s| {
+            s.kind == CraftingStationKind::Workbench
+                && dist_sq(s.position) <= s.interact_radius_m.powi(2)
+        }) {
             let ids = demo.ids();
             let craft_res = if let Some(inv) = demo.player_inventory() {
-                if inv.count(ids.item_iron_blade) == 0 && inv.count(ids.item_wood) >= 2 && inv.count(ids.item_iron_ore) >= 3 {
+                if inv.count(ids.item_iron_blade) == 0
+                    && inv.count(ids.item_wood) >= 2
+                    && inv.count(ids.item_iron_ore) >= 3
+                {
                     demo.craft_at_station(bench.id, ids.recipe_iron_blade, 1)
                         .map(|_| "Crafted Iron Blade at Workbench (+damage!)")
                 } else if inv.count(ids.item_herbs) >= 2 {
@@ -2511,7 +2534,8 @@ impl View {
         };
         let near_workbench = demo.crafting_stations().into_iter().find(|s| {
             s.kind == CraftingStationKind::Workbench
-                && ((s.position[0] - player_pos[0]).powi(2) + (s.position[2] - player_pos[2]).powi(2))
+                && ((s.position[0] - player_pos[0]).powi(2)
+                    + (s.position[2] - player_pos[2]).powi(2))
                     <= s.interact_radius_m.powi(2)
         });
         let Some(inv) = demo.player_inventory() else {
@@ -2528,7 +2552,9 @@ impl View {
             && !has_iron_blade
             && wood >= 2
             && ore >= 3
-            && demo.craft_at_station(bench.id, ids.recipe_iron_blade, 1).is_ok()
+            && demo
+                .craft_at_station(bench.id, ids.recipe_iron_blade, 1)
+                .is_ok()
         {
             self.tell("Forged Iron Blade at Workbench!");
             return;
@@ -2634,8 +2660,12 @@ impl View {
         let ids = demo.ids();
         for ev in demo.step_input(input) {
             match ev {
-                DemoEvent::PerfectParry { reflected_damage, .. } => {
-                    feedback = Some(format!("PERFECT PARRY! Boss Staggered ({reflected_damage:.0} dmg)"));
+                DemoEvent::PerfectParry {
+                    reflected_damage, ..
+                } => {
+                    feedback = Some(format!(
+                        "PERFECT PARRY! Boss Staggered ({reflected_damage:.0} dmg)"
+                    ));
                 }
                 DemoEvent::BossDefeated { .. } => {
                     feedback = Some("Ruin Behemoth Defeated! Press E near relic chest!".to_owned());
@@ -2643,18 +2673,27 @@ impl View {
                 DemoEvent::DemoVictory { .. } => {
                     feedback = Some("VICTORY! Trophy Core Claimed!".to_owned());
                 }
-                DemoEvent::PlayerMeleeAttack { hit_boss: true, damage, is_crit, .. } => {
+                DemoEvent::PlayerMeleeAttack {
+                    hit_boss: true,
+                    damage,
+                    is_crit,
+                    ..
+                } => {
                     let crit = if *is_crit { " CRIT!" } else { "" };
                     feedback = Some(format!("Hit Ruin Behemoth for {damage:.0} dmg{crit}"));
                 }
-                DemoEvent::ArrowHitBoss { damage, is_crit, .. } => {
+                DemoEvent::ArrowHitBoss {
+                    damage, is_crit, ..
+                } => {
                     let crit = if *is_crit { " CRIT!" } else { "" };
                     feedback = Some(format!("Arrow hit Boss for {damage:.0} dmg{crit}"));
                 }
                 DemoEvent::ResourceGathered { kind, quantity, .. } => {
                     feedback = Some(format!("Gathered +{quantity} {kind:?}"));
                 }
-                DemoEvent::ConsumableUsed { health_restored, .. } => {
+                DemoEvent::ConsumableUsed {
+                    health_restored, ..
+                } => {
                     feedback = Some(format!("Healing Tonic +{health_restored:.0} HP"));
                 }
                 DemoEvent::BossAttackResolved { damage, .. } if *damage > 0.0 => {
@@ -2667,7 +2706,9 @@ impl View {
             && inv.count(ids.item_iron_blade) > 0
             && inv.equipped_in(EquipSlot::MainHand) != Some(ids.item_iron_blade)
         {
-            equipped_iron = demo.equip_item(EquipSlot::MainHand, ids.item_iron_blade).is_ok();
+            equipped_iron = demo
+                .equip_item(EquipSlot::MainHand, ids.item_iron_blade)
+                .is_ok();
         }
         if demo
             .player_combat()
@@ -2677,7 +2718,10 @@ impl View {
             let [dx, dz] = local_to_world(pos[0], pos[2]);
             let wx = origin.x + dx;
             let wz = origin.z + dz;
-            let fy = self.game.floor.floor(wx, wz, self.game.player.position.y + 1.5);
+            let fy = self
+                .game
+                .floor
+                .floor(wx, wz, self.game.player.position.y + 1.5);
             self.game.player.position.x = wx;
             self.game.player.position.z = wz;
             if fy.is_finite() {
@@ -2692,7 +2736,10 @@ impl View {
     }
     fn build_hyper_demo_visual_frame(
         &self,
-    ) -> (Vec<crate::hyper_actor::DemoDeerPose>, crate::hyper_draw::HyperDemoSceneSnapshot) {
+    ) -> (
+        Vec<crate::hyper_actor::DemoDeerPose>,
+        crate::hyper_draw::HyperDemoSceneSnapshot,
+    ) {
         let Some(demo) = &self.hyper_demo else {
             return (Vec::new(), Default::default());
         };
@@ -2839,11 +2886,9 @@ impl View {
             let dz = target[2] - player_pos[2];
             dx * dx + dz * dz
         };
-        let nearby_prompt = if demo
-            .loot_drops()
-            .iter()
-            .any(|l| !l.collected && dist_sq(l.position) <= (DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0).powi(2))
-        {
+        let nearby_prompt = if demo.loot_drops().iter().any(|l| {
+            !l.collected && dist_sq(l.position) <= (DEFAULT_LOOT_PICKUP_RADIUS_M + 1.0).powi(2)
+        }) {
             Some("E   Claim Boss Trophy & Spoils".to_owned())
         } else if let Some(spot) = demo
             .gather_spots()
@@ -2857,16 +2902,21 @@ impl View {
                 GatherResourceKind::Herbs => "Wild Herbs",
                 GatherResourceKind::IronOre => "Iron Ore Vein",
             };
-            Some(format!("E   Gather {what} ({}/{})", spot.charges, spot.max_charges))
-        } else if demo
-            .crafting_stations()
-            .iter()
-            .any(|s| s.kind == CraftingStationKind::Workbench && dist_sq(s.position) <= s.interact_radius_m.powi(2))
-        {
+            Some(format!(
+                "E   Gather {what} ({}/{})",
+                spot.charges, spot.max_charges
+            ))
+        } else if demo.crafting_stations().iter().any(|s| {
+            s.kind == CraftingStationKind::Workbench
+                && dist_sq(s.position) <= s.interact_radius_m.powi(2)
+        }) {
             if !iron_equipped && wood >= 2 && iron >= 3 {
                 Some("E / F   Forge Iron Blade at Workbench!".to_owned())
             } else {
-                Some("E / F   Workbench  (2 Wood + 3 Iron = Iron Blade · 2 Herbs = Tonic)".to_owned())
+                Some(
+                    "E / F   Workbench  (2 Wood + 3 Iron = Iron Blade · 2 Herbs = Tonic)"
+                        .to_owned(),
+                )
             }
         } else {
             None
@@ -2947,8 +2997,7 @@ impl View {
         let yaw = self.game.player.yaw;
         let pitch = self.game.player.pitch;
         let cos_p = pitch.cos();
-        bevy_math::Vec3::new(yaw.sin() * cos_p, pitch.sin(), -yaw.cos() * cos_p)
-            .normalize_or_zero()
+        bevy_math::Vec3::new(yaw.sin() * cos_p, pitch.sin(), -yaw.cos() * cos_p).normalize_or_zero()
     }
     fn handle_voyager_weapon_events(&mut self, events: Vec<VoyagerWeaponEvent>) {
         for event in events {
@@ -3017,8 +3066,8 @@ impl View {
                         && let Some(enemy) = self.fernbank_encounter.enemies.get_mut(&enemy_id)
                     {
                         let dmg = f64::from(self.voyager_weapon.spec.base_damage);
-                        let hit_pos = bevy_math::Vec3::from_array(enemy.position)
-                            + bevy_math::Vec3::Y * 1.15;
+                        let hit_pos =
+                            bevy_math::Vec3::from_array(enemy.position) + bevy_math::Vec3::Y * 1.15;
                         enemy.health = (enemy.health - dmg).max(0.0);
                         if enemy.health <= 0.0 {
                             enemy.behavior = EnemyAiBehavior::Defeated;
@@ -3027,7 +3076,8 @@ impl View {
                             self.tell(format!("Hit    /    Enemy -{dmg:.0} Defeated"));
                         } else {
                             enemy.perception.alertness = AlertnessTier::Combat;
-                            enemy.perception.primary_target = Some(self.fernbank_encounter.player.id);
+                            enemy.perception.primary_target =
+                                Some(self.fernbank_encounter.player.id);
                             self.spawn_fernbank_enemy_burst(hit_pos, [2.95, 2.15, 0.85], 3);
                             self.tell(format!("Hit    /    Enemy -{dmg:.0}"));
                         }
@@ -3070,8 +3120,8 @@ impl View {
             if !node.is_ready() {
                 continue;
             }
-            let dist = bevy_math::Vec3::from_array(node.position)
-                .distance(self.game.player.position);
+            let dist =
+                bevy_math::Vec3::from_array(node.position).distance(self.game.player.position);
             if dist <= node.interact_radius_m {
                 match nearest_node {
                     None => nearest_node = Some((id, dist)),
@@ -3108,8 +3158,7 @@ impl View {
         }
         let mut nearest_bench: Option<(foreplay_sim::ids::StableSimId, f32)> = None;
         for (&id, wb) in &self.fernbank_encounter.workbenches {
-            let dist = bevy_math::Vec3::from_array(wb.position)
-                .distance(self.game.player.position);
+            let dist = bevy_math::Vec3::from_array(wb.position).distance(self.game.player.position);
             if dist <= wb.interact_radius_m {
                 match nearest_bench {
                     None => nearest_bench = Some((id, dist)),
@@ -3397,8 +3446,7 @@ impl View {
                     ));
                 self.renderer.set_fernbank_driving_occupied(false);
                 self.renderer.clear_fernbank_causal_splats();
-                self.fernbank_sports =
-                    Box::new(crate::fernbank_sports::FernbankSportsMode::new());
+                self.fernbank_sports = Box::new(crate::fernbank_sports::FernbankSportsMode::new());
                 self.clear_fernbank_mode_inputs();
                 self.fernbank_vfx_emit_accum = 0.0;
                 self.voyager_weapon = VoyagerWeaponController::new(
@@ -3931,16 +3979,26 @@ impl View {
                     } else {
                         exit_pos[1]
                     };
-                    if self.fernbank_vehicle_obstacle_blocked(exit_pos[0], safe_l, exit_pos[2], 0.45) {
+                    if self.fernbank_vehicle_obstacle_blocked(
+                        exit_pos[0],
+                        safe_l,
+                        exit_pos[2],
+                        0.45,
+                    ) {
                         let alt = [
                             car_pos[0] + right[0] * 2.6,
                             exit_pos[1],
                             car_pos[2] + right[2] * 2.6,
                         ];
-                        let floor_r = self.fernbank_effective_floor_at(alt[0], alt[2], alt[1] + 4.0);
+                        let floor_r =
+                            self.fernbank_effective_floor_at(alt[0], alt[2], alt[1] + 4.0);
                         if !self.fernbank_vehicle_obstacle_blocked(
                             alt[0],
-                            if floor_r.is_finite() { alt[1].max(floor_r) } else { alt[1] },
+                            if floor_r.is_finite() {
+                                alt[1].max(floor_r)
+                            } else {
+                                alt[1]
+                            },
                             alt[2],
                             0.45,
                         ) {
@@ -3955,8 +4013,7 @@ impl View {
                         chosen[1]
                     };
                     let hud_yaw = Self::fernbank_vehicle_compass_yaw(&self.fernbank_vehicles);
-                    self.game.player.position =
-                        bevy_math::Vec3::new(chosen[0], safe_y, chosen[2]);
+                    self.game.player.position = bevy_math::Vec3::new(chosen[0], safe_y, chosen[2]);
                     self.game.player.velocity = bevy_math::Vec3::ZERO;
                     self.game.player.mode = Mode::Grounded;
                     self.game.player.yaw = hud_yaw;
@@ -3973,7 +4030,9 @@ impl View {
                             .game
                             .player
                             .position
-                            .distance(bevy_math::Vec3::from_array(self.fernbank_vehicles.position))
+                            .distance(bevy_math::Vec3::from_array(
+                                self.fernbank_vehicles.position,
+                            ))
                             < 10.0
                         || self
                             .fernbank_raingame
@@ -4245,10 +4304,9 @@ impl View {
                     self.renderer.spawn_fernbank_parry_sparks(guard_origin, fwd);
                     for angle in [-0.75_f32, 0.0, 0.75] {
                         let (s, c) = angle.sin_cos();
-                        let fan_dir = (fwd * (0.45 * c)
-                            + right * (0.85 * s)
-                            + bevy_math::Vec3::Y * 0.35)
-                            .normalize_or_zero();
+                        let fan_dir =
+                            (fwd * (0.45 * c) + right * (0.85 * s) + bevy_math::Vec3::Y * 0.35)
+                                .normalize_or_zero();
                         self.renderer.spawn_fernbank_tracer(
                             guard_origin,
                             fan_dir,
@@ -4914,9 +4972,8 @@ impl View {
                         self.fernbank_loco.reset();
                         self.fernbank_guard_held = false;
                         self.fernbank_combat_pose.reset();
-                        self.fernbank_micro = Box::new(
-                            crate::fernbank_micro_realism::FernbankMicroRealism::new(),
-                        );
+                        self.fernbank_micro =
+                            Box::new(crate::fernbank_micro_realism::FernbankMicroRealism::new());
                         self.fernbank_step_dist = 0.0;
                         self.fernbank_flood_pulse =
                             crate::fernbank_waterfall::FloodPulseState::default();
@@ -5035,11 +5092,7 @@ impl View {
                                     {
                                         let pos = bevy_math::Vec3::from_array(enemy.position)
                                             + bevy_math::Vec3::Y * 1.2;
-                                        self.spawn_fernbank_enemy_burst(
-                                            pos,
-                                            [0.65, 2.75, 2.95],
-                                            6,
-                                        );
+                                        self.spawn_fernbank_enemy_burst(pos, [0.65, 2.75, 2.95], 6);
                                     }
                                     self.tell(format!(
                                         "Combat    /    Perfect Parry ({reflected_damage:.0} dmg)"
@@ -5342,8 +5395,12 @@ impl View {
             let vehicle_data = self.fernbank_vehicles.build_live_vehicle_render_data();
             let voyager_boxes = self.fernbank_voyager.arena_prop_boxes();
             let mut sports_meshes = self.fernbank_sports.export_all_world_prop_meshes();
-            if self.fernbank_zones.current_zone() == crate::fernbank_zones::FernbankZone::AegeanHarbor
-                || (self.game.player.position.x - crate::fernbank_raingame::RAINGAME_ISLAND_ORIGIN[0]).abs() < 260.0
+            if self.fernbank_zones.current_zone()
+                == crate::fernbank_zones::FernbankZone::AegeanHarbor
+                || (self.game.player.position.x
+                    - crate::fernbank_raingame::RAINGAME_ISLAND_ORIGIN[0])
+                    .abs()
+                    < 260.0
             {
                 sports_meshes.extend_from_slice(self.fernbank_raingame.static_prop_meshes());
                 sports_meshes.extend(self.fernbank_raingame.build_dynamic_meshes());
@@ -5355,11 +5412,7 @@ impl View {
                     vehicle_yaw_rad: self.fernbank_vehicles.yaw_rad,
                     vehicle_pitch_rad: self.fernbank_vehicles.pitch_rad,
                     vehicle_roll_rad: self.fernbank_vehicles.roll_rad,
-                    vehicle_ride_height_m: self
-                        .fernbank_vehicles
-                        .archetype
-                        .spec()
-                        .ride_height_m(),
+                    vehicle_ride_height_m: self.fernbank_vehicles.archetype.spec().ride_height_m(),
                     snowboard_pos: self.fernbank_sports.xtricky.position,
                     snowboard_yaw_rad: self.fernbank_sports.xtricky.yaw_rad,
                     snowboard_pitch_rad: self.fernbank_sports.xtricky.pitch_rad,
@@ -6313,7 +6366,13 @@ mod asset_profile_tests {
             fernbank_opts.profile.window_title(),
             "Fernbank  •  Foreplay"
         );
-        assert!(fernbank_opts.overrides.manifest().bodies.contains_key("2855"));
+        assert!(
+            fernbank_opts
+                .overrides
+                .manifest()
+                .bodies
+                .contains_key("2855")
+        );
 
         // Passing both --hyper and --fernbank is rejected.
         assert!(
@@ -6347,8 +6406,8 @@ mod asset_profile_tests {
     fn fernbank_auto_discovers_default_port_mount_while_hyper_ignores_it() {
         let mount = make_stub_mount("autodiscover");
         let mount_str = mount.to_string_lossy().into_owned();
-        let expected_mount = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../port_mounts/fernbank");
+        let expected_mount =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../port_mounts/fernbank");
 
         // --hyper must NEVER pick up port_mounts/fernbank even when it exists on disk.
         let hyper_opts = Options::parse(&[
@@ -6381,7 +6440,11 @@ mod asset_profile_tests {
             );
             for body_id in ["2855", "2856", "2857", "2858"] {
                 assert!(
-                    fernbank_opts.overrides.manifest().bodies.contains_key(body_id),
+                    fernbank_opts
+                        .overrides
+                        .manifest()
+                        .bodies
+                        .contains_key(body_id),
                     "auto-discovered manifest missing body {body_id}"
                 );
             }
@@ -6450,7 +6513,8 @@ mod camera_control_tests {
         view.keyboard(KeyCode::ArrowUp, false, false, None)
             .expect("ArrowUp up");
         for _ in 0..5 {
-            view.simulate(1. / 120.).expect("step after ArrowUp release");
+            view.simulate(1. / 120.)
+                .expect("step after ArrowUp release");
         }
         let p_after_up = view.game.player.pitch;
         assert!(
@@ -6576,7 +6640,8 @@ mod camera_control_tests {
             .expect("Backspace up");
         view.simulate(1. / 120.).expect("step inventory close");
         assert!(view.game.play.walking());
-        view.click(false, true).expect("re-capture before focus_lost");
+        view.click(false, true)
+            .expect("re-capture before focus_lost");
         view.click(false, false).expect("re-capture up");
         assert!(view.wants_cursor_capture());
 
@@ -6682,10 +6747,8 @@ mod camera_control_tests {
     #[test]
     fn f11_writes_redacted_playtest_bug_dump_json() {
         // 1. Direct deterministic helper verification (redaction + exact FNV-1a digest).
-        let temp_dir = std::env::temp_dir().join(format!(
-            "foreplay-bugdump-unit-{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("foreplay-bugdump-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         let synthetic_mount = PathBuf::from(
             "/Users/playtester/Projects/fp-engine/port_mounts/port-archives/hyper-gamedev-suite",
@@ -6889,7 +6952,9 @@ mod camera_control_tests {
 
         fernbank.game.player.pitch = -0.45;
         for _ in 0..10 {
-            fernbank.simulate(1. / 120.).expect("step Fernbank wingsuit");
+            fernbank
+                .simulate(1. / 120.)
+                .expect("step Fernbank wingsuit");
         }
         assert!(fernbank.fernbank_loco.tick >= 10);
         assert!(fernbank.fernbank_loco.wingsuit_active);
@@ -6927,8 +6992,12 @@ mod camera_control_tests {
         assert_eq!(hyper.voyager_weapon.total_loaded_rounds(), 30);
 
         for key in [KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyR] {
-            hyper.keyboard(key, true, false, None).expect("Hyper key down");
-            hyper.keyboard(key, false, false, None).expect("Hyper key up");
+            hyper
+                .keyboard(key, true, false, None)
+                .expect("Hyper key down");
+            hyper
+                .keyboard(key, false, false, None)
+                .expect("Hyper key up");
         }
         assert_eq!(hyper.fernbank_encounter.player.combo_step, 0);
         assert!(!hyper.fernbank_encounter.player.defense.blocking);
@@ -7187,11 +7256,8 @@ mod camera_control_tests {
             fb.fernbank_loco.wingsuit_active,
             "KeyU must engage wingsuit immediately"
         );
-        let horiz_speed = bevy_math::Vec2::new(
-            fb.game.player.velocity.x,
-            fb.game.player.velocity.z,
-        )
-        .length();
+        let horiz_speed =
+            bevy_math::Vec2::new(fb.game.player.velocity.x, fb.game.player.velocity.z).length();
         assert!(
             horiz_speed >= 10.0,
             "KeyU launch must impart forward glide velocity: {horiz_speed}"
@@ -7201,7 +7267,8 @@ mod camera_control_tests {
             Some("Flight    /    Waterfall Cliff Wingsuit Launch")
         );
         for _ in 0..10 {
-            fb.simulate(1. / 120.).expect("step wingsuit glide after KeyU");
+            fb.simulate(1. / 120.)
+                .expect("step wingsuit glide after KeyU");
         }
         assert!(
             fb.fernbank_loco.wingsuit_active,
@@ -7300,7 +7367,8 @@ mod camera_control_tests {
 
         // Step 120 ticks (1 full second @ 120 Hz): player must NEVER fall into thin air!
         for _ in 0..120 {
-            fb.simulate(1. / 120.).expect("step 120 Hz on WaterfallCliff overlook");
+            fb.simulate(1. / 120.)
+                .expect("step 120 Hz on WaterfallCliff overlook");
         }
         assert!(
             (fb.game.player.position.y - expected[1]).abs() < 1e-3,
@@ -7357,8 +7425,12 @@ mod camera_control_tests {
             KeyCode::KeyU,
             KeyCode::KeyO,
         ] {
-            hyper.keyboard(key, true, false, None).expect("Hyper key down");
-            hyper.keyboard(key, false, false, None).expect("Hyper key up");
+            hyper
+                .keyboard(key, true, false, None)
+                .expect("Hyper key down");
+            hyper
+                .keyboard(key, false, false, None)
+                .expect("Hyper key up");
         }
         assert_eq!(hyper.fernbank_zones.teleport_count(), 0);
         assert!(!hyper.fernbank_show_zone_map);
@@ -7406,35 +7478,39 @@ mod camera_control_tests {
         }
 
         // 2. WaterfallCliff (F6): overlook [143.0, 36.0, -98.0], look at lip/plunge, KeyY flood, KeyU wingsuit.
-        fb.keyboard(KeyCode::F6, true, false, None).expect("F6 down");
+        fb.keyboard(KeyCode::F6, true, false, None)
+            .expect("F6 down");
         fb.keyboard(KeyCode::F6, false, false, None).expect("F6 up");
-        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::WaterfallCliff);
+        assert_eq!(
+            fb.fernbank_zones.current_zone(),
+            FernbankZone::WaterfallCliff
+        );
         assert!(
             (fb.game.player.position - bevy_math::Vec3::new(143.0, 36.0, -98.0)).length() < 1e-3,
             "F6 must spawn at [143.0, 36.0, -98.0], got {:?}",
             fb.game.player.position
         );
         let look = fb.fernbank_look_dir();
-        let to_lip =
-            (bevy_math::Vec3::from_array(WATERFALL_CLIFF_LIP_POS) - fb.game.player.position)
-                .normalize();
-        let to_plunge =
-            (bevy_math::Vec3::from_array(WATERFALL_PLUNGE_LAGOON_POS) - fb.game.player.position)
-                .normalize();
+        let to_lip = (bevy_math::Vec3::from_array(WATERFALL_CLIFF_LIP_POS)
+            - fb.game.player.position)
+            .normalize();
+        let to_plunge = (bevy_math::Vec3::from_array(WATERFALL_PLUNGE_LAGOON_POS)
+            - fb.game.player.position)
+            .normalize();
         let look_xz = look.with_y(0.0).normalize_or_zero();
         let plunge_xz = to_plunge.with_y(0.0).normalize_or_zero();
         assert!(
-            look.dot(to_lip) > 0.85
-                && look.dot(to_plunge) > 0.65
-                && look_xz.dot(plunge_xz) > 0.90,
+            look.dot(to_lip) > 0.85 && look.dot(to_plunge) > 0.65 && look_xz.dot(plunge_xz) > 0.90,
             "F6 camera must look toward waterfall lip & plunge pool (lip={}, plunge={}, plunge_xz={})",
             look.dot(to_lip),
             look.dot(to_plunge),
             look_xz.dot(plunge_xz)
         );
         let base_q = fb.fernbank_flood_pulse.current_discharge_m3_s();
-        fb.keyboard(KeyCode::KeyY, true, false, None).expect("KeyY down");
-        fb.keyboard(KeyCode::KeyY, false, false, None).expect("KeyY up");
+        fb.keyboard(KeyCode::KeyY, true, false, None)
+            .expect("KeyY down");
+        fb.keyboard(KeyCode::KeyY, false, false, None)
+            .expect("KeyY up");
         assert!(fb.fernbank_flood_pulse.active);
         for _ in 0..120 {
             fb.simulate(1. / 120.).expect("step flood surge");
@@ -7444,26 +7520,35 @@ mod camera_control_tests {
                 && fb.fernbank_flood_pulse.current_discharge_m3_s() > base_q,
             "KeyY must amplify waterfall flood surge discharge"
         );
-        fb.keyboard(KeyCode::KeyU, true, false, None).expect("KeyU down");
-        fb.keyboard(KeyCode::KeyU, false, false, None).expect("KeyU up");
+        fb.keyboard(KeyCode::KeyU, true, false, None)
+            .expect("KeyU down");
+        fb.keyboard(KeyCode::KeyU, false, false, None)
+            .expect("KeyU up");
         assert!(fb.fernbank_loco.wingsuit_active);
         assert_eq!(fb.game.player.mode, Mode::Airborne);
         for _ in 0..30 {
             fb.simulate(1. / 120.).expect("step wingsuit flight");
         }
         assert!(
-            fb.fernbank_loco.wingsuit_active
-                && fb.game.player.velocity.with_y(0.0).length() > 10.0,
+            fb.fernbank_loco.wingsuit_active && fb.game.player.velocity.with_y(0.0).length() > 10.0,
             "KeyU must sustain forward wingsuit flight"
         );
 
         // 3. CitySampleHighway (F8): enter vehicle, accelerate, crash into barrier, KeyF exit grounded.
-        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, true, false, None)
+            .expect("F8 down");
         fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
-        assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::CitySampleHighway);
-        assert!(fb.fernbank_vehicles.occupied, "F8 must enter vehicle cleanly");
+        assert_eq!(
+            fb.fernbank_zones.current_zone(),
+            FernbankZone::CitySampleHighway
+        );
+        assert!(
+            fb.fernbank_vehicles.occupied,
+            "F8 must enter vehicle cleanly"
+        );
 
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W drive down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("W drive down");
         fb.keyboard(KeyCode::ShiftLeft, true, false, None)
             .expect("Shift nitro down");
         let mut peak_speed_kmh = 0.0_f32;
@@ -7474,7 +7559,8 @@ mod camera_control_tests {
                 break;
             }
         }
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W drive up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("W drive up");
         fb.keyboard(KeyCode::ShiftLeft, false, false, None)
             .expect("Shift nitro up");
         assert!(
@@ -7487,8 +7573,10 @@ mod camera_control_tests {
             "driving along highway straight must impact Concrete Crash Barrier 1"
         );
 
-        fb.keyboard(KeyCode::KeyF, true, false, None).expect("KeyF exit down");
-        fb.keyboard(KeyCode::KeyF, false, false, None).expect("KeyF exit up");
+        fb.keyboard(KeyCode::KeyF, true, false, None)
+            .expect("KeyF exit down");
+        fb.keyboard(KeyCode::KeyF, false, false, None)
+            .expect("KeyF exit up");
         assert!(!fb.fernbank_vehicles.occupied);
         let exit_pos = fb.game.player.position;
         let exit_floor = fb.fernbank_effective_floor_at(exit_pos.x, exit_pos.z, exit_pos.y + 4.0);
@@ -7510,28 +7598,44 @@ mod camera_control_tests {
         );
 
         // 4. VoyagerArena (F7): cycle all 5 weapons & 5 optics, fire ballistic shots, toggle 1P/3P.
-        fb.keyboard(KeyCode::F7, true, false, None).expect("F7 down");
+        fb.keyboard(KeyCode::F7, true, false, None)
+            .expect("F7 down");
         fb.keyboard(KeyCode::F7, false, false, None).expect("F7 up");
         assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::VoyagerArena);
-        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::FirstPerson);
+        assert_eq!(
+            fb.fernbank_voyager.perspective,
+            VoyagerPerspective::FirstPerson
+        );
 
         let mut seen_weapons = HashSet::new();
         seen_weapons.insert(fb.fernbank_voyager.active_weapon().kind);
         for _ in 0..VoyagerWeaponKind::ALL.len() {
-            fb.keyboard(KeyCode::Tab, true, false, None).expect("Tab weapon cycle down");
-            fb.keyboard(KeyCode::Tab, false, false, None).expect("Tab weapon cycle up");
+            fb.keyboard(KeyCode::Tab, true, false, None)
+                .expect("Tab weapon cycle down");
+            fb.keyboard(KeyCode::Tab, false, false, None)
+                .expect("Tab weapon cycle up");
             seen_weapons.insert(fb.fernbank_voyager.active_weapon().kind);
         }
-        assert_eq!(seen_weapons.len(), 5, "Tab must cycle through all 5 Voyager weapons");
+        assert_eq!(
+            seen_weapons.len(),
+            5,
+            "Tab must cycle through all 5 Voyager weapons"
+        );
 
         let mut seen_optics = HashSet::new();
         seen_optics.insert(fb.fernbank_voyager.optic.kind);
         for _ in 0..VoyagerOpticKind::ALL.len() {
-            fb.keyboard(KeyCode::KeyO, true, false, None).expect("KeyO optic cycle down");
-            fb.keyboard(KeyCode::KeyO, false, false, None).expect("KeyO optic cycle up");
+            fb.keyboard(KeyCode::KeyO, true, false, None)
+                .expect("KeyO optic cycle down");
+            fb.keyboard(KeyCode::KeyO, false, false, None)
+                .expect("KeyO optic cycle up");
             seen_optics.insert(fb.fernbank_voyager.optic.kind);
         }
-        assert_eq!(seen_optics.len(), 5, "KeyO must cycle through all 5 Voyager optics");
+        assert_eq!(
+            seen_optics.len(),
+            5,
+            "KeyO must cycle through all 5 Voyager optics"
+        );
 
         fb.click(false, true).expect("capture cursor in Voyager");
         fb.click(false, false).expect("capture cursor up");
@@ -7539,7 +7643,10 @@ mod camera_control_tests {
         let ammo_before = fb.fernbank_voyager.active_weapon().mag_ammo;
         fb.click(false, true).expect("Voyager LMB fire down");
         fb.click(false, false).expect("Voyager LMB fire up");
-        assert_eq!(fb.fernbank_voyager.active_weapon().mag_ammo, ammo_before - 1);
+        assert_eq!(
+            fb.fernbank_voyager.active_weapon().mag_ammo,
+            ammo_before - 1
+        );
         assert!(
             !fb.fernbank_voyager.projectiles.is_empty(),
             "Voyager fire must spawn live ballistic projectile(s)"
@@ -7549,22 +7656,36 @@ mod camera_control_tests {
             fb.simulate(1. / 120.).expect("step Voyager ballistics");
         }
         if let Some(p1) = fb.fernbank_voyager.projectiles.first() {
-            let disp = bevy_math::Vec3::from_array(p1.pos)
-                .distance(bevy_math::Vec3::from_array(p0));
-            assert!(disp > 0.5, "ballistic projectile must advance in flight: {disp}");
+            let disp =
+                bevy_math::Vec3::from_array(p1.pos).distance(bevy_math::Vec3::from_array(p0));
+            assert!(
+                disp > 0.5,
+                "ballistic projectile must advance in flight: {disp}"
+            );
         }
 
-        fb.keyboard(KeyCode::KeyV, true, false, None).expect("KeyV 3P down");
-        fb.keyboard(KeyCode::KeyV, false, false, None).expect("KeyV 3P up");
+        fb.keyboard(KeyCode::KeyV, true, false, None)
+            .expect("KeyV 3P down");
+        fb.keyboard(KeyCode::KeyV, false, false, None)
+            .expect("KeyV 3P up");
         assert!(!fb.game.player.first_person);
-        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::ThirdPerson);
-        fb.keyboard(KeyCode::KeyV, true, false, None).expect("KeyV 1P down");
-        fb.keyboard(KeyCode::KeyV, false, false, None).expect("KeyV 1P up");
+        assert_eq!(
+            fb.fernbank_voyager.perspective,
+            VoyagerPerspective::ThirdPerson
+        );
+        fb.keyboard(KeyCode::KeyV, true, false, None)
+            .expect("KeyV 1P down");
+        fb.keyboard(KeyCode::KeyV, false, false, None)
+            .expect("KeyV 1P up");
         assert!(fb.game.player.first_person);
-        assert_eq!(fb.fernbank_voyager.perspective, VoyagerPerspective::FirstPerson);
+        assert_eq!(
+            fb.fernbank_voyager.perspective,
+            VoyagerPerspective::FirstPerson
+        );
 
         // 5. XTrickyPeak (F9) & SkatePlaza (F10): stay grounded on decks & accept trick/grind inputs.
-        fb.keyboard(KeyCode::F9, true, false, None).expect("F9 down");
+        fb.keyboard(KeyCode::F9, true, false, None)
+            .expect("F9 down");
         fb.keyboard(KeyCode::F9, false, false, None).expect("F9 up");
         assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::XTrickyPeak);
         assert_eq!(fb.fernbank_sports.active_sport, ActiveSport::XTrickySnow);
@@ -7575,34 +7696,48 @@ mod camera_control_tests {
         );
         assert!(fb.game.player.position.y >= snow_floor - 1e-3);
 
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("XTricky W down");
-        fb.keyboard(KeyCode::KeyD, true, false, None).expect("XTricky D carve down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("XTricky W down");
+        fb.keyboard(KeyCode::KeyD, true, false, None)
+            .expect("XTricky D carve down");
         for _ in 0..90 {
             fb.simulate(1. / 120.).expect("step XTricky carve");
         }
-        fb.keyboard(KeyCode::KeyD, false, false, None).expect("XTricky D up");
-        fb.keyboard(KeyCode::Space, true, false, None).expect("XTricky jump charge");
+        fb.keyboard(KeyCode::KeyD, false, false, None)
+            .expect("XTricky D up");
+        fb.keyboard(KeyCode::Space, true, false, None)
+            .expect("XTricky jump charge");
         for _ in 0..15 {
             fb.simulate(1. / 120.).expect("step XTricky crouch");
         }
-        fb.keyboard(KeyCode::Space, false, false, None).expect("XTricky jump pop");
-        fb.keyboard(KeyCode::KeyQ, true, false, None).expect("XTricky grab down");
+        fb.keyboard(KeyCode::Space, false, false, None)
+            .expect("XTricky jump pop");
+        fb.keyboard(KeyCode::KeyQ, true, false, None)
+            .expect("XTricky grab down");
         for _ in 0..20 {
             fb.simulate(1. / 120.).expect("step XTricky air grab");
         }
-        fb.keyboard(KeyCode::KeyQ, false, false, None).expect("XTricky grab up");
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("XTricky W up");
+        fb.keyboard(KeyCode::KeyQ, false, false, None)
+            .expect("XTricky grab up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("XTricky W up");
         assert!(
             !fb.fernbank_sports.xtricky.carve_marks.is_empty(),
             "XTricky carving must leave snowpack carve marks"
         );
         assert!(
-            fb.fernbank_sports.xtricky.position.iter().all(|v| v.is_finite()),
+            fb.fernbank_sports
+                .xtricky
+                .position
+                .iter()
+                .all(|v| v.is_finite()),
             "XTricky rider position must remain finite"
         );
 
-        fb.keyboard(KeyCode::F10, true, false, None).expect("F10 down");
-        fb.keyboard(KeyCode::F10, false, false, None).expect("F10 up");
+        fb.keyboard(KeyCode::F10, true, false, None)
+            .expect("F10 down");
+        fb.keyboard(KeyCode::F10, false, false, None)
+            .expect("F10 up");
         assert_eq!(fb.fernbank_zones.current_zone(), FernbankZone::SkatePlaza);
         assert_eq!(fb.fernbank_sports.active_sport, ActiveSport::Skate3);
         let skate_floor = fb.fernbank_effective_floor_at(
@@ -7615,21 +7750,27 @@ mod camera_control_tests {
             "SkatePlaza must spawn grounded on y=6.0 concrete deck (y={}, floor={skate_floor})",
             fb.game.player.position.y
         );
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("Skate W push down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("Skate W push down");
         for _ in 0..35 {
             fb.simulate(1. / 120.).expect("step Skate3 push");
         }
-        fb.keyboard(KeyCode::Space, true, false, None).expect("Skate Ollie hold");
+        fb.keyboard(KeyCode::Space, true, false, None)
+            .expect("Skate Ollie hold");
         for _ in 0..10 {
             fb.simulate(1. / 120.).expect("step Skate3 crouch");
         }
-        fb.keyboard(KeyCode::Space, false, false, None).expect("Skate Ollie pop");
-        fb.keyboard(KeyCode::KeyQ, true, false, None).expect("Skate Kickflip down");
+        fb.keyboard(KeyCode::Space, false, false, None)
+            .expect("Skate Ollie pop");
+        fb.keyboard(KeyCode::KeyQ, true, false, None)
+            .expect("Skate Kickflip down");
         for _ in 0..15 {
             fb.simulate(1. / 120.).expect("step Skate3 kickflip");
         }
-        fb.keyboard(KeyCode::KeyQ, false, false, None).expect("Skate Kickflip up");
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("Skate W push up");
+        fb.keyboard(KeyCode::KeyQ, false, false, None)
+            .expect("Skate Kickflip up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("Skate W push up");
         assert!(
             !fb.fernbank_sports.skate3.current_line_tricks.is_empty()
                 || fb.fernbank_sports.skate3.total_score > 0
@@ -7642,8 +7783,10 @@ mod camera_control_tests {
         fb.click(false, false).expect("capture cursor up");
         assert!(fb.wants_cursor_capture());
 
-        fb.keyboard(KeyCode::KeyN, true, false, None).expect("KeyN open map down");
-        fb.keyboard(KeyCode::KeyN, false, false, None).expect("KeyN open map up");
+        fb.keyboard(KeyCode::KeyN, true, false, None)
+            .expect("KeyN open map down");
+        fb.keyboard(KeyCode::KeyN, false, false, None)
+            .expect("KeyN open map up");
         assert!(fb.fernbank_show_zone_map);
         assert!(
             !fb.wants_cursor_capture(),
@@ -7662,8 +7805,10 @@ mod camera_control_tests {
         }
 
         // Verify live Zone Map click flow through Renderer::overlay -> take_fernbank_clicked_zone().
-        fb.keyboard(KeyCode::KeyN, true, false, None).expect("KeyN reopen map");
-        fb.keyboard(KeyCode::KeyN, false, false, None).expect("KeyN up");
+        fb.keyboard(KeyCode::KeyN, true, false, None)
+            .expect("KeyN reopen map");
+        fb.keyboard(KeyCode::KeyN, false, false, None)
+            .expect("KeyN up");
         assert!(fb.fernbank_show_zone_map);
         let (ref d, ref q, _fmt) = fb.scene_device.clone();
         let target_tex = crate::hyper_draw::target(d, 1280, 720);
@@ -7714,7 +7859,8 @@ mod camera_control_tests {
         };
 
         // 1. F8 enters vehicle & sets fernbank_driving_occupied on Renderer so 3P skating actor is skipped.
-        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, true, false, None)
+            .expect("F8 down");
         fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
         assert!(fb.fernbank_vehicles.occupied);
         let (ref d, ref q, _fmt) = fb.scene_device.clone();
@@ -7733,7 +7879,8 @@ mod camera_control_tests {
             .fernbank_camera_override()
             .expect("driving chase camera override");
         let cam_fwd_xz = (target0 - eye0).with_y(0.0).normalize();
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("W down");
         for _ in 0..45 {
             fb.simulate(1. / 120.).expect("step W forward");
         }
@@ -7744,26 +7891,34 @@ mod camera_control_tests {
         );
 
         // 3. A turns LEFT (+X) and D turns RIGHT (-X) without steering lock.
-        fb.keyboard(KeyCode::KeyA, true, false, None).expect("A left down");
+        fb.keyboard(KeyCode::KeyA, true, false, None)
+            .expect("A left down");
         for _ in 0..55 {
             fb.simulate(1. / 120.).expect("step A left");
         }
-        fb.keyboard(KeyCode::KeyA, false, false, None).expect("A left up");
+        fb.keyboard(KeyCode::KeyA, false, false, None)
+            .expect("A left up");
         let fwd_left = fb.fernbank_vehicles.forward_vec();
         assert!(
             fwd_left[0] > 0.18,
             "A must turn vehicle LEFT toward +X (fwd={fwd_left:?})"
         );
 
-        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 reset down");
-        fb.keyboard(KeyCode::F8, false, false, None).expect("F8 reset up");
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
-        fb.keyboard(KeyCode::KeyD, true, false, None).expect("D right down");
+        fb.keyboard(KeyCode::F8, true, false, None)
+            .expect("F8 reset down");
+        fb.keyboard(KeyCode::F8, false, false, None)
+            .expect("F8 reset up");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("W down");
+        fb.keyboard(KeyCode::KeyD, true, false, None)
+            .expect("D right down");
         for _ in 0..65 {
             fb.simulate(1. / 120.).expect("step D right");
         }
-        fb.keyboard(KeyCode::KeyD, false, false, None).expect("D right up");
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W up");
+        fb.keyboard(KeyCode::KeyD, false, false, None)
+            .expect("D right up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("W up");
         let fwd_right = fb.fernbank_vehicles.forward_vec();
         assert!(
             fwd_right[0] < -0.18,
@@ -7776,15 +7931,20 @@ mod camera_control_tests {
         fb.fernbank_vehicles.repair_and_reset();
         fb.fernbank_vehicles.position = [bay_pos.x, bay_pos.y + 0.55, bay_pos.z];
         fb.fernbank_vehicles.enter_vehicle();
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W coastal down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("W coastal down");
         let mut saw_terrain_tilt = false;
         for _ in 0..55 {
-            fb.simulate(1. / 120.).expect("step coastal offroad driving");
-            if fb.fernbank_vehicles.pitch_rad.abs() > 1e-3 || fb.fernbank_vehicles.roll_rad.abs() > 1e-3 {
+            fb.simulate(1. / 120.)
+                .expect("step coastal offroad driving");
+            if fb.fernbank_vehicles.pitch_rad.abs() > 1e-3
+                || fb.fernbank_vehicles.roll_rad.abs() > 1e-3
+            {
                 saw_terrain_tilt = true;
             }
         }
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W coastal up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("W coastal up");
         assert!(
             fb.fernbank_vehicles.external_offroad,
             "CoastalBay terrain driving must mark offroad surface"
@@ -7799,30 +7959,38 @@ mod camera_control_tests {
         );
 
         // Reset to F8 and slam Barrier 1 with W+Shift to verify impact shockwave + micro-realism trauma.
-        fb.keyboard(KeyCode::F8, true, false, None).expect("F8 down");
+        fb.keyboard(KeyCode::F8, true, false, None)
+            .expect("F8 down");
         fb.keyboard(KeyCode::F8, false, false, None).expect("F8 up");
-        fb.keyboard(KeyCode::KeyW, true, false, None).expect("W slam down");
-        fb.keyboard(KeyCode::ShiftLeft, true, false, None).expect("Shift slam down");
+        fb.keyboard(KeyCode::KeyW, true, false, None)
+            .expect("W slam down");
+        fb.keyboard(KeyCode::ShiftLeft, true, false, None)
+            .expect("Shift slam down");
         for _ in 0..600 {
             fb.simulate(1. / 120.).expect("step F8 crash");
             if fb.fernbank_vehicles.damage.total_impacts > 0 {
                 break;
             }
         }
-        fb.keyboard(KeyCode::KeyW, false, false, None).expect("W slam up");
-        fb.keyboard(KeyCode::ShiftLeft, false, false, None).expect("Shift slam up");
+        fb.keyboard(KeyCode::KeyW, false, false, None)
+            .expect("W slam up");
+        fb.keyboard(KeyCode::ShiftLeft, false, false, None)
+            .expect("Shift slam up");
         assert!(fb.fernbank_vehicles.damage.total_impacts > 0);
         assert!(fb.fernbank_vehicles.damage.front_crush_peak > 0.0);
         assert!(
-            fb.renderer.active_fernbank_causal_splats() > 0 && fb.fernbank_micro.rage.camera_trauma > 0.0,
+            fb.renderer.active_fernbank_causal_splats() > 0
+                && fb.fernbank_micro.rage.camera_trauma > 0.0,
             "vehicle crash must spawn causal shockwave splats and micro-realism camera trauma (splats={}, trauma={})",
             fb.renderer.active_fernbank_causal_splats(),
             fb.fernbank_micro.rage.camera_trauma
         );
 
         // 5. KeyF dismounts and restores standing 3P actor visibility on next draw.
-        fb.keyboard(KeyCode::KeyF, true, false, None).expect("KeyF exit down");
-        fb.keyboard(KeyCode::KeyF, false, false, None).expect("KeyF exit up");
+        fb.keyboard(KeyCode::KeyF, true, false, None)
+            .expect("KeyF exit down");
+        fb.keyboard(KeyCode::KeyF, false, false, None)
+            .expect("KeyF exit up");
         fb.draw(d, q, &target_tex, &audio_driver)
             .expect("render after dismount");
         assert!(
@@ -7908,7 +8076,8 @@ mod camera_control_tests {
                 };
 
                 // Exercise movement, sprint, melee, parry, bow, dodge, gather, craft, tonic controls.
-                view.keyboard(KeyCode::KeyW, true, false, None).expect("W down");
+                view.keyboard(KeyCode::KeyW, true, false, None)
+                    .expect("W down");
                 for _ in 0..4 {
                     view.simulate(1. / 60.).expect("step movement");
                 }
@@ -7964,7 +8133,8 @@ mod camera_control_tests {
                     .expect("H tonic down");
                 view.keyboard(KeyCode::KeyH, false, false, None)
                     .expect("H tonic up");
-                view.keyboard(KeyCode::KeyW, false, false, None).expect("W up");
+                view.keyboard(KeyCode::KeyW, false, false, None)
+                    .expect("W up");
 
                 for _ in 0..12 {
                     view.simulate(1. / 60.).expect("step combat & ecosystem");
@@ -8056,6 +8226,8 @@ mod camera_control_tests {
                 assert!(isolated_view.hyper_demo.is_none());
             })
             .expect("spawn hyper demo isolation test thread");
-        handle.join().expect("hyper_demo_stays_disabled thread panicked");
+        handle
+            .join()
+            .expect("hyper_demo_stays_disabled thread panicked");
     }
 }

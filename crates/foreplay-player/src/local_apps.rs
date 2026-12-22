@@ -85,8 +85,7 @@ fn apply_launch_args(
                 .map_err(|_| "Invalid overrides path")?,
         );
     }
-    if !args.iter().any(|a| a == "--mount")
-        && std::env::var_os("FOREPLAY_HYPER_ARCHIVE").is_none()
+    if !args.iter().any(|a| a == "--mount") && std::env::var_os("FOREPLAY_HYPER_ARCHIVE").is_none()
     {
         let archive = mounts
             .archive

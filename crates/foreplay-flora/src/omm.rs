@@ -167,7 +167,11 @@ impl SoftwareOmm4State {
     #[must_use]
     pub fn get_state(&self, micro_idx: u32) -> OmmMicroState {
         let idx = micro_idx.min(63);
-        let half = if idx < 32 { &self.state_lo } else { &self.state_hi };
+        let half = if idx < 32 {
+            &self.state_lo
+        } else {
+            &self.state_hi
+        };
         let local = idx & 31;
         let word = half[(local >> 4) as usize];
         let shift = (local & 15) * 2;
@@ -337,10 +341,7 @@ pub fn microtri_subsamples_with_inset(idx: u32, corner_inset: f32) -> [[f32; 3];
         )
     };
     let from_uv = |u: f32, v: f32| -> [f32; 3] { [(1.0 - u - v).max(0.0), u, v] };
-    let c = [
-        (v0[0] + v1[0] + v2[0]) / 3.0,
-        (v0[1] + v1[1] + v2[1]) / 3.0,
-    ];
+    let c = [(v0[0] + v1[0] + v2[0]) / 3.0, (v0[1] + v1[1] + v2[1]) / 3.0];
     let lerp = |a: [f32; 2], b: [f32; 2], t: f32| -> [f32; 2] {
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     };
@@ -482,11 +483,13 @@ pub fn leaf_sdf_cpu(shape: LeafShape, uv: [f32; 2], _aspect: f32) -> f32 {
             let r = (cx * cx + cy * cy).sqrt();
             let th = cx.atan2(cy);
             let lobe = (th * 2.5).cos().abs().powf(0.55);
-            let rr = 0.18 + 0.32 * lobe * wgsl_smoothstep(PI, 0.4, th.abs()) + 0.02 * (th * 30.0).sin();
+            let rr =
+                0.18 + 0.32 * lobe * wgsl_smoothstep(PI, 0.4, th.abs()) + 0.02 * (th * 30.0).sin();
             (r - rr) * 2.0
         }
         LeafShape::Birch => {
-            let w = (PI * v.powf(0.65)).sin().max(0.0).powf(0.9) * (1.0 + 0.07 * (v * 55.0).sin().abs());
+            let w = (PI * v.powf(0.65)).sin().max(0.0).powf(0.9)
+                * (1.0 + 0.07 * (v * 55.0).sin().abs());
             u - w
         }
         LeafShape::SpruceShoot => {
@@ -546,12 +549,7 @@ pub fn bake_leaf_shape_omm(shape: LeafShape, aspect: f32) -> LeafQuadOmmGpu {
 
 /// Bake a [`LeafQuadOmmGpu`] directly from an RGBA8 alpha leaf card texture.
 #[must_use]
-pub fn bake_alpha_card_omm(
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    cutoff: f32,
-) -> LeafQuadOmmGpu {
+pub fn bake_alpha_card_omm(rgba: &[u8], width: u32, height: u32, cutoff: f32) -> LeafQuadOmmGpu {
     if width == 0 || height == 0 || rgba.len() < (width as usize) * (height as usize) * 4 {
         return LeafQuadOmmGpu::default();
     }
@@ -723,7 +721,11 @@ mod tests {
             assert!(!seen[mapped as usize], "duplicate cell {mapped}");
             seen[mapped as usize] = true;
             for sub in microtri_subsamples(idx) {
-                assert_eq!(bary_to_microtri_index(sub), idx, "subsample escaped cell {idx}");
+                assert_eq!(
+                    bary_to_microtri_index(sub),
+                    idx,
+                    "subsample escaped cell {idx}"
+                );
             }
         }
         assert!(seen.iter().all(|&v| v));
@@ -731,7 +733,13 @@ mod tests {
 
     #[test]
     fn quad_uv_round_trip_and_species_bake_eliminate_over_85_percent_broadleaf() {
-        for &(u, v) in &[(-0.9, 0.05), (-0.2, 0.3), (0.0, 0.5), (0.7, 0.2), (0.8, 0.85)] {
+        for &(u, v) in &[
+            (-0.9, 0.05),
+            (-0.2, 0.3),
+            (0.0, 0.5),
+            (0.7, 0.2),
+            (0.8, 0.85),
+        ] {
             let (tri, bary) = quad_uv_to_tri_bary([u, v]);
             let uv2 = tri_bary_to_quad_uv(tri, bary);
             assert!((uv2[0] - u).abs() < 1e-5);
@@ -742,10 +750,17 @@ mod tests {
         assert_eq!(bakes.len(), species::ALL.len());
         for (sp, omm) in species::ALL.iter().zip(bakes.iter()) {
             let elim_quad = omm.alpha_elimination_ratio();
-            assert!(elim_quad > 0.05, "{} had unexpected low quad elimination: {elim_quad}", sp.name);
+            assert!(
+                elim_quad > 0.05,
+                "{} had unexpected low quad elimination: {elim_quad}",
+                sp.name
+            );
             let grid = LeafCardOmmGrid::bake_leaf_shape(sp.leaf, sp.leaf_aspect);
             let elim_grid = grid.alpha_elimination_ratio();
-            if matches!(sp.leaf, LeafShape::Oval | LeafShape::Birch | LeafShape::Hazel) {
+            if matches!(
+                sp.leaf,
+                LeafShape::Oval | LeafShape::Birch | LeafShape::Hazel
+            ) {
                 assert!(
                     elim_grid >= 0.85,
                     "{} expected >= 0.85 grid elimination, got {elim_grid}",
@@ -767,12 +782,28 @@ mod tests {
             // Verify 2-state OMM never rejects an opaque interior point
             let center_uv = [0.0, 0.5];
             if leaf_sdf_cpu(sp.leaf, center_uv, sp.leaf_aspect) < -0.05 {
-                assert!(!omm.alpha_skip_uv(center_uv), "{} skipped opaque center!", sp.name);
-                assert!(!grid.alpha_skip_uv(center_uv), "{} grid skipped opaque center!", sp.name);
+                assert!(
+                    !omm.alpha_skip_uv(center_uv),
+                    "{} skipped opaque center!",
+                    sp.name
+                );
+                assert!(
+                    !grid.alpha_skip_uv(center_uv),
+                    "{} grid skipped opaque center!",
+                    sp.name
+                );
             }
             // Outer corner (-0.98, 0.98) must always be skipped on leaf shapes
-            assert!(omm.alpha_skip_uv([-0.98, 0.98]), "{} did not skip empty corner", sp.name);
-            assert!(grid.alpha_skip_uv([-0.98, 0.98]), "{} grid did not skip empty corner", sp.name);
+            assert!(
+                omm.alpha_skip_uv([-0.98, 0.98]),
+                "{} did not skip empty corner",
+                sp.name
+            );
+            assert!(
+                grid.alpha_skip_uv([-0.98, 0.98]),
+                "{} grid did not skip empty corner",
+                sp.name
+            );
         }
     }
 

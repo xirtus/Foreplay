@@ -179,7 +179,13 @@ pub(crate) fn controls(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 (&mut bmx.berm_height_m, 0.0..=0.60, "Berm "),
             ] {
                 changed |= ui
-                    .add(egui::DragValue::new(field).range(range).speed(0.02).prefix(name).suffix(" m"))
+                    .add(
+                        egui::DragValue::new(field)
+                            .range(range)
+                            .speed(0.02)
+                            .prefix(name)
+                            .suffix(" m"),
+                    )
                     .changed();
             }
         });

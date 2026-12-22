@@ -185,9 +185,12 @@ impl SharedWorldWeather {
         let rate = self.transition_rate_hz.clamp(0.01, 20.0);
         let alpha = (1.0 - libm::expf(-rate * dt)).clamp(0.0, 1.0);
 
-        self.cloud_coverage = lerp_clamped(self.cloud_coverage, target.cloud_coverage, alpha, 0.0, 1.0);
-        self.rain_intensity = lerp_clamped(self.rain_intensity, target.rain_intensity, alpha, 0.0, 1.0);
-        self.snow_intensity = lerp_clamped(self.snow_intensity, target.snow_intensity, alpha, 0.0, 1.0);
+        self.cloud_coverage =
+            lerp_clamped(self.cloud_coverage, target.cloud_coverage, alpha, 0.0, 1.0);
+        self.rain_intensity =
+            lerp_clamped(self.rain_intensity, target.rain_intensity, alpha, 0.0, 1.0);
+        self.snow_intensity =
+            lerp_clamped(self.snow_intensity, target.snow_intensity, alpha, 0.0, 1.0);
 
         for i in 0..3 {
             self.wind_vector[i] = lerp(self.wind_vector[i], target.wind_vector[i], alpha);
@@ -406,7 +409,10 @@ impl ColliderSurfaceType {
     /// Modulates surface properties using the active [`SharedWorldWeather`]
     /// (e.g. wet pavement/rock loses traction, heavy snow deepens penetration).
     #[must_use]
-    pub fn properties_with_weather(self, weather: &SharedWorldWeather) -> SurfaceMaterialProperties {
+    pub fn properties_with_weather(
+        self,
+        weather: &SharedWorldWeather,
+    ) -> SurfaceMaterialProperties {
         let mut props = self.properties();
         let wetness = weather.puddle_wetness.clamp(0.0, 1.0);
 
@@ -421,7 +427,8 @@ impl ColliderSurfaceType {
                 let t = ((wetness - 0.35) / 0.65).clamp(0.0, 1.0);
                 props.static_friction = lerp(props.static_friction, wet.static_friction, t);
                 props.kinetic_friction = lerp(props.kinetic_friction, wet.kinetic_friction, t);
-                props.penetration_depth_m = lerp(props.penetration_depth_m, wet.penetration_depth_m, t);
+                props.penetration_depth_m =
+                    lerp(props.penetration_depth_m, wet.penetration_depth_m, t);
                 props.acoustic_tag = SurfaceAcousticTag::WetSand;
             }
             Self::Snow => {

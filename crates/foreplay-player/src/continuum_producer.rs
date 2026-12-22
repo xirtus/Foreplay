@@ -9,6 +9,14 @@
 //! per frame to set `UnifiedRenderFrameInput.particles = Some(...)` with `resident_state = true`.
 //! The cached unified renderer then seeds the GPU-resident state once and steps it in place.
 //!
+//! The producer source is now the data-only [`foreplay_ir::ContinuumRecipe`] (IR recipe schema
+//! `foreplay.ir.continuum-recipe/v1`), not the old proof-local `continuum.persistent-effect-recipe`
+//! document. The IR crate owns the authored data and validation; this player module owns the
+//! render-side conversion and deterministic seed generation. The legacy proof-local document is
+//! still accepted by the explicit [`ContinuumParticleProducer::from_legacy_authored_effect_json_str`]
+//! helper (hydrated through `ContinuumRecipe::from_authored_effect_slice`), but it is not a
+//! second producer schema.
+//!
 //! The producer is CPU-side and owns the authored recipe plus the **immutable initial state**.
 //! The live particle state (positions, velocities, ages, trails, counters) stays GPU-resident in
 //! the cached `AdvancedParticlesGpuRunner`; nothing on the CPU mutates or re-uploads it after
@@ -18,227 +26,197 @@
 use std::path::Path;
 
 use bevy_math::Vec3;
+use foreplay_ir::{
+    CONTINUUM_RECIPE_SCHEMA, ContinuumCapability, ContinuumEmitterConfigValues, ContinuumRecipe,
+};
+use foreplay_render::continuum_vfx::ContinuumEmitterConfig;
 use foreplay_render::gpu_particles_advanced::{
     AdvancedGpuParticle, AdvancedParticleSimInput, RibbonTrailMesh,
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// Schema id of the authored effect document (same document the Wave C proof consumed).
-pub const CONTINUUM_EFFECT_SCHEMA: &str = "continuum.persistent-effect-recipe/v1";
+/// Relative repository path of the compiled-in IR recipe document.
+pub const CONTINUUM_IR_RECIPE_PATH: &str =
+    "docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json";
 
-/// The authored effect document compiled into the player (the Wave C recipe, byte-identical).
-pub const AUTHORED_EFFECT_JSON: &str = include_str!(
-    "../../../docs/design/continuum-persistent-runtime-v1/authored_effect.json"
+/// The authored IR recipe document compiled into the player.
+///
+/// This is a validated `foreplay.ir.continuum-recipe/v1` document: a serialized
+/// [`ContinuumRecipe`] (equal to [`ContinuumRecipe::ember`]), not the Wave C proof-local JSON.
+pub const CONTINUUM_IR_RECIPE_JSON: &str = include_str!(
+    "../../../docs/design/continuum-ir-recipe-consumer-v1/continuum.ember_shell.resident.v1.json"
 );
 
-/// An authored Continuum particle effect (data only; no GPU handles).
+/// Validate a [`ContinuumRecipe`] and the capabilities required by this resident GPU producer.
 ///
-/// This mirrors the document consumed by the Wave C `continuum_persistent_runtime_proof`
-/// binary. It is still a proof-local recipe document, **not** a `foreplay-ir` `ContinuumRecipe`
-/// (IR authoring is a separate lane).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContinuumEffectRecipe {
-    pub schema: String,
-    pub id: String,
-    pub seed: u32,
-    pub units: EffectUnits,
-    pub particle_count: u32,
-    pub dt_seconds: f32,
-    pub gravity_mps2: [f32; 3],
-    pub damping_per_second: f32,
-    pub trail_capacity: u32,
-    pub ribbon: EffectRibbon,
-    pub emitter: EffectEmitter,
-    pub budget: EffectBudget,
+/// [`ContinuumRecipe::validate`] is the schema/range authority. This adds the runtime contract:
+/// the `gpu_particles_advanced` resident path needs `compute_shader`,
+/// `storage_buffer_read_write` and `resident_particles_v1`; an effect with `emit_trail` also
+/// needs `trail_ribbon_meshes_v1` (already implied by the IR validation). The producer has no
+/// CPU-reference or omit path, so a recipe that does not declare these capabilities is rejected
+/// at load instead of being silently approximated.
+pub fn validate_recipe_for_producer(recipe: &ContinuumRecipe) -> Result<(), String> {
+    recipe
+        .validate()
+        .map_err(|error| format!("IR recipe `{}`: {error}", recipe.asset_id))?;
+    for capability in [
+        ContinuumCapability::ComputeShader,
+        ContinuumCapability::StorageBufferReadWrite,
+        ContinuumCapability::ResidentParticlesV1,
+    ] {
+        if !recipe.capabilities.contains(&capability) {
+            return Err(format!(
+                "IR recipe `{}` declares no `{}` capability required by the resident GPU producer",
+                recipe.asset_id,
+                capability.key()
+            ));
+        }
+    }
+    Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EffectUnits {
-    pub length: String,
-    pub time: String,
+/// Convert the IR force/collision block into the renderer's `ContinuumEmitterConfig`.
+///
+/// This is a field-for-field, lossless mapping of all 13 [`foreplay_ir::ContinuumForces`] fields
+/// through [`ContinuumEmitterConfigValues`]. The render crate cannot depend on the player bridge,
+/// so the data conversion lives here in the player (the direction `player -> render` is allowed).
+#[must_use]
+pub fn continuum_recipe_emitter_config(recipe: &ContinuumRecipe) -> ContinuumEmitterConfig {
+    let values = ContinuumEmitterConfigValues::from(&recipe.dynamics);
+    ContinuumEmitterConfig {
+        gravity: values.gravity,
+        drag: values.drag,
+        curl_amplitude: values.curl_amplitude,
+        curl_frequency: values.curl_frequency,
+        floor_y: values.floor_y,
+        bounce_restitution: values.bounce_restitution,
+        bounce_friction: values.bounce_friction,
+        water_surface_y: values.water_surface_y,
+        water_flow_xz: values.water_flow_xz,
+        water_splash_boost: values.water_splash_boost,
+        sdf_sphere_center: values.sdf_sphere_center,
+        sdf_sphere_radius: values.sdf_sphere_radius,
+        vertices_per_particle: values.vertices_per_particle,
+    }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EffectRibbon {
-    pub sections: u32,
-    pub size_m: f32,
+/// Convert a [`ContinuumRecipe`] into the immutable resident particle seed input.
+///
+/// The splitmix64 draw order is the effect identity and matches the Wave D producer
+/// (`ContinuumRecipe::ember` produces the same seed sha256 `b6095cf…`). Only `gravity` and
+/// `damping` are carried by [`AdvancedParticleSimInput`]; the full force/collision block is
+/// available through [`continuum_recipe_emitter_config`]. The recipe is validated (including the
+/// producer's capability requirements) before any particles are built.
+pub fn continuum_recipe_seed_input(
+    recipe: &ContinuumRecipe,
+) -> Result<AdvancedParticleSimInput, String> {
+    validate_recipe_for_producer(recipe)?;
+    Ok(build_seed_input(recipe))
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EffectEmitter {
-    pub shape: String,
-    pub center_m: [f32; 3],
-    pub shell_radius_m: f32,
-    pub shell_jitter: f32,
-    pub radial_speed_mps: [f32; 2],
-    pub tangential_speed_mps: [f32; 2],
-    pub lifetime_s: [f32; 2],
-    pub radius_m: [f32; 2],
-    pub color_linear: [f32; 3],
-    pub color_jitter: f32,
-    pub emit_trail: bool,
+/// Player-side conversion methods for the data-only IR recipe.
+///
+/// Implemented in `foreplay-player` because `foreplay-ir` must not depend on `foreplay-render`.
+pub trait ContinuumRecipePlayerBridge {
+    /// Convert the IR force block into the renderer's emitter config.
+    fn to_emitter_config(&self) -> ContinuumEmitterConfig;
+    /// Convert the IR emitter/ribbon/dt fields into the resident particle seed input.
+    fn to_particle_seed_input(&self) -> Result<AdvancedParticleSimInput, String>;
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EffectBudget {
-    pub particle_cap: u32,
-    pub trail_capacity: u32,
-    pub tier: String,
-}
-
-impl ContinuumEffectRecipe {
-    /// Parse a recipe document and validate it (strict serde: unknown fields are rejected).
-    pub fn from_json_str(text: &str) -> Result<Self, String> {
-        let recipe: Self = serde_json::from_str(text).map_err(|e| format!("recipe JSON: {e}"))?;
-        recipe.validate()?;
-        Ok(recipe)
+impl ContinuumRecipePlayerBridge for ContinuumRecipe {
+    fn to_emitter_config(&self) -> ContinuumEmitterConfig {
+        continuum_recipe_emitter_config(self)
     }
 
-    /// Read and validate a recipe document from disk.
-    pub fn from_path(path: &Path) -> Result<Self, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        Self::from_json_str(&text)
+    fn to_particle_seed_input(&self) -> Result<AdvancedParticleSimInput, String> {
+        continuum_recipe_seed_input(self)
+    }
+}
+
+/// Build the authored initial state from a validated IR recipe.
+///
+/// The ordering of RNG draws is part of the effect identity; do not reorder without bumping
+/// the recipe schema. The returned input is camera-agnostic (`camera_pos` is refreshed per
+/// frame by [`ContinuumParticleProducer::frame_input`]).
+fn build_seed_input(recipe: &ContinuumRecipe) -> AdvancedParticleSimInput {
+    let emitter = &recipe.emitter;
+    let center = Vec3::from_array(emitter.center_m);
+    let mut state = recipe.seed as u64;
+    let n = recipe.particle_count as usize;
+    let mut particles = Vec::with_capacity(n);
+
+    for _ in 0..n {
+        // Uniform direction on the unit sphere.
+        let z = 2.0 * splitmix_unit(&mut state) - 1.0;
+        let phi = std::f32::consts::TAU * splitmix_unit(&mut state);
+        let rxy = (1.0 - z * z).max(0.0).sqrt();
+        let dir = Vec3::new(rxy * phi.cos(), z, rxy * phi.sin());
+
+        let shell = emitter.shell_radius_m
+            * (1.0 - emitter.shell_jitter + 2.0 * emitter.shell_jitter * splitmix_unit(&mut state));
+        let pos = center + dir * shell;
+
+        // Two tangents to the shell direction give a swirl component.
+        let axis = if dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+        let t1 = dir.cross(axis).normalize_or_zero();
+        let t2 = dir.cross(t1);
+        let ang = std::f32::consts::TAU * splitmix_unit(&mut state);
+        let tangent = t1 * ang.cos() + t2 * ang.sin();
+
+        let radial = lerp(
+            emitter.radial_speed_mps[0],
+            emitter.radial_speed_mps[1],
+            splitmix_unit(&mut state),
+        );
+        let swirl = lerp(
+            emitter.tangential_speed_mps[0],
+            emitter.tangential_speed_mps[1],
+            splitmix_unit(&mut state),
+        );
+        let vel = dir * radial + tangent * swirl;
+
+        let lifetime = lerp(
+            emitter.lifetime_s[0],
+            emitter.lifetime_s[1],
+            splitmix_unit(&mut state),
+        );
+        let radius = lerp(
+            emitter.radius_m[0],
+            emitter.radius_m[1],
+            splitmix_unit(&mut state),
+        );
+        let brightness =
+            1.0 - emitter.color_jitter + 2.0 * emitter.color_jitter * splitmix_unit(&mut state);
+        let color = [
+            emitter.color_linear[0] * brightness,
+            emitter.color_linear[1] * brightness,
+            emitter.color_linear[2] * brightness,
+        ];
+        let particle_seed = (splitmix64(&mut state) & 0xffff_ffff) as u32;
+
+        particles.push(AdvancedGpuParticle::new(
+            pos,
+            vel,
+            lifetime,
+            color,
+            radius,
+            particle_seed,
+            emitter.emit_trail,
+        ));
     }
 
-    /// Validate the authored fields this producer depends on.
-    pub fn validate(&self) -> Result<(), String> {
-        if self.schema != CONTINUUM_EFFECT_SCHEMA {
-            return Err(format!(
-                "recipe schema {:?} != {CONTINUUM_EFFECT_SCHEMA:?}",
-                self.schema
-            ));
-        }
-        if self.units.length != "m" || self.units.time != "s" {
-            return Err(format!(
-                "recipe units must be {{length: m, time: s}}, got {:?}/{:?}",
-                self.units.length, self.units.time
-            ));
-        }
-        if self.emitter.shape != "sphere_shell" {
-            return Err(format!(
-                "unsupported emitter shape {:?} in this producer",
-                self.emitter.shape
-            ));
-        }
-        if self.particle_count == 0 || self.particle_count > 1_000_000 {
-            return Err(format!("particle_count {} out of range", self.particle_count));
-        }
-        if self.budget.particle_cap != self.particle_count {
-            return Err(format!(
-                "budget.particle_cap {} != particle_count {}",
-                self.budget.particle_cap, self.particle_count
-            ));
-        }
-        if self.budget.trail_capacity != self.trail_capacity {
-            return Err(format!(
-                "budget.trail_capacity {} != trail_capacity {}",
-                self.budget.trail_capacity, self.trail_capacity
-            ));
-        }
-        if !(2..=32).contains(&self.trail_capacity) {
-            return Err("trail_capacity must be in [2, 32]".into());
-        }
-        if self.ribbon.sections == 0 || self.ribbon.sections >= self.trail_capacity {
-            return Err("ribbon.sections must be in [1, trail_capacity)".into());
-        }
-        if self.dt_seconds <= 0.0 || self.dt_seconds > 0.25 {
-            return Err("dt_seconds out of range".into());
-        }
-        Ok(())
-    }
-
-    /// Build the authored initial state exactly like the Wave C proof's `seed_input`.
-    ///
-    /// The ordering of RNG draws is part of the effect identity; do not reorder without bumping
-    /// the recipe schema. The returned input is camera-agnostic (`camera_pos` is refreshed per
-    /// frame by [`ContinuumParticleProducer::frame_input`]).
-    #[must_use]
-    pub fn seed_input(&self) -> AdvancedParticleSimInput {
-        let center = Vec3::from_array(self.emitter.center_m);
-        let mut state = self.seed as u64;
-        let n = self.particle_count as usize;
-        let mut particles = Vec::with_capacity(n);
-
-        for _ in 0..n {
-            // Uniform direction on the unit sphere.
-            let z = 2.0 * splitmix_unit(&mut state) - 1.0;
-            let phi = std::f32::consts::TAU * splitmix_unit(&mut state);
-            let rxy = (1.0 - z * z).max(0.0).sqrt();
-            let dir = Vec3::new(rxy * phi.cos(), z, rxy * phi.sin());
-
-            let shell = self.emitter.shell_radius_m
-                * (1.0 - self.emitter.shell_jitter
-                    + 2.0 * self.emitter.shell_jitter * splitmix_unit(&mut state));
-            let pos = center + dir * shell;
-
-            // Two tangents to the shell direction give a swirl component.
-            let axis = if dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
-            let t1 = dir.cross(axis).normalize_or_zero();
-            let t2 = dir.cross(t1);
-            let ang = std::f32::consts::TAU * splitmix_unit(&mut state);
-            let tangent = t1 * ang.cos() + t2 * ang.sin();
-
-            let radial = lerp(
-                self.emitter.radial_speed_mps[0],
-                self.emitter.radial_speed_mps[1],
-                splitmix_unit(&mut state),
-            );
-            let swirl = lerp(
-                self.emitter.tangential_speed_mps[0],
-                self.emitter.tangential_speed_mps[1],
-                splitmix_unit(&mut state),
-            );
-            let vel = dir * radial + tangent * swirl;
-
-            let lifetime = lerp(
-                self.emitter.lifetime_s[0],
-                self.emitter.lifetime_s[1],
-                splitmix_unit(&mut state),
-            );
-            let radius = lerp(
-                self.emitter.radius_m[0],
-                self.emitter.radius_m[1],
-                splitmix_unit(&mut state),
-            );
-            let brightness = 1.0 - self.emitter.color_jitter
-                + 2.0 * self.emitter.color_jitter * splitmix_unit(&mut state);
-            let color = [
-                self.emitter.color_linear[0] * brightness,
-                self.emitter.color_linear[1] * brightness,
-                self.emitter.color_linear[2] * brightness,
-            ];
-            let particle_seed = (splitmix64(&mut state) & 0xffff_ffff) as u32;
-
-            particles.push(AdvancedGpuParticle::new(
-                pos,
-                vel,
-                lifetime,
-                color,
-                radius,
-                particle_seed,
-                self.emitter.emit_trail,
-            ));
-        }
-
-        let mut sim = AdvancedParticleSimInput::new(particles, self.trail_capacity);
-        sim.dt = self.dt_seconds;
-        sim.gravity = Vec3::from_array(self.gravity_mps2);
-        sim.damping = self.damping_per_second;
-        sim.ribbon_mesh = RibbonTrailMesh {
-            size: self.ribbon.size_m,
-            sections: self.ribbon.sections,
-            taper_tail: true,
-        };
-        sim.resident_state = true;
-        sim
-    }
+    let mut sim = AdvancedParticleSimInput::new(particles, recipe.trail_capacity);
+    sim.dt = recipe.dt_seconds;
+    sim.gravity = Vec3::from_array(recipe.dynamics.gravity_mps2);
+    sim.damping = recipe.dynamics.drag_per_second;
+    sim.ribbon_mesh = RibbonTrailMesh {
+        size: recipe.ribbon.size_m,
+        sections: recipe.ribbon.sections,
+        taper_tail: true,
+    };
+    sim.resident_state = true;
+    sim
 }
 
 /// Cumulative counters for the persistent producer (CPU-side; not the GPU-residency metrics).
@@ -270,31 +248,67 @@ pub struct ContinuumParticleProducer {
 }
 
 impl ContinuumParticleProducer {
-    /// Build the producer from a recipe JSON document (validated, strict serde).
+    /// Parse and validate a `foreplay.ir.continuum-recipe/v1` JSON document.
+    ///
+    /// The stored recipe digest is the SHA-256 of the document bytes passed here. Validation
+    /// (`ContinuumRecipe::validate` plus the producer capability contract) runs before any seed
+    /// state is built.
     pub fn from_json_str(text: &str) -> Result<Self, String> {
-        let recipe = ContinuumEffectRecipe::from_json_str(text)?;
-        Self::from_recipe(recipe, sha256_hex(text.as_bytes()))
+        let recipe =
+            ContinuumRecipe::from_json(text).map_err(|error| format!("IR recipe JSON: {error}"))?;
+        Self::from_recipe_with_digest(recipe, sha256_hex(text.as_bytes()))
     }
 
-    /// Build the producer from a recipe file on disk.
+    /// Build the producer from an IR recipe file on disk.
     pub fn from_path(path: &Path) -> Result<Self, String> {
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let text = std::str::from_utf8(&bytes)
             .map_err(|e| format!("recipe {} is not UTF-8: {e}", path.display()))?;
-        let recipe = ContinuumEffectRecipe::from_json_str(text)?;
-        Self::from_recipe(recipe, sha256_hex(&bytes))
+        let recipe =
+            ContinuumRecipe::from_json(text).map_err(|error| format!("IR recipe JSON: {error}"))?;
+        Self::from_recipe_with_digest(recipe, sha256_hex(&bytes))
     }
 
-    /// Build the producer from the recipe document compiled into the player.
-    pub fn from_authored_effect() -> Result<Self, String> {
-        Self::from_json_str(AUTHORED_EFFECT_JSON)
+    /// Build the producer from the IR recipe document compiled into the player.
+    pub fn from_embedded_recipe() -> Result<Self, String> {
+        Self::from_json_str(CONTINUUM_IR_RECIPE_JSON)
     }
 
-    /// Build the producer from a parsed recipe (keeps the recipe document digest caller-supplied).
-    pub fn from_recipe(recipe: ContinuumEffectRecipe, recipe_sha256: String) -> Result<Self, String> {
-        recipe.validate()?;
-        let seed = recipe.seed_input();
+    /// Backward-compatible loader for the pre-IR proof-local authored effect document
+    /// (`continuum.persistent-effect-recipe/v1`).
+    ///
+    /// The document is hydrated into a [`ContinuumRecipe`] through
+    /// [`ContinuumRecipe::from_authored_effect_slice`] and then goes through the same validated
+    /// IR path as every other producer. This is a compatibility import, not a second producer
+    /// schema; the stored recipe digest is the SHA-256 of the legacy input bytes.
+    pub fn from_legacy_authored_effect_json_str(text: &str) -> Result<Self, String> {
+        let recipe = ContinuumRecipe::from_authored_effect_slice(text)
+            .map_err(|error| format!("legacy authored effect JSON: {error}"))?;
+        Self::from_recipe_with_digest(recipe, sha256_hex(text.as_bytes()))
+    }
+
+    /// Build the producer from a parsed IR recipe.
+    ///
+    /// The stored recipe digest is the SHA-256 of the recipe's canonical [`ContinuumRecipe::to_json`]
+    /// document. Use [`Self::from_json_str`] when the digest must be of a specific source file.
+    pub fn from_recipe(recipe: ContinuumRecipe) -> Result<Self, String> {
+        validate_recipe_for_producer(&recipe)?;
+        let json = recipe
+            .to_json()
+            .map_err(|error| format!("IR recipe `{}`: {error}", recipe.asset_id))?;
+        Self::from_recipe_with_digest(recipe, sha256_hex(json.as_bytes()))
+    }
+
+    /// Build the producer from a parsed IR recipe and a caller-supplied recipe document digest.
+    ///
+    /// The recipe is validated here even if the caller already parsed it, so the seed cannot be
+    /// built from an unvalidated recipe.
+    pub fn from_recipe_with_digest(
+        recipe: ContinuumRecipe,
+        recipe_sha256: String,
+    ) -> Result<Self, String> {
+        validate_recipe_for_producer(&recipe)?;
+        let seed = build_seed_input(&recipe);
         let seed_sha256 = sha256_hex(bytemuck::cast_slice::<AdvancedGpuParticle, u8>(
             &seed.particles,
         ));
@@ -308,19 +322,19 @@ impl ContinuumParticleProducer {
         })
     }
 
-    /// The authored recipe this producer owns.
+    /// The authored IR recipe this producer owns.
     #[must_use]
-    pub const fn recipe(&self) -> &ContinuumEffectRecipe {
+    pub const fn recipe(&self) -> &ContinuumRecipe {
         &self.recipe
     }
 
-    /// Authored effect id.
+    /// Authored effect id (`ContinuumRecipe::asset_id`).
     #[must_use]
     pub fn recipe_id(&self) -> &str {
-        &self.recipe.id
+        self.recipe.asset_id.as_str()
     }
 
-    /// SHA-256 of the recipe document bytes (the document the producer was built from).
+    /// SHA-256 of the IR recipe document the producer was built from.
     #[must_use]
     pub fn recipe_sha256(&self) -> &str {
         &self.recipe_sha256
@@ -427,15 +441,35 @@ fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// The Wave D proof-local ember document, kept only for the compatibility-import test.
+    const LEGACY_AUTHORED_EFFECT_JSON: &str =
+        include_str!("../../../docs/design/continuum-persistent-runtime-v1/authored_effect.json");
+    /// Seed identity from the Wave D proof (must not change when the recipe source changes).
+    const EMBER_SEED_SHA256: &str =
+        "b6095cfaa277465f14e7df425f1b463f1828869921df06fbd478b16166e1552a";
+
     #[test]
-    fn authored_recipe_builds_a_deterministic_resident_seed() {
-        let a = ContinuumParticleProducer::from_authored_effect().expect("authored recipe parses");
-        let b = ContinuumParticleProducer::from_authored_effect().expect("authored recipe parses");
+    fn embedded_ir_recipe_builds_the_same_deterministic_resident_seed() {
+        let a = ContinuumParticleProducer::from_embedded_recipe()
+            .expect("embedded IR recipe parses and validates");
+        let b = ContinuumParticleProducer::from_embedded_recipe()
+            .expect("embedded IR recipe parses and validates");
+        assert_eq!(a.recipe().format_version, 1);
+        assert_eq!(a.recipe(), &ContinuumRecipe::ember());
         assert_eq!(a.recipe_id(), "continuum.ember_shell.resident.v1");
+        assert_eq!(
+            a.recipe().source_revision,
+            "continuum-persistent-runtime-v1/authored_effect.json"
+        );
         assert_eq!(a.particle_count(), 160);
         assert_eq!(a.trail_capacity(), 8);
+        assert_eq!(
+            a.recipe_sha256(),
+            sha256_hex(CONTINUUM_IR_RECIPE_JSON.as_bytes())
+        );
         assert_eq!(a.recipe_sha256().len(), 64);
         assert_eq!(a.seed_sha256(), b.seed_sha256());
+        assert_eq!(a.seed_sha256(), EMBER_SEED_SHA256);
         assert!(a.seed_input().resident_state);
         assert_eq!(a.seed_input().particles.len(), 160);
         assert_eq!(a.seed_input().trail_ring.len(), 160 * 8);
@@ -445,7 +479,7 @@ mod tests {
 
     #[test]
     fn producer_emits_only_when_enabled_and_refreshes_per_frame_uniforms() {
-        let mut p = ContinuumParticleProducer::from_authored_effect().unwrap();
+        let mut p = ContinuumParticleProducer::from_embedded_recipe().unwrap();
         assert!(p.frame_input(Vec3::ZERO, 0).is_none());
         assert_eq!(p.stats().frames_emitted, 0);
 
@@ -473,12 +507,135 @@ mod tests {
     }
 
     #[test]
-    fn recipe_validation_rejects_unknown_schema_and_bad_budget() {
-        assert!(ContinuumEffectRecipe::from_json_str("{}").is_err());
-        let bad_schema = AUTHORED_EFFECT_JSON.replace(
-            CONTINUUM_EFFECT_SCHEMA,
-            "continuum.persistent-effect-recipe/v0",
+    fn ir_recipe_is_validated_at_load() {
+        assert!(ContinuumParticleProducer::from_json_str("{}").is_err());
+
+        let valid: serde_json::Value = serde_json::from_str(CONTINUUM_IR_RECIPE_JSON).unwrap();
+
+        // Unknown fields are rejected by the IR schema (`deny_unknown_fields`).
+        let mut unknown = valid.clone();
+        unknown["proof_local_schema"] = serde_json::json!("continuum.persistent-effect-recipe/v1");
+        assert!(ContinuumParticleProducer::from_json_str(&unknown.to_string()).is_err());
+
+        // Out-of-range authored data is rejected before a seed is built.
+        let mut bad_dt = valid.clone();
+        bad_dt["dt_seconds"] = serde_json::json!(1.0);
+        let error = ContinuumParticleProducer::from_json_str(&bad_dt.to_string()).unwrap_err();
+        assert!(error.contains("dt_seconds"), "{error}");
+
+        // Schema-valid recipe missing a capability the resident GPU producer needs.
+        let mut missing_capability = valid.clone();
+        missing_capability["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|value| value != "resident_particles_v1");
+        let recipe = ContinuumRecipe::from_json(&missing_capability.to_string()).unwrap();
+        recipe.validate().unwrap();
+        let error = validate_recipe_for_producer(&recipe).unwrap_err();
+        assert!(error.contains("resident_particles_v1"), "{error}");
+        assert!(ContinuumParticleProducer::from_json_str(&missing_capability.to_string()).is_err());
+    }
+
+    #[test]
+    fn all_five_canonical_ir_recipes_convert_to_resident_seeds() {
+        let recipes = ContinuumRecipe::canonical_effects();
+        assert_eq!(recipes.len(), 5);
+        let mut ids = std::collections::BTreeSet::new();
+        let mut seed_hashes = std::collections::BTreeSet::new();
+
+        for recipe in &recipes {
+            let json = recipe.to_json().unwrap();
+            assert_eq!(ContinuumRecipe::from_json(&json).unwrap(), *recipe);
+
+            let from_struct = ContinuumParticleProducer::from_recipe(recipe.clone())
+                .expect("canonical recipe builds a producer");
+            let from_json = ContinuumParticleProducer::from_json_str(&json)
+                .expect("canonical recipe JSON builds a producer");
+
+            assert_eq!(from_struct.recipe(), recipe);
+            assert_eq!(from_struct.recipe_sha256(), from_json.recipe_sha256());
+            assert_eq!(from_struct.recipe_sha256(), sha256_hex(json.as_bytes()));
+            assert_eq!(from_struct.seed_sha256(), from_json.seed_sha256());
+            assert_eq!(from_struct.particle_count(), recipe.particle_count as usize);
+            assert_eq!(from_struct.trail_capacity(), recipe.trail_capacity);
+            assert_eq!(
+                from_struct.seed_input().particles.len(),
+                recipe.particle_count as usize
+            );
+            assert_eq!(
+                from_struct.seed_input().trail_ring.len(),
+                recipe.particle_count as usize * recipe.trail_capacity as usize
+            );
+            assert!(from_struct.seed_input().resident_state);
+            assert!(!from_struct.enabled());
+
+            // Particle-input conversion fields come from the IR recipe.
+            let sim = from_struct.seed_input();
+            assert_eq!(sim.dt, recipe.dt_seconds);
+            assert_eq!(sim.gravity, Vec3::from_array(recipe.dynamics.gravity_mps2));
+            assert_eq!(sim.damping, recipe.dynamics.drag_per_second);
+            assert_eq!(sim.ribbon_mesh.size, recipe.ribbon.size_m);
+            assert_eq!(sim.ribbon_mesh.sections, recipe.ribbon.sections);
+            assert!(sim.ribbon_mesh.taper_tail);
+            assert!(sim.attractors.is_empty());
+            assert!(sim.colliders.is_empty());
+            assert!(sim.sub_emitter.is_none());
+
+            // Force conversion carries all 13 `ContinuumForces` fields.
+            let config = continuum_recipe_emitter_config(recipe);
+            assert_eq!(config, recipe.to_emitter_config());
+            assert_eq!(config.gravity, recipe.dynamics.gravity_mps2);
+            assert_eq!(config.drag, recipe.dynamics.drag_per_second);
+            assert_eq!(config.curl_amplitude, recipe.dynamics.curl_amplitude_mps2);
+            assert_eq!(
+                config.curl_frequency,
+                recipe.dynamics.curl_frequency_rad_per_m
+            );
+            assert_eq!(config.floor_y, recipe.dynamics.floor_y_m);
+            assert_eq!(
+                config.bounce_restitution,
+                recipe.dynamics.bounce_restitution
+            );
+            assert_eq!(config.bounce_friction, recipe.dynamics.bounce_friction);
+            assert_eq!(config.water_surface_y, recipe.dynamics.water_surface_y_m);
+            assert_eq!(config.water_flow_xz, recipe.dynamics.water_flow_xz_mps);
+            assert_eq!(
+                config.water_splash_boost,
+                recipe.dynamics.water_splash_boost_mps
+            );
+            assert_eq!(
+                config.sdf_sphere_center,
+                recipe.dynamics.sdf_sphere_center_m
+            );
+            assert_eq!(
+                config.sdf_sphere_radius,
+                recipe.dynamics.sdf_sphere_radius_m
+            );
+            assert_eq!(
+                config.vertices_per_particle,
+                recipe.dynamics.vertices_per_particle
+            );
+
+            ids.insert(recipe.asset_id.clone());
+            seed_hashes.insert(from_struct.seed_sha256().to_string());
+        }
+        assert_eq!(ids.len(), 5);
+        assert_eq!(seed_hashes.len(), 5);
+    }
+
+    #[test]
+    fn legacy_authored_effect_imports_through_the_ir_recipe() {
+        let producer = ContinuumParticleProducer::from_legacy_authored_effect_json_str(
+            LEGACY_AUTHORED_EFFECT_JSON,
+        )
+        .expect("legacy authored effect still imports");
+        assert_eq!(producer.recipe(), &ContinuumRecipe::ember());
+        assert_eq!(
+            producer.recipe_sha256(),
+            sha256_hex(LEGACY_AUTHORED_EFFECT_JSON.as_bytes())
         );
-        assert!(ContinuumEffectRecipe::from_json_str(&bad_schema).is_err());
+        assert_eq!(producer.seed_sha256(), EMBER_SEED_SHA256);
+        assert_eq!(producer.particle_count(), 160);
+        assert_eq!(producer.trail_capacity(), 8);
     }
 }

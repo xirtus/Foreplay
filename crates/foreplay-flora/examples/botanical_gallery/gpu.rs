@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use bevy_math::{proj, Mat4, Vec3};
-use foreplay_flora::{plant_lod::PlantSurfaceVertex, RelightableFloraSplat48};
+use bevy_math::{Mat4, Vec3, proj};
+use foreplay_flora::{RelightableFloraSplat48, plant_lod::PlantSurfaceVertex};
 use image::RgbaImage;
 use std::error::Error;
 use wgpu::util::DeviceExt;

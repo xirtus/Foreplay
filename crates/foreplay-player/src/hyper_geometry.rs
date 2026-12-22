@@ -6,8 +6,8 @@
 //! only bounded arrays, numeric material IDs and raw RGBA thumbnails.
 #[path = "hyper_geometry/basic.rs"]
 mod basic;
-pub(crate) mod field;
 mod cells;
+pub(crate) mod field;
 type InstanceRow = ([f32; 28], Bounds, usize);
 mod detail;
 pub(crate) mod outliner;
@@ -386,7 +386,7 @@ impl HyperGeometry {
         for ((id, overrides), models) in ordered {
             if previous != Some(id) {
                 let path = meshes.join(format!("{id}.fpm"));
-                let data = if let Some(raw) = basic::shape(id).or_else(||field::shape(id)) {
+                let data = if let Some(raw) = basic::shape(id).or_else(|| field::shape(id)) {
                     raw
                 } else if path.try_exists().map_err(|e| e.to_string())? {
                     bytes(&path, 512 << 20)?

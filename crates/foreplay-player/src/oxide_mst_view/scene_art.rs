@@ -3,8 +3,8 @@
 
 use super::{
     DecodedMap, ISLAND_POIS, MeshSectionRange, MstInstanceJson, MstMapId, MstMapJson,
-    MstMaterialDefJson, OxideArchive, ParsedFpmMesh, groundcover, rock, shoreline, threadline_art, timber,
-    woodland,
+    MstMaterialDefJson, OxideArchive, ParsedFpmMesh, groundcover, rock, shoreline, threadline_art,
+    timber, woodland,
 };
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
 use std::sync::Arc;
@@ -197,7 +197,9 @@ pub(super) fn prepare(archive: &mut OxideArchive, map: &mut MstMapJson) {
         .insert(shoreline::BANK.into(), shoreline::bank_material());
     archive.generated_textures.extend(shoreline::textures());
     let stone = threadline_art::stone_maps(&mut archive.generated_textures);
-    archive.materials.insert(threadline_art::STONE.into(), stone.clone());
+    archive
+        .materials
+        .insert(threadline_art::STONE.into(), stone.clone());
     archive.materials.insert(threadline_art::BANK.into(), stone);
     archive.materials.insert(
         WEATHERED_TUNNEL_STONE.into(),

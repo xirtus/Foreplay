@@ -442,11 +442,12 @@ fn evaluate(
             }
             let isochoric_e = jacobian_e.powf(-2.0 / 3.0);
             let branch_weight = 1.0 - equilibrium;
-            energy += branch_weight * element.rest_volume
+            energy += branch_weight
+                * element.rest_volume
                 * (0.5 * shear * (isochoric_e * invariant_e - 3.0));
             if let Some(gradient) = gradient.as_deref_mut() {
-                let stress_e = (f_e - cofactor_e * (invariant_e / (3.0 * jacobian_e)))
-                    * (shear * isochoric_e);
+                let stress_e =
+                    (f_e - cofactor_e * (invariant_e / (3.0 * jacobian_e))) * (shear * isochoric_e);
                 let columns = (stress_e
                     * element.viscous_inverse.transpose()
                     * element.inverse_rest.transpose())
@@ -580,14 +581,19 @@ mod tests {
 
         let rest_gradient = gradient_of(&cage, &rest);
         let momentum: DVec3 = rest_gradient.iter().copied().sum();
-        assert!(momentum.length() < 1e-9, "pressure gradient momentum {momentum:?}");
+        assert!(
+            momentum.length() < 1e-9,
+            "pressure gradient momentum {momentum:?}"
+        );
         assert!(
             rest_gradient.iter().all(|g| g.length() < 1e-9),
             "pressure is zero at rest"
         );
 
         let scaled = |linear: f32| -> Vec<Vec3> {
-            rest.iter().map(|&p| center + (p - center) * linear).collect()
+            rest.iter()
+                .map(|&p| center + (p - center) * linear)
+                .collect()
         };
         for (ratio, expected_sign) in [(0.8_f32, 1.0), (1.2_f32, -1.0)] {
             let positions = scaled(ratio.cbrt());
@@ -671,6 +677,9 @@ mod tests {
 
         cage.reset_history();
         let reset = reaction(&cage);
-        assert!((reset - initial).abs() < 1e-6, "reset restores the instantaneous state");
+        assert!(
+            (reset - initial).abs() < 1e-6,
+            "reset restores the instantaneous state"
+        );
     }
 }

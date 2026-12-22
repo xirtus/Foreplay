@@ -244,7 +244,12 @@ impl Land {
         }
     }
 
-    fn fallback_ifft_array_view(d: &Device, q: &Queue, label: &str, rgba_f16: [u16; 4]) -> TextureView {
+    fn fallback_ifft_array_view(
+        d: &Device,
+        q: &Queue,
+        label: &str,
+        rgba_f16: [u16; 4],
+    ) -> TextureView {
         let size = Extent3d {
             width: 1,
             height: 1,
@@ -1469,9 +1474,11 @@ impl Land {
             && self.coastal_wave_forcing.is_none();
 
         if step_ifft.is_some() || (has_flux && !flux_idle) {
-            let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("hyper_land water simulation encoder"),
-            });
+            let mut encoder = self
+                .device
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("hyper_land water simulation encoder"),
+                });
             if let (Some(dt), Some(ifft)) = (step_ifft, &self.ifft_ocean) {
                 ifft.encode_step(&mut encoder, q, t, dt);
             }
@@ -1750,10 +1757,7 @@ impl Land {
         let mut splash_cell: Option<(f32, f32)> = None;
         for i in 0..self.pools as usize {
             let local = self.pool_inverses[i].transform_point3(hero);
-            if local.x.abs() <= 1.05
-                && local.z.abs() <= 1.05
-                && local.y >= -2.4
-                && local.y <= 0.85
+            if local.x.abs() <= 1.05 && local.z.abs() <= 1.05 && local.y >= -2.4 && local.y <= 0.85
             {
                 let u = (local.x * 0.5 + 0.5).clamp(0.03, 0.97);
                 let v = (local.z * 0.5 + 0.5).clamp(0.03, 0.97);
@@ -1842,9 +1846,10 @@ impl Land {
                     // Each `encode_impulses` writes `impulse_batch_buf`; submit before next write.
                     let finished = std::mem::replace(
                         encoder,
-                        self.device.create_command_encoder(&CommandEncoderDescriptor {
-                            label: Some("FluidFlux batch encoder"),
-                        }),
+                        self.device
+                            .create_command_encoder(&CommandEncoderDescriptor {
+                                label: Some("FluidFlux batch encoder"),
+                            }),
                     );
                     q.submit(Some(finished.finish()));
                 }
@@ -1870,9 +1875,11 @@ impl Land {
             self.queued_flux_events.clear();
             return;
         }
-        let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor {
-            label: Some("FluidFlux frame encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("FluidFlux frame encoder"),
+            });
         if self.flush_and_step_fluid_flux_into(&mut encoder, q, hero, t) {
             q.submit(Some(encoder.finish()));
         }
@@ -2112,7 +2119,9 @@ fn hyper_land_wgsl_validates_on_wgpu_device() {
     q.submit(Some(encoder.finish()));
     let _ = d.poll(PollType::wait_indefinitely());
     if let Some(err) = pollster::block_on(guard.pop()) {
-        panic!("hyper_land live Metal IFFT + refraction/SSR ocean render pass failed validation: {err}");
+        panic!(
+            "hyper_land live Metal IFFT + refraction/SSR ocean render pass failed validation: {err}"
+        );
     }
 
     // Validate Rgba16Float HDR target compatibility for Fernbank.
@@ -2552,7 +2561,13 @@ fn frustum_culling_dirty_uniform_and_pool_visibility_preserve_parity() {
         let back = (eye - focus).normalize();
         let right = up_ref.cross(back).normalize();
         let up = back.cross(right);
-        Mat4::from_cols(right.extend(0.), up.extend(0.), back.extend(0.), eye.extend(1.)).inverse()
+        Mat4::from_cols(
+            right.extend(0.),
+            up.extend(0.),
+            back.extend(0.),
+            eye.extend(1.),
+        )
+        .inverse()
     };
     let eye = Vec3::new(40.0, 12.0, 20.0);
     let look_front = look_rh(eye, Vec3::new(40.0, 2.0, -40.0), Vec3::Y);

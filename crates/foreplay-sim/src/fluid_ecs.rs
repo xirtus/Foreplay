@@ -26,9 +26,7 @@ use foreplay_physics::fluid_buoyancy::{
     step_swimming,
 };
 
-use crate::causal_ecs::{
-    CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource,
-};
+use crate::causal_ecs::{CausalEnvResource, CausalWorldFieldResource, ResponsePaletteResource};
 
 /// Fixed ECS schedule stages for [`FluidEcsWorld`].
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -244,7 +242,11 @@ impl SwimmingAvatarController {
     /// Construct a new [`SwimmingAvatarController`] at `position` (feet elevation).
     #[must_use]
     pub fn new(position: Vec3) -> Self {
-        let safe_pos = if position.is_finite() { position } else { Vec3::ZERO };
+        let safe_pos = if position.is_finite() {
+            position
+        } else {
+            Vec3::ZERO
+        };
         let config = SwimmingConfig {
             actor_surface_y_offset: -0.22,
             diving_submersion_threshold: 0.45,
@@ -292,7 +294,11 @@ impl SwimmingAvatarController {
         } else {
             0.0
         };
-        let safe_surface_y = if surface_y.is_finite() { surface_y } else { 0.0 };
+        let safe_surface_y = if surface_y.is_finite() {
+            surface_y
+        } else {
+            0.0
+        };
         let safe_floor_y = if floor_y.is_finite() {
             floor_y
         } else {
@@ -312,9 +318,17 @@ impl SwimmingAvatarController {
         ];
 
         let mut planar_input = Vec3::new(
-            if move_input.x.is_finite() { move_input.x } else { 0.0 },
+            if move_input.x.is_finite() {
+                move_input.x
+            } else {
+                0.0
+            },
             0.0,
-            if move_input.z.is_finite() { move_input.z } else { 0.0 },
+            if move_input.z.is_finite() {
+                move_input.z
+            } else {
+                0.0
+            },
         );
         let planar_len = planar_input.length();
         if planar_len > 1.0 {
@@ -335,9 +349,9 @@ impl SwimmingAvatarController {
             if water_depth < self.config.fluid_depth_to_activation {
                 self.position.y = safe_floor_y;
             } else {
-                let swim_entry_feet_y =
-                    (safe_surface_y - self.chest_offset_m + self.config.actor_surface_y_offset)
-                        .max(safe_floor_y);
+                let swim_entry_feet_y = (safe_surface_y - self.chest_offset_m
+                    + self.config.actor_surface_y_offset)
+                    .max(safe_floor_y);
                 self.position.y = swim_entry_feet_y;
             }
         }
@@ -396,8 +410,10 @@ impl SwimmingAvatarController {
                         / self.config.fluid_depth_to_activation.max(0.1))
                     .clamp(0.0, 1.0);
                     let wade_speed = self.walk_speed_mps * (1.0 - 0.55 * depth_ratio);
-                    let target_vx = planar_input.x * wade_speed + safe_wvel[0] * (0.35 * depth_ratio);
-                    let target_vz = planar_input.z * wade_speed + safe_wvel[1] * (0.35 * depth_ratio);
+                    let target_vx =
+                        planar_input.x * wade_speed + safe_wvel[0] * (0.35 * depth_ratio);
+                    let target_vz =
+                        planar_input.z * wade_speed + safe_wvel[1] * (0.35 * depth_ratio);
                     let blend = (7.0 * clamped_dt).clamp(0.0, 1.0);
                     self.velocity.x += (target_vx - self.velocity.x) * blend;
                     self.velocity.z += (target_vz - self.velocity.z) * blend;
@@ -414,8 +430,8 @@ impl SwimmingAvatarController {
                     );
                 }
                 SwimmingMode::Swimming | SwimmingMode::Diving => {
-                    let feet_y = (self.swimming_state.position.y - self.chest_offset_m)
-                        .max(safe_floor_y);
+                    let feet_y =
+                        (self.swimming_state.position.y - self.chest_offset_m).max(safe_floor_y);
                     self.position = Vec3::new(
                         self.swimming_state.position.x,
                         feet_y,
@@ -467,9 +483,8 @@ impl SwimmingAvatarController {
                     / self.config.fluid_depth_to_activation.max(0.1))
                 .clamp(0.25, 1.0);
                 let (pos, strength) = if motion > 0.05 || entered_water {
-                    let s = (motion * 0.45 * depth_factor
-                        + if entered_water { 0.45 } else { 0.0 })
-                    .clamp(0.05, 1.5);
+                    let s = (motion * 0.45 * depth_factor + if entered_water { 0.45 } else { 0.0 })
+                        .clamp(0.05, 1.5);
                     (Some([self.position.x, safe_surface_y, self.position.z]), s)
                 } else {
                     (None, 0.0)
@@ -589,9 +604,10 @@ pub fn step_fluid_buoyancy_system(
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
     let default_cards = ResponsePaletteResource::default();
-    let cards = palette
-        .as_deref()
-        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+    let cards = palette.as_deref().map_or_else(
+        || default_cards.gpu_cards(),
+        ResponsePaletteResource::gpu_cards,
+    );
 
     for mut body in &mut query {
         let BuoyancyBodyComponent {
@@ -606,9 +622,11 @@ pub fn step_fluid_buoyancy_system(
             }
             (CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y }, Some(wf)) => {
                 let coord = wf.0.world_to_cell(state.position);
-                let ground_coord = wf
-                    .0
-                    .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                let ground_coord = wf.0.world_to_cell(Vec3::new(
+                    state.position.x,
+                    base_ground_y,
+                    state.position.z,
+                ));
                 wf.0.get_cell(coord)
                     .or_else(|| wf.0.get_cell(ground_coord))
                     .filter(|c| c.water_depth_m() > 0.0)
@@ -666,9 +684,10 @@ pub fn step_fluid_swimming_system(
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
     let default_cards = ResponsePaletteResource::default();
-    let cards = palette
-        .as_deref()
-        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+    let cards = palette.as_deref().map_or_else(
+        || default_cards.gpu_cards(),
+        ResponsePaletteResource::gpu_cards,
+    );
 
     for mut actor in &mut query {
         let SwimmingActorComponent {
@@ -684,9 +703,11 @@ pub fn step_fluid_swimming_system(
             }
             (CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y }, Some(wf)) => {
                 let coord = wf.0.world_to_cell(state.position);
-                let ground_coord = wf
-                    .0
-                    .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                let ground_coord = wf.0.world_to_cell(Vec3::new(
+                    state.position.x,
+                    base_ground_y,
+                    state.position.z,
+                ));
                 wf.0.get_cell(coord)
                     .or_else(|| wf.0.get_cell(ground_coord))
                     .filter(|c| c.water_depth_m() > 0.0)
@@ -769,9 +790,10 @@ pub fn step_fluid_coupled_system(
         .as_deref()
         .map_or_else(ResponseEnv::default, |e| e.0);
     let default_cards = ResponsePaletteResource::default();
-    let cards = palette
-        .as_deref()
-        .map_or_else(|| default_cards.gpu_cards(), ResponsePaletteResource::gpu_cards);
+    let cards = palette.as_deref().map_or_else(
+        || default_cards.gpu_cards(),
+        ResponsePaletteResource::gpu_cards,
+    );
 
     if let Some(wf) = world_field.as_deref() {
         for mut body in &mut body_q {
@@ -784,9 +806,11 @@ pub fn step_fluid_coupled_system(
                 CausalFluidCouplingMode::PreferWorldField { base_ground_y } => Some(base_ground_y),
                 CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y } => {
                     let coord = wf.0.world_to_cell(state.position);
-                    let ground_coord = wf
-                        .0
-                        .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                    let ground_coord = wf.0.world_to_cell(Vec3::new(
+                        state.position.x,
+                        base_ground_y,
+                        state.position.z,
+                    ));
                     wf.0.get_cell(coord)
                         .or_else(|| wf.0.get_cell(ground_coord))
                         .filter(|c| c.water_depth_m() > 0.0)
@@ -827,9 +851,11 @@ pub fn step_fluid_coupled_system(
                 CausalFluidCouplingMode::PreferWorldField { base_ground_y } => Some(base_ground_y),
                 CausalFluidCouplingMode::WorldFieldWithFallback { base_ground_y } => {
                     let coord = wf.0.world_to_cell(state.position);
-                    let ground_coord = wf
-                        .0
-                        .world_to_cell(Vec3::new(state.position.x, base_ground_y, state.position.z));
+                    let ground_coord = wf.0.world_to_cell(Vec3::new(
+                        state.position.x,
+                        base_ground_y,
+                        state.position.z,
+                    ));
                     wf.0.get_cell(coord)
                         .or_else(|| wf.0.get_cell(ground_coord))
                         .filter(|c| c.water_depth_m() > 0.0)
@@ -1011,10 +1037,19 @@ mod tests {
             }),
         );
 
-        let boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(0.0, -0.35, 0.0)));
-        let crate_e = ecs.spawn_buoyant_body(BuoyancyBodyComponent::crate_body(Vec3::new(4.0, -0.40, 0.0)));
-        let rag = ecs.spawn_buoyant_body(BuoyancyBodyComponent::ragdoll_8_bone(Vec3::new(-4.0, -0.20, 0.0)));
-        let swimmer = ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(2.0, -0.25, 2.0), -2.5));
+        let boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(
+            0.0, -0.35, 0.0,
+        )));
+        let crate_e = ecs.spawn_buoyant_body(BuoyancyBodyComponent::crate_body(Vec3::new(
+            4.0, -0.40, 0.0,
+        )));
+        let rag = ecs.spawn_buoyant_body(BuoyancyBodyComponent::ragdoll_8_bone(Vec3::new(
+            -4.0, -0.20, 0.0,
+        )));
+        let swimmer = ecs.spawn_swimmer(SwimmingActorComponent::new(
+            Vec3::new(2.0, -0.25, 2.0),
+            -2.5,
+        ));
         if let Some(s) = ecs.swimmer_mut(swimmer) {
             s.input.move_dir = Vec3::new(1.0, 0.0, 0.25);
         }
@@ -1053,7 +1088,10 @@ mod tests {
                 domain: FluidDomainKind::LocalFluxPool,
             }),
         );
-        let actor = ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(0.0, -0.2, 0.0), -1.35));
+        let actor = ecs.spawn_swimmer(SwimmingActorComponent::new(
+            Vec3::new(0.0, -0.2, 0.0),
+            -1.35,
+        ));
         ecs.tick();
         assert_eq!(ecs.swimmer(actor).unwrap().mode(), SwimmingMode::Wading);
 
@@ -1065,7 +1103,10 @@ mod tests {
         ecs.tick();
         assert_eq!(ecs.swimmer(actor).unwrap().mode(), SwimmingMode::Swimming);
 
-        ecs.swimmer_mut(actor).unwrap().state.set_deactivation_stack(true);
+        ecs.swimmer_mut(actor)
+            .unwrap()
+            .state
+            .set_deactivation_stack(true);
         ecs.tick();
         assert_eq!(ecs.swimmer(actor).unwrap().mode(), SwimmingMode::Dry);
     }
@@ -1106,7 +1147,10 @@ mod tests {
             assert!(avatar.position.is_finite() && avatar.velocity.is_finite());
         }
         assert!(saw_wade_wake, "wading avatar must emit wake ripples");
-        assert!(saw_wade_splash, "wading avatar must emit footstep/entry wade splashes");
+        assert!(
+            saw_wade_splash,
+            "wading avatar must emit footstep/entry wade splashes"
+        );
 
         // 3. Hysteresis check: 1.38 m (< 1.45 m activation) stays Wading
         let fb_hyst_pre = avatar.step(dt, Vec3::X, surface_y, -1.38, [0.1, 0.0]);
@@ -1119,7 +1163,10 @@ mod tests {
             assert_eq!(fb.state, SwimmingMode::Swimming);
             assert!(fb.wake_ripple_pos.is_some());
             max_swim_wake = max_swim_wake.max(fb.wake_ripple_strength);
-            assert!(!fb.eye_underwater, "surface swimming keeps eyes above waterline");
+            assert!(
+                !fb.eye_underwater,
+                "surface swimming keeps eyes above waterline"
+            );
             assert!(avatar.position.is_finite() && avatar.velocity.is_finite());
         }
         assert!(max_swim_wake > 0.1, "swimming avatar must emit strong wake");
@@ -1140,10 +1187,19 @@ mod tests {
                 saw_eye_underwater = true;
             }
             assert!(avatar.position.is_finite() && avatar.velocity.is_finite());
-            assert!(avatar.position.y >= -4.0 - 1e-4, "avatar must not clip below seabed");
+            assert!(
+                avatar.position.y >= -4.0 - 1e-4,
+                "avatar must not clip below seabed"
+            );
         }
-        assert!(saw_diving, "negative vertical input should transition to Diving");
-        assert!(saw_eye_underwater, "diving should submerge eyes below water surface");
+        assert!(
+            saw_diving,
+            "negative vertical input should transition to Diving"
+        );
+        assert!(
+            saw_eye_underwater,
+            "diving should submerge eyes below water surface"
+        );
 
         // 7. Surfacing (`move_input.y = +1.0`): returns cleanly to Swimming with eyes above water
         for _ in 0..120 {
@@ -1161,10 +1217,10 @@ mod tests {
         use foreplay_core::causal_field::{FieldCellCoord, ResponseCardId, WorldFieldCell32};
 
         let mut ecs = FluidEcsWorld::new(120, Box::new(FlatFluidSurface::default()));
-        ecs.world.insert_resource(CausalFluidCouplingMode::PreferWorldField {
-            base_ground_y: 0.0,
-        });
-        ecs.world.insert_resource(ResponsePaletteResource::default());
+        ecs.world
+            .insert_resource(CausalFluidCouplingMode::PreferWorldField { base_ground_y: 0.0 });
+        ecs.world
+            .insert_resource(ResponsePaletteResource::default());
         ecs.world.insert_resource(CausalEnvResource::default());
 
         let mut wf = WorldField::new(2.0);
@@ -1183,7 +1239,8 @@ mod tests {
         let boat = ecs.spawn_buoyant_body(BuoyancyBodyComponent::boat_5_pontoon(Vec3::new(
             0.0, 2.0, 0.0,
         )));
-        let swimmer = ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(0.0, 2.35, 0.0), 0.0));
+        let swimmer =
+            ecs.spawn_swimmer(SwimmingActorComponent::new(Vec3::new(0.0, 2.35, 0.0), 0.0));
 
         ecs.step_ticks(240);
 

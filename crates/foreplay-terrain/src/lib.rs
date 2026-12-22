@@ -58,14 +58,13 @@ pub use field::{
     RoadsideField, ScatterPoint, TerrainChunkOutput,
 };
 pub use gpu_pool::{
-    BufferSlotDesc, CpuParallelBackend, GpuCliffStrataUniforms, GpuCombineUniforms,
-    GpuComputePool, GpuExecutionMode, GpuHydraulicStepUniforms, GpuNormalizeWarpUniforms,
-    GpuTerraceUniforms, GpuThermalStepUniforms, PingPongPair, TERRAIN_ANALYTICAL_MASKS_WGSL,
-    TERRAIN_CLIFF_STRATA_WGSL, TERRAIN_COMBINE_WGSL, TERRAIN_HYDRAULIC_STEP_WGSL,
-    TERRAIN_NORMALIZE_WARP_WGSL, TERRAIN_TERRACE_WGSL, TERRAIN_THERMAL_EXACT_WGSL,
-    TerrainComputeBackend, TerrainPipelineKind, TextureSlotDesc, WgpuComputeBackend,
-    WgslReflectionSummary, apply_domain_warp_field_cpu, apply_terrace_cpu,
-    try_create_default_wgpu_device, validate_wgsl_naga, validate_wgsl_on_device,
+    BufferSlotDesc, CpuParallelBackend, GpuCliffStrataUniforms, GpuCombineUniforms, GpuComputePool,
+    GpuExecutionMode, GpuHydraulicStepUniforms, GpuNormalizeWarpUniforms, GpuTerraceUniforms,
+    GpuThermalStepUniforms, PingPongPair, TERRAIN_ANALYTICAL_MASKS_WGSL, TERRAIN_CLIFF_STRATA_WGSL,
+    TERRAIN_COMBINE_WGSL, TERRAIN_HYDRAULIC_STEP_WGSL, TERRAIN_NORMALIZE_WARP_WGSL,
+    TERRAIN_TERRACE_WGSL, TERRAIN_THERMAL_EXACT_WGSL, TerrainComputeBackend, TerrainPipelineKind,
+    TextureSlotDesc, WgpuComputeBackend, WgslReflectionSummary, apply_domain_warp_field_cpu,
+    apply_terrace_cpu, try_create_default_wgpu_device, validate_wgsl_naga, validate_wgsl_on_device,
 };
 pub use graph::{
     AeolianDunesConfig, Cliff27DConfig, ColorizeConfig, CombineConfig, CombineOp, EvalReport,
@@ -86,13 +85,13 @@ pub use noise::{
 pub use poly_cop::{
     COP_CHANNEL_PACK_WGSL, COP_CURL_WARP_WGSL, COP_CURVATURE_WEAR_WGSL, COP_HEIGHT_TO_NORMAL_WGSL,
     COP_MIX_BLEND_WGSL, COP_SLOPE_BLUR_WGSL, COP_STRATA_RAMP_WGSL, COP_WORLEY_CELL_WGSL,
-    ChannelPackConfig, CompiledWgslCopSource, CopBlendMode, CopCable, CopCableKind,
-    CopEvalReport, CopInputConfig, CopNode, CopNodeId, CopNodeKind, CopRaster, CurlWarpConfig,
+    ChannelPackConfig, CompiledWgslCopSource, CopBlendMode, CopCable, CopCableKind, CopEvalReport,
+    CopInputConfig, CopNode, CopNodeId, CopNodeKind, CopRaster, CurlWarpConfig,
     CurvatureWearConfig, GeoAttrPixel, GpuCopUniforms, HeightToNormalConfig, MixBlendConfig,
     OpenPbrSurfaceBundle, PbrAssembleConfig, PolyCopCache, PolyCopGpu, PolyCopGraph,
-    SdfBrickSliceData, SlapCompConfig, SlapCompMode, SlapCompState, SlopeBlurConfig,
-    SlopeBlurMode, StrataRampConfig, StrataRampStop, WgslBindDecl, WgslBindKind,
-    WgslCopNodeConfig, WorleyCellConfig, WorleyMode, build_geo_attr_cable, compile_wgsl_cop_source,
+    SdfBrickSliceData, SlapCompConfig, SlapCompMode, SlapCompState, SlopeBlurConfig, SlopeBlurMode,
+    StrataRampConfig, StrataRampStop, WgslBindDecl, WgslBindKind, WgslCopNodeConfig,
+    WorleyCellConfig, WorleyMode, build_geo_attr_cable, compile_wgsl_cop_source,
 };
 
 use thiserror::Error;

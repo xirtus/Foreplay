@@ -243,7 +243,10 @@ impl AvbdRigidCollider {
             Self::Sphere { radius } => {
                 let d = local_p.length();
                 let n_local = if d > 1.0e-7 { local_p / d } else { Vec3::Y };
-                ((body_rot * n_local).normalize_or(Vec3::Y), d - radius.max(0.0))
+                (
+                    (body_rot * n_local).normalize_or(Vec3::Y),
+                    d - radius.max(0.0),
+                )
             }
             Self::Box { half_extents } => {
                 let he = half_extents.max(Vec3::ZERO);
@@ -266,14 +269,20 @@ impl AvbdRigidCollider {
                 };
                 ((body_rot * n_local).normalize_or(Vec3::Y), dist)
             }
-            Self::CapsuleY { half_height, radius } => {
+            Self::CapsuleY {
+                half_height,
+                radius,
+            } => {
                 let hh = half_height.max(0.0);
                 let clamped_y = local_p.y.clamp(-hh, hh);
                 let axis_pt = Vec3::new(0.0, clamped_y, 0.0);
                 let delta = local_p - axis_pt;
                 let d = delta.length();
                 let n_local = if d > 1.0e-7 { delta / d } else { Vec3::X };
-                ((body_rot * n_local).normalize_or(Vec3::Y), d - radius.max(0.0))
+                (
+                    (body_rot * n_local).normalize_or(Vec3::Y),
+                    d - radius.max(0.0),
+                )
             }
         }
     }
@@ -296,13 +305,13 @@ impl AvbdRigidCollider {
                 }
                 corners
             }
-            Self::CapsuleY { half_height, radius } => {
+            Self::CapsuleY {
+                half_height,
+                radius,
+            } => {
                 let r = radius.max(0.0);
                 let hh = half_height.max(0.0);
-                vec![
-                    Vec3::new(0.0, -(hh + r), 0.0),
-                    Vec3::new(0.0, hh + r, 0.0),
-                ]
+                vec![Vec3::new(0.0, -(hh + r), 0.0), Vec3::new(0.0, hh + r, 0.0)]
             }
         }
     }
@@ -451,22 +460,31 @@ impl GaussianGravityField {
         if !potential_m2_s2.is_finite()
             || !max_acceleration_mps2.is_finite()
             || max_acceleration_mps2 < 0.0
-            || potential_m2_s2.abs() * kernel.max_gradient_per_m() > f64::from(max_acceleration_mps2)
+            || potential_m2_s2.abs() * kernel.max_gradient_per_m()
+                > f64::from(max_acceleration_mps2)
         {
             return None;
         }
-        Some(Self { kernel, potential_m2_s2 })
+        Some(Self {
+            kernel,
+            potential_m2_s2,
+        })
     }
 
     fn acceleration_at(self, position: Vec3) -> DVec3 {
         self.kernel
             .value_and_gradient(position)
-            .map_or(DVec3::ZERO, |(_, gradient)| -self.potential_m2_s2 * gradient)
+            .map_or(DVec3::ZERO, |(_, gradient)| {
+                -self.potential_m2_s2 * gradient
+            })
     }
 }
 
 fn gaussian_gravity_at(position: Vec3, fields: &[GaussianGravityField]) -> DVec3 {
-    fields.iter().map(|field| field.acceleration_at(position)).sum()
+    fields
+        .iter()
+        .map(|field| field.acceleration_at(position))
+        .sum()
 }
 
 fn gaussian_rigid_load(body: &AvbdRigidBody, fields: &[GaussianGravityField]) -> (Vec3, DVec3) {
@@ -474,7 +492,10 @@ fn gaussian_rigid_load(body: &AvbdRigidBody, fields: &[GaussianGravityField]) ->
         return (Vec3::ZERO, DVec3::ZERO);
     }
     let AvbdRigidCollider::Box { half_extents } = body.collider else {
-        return (gaussian_gravity_at(body.position, fields).as_vec3(), DVec3::ZERO);
+        return (
+            gaussian_gravity_at(body.position, fields).as_vec3(),
+            DVec3::ZERO,
+        );
     };
     // Two-point Gauss–Legendre integration along each local box axis.
     let offset = half_extents / 3.0_f32.sqrt();
@@ -490,7 +511,10 @@ fn gaussian_rigid_load(body: &AvbdRigidBody, fields: &[GaussianGravityField]) ->
             }
         }
     }
-    ((acceleration / 8.0).as_vec3(), torque * (f64::from(body.mass) / 8.0))
+    (
+        (acceleration / 8.0).as_vec3(),
+        torque * (f64::from(body.mass) / 8.0),
+    )
 }
 
 /// Pairwise or hard distance constraint between two [`AvbdNode`]s.
@@ -566,12 +590,7 @@ pub struct AvbdRigidAttachConstraint {
 impl AvbdRigidAttachConstraint {
     /// Creates a two-way vertex-to-rigid attachment at `local_anchor`.
     #[must_use]
-    pub fn new(
-        node: usize,
-        body: usize,
-        local_anchor: Vec3,
-        stiffness: AvbdStiffness,
-    ) -> Self {
+    pub fn new(node: usize, body: usize, local_anchor: Vec3, stiffness: AvbdStiffness) -> Self {
         Self {
             node,
             body,
@@ -1367,7 +1386,11 @@ impl AvbdWorld {
         }
     }
 
-    fn generate_contacts(&self, y_nodes: &[Vec3], y_body_pos: &[Vec3]) -> Vec<AvbdContactConstraint> {
+    fn generate_contacts(
+        &self,
+        y_nodes: &[Vec3],
+        y_body_pos: &[Vec3],
+    ) -> Vec<AvbdContactConstraint> {
         let mut out = Vec::new();
         let init_kp = self.config.initial_penalty.max(25_000.0);
 
@@ -1430,10 +1453,13 @@ impl AvbdWorld {
                 if matches!(body.collider, AvbdRigidCollider::None) {
                     continue;
                 }
-                let (n, sd) = body.collider.eval_sdf(body.position, body.orientation, node.position);
+                let (n, sd) =
+                    body.collider
+                        .eval_sdf(body.position, body.orientation, node.position);
                 if sd - node.radius < 0.03 {
                     let contact_world = node.position - n * sd;
-                    let local_anchor = body.orientation.conjugate() * (contact_world - body.position);
+                    let local_anchor =
+                        body.orientation.conjugate() * (contact_world - body.position);
                     out.push(AvbdContactConstraint {
                         kind: AvbdContactKind::NodeRigid {
                             node: ni,
@@ -1518,7 +1544,10 @@ impl AvbdWorld {
                 }
                 let mu_f = 0.5 * (a.friction + b.friction);
                 match (a.collider, b.collider) {
-                    (AvbdRigidCollider::Sphere { radius: ra }, AvbdRigidCollider::Sphere { radius: rb }) => {
+                    (
+                        AvbdRigidCollider::Sphere { radius: ra },
+                        AvbdRigidCollider::Sphere { radius: rb },
+                    ) => {
                         let d = a.position - b.position;
                         let dist = d.length();
                         let sum_r = ra + rb;
@@ -1542,18 +1571,11 @@ impl AvbdWorld {
                             });
                         }
                     }
-                    (AvbdRigidCollider::Box { half_extents: he_a }, AvbdRigidCollider::Box { half_extents: he_b }) => {
-                        append_box_box_contacts(
-                            bi,
-                            bj,
-                            a,
-                            b,
-                            he_a,
-                            he_b,
-                            mu_f,
-                            init_kp,
-                            &mut out,
-                        );
+                    (
+                        AvbdRigidCollider::Box { half_extents: he_a },
+                        AvbdRigidCollider::Box { half_extents: he_b },
+                    ) => {
+                        append_box_box_contacts(bi, bj, a, b, he_a, he_b, mu_f, init_kp, &mut out);
                     }
                     _ => {
                         // Support-corner SDF manifold (both directions: A corners vs B, B corners vs A)
@@ -1633,7 +1655,11 @@ impl AvbdWorld {
         // 1. Distance constraints
         for &ci in dist_indices {
             let c = &self.distance_constraints[ci];
-            let (other_idx, sign) = if c.a == i { (c.b, 1.0_f64) } else { (c.a, -1.0_f64) };
+            let (other_idx, sign) = if c.a == i {
+                (c.b, 1.0_f64)
+            } else {
+                (c.a, -1.0_f64)
+            };
             let delta = (self.nodes[c.a].position - self.nodes[c.b].position).as_dvec3();
             let len = delta.length();
             if len <= 1.0e-9 {
@@ -1685,7 +1711,9 @@ impl AvbdWorld {
         // 3. Two-way rigid-body attachments
         for &ai in attach_indices {
             let att = &self.rigid_attachments[ai];
-            let target_w = self.bodies[att.body].world_point(att.local_anchor).as_dvec3();
+            let target_w = self.bodies[att.body]
+                .world_point(att.local_anchor)
+                .as_dvec3();
             let err = x_i - target_w;
             let kp = if att.stiffness.is_hard() {
                 f64::from(att.penalty)
@@ -1729,14 +1757,11 @@ impl AvbdWorld {
                     (g_n, DVec3::ZERO, DVec3::ZERO)
                 }
                 AvbdContactKind::NodeRigid {
-                    body,
-                    local_anchor,
-                    ..
+                    body, local_anchor, ..
                 } => {
                     let b = &self.bodies[body];
                     let wp_curr = b.world_point(local_anchor).as_dvec3();
-                    let wp_prev =
-                        (b.prev_position + b.prev_orientation * local_anchor).as_dvec3();
+                    let wp_prev = (b.prev_position + b.prev_orientation * local_anchor).as_dvec3();
                     let g_n = (x_i - wp_curr).dot(n) - f64::from(node.radius);
                     (g_n, wp_prev, wp_curr)
                 }
@@ -1843,7 +1868,13 @@ impl AvbdWorld {
                 DVec3::ZERO
             };
             let f_force = lam + kp * err;
-            accumulate_point_wrench_6x6(&mut grad, &mut hess, r, f_force, DMat3::from_diagonal(DVec3::splat(kp)));
+            accumulate_point_wrench_6x6(
+                &mut grad,
+                &mut hess,
+                r,
+                f_force,
+                DMat3::from_diagonal(DVec3::splat(kp)),
+            );
         }
 
         // 2. Rigid-rigid joints (ball-socket + optional angular cone limit)
@@ -1885,7 +1916,13 @@ impl AvbdWorld {
                 DVec3::ZERO
             };
             let f_force = lam + kp * err;
-            accumulate_point_wrench_6x6(&mut grad, &mut hess, r, f_force, DMat3::from_diagonal(DVec3::splat(kp)));
+            accumulate_point_wrench_6x6(
+                &mut grad,
+                &mut hess,
+                r,
+                f_force,
+                DMat3::from_diagonal(DVec3::splat(kp)),
+            );
 
             if let Some(max_cone) = j.max_cone_angle_rad {
                 let a_w = (q_cur * axis_self).normalize_or(Vec3::Y).as_dvec3();
@@ -1927,9 +1964,7 @@ impl AvbdWorld {
             let n = ct.normal.as_dvec3();
             let (r, gap, rel_disp_pt) = match ct.kind {
                 AvbdContactKind::NodeRigid {
-                    node,
-                    local_anchor,
-                    ..
+                    node, local_anchor, ..
                 } => {
                     let r = (q_cur * local_anchor).as_dvec3();
                     let wp = p_cur + r;
@@ -2173,8 +2208,10 @@ impl AvbdWorld {
             max_pen = max_pen.max(j.penalty_pos);
 
             if let Some(max_cone) = j.max_cone_angle_rad {
-                let a_w = (self.bodies[j.body_a].orientation * j.axis_local_a).normalize_or(Vec3::Y);
-                let b_w = (self.bodies[j.body_b].orientation * j.axis_local_b).normalize_or(Vec3::Y);
+                let a_w =
+                    (self.bodies[j.body_a].orientation * j.axis_local_a).normalize_or(Vec3::Y);
+                let b_w =
+                    (self.bodies[j.body_b].orientation * j.axis_local_b).normalize_or(Vec3::Y);
                 let angle = a_w.dot(b_w).clamp(-1.0, 1.0).acos();
                 if angle > max_cone {
                     let excess = angle - max_cone;
@@ -2213,7 +2250,10 @@ impl AvbdWorld {
             let (gap, rel_disp) = match ct.kind {
                 AvbdContactKind::NodePlane { node, plane_y } => {
                     let nd = &self.nodes[node];
-                    (nd.position.y - nd.radius - plane_y, nd.position - nd.prev_position)
+                    (
+                        nd.position.y - nd.radius - plane_y,
+                        nd.position - nd.prev_position,
+                    )
                 }
                 AvbdContactKind::NodeInclinedPlane {
                     node,
@@ -2508,7 +2548,8 @@ fn eval_tet_muscle_corner_grad_hess(
         let a0 = tet.fiber_dir_rest.as_dvec3();
         let fa = f * a0;
         let stretch = fa.length();
-        let target_stretch = 1.0 - f64::from(tet.activation.clamp(0.0, 1.0) * tet.max_contraction.clamp(0.0, 0.7));
+        let target_stretch =
+            1.0 - f64::from(tet.activation.clamp(0.0, 1.0) * tet.max_contraction.clamp(0.0, 0.7));
         if stretch > 1.0e-8 {
             let dir = fa / stretch;
             let k_fib = f64::from(tet.fiber_stiffness);
@@ -2582,8 +2623,7 @@ fn append_box_box_contacts(
     // `best_axis` points from B -> A.
     let n = best_axis.normalize_or(Vec3::Y);
     let n_in_b = (b.orientation.conjugate() * n).normalize_or(Vec3::Y);
-    let support_b =
-        he_b.x * n_in_b.x.abs() + he_b.y * n_in_b.y.abs() + he_b.z * n_in_b.z.abs();
+    let support_b = he_b.x * n_in_b.x.abs() + he_b.y * n_in_b.y.abs() + he_b.z * n_in_b.z.abs();
     let neg_n_in_a = (a.orientation.conjugate() * (-n)).normalize_or(Vec3::Y);
     let support_a =
         he_a.x * neg_n_in_a.x.abs() + he_a.y * neg_n_in_a.y.abs() + he_a.z * neg_n_in_a.z.abs();
@@ -2653,7 +2693,8 @@ mod tests {
             Vec3::ZERO,
             Vec3::new(2.0, 0.7, 1.0),
             Quat::from_rotation_z(0.4),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(GaussianGravityField::new(kernel, -5.0, 1.0).is_none());
         let field = GaussianGravityField::new(kernel, -5.0, 5.0).unwrap();
         let mut world = AvbdWorld::new(AvbdConfig {
@@ -2706,7 +2747,9 @@ mod tests {
         };
         let coarse = measure(60);
         let fine = measure(240);
-        println!("stationary potential maximum energy error per kg: {coarse:.6} at 30 Hz, {fine:.6} at 120 Hz");
+        println!(
+            "stationary potential maximum energy error per kg: {coarse:.6} at 30 Hz, {fine:.6} at 120 Hz"
+        );
         assert!(fine < coarse * 0.6);
         assert!(fine < 0.02);
     }
@@ -2843,7 +2886,10 @@ mod tests {
         assert!(w.bodies[box_id].orientation != Quat::IDENTITY);
         // Soft tendon must stretch under heavy rigid load while stiff link holds
         let soft_len = (w.nodes[n_soft].position - w.nodes[n_root].position).length();
-        assert!(soft_len > 0.55, "soft tendon expected to stretch under load, got {soft_len}");
+        assert!(
+            soft_len > 0.55,
+            "soft tendon expected to stretch under load, got {soft_len}"
+        );
     }
 
     #[test]
@@ -2869,9 +2915,17 @@ mod tests {
         }
 
         assert!(w.bodies[bi].position.is_finite());
-        assert!(w.bodies[bi].position.y >= 0.25, "ball tunneled floor: {}", w.bodies[bi].position.y);
+        assert!(
+            w.bodies[bi].position.y >= 0.25,
+            "ball tunneled floor: {}",
+            w.bodies[bi].position.y
+        );
         assert!(w.nodes[ni].position.is_finite());
-        assert!(w.nodes[ni].position.y >= -1.0e-2, "node tunneled floor: {}", w.nodes[ni].position.y);
+        assert!(
+            w.nodes[ni].position.y >= -1.0e-2,
+            "node tunneled floor: {}",
+            w.nodes[ni].position.y
+        );
     }
 
     #[test]
@@ -3026,11 +3080,8 @@ mod tests {
             Quat::IDENTITY,
             AvbdRigidCollider::None,
         ));
-        let mut thigh = AvbdRigidBody::dynamic_box(
-            Vec3::new(0.0, 1.5, 0.0),
-            Vec3::new(0.1, 0.4, 0.1),
-            5.0,
-        );
+        let mut thigh =
+            AvbdRigidBody::dynamic_box(Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.1, 0.4, 0.1), 5.0);
         thigh.angular_velocity = Vec3::new(0.0, 0.0, 6.0);
         let thigh_id = w.add_body(thigh);
 

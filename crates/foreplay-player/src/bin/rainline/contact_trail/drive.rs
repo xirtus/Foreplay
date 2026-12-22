@@ -3,7 +3,9 @@
 
 use super::drainage::{DrainageCheckpoint, DrainageReceipt, TrailDrainage};
 use crate::{
-    View, foot_surface, ground, mud_trail, player_save::VehicleState, road,
+    View, foot_surface, ground, mud_trail,
+    player_save::VehicleState,
+    road,
     seasonal_play::{self, RainlineSeason, Season},
 };
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles};
@@ -11,12 +13,14 @@ use foreplay_gameplay::{
     ContactPatch, FieldState, Material, MaterialMix, SIM_DT, Surface, SurfaceResponse, Vehicle,
     VehicleArchetype, VehicleInput, WaterSample, WorldQuery,
 };
+use foreplay_physics::xtricky_snow::seasonal::{
+    SeasonalContact, SeasonalContactKind, SeasonalContactResponse, SeasonalSample, SeasonalSurface,
+};
 use foreplay_terrain::contact_trail::{
     ContactKind, ContactStamp, ContactTrail, ContactTrailCheckpoint, ContactTrailConfig,
     StampReceipt, TrailError, TrailMaterial, TrailRain, TrailSample, TrailWaterReceipt,
     window::TrailWindow,
 };
-use foreplay_physics::xtricky_snow::seasonal::{SeasonalContact, SeasonalContactKind, SeasonalContactResponse, SeasonalSample, SeasonalSurface};
 use serde::Serialize;
 use std::{fmt::Write, fs, path::Path};
 
@@ -213,13 +217,18 @@ impl PlayWorld<'_> {
             return height;
         }
         let bed = self.mud.height(x, z);
-        let snow = self.season.and_then(|season| season.sample(point))
+        let snow = self
+            .season
+            .and_then(|season| season.sample(point))
             .map_or(0.0, |sample| {
                 let depth = sample.snow_depth_m + sample.crust_depth_m;
-                let mark = self.snow_marks.sample(seasonal_play::SUPPORT_ID, point.to_array());
+                let mark = self
+                    .snow_marks
+                    .sample(seasonal_play::SUPPORT_ID, point.to_array());
                 snow_mark_height(depth, mark)
             });
-        self.drainage.ice_support_at(point, 3_500.0, 0.055)
+        self.drainage
+            .ice_support_at(point, 3_500.0, 0.055)
             .filter(|ice| ice.carries_load)
             .map_or(bed + snow, |ice| ice.height_m.max(bed + snow))
     }
@@ -248,7 +257,10 @@ impl WorldQuery for PlayWorld<'_> {
     fn normal(&self, x: f32, z: f32) -> Vec3 {
         // Tire load is distributed across a wider patch than an individual
         // tread lug. Use its contact scale for the normal across cut walls.
-        let radius = if self.season.is_some_and(|season| season.season() == Season::Winter) {
+        let radius = if self
+            .season
+            .is_some_and(|season| season.season() == Season::Winter)
+        {
             0.13
         } else {
             0.055
@@ -293,7 +305,9 @@ impl WorldQuery for PlayWorld<'_> {
 
     fn surface_response(&self, patch: &ContactPatch, t: f32) -> SurfaceResponse {
         let point = patch.center.xz();
-        if self.drainage.ice_support_at(point, patch.load_n, patch.area_m2)
+        if self
+            .drainage
+            .ice_support_at(point, patch.load_n, patch.area_m2)
             .is_some_and(|ice| ice.carries_load && ice.height_m >= patch.center.y - 0.055)
         {
             return SurfaceResponse::evaluate(&FieldState::of(Material::Ice), patch);
@@ -302,7 +316,9 @@ impl WorldQuery for PlayWorld<'_> {
             && let Some(snow) = season.sample(point)
             && snow.snow_depth_m + snow.crust_depth_m > 0.009
         {
-            let worn = self.snow_marks.sample(seasonal_play::SUPPORT_ID, point.to_array());
+            let worn = self
+                .snow_marks
+                .sample(seasonal_play::SUPPORT_ID, point.to_array());
             let full_depth = snow.snow_depth_m + snow.crust_depth_m;
             let remaining = (full_depth - worn.depth_m + worn.rim_m).max(0.0);
             let fields = FieldState {
@@ -313,14 +329,22 @@ impl WorldQuery for PlayWorld<'_> {
                 ..FieldState::of(Material::Snow)
             };
             let mut response = SurfaceResponse::evaluate(&fields, patch);
-            if let Some(contact) = season.contact(point, SeasonalContact {
-                kind: SeasonalContactKind::Wheel, load_n: patch.load_n, area_m2: patch.area_m2,
-                speed_mps: patch.velocity.length(), slip_work_j: 0.0,
-            }) {
+            if let Some(contact) = season.contact(
+                point,
+                SeasonalContact {
+                    kind: SeasonalContactKind::Wheel,
+                    load_n: patch.load_n,
+                    area_m2: patch.area_m2,
+                    speed_mps: patch.velocity.length(),
+                    slip_work_j: 0.0,
+                },
+            ) {
                 // The contact field already lowers support by the permanent
                 // rut. This term is only additional elastic wheel compliance.
-                response.sink_m = (0.42 * contact.penetration_m * (remaining / full_depth).min(1.0)).min(0.028);
-                let grip = contact.grip * worn.grip_multiplier(TrailMaterial::Snow, snow.liquid_fraction);
+                response.sink_m =
+                    (0.42 * contact.penetration_m * (remaining / full_depth).min(1.0)).min(0.028);
+                let grip =
+                    contact.grip * worn.grip_multiplier(TrailMaterial::Snow, snow.liquid_fraction);
                 response.mu_dyn_long = grip;
                 response.mu_dyn_lat = grip * 0.9;
                 response.rolling = response.rolling.min(0.09 + 0.12 * snow.liquid_fraction);
@@ -633,22 +657,37 @@ fn tire_stamp(
     accumulated.load_seconds += load_n * SIM_DT;
     let delta = point - accumulated.beginning;
     let snow = class != TireSurface::Mud;
-    let stationary = snow && accumulated.time >= 0.085 && accumulated.slip_j >= 9.0
+    let stationary = snow
+        && accumulated.time >= 0.085
+        && accumulated.slip_j >= 9.0
         && delta.length_squared() < 0.03_f32.powi(2);
     if !stationary && delta.length_squared() < 0.12_f32.powi(2) {
         return None;
     }
     let stamp = ContactStamp {
-        support_id: if snow { seasonal_play::SUPPORT_ID } else { SUPPORT_ID },
+        support_id: if snow {
+            seasonal_play::SUPPORT_ID
+        } else {
+            SUPPORT_ID
+        },
         start_xz_m: accumulated.beginning.to_array(),
         end_xz_m: point.to_array(),
-        direction_xz: if stationary { direction } else { delta.normalize() }.to_array(),
+        direction_xz: if stationary {
+            direction
+        } else {
+            delta.normalize()
+        }
+        .to_array(),
         half_length_m: 0.102,
         half_width_m: WHEEL_WIDTH_M * 0.53,
         load_n: accumulated.load_seconds / accumulated.time,
         slip_work_j: accumulated.slip_j,
         kind: ContactKind::Tire,
-        material: if snow { TrailMaterial::Snow } else { TrailMaterial::Mud },
+        material: if snow {
+            TrailMaterial::Snow
+        } else {
+            TrailMaterial::Mud
+        },
         wetness,
     };
     let duration = accumulated.time;
@@ -696,11 +735,14 @@ fn write_snow_tire(
         speed_mps: speed,
         slip_work_j: stamp.slip_work_j,
     };
-    let Some(mut profile) = season.granular_contact(center, load, if stationary { 0.45 } else { 0.34 }) else {
+    let Some(mut profile) =
+        season.granular_contact(center, load, if stationary { 0.45 } else { 0.34 })
+    else {
         return Ok(None);
     };
     let existing = trail.sample(seasonal_play::SUPPORT_ID, center.to_array());
-    let available = (snow.snow_depth_m + snow.crust_depth_m - existing.depth_m + existing.rim_m).max(0.0);
+    let available =
+        (snow.snow_depth_m + snow.crust_depth_m - existing.depth_m + existing.rim_m).max(0.0);
     profile.cut_depth_m = profile.cut_depth_m.min(available);
     if profile.cut_depth_m <= 0.001 {
         return Ok(None);
@@ -791,17 +833,28 @@ impl DriveSession {
 
     pub(crate) fn prepare_snow_tire_route(&mut self) -> Result<(), String> {
         let route = Route::new()?;
-        if self.season.as_ref().is_some_and(|season| season.season() != Season::Winter) {
+        if self
+            .season
+            .as_ref()
+            .is_some_and(|season| season.season() != Season::Winter)
+        {
             self.select_season(Season::Winter);
         }
-        let season = self.season.as_mut().ok_or("the snow tire take needs a seasonal pack")?;
+        let season = self
+            .season
+            .as_mut()
+            .ok_or("the snow tire take needs a seasonal pack")?;
         season.author_tire_fixture(&route);
-        self.car = spawn_on(&route, 2.2, &PlayWorld {
-            mud: MudWorld(&self.trail),
-            snow_marks: &self.foot_trail,
-            drainage: &self.drainage,
-            season: Some(season),
-        });
+        self.car = spawn_on(
+            &route,
+            2.2,
+            &PlayWorld {
+                mud: MudWorld(&self.trail),
+                snow_marks: &self.foot_trail,
+                drainage: &self.drainage,
+                season: Some(season),
+            },
+        );
         // Enter the take at walking speed, with matching tire rotation. All
         // later movement comes from the ordinary fixed-tick wheel solver.
         self.car.vel = self.car.forward() * 1.8;
@@ -847,18 +900,28 @@ impl DriveSession {
         self.season.as_ref().and_then(RainlineSeason::snow_ledge)
     }
 
-    pub(crate) fn shed_snow_cap(&mut self, id: u32, position: Vec3, velocity: Vec3, kg: f64) -> f64 {
+    pub(crate) fn shed_snow_cap(
+        &mut self,
+        id: u32,
+        position: Vec3,
+        velocity: Vec3,
+        kg: f64,
+    ) -> f64 {
         self.season.as_mut().map_or(0.0, |season| {
             season.shed_snow_cap(id, position, velocity, kg)
         })
     }
 
     pub(crate) fn shed_snow_cap_ids(&self) -> &[u32] {
-        self.season.as_ref().map_or(&[], RainlineSeason::shed_snow_cap_ids)
+        self.season
+            .as_ref()
+            .map_or(&[], RainlineSeason::shed_snow_cap_ids)
     }
 
     pub(crate) fn shed_snow_cap_mass_kg(&self) -> f64 {
-        self.season.as_ref().map_or(0.0, RainlineSeason::shed_snow_cap_mass_kg)
+        self.season
+            .as_ref()
+            .map_or(0.0, RainlineSeason::shed_snow_cap_mass_kg)
     }
 
     pub(crate) fn snow_tire_support(&self, point: Vec2) -> f32 {
@@ -867,7 +930,8 @@ impl DriveSession {
             snow_marks: &self.foot_trail,
             drainage: &self.drainage,
             season: self.season.as_ref(),
-        }.height(point.x, point.y)
+        }
+        .height(point.x, point.y)
     }
 
     pub(crate) fn trail(&self) -> &ContactTrail {
@@ -905,16 +969,28 @@ impl DriveSession {
         let zone = if support_id == seasonal_play::SUPPORT_ID && self.season.is_some() {
             None
         } else {
-            Some(foot_surface::zones()?.iter()
-                .find(|zone| zone.support_id == support_id && zone.owns(point))
-                .ok_or("Unknown Rainline foot contact support")?)
+            Some(
+                foot_surface::zones()?
+                    .iter()
+                    .find(|zone| zone.support_id == support_id && zone.owns(point))
+                    .ok_or("Unknown Rainline foot contact support")?,
+            )
         };
         match emit(&mut self.foot_trail) {
             Ok(receipt) if receipt.changed_cells > 0 => {
                 if let Some(zone) = zone {
                     self.drainage.record_surface_displacement(
-                        &self.foot_trail, support_id, point, receipt.displaced_water_m3,
-                        |p| if zone.owns(p) { zone.height(p) } else { base_height(p) },
+                        &self.foot_trail,
+                        support_id,
+                        point,
+                        receipt.displaced_water_m3,
+                        |p| {
+                            if zone.owns(p) {
+                                zone.height(p)
+                            } else {
+                                base_height(p)
+                            }
+                        },
                     );
                     self.surface_revision += 1;
                 } else {
@@ -934,7 +1010,10 @@ impl DriveSession {
         material: TrailMaterial,
     ) -> f32 {
         if support_id == seasonal_play::SUPPORT_ID {
-            return self.season.as_ref().and_then(|s| s.sample(point))
+            return self
+                .season
+                .as_ref()
+                .and_then(|s| s.sample(point))
                 .map_or(0.0, |s| s.liquid_fraction);
         }
         let sample = self.foot_trail.sample(support_id, point.to_array());
@@ -969,12 +1048,22 @@ impl DriveSession {
         }
     }
 
-    pub(crate) fn seasonal_contact(&self, point: Vec2, kind: SeasonalContactKind, speed_mps: f32)
-        -> Option<SeasonalContactResponse>
-    {
-        self.season.as_ref()?.contact(point, SeasonalContact {
-            kind, load_n: 755.0, area_m2: 0.034, speed_mps, slip_work_j: 0.0,
-        })
+    pub(crate) fn seasonal_contact(
+        &self,
+        point: Vec2,
+        kind: SeasonalContactKind,
+        speed_mps: f32,
+    ) -> Option<SeasonalContactResponse> {
+        self.season.as_ref()?.contact(
+            point,
+            SeasonalContact {
+                kind,
+                load_n: 755.0,
+                area_m2: 0.034,
+                speed_mps,
+                slip_work_j: 0.0,
+            },
+        )
     }
 
     pub(crate) fn apply_seasonal_contact(&mut self, point: Vec2, load: SeasonalContact) {
@@ -1033,9 +1122,12 @@ impl DriveSession {
         if let Some(season) = &mut self.season {
             season.step_snow_debris(|point, depth| {
                 let bed = MudWorld(&self.trail).height(point.x, point.y);
-                let mark = self.foot_trail.sample(seasonal_play::SUPPORT_ID, point.to_array());
+                let mark = self
+                    .foot_trail
+                    .sample(seasonal_play::SUPPORT_ID, point.to_array());
                 let snow_support = bed + snow_mark_height(depth, mark);
-                self.drainage.ice_support_at(point, 3_500.0, 0.055)
+                self.drainage
+                    .ice_support_at(point, 3_500.0, 0.055)
                     .filter(|ice| ice.carries_load)
                     .map_or(snow_support, |ice| ice.height_m.max(snow_support))
             });
@@ -1100,7 +1192,10 @@ impl DriveSession {
                 continue;
             };
             let point = contact.contact_point.xz();
-            if let Some(ledge) = self.season.as_mut().and_then(RainlineSeason::snow_ledge_mut)
+            if let Some(ledge) = self
+                .season
+                .as_mut()
+                .and_then(RainlineSeason::snow_ledge_mut)
                 && ledge.height_at(point).is_some()
                 && road::clears_causeway(point, TIRE_ROAD_MARGIN_M)
             {
@@ -1109,7 +1204,12 @@ impl DriveSession {
                 } else {
                     contact.contact_velocity_mps.xz().normalize_or(forward)
                 };
-                ledge.contact(contact.contact_point, direction, contact.load_n, contact.slip_work_j);
+                ledge.contact(
+                    contact.contact_point,
+                    direction,
+                    contact.load_n,
+                    contact.slip_work_j,
+                );
             }
             if let Some(season) = &mut self.season
                 && let Some(snow) = season.sample(point)
@@ -1118,19 +1218,38 @@ impl DriveSession {
                 if !(moving || contact.tread_slip_velocity_mps.length() > 0.5)
                     || !mud_trail::clears_flora(point)
                     || !road::clears_causeway(point, TIRE_ROAD_MARGIN_M)
-                    || !sweep.is_none_or(|previous| road::clears_causeway(previous.beginning, TIRE_ROAD_MARGIN_M))
+                    || !sweep.is_none_or(|previous| {
+                        road::clears_causeway(previous.beginning, TIRE_ROAD_MARGIN_M)
+                    })
                 {
                     *sweep = None;
                     continue;
                 }
                 let class = TireSurface::from_snow(snow.surface);
                 let Some((stamp, duration, stationary)) = tire_stamp(
-                    sweep, point, snow.liquid_fraction, contact.load_n, contact.slip_work_j, forward, class,
-                ) else { continue };
+                    sweep,
+                    point,
+                    snow.liquid_fraction,
+                    contact.load_n,
+                    contact.slip_work_j,
+                    forward,
+                    class,
+                ) else {
+                    continue;
+                };
                 let Some(receipt) = write_snow_tire(
-                    &mut self.foot_trail, season, stamp, duration, stationary, speed,
-                    snow, contact.tread_slip_velocity_mps,
-                )? else { continue };
+                    &mut self.foot_trail,
+                    season,
+                    stamp,
+                    duration,
+                    stationary,
+                    speed,
+                    snow,
+                    contact.tread_slip_velocity_mps,
+                )?
+                else {
+                    continue;
+                };
                 self.snow_contact_revision += 1;
                 self.stamps += 1;
                 if let Some(index) = class.snow_index() {
@@ -1140,7 +1259,9 @@ impl DriveSession {
                     stats.changed_cells += receipt.changed_cells;
                     stats.excavated_m3 += receipt.excavated_m3;
                     stats.rim_m3 += receipt.rim_added_m3;
-                    stats.position = point.lerp(Vec2::from_array(stamp.start_xz_m), 0.5).to_array();
+                    stats.position = point
+                        .lerp(Vec2::from_array(stamp.start_xz_m), 0.5)
+                        .to_array();
                 }
                 continue;
             }
@@ -1153,9 +1274,14 @@ impl DriveSession {
             let surface = self.trail.sample(SUPPORT_ID, point.to_array());
             let wetness = (0.57 + surface.water_depth_m * 8.0).min(1.0);
             let Some((stamp, _, _)) = tire_stamp(
-                sweep, point, wetness, contact.load_n, contact.slip_work_j, forward, TireSurface::Mud,
-            )
-            else {
+                sweep,
+                point,
+                wetness,
+                contact.load_n,
+                contact.slip_work_j,
+                forward,
+                TireSurface::Mud,
+            ) else {
                 continue;
             };
             match self.trail.apply_stamp(stamp) {
@@ -1180,9 +1306,11 @@ impl DriveSession {
             self.drainage.step(&mut self.trail, rain)?
         } else {
             let zones = foot_surface::zones()?;
-            let sites: Vec<_> = zones.iter()
+            let sites: Vec<_> = zones
+                .iter()
                 .filter(|zone| self.season.is_none() || zone.material != TrailMaterial::Snow)
-                .map(|zone| (zone.support_id, zone.material)).collect();
+                .map(|zone| (zone.support_id, zone.material))
+                .collect();
             self.drainage.step_with_feet(
                 &mut self.trail,
                 &mut self.foot_trail,
