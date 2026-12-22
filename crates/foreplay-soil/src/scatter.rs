@@ -68,6 +68,8 @@ struct Builder<'a> {
     heap: Vec<f32>,
     /// Top of everything placed so far.
     top: Vec<f32>,
+    /// Where that top is a field stone's.
+    rock: Vec<bool>,
     tn: usize,
     low: Vec<f32>,
     r: Rng,
@@ -107,6 +109,7 @@ pub fn scatter(soil: &Soil, shapes: &Shapes, w: Window, seed: u32) -> Floor {
         litter,
         heap,
         top: vec![0.0; tn * tn],
+        rock: vec![false; tn * tn],
         tn,
         low: shapes
             .all
@@ -246,6 +249,19 @@ impl Builder<'_> {
     /// Raise the top inside an ellipse (half axes `ax` along `yaw`, `az` across) to `f(u, v)`,
     /// u and v in metres along the axes.
     fn stamp(&mut self, x: f32, z: f32, yaw: f32, ax: f32, az: f32, f: impl Fn(f32, f32) -> f32) {
+        self.stamp_with(x, z, yaw, ax, az, |_, u, v, _| f(u, v));
+    }
+    /// The same; `f` also gets the cell and the top it has now.
+    #[allow(clippy::too_many_arguments)]
+    fn stamp_with(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        ax: f32,
+        az: f32,
+        mut f: impl FnMut(usize, f32, f32, f32) -> f32,
+    ) {
         let r = ax.max(az);
         let (s, c) = yaw.sin_cos();
         let lo = |v: f32| ((v / TOP_CELL).floor().max(0.0)) as usize;
@@ -258,8 +274,9 @@ impl Builder<'_> {
                 let (dx, dz) = (px - x, pz - z);
                 let (u, v) = (dx * c + dz * s, dz * c - dx * s);
                 if (u / ax).powi(2) + (v / az).powi(2) < 1.0 {
-                    let t = &mut self.top[j * self.tn + i];
-                    *t = t.max(f(u, v));
+                    let k = j * self.tn + i;
+                    let t = &mut self.top[k];
+                    *t = t.max(f(k, u, v, *t));
                 }
             }
         }
@@ -450,24 +467,35 @@ impl Builder<'_> {
                 continue;
             }
             let yaw = self.r.f() * TAU;
-            let up = v3(0.15 * self.r.s(), 1.0, 0.15 * self.r.s()).norm();
+            let up = v3(0.05 * self.r.s(), 1.0, 0.05 * self.r.s()).norm();
             let (x, y, z) = Self::frame(up, yaw);
             let proto = self.pick(&self.sh.stones.clone());
-            let flat = st.flat * 1.05;
+            let seat = &self.sh.seats[(proto - self.sh.stones.start) as usize];
+            // stands as far out of the ground as the field says, a third or more of it buried;
+            // a low one is a flatter stone, not only a deeper one
+            let ground = self.ground(st.x, st.z);
+            let tip = st.y + st.r * st.flat;
+            let tall = clamp((tip - ground) / (0.66 * seat.rise * st.r), 0.62, 1.0);
+            let foot = tip - st.r * tall * seat.rise;
             let sat = 0.4 * self.sat(st.x, st.z);
+            // `a`: how high up the stone the ground reaches
             self.put(
                 proto,
-                v3(st.x, st.y, st.z),
+                v3(st.x, foot, st.z),
                 x * st.r,
-                y * (st.r * flat),
-                z * (st.r * 0.88),
-                0.0,
+                y * (st.r * tall),
+                z * st.r,
+                (ground - foot) / tall,
                 sat,
             );
-            self.stamp(st.x, st.z, yaw, st.r * 0.95, st.r * 0.84, |u, v| {
-                let d = (u / st.r).powi(2) + (v / (st.r * 0.88)).powi(2);
-                st.y + st.r * flat * (1.0 - d).max(0.0).sqrt() * 0.97
+            let mut on = std::mem::take(&mut self.rock);
+            self.stamp_with(st.x, st.z, yaw, st.r, st.r, |i, u, v, old| {
+                let lean = (x.y * u + z.y * v) / up.y;
+                let y = foot + st.r * tall * seat.top.at(u / st.r, v / st.r) + lean;
+                on[i] |= y > old;
+                y
             });
+            self.rock = on;
         }
         // small stones in and on the soil, most on the worn path
         let area = (2.0 * self.w.half).powi(2);
@@ -480,7 +508,7 @@ impl Builder<'_> {
             }
             let r = 0.0025 + 0.020 * self.r.f().powi(5) + 0.004 * self.r.f();
             let y = self.top_at(x, z) + r * 0.15;
-            let proto = self.pick(&self.sh.stones.clone());
+            let proto = self.pick(&self.sh.pebbles.clone());
             let sat = self.sat(x, z) * 0.6;
             self.lump(proto, v3(x, y, z), r, 0.0, sat);
             self.stamp(x, z, 0.0, r, r, |u, v| {
@@ -720,15 +748,17 @@ impl Builder<'_> {
             // the mat gives out in ragged tongues and islands
             let ragged = 0.007 * fbm2(x * 26.0, z * 26.0, 3) + 0.004 * vn2(x * 90.0, z * 90.0);
             let mut t = self.spline(&self.moss, x, z) + ragged;
-            let st = self.s.stone[k];
             let ground = self.ground(x, z);
-            let on_stone = st > ground + 0.004;
+            let ti = ((x - self.w.x + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0);
+            let tj = ((z - self.w.z + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0);
+            let ti = tj as usize * self.tn + ti as usize;
+            let on_stone = self.rock[ti] && floor[ti] > ground + 0.004;
             if on_stone {
                 // stones mossed over from the damp side up
                 let e = 0.01;
                 let gx = (self.top_at(x + e, z) - self.top_at(x - e, z)) / (2.0 * e);
                 let gz = (self.top_at(x, z + e) - self.top_at(x, z - e)) / (2.0 * e);
-                let m = 0.55 * fbm2(x * 5.0 + 9.0, z * 5.0, 3) + 0.10 - 0.25 * gx - 0.1 * gz;
+                let m = 0.55 * fbm2(x * 5.0 + 9.0, z * 5.0, 3) + 0.02 - 0.25 * gx - 0.1 * gz;
                 t = 0.020
                     * smooth(0.02, 0.22, m + 0.10 * vn2(x * 60.0, z * 60.0))
                     * smooth(1.7, 0.9, (gx * gx + gz * gz).sqrt());
@@ -737,9 +767,7 @@ impl Builder<'_> {
                 continue;
             }
             let y = {
-                let ti = ((x - self.w.x + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0);
-                let tj = ((z - self.w.z + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0);
-                let f = floor[tj as usize * self.tn + ti as usize];
+                let f = floor[ti];
                 if on_stone { f } else { ground.max(f - 0.004) }
             };
             let (gx, gz) = if on_stone {

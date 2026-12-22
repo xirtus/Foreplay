@@ -22,8 +22,10 @@ use crate::seed_tree_pcg::{SeedTreeRng, splitmix64};
 
 mod recipe;
 mod silhouette;
+mod volume;
 use recipe::{RecipeField, RockEnvelope};
 pub use recipe::{RockBedding, RockLodLevel, cook_rock_lods, cook_rock_recipe};
+pub use volume::{cook_rock_volume, stone_spec};
 
 // Tangents have the same handedness for all six faces. The face order is shared by
 // projection and radial LOD evaluation.

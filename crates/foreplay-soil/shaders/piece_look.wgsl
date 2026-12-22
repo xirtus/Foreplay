@@ -177,25 +177,31 @@ fn wood_surf(v: Bit, n0: vec3<f32>, root: bool, px: f32) -> Surf {
     return s;
 }
 
+// A RockForge rock (foreplay-quarry, rock_look.wgsl). uv.x: rock kind, and how hard the bed is;
+// uv.y: how lately the skin broke; mat.x: how high up the stone the ground reaches.
 fn stone_surf(v: Bit, n0: vec3<f32>, px: f32) -> Surf {
     var s: Surf;
-    let id = v.ids.y;
-    let p = v.local + vec3<f32>(hs(id, 7u) * 3.0);
-    let warm = hs(id, 1u);
-    var c = mix(vec3<f32>(0.100, 0.094, 0.085), vec3<f32>(0.150, 0.115, 0.080), warm) * (0.65 + 0.6 * hs(id, 2u));
-    c *= 1.0 + 0.55 * fb(p * 38.0);
-    c *= 1.0 + 0.45 * vn(p * 620.0) * keep(0.0016, px);
-    c = mix(c, vec3<f32>(0.28, 0.27, 0.24), ss(0.60, 0.72, vn(p * 340.0)) * 0.35 * keep(0.003, px));
-    // lichen crusts, ragged, and soil stain at the foot
-    let li = fb(p * 26.0 + 12.0) + 0.35 * vn(p * 190.0);
-    c = mix(c, vec3<f32>(0.170, 0.185, 0.130), ss(0.20, 0.30, li) * 0.75 * ss(-0.1, 0.4, n0.y));
-    c = mix(c, vec3<f32>(0.030, 0.028, 0.022), ss(0.26, 0.34, fb(p * 31.0 + 40.0)) * 0.6);
-    c *= mix(1.0, 0.62, v.aux);
-    s.c = c;
-    var n = bump(n0, p, 150.0, 0.30);
-    n = bump(n, p, 520.0, 0.35 * keep(0.002, px));
-    s.n = normalize(n);
-    s.rough = 0.78;
+    var a: RockAt;
+    a.p = v.local;
+    a.n = n0;
+    a.up = vec3<f32>(0.0, 1.0, 0.0);
+    a.bed = fract(v.uv.x);
+    a.fresh = v.uv.y;
+    a.open = v.aux;
+    a.kind = u32(v.uv.x);
+    a.seed = v.ids.y & 0xffffu;
+    a.px = px;
+    // lichen and moss need years in one place: pebbles have little
+    let settled = ss(0.03, 0.07, v.scale);
+    a.lichen = 0.55 * settled;
+    a.moss = 0.30 * settled;
+    // and are washed clean of the earth they lie on
+    a.height = v.local.y - v.mat.x + 0.05 * (1.0 - settled);
+    a.soil = vec3<f32>(0.0395, 0.0273, 0.0176);
+    let r = rock_look(a);
+    s.c = r.albedo;
+    s.n = r.normal;
+    s.rough = r.rough;
     return s;
 }
 

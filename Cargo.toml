@@ -22,7 +22,11 @@ members = [
     "crates/foreplay-terrain",
     "crates/foreplay-lattice",
     "crates/foreplay-tessera-scatter",
+<<<<<<< HEAD
     "crates/foreplay-iguazu",
+=======
+    "crates/foreplay-quarry",
+>>>>>>> 35d96908d2c25895380121bce12f8d57195b7304
     "crates/foreplay-snow",
     "crates/foreplay-sand",
     "crates/foreplay-raindrops",
