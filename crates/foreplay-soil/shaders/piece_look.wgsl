@@ -199,6 +199,42 @@ fn stone_surf(v: Bit, n0: vec3<f32>, px: f32) -> Surf {
     return s;
 }
 
+// Hands and tools: worn steel, an ash handle, skin; `aux` is a nail on skin, soil on the rest.
+fn gear_surf(v: Bit, n0: vec3<f32>, px: f32) -> Surf {
+    var s: Surf;
+    let p = v.local;
+    let soil = vec3<f32>(0.060, 0.040, 0.026) * (0.8 + 0.5 * vn(p * 700.0) * keep(0.0015, px));
+    if (v.mat.x < 0.5) {
+        let scratch = vn(p * vec3<f32>(1800.0, 60.0, 900.0)) * keep(0.0008, px);
+        s.c = vec3<f32>(0.115, 0.118, 0.120) * (1.0 + 0.35 * fb(p * 45.0) + 0.25 * scratch);
+        s.c = mix(s.c, vec3<f32>(0.120, 0.055, 0.025), ss(0.24, 0.42, fb(p * 38.0 + 3.0)) * 0.6);
+        s.rough = 0.38;
+        s.n = normalize(bump(n0, p, 160.0, 0.05));
+        let dirt = ss(0.05, 0.40, v.aux + 0.55 * fb(p * 60.0 + 9.0) - 0.10);
+        s.c = mix(s.c, soil, dirt * 0.92);
+        s.rough = mix(s.rough, 0.92, dirt);
+        s.n = normalize(bump(s.n, p, 420.0, 0.5 * dirt * keep(0.0024, px)));
+        return s;
+    }
+    if (v.mat.x < 1.5) {
+        let grain = fb(vec3<f32>(p.x * 420.0, p.y * 9.0, p.z * 420.0));
+        s.c = vec3<f32>(0.330, 0.205, 0.105) * (0.85 + 0.45 * grain);
+        s.c = mix(s.c, soil, ss(0.10, 0.45, fb(p * 24.0) + 0.2 * v.aux) * 0.55);
+        s.rough = 0.55;
+        s.n = normalize(bump(n0, p * vec3<f32>(1.0, 0.05, 1.0), 900.0, 0.12 * keep(0.0011, px)));
+        return s;
+    }
+    // skin, with soil in its creases and on what touched the ground
+    s.c = vec3<f32>(0.330, 0.165, 0.098) * (1.0 + 0.22 * fb(p * 60.0) + 0.12 * vn(p * 900.0) * keep(0.0012, px));
+    s.c = mix(s.c, vec3<f32>(0.430, 0.250, 0.180), step(0.5, v.aux) * 0.7);
+    let grime = ss(0.02, 0.36, fb(p * 34.0 + 5.0) + 0.30 * vn(p * 210.0) + 1.6 * v.uv.x - 0.12);
+    s.c = mix(s.c, soil, grime * 0.75);
+    s.rough = mix(0.46, 0.85, grime);
+    s.trans = 0.06;
+    s.n = normalize(bump(bump(n0, p, 330.0, 0.10), p, 1300.0, 0.22 * keep(0.0009, px)));
+    return s;
+}
+
 struct GOut {
     @location(0) albedo: vec4<f32>,
     @location(1) normal: vec4<f32>,
@@ -236,6 +272,8 @@ fn piece_look(v: Bit, eye: vec3<f32>) -> GOut {
         s = wood_surf(v, n, true, px);
     } else if (kind == 6u) {
         s = stone_surf(v, n, px);
+    } else if (kind == 8u) {
+        s = gear_surf(v, n, px);
     } else {
         s.c = mix(vec3<f32>(0.075, 0.150, 0.022), vec3<f32>(0.120, 0.185, 0.030), hs(v.ids.y, 1u));
         s.c *= 1.0 + 0.30 * (1.0 - ss(0.0, 0.10, abs(v.uv.y))) * (1.0 - v.aux);

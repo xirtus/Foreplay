@@ -95,6 +95,8 @@ pub struct LiveFloor {
     memory: Memory,
     lying: Vec<Piece>,
     loose: Vec<Piece>,
+    /// The shapes, then the ground, then whatever moves.
+    protos: Vec<ScatterPrototype>,
     ground: u32,
     mid: [f32; 3],
     half: f32,
@@ -113,6 +115,10 @@ pub struct LiveFloor {
     before: Option<(M4, [f32; 3])>,
     count: u32,
     stale: bool,
+    /// Sky directions to renew before the ring is right again, and how many a change renews.
+    sky_due: u32,
+    sky_turn: u32,
+    renew: u32,
 }
 
 /// How the pieces' material plugs into Tessera scatter.
@@ -133,7 +139,7 @@ fn prototype(kind: Kind, two_sided: bool, lods: &[Mesh]) -> ScatterPrototype {
     // smallest size on screen (pixels across) for each level of detail
     let steps: [f32; 4] = match kind {
         Kind::Ground => [0.0; 4],
-        Kind::Moss => [120.0, 44.0, 2.0, 1.0],
+        Kind::Moss => [170.0, 84.0, 2.0, 1.0],
         Kind::Clod => [140.0, 48.0, 16.0, 2.0],
         Kind::Stone => [320.0, 120.0, 32.0, 2.0],
         _ => [140.0, 48.0, 2.0, 1.0],
@@ -368,6 +374,7 @@ impl LiveFloor {
             memory,
             lying: Vec::new(),
             loose: Vec::new(),
+            protos: Vec::new(),
             ground,
             mid: std::array::from_fn(|a| (lo[a] + hi[a]) * 0.5),
             half: (hi[0] - lo[0]).max(hi[2] - lo[2]) * 0.5 * 1.12,
@@ -385,7 +392,11 @@ impl LiveFloor {
             before: None,
             count: 0,
             stale: true,
+            sky_due: SKIES,
+            sky_turn: 0,
+            renew: 1,
         };
+        live.protos = protos;
         live.set_pieces(dev, &floor.pieces)?;
         Ok(live)
     }
@@ -395,8 +406,46 @@ impl LiveFloor {
     pub fn set_pieces(&mut self, dev: &wgpu::Device, pieces: &[Piece]) -> Result<(), Failure> {
         self.memory.on = false;
         self.stale = true;
+        self.sky_due = SKIES;
         let all = self.instances(true, &[pieces]);
         set(&mut self.scatter, dev, &all)
+    }
+
+    /// Sky directions renewed when loose pieces move: 1 is quickest and lets their soft shadow
+    /// trail over 16 frames, 16 keeps it exact.
+    pub fn renew_sky(&mut self, directions: u32) {
+        self.renew = directions.clamp(1, SKIES);
+    }
+
+    /// Replace the ground mesh (the floor was dug) and the meshes that move or bend: hands,
+    /// tools. Place mover `i` with a loose piece whose `proto` is [`Self::mover`]`(i)`. Call
+    /// [`Self::set_floor`] or [`Self::set_loose`] after it.
+    pub fn reshape(
+        &mut self,
+        dev: &wgpu::Device,
+        ground: Option<&Mesh>,
+        movers: &[(Kind, &Mesh)],
+    ) -> Result<(), Failure> {
+        let at = self.ground as usize;
+        if let Some(g) = ground {
+            self.protos[at] = prototype(Kind::Ground, false, std::slice::from_ref(g));
+        }
+        self.protos.truncate(at + 1);
+        for (kind, m) in movers {
+            let mut p = prototype(*kind, false, std::slice::from_ref(*m));
+            p.lods[0].min_px = 0.0;
+            self.protos.push(p);
+        }
+        for s in [&mut self.scatter, &mut self.aside] {
+            s.set_prototypes(dev, &self.protos)
+                .map_err(|e| Failure(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// Prototype number of mover `i` of the last [`Self::reshape`].
+    pub fn mover(&self, i: usize) -> u32 {
+        self.ground + 1 + i as u32
     }
 
     /// The pieces that lie still. Their sky light is baked before the next frame: all of it, or
@@ -439,7 +488,10 @@ impl LiveFloor {
     }
 
     fn show(&mut self, dev: &wgpu::Device) -> Result<(), Failure> {
-        self.memory.on = true;
+        if !self.memory.on {
+            self.memory.on = true;
+            self.sky_due = SKIES;
+        }
         self.stale = true;
         let loose = self.instances(false, &[&self.loose]);
         set(&mut self.aside, dev, &loose)?;
@@ -644,16 +696,23 @@ impl LiveFloor {
             self.remember(dev, queue)
                 .expect("pieces already taken once");
         }
-        // light maps: the sun's when something changed, one new sky direction a frame
-        let fresh = self.stale || self.count == 0;
-        for i in if fresh {
-            0..SKIES
-        } else {
-            self.count % SKIES..self.count % SKIES + 1
-        } {
-            let turn = (self.count + i) as f32;
-            let within = (turn * 0.618_034).fract() - 0.5;
-            let dir = sky_dir((i as f32 + within).max(-0.4), SKIES as f32, turn);
+        // light maps: the sun's when something changed, one new sky direction a frame. Their
+        // detail goes by their own texels, wherever the eye is.
+        let map_camera = |clip: M4, dir: [f32; 3], side: u32| {
+            let far = 1000.0;
+            ScatterCamera {
+                view_proj: clip,
+                position: std::array::from_fn(|a| self.mid[a] + dir[a] * far),
+                proj_scale: far * side as f32 / (2.0 * self.half),
+            }
+        };
+        let renew = if self.stale { self.renew } else { 1 };
+        for _ in 0..renew.max(self.sky_due) {
+            let turn = self.sky_turn;
+            self.sky_turn = turn.wrapping_add(1);
+            let i = turn % SKIES;
+            let within = (turn as f32 * 0.618_034).fract() - 0.5;
+            let dir = sky_dir((i as f32 + within).max(-0.4), SKIES as f32, turn as f32);
             let clip = ortho(self.mid, dir, self.half, (0.0, 0.0));
             self.skies[i as usize] = SkyDir {
                 clip,
@@ -661,10 +720,6 @@ impl LiveFloor {
                 map: [SKY_MAP as f32, RANGE, 0.0, 0.0],
             };
             let mut enc = dev.create_command_encoder(&Default::default());
-            let from = ScatterCamera {
-                view_proj: clip,
-                ..eye
-            };
             light_map(
                 if self.memory.on {
                     &self.aside
@@ -674,25 +729,22 @@ impl LiveFloor {
                 queue,
                 &mut enc,
                 SKY_VIEW,
-                &from,
-                2.0,
+                &map_camera(clip, dir, SKY_MAP),
+                1.0,
                 &self.sky_layers[i as usize],
             );
             queue.submit([enc.finish()]);
         }
+        self.sky_due = 0;
         let mut enc = dev.create_command_encoder(&Default::default());
-        if fresh || moved_sun || !still {
-            let from = ScatterCamera {
-                view_proj: f.sun_clip,
-                ..eye
-            };
+        if self.stale || moved_sun {
             light_map(
                 &self.scatter,
                 queue,
                 &mut enc,
                 SUN_VIEW,
-                &from,
-                0.5,
+                &map_camera(f.sun_clip, sun, SUN_MAP),
+                1.0,
                 &self.sun_map,
             );
         }
@@ -756,6 +808,11 @@ impl LiveFloor {
         self.count = self.count.wrapping_add(1);
         self.stale = false;
         &screen.picture
+    }
+
+    /// The picture [`Self::draw`] made last, once there is one.
+    pub fn picture(&self) -> Option<&wgpu::Texture> {
+        self.screen.as_ref().map(|s| &s.picture)
     }
 
     /// Pieces and triangles drawn last frame: seen, in the sun's map, in one sky map. Waits

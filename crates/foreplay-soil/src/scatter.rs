@@ -71,6 +71,11 @@ struct Builder<'a> {
     tn: usize,
     low: Vec<f32>,
     r: Rng,
+    /// Every piece draws its luck from its own place in its own pass, so digging in one spot
+    /// leaves the rest of the floor lying as it was.
+    seed: u32,
+    pass: u32,
+    item: u32,
     out: Vec<Piece>,
 }
 
@@ -113,7 +118,10 @@ pub fn scatter(soil: &Soil, shapes: &Shapes, w: Window, seed: u32) -> Floor {
             .iter()
             .map(|p| p.lods[0].v.iter().fold(0.0f32, |m, v| m.min(v.pos[1])))
             .collect(),
-        r: Rng(seed.wrapping_mul(2654435761) | 1),
+        r: Rng(1),
+        seed,
+        pass: 0,
+        item: 0,
         out: Vec::new(),
     };
     for j in 0..tn {
@@ -123,16 +131,24 @@ pub fn scatter(soil: &Soil, shapes: &Shapes, w: Window, seed: u32) -> Floor {
         }
     }
     let ground = b.ground_mesh();
-    b.stones();
-    b.crumbs();
-    b.walls();
-    b.heap();
-    b.moss();
-    b.twigs(0.45);
-    b.leaves();
-    b.twigs(0.55);
-    b.scraps();
-    b.sorrel();
+    let passes: [fn(&mut Builder<'_>); 10] = [
+        |b| b.stones(),
+        |b| b.crumbs(),
+        |b| b.walls(),
+        |b| b.heap(),
+        |b| b.moss(),
+        |b| b.twigs(0.45),
+        |b| b.leaves(),
+        |b| b.twigs(0.55),
+        |b| b.scraps(),
+        |b| b.sorrel(),
+    ];
+    for (k, pass) in passes.iter().enumerate() {
+        b.pass = k as u32 + 1;
+        b.item = 0;
+        b.luck(0);
+        pass(&mut b);
+    }
     Floor {
         ground,
         pieces: b.out,
@@ -238,6 +254,15 @@ impl Builder<'_> {
         clamp(w.sat + w.local, 0.0, 1.0)
     }
 
+    /// Start the luck of item `i` of this pass.
+    fn luck(&mut self, i: u32) {
+        let mut h = self.seed ^ self.pass.wrapping_mul(0x9e37_79b9) ^ i.wrapping_mul(0x85eb_ca6b);
+        for m in [0xc2b2_ae35u32, 0x27d4_eb2f] {
+            h = (h ^ (h >> 15)).wrapping_mul(m);
+        }
+        self.r = Rng((h ^ (h >> 16)) | 1);
+        self.r.u();
+    }
     fn top_at(&self, x: f32, z: f32) -> f32 {
         let i = ((x - self.w.x + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0) as usize;
         let j = ((z - self.w.z + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0) as usize;
@@ -488,7 +513,10 @@ impl Builder<'_> {
             });
         }
     }
+    /// The next random spot, the start of a new item.
     fn somewhere(&mut self) -> (f32, f32) {
+        self.item += 1;
+        self.luck(self.item);
         (
             self.w.x + self.r.s() * self.w.half,
             self.w.z + self.r.s() * self.w.half,
@@ -537,6 +565,7 @@ impl Builder<'_> {
         let step = 0.006f32;
         let n = (2.0 * self.w.half / step) as usize;
         for c in 0..n * n {
+            self.luck(c as u32);
             let x = self.w.x - self.w.half + ((c % n) as f32 + self.r.f()) * step;
             let z = self.w.z - self.w.half + ((c / n) as f32 + self.r.f()) * step;
             let k = self.column(x, z);
@@ -630,9 +659,15 @@ impl Builder<'_> {
             let (x, z) = self.s.centre(k % self.s.n, k / self.s.n);
             (m.0 + x / cells.len() as f32, m.1 + z / cells.len() as f32)
         });
-        let total = (area * 95000.0) as usize;
-        for c in 0..total {
-            let k = cells[self.r.u() as usize % cells.len()];
+        // each round throws one clod on every cell, so a growing heap keeps what lies there
+        let each = 95000.0 * self.s.cell * self.s.cell;
+        let rounds = each.ceil() as usize;
+        for c in 0..rounds * cells.len() {
+            let (round, k) = (c / cells.len(), cells[c % cells.len()]);
+            self.luck((round * self.heap.len() + k) as u32);
+            if self.r.f() * rounds as f32 > each {
+                continue;
+            }
             let (mut x, mut z) = self.s.centre(k % self.s.n, k / self.s.n);
             x += self.r.s() * self.s.cell;
             z += self.r.s() * self.s.cell;
@@ -643,7 +678,7 @@ impl Builder<'_> {
                 z = mid.1 + (z - mid.1) * f;
             }
             // sizes follow a power law; lumps come early, the fines sift down between them
-            let late = c as f32 / total as f32;
+            let late = (round as f32 + self.r.f()) / rounds as f32;
             let u = self.r.f();
             let cap = lerp(0.036, 0.016, smooth(0.0, 0.75, late));
             let r = (0.0019 * (1.0 - 0.9985 * u).powf(-0.47)).min(cap);
@@ -653,7 +688,8 @@ impl Builder<'_> {
             self.drop_clod(x, z, r, hold, a);
         }
         // turves: humus slabs with their moss still on, leaves and roots dug up with the rest
-        for _ in 0..(area * 9.0) as usize + 2 {
+        for c in 0..(area * 9.0) as usize + 2 {
+            self.luck(0x4000_0000 + c as u32);
             let k = cells[self.r.u() as usize % cells.len()];
             let (x, z) = self.s.centre(k % self.s.n, k / self.s.n);
             let r = 0.028 + 0.030 * self.r.f();
@@ -674,7 +710,8 @@ impl Builder<'_> {
                 self.put(proto, foot, tx * s, ty * (s * 1.2), tz * s, a, 0.3);
             }
         }
-        for _ in 0..(area * 70.0) as usize {
+        for c in 0..(area * 70.0) as usize {
+            self.luck(0x5000_0000 + c as u32);
             let k = cells[self.r.u() as usize % cells.len()];
             let (x, z) = self.s.centre(k % self.s.n, k / self.s.n);
             let at = v3(x, self.top_at(x, z) - 0.004, z);
@@ -690,7 +727,8 @@ impl Builder<'_> {
             let a = self.r.f();
             self.put(proto, at, fx * l, fy * l, fz * l, a, 0.3);
         }
-        for _ in 0..(area * 45.0) as usize {
+        for c in 0..(area * 45.0) as usize {
+            self.luck(0x6000_0000 + c as u32);
             let k = cells[self.r.u() as usize % cells.len()];
             let (x, z) = self.s.centre(k % self.s.n, k / self.s.n);
             let at = v3(x, self.top_at(x, z) - 0.002, z);
@@ -711,6 +749,7 @@ impl Builder<'_> {
         // the ground before any moss: tufts stand on that, not on each other
         let floor = self.top.clone();
         for c in 0..n * n {
+            self.luck(c as u32);
             let x = self.w.x - self.w.half + ((c % n) as f32 + self.r.f()) * step;
             let z = self.w.z - self.w.half + ((c / n) as f32 + self.r.f()) * step;
             let k = self.column(x, z);
