@@ -1196,12 +1196,26 @@ pub fn lay_hall(m: &mut BuildingModel, s: &HallSpec) -> Result<HallFacts, IronEr
             .map(|a| a.spring)
             .fold(0.0, f64::max)
     };
-    let mut heads: Vec<Vec<u32>> = vec![vec![]; f.lines.len()];
+    // column and block over it, per line and bay
+    let mut heads: Vec<Vec<[u32; 2]>> = vec![vec![]; f.lines.len()];
     if s.column > 0.0 {
-        let (g, w) = (s.girder, s.column * 0.8);
+        // a cast block on each column fills the depth of the girders, which butt against it
+        let (g, w, b) = (s.girder, s.column * 0.8, s.column * 1.3);
+        let mut seat = soft_box(v3(-b, 0.0, -b), v3(b, g, b), b * 0.08);
+        for y in [0.0, g - b * 0.35] {
+            join(
+                &mut seat,
+                &soft_box(
+                    v3(-b * 1.25, y, -b * 1.25),
+                    v3(b * 1.25, y + b * 0.35, b * 1.25),
+                    b * 0.08,
+                ),
+            );
+        }
+        let seat = part_one(m, seat, Stuff::CastIron);
         let girder = part(
             m,
-            at_levels(|l| lattice_girder(s.bay, g, w, l), [320.0, 90.0]),
+            at_levels(|l| lattice_girder(s.bay - 2.0 * b, g, w, l), [320.0, 90.0]),
             Stuff::WroughtIron,
         );
         let sw = (s.bay * 0.36).min(3.4);
@@ -1231,10 +1245,18 @@ pub fn lay_hall(m: &mut BuildingModel, s: &HallSpec) -> Result<HallFacts, IronEr
             };
             for (k, x) in xs.iter().enumerate() {
                 m.bears = true;
-                heads[i].push(put(m, c, v3(*x, 0.0, z), along));
-                // a cast block over the column fills the girder's depth
+                let post = put(m, c, v3(*x, 0.0, z), along);
+                let block = put(m, seat, v3(*x, h, z), along);
+                m.contacts.push(Contact {
+                    a: post,
+                    b: block,
+                    point: v3(*x, h, z),
+                    normal: DVec3::Y,
+                    area: 4.0 * b * b,
+                });
+                heads[i].push([post, block]);
                 if k < s.bays {
-                    put(m, girder, v3(*x, top, z), along);
+                    put(m, girder, v3(*x + b, top, z), along);
                 }
                 m.bears = false;
                 let y = h - s.column * 0.62;
@@ -1258,11 +1280,15 @@ pub fn lay_hall(m: &mut BuildingModel, s: &HallSpec) -> Result<HallFacts, IronEr
             let ids = rib.stand(m, v3(*x, foot, zc));
             if s.column > 0.0 {
                 for (line, id) in [(i, ids[0]), (i + 1, ids[ids.len() - 1])] {
+                    // a lower roof leans its feet against the side of a taller column
+                    let on_top = foot + 1e-6 > spring(line);
+                    let [post, block] = heads[line][k];
+                    let side = if line == i { DVec3::Z } else { -DVec3::Z };
                     m.contacts.push(Contact {
-                        a: heads[line][k],
+                        a: if on_top { block } else { post },
                         b: id,
                         point: v3(*x, foot, f.lines[line]),
-                        normal: DVec3::Y,
+                        normal: if on_top { DVec3::Y } else { side },
                         area: (s.column * 1.6).powi(2),
                     });
                 }
