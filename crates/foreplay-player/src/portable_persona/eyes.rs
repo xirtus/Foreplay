@@ -62,7 +62,15 @@ pub(super) fn eyeball_maps(left: bool) -> Arc<ImportedPbrTextures> {
         let mut recipe = EyeRecipe::preset(colour(), seed);
         // The imported texture's pupil (0.052 / 0.167 of the limbus) in mm.
         recipe.anatomy.pupil_radius = recipe.anatomy.limbus_radius * 0.052 / 0.167 * 0.95;
-        let (l, r) = recipe.build_pair();
+        let (mut l, mut r) = recipe.build_pair();
+        for e in [&mut l, &mut r] {
+            // The upper lid rests about 1.6 mm lower (blink rest in glb.rs),
+            // so its shadow starts lower on the ball, and it hides the real
+            // glint: paint a small catchlight on the upper pupil edge.
+            e.surface.lid_shadow_top = -0.01;
+            let pr = e.anatomy.pupil_radius;
+            e.surface.catchlight = Some((-0.55 * pr, 0.75 * pr, 0.35));
+        }
         let bake = |eye: &foreplay_eyes::Eye| {
             // The renderer has no socket occlusion of its own around the eye.
             let t = eye.bake(&IMPORTED_LAYOUT, 2048, 0.45);
