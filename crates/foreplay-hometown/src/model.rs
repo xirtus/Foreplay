@@ -255,6 +255,8 @@ pub enum WallAssembly {
     MetalStud,
     /// Block and brick outside, plaster inside.
     MasonryExterior,
+    /// Two leaves of brick and plaster, as houses were built before 1900. 228 mm.
+    OldBrick,
     /// Glass panes in aluminium mullions.
     CurtainWall,
     /// Interior glass partition.

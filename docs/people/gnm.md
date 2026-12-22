@@ -8,6 +8,7 @@ in two ways.
    [the data notes](../../crates/foreplay-people/data/README.md).
    ![The named people with scanned faces](scan-faces.jpg)
    ![Today's smile and the scanned smile](scan-smile.jpg)
+   ![Scanned open smiles before and after the lip seam opened cleanly](scan-open-smiles.jpg)
    ![The average woman's and man's face at four body mass indexes](scan-weight.jpg)
 2. **The full model** (`foreplay-gnm`): reads Google's `gnm_head.npz` and `gnm_body.npz` as published and evaluates
    identity, expression and pose in Rust. The files are not in this repo (download them from

@@ -57,6 +57,9 @@ impl HairStyle {
 pub fn brow_colour(hair: Vec3) -> Vec3 {
     let (hi, lo) = (hair.max_element(), hair.min_element());
     let dyed = ((hi - lo) / hi.max(1e-4) - 0.7).clamp(0.0, 0.2) / 0.2 * (hi / 0.2).min(1.0);
+    // Red hair is as saturated as a dye but natural.
+    let red = hair.x > 2.0 * hair.y && hair.y > 1.5 * hair.z && hi < 0.5;
+    let dyed = if red { 0.0 } else { dyed };
     (hair * 0.6).lerp(Vec3::new(0.02, 0.014, 0.01), dyed)
 }
 

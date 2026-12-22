@@ -5,15 +5,15 @@
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
 fn film(x: vec3f) -> vec3f {
-    // filmic curve (Hable) with a white point of 6
-    let a = x * (0.22 * x + 0.03) + 0.002;
-    let b = x * (0.22 * x + 0.3) + 0.06;
-    let w = (6.0 * (0.22 * 6.0 + 0.03) + 0.002) / (6.0 * (0.22 * 6.0 + 0.3) + 0.06) - 0.0333;
-    return clamp((a / b - 0.0333) / w, vec3f(0.0), vec3f(1.0));
+    let a = max(x, vec3f(0.0));
+    var c = clamp((a * (2.51 * a + 0.03)) / (a * (2.43 * a + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.45);
+    return mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, 0.93);
 }
 fn toned(p: vec2i) -> vec3f {
     let s = vec2i(textureDimensions(hdr)) - 1;
-    return film(textureLoad(hdr, clamp(p, vec2i(0), s), 0).rgb * t.x * 2.2);
+    let e = (vec2f(p) + 0.5) / vec2f(s + 1) - 0.5;
+    return film(textureLoad(hdr, clamp(p, vec2i(0), s), 0).rgb * t.x * (1.0 - 0.45 * dot(e, e)));
 }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let k = i32(t.y);

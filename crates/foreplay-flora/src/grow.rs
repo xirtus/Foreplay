@@ -386,9 +386,21 @@ fn grow_colonised(
             Vec3::new(0.0, -0.3, 0.0) + if stems > 1 { dir * 0.1 } else { Vec3::ZERO },
             -1,
         );
+        // a trunk grows up: it wanders a little and always turns back toward its own lean
+        let single = profile.is_none() && stems == 1;
+        let top = if single {
+            trunk_top.max(h * sp.leader)
+        } else {
+            trunk_top
+        };
         let mut y = -0.3;
-        while y < trunk_top {
-            dir = (dir + Vec3::new(rng.gauss() * 0.04, 0.0, rng.gauss() * 0.04)).normalize();
+        while y < top {
+            let wander = if single { 0.022 } else { 0.04 };
+            dir += Vec3::new(rng.gauss() * wander, 0.0, rng.gauss() * wander);
+            if single {
+                dir = dir.lerp(lean, 0.07);
+            }
+            dir = dir.normalize();
             let p = sk.nodes[id as usize].pos + dir * step;
             y = p.y;
             id = sk.add(p, id as i32);
@@ -488,7 +500,33 @@ fn grow_colonised(
     for n in &mut sk.nodes {
         n.leafy = true;
     }
+    if profile.is_none() {
+        relax(&mut sk);
+    }
     sk
+}
+
+/// Take the corners out of the growth steps: each node moves toward the middle of the node it
+/// grew from and the one that carries on from it. Roots and tips stay.
+fn relax(sk: &mut Skeleton) {
+    // the branch that carries most wood is the way the stem goes on
+    let mut carried = vec![1u32; sk.nodes.len()];
+    for i in (1..sk.nodes.len()).rev() {
+        if let Ok(parent) = usize::try_from(sk.nodes[i].parent) {
+            carried[parent] += carried[i];
+        }
+    }
+    for _ in 0..3 {
+        let old: Vec<Vec3> = sk.nodes.iter().map(|n| n.pos).collect();
+        for n in &mut sk.nodes {
+            let Ok(parent) = usize::try_from(n.parent) else {
+                continue;
+            };
+            if let Some(&next) = n.children.iter().max_by_key(|&&c| carried[c as usize]) {
+                n.pos = n.pos.lerp((old[parent] + old[next as usize]) * 0.5, 0.5);
+            }
+        }
+    }
 }
 
 fn grow_conifer(sp: &Species, h: f32, rng: &mut Rng) -> Skeleton {
@@ -1085,6 +1123,21 @@ fn sculpt_branch(chain: &Chain) -> Vec<(Vec3, f32)> {
     smooth
 }
 
+/// More rings where a trunk spreads into its roots.
+fn sculpt_foot(points: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
+    let mut out = Vec::with_capacity(points.len() + 12);
+    for pair in points.windows(2) {
+        let [(a, ra), (b, rb)] = [pair[0], pair[1]];
+        let rings = if a.y < 0.8 { 3 } else { 1 };
+        for ring in 0..rings {
+            let t = ring as f32 / rings as f32;
+            out.push((a.lerp(b, t), ra + (rb - ra) * t));
+        }
+    }
+    out.extend(points.last());
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tube(
     verts: &mut Vec<BarkVertex>,
@@ -1097,10 +1150,13 @@ fn tube(
     class: u32,
     trunk_r: f32,
     sculpted: bool,
+    rooted: bool,
 ) {
     let r0 = pts[0].1;
     let sides = if sculpted {
         ((r0 * 55.0).round() as usize + 7).clamp(7, 23)
+    } else if rooted {
+        ((r0 * 80.0).round() as usize + 5).clamp(8, 26)
     } else {
         ((r0 * 55.0).round() as usize + 3).clamp(3, 16)
     };
@@ -1150,6 +1206,12 @@ fn tube(
         let thin = (1.0 - (r / trunk_r.max(0.01)).sqrt()).clamp(0.0, 1.0);
         let flex = (flex0 * 0.6 + thin * 0.5 + 0.2 * acc / total).clamp(0.0, 1.0);
         let ao = shade.light(p, dirs).powf(0.6);
+        // a trunk that narrows upward faces up a little
+        let widen = if rooted && i + 1 < pts.len() {
+            (pts[i + 1].1 - r) / p.distance(pts[i + 1].0).max(1e-3)
+        } else {
+            0.0
+        };
         rings.push(verts.len() as u32);
         for s in 0..=sides {
             let a = s as f32 / sides as f32 * std::f32::consts::TAU;
@@ -1165,11 +1227,21 @@ fn tube(
                     1.0 + flare * cs2 + 0.064 * cs3,
                     -2.0 * flare * sn2 - 0.192 * sn3,
                 )
+            } else if rooted {
+                // the big roots carry their ridges a little way up the trunk
+                let k = 0.30 * (-(p.y.max(-0.1) + 0.1) / (r0 * 1.6).max(0.05)).exp();
+                let (sn3, cs3) = (3.0 * a + phase * 6.0).sin_cos();
+                let (sn5, cs5) = (5.0 * a + phase * 17.0).sin_cos();
+                (
+                    1.0 + k * (0.55 * cs3 + 0.45 * cs5 + 0.45),
+                    -k * (1.65 * sn3 + 2.25 * sn5),
+                )
             } else {
                 (1.0, 0.0)
             };
             let pos = p + dir * r * shape;
-            let normal = (dir * shape - around * angular_slope).normalize_or(dir);
+            let normal =
+                (dir * shape - around * angular_slope - t * shape * widen).normalize_or(dir);
             verts.push(BarkVertex {
                 pos: pos.to_array(),
                 normal: oct(normal),
@@ -1293,8 +1365,12 @@ pub(crate) fn grow_with_profile(
             .find(|&k| r >= BARK_MIN_RADIUS[k])
             .unwrap_or(0);
         let smooth;
+        let rooted = !sculpted && sp.form == Form::Broadleaf && c.parent_radius.is_none();
         let points = if sculpted {
             smooth = sculpt_branch(&c);
+            smooth.as_slice()
+        } else if rooted {
+            smooth = sculpt_foot(&c.pts);
             smooth.as_slice()
         } else {
             c.pts.as_slice()
@@ -1310,6 +1386,7 @@ pub(crate) fn grow_with_profile(
             class as u32,
             trunk_r,
             sculpted,
+            rooted,
         );
     }
     let skeleton_index_count = groups.iter().map(Vec::len).sum();
@@ -1335,6 +1412,7 @@ pub(crate) fn grow_with_profile(
             &dirs,
             0,
             trunk_r,
+            false,
             false,
         );
     }
@@ -1440,6 +1518,34 @@ mod tests {
         let b = grow(&species::BIRCH, 7);
         assert_eq!(a.leaves.len(), b.leaves.len());
         assert_eq!(a.bark.len(), b.bark.len());
+    }
+
+    /// Trunks once turned by up to 60 degrees where the bare stem met the crown.
+    #[test]
+    fn trunks_have_no_kinks() {
+        for sp in [species::OAK, species::BEECH, species::BIRCH, species::MAPLE] {
+            for seed in 0..12 {
+                let mut rng = Rng::new(seed);
+                let h = rng.range(sp.height.0, sp.height.1);
+                let mut sk = grow_colonised(&sp, h, &mut rng, None);
+                assign_radii(&mut sk, &sp);
+                let trunk = chains(&sk, &mut rng, false).swap_remove(0);
+                let steps: Vec<Vec3> = trunk
+                    .pts
+                    .windows(2)
+                    .filter(|w| w[1].0.y < h * 0.5)
+                    .map(|w| (w[1].0 - w[0].0).normalize())
+                    .collect();
+                for turn in steps.windows(2).map(|s| s[0].angle_between(s[1])) {
+                    assert!(turn < 0.35, "{} {seed} turns {turn} at once", sp.name);
+                }
+                // and it stands: below the crown no part leans further than 20 degrees
+                let bare = (h * sp.crown_base / sp.step) as usize;
+                for d in &steps[..bare.min(steps.len())] {
+                    assert!(d.y > 0.94, "{} {seed} leans {}", sp.name, d.y.acos());
+                }
+            }
+        }
     }
 
     #[test]

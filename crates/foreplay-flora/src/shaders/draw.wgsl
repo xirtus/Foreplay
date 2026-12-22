@@ -474,18 +474,20 @@ fn shade_foliage(albedo: vec3<f32>, n_in: vec3<f32>, wp: vec3<f32>, ao: f32, wet
     let ndl = dot(n, l);
     let diff = max(ndl, 0.0);
     // light through the blade: thin leaves glow yellow-green against the sun
-    let trans = (max(-ndl, 0.0) * 0.6 + pow(max(dot(-v, l), 0.0), 6.0) * 0.9) * 0.6;
-    let tcol = albedo * vec3<f32>(1.6, 1.9, 0.9);
+    let trans = max(-ndl, 0.0) * 0.65 + pow(max(dot(-v, l), 0.0), 5.0) * 0.45;
+    let tcol = albedo * vec3<f32>(1.65, 1.75, 0.75);
     let h = normalize(v + l);
     let rough = mix(0.45, 0.12, wet);
     let spec = pow(max(dot(n, h), 0.0), 2.0 / (rough * rough)) * mix(0.04, 0.25, wet) * diff;
     let sun = frame.sun_col.rgb * frame.sun_dir.w;
     var base = albedo * mix(1.0, 0.65, wet);
     base = mix(base, vec3<f32>(0.85, 0.88, 0.92), snow);
-    let amb = sky_ambient(n) * pow(ao, 1.25) * 0.85;
+    // a leaf that sees much of the sky is above the cover, not under it
+    let cover = canopy_at(wp) * (1.0 - 0.8 * ao);
+    let amb = forest_ambient(n, cover) * ao;
     // skylight passing through the blade from behind: what keeps an overcast
     // canopy green instead of black
-    let sky_through = sky_ambient(-n) * ao * 0.45 * (1.0 - snow);
+    let sky_through = forest_ambient(-n, cover) * ao * 0.5 * (1.0 - snow);
     var c = base * (sun * diff * sh + amb) + tcol * sky_through + tcol * sun * trans * sh * (1.0 - snow) * (0.4 + 0.6 * ao) + sun * spec * sh;
     // rain drops on the blades catch the light
     if (wet > 0.1) {
@@ -632,37 +634,84 @@ fn vs_bark(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     return o;
 }
 
-// Bark relief: (albedo multiplier, bump along around, bump along length)
-fn bark_pattern(p: u32, uv: vec2<f32>, h: f32) -> vec3<f32> {
-    let q = vec2<f32>(uv.x * 9.0, uv.y * 9.0);
-    switch p {
-        case 1u: { // smooth (beech): faint mottling
-            let m = fbm2(q * vec2<f32>(1.0, 0.5), 3);
-            return vec3<f32>(0.85 + 0.3 * m, 0.0, 0.0);
+// What a species' own pattern adds to its bark.
+struct Bark {
+    tone: f32,      // multiplies the bark colour
+    rise: f32,      // height of the surface (m), 0 at the top of the ridges
+};
+
+// Cells that close around the trunk: `around` of them side by side, `along` per turn of length.
+// x = 0 in the crack between two cells, growing inward; y = the cell's own number 0..1.
+fn bark_cells(uv: vec2<f32>, around: f32, along: f32, salt: u32) -> vec2<f32> {
+    let q = uv * vec2<f32>(around, along);
+    let c = floor(q);
+    var near = 9.0;
+    var next = 9.0;
+    var own = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let i = c + vec2<f32>(f32(x), f32(y));
+            let k = vec2<f32>(i.x - around * floor(i.x / around), i.y);
+            let r = cell_hash(k, salt);
+            let d = distance(q, i + 0.15 + 0.7 * vec2<f32>(r, cell_hash(k, salt + 1u)));
+            if (d < near) {
+                next = near;
+                near = d;
+                own = r;
+            } else {
+                next = min(next, d);
+            }
         }
-        case 2u: { // birch: white with dark lenticels, black at the base
-            let lent = smoothstep(0.55, 0.75, vnoise(vec2<f32>(uv.x * 5.0, uv.y * 26.0)) * vnoise(vec2<f32>(uv.x * 18.0, uv.y * 3.0)) * 1.8);
-            let base = smoothstep(2.2, 0.4, h) * (0.5 + 0.5 * vnoise(q * 2.0));
-            let m = 1.0 - lent * 0.8 - base * 0.75;
-            return vec3<f32>(m, 0.0, lent * 0.6);
+    }
+    return vec2<f32>(next - near, own);
+}
+
+// Short dark marks that lie across the trunk, thin and tapering. 1 inside a mark.
+fn bark_marks(uv: vec2<f32>, around: f32, along: f32, share: f32, thick: f32, salt: u32) -> f32 {
+    let q = uv * vec2<f32>(around, along) + vec2<f32>(0.0, 0.35 * vnoise(uv * vec2<f32>(around * 2.0, 6.0)));
+    let i = floor(q);
+    let k = vec2<f32>(i.x - around * floor(i.x / around), i.y);
+    if (cell_hash(k, salt) > share) {
+        return 0.0;
+    }
+    let long = mix(0.12, 0.46, cell_hash(k, salt + 1u));
+    let at = vec2<f32>(mix(long, 1.0 - long, cell_hash(k, salt + 2u)), 0.5);
+    let d = (q - i - at) / vec2<f32>(long, thick * mix(0.6, 1.0, cell_hash(k, salt + 3u)));
+    return 1.0 - smoothstep(0.55, 1.0, dot(d, d));
+}
+
+fn bark_pattern(p: u32, uv: vec2<f32>, h: f32) -> Bark {
+    let wander = vec2<f32>(vnoise(uv * vec2<f32>(5.0, 2.0)), vnoise(uv * vec2<f32>(9.0, 5.0) + 7.0)) - 0.5;
+    switch p {
+        case 1u: { // smooth (beech): grey, faintly banded, with pale lichen
+            let band = vnoise(vec2<f32>(uv.x * 3.0, uv.y * 14.0));
+            let lichen = smoothstep(0.58, 0.70, fbm2(uv * vec2<f32>(9.0, 7.0), 4) * 1.75);
+            return Bark(0.74 + 0.26 * band + 0.42 * lichen, -0.0012 * band);
+        }
+        case 2u: { // birch: white paper, thin dashes, a few eye-shaped scars, black cracks at the foot
+            let dash = max(bark_marks(uv, 7.0, 46.0, 0.42, 0.16, 5u), bark_marks(uv + vec2<f32>(0.37, 0.11), 13.0, 74.0, 0.34, 0.20, 15u) * 0.8);
+            let rough = uv + (wander + 0.4 * (vnoise(uv * 60.0) - 0.5)) * vec2<f32>(0.05, 0.05);
+            let scar = bark_marks(rough, 3.0, 3.4, 0.30, 0.20, 25u);
+            let foot = smoothstep(1.3, 0.1, h + (vnoise(uv * vec2<f32>(8.0, 3.0)) - 0.5) * 1.3);
+            let crack = foot * (1.0 - 0.6 * smoothstep(0.05, 0.30, bark_cells(uv + wander * 0.05, 9.0, 4.0, 3u).x));
+            let paper = 0.86 + 0.20 * vnoise(vec2<f32>(uv.x * 4.0, uv.y * 30.0));
+            return Bark(paper * (1.0 - 0.72 * dash) * (1.0 - 0.86 * scar) * (1.0 - 0.80 * crack), -0.002 * dash - 0.006 * scar - 0.012 * crack);
         }
         case 3u: { // plates (pine, spruce)
-            let c = vnoise(vec2<f32>(uv.x * 7.0, uv.y * 4.0) + vnoise(q) * 0.8);
-            let crack = smoothstep(0.42, 0.5, abs(fract(c * 3.0) - 0.5) * 2.0);
-            return vec3<f32>(0.7 + 0.4 * c - crack * 0.4, crack * 0.6, crack * 0.3);
+            let c = bark_cells(uv + wander * 0.07, 9.0, 6.0, 41u);
+            let plate = smoothstep(0.02, 0.26, c.x);
+            return Bark((0.34 + 0.70 * plate) * (0.80 + 0.40 * c.y), 0.012 * (plate - 1.0));
         }
-        case 4u: { // fibrous (redwood): long soft ridges, stringy, deep red-brown
-            let w = vnoise(vec2<f32>(uv.x * 4.0, uv.y * 0.35)) * 1.2;
-            let ridge = abs(sin((uv.x * 24.0 + w) * PI));
-            let fib = vnoise(vec2<f32>(uv.x * 90.0, uv.y * 1.5));
-            let fur = smoothstep(0.1, 0.8, ridge) * (0.8 + 0.2 * fib);
-            return vec3<f32>(0.55 + 0.6 * fur, (fur - 0.5) * 1.6, 0.0);
+        case 4u: { // fibrous (redwood): long soft ridges that split and join
+            let c = bark_cells(uv + wander * vec2<f32>(0.05, 0.2), 17.0, 1.5, 61u);
+            let ridge = smoothstep(0.0, 0.55, c.x);
+            let fibre = vnoise(vec2<f32>(uv.x * 160.0, uv.y * 5.0));
+            return Bark((0.36 + 0.72 * ridge) * (0.80 + 0.35 * fibre), 0.030 * (ridge - 1.0));
         }
-        default: { // furrowed (oak, maple): vertical ridges that wander and split
-            let w = vnoise(vec2<f32>(uv.x * 5.0, uv.y * 1.2)) * 1.6 + vnoise(vec2<f32>(uv.x * 11.0, uv.y * 3.0)) * 0.5;
-            let ridge = abs(sin((uv.x * 13.0 + w) * PI));
-            let fur = smoothstep(0.15, 0.7, ridge) * (0.75 + 0.25 * vnoise(q * vec2<f32>(1.0, 3.0)));
-            return vec3<f32>(0.45 + 0.75 * fur, (fur - 0.5) * 1.4, 0.0);
+        default: { // furrowed (oak, maple): ridges that wander, split and join
+            let c = bark_cells(uv + wander * vec2<f32>(0.05, 0.12), 15.0, 4.2, 81u);
+            let ridge = smoothstep(0.02, 0.42, c.x);
+            return Bark((0.36 + 0.74 * ridge) * (0.82 + 0.30 * c.y), 0.020 * (ridge - 1.0));
         }
     }
 }
@@ -675,21 +724,38 @@ fn fs_bark(in: BarkVary) -> MainOut {
     }
     let kind = u32(in.info.x);
     let pat = bark_pattern(kind, in.uv, in.h_local);
+    // the pattern is a height: tilt the normal by how that height changes over the surface
+    let dx = dpdx(in.wp);
+    let dy = dpdy(in.wp);
+    let hx = dpdx(pat.rise);
+    let hy = dpdy(pat.rise);
     var n = normalize(in.normal);
-    // bend the normal around the trunk by the relief
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9);
     let tang = normalize(cross(up, n));
     let along = cross(n, tang);
+    let ra = cross(dy, n);
+    let rb = cross(n, dx);
+    let det = dot(dx, ra);
+    let slope = (ra * hx + rb * hy) * sign(det) / max(abs(det), 1e-9);
+    // finer than a pixel it is only noise
+    let seen = smoothstep(0.012, 0.003, length(dx) + length(dy));
     // measured bark: the scan carries the fine relief and colour noise,
     // the species pattern the large-scale character (ridges, plates, birch)
     let bk = scan_uv_relief(2, vec2<f32>(in.uv.x * 2.0, in.uv.y * 0.8), in.wp, n, tang, along, frame.relief.y);
-    let scan_w = select(1.0, 0.35, kind == 2u || kind == 1u);
-    n = normalize(n + tang * pat.y * 0.35 + bk.bump * 1.2 * scan_w);
+    let scan_w = select(0.75, 0.22, kind == 2u || kind == 1u);
+    n = normalize(n - slope * (seen / max(1.0, length(slope) * 0.7)) + bk.bump * 1.2 * scan_w);
     let detail = mix(vec3<f32>(1.0), bk.albedo / vec3<f32>(0.053, 0.034, 0.021), scan_w * 0.75);
-    var albedo = in.col_ao.rgb * pat.x * clamp(detail, vec3<f32>(0.25), vec3<f32>(2.2));
-    // moss on the lower trunk, more where it is damp; logs get mossy as they rot
-    let moss_amt = clamp((1.0 - in.h_local / 2.5) * 0.4 + in.info.z * 0.8 + wetness() * 0.15, 0.0, 1.0) * smoothstep(0.3, 0.7, vnoise(in.wp.xz * 3.0 + in.wp.y * 2.0));
-    albedo = mix(albedo, vec3<f32>(0.10, 0.16, 0.04), moss_amt * select(0.6, 1.0, in.info.w > 1.5));
+    var albedo = in.col_ao.rgb * pat.tone * clamp(detail, vec3<f32>(0.25), vec3<f32>(2.2));
+    if (kind == 2u) {
+        // where the paper has peeled the younger bark is warm
+        albedo *= mix(vec3<f32>(1.0), vec3<f32>(1.02, 0.80, 0.62), 0.7 * smoothstep(0.50, 0.85, vnoise(vec2<f32>(in.uv.x * 5.0, in.uv.y * 9.0) + 31.0)));
+    }
+    // green algae on the damp side, moss climbing from the roots; logs get mossy as they rot
+    let damp = fbm2(vec2<f32>(in.uv.x * 6.0, in.uv.y * 3.0) + in.wp.xz * 0.05, 4) * 1.75;
+    albedo = mix(albedo, albedo * vec3<f32>(0.62, 0.80, 0.36), 0.75 * smoothstep(0.45, 0.80, damp) * smoothstep(9.0, 1.0, in.h_local));
+    let climb = smoothstep(1.1, 0.0, in.h_local + (damp - 0.5) * 1.6) + in.info.z * 0.8 + wetness() * 0.15;
+    let moss_amt = clamp(climb, 0.0, 1.0) * smoothstep(0.25, 0.6, vnoise(in.wp.xz * 9.0 + in.wp.y * 7.0));
+    albedo = mix(albedo, mix(vec3<f32>(0.022, 0.040, 0.008), vec3<f32>(0.11, 0.16, 0.022), vnoise(in.wp.xz * 60.0 + in.wp.y * 43.0)), moss_amt * select(0.85, 1.0, in.info.w > 1.5));
     let wet = wetness();
     let cr = eval_causal_flora_response(
         frame.causal.x,
@@ -715,7 +781,7 @@ fn fs_bark(in: BarkVary) -> MainOut {
     let sun = frame.sun_col.rgb * frame.sun_dir.w;
     let ao = in.col_ao.w;
     // bark sits in the shade of its own crown: less open sky than a leaf
-    let amb = sky_ambient(n) * ao * mix(0.55, 0.8, clamp(n.y, 0.0, 1.0));
+    let amb = forest_ambient(n, canopy_at(in.wp)) * ao * mix(0.75, 0.9, clamp(n.y, 0.0, 1.0));
     var c = albedo * (sun * diff * sh + amb) + sun * spec * sh * diff + cr.emissive_rgb * 0.45;
     c = apply_fog(c, in.wp);
     o.hdr = vec4<f32>(c, 1.0);
@@ -728,7 +794,7 @@ fn fs_bark_bake(in: BarkVary) -> BakeOut {
     var o: BakeOut;
     let pat = bark_pattern(u32(in.info.x), in.uv, in.h_local);
     let n = normalize(in.normal);
-    o.a = vec4<f32>(in.col_ao.w, pat.x * 0.5, 0.0, 1.0);
+    o.a = vec4<f32>(in.col_ao.w, pat.tone * 0.5, 0.0, 1.0);
     o.b = vec4<f32>(n * 0.5 + 0.5, in.clip.z);
     return o;
 }
@@ -877,7 +943,7 @@ fn fs_imp(in: ImpVary) -> ImpOut {
         var albedo = a.col_bark.rgb * s.a.y * 2.0 * mix(1.0, 0.55, wet);
         albedo = mix(albedo, vec3<f32>(0.85, 0.88, 0.92), frame.season.w * smoothstep(0.35, 0.75, n.y));
         let sh = shadow_at(wp, n);
-        c = albedo * (frame.sun_col.rgb * frame.sun_dir.w * max(dot(n, frame.sun_dir.xyz), 0.0) * sh + sky_ambient(n) * s.a.x);
+        c = albedo * (frame.sun_col.rgb * frame.sun_dir.w * max(dot(n, frame.sun_dir.xyz), 0.0) * sh + forest_ambient(n, canopy_at(wp) * 0.6) * s.a.x);
     }
     c = apply_fog(c, wp);
     o.hdr = vec4<f32>(c, 1.0);
@@ -1251,8 +1317,7 @@ fn terrain_shade(in: TerrVary) -> MainOut {
     let hv = normalize(v + l);
     let spec = pow(max(dot(n, hv), 0.0), 2.0 / (rough * rough)) * spec_amt;
     let sun = frame.sun_col.rgb * frame.sun_dir.w;
-    let ao = 1.0 - canopy * 0.55;
-    var c = albedo * (sun * diff * sh + sky_ambient(n) * ao) + sun * spec * sh;
+    var c = albedo * (sun * diff * sh + forest_ambient(n, canopy)) + sun * spec * sh;
     c = apply_fog(c, wp);
     o.hdr = vec4<f32>(c, 1.0);
     let mask = select(0.0, 1.0, pud > 0.5) * (1.0 - snow);
@@ -1361,7 +1426,7 @@ fn fs_rock(in: RockVary) -> MainOut {
     let hv = normalize(v + l);
     let spec = pow(max(dot(n, hv), 0.0), 2.0 / (rough * rough)) * mix(0.04, 0.35, wet);
     let sun = frame.sun_col.rgb * frame.sun_dir.w;
-    var col = albedo * (sun * diff * sh + sky_ambient(n) * ao) + sun * spec * sh * diff;
+    var col = albedo * (sun * diff * sh + forest_ambient(n, canopy_at(in.wp)) * ao) + sun * spec * sh * diff;
     col = apply_fog(col, wp);
     o.hdr = vec4<f32>(col, 1.0);
     o.aux = vec4<f32>(distance(wp, frame.cam_pos.xyz), 0.0, 0.0, 1.0);
@@ -1412,7 +1477,7 @@ fn fs_sky(in: SkyVary) -> MainOut {
     var o: MainOut;
     let w = frame.inv_view_proj * vec4<f32>(in.ndc, 0.5, 1.0);
     let d = normalize(w.xyz / w.w - frame.cam_pos.xyz);
-    o.hdr = vec4<f32>(sky_colour(d), 1.0);
+    o.hdr = vec4<f32>(mix(sky_colour(d), haze_colour(d), haze_share(d, 1e5)), 1.0);
     o.aux = vec4<f32>(1e5, 0.0, 0.0, 1.0);
     return o;
 }
