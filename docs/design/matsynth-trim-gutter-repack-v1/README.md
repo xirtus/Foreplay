@@ -149,6 +149,13 @@ The Python generator also mirrors the structural `validate()` rules before writi
 | artifacts | 5 channel hashes, byte lengths and PNG dimensions match the manifest; re-checked by `--verify-only` |
 | baseline | baseline manifest artifact hashes match disk before and after; baseline spec/manifest hashes unchanged |
 
+Per-region `min_border_gap_px` (minimum of the nearest-neighbour content gap and the atlas-border
+distance — the same field name the [mip audit](../matsynth-trim-mips-v1/mip_audit_manifest.json)
+uses) is 128 px for border-limited regions and 256 px for the interior mid-band regions; the audit
+minimum is 128 px and all 12 `safe_for_atlas_sampler` flags are `true`
+(`validation_report.json → coverage.per_region_gap`). Re-running the generator reproduces the
+same five PNG SHA-256 values (checked).
+
 ## Files
 
 | file | content |

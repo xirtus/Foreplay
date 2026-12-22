@@ -41,7 +41,6 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_render::gpu_visbuf_3dgs_sr::{
     GpuVisBufInstance, VISBUF_CLEAR_PAYLOAD, unpack_visbuf_payload,
 };
-use foreplay_render::nanite_cluster_codec::MAX_CODEC_CLUSTER_TRIS;
 use foreplay_render::nanite_cluster_gpu::{
     CULL_FLAG_BACKFACE, CULL_FLAG_FRUSTUM, CULL_FLAG_LOD, ClusterDagBuilder, GpuClusterCullStats,
     HierarchicalClusterCut, NaniteClusterCullerGpu, NaniteCullParams,
@@ -501,12 +500,12 @@ fn render_cut(
                     snap.work_item_indices[i - pw],
                     snap.work_item_indices[i + pw],
                 ];
-                if nbrs.iter().all(|&w| w == nbrs[0]) && nbrs[0] != u32::MAX {
-                    same_work_item += 1;
-                } else if nbrs.iter().all(|&w| w != u32::MAX) && nbrs[0] != nbrs[1] {
-                    different_work_item += 1;
-                } else if nbrs.iter().all(|&w| w != u32::MAX) {
-                    different_work_item += 1;
+                if nbrs.iter().all(|&w| w != u32::MAX) {
+                    if nbrs.iter().all(|&w| w == nbrs[0]) {
+                        same_work_item += 1;
+                    } else {
+                        different_work_item += 1;
+                    }
                 } else {
                     other += 1;
                 }
