@@ -19,6 +19,7 @@
 //!   fernbank_island --terrain-live-review <DIR> # Capture matched brush and runoff evidence
 //!   fernbank_island --smoke           # 5-frame windowed smoke test
 //!   fernbank_island --rocky-shore --calm            # The same shore with a calm sea
+//!   fernbank_island --rocky-shore-bench [N] [WxH] [--calm] # Time the shore, print and exit
 //!   fernbank_island --rocky-shore     # Live Surf Cove wave, rock and hearth study
 
 #![forbid(unsafe_code)]
@@ -915,6 +916,7 @@ fn main() {
                     .ok_or_else(|| format!("Usage: fernbank_island {mode} <DIR> [--calm]"))
                     .and_then(|path| rocky_shore::capture_compare(Path::new(path))),
             ),
+            "--rocky-shore-bench" => Some(rocky_shore::bench(&args[1..])),
             "--rocky-shore-verify" => Some(rocky_shore::verify()),
             "--rocky-shore-capture" | "--rocky-shore-frames" => Some(
                 args.get(1)
