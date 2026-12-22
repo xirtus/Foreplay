@@ -1,4 +1,5 @@
 //! Small math, noise and random helpers, and the one place where work is shared out over cores.
+//! Shared by snow and sand; every function here gives the same bits as both browser versions.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct V3 {
@@ -234,8 +235,52 @@ pub fn fbm3(p: V3, oct: u32) -> f32 {
     s
 }
 
+/// Value noise taken one corner at a time, as the sand's browser version does. The faster [`vn3`]
+/// above blends its corners in another order and can differ in the last bit, so a crate checked bit
+/// for bit against a browser version uses the one that version used.
+pub mod plain {
+    use super::*;
+    pub fn vn3(p: V3) -> f32 {
+        let (fx, fy, fz) = (p.x.floor(), p.y.floor(), p.z.floor());
+        let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
+        let s = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (u, v, w) = (s(p.x - fx), s(p.y - fy), s(p.z - fz));
+        let c = |a: i32, b: i32, d: i32| h3(ix + a, iy + b, iz + d);
+        let l0 = lerp(
+            lerp(c(0, 0, 0), c(1, 0, 0), u),
+            lerp(c(0, 1, 0), c(1, 1, 0), u),
+            v,
+        );
+        let l1 = lerp(
+            lerp(c(0, 0, 1), c(1, 0, 1), u),
+            lerp(c(0, 1, 1), c(1, 1, 1), u),
+            v,
+        );
+        lerp(l0, l1, w) * 2.0 - 1.0
+    }
+    pub fn fbm3(p: V3, oct: u32) -> f32 {
+        let (mut a, mut f, mut s) = (0.5, 1.0, 0.0);
+        for _ in 0..oct {
+            s += a * vn3(p * f + v3(3.1, 7.7, 1.3));
+            a *= 0.5;
+            f *= 2.03;
+        }
+        s
+    }
+}
+
+/// Shortest turn that takes unit vector `a` to `b`.
+pub fn turn(a: V3, b: V3) -> Q {
+    let c = a.cross(b);
+    let w = 1.0 + a.dot(b);
+    if w < 1e-4 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    qnorm([c.x, c.y, c.z, w])
+}
+
 /// Transcendental functions from one portable library. The system's own differ in the last bit between
-/// macOS, Linux and the browser; with these, the same inputs give the same snow everywhere.
+/// macOS, Linux and the browser; with these, the same inputs give the same snow and sand everywhere.
 pub trait Det {
     fn dexp(self) -> Self;
     fn dsin(self) -> Self;
@@ -244,6 +289,7 @@ pub trait Det {
     fn datan2(self, x: Self) -> Self;
     fn dpowf(self, e: Self) -> Self;
     fn dcbrt(self) -> Self;
+    fn dln(self) -> Self;
 }
 impl Det for f32 {
     #[inline(always)]
@@ -273,6 +319,10 @@ impl Det for f32 {
     #[inline(always)]
     fn dcbrt(self) -> f32 {
         libm::cbrtf(self)
+    }
+    #[inline(always)]
+    fn dln(self) -> f32 {
+        libm::logf(self)
     }
 }
 
