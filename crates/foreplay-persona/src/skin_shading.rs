@@ -795,7 +795,8 @@ pub fn shade_eye_grown(
     let to_world = |l: Vec3| ax * l.x + ay * l.y + g * l.z;
     let d = (p - eye.centre).normalize_or(g);
     let (du, dl) = (lids.upper, lids.lower);
-    let lid = (0.18 + 0.82 * (du / 0.0032).clamp(0.0, 1.0).powf(0.8))
+    // The upper lid and lashes throw a soft shadow ~4 mm down the eye.
+    let lid = (0.12 + 0.88 * smoothstep01(du / 0.0045).powf(0.9))
         * (0.55 + 0.45 * (dl / 0.0012).clamp(0.0, 1.0));
     let (inner, outer) = (lids.inner, lids.outer);
     let corner_ao = 0.45 + 0.55 * (inner.min(outer) / 0.005).clamp(0.0, 1.0).sqrt();
@@ -820,12 +821,12 @@ pub fn shade_eye_grown(
             0.55 * self.lid
         }
         fn irradiance(&self, _p: Vec3, n: Vec3) -> Vec3 {
-            (self.sky)((self.to_world)(n)) * 0.8 * self.lid
+            (self.sky)((self.to_world)(n)) * 1.2 * self.lid
         }
     }
     let local_lights: Vec<foreplay_eyes::EyeLight> = lights
         .iter()
-        .map(|l| foreplay_eyes::EyeLight { dir: to_local(l.dir), colour: l.colour, size: 0.12 })
+        .map(|l| foreplay_eyes::EyeLight { dir: to_local(l.dir), colour: l.colour, size: 0.05 })
         .collect();
     let around = Around {
         sky: &sky,
@@ -862,15 +863,22 @@ pub fn shade_eye_grown(
         }
         c = c.lerp(Vec3::new(0.55, 0.26, 0.24) * (lit + sky(d) * 0.8) * lid, k);
     }
-    // Tear meniscus along the lower lid.
-    if dl < 0.0006 {
-        let w = 1.0 - dl / 0.0006;
+    // Tear meniscus along the lower lid: a thin continuous wet bead. Its
+    // concave surface reflects a broad band of the sky and a soft glint,
+    // never isolated white patches.
+    if dl < 0.0005 {
+        let w = smoothstep01(1.0 - dl / 0.0005);
         let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
-        let mut m = 0.04 * w;
+        let mut m = sky(nm) * 0.06 * w;
         for l in lights {
-            m += l.colour.max_element() * ggx(nm, v, l.dir, 0.08, 0.025) * w * 0.25;
+            m += l.colour * ggx(nm, v, l.dir, 0.22, 0.025) * w * 0.12;
         }
-        c += Vec3::splat(m.min(4.0));
+        c += m.min(Vec3::splat(0.8));
     }
     c
+}
+
+fn smoothstep01(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }

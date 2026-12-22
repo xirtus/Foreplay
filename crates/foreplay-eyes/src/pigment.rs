@@ -127,7 +127,7 @@ impl IrisPreset {
             Self::Blue => (Pigment::new(0.35, 0.15), Pigment::new(0.16, 0.0)),
             Self::Grey => (Pigment::new(0.4, 0.25), Pigment::new(0.25, 0.08)),
             Self::Green => (Pigment::new(0.9, 1.6), Pigment::new(0.42, 0.42)),
-            Self::Hazel => (Pigment::new(2.2, 2.4), Pigment::new(0.75, 0.45)),
+            Self::Hazel => (Pigment::new(1.5, 2.9), Pigment::new(0.75, 0.45)),
             Self::Amber => (Pigment::new(0.9, 2.6), Pigment::new(0.7, 2.0)),
             Self::LightBrown => (Pigment::new(2.6, 2.5), Pigment::new(1.8, 2.2)),
             Self::Brown => (Pigment::new(3.6, 0.8), Pigment::new(3.0, 0.7)),

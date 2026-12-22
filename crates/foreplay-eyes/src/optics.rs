@@ -185,7 +185,8 @@ impl Eye {
                 return Vec3::new(0.012, 0.009, 0.008) * env.irradiance(q, Vec3::Z) * 2.0;
             }
             let (zs, _) = if r < a.pupil_radius {
-                (a.iris_base_z(a.pupil_radius) - 0.25, 0.0)
+                // The pupil is an opening in a thin sheet, not a well.
+                (self.iris_z(a.pupil_radius, th).0 - 0.03, 0.0)
             } else {
                 self.iris_z(r, th)
             };
@@ -237,12 +238,12 @@ impl Eye {
             let tr = 1.0 - fresnel(l.dir.dot(nc), self.surface.f0);
             // Focusing: the dome narrows the beam it bends, more so the more it bends.
             let focus = (n.dot(-lin).max(0.0) / n.dot(l.dir).max(0.08)).clamp(0.0, 3.0);
-            let irr = n.dot(-lin).max(0.0) * (0.7 + 0.3 * focus);
+            let irr = n.dot(-lin).max(0.0) * (0.85 + 0.15 * focus.min(2.0));
             e += l.colour * irr * tr * through_cornea * env.visibility(pc, l.dir);
         }
         // Sky through the cornea, seen from the iris: mostly straight out.
         let amb = env.irradiance(Vec3::new(h.x, h.y, a.apex_z() - 0.3), Vec3::Z) * 0.85;
-        let diffuse = s.albedo * (e / std::f32::consts::PI + amb) * s.cavity;
+        let diffuse = s.albedo * (e / std::f32::consts::PI + amb) * s.cavity * s.shade.sqrt();
         // A faint sheen on the stroma ridges.
         let v = -d;
         let mut spec = 0.0;

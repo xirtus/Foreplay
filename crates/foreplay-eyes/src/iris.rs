@@ -60,9 +60,9 @@ impl IrisRecipe {
             inner,
             outer,
             collarette: 0.32,
-            fibres: 2600,
+            fibres: 3400,
             // Light irises show more open crypts; dark ones a smoother velvet.
-            crypts: if light { 18 } else { 12 },
+            crypts: if light { 20 } else { 12 },
             furrows: if light { 4 } else { 6 },
             freckles: if light { 2 } else { 1 },
             root_ring: if light { 0.6 } else { 0.35 },
@@ -83,6 +83,8 @@ pub struct IrisMaps {
     pub height: Vec<f32>,
     /// Linear albedo.
     pub albedo: Vec<Vec3>,
+    /// Relief shading under soft light (about 0.35..1.45), for bakes.
+    pub shade: Vec<f32>,
     /// Cavity / local occlusion 0..1 (1 = open).
     pub cavity: Vec<f32>,
 }
@@ -96,6 +98,8 @@ pub struct IrisSample {
     pub albedo: Vec3,
     /// Cavity 0..1.
     pub cavity: f32,
+    /// Relief shading under soft light, for bakes.
+    pub shade: f32,
 }
 
 impl IrisMaps {
@@ -120,8 +124,9 @@ impl IrisMaps {
         let coll = |th: f32| -> f32 {
             let a = th / tau;
             r.collarette
-                + 0.045 * fbm(a * 7.0, 0.3, 0.0, 7, 3, seed ^ 0xc011)
-                + 0.018 * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed)).sin().abs()
+                + 0.025 * fbm(a * 7.0, 0.3, 0.0, 7, 3, seed ^ 0xc011)
+                + 0.03 * fbm(a * 31.0, 0.6, 0.0, 31, 2, seed ^ 0xc012)
+                + 0.03 * (th * teeth + 1.7 * fbm(a * 5.0, 1.0, 0.0, 5, 2, seed)).sin().abs()
         };
 
         // 1. Pigment fields.
@@ -136,7 +141,8 @@ impl IrisMaps {
                 // Blotches and radial streaks of pigment.
                 let blot = fbm(a * 9.0, rho * 3.0, 0.5, 9, 4, seed ^ 0xb107);
                 let streak = fbm(a * 60.0, rho * 1.2, 2.0, 60, 2, seed ^ 0x57e4);
-                p = p.scaled((1.0 + 0.28 * blot + 0.18 * streak).max(0.3));
+                let bundle = fbm(a * 140.0, rho * 0.8, 5.0, 140, 2, seed ^ 0x5b0d);
+                p = p.scaled((1.0 + 0.28 * blot + 0.3 * streak + 0.22 * bundle).max(0.3));
                 // Darker ring at the root.
                 let ring = smoothstep(0.82, 1.0, rho) * r.root_ring;
                 p.eumelanin += ring * (0.6 + p.eumelanin * 0.5);
@@ -196,10 +202,13 @@ impl IrisMaps {
                 let a = th / tau;
                 let k = idx(i, j);
                 let c = coll(th);
-                let ridge = (-((rho - c) / 0.03).powi(2)).exp();
-                height[k] += ridge * 0.09 * r.relief;
-                fibre[k] += ridge * 0.5;
-                let ruff_edge = 0.03 + 0.012 * fbm(a * 80.0, 0.0, 1.0, 80, 2, seed ^ 0x2ff);
+                // A raised, uneven rope: its height and width wander.
+                let rw = 0.026 + 0.012 * fbm(a * 23.0, 2.0, 0.0, 23, 2, seed ^ 0xc013).abs();
+                let ridge = (-((rho - c) / rw).powi(2)).exp();
+                let rh = 0.08 * (0.7 + 0.6 * fbm(a * 13.0, 4.0, 0.0, 13, 2, seed ^ 0xc014).abs());
+                height[k] += ridge * rh * r.relief;
+                fibre[k] += ridge * 0.7;
+                let ruff_edge = 0.016 + 0.006 * fbm(a * 80.0, 0.0, 1.0, 80, 2, seed ^ 0x2ff);
                 let ruff = smoothstep(ruff_edge, ruff_edge - 0.012, rho);
                 posterior[k] = posterior[k].max(ruff);
                 height[k] += ruff * 0.04;
@@ -219,7 +228,7 @@ impl IrisMaps {
             };
             let len = rng.range(0.04, if near_coll { 0.12 } else { 0.08 }); // in rho
             let wid = rng.range(0.4, 1.1); // in mm along the arc
-            let depth = rng.range(0.06, 0.16) * r.relief;
+            let depth = rng.range(0.04, 0.1) * r.relief;
             let ri = (rc / drho).round() as isize;
             let rj = (len * 1.5 / drho).ceil() as isize;
             for dj in -rj..=rj {
@@ -245,7 +254,7 @@ impl IrisMaps {
                     let rim = smoothstep(1.3, 1.0, q) * (1.0 - pit);
                     // Fibres still bridge the pit: keep some of their relief.
                     height[k] = height[k] * (1.0 - pit * 0.55) - pit * depth + rim * depth * 0.15;
-                    posterior[k] = posterior[k].max(pit * pit * 0.22);
+                    posterior[k] = posterior[k].max(pit * pit * 0.08);
                     fibre[k] *= 1.0 - pit * 0.45;
                 }
             }
@@ -270,7 +279,7 @@ impl IrisMaps {
                     let rho = j as f32 * drho;
                     let g = (-((rho - rr) / 0.014).powi(2)).exp() * on;
                     let k = idx(i, j);
-                    height[k] -= g * 0.03 * r.relief;
+                    height[k] -= g * 0.015 * r.relief;
                     mel[k] *= 1.0 + 0.18 * g;
                 }
             }
@@ -283,7 +292,7 @@ impl IrisMaps {
             let freckle = s < r.freckles;
             let th = rng.f() * tau;
             let rc = if freckle { rng.range(0.35, 0.9) } else { rng.range(0.78, 0.93) };
-            let rad = if freckle { rng.range(0.03, 0.07) } else { rng.range(0.012, 0.022) };
+            let rad = if freckle { rng.range(0.05, 0.1) } else { rng.range(0.012, 0.022) };
             let ri = (rc / drho).round() as isize;
             let rr = (rad * 1.6 / drho).ceil() as isize;
             for dj in -rr..=rr {
@@ -299,11 +308,12 @@ impl IrisMaps {
                     let i = (ci.floor() as isize + di).rem_euclid(n_theta as isize) as usize;
                     let dx = ((ci.floor() + di as f32) - ci) * dth * mm / 4.0;
                     let d = ((dx * dx + (rho - rc).powi(2)).sqrt() / rad).min(2.0);
-                    let g = smoothstep(1.0, 0.6, d);
+                    let g = smoothstep(1.0, 0.15, d);
                     let k = idx(i, j as usize);
                     if freckle {
-                        mel[k] *= 1.0 + g * 2.5;
-                        pigment[k].eumelanin += g * 2.0;
+                        // Iris freckles are brown clumps, not black dots.
+                        mel[k] *= 1.0 + g * 0.8;
+                        pigment[k].eumelanin += g * 0.9;
                     } else {
                         fibre[k] += g * 0.8;
                         height[k] += g * 0.02;
@@ -314,9 +324,13 @@ impl IrisMaps {
 
         // Cavity from height relative to a local average (radial+angular box).
         let mut cavity = vec![1.0f32; n];
+        let mut shade = vec![1.0f32; n];
         let blur = blur_polar(&height, n_theta, n_rho, 6, 3);
         for k in 0..n {
             cavity[k] = (1.0 - (blur[k] - height[k]).max(0.0) * 9.0).clamp(0.25, 1.0);
+            // Soft-lit relief for painted (baked) use: ridges catch light,
+            // pits and gaps between fibres fall into shade.
+            shade[k] = (1.0 + (height[k] - blur[k]) * 4.0).clamp(0.6, 1.3);
         }
 
         // Final albedo.
@@ -326,10 +340,10 @@ impl IrisMaps {
             p.eumelanin *= mel[k];
             let f = (0.35 + fibre[k]).min(1.5);
             // Between trabeculae the stroma is thin and reads darker.
-            let base = stroma_albedo(p, f) * (0.62 + 0.42 * f.min(1.2));
+            let base = stroma_albedo(p, f) * (0.42 + 0.45 * f.min(1.2));
             albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
         }
-        Self { n_theta, n_rho, height, albedo, cavity }
+        Self { n_theta, n_rho, height, albedo, cavity, shade }
     }
 
     /// Bilinear sample by (rho 0..1, theta radians).
@@ -354,6 +368,7 @@ impl IrisMaps {
             height: mix(self.height[a], self.height[b], self.height[c], self.height[d]),
             albedo,
             cavity: mix(self.cavity[a], self.cavity[b], self.cavity[c], self.cavity[d]),
+            shade: mix(self.shade[a], self.shade[b], self.shade[c], self.shade[d]),
         }
     }
 }

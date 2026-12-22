@@ -111,8 +111,14 @@ impl Eye {
         let phi = d.z.clamp(-1.0, 1.0).acos();
         let fornix = smoothstep(1.25, 1.55, phi);
         sclera = sclera.lerp(Vec3::new(0.32, 0.12, 0.10), fornix);
+        // The ball turns away from the light and into the socket toward the
+        // corners; the upper lid and lashes shade the top of the eye.
+        let round = 1.0 - 0.3 * smoothstep(0.5, 1.25, phi);
+        let lid = smoothstep(0.12, 0.55, d.y) * 0.5 + smoothstep(-0.2, -0.55, d.y) * 0.2;
+        sclera *= round * (1.0 - 0.6 * lid);
+        let lid_occ = 1.0 - 0.6 * lid;
         if d.z < 0.0 || r > a.limbus_radius + a.limbus_width {
-            return (sclera, 1.0 - 0.5 * fornix, 0.0);
+            return (sclera, (1.0 - 0.5 * fornix) * lid_occ, 0.0);
         }
         // Seen straight on: pupil, iris out to the limbus, then a narrow
         // dark limbal ring melting into the white over ~0.6 mm.
@@ -122,12 +128,12 @@ impl Eye {
         } else {
             let rho = ((r - a.pupil_radius) / (lim - a.pupil_radius)).min(1.0);
             let s = self.iris.sample(rho, th);
-            (s.albedo, 0.35 + 0.35 * s.cavity, s.height)
+            (s.albedo * s.shade * (0.45 + 0.55 * s.cavity) * (1.0 - 0.6 * lid), 0.35 + 0.35 * s.cavity, s.height)
         };
         let ring = smoothstep(lim - 0.45, lim - 0.05, r) * smoothstep(lim + 0.45, lim, r);
         let edge = smoothstep(lim - 0.1, lim + 0.5, r);
         let c = (inside * (1.0 - 0.55 * ring)).lerp(sclera * (1.0 - 0.35 * ring), edge);
-        let occ = occ + (1.0 - occ) * edge;
+        let occ = (occ + (1.0 - occ) * edge) * lid_occ;
         (c, occ, h * (1.0 - edge))
     }
 

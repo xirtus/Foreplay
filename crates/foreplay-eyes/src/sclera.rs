@@ -33,7 +33,7 @@ pub struct ScleraRecipe {
 
 impl Default for ScleraRecipe {
     fn default() -> Self {
-        Self { age: 30.0, redness: 0.45, vessels: 70, seed: 1 }
+        Self { age: 30.0, redness: 0.45, vessels: 120, seed: 1 }
     }
 }
 
@@ -152,7 +152,7 @@ impl ScleraMaps {
 
         let blue = smoothstep(40.0, 15.0, r.age) * 0.5;
         let yellow = smoothstep(35.0, 75.0, r.age);
-        let base = Vec3::new(0.57, 0.49, 0.45)
+        let base = Vec3::new(0.64, 0.57, 0.53)
             .lerp(Vec3::new(0.66, 0.67, 0.68), blue)
             .lerp(Vec3::new(0.68, 0.60, 0.47), yellow * 0.55);
         let blood = Vec3::new(0.52, 0.10, 0.09);
@@ -173,8 +173,8 @@ impl ScleraMaps {
                 c = c.lerp(Vec3::new(0.66, 0.42, 0.39), corner * (0.35 + 0.35 * r.redness));
                 let dv = (deep[k] / deep_max).min(1.0);
                 c = c.lerp(Vec3::new(0.62, 0.36, 0.33), dv * 0.25 * (0.4 + r.redness));
-                let v = vessel[k] * (0.35 + 0.65 * r.redness);
-                c = c.lerp(blood, v.min(1.0) * 0.8);
+                let v = vessel[k] * (0.6 + 0.8 * r.redness);
+                c = c.lerp(blood, v.min(1.0) * 0.9);
                 // The sclera greys a touch toward the limbus (thin, translucent).
                 c = c.lerp(c * Vec3::new(0.88, 0.9, 0.95), smoothstep(limbus_phi + 0.25, limbus_phi, phi));
                 albedo[k] = c;
