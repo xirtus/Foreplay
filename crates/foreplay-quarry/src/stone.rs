@@ -3,6 +3,7 @@
 
 use bevy_math::{Quat, Vec3};
 
+use crate::face::Broken;
 use crate::grid::Grid;
 use crate::noise::{Rng, cell, fbm, noise, smooth};
 
@@ -486,6 +487,25 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
     // Small bites out of the edges, too late to be worn round.
     let bites = (spec.chips as f32 * 2.5 * (1.0 - river) * (1.2 - spec.wear)) as u32;
     strike(&mut g, &mut fresh, bites, l * 0.32, amp, &mut r);
+
+    // Shells and thin beds, in the shape itself: a river has rolled most of them away.
+    let broken = Broken::new(
+        spec.lithology,
+        l,
+        h,
+        spec.relief.min(1.5) * (1.0 - 0.75 * river),
+        beds.up,
+        r.offset(),
+        r.next_u64() as u32,
+    );
+    let old = g.clone();
+    g.update(|p, i, d| {
+        if d > 0.004 * l + h * 3.0 || d < -(0.05 * l + h * 6.0) {
+            return d;
+        }
+        let n = old.slope(i);
+        d + broken.cut(p - n * d - mid, n)
+    });
 
     crack(&mut g, &mut fresh, spec, &faces, mid, l, &mut r);
 

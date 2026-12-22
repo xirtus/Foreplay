@@ -116,13 +116,32 @@ fn rock_crust(p: vec3f, size: f32, share: f32, seed: f32) -> vec3f {
     return best;
 }
 
+// Marks of water on the steep sides of a rock. Worked out in the rock's own space, so nothing
+// stretches or repeats.
+//
+// x: 1 where water runs down and leaves its dark film. y: 1 along the rim of a run, where it
+// dries and leaves a pale line.
+fn rock_runs(p: vec3f, n: vec3f, up: vec3f, old: f32) -> vec2f {
+    let steep = rock_ss(0.80, 0.35, abs(dot(n, up))) * old;
+    if (steep <= 0.0) { return vec2f(0.0); }
+    // some stretches of the edge above shed water, most do not
+    let y = dot(p, up);
+    let gate = rock_ss(-0.12, 0.30, rock_n((p - up * y * 0.75) * 7.0 + 91.0)) * steep;
+    if (gate <= 0.0) { return vec2f(0.0); }
+    // narrow across, long down, wandering a little, each with its own length
+    let side = p - up * y + vec3f(rock_n(p * 11.0 + 3.0), 0.0, rock_n(p * 11.0 + 9.0)) * 0.009;
+    let q = side * 42.0 + up * y * 1.9;
+    let v = rock_n(q) + 0.45 * rock_n(q * 2.7 + 11.0) + 0.10 * rock_n(p * 160.0);
+    return vec2f(rock_ss(0.10, 0.34, v), rock_ss(-0.02, 0.05, v) * rock_ss(0.14, 0.07, v)) * gate;
+}
+
 fn rock_look(a: RockAt) -> RockSkin {
     let s = vec3f(rock_f(rock_h(vec3i(i32(a.seed), 1, 7))), rock_f(rock_h(vec3i(i32(a.seed), 2, 7))),
                   rock_f(rock_h(vec3i(i32(a.seed), 3, 7))));
     let p = a.p + s * 23.0;
     // A scar has a border: the mesh only knows it to a few millimetres, so roughen and sharpen it.
     let ragged = a.fresh + 0.16 * rock_n(p * 60.0) + 0.10 * rock_n(p * 190.0) * rock_keep(0.005, a.px);
-    let old = 1.0 - rock_ss(0.30, 0.48, ragged) * a.fresh * a.fresh;
+    let old = 1.0 - 0.62 * rock_ss(0.30, 0.48, ragged) * a.fresh;
     var c: vec3f;          // the rock inside
     var skin: vec3f;       // the weathered rind
     var bump_mm = 0.35;    // height of the grain
@@ -197,6 +216,9 @@ fn rock_look(a: RockAt) -> RockSkin {
     let side = a.p - a.up * dot(a.p, a.up);
     let run = rock_fbm(vec3f(side.x, side.z, side.y) * 21.0 + a.up * dot(a.p, a.up) * 1.6 + s * 9.0, 3);
     c *= 1.0 - 0.38 * rock_ss(0.05, 0.55, run) * old * rock_ss(0.75, 0.25, abs(level));
+    let runs = rock_runs(p, a.n, a.up, old);
+    c *= mix(vec3f(1.0), vec3f(0.46, 0.43, 0.41), runs.x);
+    c = mix(c, vec3f(0.30, 0.29, 0.26), 0.20 * runs.y);
     let hollow = rock_ss(0.88, 0.45, a.open);
     c *= mix(vec3f(1.0), vec3f(0.50, 0.45, 0.38), hollow * 0.85);
 
@@ -235,9 +257,11 @@ fn rock_look(a: RockAt) -> RockSkin {
         let h2 = rock_nd(rock_turn(q));
         let h3 = rock_nd(rock_turn(rock_turn(q)));
         let k3b = rock_keep(0.003, a.px);
+        let k4b = rock_keep(0.0015, a.px);
+        let h4 = rock_nd(rock_turn(rock_turn(rock_turn(q))));
         let much = old * (0.45 + 0.75 * rock_ss(-0.4, 0.4, rock_n(p * 9.0 + 71.0)));
-        slope += (h1.xyz + 1.15 * h2.xyz + 1.25 * h3.xyz * k3b) * 0.21 * much * kc;
-        let h = h1.w + 0.6 * h2.w + 0.4 * h3.w * k3b;
+        slope += (h1.xyz + 1.15 * h2.xyz + 1.25 * h3.xyz * k3b + 1.2 * h4.xyz * k4b) * 0.18 * much * kc;
+        let h = h1.w + 0.6 * h2.w + 0.5 * h3.w * k3b + 0.4 * h4.w * k4b;
         c *= 1.0 + much * kc * (0.42 * rock_ss(0.0, 0.7, h) - 0.52 * rock_ss(0.0, -0.6, h));
     }
     // sockets where a grain or a pebble fell out
