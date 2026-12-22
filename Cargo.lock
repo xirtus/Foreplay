@@ -2115,6 +2115,7 @@ dependencies = [
  "foreplay-physics",
  "foreplay-platform",
  "foreplay-polyamour",
+ "foreplay-raindrops",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-script",
@@ -2166,6 +2167,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-raindrops"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "naga",
+ "pollster",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

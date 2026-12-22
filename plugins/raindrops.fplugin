@@ -1,0 +1,39 @@
+{
+  "id": "raindrops",
+  "name": "Raindrops",
+  "category": "weather",
+  "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline.",
+  "status": "experimental",
+  "crate": "foreplay-raindrops",
+  "paths": [
+    "crates/foreplay-raindrops/src/lib.rs",
+    "crates/foreplay-raindrops/src/physics.rs",
+    "crates/foreplay-raindrops/src/scene.rs",
+    "crates/foreplay-raindrops/src/world.rs",
+    "crates/foreplay-raindrops/src/gpu.rs",
+    "crates/foreplay-raindrops/shaders/raindrops.wgsl",
+    "crates/foreplay-raindrops/shaders/rain_world.wgsl"
+  ],
+  "entry": [
+    "Impact",
+    "Schedule",
+    "Timeline",
+    "Renderer",
+    "RainWorldPass"
+  ],
+  "used_by": [
+    "crates/foreplay-raindrops/src/bin/raindrop_macro.rs",
+    "crates/foreplay-player/src/bin/rainline/graphics.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "weather",
+    "water"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Run: cargo run --release -p foreplay-raindrops --bin raindrop_macro -- --showcase [--set garden]. Bench: --bench 120 --size 1920x1080. Level: rainline --capture-rain-cinema DIR (slow-mo creek macro, then through the hornbeam)."
+}

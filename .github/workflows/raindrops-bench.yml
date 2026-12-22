@@ -1,0 +1,43 @@
+name: raindrops-bench
+# GPU timing + proof frames for the raindrop macro showcase on a macOS
+# (Metal) runner. Manual, or on pushes that touch the crate.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "crates/foreplay-raindrops/**"
+      - ".github/workflows/raindrops-bench.yml"
+
+jobs:
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: raindrops
+      - name: Build
+        run: cargo build --release -p foreplay-raindrops
+      - name: Tests
+        run: cargo test --release -p foreplay-raindrops
+      - name: GPU timings (1920x1080)
+        run: |
+          B=target/release/raindrop_macro
+          $B --set studio --bench 60 --size 1920x1080 --start 6.6 --fps 60 | tee bench.txt
+          $B --set garden --bench 60 --size 1920x1080 --start 16.2 --fps 60 | tee -a bench.txt
+          $B --set garden --slowmo 1 --bench 60 --size 1920x1080 --start 1.0 --fps 60 | tee -a bench.txt
+          $B --set studio --bench 60 --size 1280x720 --start 6.6 --fps 60 | tee -a bench.txt
+          $B --set garden --bench 60 --size 1280x720 --start 16.2 --fps 60 | tee -a bench.txt
+      - name: Proof frames
+        run: |
+          B=target/release/raindrop_macro
+          $B --set studio --capture proof/studio --frames 12 --fps 1.6 --size 1920x1080 --start 6.0
+          $B --set garden --capture proof/garden --frames 6 --fps 1.2 --size 1920x1080 --start 15.9
+          cp bench.txt proof/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raindrops-proof
+          path: proof/
