@@ -6,7 +6,8 @@
 //!
 //! `--frames 1` renders one picture at `--at` (0 = close to the moss, 1 = the whole clearing);
 //! more frames fly from 0 to 1. The report holds the GPU's choices, checked against the CPU.
-//! `--visit` 1 to 7 leaves boot prints; 8 also digs a hole. `--look` puts the camera at six
+//! `--visit` 1 to 7 leaves boot prints; 8 also digs a hole, and with more frames the visit happens
+//! before your eyes. `--look` puts the camera at six
 //! numbers, x,y,z,x,y,z, with heights above the ground.
 
 use std::path::PathBuf;
@@ -144,8 +145,6 @@ fn main() -> Res<()> {
     sc.set_instances(&device, insts)?;
     let (mut map, how) = (demo_scene::clearing_map(), demo_scene::responses());
     sc.set_ground(&device, &queue, &map, &how)?;
-    demo_scene::visit(&mut map, a.visit, if a.visit > 7 { 1.0 } else { 0.0 });
-    println!("sent {} of {} bytes of ground", sc.update_ground(&queue, &map), std::mem::size_of_val(map.cells()));
     let light = ScatterLight {
         sun_dir: [-0.66, 0.72, -0.40],
         sun_color: [7.6, 6.1, 4.1],
@@ -265,6 +264,12 @@ fn main() -> Res<()> {
         u.extend([w as f32, h as f32, a.samples as f32, if a.view == 0 { 0.0 } else { 1.0 }]);
         queue.write_buffer(&post_buf, 0, bytemuck::cast_slice(&u));
 
+        // the last boot print is followed by a slower dig
+        let done = if a.frames == 1 { 1.0 } else { t };
+        let (steps, dug) = if a.visit > 7 { (done * 11.0, (done * 11.0 - 7.0) / 4.0) } else { (done * a.visit as f32, 0.0) };
+        demo_scene::visit(&mut map, steps as usize, dug.clamp(0.0, 1.0));
+        let sent = sc.update_ground(&queue, &map);
+
         let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
         // detail is chosen for the size of the finished picture
@@ -341,7 +346,7 @@ fn main() -> Res<()> {
         let moved: u32 = gpu.iter().flatten().zip(cpu.iter().flatten()).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
         let drawn: u32 = gpu.iter().flatten().sum();
         report.push(format!(
-            "    {{\"t\": {t:.4}, \"objects_drawn\": {drawn}, \"triangles\": {}, \"differs_from_cpu\": {moved}, \"ms\": {ms:.0}, \"lods\": {gpu:?}}}",
+            "    {{\"t\": {t:.4}, \"objects_drawn\": {drawn}, \"triangles\": {}, \"ground_bytes_sent\": {sent}, \"differs_from_cpu\": {moved}, \"ms\": {ms:.0}, \"lods\": {gpu:?}}}",
             tris(&gpu)
         ));
         println!("frame {f}: {drawn} objects, {} triangles, {moved} chosen differently from the CPU, {ms:.0} ms", tris(&gpu));
