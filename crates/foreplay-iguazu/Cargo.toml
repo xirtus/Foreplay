@@ -1,0 +1,19 @@
+[package]
+name = "foreplay-iguazu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Iguazu core: GPU particles that collide with uneven ground, come to rest where they land and hand back what they carried. Same files as github.com/xirtus/iguazu"
+
+[lib]
+# the public repository's name, so the files stay identical
+name = "iguazu"
+
+[dependencies]
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+
+[lints]
+workspace = true

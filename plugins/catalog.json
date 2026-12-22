@@ -660,13 +660,15 @@
       "scatter",
       "Mulch",
       "PieceRenderer",
-      "LiveFloor"
+      "LiveFloor",
+      "Throw"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
       "wetness",
-      "tessera-scatter"
+      "tessera-scatter",
+      "iguazu"
     ],
     "tags": [
       "sandbox",
@@ -679,7 +681,7 @@
       "crates/foreplay-soil/README.md"
     ],
     "repo": "",
-    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
   },
   {
     "id": "fp-parkour",
@@ -959,12 +961,14 @@
       "crates/foreplay-ir/src/continuum_recipe.rs",
       "crates/foreplay-player/src/continuum_producer.rs",
       "crates/foreplay-player/src/continuum_scene.rs",
-      "crates/foreplay-render/src/gpu_particles_advanced.rs"
+      "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "crates/foreplay-iguazu"
     ],
     "entry": [
       "is_iguazu_effect_class",
       "ContinuumRecipe",
-      "ContinuumParticleProducer"
+      "ContinuumParticleProducer",
+      "IguazuSystem"
     ],
     "used_by": [],
     "controls": {},
@@ -980,7 +984,7 @@
       "docs/design/continuum-c02-contract-v1"
     ],
     "repo": "",
-    "notes": "Renamed from Continuum. New code uses foreplay_ir::iguazu, foreplay_render::iguazu and foreplay_player::iguazu (IguazuRecipe, IguazuParticleProducer, ...); the Continuum* names, the ContinuumEffect3D node and saved recipes keep working. Put an IguazuEffect3D node in the scene with a recipe (IguazuRecipe::ember() and siblings, or a JSON recipe); the player builds an IguazuParticleProducer for it. Standalone public version: https://github.com/xirtus/iguazu. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: IguazuParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract.",
+    "notes": "Renamed from Continuum. New code uses foreplay_ir::iguazu, foreplay_render::iguazu and foreplay_player::iguazu (IguazuRecipe, IguazuParticleProducer, ...); the Continuum* names, the ContinuumEffect3D node and saved recipes keep working. Put an IguazuEffect3D node in the scene with a recipe (IguazuRecipe::ember() and siblings, or a JSON recipe); the player builds an IguazuParticleProducer for it. crates/foreplay-iguazu (lib `iguazu`) is the standalone system, the same files as the public https://github.com/xirtus/iguazu: particles that hit a height field, come to rest, and hand back what they carried (IguazuSystem, HeightField, Cargo); change both together. foreplay-soil's `iguazu` feature throws dug soil with it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: IguazuParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract.",
     "formerly": [
       "continuum"
     ]
