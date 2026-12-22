@@ -20,8 +20,8 @@ use foreplay_terrain::{
     colorize::{apply_colorize, compute_analytical_masks},
     graph::ColorizePreset,
     landform::{
-        BedrockConfig, CarveConfig, GroundConfig, GroundLook, LandRoute, RouteCarveConfig,
-        carve_bedrock, carve_with_routes, openness_mask, paint_ground,
+        BedrockConfig, CarveConfig, GroundConfig, GroundLook, JumpLine, LandRoute, PathNetwork,
+        RouteCarveConfig, carve_bedrock, carve_with_routes, openness_mask, paint_ground,
     },
     layered_erosion::{ErosionMasks, ErosionPreset, LayeredErosionConfig, erode_layered},
     noise::{fbm_2d, hash2_unit},
@@ -39,6 +39,8 @@ struct Scene {
     haze: f32,
     tree: [f32; 2],
     routes: Vec<LandRoute>,
+    /// Spacing of the paths.
+    paths: f32,
 }
 
 fn road(extent: f32, half_width_m: f32, max_grade: f32, pins: &[[f32; 2]]) -> LandRoute {
@@ -60,6 +62,7 @@ fn trail(extent: f32, pins: &[[f32; 2]]) -> LandRoute {
     let mut route = road(extent, 0.9, 0.18, pins);
     route.spec.material = RoadMaterial::Dirt;
     route.spec.bmx = Some(BmxTrailProfile::default());
+    route.jumps = Some(JumpLine::default());
     route
 }
 
@@ -93,6 +96,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.62, 0.50, 0.50),
             haze: 1.0 / 9000.0,
             tree: [1.5, 3.2],
+            paths: 150.0,
             routes: vec![road(
                 2600.0,
                 4.0,
@@ -134,6 +138,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.70, 0.52, 0.30),
             haze: 1.0 / 11000.0,
             tree: [2.3, 11.0],
+            paths: 170.0,
             routes: Vec::new(),
         },
         "badlands" => Scene {
@@ -171,6 +176,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.70, 0.42, 0.45),
             haze: 1.0 / 5000.0,
             tree: [0.7, 1.1],
+            paths: 75.0,
             routes: Vec::new(),
         },
         "highland" => Scene {
@@ -187,6 +193,7 @@ fn scene(name: &str) -> Scene {
                 channel_area_m2: 45_000.0,
                 headward_reach_m: 3_000.0,
                 outlet_drop_m: 170.0,
+                soil_m: 2.5,
                 ..base
             },
             ground: GroundConfig {
@@ -203,6 +210,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.60, 0.45, 0.55),
             haze: 1.0 / 6000.0,
             tree: [1.8, 4.0],
+            paths: 150.0,
             routes: vec![road(
                 2600.0,
                 3.5,
@@ -224,6 +232,7 @@ fn scene(name: &str) -> Scene {
                 channel_area_m2: 7_000.0,
                 headward_reach_m: 1_500.0,
                 outlet_drop_m: 26.0,
+                soil_m: 2.2,
                 ..base
             },
             ground: GroundConfig {
@@ -241,10 +250,53 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.60, 0.45, 0.55),
             haze: 1.0 / 6000.0,
             tree: [0.7, 1.2],
+            paths: 55.0,
             routes: vec![
-                road(360.0, 2.4, 0.11, &[[0.02, 0.62], [0.98, 0.42]]),
+                LandRoute {
+                    rough: 0.45,
+                    ..road(360.0, 2.4, 0.11, &[[0.02, 0.62], [0.98, 0.42]])
+                },
+                LandRoute {
+                    rough: 1.0,
+                    ..road(360.0, 1.7, 0.20, &[[0.62, 0.02], [0.72, 0.52]])
+                },
                 trail(360.0, &[[0.10, 0.15], [0.45, 0.45], [0.90, 0.85]]),
             ],
+        },
+        "crag" => Scene {
+            extent: 260.0,
+            carve: CarveConfig {
+                bedrock: BedrockConfig {
+                    seed: 77,
+                    formation_m: 13.0,
+                    dip_deg: 6.0,
+                    hard_angle_deg: 70.0,
+                    soft_angle_deg: 31.0,
+                    ..Default::default()
+                },
+                channel_area_m2: 4_500.0,
+                headward_reach_m: 1_500.0,
+                outlet_drop_m: 75.0,
+                soil_m: 1.2,
+                ..base
+            },
+            ground: GroundConfig {
+                look: GroundLook::RedCanyon,
+                plants: 0.8,
+                ..Default::default()
+            },
+            old: ColorizePreset::AridDesert,
+            views: [
+                ([0.36, 0.30], [0.52, 0.50], 14.0, -10.0),
+                ([0.06, 0.06], [0.5, 0.5], 90.0, -10.0),
+                ([0.42, 0.42], [0.56, 0.56], 4.0, 0.0),
+            ],
+            fov: 50.0,
+            sun: Vec3::new(-0.60, 0.45, 0.55),
+            haze: 1.0 / 6000.0,
+            tree: [0.7, 1.2],
+            paths: 45.0,
+            routes: Vec::new(),
         },
         other => panic!("unknown scene {other}"),
     }
@@ -260,6 +312,7 @@ fn starting_ground(
         "canyon" => (12, 1900.0, 150.0, 420.0, 6),
         "alpine" => (21, 900.0, 170.0, 260.0, 7),
         "badlands" => (33, 420.0, 26.0, 120.0, 6),
+        "crag" => (52, 210.0, 24.0, 160.0, 6),
         "trail" => (64, 260.0, 34.0, 120.0, 6),
         _ => (58, 1500.0, 230.0, 330.0, 6),
     };
@@ -559,12 +612,14 @@ impl Shot<'_> {
                 let broken = bumps(p, size, seed);
                 broken.lerp(bumps(p * Vec3::new(1.0, 3.5, 1.0), size, seed), rock)
             };
-            for (k, size) in [3.2_f32, 1.1, 0.35].into_iter().enumerate() {
+            for (k, size) in [3.2_f32, 1.1, 0.35, 0.12, 0.04].into_iter().enumerate() {
                 let fade = 1.0 - smooth(0.25, 0.7, t * self.pixel / size);
                 if fade > 0.0 {
                     let b = grain(size, 40 + k as u32 * 7);
                     bump += b * fade * (0.20 + 0.16 * rock);
-                    colour *= 1.0 + 0.16 * fade * b.y;
+                    // Tufts and stones close up are darker between than on top.
+                    let depth = if size < 0.2 { 0.38 } else { 0.16 };
+                    colour *= 1.0 + depth * fade * b.y;
                 }
             }
             (colour, (n + bump).normalize(), open)
@@ -607,8 +662,9 @@ fn main() {
         256 => ResolutionTier::Res256,
         512 => ResolutionTier::Res512,
         1024 => ResolutionTier::Res1K,
-        2048 => ResolutionTier::Res2K,
-        _ => panic!("grid is 256, 512, 1024 or 2048"),
+        // The starting ground is smooth, so a finer grid can be read from it.
+        2048 | 4096 => ResolutionTier::Res2K,
+        _ => panic!("grid is 256, 512, 1024, 2048 or 4096"),
     };
     let (mut graph, start) = starting_ground(name, tier, scene.extent);
     let backend = CpuParallelBackend::default();
@@ -616,12 +672,19 @@ fn main() {
     let ground = graph
         .evaluate_node(start, &mut cache, &backend)
         .unwrap()
-        .output;
+        .output
+        .resample_to(grid)
+        .unwrap();
     let clock = Instant::now();
     let land = if mode == "roads" || mode == "worn" {
         let config = RouteCarveConfig {
             carve: scene.carve,
             routes: scene.routes.clone(),
+            paths: Some(PathNetwork {
+                spacing_m: scene.paths,
+                width: if scene.extent > 2000.0 { 1.8 } else { 1.2 },
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let mut formed = carve_with_routes(&ground.heightfield, &config).unwrap();
@@ -641,6 +704,38 @@ fn main() {
                 route.crossings.iter().filter(|c| c.stream).count(),
                 route.stations.iter().filter(|s| s.bridge).count(),
             );
+            let every = (route.stations.len() / 10).max(1);
+            let along: Vec<String> = route
+                .stations
+                .iter()
+                .step_by(every)
+                .map(|s| s.center / scene.extent)
+                .map(|p| format!("{:.3},{:.3}", p.x, p.z))
+                .collect();
+            println!("route passes {}", along.join(" "));
+            for jump in &route.jumps {
+                let middle = route.stations[jump.lip_m as usize].center / scene.extent;
+                println!("route jump at {:.3},{:.3}: {jump:?}", middle.x, middle.z);
+            }
+        }
+        for path in &formed.paths {
+            if path.length_m > 25.0 {
+                let at = |share: f32| {
+                    let n = (path.stations.len() - 1) as f32 * share;
+                    let p = path.stations[n as usize].center / scene.extent;
+                    format!("{:.3},{:.3}", p.x, p.z)
+                };
+                println!(
+                    "path {:?} {:.0} m, {} jumps, {} ledges: {} {} {}",
+                    path.kind,
+                    path.length_m,
+                    path.jumps.len(),
+                    path.ledges.len(),
+                    at(0.0),
+                    at(0.5),
+                    at(1.0)
+                );
+            }
         }
         if mode == "worn" {
             let mut soft = formed.land.hardness.clone();
