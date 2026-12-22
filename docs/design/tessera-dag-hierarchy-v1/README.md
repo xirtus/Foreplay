@@ -182,9 +182,13 @@ adapter Apple M5 / Metal / IntegratedGpu (refuses `DeviceType::Cpu`).
    at 4 px / far views (57.9–62.9 % of flat LOD0). The QEM simplifier saturates on locked group
    boundary vertices; grouping larger (group_size 8) or adding levels was measured *worse/no
    better* in exploration and is not in the receipt.
-4. **373 holes not root-caused.** Confirmed inside the legacy silhouette / legacy has 0 interior
-   holes; all 373 occur unchanged after the builder fix. The backface-off control is over the
-   current 2,048 work-item cap (5,466 active nodes), so not rendered.
+4. **373 holes — superseded by G3h (fixed).** Confirmed inside the legacy silhouette / legacy
+   has 0 interior holes; all 373 occurred unchanged after the builder fix. G3h rendered the
+   backface-off control on the G3f unlimited path (5,466 items) and got the same 373 holes, so
+   the backface cone was *not* the cause: 354 holes sit at cluster seams (different work-item
+   neighbours). Global-grid-snap encoding (`from_dag_selection_with_options`, 16-16-16) gives
+   0 holes, IoU 0.999980, depth p95 1.54e-5. See
+   [tessera-holes-fix-v1](../tessera-holes-fix-v1/README.md).
 5. Single backend (this host's adapter), no streaming, no skinning, no authored material binding,
    no frame-time parity; submit times are CPU wall clock.
 6. `hw_clusters_count = 0` here, so this frame does not exercise the un-rasterized `mode = 2`

@@ -41,6 +41,9 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_render::gpu_visbuf_3dgs_sr::{
     GpuVisBufInstance, VISBUF_CLEAR_PAYLOAD, unpack_visbuf_payload,
 };
+use foreplay_render::nanite_cluster_codec::{
+    ClusterEncodeOptions, ClusterVertexProfile, GlobalGridSnap,
+};
 use foreplay_render::nanite_cluster_gpu::{
     CULL_FLAG_BACKFACE, CULL_FLAG_FRUSTUM, CULL_FLAG_LOD, ClusterDagBuilder, GpuClusterCullStats,
     HierarchicalClusterCut, NaniteClusterCullerGpu, NaniteCullParams,
@@ -73,6 +76,7 @@ USAGE:
   --height <px>          Frame height (default 576)
   --warmup-frames <n>    GPU frames submitted before the verification snapshot (default 3)
   --skip-sweep           Skip the 50-view flat-oracle sweep (primary view checks still run)
+  --grid-snap-exp <i32>  Global grid snap step = 2^exp metres (default: smallest valid step)
 ";
 
 #[derive(Clone, Debug)]
@@ -84,6 +88,7 @@ struct Args {
     height: u32,
     warmup_frames: u32,
     skip_sweep: bool,
+    grid_snap_exp: Option<i32>,
 }
 
 impl Args {
@@ -95,6 +100,7 @@ impl Args {
         let mut height = 576u32;
         let mut warmup_frames = 3u32;
         let mut skip_sweep = false;
+        let mut grid_snap_exp: Option<i32> = None;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -139,6 +145,14 @@ impl Args {
                         .map_err(|_| "--warmup-frames must be a positive integer")?;
                 }
                 "--skip-sweep" => skip_sweep = true,
+                "--grid-snap-exp" => {
+                    grid_snap_exp = Some(
+                        args.next()
+                            .ok_or("--grid-snap-exp needs an integer exponent")?
+                            .parse()
+                            .map_err(|_| "--grid-snap-exp must be an integer")?,
+                    );
+                }
                 other => return Err(format!("unknown argument: {other}\n\n{USAGE}")),
             }
         }
@@ -151,6 +165,7 @@ impl Args {
             height,
             warmup_frames,
             skip_sweep,
+            grid_snap_exp,
         })
     }
 }
@@ -414,6 +429,7 @@ fn render_cut(
     instances: &[GpuVisBufInstance],
     raster_cfg: &SwRasterConfig,
     shade_cfg: &CompressedVisBufShadeConfig,
+    encode_options: ClusterEncodeOptions,
     legacy_cov: &[bool],
     legacy_depth_ndc: &[f32],
     out_dir: &std::path::Path,
@@ -430,7 +446,11 @@ fn render_cut(
         .map(|v| (v.cluster_index, v.instance_index))
         .collect();
     let t_bridge = Instant::now();
-    let bridge = TesseraDagVisBufSelection::from_dag_selection(mesh, &selection)?;
+    let bridge = TesseraDagVisBufSelection::from_dag_selection_with_options(
+        mesh,
+        &selection,
+        encode_options,
+    )?;
     let bridge_ms = t_bridge.elapsed().as_secs_f64() * 1000.0;
     if bridge.work_items.len() != cut.selected.len() {
         return Err("bridge emitted a different number of work items than selected draws".into());
@@ -690,6 +710,25 @@ fn render_cut(
     })
 }
 
+fn print_report(label: &str, rep: &RenderReport) {
+    println!(
+        "[{label}] items={} tris={} covered={} holes={} (same_wi={} boundary={} other={}) legacy_cov={} outside={} IoU={:.6} depth_p95={:.3e} ge2048px={} invalid={}",
+        rep.work_item_count,
+        rep.selected_triangles,
+        rep.covered_pixels,
+        rep.interior_holes,
+        rep.hole_same_work_item,
+        rep.hole_cluster_boundary,
+        rep.hole_other,
+        rep.holes_legacy_covered,
+        rep.holes_legacy_outside,
+        rep.mask_iou,
+        rep.depth_p95_abs_ndc,
+        rep.covered_pixels_from_item_ge_2048,
+        rep.invalid_work_item_pixels
+    );
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("tessera_holes_fix: {e}");
@@ -713,7 +752,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let vertex_count = positions.len();
     let triangle_count = indices.len() / 3;
     let t_build = Instant::now();
-    let (mesh, dag_diag) = ClusterDagBuilder::try_build_with_diagnostics(
+    let (mesh, _dag_diag) = ClusterDagBuilder::try_build_with_diagnostics(
         &foreplay_render::nanite_cluster_gpu::ClusterBuildConfig::default(),
         &positions,
         &normals,
@@ -989,12 +1028,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         time_sec: 1.0,
     };
 
-    let mut reports: Vec<(&str, u32, RenderReport)> = Vec::new();
+    let local_options = ClusterEncodeOptions {
+        profile: ClusterVertexProfile::Full12B,
+        global_grid_snap: None,
+    };
+    let mut reports: Vec<(String, u32, RenderReport)> = Vec::new();
     for (label, flags, _stats, hier, _m) in &oracle_primary {
+        let name = format!("{label}_local_quant");
         let (frame_name, diff_name) = if *label == "backface_on" {
-            ("visbuf_backface_on.png", "coverage_diff_backface_on.png")
+            ("visbuf_backface_on_local_quant.png", "coverage_diff_backface_on_local_quant.png")
         } else {
-            ("visbuf_no_backface_control.png", "coverage_diff_no_backface_control.png")
+            ("visbuf_no_backface_local_quant.png", "coverage_diff_no_backface_local_quant.png")
         };
         let rep = render_cut(
             wgpu_device,
@@ -1008,30 +1052,74 @@ fn run() -> Result<(), Box<dyn Error>> {
             &instances,
             &raster_cfg,
             &shade_cfg,
+            local_options,
             &legacy_cov,
             &legacy.depth_ndc,
             &args.out,
             frame_name,
             diff_name,
         )?;
-        println!(
-            "[{label}] items={} tris={} covered={} holes={} (same_wi={} boundary={} other={}) legacy_cov={} outside={} IoU={:.6} depth_p95={:.3e} ge2048px={} invalid={}",
-            rep.work_item_count,
-            rep.selected_triangles,
-            rep.covered_pixels,
-            rep.interior_holes,
-            rep.hole_same_work_item,
-            rep.hole_cluster_boundary,
-            rep.hole_other,
-            rep.holes_legacy_covered,
-            rep.holes_legacy_outside,
-            rep.mask_iou,
-            rep.depth_p95_abs_ndc,
-            rep.covered_pixels_from_item_ge_2048,
-            rep.invalid_work_item_pixels
-        );
-        reports.push((label, *flags, rep));
+        print_report(&name, &rep);
+        reports.push((name, *flags, rep));
     }
+
+    // --- 5b. Global grid snap: shared boundary vertices quantize to the same integer cell. ---
+    // Pick the smallest power-of-two grid step for which every selected cluster's world-space
+    // axis span fits the 11-11-10 position field (max 2047 steps per axis).
+    let mut max_axis_span = 0.0f32;
+    for v in &oracle_primary[0].3.selected {
+        let c = &mesh.clusters[v.cluster_index as usize];
+        let s = c.first_index as usize;
+        let e = s + c.index_count as usize;
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for &vi in &mesh.indices[s..e] {
+            let p = mesh.vertices[vi as usize].pos;
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        for a in 0..3 {
+            max_axis_span = max_axis_span.max(hi[a] - lo[a]);
+        }
+    }
+    // 16-16-16 position field (HighPrecision16B) allows 65,535 steps per axis.
+    let required_step = (max_axis_span / 65535.0).max(1e-12);
+    let auto_exp = required_step.log2().ceil() as i32;
+    let snap_exp = args.grid_snap_exp.unwrap_or(auto_exp);
+    let snap = GlobalGridSnap::power_of_two(snap_exp);
+    println!(
+        "grid snap: max selected cluster axis span {:.5} m -> required step >= {:.7} m; using 2^{} = {:.7} m",
+        max_axis_span, required_step, snap_exp, snap.quantization_step_m
+    );
+    let grid_options = ClusterEncodeOptions {
+        profile: ClusterVertexProfile::HighPrecision16B,
+        global_grid_snap: Some(snap),
+    };
+    let fixed_hier = &oracle_primary[0].3;
+    let fixed_flags = oracle_primary[0].1;
+    let rep = render_cut(
+        wgpu_device,
+        wgpu_queue,
+        view_proj,
+        args.width,
+        args.height,
+        args.warmup_frames,
+        &mesh,
+        fixed_hier,
+        &instances,
+        &raster_cfg,
+        &shade_cfg,
+        grid_options,
+        &legacy_cov,
+        &legacy.depth_ndc,
+        &args.out,
+        "visbuf_fixed_grid_snap.png",
+        "coverage_diff_fixed_grid_snap.png",
+    )?;
+    print_report("backface_on_grid_snap", &rep);
+    reports.push(("backface_on_grid_snap".to_string(), fixed_flags, rep));
 
     // --- 6. Receipt. ---
     let mut r = String::new();
@@ -1039,7 +1127,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "  \"schema\": \"tessera-holes-fix-v1\",");
     let _ = writeln!(r, "  \"date\": \"2026-12-21\",");
     let _ = writeln!(r, "  \"command\": \"cargo run --release -p foreplay-render --example tessera_holes_fix -- --out <dir> --stacks {} --slices {} --width {} --height {} --warmup-frames {}\",", args.stacks, args.slices, args.width, args.height, args.warmup_frames);
-    let _ = writeln!(r, "  \"adapter\": {{\"name\": \"{}\", \"backend\": \"{}\", \"device_type\": \"{}\", \"is_hardware_accelerated_report\": {}}}", json_escape(&adapter_name), json_escape(&backend), json_escape(&device_type), device_wrapper.is_hardware_accelerated());
+    let _ = writeln!(r, "  \"adapter\": {{\"name\": \"{}\", \"backend\": \"{}\", \"device_type\": \"{}\", \"is_hardware_accelerated_report\": {}}},", json_escape(&adapter_name), json_escape(&backend), json_escape(&device_type), device_wrapper.is_hardware_accelerated());
     let _ = writeln!(r, "  \"mesh\": {{");
     let _ = writeln!(r, "    \"kind\": \"deterministic procedural displaced UV-sphere (closed; not an authored asset)\",");
     let _ = writeln!(r, "    \"stacks\": {}, \"slices\": {}, \"triangles\": {}, \"vertices\": {},", args.stacks, args.slices, triangle_count, vertex_count);

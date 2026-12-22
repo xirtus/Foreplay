@@ -796,7 +796,7 @@ mod tests {
             .depth_bits
             .iter()
             .zip(snapshot.work_item_indices.iter())
-            .filter(|(&d, _)| d != 0)
+            .filter(|(d, _)| **d != 0)
             .count();
         assert_eq!(covered, snapshot.covered_pixel_count());
         assert!(

@@ -23,7 +23,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use foreplay_assets::{PERSONA_PACK_VERSION, PersonaCookedPack, cook_persona_pack_from_dna_v28};
+use foreplay_persona::runtime_look::{RuntimeLookDocument, RuntimeLookPreviewSummary};
+
 use crate::character::{CharacterDocument, CharacterDocumentError};
+use crate::look_import::{
+    LookFinalTextureSource, LookTextureKeyResolution, resolve_look_texture_keys,
+};
 use crate::program::SuperPersonaProgram;
 use crate::project::{
     SuperPersonaCapabilities, SuperPersonaDnaSummary, SuperPersonaError, SuperPersonaProject,
@@ -31,13 +37,17 @@ use crate::project::{
 use crate::rights::RightsPolicy;
 
 /// Export package manifest schema.
-pub const SUPER_PERSONA_EXPORT_PACKAGE_SCHEMA: &str = "foreplay.super-persona.export-package/1";
+pub const SUPER_PERSONA_EXPORT_PACKAGE_SCHEMA: &str = "foreplay.super-persona.export-package/2";
 /// File name of the package manifest at the package root.
 pub const SUPER_PERSONA_EXPORT_MANIFEST_FILE: &str = "super-persona.export.json";
 /// Relative path of the saved project JSON inside the package.
 pub const SUPER_PERSONA_EXPORT_PROJECT_FILE: &str = "project/super-persona.project.json";
 /// Relative path of the exported CharacterDocument snapshot inside the package.
 pub const SUPER_PERSONA_EXPORT_CHARACTER_DOCUMENT_FILE: &str = "project/Character.persona.json";
+/// Prefix of a cooked FPPERS01 artifact relative to the package root.
+pub const SUPER_PERSONA_EXPORT_COOKED_PACK_DIRECTORY: &str = "cooked";
+/// Schema tag for the logical material-input digest.
+pub const SUPER_PERSONA_MATERIAL_DIGEST_SCHEMA: &str = "foreplay.super-persona.material-digest/1";
 const PROJECT_DIRECTORY: &str = "project";
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 static NEXT_STAGING: AtomicU64 = AtomicU64::new(0);
@@ -52,6 +62,7 @@ pub enum SuperPersonaExportFileRole {
     AuthoredGroomBinding,
     AuthoredGroomCurves,
     GarmentGlb,
+    CookedPersonaPack,
 }
 
 /// One manifest file entry. `relative_path` is portable and relative to the
@@ -99,6 +110,124 @@ pub struct SuperPersonaEvaluationSummary {
     pub evaluated_digest: String,
 }
 
+/// Counts of the evaluated/compiled logical look and final texture-key inputs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SuperPersonaMaterialCounts {
+    pub look_layers: usize,
+    pub texture_roles: usize,
+    pub active_fields: usize,
+    pub inactive_fields: usize,
+    pub unavailable_groups: usize,
+    pub face_logical_keys: usize,
+    pub body_logical_keys: usize,
+    pub explicit_overrides: usize,
+    pub high_resolution_slots: usize,
+    pub unresolved_high_resolution_slots: usize,
+    pub unsupported_parameters: usize,
+    pub preview_applied_fields: usize,
+    pub preview_unsupported_fields: usize,
+}
+
+/// Material-input digest for a project look.
+///
+/// Computed only from evaluated/compiled logical look material inputs:
+/// - the exact parsed `MhpkgLookSpec` JSON;
+/// - `MhpkgLookSpec::to_runtime_look()` → typed `RuntimeLookDocument`
+///   layers/values/masks/texture roles;
+/// - the existing `RuntimeLookPreviewParams` / `RuntimeLookPreviewSummary`;
+/// - the G4-3 final 9-face/11-body texture-key resolver result.
+///
+/// `material_digest` is SHA-256 over compact JSON of those digests plus
+/// `counts`. It is not a rendered-pixel or GPU material-buffer digest: the
+/// project snapshot stores no texture bytes, so SRMF/Scatter/micro-mask pixel
+/// channels are not hashed here.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SuperPersonaMaterialDigest {
+    pub schema: String,
+    pub material_digest: String,
+    pub look_spec_digest: String,
+    pub runtime_look_digest: String,
+    pub preview_params_digest: String,
+    pub preview_summary_digest: String,
+    pub texture_key_resolution_digest: String,
+    pub counts: SuperPersonaMaterialCounts,
+    pub limitations: Vec<String>,
+}
+
+/// Which DNA 2.8 role a cooked FPPERS01 pack was produced from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuperPersonaCookedRole {
+    Face,
+    Body,
+}
+
+impl SuperPersonaCookedRole {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Face => "face",
+            Self::Body => "body",
+        }
+    }
+}
+
+/// Optional raw DNA 2.8 bytes supplied by the exporter.
+///
+/// A saved project holds only bounded DNA evaluation summaries, not the raw
+/// DNA. Callers that still have the original face/body DNA 2.8 bytes can pass
+/// them here; each one is hash-checked against the saved source and cooked
+/// with the existing `cook_persona_pack_from_dna_v28` path. Without DNA bytes
+/// no FPPERS01 file is written and the manifest records the explicit reason.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SuperPersonaCookInputs<'a> {
+    pub face_dna_v28: Option<&'a [u8]>,
+    pub body_dna_v28: Option<&'a [u8]>,
+}
+
+/// Provenance recorded for one native FPPERS01 pack cooked from DNA 2.8.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SuperPersonaCookedPackProvenance {
+    pub role: SuperPersonaCookedRole,
+    pub archetype_name: String,
+    pub pack_file: String,
+    pub pack_sha256: String,
+    pub pack_bytes: u64,
+    pub format_version: u32,
+    pub pack_identity_hash: u64,
+    pub source_dna_sha256: String,
+    pub source_dna_bytes: u64,
+    pub joint_count: usize,
+    pub mesh_count: usize,
+    pub mesh_vertex_counts: Vec<u32>,
+    pub blendshape_delta_count: usize,
+    /// Flags from the pack's own `PersonaProvenanceMetadata`, written by the
+    /// existing cook path. These are metadata flags, not an independent
+    /// zero-UE-EULA/reference-byte verification or a legal conclusion.
+    pub pack_metadata_clean_room_verified: bool,
+    pub pack_metadata_zero_ue_eula: bool,
+    /// Result of the existing metadata/token `verify_zero_ue_eula_provenance`
+    /// check on the cooked pack. This is not a byte-level proof.
+    pub metadata_provenance_check_passed: bool,
+}
+
+/// Cooked FPPERS01 provenance section of the export manifest.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SuperPersonaCookedProvenance {
+    /// One native FPPERS01 pack per supplied, hash-matched DNA 2.8 stream.
+    pub packs: Vec<SuperPersonaCookedPackProvenance>,
+    /// Why no pack was produced. `Some` when `packs` is empty; `None` when at
+    /// least one native pack was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// Fixed, explicit limits of the metadata/reference-byte evidence.
+    pub limitations: Vec<String>,
+    /// Always false for this export: the pack metadata flags and remaining
+    /// whole-file deny ledger are not an independent byte-level zero-UE-EULA
+    /// proof. A manifest claiming otherwise is rejected on load.
+    pub byte_level_zero_ue_eula_verified: bool,
+}
+
 /// Package provenance manifest (`super-persona.export.json`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SuperPersonaExportManifest {
@@ -118,6 +247,14 @@ pub struct SuperPersonaExportManifest {
     /// Asset ids cleared by the rights gate for this revision.
     pub cleared_asset_ids: Vec<String>,
     pub evaluation: SuperPersonaEvaluationSummary,
+    /// Real evaluated logical material-input digest, present when the saved
+    /// project has a look (and its plan for final texture keys).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<SuperPersonaMaterialDigest>,
+    /// Native FPPERS01 cooked provenance. `packs` is empty when no raw DNA
+    /// 2.8 bytes were supplied; `unavailable_reason` then says why.
+    #[serde(default)]
+    pub cooked: SuperPersonaCookedProvenance,
     /// Every file in the package except the manifest itself, sorted by path.
     pub files: Vec<SuperPersonaExportFile>,
     /// SHA-256 of the compact JSON of `files`.
@@ -168,6 +305,19 @@ impl SuperPersonaProgram {
         destination: &Path,
     ) -> Result<SuperPersonaExportManifest, SuperPersonaError> {
         export_revision_package(self, policy, document_file, destination)
+    }
+
+    /// Like [`Self::export_revision_package`], additionally cooking native
+    /// FPPERS01 pack(s) when raw DNA 2.8 bytes are supplied and hash-match the
+    /// saved project source.
+    pub fn export_revision_package_with_cook(
+        &self,
+        policy: &RightsPolicy,
+        document_file: &Path,
+        destination: &Path,
+        cook_inputs: SuperPersonaCookInputs<'_>,
+    ) -> Result<SuperPersonaExportManifest, SuperPersonaError> {
+        export_revision_package_with_cook(self, policy, document_file, destination, cook_inputs)
     }
 }
 
@@ -231,6 +381,122 @@ fn evaluation_digest(
     Ok(sha256_hex(&bytes))
 }
 
+fn sha256_json<T: Serialize + ?Sized>(value: &T) -> Result<String, SuperPersonaError> {
+    Ok(sha256_hex(&serde_json::to_vec(value)?))
+}
+
+const MATERIAL_DIGEST_LIMITATIONS: [&str; 2] = [
+    "material digest covers evaluated logical material inputs (parsed look, RuntimeLookDocument layers/values/masks/texture roles, preview inputs, final 9-face/11-body logical texture keys); it is not a rendered-pixel or GPU material-buffer digest",
+    "saved projects contain no texture bytes, so SRMF/Scatter/micro-mask pixel channels are not hashed; no full G4-4 material receipt is claimed",
+];
+
+const COOKED_PROVENANCE_LIMITATIONS: [&str; 3] = [
+    "FPPERS01 is produced by the existing PersonaCookedPack DNA 2.8 cook path from caller-supplied raw DNA bytes whose SHA-256 matches the saved project's source DNA hash",
+    "pack_metadata_clean_room_verified and pack_metadata_zero_ue_eula are flags written by the cook path and checked by PersonaCookedPack::verify_zero_ue_eula_provenance; they are metadata-token checks, not an independent byte-level UE-EULA/reference proof or legal clearance",
+    "the package reference-byte ledger is a whole-file exact-digest deny list; a pass does not prove the absence of derived reference content",
+];
+
+/// Builds the real evaluated logical material digest for a project look.
+///
+/// Returns `Ok(None)` when the project has no `look` (no material inputs to
+/// hash). A look without its plan cannot resolve final texture keys and is a
+/// `Validation` error rather than a fabricated digest.
+pub fn material_digest(
+    project: &SuperPersonaProject,
+) -> Result<Option<SuperPersonaMaterialDigest>, SuperPersonaError> {
+    let Some(look) = project.look.as_ref() else {
+        return Ok(None);
+    };
+    let plan = project.plan.as_ref().ok_or_else(|| {
+        SuperPersonaError::Validation(
+            "cannot evaluate material digest: project has a look but no plan for final texture-key resolution"
+                .to_string(),
+        )
+    })?;
+    let runtime_look = look.to_runtime_look();
+    let preview_params = runtime_look.preview_params();
+    let preview_summary = runtime_look.preview_summary();
+    let resolution = resolve_look_texture_keys(look, plan);
+    let counts = material_counts(&runtime_look, &resolution, &preview_summary);
+
+    let look_spec_digest = sha256_json(look)?;
+    let runtime_look_digest = sha256_json(&runtime_look)?;
+    let preview_params_digest = sha256_json(&preview_params)?;
+    let preview_summary_digest = sha256_json(&preview_summary)?;
+    let texture_key_resolution_digest = sha256_json(&resolution)?;
+
+    #[derive(Serialize)]
+    struct Payload<'a> {
+        look_spec_digest: &'a str,
+        runtime_look_digest: &'a str,
+        preview_params_digest: &'a str,
+        preview_summary_digest: &'a str,
+        texture_key_resolution_digest: &'a str,
+        counts: &'a SuperPersonaMaterialCounts,
+    }
+    let material_digest = sha256_json(&Payload {
+        look_spec_digest: &look_spec_digest,
+        runtime_look_digest: &runtime_look_digest,
+        preview_params_digest: &preview_params_digest,
+        preview_summary_digest: &preview_summary_digest,
+        texture_key_resolution_digest: &texture_key_resolution_digest,
+        counts: &counts,
+    })?;
+    Ok(Some(SuperPersonaMaterialDigest {
+        schema: SUPER_PERSONA_MATERIAL_DIGEST_SCHEMA.to_string(),
+        material_digest,
+        look_spec_digest,
+        runtime_look_digest,
+        preview_params_digest,
+        preview_summary_digest,
+        texture_key_resolution_digest,
+        counts,
+        limitations: MATERIAL_DIGEST_LIMITATIONS
+            .iter()
+            .map(|line| (*line).to_string())
+            .collect(),
+    }))
+}
+
+fn material_counts(
+    runtime_look: &RuntimeLookDocument,
+    resolution: &LookTextureKeyResolution,
+    preview_summary: &RuntimeLookPreviewSummary,
+) -> SuperPersonaMaterialCounts {
+    let final_sources = resolution
+        .face
+        .iter()
+        .chain(&resolution.body)
+        .map(|key| &key.source);
+    let mut explicit_overrides = 0;
+    let mut high_resolution_slots = 0;
+    let mut unresolved_high_resolution_slots = 0;
+    for source in final_sources {
+        match source {
+            LookFinalTextureSource::ExplicitOverride { .. } => explicit_overrides += 1,
+            LookFinalTextureSource::HighResolution { .. } => high_resolution_slots += 1,
+            LookFinalTextureSource::UnresolvedHighResolution => {
+                unresolved_high_resolution_slots += 1;
+            }
+        }
+    }
+    SuperPersonaMaterialCounts {
+        look_layers: runtime_look.layers.len(),
+        texture_roles: runtime_look.texture_roles.len(),
+        active_fields: runtime_look.active_fields.len(),
+        inactive_fields: runtime_look.inactive_fields.len(),
+        unavailable_groups: runtime_look.unavailable.len(),
+        face_logical_keys: resolution.face.len(),
+        body_logical_keys: resolution.body.len(),
+        explicit_overrides,
+        high_resolution_slots,
+        unresolved_high_resolution_slots,
+        unsupported_parameters: resolution.unsupported_parameters.len(),
+        preview_applied_fields: preview_summary.applied.len(),
+        preview_unsupported_fields: preview_summary.unsupported_source_fields.len(),
+    }
+}
+
 /// Exports the program's current saved revision as a self-contained package.
 ///
 /// Requires `check_file_freshness` to pass and the existing
@@ -245,6 +511,32 @@ pub fn export_revision_package(
     policy: &RightsPolicy,
     document_file: &Path,
     destination: &Path,
+) -> Result<SuperPersonaExportManifest, SuperPersonaError> {
+    export_revision_package_with_cook(
+        program,
+        policy,
+        document_file,
+        destination,
+        SuperPersonaCookInputs::default(),
+    )
+}
+
+/// Exports the program's current saved revision, optionally cooking native
+/// FPPERS01 artifact(s) from supplied raw DNA 2.8 bytes.
+///
+/// Each supplied DNA stream is SHA-256-checked against the saved project's
+/// `source.face_dna_sha256` / `source.body_dna_sha256` before the existing
+/// `cook_persona_pack_from_dna_v28` path is called. The pack has a
+/// `cooked_persona_pack` manifest file role and appears in
+/// `manifest.cooked.packs`; its own metadata flags are recorded as metadata
+/// only (no independent zero-EULA claim). Without DNA bytes, no pack is
+/// written and `manifest.cooked.unavailable_reason` records why.
+pub fn export_revision_package_with_cook(
+    program: &SuperPersonaProgram,
+    policy: &RightsPolicy,
+    document_file: &Path,
+    destination: &Path,
+    cook_inputs: SuperPersonaCookInputs<'_>,
 ) -> Result<SuperPersonaExportManifest, SuperPersonaError> {
     program.check_file_freshness()?;
     let gate_receipt = program.export_character_document(policy)?;
@@ -281,6 +573,7 @@ pub fn export_revision_package(
     let document_bytes = serde_json::to_vec_pretty(document)?;
     let editable_digest = project.editable_digest()?;
     let evaluation = evaluation_summary(project)?;
+    let material = material_digest(project)?;
 
     let mut files: BTreeMap<String, (SuperPersonaExportFileRole, Vec<u8>)> = BTreeMap::new();
     let mut add_file = |relative: String, role: SuperPersonaExportFileRole, bytes: Vec<u8>| {
@@ -355,6 +648,99 @@ pub fn export_revision_package(
             .map_err(package_document_error)?;
     }
 
+    let mut cooked_packs = Vec::new();
+    for (role, dna_bytes) in [
+        (SuperPersonaCookedRole::Face, cook_inputs.face_dna_v28),
+        (SuperPersonaCookedRole::Body, cook_inputs.body_dna_v28),
+    ] {
+        let Some(dna_bytes) = dna_bytes else {
+            continue;
+        };
+        let saved_sha256 = match role {
+            SuperPersonaCookedRole::Face => project.source.face_dna_sha256.as_deref(),
+            SuperPersonaCookedRole::Body => project.source.body_dna_sha256.as_deref(),
+        };
+        let Some(saved_sha256) = saved_sha256 else {
+            return Err(SuperPersonaError::Validation(format!(
+                "cannot bind supplied {} DNA 2.8 bytes to the saved revision: source.{}_dna_sha256 is absent",
+                role.as_str(),
+                role.as_str()
+            )));
+        };
+        let dna_sha256 = sha256_hex(dna_bytes);
+        if saved_sha256 != dna_sha256 {
+            return Err(SuperPersonaError::DeterminismMismatch(format!(
+                "supplied {} DNA 2.8 bytes sha256 {dna_sha256} do not match saved source.{}_dna_sha256 {saved_sha256}",
+                role.as_str(),
+                role.as_str()
+            )));
+        }
+        let pack =
+            cook_persona_pack_from_dna_v28(&project.project_id, dna_bytes).map_err(|error| {
+                SuperPersonaError::Validation(format!(
+                    "cook_persona_pack_from_dna_v28 failed for {} DNA: {error}",
+                    role.as_str()
+                ))
+            })?;
+        pack.verify_zero_ue_eula_provenance().map_err(|error| {
+            SuperPersonaError::Validation(format!(
+                "cooked {} FPPERS01 metadata provenance check failed: {error}",
+                role.as_str()
+            ))
+        })?;
+        let pack_bytes = pack.to_bytes();
+        let format_version = pack_bytes
+            .get(8..12)
+            .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+            .map(u32::from_le_bytes)
+            .ok_or_else(|| {
+                SuperPersonaError::Validation(
+                    "cooked FPPERS01 header is shorter than 12 bytes".to_string(),
+                )
+            })?;
+        if format_version != PERSONA_PACK_VERSION {
+            return Err(SuperPersonaError::Validation(format!(
+                "unexpected cooked FPPERS01 format version {format_version}"
+            )));
+        }
+        let pack_file = cooked_pack_file_path(role);
+        let entry = SuperPersonaCookedPackProvenance {
+            role,
+            archetype_name: pack.archetype_name.clone(),
+            pack_file: pack_file.clone(),
+            pack_sha256: sha256_hex(&pack_bytes),
+            pack_bytes: pack_bytes.len() as u64,
+            format_version,
+            pack_identity_hash: pack.identity_hash,
+            source_dna_sha256: dna_sha256,
+            source_dna_bytes: dna_bytes.len() as u64,
+            joint_count: pack.provenance.joint_names.len(),
+            mesh_count: pack.provenance.mesh_names.len(),
+            mesh_vertex_counts: pack.provenance.mesh_vertex_counts.clone(),
+            blendshape_delta_count: pack.provenance.blendshape_delta_count,
+            pack_metadata_clean_room_verified: pack.provenance.clean_room_verified,
+            pack_metadata_zero_ue_eula: pack.provenance.zero_ue_eula,
+            metadata_provenance_check_passed: true,
+        };
+        add_file(
+            pack_file,
+            SuperPersonaExportFileRole::CookedPersonaPack,
+            pack_bytes,
+        )?;
+        cooked_packs.push(entry);
+    }
+    let cooked = SuperPersonaCookedProvenance {
+        unavailable_reason: cooked_packs.is_empty().then(|| {
+            "no raw DNA 2.8 bytes were supplied to this export; a saved Super Persona project stores only bounded DNA evaluation summaries, so no FPPERS01 pack was written".to_string()
+        }),
+        packs: cooked_packs,
+        limitations: COOKED_PROVENANCE_LIMITATIONS
+            .iter()
+            .map(|line| (*line).to_string())
+            .collect(),
+        byte_level_zero_ue_eula_verified: false,
+    };
+
     let file_entries: Vec<SuperPersonaExportFile> = files
         .iter()
         .map(|(relative_path, (role, bytes))| SuperPersonaExportFile {
@@ -382,6 +768,8 @@ pub fn export_revision_package(
         rights_policy: policy.clone(),
         cleared_asset_ids: gate_receipt.asset_ids.clone(),
         evaluation,
+        material,
+        cooked,
         files: file_entries,
         provenance_digest,
         reference_byte_ledger_sha256: Some(
@@ -580,6 +968,12 @@ pub fn load_revision_package(
                 .to_string(),
         ));
     }
+    if material_digest(&project)? != manifest.material {
+        return Err(SuperPersonaError::Validation(
+            "export material digest does not match the evaluated look/material inputs of the project"
+                .to_string(),
+        ));
+    }
     let program = SuperPersonaProgram::from_project(project.clone())?;
     let cleared = program.gate_character_redistributable_export(&manifest.rights_policy)?;
     if cleared.asset_ids != manifest.cleared_asset_ids {
@@ -587,6 +981,7 @@ pub fn load_revision_package(
             "export rights gate does not reproduce the manifest cleared asset ids".to_string(),
         ));
     }
+    verify_cooked_provenance(&project, &manifest, &root)?;
 
     let document = project.character_document.as_ref().ok_or_else(|| {
         SuperPersonaError::Validation(
@@ -663,6 +1058,127 @@ pub fn load_revision_package(
         character_document_path: document_canonical,
         source_glb_path: source_path,
     })
+}
+
+fn cooked_pack_file_path(role: SuperPersonaCookedRole) -> String {
+    format!(
+        "{SUPER_PERSONA_EXPORT_COOKED_PACK_DIRECTORY}/{}.fppers",
+        role.as_str()
+    )
+}
+
+fn verify_cooked_provenance(
+    project: &SuperPersonaProject,
+    manifest: &SuperPersonaExportManifest,
+    root: &Path,
+) -> Result<(), SuperPersonaError> {
+    if manifest.cooked.byte_level_zero_ue_eula_verified {
+        return Err(SuperPersonaError::Validation(
+            "export manifest claims byte-level zero-UE-EULA verification, which this package does not provide"
+                .to_string(),
+        ));
+    }
+    let cooked_files = manifest
+        .files
+        .iter()
+        .filter(|file| file.role == SuperPersonaExportFileRole::CookedPersonaPack)
+        .count();
+    if cooked_files != manifest.cooked.packs.len() {
+        return Err(SuperPersonaError::Validation(
+            "export manifest cooked provenance section does not match its cooked_persona_pack files"
+                .to_string(),
+        ));
+    }
+    let mut seen_roles = std::collections::BTreeSet::new();
+    for entry in &manifest.cooked.packs {
+        if !seen_roles.insert(entry.role) {
+            return Err(SuperPersonaError::Validation(format!(
+                "export manifest lists more than one cooked pack for role {}",
+                entry.role.as_str()
+            )));
+        }
+        if entry.pack_file != cooked_pack_file_path(entry.role) {
+            return Err(SuperPersonaError::Validation(format!(
+                "export manifest has unexpected cooked pack path '{}' for role {}",
+                entry.pack_file,
+                entry.role.as_str()
+            )));
+        }
+        let file = file_entry(
+            &manifest.files,
+            &entry.pack_file,
+            SuperPersonaExportFileRole::CookedPersonaPack,
+        )?;
+        if file.sha256 != entry.pack_sha256 || file.bytes != entry.pack_bytes {
+            return Err(SuperPersonaError::Validation(
+                "export manifest cooked pack digest fields disagree with its file list".to_string(),
+            ));
+        }
+        let bytes = fs::read(root.join(&entry.pack_file))?;
+        if sha256_hex(&bytes) != entry.pack_sha256 {
+            return Err(SuperPersonaError::Validation(
+                "exported cooked FPPERS01 sha256 does not match the manifest".to_string(),
+            ));
+        }
+        let pack = PersonaCookedPack::from_bytes(&bytes).map_err(|error| {
+            SuperPersonaError::Validation(format!("exported FPPERS01 pack is invalid: {error}"))
+        })?;
+        pack.verify_zero_ue_eula_provenance().map_err(|error| {
+            SuperPersonaError::Validation(format!(
+                "exported FPPERS01 metadata provenance check failed: {error}"
+            ))
+        })?;
+        let dna = pack.dna_v28.as_deref().ok_or_else(|| {
+            SuperPersonaError::Validation(
+                "exported FPPERS01 pack has no embedded DNA 2.8 payload".to_string(),
+            )
+        })?;
+        let dna_sha256 = sha256_hex(dna);
+        let saved_sha256 = match entry.role {
+            SuperPersonaCookedRole::Face => project.source.face_dna_sha256.as_deref(),
+            SuperPersonaCookedRole::Body => project.source.body_dna_sha256.as_deref(),
+        };
+        let consistent = pack.archetype_name == entry.archetype_name
+            && pack.identity_hash == entry.pack_identity_hash
+            && dna_sha256 == entry.source_dna_sha256
+            && dna.len() as u64 == entry.source_dna_bytes
+            && saved_sha256 == Some(entry.source_dna_sha256.as_str())
+            && pack.provenance.source_dna_sha256 == entry.source_dna_sha256
+            && pack.provenance.joint_names.len() == entry.joint_count
+            && pack.provenance.mesh_names.len() == entry.mesh_count
+            && pack.provenance.mesh_vertex_counts == entry.mesh_vertex_counts
+            && pack.provenance.blendshape_delta_count == entry.blendshape_delta_count
+            && pack.provenance.clean_room_verified == entry.pack_metadata_clean_room_verified
+            && pack.provenance.zero_ue_eula == entry.pack_metadata_zero_ue_eula
+            && entry.metadata_provenance_check_passed;
+        if !consistent {
+            return Err(SuperPersonaError::Validation(format!(
+                "exported {} FPPERS01 provenance fields do not match the manifest",
+                entry.role.as_str()
+            )));
+        }
+        // Re-run the existing deterministic cook path from the embedded DNA
+        // bytes and require byte-identical FPPERS01 output.
+        let recooked =
+            cook_persona_pack_from_dna_v28(&entry.archetype_name, dna).map_err(|error| {
+                SuperPersonaError::Validation(format!(
+                    "re-cooking exported {} DNA failed: {error}",
+                    entry.role.as_str()
+                ))
+            })?;
+        if recooked.to_bytes() != bytes {
+            return Err(SuperPersonaError::Validation(format!(
+                "exported {} FPPERS01 bytes do not reproduce from the existing cook path",
+                entry.role.as_str()
+            )));
+        }
+    }
+    if manifest.cooked.packs.is_empty() && manifest.cooked.unavailable_reason.is_none() {
+        return Err(SuperPersonaError::Validation(
+            "export manifest has no cooked pack and no explicit unavailable reason".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn file_entry<'a>(

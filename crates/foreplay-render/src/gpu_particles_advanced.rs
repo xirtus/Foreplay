@@ -5241,6 +5241,303 @@ mod tests {
         assert_eq!(runner_c.residency_metrics().particle_state_uploads, 1);
         assert_eq!(runner_c.residency_metrics().resident_seeds, 1);
     }
+
+    /// Wave G G4e: the resident path accepts sub-emitters. Child events are expanded by the
+    /// deterministic GPU passes in ascending parent-slot order (same order as the CPU oracle),
+    /// the alive list / indirect args include the children, and only the seed uploads state.
+    #[test]
+    fn gpu_runner_resident_sub_emitter_matches_oracle_and_updates_alive_list() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 4 parents + 8 dead child-pool slots (the stateless oracle parity-test shape).
+        let mut particles = vec![
+            AdvancedGpuParticle::new(
+                Vec3::new(-1.0, 0.05, 0.0),
+                Vec3::new(0.5, -5.0, 0.0),
+                2.0,
+                [1.0, 0.5, 0.2],
+                0.1,
+                101,
+                true,
+            ),
+            AdvancedGpuParticle::new(
+                Vec3::new(1.0, 0.05, 0.0),
+                Vec3::new(-0.5, -5.0, 0.0),
+                2.0,
+                [0.2, 0.8, 1.0],
+                0.1,
+                202,
+                true,
+            ),
+            AdvancedGpuParticle::new(
+                Vec3::new(0.0, 4.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                2.0,
+                [0.8, 0.8, 0.8],
+                0.1,
+                303,
+                true,
+            ),
+            AdvancedGpuParticle::new(
+                Vec3::new(0.5, 5.0, 0.0),
+                Vec3::new(0.0, 0.5, 0.0),
+                2.0,
+                [0.9, 0.9, 0.4],
+                0.1,
+                404,
+                false,
+            ),
+        ];
+        particles.resize(12, AdvancedGpuParticle::dead());
+
+        let mut sim = AdvancedParticleSimInput::new(particles, 6);
+        sim.dt = 1.0 / 60.0;
+        sim.attractors = vec![ParticleAttractor3D::Sphere(GPUParticlesAttractorSphere3D {
+            transform: Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)),
+            radius: 6.0,
+            strength: 3.0,
+            attenuation: 1.0,
+            directionality: 0.25,
+        })];
+        sim.colliders = vec![ParticleCollider3D::Sphere(GPUParticlesCollisionSphere3D {
+            transform: Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0)),
+            radius: 1.8,
+            restitution: 0.65,
+            friction: 0.1,
+            action: ParticleCollisionAction::Bounce,
+        })];
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnCollision,
+            spawn_count: 3,
+            inherit_velocity: 0.4,
+            speed_spread: 2.5,
+            child_lifetime: 0.75,
+            child_radius: 0.04,
+            child_color: [1.0, 0.8, 0.3],
+            child_pool_offset: 4,
+            child_pool_len: 8,
+        });
+        sim.resident_state = true;
+
+        let steps = 4usize;
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut resident_out = Vec::new();
+        let mut alive_series = Vec::new();
+        let mut alive_lists: Vec<Vec<u32>> = Vec::new();
+        for step in 0..steps {
+            let out = runner
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident sub-emitter step");
+            let res = runner.residency_metrics();
+            assert_eq!(res.particle_state_uploads, 1, "seed-only state upload step {step}");
+            assert_eq!(res.trail_ring_uploads, 1);
+            assert_eq!(res.counter_resets, 1);
+            assert_eq!(res.resident_seeds, 1);
+            assert_eq!(res.uniform_uploads, step as u64 + 1);
+            let rb = runner
+                .read_compaction_state(device, queue)
+                .expect("sub-emitter compaction readback");
+            assert!(rb.args_consistent(), "args consistent step {step}");
+            assert_eq!(
+                rb.alive_count(),
+                out.particles.iter().filter(|p| p.is_alive()).count() as u32,
+                "alive list matches particle state step {step}"
+            );
+            assert_eq!(rb.billboard_args[0], rb.alive_count() * 6);
+            assert_eq!(rb.particle_slots, 12);
+            alive_series.push(rb.alive_count());
+            alive_lists.push(rb.alive_indices.clone());
+            if step == 0 {
+                // 2 collisions * 3 children: indices 0..6 of the child ring → slots 4..10.
+                assert_eq!(out.queued_spawn_events, 2);
+                assert_eq!(out.parent_collisions, 2);
+                assert_eq!(out.spawned_children, 6);
+                assert_eq!(out.next_child_cursor, 6);
+                for slot in 4..10u32 {
+                    assert!(rb.alive_indices.contains(&slot), "child slot {slot} in alive list");
+                }
+                assert_eq!(rb.alive_count(), 10, "4 parents + 6 children alive at step 1");
+            }
+            resident_out.push(out);
+        }
+        assert_eq!(
+            runner.resident_children_spawned_total(),
+            resident_out.last().unwrap().next_child_cursor
+        );
+
+        // CPU oracle iterated with the same initial state (particles + cursor carried forward):
+        // event counts, child seeds and particle state must agree in ascending parent-slot order.
+        let mut cpu_in = sim.clone();
+        let mut max_pos_err = 0.0_f32;
+        let mut max_vel_err = 0.0_f32;
+        for (step, gpu_out) in resident_out.iter().enumerate() {
+            let cpu_out = step_advanced_particles_cpu(&cpu_in);
+            assert_eq!(gpu_out.queued_spawn_events, cpu_out.queued_spawn_events, "events {step}");
+            assert_eq!(gpu_out.spawned_children, cpu_out.spawned_children, "children {step}");
+            assert_eq!(gpu_out.parent_collisions, cpu_out.parent_collisions, "collisions {step}");
+            assert_eq!(gpu_out.parent_deaths, cpu_out.parent_deaths, "deaths {step}");
+            assert_eq!(gpu_out.next_child_cursor, cpu_out.next_child_cursor, "cursor {step}");
+            for (g, c) in gpu_out.particles.iter().zip(cpu_out.particles.iter()) {
+                assert_eq!(g.state_meta, c.state_meta, "state_meta parity step {step}");
+                for k in 0..3 {
+                    max_pos_err = max_pos_err.max((g.pos_age[k] - c.pos_age[k]).abs());
+                    max_vel_err = max_vel_err.max((g.vel_life[k] - c.vel_life[k]).abs());
+                }
+            }
+            cpu_in.particles = cpu_out.particles.clone();
+            cpu_in.trail_ring = cpu_out.trail_ring.clone();
+            cpu_in.child_cursor = cpu_out.next_child_cursor;
+        }
+        assert!(max_pos_err < 1e-3, "resident sub-emitter pos err {max_pos_err}");
+        assert!(max_vel_err < 1e-2, "resident sub-emitter vel err {max_vel_err}");
+
+        // A second fresh runner replaying the same 4 steps is bit-identical.
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        for (step, first) in resident_out.iter().enumerate() {
+            let again = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident sub-emitter step b");
+            assert_eq!(again.particles, first.particles, "step {step} deterministic");
+            assert_eq!(again.next_child_cursor, first.next_child_cursor);
+            assert_eq!(
+                runner_b
+                    .read_compaction_state(device, queue)
+                    .expect("rb b")
+                    .alive_indices,
+                alive_lists[step],
+                "step {step} deterministic alive list"
+            );
+        }
+        assert_eq!(runner_b.residency_metrics().particle_state_uploads, 1);
+        assert_eq!(runner_b.residency_metrics().resident_seeds, 1);
+        assert!(alive_series[0] == 10);
+
+        // Child pool outside the reserved resident capacity is rejected without a re-seed /
+        // full-state upload and leaves the active count untouched.
+        let active_before = runner.resident_active_count();
+        let mut bad = sim.clone();
+        bad.sub_emitter = Some(SubEmitterConfig {
+            child_pool_offset: 8,
+            child_pool_len: 8, // [8..16) > 12-slot resident capacity
+            ..sim.sub_emitter.unwrap()
+        });
+        assert!(runner.step_resident_with_readback(device, queue, &bad).is_err());
+        assert_eq!(runner.resident_active_count(), active_before);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+    }
+
+    /// Wave G G4e: the child pool may sit in the reserved (not-yet-active) capacity; the seed
+    /// grows the active range to cover it once, parents are `[0, child_pool_offset)`, the ring
+    /// wraps across steps by the persistent cursor, and parent slots are never overwritten.
+    #[test]
+    fn gpu_runner_resident_sub_emitter_ring_wraps_in_reserved_capacity() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+
+        // 6 parents that expire one per step (dt = 0.1, lifetimes 0.05 + 0.1*i), 2 children each;
+        // capacity 10 = 6 parents + 4-slot child ring reserved behind the seed.
+        let mut particles = Vec::new();
+        for i in 0..6u32 {
+            particles.push(AdvancedGpuParticle::new(
+                Vec3::new(i as f32, 2.0, 0.0),
+                Vec3::ZERO,
+                0.05 + 0.1 * i as f32,
+                [0.6, 0.3, 0.9],
+                0.07,
+                100 + i,
+                false,
+            ));
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 4);
+        sim.dt = 0.1;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.resident_state = true;
+        sim.resident_capacity = 10;
+        sim.sub_emitter = Some(SubEmitterConfig {
+            trigger: SubEmitterTrigger::OnDeath,
+            spawn_count: 2,
+            inherit_velocity: 0.0,
+            speed_spread: 1.0,
+            child_lifetime: 5.0,
+            child_radius: 0.05,
+            child_color: [0.2, 1.0, 0.4],
+            child_pool_offset: 6,
+            child_pool_len: 4,
+        });
+
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        let mut per_step_children = Vec::new();
+        let mut per_step_alive = Vec::new();
+        let mut digests = Vec::new();
+        for step in 0..6 {
+            let out = runner
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("resident death sub-emitter step");
+            if step == 0 {
+                // Seed extended active to cover the reserved child pool, no upload of the pool.
+                assert_eq!(runner.resident_active_count(), 10);
+                assert_eq!(runner.resident_capacity(), 10);
+                assert_eq!(runner.resident_remaining_capacity(), 0);
+                assert_eq!(runner.residency_metrics().particle_state_bytes_uploaded, 10 * 64);
+            }
+            assert_eq!(runner.residency_metrics().particle_state_uploads, 1);
+            assert_eq!(runner.residency_metrics().resident_seeds, 1);
+            assert_eq!(out.queued_spawn_events, 1, "one parent expires per step {step}");
+            assert_eq!(out.parent_deaths, 1);
+            assert_eq!(out.spawned_children, 2);
+            assert_eq!(out.next_child_cursor, 2 * (step as u32 + 1));
+            let rb = runner
+                .read_compaction_state(device, queue)
+                .expect("ring compaction readback");
+            assert!(rb.args_consistent());
+            assert_eq!(rb.alive_count() as usize, out.particles.iter().filter(|p| p.is_alive()).count());
+            assert!(rb.alive_indices.iter().all(|&i| i < 10));
+            per_step_children.push(out.spawned_children);
+            per_step_alive.push(rb.alive_count());
+            digests.push(out.particles.clone());
+            // Parent slots [0..6) always keep their authored seeds (never overwritten by children).
+            for (i, p) in out.particles.iter().take(6).enumerate() {
+                assert_eq!(p.state_meta[1], 100 + i as u32, "parent seed slot {i}");
+            }
+        }
+        assert_eq!(per_step_children, vec![2, 2, 2, 2, 2, 2]);
+        // 6 parents die one per step; children live 5 s and the ring holds 4, so the alive count
+        // rises to 8 then follows 6 - step + 4 until only the 4 ring children remain.
+        assert_eq!(per_step_alive, vec![7, 8, 7, 6, 5, 4]);
+        assert_eq!(runner.resident_children_spawned_total(), 12);
+
+        // Ring wrap: after 6 steps the alive children occupy slots 6..10 (cursor 12 → indices
+        // 8..12 → slots 6..10), seeds follow 977-spacing per child.
+        let last = digests.last().unwrap();
+        for slot in 6..10usize {
+            assert!(last[slot].is_alive(), "wrapped child slot {slot} alive");
+        }
+
+        // Two fresh runners: identical particle state at every checkpoint.
+        let mut runner_b = AdvancedParticlesGpuRunner::new(device, None);
+        for (step, expected) in digests.iter().enumerate() {
+            let again = runner_b
+                .step_resident_with_readback(device, queue, &sim)
+                .expect("ring step b");
+            assert_eq!(&again.particles, expected, "ring wrap deterministic step {step}");
+        }
+        assert_eq!(runner.resident_active_count(), runner_b.resident_active_count());
+        assert_eq!(
+            runner.resident_children_spawned_total(),
+            runner_b.resident_children_spawned_total()
+        );
+
+        // The reserved child ring occupies all remaining capacity → tail appends are rejected.
+        let spill = vec![AdvancedGpuParticle::dead(); 1];
+        assert!(runner.append_resident_particles(device, queue, &spill).is_err());
+        assert_eq!(runner.resident_active_count(), 10);
+    }
 }
 
 // ============================================================================

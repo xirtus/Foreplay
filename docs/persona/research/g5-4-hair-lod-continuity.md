@@ -277,3 +277,36 @@ pose9, pose27, clip:neck, clip:forearm (front); clip:neck profile + studio.
 Still missing: shoulder-girdle (wardrobe fit check) capture, combined
 hair+cloth, intersections/tolerance, Player LOD continuity, temporal pop
 threshold. G5-4 remains FAIL / not re-audited.
+
+---
+
+## Round 48 — `clip:wardrobe` (Persona wardrobe fit check: clavicle_l + thigh_l)
+
+Added CLI token `clip:wardrobe` → "Persona wardrobe fit check" sampled at
+0.5 s (clip keys [0, 0.5, 1.0], bend at 0.5; channels clavicle_l rotation +
+thigh_l rotation). Build: `cargo build -p foreplay-editor --bin
+foreplay-editor` EXIT 0 in 5m03s. 512², 68,005 curves, subdiv2/1, baseline
+--strand-budget 0; all exit 0 under
+`port_mounts/persona-mc-tina-hair-round48/`.
+
+| view | LOD0 mask | LOD1 mask | inter | union | symdiff | IoU | bbox (both) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| front | 35,362 | 35,260 | 34,886 | 35,736 | 850 | 0.976214 | [96,49,410,431] → [96,49,409,431] |
+| profile | 103,270 | 103,205 | 103,136 | 103,339 | 203 | 0.998036 | [96,80,464,511] |
+| studio | 78,553 | 78,501 | 78,305 | 78,749 | 444 | 0.994362 | [75,103,453,511] |
+
+area ratio 0.997116 (front) / 0.999371 (profile) / 0.999338 (studio);
+bbox shift [0,0,0,0] except front [0,0,−1,0]. sha: front lod0
+`5cac561b…` lod1 `bbd263ce…` baseline `594bc815…`; profile lod0 `4e7862b4…`
+lod1 `a400847a…` baseline `2ed51d67…`; studio lod0 `458161fa…` lod1
+`f4346e0a…` baseline `fc4a77d9…`.
+
+Front wardrobe pose changes 8,990 px vs neutral (baseline differs 9,014 px)
+but the front hair mask metrics equal neutral exactly (35362/35260/850) —
+the clavicle_l/thigh_l pose does not change the hair silhouette from the
+front. Profile/studio give distinct values.
+
+**Gaps:** still no combined hair+cloth or intersection/tolerance; no Player
+LOD continuity; no temporal pop threshold; the shoulder-girdle pose is
+captured but hair silhouette is unchanged at front. G5-4 remains FAIL /
+not re-audited.

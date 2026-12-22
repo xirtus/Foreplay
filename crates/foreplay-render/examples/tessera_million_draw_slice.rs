@@ -498,15 +498,21 @@ fn run() -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
+    let lod0_index_count_from_clusters: u64 = mesh.clusters[..lod0_clusters]
+        .iter()
+        .map(|c| c.index_count as u64)
+        .sum();
     if bridge.index_count != TARGET_LOD0_INDEX_COUNT
-        || bridge.index_count != mesh.indices.len() as u64
+        || bridge.index_count != lod0_index_count_from_clusters
         || source_selected_tris != TARGET_LOD0_TRIANGLES as u64
     {
+        // Note: `ClusteredMesh::indices` holds the reordered indices of every LOD level
+        // concatenated (7,946,250 here); the LOD0 cut is the first 3,019,680 of them.
         return Err(format!(
-            "bridge index_count {} != expected {} (mesh indices {}, source selected tris {})",
+            "bridge index_count {} != expected {} (LOD0 clusters sum {}, source selected tris {})",
             bridge.index_count,
             TARGET_LOD0_INDEX_COUNT,
-            mesh.indices.len(),
+            lod0_index_count_from_clusters,
             source_selected_tris
         )
         .into());
@@ -1155,8 +1161,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let _ = writeln!(
         r,
-        "    \"index_count_equals_source_mesh_indices\": {},",
-        bridge.index_count == mesh.indices.len() as u64
+        "    \"index_count_equals_lod0_triangle_count_times_3\": {},",
+        bridge.index_count == (lod0_triangles as u64) * 3
     );
     let _ = writeln!(
         r,
@@ -1344,7 +1350,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         r,
         "    \"interior_hole_pixels_legacy_outside\": {holes_legacy_outside},"
     );
-    let _ = writeln!(r, "    \"interior_hole_pixels_sample_xy\": {}", {
+    let _ = writeln!(r, "    \"interior_hole_pixels_sample_xy\": {},", {
         let mut s = String::from("[");
         for (i, &(x, y)) in hole_coords.iter().take(32).enumerate() {
             if i > 0 {

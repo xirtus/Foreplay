@@ -146,3 +146,11 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G4e Resident sub-emitters | Make resident step accept sub-emitters; GPU spawn events deterministic, no full state rewrite, alive list updates; no full-state upload | `gpu_particles_advanced.rs`, new proof/docs | proof alive/live counts/tests; no claim of full C-02 |
 | G4f Full-frame GPU timing | Fix `UnifiedEncoderTimestamps` Metal `Invalid GPU timestamps for geometry_shadows`, measure frame-level timings for particle path | `unified_pipeline.rs` timing code + new proof/docs | valid timestamp receipt; earlier encoder timing NOT_MEASURED resolved |
 | G2d Gutter-safe atlas | Actual gutter repack for the 12-region trim atlas: required padding per mip; generate new spec/layout/artifacts and validate coverage+density | trim builder/new module + docs | output atlas with measurable gutter & sampling proof; no silent atlas destruction |
+
+---
+
+## Wave G outcome — G3h 373 holes — 2026-12-21
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| G3h 373 holes | **Fixed: 373 → 0 holes; backface cone is NOT the cause.** | No-backface control actually dispatched on the G3f unlimited path: 5,466 items / 699,392 tris, raster [5466,1,1], 282,672 px from item ≥2048, 0 invalid work items; pixel-identical to backface-on (398,823 px, 373 holes, IoU 0.998971, depth p95 1.87e-5) → backface cone culling does not cause the holes. Hole-neighbour `work_item_indices`: 354/373 at cluster-boundary seams, 19 intra-cluster. Fix: `TesseraDagVisBufSelection::from_dag_selection_with_options` + `HighPrecision16B` + `GlobalGridSnap` 2^-12 m (step from 8.88 m max selected cluster span / 65535); shared boundary vertices now decode bit-identically → 399,234 px, **0 holes**, IoU **0.999980**, depth p95 **1.54e-5** (mean 6.2e-6, max 1.03e-3 vs 6.18e-4 before), same 1,460 / 186,706 selection. Hierarchical == flat GPU cull 50/50 sweep + primary both flag sets (1,460 / 5,466); overlap 0. Legacy control 399,228 px, 0 holes. 3 targeted tests pass. [README](tessera-holes-fix-v1/README.md) |

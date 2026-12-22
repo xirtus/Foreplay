@@ -1781,6 +1781,30 @@ impl TesseraDagVisBufSelection {
         mesh: &ClusteredMesh,
         selection: &[(u32, u32)],
     ) -> Result<Self, ClusterCodecError> {
+        Self::from_dag_selection_with_options(
+            mesh,
+            selection,
+            ClusterEncodeOptions {
+                profile: ClusterVertexProfile::Full12B,
+                global_grid_snap: None,
+            },
+        )
+    }
+
+    /// Encode `selection` = `(cluster_index, instance_id)` pairs with explicit
+    /// [`ClusterEncodeOptions`].
+    ///
+    /// Passing `global_grid_snap: Some(GlobalGridSnap { .. })` snaps every cluster's vertices to
+    /// the same world-space grid (step in metres), so a boundary vertex shared by two
+    /// independently encoded clusters quantizes to the identical integer grid cell and decodes
+    /// bit-identically (removing sub-pixel quantization cracks at cluster seams). With `None`
+    /// each cluster uses its own tight AABB quantization, which is finer per cluster but can
+    /// place a shared boundary vertex at two slightly different positions.
+    pub fn from_dag_selection_with_options(
+        mesh: &ClusteredMesh,
+        selection: &[(u32, u32)],
+        encode_options: ClusterEncodeOptions,
+    ) -> Result<Self, ClusterCodecError> {
         let mut out = Self::default();
         for &(cluster_index, instance_id) in selection {
             let cluster = mesh.clusters.get(cluster_index as usize).ok_or_else(|| {
@@ -1845,10 +1869,7 @@ impl TesseraDagVisBufSelection {
             let cid = out.packed_pool.push_cluster(
                 &local_vertices,
                 &local_triangles,
-                ClusterEncodeOptions {
-                    profile: ClusterVertexProfile::Full12B,
-                    global_grid_snap: None,
-                },
+                encode_options,
             )?;
             debug_assert_eq!(cid, out.work_items.len());
             out.work_items
@@ -2551,5 +2572,104 @@ mod tests {
             &[(mesh.clusters.len() as u32, 0)],
         );
         assert!(matches!(bad, Err(ClusterCodecError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn dag_selection_bridge_global_grid_snap_shared_boundary_is_bit_identical() {
+        use crate::nanite_cluster_codec::{
+            ClusterEncodeOptions, GlobalGridSnap, decode_cluster_vertex_cpu,
+        };
+        let (positions, triangles) = make_strip_grid_mesh(16, 16);
+        let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+        let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0], p[2]]).collect();
+        let indices: Vec<u32> = triangles.iter().flat_map(|t| t.iter().copied()).collect();
+        let mesh = ClusterDagBuilder::build(&positions, &normals, &uvs, &indices);
+        assert!(mesh.lod_count >= 2);
+
+        let selection: Vec<(u32, u32)> = mesh
+            .clusters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.lod_level == 0)
+            .map(|(i, _)| (i as u32, 0))
+            .collect();
+        assert!(selection.len() >= 2);
+
+        // Largest selected-cluster axis span -> smallest valid 16-16-16 grid step.
+        let mut max_span = 0.0_f32;
+        for &(ci, _) in &selection {
+            let c = &mesh.clusters[ci as usize];
+            let s = c.first_index as usize;
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for &vi in &mesh.indices[s..s + c.index_count as usize] {
+                let p = mesh.vertices[vi as usize].pos;
+                for a in 0..3 {
+                    lo[a] = lo[a].min(p[a]);
+                    hi[a] = hi[a].max(p[a]);
+                }
+            }
+            for a in 0..3 {
+                max_span = max_span.max(hi[a] - lo[a]);
+            }
+        }
+        let exp = (max_span / 65535.0).max(1e-12).log2().ceil() as i32;
+        let step = 2.0_f32.powi(exp);
+        let opts = ClusterEncodeOptions {
+            profile: ClusterVertexProfile::HighPrecision16B,
+            global_grid_snap: Some(GlobalGridSnap::power_of_two(exp)),
+        };
+        let bridge =
+            TesseraDagVisBufSelection::from_dag_selection_with_options(&mesh, &selection, opts)
+                .expect("grid-snap bridge encode");
+
+        // Find a vertex referenced by more than one selected LOD0 cluster.
+        let mut per_vertex_clusters: Vec<Vec<usize>> = vec![Vec::new(); positions.len()];
+        for (k, &(ci, _)) in selection.iter().enumerate() {
+            let c = &mesh.clusters[ci as usize];
+            let s = c.first_index as usize;
+            for &vi in &mesh.indices[s..s + c.index_count as usize] {
+                let e = &mut per_vertex_clusters[vi as usize];
+                if !e.contains(&k) {
+                    e.push(k);
+                }
+            }
+        }
+        let (shared_vi, holders) = per_vertex_clusters
+            .iter()
+            .enumerate()
+            .find(|(_, v)| v.len() >= 2)
+            .map(|(i, v)| (i, v.clone()))
+            .expect("test mesh must have a shared cluster-boundary vertex");
+        assert!(holders.len() >= 2);
+        let target = positions[shared_vi];
+
+        let mut decoded_for_holder: Vec<[u32; 3]> = Vec::new();
+        for &k in &holders {
+            let h = &bridge.packed_pool.headers[k];
+            let mut best = (f32::INFINITY, [0u32; 3]);
+            for v in 0..h.vertex_count() {
+                let dv = decode_cluster_vertex_cpu(h, &bridge.packed_pool.vertex_words, v);
+                let d = ((dv.position[0] - target[0]).powi(2)
+                    + (dv.position[1] - target[1]).powi(2)
+                    + (dv.position[2] - target[2]).powi(2))
+                .sqrt();
+                if d < best.0 {
+                    best = (d, dv.position.map(f32::to_bits));
+                }
+            }
+            assert!(
+                best.0 < step,
+                "shared vertex must survive quantization within one step (distance {})",
+                best.0
+            );
+            decoded_for_holder.push(best.1);
+        }
+        for w in decoded_for_holder.windows(2) {
+            assert_eq!(
+                w[0], w[1],
+                "shared boundary vertex must decode bit-identically with global grid snap"
+            );
+        }
     }
 }

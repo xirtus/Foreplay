@@ -48,11 +48,15 @@ pub use character::{
 pub use control_take::ControlTake;
 pub use controls::{CharacterControl, authored_morph_control};
 pub use export_package::{
-    SUPER_PERSONA_EXPORT_CHARACTER_DOCUMENT_FILE, SUPER_PERSONA_EXPORT_MANIFEST_FILE,
-    SUPER_PERSONA_EXPORT_PACKAGE_SCHEMA, SUPER_PERSONA_EXPORT_PROJECT_FILE,
-    SuperPersonaEvaluationRole, SuperPersonaEvaluationSummary, SuperPersonaExportFile,
-    SuperPersonaExportFileRole, SuperPersonaExportManifest, SuperPersonaLoadedPackage,
-    evaluation_summary, export_revision_package, load_revision_package,
+    SUPER_PERSONA_EXPORT_CHARACTER_DOCUMENT_FILE, SUPER_PERSONA_EXPORT_COOKED_PACK_DIRECTORY,
+    SUPER_PERSONA_EXPORT_MANIFEST_FILE, SUPER_PERSONA_EXPORT_PACKAGE_SCHEMA,
+    SUPER_PERSONA_EXPORT_PROJECT_FILE, SUPER_PERSONA_MATERIAL_DIGEST_SCHEMA,
+    SuperPersonaCookInputs, SuperPersonaCookedPackProvenance, SuperPersonaCookedProvenance,
+    SuperPersonaCookedRole, SuperPersonaEvaluationRole, SuperPersonaEvaluationSummary,
+    SuperPersonaExportFile, SuperPersonaExportFileRole, SuperPersonaExportManifest,
+    SuperPersonaLoadedPackage, SuperPersonaMaterialCounts, SuperPersonaMaterialDigest,
+    evaluation_summary, export_revision_package, export_revision_package_with_cook,
+    load_revision_package, material_digest,
 };
 pub use landmark_fit::fit_landmarks_to_proposal;
 pub use look_import::{

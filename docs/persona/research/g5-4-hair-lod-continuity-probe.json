@@ -372,12 +372,143 @@
         "channels": [
           "clavicle_l rotation",
           "thigh_l rotation"
-        ]
+        ],
+        "cli_token": "clip:wardrobe (round 48, time 0.5)"
       }
     ],
     "shoulder_clip": "absent: no explicit shoulder/upperarm clip; wardrobe fit check animates clavicle_l+thigh_l but no CLI token/not rendered",
     "notes": [
       "no three_quarter CLI token; studio=18deg yaw/4deg pitch is the three-quarter view"
+    ]
+  },
+  "round48_clip_wardrobe": {
+    "clip": "Persona wardrobe fit check",
+    "time": 0.5,
+    "channels": [
+      "clavicle_l rotation",
+      "thigh_l rotation"
+    ],
+    "build": "cargo build -p foreplay-editor --bin foreplay-editor EXIT 0, Finished 5m03s",
+    "views": {
+      "front": {
+        "mask_px": [
+          35362,
+          35260
+        ],
+        "intersection_px": 34886,
+        "union_px": 35736,
+        "symmetric_difference_px": 850,
+        "iou": 0.9762144616073427,
+        "bbox": [
+          [
+            96,
+            49,
+            410,
+            431
+          ],
+          [
+            96,
+            49,
+            409,
+            431
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          -1,
+          0
+        ],
+        "area_ratio": 0.9971155477631356,
+        "sha256": {
+          "lod0": "5cac561b18c0bf9e7613141b0ca1b4dbba0193f40b10c308d16b1ef667b55c3e",
+          "lod1": "bbd263eceedf1eefba5b7aa95f2e9fc199af7fed63f76557ae38b3be0a1b2fa5",
+          "baseline": "594bc81590aef043494f421dec3e73eb64e0335cc51d89dc2ac44571e81dc80a"
+        }
+      },
+      "profile": {
+        "mask_px": [
+          103270,
+          103205
+        ],
+        "intersection_px": 103136,
+        "union_px": 103339,
+        "symmetric_difference_px": 203,
+        "iou": 0.9980355915965898,
+        "bbox": [
+          [
+            96,
+            80,
+            464,
+            511
+          ],
+          [
+            96,
+            80,
+            464,
+            511
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9993705819695943,
+        "sha256": {
+          "lod0": "4e7862b45ecd3eda7b1ccc26fdee0ceb9cc8d6f89df59f8920edcf1e3ee4d274",
+          "lod1": "a400847a83c3220c87f12ef714ef2d5915b882937dc871c1bcca58ba5600abc4",
+          "baseline": "2ed51d674e0146be938b4e6fc8ad62446fd5f631ff84d42404503b0339e8b5ed"
+        }
+      },
+      "studio": {
+        "mask_px": [
+          78553,
+          78501
+        ],
+        "intersection_px": 78305,
+        "union_px": 78749,
+        "symmetric_difference_px": 444,
+        "iou": 0.9943618331661355,
+        "bbox": [
+          [
+            75,
+            103,
+            453,
+            511
+          ],
+          [
+            75,
+            103,
+            453,
+            511
+          ]
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9993380265553193,
+        "sha256": {
+          "lod0": "458161fadaf80cc48f9ec83640d1a9bae19a1b40f350fb033cb7483667524afa",
+          "lod1": "f4346e0a436745cb1537c11766672a0210f2fd084d695d1c7bacbbc690d6a230",
+          "baseline": "fc4a77d95ab6a18abc0601580f75006d9d5817fcf4c4bca4e8b3ef857e9800f9"
+        }
+      }
+    },
+    "front_pose_change": {
+      "lod0_vs_neutral_px": 8990,
+      "baseline_vs_neutral_px": 9014,
+      "hair_mask_metrics_equal_neutral": true
+    },
+    "gaps": [
+      "no combined hair+cloth/intersection/tolerance",
+      "no Player LOD continuity",
+      "no temporal pop threshold",
+      "shoulder-girdle pose does not change front hair silhouette"
     ]
   }
 }

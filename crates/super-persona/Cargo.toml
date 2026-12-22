@@ -12,6 +12,7 @@ provider-http = ["dep:base64", "dep:image", "dep:tempfile", "dep:ureq"]
 provider-http-test-support = ["provider-http"]
 
 [dependencies]
+foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }
 serde = { workspace = true }
 serde_json = { workspace = true }

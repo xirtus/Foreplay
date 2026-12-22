@@ -1,34 +1,35 @@
 {
   "gate": "G6 \u2014 Render / export",
-  "round": 47,
-  "attempted_at_utc": "2026-12-22T05:07:24Z",
-  "recorded_at_utc": "2026-12-22T05:15:00Z",
+  "round": 48,
+  "attempted_at_utc": "2026-12-22T05:26:20Z",
+  "recorded_at_utc": "2026-12-22T05:39:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round47 G6 re-audit: **G6-3 now PASS; G6-2 remains FAIL; G6 remains FAIL \u2014 2 PASS / 2 FAIL** (G6-1 FAIL, G6-2 FAIL, G6-3 PASS, G6-4 PASS). New self-contained export directory package + fresh-process loader pass 2 tests: source tree deleted, child loads package only; equal evaluation digest/counts/capabilities, rights re-gate, tamper/path-escape/missing-sidecar rejection. G6-2 still needs PersonaCookedPack provenance/zero-UE-EULA byte audit and material digest (JSON+GLB package is not FPPERS01). G6-4 PASS retained. No G6 candidate; no G7.",
+  "summary": "Round48 G6 re-audit after round47 reference-byte ledger + uncommitted round48 cooked-pack/material-digest follow-up: still FAIL \u2014 2 PASS / 2 FAIL (G6-3, G6-4 PASS; G6-1, G6-2 FAIL). Round47 added 2,009-digest whole-file exact-byte deny ledger auditing export staging/load and manifest ledger hash; 6 reference_bytes tests pass after an uncommitted dependency fix. Uncommitted round48 follow-up adds foreplay-assets link, cooked FPPERS01 packs for face+body, metadata provenance, and material digest over 26 look layers/158 active fields; export_package 3 tests pass, but test explicitly records byte_level_zero_ue_eula_verified=false. Whole-file deny ledger cannot detect derived/re-encoded/reference content; no legal zero-UE-EULA proof. G6-1 still no complete fixed-rig 3-view\u00d74-state board matrix; round47 profile/three-quarter hair LOD only partial hair. No G6 candidate; no G7.",
   "snapshot": {
-    "head": "9b986d02043257709e65ce00a84692617a9b29ed",
-    "content_sha256": "1cec84a55b1a0f8af73a340e938414a042a2bd91017642dc01490f9bb9cf7d1f",
-    "computed_at_utc": "2026-12-22T05:09:01Z",
-    "files": 5169,
-    "total_bytes": 905198125,
-    "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G6-render-export-r47-tree-digest.txt",
-    "worktree_note": "HEAD 9b986d02; 7 unrelated dirty files at snapshot."
+    "head": "a1903e9614a620536163380d72dd19a9006b418f",
+    "content_sha256": "bdb2a1551fc3d9f77c97087c84996352af3ad00badf8373919e584e729f44121",
+    "computed_at_utc": "2026-12-22T05:38:48Z",
+    "files": 5194,
+    "total_bytes": 931417518,
+    "dirty_files": 23,
+    "method": "worktree digest (git ls-files cached+others excluding docs/persona/gates), includes uncommitted round48 G6-2 follow-up",
+    "digest_log": "docs/persona/gates/logs/G6-render-export-r48-tree-digest.txt",
+    "worktree_note": "HEAD a1903e96 has committed round47 but its super-persona test build lacks foreplay-assets dep; uncommitted files fix this plus cooked FPPERS01/material digest. Snapshot dirty (23 files incl unrelated)."
   },
   "bullets": [
     {
       "id": "G6-1",
       "status": "fail",
-      "evidence": "Partial boards exist (mhpkg-visual-board.md: head/teeth/eye clay portraits, neutral full-character assembly, guide-only and all-MessyWavy follower diagnostics, textured head/body diagnostics, eye-refinement, G5 full-follower clay). No single fixed camera/light rig matrix of the complete assembled character (head+body+eyes+teeth+groom+outfit+material) at front, three-quarter and profile AND neutral/blink/jaw/turn with a truthful surface readout of every channel/texture/groom/cloth. G4-4 remains FAIL and G5 only 1/3; fallbacks are documented but the required final readout/matrix is absent. Earlier board documents say clay-only, missing textures/groom etc.",
-      "smallest_gap": "Render the fixed-rig 3-view \u00d7 4-state matrix for one complete assembled character and attach a truthful per-channel/texture/groom/cloth readout; label unresolved/partial and do not call it final until resolved."
+      "evidence": "Round47 added profile and studio-view (three-quarter-like) hair-only LOD captures; still only hair, no complete assembled character. No single fixed camera/light rig matrix of complete assembled character (head+body+eyes+teeth+groom+outfit+material) at front/three-quarter/profile \u00d7 neutral/blink/jaw/turn with truthful surface readout. G4-4 and G5 remain FAIL. G6-1 unchanged FAIL.",
+      "smallest_gap": "Render the complete fixed-rig 3-view \u00d7 4-state matrix with truthful resolved/partial per-channel/texture/groom/cloth readout."
     },
     {
       "id": "G6-2",
       "status": "fail",
-      "evidence": "Partial moved: new export_revision_package writes self-contained directory package (manifest, saved project, CharacterDocument, source GLB, groom/garment sidecars), loader re-reads only package after fixture source tree removed; test deleted original tree and fresh child loaded (2 tests pass). But this is not PersonaCookedPack/FPPERS01 (no native cooked pack, no zero-UE-EULA/reference-byte audit); no material digest exists in manifest/package (only evaluation summary and geometry digest). The report explicitly lists these limits. Therefore G6-2 remains FAIL.",
-      "smallest_gap": "Add PersonaCookedPack provenance (or produce a real FPPERS01 native pack from saved revision) with byte-level zero-UE-EULA/reference audit, plus material digest compare; current JSON+GLB package does not satisfy this clause."
+      "evidence": "Round47: added 2,009-digest whole-file reference-byte deny ledger (370,787B sha0dda6770...), audits complete export staging and load; rejects exact whole-file matches, symlinks/traversal, records ledger digest. Uncommitted round48 follow-up: Cargo dep fix so test builds; cooked FPPERS01 packs for both face/body with PersonaCookedPack provenance metadata check, material digest over runtime look/preview/final 9+11 keys; export_package tests include round48_export_material_digest_and_cooked_fppers01_fresh_load and total3 pass. Still FAIL: test asserts byte_level_zero_ue_eula_verified=false; byte ledger only matches whole-file SHA256 \u2014 does not detect re-encoded/resampled/combined/derived reference content, excludes unstored data; report explicitly says not legal/proven zero-UE-EULA evidence. G6-2 remains FAIL.",
+      "smallest_gap": "Add an auditable provenance proof for reference-derived/partial bytes (not only whole-file exact hashes) and resolve the explicit byte_level_zero_ue_eula_verified=false; obtain owner/legal acceptance of ledger scope."
     },
     {
       "id": "G6-3",
@@ -47,14 +48,15 @@
   "partial_count": 0,
   "fail_count": 2,
   "gaps": [
-    "G6-1: no complete fixed-rig 3-view \u00d7 4-state board matrix + truthful resolved/unresolved surface readout.",
-    "G6-2: package not PersonaCookedPack; no zero-UE-EULA/reference-byte audit; no material digest/compare."
+    "G6-1: no complete fixed-rig 3-view\u00d74-state assembled matrix/readout; round47 adds hair-only profile/studio views.",
+    "G6-2: whole-file deny ledger + uncommitted cooked pack/material digest pass, but byte_level_zero_ue_eula_verified false / no proof for derived/reference content."
   ],
   "verification_limits": [
     "Focused export test attempt was blocked by shared cargo lock >5 min and cancelled; no test result from this audit for export.",
     "Evidence is checked-in code/docs/tests review; no heavy render/export suite was rerun. Snapshot HEAD 1237d72e clean tree; 20 unrelated dirty files excluded.",
     "Round46 G6-4 only: docs/code review and classification; no new renders/tests; G5 monitor: round45 clip-pose evaluator not compiled, LOD Studio capture unverified, G5 still 1/3.",
-    "Round47 export_package tests run successfully 2 passed. G6-1 not re-rendered; evidence from round46. G6-2 limit is structural (not a cooked native pack)."
+    "Round47 export_package tests run successfully 2 passed. G6-1 not re-rendered; evidence from round46. G6-2 limit is structural (not a cooked native pack).",
+    "Round48 evidence from dirty worktree including uncommitted G6-2 follow-up; committed HEAD alone lacks foreplay-assets dependency. Tests run after fix: reference_bytes 6 pass; export_package3 pass. No G6-1 renders rerun."
   ],
   "not_matched_reaudit": {
     "file": "docs/persona/gates/G6-not-matched-reaudit.md",
@@ -71,7 +73,19 @@
       "command": "cargo test --offline --locked -q -p super-persona --test export_package",
       "result": "2 passed; 0 failed",
       "log": "docs/persona/gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log"
+    },
+    {
+      "run": "G6-render-export-r48-byteledger-tests-20261222T0529Z",
+      "command": "reference_bytes/export_package tests before dependency fix",
+      "result": "compile error: unresolved foreplay_assets in committed HEAD; test state incomplete",
+      "log": "docs/persona/gates/logs/G6-render-export-r48-byteledger-tests-20261222T0529Z.log"
+    },
+    {
+      "run": "G6-render-export-r48-tests-20261222T0534Z",
+      "command": "after uncommitted dependency fix: cargo test -p super-persona --lib reference_bytes; --test export_package",
+      "result": "6 passed; 3 passed (incl round48_export_material_digest_and_cooked_fppers01_fresh_load)",
+      "log": "docs/persona/gates/logs/G6-render-export-r48-tests-20261222T0534Z.log"
     }
   ],
-  "prior_receipt": "docs/persona/gates/G6-render-export-receipt-round46.md"
+  "prior_receipt": "docs/persona/gates/G6-render-export-receipt-round47.md"
 }
