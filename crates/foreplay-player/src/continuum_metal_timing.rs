@@ -375,6 +375,26 @@ pub fn incomplete_since(boundary: u64) -> usize {
         .count()
 }
 
+/// True when there is at least one record in `[start_boundary, end_boundary)` and every record
+/// there has run its completion handler with final status `Completed`.
+///
+/// This is a lock-only predicate: it never calls `Device::poll`, so a pipelined harness can use
+/// it to retire an oldest frame while later frames' command buffers are still in flight.
+pub fn all_completed_in_range(start_boundary: u64, end_boundary: u64) -> bool {
+    let guard = lock_records();
+    let mut any = false;
+    for record in guard
+        .iter()
+        .filter(|record| record.seq >= start_boundary && record.seq < end_boundary)
+    {
+        any = true;
+        if !record.completed_callback || !record.status_was_completed {
+            return false;
+        }
+    }
+    any
+}
+
 /// After a frame: wait (via `Device::poll(PollType::wait_indefinitely())` and then a short
 /// spin on the completion-handler flag) until every intercepted command buffer at/after
 /// `boundary` has run its completion handler, bounded by `timeout`.

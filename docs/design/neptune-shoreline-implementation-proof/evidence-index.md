@@ -4,6 +4,10 @@ Prepared 2026-12-21; updated 2026-12-22 with the visible residue mesh and the li
 All files in this folder are local evidence for that report. The report is a
 status review, not a parity claim and not a fresh benchmark run.
 
+**Claude pickup:** read [`../neptune-shoreline-claude-handoff.md`](../neptune-shoreline-claude-handoff.md)
+for the exact band-on blocker, commands, rejected attempts and acceptance gate.
+The rejected-attempt screenshots and receipts are in [`rejected/`](rejected/).
+
 ## Current implementation evidence
 
 - `capture-receipt.json` — current Surf Cove capture receipt. Apple M5 / Metal,

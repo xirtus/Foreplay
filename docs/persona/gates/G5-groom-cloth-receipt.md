@@ -77,3 +77,11 @@ audit did not rerun G5 suites/renders. Rounds62–69 report GroomCard tests 4
 passed. G5-3/G5-4 unchanged from round44. G7 round59 candidate PASS 4/4,
 G6 remains 2/4. Digest:
 [G5-groom-cloth-r70-tree-digest.txt](logs/G5-groom-cloth-r70-tree-digest.txt).
+
+**Round 77 note (uncommitted, not re-audited):** rest-pose geometry proxy
+(hair from AuthoredGroom strands vs head+body surface, 108,820 tris; 100
+even-sampled curves, 4,515 control points): hair 5 behind, 3 deeper than
+0.5 mm (0.0664%), worst −1.0257 mm; root anchor 0.1801 mm; cloth 134/11,216
+deeper than 0.5 mm (1.195%), worst −1.7240 mm. Predeclared tolerances fail
+(hair worst, root anchor, cloth deep%, cloth worst). Rest only; normal-sign
+proxy, not parity. G5-4 remains FAIL. See research/g5-4-geometry-proxy-round77.md.

@@ -7,6 +7,8 @@ pub mod demo_scene;
 pub mod dna_v28_preview;
 pub mod godot_gizmos;
 pub mod hair_lod_continuity;
+#[cfg(test)]
+mod hair_contact_probe;
 pub mod locomotion_studio;
 pub mod modals;
 pub mod persona_live_protocol;
