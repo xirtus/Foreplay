@@ -24,6 +24,8 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
+- **Head size**: the scan mean is about 8.4 heads tall because its skull is low. `head_size_offset`
+  brings every person to an adult's 7.2 to 8 heads (`PersonRecipe::head_size`, default 1).
 - **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
   sliders (straighter, finer noses; softer jaws and fuller lips for women, firmer jaws and brows for
   men); `shapely_person(recipe, 1.0)` also slims a wider waist toward the CC0 sculpts' waist-to-hip
@@ -44,11 +46,19 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
+## Hands and feet
+
+`Person::mesh` replaces the scan's smooth gloves with hands that have knuckles, tendons and nails
+(`Person::real_hands`, on by default; turn it off for far crowds). Set `Outfit::barefoot` for feet with
+real toes instead of shoes. Both ride on the body, so they fit every shape and pose. They come from
+Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
+`scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
+
 ## Known gaps
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
-- Hands are MHR's smooth glove; fingers follow one Genny carpal bone.
+- Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
 ## In games
@@ -56,3 +66,26 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`). Without a plugin
   list the showcase keeps its imported townsfolk models.
 - Standalone copy (GPL-3, with the GPU tissue solver as `genny-tissue`): github.com/xirtus/genny.
+
+## Named people and face looks
+
+Ask for someone from the house cast by name, and get the same face every time. People come in named sets
+(`CAST_SETS`):
+
+```rust
+use foreplay_persona::face_cast::{cast_member, cast_person, CAVEPEOPLE};
+let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
+```
+
+The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
+Ember (men). `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
+person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
+variation. That table is the only place that sets the style of generated faces, so a look can be
+changed or removed there without touching code. The looks are slider values on our own head; no
+outside mesh, texture or morph data is in them.
+
+See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
+
+```sh
+cargo run --release -p foreplay-persona --example persona_face_portrait -- out.ppm --person 21
+```

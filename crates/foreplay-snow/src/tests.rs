@@ -1,4 +1,4 @@
-use crate::{field::*, mpm, snow::*, util::*, volume::*};
+use crate::{field::*, mpm, mpm::Temper, snow::*, util::*, volume::*};
 use std::time::Instant;
 const BOTH: [Detail; 2] = [Detail::BROWSER, Detail::FINE];
 fn fresh(q: Detail, t: f32) -> Snow {
@@ -298,7 +298,13 @@ fn mpm_is_stable_at_the_shipping_step() {
         (BOTH[1], 0.0196),
     ] {
         for cfl in [0.55f32, 0.8, 1.1] {
-            let mut b = mpm::Bubble::new(q.grid, q.particles, q.flow, q.parallel);
+            let mut b = mpm::Bubble::new(
+                q.grid,
+                q.particles,
+                q.flow,
+                q.parallel,
+                mpm::SnowPack::default(),
+            );
             b.material(-2.0);
             b.wake(v3(0.0, 0.5, 0.0), dx);
             b.cfl = cfl;

@@ -13,7 +13,7 @@ parallel = ["dep:rayon", "foreplay-lattice/parallel"]
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
 # Hands, snowballs, a walker and the forest clearing.
-play = ["render", "dep:foreplay-gameplay"]
+play = ["render", "dep:foreplay-gameplay", "foreplay-lattice/kit"]
 # The window: `cargo run --release -p foreplay-snow --features app --bin snowfield`
 app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image", "dep:cpal"]
 

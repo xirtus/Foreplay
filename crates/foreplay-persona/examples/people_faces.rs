@@ -9,7 +9,10 @@
 //! `cargo run --release -p foreplay-persona --example people_faces -- OUT.png [SEED]`
 
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
-use foreplay_persona::people_bridge::{people_face, persona_person, shapely_person};
+use foreplay_persona::people_bridge::{people_face, people_hair, persona_person, shapely_person};
+use foreplay_persona::scalp_hair::{brow_colour, scalp_weight, shade_hair};
+use bevy_math::Vec3;
+use foreplay_people::Region;
 
 type V = [f32; 3];
 fn sub(a: V, b: V) -> V {
@@ -178,6 +181,7 @@ fn main() {
         .unwrap_or_else(|| "people_faces.png".into());
     let seed: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(107);
     let sculpt = !args.iter().any(|a| a == "--scan");
+    let real_hair = !args.iter().any(|a| a == "--painted-hair");
     if args.iter().any(|a| a == "--bodies") {
         bodies(&out, seed);
         return;
@@ -224,11 +228,34 @@ fn main() {
                 cy: cell as f32 * 0.5,
             };
             let mut cv = Canvas::new(cell, cell);
-            cv.mesh(&cam, &skin, &face.skin_triangles, &p.vertex_colors(), 0.0);
+            let hair_strands = if real_hair { people_hair(&p, &skin, 40_000) } else { Vec::new() };
+            let mut cols = p.vertex_colors();
+            if real_hair {
+                // Under real hair the scalp shows skin, darkened by the hair roots.
+                // Only the real scalp (Persona's hairline) is tinted; ears, face
+                // and neck that the painted cap covered go back to skin.
+                let sk = p.skin_albedo();
+                let base = &foreplay_people::basis::Basis::builtin().base;
+                for ((c, r), b) in cols.iter_mut().zip(p.regions()).zip(base) {
+                    if *r == Region::Hair {
+                        let w = 0.5 * scalp_weight(Vec3::from(*b) * 100.0);
+                        for k in 0..3 {
+                            c[k] = sk[k] * (1.0 - w) + p.outfit.hair_color[k] * w;
+                        }
+                    }
+                }
+            }
+            cv.mesh(&cam, &skin, &face.skin_triangles, &cols, 0.0);
             for g in &face.eyes {
                 let gaze = [g.gaze.x, g.gaze.y, g.gaze.z];
                 let ctr = [g.centre.x, g.centre.y, g.centre.z];
-                let pos: Vec<V> = g.positions.iter().map(|v| [v.x, v.y, v.z]).collect();
+                // Sit the globe 0.7 mm inside the lid margin so the lids overlap it
+                // cleanly (no torn sclera edge at the margin).
+                let pos: Vec<V> = g.positions.iter().map(|v| {
+                    let q = *v - (*v - g.centre).normalize_or(g.gaze) * 0.0007;
+                    [q.x, q.y, q.z]
+                }).collect();
+                let up = [0.0f32, 1.0, 0.0];
                 let cols: Vec<V> = pos
                     .iter()
                     .map(|&q| {
@@ -241,7 +268,12 @@ fn main() {
                             let ring = if t > 0.85 { 0.45 } else { 1.0 };
                             face.iris.map(|v| v * ring * (0.8 + 0.5 * (1.0 - t)))
                         } else {
-                            [0.62, 0.58, 0.55]
+                            // Sclera: not paper white, darker toward the corners
+                            // and under the upper lid's shadow.
+                            let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
+                            let high = (dot(sub(q, ctr), up) / g.radius).clamp(-1.0, 1.0);
+                            let shade = (1.0 - 0.45 * corner) * (1.0 - 0.35 * high.max(0.0));
+                            [0.40 * shade, 0.37 * shade, 0.35 * shade]
                         }
                     })
                     .collect();
@@ -252,10 +284,23 @@ fn main() {
                     .collect();
                 cv.mesh(&cam, &pos, &tris, &cols, 1.0);
             }
-            let hair = p.outfit.hair_color.map(|v| v * 0.45);
-            for h in &face.hairs {
+            let hair = brow_colour(Vec3::from(p.outfit.hair_color)).to_array();
+            for (k, h) in face.hairs.iter().enumerate() {
                 let pts: Vec<V> = h.points.iter().map(|v| [v.x, v.y, v.z]).collect();
-                cv.strand(&cam, &pts, h.root_width, hair);
+                let col = if k < face.lash_count { [0.012, 0.009, 0.007] } else { hair };
+                cv.strand(&cam, &pts, h.root_width, col);
+            }
+            let key = Vec3::new(0.5, 0.6, 0.65).normalize();
+            let view = -Vec3::from(cam.fwd);
+            for g in &hair_strands {
+                let pts: Vec<V> = g.strand.points.iter().map(|v| [v.x, v.y, v.z]).collect();
+                if pts.len() < 2 {
+                    continue;
+                }
+                let m = pts.len() / 2;
+                let t = (g.strand.points[m] - g.strand.points[m - 1]).normalize_or(Vec3::Y);
+                let c = shade_hair(t, view, key, Vec3::splat(2.2), 1.0, g.colour) + g.colour * 0.35;
+                cv.strand(&cam, &pts, g.strand.root_width.max(1.2e-4), [c.x, c.y, c.z]);
             }
             for y in 0..cell {
                 for x in 0..cell {

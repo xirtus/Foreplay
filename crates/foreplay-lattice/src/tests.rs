@@ -69,3 +69,50 @@ fn turn_takes_a_to_b() {
     let r = qrot(turn(a, b), a);
     assert!((r - b).len() < 1e-5);
 }
+
+/// The smallest material: an elastic jelly, its stress from how far F is from a rotation.
+struct Jelly;
+impl crate::mpm::Material for Jelly {
+    type State = ();
+    const FRICTION: f32 = 0.5;
+    const STIFF: f32 = 1.2;
+    fn fresh(&self, _: f32) {}
+    fn stress(&self, p: &crate::mpm::Particle<()>, sound: f32) -> (f32, M3) {
+        let r = polar(&p.f);
+        let mut d = [0.0; 9];
+        for i in 0..9 {
+            d[i] = p.f[i] - r[i];
+        }
+        (p.kg / p.vol * sound * sound, mm(&d, &mt(&p.f)))
+    }
+    fn plastic(&self, p: &mut crate::mpm::Particle<()>, t: &M3, _dt: f32) {
+        p.f = mm(t, &p.f);
+    }
+}
+
+#[test]
+fn a_bubble_drops_a_block_onto_the_ground_and_keeps_its_mass() {
+    let mut b = crate::mpm::Bubble::new([32, 32, 32], 4000, 1.0, false, Jelly);
+    let c = v3(0.0, 0.5, 0.0);
+    b.wake(c, 0.03);
+    for i in 0..8 {
+        for j in 0..8 {
+            for k in 0..8 {
+                let x = c + v3(i as f32, j as f32 + 4.0, k as f32) * 0.012;
+                assert!(b.add(x, V3::default(), 0.001, 1000.0, 0.0));
+            }
+        }
+    }
+    let m0 = b.mass();
+    let ground = 0.42;
+    b.sample_ground(|_, _| (ground, v3(0.0, 1.0, 0.0)));
+    let h = b.dt_max();
+    for _ in 0..(0.6 / h) as usize {
+        b.step(h, &[], |_| 1.0, |_| v3(0.0, 1.0, 0.0), false);
+    }
+    let low = b.p.iter().map(|p| p.x.y).fold(9.0, f32::min);
+    assert_eq!(b.mass(), m0);
+    assert!(low < ground + 0.03 && low > ground - 0.04, "{low}");
+    // a jelly still wobbles: under 0.1 m/s on average
+    assert!(b.energy() < 0.5 * m0 * 0.01, "{}", b.energy());
+}

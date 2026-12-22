@@ -1831,11 +1831,20 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::PolyFill(_) => "PolyFill",
         SopOp::Subdivide(_) => "Subdivide",
         SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+        SopOp::BlendShapes(_) => "BlendShapes",
+        SopOp::SequenceBlend(_) => "SequenceBlend",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",
         SopOp::SdfMorph { .. } => "SdfMorph",
         SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
+        SopOp::Resample(_) => "Resample",
+        SopOp::Sweep(_) => "Sweep",
+        SopOp::Loft(_) => "Loft",
+        SopOp::LoopCut(_) => "LoopCut",
+        SopOp::Knife(_) => "Knife",
+        SopOp::SurfaceWalk(_) => "SurfaceWalk",
+        SopOp::CurveAnimate(_) => "CurveAnimate",
     }
 }
 

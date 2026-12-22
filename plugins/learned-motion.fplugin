@@ -1,0 +1,33 @@
+{
+  "id": "learned-motion",
+  "name": "Learned motion (motion matching locomotion)",
+  "category": "character",
+  "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+  "status": "experimental",
+  "crate": "foreplay-motion",
+  "paths": [
+    "crates/foreplay-motion"
+  ],
+  "entry": [
+    "bvh::parse",
+    "Database::build",
+    "Matcher::step",
+    "Wish",
+    "grow::Gait",
+    "body::BodyDriver",
+    "own::database",
+    "foreplay_people::Mover"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "character",
+    "animation"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/LEARNED_ANIMATION.md"
+  ],
+  "notes": "Moves the persona-people passers-by; the playable character does not use it yet. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+}

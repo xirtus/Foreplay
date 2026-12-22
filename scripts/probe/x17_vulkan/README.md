@@ -49,3 +49,30 @@ via Ventoy's device-mapper node) and runs `x17vk/autorun.sh`. Use `ventoy.json.x
 (preset for `artix-plasma-runit-20250407-x86_64.iso`) in place of `ventoy.json.x17vk`.
 Guess, named: the Artix initramfs runs udev (it needs it to find the live label) and
 `/new_root` is its mount point, as in mkinitcpio.
+
+## v7: on top of Codex's hardware-proven v6 oracle ISO (use this one)
+The plain Artix live run (12-22) went black after boot and never rebooted. v7 instead boots
+`x17-nouveau-r535-v6-AUTO-copy-6.13.8.iso`, which already passed on this x17 (kernel
+6.13.8 R535 with GSP firmware, NVK, Ventoy mapper export, automatic reboot). The ISO file is
+not changed; Ventoy plugins do the rest (`ventoy.json.x17vk-v7`):
+- `control`: that ISO is the default with a 3 s timeout, so after F12 nothing needs a click.
+- `conf_replace`: `/boot/grub/kernels.cfg` in the ISO is replaced by `x17vk/v7/kernels.cfg`,
+  whose default entry (3 s) is `x17 v7 VK AUTO` with `x17.vk.auto=1 panic=10
+  softlockup_panic=1` and the same nouveau GSP options as v6. The v6 entry and the text
+  fallback stay in the menu. If conf_replace does not apply, the ISO's own default (v6 AUTO
+  copy test) runs and reboots: harmless.
+- `injection`: `x17vk/x17vk-inject-v7.tar.gz` adds a udev rule and `x17vk-plant` to the
+  initramfs. Only with `x17.vk.auto=1` it (1) starts an initramfs reboot guard (sysrq
+  sync+reboot 20 minutes after boot, survives switch_root, shell builtins only) and (2)
+  writes `/etc/local.d/x17vk.start` into the live overlay, which mounts the stick (by
+  PARTUUID, label or Ventoy mapper, like v6's worker) and runs `x17vk/autorun.sh`.
+- `autorun.sh` keeps its 12-minute guard, skips the firmware swap under v7 (the kernel
+  already runs GSP with R535 firmware), and adds one run with the ISO's own NVK
+  (`nvk-sys-1m`, Mesa 25.0.3) next to our Mesa 25.2.8 NVK.
+Reboot guards, in order: autorun 12 min, initramfs 20 min, kernel panic on soft lockups.
+Steps: add `x17vk/v7/kernels.cfg`, `x17vk/x17vk-inject-v7.tar.gz` and the new `autorun.sh`
+to the stick's `x17vk/`, back up `ventoy/ventoy.json` as before, write
+`ventoy.json.x17vk-v7` as `ventoy/ventoy.json`, then F12 to the stick.
+Guesses, named: the kernels.cfg path inside the ISO is `/boot/grub/kernels.cfg` (Artix
+artools layout, as Codex's receipts call it), and Ventoy on the stick is new enough for
+`conf_replace` (1.0.66+).
