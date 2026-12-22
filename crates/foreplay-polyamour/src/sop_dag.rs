@@ -12,6 +12,7 @@ use crate::geo_detail::{
     AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind, GeoVdbAttachment,
     PackedGeoKind, PackedGeoPayload,
 };
+use crate::geo_fingerprint::{GeoHashMemo, resident_bytes};
 use crate::mesh::{PolyFace, PolyMesh};
 use crate::ops::{BooleanOp, boolean_csg};
 use crate::primitives::{
@@ -136,12 +137,46 @@ impl MerkleHash {
     }
 }
 
-/// LRU/BTree cache keyed by 256-bit [`MerkleHash`] storing immutable `Arc<GeoDetail>`.
-#[derive(Clone, Debug, Default)]
+/// Default [`SopCache`] byte limit (1 GiB).
+pub const SOP_CACHE_DEFAULT_BYTE_LIMIT: usize = 1 << 30;
+
+#[derive(Clone, Debug)]
+struct SopCacheEntry {
+    geo: Arc<GeoDetail>,
+    bytes: usize,
+    last_used: u64,
+}
+
+/// Cook cache keyed by 256-bit [`MerkleHash`], bounded in bytes with least-recently-used
+/// eviction.
+///
+/// Sizes count data shared between entries in full, so real memory use stays at or below
+/// [`Self::bytes`]. During one cook, results made or used by that cook are not evicted (each node
+/// still runs once), so the limit can be exceeded until the cook returns.
+///
+/// The cache also remembers the content hash of input geometries by `Arc`, holding a `Weak` to
+/// each. `Arc::get_mut` on a geometry that has been cooked therefore returns `None`; edit it
+/// with `Arc::make_mut`, which the cache sees as a new geometry.
+#[derive(Clone, Debug)]
 pub struct SopCache {
-    pub entries: BTreeMap<MerkleHash, Arc<GeoDetail>>,
+    entries: BTreeMap<MerkleHash, SopCacheEntry>,
+    /// Entries by last use, oldest first.
+    by_age: BTreeMap<u64, MerkleHash>,
+    clock: u64,
+    bytes: usize,
+    byte_limit: usize,
+    /// While cooking: entries used at or after this time are kept.
+    cook_start: Option<u64>,
+    geo_hashes: GeoHashMemo,
     pub hits: u64,
     pub misses: u64,
+    pub evictions: u64,
+}
+
+impl Default for SopCache {
+    fn default() -> Self {
+        Self::with_byte_limit(SOP_CACHE_DEFAULT_BYTE_LIMIT)
+    }
 }
 
 impl SopCache {
@@ -149,22 +184,108 @@ impl SopCache {
         Self::default()
     }
 
-    pub fn get(&mut self, hash: &MerkleHash) -> Option<Arc<GeoDetail>> {
-        if let Some(val) = self.entries.get(hash) {
-            self.hits += 1;
-            Some(Arc::clone(val))
-        } else {
-            self.misses += 1;
-            None
+    pub fn with_byte_limit(byte_limit: usize) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            by_age: BTreeMap::new(),
+            clock: 0,
+            bytes: 0,
+            byte_limit,
+            cook_start: None,
+            geo_hashes: GeoHashMemo::default(),
+            hits: 0,
+            misses: 0,
+            evictions: 0,
         }
     }
 
+    pub fn set_byte_limit(&mut self, byte_limit: usize) {
+        self.byte_limit = byte_limit;
+        self.enforce_limit();
+    }
+
+    pub fn byte_limit(&self) -> usize {
+        self.byte_limit
+    }
+
+    /// Size of the stored results, counting shared data once per entry.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&mut self, hash: &MerkleHash) -> Option<Arc<GeoDetail>> {
+        let Some(entry) = self.entries.get_mut(hash) else {
+            self.misses += 1;
+            return None;
+        };
+        self.hits += 1;
+        self.by_age.remove(&entry.last_used);
+        self.clock += 1;
+        entry.last_used = self.clock;
+        self.by_age.insert(self.clock, *hash);
+        Some(Arc::clone(&entry.geo))
+    }
+
+    /// Stores `geo`. A result larger than the whole limit is not kept past the current cook.
     pub fn insert(&mut self, hash: MerkleHash, geo: Arc<GeoDetail>) {
-        self.entries.insert(hash, geo);
+        self.remove(&hash);
+        self.clock += 1;
+        let bytes = resident_bytes(&geo);
+        self.bytes += bytes;
+        self.by_age.insert(self.clock, hash);
+        self.entries.insert(
+            hash,
+            SopCacheEntry {
+                geo,
+                bytes,
+                last_used: self.clock,
+            },
+        );
+        self.enforce_limit();
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.by_age.clear();
+        self.bytes = 0;
+        self.geo_hashes.clear();
+    }
+
+    fn remove(&mut self, hash: &MerkleHash) {
+        if let Some(old) = self.entries.remove(hash) {
+            self.by_age.remove(&old.last_used);
+            self.bytes -= old.bytes;
+        }
+    }
+
+    fn enforce_limit(&mut self) {
+        while self.bytes > self.byte_limit {
+            let Some((&age, &hash)) = self.by_age.first_key_value() else {
+                break;
+            };
+            if self.cook_start.is_some_and(|start| age >= start) {
+                break;
+            }
+            self.remove(&hash);
+            self.evictions += 1;
+        }
+    }
+
+    fn begin_cook(&mut self) {
+        self.cook_start = Some(self.clock + 1);
+    }
+
+    fn end_cook(&mut self) {
+        self.cook_start = None;
+        self.enforce_limit();
     }
 }
 
@@ -392,6 +513,20 @@ fn hash_serialized(value: &impl Serialize) -> Result<MerkleHash, SopError> {
     let bytes =
         serde_json::to_vec(value).map_err(|err| SopError::Serialization(err.to_string()))?;
     Ok(MerkleHash::from_bytes(&bytes))
+}
+
+/// Hash of a node's own settings. JSON writes NaN and both infinities as `null`, so settings
+/// containing a `null` also hash their debug text, which tells them apart.
+fn hash_node_settings(node: &SopNode) -> Result<MerkleHash, SopError> {
+    let settings = (&node.op, node.flags.bypass, node.flags.lock);
+    let bytes =
+        serde_json::to_vec(&settings).map_err(|err| SopError::Serialization(err.to_string()))?;
+    let hash = MerkleHash::from_bytes(&bytes);
+    Ok(if bytes.windows(4).any(|w| w == b"null") {
+        hash.combine(&MerkleHash::from_bytes(format!("{settings:?}").as_bytes()))
+    } else {
+        hash
+    })
 }
 
 fn hash_wrangle_context(ctx: &WrangleEvalContext) -> Result<MerkleHash, SopError> {
@@ -636,6 +771,24 @@ impl SopDag {
             node,
             external_inputs,
             hash_wrangle_context(ctx)?,
+            &mut GeoHashMemo::default(),
+            &mut BTreeMap::new(),
+        )
+    }
+
+    /// Same key as [`Self::node_merkle_hash_with_ctx`], reusing the input hashes `cache` knows.
+    pub(crate) fn node_cache_key(
+        &self,
+        node: SopNodeId,
+        cache: &mut SopCache,
+        external_inputs: &[Arc<GeoDetail>],
+        ctx: &WrangleEvalContext,
+    ) -> Result<MerkleHash, SopError> {
+        self.collect_cook_hashes(
+            node,
+            external_inputs,
+            hash_wrangle_context(ctx)?,
+            &mut cache.geo_hashes,
             &mut BTreeMap::new(),
         )
     }
@@ -645,6 +798,7 @@ impl SopDag {
         id: SopNodeId,
         external_inputs: &[Arc<GeoDetail>],
         wrangle_context: MerkleHash,
+        geo_hashes: &mut GeoHashMemo,
         hashes: &mut BTreeMap<SopNodeId, MerkleHash>,
     ) -> Result<MerkleHash, SopError> {
         if let Some(&hash) = hashes.get(&id) {
@@ -652,25 +806,34 @@ impl SopDag {
         }
 
         let node = self.get_node(id).ok_or(SopError::NodeNotFound(id))?;
-        let mut hash = hash_serialized(&(&node.op, node.flags.bypass, node.flags.lock))?;
-        if let Some(locked) = node.locked_geo.as_deref().filter(|_| node.flags.lock) {
-            hash = hash.combine(&hash_serialized(locked)?);
+        let mut hash = hash_node_settings(node)?;
+        if let Some(locked) = node.locked_geo.as_ref().filter(|_| node.flags.lock) {
+            hash = hash.combine(&geo_hashes.hash(locked));
         } else {
             if !node.flags.bypass {
                 match node.op {
                     SopOp::InputPort { port_index } => {
                         if let Some(source) = external_inputs.get(port_index) {
-                            hash = hash.combine(&hash_serialized(source.as_ref())?);
+                            hash = hash.combine(&geo_hashes.hash(source));
                         }
                     }
                     SopOp::AttrWrangle { .. } => hash = hash.combine(&wrangle_context),
                     _ => {}
                 }
             }
-            for upstream in self.upstream_inputs(id) {
-                let input_hash =
-                    self.collect_cook_hashes(upstream, external_inputs, wrangle_context, hashes)?;
-                hash = hash.combine(&input_hash);
+            // The port is part of the key: the same wire on another port is another cook.
+            let mut wires: Vec<_> = self.edges.iter().filter(|e| e.to_node == id).collect();
+            wires.sort_by_key(|e| e.to_port);
+            for wire in wires {
+                let input_hash = self.collect_cook_hashes(
+                    wire.from_node,
+                    external_inputs,
+                    wrangle_context,
+                    geo_hashes,
+                    hashes,
+                )?;
+                let port = MerkleHash([wire.to_port as u64, wire.from_port as u64, 0, 0]);
+                hash = hash.combine(&port).combine(&input_hash);
             }
         }
 
@@ -717,9 +880,13 @@ impl SopDag {
             target,
             external_inputs,
             hash_wrangle_context(ctx)?,
+            &mut cache.geo_hashes,
             &mut hashes,
         )?;
-        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, report)?;
+        cache.begin_cook();
+        let geo = self.eval_node(target, cache, external_inputs, ctx, &hashes, report);
+        cache.end_cook();
+        let geo = geo?;
         report.output_hash = Some(output_hash);
         Ok(geo)
     }
@@ -3293,5 +3460,217 @@ mod tests {
             .unwrap()
             .0;
         assert!((locked_out.point_position(0).x - (-2.0)).abs() < 1e-5);
+    }
+
+    fn point_geo(p: Vec3) -> GeoDetail {
+        let mut geo = GeoDetail::new();
+        geo.add_point(p);
+        geo
+    }
+
+    /// `input 0 -> transform(+x) -> output`, returning the DAG and the three nodes.
+    fn shift_dag(x: f32) -> (SopDag, [SopNodeId; 3]) {
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let shift = dag.add_node(
+            "shift",
+            SopOp::Transform {
+                translate: [x, 0.0, 0.0],
+                rotate_deg: [0.0, 90.0, 0.0],
+                scale: [1.0; 3],
+            },
+        );
+        let out = dag.add_node("out", SopOp::Merge);
+        dag.connect(input, 0, shift, 0).unwrap();
+        dag.connect(shift, 0, out, 0).unwrap();
+        (dag, [input, shift, out])
+    }
+
+    #[test]
+    fn cook_cache_is_never_stale_for_edited_dropped_or_locked_inputs() {
+        let (mut dag, [input, _, out]) = shift_dag(1.0);
+        let ctx = WrangleEvalContext::default();
+        let mut cache = SopCache::new();
+        let check = |dag: &SopDag, cache: &mut SopCache, ext: &[Arc<GeoDetail>]| {
+            let (got, report) = dag.cook_node_with_report(out, cache, ext, &ctx).unwrap();
+            let (cold, _) = dag
+                .cook_node_with_report(out, &mut SopCache::new(), ext, &ctx)
+                .unwrap();
+            assert_eq!(got, cold);
+            assert_eq!(
+                report.output_hash,
+                Some(dag.node_merkle_hash(out, ext).unwrap())
+            );
+            report.cooked_nodes
+        };
+
+        // Edited through the same `Arc` variable between cooks.
+        let mut ext = [Arc::new(point_geo(Vec3::ZERO))];
+        for i in 0..20 {
+            if let Some(geo) = Arc::get_mut(&mut ext[0]) {
+                geo.set_point_position(0, Vec3::Y * i as f32);
+            } else {
+                Arc::make_mut(&mut ext[0]).set_point_position(0, Vec3::Y * i as f32);
+            }
+            assert!(check(&dag, &mut cache, &ext) > 0);
+            assert_eq!(check(&dag, &mut cache, &ext), 0);
+        }
+        // Dropped and reallocated, where the allocator likes to reuse addresses.
+        drop(ext);
+        for i in 0..500 {
+            let ext = [Arc::new(point_geo(Vec3::Z * (i + 1) as f32))];
+            assert!(check(&dag, &mut cache, &ext) > 0);
+        }
+        // Equal content in another allocation still hits.
+        let twin = [Arc::new(point_geo(Vec3::Z))];
+        assert_eq!(check(&dag, &mut cache, &twin), 0);
+        // Missing and empty inputs, and swapped order.
+        check(&dag, &mut cache, &[]);
+        check(&dag, &mut cache, &[Arc::new(GeoDetail::new())]);
+
+        // Locked snapshots: replaced, edited in place, unlocked.
+        for i in 0..20 {
+            let snapshot = Arc::new(point_geo(Vec3::X * (100 + i) as f32));
+            dag.set_lock(input, true, Some(snapshot)).unwrap();
+            assert!(check(&dag, &mut cache, &twin) > 0);
+            let locked = dag.get_node_mut(input).unwrap().locked_geo.as_mut();
+            Arc::make_mut(locked.unwrap()).set_point_position(0, Vec3::X * (200 + i) as f32);
+            assert!(check(&dag, &mut cache, &twin) > 0);
+            assert_eq!(check(&dag, &mut cache, &twin), 0);
+        }
+        dag.set_lock(input, false, None).unwrap();
+        check(&dag, &mut cache, &twin);
+    }
+
+    #[test]
+    fn cook_key_covers_ports_and_non_finite_settings() {
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let copy = dag.add_node(
+            "copy",
+            SopOp::CopyToPoints {
+                mode: CopyToPointsMode::Realized,
+                align_to_normal: false,
+            },
+        );
+        let ext = [Arc::new(point_geo(Vec3::X))];
+        let mut other = dag.clone();
+        dag.connect(input, 0, copy, 0).unwrap();
+        other.connect(input, 0, copy, 1).unwrap();
+        assert_ne!(
+            dag.node_merkle_hash(copy, &ext).unwrap(),
+            other.node_merkle_hash(copy, &ext).unwrap()
+        );
+
+        let keys: BTreeSet<_> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.0]
+            .into_iter()
+            .map(|x| {
+                let (dag, [_, _, out]) = shift_dag(x);
+                dag.node_merkle_hash(out, &ext).unwrap()
+            })
+            .collect();
+        assert_eq!(keys.len(), 5);
+    }
+
+    #[test]
+    fn cook_cache_stays_under_its_limit_and_evicted_results_recook_identically() {
+        let ext = [Arc::new(GeoDetail::from_polymesh(&primitive_uv_sphere(
+            1.0, 16, 8,
+        )))];
+        let ctx = WrangleEvalContext::default();
+        let limit = 40 * resident_bytes(&ext[0]);
+        let mut cache = SopCache::with_byte_limit(limit);
+        let cook = |cache: &mut SopCache, i: usize| {
+            let (dag, [_, _, out]) = shift_dag(i as f32);
+            dag.cook_node_with_report(out, cache, &ext, &ctx).unwrap()
+        };
+        let first: Vec<_> = (0..10).map(|i| cook(&mut cache, i).0).collect();
+        for i in 0..1000 {
+            cook(&mut cache, i);
+            assert!(cache.bytes() <= limit);
+            assert_eq!(cache.len(), cache.by_age.len());
+        }
+        assert!(cache.evictions > 900);
+        assert_eq!(cook(&mut cache, 999).1.cooked_nodes, 0, "newest is kept");
+        for (i, before) in first.iter().enumerate() {
+            let (again, report) = cook(&mut cache, i);
+            assert!(report.cooked_nodes > 0, "oldest was evicted");
+            assert_eq!(&again, before);
+        }
+        let sum: usize = cache.entries.values().map(|e| e.bytes).sum();
+        assert_eq!(cache.bytes(), sum);
+
+        // Recently used beats recently made.
+        cache.clear();
+        assert_eq!((cache.len(), cache.bytes()), (0, 0));
+        let one = resident_bytes(&ext[0]);
+        cache.set_byte_limit(2 * one);
+        let keys = [1u64, 2, 3].map(|k| MerkleHash([k; 4]));
+        cache.insert(keys[0], Arc::clone(&ext[0]));
+        cache.insert(keys[1], Arc::clone(&ext[0]));
+        assert!(cache.get(&keys[0]).is_some());
+        cache.insert(keys[2], Arc::clone(&ext[0]));
+        assert!(cache.get(&keys[1]).is_none());
+        assert!(cache.get(&keys[0]).is_some() && cache.get(&keys[2]).is_some());
+
+        // Even with no room at all a cook runs every node once, and keeps nothing.
+        let mut none = SopCache::with_byte_limit(0);
+        let mut dag = SopDag::new();
+        let mut last = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        for _ in 0..8 {
+            let merge = dag.add_node("double", SopOp::Merge);
+            dag.connect(last, 0, merge, 0).unwrap();
+            dag.connect(last, 0, merge, 0).unwrap();
+            last = merge;
+        }
+        let point = [Arc::new(point_geo(Vec3::X))];
+        let (geo, report) = dag
+            .cook_node_with_report(last, &mut none, &point, &ctx)
+            .unwrap();
+        assert_eq!((geo.point_count, report.cooked_nodes), (256, 9));
+        assert!(none.is_empty());
+    }
+
+    /// `cargo test -p foreplay-polyamour --release --lib cook_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn cook_bench_unchanged_200k() {
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+        let sphere = GeoDetail::from_polymesh(&primitive_uv_sphere(1.0, 448, 224));
+        let ext = [Arc::new(sphere)];
+        let mut dag = SopDag::new();
+        let input = dag.add_node("in", SopOp::InputPort { port_index: 0 });
+        let xf = dag.add_node(
+            "xf",
+            SopOp::Transform {
+                translate: [0.0, 1.0, 0.0],
+                rotate_deg: [0.0, 30.0, 0.0],
+                scale: [1.0; 3],
+            },
+        );
+        dag.connect(input, 0, xf, 0).unwrap();
+        let ctx = WrangleEvalContext::default();
+        let mut cache = SopCache::new();
+        let t = std::time::Instant::now();
+        dag.cook_node_with_report(xf, &mut cache, &ext, &ctx)
+            .unwrap();
+        println!("cold cook 199,808 tris: {:.3} ms", ms(t));
+        for label in ["warm cook, same Arc", "warm cook, repeat"] {
+            let t = std::time::Instant::now();
+            let (_, r) = dag
+                .cook_node_with_report(xf, &mut cache, &ext, &ctx)
+                .unwrap();
+            println!("{label}: {:.4} ms (cooked {})", ms(t), r.cooked_nodes);
+        }
+        let copy = [Arc::new((*ext[0]).clone())];
+        let t = std::time::Instant::now();
+        let (_, r) = dag
+            .cook_node_with_report(xf, &mut cache, &copy, &ctx)
+            .unwrap();
+        println!(
+            "warm cook, equal copy: {:.3} ms (cooked {})",
+            ms(t),
+            r.cooked_nodes
+        );
     }
 }

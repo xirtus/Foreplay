@@ -531,7 +531,7 @@ impl SopDag {
         ctx: &WrangleEvalContext,
     ) -> Result<NodeInfo, SopError> {
         let n = self.get_node(node).ok_or(SopError::NodeNotFound(node))?;
-        let cache_key = self.node_merkle_hash_with_ctx(node, external_inputs, ctx)?;
+        let cache_key = self.node_cache_key(node, cache, external_inputs, ctx)?;
         let was_cached = cache.get(&cache_key).is_some();
         let (geo, _report, trace) = self.cook_node_with_trace(node, cache, external_inputs, ctx)?;
         let writers = self.attr_writer_index(node)?;

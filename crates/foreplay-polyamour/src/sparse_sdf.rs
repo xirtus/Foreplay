@@ -13,8 +13,12 @@
 //! - Hierarchical DDA (HDDA) raymarcher on CPU + `naga`-validated WGSL compute shader [`HDDA_RAYMARCH_WGSL`].
 
 use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind};
+use crate::mesh::TriangulatedMesh;
+use crate::pathtracer::SahBvh;
+use crate::winding::{WindingTree, orient_consistently};
 use bevy_math::Vec3;
 use bytemuck::{Pod, Zeroable};
+use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -511,179 +515,164 @@ fn ray_box_exit_step(p: Vec3, dir: Vec3, cell: [i32; 3], cell_size: f32) -> f32 
 }
 
 /// Converts polygon geometry in `geo` into a narrow-band [`GpuSparseSdfTree`].
+///
+/// Distances are exact within the band (closest point through a [`SahBvh`]); the sign comes from
+/// the generalised winding number `|w| > 0.5` ([`WindingTree`]), so open, self-intersecting and
+/// inside-out meshes work; faces that disagree with their neighbours are turned first. Overlapping solids of equal orientation are united. A sheet without
+/// an interior stays positive on both sides.
+///
+/// Bricks beyond the band are stored only where they are inside (constant, negative); outside
+/// ones are left out, which reads as the positive background. Bricks are filled in parallel and
+/// assembled in coordinate order: the result is bit-identical for any thread count.
 pub fn vdb_from_polygons(
     geo: &GeoDetail,
     voxel_size: f32,
     half_band_voxels: f32,
 ) -> GpuSparseSdfTree {
     let mut tree = GpuSparseSdfTree::new(voxel_size, half_band_voxels);
-    let tris = extract_triangles(geo);
+    let mut tris = extract_triangles(geo);
+    tris.retain(|t| t.iter().all(|p| p.is_finite()));
     if tris.is_empty() {
         return tree;
     }
+    orient_consistently(&mut tris);
 
-    let hw = tree.narrow_band_half_width;
-    let vs = tree.voxel_size;
-
-    // Precompute face normals and angle-weighted vertex/edge pseudo-normals for exact sign
-    let mut tri_normals = Vec::with_capacity(tris.len());
-    for tri in &tris {
-        let n = (tri[1] - tri[0])
-            .cross(tri[2] - tri[0])
-            .normalize_or(Vec3::Y);
-        tri_normals.push(n);
+    let mut lo = Vec3::INFINITY;
+    let mut hi = Vec3::NEG_INFINITY;
+    for p in tris.iter().flatten() {
+        lo = lo.min(*p);
+        hi = hi.max(*p);
     }
+    // One voxel beyond the band, so that every sampled neighbourhood of the band is stored.
+    let reach = tree.narrow_band_half_width + tree.voxel_size;
+    let brick_size = BRICK_DIM as f32 * tree.voxel_size;
+    let min = ((lo - Vec3::splat(reach)) / brick_size).floor().as_ivec3();
+    let max = ((hi + Vec3::splat(reach)) / brick_size).floor().as_ivec3();
+    let dim = [0, 1, 2].map(|k| (i64::from(max[k]) - i64::from(min[k]) + 1) as usize);
 
-    let mut active_bricks: BTreeSet<[i32; 3]> = BTreeSet::new();
-    for &[a, b, c] in &tris {
-        let tmin = a.min(b).min(c) - Vec3::splat(hw + vs);
-        let tmax = a.max(b).max(c) + Vec3::splat(hw + vs);
-        let bmin = [
-            (tmin.x / vs).floor() as i32,
-            (tmin.y / vs).floor() as i32,
-            (tmin.z / vs).floor() as i32,
-        ];
-        let bmax = [
-            (tmax.x / vs).ceil() as i32,
-            (tmax.y / vs).ceil() as i32,
-            (tmax.z / vs).ceil() as i32,
-        ];
-        let (brick_min, _) = GpuSparseSdfTree::split_voxel_coord(bmin);
-        let (brick_max, _) = GpuSparseSdfTree::split_voxel_coord(bmax);
-        for bz in brick_min[2]..=brick_max[2] {
-            for by in brick_min[1]..=brick_max[1] {
-                for bx in brick_min[0]..=brick_max[0] {
-                    active_bricks.insert([bx, by, bz]);
-                }
-            }
-        }
+    let sampler = MeshSdfSampler::new(&tris);
+    let template = &tree;
+    let filled: Vec<([i32; 3], GpuSdfLeafBrick8)> = (0..dim[0] * dim[1] * dim[2])
+        .into_par_iter()
+        .filter_map(|i| {
+            let bc = [
+                min.x + (i / (dim[1] * dim[2])) as i32,
+                min.y + (i / dim[2] % dim[1]) as i32,
+                min.z + (i % dim[2]) as i32,
+            ];
+            sampler.brick(template, bc, reach).map(|leaf| (bc, leaf))
+        })
+        .collect();
+    for (bc, leaf) in filled {
+        let i = tree.get_or_insert_brick(bc);
+        tree.leaf_bricks[i as usize] = leaf;
     }
-
-    // Also include interior bricks inside the mesh AABB so hollow interior is signed negative
-    let (gmin, gmax) = geo.bounding_box();
-    let (ib_min, _) = GpuSparseSdfTree::split_voxel_coord([
-        (gmin.x / vs).floor() as i32,
-        (gmin.y / vs).floor() as i32,
-        (gmin.z / vs).floor() as i32,
-    ]);
-    let (ib_max, _) = GpuSparseSdfTree::split_voxel_coord([
-        (gmax.x / vs).ceil() as i32,
-        (gmax.y / vs).ceil() as i32,
-        (gmax.z / vs).ceil() as i32,
-    ]);
-    for bz in ib_min[2]..=ib_max[2] {
-        for by in ib_min[1]..=ib_max[1] {
-            for bx in ib_min[0]..=ib_max[0] {
-                active_bricks.insert([bx, by, bz]);
-            }
-        }
-    }
-
-    for bc in active_bricks {
-        let brick_origin_v = [
-            bc[0] * BRICK_DIM as i32,
-            bc[1] * BRICK_DIM as i32,
-            bc[2] * BRICK_DIM as i32,
-        ];
-        let brick_min_w = Vec3::new(
-            brick_origin_v[0] as f32 * vs,
-            brick_origin_v[1] as f32 * vs,
-            brick_origin_v[2] as f32 * vs,
-        ) - Vec3::splat(hw + vs);
-        let brick_max_w = brick_min_w + Vec3::splat(BRICK_DIM as f32 * vs + 2.0 * (hw + vs));
-
-        // Gather triangles whose expanded AABB overlaps this brick
-        let nearby_tris: Vec<usize> = tris
-            .iter()
-            .enumerate()
-            .filter_map(|(ti, &[a, b, c])| {
-                let tmin = a.min(b).min(c);
-                let tmax = a.max(b).max(c);
-                if tmax.x >= brick_min_w.x
-                    && tmin.x <= brick_max_w.x
-                    && tmax.y >= brick_min_w.y
-                    && tmin.y <= brick_max_w.y
-                    && tmax.z >= brick_min_w.z
-                    && tmin.z <= brick_max_w.z
-                {
-                    Some(ti)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        let b_idx = tree.get_or_insert_brick(bc);
-        let mut any_near_or_inside = false;
-
-        for lz in 0..BRICK_DIM {
-            for ly in 0..BRICK_DIM {
-                for lx in 0..BRICK_DIM {
-                    let vx = brick_origin_v[0] + lx as i32;
-                    let vy = brick_origin_v[1] + ly as i32;
-                    let vz = brick_origin_v[2] + lz as i32;
-                    let wp = tree.voxel_to_world([vx, vy, vz]);
-
-                    let mut best_dist_sq = f32::INFINITY;
-                    let mut best_closest = wp;
-                    let mut best_tri = 0usize;
-
-                    let search_tris: &[usize] = if nearby_tris.is_empty() {
-                        &[]
-                    } else {
-                        &nearby_tris
-                    };
-
-                    for &ti in search_tris {
-                        let [a, b, c] = tris[ti];
-                        let cp = closest_point_on_triangle(wp, a, b, c);
-                        let d2 = wp.distance_squared(cp);
-                        if d2 < best_dist_sq {
-                            best_dist_sq = d2;
-                            best_closest = cp;
-                            best_tri = ti;
-                        }
-                    }
-
-                    let inside = point_inside_mesh_parity(wp, &tris);
-                    let dist = if best_dist_sq.is_finite() {
-                        best_dist_sq.sqrt()
-                    } else {
-                        hw
-                    };
-                    let signed = if inside {
-                        -dist.min(hw)
-                    } else {
-                        // Use pseudo-normal disambiguation right at the boundary
-                        let delta = wp - best_closest;
-                        if !search_tris.is_empty()
-                            && dist < vs * 0.25
-                            && delta.dot(tri_normals[best_tri]) < 0.0
-                        {
-                            -dist
-                        } else {
-                            dist.min(hw)
-                        }
-                    };
-
-                    let q = ((signed / hw).clamp(-1.0, 1.0) * 127.0).round() as i8;
-                    let occ = signed.abs() <= hw || signed < 0.0;
-                    if occ {
-                        any_near_or_inside = true;
-                    }
-                    let brick = &mut tree.leaf_bricks[b_idx as usize];
-                    brick.set_quantized(lx, ly, lz, q);
-                    brick.set_occupied(lx, ly, lz, occ);
-                }
-            }
-        }
-
-        if !any_near_or_inside {
-            // Keep brick allocation compact, leave occupancy 0
-        }
-    }
-
     tree
+}
+
+/// Signed distance to a triangle soup, evaluated a brick at a time.
+struct MeshSdfSampler {
+    bvh: SahBvh,
+    winding: WindingTree,
+}
+
+impl MeshSdfSampler {
+    fn new(tris: &[[Vec3; 3]]) -> Self {
+        let bvh = SahBvh::build(&TriangulatedMesh {
+            positions: tris.iter().flatten().copied().collect(),
+            indices: (0..3 * tris.len() as u32).collect(),
+            ..Default::default()
+        });
+        let winding = WindingTree::new(&bvh);
+        Self { bvh, winding }
+    }
+
+    fn inside(&self, p: Vec3) -> bool {
+        self.winding.winding(p).abs() > 0.5
+    }
+
+    /// Fills one brick, or returns `None` when it is outside and further than `reach` away.
+    fn brick(&self, tree: &GpuSparseSdfTree, bc: [i32; 3], reach: f32) -> Option<GpuSdfLeafBrick8> {
+        const N: usize = BRICK_DIM;
+        let hw = tree.narrow_band_half_width;
+        let vs = tree.voxel_size;
+        let point = |li: usize| {
+            tree.voxel_to_world([
+                bc[0] * N as i32 + (li % N) as i32,
+                bc[1] * N as i32 + (li / N % N) as i32,
+                bc[2] * N as i32 + (li / (N * N)) as i32,
+            ])
+        };
+        let uniform = |inside: bool| {
+            let mut leaf = GpuSdfLeafBrick8::new_uniform(if inside { -127 } else { 127 });
+            leaf.occupancy = [u64::MAX; 8];
+            leaf
+        };
+
+        let half = 0.5 * (N as f32) * vs;
+        let centre =
+            Vec3::new(bc[0] as f32, bc[1] as f32, bc[2] as f32) * (2.0 * half) + Vec3::splat(half);
+        let half_diag = half * 3f32.sqrt();
+        let gap = self
+            .bvh
+            .closest_point(centre, f32::INFINITY)
+            .map_or(f32::INFINITY, |h| h.distance)
+            - half_diag;
+        let far = gap > reach;
+        if far {
+            // No surface near: the winding number varies only through holes, and slowly.
+            let w = self.winding.winding(centre).abs();
+            let change = self.winding.gradient_bound(f64::from(gap)) * f64::from(half_diag);
+            if self.winding.is_closed() || (w - 0.5).abs() > change + 0.02 {
+                return (w > 0.5).then(|| uniform(true));
+            }
+        }
+
+        // When one of two neighbouring voxels is more than a voxel away from a closed surface,
+        // the surface cannot pass between them: they share a sign.
+        let clear = if self.winding.is_closed() {
+            1.1 * vs
+        } else {
+            f32::INFINITY
+        };
+        let mut dist = [hw; BRICK_VOXEL_COUNT];
+        let mut neg = [false; BRICK_VOXEL_COUNT];
+        for li in 0..BRICK_VOXEL_COUNT {
+            let p = point(li);
+            let prev = [
+                (li % N > 0).then(|| li - 1),
+                (li / N % N > 0).then(|| li - N),
+                (li >= N * N).then(|| li - N * N),
+            ];
+            if !far {
+                // The distance grows by at most one voxel per step, which bounds the search.
+                let bound = prev
+                    .iter()
+                    .flatten()
+                    .fold(hw, |b, &q| b.min(dist[q] + 1.05 * vs));
+                let hit = self.bvh.closest_point(p, bound).or_else(|| {
+                    (bound < hw)
+                        .then(|| self.bvh.closest_point(p, hw))
+                        .flatten()
+                });
+                dist[li] = hit.map_or(hw, |h| h.distance.min(hw));
+            }
+            neg[li] = prev
+                .iter()
+                .flatten()
+                .find(|&&q| dist[li].max(dist[q]) >= clear)
+                .map_or_else(|| self.inside(p), |&q| neg[q]);
+        }
+        if far && !neg.contains(&true) {
+            return None;
+        }
+        let mut leaf = uniform(false);
+        for li in 0..BRICK_VOXEL_COUNT {
+            let d = if neg[li] { -dist[li] } else { dist[li] };
+            leaf.set_quantized(li % N, li / N % N, li / (N * N), tree.quantize(d));
+        }
+        Some(leaf)
+    }
 }
 
 /// Combines two sparse SDF trees (`Union`, `Intersect`, `Subtract`).
@@ -1363,91 +1352,6 @@ fn extract_triangles(geo: &GeoDetail) -> Vec<[Vec3; 3]> {
     tris
 }
 
-/// Exact Euclidean closest point on triangle `(a, b, c)` to point `p` (Ericson Voronoi region test).
-fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
-    let ab = b - a;
-    let ac = c - a;
-    let ap = p - a;
-
-    let d1 = ab.dot(ap);
-    let d2 = ac.dot(ap);
-    if d1 <= 0.0 && d2 <= 0.0 {
-        return a;
-    }
-
-    let bp = p - b;
-    let d3 = ab.dot(bp);
-    let d4 = ac.dot(bp);
-    if d3 >= 0.0 && d4 <= d3 {
-        return b;
-    }
-
-    let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        let v = d1 / (d1 - d3);
-        return a + ab * v;
-    }
-
-    let cp = p - c;
-    let d5 = ab.dot(cp);
-    let d6 = ac.dot(cp);
-    if d6 >= 0.0 && d5 <= d6 {
-        return c;
-    }
-
-    let vb = d5 * d2 - d1 * d6;
-    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        let w = d2 / (d2 - d6);
-        return a + ac * w;
-    }
-
-    let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return b + (c - b) * w;
-    }
-
-    let denom = 1.0 / (va + vb + vc);
-    let v = vb * denom;
-    let w = vc * denom;
-    a + ab * v + ac * w
-}
-
-fn point_inside_mesh_parity(p: Vec3, tris: &[[Vec3; 3]]) -> bool {
-    // Cast a perturbed ray along (+1, 0.000371, 0.000513) to avoid coplanar edge hits.
-    let dir = Vec3::new(1.0, 0.000371, 0.000513).normalize();
-    let mut hits = 0usize;
-    for &[a, b, c] in tris {
-        if ray_triangle_hit(p, dir, a, b, c) {
-            hits += 1;
-        }
-    }
-    hits % 2 == 1
-}
-
-fn ray_triangle_hit(orig: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> bool {
-    let e1 = v1 - v0;
-    let e2 = v2 - v0;
-    let h = dir.cross(e2);
-    let a = e1.dot(h);
-    if a.abs() < 1e-8 {
-        return false;
-    }
-    let f = 1.0 / a;
-    let s = orig - v0;
-    let u = f * s.dot(h);
-    if !(0.0..=1.0).contains(&u) {
-        return false;
-    }
-    let q = s.cross(e1);
-    let v = f * dir.dot(q);
-    if v < 0.0 || u + v > 1.0 {
-        return false;
-    }
-    let t = f * e2.dot(q);
-    t > 1e-6
-}
-
 /// Deterministic 3D value noise and curl-noise field for `vdb_advect`.
 #[inline]
 fn hash3(ix: i32, iy: i32, iz: i32) -> f32 {
@@ -1716,5 +1620,178 @@ mod tests {
                     e.emit_to_string(HDDA_RAYMARCH_WGSL)
                 );
             });
+    }
+
+    /// Unit UV sphere, `2 * segments * (rings - 1)` triangles, optionally with every face beyond
+    /// `x = cut` removed (one open end, facing +X).
+    fn sphere(segments: u32, rings: u32, cut: Option<f32>) -> GeoDetail {
+        let mut mesh = crate::primitives::primitive_uv_sphere(1.0, segments, rings);
+        for p in &mut mesh.positions {
+            *p = Vec3::new(p.y, -p.x, p.z);
+        }
+        if let Some(cut) = cut {
+            let pos = mesh.positions.clone();
+            mesh.faces
+                .retain(|f| f.verts.iter().all(|&v| pos[v as usize].x <= cut));
+        }
+        GeoDetail::from_polymesh(&mesh)
+    }
+
+    /// Fraction of voxels near the unit sphere whose sign disagrees with the analytic solid.
+    /// For the open sphere that solid ends at the flat disc spanning the hole (half of the view
+    /// is covered there, so it is where the generalised winding number crosses 0.5).
+    fn wrong_sign_fraction(tree: &GpuSparseSdfTree, end: f32, skip: f32) -> (usize, usize) {
+        let n = (1.4 / tree.voxel_size) as i32;
+        let (mut wrong, mut total) = (0, 0);
+        for z in -n..n {
+            for y in -n..n {
+                for x in -n..n {
+                    let p = tree.voxel_to_world([x, y, z]);
+                    // skip the chord error of the tessellation
+                    if (p.length() - 1.0).abs() < skip {
+                        continue;
+                    }
+                    let inside = p.length() < 1.0 && p.x < end;
+                    total += 1;
+                    wrong += usize::from((tree.sample_voxel([x, y, z]) < 0.0) != inside);
+                }
+            }
+        }
+        (wrong, total)
+    }
+
+    fn brute_force(tris: &[[Vec3; 3]], p: Vec3) -> f32 {
+        tris.iter()
+            .map(|&[a, b, c]| {
+                crate::pathtracer::closest_point_on_triangle(p, a, b, c)
+                    .0
+                    .distance(p)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn mesh_to_sdf_matches_brute_force_and_is_thread_independent() {
+        let mut torus = crate::primitives::primitive_torus(0.7, 0.25, 24, 12);
+        for p in &mut torus.positions {
+            *p += Vec3::new(5.03, -3.01, 0.4);
+        }
+        for geo in [
+            GeoDetail::from_polymesh(&torus),
+            sphere(24, 12, Some(0.8)),
+            GeoDetail::from_polymesh(&primitive_cube(1.9)),
+        ] {
+            let on = |n| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(n)
+                    .build()
+                    .unwrap()
+                    .install(|| vdb_from_polygons(&geo, 0.06, 3.0))
+            };
+            let tree = on(1);
+            assert_eq!(tree, on(4));
+            let mut tris = extract_triangles(&geo);
+            orient_consistently(&mut tris);
+            let winding = MeshSdfSampler::new(&tris).winding;
+            let hw = tree.narrow_band_half_width;
+            for &bc in &tree.brick_coords {
+                for li in (0..BRICK_VOXEL_COUNT).step_by(7) {
+                    let v = [
+                        bc[0] * 8 + (li % 8) as i32,
+                        bc[1] * 8 + (li / 8 % 8) as i32,
+                        bc[2] * 8 + (li / 64) as i32,
+                    ];
+                    let p = tree.voxel_to_world(v);
+                    let got = tree.sample_voxel(v);
+                    let exact = brute_force(&tris, p);
+                    assert!((got.abs() - exact.min(hw)).abs() <= hw / 254.0 + 1e-6);
+                    let w = winding.winding_exact(p).abs();
+                    if exact > hw / 127.0 && (w - 0.5).abs() > 5e-3 {
+                        assert_eq!(got < 0.0, w > 0.5, "{p}: {got}, w = {w}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_to_sdf_signs_open_overlapping_and_inverted_meshes() {
+        let cut = (std::f32::consts::PI * 4.0 / 32.0).cos();
+        let open = vdb_from_polygons(&sphere(64, 32, Some(cut + 1e-4)), 0.05, 3.0);
+        let (wrong, total) = wrong_sign_fraction(&open, cut, 2.5e-3);
+        assert!(wrong * 1000 < total, "open sphere: {wrong}/{total}");
+
+        // Two overlapping cubes in one mesh, then the same with every face reversed.
+        let mut two = primitive_cube(1.0);
+        let n = two.positions.len() as u32;
+        two.positions
+            .extend(primitive_cube(1.0).positions.iter().map(|p| *p + 0.4));
+        for mut f in primitive_cube(1.0).faces {
+            f.verts.iter_mut().for_each(|v| *v += n);
+            two.faces.push(f);
+        }
+        let mut reversed = two.clone();
+        reversed.faces.iter_mut().for_each(|f| f.verts.reverse());
+        for mesh in [two, reversed] {
+            let tree = vdb_from_polygons(&GeoDetail::from_polymesh(&mesh), 0.05, 2.0);
+            for (p, inside) in [
+                (Vec3::splat(0.21), true), // overlap: a parity test calls this outside
+                (Vec3::splat(-0.33), true),
+                (Vec3::splat(0.73), true),
+                (Vec3::new(-0.3, -0.3, 0.7), false),
+                (Vec3::splat(1.2), false),
+            ] {
+                assert_eq!(tree.sample_trilinear(p) < 0.0, inside, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_to_sdf_fills_the_interior_and_leaves_the_outside_empty() {
+        let geo = sphere(32, 16, None);
+        let tree = vdb_from_polygons(&geo, 0.02, 2.0);
+        let centre = tree.brick_lookup[&[0, 0, 0]] as usize;
+        assert_eq!(tree.leaf_bricks[centre].quantized_sdf, [0x8181_8181; 128]);
+        assert_eq!(wrong_sign_fraction(&tree, 2.0, 0.02).0, 0);
+
+        // Two small spheres far apart: nothing is stored in between.
+        let mut far = crate::primitives::primitive_uv_sphere(0.1, 16, 8);
+        let n = far.positions.len() as u32;
+        let other = far.clone();
+        far.positions
+            .extend(other.positions.iter().map(|p| *p + Vec3::splat(3.0)));
+        for mut f in other.faces {
+            f.verts.iter_mut().for_each(|v| *v += n);
+            far.faces.push(f);
+        }
+        let tree = vdb_from_polygons(&GeoDetail::from_polymesh(&far), 0.02, 2.0);
+        assert!(tree.leaf_bricks.len() < 200, "{}", tree.leaf_bricks.len());
+        assert!(tree.sample_trilinear(Vec3::splat(3.0)) < 0.0);
+        assert!(tree.sample_trilinear(Vec3::splat(1.5)) > 0.0);
+    }
+
+    /// `cargo test -p foreplay-polyamour --release --lib sdf_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn sdf_bench_vdb_from_polygons() {
+        for (s, r) in [(32, 16), (64, 32), (128, 64)] {
+            let geo = sphere(s, r, None);
+            let t = std::time::Instant::now();
+            let tree = vdb_from_polygons(&geo, 0.05, 3.0);
+            println!(
+                "vdb_from_polygons {} tris: {:.1} ms, {} bricks, wrong sign {:?}",
+                2 * s * (r - 1),
+                t.elapsed().as_secs_f64() * 1e3,
+                tree.leaf_bricks.len(),
+                wrong_sign_fraction(&tree, 2.0, 10.0 / (s * s) as f32),
+            );
+        }
+        let cut = (std::f32::consts::PI * 4.0 / 32.0).cos();
+        let tree = vdb_from_polygons(&sphere(64, 32, Some(cut + 1e-4)), 0.05, 3.0);
+        let (w, n) = wrong_sign_fraction(&tree, cut, 2.5e-3);
+        println!(
+            "open sphere: wrong sign {w}/{n} = {:.3} %",
+            100.0 * w as f64 / n as f64
+        );
     }
 }
