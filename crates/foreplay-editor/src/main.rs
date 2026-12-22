@@ -457,6 +457,16 @@ fn snapshot_window_host_state(
 ///   mesh arrays), with the 1M proof's camera (yaw π/2, distance 58.041, fov 15°).
 fn add_tessera_window_capture_scene(app: &mut ForeplayEditorApp, scene: WindowCaptureScene) {
     use foreplay_ir::{EditorCommand, IrNode, NodeId};
+    if scene == WindowCaptureScene::Tessera1m {
+        // The GPU-driven hierarchical culler traverses ONE ClusteredMesh per view (multi-mesh
+        // hierarchy traversal is not implemented: a second distinct geometry is rejected with
+        // "draw item N has different geometry than draw item 0"). The starter scene contains
+        // several meshes, so the 1M capture starts from an empty active scene exactly like the
+        // Wave L G3w 1M example (ForeplayEditorApp::new -> IrScene::new) and then adds only the
+        // persistent 1M displaced-sphere node through EditorCommand::InsertNode.
+        app.session.tree.active_scene = IrScene::new("Tessera 1M Window Capture");
+        app.selected_node = None;
+    }
     let id = NodeId {
         index: app
             .session
@@ -654,7 +664,7 @@ impl WindowProbeApp {
             limitations.push("Counters are per editor UI pass (egui may run more than one pass per presented window frame); they show the production draw path was reached, not a timing measurement.".to_string());
             if gpu_driven_mode {
                 limitations.push("ViewMode3D::TesseraVisBufGpuDriven presents through the editor's CPU presentation copy (ZeroCopyViewportBridge texture -> ColorImage -> egui TextureHandle), NOT the same-device zero-copy bridge: g3o_actual_eframe_window_zero_copy_verified is false for this run.".to_string());
-                limitations.push("The GPU-driven scene is the starter scene plus one persistent IrScene MeshInstance3D node inserted with EditorCommand::InsertNode (polyamour_primitive=tessera_displaced_sphere, 700x720, radius 5.0); no frame_input.draw_items injection. Not a general scene or a timing measurement; t01_closed remains false.".to_string());
+                limitations.push("The GPU-driven scene is an empty active IrScene plus one persistent MeshInstance3D node inserted with EditorCommand::InsertNode (polyamour_primitive=tessera_displaced_sphere, 700x720, radius 5.0); the starter scene was cleared because the hierarchical culler traverses one shared ClusteredMesh per view (a second distinct geometry is rejected). No frame_input.draw_items injection. Not a general scene or a timing measurement; t01_closed remains false.".to_string());
             } else {
                 limitations.push("Only ViewMode3D::TesseraVisBuf with the gate-style Polyamour sphere scene is exercised; the 1M GPU-driven window capture is a separate receipt.".to_string());
             }
@@ -830,18 +840,34 @@ impl WindowProbeApp {
             match self.write_screenshot(&image, &cfg) {
                 Ok(facts) => {
                     self.status = "captured";
-                    let message = format!(
-                        "Tessera eframe window capture: {}x{} PNG ({} bytes, {} lit pixels) at {}/{}, zero_copy_present_frames={}, presentation_readbacks={}, registrations={}",
-                        facts.width,
-                        facts.height,
-                        facts.bytes,
-                        facts.lit_pixels,
-                        cfg.dir.display(),
-                        facts.file_name,
-                        snapshot.zero_copy_present_frames,
-                        snapshot.presentation_readbacks,
-                        snapshot.registrations
-                    );
+                    let message = if self.inner.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven {
+                        format!(
+                            "Tessera eframe window capture: {}x{} PNG ({} bytes, {} lit pixels) at {}/{}, mode=TesseraVisBufGpuDriven gpu_driven_frames_rendered={}, gpu_driven_presentation_readbacks={}, source_triangles={:?}, gpu_driven_view_builds={}",
+                            facts.width,
+                            facts.height,
+                            facts.bytes,
+                            facts.lit_pixels,
+                            cfg.dir.display(),
+                            facts.file_name,
+                            snapshot.gpu_driven_frames_rendered,
+                            snapshot.gpu_driven_presentation_readbacks,
+                            snapshot.gpu_driven_scene_counts.as_ref().and_then(|counts| counts.get("source_triangles")),
+                            snapshot.gpu_driven_view_builds
+                        )
+                    } else {
+                        format!(
+                            "Tessera eframe window capture: {}x{} PNG ({} bytes, {} lit pixels) at {}/{}, zero_copy_present_frames={}, presentation_readbacks={}, registrations={}",
+                            facts.width,
+                            facts.height,
+                            facts.bytes,
+                            facts.lit_pixels,
+                            cfg.dir.display(),
+                            facts.file_name,
+                            snapshot.zero_copy_present_frames,
+                            snapshot.presentation_readbacks,
+                            snapshot.registrations
+                        )
+                    };
                     eprintln!("{message}");
                     self.set_outcome(true, message);
                     self.finished = true;

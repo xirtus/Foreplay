@@ -5,8 +5,9 @@
 use std::sync::Mutex;
 
 use bevy_math::{Mat4, Vec3};
-use foreplay_persona::PersonaLodTier;
 use foreplay_persona::HairVolumeVoxelGrid;
+use foreplay_persona::PersonaLodTier;
+use foreplay_persona::contact_correction::ContactCorrectionReceipt;
 use foreplay_persona::authored_groom::{
     AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook,
 };
@@ -96,6 +97,13 @@ pub(super) struct PortableGroom {
     /// `[full, full/2, full/4, 0]`; the G7-2 capture harness can set the
     /// predeclared conservative ladder through `set_lod_budget_ladder`.
     lod_budgets: [usize; 4],
+    /// Persisted G5-4 contact-correction receipt (from the document's
+    /// GroomReceipt) applied to the sampled strands before the world transform.
+    contact_correction: Option<ContactCorrectionReceipt>,
+    /// (hair point offsets, root offsets) applied by the last prepared draw.
+    contact_correction_applied: Mutex<Option<(usize, usize)>>,
+    /// Budget of the last emitted contact-correction log line.
+    contact_correction_logged_budget: Mutex<Option<usize>>,
     /// Shared authored-groom look fed into the unified hero-strand pass.
     look: AuthoredGroomLook,
     /// Round-19 opt-in H06: build/upload the 32³ self-shadow voxel grid.
@@ -139,9 +147,41 @@ impl PortableGroom {
             full_strand_budget: strand_budget,
             lod_tier: PersonaLodTier::HeroLod0,
             lod_budgets,
+            contact_correction: None,
+            contact_correction_applied: Mutex::new(None),
+            contact_correction_logged_budget: Mutex::new(None),
             look,
             self_shadow: player_authored_groom_self_shadow(),
         })
+    }
+
+    /// Attach a persisted G5-4 contact-correction receipt to the authored-groom
+    /// draw. It is applied to the sampled strands with
+    /// `ContactCorrectionReceipt::apply_to_sampled_strands` (receipt sampled-1000
+    /// basis → the current tier's rendered budget) on every prepared draw.
+    pub(super) fn set_contact_correction(
+        &mut self,
+        receipt: Option<&ContactCorrectionReceipt>,
+    ) {
+        self.contact_correction = receipt.cloned();
+        if let Ok(mut applied) = self.contact_correction_applied.lock() {
+            *applied = None;
+        }
+        if let Ok(mut logged) = self.contact_correction_logged_budget.lock() {
+            *logged = None;
+        }
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = None;
+        }
+    }
+
+    /// Counts from the last prepared draw, when a contact-correction receipt is
+    /// attached: `(hair point offsets applied, root offsets applied)`.
+    pub(super) fn contact_correction_applied(&self) -> Option<(usize, usize)> {
+        self.contact_correction_applied
+            .lock()
+            .ok()
+            .and_then(|applied| *applied)
     }
 
     /// Replace the per-tier groom curve ladder `[Hero, Near, Crowd, Impostor]`.
@@ -221,6 +261,24 @@ impl PortableGroom {
             .source
             .strands_at_pose(&positions, self.strand_budget)
             .map_err(|error| error.to_string())?;
+        if let Some(contact_correction) = &self.contact_correction {
+            let (hair_applied, roots_applied) = contact_correction
+                .apply_to_sampled_strands(&mut strands, self.source.curve_count())
+                .map_err(|error| error.to_string())?;
+            if let Ok(mut applied) = self.contact_correction_applied.lock() {
+                *applied = Some((hair_applied, roots_applied));
+            }
+            if let Ok(mut logged) = self.contact_correction_logged_budget.lock()
+                && *logged != Some(self.strand_budget)
+            {
+                eprintln!(
+                    "G5-4 contact correction · applied {hair_applied} hair point offsets + {roots_applied} root offsets to {} rendered strands (budget {}, receipt sampled-1000 basis)",
+                    strands.len(),
+                    self.strand_budget
+                );
+                *logged = Some(self.strand_budget);
+            }
+        }
         let world = |point: Vec3| {
             transform.transform_point3((point - self.scalp.center) / self.scalp.height)
         };

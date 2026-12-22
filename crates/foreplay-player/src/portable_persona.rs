@@ -29,6 +29,7 @@ use crate::persona_runtime::select_lod_tier;
 use foreplay_persona::PersonaLodTier;
 use foreplay_persona::authored_groom::AuthoredGroom;
 use foreplay_persona::body_controls::BodyControlState;
+use foreplay_persona::contact_correction::ContactCorrectionReceipt;
 use foreplay_persona::secondary_motion::SecondaryMotionRegionId;
 use foreplay_persona::secondary_motion::garment::GarmentContactMetrics;
 use foreplay_render::unified_pipeline::UnifiedAuthoredGroomDraw;
@@ -70,6 +71,22 @@ pub struct PersonaBodyControlSummary {
     pub max_displacement_m: f32,
 }
 
+/// Counts of the persisted G5-4 contact-correction receipt applied to the
+/// live Player portable-persona geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PersonaContactCorrectionReport {
+    pub receipt_hair_offsets: usize,
+    pub receipt_root_offsets: usize,
+    pub receipt_cloth_offsets: usize,
+    pub hair_offsets_applied: usize,
+    pub root_offsets_applied: usize,
+    pub cloth_offsets_applied: usize,
+    pub cloth_offsets_skipped: usize,
+    pub rendered_strands: usize,
+    pub rendered_strand_budget: usize,
+    pub cloth_playback_vertices: usize,
+}
+
 #[derive(Debug)]
 pub struct PersonaInstance {
     pub revision: u64,
@@ -87,6 +104,12 @@ pub struct PersonaInstance {
     /// property seeds it at load (absent = `HeroLod0`); the latest camera view
     /// may then update it via `PortablePersonaScene::update_lod_tiers`.
     pub lod_tier: PersonaLodTier,
+    /// Persisted G5-4 contact-correction receipt loaded from the document's
+    /// GroomReceipt. Applied to authored-groom strands on every prepared draw
+    /// (and to the cloth playback draw at load).
+    contact_correction: Option<ContactCorrectionReceipt>,
+    contact_correction_cloth_applied: usize,
+    contact_correction_cloth_skipped: usize,
     /// The exact body-control-evaluated rest positions of the canonical MHR
     /// body primitive for the pinned document's `body_controls` snapshot
     /// (before Player staging normalization, morphs, skinning or animation).
@@ -109,6 +132,124 @@ impl PersonaInstance {
     /// World-space placement origin used by the LOD camera-distance check.
     pub fn placement_origin(&self, node: &IrNode) -> Vec3 {
         placement(node, self.height).origin
+    }
+
+    /// Applies the persisted G5-4 contact-correction receipt from the
+    /// document's GroomReceipt to the live Player geometry.
+    ///
+    /// Hair/roots use `ContactCorrectionReceipt::apply_to_sampled_strands` in
+    /// `PortableGroom::draw`. Cloth offsets are applied to the cloth playback
+    /// draw's staged vertices now: receipt indices are global top+shorts order,
+    /// and the current single-draw cloth playback addresses the first cloth
+    /// mesh (top, vertex indices 0..vertex_count). Offsets beyond that draw are
+    /// counted as skipped rather than silently dropped.
+    fn apply_contact_correction(
+        &mut self,
+        receipt: ContactCorrectionReceipt,
+    ) -> Result<(), String> {
+        if let Some(groom) = &mut self.groom {
+            groom.set_contact_correction(Some(&receipt));
+        }
+        self.contact_correction = Some(receipt.clone());
+        self.contact_correction_cloth_applied = 0;
+        self.contact_correction_cloth_skipped = receipt.cloth_offsets.len();
+        if let Some(playback) = &self.cloth_playback {
+            let normalization_height = self
+                .groom
+                .as_ref()
+                .map(|groom| groom.scalp.height)
+                .filter(|height| height.is_finite() && *height > 1e-5)
+                .ok_or("G5-4 contact correction requires a groom normalization height for cloth playback")?;
+            let draw = self
+                .draws
+                .get_mut(playback.draw_index)
+                .ok_or("G5-4 contact correction cloth playback draw is missing")?;
+            if draw.item.vertices.len() != playback.vertex_count {
+                return Err("G5-4 contact correction cloth playback draw vertex count mismatch".into());
+            }
+            let mut positions: Vec<[f32; 3]> = draw
+                .item
+                .vertices
+                .iter()
+                .map(|vertex| vertex.position)
+                .collect();
+            let mut in_range: Vec<foreplay_persona::contact_correction::ClothOffset> = receipt
+                .cloth_offsets
+                .iter()
+                .filter(|offset| offset.vertex < positions.len())
+                .cloned()
+                .collect();
+            for offset in &mut in_range {
+                for channel in &mut offset.offset_m {
+                    *channel /= normalization_height;
+                }
+            }
+            let applied_count = in_range.len();
+            let scaled = ContactCorrectionReceipt {
+                cloth_offsets: in_range,
+                ..receipt.clone()
+            };
+            scaled.apply_to_cloth_positions(&mut positions)?;
+            for (vertex, position) in draw.item.vertices.iter_mut().zip(positions) {
+                vertex.position = position;
+            }
+            self.contact_correction_cloth_applied = applied_count;
+            self.contact_correction_cloth_skipped = receipt.cloth_offsets.len() - applied_count;
+        }
+        Ok(())
+    }
+
+    /// Counts for the last prepared groom draw plus the cloth playback apply.
+    /// `hair_offsets_applied`/`root_offsets_applied` come from the most recent
+    /// `groom_draw` call (the receipt's sampled-1000 basis mapped to the
+    /// current rendered budget). `None` when the document had no contact
+    /// correction.
+    pub fn contact_correction_report(&self) -> Option<PersonaContactCorrectionReport> {
+        let receipt = self.contact_correction.as_ref()?;
+        let (hair_offsets_applied, root_offsets_applied) = self
+            .groom
+            .as_ref()
+            .and_then(|groom| groom.contact_correction_applied())
+            .unwrap_or((0, 0));
+        Some(PersonaContactCorrectionReport {
+            receipt_hair_offsets: receipt.hair_offsets.len(),
+            receipt_root_offsets: receipt.root_offsets.len(),
+            receipt_cloth_offsets: receipt.cloth_offsets.len(),
+            hair_offsets_applied,
+            root_offsets_applied,
+            cloth_offsets_applied: self.contact_correction_cloth_applied,
+            cloth_offsets_skipped: self.contact_correction_cloth_skipped,
+            rendered_strands: self
+                .groom
+                .as_ref()
+                .map(|groom| groom.rendered_curve_budget())
+                .unwrap_or(0),
+            rendered_strand_budget: self
+                .groom
+                .as_ref()
+                .map(|groom| groom.rendered_curve_budget())
+                .unwrap_or(0),
+            cloth_playback_vertices: self
+                .cloth_playback
+                .as_ref()
+                .map(|playback| playback.vertex_count)
+                .unwrap_or(0),
+        })
+    }
+
+    /// Human-readable runtime log line mirroring the Studio round-82 apply log.
+    pub fn contact_correction_log(&self) -> Option<String> {
+        let report = self.contact_correction_report()?;
+        Some(format!(
+            "G5-4 contact correction · applied {} hair point offsets + {} root offsets to {} rendered strands (budget {}, receipt sampled-1000 basis); {} cloth offsets applied to cloth playback ({} vertices, {} skipped outside playback draw)",
+            report.hair_offsets_applied,
+            report.root_offsets_applied,
+            report.rendered_strands,
+            report.rendered_strand_budget,
+            report.cloth_offsets_applied,
+            report.cloth_playback_vertices,
+            report.cloth_offsets_skipped,
+        ))
     }
 
     /// Current simulated tier and render blend for this character's authored tissue.
@@ -392,6 +533,10 @@ fn load_instance(scene_path: &Path, node: &IrNode) -> Result<PersonaInstance, St
     let (document, bytes, authored_groom) =
         CharacterDocument::read_scene_source_with_groom(scene_path, reference, revision)
             .map_err(|error| error.to_string())?;
+    let contact_correction = document
+        .authored_groom()
+        .and_then(|receipt| receipt.contact_correction())
+        .cloned();
     let take = load_take(scene_path, node)?;
     let mut instance = stage_instance(
         node,
@@ -437,6 +582,9 @@ fn load_instance(scene_path: &Path, node: &IrNode) -> Result<PersonaInstance, St
             ));
         }
         instance.cloth_playback = Some(playback);
+    }
+    if let Some(contact_correction) = contact_correction {
+        instance.apply_contact_correction(contact_correction)?;
     }
     Ok(instance)
 }
@@ -560,6 +708,9 @@ fn stage_instance(
         ),
         body_control_rest_positions: staged.body_control_rest_positions,
         lod_tier: initial_lod_tier,
+        contact_correction: None,
+        contact_correction_cloth_applied: 0,
+        contact_correction_cloth_skipped: 0,
         draws: staged.draws,
         draw_sources: staged.draw_sources,
         playback: staged.playback,
@@ -1680,5 +1831,196 @@ mod tests {
         assert_eq!(segment_count(&staged), CURVES);
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn round82_contact_document_path() -> Option<std::path::PathBuf> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../port_mounts/persona-g6-1-matrix-round49/Tina.round82-contact.persona.json",
+        );
+        if !path.is_file() {
+            eprintln!(
+                "skipping G5-4 Player contact-correction test: {} is absent",
+                path.display()
+            );
+            return None;
+        }
+        Some(path)
+    }
+
+    #[test]
+    fn contact_correction_receipt_applies_to_player_authored_groom_and_reopens() {
+        let Some(document_path) = round82_contact_document_path() else {
+            return;
+        };
+        // Reopen the persisted round-82 document: GroomReceipt must carry the
+        // optional contact_correction receipt with its 124/1000/459 offsets.
+        let document = CharacterDocument::open(&document_path).unwrap();
+        assert_eq!(document.revision(), 1);
+        let receipt = document
+            .authored_groom()
+            .and_then(|groom| groom.contact_correction())
+            .cloned()
+            .expect("round82 document must carry the contact correction receipt");
+        assert_eq!(receipt.hair_offsets.len(), 124);
+        assert_eq!(receipt.root_offsets.len(), 1000);
+        assert_eq!(receipt.cloth_offsets.len(), 459);
+
+        let scene_dir = document_path.parent().unwrap();
+        let scene_path = scene_dir.join("g7-round83-hair-scene.fscn");
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Tina G5-4 contact", "MeshInstance3D");
+        actor.properties.insert(
+            "persona_document".into(),
+            IrValue::String("Tina.round82-contact.persona.json".into()),
+        );
+        actor
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(1));
+        let mut scene = IrScene::new("G5-4 Player contact correction");
+        scene.nodes.insert(id, actor);
+
+        let loaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
+        let instance = &loaded.instances()[&id];
+        assert_eq!(instance.revision, 1);
+        let before = instance.contact_correction_report().unwrap();
+        assert_eq!(before.receipt_hair_offsets, 124);
+        assert_eq!(before.receipt_root_offsets, 1000);
+        assert_eq!(before.receipt_cloth_offsets, 459);
+        assert_eq!(before.hair_offsets_applied, 0);
+        assert_eq!(before.rendered_strands, 68005);
+
+        let node = &scene.nodes[&id];
+        let drawn: Vec<_> = loaded
+            .draws(node, 0.0)
+            .unwrap()
+            .map(|draw| draw.item)
+            .collect();
+        let groom_draw = loaded.groom_draw(node, &drawn).unwrap().unwrap();
+        assert!(groom_draw.segment_count() > 0);
+        let report = loaded.instances()[&id].contact_correction_report().unwrap();
+        assert_eq!(report.hair_offsets_applied, 124);
+        assert_eq!(report.root_offsets_applied, 1000);
+        assert_eq!(report.rendered_strands, 68005);
+        assert_eq!(report.rendered_strand_budget, 68005);
+        assert_eq!(report.cloth_offsets_applied, 0);
+        let log = loaded.instances()[&id].contact_correction_log().unwrap();
+        assert!(log.contains("applied 124 hair point offsets + 1000 root offsets to 68005 rendered strands"), "{log}");
+        assert!(log.contains("receipt sampled-1000 basis"), "{log}");
+    }
+
+    #[test]
+    fn contact_correction_applies_to_player_cloth_playback_and_survives_save_reopen() {
+        let Some(round82_document_path) = round82_contact_document_path() else {
+            return;
+        };
+        let receipt = CharacterDocument::open(&round82_document_path)
+            .unwrap()
+            .authored_groom()
+            .unwrap()
+            .contact_correction()
+            .unwrap()
+            .clone();
+        let g1_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../port_mounts/persona-tina-g1-runtime");
+        let g1_document_path = g1_dir.join("Tina.persona.json");
+        if !g1_document_path.is_file() || !g1_dir.join("g1_cloth_playback.fpcloth").is_file() {
+            eprintln!("skipping G5-4 Player cloth playback test: Tina g1 cloth-fixture absent");
+            return;
+        }
+        // Persist the contact correction into a fresh revision of the Tina
+        // document that has the cloth playback scene + sidecar. This is the
+        // save step; loading below starts from reopened JSON.
+        let base = CharacterDocument::open(&g1_document_path).unwrap();
+        let groom_receipt = base
+            .authored_groom()
+            .unwrap()
+            .clone()
+            .with_contact_correction(Some(receipt))
+            .unwrap();
+        let revised = base.with_revised_authored_groom(Some(groom_receipt)).unwrap();
+        assert_eq!(revised.revision(), 1);
+        let temporary_name = format!(
+            ".Tina.g7-round83-contact-{}-{}.persona.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let temporary_document = g1_dir.join(&temporary_name);
+        fs::write(&temporary_document, serde_json::to_vec_pretty(&revised).unwrap()).unwrap();
+
+        let make_scene = |document_name: &str, revision: i64| {
+            let id = NodeId::new(1, 1).unwrap();
+            let mut actor =
+                crate::runtime::create_ir_node(id, "Tina cloth contact", "MeshInstance3D");
+            actor.properties.insert(
+                "persona_document".into(),
+                IrValue::String(document_name.into()),
+            );
+            actor
+                .properties
+                .insert("persona_document_revision".into(), IrValue::I64(revision));
+            actor.properties.insert(
+                "persona_cloth_playback".into(),
+                IrValue::String("g1_cloth_playback.fpcloth".into()),
+            );
+            let mut scene = IrScene::new("G5-4 Player cloth contact correction");
+            scene.nodes.insert(id, actor);
+            (id, scene)
+        };
+
+        let scene_path = g1_dir.join("g7-round83-unused-scene.fscn");
+        let (id, scene) = make_scene(&temporary_name, 1);
+        let loaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
+        let instance = &loaded.instances()[&id];
+        assert!(instance.cloth_playback.is_some());
+        let report = instance.contact_correction_report().unwrap();
+        assert_eq!(report.receipt_cloth_offsets, 459);
+        assert_eq!(report.cloth_playback_vertices, 5184);
+        assert_eq!(report.cloth_offsets_applied, 300);
+        assert_eq!(report.cloth_offsets_skipped, 159);
+
+        // Geometry proof: the corrected cloth playback draw differs from the
+        // uncorrected baseline at an offset vertex (the cloth playback frame 0
+        // offsets are the same for both documents).
+        let (baseline_id, baseline_scene) = make_scene("Tina.persona.json", 0);
+        let baseline = PortablePersonaScene::load(&scene_path, &baseline_scene).unwrap();
+        let corrected_draw = loaded
+            .draws(&scene.nodes[&id], 0.0)
+            .unwrap()
+            .nth(8)
+            .unwrap();
+        let baseline_draw = baseline
+            .draws(&baseline_scene.nodes[&baseline_id], 0.0)
+            .unwrap()
+            .nth(8)
+            .unwrap();
+        let vertex = 374usize;
+        let corrected = corrected_draw.item.vertices[vertex].position;
+        let untouched = baseline_draw.item.vertices[vertex].position;
+        assert_ne!(corrected, untouched, "contact correction must move cloth vertex 374");
+        assert!(corrected.iter().zip(untouched).all(|(value, base)| value.is_finite() && base.is_finite()));
+
+        // Reopen after the save: the document on disk still carries the receipt
+        // and a fresh load applies the same 300 top offsets / 159 clipped ones.
+        let reopened = CharacterDocument::open(&temporary_document).unwrap();
+        assert_eq!(reopened.revision(), 1);
+        assert_eq!(
+            reopened
+                .authored_groom()
+                .unwrap()
+                .contact_correction()
+                .unwrap()
+                .cloth_offsets
+                .len(),
+            459
+        );
+        let reloaded = PortablePersonaScene::load(&scene_path, &scene).unwrap();
+        let reloaded_report = reloaded.instances()[&id].contact_correction_report().unwrap();
+        assert_eq!(reloaded_report.cloth_offsets_applied, 300);
+        assert_eq!(reloaded_report.cloth_offsets_skipped, 159);
+
+        fs::remove_file(&temporary_document).unwrap();
     }
 }
