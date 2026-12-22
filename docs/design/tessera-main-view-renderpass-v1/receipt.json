@@ -218,11 +218,11 @@
           "presentation_readbacks_after": 6,
           "resource_delta_sum": 0,
           "submit_ms": {
-            "max_ms": 34.159667,
-            "mean_ms": 6.221807375,
-            "median_ms": 2.0482080000000003,
-            "min_ms": 1.5710419999999998,
-            "p95_ms": 17.427625,
+            "max_ms": 33.53125,
+            "mean_ms": 4.360442625,
+            "median_ms": 2.039625,
+            "min_ms": 1.191,
+            "p95_ms": 7.160875,
             "samples": 16
           },
           "warmup_frames": 3,
@@ -272,7 +272,7 @@
           "frames_rendered": 6,
           "height": 300,
           "hw_queue_consumer": "ComputeFallback",
-          "last_submit_ms": 2.9475830000000003,
+          "last_submit_ms": 6.578125,
           "presentation_readbacks": 6,
           "scene_digest": 15434189039345706841,
           "tessera_view_builds": 1,
@@ -286,11 +286,11 @@
           "zero_copy_present_frames": 0
         },
         "ui_frame_ms": {
-          "max_ms": 359.901208,
-          "mean_ms": 462.074264,
-          "median_ms": 389.63225,
-          "min_ms": 904.510292,
-          "p95_ms": 359.901208,
+          "max_ms": 1525.024208,
+          "mean_ms": 775.1934166666666,
+          "median_ms": 688.528791,
+          "min_ms": 486.02633299999997,
+          "p95_ms": 1525.024208,
           "samples": 6
         },
         "verification_after_steady_window": {
@@ -385,11 +385,11 @@
           "presentation_readbacks_after": 6,
           "resource_delta_sum": 0,
           "submit_ms": {
-            "max_ms": 15.548875,
-            "mean_ms": 3.9529818125000005,
-            "median_ms": 2.06725,
-            "min_ms": 1.09,
-            "p95_ms": 11.619292,
+            "max_ms": 88.00495799999999,
+            "mean_ms": 12.423473874999999,
+            "median_ms": 2.593125,
+            "min_ms": 1.3142909999999999,
+            "p95_ms": 53.559375,
             "samples": 16
           },
           "warmup_frames": 3,
@@ -439,7 +439,7 @@
           "frames_rendered": 6,
           "height": 300,
           "hw_queue_consumer": "RenderPass",
-          "last_submit_ms": 2.975167,
+          "last_submit_ms": 2.788916,
           "presentation_readbacks": 6,
           "scene_digest": 15434189039345706841,
           "tessera_view_builds": 1,
@@ -453,11 +453,11 @@
           "zero_copy_present_frames": 0
         },
         "ui_frame_ms": {
-          "max_ms": 280.952125,
-          "mean_ms": 588.1094098333333,
-          "median_ms": 354.740292,
-          "min_ms": 1776.60525,
-          "p95_ms": 280.952125,
+          "max_ms": 2138.349959,
+          "mean_ms": 832.073375,
+          "median_ms": 663.545958,
+          "min_ms": 427.79116700000003,
+          "p95_ms": 2138.349959,
           "samples": 6
         },
         "verification_after_steady_window": {
@@ -559,11 +559,11 @@
           "presentation_readbacks_after": 6,
           "resource_delta_sum": 0,
           "submit_ms": {
-            "max_ms": 53.689167000000005,
-            "mean_ms": 5.658174625000001,
-            "median_ms": 1.782625,
-            "min_ms": 1.0957919999999999,
-            "p95_ms": 9.420042,
+            "max_ms": 29.155041,
+            "mean_ms": 4.5395130625,
+            "median_ms": 1.551125,
+            "min_ms": 1.292208,
+            "p95_ms": 20.467958000000003,
             "samples": 16
           },
           "warmup_frames": 3,
@@ -613,7 +613,7 @@
           "frames_rendered": 6,
           "height": 300,
           "hw_queue_consumer": "ComputeFallback",
-          "last_submit_ms": 3.812792,
+          "last_submit_ms": 4.66575,
           "presentation_readbacks": 6,
           "scene_digest": 16877801839321236574,
           "tessera_view_builds": 1,
@@ -627,11 +627,11 @@
           "zero_copy_present_frames": 0
         },
         "ui_frame_ms": {
-          "max_ms": 389.305125,
-          "mean_ms": 469.62064583333336,
-          "median_ms": 283.05570800000004,
-          "min_ms": 1084.780792,
-          "p95_ms": 389.305125,
+          "max_ms": 1227.1992910000001,
+          "mean_ms": 649.554611,
+          "median_ms": 508.382541,
+          "min_ms": 459.255625,
+          "p95_ms": 1227.1992910000001,
           "samples": 6
         },
         "verification_after_steady_window": {
@@ -728,11 +728,11 @@
           "presentation_readbacks_after": 6,
           "resource_delta_sum": 0,
           "submit_ms": {
-            "max_ms": 22.558625,
-            "mean_ms": 5.34547925,
-            "median_ms": 2.894542,
-            "min_ms": 1.983417,
-            "p95_ms": 13.655541,
+            "max_ms": 31.687124999999998,
+            "mean_ms": 6.0382474375,
+            "median_ms": 2.429666,
+            "min_ms": 1.623542,
+            "p95_ms": 16.818625,
             "samples": 16
           },
           "warmup_frames": 3,
@@ -782,7 +782,7 @@
           "frames_rendered": 6,
           "height": 300,
           "hw_queue_consumer": "RenderPass",
-          "last_submit_ms": 2.4017079999999997,
+          "last_submit_ms": 3.174875,
           "presentation_readbacks": 6,
           "scene_digest": 16877801839321236574,
           "tessera_view_builds": 1,
@@ -796,11 +796,11 @@
           "zero_copy_present_frames": 0
         },
         "ui_frame_ms": {
-          "max_ms": 338.316625,
-          "mean_ms": 492.4762083333333,
-          "median_ms": 299.680958,
-          "min_ms": 1078.700583,
-          "p95_ms": 338.316625,
+          "max_ms": 1735.0875409999999,
+          "mean_ms": 775.457354,
+          "median_ms": 614.6672920000001,
+          "min_ms": 494.36566700000003,
+          "p95_ms": 1735.0875409999999,
           "samples": 6
         },
         "verification_after_steady_window": {

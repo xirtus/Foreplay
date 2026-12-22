@@ -56,8 +56,8 @@ use foreplay_render::nanite_cluster_codec::{
 };
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCompressedClusterWorkItem,
-    HardwareCompressedVisBufDispatchCounts, HardwareCompressedVisBufRenderer, MAT_DEFAULT,
-    HwQueueConsumerMode, MAX_COMPRESSED_WORK_ITEMS, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE,
+    HardwareCompressedVisBufDispatchCounts, HardwareCompressedVisBufRenderer, HwQueueConsumerMode,
+    MAT_DEFAULT, MAX_COMPRESSED_WORK_ITEMS, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE,
     max_work_items_for_device,
 };
 use foreplay_render::nanite_sw_raster::SwRasterConfig;
@@ -945,5 +945,189 @@ mod tests {
             snapshot.routing_counters.sw_clusters_count as usize,
             scene.counts.clusters
         );
+    }
+
+    /// A cube whose model matrix scales it up so its triangles exceed the editor's 120 px SW
+    /// raster extent limit -> routed to the mode-2 `hw_cluster_queue`.
+    fn scaled_cube_item(scale: f32) -> HardwareDrawItem3D {
+        let mut item = cube_item(Vec3::ZERO);
+        item.model_matrix = Mat4::from_scale(Vec3::splat(scale));
+        item
+    }
+
+    /// Wave K G3v: the view state defaults to the G3j compute fallback; opting in to the G3p
+    /// graphics RenderPass consumer actually consumes the mode-2 queue for a scene whose
+    /// triangles exceed the SW extent limit, and both consumers agree on the visible result.
+    #[test]
+    fn view_state_hw_render_pass_consumer_is_opt_in_and_matches_compute_fallback() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let item = scaled_cube_item(4.0);
+        let scene = TesseraVisBufScene::from_draw_items(std::slice::from_ref(&item)).unwrap();
+        let digest = scene_digest(std::slice::from_ref(&item), 256, 192);
+        let cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.6, 4.0), 55.0, 256.0 / 192.0);
+        let vp = cam.view_projection_matrix();
+
+        let mut state = TesseraVisBufViewState::new(&device, &scene, 256, 192, digest).unwrap();
+        assert_eq!(
+            state.hw_queue_consumer(),
+            HwQueueConsumerMode::ComputeFallback
+        );
+        state
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .expect("fallback frame");
+        let fb_dispatch = state.dispatch_counts();
+        assert!(fb_dispatch.hw_fallback_indirect);
+        assert!(!fb_dispatch.hw_render_pass_indirect);
+        let fb = state.verification_snapshot(&device).unwrap();
+        assert_eq!(fb.hw_consumer, HwQueueConsumerMode::ComputeFallback);
+        assert!(
+            fb.routing_counters.hw_clusters_count > 0,
+            "scaled cube should be mode-2 routed"
+        );
+        assert!(fb.hw_queue_counters.clusters_consumed > 0);
+        assert!(
+            fb.hw_fallback_dispatch[0] > 0,
+            "compute fallback should have been dispatched"
+        );
+
+        state
+            .enable_hw_render_pass(&device)
+            .expect("enable RenderPass consumer");
+        assert_eq!(state.hw_queue_consumer(), HwQueueConsumerMode::RenderPass);
+        state
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .expect("render pass frame");
+        let rp_dispatch = state.dispatch_counts();
+        assert!(rp_dispatch.hw_render_pass_indirect);
+        assert_eq!(rp_dispatch.hw_render_pass_draw_indirect_calls, 1);
+        assert!(!rp_dispatch.hw_fallback_indirect);
+        let rp = state.verification_snapshot(&device).unwrap();
+        assert_eq!(rp.hw_consumer, HwQueueConsumerMode::RenderPass);
+        assert_eq!(rp.hw_fallback_dispatch, [0, 0, 0]);
+        assert!(rp.hw_queue_counters.clusters_consumed > 0);
+        assert!(rp.hw_queue_counters.triangles_rasterized > 0);
+        assert!(rp.hw_indirect_args.instance_count > 0);
+        assert_eq!(rp.routing_counters, fb.routing_counters);
+        assert_eq!(rp.hw_cluster_queue, fb.hw_cluster_queue);
+        assert_eq!(rp.hw_indirect_args, fb.hw_indirect_args);
+
+        // Per-pixel equivalence (tolerances of the G3p proof): a boundary pixel may differ
+        // (hardware top-left coverage vs per-pixel ray test); interior pixels must agree on
+        // payload and work-item identity, and depth only within a tiny tolerance.
+        let n = 256 * 192;
+        let (mut both, mut only_rp, mut only_fb, mut payload_eq, mut wi_eq) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut max_depth = 0.0f32;
+        for i in 0..n {
+            let a = rp.depth_bits[i] != 0;
+            let b = fb.depth_bits[i] != 0;
+            match (a, b) {
+                (true, true) => {
+                    both += 1;
+                    if rp.payloads[i] == fb.payloads[i] {
+                        payload_eq += 1;
+                    }
+                    if rp.work_item_indices[i] == fb.work_item_indices[i] {
+                        wi_eq += 1;
+                    }
+                    let da = 1.0 - f32::from_bits(rp.depth_bits[i]);
+                    let db = 1.0 - f32::from_bits(fb.depth_bits[i]);
+                    max_depth = max_depth.max((da - db).abs());
+                }
+                (true, false) => only_rp += 1,
+                (false, true) => only_fb += 1,
+                (false, false) => {}
+            }
+        }
+        assert!(
+            both > n / 8,
+            "both consumers must cover the scaled cube: {both}/{n}"
+        );
+        assert_eq!(rp.covered_pixel_count(), both + only_rp);
+        assert_eq!(fb.covered_pixel_count(), both + only_fb);
+        assert!(
+            only_rp <= 4 && only_fb <= 4,
+            "consumer boundary difference too large: only_rp={only_rp} only_fb={only_fb}"
+        );
+        assert_eq!(
+            payload_eq, both,
+            "payload identity must agree on common pixels"
+        );
+        assert_eq!(
+            wi_eq, both,
+            "work-item identity must agree on common pixels"
+        );
+        assert!(
+            max_depth < 1.0e-4,
+            "depth difference too large: {max_depth}"
+        );
+
+        // Opt back out: the persistent view returns to the compute fallback consumer.
+        state.disable_hw_render_pass();
+        assert_eq!(
+            state.hw_queue_consumer(),
+            HwQueueConsumerMode::ComputeFallback
+        );
+        state
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .unwrap();
+        assert!(state.dispatch_counts().hw_fallback_indirect);
+        assert_eq!(
+            state.verification_snapshot(&device).unwrap().hw_consumer,
+            HwQueueConsumerMode::ComputeFallback
+        );
+    }
+
+    /// Wave K G3v: enabling RenderPass on a view with no mode-2 clusters (small cube below the
+    /// 120 px SW extent limit) must change no pixel: the two consumers are bit-identical.
+    #[test]
+    fn view_state_render_pass_without_mode2_clusters_is_bit_identical() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let item = cube_item(Vec3::ZERO);
+        let scene = TesseraVisBufScene::from_draw_items(std::slice::from_ref(&item)).unwrap();
+        let digest = scene_digest(std::slice::from_ref(&item), 256, 192);
+        let cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.6, 4.0), 55.0, 256.0 / 192.0);
+        let vp = cam.view_projection_matrix();
+        let mut fallback = TesseraVisBufViewState::new(&device, &scene, 256, 192, digest).unwrap();
+        let mut render_pass = TesseraVisBufViewState::new_with_hw_consumer(
+            &device,
+            &scene,
+            256,
+            192,
+            digest,
+            HwQueueConsumerMode::RenderPass,
+        )
+        .unwrap();
+        assert_eq!(
+            render_pass.hw_queue_consumer(),
+            HwQueueConsumerMode::RenderPass
+        );
+        fallback
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .unwrap();
+        render_pass
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .unwrap();
+        assert!(render_pass.dispatch_counts().hw_render_pass_indirect);
+        assert!(!render_pass.dispatch_counts().hw_fallback_indirect);
+        let fb = fallback.verification_snapshot(&device).unwrap();
+        let rp = render_pass.verification_snapshot(&device).unwrap();
+        assert_eq!(
+            rp.routing_counters.hw_clusters_count, 0,
+            "small cube must not be mode-2 routed"
+        );
+        assert_eq!(rp.hw_queue_counters.clusters_consumed, 0);
+        assert_eq!(rp.hw_consumer, HwQueueConsumerMode::RenderPass);
+        assert_eq!(fb.hw_consumer, HwQueueConsumerMode::ComputeFallback);
+        assert_eq!(rp.rgba8, fb.rgba8);
+        assert_eq!(rp.depth_bits, fb.depth_bits);
+        assert_eq!(rp.payloads, fb.payloads);
+        assert_eq!(rp.work_item_indices, fb.work_item_indices);
+        assert_eq!(rp.hw_indirect_args, fb.hw_indirect_args);
+        assert_eq!(rp.hw_cluster_queue, fb.hw_cluster_queue);
     }
 }

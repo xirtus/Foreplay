@@ -67,6 +67,11 @@
 | Hierarchical indirect dispatch (G3r) | [tessera-gpu-hierarchy-indirect-v1](tessera-gpu-hierarchy-indirect-v1/README.md) | actual indirect grids 329→102 mean, 50/50 oracle; Hi-Z not done |
 | GPU-driven editor view (G3s) | [tessera-gpu-driven-mainview-v1](tessera-gpu-driven-mainview-v1/README.md) | new ViewMode, 0 mismatches, IoU .999841, steady HAL0 |
 | Native Metal GPU timing (G4i-native) | [continuum-gpu-timing-native-v1](continuum-gpu-timing-native-v1/README.md) | 100k valid 16/16; overlay p50 1.462/p95 2.690 ms; r .9666 |
+| Hi-Z hierarchy culling (G3t) | [tessera-gpu-hierarchy-hiz-v1](tessera-gpu-hierarchy-hiz-v1/README.md) | 13 occluder cases, −53.6% selected, 0 false culls over 19,386 clusters |
+| 1M GPU-driven editor view (G3u) | [tessera-gpu-driven-mainview-1m-v1](tessera-gpu-driven-mainview-1m-v1/README.md) | 1,006,560 tris rendered, 3,787 selected, 0 oracle mismatches, IoU .999968 |
+| RenderPass editor view (G3v) | [tessera-main-view-renderpass-v1](tessera-main-view-renderpass-v1/README.md) | opt-in mode, RP vs fallback .999989, 17 tests |
+| C-02 closure dossier (G4k) | [continuum-c02-closure-v1](continuum-c02-closure-v1/README.md) | NOT CLOSED 3 PASS/4 PARTIAL; missing exact 100k timing path |
+| Cascade unified pixels (G4l) | [continuum-cascade-unified-pixels-v1](continuum-cascade-unified-pixels-v1/README.md) | gen2 visibly 481 px at step10, 1,426 px at step23; 19/19 |
 
 ## Verify all evidence manifests
 

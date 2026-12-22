@@ -3721,7 +3721,15 @@ mod tests {
     /// `RenderPass`; everything else (including unset) stays on the default `ComputeFallback`.
     #[test]
     fn tessera_hw_render_pass_flag_is_opt_in() {
-        for truthy in ["1", "true", "TRUE", "on", "yes", "renderpass", " RenderPass "] {
+        for truthy in [
+            "1",
+            "true",
+            "TRUE",
+            "on",
+            "yes",
+            "renderpass",
+            " RenderPass ",
+        ] {
             assert_eq!(
                 parse_tessera_hw_consumer_flag(truthy),
                 HwQueueConsumerMode::RenderPass,
@@ -3860,7 +3868,8 @@ mod tests {
         assert!(snapshot.hw_queue_counters.triangles_rasterized > 0);
         assert!(snapshot.hw_indirect_args.instance_count > 0);
         assert_eq!(
-            snapshot.hw_fallback_dispatch, [0, 0, 0],
+            snapshot.hw_fallback_dispatch,
+            [0, 0, 0],
             "no compute fallback dispatch when RenderPass is selected"
         );
 

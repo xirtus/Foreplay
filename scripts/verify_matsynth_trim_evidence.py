@@ -209,6 +209,13 @@ def main() -> int:
                 "continuum-gpu-timing-native-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-J document: {rel}")
+    for rel in ("tessera-gpu-hierarchy-hiz-v1/receipt.json",
+                "tessera-gpu-driven-mainview-1m-v1/receipt.json",
+                "tessera-main-view-renderpass-v1/receipt.json",
+                "continuum-c02-closure-v1/gates.json",
+                "continuum-cascade-unified-pixels-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-K document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

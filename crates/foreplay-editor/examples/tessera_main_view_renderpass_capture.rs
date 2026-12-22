@@ -453,14 +453,16 @@ fn percentile(sorted: &[f64], q: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-fn sum_stats(sorted: &[f64]) -> Value {
+fn sum_stats(values: &[f64]) -> Value {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let sum: f64 = sorted.iter().sum();
     json!({
         "samples": sorted.len(),
         "min_ms": sorted.first().copied().unwrap_or(0.0),
-        "median_ms": percentile(sorted, 0.5),
+        "median_ms": percentile(&sorted, 0.5),
         "mean_ms": if sorted.is_empty() { 0.0 } else { sum / sorted.len() as f64 },
-        "p95_ms": percentile(sorted, 0.95),
+        "p95_ms": percentile(&sorted, 0.95),
         "max_ms": sorted.last().copied().unwrap_or(0.0),
     })
 }
@@ -847,7 +849,11 @@ fn compare_frames(
     };
     c.depth_compared = c.both;
     diffs.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-    c.depth_mean_abs = if c.both == 0 { 0.0 } else { sum / c.both as f64 };
+    c.depth_mean_abs = if c.both == 0 {
+        0.0
+    } else {
+        sum / c.both as f64
+    };
     c.depth_p95_abs = diffs
         .get(((c.both as f64 * 0.95).floor() as usize).min(c.both.saturating_sub(1)))
         .copied()
@@ -952,7 +958,11 @@ fn compare_to_legacy(
     };
     c.depth_compared = c.both;
     diffs.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-    c.depth_mean_abs = if c.both == 0 { 0.0 } else { sum / c.both as f64 };
+    c.depth_mean_abs = if c.both == 0 {
+        0.0
+    } else {
+        sum / c.both as f64
+    };
     c.depth_p95_abs = diffs
         .get(((c.both as f64 * 0.95).floor() as usize).min(c.both.saturating_sub(1)))
         .copied()
@@ -1055,12 +1065,7 @@ fn save_png(
     Ok((file.to_string(), json!({"sha256": sha})))
 }
 
-fn scenario_key_checks(
-    checks: &mut Map<String, Value>,
-    key: &str,
-    name: &str,
-    pass: bool,
-) {
+fn scenario_key_checks(checks: &mut Map<String, Value>, key: &str, name: &str, pass: bool) {
     checks.insert(format!("{key}.{name}"), json!(pass));
 }
 
@@ -1068,7 +1073,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let args = Args::parse()?;
     fs::create_dir_all(&args.out)?;
 
-    let gate_rp = run_scene(SceneKind::GateSphere, HwQueueConsumerMode::RenderPass, &args)?;
+    let gate_rp = run_scene(
+        SceneKind::GateSphere,
+        HwQueueConsumerMode::RenderPass,
+        &args,
+    )?;
     let gate_fb = run_scene(
         SceneKind::GateSphere,
         HwQueueConsumerMode::ComputeFallback,
@@ -1190,8 +1199,7 @@ fn run() -> Result<(), Box<dyn Error>> {
          -> bool {
             let ok_build = run.telemetry.builds == 1;
             let ok_frames = run.telemetry.frames_rendered == u64::from(args.frames);
-            let ok_presentation =
-                run.telemetry.presentation_readbacks == u64::from(args.frames);
+            let ok_presentation = run.telemetry.presentation_readbacks == u64::from(args.frames);
             let ok_val_creation = run.telemetry.validation_creation_checked
                 && run.telemetry.validation_creation_error.is_none();
             let ok_val_render = run.telemetry.validation_render_error.is_none()
@@ -1233,10 +1241,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         base_run_checks(&format!("{key}.render_pass"), rp, true, &mut checks);
         base_run_checks(&format!("{key}.compute_fallback"), fb, false, &mut checks);
 
-        let rp_dispatch_ok = rp_dispatch_ok(rp_rp_dispatch) && rp.snapshot.hw_consumer == HwQueueConsumerMode::RenderPass;
-        let fb_dispatch_ok = fb_dispatch_ok(fb_dispatch) && fb.snapshot.hw_consumer == HwQueueConsumerMode::ComputeFallback;
-        scenario_key_checks(&mut checks, key, "render_pass_dispatch_render_pass_consumer", rp_dispatch_ok);
-        scenario_key_checks(&mut checks, key, "compute_fallback_dispatch_fallback_consumer", fb_dispatch_ok);
+        let rp_dispatch_ok = rp_dispatch_ok(rp_rp_dispatch)
+            && rp.snapshot.hw_consumer == HwQueueConsumerMode::RenderPass;
+        let fb_dispatch_ok = fb_dispatch_ok(fb_dispatch)
+            && fb.snapshot.hw_consumer == HwQueueConsumerMode::ComputeFallback;
+        scenario_key_checks(
+            &mut checks,
+            key,
+            "render_pass_dispatch_render_pass_consumer",
+            rp_dispatch_ok,
+        );
+        scenario_key_checks(
+            &mut checks,
+            key,
+            "compute_fallback_dispatch_fallback_consumer",
+            fb_dispatch_ok,
+        );
         scenario_key_checks(
             &mut checks,
             key,
@@ -1258,7 +1278,12 @@ fn run() -> Result<(), Box<dyn Error>> {
 
         let is_mode2_scene = scene == SceneKind::Mode2GroundPlane;
         if is_mode2_scene {
-            scenario_key_checks(&mut checks, key, "mode2_clusters_routed", rp_rt.hw_clusters_count > 0);
+            scenario_key_checks(
+                &mut checks,
+                key,
+                "mode2_clusters_routed",
+                rp_rt.hw_clusters_count > 0,
+            );
             scenario_key_checks(
                 &mut checks,
                 key,
@@ -1297,12 +1322,19 @@ fn run() -> Result<(), Box<dyn Error>> {
             && frame_cmp.depth_mean_abs <= 1.0e-4
             && frame_cmp.payload_equal == frame_cmp.both
             && frame_cmp.work_item_equal == frame_cmp.both;
-        scenario_key_checks(&mut checks, key, "render_pass_vs_compute_fallback_parity", frame_parity);
+        scenario_key_checks(
+            &mut checks,
+            key,
+            "render_pass_vs_compute_fallback_parity",
+            frame_parity,
+        );
 
         // Legacy control agreement is the same scale as the Wave D / G3j gate (coverage IoU /
         // depth p95) and is measured for both consumers.
-        let legacy_parity_rp = legacy_cmp_rp.mask_iou >= 0.99 && legacy_cmp_rp.depth_p95_abs <= 5.0e-4;
-        let legacy_parity_fb = legacy_cmp_fb.mask_iou >= 0.99 && legacy_cmp_fb.depth_p95_abs <= 5.0e-4;
+        let legacy_parity_rp =
+            legacy_cmp_rp.mask_iou >= 0.99 && legacy_cmp_rp.depth_p95_abs <= 5.0e-4;
+        let legacy_parity_fb =
+            legacy_cmp_fb.mask_iou >= 0.99 && legacy_cmp_fb.depth_p95_abs <= 5.0e-4;
         scenario_key_checks(
             &mut checks,
             key,
@@ -1506,7 +1538,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     )?;
 
     println!("tessera_main_view_renderpass_capture OK={all_checks_pass}");
-    println!("  adapter: {} ({:?})", adapter_info.name, adapter_info.device_type);
+    println!(
+        "  adapter: {} ({:?})",
+        adapter_info.name, adapter_info.device_type
+    );
     for key in ["gate_sphere_168", "mode2_ground_plane"] {
         let s = &receipt["scenarios"][key];
         let rp = &s["render_pass"];
@@ -1524,7 +1559,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!(
             "    RP vs FB: iou={:.6} depth_mean={:.3e} payload_eq={}/{} workitem_eq={}/{} rgba_eq={}/{}",
             s["render_pass_vs_compute_fallback"]["mask_iou"],
-            s["render_pass_vs_compute_fallback"]["depth_mean_abs_ndc"].as_f64().unwrap_or(0.0),
+            s["render_pass_vs_compute_fallback"]["depth_mean_abs_ndc"]
+                .as_f64()
+                .unwrap_or(0.0),
             s["render_pass_vs_compute_fallback"]["payload_equal_on_common"],
             s["render_pass_vs_compute_fallback"]["both"],
             s["render_pass_vs_compute_fallback"]["work_item_index_equal_on_common"],
@@ -1535,9 +1572,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!(
             "    RP vs legacy: iou={:.6} p95={:.3e} | FB vs legacy: iou={:.6} p95={:.3e}",
             s["legacy_control"]["render_pass_vs_legacy"]["mask_iou"],
-            s["legacy_control"]["render_pass_vs_legacy"]["depth_p95_abs_ndc"].as_f64().unwrap_or(0.0),
+            s["legacy_control"]["render_pass_vs_legacy"]["depth_p95_abs_ndc"]
+                .as_f64()
+                .unwrap_or(0.0),
             s["legacy_control"]["compute_fallback_vs_legacy"]["mask_iou"],
-            s["legacy_control"]["compute_fallback_vs_legacy"]["depth_p95_abs_ndc"].as_f64().unwrap_or(0.0),
+            s["legacy_control"]["compute_fallback_vs_legacy"]["depth_p95_abs_ndc"]
+                .as_f64()
+                .unwrap_or(0.0),
         );
         println!(
             "    steady HAL delta: RP={} FB={}",
@@ -1553,11 +1594,15 @@ fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn rp_dispatch_ok(d: HardwareCompressedVisBufDispatchCounts) -> bool {
-    d.hw_render_pass_indirect && d.hw_render_pass_draw_indirect_calls == 1 && !d.hw_fallback_indirect
+    d.hw_render_pass_indirect
+        && d.hw_render_pass_draw_indirect_calls == 1
+        && !d.hw_fallback_indirect
 }
 
 fn fb_dispatch_ok(d: HardwareCompressedVisBufDispatchCounts) -> bool {
-    d.hw_fallback_indirect && !d.hw_render_pass_indirect && d.hw_render_pass_draw_indirect_calls == 0
+    d.hw_fallback_indirect
+        && !d.hw_render_pass_indirect
+        && d.hw_render_pass_draw_indirect_calls == 0
 }
 
 fn main() {

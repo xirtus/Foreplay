@@ -669,3 +669,11 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **GPU-driven editor view**: new `ViewMode3D::TesseraVisBufGpuDriven`; 168 tris→5 clusters/2 LOD, 4 selected/168 tris, 8 dispatches/frame, zero oracle mismatches, legacy IoU .999841, steady HAL0, 4 new tests; CPU presentation copy remains, one mesh per view, t01_closed=false.
 - **Native Metal timestamp proof**: Object-C interposition captures MTLCommandBuffer GPU times; 100k/192px 3 rounds 16/16 checks, overlay p50 1.462 ms/p95 2.690; total busy 2.983/4.247 vs off .419/.476; alive correlation .9666. Valid 100k timing delivered on this macOS host; no alternate backend.
 - **REA ledger refresh** to pin 4f881f9a: 93 claims/252 sources/16 unknowns/44 gates, 19 verified, validator+16 tests pass.
+
+## Post-closure remediation — Wave K
+
+- **Hi-Z hierarchy culling**: conservative 11-mip R32Float pyramid test; 13 occluder cases; selected -53.57% to 16,818 / 2.15M tris, workgroups -35.95%; 0 false culls among 19,186 omitted; 4 hierarchy tests. Standalone, no view wiring; known-depth occluder raster.
+- **1M GPU-driven editor view**: new `tessera_gpu_driven_view_1m` capture builds 1,006,560-tri DAG, 20,971 clusters; GPU selected 3,787/480,086 tris, produced slot-for-slot; 10 dispatches/frame; zero oracle mismatches; coverage 31,027 px; legacy IoU .999968; steady HAL0; 5 tests + ignored 1M test pass. Limit: item injected after UI prime, no persistent scene node, t01_closed=false.
+- **RenderPass editor view**: opt-in RenderPass consumer in real TesseraVisBuf view; mode2 ground-plane test RP vs fallback IoU .999989, depth mean 5e-8; 17 editor tests; default fallback unchanged.
+- **C-02 closure dossier**: NOT CLOSED 3 PASS/4 PARTIAL — missing exact-production-recipe timed 100k path, windowed readback-free 100k proof, scene/cook effect authoring.
+- **Cascade unified pixels**: gen2 cascade first appears at step10 (481 px changed vs max_gen1 control), last gen2-only step23 1,426 px vs off; 19/19 proof, 7 producer tests.

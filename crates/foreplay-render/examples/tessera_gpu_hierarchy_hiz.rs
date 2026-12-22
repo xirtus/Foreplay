@@ -650,7 +650,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         view_formats: &[],
     });
     let depth_view = depth_tex.create_view(&Default::default());
-    let mut hiz = NaniteHiZPyramid::new(device, args.width, args.height);
+    let hiz = NaniteHiZPyramid::new(device, args.width, args.height);
     let hiz_dims = (hiz.width(), hiz.height(), hiz.mip_count());
     println!(
         "depth viewport {}x{} -> Hi-Z {}x{} with {} mips",
@@ -682,7 +682,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut cases_analytic_ok = 0usize;
     let mut cases_analytic_applicable = 0usize;
     let mut analytic_clusters_checked_total = 0u64;
-    let mut analytic_missing_clusters = 0u64;
     let mut analytic_false_culls = 0u64;
     let mut conservative_misses_total = 0u64;
     let mut control_case_ok = false;
@@ -892,7 +891,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
         }
         analytic_clusters_checked_total += u64::from(analytic_checked);
-        analytic_missing_clusters += u64::from(analytic_missing);
         if analytic_missing > 0 {
             analytic_false_culls += u64::from(analytic_missing);
         }
