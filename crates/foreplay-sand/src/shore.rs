@@ -106,7 +106,7 @@ impl Shore {
             d: Debris::new(),
             w: World::new(VOX),
             dw: World::new(FINE),
-            b: [Bubble::new(), Bubble::new()],
+            b: [bubble(), bubble()],
             balls: (0..NBALL).map(|_| Ball::new(0.006)).collect(),
             caps: vec![],
             grid: vec![],
@@ -549,7 +549,7 @@ impl Shore {
                 let p = self.b[bi].p[i];
                 let near = p.x.y < self.f.surf(p.x.x, p.x.z) + dx * 3.0;
                 if !self.b[bi].holds(p.x)
-                    && self.d.grain(p.x, p.v, 0.0025, p.kg, p.s, 6.0, Kind::Sand)
+                    && self.d.grain(p.x, p.v, 0.0025, p.kg, p.m.s, 6.0, Kind::Sand)
                 {
                     self.b[bi].p.swap_remove(i); // flew out of the solver's box: carries on as a loose grain
                     continue;
@@ -560,9 +560,10 @@ impl Shore {
                     self.b[bi].p.swap_remove(i);
                     if near {
                         let r = (dx * 0.62).max(CELL * 0.9);
-                        self.f.deposit(p.x.x, p.x.z, p.kg, r, r, 0.0, p.s, 0.7, 0.4);
-                    } else if !self.d.grain(p.x, p.v, 0.003, p.kg, p.s, 6.0, Kind::Sand) {
-                        self.settle(p.x.x, p.x.z, p.kg, 0.05, p.s);
+                        self.f
+                            .deposit(p.x.x, p.x.z, p.kg, r, r, 0.0, p.m.s, 0.7, 0.4);
+                    } else if !self.d.grain(p.x, p.v, 0.003, p.kg, p.m.s, 6.0, Kind::Sand) {
+                        self.settle(p.x.x, p.x.z, p.kg, 0.05, p.m.s);
                     }
                     continue;
                 }
@@ -604,7 +605,7 @@ impl Shore {
         let g = self;
         g.mp.clear();
         for b in &g.b {
-            for p in b.p.iter().filter(|p| p.s < LOOSE) {
+            for p in b.p.iter().filter(|p| p.m.s < LOOSE) {
                 g.mp.extend_from_slice(&[
                     p.x.x,
                     p.x.y,
@@ -613,7 +614,7 @@ impl Shore {
                     p.v.x,
                     p.v.y,
                     p.v.z,
-                    p.s,
+                    p.m.s,
                 ]);
             }
         }
@@ -960,8 +961,8 @@ impl Shore {
             .unwrap_or_else(|| if g.b[0].age > g.b[1].age { 0 } else { 1 });
         let ps = std::mem::take(&mut g.b[i].p);
         for p in &ps {
-            if !g.d.grain(p.x, p.v, 0.003, p.kg, p.s, 6.0, Kind::Sand) {
-                g.f.deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, p.s, 0.9, 0.3);
+            if !g.d.grain(p.x, p.v, 0.003, p.kg, p.m.s, 6.0, Kind::Sand) {
+                g.f.deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, p.m.s, 0.9, 0.3);
             }
         }
         g.b[i].wake(v3(x, y, z), dx);
@@ -1418,7 +1419,7 @@ impl Shore {
             while i < b.p.len() {
                 if kg < max_kg && (b.p[i].x - c).len() < r {
                     kg += b.p[i].kg;
-                    wet += b.p[i].kg * b.p[i].s;
+                    wet += b.p[i].kg * b.p[i].m.s;
                     b.p.swap_remove(i);
                 } else {
                     i += 1;
