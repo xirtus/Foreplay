@@ -1878,6 +1878,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-quarry",
  "libm",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2476,9 +2477,11 @@ dependencies = [
 name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
  "bytemuck",
  "foreplay-ground",
  "foreplay-iguazu",
+ "foreplay-polyamour",
  "foreplay-quarry",
  "image",
  "pollster",

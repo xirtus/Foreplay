@@ -22,7 +22,7 @@ use crate::topo_delta::TopoDelta;
 use bevy_math::{DMat3, DQuat, DVec2, DVec3, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Stop this fraction short of a collision so that no front edge has zero length.
 const SHORT: f64 = 1.0 - 1e-3;
@@ -322,6 +322,7 @@ pub fn extrude(
             return Err(ExtrudeError::BadNumber("max_height".into()));
         }
     }
+    let mut clock = crate::phase_clock::Phases::start("extrude");
     let polys = collect_polys(src);
     let pos: Vec<DVec3> = (0..src.point_count)
         .map(|i| src.point_position(i).as_dvec3())
@@ -389,6 +390,7 @@ pub fn extrude(
         normal,
         density,
     };
+    clock.lap("read");
     let mut report = ExtrudeReport::default();
     let mut job = Job {
         w: &w,
@@ -405,6 +407,7 @@ pub fn extrude(
             job.edges(set, &mut report)?;
         }
     }
+    clock.lap("faces");
     let Job {
         mut build,
         mut class,
@@ -425,9 +428,11 @@ pub fn extrude(
         });
     }
     let (mut geo, delta) = emit_topo(build);
+    clock.lap("emit");
     if params.cusp_rims {
         cusp_normals(&mut geo, &class, params.cusp_angle_deg);
     }
+    clock.lap("normals");
     report.safe_inset = report
         .islands
         .iter()
@@ -607,6 +612,7 @@ impl Job<'_> {
     }
 
     fn faces(&mut self, area: &[DVec3], report: &mut ExtrudeReport) -> Result<(), ExtrudeError> {
+        let mut clock = crate::phase_clock::Phases::start("extrude faces");
         let (w, params) = (self.w, self.params);
         let picked = match &params.group {
             Some(name) => {
@@ -656,26 +662,36 @@ impl Job<'_> {
                 }
             }
         }
-        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        // The root of a group is its first face, so groups come in the order of their roots.
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut group_of = vec![usize::MAX; w.polys.len()];
         for i in 0..w.polys.len() {
             if sel[i] {
                 let r = find(&mut up, i);
-                groups.entry(r).or_default().push(i);
+                if group_of[r] == usize::MAX {
+                    group_of[r] = groups.len();
+                    groups.push(Vec::new());
+                }
+                groups[group_of[r]].push(i);
             }
         }
+        let job = &*self;
         let mut islands: Vec<Island> = groups
-            .into_values()
-            .map(|f| self.island(f, area, &mult))
+            .into_par_iter()
+            .with_min_len(64)
+            .map(|f| job.island(f, area, &mult))
             .collect();
+        clock.lap("islands");
         // ---- limits ----
         let roof = matches!(params.inset_mode, InsetMode::Roof { .. });
         if params.inset_mode != InsetMode::Unlimited && !roof {
-            for is in &mut islands {
+            islands.par_iter_mut().with_min_len(64).for_each(|is| {
                 if is.inset != 0.0 && !is.loops.is_empty() {
-                    is.freeze = self.first_collision(is);
+                    is.freeze = job.first_collision(is);
                 }
-            }
+            });
         }
+        clock.lap("collisions");
         let common = match params.inset_mode {
             InsetMode::StopTogether => islands
                 .iter()
@@ -718,6 +734,7 @@ impl Job<'_> {
             self.lift(is, inset);
             report.islands.push(rep);
         }
+        clock.lap("lift");
         Ok(())
     }
 
@@ -755,18 +772,21 @@ impl Job<'_> {
                 }
             }
         }
-        let mut name: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut name = vec![usize::MAX; corners];
+        let mut sheets = 0;
         let sheet: Vec<usize> = (0..corners)
             .map(|i| {
                 let r = find(&mut up, i);
-                let n = name.len();
-                *name.entry(r).or_insert(n)
+                if name[r] == usize::MAX {
+                    name[r] = sheets;
+                    sheets += 1;
+                }
+                name[r]
             })
             .collect();
-        let sheets = name.len();
         // ---- border loops ----
         let mut loops = Vec::new();
-        let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::with_capacity(border.len());
         for &start in &border {
             if seen.contains(&start) {
                 continue;
@@ -794,7 +814,13 @@ impl Job<'_> {
             .map(|&f| area[f])
             .sum::<DVec3>()
             .normalize_or(DVec3::Y);
-        let pts: BTreeSet<u32> = faces.iter().flat_map(|&f| w.polys[f].pts.clone()).collect();
+        let mut pts: Vec<u32> = faces
+            .iter()
+            .flat_map(|&f| &w.polys[f].pts)
+            .copied()
+            .collect();
+        pts.sort_unstable();
+        pts.dedup();
         let center = pts.iter().map(|&p| w.pos[p as usize]).sum::<DVec3>() / pts.len() as f64;
         let size = pts
             .iter()

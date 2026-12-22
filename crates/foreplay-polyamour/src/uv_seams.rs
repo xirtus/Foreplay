@@ -31,7 +31,7 @@
 //! chart (for example a closed surface with no seam), the report says so in
 //! [`UvChart::solver_islands`] instead of hiding it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use foil_core::{MeshInput, UnwrapConfig, unwrap_and_pack};
 use rayon::prelude::*;
@@ -308,46 +308,38 @@ pub fn flatten_seam_graph(
     previous: Option<&UvChartSet>,
     options: &UvFlattenOptions,
 ) -> Result<UvFlattenResult, UvSeamError> {
+    let mut clock = crate::phase_clock::Phases::start("flatten");
     validate_mesh(mesh)?;
     let tri_count = mesh.triangles.len();
 
     // Edge -> faces adjacency by stable ids.
-    let mut edge_faces: BTreeMap<StableEdgeId, Vec<usize>> = BTreeMap::new();
-    for (f, tri) in mesh.triangles.iter().enumerate() {
-        for c in 0..3 {
-            let e = StableEdgeId::new(
-                mesh.point_ids[tri[c] as usize],
-                mesh.point_ids[tri[(c + 1) % 3] as usize],
-            );
-            edge_faces.entry(e).or_default().push(f);
-        }
-    }
-    let stale_seams: Vec<StableEdgeId> = graph
-        .seams
-        .iter()
-        .filter(|e| !edge_faces.contains_key(e))
-        .copied()
-        .collect();
-    let non_manifold_edges: Vec<StableEdgeId> = edge_faces
-        .iter()
-        .filter(|(_, fs)| fs.len() > 2)
-        .map(|(e, _)| *e)
+    let (edges, stale_seams) = EdgeTable::new(mesh, &graph.seams);
+    let non_manifold_edges: Vec<StableEdgeId> = (0..edges.ids.len())
+        .filter(|e| edges.faces_of(*e).len() > 2)
+        .map(|e| edges.ids[e])
         .collect();
 
     // Components across non-seam manifold edges.
     let mut uf = UnionFind::new(tri_count);
-    for (e, fs) in &edge_faces {
-        if fs.len() == 2 && !graph.seams.contains(e) {
-            uf.union(fs[0], fs[1]);
+    for e in 0..edges.ids.len() {
+        if let ([a, b], false) = (edges.faces_of(e), edges.seam[e]) {
+            uf.union(*a as usize, *b as usize);
         }
     }
-    let mut comps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // A component is named by its first face, so they come in the order of their names.
+    let mut comps: Vec<Vec<usize>> = Vec::new();
+    let mut comp_of = vec![usize::MAX; tri_count];
     for f in 0..tri_count {
-        comps.entry(uf.find(f)).or_default().push(f);
+        let root = uf.find(f);
+        if comp_of[root] == usize::MAX {
+            comp_of[root] = comps.len();
+            comps.push(Vec::new());
+        }
+        comps[comp_of[root]].push(f);
     }
     // Each component's face list sorted by stable face id.
     let mut components: Vec<Vec<usize>> = comps
-        .into_values()
+        .into_iter()
         .map(|mut fs| {
             fs.sort_by_key(|&f| mesh.face_ids[f]);
             fs
@@ -355,6 +347,7 @@ pub fn flatten_seam_graph(
         .collect();
     components.sort_by_key(|fs| mesh.face_ids[fs[0]]);
 
+    clock.lap("components");
     // Persistent identity.
     let (ids, mut next_id, events) = assign_ids(mesh, &components, previous);
 
@@ -366,20 +359,15 @@ pub fn flatten_seam_graph(
     }
 
     // Pins resolved to charts.
-    let point_index: BTreeMap<u64, usize> = mesh
-        .point_ids
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| (p, i))
-        .collect();
-    let face_index: BTreeMap<u64, usize> = mesh
-        .face_ids
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| (p, i))
-        .collect();
+    let point_index = IdIndex::new(&mesh.point_ids);
+    let face_index = IdIndex::new(if graph.pins.is_empty() {
+        &[]
+    } else {
+        &mesh.face_ids
+    });
     let mut point_charts: BTreeMap<usize, BTreeSet<u32>> = BTreeMap::new();
-    for (f, tri) in mesh.triangles.iter().enumerate() {
+    let ask = graph.pins.iter().any(|p| p.face.is_none());
+    for (f, tri) in mesh.triangles.iter().enumerate().filter(|_| ask) {
         for &v in tri {
             point_charts
                 .entry(v as usize)
@@ -389,12 +377,12 @@ pub fn flatten_seam_graph(
     }
     let mut chart_pins: BTreeMap<u32, Vec<(usize, [f32; 2])>> = BTreeMap::new();
     for pin in &graph.pins {
-        let &v = point_index
-            .get(&pin.point)
+        let v = point_index
+            .get(pin.point)
             .ok_or(UvSeamError::UnknownPinPoint { point: pin.point })?;
         let chart = match pin.face {
             Some(face) => {
-                let f = *face_index.get(&face).ok_or(UvSeamError::PinFaceMismatch {
+                let f = face_index.get(face).ok_or(UvSeamError::PinFaceMismatch {
                     point: pin.point,
                     face,
                 })?;
@@ -420,17 +408,30 @@ pub fn flatten_seam_graph(
         chart_pins.entry(chart).or_default().push((v, pin.uv_m));
     }
 
+    clock.lap("ids and pins");
     let opt_digest = options_digest(options);
     let mut charts = Vec::with_capacity(components.len());
     let mut solved = Vec::new();
     let mut reused = Vec::new();
     let mut jobs = Vec::new();
-    for (ci, fs) in components.iter().enumerate() {
+    let pins_of = |ci: usize| {
+        chart_pins
+            .get(&ids[ci])
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
+    let described: Vec<(Vec<StableEdgeId>, u64)> = components
+        .par_iter()
+        .enumerate()
+        .map(|(ci, fs)| {
+            let seams = chart_internal_seams(fs, &edges, &face_chart);
+            let digest = chart_digest(mesh, fs, &seams, pins_of(ci), opt_digest);
+            (seams, digest)
+        })
+        .collect();
+    for ((ci, fs), (internal_seams, digest)) in components.iter().enumerate().zip(described) {
         let id = ids[ci];
-        let pins = chart_pins.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let internal_seams: Vec<StableEdgeId> =
-            chart_internal_seams(mesh, fs, graph, &edge_faces, &face_chart);
-        let digest = chart_digest(mesh, fs, &internal_seams, pins, &point_index, opt_digest);
+        let pins = pins_of(ci);
         if let Some(prev) = previous.and_then(|p| p.chart(id))
             && prev.content_digest == digest
         {
@@ -443,6 +444,7 @@ pub fn flatten_seam_graph(
         solved.push(id);
         jobs.push((id, fs, internal_seams, pins, digest));
     }
+    clock.lap("digests");
     // Charts are independent; collecting keeps the order, so the result does
     // not depend on the thread count.
     let fresh: Vec<Result<UvChart, UvSeamError>> = jobs
@@ -451,6 +453,7 @@ pub fn flatten_seam_graph(
             solve_chart(mesh, *id, fs, seams, pins, &point_index, options, *digest)
         })
         .collect();
+    clock.lap("solve");
     for chart in fresh {
         charts.push(chart?);
     }
@@ -487,16 +490,14 @@ fn validate_mesh(mesh: &UvSeamMesh) -> Result<(), UvSeamError> {
     {
         return Err(UvSeamError::BadMesh);
     }
-    let mut seen = BTreeSet::new();
-    for &id in &mesh.point_ids {
-        if !seen.insert(id) {
-            return Err(UvSeamError::DuplicateId { what: "point", id });
+    for (what, ids) in [("point", &mesh.point_ids), ("face", &mesh.face_ids)] {
+        // Ids that only rise cannot repeat.
+        if ids.is_sorted_by(|a, b| a < b) {
+            continue;
         }
-    }
-    seen.clear();
-    for &id in &mesh.face_ids {
-        if !seen.insert(id) {
-            return Err(UvSeamError::DuplicateId { what: "face", id });
+        let mut seen = HashSet::with_capacity(ids.len());
+        if let Some(&id) = ids.iter().find(|id| !seen.insert(**id)) {
+            return Err(UvSeamError::DuplicateId { what, id });
         }
     }
     for (i, p) in mesh.positions.iter().enumerate() {
@@ -526,24 +527,42 @@ fn assign_ids(
     let mut events = Vec::new();
     let mut ids = vec![u32::MAX; components.len()];
     let mut next_id = previous.map_or(0, |p| p.next_id);
-    let prev_face_chart: BTreeMap<u64, u32> = previous
+    // Previous chart of every face, by face id. A chart later in the list wins.
+    let mut before: Vec<(u64, usize, u32)> = previous
         .map(|p| {
             p.charts
                 .iter()
-                .flat_map(|c| c.faces.iter().map(move |&f| (f, c.id)))
+                .enumerate()
+                .flat_map(|(k, c)| c.faces.iter().map(move |&f| (f, k, c.id)))
                 .collect()
         })
         .unwrap_or_default();
-    // overlap[(component, prev id)] = shared faces
-    let mut overlap: BTreeMap<(usize, u32), usize> = BTreeMap::new();
-    for (ci, fs) in components.iter().enumerate() {
-        for &f in fs {
-            if let Some(&pid) = prev_face_chart.get(&mesh.face_ids[f]) {
-                *overlap.entry((ci, pid)).or_default() += 1;
-            }
-        }
-    }
-    let mut pairs: Vec<((usize, u32), usize)> = overlap.iter().map(|(k, v)| (*k, *v)).collect();
+    before.par_sort_unstable();
+    let chart_before = |f: u64| {
+        let end = before.partition_point(|b| b.0 <= f);
+        let b = before.get(end.wrapping_sub(1))?;
+        (b.0 == f).then_some(b.2)
+    };
+    // ((component, prev id), shared faces)
+    let mut pairs: Vec<((usize, u32), usize)> = components
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(ci, fs)| {
+            let mut was: Vec<u32> = if before.is_empty() {
+                Vec::new()
+            } else {
+                fs.iter()
+                    .filter_map(|&f| chart_before(mesh.face_ids[f]))
+                    .collect()
+            };
+            was.sort_unstable();
+            let runs: Vec<_> = was
+                .chunk_by(|a, b| a == b)
+                .map(|run| ((ci, run[0]), run.len()))
+                .collect();
+            runs
+        })
+        .collect();
     // Largest overlap first; ties by previous id, then component order.
     pairs.sort_by(|a, b| {
         b.1.cmp(&a.1)
@@ -592,32 +611,111 @@ fn assign_ids(
     (ids, next_id, events)
 }
 
+/// Edges of a mesh, sorted by id.
+struct EdgeTable {
+    ids: Vec<StableEdgeId>,
+    /// Faces of edge `e` are `faces[start[e]..start[e + 1]]`, in rising order.
+    start: Vec<u32>,
+    faces: Vec<u32>,
+    /// Edge of every half-edge `3 * face + corner`.
+    of_half: Vec<u32>,
+    seam: Vec<bool>,
+}
+
+impl EdgeTable {
+    /// Also returns the seams that name no edge.
+    fn new(mesh: &UvSeamMesh, seams: &BTreeSet<StableEdgeId>) -> (Self, Vec<StableEdgeId>) {
+        let mut uses: Vec<(StableEdgeId, u32)> = mesh
+            .triangles
+            .par_iter()
+            .with_min_len(4096)
+            .enumerate()
+            .flat_map_iter(|(f, tri)| {
+                let p = tri.map(|v| mesh.point_ids[v as usize]);
+                (0..3).map(move |c| {
+                    let e = StableEdgeId::new(p[c], p[(c + 1) % 3]);
+                    (e, (3 * f + c) as u32)
+                })
+            })
+            .collect();
+        uses.par_sort_unstable();
+        let mut t = Self {
+            ids: Vec::with_capacity(uses.len() / 2),
+            start: Vec::with_capacity(uses.len() / 2 + 1),
+            faces: uses.iter().map(|u| u.1 / 3).collect(),
+            of_half: vec![0; uses.len()],
+            seam: Vec::with_capacity(uses.len() / 2),
+        };
+        let mut stale = Vec::new();
+        let mut left = seams.iter().copied().peekable();
+        for (k, (id, half)) in uses.iter().enumerate() {
+            if t.ids.last() != Some(id) {
+                while let Some(old) = left.next_if(|s| s < id) {
+                    stale.push(old);
+                }
+                t.seam.push(left.next_if_eq(id).is_some());
+                t.ids.push(*id);
+                t.start.push(k as u32);
+            }
+            t.of_half[*half as usize] = t.ids.len() as u32 - 1;
+        }
+        t.start.push(uses.len() as u32);
+        stale.extend(left);
+        (t, stale)
+    }
+
+    fn faces_of(&self, e: usize) -> &[u32] {
+        &self.faces[self.start[e] as usize..self.start[e + 1] as usize]
+    }
+}
+
+/// Position of an id in a list without repeats.
+struct IdIndex<'a> {
+    ids: &'a [u64],
+    /// Positions by rising id; empty when the list rises already.
+    order: Vec<u32>,
+}
+
+impl<'a> IdIndex<'a> {
+    fn new(ids: &'a [u64]) -> Self {
+        let mut order = Vec::new();
+        if !ids.is_sorted() {
+            order = (0..ids.len() as u32).collect();
+            order.sort_unstable_by_key(|i| ids[*i as usize]);
+        }
+        Self { ids, order }
+    }
+
+    fn get(&self, id: u64) -> Option<usize> {
+        if self.order.is_empty() {
+            return self.ids.binary_search(&id).ok();
+        }
+        self.order
+            .binary_search_by_key(&id, |i| self.ids[*i as usize])
+            .ok()
+            .map(|k| self.order[k] as usize)
+    }
+}
+
 fn chart_internal_seams(
-    mesh: &UvSeamMesh,
     faces: &[usize],
-    graph: &UvSeamGraph,
-    edge_faces: &BTreeMap<StableEdgeId, Vec<usize>>,
+    edges: &EdgeTable,
     face_chart: &[u32],
 ) -> Vec<StableEdgeId> {
     let chart = face_chart[faces[0]];
-    let mut out = BTreeSet::new();
-    for &f in faces {
-        let tri = mesh.triangles[f];
-        for c in 0..3 {
-            let e = StableEdgeId::new(
-                mesh.point_ids[tri[c] as usize],
-                mesh.point_ids[tri[(c + 1) % 3] as usize],
-            );
-            let fs = &edge_faces[&e];
-            if graph.seams.contains(&e)
+    let mut out: Vec<u32> = faces
+        .iter()
+        .flat_map(|f| edges.of_half[3 * f..3 * f + 3].iter().copied())
+        .filter(|&e| {
+            let fs = edges.faces_of(e as usize);
+            edges.seam[e as usize]
                 && fs.len() == 2
-                && fs.iter().all(|&g| face_chart[g] == chart)
-            {
-                out.insert(e);
-            }
-        }
-    }
-    out.into_iter().collect()
+                && fs.iter().all(|&g| face_chart[g as usize] == chart)
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out.into_iter().map(|e| edges.ids[e as usize]).collect()
 }
 
 fn chart_digest(
@@ -625,7 +723,6 @@ fn chart_digest(
     faces: &[usize],
     seams: &[StableEdgeId],
     pins: &[(usize, [f32; 2])],
-    _point_index: &BTreeMap<u64, usize>,
     opt_digest: u64,
 ) -> u64 {
     let mut h = FNV_OFFSET_BASIS;
@@ -792,12 +889,12 @@ fn solve_chart(
     faces: &[usize],
     internal_seams: &[StableEdgeId],
     pins: &[(usize, [f32; 2])],
-    point_index: &BTreeMap<u64, usize>,
+    point_index: &IdIndex,
     options: &UvFlattenOptions,
     digest: u64,
 ) -> Result<UvChart, UvSeamError> {
     // Local sub-mesh.
-    let mut local: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut local: HashMap<u32, usize> = HashMap::with_capacity(faces.len());
     let mut positions = Vec::new();
     let mut tris = Vec::with_capacity(faces.len());
     for &f in faces {
@@ -812,8 +909,8 @@ fn solve_chart(
     let forced_seams: Vec<[usize; 2]> = internal_seams
         .iter()
         .filter_map(|s| {
-            let a = *local.get(&(point_index[&s.a] as u32))?;
-            let b = *local.get(&(point_index[&s.b] as u32))?;
+            let a = *local.get(&(point_index.get(s.a)? as u32))?;
+            let b = *local.get(&(point_index.get(s.b)? as u32))?;
             Some([a, b])
         })
         .collect();
