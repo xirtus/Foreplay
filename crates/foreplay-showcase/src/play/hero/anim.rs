@@ -1102,7 +1102,7 @@ pub fn blend_time(from: AvatarMode, to: AvatarMode) -> f32 {
 }
 
 /// Stateful animator: phase tracking, cross-fades and timers.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Animator {
     pub walk: Gait,
     phase: f32,
@@ -1124,6 +1124,12 @@ pub struct Animator {
     pub look_at: Option<Vec3>,
     /// Standing idle (stance, breathing, weight shift, glances, fidgets).
     pub idle: super::idle::IdleStyle,
+    /// Learned walking and running (plugin `learned-motion`), once built.
+    pub learned: Option<super::learned::Learned>,
+    /// The imported body plants its own feet: leave them on a flat floor.
+    pub flat_feet: bool,
+    /// The learned motion drove the last frame.
+    pub learned_on: bool,
     started: bool,
 }
 
@@ -1149,6 +1155,9 @@ impl Animator {
             talk: 0.0,
             look_at: None,
             idle: super::idle::IdleStyle::HERO,
+            learned: None,
+            flat_feet: false,
+            learned_on: false,
             started: false,
         }
     }
@@ -1242,6 +1251,19 @@ impl Animator {
             idle: self.idle,
         };
         let mut pose = mode_pose(&c, a.mode);
+        let learned = self.learned.as_mut().and_then(|l| l.pose(sk, a, dt, &pose));
+        if learned.is_some() != self.learned_on {
+            self.learned_on = learned.is_some();
+            if self.blend_t >= 1.0 {
+                (self.from, self.blend_dur, self.blend_t) = (self.last, 0.25, 0.0);
+            }
+        }
+        if let Some(p) = learned {
+            pose = p;
+            if !self.flat_feet {
+                super::learned::onto_ground(sk, &mut pose, |p| c.ground_local(p));
+            }
+        }
         if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
             land_layer(&c, &mut pose);
         }

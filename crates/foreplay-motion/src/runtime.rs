@@ -206,6 +206,9 @@ impl Matcher {
         let fr = &db.frames[self.cur];
         out.contact = fr.contact;
         self.locks.solve(&db.skeleton, db.rig.legs, fr.contact, &mut out.rot, out.root, &mut out.globals, dt);
+        for (c, f) in out.contact.iter_mut().zip(&self.locks.feet) {
+            *c &= !f.wait_lift;
+        }
         out.sim_pos = self.sim.pos;
         out.sim_yaw = self.sim.yaw;
         out.clip.clone_from(&db.names[fr.clip]);
