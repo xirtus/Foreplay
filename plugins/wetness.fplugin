@@ -34,5 +34,5 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "",
-  "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
+  "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
 }

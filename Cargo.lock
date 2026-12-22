@@ -2186,6 +2186,7 @@ dependencies = [
  "foreplay-physics",
  "foreplay-platform",
  "foreplay-polyamour",
+ "foreplay-quarry",
  "foreplay-raindrops",
  "foreplay-render",
  "foreplay-rpg",
