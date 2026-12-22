@@ -571,3 +571,21 @@ pub fn ground(s: &mut Scene, gaps: &[(f64, f64)], from: f64, to: f64) -> Result<
     }
     Ok(())
 }
+
+impl Scene {
+    /// Takes over a finished model. `material` gives each stuff its number in the shader.
+    #[allow(dead_code)]
+    pub fn model(&mut self, model: &foreplay_polyamour::building_model::BuildingModel, material: impl Fn(foreplay_polyamour::building_model::Stuff) -> u32) {
+        let base = self.protos.len() as u32;
+        for s in &model.shapes {
+            self.protos.push(ScatterPrototype {
+                lods: s.lods.iter().map(|l| lod(&l.mesh, l.min_px)).collect(),
+                material: material(s.stuff),
+                two_sided: false,
+            });
+        }
+        for p in &model.pieces {
+            self.instances.push(ScatterInstance { m: p.m, proto: base + p.shape, seed: p.seed, a: p.tint, sat: 0.0 });
+        }
+    }
+}

@@ -4,6 +4,7 @@
 pub mod arbor_geometry;
 pub mod bevel;
 pub mod building_mesh;
+pub mod building_model;
 pub mod building_openings;
 pub mod building_pieces;
 pub mod building_roof;
