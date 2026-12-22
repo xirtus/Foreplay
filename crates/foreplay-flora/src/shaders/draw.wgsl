@@ -421,7 +421,7 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let tm = frame.cam_pos.w;
     // flutter: damped by lean stiffness so TAA/ForeplaySR never smears wind-blown needles
     let stiff_damp = clamp(1.15 - flora_dyn.lean_stiffness * 0.75, 0.20, 1.0);
-    let flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * 0.035 * flex * stiff_damp;
+    let flut = sin(tm * (7.0 + phase * 6.0) + phase * 40.0) * frame.wind.z * tree_gust(vec2<f32>(t.px + l.px, t.pz + l.pz)) * 0.035 * flex * stiff_damp;
     let s2 = normalize(side + n0 * flut);
     var local = vec3<f32>(l.px, l.py, l.pz) + ax * (c.y * size) + s2 * (c.x * size * aspect * 0.5);
     // the tip droops a little (curved blade): the quad's far edge bends down
@@ -431,10 +431,7 @@ fn vs_leaf(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     if (frame.mode.x != 2u) {
         let dist_cam = max(distance(wp, frame.cam_pos.xyz), 0.5);
         let proj_px = (size * t.scale / dist_cam) * frame.lod_pos.w;
-        let guarded = guard_foliage_jitter(flora_dyn, h01, a.height * t.scale * 0.35, flex, phase, proj_px);
-        let legacy = wind_offset(h01, flex, phase, t.hue, a.height * t.scale, tm);
-        let wind_disp = mix(legacy, guarded, select(0.0, 0.85, (flora_dyn.instance_flags & GPU_INSTANCE_LEANS) != 0u));
-        wp += wind_disp * select(1.0, 0.0, t.state == 2u);
+        wp += tree_wind(flora_dyn, wp, h01, a.height * t.scale, flex, phase, t.hue, proj_px) * select(1.0, 0.0, t.state == 2u);
     }
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     o.uv = c;
@@ -622,9 +619,7 @@ fn vs_bark(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         let h01 = b.py / max(a.height, 0.1);
         let dist_cam = max(distance(wp, frame.cam_pos.xyz), 0.5);
         let proj_px = (a.height * t.scale / dist_cam) * frame.lod_pos.w;
-        let guarded = guard_foliage_jitter(flora_dyn, h01, a.height * t.scale * 0.35, flex, phase, proj_px);
-        let legacy = wind_offset(h01, flex, phase, t.hue, a.height * t.scale, frame.cam_pos.w);
-        wp += mix(legacy, guarded, select(0.0, 0.85, (flora_dyn.instance_flags & GPU_INSTANCE_LEANS) != 0u));
+        wp += tree_wind(flora_dyn, wp, h01, a.height * t.scale, flex, phase, t.hue, proj_px);
     }
     o.clip = frame.view_proj * vec4<f32>(wp, 1.0);
     o.uv = unpack2x16float(b.uv);
@@ -1086,7 +1081,11 @@ fn cover_vertex(vi: u32, ii: u32) -> LeafVary {
     var cu = array<vec2<f32>, 6>(vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
     let c = cu[corner];
     let tm = frame.cam_pos.w;
-    let sway = sin(tm * 1.7 + r.x * 30.0 + f32(card)) * frame.wind.z * 0.06;
+    // leans with the gust that passes, and swings about that
+    let push = frame.wind.z * wind_gust(p, frame.gusts.xy, frame.gusts.z, 0.3);
+    let swing = sin(tm * 1.7 + r.x * 30.0 + f32(card));
+    let across = cos(tm * 2.1 + r.y * 30.0 + f32(card)) * 0.02;
+    let sway = push * (vec3<f32>(frame.wind.x, 0.0, frame.wind.y) * (0.07 + 0.035 * swing) + vec3<f32>(-frame.wind.y, 0.0, frame.wind.x) * across);
     var wp: vec3<f32>;
     var dir: vec3<f32>;
     var width: f32;
@@ -1104,7 +1103,7 @@ fn cover_vertex(vi: u32, ii: u32) -> LeafVary {
         let a = select(base, mid, seg == 1u);
         let dseg = select(d0, d1, seg == 1u);
         dir = dseg;
-        wp = a + dseg * (len * 0.5 * c.y) + vec3<f32>(sway * v * v, 0.0, sway * 0.5 * v * v);
+        wp = a + dseg * (len * 0.5 * c.y) + sway * v * v;
         width = len * 0.26;
         shape = 9u;
         let green = mix(vec3<f32>(0.05, 0.11, 0.02), vec3<f32>(0.09, 0.15, 0.03), cr.y);
@@ -1120,7 +1119,7 @@ fn cover_vertex(vi: u32, ii: u32) -> LeafVary {
         dir = normalize(out_d * lean + vec3<f32>(0.0, 1.0, 0.0));
         let base = vec3<f32>(p.x, h - 0.02, p.y) + out_d * 0.03 * cr.z;
         let v = c.y;
-        wp = base + dir * len * v + (out_d * 0.12 * v * v + vec3<f32>(sway, 0.0, sway * 0.5) * v * v) * len;
+        wp = base + dir * len * v + (out_d * 0.12 + sway) * v * v * len;
         width = 0.022;
         shape = 8u;
         let summer = mix(vec3<f32>(0.06, 0.10, 0.02), vec3<f32>(0.11, 0.13, 0.035), cr.x);

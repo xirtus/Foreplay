@@ -24,6 +24,7 @@ struct Frame {
     shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer)
     causal: vec4<f32>,       // moisture, temperature_c, burn_severity, char_severity
     relief: vec4<f32>,       // parallax depth in uv units: ground, bark, rock, litter (0 = flat)
+    gusts: vec4<f32>,        // xy = how far the air has moved (m), z = gustiness 0..1
 };
 
 struct Arch {
@@ -140,17 +141,25 @@ fn fbm2(p: vec2<f32>, oct: i32) -> f32 {
     return s / (1.0 - a * 2.0 + 1e-4) * 0.5 + 0.0;
 }
 
-// Wind sway in world space for a point `h01` up a tree of height `ht`.
-fn wind_offset(h01: f32, flex: f32, phase: f32, tree_phase: f32, ht: f32, t: f32) -> vec3<f32> {
+// The gust at a point, compared with the average wind. A crown does not feel eddies smaller than
+// a few metres. The gusts are those that ground cover and particles read (foreplay-ground).
+fn tree_gust(xz: vec2<f32>) -> f32 {
+    return wind_gust(xz, frame.gusts.xy, frame.gusts.z, 3.0);
+}
+
+// How far the trunk leans with the wind at `h01` up a tree of height `ht`, in world space.
+fn trunk_lean(h01: f32, tree_phase: f32, ht: f32, t: f32, gust: f32) -> vec3<f32> {
+    let dir = vec3<f32>(frame.wind.x, 0.0, frame.wind.y);
+    return dir * (frame.wind.z * gust * 0.0065 * ht) * h01 * h01 * (0.75 + 0.25 * sin(t * 0.9 + tree_phase * 6.28));
+}
+
+// How branches and twigs swing about that lean.
+fn branch_swing(flex: f32, phase: f32, tree_phase: f32, ht: f32, t: f32, gust: f32) -> vec3<f32> {
     let w = frame.wind;
     let dir = vec3<f32>(w.x, 0.0, w.y);
     let perp = vec3<f32>(-w.y, 0.0, w.x);
-    let gust = 0.65 + 0.35 * sin(t * 0.37 + tree_phase * 3.0) * sin(t * 0.13 + tree_phase);
-    let s = w.z * gust;
-    let trunk = dir * (s * 0.010 * ht) * h01 * h01 * (0.75 + 0.25 * sin(t * 0.9 + tree_phase * 6.28));
-    let branch = (dir * 0.6 * sin(t * 1.7 + phase * 6.28 + tree_phase) + perp * 0.4 * sin(t * 2.3 + phase * 9.0)
-        + vec3<f32>(0.0, 0.35, 0.0) * sin(t * 2.0 + phase * 4.0)) * (s * 0.045 * flex * flex * min(ht, 25.0) * 0.08);
-    return trunk + branch;
+    return (dir * 0.6 * sin(t * 1.7 + phase * 6.28 + tree_phase) + perp * 0.4 * sin(t * 2.3 + phase * 9.0)
+        + vec3<f32>(0.0, 0.35, 0.0) * sin(t * 2.0 + phase * 4.0)) * (w.z * gust * 0.029 * flex * flex * min(ht, 25.0) * 0.08);
 }
 
 fn tree_rot(yaw: f32, p: vec3<f32>) -> vec3<f32> {
@@ -500,6 +509,21 @@ fn guard_foliage_jitter(
         return prev_off + delta * (max_step / d_len);
     }
     return curr_off;
+}
+
+// How the wind moves a point of a tree: `h01` up a tree of height `ht`, at `wp` when still.
+fn tree_wind(dyn_s: FloraDynamicState, wp: vec3<f32>, h01: f32, ht: f32, flex: f32, phase: f32, hue: f32, projected_px: f32) -> vec3<f32> {
+    let gust = tree_gust(wp.xz);
+    let t = frame.cam_pos.w;
+    let swing = branch_swing(flex, phase, hue, ht, t, gust);
+    // each tree swings in its own time, as hard as the gust it stands in
+    var own = dyn_s;
+    own.wind_speed_mps *= gust;
+    own.prev_time_sec += hue * 23.0;
+    own.curr_time_sec += hue * 23.0;
+    let guarded = guard_foliage_jitter(own, h01, ht * 0.35, flex, phase, projected_px);
+    let leans = (dyn_s.instance_flags & GPU_INSTANCE_LEANS) != 0u;
+    return trunk_lean(h01, hue, ht, t, gust) + mix(swing, guarded, select(0.0, 0.85, leans));
 }
 
 fn eval_causal_flora_response(
