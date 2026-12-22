@@ -223,6 +223,11 @@ impl SopCache {
         self.entries.contains_key(hash)
     }
 
+    /// Content hash of `geo`, remembered while it lives.
+    pub(crate) fn geo_hash(&mut self, geo: &Arc<GeoDetail>) -> MerkleHash {
+        self.geo_hashes.hash(geo)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -388,7 +393,8 @@ pub enum SopOp {
     RockRecipeSop { recipe: RockRecipe },
     /// 13. Executes VEX-inspired `WrangleVM` expression on `domain`.
     AttrWrangle { domain: AttrDomain, code: String },
-    /// 14. Spatial inverse-distance attribute transfer from input 1 onto input 0.
+    /// 14. Attribute transfer from input 1 onto input 0: inverse distance on points, closest
+    /// surface on the other classes.
     AttrTransfer {
         domain: AttrDomain,
         attrs: Vec<String>,
@@ -401,8 +407,14 @@ pub enum SopOp {
         attr_weight: f32,
         crease_lock_weight: f32,
     },
-    /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
-    AutoUv { scale: f32, padding: f32 },
+    /// 16. UVs in one call: seams, flatten and layout (`uv_chain::auto_uv`). `scale` and
+    /// `padding` only act in `AutoUvMode::PerFaceCells`; the chart mode takes texels instead.
+    AutoUv {
+        scale: f32,
+        padding: f32,
+        #[serde(default)]
+        mode: crate::uv_chain::AutoUvMode,
+    },
     /// Connected-piece classes (`I32` on points or prims, numbered by lowest element index)
     /// plus a `<class_attr>_count` detail; `use_uv_islands` splits prims along UV seams.
     Connectivity {
@@ -443,6 +455,7 @@ pub enum SopOp {
     /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
     /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
     /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    /// With `recipe.levels` or `recipe.clusters` also `fracture_parent_id` and `cluster_id`.
     RbdMaterialFracture {
         recipe: Box<crate::fracture_asset::FractureRecipe>,
     },
@@ -468,6 +481,47 @@ pub enum SopOp {
     /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
     /// positions reproduce an input exactly (see [`crate::sop_blend`]).
     SequenceBlend(crate::sop_blend::SequenceBlendParams),
+    /// Closed mesh to convex hull parts within a concavity limit
+    /// ([`crate::convex_decompose::convex_decompose_geo`]); `hull_id` per primitive.
+    ConvexDecompose(crate::convex_decompose::DecomposeParams),
+    /// Edge bevel with quad corner grids, collision stops and hardened normals ([`crate::bevel`]).
+    Bevel(crate::bevel::BevelParams),
+    /// Face or open-edge extrude with a safe or merging inset, and roofs ([`crate::extrude`]).
+    Extrude(crate::extrude::ExtrudeParams),
+    /// Finds UV seams and writes them as an edge group (`uv_chain::auto_seam`).
+    AutoSeam(crate::uv_chain::AutoSeamNode),
+    /// Flattens the charts between the seams into `uv0`, in metres (`uv_chain::uv_flatten`).
+    UvFlatten(crate::uv_chain::UvFlattenNode),
+    /// Packs the charts of `uv0` onto texture maps (`uv_chain::uv_layout`).
+    UvLayout(crate::uv_chain::UvLayoutNode),
+    /// Corner normals with a cusp angle, weights and hard edges (`sop_normals::corner_normals`).
+    CornerNormals(crate::sop_normals::CornerNormalsParams),
+    /// Combines an attribute into another element class (`sop_attr_ops::promote`).
+    AttrPromote(crate::sop_attr_ops::PromoteParams),
+    /// Transfers attributes and groups of every class from the closest surface of input 1
+    /// (`sop_attr_ops::surface_transfer`).
+    SurfaceTransfer(crate::sop_attr_ops::SurfaceTransferParams),
+    /// Converts, borders, grows or shrinks a group (`sop_attr_ops::convert_group`).
+    GroupConvert(crate::sop_attr_ops::GroupConvertParams),
+    /// Welds close points (`sop_cleanup::fuse`).
+    Fuse(crate::sop_cleanup::FuseParams),
+    /// Removes defects and orients faces (`sop_cleanup::clean`).
+    Clean(crate::sop_cleanup::CleanParams),
+    /// Area, volume, centroid and border length (`sop_cleanup::measure`).
+    Measure(crate::sop_cleanup::MeasureParams),
+    /// Fits and aligns to a box or to input 1 (`sop_match_size::fit_align`).
+    FitAlign(crate::sop_match_size::FitAlignParams),
+    /// Undoes a fit (`sop_match_size::restore_fit`).
+    RestoreFit(crate::sop_match_size::RestoreFitParams),
+    /// Copies variants of input 0 to the points of input 1 with full instance attributes
+    /// (`sop_instance_copy::instance_copy`).
+    InstanceCopy(crate::sop_instance_copy::InstanceCopyParams),
+    /// Size-aware scatter with relaxation and orientation; input 1 supplies obstacles
+    /// (`scatter::scatter_align`).
+    ScatterAlign(crate::scatter::ScatterAlignParams),
+    /// Runs a sub-graph per piece, per element or a number of times, with feedback, per-piece
+    /// caching and stable merge order (see [`crate::sop_foreach`]).
+    ForEach(Box<crate::sop_foreach::ForEachParams>),
 }
 
 /// Node record inside [`SopDag`].
@@ -504,6 +558,9 @@ pub struct CookReport {
     /// `emits_topo_delta` contribute; every other node implies the identity delta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topo_deltas: Vec<(SopNodeId, crate::topo_delta::TopoDelta)>,
+    /// What each `ForEach` node that cooked in this call did, per iteration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<(SopNodeId, crate::sop_foreach::LoopReport)>,
 }
 
 /// Generation-indexed acyclic procedural geometry graph.
@@ -886,13 +943,16 @@ impl SopDag {
             hash = hash.combine(&geo_hashes.hash(locked));
         } else {
             if !node.flags.bypass {
-                match node.op {
+                match &node.op {
                     SopOp::InputPort { port_index } => {
-                        if let Some(source) = external_inputs.get(port_index) {
+                        if let Some(source) = external_inputs.get(*port_index) {
                             hash = hash.combine(&geo_hashes.hash(source));
                         }
                     }
                     SopOp::AttrWrangle { .. } => hash = hash.combine(&wrangle_context),
+                    SopOp::ForEach(p) if p.uses_wrangle() => {
+                        hash = hash.combine(&wrangle_context);
+                    }
                     _ => {}
                 }
             }
@@ -1066,14 +1126,22 @@ impl SopDag {
         }
 
         let mut topo_delta = None;
-        let mut result = eval_sop_op(
-            node_id,
-            &node.op,
-            &inputs,
-            external_inputs,
-            ctx,
-            &mut topo_delta,
-        )?;
+        let mut result = if let SopOp::ForEach(p) = &node.op {
+            // Loops keep their iterations in the same cache as the nodes.
+            let (geo, done) =
+                crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, cache)?;
+            report.loops.push((node_id, done));
+            geo
+        } else {
+            eval_sop_op(
+                node_id,
+                &node.op,
+                &inputs,
+                external_inputs,
+                ctx,
+                &mut topo_delta,
+            )?
+        };
         // Whole-geometry data follows input 0 through operators that rebuild the elements.
         if let Some(first) = inputs.first() {
             carry_detail(&mut result, first);
@@ -1478,7 +1546,18 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            eval_attr_transfer(&mut dst, src, *domain, attrs, *radius, *max_samples);
+            crate::sop_attr_ops::attr_transfer(
+                &mut dst,
+                src,
+                *domain,
+                attrs,
+                *radius,
+                *max_samples,
+            )
+            .map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: format!("AttrTransfer: {e}"),
+            })?;
             Ok(dst)
         }
         SopOp::PolyReduceAttr {
@@ -1497,7 +1576,8 @@ fn eval_sop_op(
                 *crease_lock_weight,
             ))
         }
-        SopOp::AutoUv { scale, padding } => {
+        SopOp::AutoSeam(_) | SopOp::UvFlatten(_) | SopOp::UvLayout(_) => {
+            use crate::uv_chain as uv;
             let mut geo = inputs
                 .first()
                 .ok_or(SopError::MissingInput {
@@ -1506,7 +1586,42 @@ fn eval_sop_op(
                 })?
                 .as_ref()
                 .clone();
-            eval_auto_uv(&mut geo, *scale, *padding);
+            match op {
+                SopOp::AutoSeam(p) => uv::auto_seam(&mut geo, p),
+                SopOp::UvFlatten(p) => uv::uv_flatten(&mut geo, p),
+                SopOp::UvLayout(p) => uv::uv_layout(&mut geo, p),
+                _ => unreachable!(),
+            }
+            .map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: e.to_string(),
+            })?;
+            Ok(geo)
+        }
+        SopOp::AutoUv {
+            scale,
+            padding,
+            mode,
+        } => {
+            let mut geo = inputs
+                .first()
+                .ok_or(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                })?
+                .as_ref()
+                .clone();
+            match mode {
+                crate::uv_chain::AutoUvMode::Charts(p) => {
+                    crate::uv_chain::auto_uv(&mut geo, p).map_err(|e| SopError::Modeling {
+                        node: node_id,
+                        msg: e.to_string(),
+                    })?;
+                }
+                crate::uv_chain::AutoUvMode::PerFaceCells => {
+                    eval_auto_uv(&mut geo, *scale, *padding);
+                }
+            }
             Ok(geo)
         }
         SopOp::Connectivity {
@@ -1596,7 +1711,15 @@ fn eval_sop_op(
                 node: node_id,
                 port: 0,
             })?;
-            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
+            if recipe.levels.is_empty() && recipe.clusters.is_none() {
+                return Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked());
+            }
+            crate::fracture_levels::FractureTree::build(src, recipe)
+                .map(|tree| tree.baked())
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("RbdMaterialFracture: {e}"),
+                })
         }
         SopOp::Resample(_)
         | SopOp::Sweep(_)
@@ -1657,6 +1780,66 @@ fn eval_sop_op(
                 node: node_id,
                 msg: format!("SequenceBlend: {msg}"),
             })
+        }
+        SopOp::ConvexDecompose(params) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            crate::convex_decompose::convex_decompose_geo(src, params)
+                .map(|(geo, _)| geo)
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("ConvexDecompose: {e}"),
+                })
+        }
+        SopOp::Bevel(_) | SopOp::Extrude(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let err = |msg| SopError::Modeling { node: node_id, msg };
+            let (geo, delta) = match op {
+                SopOp::Bevel(p) => crate::bevel::bevel(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Bevel: {e}")))?,
+                SopOp::Extrude(p) => crate::extrude::extrude(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Extrude: {e}")))?,
+                _ => unreachable!(),
+            };
+            *topo_delta = Some(delta);
+            Ok(geo)
+        }
+        SopOp::CornerNormals(_)
+        | SopOp::AttrPromote(_)
+        | SopOp::SurfaceTransfer(_)
+        | SopOp::GroupConvert(_)
+        | SopOp::Fuse(_)
+        | SopOp::Clean(_)
+        | SopOp::Measure(_)
+        | SopOp::FitAlign(_)
+        | SopOp::RestoreFit(_)
+        | SopOp::InstanceCopy(_)
+        | SopOp::ScatterAlign(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let second = inputs.get(1).map(|g| g.as_ref());
+            let (geo, delta) = crate::sop_layout_ops::cook(op, src, second).map_err(|e| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("{}: {e}", op.kind_name()),
+                }
+            })?;
+            *topo_delta = delta;
+            Ok(geo)
+        }
+        SopOp::ForEach(p) => {
+            let mut cache = SopCache::new();
+            crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, &mut cache)
+                .map(|done| done.0)
         }
     }
 }
@@ -2327,106 +2510,6 @@ fn eval_rock_forge_sop(
     Ok(assemble_rock_geometry(&pieces))
 }
 
-fn eval_attr_transfer(
-    dst: &mut GeoDetail,
-    src: &GeoDetail,
-    domain: AttrDomain,
-    attrs: &[String],
-    radius: f32,
-    max_samples: usize,
-) {
-    if domain != AttrDomain::Point || dst.point_count == 0 || src.point_count == 0 {
-        return;
-    }
-    let transfer_list: Vec<String> = if attrs.is_empty() {
-        src.point_attrs
-            .keys()
-            .filter(|k| k.as_str() != "P")
-            .cloned()
-            .collect()
-    } else {
-        attrs.to_vec()
-    };
-
-    let mut columns: BTreeMap<&String, AttrColumn> = BTreeMap::new();
-    for name in &transfer_list {
-        if let Some(col) = src.point_attrs.get(name) {
-            let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
-            dst.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
-            // Text ids only mean something in their own interner.
-            columns.insert(name, import_column(col, &src.interner, &mut dst.interner));
-        }
-    }
-
-    let r2 = radius.max(1e-4) * radius.max(1e-4);
-    let k_max = max_samples.max(1);
-
-    for dp in 0..dst.point_count {
-        let p = dst.point_position(dp);
-        let mut samples: Vec<(f32, usize)> = Vec::new();
-        for sp in 0..src.point_count {
-            let d2 = p.distance_squared(src.point_position(sp));
-            if d2 <= r2 {
-                samples.push((d2, sp));
-            }
-        }
-        if samples.is_empty() {
-            // Fallback to single closest point
-            let mut best = 0usize;
-            let mut best_d2 = f32::INFINITY;
-            for sp in 0..src.point_count {
-                let d2 = p.distance_squared(src.point_position(sp));
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best = sp;
-                }
-            }
-            samples.push((best_d2, best));
-        }
-        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
-        samples.truncate(k_max);
-
-        let mut weights = Vec::with_capacity(samples.len());
-        let mut w_sum = 0.0f32;
-        for &(d2, _) in &samples {
-            let w = 1.0 / (d2.sqrt() + 1e-4);
-            w_sum += w;
-            weights.push(w);
-        }
-        for w in &mut weights {
-            *w /= w_sum.max(1e-6);
-        }
-
-        for name in &transfer_list {
-            let Some(src_col) = columns.get(name) else {
-                continue;
-            };
-            let Some(dst_col) = dst.point_attrs.get_mut(name) else {
-                continue;
-            };
-            match (src_col, dst_col) {
-                (AttrColumn::F32(sc), AttrColumn::F32(dc)) => {
-                    let mut val = 0.0f32;
-                    for (i, &(_, sp)) in samples.iter().enumerate() {
-                        val += sc.get_or_default(sp) * weights[i];
-                    }
-                    dc.set(dp, val);
-                }
-                (AttrColumn::Vec3(sc), AttrColumn::Vec3(dc)) => {
-                    let mut val = Vec3::ZERO;
-                    for (i, &(_, sp)) in samples.iter().enumerate() {
-                        val += Vec3::from_array(sc.get_or_default(sp)) * weights[i];
-                    }
-                    dc.set(dp, val.to_array());
-                }
-                (s_col, d_col) => {
-                    d_col.copy_from(dp, s_col, samples[0].1);
-                }
-            }
-        }
-    }
-}
-
 /// Hoppe attribute-aware quadric edge-collapse simplification preserving creases and borders.
 fn eval_poly_reduce_attr(
     src: &GeoDetail,
@@ -2647,7 +2730,7 @@ fn eval_poly_reduce_attr(
     }
     // Point values are resampled at the moved positions, the rest is copied. Face normals are
     // new because the faces moved.
-    eval_attr_transfer(&mut out, src, AttrDomain::Point, &[], 1.0, 3);
+    crate::sop_attr_ops::transfer_points(&mut out, src, &[], 1.0, 3);
     for (domain, from) in [
         (AttrDomain::Vertex, &vert_src),
         (AttrDomain::Primitive, &prim_src),
@@ -2699,6 +2782,7 @@ fn eval_poly_reduce_attr(
     out
 }
 
+/// `AutoUvMode::PerFaceCells`: every polygon in its own cell.
 fn eval_auto_uv(geo: &mut GeoDetail, scale: f32, padding: f32) {
     let prim_count = geo.prim_count;
     if prim_count == 0 {
@@ -3389,6 +3473,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.05,
+                mode: Default::default(),
             },
         );
         dag.connect(n_rock, 0, n_frac, 0).unwrap();

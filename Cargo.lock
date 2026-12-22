@@ -2106,6 +2106,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-ir",
  "foreplay-persona",
+ "foreplay-polyamour",
  "rapier2d",
  "rapier3d",
  "serde",
@@ -2312,6 +2313,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-motion",
  "foreplay-people",
+ "foreplay-persona",
  "foreplay-physics",
  "foreplay-render",
  "foreplay-rpg",
@@ -2358,6 +2360,22 @@ dependencies = [
  "naga",
  "pollster",
  "rayon",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "foreplay-soil"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "foreplay-lattice",
+ "foreplay-tessera-scatter",
+ "foreplay-wetness",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
  "wgpu",
  "winit",
 ]

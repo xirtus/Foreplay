@@ -4439,6 +4439,7 @@ impl ProcessTraceLibrary {
                                     op: SopOp::AutoUv {
                                         scale: 1.0,
                                         padding: 0.04,
+                                        mode: Default::default(),
                                     },
                                 },
                                 SopPatchAction::Connect {

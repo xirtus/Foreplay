@@ -23,6 +23,7 @@ foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-assets = { path = "../foreplay-assets" }
 gltf = { workspace = true }

@@ -323,6 +323,8 @@ pub struct GroundStats {
     pub ankle_anim: [Vec3; 2],
     pub pelvis: f32,
     pub steps: u32,
+    /// Ball of the foot in the world after the solve.
+    pub ball: [Vec3; 2],
 }
 
 /// What [`Grounding::apply`] needs about the frame.
@@ -340,6 +342,18 @@ pub struct GroundIn<'a> {
     pub idle: bool,
     /// Extra pelvis drop (landing), m.
     pub dip: f32,
+    /// Where the learned motion has the feet; it plants them itself.
+    pub feet: Option<[FootPrint; 2]>,
+}
+
+/// A foot the motion has placed, on a flat floor.
+#[derive(Clone, Copy, Debug)]
+pub struct FootPrint {
+    /// Ball of the foot over the ground, world xz.
+    pub ball: Vec2,
+    /// Lowest point of the sole over the ground, m.
+    pub lift: f32,
+    pub stands: bool,
 }
 
 /// Foot planting (see the module docs).
@@ -350,6 +364,10 @@ pub struct Grounding {
     pelvis: f32,
     pelvis_v: f32,
     ik_w: f32,
+    /// How much the feet follow [`GroundIn::feet`].
+    placed: f32,
+    /// How much lower the hips ride for legs shorter than the motion's, m.
+    stretch: f32,
     pub enabled: bool,
     pub stats: GroundStats,
     trs: Vec<Trs>,
@@ -358,7 +376,7 @@ pub struct Grounding {
 
 impl Grounding {
     pub fn new(asset: &CharacterAsset) -> Self {
-        Self { feet: measure_feet(asset), lock: Default::default(), pelvis: 0.0, pelvis_v: 0.0, ik_w: 0.0, enabled: true, stats: GroundStats::default(), trs: Vec::new(), g: Vec::new() }
+        Self { feet: measure_feet(asset), lock: Default::default(), pelvis: 0.0, pelvis_v: 0.0, ik_w: 0.0, placed: 0.0, stretch: 0.0, enabled: true, stats: GroundStats::default(), trs: Vec::new(), g: Vec::new() }
     }
 
     fn ground(world: &dyn WorldQuery, x: f32, z: f32, ref_y: f32) -> f32 {
@@ -375,6 +393,7 @@ impl Grounding {
             self.lock = Default::default();
             self.pelvis = 0.0;
             self.pelvis_v = 0.0;
+            self.placed = 0.0;
             return;
         }
         let legs = [[Bone::LUpLeg, Bone::LLeg, Bone::LFoot], [Bone::RUpLeg, Bone::RLeg, Bone::RFoot]].map(|b| b.map(|b| sk.bone(b)));
@@ -409,10 +428,13 @@ impl Grounding {
             let fwd = rot * (sk.rest_rot[fc.foot].inverse() * Vec3::Z);
             Foot { ankle, rot, v: pts.map(|p| p - ankle), yaw: fwd.x.atan2(fwd.z), low: pts.iter().map(|p| p.y).fold(f32::MAX, f32::min) - ref_y }
         });
+        // Fresh on the ground: start on the prints. Coming from a clip: ease over.
+        let to = inp.feet.is_some() as u8 as f32;
+        self.placed = if self.ik_w < 0.3 { to } else { self.placed + (to - self.placed) * ease(dt, 0.06) };
         // ---- planted weights
         let lo = f[0].low.min(f[1].low);
         for i in 0..2 {
-            let raw = if inp.idle { 1.0 } else { (1.0 - smoothstep(0.025, 0.07, f[i].low - lo)) * (1.0 - smoothstep(0.07, 0.18, f[i].low)) };
+            let raw = if let Some(p) = inp.feet { p[i].stands as u8 as f32 } else if inp.idle { 1.0 } else { (1.0 - smoothstep(0.025, 0.07, f[i].low - lo)) * (1.0 - smoothstep(0.07, 0.18, f[i].low)) };
             let l = &mut self.lock[i];
             l.w += (raw - l.w) * ease(dt, 0.03);
             let hk = |p: Vec3| p.y - Self::ground(world, p.x, p.z, ref_y);
@@ -437,8 +459,18 @@ impl Grounding {
         let mut lifts = [0.0f32; 2];
         let mut yaw_fix = [0.0f32; 2];
         for i in 0..2 {
-            let a = Vec2::new(f[i].ankle.x, f[i].ankle.z);
+            let mut a = Vec2::new(f[i].ankle.x, f[i].ankle.z);
             let l = &mut self.lock[i];
+            if let Some(p) = inp.feet {
+                a = a.lerp(p[i].ball - Vec2::new(f[i].v[1].x, f[i].v[1].z), self.placed);
+                (l.locked, l.step) = (false, None);
+                targets[i] = a;
+                // Should a clip take over: lock where the foot is.
+                l.anchor = a;
+                l.yaw = f[i].yaw;
+                l.release_dir = Vec2::ZERO;
+                continue;
+            }
             if step_now == Some(i) {
                 l.step = Some((l.anchor, 0.0, wrap_pi(l.yaw - f[i].yaw)));
                 l.locked = false;
@@ -503,10 +535,34 @@ impl Grounding {
             let contact = v.iter().map(|v| Self::ground(world, t.x + v.x, t.y + v.z, ref_y) - v.y).fold(f32::MIN, f32::max);
             let swing = f[i].ankle.y + (Self::ground(world, t.x, t.y, ref_y) - ref_y);
             want_y[i] = (swing + (contact - swing) * w).max(contact) + lifts[i];
+            if let Some(p) = inp.feet {
+                want_y[i] += (contact + p[i].lift - want_y[i]) * self.placed;
+            }
         }
         // ---- pelvis: down to the lower foot, up when both feet must rise
         let dy = [want_y[0] - f[0].ankle.y, want_y[1] - f[1].ankle.y];
-        let target_p = (dy[0].min(dy[1]) - inp.dip).clamp(-0.45, 0.45);
+        let mut target_p = dy[0].min(dy[1]);
+        if inp.feet.is_some() {
+            // The motion carries the hips; only the ground moves them, and a
+            // standing foot out of reach that coming up on its ball (for one
+            // left behind) does not bring near enough.
+            let mut p = [0, 1].map(|i| Self::ground(world, targets[i].x, targets[i].y, ref_y) - ref_y).into_iter().fold(f32::MAX, f32::min);
+            let mut stretch = 0.0f32;
+            for i in 0..2 {
+                let [th, sh, _] = chains[i];
+                let (hip, knee) = ((w2s * g[th]).w_axis.truncate(), (w2s * g[sh]).w_axis.truncate());
+                let reach = 0.99 * (hip.distance(knee) + knee.distance(f[i].ankle));
+                let flat = Vec2::new(hip.x, hip.z).distance(targets[i]);
+                if inp.feet.is_some_and(|f| f[i].stands) && flat < reach {
+                    stretch = stretch.min(want_y[i] + (reach * reach - flat * flat).sqrt() - hip.y - p);
+                }
+            }
+            // Stay as low as the last steps needed, not down and up with each.
+            self.stretch = stretch.min(self.stretch * (1.0 - ease(dt, 1.0)));
+            p += self.stretch;
+            target_p += (p - target_p) * self.placed;
+        }
+        let target_p = (target_p - inp.dip).clamp(-0.45, 0.45);
         (self.pelvis, self.pelvis_v) = spring(self.pelvis, self.pelvis_v, target_p, 18.0, dt);
         let p = self.pelvis * self.ik_w;
         self.stats.pelvis = p;
@@ -544,7 +600,8 @@ impl Grounding {
             });
             self.stats.sole_err[i] = low.fold(f32::MAX, f32::min);
             self.stats.ankle[i] = na;
-            self.stats.planted[i] = self.lock[i].w;
+            self.stats.planted[i] = inp.feet.map_or(self.lock[i].w, |p| p[i].stands as u8 as f32);
+            self.stats.ball[i] = na + dd * f[i].v[1];
             self.stats.locked[i] = self.lock[i].locked;
         }
         for (j, q) in new_rot {

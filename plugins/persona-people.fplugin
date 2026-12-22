@@ -2,11 +2,13 @@
   "id": "persona-people",
   "name": "Persona people (realistic crowds and heroes)",
   "category": "character",
-  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
   "status": "experimental",
   "crate": "foreplay-people",
   "paths": [
     "crates/foreplay-people",
+    "crates/foreplay-showcase/src/play/people.rs",
+    "crates/foreplay-showcase/src/play/hero/person.rs",
     "crates/foreplay-showcase/src/play/crowd.rs"
   ],
   "entry": [
