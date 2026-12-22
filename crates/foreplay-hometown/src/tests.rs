@@ -64,7 +64,7 @@ fn every_room_that_should_have_things_has_them() {
 }
 
 #[test]
-fn frames_have_everything_and_nothing_floats() {
+fn frames_have_everything_and_nothing_is_loose() {
     use crate::frame::{Detail, build};
     use crate::parts::{GROUND, PartKind as P};
     for u in Usage::ALL {
@@ -97,6 +97,7 @@ fn frames_have_everything_and_nothing_floats() {
                 *loose.entry(name(&b, &f.parts[i as usize])).or_insert(0) += 1;
             }
         }
+        assert!(loose.is_empty(), "{u:?} has loose parts: {loose:?}");
         let mut n = std::collections::BTreeMap::new();
         for p in &f.parts {
             *n.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
@@ -162,7 +163,8 @@ mod falls {
             }
         }
         assert!(w.tally.standing_parts < all * 9 / 10, "nothing fell");
-        let lost: Vec<_> = w.parts.iter().filter(|p| !(p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0)).map(|p| (p.kind, p.center, p.half)).collect();
+        // what crumbled is no longer there; everything else must still be on the ground
+        let lost: Vec<_> = w.parts.iter().zip(&w.gone).filter(|(_, gone)| !**gone).map(|(p, _)| p).filter(|p| !(p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0)).map(|p| (p.kind, p.center, p.half)).collect();
         assert!(lost.is_empty(), "{} lost: {:?}", lost.len(), &lost[..lost.len().min(6)]);
     }
 }

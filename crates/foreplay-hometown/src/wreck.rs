@@ -757,6 +757,12 @@ impl Wreck {
         self.world.step();
         for id in 1..self.bodies.len() {
             let Some(b) = &self.bodies[id] else { continue };
+            if b.parts.iter().all(|&i| self.gone[i as usize]) {
+                // nothing left of it but dust
+                self.world.remove_body(b.handle);
+                self.bodies[id] = None;
+                continue;
+            }
             self.tally.loose_bodies += 1;
             let rb = &self.world.bodies[b.handle];
             if b.settled || rb.is_sleeping() {
