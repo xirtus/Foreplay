@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The house cast: ready people with fixed faces, hair and colours.
+//! The house cast: ready people with fixed faces, hair and colours, in named
+//! sets ([`CAST_SETS`]). The first set is "cavepeople".
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
 //! head, so a game can ask for "Rosa" by name and always get the same face:
@@ -130,8 +131,8 @@ const FIRST: FaceLook = FaceLook {
     ],
 };
 
-/// Everyone in the cast.
-pub const CAST: [CastMember; 13] = [
+/// The "cavepeople" set: neon hair, soft light-hearted faces.
+pub const CAVEPEOPLE: [CastMember; 13] = [
     CastMember {
         name: "Rosa",
         man: false,
@@ -333,10 +334,18 @@ pub const CAST: [CastMember; 13] = [
     },
 ];
 
+/// The named sets of ready people.
+pub const CAST_SETS: [(&str, &[CastMember]); 1] = [("cavepeople", &CAVEPEOPLE)];
+
+/// Everyone in every set.
+pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
+    CAST_SETS.iter().flat_map(|(_, set)| set.iter())
+}
+
 /// Finds a cast member by name, ignoring case.
 #[must_use]
 pub fn cast_member(name: &str) -> Option<&'static CastMember> {
-    CAST.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+    all_cast().find(|c| c.name.eq_ignore_ascii_case(name))
 }
 
 impl CastMember {
@@ -403,7 +412,7 @@ mod tests {
 
     #[test]
     fn every_cast_member_builds_with_known_sliders() {
-        for c in &CAST {
+        for c in all_cast() {
             for (name, _) in c.look.sliders.iter().chain(c.own) {
                 assert!(crate::SCULPT_CONTROLS.contains(name), "{}: {name}", c.name);
             }

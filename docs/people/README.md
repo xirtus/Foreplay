@@ -59,14 +59,15 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 
 ## Named people and face looks
 
-Ask for someone from the house cast by name, and get the same face every time:
+Ask for someone from the house cast by name, and get the same face every time. People come in named sets
+(`CAST_SETS`):
 
 ```rust
-use foreplay_persona::face_cast::{cast_member, cast_person, CAST};
+use foreplay_persona::face_cast::{cast_member, cast_person, CAVEPEOPLE};
 let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 ```
 
-Cast: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
+The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
 Ember (men). `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
 person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
 variation. That table is the only place that sets the style of generated faces, so a look can be
