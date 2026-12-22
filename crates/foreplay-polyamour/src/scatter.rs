@@ -17,7 +17,7 @@
 
 use crate::geo_carry::carry_detail;
 use crate::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, AttrValue, GeoDetail, GroupDomain, PagedColumn,
+    AttrColumn, AttrDomain, AttrInterpRule, GeoDetail, GroupDomain, PagedColumn,
 };
 use crate::sop_kit::{
     OpError, Surface, bad_param, finite, hash2, mask, number, numbers, point_refs, positions, unit,
@@ -236,39 +236,96 @@ impl Grid {
 /// Points sorted by cell, so that three neighbouring cells of a column are one run and whole
 /// neighbourhoods are found by moving along the array. For queries from the points themselves.
 struct CellRuns {
-    /// `x, y, z` of the cell and the point number, packed in this order.
-    items: Vec<u128>,
+    /// Points in the order of their cells, by number within a cell.
+    ids: Vec<u32>,
     /// First item of every occupied cell, and the end.
     cells: Vec<u32>,
+    keys: CellKeys,
+}
+
+/// `x, y, z` of every occupied cell in one number, most significant first. Each part leaves
+/// room for a neighbour on both sides.
+enum CellKeys {
+    /// Widths of `y` and `z` in bits.
+    Short(Vec<u64>, [u32; 2]),
+    /// For clouds that are very large next to their cells.
+    Long(Vec<u128>),
 }
 
 impl CellRuns {
     fn new(pos: &[Vec3], cell: f64) -> Self {
-        let mut items: Vec<u128> = pos
+        let at: Vec<[i32; 3]> = pos
+            .par_iter()
+            .with_min_len(4096)
+            .map(|p| cell_of(*p, cell))
+            .collect();
+        let none = ([i32::MAX; 3], [i32::MIN; 3]);
+        let join = |a: ([i32; 3], [i32; 3]), b: ([i32; 3], [i32; 3])| {
+            (
+                std::array::from_fn(|k| a.0[k].min(b.0[k])),
+                std::array::from_fn(|k| a.1[k].max(b.1[k])),
+            )
+        };
+        let (lo, hi) = at
+            .par_chunks(8192)
+            .map(|c| c.iter().fold(none, |b, c| join(b, (*c, *c))))
+            .reduce(|| none, join);
+        let width = |k: usize| {
+            let span = i64::from(hi[k]) - i64::from(lo[k]) + 3;
+            64 - span.max(1).leading_zeros()
+        };
+        let (y, z) = (width(1), width(2));
+        let low = 32 - (pos.len() as u32).leading_zeros();
+        let part = |c: &[i32; 3], k: usize| (i64::from(c[k]) - i64::from(lo[k]) + 1) as u64;
+        if width(0) + y + z + low <= 64 {
+            let mut items: Vec<u64> = at
+                .par_iter()
+                .with_min_len(4096)
+                .enumerate()
+                .map(|(i, c)| {
+                    let key = part(c, 0) << (y + z) | part(c, 1) << z | part(c, 2);
+                    key << low | i as u64
+                })
+                .collect();
+            items.par_sort_unstable();
+            let (cells, keys) = Self::occupied(items.iter().map(|i| i >> low));
+            let mask = (1u64 << low) - 1;
+            return Self {
+                ids: items.iter().map(|i| (i & mask) as u32).collect(),
+                cells,
+                keys: CellKeys::Short(keys, [y, z]),
+            };
+        }
+        let mut items: Vec<(u128, u32)> = at
             .par_iter()
             .with_min_len(4096)
             .enumerate()
-            .map(|(i, p)| Self::pack(cell_of(*p, cell).map(i64::from), i as u32))
+            .map(|(i, c)| {
+                let [x, y, z] = [0, 1, 2].map(|k| u128::from(part(c, k)));
+                (x << 80 | y << 40 | z, i as u32)
+            })
             .collect();
         items.par_sort_unstable();
-        let mut cells = Vec::with_capacity(items.len() + 1);
-        for (k, i) in items.iter().enumerate() {
-            if k == 0 || items[k - 1] >> 32 != i >> 32 {
+        let (cells, keys) = Self::occupied(items.iter().map(|i| i.0));
+        Self {
+            ids: items.iter().map(|i| i.1).collect(),
+            cells,
+            keys: CellKeys::Long(keys),
+        }
+    }
+
+    /// Starts and keys of the runs of equal keys.
+    fn occupied<K: Copy + PartialEq>(keys: impl ExactSizeIterator<Item = K>) -> (Vec<u32>, Vec<K>) {
+        let n = keys.len();
+        let (mut cells, mut own) = (Vec::with_capacity(n + 1), Vec::<K>::with_capacity(n));
+        for (k, key) in keys.enumerate() {
+            if own.last() != Some(&key) {
                 cells.push(k as u32);
+                own.push(key);
             }
         }
-        cells.push(items.len() as u32);
-        Self { items, cells }
-    }
-
-    fn pack(c: [i64; 3], low: u32) -> u128 {
-        // Biased, and clamped: cells past the end of the number range hold no points.
-        let [x, y, z] = c.map(|v| (v + (1 << 31)).clamp(0, u32::MAX.into()) as u128);
-        x << 96 | y << 64 | z << 32 | u128::from(low)
-    }
-
-    fn unpack(item: u128) -> [i64; 3] {
-        [96, 64, 32].map(|s| i64::from((item >> s) as u32) - (1 << 31))
+        cells.push(n as u32);
+        (cells, own)
     }
 
     /// Calls `f(own, near)` for every occupied cell: `own` are its items and `near` nine runs
@@ -278,7 +335,41 @@ impl CellRuns {
         &self,
         f: impl Fn(std::ops::Range<usize>, &[std::ops::Range<usize>; 9], &mut Vec<T>) + Sync,
     ) -> Vec<T> {
-        let cells = self.cells.len() - 1;
+        let side = |k: usize| (k as i64 / 3 - 1, k as i64 % 3 - 1);
+        match &self.keys {
+            CellKeys::Short(keys, [y, z]) => self.walk(
+                keys,
+                |key, k| {
+                    let (dx, dy) = side(k);
+                    let step = (dx << (y + z)) + (dy << z);
+                    key.wrapping_add_signed(step - 1)
+                },
+                |from| from + 2,
+                f,
+            ),
+            CellKeys::Long(keys) => self.walk(
+                keys,
+                |key, k| {
+                    let (dx, dy) = side(k);
+                    let step = (i128::from(dx) << 80) + (i128::from(dy) << 40);
+                    key.wrapping_add_signed(step - 1)
+                },
+                |from| from + 2,
+                f,
+            ),
+        }
+    }
+
+    /// [`Self::map`] over keys of one width. `first(key, k)` is the first cell of run `k` round
+    /// a cell and `last` the last cell of a run.
+    fn walk<K: Copy + Ord + Sync, T: Send>(
+        &self,
+        keys: &[K],
+        first: impl Fn(K, usize) -> K + Sync,
+        last: impl Fn(K) -> K + Sync,
+        f: impl Fn(std::ops::Range<usize>, &[std::ops::Range<usize>; 9], &mut Vec<T>) + Sync,
+    ) -> Vec<T> {
+        let cells = keys.len();
         let step = 1024;
         let parts: Vec<Vec<T>> = (0..cells.div_ceil(step))
             .into_par_iter()
@@ -290,35 +381,30 @@ impl CellRuns {
                 let mut ends = [None::<[usize; 2]>; 9];
                 for c in own {
                     let items = self.cells[c] as usize..self.cells[c + 1] as usize;
-                    let [x, y, z] = Self::unpack(self.items[items.start]);
                     let near = std::array::from_fn(|k| {
-                        let (dx, dy) = (k as i64 / 3 - 1, k as i64 % 3 - 1);
-                        let (x, y) = (x + dx, y + dy);
-                        let range = 0..=i64::from(u32::MAX);
-                        if !range.contains(&(x + (1 << 31))) || !range.contains(&(y + (1 << 31))) {
-                            return 0..0;
-                        }
-                        let (from, to) = (
-                            Self::pack([x, y, z - 1], 0),
-                            Self::pack([x, y, z + 1], u32::MAX),
-                        );
-                        let [a, b] = ends[k]
-                            .get_or_insert_with(|| [self.items.partition_point(|i| *i < from); 2]);
-                        while *a < self.items.len() && self.items[*a] < from {
+                        let from = first(keys[c], k);
+                        let to = last(from);
+                        let [a, b] =
+                            ends[k].get_or_insert_with(|| [keys.partition_point(|i| *i < from); 2]);
+                        while *a < cells && keys[*a] < from {
                             *a += 1;
                         }
                         *b = (*b).max(*a);
-                        while *b < self.items.len() && self.items[*b] <= to {
+                        while *b < cells && keys[*b] <= to {
                             *b += 1;
                         }
-                        *a..*b
+                        self.cells[*a] as usize..self.cells[*b] as usize
                     });
                     f(items, &near, &mut out);
                 }
                 out
             })
             .collect();
-        parts.into_iter().flatten().collect()
+        let mut all = Vec::with_capacity(self.ids.len());
+        for part in parts {
+            all.extend(part);
+        }
+        all
     }
 }
 
@@ -614,68 +700,71 @@ fn progressive(
     out
 }
 
-/// Set of occupied cells, emptied in one step.
-struct CellSet {
-    slots: Vec<([i32; 3], u32)>,
-    turn: u32,
-}
-
-impl CellSet {
-    fn new(capacity: usize) -> Self {
-        Self {
-            slots: vec![([0; 3], 0); (capacity.max(8) * 2).next_power_of_two()],
-            turn: 0,
-        }
-    }
-
-    /// False when the cell was there already.
-    fn insert(&mut self, c: [i32; 3]) -> bool {
-        let mask = self.slots.len() - 1;
-        let mut k = bucket(c, mask as u64);
-        while self.slots[k].1 == self.turn {
-            if self.slots[k].0 == c {
-                return false;
-            }
-            k = (k + 1) & mask;
-        }
-        self.slots[k] = (c, self.turn);
-        true
-    }
-}
-
 /// Order in which any prefix covers the surface: per level, one point for every cell that has
 /// none yet, with cells halving from level to level.
 fn spread_order(pos: &[Vec3], area: f64, seed: u64) -> Vec<u32> {
-    let mut left: Vec<u32> = (0..pos.len() as u32).collect();
-    left.sort_unstable_by_key(|i| (hash2(seed ^ 0x5bd1, u64::from(*i)), *i));
-    let mut out: Vec<u32> = Vec::with_capacity(pos.len());
-    let mut cell = area.sqrt();
-    let mut seen = CellSet::new(pos.len());
+    // A random turn for every point; the first in a cell takes it.
+    let mut turns: Vec<(u64, u32)> = (0..pos.len() as u32)
+        .into_par_iter()
+        .with_min_len(4096)
+        .map(|i| (hash2(seed ^ 0x5bd1, u64::from(i)), i))
+        .collect();
+    turns.par_sort_unstable();
     let finest = (area / pos.len().max(1) as f64).sqrt() * 0.5;
-    while !left.is_empty() && cell > finest && cell.is_finite() {
-        // One point per cell: those that earlier levels took go first.
-        let cells = |ids: &[u32]| -> Vec<[i32; 3]> {
-            ids.par_iter()
-                .with_min_len(8192)
-                .map(|i| cell_of(pos[*i as usize], cell))
-                .collect()
-        };
-        seen.turn += 1;
-        for c in cells(&out) {
-            seen.insert(c);
-        }
-        let mut c = cells(&left).into_iter();
-        left.retain(|i| {
-            let free = c.next().is_some_and(|c| seen.insert(c));
-            if free {
-                out.push(*i);
-            }
-            !free
-        });
+    let mut levels = 0u32;
+    let mut cell = area.sqrt();
+    let mut last = cell;
+    while cell > finest && cell.is_finite() {
+        last = cell;
         cell *= 0.5;
+        levels += 1;
     }
-    out.extend(left);
+    if levels == 0 {
+        return turns.into_iter().map(|t| t.1).collect();
+    }
+    // Cells halve, so a cell of any level holds whole cells of the next. A point takes its cell
+    // at the first level where no other point in the cell has an earlier turn: had a point of
+    // the cell been taken before, that one would have the earlier turn. Sorting along a Z-order
+    // curve makes every cell of every level one run.
+    let mut items: Vec<u128> = turns
+        .par_iter()
+        .with_min_len(4096)
+        .enumerate()
+        .map(|(turn, (_, i))| {
+            let c = cell_of(pos[*i as usize], last).map(|v| v as u32 ^ 1 << 31);
+            zip_bits(c) << 32 | turn as u128
+        })
+        .collect();
+    items.par_sort_unstable();
+    let mut level = vec![levels; pos.len()];
+    for l in (0..levels).rev() {
+        let cell = |i: &u128| i.checked_shr(32 + 3 * (levels - 1 - l)).unwrap_or(0);
+        for run in items.chunk_by(|a, b| cell(a) == cell(b)) {
+            if let Some(first) = run.iter().map(|i| *i as u32).min() {
+                level[first as usize] = l;
+            }
+        }
+    }
+    let mut start = vec![0usize; levels as usize + 2];
+    for l in &level {
+        start[*l as usize + 1] += 1;
+    }
+    for l in 0..=levels as usize {
+        start[l + 1] += start[l];
+    }
+    let mut out = vec![0u32; pos.len()];
+    for ((_, i), l) in turns.iter().zip(&level) {
+        out[start[*l as usize]] = *i;
+        start[*l as usize] += 1;
+    }
     out
+}
+
+/// Bits of three numbers in turn, the highest first.
+fn zip_bits(c: [u32; 3]) -> u128 {
+    let spread = |v: u32| crate::nearest_tree::spread(v & 0xffff);
+    let zip = |c: [u32; 3]| spread(c[0]) << 2 | spread(c[1]) << 1 | spread(c[2]);
+    u128::from(zip(c.map(|v| v >> 16))) << 48 | u128::from(zip(c))
 }
 
 struct Obstacles {
@@ -731,10 +820,10 @@ fn relax(
         let grid = CellRuns::new(&pos, f64::from(top) * 2.0);
         // Position and half spacing in the order of the grid.
         let sorted: Vec<(Vec3, f32)> = grid
-            .items
+            .ids
             .par_iter()
             .with_min_len(4096)
-            .map(|i| (pos[*i as u32 as usize], want[*i as u32 as usize]))
+            .map(|i| (pos[*i as usize], want[*i as usize]))
             .collect();
         let frame = |s: &Spot| {
             let corners = &surface.corners[s.tri as usize];
@@ -743,7 +832,7 @@ fn relax(
                 .normalize_or_zero()
         };
         let step = |k: usize, near: &[std::ops::Range<usize>; 9]| -> Option<Spot> {
-            let i = grid.items[k] as u32 as usize;
+            let i = grid.ids[k] as usize;
             let s = &spots[i];
             let p = s.pos;
             let n = frame(s);
@@ -759,7 +848,7 @@ fn relax(
                         away / d
                     } else {
                         // Coincident points part in a direction both agree on.
-                        let j = grid.items[other] as u32 as usize;
+                        let j = grid.ids[other] as usize;
                         let (a, b) = (i.min(j) as u64, i.max(j) as u64);
                         let h = hash2(seed ^ u64::from(it), a << 32 | b);
                         let x = unit(h) * TAU;
@@ -806,9 +895,9 @@ fn relax(
         let moved: Vec<Option<Spot>> = grid.map(|own, near, out| {
             out.extend(own.map(|k| step(k, near)));
         });
-        for (item, spot) in grid.items.iter().zip(moved) {
+        for (i, spot) in grid.ids.iter().zip(moved) {
             if let Some(spot) = spot {
-                spots[*item as u32 as usize] = spot;
+                spots[*i as usize] = spot;
             }
         }
     }
@@ -962,11 +1051,13 @@ pub fn scatter_align(
     let density = attr_values(&params.density_attr, "a density")?;
     let size = attr_values(&params.size_attr, "a size")?;
     let blend_by = attr_values(&params.orient.up_blend_attr, "a blend")?;
+    let mut clock = crate::phase_clock::Phases::start("scatter");
     let mut surface = Surface::new(src, |p| keep[p]);
     let relaxed = !surface.is_empty() && !params.stable && params.relax_iterations > 0;
     if relaxed {
         surface.index();
     }
+    clock.lap("surface");
     let refs = point_refs(src);
     let cloud = !src
         .primitives
@@ -1101,6 +1192,7 @@ pub fn scatter_align(
             .map(|i| sampler.draw(hash2(params.seed, i as u64)))
             .collect()
     };
+    clock.lap("draw");
     let radii = |spots: &[Spot]| -> Vec<f32> {
         spots
             .par_iter()
@@ -1132,6 +1224,7 @@ pub fn scatter_align(
             params.seed,
         );
     }
+    clock.lap("relax");
     let mut radius = radii(&spots);
 
     // ---- thin out ----
@@ -1181,10 +1274,10 @@ pub fn scatter_align(
         // Points that clash with nobody, whoever survives, are settled at once.
         let grid = CellRuns::new(&pos, f64::from(top) * 2.0);
         let sorted: Vec<(Vec3, f32)> = grid
-            .items
+            .ids
             .par_iter()
             .with_min_len(4096)
-            .map(|i| (pos[*i as u32 as usize], radius[*i as u32 as usize]))
+            .map(|i| (pos[*i as usize], radius[*i as usize]))
             .collect();
         let crowded: Vec<bool> = grid.map(|own, near, out| {
             for k in own {
@@ -1196,8 +1289,8 @@ pub fn scatter_align(
             }
         });
         let mut check = vec![false; pos.len()];
-        for (item, c) in grid.items.iter().zip(crowded) {
-            check[*item as u32 as usize] = c;
+        for (i, c) in grid.ids.iter().zip(crowded) {
+            check[*i as usize] = c;
         }
         let mut grid = LiveGrid::new(f64::from(top) * 2.0, pos.len());
         // Large discs first, because small ones find a new place more easily.
@@ -1220,6 +1313,7 @@ pub fn scatter_align(
         }
     }
 
+    clock.lap("thin");
     // Loose points get a few new places, so the asked coverage is met. The order of
     // `stable` must not depend on the count, so there the gaps stay.
     if !cloud && !params.stable && !dropped.is_empty() {
@@ -1228,21 +1322,38 @@ pub fn scatter_align(
             grid.insert(pos[i], i as u32);
         }
         let tol = params.overlap_tolerance.max(0.0) * 0.5;
-        for i in dropped {
-            for turn in 0..REPLACE_TRIES {
-                let stream = hash2(hash2(params.seed ^ 0x7e91, i as u64), turn);
-                let s = sampler.draw(stream);
-                let r = disc(&s, i);
-                let taken = |j: u32| r + radius[j as usize] - s.pos.distance(pos[j as usize]) > tol;
-                let mut blocked = r > top || grid.any(s.pos, taken);
-                if let Some(o) = obstacles.as_ref().filter(|_| !blocked) {
-                    o.grid.near(s.pos, |j| {
-                        let far = o.pos[j as usize].distance(s.pos);
-                        let size = o.radius[j as usize];
-                        blocked |= size > 0.0 && far < size + r - tol;
-                    });
+        // Places next to the points that stay are taken for good, so those are ruled out for
+        // all points at once. What is left is tried in turn.
+        let open: Vec<Vec<(Spot, f32)>> = dropped
+            .par_iter()
+            .with_min_len(16)
+            .map(|&i| {
+                let mut open = Vec::new();
+                for turn in 0..REPLACE_TRIES {
+                    let stream = hash2(hash2(params.seed ^ 0x7e91, i as u64), turn);
+                    let s = sampler.draw(stream);
+                    let r = disc(&s, i);
+                    let taken =
+                        |j: u32| r + radius[j as usize] - s.pos.distance(pos[j as usize]) > tol;
+                    let mut blocked = r > top || grid.any(s.pos, taken);
+                    if let Some(o) = obstacles.as_ref().filter(|_| !blocked) {
+                        o.grid.near(s.pos, |j| {
+                            let far = o.pos[j as usize].distance(s.pos);
+                            let size = o.radius[j as usize];
+                            blocked |= size > 0.0 && far < size + r - tol;
+                        });
+                    }
+                    if !blocked {
+                        open.push((s, r));
+                    }
                 }
-                if !blocked {
+                open
+            })
+            .collect();
+        for (i, open) in dropped.into_iter().zip(open) {
+            for (s, r) in open {
+                let taken = |j: u32| r + radius[j as usize] - s.pos.distance(pos[j as usize]) > tol;
+                if !grid.any(s.pos, taken) {
                     grid.insert(s.pos, i as u32);
                     (spots[i], pos[i], radius[i], alive[i]) = (s, s.pos, r, true);
                     report.removed_overlap -= 1;
@@ -1252,6 +1363,7 @@ pub fn scatter_align(
         }
     }
 
+    clock.lap("replace");
     // ---- order ----
     let survivors: Vec<u32> = (0..pos.len() as u32)
         .filter(|i| alive[*i as usize])
@@ -1276,6 +1388,7 @@ pub fn scatter_align(
         report.coverage = discs / (HEX * report.area);
     }
 
+    clock.lap("order");
     // ---- frames ----
     let input_n = match src.point_attrs.get("N") {
         Some(AttrColumn::Vec3(c)) if cloud => Some(c),
@@ -1317,6 +1430,7 @@ pub fn scatter_align(
         })
         .collect();
 
+    clock.lap("frames");
     // ---- output ----
     let mut out = GeoDetail::new();
     out.point_count = n;
@@ -1455,6 +1569,7 @@ fn sample_surface(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geo_detail::AttrValue;
     use crate::geo_detail::AttrType;
     use crate::primitives::*;
 
