@@ -364,7 +364,10 @@ mod tests {
         let low = m.v.chunks(8).map(|v| v[1]).fold(f32::MAX, f32::min);
         let chin_y = m.v[chin * 8 + 1];
         let heads = (fit.crown - low) / (fit.crown - chin_y);
-        eprintln!("crown {:.3} chin {chin_y:.3} floor {low:.3}: {heads:.2} heads tall", fit.crown);
+        eprintln!(
+            "crown {:.3} chin {chin_y:.3} floor {low:.3}: {heads:.2} heads tall",
+            fit.crown
+        );
         assert!((7.0..8.0).contains(&heads), "{heads} heads tall");
     }
 }

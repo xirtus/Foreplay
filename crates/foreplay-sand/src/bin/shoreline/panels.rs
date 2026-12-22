@@ -15,7 +15,7 @@ const DIM: Color32 = Color32::from_rgb(0x3f, 0x6a, 0x72);
 const FLAG: Color32 = Color32::from_rgb(0xff, 0xcb, 0x2e);
 const RED: Color32 = Color32::from_rgb(0xe2, 0x37, 0x1f);
 
-const TOOLS: [(Tool, &str, &str); 4] = [
+const TOOLS: [(Tool, &str, &str); 5] = [
     (
         Tool::Hands,
         "Hands",
@@ -36,6 +36,11 @@ const TOOLS: [(Tool, &str, &str); 4] = [
         "Drip",
         "Crouch with Q. Scoop soaked sand with the right button, then hold the left button to drip it into spires.",
     ),
+    (
+        Tool::Roller,
+        "Big ball",
+        "Right button starts a ball on damp sand; walk to roll it bigger. Left button sets it down, or stacks it on built sand you look at.",
+    ),
 ];
 const KEYS: [(&str, &str); 18] = [
     ("W A S D", "Walk"),
@@ -48,7 +53,7 @@ const KEYS: [(&str, &str); 18] = [
     ("N", "Set the handful down"),
     ("G", "Smooth the sand"),
     ("B", "Cut an arch in a wall"),
-    ("1 to 4", "Hands, spade, bucket, drip"),
+    ("1 to 5", "Hands, spade, bucket, drip, big ball"),
     ("Enter", "Let the tide in"),
     ("V", "Camera"),
     ("C", "Moisture and flow views"),
@@ -291,6 +296,7 @@ fn held(p: &Play) -> Option<(String, Option<f32>)> {
             Some((format!("{k:.0}% full"), Some(p.bucket.wet)))
         }
         Tool::Bucket => None,
+        Tool::Roller if p.rolling.r.on => Some((format!("{:.1} kg", p.rolling.r.kg), None)),
         _ if p.arms.has() => {
             let kg = p.arms.kg;
             let t = if kg < 1.0 {
