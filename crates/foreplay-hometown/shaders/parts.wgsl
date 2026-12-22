@@ -61,6 +61,7 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
     k.rough = 0.8; k.metal = 0.0; k.bump = vec3f(0.0);
     let face = abs(n.z) > 0.7;
     var base = vec3f(0.5);
+    var shade_ = 1.0;
     switch m {
         case 0u: { base = wood(q, s, vec3f(0.66, 0.46, 0.27), vec3f(0.42, 0.23, 0.10), 160.0); }            // framing pine
         case 1u: {                                                                                             // OSB flakes
@@ -86,7 +87,28 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
             k.rough = 1.0;
         }
         case 4u: { base = vec3f(0.78, 0.80, 0.82); k.rough = 0.5; }                                            // housewrap
-        case 5u, 18u: { base = wood(q, s, vec3f(0.60, 0.38, 0.20), vec3f(0.34, 0.18, 0.08), 210.0); k.rough = 0.45; }
+        case 5u, 18u: {
+            var w = q; var id = s;
+            var gap = 1.0;
+            if (m == 18u && size.y > 0.3 && size.z < 0.03) {                                                   // floor boards
+                let row = floor(q.y / 0.095);
+                let u = q.x / 1.45 + hash1(u32(i32(row) + 4096)) * 7.0;
+                id = s ^ u32(i32(row) * 7919 + i32(floor(u)) * 104729);
+                w = vec3f(q.x + hash1(id) * 9.0, (fract(q.y / 0.095) - 0.5) * 0.095 + 0.02 * (hash1(id + 5u) - 0.5), q.z);
+                let e = min(min(fract(q.y / 0.095), 1.0 - fract(q.y / 0.095)) * 0.095, min(fract(u), 1.0 - fract(u)) * 1.45);
+                gap = mix(1.0, smoothstep(0.0002, 0.0016, e), 1.0 - smoothstep(0.002, 0.008, px));
+            }
+            base = wood(w, id, vec3f(0.60, 0.38, 0.20), vec3f(0.34, 0.18, 0.08), 210.0) * (0.35 + 0.65 * gap);
+            if (m == 18u && size.y > 0.3) { base *= 0.80 + 0.4 * hash1(id + 77u); }
+            k.rough = 0.42;
+            if (m == 5u && face) {                                                                             // lapped boards lean out at the foot
+                let up = q.y + size.y * 0.5;
+                k.bump = vec3f(0.0, 0.16, 0.0);
+                let butt = 1.0 - smoothstep(0.007, 0.012 + px, up);
+                base *= 1.0 - 0.6 * butt;
+                shade_ = 1.0 - 0.62 * butt;
+            }
+        }
         case 6u: {                                                                                             // asphalt shingles
             let row = floor(q.y / 0.14);
             let u = q.x / 0.24 + fract(row * 0.5) + hash1(u32(i32(row) + 64)) * 0.2;
@@ -120,7 +142,7 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
             let cx = fract(u) * 0.225; let cy = fract(v0 / 0.075) * 0.075;
             let edge = min(min(cx, 0.225 - cx), min(cy, 0.075 - cy)) + (noise(q * 150.0, s) - 0.5) * 0.004;
             let mortar = 1.0 - smoothstep(0.0045, 0.0065, edge);
-            let t = hash3i(vec3i(i32(floor(u)), i32(row), 1), 77u);
+            let t = hash3i(vec3i(i32(floor(u)), i32(row), 1), s);
             let clay = mix(vec3f(0.30, 0.09, 0.05), vec3f(0.48, 0.19, 0.11), t) * (0.75 + 0.45 * fbm(q * 40.0, s));
             base = mix(clay, vec3f(0.46, 0.44, 0.40) * (0.9 + 0.2 * noise(q * 300.0, s)), mortar);
             k.bump = vec3f(0.0, 0.0, 0.0);
@@ -180,7 +202,7 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
         // paint covers finished faces; the material shows where it broke
         let through = broken || (m == 2u && !face);
         if (!through) {
-            k.albedo = paint * (0.97 + 0.05 * noise(q * 240.0, s));
+            k.albedo = paint * (0.97 + 0.05 * noise(q * 240.0, s)) * shade_;
             k.rough = min(k.rough, 0.65);
             if (m == 27u || m == 24u) { k.rough = 0.25; }
             if (m == 23u) { k.albedo = paint * (0.75 + 0.45 * noise(q * 500.0, s)); k.rough = 1.0; }
@@ -204,18 +226,18 @@ fn part_skin(s: ScatterSurface, n: vec3f, l: PartLook, m: u32) -> Skin {
     if (a.x >= a.y && a.x >= a.z) { fnl.x = sign(ln.x); } else if (a.y >= a.z) { fnl.y = sign(ln.y); } else { fnl.z = sign(ln.z); }
     // a face that is not the board's own outer face is a break
     let out_ = abs(b * fnl) - l.size * 0.5 * abs(fnl);
-    let broken = (out_.x + out_.y + out_.z) < -0.002 && (l.material & 0x100u) != 0u;
+    let broken = (out_.x + out_.y + out_.z) < -0.002 && (s.material == 0u || s.material == 5u);
+    if ((l.material & 0x800u) == 0u && m != 11u) {
     if (sz.x < sz.y) { let t = q.x; q.x = q.y; q.y = t; let u = sz.x; sz.x = sz.y; sz.y = u; let v = fnl.x; fnl.x = fnl.y; fnl.y = v; }
     if (sz.y < sz.z) { let t = q.y; q.y = q.z; q.z = t; let u = sz.y; sz.y = sz.z; sz.z = u; let v = fnl.y; fnl.y = fnl.z; fnl.z = v; }
     if (sz.x < sz.y) { let t = q.x; q.x = q.y; q.y = t; let u = sz.x; sz.x = sz.y; sz.y = u; let v = fnl.x; fnl.x = fnl.y; fnl.y = v; }
-    // bricks and siding keep their own up
-    if (m == 11u) {
-        // courses must line up over the whole wall, so use the world
-        let up = s.world_pos.y;
-        let side = select(s.world_pos.x, s.world_pos.z, abs(n.x) > abs(n.z));
-        if ((l.material & 0x200u) == 0u) { q = vec3f(side, up, 0.0); } else { q = vec3f(q.x, q.y, q.z); }
     }
-    let px = 0.001;
+    if (m == 11u) {
+        // courses are laid along the wall, from the corner of the board
+        q = b.xzy + sz.xzy * 0.5;
+        fnl = fnl.xzy;
+    }
+    let px = length(fwidth(p));
     return skin_of(m, q, fnl, sz, l.seed, l.paint.x >= 0.0, l.paint, broken, px);
 }
 
@@ -229,7 +251,9 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     if (s.material == 0u && m < 100u) {
         let d = (1.0 - abs(s.local_pos)) * l.half;
         let w = min(0.004, min(l.half.x, min(l.half.y, l.half.z)) * 0.3);
-        let e = vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(w), d);
+        let far = length(fwidth(s.local_pos * l.half));
+        let sheet = m == 2u || m == 18u || m == 19u || m == 20u || m == 17u || m == 11u || m == 8u || m == 4u || m == 6u;
+        let e = (vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(w), d)) * select(smoothstep(w * 1.4, w * 0.5, far), 0.0, sheet);
         let i = instances_axis(s, e * sign(s.local_pos));
         n = normalize(n + i * 0.7);
     }

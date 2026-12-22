@@ -1,0 +1,697 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Draws a building with Tessera: every part is one instance, and its material is worked out in
+//! the shader from the place in the board it was cut from, so a broken edge shows the inside.
+//!
+//! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
+
+mod shapes;
+
+use crate::model::{Building, ItemKind, RoomKind};
+use crate::parts::{Part, PartKind};
+use bevy_math::{Mat3, Vec3};
+use bytemuck::{Pod, Zeroable};
+use foreplay_tessera_scatter::{
+    ScatterCamera, ScatterError, ScatterInstance, ScatterLight, ScatterOptions, ScatterOutput, ScatterRenderer,
+    SunShadow, camera,
+};
+use wgpu::util::DeviceExt;
+
+const PARTS_WGSL: &str = include_str!("../../shaders/parts.wgsl");
+const LIGHT_WGSL: &str = include_str!("../../shaders/light.wgsl");
+const TONE_WGSL: &str = include_str!("../../shaders/tone.wgsl");
+const GLASS_WGSL: &str = r"
+struct GBufferOut { @location(0) normal: vec4f };
+fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut { return GBufferOut(vec4f(n, s.a)); }
+";
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SUN_SIZE: u32 = 4096;
+const SKY_SIZE: u32 = 1024;
+/// Directions the sky is looked at from.
+const SKY_VIEWS: u32 = 16;
+const MAX_ROOMS: usize = 512;
+
+/// Building space (Z up) to picture space (Y up).
+#[must_use]
+pub fn up(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, p.z, -p.y)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct Look {
+    paint: [f32; 3],
+    material: u32,
+    half: [f32; 3],
+    seed: u32,
+    offset: [f32; 3],
+    burn: f32,
+    size: [f32; 3],
+    wet: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct Scene {
+    inv_view_proj: [[f32; 4]; 4],
+    eye: [f32; 4],
+    sun_dir: [f32; 4],
+    sun: [f32; 4],
+    sky: [f32; 4],
+    horizon: [f32; 4],
+    size: [f32; 4],
+    ball: [f32; 4],
+    fill: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct RoomLight {
+    lo: [f32; 4],
+    hi: [f32; 4],
+    tint: [f32; 4],
+}
+
+/// What a part looks like besides where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    /// 0 untouched, 1 burnt through.
+    pub burn: f32,
+    /// Glow of hot parts, 0 to 1.
+    pub glow: f32,
+    pub wet: f32,
+    pub selected: bool,
+    pub hidden: bool,
+}
+
+/// Where the eye is, in building space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eye {
+    pub at: Vec3,
+    pub target: Vec3,
+    /// Vertical field of view, degrees.
+    pub fov: f32,
+}
+
+/// Time of day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Daylight {
+    /// Towards the sun, in building space.
+    pub sun: Vec3,
+    pub sun_colour: Vec3,
+    pub sky: Vec3,
+    pub horizon: Vec3,
+    pub exposure: f32,
+    /// How bright the lamps are.
+    pub lamps: f32,
+    /// Share of light lost per metre.
+    pub haze: f32,
+}
+
+impl Default for Daylight {
+    fn default() -> Self {
+        Self {
+            sun: Vec3::new(-0.55, -0.62, 0.62),
+            sun_colour: Vec3::new(3.6, 3.15, 2.55),
+            sky: Vec3::new(0.28, 0.46, 0.86),
+            horizon: Vec3::new(0.80, 0.86, 0.92),
+            exposure: 0.95,
+            lamps: 0.75,
+            haze: 0.0009,
+        }
+    }
+}
+
+struct Targets {
+    size: (u32, u32),
+    samples: u32,
+    albedo: wgpu::TextureView,
+    normal: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    glass: wgpu::TextureView,
+    glass_depth: wgpu::TextureView,
+    hdr: wgpu::TextureView,
+    picture: wgpu::Texture,
+    light_bind: wgpu::BindGroup,
+    tone_bind: wgpu::BindGroup,
+}
+
+/// Room lamps, and how many ceiling lights feed each.
+struct Lamps {
+    rooms: Vec<RoomLight>,
+}
+
+/// Draws one site: buildings, ground and loose pieces.
+pub struct Painter {
+    solid: ScatterRenderer,
+    glass: ScatterRenderer,
+    looks_layout: wgpu::BindGroupLayout,
+    looks: wgpu::Buffer,
+    looks_bind: wgpu::BindGroup,
+    /// Part number to its place in the solid or glass list.
+    place: Vec<(bool, u32)>,
+    ground: usize,
+    light: wgpu::RenderPipeline,
+    tone: wgpu::RenderPipeline,
+    scene: wgpu::Buffer,
+    tone_set: wgpu::Buffer,
+    sun_vp: wgpu::Buffer,
+    sky_buf: wgpu::Buffer,
+    rooms_buf: wgpu::Buffer,
+    sun_map: wgpu::TextureView,
+    sky_layers: Vec<wgpu::TextureView>,
+    sky_maps: wgpu::TextureView,
+    compare: wgpu::Sampler,
+    lamps: Lamps,
+    ball: (Vec3, f32),
+    /// Sky maps still to be drawn, and the next one when they are drawn in turns.
+    stale: u32,
+    turn: u32,
+    targets: Option<Targets>,
+}
+
+impl std::fmt::Debug for Painter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Painter").field("solid", &self.solid).field("glass", &self.glass).finish_non_exhaustive()
+    }
+}
+
+fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {
+    let r = Mat3::from_quat(p.rotation);
+    // a building axis e turns to `up(r * e)`
+    let c = [up(r.x_axis) * p.half.x, up(r.y_axis) * p.half.y, up(r.z_axis) * p.half.z];
+    let t = up(p.center);
+    let k = if s.hidden { 0.0 } else { 1.0 };
+    let row = |i: usize| [c[0][i] * k, c[1][i] * k, c[2][i] * k, t[i]];
+    ScatterInstance {
+        m: [row(0), row(1), row(2)],
+        proto: p.shape as u32,
+        seed,
+        a: s.glow,
+        sat: 0.0,
+    }
+}
+
+fn look(p: &Part, s: &State) -> Look {
+    let laid = matches!(p.kind, PartKind::FloorFinish | PartKind::Ceiling | PartKind::RoofSheet);
+    let flags = if laid { 0x800 } else { 0 } | if s.selected { 0x400 } else { 0 };
+    Look {
+        paint: p.paint,
+        material: p.material as u32 | flags,
+        half: p.half.into(),
+        seed: p.board.seed,
+        offset: p.board.offset.into(),
+        burn: s.burn,
+        size: if p.board.size == Vec3::ZERO { p.half * 2.0 } else { p.board.size }.into(),
+        wet: s.wet,
+    }
+}
+
+/// Lawn, pavement and road around a building that stands on `lo`..`hi`.
+fn site(lo: Vec3, hi: Vec3) -> Vec<(Part, u32)> {
+    let slab = |x0: f32, x1: f32, y0: f32, y1: f32, top: f32, kind: u32| {
+        let half = Vec3::new(x1 - x0, y1 - y0, 2.0) * 0.5;
+        let p = Part {
+            kind: PartKind::Foundation,
+            center: Vec3::new((x0 + x1) * 0.5, (y0 + y1) * 0.5, top - 1.0),
+            half,
+            paint: crate::parts::BARE,
+            ..Default::default()
+        };
+        (p, kind)
+    };
+    let (far, front) = (260.0, lo.y);
+    vec![
+        slab(-far, far, front - 7.0, far, -0.05, 100),
+        slab(-far, far, front - 9.6, front - 7.0, -0.03, 101),
+        slab(-far, far, front - 18.0, front - 9.6, -0.16, 102),
+        slab(-far, far, front - 20.6, front - 18.0, -0.03, 101),
+        slab(-far, far, -far, front - 20.6, -0.05, 100),
+        // the path to the door
+        slab((lo.x + hi.x) * 0.5 - 1.0, (lo.x + hi.x) * 0.5 + 1.0, front - 7.0, front + 0.2, -0.03, 101),
+    ]
+}
+
+impl Painter {
+    /// Device limits a site of `parts` parts needs.
+    #[must_use]
+    pub fn limits(parts: usize) -> wgpu::Limits {
+        let bytes = (parts as u64 * 64 * 2).max(128 << 20);
+        wgpu::Limits {
+            max_storage_buffer_binding_size: bytes,
+            max_buffer_size: bytes.max(256 << 20),
+            max_bind_groups: 4,
+            ..Default::default()
+        }
+    }
+
+    pub fn new(dev: &wgpu::Device) -> Result<Self, ScatterError> {
+        let protos = shapes::prototypes();
+        let looks_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hometown looks"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let options = ScatterOptions {
+            output: ScatterOutput::GBuffer(&[HDR, HDR]),
+            depth_format: DEPTH,
+            depth_view_format: DEPTH,
+            depth_views: 1 + SKY_VIEWS,
+            extra_layout: Some(&looks_layout),
+        };
+        let solid = ScatterRenderer::with_options(dev, &protos, PARTS_WGSL, &options)?;
+        let options = ScatterOptions {
+            output: ScatterOutput::GBuffer(&[HDR]),
+            depth_views: 0,
+            extra_layout: None,
+            ..options
+        };
+        let glass = ScatterRenderer::with_options(dev, &protos, GLASS_WGSL, &options)?;
+        let light = full_screen(dev, "hometown light", LIGHT_WGSL, HDR);
+        let tone = full_screen(dev, "hometown tone", TONE_WGSL, wgpu::TextureFormat::Rgba8Unorm);
+        let buffer = |label, size, usage| {
+            dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let (uniform, storage) = (wgpu::BufferUsages::UNIFORM, wgpu::BufferUsages::STORAGE);
+        let looks = buffer("hometown looks", 64, storage);
+        let map = |size, layers| {
+            dev.create_texture(&wgpu::TextureDescriptor {
+                label: Some("hometown depth map"),
+                size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let sky = map(SKY_SIZE, SKY_VIEWS);
+        let sky_layers = (0..SKY_VIEWS)
+            .map(|i| {
+                sky.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: i,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        Ok(Self {
+            looks_bind: bind(dev, &looks_layout, &[looks.as_entire_binding()]),
+            looks,
+            looks_layout,
+            place: Vec::new(),
+            ground: 0,
+            scene: buffer("hometown scene", size_of::<Scene>() as u64, uniform),
+            tone_set: buffer("hometown tone", 16, uniform),
+            sun_vp: buffer("hometown sun", 64, uniform),
+            sky_buf: buffer("hometown sky", 80 * u64::from(SKY_VIEWS), storage),
+            rooms_buf: buffer("hometown rooms", (MAX_ROOMS * size_of::<RoomLight>()) as u64, storage),
+            sun_map: map(SUN_SIZE, 1).create_view(&Default::default()),
+            sky_layers,
+            sky_maps: sky.create_view(&Default::default()),
+            compare: dev.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            }),
+            lamps: Lamps { rooms: Vec::new() },
+            ball: (Vec3::ZERO, 30.0),
+            stale: SKY_VIEWS,
+            turn: 0,
+            targets: None,
+            solid,
+            glass,
+            light,
+            tone,
+        })
+    }
+
+    /// Loads all parts of a building, with the ground around it.
+    pub fn set(
+        &mut self,
+        dev: &wgpu::Device,
+        queue: &wgpu::Queue,
+        b: &Building,
+        parts: &[Part],
+        state: impl Fn(usize) -> State,
+    ) -> Result<(), ScatterError> {
+        let (lo, hi, top) = b.extent();
+        let (lo, hi) = (Vec3::new(lo[0] as f32, lo[1] as f32, 0.0), Vec3::new(hi[0] as f32, hi[1] as f32, top as f32));
+        self.ball = ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + 6.0);
+        let (mut solid, mut glass) = (Vec::new(), Vec::new());
+        self.place.clear();
+        let mut looks = Vec::with_capacity(parts.len() + 8);
+        for (i, p) in parts.iter().enumerate() {
+            let s = state(i);
+            let is_glass = p.material == crate::assembly::Material::Glass;
+            let list = if is_glass { &mut glass } else { &mut solid };
+            self.place.push((is_glass, list.len() as u32));
+            list.push(instance(p, i as u32, &s));
+            looks.push(look(p, &s));
+        }
+        self.ground = looks.len();
+        for (p, kind) in site(lo, hi) {
+            solid.push(instance(&p, looks.len() as u32, &State::default()));
+            let centre = Vec3::new(p.center.x, p.center.y, 0.0);
+            looks.push(Look { material: kind, offset: centre.into(), size: [600.0, 599.0, 2.0], ..look(&p, &State::default()) });
+        }
+        self.solid.set_instances(dev, &solid)?;
+        self.glass.set_instances(dev, &glass)?;
+        self.looks = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hometown looks"),
+            contents: bytemuck::cast_slice(&looks),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        self.looks_bind = bind(dev, &self.looks_layout, &[self.looks.as_entire_binding()]);
+        self.set_lamps(queue, b, |_, _| 1.0);
+        self.stale = SKY_VIEWS;
+        Ok(())
+    }
+
+    /// Lamp light of every room; `alive` is the share of its lamps that still burn.
+    pub fn set_lamps(&mut self, queue: &wgpu::Queue, b: &Building, alive: impl Fn(usize, crate::model::Id) -> f32) {
+        self.lamps.rooms.clear();
+        for (s, st) in b.storeys.iter().enumerate() {
+            for r in &st.rooms {
+                let lit = r.items.iter().any(|i| matches!(i.kind, ItemKind::CeilingLight | ItemKind::Lamp));
+                let k = alive(s, r.id);
+                if !lit || k <= 0.0 || self.lamps.rooms.len() == MAX_ROOMS {
+                    continue;
+                }
+                let (a, z) = r.bounds();
+                let floor = st.elevation as f32;
+                let ceiling = (st.elevation + st.height) as f32 - 0.05;
+                // Y up: y of the building turns to -z
+                // reach a little into the walls, for window frames
+                let e = 0.07;
+                let lo = [a[0] as f32 - e, floor - 0.03, -z[1] as f32 - e, ceiling - 0.3];
+                let warm = matches!(r.kind, RoomKind::Living | RoomKind::Bedroom | RoomKind::HotelRoom | RoomKind::Dining);
+                let tint = if warm { [1.0, 0.80, 0.56, 0.0] } else { [1.0, 0.94, 0.84, 0.0] };
+                self.lamps.rooms.push(RoomLight { lo, hi: [z[0] as f32 + e, ceiling + 0.05, -a[1] as f32 + e, k], tint });
+            }
+        }
+        queue.write_buffer(&self.rooms_buf, 0, bytemuck::cast_slice(&self.lamps.rooms));
+    }
+
+    /// Sends the parts named in `changed`, which must be those given to [`Self::set`].
+    pub fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        parts: &[Part],
+        changed: impl IntoIterator<Item = u32>,
+        state: impl Fn(usize) -> State,
+    ) -> Result<(), ScatterError> {
+        // neighbours travel together
+        let mut run: Vec<ScatterInstance> = Vec::new();
+        let mut from = (false, 0u32);
+        for i in changed {
+            let s = state(i as usize);
+            let p = &parts[i as usize];
+            let at = self.place[i as usize];
+            if at != (from.0, from.1 + run.len() as u32) {
+                self.renderer(from.0).move_instances(queue, from.1, &run)?;
+                run.clear();
+                from = at;
+            }
+            run.push(instance(p, i, &s));
+            queue.write_buffer(&self.looks, u64::from(i) * 64, bytemuck::bytes_of(&look(p, &s)));
+        }
+        self.renderer(from.0).move_instances(queue, from.1, &run)?;
+        // a few directions of the sky each frame
+        self.stale = self.stale.max(3);
+        Ok(())
+    }
+
+    /// Draws every sky direction again on the next picture instead of a few.
+    pub fn refresh_sky(&mut self) {
+        self.stale = SKY_VIEWS;
+    }
+
+    fn renderer(&self, glass: bool) -> &ScatterRenderer {
+        if glass { &self.glass } else { &self.solid }
+    }
+
+    fn sky_dir(i: u32) -> Vec3 {
+        // even over the half ball, none quite level
+        let z = (i as f32 + 0.5) / SKY_VIEWS as f32;
+        let a = i as f32 * 2.399_963_2 + 0.4;
+        let r = (1.0 - z * z).sqrt();
+        Vec3::new(r * a.cos(), z.max(0.06), r * a.sin()).normalize()
+    }
+
+    /// Draws a picture `size` pixels large, each pixel from `samples` by `samples` points.
+    /// `extra` may add its own draws (dust, sparks) over the lit picture; it gets the HDR colour
+    /// and depth targets.
+    pub fn draw(
+        &mut self,
+        dev: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        samples: u32,
+        eye: &Eye,
+        day: &Daylight,
+        extra: &mut dyn FnMut(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView, &ScatterCamera),
+    ) -> &wgpu::Texture {
+        if self.targets.as_ref().is_none_or(|t| t.size != size || t.samples != samples) {
+            self.targets = Some(self.make_targets(dev, size, samples));
+        }
+        let Some(t) = &self.targets else { unreachable!("made above") };
+        let (w, h) = (size.0 * samples, size.1 * samples);
+        let at = up(eye.at);
+        let cam = camera::look_at(at.into(), up(eye.target).into(), eye.fov.to_radians(), w, h, 0.05, 900.0);
+        let sun = up(day.sun).normalize();
+        let shadow = SunShadow { center: up(self.ball.0).into(), radius: self.ball.1, reach: self.ball.1 * 1.6, softness: 0.05 };
+        let sun_vp = camera::sun_ortho(&shadow, sun.into(), SUN_SIZE);
+        let inv = bevy_math::Mat4::from_cols_array_2d(&cam.view_proj).inverse();
+        let e = day.exposure;
+        let day_sum = day.sky * 0.7 + day.sun_colour * sun.y.max(0.0) * 0.55;
+        let scene = Scene {
+            inv_view_proj: inv.to_cols_array_2d(),
+            eye: at.extend(0.0).into(),
+            sun_dir: sun.extend(shadow.softness / (2.0 * shadow.radius)).into(),
+            sun: day.sun_colour.extend(2.0 * shadow.radius / SUN_SIZE as f32).into(),
+            sky: day.sky.extend(e).into(),
+            horizon: day.horizon.extend(day.haze).into(),
+            size: [w as f32, h as f32, SKY_VIEWS as f32, self.lamps.rooms.len() as f32],
+            ball: up(self.ball.0).extend(self.ball.1).into(),
+            fill: (day_sum * Vec3::new(0.105, 0.10, 0.09)).extend(day.lamps).into(),
+        };
+        queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
+        queue.write_buffer(&self.sun_vp, 0, bytemuck::bytes_of(&sun_vp));
+        queue.write_buffer(&self.tone_set, 0, bytemuck::cast_slice(&[e, samples as f32, 0.0, 0.0]));
+
+        let mut enc = dev.create_command_encoder(&Default::default());
+        let light = ScatterLight::default();
+        self.solid.encode_cull(queue, &mut enc, &cam, &light);
+        self.glass.encode_cull(queue, &mut enc, &cam, &light);
+        let map_cam = |vp, size: u32, r: f32| ScatterCamera {
+            view_proj: vp,
+            position: (up(self.ball.0) + Vec3::Y * 1.0e4).into(),
+            // pixels per metre of the map, as if seen from far away
+            proj_scale: size as f32 / (2.0 * r) * 1.0e4,
+        };
+        self.solid.encode_cull_view(queue, &mut enc, 1, &map_cam(sun_vp, SUN_SIZE, shadow.radius), 0.0);
+        depth_pass(&mut enc, &self.sun_map, |p| self.solid.draw_depth(p, 1));
+        for _ in 0..self.stale {
+            let i = self.turn;
+            self.turn = (self.turn + 1) % SKY_VIEWS;
+            let d = Self::sky_dir(i);
+            let vp = camera::sun_ortho(&shadow, d.into(), SKY_SIZE);
+            let mut data = [0f32; 20];
+            data[..16].copy_from_slice(bytemuck::cast_slice(&vp));
+            data[16..].copy_from_slice(&[d.x, d.y, d.z, 2.0 / SKY_VIEWS as f32]);
+            queue.write_buffer(&self.sky_buf, 80 * u64::from(i), bytemuck::cast_slice(&data));
+            self.solid.encode_cull_view(queue, &mut enc, 2 + i, &map_cam(vp, SKY_SIZE, shadow.radius), 0.0);
+            depth_pass(&mut enc, &self.sky_layers[i as usize], |p| self.solid.draw_depth(p, 2 + i));
+        }
+        self.stale = 0;
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hometown parts"),
+                color_attachments: &[Some(clear(&t.albedo)), Some(clear(&t.normal))],
+                depth_stencil_attachment: Some(clear_depth(&t.depth)),
+                ..Default::default()
+            });
+            pass.set_bind_group(3, &self.looks_bind, &[]);
+            self.solid.draw(&mut pass);
+        }
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hometown glass"),
+                color_attachments: &[Some(clear(&t.glass))],
+                depth_stencil_attachment: Some(clear_depth(&t.glass_depth)),
+                ..Default::default()
+            });
+            self.glass.draw(&mut pass);
+        }
+        screen_pass(&mut enc, &t.hdr, &self.light, &t.light_bind);
+        extra(&mut enc, &t.hdr, &t.depth, &cam);
+        let out = t.picture.create_view(&Default::default());
+        screen_pass(&mut enc, &out, &self.tone, &t.tone_bind);
+        queue.submit([enc.finish()]);
+        &t.picture
+    }
+
+    fn make_targets(&self, dev: &wgpu::Device, size: (u32, u32), samples: u32) -> Targets {
+        let texture = |k: u32, format, usage| {
+            dev.create_texture(&wgpu::TextureDescriptor {
+                label: Some("hometown target"),
+                size: wgpu::Extent3d { width: size.0 * k, height: size.1 * k, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | usage,
+                view_formats: &[],
+            })
+        };
+        let none = wgpu::TextureUsages::empty();
+        let view = |format| texture(samples, format, none).create_view(&Default::default());
+        let (albedo, normal, glass, hdr) = (view(HDR), view(HDR), view(HDR), view(HDR));
+        let (depth, glass_depth) = (view(DEPTH), view(DEPTH));
+        let tex = wgpu::BindingResource::TextureView;
+        let light_bind = bind(
+            dev,
+            &self.light.get_bind_group_layout(0),
+            &[
+                self.scene.as_entire_binding(),
+                tex(&albedo),
+                tex(&normal),
+                tex(&depth),
+                tex(&glass),
+                tex(&glass_depth),
+                tex(&self.sun_map),
+                tex(&self.sky_maps),
+                wgpu::BindingResource::Sampler(&self.compare),
+                self.sky_buf.as_entire_binding(),
+                self.rooms_buf.as_entire_binding(),
+                self.sun_vp.as_entire_binding(),
+            ],
+        );
+        let tone_bind =
+            bind(dev, &self.tone.get_bind_group_layout(0), &[tex(&hdr), self.tone_set.as_entire_binding()]);
+        let picture = texture(1, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::COPY_SRC);
+        Targets { size, samples, albedo, normal, depth, glass, glass_depth, hdr, picture, light_bind, tone_bind }
+    }
+
+    /// Instances and memory, for tools.
+    #[must_use]
+    pub fn stats(&self) -> [foreplay_tessera_scatter::ScatterStats; 2] {
+        [self.solid.stats(), self.glass.stats()]
+    }
+}
+
+
+fn bind(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, all: &[wgpu::BindingResource<'_>]) -> wgpu::BindGroup {
+    let entries: Vec<_> =
+        (0..).zip(all).map(|(binding, r)| wgpu::BindGroupEntry { binding, resource: r.clone() }).collect();
+    dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
+}
+
+fn full_screen(dev: &wgpu::Device, label: &str, wgsl: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn clear(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
+    wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+    }
+}
+
+fn clear_depth(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+        stencil_ops: None,
+    }
+}
+
+fn depth_pass(enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, f: impl FnOnce(&mut wgpu::RenderPass<'_>)) {
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("hometown depth map"),
+        depth_stencil_attachment: Some(clear_depth(view)),
+        ..Default::default()
+    });
+    f(&mut pass);
+}
+
+fn screen_pass(enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, line: &wgpu::RenderPipeline, group: &wgpu::BindGroup) {
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("hometown screen"),
+        color_attachments: &[Some(clear(out))],
+        ..Default::default()
+    });
+    pass.set_pipeline(line);
+    pass.set_bind_group(0, group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+/// Reads an RGBA8 picture back.
+#[must_use]
+pub fn read_back(dev: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+    let (w, h) = (t.width(), t.height());
+    let row = (w * 4).next_multiple_of(256);
+    let b = dev.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(row * h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = dev.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &b,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        t.size(),
+    );
+    queue.submit([enc.finish()]);
+    b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    let Ok(v) = b.slice(..).get_mapped_range() else { return Vec::new() };
+    v.chunks(row as usize).flat_map(|r| r[..w as usize * 4].iter().copied()).collect()
+}

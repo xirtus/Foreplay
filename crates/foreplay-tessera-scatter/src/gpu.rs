@@ -583,7 +583,7 @@ impl ScatterRenderer {
         let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_instances"),
             contents: bytemuck::cast_slice(inst_data),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let bucket_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_buckets"),
@@ -637,6 +637,20 @@ impl ScatterRenderer {
             bucket_capacity: buckets.iter().map(|b| b.capacity).collect(),
             visible_capacity: seg,
         });
+        Ok(())
+    }
+
+    /// Overwrites instances from number `first` on, for things that move: no buffer is made.
+    /// Every instance must keep the prototype it was set with, because the visible lists are
+    /// sized for them. A matrix of zeros hides an instance.
+    pub fn move_instances(&self, queue: &wgpu::Queue, first: u32, instances: &[ScatterInstance]) -> Result<(), ScatterError> {
+        let count = self.set.as_ref().map_or(0, |s| s.count);
+        if first as usize + instances.len() > count as usize {
+            return Err(ScatterError(format!("{} instances from {first} on, but only {count} are set", instances.len())));
+        }
+        if let (Some(set), false) = (&self.set, instances.is_empty()) {
+            queue.write_buffer(&set.instances, u64::from(first) * 64, bytemuck::cast_slice(instances));
+        }
         Ok(())
     }
 

@@ -2041,7 +2041,14 @@ name = "foreplay-hometown"
 version = "1.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
+ "foreplay-iguazu",
+ "foreplay-tessera-scatter",
+ "image",
+ "pollster",
  "serde",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

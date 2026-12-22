@@ -40,7 +40,6 @@ fn sky_colour(d: vec3f) -> vec3f {
     let s = max(dot(d, sc.sun_dir.xyz), 0.0);
     c += sc.sun.rgb * (0.03 * pow(s, 8.0) + 0.10 * pow(s, 90.0));
     c += sc.sun.rgb * 12.0 * smoothstep(0.99985, 0.99993, s);
-    if (d.y < 0.0) { c = mix(c, vec3f(0.16, 0.15, 0.13) * dot(sc.sky.rgb, vec3f(0.6)), smoothstep(0.0, -0.05, d.y)); }
     return c;
 }
 fn ign(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))); }
@@ -98,7 +97,7 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
         let w = max(dot(n, sky_views[i].dir.xyz), 0.0) * sky_views[i].dir.w;
         all_ += sky_views[i].dir.w;
         if (w <= 0.0) { continue; }
-        let q = sky_views[i].m * vec4f(p + n * 0.05, 1.0);
+        let q = sky_views[i].m * vec4f(p + n * 0.09, 1.0);
         let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
         let a = 6.2831853 * fract(turn + f32(i) * 0.618034);
         let lit = select(textureSampleCompareLevel(sky_maps, cmp, uv + e * vec2f(cos(a), sin(a)), i, q.z), 1.0, max(abs(q.x), abs(q.y)) >= 1.0);
@@ -118,9 +117,10 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
         let mid = 0.5 * (r.lo.xz + r.hi.xz);
         let off = length((p.xz - mid) / max(r.hi.xz - r.lo.xz, vec2f(1.0)));
         let down = 0.42 + 0.58 * n.y;
-        lamps += r.tint.rgb * r.hi.w * (0.30 + 0.75 * max(down, 0.0)) * (1.12 - 0.45 * off) * (0.72 + 0.28 * h);
+        lamps += r.tint.rgb * (r.hi.w * sc.fill.w) * (0.42 + 0.75 * max(down, 0.0)) * (1.12 - 0.45 * off) * (0.72 + 0.28 * h);
         let rv = reflect(-v, n);
-        shine_lamp += r.tint.rgb * r.hi.w * smoothstep(0.35, 0.95, rv.y);
+        shine_lamp += r.tint.rgb * (r.hi.w * sc.fill.w) * smoothstep(0.35, 0.95, rv.y);
+        break;
     }
     let diff = albedo.rgb * (1.0 - metal);
     let f0 = mix(vec3f(0.04), albedo.rgb, metal);

@@ -389,7 +389,9 @@ fn strength(parts: &[Part], ia: u32, ib: u32, at: Vec3, n: Vec3, patch: [f32; 2]
     let (kind, tension, shear) = if same_board {
         // fibre: strong along the board, weaker the other way
         let (t, s) = if pa.brittle { (1.0, 0.8) } else { (0.8, 0.5) };
-        let f = pa.tension * area * a.solidity();
+        // laid floors are many small boards or tiles that only click or grout together
+        let laid = if a.kind == K::FloorFinish { 0.06 } else { 1.0 };
+        let f = pa.tension * area * a.solidity() * laid;
         (J::Grain, f * t, f * s)
     } else if a.kind == K::Item && b.kind == K::Item && a.owner.item == b.owner.item {
         let f = (area * 1.0e6).clamp(250.0, 4000.0);

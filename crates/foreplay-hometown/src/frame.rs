@@ -288,7 +288,7 @@ impl Builder {
                 true,
                 [lo[0] + inset, lo[1] + inset, z - FINISH],
                 [hi[0] - inset, hi[1] - inset, z - FINISH + t],
-                [2.4, 1.2],
+                [100.0, 100.0],
                 self.detail.sheet * 1.5,
                 &holes,
                 &|p| r.contains(p).then_some((owner, BARE)),
@@ -438,7 +438,7 @@ impl Builder {
             for &y in &ys {
                 for &x in &xs {
                     if !lift([x, y]) {
-                        self.stick(&ax, kind(PartKind::Column, m), 2, [x - c, y - c, z0], [x + c, y + c, z1], own);
+                        self.stick(&ax, Kind { paint: if steel { [0.78, 0.77, 0.74] } else { BARE }, ..kind(PartKind::Column, m) }, 2, [x - c, y - c, z0], [x + c, y + c, z1], own);
                     }
                 }
                 for p in xs.windows(2) {
@@ -495,13 +495,19 @@ impl Builder {
             let (e0, e1) = (end(st, w, w.a, true, mid), end(st, w, w.b, false, mid));
             let (u0, u1) = (e0, len - e1);
             let outer = w.is_exterior();
+            // the skin covers the floor edge down to the foundation
+            let skirt = if s == 0 && b.construction == Construction::TimberFrame {
+                bottom - floor.deck_thickness - floor.joist_depth
+            } else {
+                bottom
+            };
             match l.role {
                 LayerRole::Solid => {
                     let concrete = w.assembly == WallAssembly::ConcreteCore;
                     let k = kind(if concrete { PartKind::CoreWall } else { PartKind::Masonry }, l.material);
                     let full = st.height - FINISH;
                     let (z1, z1_owner) = if l.material == Material::Brick { (full, own) } else { (top, own) };
-                    let (bs, seg) = if concrete { ([50.0, 50.0], self.detail.heavy) } else { ([1.2, 0.6], 0.6) };
+                    let (bs, seg) = if concrete { ([50.0, 50.0], self.detail.heavy) } else { ([1.125, 0.6], 0.6) };
                     self.sheets(&ax, k, false, [u0, o0, bottom], [u1, o1, z1], bs, seg, &holes, &|_| Some((z1_owner, BARE)));
                 }
                 LayerRole::Sheet => match l.material {
@@ -513,7 +519,7 @@ impl Builder {
                         let tint = paint(side);
                         self.sheets(&ax, k, false, [u0, o0, 0.0], [u1, o1, top], [2.44, 1.22], self.detail.sheet, &holes, &|_| Some((p, tint)));
                     }
-                    Material::Siding => self.siding(&ax, [u0, u1], [o0, o1], bottom, st.height - FINISH, &holes, own, siding_paint(b.seed)),
+                    Material::Siding => self.siding(&ax, [u0, u1], [o0, o1], skirt, st.height - FINISH, &holes, own, siding_paint(b.seed)),
                     m => {
                         let k = kind(
                             match m {
@@ -525,7 +531,7 @@ impl Builder {
                         );
                         // sheathing ties the storeys together
                         let z1 = if m == Material::Insulation { top } else { st.height - FINISH };
-                        self.sheets(&ax, k, false, [u0, o0, bottom], [u1, o1, z1], [2.44, 1.22], self.detail.sheet * 1.4, &holes, &|_| Some((own, BARE)));
+                        self.sheets(&ax, k, false, [u0, o0, if m == Material::Insulation { bottom } else { skirt }], [u1, o1, z1], [2.44, 1.22], self.detail.sheet * 1.4, &holes, &|_| Some((own, BARE)));
                     }
                 },
                 LayerRole::Frame { spacing_mm, insulated } => {
@@ -1043,7 +1049,7 @@ impl Builder {
         // ridge board, its top level with the rafters'
         let depth_v = rd / cs;
         let seat = 0.05;
-        let ridge_top = rise + depth_v - seat;
+        let ridge_top = rise + depth_v - seat - 0.03;
         self.stick(&flat, kind(PartKind::Beam, Material::Timber), 0, [-0.07 - r.eaves * 0.6, half - 0.07 - 0.019, ridge_top - 0.30], [len + 0.07 + r.eaves * 0.6, half - 0.07 + 0.019, ridge_top], own);
         // two slopes: local u along the ridge, v up the slope, w out of the roof
         for side in 0..2 {
@@ -1066,6 +1072,9 @@ impl Builder {
                 self.sheets(&ax, k, true, [-0.07 - r.eaves * 0.6, y0, w], [len + 0.07 + r.eaves * 0.6, y1, w + l.thickness], board, seg, &[], &|_| Some((own, BARE)));
                 w += l.thickness;
             }
+            // ridge caps
+            let (y0, y1) = y(top - 0.15, top + 0.014);
+            self.stick(&ax, kind(PartKind::RoofSheet, Material::Shingle), 0, [-0.07 - r.eaves * 0.6, y0, w], [len + 0.07 + r.eaves * 0.6, y1, w + 0.007], own);
             // fascia along the eaves
             let (y0, y1) = y(-r.eaves / cs - 0.022, -r.eaves / cs - 0.002);
             self.stick(&ax, Kind { paint: [0.82, 0.81, 0.78], ..kind(PartKind::Trim, Material::Oak) }, 0, [-0.07 - r.eaves * 0.6, y0, 0.02], [len + 0.07 + r.eaves * 0.6, y1, rd], own);
