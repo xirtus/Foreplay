@@ -26,6 +26,8 @@ pub enum Event {
     Crack { at: Vec3, material: Material, area: f32 },
     /// A pane went to pieces.
     Shatter { part: u32, velocity: Vec3 },
+    /// A loose piece of drywall or tile was crushed to powder and crumbs.
+    Crumble { part: u32, velocity: Vec3 },
     /// Loose pieces struck something.
     Impact { at: Vec3, material: Material, force: f32 },
 }
@@ -560,6 +562,17 @@ impl Wreck {
         self.rest[i as usize].material == Material::Glass && !self.gone[i as usize]
     }
 
+    /// Small loose pieces of plaster and fired clay go to powder when they are hit hard enough.
+    fn crumbles(&self, i: u32, force: f32) -> bool {
+        let k = i as usize;
+        let p = &self.parts[k];
+        matches!(self.rest[k].material, Material::Drywall | Material::CeilingTile | Material::Tile | Material::Ceramic)
+            && !self.gone[k]
+            && self.body_of[k] != 0
+            && p.volume() < 0.006
+            && force > 900.0
+    }
+
     fn shatter(&mut self, i: u32) {
         let k = i as usize;
         let velocity = self.velocity_at(self.body_of[k], self.parts[k].center);
@@ -568,7 +581,11 @@ impl Wreck {
         if let Some(c) = self.collider[k].take() {
             self.world.remove_collider(c);
         }
-        self.events.push(Event::Shatter { part: i, velocity });
+        self.events.push(if self.rest[k].material == Material::Glass {
+            Event::Shatter { part: i, velocity }
+        } else {
+            Event::Crumble { part: i, velocity }
+        });
         let dead: Vec<u32> = self.links_of(i).collect();
         for d in dead {
             self.joint_dead[d as usize] = true;
@@ -699,6 +716,11 @@ impl Wreck {
                 }
             }
             let hard = f.length();
+            for i in [a, b] {
+                if i > 0 && self.crumbles(i - 1, hard) {
+                    self.shatter(i - 1);
+                }
+            }
             if hard > 3000.0 && self.events.len() < 4000 {
                 let i = if a > 0 { a - 1 } else { b - 1 } as usize;
                 self.events.push(Event::Impact { at: self.parts[i].center, material: self.rest[i].material, force: hard });

@@ -4,6 +4,7 @@
 //!
 //! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
 
+pub mod debris;
 mod shapes;
 
 use crate::model::{Building, ItemKind, RoomKind};

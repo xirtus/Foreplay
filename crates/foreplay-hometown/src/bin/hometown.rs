@@ -10,6 +10,7 @@ use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::layout::{Brief, plan};
 use foreplay_hometown::model::{Building, Usage};
 use foreplay_hometown::parts::{Frame, Part, PartKind};
+use foreplay_hometown::render::debris::Debris;
 use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
 use foreplay_hometown::wreck::{Limb, Wreck};
 use std::path::PathBuf;
@@ -153,6 +154,8 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
     let (lo, hi, top) = b.extent();
     let mut w = Wreck::new(f, 1.0 / 60.0);
     painter.set(dev, queue, b, &w.parts, |_| State::default()).expect("parts");
+    let mut debris = Debris::new(dev, 0.02).expect("particles");
+    let day = Daylight::default();
     let r = 1.1f32;
     let at = |t: f32| {
         let x = lo[0] as f32 - 3.0 + 9.0 * t;
@@ -170,6 +173,8 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             w.move_limb(0, a, b);
         }
         w.step(Vec3::ZERO);
+        debris.hear(&w.events, &w.parts);
+        debris.step(dev, queue, 1.0 / 60.0);
         let ms = w.tally.structure_ms + w.tally.pieces_ms;
         physics += ms;
         worst = worst.max(ms);
@@ -179,7 +184,7 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         println!("{i}: {:?}", w.tally);
         let changed = w.take_changed();
         painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], broken: w.broken[i], ..Default::default() }).expect("parts");
-        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &Daylight::default(), &mut |_, _, _, _| {}).clone();
+        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, colour, depth, cam| debris.draw(queue, enc, colour, depth, cam, &day)).clone();
         let px = read_back(dev, queue, &t);
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
         image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}.png", i / every))).expect("write picture");
