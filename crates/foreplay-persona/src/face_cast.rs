@@ -1,0 +1,428 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The house cast: ready people with fixed faces, hair and colours, in named
+//! sets ([`CAST_SETS`]). The first set is "cavepeople".
+//!
+//! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
+//! head, so a game can ask for "Rosa" by name and always get the same face:
+//!
+//! ```
+//! use foreplay_persona::face_cast::{cast_member, cast_person};
+//! let rosa = cast_person(cast_member("Rosa").unwrap()).unwrap();
+//! assert!(rosa.height_m > 1.5);
+//! ```
+
+use crate::face_sculpt::FaceSculpt;
+use crate::face_space::{FaceParams, IrisColour, face_preset};
+use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face};
+use crate::scalp_hair::HairStyle;
+use bevy_math::Vec3;
+use foreplay_people::{Hair, Person, PersonError, PersonRecipe};
+
+/// One ready person.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CastMember {
+    /// Name to ask for.
+    pub name: &'static str,
+    /// Built on the male base (otherwise female).
+    pub man: bool,
+    /// Index into [`crate::FACE_PRESETS`] for the learned head under the sliders.
+    pub base: usize,
+    /// Shared sliders.
+    pub look: &'static FaceLook,
+    /// Keep the ready face's own sliders under the look (it replaces the ones it names).
+    pub keep_base: bool,
+    /// This person's own sliders; they replace the look's.
+    pub own: &'static [(&'static str, f32)],
+    /// Share of the CC0 head sculpt.
+    pub sculpted_head: f32,
+    /// 0 very fair .. 1 very deep.
+    pub skin_tone: f32,
+    /// Beard stubble, 0 .. 1.
+    pub stubble: f32,
+    /// Eye colour.
+    pub iris: IrisColour,
+    /// Cut.
+    pub hair: HairStyle,
+    /// Linear hair colour.
+    pub hair_colour: [f32; 3],
+    /// Linear top colour.
+    pub top: [f32; 3],
+}
+
+/// Women: slim nose, mouth, jaw and neck.
+const GENTLE: FaceLook = FaceLook {
+    name: "gentle",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("head_width", -0.9),
+        ("feature_level", -0.75),
+        ("eye_open", 0.65),
+        ("eye_size", 0.35),
+        ("face_taper", 0.7),
+        ("neck_width", -0.9),
+        ("nose_width", -0.8),
+        ("nostril_flare", -0.35),
+        ("nose_bridge_width", -0.45),
+        ("nose_tip_width", -0.6),
+        ("nose_tip_up", 0.35),
+        ("mouth_width", -0.6),
+        ("lip_fullness", 0.6),
+        ("chin_width", -0.6),
+        ("jaw_width", -0.5),
+        ("brow_ridge", -0.4),
+    ],
+};
+
+/// Men: narrow head, firm jaw, lean cheeks.
+const FIRM: FaceLook = FaceLook {
+    name: "firm",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("face_length", -0.8),
+        ("jaw_width", -0.3),
+        ("chin_length", -0.2),
+        ("head_width", -0.9),
+        ("face_width", -0.6),
+        ("face_taper", 0.5),
+        ("feature_level", -0.5),
+        ("eye_open", 0.45),
+        ("eye_size", 0.25),
+        ("neck_width", -1.0),
+        ("nose_width", -0.7),
+        ("nostril_flare", -0.3),
+        ("nose_bridge_width", -0.4),
+        ("nose_tip_width", -0.5),
+        ("nose_bridge", 0.2),
+        ("mouth_width", -0.2),
+        ("lip_fullness", 0.35),
+        ("jaw_angle", 0.4),
+        ("cheek_fullness", -0.9),
+        ("cheekbone_width", 0.3),
+        ("brow_ridge", 0.2),
+    ],
+};
+
+/// The first narrow-nosed woman.
+const FIRST: FaceLook = FaceLook {
+    name: "first",
+    sculpted_head: 0.0,
+    sliders: &[
+        ("feature_level", -0.6),
+        ("eye_open", 0.6),
+        ("eye_size", 0.3),
+        ("face_taper", 0.7),
+        ("neck_width", -0.9),
+        ("nose_width", -0.9),
+        ("nostril_flare", -0.5),
+        ("nose_bridge_width", -0.6),
+        ("nose_tip_width", -0.7),
+        ("nose_tip_up", 0.35),
+        ("nose_bridge", -0.1),
+        ("mouth_width", -0.8),
+        ("lip_fullness", 0.5),
+        ("chin_width", -0.6),
+        ("chin_projection", -0.2),
+        ("jaw_width", -0.5),
+        ("brow_ridge", -0.5),
+        ("head_width", -0.9),
+    ],
+};
+
+/// The "cavepeople" set: neon hair, soft light-hearted faces.
+pub const CAVEPEOPLE: [CastMember; 13] = [
+    CastMember {
+        name: "Rosa",
+        man: false,
+        base: 0,
+        look: &GENTLE,
+        keep_base: true,
+        own: &[("cheekbone_width", 0.4)],
+        sculpted_head: 0.2,
+        skin_tone: 0.2,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::Bob,
+        hair_colour: [0.9, 0.02, 0.35],
+        top: [0.02, 0.7, 0.75],
+    },
+    CastMember {
+        name: "Marina",
+        man: false,
+        base: 2,
+        look: &GENTLE,
+        keep_base: true,
+        own: &[("lip_fullness", 1.0), ("nose_width", -0.3)],
+        sculpted_head: 0.1,
+        skin_tone: 0.8,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.02, 0.75, 0.8],
+        top: [0.95, 0.05, 0.4],
+    },
+    CastMember {
+        name: "Violet",
+        man: false,
+        base: 10,
+        look: &GENTLE,
+        keep_base: true,
+        own: &[
+            ("eye_tilt", 0.6),
+            ("nose_bridge", -0.3),
+            ("cheekbone_height", 0.4),
+        ],
+        sculpted_head: 0.3,
+        skin_tone: 0.25,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.3, 0.05, 0.9],
+        top: [0.6, 0.9, 0.02],
+    },
+    CastMember {
+        name: "Basil",
+        man: true,
+        base: 1,
+        look: &FIRM,
+        keep_base: true,
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.3,
+        stubble: 0.35,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Short,
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.1, 0.02],
+    },
+    CastMember {
+        name: "Sol",
+        man: true,
+        base: 9,
+        look: &FIRM,
+        keep_base: true,
+        own: &[("lip_fullness", 0.6), ("nose_width", 0.0)],
+        sculpted_head: 0.8,
+        skin_tone: 0.9,
+        stubble: 0.5,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.95, 0.4, 0.01],
+        top: [0.25, 0.03, 0.9],
+    },
+    CastMember {
+        name: "Cobalt",
+        man: true,
+        base: 7,
+        look: &FIRM,
+        keep_base: true,
+        own: &[("chin_projection", 0.4)],
+        sculpted_head: 1.1,
+        skin_tone: 0.1,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Short,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.75, 0.0],
+    },
+    CastMember {
+        name: "Lime",
+        man: false,
+        base: 0,
+        look: &FIRST,
+        keep_base: true,
+        own: &[],
+        sculpted_head: 0.0,
+        skin_tone: 0.22,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Long,
+        hair_colour: [0.45, 0.9, 0.02],
+        top: [0.95, 0.05, 0.4],
+    },
+    CastMember {
+        name: "Peony",
+        man: false,
+        base: 0,
+        look: &FACE_LOOKS[0],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 0.2,
+        skin_tone: 0.25,
+        stubble: 0.0,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Bob,
+        hair_colour: [0.95, 0.05, 0.6],
+        top: [0.02, 0.7, 0.75],
+    },
+    CastMember {
+        name: "Azure",
+        man: false,
+        base: 0,
+        look: &FACE_LOOKS[1],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 0.5,
+        skin_tone: 0.12,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Long,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.15, 0.02],
+    },
+    CastMember {
+        name: "Jade",
+        man: false,
+        base: 2,
+        look: &FACE_LOOKS[1],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 0.5,
+        skin_tone: 0.75,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.02, 0.8, 0.2],
+        top: [0.6, 0.05, 0.9],
+    },
+    CastMember {
+        name: "Clover",
+        man: true,
+        base: 1,
+        look: &FACE_LOOKS[2],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.35,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.05, 0.4],
+    },
+    CastMember {
+        name: "Amber",
+        man: true,
+        base: 9,
+        look: &FACE_LOOKS[3],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 0.9,
+        skin_tone: 0.88,
+        stubble: 0.7,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Buzz,
+        hair_colour: [0.95, 0.6, 0.01],
+        top: [0.25, 0.03, 0.9],
+    },
+    CastMember {
+        name: "Ember",
+        man: true,
+        base: 1,
+        look: &FACE_LOOKS[4],
+        keep_base: false,
+        own: &[],
+        sculpted_head: 1.0,
+        skin_tone: 0.15,
+        stubble: 0.9,
+        iris: IrisColour::Green,
+        hair: HairStyle::Short,
+        hair_colour: [0.9, 0.12, 0.01],
+        top: [0.6, 0.9, 0.02],
+    },
+];
+
+/// The named sets of ready people.
+pub const CAST_SETS: [(&str, &[CastMember]); 1] = [("cavepeople", &CAVEPEOPLE)];
+
+/// Everyone in every set.
+pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
+    CAST_SETS.iter().flat_map(|(_, set)| set.iter())
+}
+
+/// Finds a cast member by name, ignoring case.
+#[must_use]
+pub fn cast_member(name: &str) -> Option<&'static CastMember> {
+    all_cast().find(|c| c.name.eq_ignore_ascii_case(name))
+}
+
+impl CastMember {
+    /// The face as sliders.
+    #[must_use]
+    pub fn sculpt(&self) -> FaceSculpt {
+        let mut s = if self.keep_base {
+            face_preset(self.base).sculpt
+        } else {
+            FaceSculpt::default()
+        };
+        for &(name, v) in self.look.sliders.iter().chain(self.own) {
+            s.set(name, v);
+        }
+        s
+    }
+
+    /// Settings for Persona's face rig, skin shader and portrait renderer.
+    #[must_use]
+    pub fn params(&self) -> FaceParams {
+        FaceParams {
+            sculpt: self.sculpt(),
+            melanin: self.skin_tone,
+            stubble: self.stubble,
+            iris: self.iris,
+            hair: self.hair,
+            hair_colour: Vec3::from(self.hair_colour),
+            smile: 0.0,
+            ..face_preset(self.base)
+        }
+    }
+}
+
+/// A cast member as a posable game person.
+///
+/// # Errors
+/// As [`Person::new`].
+pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
+    let base = if c.man {
+        PersonRecipe::man(1, 1.79, 77.0)
+    } else {
+        PersonRecipe::woman(1, 1.68, 59.0)
+    };
+    let mut p = Person::new(&PersonRecipe {
+        face_variety: 0.0,
+        skin_tone: c.skin_tone,
+        sculpted_head: c.sculpted_head,
+        ..base
+    })?;
+    sculpt_face(&mut p, &c.sculpt());
+    p.outfit.top = c.top;
+    p.outfit.hair_color = c.hair_colour;
+    p.outfit.hair = match c.hair {
+        HairStyle::None | HairStyle::Buzz => Hair::Shaved,
+        HairStyle::Short | HairStyle::Bob => Hair::Short,
+        HairStyle::Long | HairStyle::LongWavy | HairStyle::Coily => Hair::Long,
+    };
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cast_member_builds_with_known_sliders() {
+        for c in all_cast() {
+            for (name, _) in c.look.sliders.iter().chain(c.own) {
+                assert!(crate::SCULPT_CONTROLS.contains(name), "{}: {name}", c.name);
+            }
+            assert_eq!(
+                cast_member(&c.name.to_lowercase()).map(|m| m.name),
+                Some(c.name)
+            );
+            let p = cast_person(c).unwrap();
+            let skin = p.animate(foreplay_people::Motion::Idle, 0.0).unwrap();
+            assert!(skin.iter().flatten().all(|v| v.is_finite()), "{}", c.name);
+        }
+    }
+}

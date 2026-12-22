@@ -10,15 +10,16 @@
 //! every [`Person`] without any data download. Vertex order is the same as
 //! [`Person::skin`], so everything works on posed skin.
 
-use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM};
-use crate::face_space::{EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, vertex_normals};
+use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
+use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
+use crate::face_space::{EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals};
 use crate::shape_space::ShapeTargets;
 use crate::shape_space::{
     PersonaShapeSpace, REGION_ARM, REGION_THIGH_CORE, REGION_TORSO, REGION_UPPER_ARM_CORE,
     ShapeBlockKind, SparseShapeBlock,
 };
 use bevy_math::Vec3;
-use foreplay_people::basis::{Basis, SparseBlock};
+use foreplay_people::basis::{Basis, HeadSculpts, SparseBlock};
 use foreplay_people::person::Rng;
 use foreplay_people::{Person, PersonRecipe};
 use std::sync::OnceLock;
@@ -37,6 +38,54 @@ fn block(kind: ShapeBlockKind, b: &SparseBlock) -> SparseShapeBlock {
             .map(|s| s.iter().map(|&p| v3(p)).collect())
             .collect(),
     }
+}
+
+/// The CC0 head sculpts carried onto another MHR mesh of the same mean head
+/// (lod0's 73k-vertex face), as offsets in metres per vertex of `mean`
+/// (metres, with its triangles). Each vertex blends the offsets of the nearest
+/// lod1 vertices that face the same way, so the two lips and the two lids,
+/// which touch but face each other, never pull on one another.
+#[must_use]
+pub fn cc0_head_offsets(mean: &[Vec3], faces: &[[u32; 3]], sex: f32) -> Vec<Vec3> {
+    const CELL: f32 = 0.01;
+    let base = &Basis::builtin().base;
+    let mut off = vec![[0.0_f32; 3]; base.len()];
+    HeadSculpts::builtin().add_into(&mut off, sex, 1.0);
+    let coarse: Vec<Vec3> = base.iter().map(|&p| v3(p)).collect();
+    let coarse_n = vertex_normals(&coarse, &shape_space().faces);
+    let fine_n = vertex_normals(mean, faces);
+    let key = |p: Vec3| (p / CELL).floor().as_ivec3();
+    let mut grid: std::collections::HashMap<bevy_math::IVec3, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, p) in base.iter().enumerate().filter(|(_, p)| p[1] > 1.35) {
+        grid.entry(key(v3(*p))).or_default().push(i);
+    }
+    mean.iter()
+        .zip(&fine_n)
+        .map(|(&p, &n)| {
+            if p.y < 1.36 {
+                return Vec3::ZERO;
+            }
+            let k = key(p);
+            let (mut sum, mut weight) = (Vec3::ZERO, 0.0_f32);
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        let cell = grid.get(&(k + bevy_math::IVec3::new(x, y, z)));
+                        for &i in cell.into_iter().flatten() {
+                            let d2 = (v3(base[i]) - p).length_squared();
+                            let fade = (1.0 - d2 / (CELL * CELL)).max(0.0);
+                            let same = n.dot(coarse_n[i]).max(0.02).powi(3);
+                            let w = same * fade * fade / (d2 + 1e-6);
+                            sum += v3(off[i]) * w;
+                            weight += w;
+                        }
+                    }
+                }
+            }
+            if weight > 0.0 { sum / weight } else { Vec3::ZERO }
+        })
+        .collect()
 }
 
 /// Persona's shape space built from the people basis (cached).
@@ -116,13 +165,21 @@ pub fn face_rig() -> Result<&'static FaceRig, FaceRigError> {
 pub struct PeopleFace {
     /// Both eyeballs (left, right), with iris and pupil sizes.
     pub eyes: [EyeGlobe; 2],
-    /// Lash and brow hairs.
+    /// Lash hairs first (`hairs[..lash_count]`), then brow hairs.
     pub hairs: Vec<HairStrand>,
+    /// How many of `hairs` are lashes (draw them near-black, brows in the hair colour).
+    pub lash_count: usize,
     /// Skin triangles with the flat eye-closing triangles removed and the
     /// lip seam opened where the lips part.
     pub skin_triangles: Vec<[u32; 3]>,
     /// Iris colour, linear RGB.
     pub iris: [f32; 3],
+}
+
+/// Lash length for a build: women's full, men's a good deal shorter.
+#[must_use]
+pub fn lash_length(sex: f32) -> f32 {
+    1.0 - 0.45 * sex.clamp(0.0, 1.0)
 }
 
 /// Persona eyes, lashes and brows on `skin` (positions from
@@ -143,11 +200,18 @@ pub fn people_face(
         sex_spectrum: person.recipe.sex,
         ..FaceParams::default()
     };
-    let mut hairs = rig.lashes(&pos, &normals, &eyes, person.recipe.seed as u32);
+    let keep = lash_length(person.recipe.sex);
+    let mut hairs: Vec<HairStrand> = rig
+        .lashes(&pos, &normals, &eyes, person.recipe.seed as u32)
+        .into_iter()
+        .map(|l| l.shortened(keep))
+        .collect();
+    let lash_count = hairs.len();
     hairs.extend(rig.brows(&pos, &normals, &params, &eyes));
     Ok(PeopleFace {
         eyes,
         hairs,
+        lash_count,
         skin_triangles: rig.visible_faces(&pos),
         iris: iris_colour(person.recipe.seed, person.recipe.skin_tone),
     })
@@ -172,39 +236,242 @@ pub fn sculpt_face(person: &mut Person, sculpt: &FaceSculpt) {
     person.add_rest_offsets(&d);
 }
 
-/// A natural sculpt for a recipe: finer, straighter noses than the scan
-/// average, softer jaws and fuller lips for women, firmer jaws and brows for
-/// men, plus a little per-seed variety.
+/// A named face style: [`FaceSculpt`] slider values every face of the style
+/// starts from, and how much of the CC0 head sculpt goes under them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceLook {
+    /// Name for menus and command lines.
+    pub name: &'static str,
+    /// Share of the CC0 head sculpt (0 .. 1).
+    pub sculpted_head: f32,
+    /// `(control, value)`; controls not listed start at 0.
+    pub sliders: &'static [(&'static str, f32)],
+}
+
+/// The face styles of generated people. This table is the one place that sets
+/// how they look: add a style here and it joins every crowd. The first
+/// [`WOMEN_LOOKS`] are for women, the rest for men.
+pub const FACE_LOOKS: [FaceLook; 5] = [
+    // Tall round lids, a small nose and mouth, a tapered jaw, a slim neck.
+    FaceLook {
+        name: "soft",
+        sculpted_head: 0.2,
+        sliders: &[
+            ("head_width", -0.9),
+            ("feature_level", -0.7),
+            ("face_taper", 0.6),
+            ("neck_width", -0.8),
+            ("eye_open", 0.6),
+            ("eye_size", 0.3),
+            ("brow_ridge", -0.4),
+            ("nose_width", -0.75),
+            ("nostril_flare", -0.3),
+            ("nose_bridge_width", -0.45),
+            ("nose_tip_width", -0.6),
+            ("nose_tip_up", 0.3),
+            ("mouth_width", -0.55),
+            ("lip_fullness", 0.6),
+            ("cheekbone_width", 0.2),
+            ("jaw_width", -0.45),
+            ("chin_width", -0.55),
+        ],
+    },
+    // A long narrow head, low hooded brows, a straight strong nose, a wide
+    // mouth and a clear jaw line.
+    FaceLook {
+        name: "striking",
+        sculpted_head: 0.5,
+        sliders: &[
+            ("head_width", -1.3),
+            ("feature_level", -0.2),
+            ("face_taper", 0.25),
+            ("neck_width", -1.0),
+            ("eye_open", 0.1),
+            ("eye_size", 0.35),
+            ("eye_depth", 0.5),
+            ("eye_tilt", 0.3),
+            ("brow_height", -0.5),
+            ("brow_ridge", 0.2),
+            ("nose_classic", 0.7),
+            ("nose_length", 0.4),
+            ("nose_width", -0.5),
+            ("nose_bridge_width", -0.4),
+            ("nose_tip_width", -0.5),
+            ("nose_bridge", 0.4),
+            ("mouth_width", 0.1),
+            ("lip_fullness", 0.65),
+            ("cheek_fullness", -0.7),
+            ("cheekbone_width", 0.5),
+            ("cheekbone_height", 0.4),
+            ("jaw_angle", 0.3),
+            ("jaw_width", -0.15),
+            ("chin_length", 0.4),
+        ],
+    },
+    // A broad jaw and cheekbones, from the CC0 male sculpt.
+    FaceLook {
+        name: "strong",
+        sculpted_head: 1.0,
+        sliders: &[
+            ("face_length", -0.8),
+            ("jaw_width", -0.3),
+            ("feature_level", -0.5),
+            ("chin_length", -0.2),
+            ("head_width", -0.9),
+            ("face_width", -0.6),
+            ("face_taper", 0.5),
+            ("neck_width", -1.0),
+            ("eye_open", 0.4),
+            ("eye_size", 0.25),
+            ("nose_width", -0.7),
+            ("nostril_flare", -0.3),
+            ("nose_bridge_width", -0.4),
+            ("nose_tip_width", -0.5),
+            ("nose_bridge", 0.2),
+            ("mouth_width", -0.2),
+            ("lip_fullness", 0.35),
+            ("jaw_angle", 0.4),
+            ("cheek_fullness", -0.9),
+            ("cheekbone_width", 0.3),
+            ("brow_ridge", 0.2),
+        ],
+    },
+    // A leaner, longer face with a straight nose and deeper eyes.
+    FaceLook {
+        name: "lean",
+        sculpted_head: 0.9,
+        sliders: &[
+            ("face_length", -0.5),
+            ("feature_level", -0.4),
+            ("head_width", -1.2),
+            ("face_width", -0.8),
+            ("face_taper", 0.8),
+            ("neck_width", -1.1),
+            ("eye_open", 0.3),
+            ("eye_size", 0.3),
+            ("eye_depth", 0.4),
+            ("nose_classic", 0.6),
+            ("nose_length", 0.0),
+            ("nose_width", -0.8),
+            ("nose_bridge_width", -0.4),
+            ("nose_tip_width", -0.6),
+            ("mouth_width", -0.1),
+            ("lip_fullness", 0.4),
+            ("cheek_fullness", -1.0),
+            ("cheekbone_width", 0.5),
+            ("chin_length", 0.0),
+            ("jaw_width", -0.5),
+        ],
+    },
+    // Heavy low brows over deep eyes, hollow cheeks, a firm chin.
+    FaceLook {
+        name: "rugged",
+        sculpted_head: 1.0,
+        sliders: &[
+            ("face_length", -0.7),
+            ("jaw_width", -0.3),
+            ("feature_level", -0.5),
+            ("chin_length", -0.1),
+            ("head_width", -1.0),
+            ("face_width", -0.6),
+            ("face_taper", 0.7),
+            ("neck_width", -0.9),
+            ("eye_open", 0.05),
+            ("eye_size", 0.1),
+            ("eye_depth", 0.8),
+            ("brow_height", -0.7),
+            ("brow_ridge", 0.9),
+            ("nose_classic", 0.4),
+            ("nose_bridge", 0.3),
+            ("nose_width", -0.6),
+            ("nose_bridge_width", -0.2),
+            ("nose_tip_width", -0.4),
+            ("mouth_width", -0.1),
+            ("lip_fullness", 0.15),
+            ("cheek_fullness", -1.0),
+            ("cheekbone_width", 0.4),
+            ("jaw_angle", 0.4),
+            ("chin_projection", 0.5),
+        ],
+    },
+];
+
+/// How many of [`FACE_LOOKS`] are women's.
+pub const WOMEN_LOOKS: usize = 2;
+
+/// Per-person variation on top of a look: `(control, standard deviation)`.
+const VARIATION: [(&str, f32); 20] = [
+    ("face_length", 0.25),
+    ("head_width", 0.2),
+    ("face_width", 0.3),
+    ("face_taper", 0.25),
+    ("feature_level", 0.2),
+    ("eye_open", 0.2),
+    ("eye_spacing", 0.3),
+    ("eye_tilt", 0.35),
+    ("eye_depth", 0.3),
+    ("brow_height", 0.25),
+    ("nose_width", 0.45),
+    ("nose_bridge", 0.35),
+    ("nose_tip_up", 0.3),
+    ("nose_length", 0.35),
+    ("mouth_width", 0.3),
+    ("lip_fullness", 0.4),
+    ("cheek_fullness", 0.3),
+    ("cheekbone_height", 0.3),
+    ("jaw_width", 0.3),
+    ("chin_length", 0.35),
+];
+
+/// The two [`FACE_LOOKS`] a person mixes and the second one's share. Most
+/// people lean clearly to one look.
+fn look_mix(recipe: &PersonRecipe) -> (&'static FaceLook, &'static FaceLook, f32) {
+    let looks = if recipe.sex < 0.5 {
+        &FACE_LOOKS[..WOMEN_LOOKS]
+    } else {
+        &FACE_LOOKS[WOMEN_LOOKS..]
+    };
+    let mut r = Rng::new(recipe.seed ^ 0x100C_FACE);
+    let n = looks.len();
+    let a = (r.uniform() * n as f32) as usize % n;
+    let b = (a + 1 + (r.uniform() * (n - 1) as f32) as usize) % n;
+    (&looks[a], &looks[b], 0.5 * r.uniform().powi(2))
+}
+
+/// The face sculpt for a recipe: its mix of [`FACE_LOOKS`] with its own
+/// per-seed variation.
 #[must_use]
 pub fn natural_sculpt(recipe: &PersonRecipe) -> FaceSculpt {
-    let f = 1.0 - recipe.sex.clamp(0.0, 1.0);
-    let m = 1.0 - f;
+    let (a, b, t) = look_mix(recipe);
+    let mut s = look_sculpt(a, 1.0 - t);
+    let other = look_sculpt(b, t);
     let mut r = Rng::new(recipe.seed ^ 0x5C0F_7ACE);
-    let mut s = FaceSculpt::default();
-    let mut put = |k: &str, base: f32, sd: f32, r: &mut Rng| {
-        s.set(k, base + sd * r.normal().clamp(-2.0, 2.0));
-    };
-    put("nose_classic", 0.5, 0.25, &mut r);
-    put("nose_bridge_width", -0.45 - 0.15 * f, 0.15, &mut r);
-    put("nose_tip_width", -0.45 - 0.2 * f, 0.15, &mut r);
-    put("nose_width", -0.25 - 0.2 * f, 0.15, &mut r);
-    put("nostril_flare", -0.2, 0.1, &mut r);
-    put("nose_bridge", 0.2 + 0.1 * m, 0.2, &mut r);
-    put("nose_tip_up", 0.15 * f, 0.15, &mut r);
-    put("nose_hump", 0.0, 0.25 * m, &mut r);
-    put("cheek_fullness", -0.3, 0.15, &mut r);
-    put("cheekbone_height", 0.25 * f + 0.1, 0.15, &mut r);
-    put("cheekbone_width", 0.1, 0.15, &mut r);
-    put("jaw_width", 0.35 * m - 0.35 * f, 0.15, &mut r);
-    put("jaw_angle", 0.5 * m - 0.1 * f, 0.15, &mut r);
-    put("chin_width", 0.2 * m - 0.35 * f, 0.15, &mut r);
-    put("chin_projection", 0.2 + 0.15 * m, 0.15, &mut r);
-    put("brow_ridge", 0.35 * m - 0.3 * f, 0.15, &mut r);
-    put("lip_fullness", 0.35 * f, 0.15, &mut r);
-    put("eye_size", 0.15 * f, 0.1, &mut r);
-    put("eye_tilt", 0.15 * f, 0.1, &mut r);
-    put("face_width", -0.15 - 0.15 * f, 0.1, &mut r);
+    for name in SCULPT_CONTROLS {
+        let spread = VARIATION.iter().find(|v| v.0 == name).map_or(0.0, |v| v.1);
+        let vary = spread * r.normal().clamp(-2.0, 2.0) * recipe.face_variety;
+        let mixed = s.get(name).unwrap_or(0.0) + other.get(name).unwrap_or(0.0);
+        s.set(name, mixed + vary);
+    }
     s
+}
+
+/// A look's sliders at `amount` (1 = the full look).
+#[must_use]
+pub fn look_sculpt(look: &FaceLook, amount: f32) -> FaceSculpt {
+    let mut s = FaceSculpt::default();
+    for &(name, v) in look.sliders {
+        s.set(name, v * amount);
+    }
+    s
+}
+
+/// The recipe with the CC0 head share its looks were judged with.
+fn house_head(recipe: &PersonRecipe) -> PersonRecipe {
+    let (a, b, t) = look_mix(recipe);
+    PersonRecipe {
+        sculpted_head: recipe.sculpted_head * (a.sculpted_head * (1.0 - t) + b.sculpted_head * t),
+        ..recipe.clone()
+    }
 }
 
 /// A person with Persona's natural face sculpt applied.
@@ -212,7 +479,7 @@ pub fn natural_sculpt(recipe: &PersonRecipe) -> FaceSculpt {
 /// # Errors
 /// As [`Person::new`].
 pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::PersonError> {
-    let mut p = Person::new(recipe)?;
+    let mut p = Person::new(&house_head(recipe))?;
     sculpt_face(&mut p, &natural_sculpt(recipe));
     Ok(p)
 }
@@ -235,6 +502,7 @@ pub fn shapely_person(
     recipe: &PersonRecipe,
     shapeliness: f32,
 ) -> Result<Person, foreplay_people::PersonError> {
+    let recipe = &house_head(recipe);
     let base = Person::new(recipe)?;
     let space = shape_space();
     let now = space.measure(&space.evaluate(&base.body_coefficients, recipe.height_m));
@@ -261,6 +529,79 @@ pub fn shapely_person(
     Ok(p)
 }
 
+/// Persona's scalp roots on the people mesh (scattered once).
+pub fn scalp() -> &'static ScalpHair {
+    static S: OnceLock<ScalpHair> = OnceLock::new();
+    S.get_or_init(|| {
+        let b = Basis::builtin();
+        let rest_cm: Vec<Vec3> = b.base.iter().map(|&p| v3(p) * 100.0).collect();
+        ScalpHair::new(&rest_cm, &b.triangles, 120_000, 0xA11)
+    })
+}
+
+/// The Persona cut that matches a person's painted outfit hair.
+#[must_use]
+pub fn hair_style(person: &Person) -> HairStyle {
+    use foreplay_people::Hair;
+    let pick = (person.recipe.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) % 4;
+    let female = person.recipe.sex < 0.5;
+    match person.outfit.hair {
+        Hair::Shaved => HairStyle::Buzz,
+        Hair::Short if female => HairStyle::Bob,
+        Hair::Short => HairStyle::Short,
+        Hair::Long if person.recipe.skin_tone > 0.7 && pick == 0 => HairStyle::Coily,
+        Hair::Long if pick == 1 => HairStyle::LongWavy,
+        Hair::Long => HairStyle::Long,
+    }
+}
+
+/// Real strand hair (Persona's groom) for one posed person, in the cut and
+/// colour of their outfit. `strands` around 20k-60k; the roots follow `skin`.
+#[must_use]
+pub fn people_hair(person: &Person, skin: &[[f32; 3]], strands: usize) -> Vec<GrownStrand> {
+    let pos: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
+    let nrm = vertex_normals(&pos, person.triangles());
+    let params = HairParams {
+        style: hair_style(person),
+        colour: v3(person.outfit.hair_color),
+        grey: 0.0,
+        part: if person.recipe.sex > 0.5 { 0.6 } else { 0.3 },
+        strands,
+        seed: person.recipe.seed as u32,
+    };
+    scalp().grow(&pos, &nrm, &params, person.height_m)
+}
+
+/// Persona's skin, hair and iris settings for a person, for its skin shader
+/// and portrait renderer. The shape and expression live in the person's skin.
+#[must_use]
+pub fn people_params(person: &Person) -> FaceParams {
+    let r = &person.recipe;
+    let [red, green, blue] = iris_colour(r.seed, r.skin_tone);
+    FaceParams {
+        sex_spectrum: r.sex,
+        melanin: r.skin_tone,
+        seed: r.seed as u32,
+        smile: 0.0,
+        // Two men in three have some stubble.
+        stubble: if r.sex > 0.5 {
+            (Rng::new(r.seed ^ 0xBEA2D).uniform() * 1.5 - 0.5).max(0.0)
+        } else {
+            0.0
+        },
+        hair: hair_style(person),
+        hair_colour: v3(person.outfit.hair_color),
+        iris: if blue > green {
+            IrisColour::Blue
+        } else if green > red {
+            IrisColour::Green
+        } else {
+            IrisColour::Brown
+        },
+        ..FaceParams::default()
+    }
+}
+
 /// An iris colour (linear RGB): brown is most common, lighter eyes more
 /// likely with fair skin.
 #[must_use]
@@ -281,6 +622,19 @@ pub fn iris_colour(seed: u64, skin_tone: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_name_real_controls_in_range() {
+        let names = VARIATION.iter().map(|v| v.0);
+        let sliders = FACE_LOOKS.iter().flat_map(|l| l.sliders);
+        for &(name, v) in sliders.clone() {
+            assert!(v.abs() <= 1.5, "{name} {v}");
+        }
+        for name in names.chain(sliders.map(|s| s.0)) {
+            assert!(SCULPT_CONTROLS.contains(&name), "unknown control {name}");
+        }
+    }
+
     use foreplay_people::{Motion, PersonRecipe};
 
     #[test]
@@ -348,6 +702,31 @@ mod tests {
             .zip(&b.body.rest_positions)
             .filter(|(p, q)| (0..3).any(|k| (p[k] - q[k]).abs() > 5e-4))
             .count();
-        assert!(moved > 200 && moved < 6000, "moved {moved}");
+        // The head and upper neck, never the body below them.
+        assert!(moved > 200, "moved {moved}");
+        let low = (a.body.rest_positions.iter())
+            .zip(&b.body.rest_positions)
+            .filter(|(p, _)| p[1] < 1.2)
+            .all(|(p, q)| (0..3).all(|k| (p[k] - q[k]).abs() < 5e-3));
+        assert!(low, "the body moved");
+    }
+
+    /// The size test alone cut lid skin away on this mesh, which showed as
+    /// torn eye whites and a stare: the opening must be the cap strip only.
+    #[test]
+    fn eye_openings_are_the_cap_and_not_lid_skin() {
+        let rig = face_rig().unwrap();
+        let base = &Basis::builtin().base;
+        for e in &rig.eyes {
+            let ids: std::collections::BTreeSet<u32> = e.faces.iter().flatten().copied().collect();
+            assert_eq!(e.faces.len(), ids.len() - 2, "a strip has two fewer faces than vertices");
+            let range = |k: usize| {
+                let v: Vec<f32> = ids.iter().map(|&i| base[i as usize][k] * 100.0).collect();
+                v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)
+            };
+            println!("{} faces, {:.2} x {:.2} cm", e.faces.len(), range(0), range(1));
+            assert!((2.3..3.2).contains(&range(0)), "aperture width {}", range(0));
+            assert!((0.7..1.2).contains(&range(1)), "aperture height {}", range(1));
+        }
     }
 }

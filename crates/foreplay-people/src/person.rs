@@ -401,7 +401,7 @@ impl Person {
             mass_kg: vol * recipe.density(),
             height_m: recipe.height_m,
             head_scale,
-            face: [0.0; MHR_EXPRESSIONS],
+            face: FaceMuscles::default().mhr_weights(),
             seam: seam_split(basis),
         })
     }

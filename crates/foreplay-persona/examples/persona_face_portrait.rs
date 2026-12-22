@@ -19,6 +19,9 @@
 use std::io::Write as _;
 
 use bevy_math::{Mat3, Vec3};
+use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+use foreplay_persona::face_cast::{CastMember, cast_member};
+use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, shape_space};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_detail::{
     FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness,
@@ -28,7 +31,7 @@ use foreplay_persona::face_space::{
 };
 use foreplay_persona::mouth::{MouthMesh, MouthRig};
 use foreplay_persona::scalp_hair::{
-    GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair, scalp_weight, shade_hair,
+    GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair, brow_colour, shade_hair,
 };
 use foreplay_persona::skin_shading::{
     DepthMap, SkinLight, SkinPoint, aces, ambient_occlusion, encode_srgb, portrait_lights,
@@ -93,6 +96,10 @@ struct Scene {
     params: FaceParams,
     before: bool,
     hair: Vec<GrownStrand>,
+    /// Colour of a plain scoop-neck top, if worn.
+    top: Option<Vec3>,
+    /// Per head vertex: how much hair covers the skin.
+    hair_cover: Vec<f32>,
     hair_key: Option<HairOpacityMap>,
     hair_sky: Option<HairOpacityMap>,
     /// Teeth, gums, tongue and mouth cavity.
@@ -187,15 +194,22 @@ fn shade_skin_px(
         nd,
         albedo: {
             let a = skin_albedo(rest, &r, look);
-            if s.hair.is_empty() || !on_face {
+            if let Some(top) = s.top.filter(|_| on_face && knit(rest) > 0.0) {
+                // Knit top: matte cloth, darker in the collar's rib.
+                top * (0.8 + 0.2 * knit(rest))
+            } else if s.hair.is_empty() || !on_face {
                 a
             } else {
                 // Dense hair darkens the scalp it grows from.
-                let w = scalp_weight(rest);
-                a.lerp(s.params.hair_colour * 0.9, 0.8 * w)
+                let w: f32 = (0..3).map(|k| s.hair_cover[t[k] as usize] * b[k]).sum();
+                a.lerp(s.params.hair_colour * 0.7, 0.8 * w)
             }
         },
-        roughness: skin_roughness(&r),
+        roughness: if s.top.is_some() && on_face && knit(rest) > 0.0 {
+            0.95
+        } else {
+            skin_roughness(&r)
+        },
         ao,
         cavity: skin_cavity(rest, &r, look),
         thin: r.ears * 0.6 + r.nose * 0.1,
@@ -473,6 +487,13 @@ fn read_pssp(path: &str) -> PersonaShapeSpace {
     PersonaShapeSpace::from_bytes(&std::fs::read(path).expect("read pssp")).expect("pssp")
 }
 
+/// How far a mean-mesh point (cm) is inside the top: 0 bare skin, 1 cloth.
+fn knit(p: Vec3) -> f32 {
+    let neckline = 145.5 - 6.0 * (-(p.x / 8.0).powi(2)).exp() * if p.z > 0.0 { 1.0 } else { 0.3 };
+    let d = neckline - p.y;
+    if d < 0.0 { 0.0 } else { (d / 0.9).clamp(0.05, 1.0) }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args[1].clone();
@@ -481,6 +502,11 @@ fn main() {
     let mut lod1: Option<PersonaShapeSpace> = None;
     let mut detail: Option<PersonaDetailMesh> = None;
     let mut face = 0usize;
+    // A generated game person (seed) instead of a hand-made face preset.
+    let mut person: Option<Person> = None;
+    // Someone from the house cast, by name.
+    let mut cast: Option<&CastMember> = None;
+    let mut expression = Expression::Neutral;
     let mut yaw = 0.0_f32;
     let (mut w, mut h) = (900usize, 1100usize);
     let mut view = "portrait";
@@ -500,6 +526,20 @@ fn main() {
                     PersonaDetailMesh::from_bytes(&std::fs::read(&v).expect("read psdm"))
                         .expect("psdm"),
                 )
+            }
+            "--person" => {
+                let mut r = PersonRecipe::random(v.parse().unwrap_or(1));
+                r.variety = 0.4;
+                person = Some(persona_person(&r).expect("person"));
+            }
+            "--cast" => {
+                cast = Some(cast_member(&v).expect("cast name"));
+            }
+            "--expr" => {
+                expression = Expression::ALL
+                    .into_iter()
+                    .find(|e| format!("{e:?}").eq_ignore_ascii_case(&v))
+                    .expect("expression name");
             }
             "--face" => face = v.parse().unwrap_or(0),
             "--yaw" => yaw = v.parse().unwrap_or(0.0),
@@ -530,11 +570,49 @@ fn main() {
         i += 2;
     }
     let mut params = face_preset(face);
+    if let Some(c) = cast {
+        params = c.params();
+    }
+    if let Some(p) = &person {
+        params = people_params(p);
+        space = Some(shape_space().clone());
+    }
     if let Some(hs) = hair_override {
         params.hair = hs;
     }
+    let mut top = person
+        .as_ref()
+        .map(|p| Vec3::from(p.outfit.top))
+        .or(cast.map(|c| Vec3::from(c.top)));
+    let mut cc0 = cast.map_or(0.0, |c| c.sculpted_head);
     for (k, v) in &over {
         match k.as_str() {
+            "look" => {
+                let l = FACE_LOOKS.iter().find(|l| l.name == v).expect("look name");
+                params.sculpt = look_sculpt(l, 1.0);
+                cc0 = l.sculpted_head;
+            }
+            "cc0" => cc0 = v.parse().unwrap_or(0.0),
+            "top_rgb" => {
+                let c: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                if let [r, g, b] = c[..] {
+                    top = Some(Vec3::new(r, g, b));
+                }
+            }
+            "hair_rgb" => {
+                let c: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                if let [r, g, b] = c[..] {
+                    params.hair_colour = Vec3::new(r, g, b);
+                }
+            }
+            "iris" => {
+                params.iris = match v.as_str() {
+                    "blue" => foreplay_persona::IrisColour::Blue,
+                    "green" => foreplay_persona::IrisColour::Green,
+                    "hazel" => foreplay_persona::IrisColour::Hazel,
+                    _ => foreplay_persona::IrisColour::Brown,
+                }
+            }
             "age" => params.age_years = v.parse().unwrap_or(params.age_years),
             "smile" => params.smile = v.parse().unwrap_or(params.smile),
             "lids" => params.lid_rest = v.parse().unwrap_or(params.lid_rest),
@@ -544,6 +622,7 @@ fn main() {
             "frown" => params.frown = v.parse().unwrap_or(0.0),
             "squint" => params.squint = v.parse().unwrap_or(0.0),
             "freckles" => params.freckles = v.parse().unwrap_or(0.0),
+            "stubble" => params.stubble = v.parse().unwrap_or(0.0),
             "jaw" => params.jaw_open = v.parse().unwrap_or(0.0),
             "lips_part" => params.lips_part = v.parse().unwrap_or(0.0),
             "sculpt" => {
@@ -578,7 +657,9 @@ fn main() {
         PersonaBodyPreset::MaleAthleticMuscular
     };
     let body = preset_coefficients(preset);
-    let height = preset.measurements().height_cm * 0.01;
+    let height = person
+        .as_ref()
+        .map_or(preset.measurements().height_cm * 0.01, |p| p.height_m);
 
     let sp = space.as_ref().expect("--pssp FILE (lod0, version 3)");
     let mut scene;
@@ -600,6 +681,8 @@ fn main() {
             params: params.clone(),
             before: true,
             hair: Vec::new(),
+            hair_cover: Vec::new(),
+            top,
             hair_key: None,
             hair_sky: None,
             mouth: MouthMesh::default(),
@@ -607,7 +690,18 @@ fn main() {
         rig = None;
     } else {
         let r = FaceRig::new(sp, params.seed).expect("face rig");
-        let head = r.evaluate(sp, &body, &params, height);
+        let mut head = r.evaluate(sp, &body, &params, height);
+        if let Some(p) = &mut person {
+            p.set_face(&expression.muscles());
+            let skin = p.animate(Motion::Idle, 0.0).expect("pose");
+            head = skin.into_iter().map(Vec3::from).collect();
+        } else if cc0 != 0.0 {
+            let k = cc0 * height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
+            let off = foreplay_persona::people_bridge::cc0_head_offsets(&sp.mean, &sp.faces, params.sex_spectrum);
+            for (p, o) in head.iter_mut().zip(off) {
+                *p += o * k;
+            }
+        }
         let face_n = head.len();
         let mean_cm: Vec<Vec3> = sp.mean.iter().map(|p| *p * 100.0).collect();
         let mouth = MouthRig::new(&mean_cm).pose(&mean_cm, &head);
@@ -635,6 +729,8 @@ fn main() {
             params: params.clone(),
             before: false,
             hair: Vec::new(),
+            hair_cover: Vec::new(),
+            top,
             hair_key: None,
             hair_sky: None,
             mouth,
@@ -699,10 +795,15 @@ fn main() {
         }
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         for l in r.lashes(&scene.pos, &scene.nrm, &eyes, params.seed) {
+            let l = l.shortened(lash_length(params.sex_spectrum));
             strands.push((l, Vec3::new(0.012, 0.009, 0.007)));
         }
+        for b in r.stubble(&scene.pos, &scene.nrm, &params) {
+            strands.push((b, brow_colour(params.hair_colour)));
+        }
         for b in r.brows(&scene.pos, &scene.nrm, &params, &eyes) {
-            strands.push((b, params.hair_colour));
+            // Brows are darker than the hair, and dyed hair keeps natural brows.
+            strands.push((b, brow_colour(params.hair_colour)));
         }
         scene.eyes = eyes.into_iter().collect();
         scene.strands = strands;
@@ -718,6 +819,7 @@ fn main() {
                 seed: params.seed,
             };
             let t0 = std::time::Instant::now();
+            scene.hair_cover = scalp.cover();
             scene.hair = scalp.grow(&scene.pos, &scene.nrm, &hp, height);
             eprintln!("hair: {} strands in {:.1?}", scene.hair.len(), t0.elapsed());
         }
