@@ -9,6 +9,7 @@ description = "Procedural terrain DAG, content-addressed Merkle caching, road/ri
 [dependencies]
 causeway = { git = "https://github.com/xirtus/causeway", rev = "c80c625058bd0dc9a9bfb993293d008b5255885e" }
 foreplay-ir = { path = "../foreplay-ir" }
+foreplay-caves = { path = "../foreplay-caves" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-render = { path = "../foreplay-render" }
 bevy_math = { workspace = true }

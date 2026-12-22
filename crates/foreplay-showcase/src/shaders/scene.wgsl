@@ -787,7 +787,7 @@ fn transform(i: VIn) -> VOut {
     let nmat = mat3x3f(i.n0.xyz, i.n1.xyz, i.n2.xyz);
     var wp = (model * vec4f(animate(i), 1.0)).xyz;
     let t = g.cam_pos.w;
-    if (i.wind > 0.0 && i.mat != 14u) {
+    if (i.wind > 0.0 && i.mat != 14u && i.mat != 30u) {
         let phase = i.tint.w * 6.28 + wp.x * 0.05 + wp.z * 0.04;
         let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
         if (wp.y < -0.5) {
@@ -810,6 +810,7 @@ fn transform(i: VIn) -> VOut {
     o.aux = i.aux;
     o.ao = i.ao;
     o.local = i.pos;
+    if (i.mat == 30u) { o.local.x = i.wind; } // the cave's lamp light
     return o;
 }
 
@@ -1076,6 +1077,64 @@ fn fs_object(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
 // world position and uv: the forward pass hands in dpdx/dpdy, the
 // visibility-buffer resolve (visbuf.wgsl) analytic ones from the triangle's
 // barycentrics, so both shade every static material identically.
+// ------------------------------------------------------------ the cave
+// Rock, dripstone and water of the island's cave (cave.rs). The lamps' light is baked per
+// vertex with its shadows and bounces; the bumps of the surface turn it per pixel.
+fn cave_shade(i: VOut, n: vec3f, v: vec3f, dist: f32, px: f32) -> vec4f {
+    let p = i.world;
+    let warm = vec3f(1.60, 1.21, 0.82);
+    var s: Surface;
+    s.metal = 0.0; s.transl = 0.0; s.emissive = vec3f(0.0); s.spec = 1.0;
+    s.ao = i.ao;
+    var through = 0.0;
+    if (i.aux > 1.5) {
+        // still water over pale calcite: clear at the rim, blue-green where it is deep
+        let t = g.cam_pos.w;
+        let r = vec2f(vnoise(p.xz * 2.3 + t * 0.25), vnoise(p.zx * 2.3 - t * 0.21)) - 0.5;
+        s.n = normalize(vec3f(r.x * 0.02, 1.0, r.y * 0.02));
+        let deep = 1.0 - exp(-i.color.x * vec3f(3.2, 1.25, 1.35));
+        s.albedo = mix(vec3f(0.34, 0.31, 0.24), vec3f(0.012, 0.075, 0.070), deep);
+        s.rough = 0.04;
+    } else {
+        let a = CaveAt(p, n, vec3f(0.0995, 0.995, -0.0597), i.uv.x, i.uv.y, i.color.x, i.color.y, i.color.z, i.color.w,
+            CAVE_KIND, CAVE_ROCK, u32(i.aux + 0.5), CAVE_SEED, max(px, 1e-5));
+        let k = cave_look(a);
+        s.albedo = k.albedo; s.n = k.normal; s.rough = k.rough;
+        through = k.through;
+        // out in the day the floor is the same trodden earth as the path before the mouth
+        let earth = vec3f(0.30, 0.22, 0.135) * (0.75 + 0.5 * vnoise(p.xz * 3.0));
+        s.albedo = mix(s.albedo, earth, smoothstep(0.40, 0.75, i.ao) * smoothstep(0.75, 0.95, n.y) * smoothstep(0.1, 0.4, i.color.w));
+    }
+    let sh = shadow_at(p, n) * cloud_shadow(p);
+    var col = shade(s, p, v, sh);
+    // lamps
+    var plain = 1e-4;
+    var bumped = 0.0;
+    var spec = vec3f(0.0);
+    let rough = max(s.rough * s.rough, select(0.05, 0.003, i.aux > 1.5));
+    let nv = max(dot(s.n, v), 1e-3);
+    for (var j = 0; j < CAVE_LAMPS; j++) {
+        let e = CAVE_LAMP[j].xyz - p;
+        let d2 = max(dot(e, e), 0.04);
+        let l = e / sqrt(d2);
+        let f = CAVE_LAMP[j].w / d2;
+        plain += f * max(dot(n, l), 0.0);
+        bumped += f * max((dot(s.n, l) + through) / (1.0 + through), 0.0);
+        let nl = max(dot(s.n, l), 0.0);
+        let h = normalize(l + v);
+        spec += f * nl * d_ggx(max(dot(s.n, h), 0.0), rough) * v_smith(nv, max(nl, 1e-3), rough) * fresnel(dot(h, v), vec3f(0.04)) * PI;
+    }
+    let seen = clamp(i.local.x / plain, 0.0, 1.0);
+    let lit = i.local.x * mix(1.0, clamp(bumped / plain, 0.25, 2.2), seen);
+    col += warm * (s.albedo * lit * select(mix(0.55, 1.0, i.color.x), 1.0, i.aux > 1.5) + min(spec * 0.7, vec3f(1.6)) * seen);
+    if (i.aux > 1.5) {
+        // lamp light off the walls, mirrored
+        let f = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+        col += warm * i.local.x * f * 0.35;
+    }
+    return vec4f(apply_fog(col, p), 1.0);
+}
+
 fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2f) -> vec4f {
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
@@ -1500,6 +1559,10 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         }
         default: {}
     }
+    if (i.mat == 30u) {
+        return cave_shade(i, n, v, dist, max(length(gx), length(gy)));
+    }
+    s.ao *= cave_sky(p);
     var sh = 1.0;
     if (i.mat != 11u) {
         sh = shadow_at(p, n) * cloud_shadow(p);
