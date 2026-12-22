@@ -66,6 +66,8 @@ pub struct GroundLayers<'a> {
     pub compaction: Option<&'a MaskField>,
     /// Ditches and gullies with bare, damp soil.
     pub washed: Option<&'a MaskField>,
+    /// Wear of the smaller paths.
+    pub trodden: Option<&'a MaskField>,
 }
 
 impl<'a> From<&'a CarveOutput> for GroundLayers<'a> {
@@ -86,6 +88,7 @@ impl<'a> From<&'a RouteCarveOutput> for GroundLayers<'a> {
             road: Some(&formed.footprint),
             compaction: Some(&formed.compaction),
             washed: Some(&formed.washed),
+            trodden: Some(&formed.trodden),
             ..Self::from(&formed.land)
         }
     }
@@ -222,6 +225,7 @@ pub fn paint_ground(
         layers.road,
         layers.compaction,
         layers.washed,
+        layers.trodden,
     ]
     .into_iter()
     .flatten()
@@ -317,16 +321,29 @@ pub fn paint_ground(
             let road = read(layers.road, x, z, 0.0);
             let pressed = read(layers.compaction, x, z, 0.0);
             let snow = snow * (1.0 - 0.8 * road);
-            let track = (colours.gravel * 0.35 + soil * 0.95) * (0.78 + 0.5 * pressed + 0.14 * fine);
+            let track =
+                (colours.gravel * 0.35 + soil * 0.95) * (0.78 + 0.5 * pressed + 0.14 * fine);
             albedo = albedo.lerp(track, road);
-            let bare = (1.0 - road) * (1.0 - 0.8 * washed);
+            // Feet and tyres wear through grass to soil; on rock they only leave dust.
+            let path = read(layers.trodden, x, z, 0.0);
+            let worn = smoothstep(0.06, 0.75, path);
+            // Packed ground is smooth and dusty, so it reads paler than its surroundings.
+            let dust = (colours.gravel * 0.45 + soil * 0.75 + colours.dry * 0.15)
+                * (1.05 + 0.45 * pressed + 0.14 * fine);
+            // Kicked-out dirt lies darker along both edges.
+            let edge = smoothstep(0.0, 0.05, path) * (1.0 - smoothstep(0.06, 0.3, path));
+            albedo *= 1.0 - 0.28 * edge;
+            albedo = albedo.lerp(dust, worn * (0.92 - 0.15 * rock));
+            // Trees never stand in a path; grass closes in on the faint ones.
+            let open_way = 1.0 - smoothstep(0.0, 0.03, path);
+            let bare = (1.0 - road) * (1.0 - 0.8 * washed) * (1.0 - worn);
             albedo = albedo.lerp(Vec3::new(0.80, 0.83, 0.87), snow);
             *out = Cell {
                 albedo: albedo.max(Vec3::splat(0.01)),
                 roughness: 0.92 - 0.12 * rock - 0.25 * snow - 0.10 * pressed,
                 rock: rock * (1.0 - snow) * (1.0 - road),
                 grass: grass * (1.0 - snow) * (1.0 - bar) * bare,
-                trees: trees * (1.0 - snow) * (1.0 - bar) * (1.0 - rock) * bare,
+                trees: trees * open_way * (1.0 - snow) * (1.0 - bar) * (1.0 - rock) * bare,
                 snow,
             };
         }
