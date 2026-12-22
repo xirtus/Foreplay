@@ -17,6 +17,7 @@ pub mod super_persona_session;
 pub mod tabs;
 pub mod tessera_eframe_host;
 pub mod tessera_gpu_driven_view;
+pub mod tessera_authored_glb;
 pub mod tessera_view;
 pub mod theme;
 pub mod toolkit_inspectors;

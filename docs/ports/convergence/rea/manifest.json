@@ -2,32 +2,32 @@
   "schema": "foreplay.rea-evidence-ledger.manifest",
   "schema_version": "1.0.0",
   "ledger_id": "continuum-tessera-rea-evidence-ledger",
-  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave H/I refresh)",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave J-M refresh)",
   "created": "2026-12-22",
-  "scope": "Wave H/I refresh of repo-grounding for closure board G5/G6: pins the Wave I closure commit 4f881f9a, re-reads every commit-pinned source/target (hash, excerpt/hash, relocated lines), and adds Wave H/I evidence for GPU hierarchy traversal, hwqueue compute fallback, page streaming, timing v2 STILL NOT_MEASURED, sub-emitter cascade, perf comparison, GPU-driven visbuf, 100k runtime, five effects, scorecard, cook artifact seed and the locked-console window blocker. Context: HEAD was observed to advance to later Round 55 commits while refreshing; those commits are not cited. Not a complete UE source-boundary disposition and not a production/runtime claim.",
+  "scope": "Wave J-M refresh of repo-grounding for closure board G5/G6: pins the current clean HEAD 4e4511ca (Wave M closure commit 633317bd is an ancestor), re-reads every commit-pinned source/target (hash, excerpt/hash, relocated lines), and adds the Wave J-M evidence: hardware RenderPass, GPU page-originated fault loop, indirect hierarchy dispatch, GPU-driven editor main view, native Metal timing, Hi-Z, 1M view, RenderPass in view, C-02 dossier, cascade pixels, Hi-Z view, persistent 1M scene node, exact-production timing, readback-free path, particle-step optimization (G3 PASS, G2 still FAIL), persistent Continuum scene node, shared-content zero-copy parity and the T-01 closure audit. Context: worktree was not clean at snapshot time (concurrent Round 68-70 and Wave N edits); none of that uncommitted material is cited. Not a complete UE source-boundary disposition and not a production/runtime closure claim.",
   "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution. Verified claims are proof-scoped receipt records and close no closure-board row.",
   "pin": {
-    "repository_base_commit": "4f881f9af72cad7faecac961431f7b0048631e4e",
-    "repository_base_commit_short": "4f881f9a",
+    "repository_base_commit": "4e4511ca39d354d751d2acaa76c949367cc29003",
+    "repository_base_commit_short": "4e4511ca",
     "worktree_clean_at_snapshot": false,
     "dirty_source_paths": [
+      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs",
+      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "crates/foreplay-editor/examples/tessera_t01_gap_fixes_capture.rs",
+      "crates/foreplay-editor/src/lib.rs",
       "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "crates/foreplay-editor/src/tessera_authored_glb.rs",
       "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
-      "crates/foreplay-player/src/bin/continuum_metal_timing_probe.rs",
-      "crates/foreplay-player/src/continuum_metal_timing.rs",
-      "crates/foreplay-render/examples/tessera_gpu_page_feedback.rs",
-      "crates/foreplay-render/src/nanite_cluster_pages.rs",
-      "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "docs/persona/super-persona-gap-audit.md",
-      "docs/persona/super-persona-status.md",
-      "docs/persona/super-persona.md",
+      "crates/foreplay-player/src/bin/continuum_c02_release_60hz_proof.rs",
       "docs/ports/convergence/rea/README.md",
       "docs/ports/convergence/rea/claims.json",
       "docs/ports/convergence/rea/gates.json",
       "docs/ports/convergence/rea/manifest.json",
       "docs/ports/convergence/rea/sources.json",
       "docs/ports/convergence/rea/test_ledger_validator.py",
-      "docs/ports/convergence/rea/unknowns.json"
+      "docs/ports/convergence/rea/unknowns.json",
+      "scripts/g5_cards_hole_metric.py",
+      "scripts/verify_tessera_t01_gap_fixes.py"
     ],
     "ue_reference": {
       "version": "5.9.0",
@@ -39,17 +39,17 @@
   "files": {
     "sources": {
       "path": "sources.json",
-      "sha256": "19407a154b2fda6e15535c4adb79b2106f429e76b06c851bc98317746e0111eb",
-      "record_count": 252
+      "sha256": "4f1e78ec5d20e6d0b1a42e821b1a45e9c8673d989e52fb5e77eff43bb6ea3e9b",
+      "record_count": 314
     },
     "claims": {
       "path": "claims.json",
-      "sha256": "889be77f990adf4416caf0b06b63c14dedaab96f075d1b4e4564f845d0bd02a0",
-      "record_count": 93
+      "sha256": "345f085b38801007d635855bd4134d8d98dc05214b45994900fc4db00b5ee5fa",
+      "record_count": 114
     },
     "unknowns": {
       "path": "unknowns.json",
-      "sha256": "48d73725d9a685a1be97046a6543a42fb2dceef2a2c73c9de40b1fa132826f28",
+      "sha256": "9133cbcda8d15d3e78e90a4edbc67e713a39342b6aa5d6eb037c934e6e6cbd18",
       "record_count": 16
     },
     "owners": {
@@ -59,8 +59,8 @@
     },
     "gates": {
       "path": "gates.json",
-      "sha256": "e802cea9c6307436808d95020b344aa2c429bfa1b264bb0510bc7cbd6052df07",
-      "record_count": 44
+      "sha256": "d1c69d5c9564441bc8c033b31da628e19b2e9d74177597548d20edd7e12d88ff",
+      "record_count": 63
     },
     "schema": {
       "path": "schema.json",
@@ -69,9 +69,9 @@
   },
   "coverage": {
     "family_min_claims": {
-      "ledger": 8,
-      "tessera": 27,
-      "continuum": 23,
+      "ledger": 9,
+      "tessera": 38,
+      "continuum": 32,
       "verification": 8,
       "matsynth": 23,
       "foil": 4

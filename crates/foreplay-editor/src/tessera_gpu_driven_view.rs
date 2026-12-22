@@ -941,6 +941,10 @@ impl TesseraGpuDrivenViewState {
     /// Total compute dispatches recorded by one GPU-driven frame: per-LOD hierarchy cull
     /// passes + the single-workgroup prepare passes between them + produce + clear + indirect
     /// raster + finalize + indirect HW fallback + shade.
+    ///
+    /// The Wave M G3u/G3w receipts recorded the old `cull_dispatch_count() + 6` formula, which
+    /// omitted the three prepare passes (10 instead of 13); the old receipts stay frozen and a
+    /// Wave N G3z correction note records the 10 -> 13 correction.
     #[must_use]
     pub fn total_compute_dispatches(&self) -> u32 {
         self.cull_dispatch_count() + self.prepare_dispatch_count() + 6

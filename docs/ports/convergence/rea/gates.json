@@ -106,7 +106,28 @@
         "REA-E-0090",
         "REA-E-0091",
         "REA-E-0092",
-        "REA-E-0093"
+        "REA-E-0093",
+        "REA-E-0094",
+        "REA-E-0095",
+        "REA-E-0096",
+        "REA-E-0097",
+        "REA-E-0098",
+        "REA-E-0099",
+        "REA-E-0100",
+        "REA-E-0101",
+        "REA-E-0102",
+        "REA-E-0103",
+        "REA-E-0104",
+        "REA-E-0105",
+        "REA-E-0106",
+        "REA-E-0107",
+        "REA-E-0108",
+        "REA-E-0109",
+        "REA-E-0110",
+        "REA-E-0111",
+        "REA-E-0112",
+        "REA-E-0113",
+        "REA-E-0114"
       ]
     },
     {
@@ -912,6 +933,355 @@
       "hardware": null,
       "skip_reason": null,
       "receipt": "docs/ports/convergence/rea/README.md: 16 unittest tests OK; validator OK for the refreshed ledger; wrapper receipt deterministic with gpu_checks_executed=false."
+    },
+    {
+      "gate_id": "REA-G-0045",
+      "name": "Tessera hardware RenderPass proof (Wave J, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hw-renderpass-target cargo run --release -p foreplay-render --example tessera_hw_render_pass -- --out <dir> --width 256 --height 192 --warmup-frames 10 --steady-frames 3",
+      "claim_ids": [
+        "REA-E-0094"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-hw-render-pass-v1/receipt.json: RenderPass vs compute fallback IoU 1.0 at 27,060 px; vs software-split IoU 0.999778; steady HAL delta 0; 8 tests pass."
+    },
+    {
+      "gate_id": "REA-G-0046",
+      "name": "Tessera GPU page-feedback loop proof (Wave J, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run --release -p foreplay-render --example tessera_gpu_page_feedback -- --out <dir> --stacks 48 --slices 64 --width 640 --height 360 --clusters-per-page 8 --initial-pages 2 --max-loads-per-frame 2 --slots 0 --warmup-frames 1 --max-frames 16",
+      "claim_ids": [
+        "REA-E-0095"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-page-feedback-v1/receipt.json: 15 pages / 243,552 B; GPU request list 9 -> [] by frame 5; evict page 5 -> GPU request [5] -> reload 17,040 B -> frame 7 identical; 10 tests pass."
+    },
+    {
+      "gate_id": "REA-G-0047",
+      "name": "Tessera indirect hierarchy cull proof (Wave J, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hierarchy-indirect-target cargo run --release -p foreplay-render --example tessera_gpu_hierarchy_indirect -- --out <dir> --stacks 700 --slices 720 --width 1024 --height 576",
+      "claim_ids": [
+        "REA-E-0096"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-hierarchy-indirect-v1/receipt.json: 4 indirect cull dispatches + 3 prepare; 329 -> 68-242 workgroups/cull (mean 102.36); 50/50 selection equality, hash 0d3d3ad661c1ec44."
+    },
+    {
+      "gate_id": "REA-G-0048",
+      "name": "Tessera GPU-driven editor main-view proof (Wave J, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-gpudriven-target cargo run -p foreplay-editor --example tessera_gpu_driven_view_capture -- --out docs/design/tessera-gpu-driven-mainview-v1",
+      "claim_ids": [
+        "REA-E-0097"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-driven-mainview-v1/receipt.json: all_checks_pass; 4 selected / 168 tris, raster [4,1,1], 8 compute dispatches/frame, 0 oracle mismatches, legacy IoU 0.999841, steady HAL delta 0."
+    },
+    {
+      "gate_id": "REA-G-0049",
+      "name": "Continuum native Metal GPU timing proof (Wave J, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo build -p foreplay-player --bin continuum_gpu_timing_native_proof && continuum_gpu_timing_native_proof --out docs/design/continuum-gpu-timing-native-v1",
+      "claim_ids": [
+        "REA-E-0098"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-gpu-timing-native-v1/receipt.json: status pass, 16/16 checks, 3x119 on-frames; native MTLCommandBuffer GPUStartTime/GPUEndTime; total busy p50 2.983/p95 4.247 ms."
+    },
+    {
+      "gate_id": "REA-G-0050",
+      "name": "Tessera Hi-Z hierarchy cull proof (Wave K, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hiz-target cargo run --release -p foreplay-render --example tessera_gpu_hierarchy_hiz -- --out docs/design/tessera-gpu-hierarchy-hiz-v1",
+      "claim_ids": [
+        "REA-E-0099"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-hierarchy-hiz-v1/receipt.json: all_checks_pass; 13/13 occluder cases; selected 36,226 -> 16,818 (-53.57%); 0 false culls in 19,386 omitted clusters; 4 tests pass."
+    },
+    {
+      "gate_id": "REA-G-0051",
+      "name": "Tessera 1M GPU-driven editor view proof (Wave K, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-1m-view-target cargo run --release -p foreplay-editor --example tessera_gpu_driven_view_1m_capture -- --out docs/design/tessera-gpu-driven-mainview-1m-v1",
+      "claim_ids": [
+        "REA-E-0100"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json: all_checks_pass; 1,006,560 tris; 3,787 clusters / 480,086 tris; 31,027 px; 0/0/0 oracle mismatches; 13 compute dispatches/frame (audit correction)."
+    },
+    {
+      "gate_id": "REA-G-0052",
+      "name": "Tessera main-view RenderPass proof (Wave K, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-mainview-renderpass-target cargo run -p foreplay-editor --example tessera_main_view_renderpass_capture -- --out docs/design/tessera-main-view-renderpass-v1",
+      "claim_ids": [
+        "REA-E-0101"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-main-view-renderpass-v1/receipt.json: all_checks_pass (57 checks); RP vs fallback IoU .999989; pixels 67,227 vs 67,228; 17 editor tests pass; steady HAL delta 0."
+    },
+    {
+      "gate_id": "REA-G-0053",
+      "name": "Continuum C-02 closure dossier verifier (Wave K)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 scripts/verify_continuum_c02_closure.py",
+      "claim_ids": [
+        "REA-E-0102"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-closure-v1/gates.json: overall closed=false, NOT_CLOSED, 3 PASS / 4 PARTIAL / 0 FAIL / 0 NOT_MEASURED; 15 evidence files hashed; verifier exit 0."
+    },
+    {
+      "gate_id": "REA-G-0054",
+      "name": "Continuum cascade unified-pixel proof (Wave K, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_cascade_unified_pixels_proof -- --out docs/design/continuum-cascade-unified-pixels-v1",
+      "claim_ids": [
+        "REA-E-0103"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-cascade-unified-pixels-v1/receipt.json: PASS 19 checks; step 10 481/65,536 px changed, step 23 1,426/65,536 px; 36 children; replay exact; 7 producer tests pass."
+    },
+    {
+      "gate_id": "REA-G-0055",
+      "name": "Tessera GPU-driven view Hi-Z proof (Wave L, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hiz-view-target cargo run --release -p foreplay-editor --example tessera_gpu_driven_view_hiz_capture -- --out docs/design/tessera-gpu-driven-view-hiz-v1",
+      "claim_ids": [
+        "REA-E-0104"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-driven-view-hiz-v1/receipt.json: all_checks_pass; selected 5,012 -> 2,282 clusters (-54.47%); 0/0/0 mismatches over 77,263 px; 0 false culls in 2,730 omitted clusters; steady HAL delta 0."
+    },
+    {
+      "gate_id": "REA-G-0056",
+      "name": "Tessera persistent 1M scene-node proof (Wave L, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run --release -p foreplay-editor --example tessera_gpu_driven_view_1m_scene_capture -- --out docs/design/tessera-gpu-driven-mainview-1m-scene-v1",
+      "claim_ids": [
+        "REA-E-0105"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json: all_checks_pass; persistent node survives sync/tick; 1,006,560 tris; 3,787 / 480,086; 31,027 px; 0/0/0; 25 validation scopes clean."
+    },
+    {
+      "gate_id": "REA-G-0057",
+      "name": "Continuum exact-production native timing proof (Wave L, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-c02-exact-timing-target continuum_c02_exact_timing_proof --out docs/design/continuum-c02-exact-timing-v1 --rounds 3 --steps 24 --size 192 --repo-root .",
+      "claim_ids": [
+        "REA-E-0106"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-exact-timing-v1/receipt.json: status pass, 20/20 checks; particle_step p95 3.591958 ms (G3 FAIL); BlockingCapture wall p95 586.11 ms (G2 FAIL)."
+    },
+    {
+      "gate_id": "REA-G-0058",
+      "name": "Continuum readback-free 100k frame path proof (Wave L, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_c02_readback_free_proof -- --out docs/design/continuum-c02-readback-free-v1 --steps 24 --size 192",
+      "claim_ids": [
+        "REA-E-0107"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-readback-free-v1/receipt.json: status pass, 20/20 checks; 29 zero-copy frames with 0 blocking map batches; 6 verification maps after the window; off->on 19,612/36,864 px."
+    },
+    {
+      "gate_id": "REA-G-0059",
+      "name": "Continuum C-02 particle-step optimization proof (Wave M, Apple M5 Metal)",
+      "kind": "perf",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-c02-sim-optimize-target continuum_c02_exact_timing_proof --out docs/design/continuum-c02-sim-optimization-v1 --rounds 3 --steps 24 --size 192 --repo-root .",
+      "claim_ids": [
+        "REA-E-0108"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-sim-optimization-v1/receipt.json: status pass, 20/20 checks; particle_step p95 1.596292 ms -> C-02 G3 PASS; G2 FAIL (wall p95 122.84 ms); final HDR hash unchanged."
+    },
+    {
+      "gate_id": "REA-G-0060",
+      "name": "Continuum persistent scene-node proof (Wave M, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_scene_node_proof -- --out docs/design/continuum-scene-node-v1 --steps 24 --size 192",
+      "claim_ids": [
+        "REA-E-0109"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-scene-node-v1/receipt.json: status pass, 11/11 checks; 851 B .fscn reloaded; 24 steps matching attach proof; off->on 19,847/36,864 px; deterministic replay."
+    },
+    {
+      "gate_id": "REA-G-0061",
+      "name": "Continuum zero-copy shared-content parity proof (Wave M, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo build -p foreplay-player --bin continuum_c02_zero_copy_parity_proof && continuum_c02_zero_copy_parity_proof --out docs/design/continuum-c02-zero-copy-parity-v1 --steps 24 --size 192",
+      "claim_ids": [
+        "REA-E-0110"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json: status pass, 17/17 checks; 0 changed pixels / HDR16 identical all 29 frames under the shared policy; default gap 9,275/36,864 px (SSGI/SSR)."
+    },
+    {
+      "gate_id": "REA-G-0062",
+      "name": "Tessera T-01 closure audit verifier (Wave M)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 scripts/verify_tessera_t01_closure_audit.py",
+      "claim_ids": [
+        "REA-E-0111"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-t01-closure-audit-v1/gates.json: overall closed=false, NOT_CLOSED, 7 PASS / 3 PARTIAL / 0 FAIL / 3 NOT_MEASURED; verifier + self-test pass; 27 evidence hashes/source anchors checked."
+    },
+    {
+      "gate_id": "REA-G-0063",
+      "name": "REA ledger validator self-tests (Wave J-M refresh)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 docs/ports/convergence/rea/test_ledger_validator.py",
+      "claim_ids": [
+        "REA-E-0112"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "Local validator run on the Wave J-M snapshot: validator OK on 114 claims / 314 sources / 16 unknowns / 6 owners / 63 gates (verified 34 proof-scoped); 16 unittest tests OK; deterministic wrapper exit 0, gpu_checks_executed=false."
     }
   ]
 }

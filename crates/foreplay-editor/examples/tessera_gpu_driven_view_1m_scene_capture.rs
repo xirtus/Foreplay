@@ -1406,6 +1406,11 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "schedule_top_down": cull_schedule,
                 "grid": "per-LOD frontier capacity dispatch (readback also records the GPU-written indirect counts)",
             },
+            "prepare": {
+                "dispatches_per_frame": view.prepare_dispatch_count(),
+                "workgroups_per_dispatch": [1, 1, 1],
+                "note": "one single-workgroup cs_hierarchy_prepare_dispatch after every non-bottom non-empty LOD level (omitted from the Wave M receipt total of 10)",
+            },
             "produce": {
                 "dispatches_per_frame": 1,
                 "workgroups": [view.produce_workgroups(), 1, 1],

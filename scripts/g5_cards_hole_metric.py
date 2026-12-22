@@ -2,7 +2,7 @@
 """Round 70 G5-2: connected-hole / bald-strip metric over front + profile card views.
 mask = |pixel - no-hair baseline| > 8 per channel; holes = background components not
 connected to the image border (enclosed gaps inside the hair silhouette)."""
-import subprocess, sys
+import subprocess, sys, os
 from collections import deque
 W = H = 512
 
@@ -50,10 +50,10 @@ def holes(mask):
 
 def main():
     views = {
-      'front': ('port_mounts/persona-tina-g5-2-cards/studio-cards-strandatlas-50mm-dil20-red10.png',
+      'front': (os.environ.get('G5_CARDS_FRONT','port_mounts/persona-tina-g5-2-cards/studio-cards-strandatlas-50mm-dil20-red10.png'),
                 'port_mounts/persona-mc-tina-hair-round17/h06-fill30.png',
                 'port_mounts/persona-mc-tina-hair-round10/pinned-face-front-0k-baseline.png'),
-      'profile': ('port_mounts/persona-tina-g5-2-cards/studio-cards-front-profile.png',
+      'profile': (os.environ.get('G5_CARDS_PROFILE','port_mounts/persona-tina-g5-2-cards/studio-cards-front-profile.png'),
                   'port_mounts/persona-tina-g5-2-cards/studio-strands-front-profile.png',
                   'port_mounts/persona-mc-tina-hair-round48/wardrobe-profile-baseline.png'),
     }
@@ -66,5 +66,5 @@ def main():
                                     'largest_hole_px':hc[0][0] if hc else 0,'largest_hole_centre':hc[0][1:] if hc else None,
                                     'top_holes':[list(c) for c in hc[:5]]}
             print(view,label,out[f'{view}_{label}'])
-    json.dump(out,open('port_mounts/persona-tina-g5-2-cards/g5_cards_hole_metric_r70.json','w'),indent=1)
+    json.dump(out,open(os.environ.get('G5_HOLE_OUT','port_mounts/persona-tina-g5-2-cards/g5_cards_hole_metric_r70.json'),'w'),indent=1)
 main()

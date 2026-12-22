@@ -355,3 +355,26 @@ claimed consumer yet → **physics gate not closed**.
 
 Verdict Round 70: G5-2 still **not** passable (holes fail; physics only a
 hash-summary record; a* 8.90 vs 13.81 residual unchanged).
+
+---
+
+## Round 71 — wider 6/7 mm cards do NOT fix profile holes
+
+Same strand atlas (r20), redness 1.0, melanin 0.55, only width changed
+(geometry regenerated each time); front+profile captures + hole metric rerun.
+
+| width | front mask | front holes / px / largest | profile holes / px / largest | hairline | spec | L* | a* | chroma |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 5.0 mm (chosen R69) | 29,004* | 11 / 689 / 238 | 36 / 6,145 / 2,959 | 47* | 6.74* | 21.93 | 8.90 | 22.78 |
+| 6.0 mm | 31,890 | 12 / 1,945 / 1,365 @(125,315) | 30 / 5,115 / 2,806 | 67 | 6.47 | 21.61 | 8.76 | 22.52 |
+| 7.0 mm | 33,197 | 12 / 2,347 / 1,312 @(125,314) | 23 / 4,343 / 2,775 | 76 | 6.28 | 21.42 | 8.68 | 22.36 |
+| strand target | 35,459 | 3 / 75 / 31 | 22 / 2,272 / 623 | 63 | 7.58 | 23.42 | 13.81 | 23.69 |
+
+(*5 mm row = R69 metrics; raw-diff hole mask counts differ slightly.)
+Wider cards do bring mask to 33.2 k and hairline 76, but front gets a NEW
+large hole (~1,312 px at (125,314)) and profile hole AREA stays 4.3 k vs 2.3 k
+strand (largest 2,775 vs 623, 4.5×). Profile hole COUNT reaches 23≈22 but area
+and largest are not comparable → **no candidate shipped**. Reverted document to
+the 5 mm chosen state (geometry f2f5b33f…, card_width_mm 5.0).
+XPBD re-injectable/positions **not done** (still summary hash only) — out of
+time this round.

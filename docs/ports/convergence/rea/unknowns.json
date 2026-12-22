@@ -18,11 +18,11 @@
     },
     {
       "unknown_id": "REA-U-0002",
-      "question": "T-01/T-A closure is still unproven after Wave H/I: T-A is met only for the Wave E 512x300 gate capture (ta_closed=true there) while t01_closed=false. Wave H/I added GPU hierarchy selection (50/50), compute-fallback mode-2 consumption, host-driven page streaming, GPU-driven visbuf selection->work items and a load-contended perf comparison; but the main view does not consume the GPU-driven path, mode-2 is a compute fallback (no hardware RenderPass / vertex pulling), page faults are host-driven with synchronous I/O, hierarchy dispatch is a static grid with no Hi-Z, no valid GPU frame-time exists, and the real eframe window presented-frame capture is blocked by the locked console (Occluded 479/479). Single backend, procedural mesh, no authored material binding or skinning.",
+      "question": "T-01 closure is still unproven after Wave M: the 13-clause audit is 7 PASS / 3 PARTIAL / 0 FAIL / 3 NOT_MEASURED and t01_closed=false. Wave J-M delivered a GPU-driven editor view (G3s/G3u/G3w persistent 1M node), opt-in Hi-Z (G3t/G3x), opt-in hardware RenderPass (G3p/G3v), runtime page-fault feedback (G3q) and indirect hierarchy dispatch (G3r); but the dispatch-count total is understated (13 compute dispatches/frame, receipts say 10), no same-view before/after pair or presented total-frame p95 exists, the real window remains Occluded 479/479 (locked console) with no zero-copy present for the GPU-driven view, the hero asset class is not measured, and only Apple Metal was tested (no second-backend pass/fallback). The source scene is a procedural displaced sphere; a production multi-mesh/hero asset, authored material binding and skinning are not shown.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Unlock the console and capture a real presented frame; wire the GPU-driven visbuf path into the main view, add a hardware RenderPass, GPU page-fault feedback, indirect hierarchy dispatch/Hi-Z, and a valid frame-time measurement; then state T-01 closure.",
+      "next_probe": "Unlock the console and capture a presented GPU-driven view frame (zero-copy path), add a same-view before/after pair with equal config and a presented p95 total-frame comparison, correct the dispatch-count totals, add a real hero asset/multi-mesh scene, and exercise a non-Apple backend or explicit fallback; then re-audit all 13 T-01 clauses.",
       "owner_id": "REA-O-TESSERA",
       "claim_ids": [
         "REA-E-0005",
@@ -39,10 +39,12 @@
         "REA-E-0073",
         "REA-E-0082",
         "REA-E-0088",
-        "REA-E-0090"
+        "REA-E-0090",
+        "REA-E-0111",
+        "REA-E-0113"
       ],
       "resolution": null,
-      "note": "Wave H/I refresh; supersedes the Wave G wording; claim ids are regenerated from claims.json."
+      "note": "Wave J-M refresh; supersedes the Wave H/I wording; claim ids are regenerated from claims.json."
     },
     {
       "unknown_id": "REA-U-0003",
@@ -149,7 +151,8 @@
         "REA-E-0001",
         "REA-E-0038",
         "REA-E-0050",
-        "REA-E-0089"
+        "REA-E-0089",
+        "REA-E-0112"
       ],
       "resolution": null
     },
@@ -180,18 +183,19 @@
         "REA-E-0038",
         "REA-E-0050",
         "REA-E-0061",
-        "REA-E-0089"
+        "REA-E-0089",
+        "REA-E-0112"
       ],
       "resolution": null,
       "note": "Still blocked on an external push/GitHub Actions run and an administrator setting branch protection; repository contents cannot prove either. The local validator/self-test/wrapper run is not CI."
     },
     {
       "unknown_id": "REA-U-0012",
-      "question": "C-02 production closure remains open after Wave H/I: the real PlayerRuntime path runs 100k (19/19) and all five canonical effects render (70/70), and the 2-generation cascade is delivered; but there is no production Continuum scene-node/cook/catalog path, the encoder-level 100k GPU timing is still NOT_MEASURED after timing v2 (status fail, 15/18 checks, inverted timestamps, r=-0.000039), no 60 Hz end-to-end frame budget or cross-backend validation exists, and the 100k harness CPU wall p50 140.7 / p95 242 ms is not GPU time. The five-effect capture is proof-local (billboard radius floor 0.18 saturates splash/waterfall; only gravity+drag forces are consumed).",
+      "question": "C-02 production closure remains open after Wave M. G3 now PASSES on the exact production recipe (100k alive, trail8, sections6, seed1337): particle_step stage-bundle p95 1.596292 ms (was 3.591958), 20/20 checks, byte-identical final HDR; but G2 still FAILS because the 192x192 BlockingCapture render wall is p50 80.73 / p95 122.84 ms (no 60 Hz presented frame). Wave M also delivered the persistent ContinuumEffect3D scene node (G4p) and shared-content zero-copy parity (G4q: 0 changed pixels / HDR16 identical on 29 frames under the opt-in policy; default SSGI/SSR gap 9,275/36,864 px still unparified). Wave L gave readback-free 100k frames (G4n) and exact-recipe timing (G4m). Still unproven: a real windowed or presented 60 Hz frame at 100k, zero-copy default-content parity (SSGI/SSR), a production cook/catalog consumer and cross-backend validation. The dossier gates were not re-scored after Wave M; no C-02 closure claim.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Provide a trustworthy 100k encoder-level timing path (native Metal timestamps or alternate backend), a production scene/cook consumer and a 60 Hz end-to-end frame budget; keep proof-scoped receipts separate from C-02 closure.",
+      "next_probe": "Close G2 with a real 60 Hz presented frame at 100k on the shared-content zero-copy path, implement or explicitly scope default SSGI/SSR parity, add the windowed/cook path and cross-backend validation, then re-score all seven C-02 gates. Keep proof-scoped receipts separate from closure.",
       "owner_id": "REA-O-CONTINUUM",
       "claim_ids": [
         "REA-E-0042",
@@ -201,10 +205,13 @@
         "REA-E-0072",
         "REA-E-0074",
         "REA-E-0080",
-        "REA-E-0091"
+        "REA-E-0091",
+        "REA-E-0102",
+        "REA-E-0106",
+        "REA-E-0114"
       ],
       "resolution": null,
-      "note": "Wave H/I refresh; supersedes the Wave G wording."
+      "note": "Wave J-M refresh; supersedes the Wave H/I wording."
     },
     {
       "unknown_id": "REA-U-0013",
@@ -262,14 +269,16 @@
       "status": "blocked",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Unlock the macOS console and rerun the recorded foreplay-editor --gui env command with FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1; accept only a real egui screenshot/presented frame with g3o_actual_eframe_window_zero_copy_verified=true.",
+      "next_probe": "Unlock the macOS console and rerun the recorded foreplay-editor --gui env command with FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1; also add/capture a zero-copy present route for the GPU-driven view. Accept only a real egui screenshot/presented frame with g3o_actual_eframe_window_zero_copy_verified=true; the Wave M audit reconfirmed T01-12 NOT_MEASURED.",
       "owner_id": "REA-O-TESSERA",
       "claim_ids": [
         "REA-E-0088",
-        "REA-E-0090"
+        "REA-E-0090",
+        "REA-E-0111",
+        "REA-E-0113"
       ],
       "resolution": null,
-      "note": "Wave I G3o blocker (environment, not a feature defect)."
+      "note": "Wave I G3o blocker (environment, not a feature defect); Wave M G3y T-01 audit reconfirmed T01-12 NOT_MEASURED (surface acquire Occluded 479/479, console locked) and noted the GPU-driven view has no zero-copy present route (CPU pixel copy per frame)."
     }
   ]
 }

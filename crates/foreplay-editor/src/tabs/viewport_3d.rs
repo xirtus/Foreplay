@@ -361,6 +361,13 @@ impl Viewport3dResidentState {
             if let Some(IrValue::String(primitive)) = node.properties.get("polyamour_primitive") {
                 primitive.hash(&mut h);
             }
+            // Wave N G3z: the authored-GLB node path is scene state too.
+            if let Some(IrValue::String(path)) = node
+                .properties
+                .get(crate::tessera_authored_glb::TESSERA_AUTHORED_GLB_PROPERTY)
+            {
+                path.hash(&mut h);
+            }
             for key in [
                 crate::tessera_gpu_driven_view::TESSERA_GPU_DRIVEN_SPHERE_STACKS_PROPERTY,
                 crate::tessera_gpu_driven_view::TESSERA_GPU_DRIVEN_SPHERE_SLICES_PROPERTY,
@@ -2355,6 +2362,16 @@ pub fn resolve_node_tri_mesh(
                 stacks, slices, radius,
             ),
         );
+    }
+
+    // Wave N G3z: an authored GLB node stores only its path; the normal scene sync loads and
+    // merges the triangle primitives into the same `TriangulatedMesh` contract used above.
+    if let Some(path) = crate::tessera_authored_glb::tessera_authored_glb_node_path(node) {
+        if let Ok((mesh, _stats)) =
+            crate::tessera_authored_glb::tessera_authored_glb_tri_mesh(path)
+        {
+            return Some(mesh);
+        }
     }
 
     if app.selected_node == Some(node.id)
