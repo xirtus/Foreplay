@@ -234,6 +234,7 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         let state = |i: usize| State {
             hidden: w.gone[i],
             broken: w.broken[i],
+            wear: w.wear(i),
             burn: fire.as_ref().map_or(0.0, |f| f.char(i)),
             glow: fire.as_ref().map_or(0.0, |f| f.glow(i)),
             ..Default::default()

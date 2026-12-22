@@ -153,6 +153,18 @@ fn soft_collider(p: &Part, mass: f32, i: u32, small: bool) -> r3d::ColliderBuild
 }
 
 impl Wreck {
+    /// How battered a part looks: whole while it stands untouched, worst once it has fallen.
+    #[must_use]
+    pub fn wear(&self, i: usize) -> f32 {
+        if self.body_of[i] != 0 {
+            0.95
+        } else if self.broken[i] != 0 {
+            0.6
+        } else {
+            0.0
+        }
+    }
+
     /// Takes over a building. `dt` is the time step it will be moved with.
     #[must_use]
     pub fn new(frame: Frame, ground: Ground, dt: f32) -> Self {

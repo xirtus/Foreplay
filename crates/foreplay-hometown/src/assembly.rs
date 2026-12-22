@@ -70,6 +70,11 @@ impl Material {
     pub const COUNT: usize = 31;
 
     #[must_use]
+    pub fn burns(self) -> bool {
+        self.properties().ignition.is_finite()
+    }
+
+    #[must_use]
     pub fn properties(self) -> Properties {
         let never = f32::INFINITY;
         let p = |density, tension, compression, ignition, heat, capacity, softens, brittle| {

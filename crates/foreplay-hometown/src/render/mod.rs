@@ -12,6 +12,7 @@ mod shapes;
 
 use crate::ground::Ground;
 use crate::model::{Building, ItemKind, RoomKind};
+use crate::assembly::Material;
 use crate::parts::{Part, PartKind};
 use bevy_math::{Mat3, Vec3};
 use bytemuck::{Pod, Zeroable};
@@ -51,7 +52,9 @@ const SKY_SIZE: u32 = 1024;
 /// Directions the sky is looked at from.
 const SKY_VIEWS: u32 = 16;
 /// Bytes of a [`Look`].
-const LOOK: u64 = 96;
+const LOOK: u64 = 128;
+/// Most window sills and eaves that rain runs down from.
+const MAX_STREAKS: usize = 256;
 const MAX_ROOMS: usize = 512;
 
 /// Building space (Z up) to picture space (Y up).
@@ -73,7 +76,11 @@ struct Look {
     wet: f32,
     turn: [f32; 4],
     center: [f32; 3],
+    wear: f32,
+    /// Where the part was when the building stood: rain and dirt stay with it.
+    home: [f32; 3],
     pad: f32,
+    home_turn: [f32; 4],
 }
 
 #[repr(C)]
@@ -106,6 +113,8 @@ pub struct State {
     /// Glow of hot parts, 0 to 1.
     pub glow: f32,
     pub wet: f32,
+    /// Scuffed, chipped and dirty, 0 to 1.
+    pub wear: f32,
     pub selected: bool,
     pub hidden: bool,
     /// Sides where it broke off, two bits per axis of the part: -X, +X, -Y, +Y, -Z, +Z.
@@ -139,12 +148,12 @@ pub struct Daylight {
 impl Default for Daylight {
     fn default() -> Self {
         Self {
-            sun: Vec3::new(-0.55, -0.62, 0.62),
-            sun_colour: Vec3::new(3.6, 3.15, 2.55),
-            sky: Vec3::new(0.28, 0.46, 0.86),
-            horizon: Vec3::new(0.80, 0.86, 0.92),
-            exposure: 0.95,
-            lamps: 0.75,
+            sun: Vec3::new(-0.69, -0.537, 0.485),
+            sun_colour: Vec3::new(6.0, 4.5, 3.05),
+            sky: Vec3::new(0.20, 0.38, 0.78),
+            horizon: Vec3::new(0.84, 0.80, 0.76),
+            exposure: 0.60,
+            lamps: 1.0,
             haze: 0.0009,
         }
     }
@@ -195,6 +204,8 @@ pub struct Painter {
     skin: wgpu::RenderPipeline,
     /// Part number to its place in the solid or glass list.
     place: Vec<(bool, u32)>,
+    homes: Vec<Home>,
+    streaks: wgpu::Buffer,
     ground: usize,
     light: wgpu::RenderPipeline,
     tone: wgpu::RenderPipeline,
@@ -225,7 +236,8 @@ impl std::fmt::Debug for Painter {
 /// building-space axes of the part that the shape's X, Y and Z lie along.
 fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
     let plain = [Vec3::X, Vec3::Y, Vec3::Z];
-    if s.broken == 0 || !matches!(p.shape, crate::parts::Shape::Box) {
+    let burnt = s.burn > 0.55;
+    if s.broken == 0 && s.wear < 0.25 && !burnt || !matches!(p.shape, crate::parts::Shape::Box) {
         return (p.shape as u32, plain);
     }
     let pick = p.board.seed ^ (p.center.x * 64.0) as i32 as u32;
@@ -234,12 +246,16 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
     order.sort_by(|&a, &b| h[b].total_cmp(&h[a]));
     let [long, mid, thin] = order;
     let at = |axis: usize, positive: usize| s.broken >> (2 * axis + positive) & 1 == 1;
+    if p.material == Material::Insulation {
+        let (x, y) = (plain[long], plain[mid]);
+        return (shapes::WOOL + pick % 2, [x, y, x.cross(y)]);
+    }
     if h[mid] > 3.0 * h[thin] {
         // sides counted round the sheet; turn until they match one that was made
         let sides = [(long, 1), (mid, 1), (long, 0), (mid, 0)];
         let axis = |k: usize| plain[sides[k % 4].0] * if sides[k % 4].1 == 1 { 1.0 } else { -1.0 };
         for turn in 0..4 {
-            let mask = (0..4).fold(0u32, |m, k| m | u32::from(at(sides[(k + turn) % 4].0, sides[(k + turn) % 4].1)) << k);
+            let mask = (0..4).fold(0u32, |m, k| m | u32::from(burnt || at(sides[(k + turn) % 4].0, sides[(k + turn) % 4].1)) << k);
             if let Some(n) = shapes::TORN.iter().position(|&t| t == mask) {
                 let (x, y) = (axis(turn), axis(turn + 1));
                 return (shapes::SHEET + 2 * n as u32 + pick % 2, [x, y, x.cross(y)]);
@@ -247,12 +263,16 @@ fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
         }
         return (p.shape as u32, plain);
     }
+    if burnt && h[long] > 1.6 * h[mid] && p.material.burns() {
+        let x = plain[long];
+        return (shapes::CHAR + pick % 3, [x, plain[mid], x.cross(plain[mid])]);
+    }
     if h[long] > 1.6 * h[mid] && (at(long, 0) || at(long, 1)) {
         let x = plain[long] * if at(long, 1) { 1.0 } else { -1.0 };
         let both = u32::from(at(long, 0) && at(long, 1));
         return (shapes::STICK + 2 * both + pick % 2, [x, plain[mid], x.cross(plain[mid])]);
     }
-    (shapes::CHUNK + pick % 3, plain)
+    if matches!(p.material, Material::Concrete | Material::Brick) { (shapes::CHUNK + pick % 3, plain) } else { (p.shape as u32, plain) }
 }
 
 fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {
@@ -266,9 +286,49 @@ fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {
     ScatterInstance { m: [row(0), row(1), row(2)], proto, seed, a: s.glow, sat: 0.0 }
 }
 
-fn look(p: &Part, s: &State) -> Look {
+/// Where a part stood, and whether rain reached it there.
+#[derive(Clone, Copy, Debug, Default)]
+struct Home {
+    at: Vec3,
+    turn: bevy_math::Quat,
+    outside: bool,
+}
+
+impl Home {
+    fn of(b: &Building, p: &Part) -> Self {
+        let q = [f64::from(p.center.x), f64::from(p.center.y)];
+        let outside = match p.kind {
+            PartKind::Siding => true,
+            PartKind::RoofSheet => p.material == Material::Shingle,
+            PartKind::Trim | PartKind::WindowFrame | PartKind::DoorLeaf | PartKind::Masonry | PartKind::Foundation | PartKind::Mullion => {
+                b.storeys.first().is_some_and(|s| !s.outlines.iter().any(|o| crate::model::inside(o, q)))
+            }
+            _ => false,
+        };
+        Self { at: p.center, turn: p.rotation, outside }
+    }
+}
+
+/// Lines rain drips from: two ends in plan, height, how dirty.
+fn streaks(b: &Building) -> Vec<[f32; 8]> {
+    let mut out = Vec::new();
+    for st in &b.storeys {
+        for w in st.walls.iter().filter(|w| w.is_exterior()) {
+            let side = if w.sides[0].is_some() { -1.0 } else { 1.0 } * w.assembly.thickness() * 0.5;
+            for o in w.openings.iter().filter(|o| o.style.is_window()) {
+                let reach = o.width * 0.5 + 0.09;
+                let (p, q) = (w.at(o.along - reach, side), w.at(o.along + reach, side));
+                out.push([p[0] as f32, p[1] as f32, q[0] as f32, q[1] as f32, (st.elevation + o.sill - 0.03) as f32, 1.0, 0.0, 0.0]);
+            }
+        }
+    }
+    out.truncate(MAX_STREAKS);
+    out
+}
+
+fn look(p: &Part, s: &State, home: &Home) -> Look {
     let laid = matches!(p.kind, PartKind::FloorFinish | PartKind::Ceiling | PartKind::RoofSheet);
-    let flags = if laid { 0x800 } else { 0 } | if s.selected { 0x400 } else { 0 };
+    let flags = if laid { 0x800 } else { 0 } | if s.selected { 0x400 } else { 0 } | if home.outside { 0x1000 } else { 0 };
     Look {
         paint: p.paint,
         material: p.material as u32 | flags,
@@ -280,7 +340,10 @@ fn look(p: &Part, s: &State) -> Look {
         wet: s.wet,
         turn: p.rotation.into(),
         center: p.center.into(),
+        wear: s.wear,
+        home: home.at.into(),
         pad: 0.0,
+        home_turn: home.turn.into(),
     }
 }
 
@@ -354,6 +417,8 @@ impl Painter {
             skin,
             looks,
             place: Vec::new(),
+            homes: Vec::new(),
+            streaks: buffer("hometown streaks", 16 + 32 * MAX_STREAKS as u64, storage),
             ground: 0,
             scene: buffer("hometown scene", size_of::<Scene>() as u64, uniform),
             tone_set: buffer("hometown tone", 16, uniform),
@@ -398,22 +463,28 @@ impl Painter {
         self.ball = ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + 6.0);
         let (mut solid, mut glass) = (Vec::new(), Vec::new());
         self.place.clear();
+        self.homes.clear();
+        let runs = streaks(b);
+        queue.write_buffer(&self.streaks, 0, bytemuck::cast_slice(&[runs.len() as u32, 0, 0, 0]));
+        queue.write_buffer(&self.streaks, 16, bytemuck::cast_slice(&runs));
         let mut looks = Vec::with_capacity(parts.len() + 8);
         for (i, p) in parts.iter().enumerate() {
             let s = state(i);
-            let is_glass = p.material == crate::assembly::Material::Glass;
+            let is_glass = p.material == Material::Glass;
             let list = if is_glass { &mut glass } else { &mut solid };
             self.place.push((is_glass, list.len() as u32));
             list.push(instance(p, i as u32, &s));
-            looks.push(look(p, &s));
+            let home = Home::of(b, p);
+            looks.push(look(p, &s, &home));
+            self.homes.push(home);
         }
         self.ground = looks.len();
         let ground = Ground::around(b);
         // number `self.ground` is the land itself
-        looks.push(look(&Part { half: Vec3::ONE, paint: crate::parts::BARE, ..Default::default() }, &State::default()));
+        looks.push(look(&Part { half: Vec3::ONE, paint: crate::parts::BARE, ..Default::default() }, &State::default(), &Home::default()));
         for p in ground.paving() {
             solid.push(instance(&p, looks.len() as u32, &State::default()));
-            looks.push(look(&p, &State::default()));
+            looks.push(look(&p, &State::default(), &Home { at: p.center, turn: p.rotation, outside: true }));
         }
         if self.land.as_ref().is_none_or(|l| l.0 != ground) {
             let options = ScatterOptions {
@@ -431,7 +502,7 @@ impl Painter {
         }
         // any board may break into any broken shape
         let mut room = vec![0; shapes::STICK as usize];
-        room.resize(shapes::CHUNK as usize + 3, solid.len() as u32);
+        room.resize(shapes::COUNT as usize, solid.len() as u32);
         self.solid.set_instances_with_room(dev, &solid, &room)?;
         self.glass.set_instances(dev, &glass)?;
         self.looks = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -514,7 +585,7 @@ impl Painter {
                 from = at;
             }
             run.push(instance(p, i, &s));
-            queue.write_buffer(&self.looks, u64::from(i) * LOOK, bytemuck::bytes_of(&look(p, &s)));
+            queue.write_buffer(&self.looks, u64::from(i) * LOOK, bytemuck::bytes_of(&look(p, &s, &self.homes[i as usize])));
         }
         self.renderer(from.0).move_instances(queue, from.1, &run)?;
         // a few directions of the sky each frame
@@ -680,7 +751,7 @@ impl Painter {
         let skin_bind = bind(
             dev,
             &self.skin.get_bind_group_layout(0),
-            &[self.scene.as_entire_binding(), self.looks.as_entire_binding(), tex(&ids), tex(&face), tex(&depth)],
+            &[self.scene.as_entire_binding(), self.looks.as_entire_binding(), tex(&ids), tex(&face), tex(&depth), self.streaks.as_entire_binding()],
         );
         let light_bind = bind(
             dev,

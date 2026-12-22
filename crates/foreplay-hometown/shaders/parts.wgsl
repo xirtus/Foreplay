@@ -9,13 +9,18 @@ struct PartLook {
     offset: vec3f, burn: f32,
     size: vec3f, wet: f32,
     turn: vec4f,                        // part to building space
-    center: vec3f, pad: f32,
+    center: vec3f, wear: f32,
+    home: vec3f, pad: f32,
+    home_turn: vec4f,                   // part to building space while the building stood
 };
+struct Streak { ends: vec4f, low: vec4f };
+struct Streaks { count: vec4u, at: array<Streak> };
 @group(0) @binding(0) var<uniform> sc: Scene;
 @group(0) @binding(1) var<storage, read> looks: array<PartLook>;
 @group(0) @binding(2) var t_id: texture_2d<u32>;
 @group(0) @binding(3) var t_normal: texture_2d<f32>;
 @group(0) @binding(4) var t_depth: texture_depth_2d;
+@group(0) @binding(5) var<storage, read> streaks: Streaks;
 
 struct Surface { seed: u32, material: u32, aux: f32, glow: f32, world_pos: vec3f, px: f32 };
 
@@ -253,7 +258,7 @@ fn solid_tint(m: u32, s: u32) -> vec3f {
     }
 }
 
-struct Shown { k: Skin, n: vec3f, local: vec3f };
+struct Shown { k: Skin, n: vec3f, local: vec3f, broken: bool, np: vec3f };
 
 fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     let back = vec4f(-l.turn.xyz, l.turn.w);
@@ -282,7 +287,7 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     let px = s.px;
     let id = solid_of(m, painted, false);
     var o: Shown;
-    o.local = p / l.half;
+    o.local = p / l.half; o.broken = broken; o.np = n;
     if (id == 99u) {
         o.k = skin_of(m, q, select(nq, vec3f(0.0), broken), sz, l.seed, painted, l.paint, broken, px);
         o.n = normalize(n0 + o.k.bump * 0.35);
@@ -351,6 +356,126 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     return o;
 }
 
+/// Rain marks under sills: how dirty the wall is at `h`, a place in the standing building.
+fn rain_marks(h: vec3f) -> f32 {
+    var d = 0.0;
+    for (var i = 0u; i < streaks.count.x; i++) {
+        let s = streaks.at[i];
+        let below = s.low.x - h.z;
+        if (below < -0.02 || below > 2.4) { continue; }
+        let run = s.ends.zw - s.ends.xy;
+        let len = length(run);
+        let v = h.xy - s.ends.xy;
+        let along = dot(v, run) / len;
+        let off = abs(v.x * run.y - v.y * run.x) / len;
+        if (along < 0.0 || along > len || off > 0.12) { continue; }
+        let end = min(along, len - along);
+        let w = noise(vec3f(along * 21.0, h.z * 0.45, f32(i)), 41u) * 0.65 + noise(vec3f(along * 64.0, h.z * 0.9, 3.0), 42u) * 0.35;
+        let corner = 0.55 + 0.9 * exp(-end * 14.0);
+        let reach = 0.35 + 1.5 * w * w * corner;
+        d += s.low.y * corner * smoothstep(0.22, 0.62, w + 0.12 * corner) * exp(-max(below, 0.0) / reach) * smoothstep(0.0, 0.03, end + 0.01);
+    }
+    return min(d * 1.2, 1.3);
+}
+
+/// Years outdoors: splashes at the foot, rain marks, soot under edges, flaking paint.
+fn weather(k0: Skin, l: PartLook, m: u32, p: vec3f, n_part: vec3f, px: f32, broken: bool) -> Skin {
+    var k = k0;
+    let h = l.home + turned(l.home_turn, p);
+    let n = turned(l.home_turn, n_part);
+    let near = 1.0 - smoothstep(0.002, 0.012, px);
+    if (broken) { return k; }
+    let board = hash1(l.seed + 11u);
+    let upright = 1.0 - abs(n.z);
+    let painted = l.paint.x >= 0.0;
+    if (m == 5u) {
+        // every board aged on its own
+        k.albedo *= 0.90 + 0.17 * board;
+        k.albedo = mix(k.albedo, vec3f(dot(k.albedo, vec3f(0.33))) * 1.12, 0.10 + 0.16 * hash1(l.seed + 12u));
+        let b = p + l.offset;
+        // nail heads, one line of them at every stud
+        let nail = length(vec2f((fract(b.x / 0.406) - 0.5) * 0.406, b.z + l.size.z * 0.5 - 0.032));
+        k.albedo *= 1.0 - 0.45 * near * smoothstep(0.0055, 0.0035, nail);
+        k.albedo = mix(k.albedo, vec3f(0.12, 0.05, 0.02), 0.30 * near * smoothstep(0.35, 0.8, hash1(u32(i32(floor(b.x / 0.406)) + 512) ^ l.seed)) * smoothstep(0.03, 0.0, abs(fract(b.x / 0.406) - 0.5) * 0.406 * 6.0) * smoothstep(0.05, 0.0, abs(b.z + l.size.z * 0.5 - 0.012)));
+    }
+    if (painted && (m == 5u || m == 18u || m == 0u)) {
+        // paint lets go first at the foot of a board and at its ends
+        let b = p + l.offset;
+        let foot = smoothstep(0.045, 0.0, b.z + l.size.z * 0.5);
+        let ends = smoothstep(0.06, 0.0, l.size.x * 0.5 - abs(b.x));
+        let where_ = fbm(h * vec3f(1.1, 1.1, 1.6), 71u);
+        let flake = fbm(vec3f(b.x * 26.0, b.y * 60.0, b.z * 70.0) + 7.0 * board, 72u) + 0.10 * foot + 0.10 * ends;
+        let bare = smoothstep(0.655, 0.675, flake + 0.22 * (where_ - 0.5)) * near;
+        k.albedo = mix(k.albedo, vec3f(0.25, 0.215, 0.18) * (0.7 + 0.6 * noise(vec3f(b.x * 9.0, b.yz * 420.0), l.seed)), bare * 0.9);
+        k.rough = mix(max(k.rough, 0.55), 0.92, bare);
+    }
+    // clouds of grime, and drier runs down upright faces
+    let cloud = smoothstep(0.42, 0.70, fbm(h * 0.55 + 7.0, 73u));
+    let run = noise(vec3f(h.xy * 30.0, h.z * 1.3), 74u);
+    k.albedo *= 1.0 - 0.17 * cloud - 0.13 * smoothstep(0.55, 0.85, run) * upright;
+    // what faces down never gets washed
+    k.albedo *= 1.0 - 0.35 * smoothstep(0.1, -0.6, n.z);
+    if (upright > 0.4) {
+        let soot = rain_marks(h);
+        k.albedo = mix(k.albedo, vec3f(0.050, 0.045, 0.038), clamp(soot * 0.62, 0.0, 0.78));
+        // soil thrown up by rain, green where it stays damp
+        let foot = h.z + 0.25 * (fbm(vec3f(h.xy * 3.0, 0.0), 75u) - 0.5);
+        let splash = smoothstep(0.75, 0.05, foot) * (0.35 + 0.65 * noise(h * vec3f(16.0, 16.0, 9.0), 76u));
+        k.albedo = mix(k.albedo, vec3f(0.115, 0.085, 0.055), 0.62 * splash);
+        let moss = smoothstep(0.62, 0.0, foot) * smoothstep(0.46, 0.66, fbm(h * 4.0, 77u));
+        k.albedo = mix(k.albedo, vec3f(0.060, 0.085, 0.030), 0.55 * moss);
+        k.rough = max(k.rough, 0.6 * splash + 0.4);
+    }
+    if (m == 6u) {
+        let lichen = smoothstep(0.70, 0.80, 0.6 * noise(h * 60.0, 78u) + 0.4 * noise(h * 21.0, 79u)) * smoothstep(0.46, 0.66, fbm(h * 1.3, 80u));
+        k.albedo = mix(k.albedo, vec3f(0.20, 0.205, 0.15), lichen * 0.6);
+        k.albedo *= 0.86 + 0.3 * fbm(vec3f(h.x * 2.2, h.y * 0.5, h.z * 0.5), 81u);
+    }
+    return k;
+}
+
+/// What a fall does: chipped edges, scrapes to the bare material, plaster dust, soil.
+fn battered(k0: Skin, l: PartLook, m: u32, p: vec3f, n: vec3f, n_world: vec3f, px: f32, broken: bool) -> Skin {
+    var k = k0;
+    let b = p + l.offset + 13.0 * hash1(l.seed + 21u);
+    let near = 1.0 - smoothstep(0.003, 0.02, px);
+    let room = l.half - abs(p) + step(vec3f(0.6), abs(n)) * 9.0;
+    let edge = min(room.x, min(room.y, room.z));
+    // the bare inside
+    var raw = vec3f(0.0);
+    switch m {
+        case 0u, 5u, 18u, 28u: { raw = mix(vec3f(0.40, 0.27, 0.155), vec3f(0.60, 0.43, 0.26), noise(vec3f(b.x * 8.0, b.yz * 260.0), 31u)); }
+        case 1u: { raw = vec3f(0.50, 0.35, 0.19) * (0.7 + 0.6 * noise(b * 90.0, 32u)); }
+        case 2u: { raw = vec3f(0.62, 0.60, 0.555) * (0.85 + 0.25 * noise(b * 140.0, 33u)); }
+        case 6u, 7u, 22u: { raw = vec3f(0.030, 0.029, 0.028); }
+        case 11u: { raw = vec3f(0.40, 0.155, 0.085); }
+        case 8u, 21u, 20u: { raw = vec3f(0.42, 0.40, 0.37); }
+        default: { raw = k.albedo * 0.7; }
+    }
+    if (!broken && m != 3u) {
+        let tooth = 0.004 + 0.030 * pow(fbm(b * 11.0, 34u), 2.0) * l.wear;
+        let chip = smoothstep(tooth + px, tooth * 0.6, edge);
+        // scrapes run one way for each piece
+        let a = 6.2831853 * hash1(l.seed + 22u);
+        let u = b.x * cos(a) + (b.y + b.z) * sin(a);
+        let v = (b.y + b.z) * cos(a) - b.x * sin(a);
+        let lines_ = noise(vec3f(u * 3.0, v * 170.0, 1.0), 35u);
+        let gate = smoothstep(0.48, 0.62, fbm(vec3f(u * 1.8, v * 5.0, 2.0), 36u));
+        let scrape = smoothstep(0.62, 0.74, lines_) * gate * near;
+        k.albedo = mix(k.albedo, raw, clamp(chip + 0.75 * scrape, 0.0, 1.0));
+        k.rough = mix(k.rough, 0.95, max(chip, scrape));
+        // dents hold shadow
+        k.albedo *= 1.0 - 0.35 * smoothstep(0.66, 0.74, noise(b * 24.0, 37u)) * near;
+    }
+    let soil = smoothstep(0.42, 0.66, fbm(b * 3.4, 38u)) * (0.6 + 0.6 * noise(b * 38.0, 39u));
+    k.albedo = mix(k.albedo, vec3f(0.105, 0.078, 0.052), clamp(0.85 * soil * l.wear, 0.0, 0.85));
+    // plaster dust settles on what looks up and clings everywhere a little
+    let powder = smoothstep(0.35, 0.70, fbm(b * 5.0 + 3.0, 40u) + 0.22 * n_world.y);
+    k.albedo = mix(k.albedo, vec3f(0.46, 0.43, 0.38), (0.05 + 0.34 * powder) * l.wear * (1.0 - 0.75 * smoothstep(0.1, 0.5, l.burn)));
+    k.rough = mix(k.rough, 0.95, 0.7 * l.wear);
+    return k;
+}
+
 /// Lawn, road and grass; `t` is the height along a blade.
 fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     let q = vec3f(s.world_pos.x, -s.world_pos.z, 0.0);
@@ -362,7 +487,7 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     // where the lawn is lush, dry or clover
     let lush = fbm(vec3f(q.xy * 0.35, 0.0), 3u);
     let dry = smoothstep(0.52, 0.75, fbm(vec3f(q.xy * 0.9, 4.0), 13u));
-    let blade = mix(mix(vec3f(0.060, 0.115, 0.022), vec3f(0.105, 0.165, 0.040), lush), vec3f(0.23, 0.21, 0.085), dry * 0.4) * 0.72;
+    let blade = mix(mix(vec3f(0.060, 0.115, 0.022), vec3f(0.105, 0.165, 0.040), lush), vec3f(0.17, 0.16, 0.065), dry * 0.3) * 0.62;
     if (s.material >= 103u) {
         // a creature's hide, horn and heart; `t` is the crack between plates
         let p = s.world_pos * 0.5;
@@ -430,6 +555,14 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     let shown = part_skin(s, l, m, n0);
     var k = shown.k;
     var n = shown.n;
+    let at_part = shown.local * l.half;
+    if ((l.material & 0x1000u) != 0u) { k = weather(k, l, m, at_part, shown.np, s.px, shown.broken); }
+    if (l.wear > 0.02) { k = battered(k, l, m, at_part, shown.np, n0, s.px, shown.broken); }
+    if (l.burn > 0.35) {
+        // ash lies on the char, thickest where nothing touched it
+        let ash = smoothstep(0.50, 0.68, fbm(at_part * 9.0 + 5.0, l.seed) + 0.12 * n0.y) * smoothstep(0.5, 0.95, l.burn);
+        k.albedo = mix(k.albedo, vec3f(0.27, 0.26, 0.25), 0.55 * ash);
+    }
     // worn arrises: the last millimetres of a box edge turn towards the light
     if (s.material == 0u) {
         let d = max(1.0 - abs(shown.local), vec3f(0.0)) * l.half;
