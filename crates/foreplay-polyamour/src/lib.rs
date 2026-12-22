@@ -5,10 +5,12 @@ pub mod arbor_geometry;
 pub mod bevel;
 pub mod building_mesh;
 pub mod building_openings;
+pub mod building_pieces;
 pub mod building_roof;
 pub mod building_shell;
 #[cfg(test)]
 mod building_tests;
+pub mod building_trim;
 pub mod cage_bake;
 pub mod constraint_graph;
 pub mod convex_decompose;
