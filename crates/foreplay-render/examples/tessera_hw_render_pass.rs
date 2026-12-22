@@ -71,7 +71,7 @@ USAGE:
   --out <dir>            Output directory (created if missing). Required.
   --width <px>           Frame width; multiple of 64 for the persistent renderer (default 256)
   --height <px>          Frame height (default 192)
-  --warmup-frames <n>    RenderPass frames before the steady-state HAL counter window (default 1)
+  --warmup-frames <n>    RenderPass frames before the steady-state HAL counter window (default 10)
   --steady-frames <n>    RenderPass frames inside the steady-state HAL counter window (default 3)
 ";
 
@@ -89,7 +89,7 @@ impl Args {
         let mut out = None;
         let mut width = 256u32;
         let mut height = 192u32;
-        let mut warmup_frames = 1u32;
+        let mut warmup_frames = 10u32;
         let mut steady_frames = 3u32;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -760,12 +760,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     for _ in 0..args.warmup_frames {
         renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &[]);
     }
+    // Let any lazy driver-side / staging-belt allocation settle before the counter window.
+    device.poll(wgpu::PollType::wait_indefinitely())?;
     let hal_before_steady = snapshot_hal(device);
     let t_steady = Instant::now();
     for _ in 0..args.steady_frames {
         renderer.render(device, queue, view_proj, &raster_cfg, &shade_cfg, &[]);
     }
     let steady_ms = t_steady.elapsed().as_secs_f64() * 1000.0 / f64::from(args.steady_frames);
+    device.poll(wgpu::PollType::wait_indefinitely())?;
     let hal_after_steady = snapshot_hal(device);
     let steady_delta = hal_after_steady.delta(hal_before_steady);
     let persistent_render_pass = renderer.read_back_frame(device, queue)?;

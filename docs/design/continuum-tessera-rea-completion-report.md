@@ -660,3 +660,12 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **Scorecard P-08**: 14 rows (8 PASS/1 FAIL/5 NOT_MEASURED), fail-closed receipt hash/metric checks, 4 tests; original scorecard timing benchmark has a pre-existing debug threshold failure.
 - **Cook artifact P-03 seed**: content-addressed manifest/cache + last-good per asset; 19 tests; canonical rain and Tessera beech hashes, invalidation/tamper/last-good evidence; JSON canonicalizer only.
 - **Window capture G3o blocked by locked console**: real eframe window opened, same-device handoff active, 479 app-side zero-copy frames but every surface acquire returned Occluded. OS screenshot all black. Needs console unlocked; not verified presented frame.
+
+## Post-closure remediation — Wave J
+
+- **Real hardware RenderPass** opt-in for mode-2 clusters: vertex pulling from compressed storage, draw_indirect, 3 R32Uint attachments + Depth32Float + merge. RenderPass equals compute fallback pixel-for-pixel (IoU 1.0, 27,060 px), same coverage vs software-split (.999778), 8 tests pass, steady HAL delta 0; default remains fallback, main view not wired.
+- **GPU-originated page-fault loop**: GPU compute reads hierarchy selection + residency bitset and writes deduped miss page IDs; host loads from disk. 11-page working set, 2-page bootstrap; frame0 44,302/65,244 px → frame5 request [] and bit-identical reference; evict page5 → GPU list [5] → reload → frame7 identical. 10 tests; still host synchronous I/O and fresh renderer per snapshot.
+- **Hierarchy indirect dispatch**: 4 cull dispatches via dispatch_workgroups_indirect + 3 prepare; grids 329→68–242 (mean102.36), −68.89% over 50 views; 50/50 selection equality; 4→7 dispatches/cull; Hi-Z not done.
+- **GPU-driven editor view**: new `ViewMode3D::TesseraVisBufGpuDriven`; 168 tris→5 clusters/2 LOD, 4 selected/168 tris, 8 dispatches/frame, zero oracle mismatches, legacy IoU .999841, steady HAL0, 4 new tests; CPU presentation copy remains, one mesh per view, t01_closed=false.
+- **Native Metal timestamp proof**: Object-C interposition captures MTLCommandBuffer GPU times; 100k/192px 3 rounds 16/16 checks, overlay p50 1.462 ms/p95 2.690; total busy 2.983/4.247 vs off .419/.476; alive correlation .9666. Valid 100k timing delivered on this macOS host; no alternate backend.
+- **REA ledger refresh** to pin 4f881f9a: 93 claims/252 sources/16 unknowns/44 gates, 19 verified, validator+16 tests pass.

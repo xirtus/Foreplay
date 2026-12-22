@@ -12,7 +12,7 @@
   },
   "all_checks_pass": true,
   "app_view_receipt": true,
-  "build_profile": "debug",
+  "build_profile": "release",
   "chosen_view_path": {
     "app": "foreplay-editor",
     "draw_path_cpu_selection_uploads": 0,
@@ -271,10 +271,10 @@
   },
   "steady_state": {
     "cpu_encode_submit": {
-      "max_ms": 68.78137500000001,
-      "median_ms": 14.250375,
-      "min_ms": 1.4569999999999999,
-      "p95_ms": 68.78137500000001,
+      "max_ms": 2.6636670000000002,
+      "median_ms": 1.315375,
+      "min_ms": 0.5555,
+      "p95_ms": 2.6636670000000002,
       "samples": 16,
       "what": "host wall around encode+submit of one GPU-driven frame (cull + produce + clear + indirect raster + finalize + indirect HW fallback + shade + composite); NOT GPU frame time"
     },

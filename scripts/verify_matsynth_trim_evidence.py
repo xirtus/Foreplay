@@ -202,6 +202,13 @@ def main() -> int:
                 "continuum-cook-artifact-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-I document: {rel}")
+    for rel in ("tessera-hw-render-pass-v1/receipt.json",
+                "tessera-gpu-page-feedback-v1/receipt.json",
+                "tessera-gpu-hierarchy-indirect-v1/receipt.json",
+                "tessera-gpu-driven-mainview-v1/receipt.json",
+                "continuum-gpu-timing-native-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-J document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

@@ -62,6 +62,11 @@
 | Five canonical effects (G4j) | [continuum-five-effects-v1](continuum-five-effects-v1/README.md) | all 5 distinct pixel receipts, 70/70 checks |
 | Verifier scorecard (P-08) | [continuum-scorecard-v1](continuum-scorecard-v1/README.md) | 14 rows 8P/1F/5NM, receipt hash/metric checks |
 | Cook artifact seed (P-03) | [continuum-cook-artifact-v1](continuum-cook-artifact-v1/README.md) | content-addressed manifest/cache, 19 tests, last-good refs |
+| Tessera hardware RenderPass (G3p) | [tessera-hw-render-pass-v1](tessera-hw-render-pass-v1/README.md) | opt-in vertex-pulling RenderPass+draw_indirect, IoU 1.0 vs fallback |
+| GPU page-fault loop (G3q) | [tessera-gpu-page-feedback-v1](tessera-gpu-page-feedback-v1/README.md) | GPU miss list → host load → converged frame5; evict/reload identical |
+| Hierarchical indirect dispatch (G3r) | [tessera-gpu-hierarchy-indirect-v1](tessera-gpu-hierarchy-indirect-v1/README.md) | actual indirect grids 329→102 mean, 50/50 oracle; Hi-Z not done |
+| GPU-driven editor view (G3s) | [tessera-gpu-driven-mainview-v1](tessera-gpu-driven-mainview-v1/README.md) | new ViewMode, 0 mismatches, IoU .999841, steady HAL0 |
+| Native Metal GPU timing (G4i-native) | [continuum-gpu-timing-native-v1](continuum-gpu-timing-native-v1/README.md) | 100k valid 16/16; overlay p50 1.462/p95 2.690 ms; r .9666 |
 
 ## Verify all evidence manifests
 

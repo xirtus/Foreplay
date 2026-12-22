@@ -161,9 +161,11 @@ coverage masks agree to the silhouette tide.
 | **resource delta sum** | **0** |
 
 Host wall around encode+submit for one GPU-driven frame (cull + produce + clear + indirect raster
-+ finalize + indirect HW fallback + shade + composite; **not GPU time**): see the `steady_state`
-block of `receipt.json` (the authoritative run is the checked-in receipt; the profile is recorded
-in `build_profile`). The host timing is not a GPU frame-time claim.
++ finalize + indirect HW fallback + shade + composite; **not GPU time**), release-profile receipt
+(`build_profile = release`): min **0.5555 ms**, median **1.315 ms**, p95 **2.664 ms**, max
+**2.664 ms** over the 16 measured frames. Another loaded/debug-profile run was also recorded in
+the same `steady_state` block shape; the checked-in receipt is the authoritative run. The host
+timing is not a GPU frame-time claim.
 
 ## 3. Tests run
 

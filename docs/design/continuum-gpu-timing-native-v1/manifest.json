@@ -1,0 +1,54 @@
+{
+  "evidence_files": [
+    {
+      "bytes": 48135,
+      "path": "receipt.json",
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "bytes": 1088554,
+      "path": "series.json",
+      "sha256": "d4e98372d8d61d932dd5d1dd757afc1e24b967757105b5ffaa805b3030eb114a"
+    },
+    {
+      "bytes": 19029,
+      "path": "README.md",
+      "sha256": "7b18d03175c044cc49c338f016e941fbcd40f09e9134d83ef719dbbaf7d1e8fb"
+    }
+  ],
+  "generated_by": "continuum_gpu_timing_native_proof",
+  "note": "receipt.json and series.json are written by the proof; README.md is written afterwards and its sha256 is added here; manifest.json lists all evidence except itself",
+  "schema": "continuum.gpu-timing-native-manifest/v1",
+  "source_files": [
+    {
+      "bytes": 73527,
+      "path": "crates/foreplay-player/src/bin/continuum_gpu_timing_native_proof.rs",
+      "sha256": "bbdb1018a103370750dc678d98f5cee5bb682ee2e9fa9a73af52fb6e6e6a37fc"
+    },
+    {
+      "bytes": 18613,
+      "path": "crates/foreplay-player/src/continuum_metal_timing.rs",
+      "sha256": "cff7c1651e9c966be0ee56c47d371f8769d5b8317198509c7571ee743c29f793"
+    },
+    {
+      "bytes": 3024,
+      "path": "crates/foreplay-player/src/lib.rs",
+      "sha256": "0c24fc2f3b7c7844d9455ff503df5563af7115974db2e0a2cc218a5f9d17a2c4"
+    },
+    {
+      "bytes": 2705,
+      "path": "crates/foreplay-player/Cargo.toml",
+      "sha256": "ae0fce345f1b79b933c0c140ff3dc19eedadcf224f5a3ee362b33b7f5e461426"
+    },
+    {
+      "bytes": 379052,
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396"
+    },
+    {
+      "bytes": 292601,
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55"
+    }
+  ]
+}

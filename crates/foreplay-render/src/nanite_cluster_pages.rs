@@ -21,10 +21,18 @@
 //!   the integers to `NON_RESIDENT_SLOT`. [`HostPageResidency::build_upload`] rebuilds the
 //!   `PackedClusterPool` + work-item ids the visbuf renderer consumes from **only the resident
 //!   slots**.
+//! * [`GpuPageMissRequestPass`] — G3q GPU-originated page-miss feedback. A compute pass
+//!   (`cs_page_miss_requests`) reads the hierarchy culler's selected-cluster records and its GPU
+//!   selected count, maps each selected cluster to a page through the page table and tests the
+//!   residency bitset ([`HostPageResidency::residency_bitset`]); it writes each missing page id
+//!   once into a GPU request buffer. The host reads that list back for verification and passes
+//!   it, unchanged, to [`HostPageResidency::fault_requests_for_pages`] /
+//!   [`HostPageResidency::service_page_faults`] — the host never writes page ids into the
+//!   request buffer.
 //!
-//! What this is *not*: there is no async disk thread, no wgpu buffer upload/pump, no GPU-side
-//! defragmentation, and no eviction on the GPU. The residency decision + payload read + payload
-//! byte ownership are CPU-side and deterministic; the actual GPU upload is the normal
+//! What this is *not*: there is no async disk thread, no persistent wgpu page-slot upload ring,
+//! no GPU-side defragmentation, and no eviction on the GPU. Page servicing (payload read, hash,
+//! slot fill) is synchronous host work; the actual GPU upload is the normal
 //! `HardwareCompressedVisBufRenderer::new` build over the rebuilt `PackedClusterPool`.
 
 use std::fmt;

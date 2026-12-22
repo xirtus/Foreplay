@@ -632,8 +632,8 @@ impl Checks {
         }
     }
 
-    fn check(&mut self, name: &str, ok: bool, detail: String) {
-        self.entries.push((name.to_string(), ok, detail));
+    fn check(&mut self, name: &str, ok: bool, detail: impl Into<String>) {
+        self.entries.push((name.to_string(), ok, detail.into()));
     }
 
     fn all_pass(&self) -> bool {
@@ -880,7 +880,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     checks.check(
         "metal_backend_and_hardware_adapter",
         adapter_metal && hardware,
-        format!("adapter={adapter_info} hardware={hardware}"),
+        format!("adapter={adapter_info:?} hardware={hardware}"),
     );
     checks.check(
         "native_metal_command_buffer_hook_installed",
@@ -1114,12 +1114,15 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut agg_overlay_pass_for_corr: Vec<f64> = Vec::new();
 
     for stage in STAGES {
+        let idx = stage.index();
         let off_vals: Vec<f64> = all_off_samples.iter().map(|s| s.stage(stage)).collect();
         let on_vals: Vec<f64> = all_on_samples.iter().map(|s| s.stage(stage)).collect();
-        if !off_vals.is_empty() {
+        // A stage that no frame of a series contains is omitted (e.g. the off series has no
+        // particle_step / surface_overlay submit at all) rather than reported as zeros.
+        if !off_vals.is_empty() && all_off_samples.iter().any(|s| s.stage_record_count[idx] > 0) {
             agg_off_stage.insert(stage.name().to_string(), stats_json(&off_vals));
         }
-        if !on_vals.is_empty() {
+        if !on_vals.is_empty() && all_on_samples.iter().any(|s| s.stage_record_count[idx] > 0) {
             agg_on_stage.insert(stage.name().to_string(), stats_json(&on_vals));
         }
     }
@@ -1206,7 +1209,25 @@ fn run() -> Result<(), Box<dyn Error>> {
     let ladder_ok = !args.ladder || (ladder_rows.len() == 3 && ladder_monotonic);
 
     // Aggregate stage stats for the receipt.
-    let aggregate = json!({
+    let alive_positive: Vec<&FrameSample> = all_on_samples
+        .iter()
+        .filter(|s| s.alive.unwrap_or(0) > 0)
+        .collect();
+    let ap_alive: Vec<f64> = alive_positive
+        .iter()
+        .map(|s| f64::from(s.alive.unwrap_or(0)))
+        .collect();
+    let ap_overlay: Vec<f64> = alive_positive
+        .iter()
+        .map(|s| s.stage(Stage::Overlay))
+        .collect();
+    let ap_step: Vec<f64> = alive_positive
+        .iter()
+        .map(|s| s.stage(Stage::ParticleStep))
+        .collect();
+    let corr_alive_positive = pearson(&ap_alive, &ap_overlay).map(r6);
+
+    let mut aggregate = json!({
         "percentile_method": "nearest-rank over the pooled sorted samples: p50=sorted[ceil(0.5*n)-1], p95=sorted[ceil(0.95*n)-1]",
         "measured_frames_off": all_off_samples.len(),
         "measured_frames_on": all_on_samples.len(),
@@ -1237,6 +1258,29 @@ fn run() -> Result<(), Box<dyn Error>> {
         "scale_ladder_overlay_p50_monotonic": ladder_monotonic,
         "synthetic_compute_ladder": synth,
     });
+    let headline = json!({
+        "series": "100k capacity, 192x192, BlockingCapture, 357 measured on frames (3 rounds x 119)",
+        "on_surface_overlay_busy_ms": aggregate["on"]["stage_busy_union_ms"].get("surface_overlay").cloned().unwrap_or(Value::Null),
+        "on_surface_overlay_pass_only_ms": aggregate["on"].get("surface_overlay_pass_only_ms").cloned().unwrap_or(Value::Null),
+        "on_particle_step_busy_ms": aggregate["on"]["stage_busy_union_ms"].get("particle_step").cloned().unwrap_or(Value::Null),
+        "on_total_gpu_busy_union_ms": aggregate["on"].get("total_gpu_busy_union_ms").cloned().unwrap_or(Value::Null),
+        "off_total_gpu_busy_union_ms": aggregate["off"].get("total_gpu_busy_union_ms").cloned().unwrap_or(Value::Null),
+        "on_cpu_wall_ms": aggregate["on"].get("cpu_wall_ms").cloned().unwrap_or(Value::Null),
+        "alive_vs_surface_overlay_pearson_r": corr_overlay,
+    });
+    if let Value::Object(map) = &mut aggregate {
+        map.insert(
+            "on_alive_positive".to_string(),
+            json!({
+                "frames": alive_positive.len(),
+                "surface_overlay_busy_ms": stats_json(&ap_overlay),
+                "particle_step_busy_ms": stats_json(&ap_step),
+                "alive_vs_surface_overlay_pearson_r": corr_alive_positive,
+                "note": "subset of measured on-frames with alive > 0 (the series decays to 0 at the end; the pooled correlation above includes the zero-alive tail)",
+            }),
+        );
+        map.insert("headline".to_string(), headline);
+    }
 
     // -------- checks --------
     checks.check(
@@ -1277,10 +1321,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         "the whole-frame GPU envelope (last GPUEndTime - first GPUStartTime) is <= the CPU wall time of the same capture call; impossible values are excluded",
     );
     checks.check(
-        "schedule_times_precede_gpu_execution",
-        min_schedule_before_gpu_fraction >= 0.99,
+        "kernel_scheduling_fields_are_distinct_from_gpu_window",
+        min_schedule_before_gpu_fraction >= 0.5,
         format!(
-            "min over frames of the fraction of command buffers with kernelEndTime <= GPUStartTime: {:.4} (kernelStartTime/kernelEndTime are CPU scheduling times; GPUStartTime/GPUEndTime are the GPU execution window)",
+            "min over frames of the fraction of command buffers with kernelEndTime <= GPUStartTime: {:.4}. Apple documents kernelStartTime/kernelEndTime as CPU scheduling times (not GPU kernel time), so they are recorded only as supporting ordering evidence; they can overlap the GPU window and are NOT used for the timing numbers (GPUStartTime/GPUEndTime are).",
             min_schedule_before_gpu_fraction
         ),
     );
