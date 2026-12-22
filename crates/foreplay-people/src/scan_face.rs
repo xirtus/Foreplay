@@ -95,17 +95,21 @@ pub struct ScanFaces {
     pub averages: Vec<Vec<f32>>,
     /// How far each coefficient spreads among real people.
     pub spread: Vec<f32>,
+    /// What one point of body mass index (kg/m^2) adds to a face.
+    pub weight: Vec<f32>,
+    /// Body mass index of the average scan.
+    pub average_bmi: f32,
 }
 
 impl ScanFaces {
-    /// Reads the `FPGF0001` format.
+    /// Reads the `FPGF0002` format.
     ///
     /// # Errors
     /// On a bad header, unexpected sizes or short data.
     pub fn from_bytes(b: &[u8]) -> Result<Self, BasisError> {
         let mut r = Rd { b, o: 0 };
-        if r.take(8)? != b"FPGF0001" {
-            return Err(BasisError("not an FPGF0001 scan face file".into()));
+        if r.take(8)? != b"FPGF0002" {
+            return Err(BasisError("not an FPGF0002 scan face file".into()));
         }
         let n = r.u32()? as usize;
         let sizes = [r.u32()? as usize, r.u32()? as usize, r.u32()? as usize];
@@ -122,6 +126,8 @@ impl ScanFaces {
             .map(|_| r.f32s(IDENTITY))
             .collect::<Result<_, _>>()?;
         let spread = r.f32s(IDENTITY)?;
+        let weight = r.f32s(IDENTITY)?;
+        let average_bmi = r.f32s(1)?[0];
         let identity = r.shapes(IDENTITY, n)?;
         let expressions = r.shapes(SCAN_EXPRESSIONS, n)?;
         if r.o != b.len() {
@@ -139,6 +145,8 @@ impl ScanFaces {
             origin,
             averages,
             spread,
+            weight,
+            average_bmi,
         })
     }
 
@@ -182,6 +190,15 @@ impl ScanFaces {
             *o += variety * s * r.normal().clamp(-2.5, 2.5);
         }
         c
+    }
+
+    /// Makes the face `c` as full or as lean as an average body of this mass
+    /// index has it (18.5 is lean, 30 heavy; kept within 16 to 45).
+    pub fn set_weight(&self, c: &mut [f32], bmi: f32) {
+        let points = bmi.clamp(16.0, 45.0) - self.average_bmi;
+        for (o, w) in c.iter_mut().zip(&self.weight) {
+            *o += points * w;
+        }
     }
 
     /// Adds `amount` of the way from the mean head to the face `c`
