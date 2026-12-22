@@ -9,7 +9,8 @@ use bevy_math::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CarveOutput, concavity_mask, facing_mask, fill_rows, fractal, openness_mask, smoothstep,
+    CarveOutput, RouteCarveOutput, concavity_mask, facing_mask, fill_rows, fractal, openness_mask,
+    smoothstep,
 };
 use crate::{HeightField, MaskField, Result, noise::fold_seed_u64};
 
@@ -59,6 +60,12 @@ pub struct GroundLayers<'a> {
     pub hardness: Option<&'a MaskField>,
     pub scree_m: Option<&'a MaskField>,
     pub channel: Option<&'a MaskField>,
+    /// Road surface and shoulders; nothing grows there.
+    pub road: Option<&'a MaskField>,
+    /// Ground pressed hard by traffic.
+    pub compaction: Option<&'a MaskField>,
+    /// Ditches and gullies with bare, damp soil.
+    pub washed: Option<&'a MaskField>,
 }
 
 impl<'a> From<&'a CarveOutput> for GroundLayers<'a> {
@@ -68,6 +75,18 @@ impl<'a> From<&'a CarveOutput> for GroundLayers<'a> {
             hardness: Some(&carved.hardness),
             scree_m: Some(&carved.scree_m),
             channel: Some(&carved.channel),
+            ..Default::default()
+        }
+    }
+}
+
+impl<'a> From<&'a RouteCarveOutput> for GroundLayers<'a> {
+    fn from(formed: &'a RouteCarveOutput) -> Self {
+        Self {
+            road: Some(&formed.footprint),
+            compaction: Some(&formed.compaction),
+            washed: Some(&formed.washed),
+            ..Self::from(&formed.land)
         }
     }
 }
@@ -200,6 +219,9 @@ pub fn paint_ground(
         layers.hardness,
         layers.scree_m,
         layers.channel,
+        layers.road,
+        layers.compaction,
+        layers.washed,
     ]
     .into_iter()
     .flatten()
@@ -288,13 +310,23 @@ pub fn paint_ground(
                 smoothstep(line - 25.0, line + 35.0, level)
                     * (1.0 - smoothstep(43.0, 56.0, slope + 6.0 * fine))
             });
+            // Ditches and gullies show wet soil; the road shows pressed soil and
+            // the stone it was built from, palest where wheels keep it clean.
+            let washed = smoothstep(0.05, 0.6, read(layers.washed, x, z, 0.0));
+            albedo = albedo.lerp(soil * (0.62 + 0.15 * fine), washed * 0.8);
+            let road = read(layers.road, x, z, 0.0);
+            let pressed = read(layers.compaction, x, z, 0.0);
+            let snow = snow * (1.0 - 0.8 * road);
+            let track = (colours.gravel * 0.35 + soil * 0.95) * (0.78 + 0.5 * pressed + 0.14 * fine);
+            albedo = albedo.lerp(track, road);
+            let bare = (1.0 - road) * (1.0 - 0.8 * washed);
             albedo = albedo.lerp(Vec3::new(0.80, 0.83, 0.87), snow);
             *out = Cell {
                 albedo: albedo.max(Vec3::splat(0.01)),
-                roughness: 0.92 - 0.12 * rock - 0.25 * snow,
-                rock: rock * (1.0 - snow),
-                grass: grass * (1.0 - snow) * (1.0 - bar),
-                trees: trees * (1.0 - snow) * (1.0 - bar) * (1.0 - rock),
+                roughness: 0.92 - 0.12 * rock - 0.25 * snow - 0.10 * pressed,
+                rock: rock * (1.0 - snow) * (1.0 - road),
+                grass: grass * (1.0 - snow) * (1.0 - bar) * bare,
+                trees: trees * (1.0 - snow) * (1.0 - bar) * (1.0 - rock) * bare,
                 snow,
             };
         }

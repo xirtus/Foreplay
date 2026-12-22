@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::field::TerrainChunkOutput;
 use crate::gpu_pool::TerrainComputeBackend;
-use crate::landform::{CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, TerraceConfig};
+use crate::landform::{CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, RouteCarveConfig, TerraceConfig};
 use crate::noise::{NoiseBasis, NoiseConfig, NoiseMode};
 use crate::{Result, TerrainError};
 
@@ -590,6 +590,8 @@ pub enum TerrainNodeKind {
     Output(OutputConfig),
     /// Valleys and cliffs that follow tilted beds ([`crate::landform::carve_bedrock`]).
     CarveBedrock(CarveConfig),
+    /// The same, with roads and trails cut in ([`crate::landform::carve_with_routes`]).
+    CarveWithRoutes(RouteCarveConfig),
     /// Benches cut into a slope ([`crate::landform::terrace`]).
     Terrace(TerraceConfig),
     /// Fold-free sideways bending of ground and masks ([`crate::landform::distort_field`]).
@@ -642,6 +644,7 @@ impl TerrainNodeKind {
             Self::Combine(_) => 14,
             Self::Output(_) => 15,
             Self::CarveBedrock(_) => 17,
+            Self::CarveWithRoutes(_) => 22,
             Self::Terrace(_) => 18,
             Self::Distort(_) => 19,
             Self::FeatureMask(_) => 20,
@@ -803,6 +806,7 @@ impl TerrainNodeKind {
                 h.write_f32(c.scatter_spacing_m);
             }
             Self::CarveBedrock(c) => hash_config(h, c),
+            Self::CarveWithRoutes(c) => hash_config(h, c),
             Self::Terrace(c) => hash_config(h, c),
             Self::Distort(c) => hash_config(h, c),
             Self::FeatureMask(c) => hash_config(h, c),
@@ -1790,7 +1794,7 @@ mod tests {
         assert_eq!(rep2.evaluated_nodes, vec![comb, out]);
     }
 
-    fn landform_graph() -> (TerrainGraph, [NodeId; 7]) {
+    fn landform_graph() -> (TerrainGraph, [NodeId; 8]) {
         let mut graph = TerrainGraph::new(Vec2::ZERO, 1200.0, ResolutionTier::Res256);
         let kinds = [
             TerrainNodeKind::NoiseFbm(NoiseFbmConfig {
@@ -1802,6 +1806,7 @@ mod tests {
                 base_height_m: 300.0,
             }),
             TerrainNodeKind::CarveBedrock(CarveConfig::default()),
+            TerrainNodeKind::CarveWithRoutes(RouteCarveConfig::default()),
             TerrainNodeKind::Distort(DistortConfig::default()),
             TerrainNodeKind::FeatureMask(FeatureMaskConfig {
                 name: "gentle".into(),
@@ -1855,17 +1860,17 @@ mod tests {
         let backend = CpuParallelBackend::default();
         let mut cache = GraphCache::new();
         let before = graph
-            .evaluate_node(ids[3], &mut cache, &backend)
+            .evaluate_node(ids[4], &mut cache, &backend)
             .unwrap()
             .output;
-        let everywhere = graph.evaluate_node(ids[4], &mut cache, &backend).unwrap();
+        let everywhere = graph.evaluate_node(ids[5], &mut cache, &backend).unwrap();
         let mut blend = NodeBlend {
             mask: "gentle".into(),
             strength: 1.0,
             invert: false,
         };
-        graph.set_node_blend(ids[4], Some(blend.clone())).unwrap();
-        let limited = graph.evaluate_node(ids[4], &mut cache, &backend).unwrap();
+        graph.set_node_blend(ids[5], Some(blend.clone())).unwrap();
+        let limited = graph.evaluate_node(ids[5], &mut cache, &backend).unwrap();
         assert_ne!(everywhere.target_hash, limited.target_hash);
         let (mut kept, mut changed) = (0, 0);
         for i in 0..256 * 256_u32 {
@@ -1885,7 +1890,7 @@ mod tests {
         }
         assert!(kept > 500 && changed > 500, "{kept} {changed}");
         blend.mask = "missing".into();
-        graph.set_node_blend(ids[4], Some(blend)).unwrap();
-        assert!(graph.evaluate_node(ids[4], &mut cache, &backend).is_err());
+        graph.set_node_blend(ids[5], Some(blend)).unwrap();
+        assert!(graph.evaluate_node(ids[5], &mut cache, &backend).is_err());
     }
 }

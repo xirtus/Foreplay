@@ -79,18 +79,18 @@ pub struct CarveOutput {
 
 /// One straight piece of a channel centre line.
 #[derive(Clone, Copy, Debug)]
-struct Reach {
-    from: Vec2,
-    to: Vec2,
-    height: [f32; 2],
-    half_width: f32,
-    strength: f32,
+pub(super) struct Reach {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub height: [f32; 2],
+    pub half_width: f32,
+    pub strength: f32,
 }
 
 #[derive(PartialEq)]
-struct Front {
-    key: f64,
-    index: usize,
+pub(super) struct Front {
+    pub key: f64,
+    pub index: usize,
 }
 impl Eq for Front {}
 impl Ord for Front {
@@ -131,7 +131,7 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
     let mut rock = ground.clone();
     let mut channel = vec![0.0_f32; rock.data.len()];
     draw_channels(&mut rock, &mut channel, &reaches);
-    lay_back_walls(&mut rock, &bedrock, config);
+    lay_back_walls(&mut rock, &bedrock, config, 1.0);
     let scree = shed_scree(&rock, &channel, config);
 
     let (w, h) = (ground.width, ground.height);
@@ -141,14 +141,7 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         .iter_mut()
         .zip(&scree)
         .for_each(|(h, s)| *h += s);
-    let mut layers = vec![(0.0_f32, 0.0_f32); rock.data.len()];
-    fill_rows(w as usize, &mut layers, |z, row| {
-        for (x, out) in row.iter_mut().enumerate() {
-            let at = rock.cell_world_pos(x as u32, z as u32);
-            let bed = bedrock.bed_at(rock.data[z * w as usize + x] - bedrock.shift(at));
-            *out = (bed.hardness, bed.tone);
-        }
-    });
+    let layers = beds_at_surface(&rock, &bedrock);
     let cut = ground
         .data
         .iter()
@@ -164,6 +157,20 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         cut_m: MaskField::from_f32("cut_m", w, h, cut)?,
         rock,
     })
+}
+
+/// Hardness and tone of the bed at every cell.
+pub(super) fn beds_at_surface(rock: &HeightField, bedrock: &Bedrock) -> Vec<(f32, f32)> {
+    let w = rock.width as usize;
+    let mut layers = vec![(0.0_f32, 0.0_f32); rock.data.len()];
+    fill_rows(w, &mut layers, |z, row| {
+        for (x, out) in row.iter_mut().enumerate() {
+            let at = rock.cell_world_pos(x as u32, z as u32);
+            let bed = bedrock.bed_at(rock.data[z * w + x] - bedrock.shift(at));
+            *out = (bed.hardness, bed.tone);
+        }
+    });
+    layers
 }
 
 const NEIGHBOURS: [(i32, i32); 8] = [
@@ -194,7 +201,13 @@ fn neighbours(index: usize, w: usize, h: usize) -> impl Iterator<Item = (usize, 
 
 /// Drainage tree: receiver of every cell (itself at the map edge) and the cells
 /// ordered from outlets upstream. Hollows drain over their lowest rim.
-fn drainage(height: &[f32], w: usize, h: usize, cell: f64, seed: u32) -> (Vec<usize>, Vec<usize>) {
+pub(super) fn drainage(
+    height: &[f32],
+    w: usize,
+    h: usize,
+    cell: f64,
+    seed: u32,
+) -> (Vec<usize>, Vec<usize>) {
     let n = w * h;
     let mut filled = vec![f64::INFINITY; n];
     let mut receiver: Vec<usize> = (0..n).collect();
@@ -330,7 +343,7 @@ fn grow_network(
             work.data[i] = (own + (cut - own) * (0.15 + 0.85 * grown)) as f32;
         }
         if round + 1 < rounds {
-            lay_back_walls(&mut work, bedrock, config);
+            lay_back_walls(&mut work, bedrock, config, 1.0);
         }
     }
 
@@ -409,7 +422,13 @@ fn draw_channels(rock: &mut HeightField, channel: &mut [f32], reaches: &[Reach])
 
 /// Lower every cell to the highest surface that its bed can hold above its
 /// lower neighbours. Cells that are already gentle enough stay bit for bit.
-fn lay_back_walls(rock: &mut HeightField, bedrock: &Bedrock, config: &CarveConfig) {
+/// `steepen` above 1 lets a fresh cut stand steeper than a weathered wall.
+pub(super) fn lay_back_walls(
+    rock: &mut HeightField,
+    bedrock: &Bedrock,
+    config: &CarveConfig,
+    steepen: f32,
+) {
     let (w, h) = (rock.width as usize, rock.height as usize);
     let cell = f64::from(rock.cell_size);
     let seed = fold_seed_u64(config.bedrock.seed) ^ 0x0A1C_07E5;
@@ -424,7 +443,7 @@ fn lay_back_walls(rock: &mut HeightField, bedrock: &Bedrock, config: &CarveConfi
                 let broad = fractal(at.x, at.y, 110.0, 5, seed);
                 let sharp = 1.0 - 2.4 * fractal(at.x, at.y, 46.0, 3, seed ^ 0x77).abs();
                 let speed = libm::exp2f(variation * (2.6 * broad + 0.7 * sharp));
-                *out = (bedrock.shift(at), speed * rock.cell_size);
+                *out = (bedrock.shift(at), speed * steepen * rock.cell_size);
             }
         });
     }
@@ -505,7 +524,7 @@ fn lay_back_walls(rock: &mut HeightField, bedrock: &Bedrock, config: &CarveConfi
 
 /// Scree in metres. Broken rock starts on the lower part of each cliff and
 /// spreads down at the angle of repose.
-fn shed_scree(rock: &HeightField, channel: &[f32], config: &CarveConfig) -> Vec<f32> {
+pub(super) fn shed_scree(rock: &HeightField, channel: &[f32], config: &CarveConfig) -> Vec<f32> {
     let n = rock.data.len();
     let share = config.scree.clamp(0.0, 1.0);
     let mut depth = vec![0.0_f32; n];
@@ -566,39 +585,7 @@ fn shed_scree(rock: &HeightField, channel: &[f32], config: &CarveConfig) -> Vec<
         }
     }
     let step = repose * cell;
-    while let Some(Front { key, index }) = heap.pop() {
-        if -key < f64::from(surface[index]) {
-            continue;
-        }
-        let (x, z) = (index % w, index / w);
-        for side in 0..4 {
-            let near = match side {
-                0 if x > 0 => index - 1,
-                1 if x + 1 < w => index + 1,
-                2 if z > 0 => index - w,
-                3 if z + 1 < h => index + w,
-                _ => continue,
-            };
-            let (nx, nz) = (near % w, near / w);
-            let side = |ok: bool, i: usize| if ok { surface[i] } else { f32::NEG_INFINITY };
-            let a = side(nx > 0, near.wrapping_sub(1)).max(side(nx + 1 < w, near + 1));
-            let b = side(nz > 0, near.wrapping_sub(w)).max(side(nz + 1 < h, near + w));
-            let (high, low) = if a > b { (a, b) } else { (b, a) };
-            let reached = if high - low >= step {
-                high - step
-            } else {
-                let gap = high - low;
-                0.5 * (low + high - libm::sqrtf(2.0 * step * step - gap * gap))
-            };
-            if reached > height[near] && reached > surface[near] + 1e-4 {
-                surface[near] = reached;
-                heap.push(Front {
-                    key: -f64::from(reached),
-                    index: near,
-                });
-            }
-        }
-    }
+    spread_down(height, w, &mut surface, heap, step);
     // Streams carry their scree away, so a cone that reaches one is undercut and
     // lies back from the water at the same angle.
     let mut cap = vec![f32::INFINITY; n];
@@ -637,6 +624,51 @@ fn shed_scree(rock: &HeightField, channel: &[f32], config: &CarveConfig) -> Vec<
     depth
 }
 
+/// Let loose ground run down from the cells in `heap` until it meets `height`.
+/// `surface` holds the top of the loose ground, `step` its fall per cell.
+pub(super) fn spread_down(
+    height: &[f32],
+    w: usize,
+    surface: &mut [f32],
+    mut heap: BinaryHeap<Front>,
+    step: f32,
+) {
+    let h = height.len() / w;
+    while let Some(Front { key, index }) = heap.pop() {
+        if -key < f64::from(surface[index]) {
+            continue;
+        }
+        let (x, z) = (index % w, index / w);
+        for side in 0..4 {
+            let near = match side {
+                0 if x > 0 => index - 1,
+                1 if x + 1 < w => index + 1,
+                2 if z > 0 => index - w,
+                3 if z + 1 < h => index + w,
+                _ => continue,
+            };
+            let (nx, nz) = (near % w, near / w);
+            let side = |ok: bool, i: usize| if ok { surface[i] } else { f32::NEG_INFINITY };
+            let a = side(nx > 0, near.wrapping_sub(1)).max(side(nx + 1 < w, near + 1));
+            let b = side(nz > 0, near.wrapping_sub(w)).max(side(nz + 1 < h, near + w));
+            let (high, low) = if a > b { (a, b) } else { (b, a) };
+            let reached = if high - low >= step {
+                high - step
+            } else {
+                let gap = high - low;
+                0.5 * (low + high - libm::sqrtf(2.0 * step * step - gap * gap))
+            };
+            if reached > height[near] && reached > surface[near] + 1e-4 {
+                surface[near] = reached;
+                heap.push(Front {
+                    key: -f64::from(reached),
+                    index: near,
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,7 +704,7 @@ mod tests {
             ..Default::default()
         });
         let mut f = slot(257, 1.0);
-        lay_back_walls(&mut f, &Bedrock::new(config.bedrock), &config);
+        lay_back_walls(&mut f, &Bedrock::new(config.bedrock), &config, 1.0);
         let climb = f.get(128 + 80, 128).unwrap() - f.get(128 + 10, 128).unwrap();
         let angle = libm::atan2f(climb, 70.0).to_degrees();
         assert!((angle - 40.0).abs() < 0.2, "{angle}");
@@ -683,7 +715,7 @@ mod tests {
         let config = plain(BedrockConfig::default());
         let rock = Bedrock::new(config.bedrock);
         let mut f = slot(513, 0.5);
-        lay_back_walls(&mut f, &rock, &config);
+        lay_back_walls(&mut f, &rock, &config, 1.0);
         let (mut hard, mut soft) = (Vec::new(), Vec::new());
         for x in 262..500 {
             let (h, next) = (f.get(x, 256).unwrap(), f.get(x + 1, 256).unwrap());

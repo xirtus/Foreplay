@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of TerrainForge landscapes without a graphics card.
 //!
-//! `cargo run --release -p foreplay-terrain --example terrainshot -- <scene> <old|new> <out.png> [grid] [width] [view]`
+//! `cargo run --release -p foreplay-terrain --example terrainshot -- <scene> <old|new|roads|worn> <out.png> [grid] [width] [view]`
 //!
-//! Scenes: `canyon`, `alpine`, `badlands`, `highland`. `old` runs the nodes
+//! Scenes: `canyon`, `alpine`, `badlands`, `highland`, and `trail`, a small tile
+//! with a BMX trail and a gravel road. `roads` adds the routes of the scene to
+//! `new`, and `worn` lets the layered erosion solver run over that. `old` runs the nodes
 //! that existed before the landform module on the same starting ground, so both
 //! pictures share input, camera, light and renderer.
 
 use std::time::Instant;
 
 use bevy_math::{Vec2, Vec3};
+use foreplay_ir::road::{BmxTrailProfile, RoadMaterial, RoadSpec};
 use foreplay_terrain::{
     Cliff27DConfig, ColorizeConfig, CpuParallelBackend, GraphCache, HeightField,
     HydraulicErosionConfig, MaskField, MountainConfig, MountainMode, NoiseBasis, NoiseConfig,
@@ -17,9 +20,10 @@ use foreplay_terrain::{
     colorize::{apply_colorize, compute_analytical_masks},
     graph::ColorizePreset,
     landform::{
-        BedrockConfig, CarveConfig, GroundConfig, GroundLook, carve_bedrock, openness_mask,
-        paint_ground,
+        BedrockConfig, CarveConfig, GroundConfig, GroundLook, LandRoute, RouteCarveConfig,
+        carve_bedrock, carve_with_routes, openness_mask, paint_ground,
     },
+    layered_erosion::{ErosionMasks, ErosionPreset, LayeredErosionConfig, erode_layered},
     noise::{fbm_2d, hash2_unit},
 };
 
@@ -34,6 +38,29 @@ struct Scene {
     sun: Vec3,
     haze: f32,
     tree: [f32; 2],
+    routes: Vec<LandRoute>,
+}
+
+fn road(extent: f32, half_width_m: f32, max_grade: f32, pins: &[[f32; 2]]) -> LandRoute {
+    LandRoute {
+        spec: RoadSpec {
+            points_m: pins
+                .iter()
+                .map(|p| [p[0] * extent, 0.0, p[1] * extent])
+                .collect(),
+            half_width_m,
+            ..Default::default()
+        },
+        max_grade,
+        ..Default::default()
+    }
+}
+
+fn trail(extent: f32, pins: &[[f32; 2]]) -> LandRoute {
+    let mut route = road(extent, 0.9, 0.18, pins);
+    route.spec.material = RoadMaterial::Dirt;
+    route.spec.bmx = Some(BmxTrailProfile::default());
+    route
 }
 
 fn scene(name: &str) -> Scene {
@@ -66,6 +93,12 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.62, 0.50, 0.50),
             haze: 1.0 / 9000.0,
             tree: [1.5, 3.2],
+            routes: vec![road(
+                2600.0,
+                4.0,
+                0.10,
+                &[[0.98, 0.30], [0.84, 0.47], [0.68, 0.53], [0.80, 0.98]],
+            )],
         },
         "alpine" => Scene {
             extent: 3200.0,
@@ -101,6 +134,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.70, 0.52, 0.30),
             haze: 1.0 / 11000.0,
             tree: [2.3, 11.0],
+            routes: Vec::new(),
         },
         "badlands" => Scene {
             extent: 900.0,
@@ -137,6 +171,7 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.70, 0.42, 0.45),
             haze: 1.0 / 5000.0,
             tree: [0.7, 1.1],
+            routes: Vec::new(),
         },
         "highland" => Scene {
             extent: 2600.0,
@@ -168,6 +203,48 @@ fn scene(name: &str) -> Scene {
             sun: Vec3::new(-0.60, 0.45, 0.55),
             haze: 1.0 / 6000.0,
             tree: [1.8, 4.0],
+            routes: vec![road(
+                2600.0,
+                3.5,
+                0.10,
+                &[[0.98, 0.40], [0.66, 0.60], [0.70, 0.98]],
+            )],
+        },
+        "trail" => Scene {
+            extent: 360.0,
+            carve: CarveConfig {
+                bedrock: BedrockConfig {
+                    seed: 77,
+                    formation_m: 9.0,
+                    dip_deg: 6.0,
+                    hard_angle_deg: 70.0,
+                    soft_angle_deg: 31.0,
+                    ..Default::default()
+                },
+                channel_area_m2: 7_000.0,
+                headward_reach_m: 1_500.0,
+                outlet_drop_m: 26.0,
+                ..base
+            },
+            ground: GroundConfig {
+                look: GroundLook::Highland,
+                plants: 0.8,
+                ..Default::default()
+            },
+            old: ColorizePreset::FernbankTemperate,
+            views: [
+                ([0.36, 0.30], [0.52, 0.50], 14.0, -10.0),
+                ([0.06, 0.06], [0.5, 0.5], 90.0, -10.0),
+                ([0.42, 0.42], [0.56, 0.56], 4.0, 0.0),
+            ],
+            fov: 50.0,
+            sun: Vec3::new(-0.60, 0.45, 0.55),
+            haze: 1.0 / 6000.0,
+            tree: [0.7, 1.2],
+            routes: vec![
+                road(360.0, 2.4, 0.11, &[[0.02, 0.62], [0.98, 0.42]]),
+                trail(360.0, &[[0.10, 0.15], [0.45, 0.45], [0.90, 0.85]]),
+            ],
         },
         other => panic!("unknown scene {other}"),
     }
@@ -183,6 +260,7 @@ fn starting_ground(
         "canyon" => (12, 1900.0, 150.0, 420.0, 6),
         "alpine" => (21, 900.0, 170.0, 260.0, 7),
         "badlands" => (33, 420.0, 26.0, 120.0, 6),
+        "trail" => (64, 260.0, 34.0, 120.0, 6),
         _ => (58, 1500.0, 230.0, 330.0, 6),
     };
     let noise = graph.add_node(TerrainNodeKind::NoiseFbm(NoiseFbmConfig {
@@ -477,11 +555,14 @@ impl Shot<'_> {
             // Relief below the grid, faded out where a pixel cannot hold it.
             let mut bump = Vec3::ZERO;
             // Bare rock breaks along its beds, so its grain is wider than tall.
-            let grain = Vec3::new(p.x, p.y * (1.0 + 2.5 * rock), p.z);
+            let grain = |size, seed| {
+                let broken = bumps(p, size, seed);
+                broken.lerp(bumps(p * Vec3::new(1.0, 3.5, 1.0), size, seed), rock)
+            };
             for (k, size) in [3.2_f32, 1.1, 0.35].into_iter().enumerate() {
                 let fade = 1.0 - smooth(0.25, 0.7, t * self.pixel / size);
                 if fade > 0.0 {
-                    let b = bumps(grain, size, 40 + k as u32 * 7);
+                    let b = grain(size, 40 + k as u32 * 7);
                     bump += b * fade * (0.20 + 0.16 * rock);
                     colour *= 1.0 + 0.16 * fade * b.y;
                 }
@@ -514,14 +595,13 @@ fn film(c: Vec3) -> [u8; 3] {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let name = args.first().map_or("canyon", String::as_str);
-    let new = args.get(1).is_none_or(|a| a == "new");
+    let mode = args.get(1).map_or("new", String::as_str);
     let out = args
         .get(2)
         .cloned()
         .unwrap_or_else(|| "terrainshot.png".into());
     let grid: u32 = args.get(3).map_or(1024, |v| v.parse().expect("grid"));
     let width: u32 = args.get(4).map_or(960, |v| v.parse().expect("width"));
-    let view: usize = args.get(5).map_or(0, |v| v.parse().expect("view"));
     let scene = scene(name);
     let tier = match grid {
         256 => ResolutionTier::Res256,
@@ -538,7 +618,63 @@ fn main() {
         .unwrap()
         .output;
     let clock = Instant::now();
-    let land = if new {
+    let land = if mode == "roads" || mode == "worn" {
+        let config = RouteCarveConfig {
+            carve: scene.carve,
+            routes: scene.routes.clone(),
+            ..Default::default()
+        };
+        let mut formed = carve_with_routes(&ground.heightfield, &config).unwrap();
+        println!("carve with routes {:?}", clock.elapsed());
+        for route in &formed.routes {
+            let most = |f: fn(&foreplay_terrain::landform::RouteStation) -> f32| {
+                route.stations.iter().map(f).fold(f32::MIN, f32::max)
+            };
+            println!(
+                "route {:.0} m, grade {:.2}, cut {:.1} m, fill {:.1} m, ditch {:.0} m2, crossings {} of which streams {}, bridge {} m",
+                route.length_m,
+                most(|s| s.grade.abs()),
+                most(|s| s.cut_m),
+                most(|s| -s.cut_m),
+                most(|s| s.ditch_m2[0].max(s.ditch_m2[1])),
+                route.crossings.len(),
+                route.crossings.iter().filter(|c| c.stream).count(),
+                route.stations.iter().filter(|s| s.bridge).count(),
+            );
+        }
+        if mode == "worn" {
+            let mut soft = formed.land.hardness.clone();
+            for z in 0..grid {
+                for x in 0..grid {
+                    soft.set_f32(x, z, 1.0 - soft.get_f32(x, z));
+                }
+            }
+            let change = formed.erosion_change().unwrap();
+            let worn = erode_layered(
+                &formed.land.height,
+                &LayeredErosionConfig {
+                    strata_hardness: 0.0,
+                    ..LayeredErosionConfig::preset(ErosionPreset::Alpine)
+                },
+                &ErosionMasks {
+                    erodability: Some(&soft),
+                    change: Some(&change),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            formed.land.height = worn.height;
+            println!("worn {:?}", clock.elapsed());
+        }
+        let paint = paint_ground(&formed.land.height, (&formed).into(), &scene.ground).unwrap();
+        Land {
+            albedo: paint.albedo,
+            rock: paint.rock,
+            trees: paint.trees,
+            openness: paint.openness,
+            height: formed.land.height,
+        }
+    } else if mode == "new" {
         let carved = carve_bedrock(&ground.heightfield, &scene.carve).unwrap();
         println!("carve {:?}", clock.elapsed());
         let paint = paint_ground(&carved.height, (&carved).into(), &scene.ground).unwrap();
@@ -603,7 +739,13 @@ fn main() {
         land.height.cell_size
     );
 
-    let (from, to, above, offset) = scene.views[view];
+    // A view is a number, or `x,z,to_x,to_z,height,target_offset`.
+    let view = args.get(5).map_or("0", String::as_str);
+    let own: Vec<f32> = view.split(',').map(|v| v.parse().expect("view")).collect();
+    let (from, to, above, offset) = match own[..] {
+        [x, z, to_x, to_z, above, offset] => ([x, z], [to_x, to_z], above, offset),
+        _ => scene.views[own[0] as usize],
+    };
     // Both pictures use the camera placed over the starting ground.
     let place = |at: [f32; 2]| {
         let p = Vec2::from_array(at) * scene.extent;

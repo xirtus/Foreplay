@@ -11,6 +11,7 @@
 //!   to the angle each bed can hold, then scree in metres.
 //! - [`masks`]: openness, concavity, facing, and a combined feature mask.
 //! - [`shape`]: terraces and fold-free distortion that keep layers registered.
+//! - [`route`]: roads and trails cut into the land, and the water they turn.
 //! - [`ground`]: colour and roughness from those layers.
 //!
 //! Every length is in metres and every angle in degrees, so a recipe gives the
@@ -20,12 +21,17 @@ pub mod bedrock;
 pub mod carve;
 pub mod ground;
 pub mod masks;
+pub mod route;
 pub mod shape;
 
 pub use bedrock::{Bed, Bedrock, BedrockConfig};
 pub use carve::{CarveConfig, CarveOutput, carve_bedrock};
 pub use ground::{GroundConfig, GroundLayers, GroundLook, GroundOutput, paint_ground};
 pub use masks::{FeatureMaskConfig, concavity_mask, facing_mask, feature_mask, openness_mask};
+pub use route::{
+    FormedRoute, LandRoute, RouteCarveConfig, RouteCarveOutput, RouteShaping, RouteStation,
+    WaterCrossing, carve_with_routes,
+};
 pub use shape::{DistortConfig, TerraceConfig, TerraceOutput, distort_field, terrace};
 
 use crate::{
@@ -53,6 +59,24 @@ pub(crate) fn apply_node(
                 out.insert_mask(mask)?;
             }
         }
+        TerrainNodeKind::CarveWithRoutes(config) => {
+            let formed = carve_with_routes(&out.heightfield, config)?;
+            let land = formed.land;
+            out.heightfield = land.height;
+            for mask in [
+                land.scree_m,
+                land.hardness,
+                land.bed_tone,
+                land.channel,
+                land.cut_m,
+                formed.footprint,
+                formed.compaction,
+                formed.fill_m,
+                formed.washed,
+            ] {
+                out.insert_mask(mask)?;
+            }
+        }
         TerrainNodeKind::Terrace(config) => {
             let cut = terrace(&out.heightfield, config)?;
             out.heightfield = cut.height;
@@ -76,6 +100,9 @@ pub(crate) fn apply_node(
                 hardness: out.masks.get("hardness"),
                 scree_m: out.masks.get("scree_m"),
                 channel: out.masks.get("channel"),
+                road: out.masks.get("road_footprint"),
+                compaction: out.masks.get("road_compaction"),
+                washed: out.masks.get("road_washed"),
             };
             let paint = paint_ground(&out.heightfield, layers, config)?;
             for (axis, name) in ["ground_r", "ground_g", "ground_b"].into_iter().enumerate() {

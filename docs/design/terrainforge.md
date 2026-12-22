@@ -76,6 +76,19 @@ Use `protected_pad` and `protected_corridor` for surveyed supports, road and riv
 - `paint_ground` turns those layers into colour, roughness and plant cover for four looks.
 - Any node can be limited by a mask with `TerrainGraph::set_node_blend`.
 
+### Roads and trails in the same pass
+
+`carve_with_routes` (node `CarveWithRoutes`) forms the land and its `RoadSpec` routes together.
+
+1. The route follows the carved valleys between its pins, within the climb you allow.
+2. It is cut into the hill and built out on loose fill. The wall above a cut lies back to what its beds hold, and scree stops at the road.
+3. The hillside above drains into the ditch. The ditch deepens with its water, and streams, low points and spaced culverts pass that water under the road.
+4. Each culvert washes a gully into the slope below, down to the next stream.
+
+The output has one `RouteStation` per metre (centre, grade, bank, width, cut or fill, and the area that drains onto each side), the water crossings, and the masks `road_footprint`, `road_compaction`, `road_fill_m` and `road_washed`. Causeway draws the road surface from these. A BMX profile adds rollers and berms to the ground, so do not add them again on a surface that starts from this terrain. `RouteCarveOutput::erosion_change` keeps later erosion off the travelled surface.
+
+Fill higher than `bridge_height_m` is marked as a bridge and the valley stays open; no bridge is built. A pin across a cliff forces deep cuts, so check `cut_m` on the stations.
+
 `carve_bedrock` works well before `erode_layered`: feed `1 - hardness` as the erodability mask and set `strata_hardness` to zero, so the beds are counted once.
 
 Compare the older noise and erosion chain with the new one on the same starting ground:
@@ -85,7 +98,7 @@ cargo run --release -p foreplay-terrain --example terrainshot -- canyon old /tmp
 cargo run --release -p foreplay-terrain --example terrainshot -- canyon new /tmp/new.png 1024 1280
 ```
 
-The scenes are `canyon`, `alpine`, `badlands` and `highland`. These nodes run on the CPU; a strict GPU graph reports an error for them.
+The scenes are `canyon`, `alpine`, `badlands`, `highland` and `trail`. Use `roads` in place of `new` for the routes in `canyon`, `highland` and `trail`. These nodes run on the CPU; a strict GPU graph reports an error for them.
 
 ## Benchmarks still needed
 

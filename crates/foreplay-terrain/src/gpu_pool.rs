@@ -1955,6 +1955,7 @@ impl TerrainComputeBackend for CpuParallelBackend {
                 Ok(out)
             }
             TerrainNodeKind::CarveBedrock(_)
+            | TerrainNodeKind::CarveWithRoutes(_)
             | TerrainNodeKind::Terrace(_)
             | TerrainNodeKind::Distort(_)
             | TerrainNodeKind::FeatureMask(_)
@@ -4427,6 +4428,7 @@ impl WgpuComputeBackend {
                 Ok(out)
             }
             TerrainNodeKind::CarveBedrock(_)
+            | TerrainNodeKind::CarveWithRoutes(_)
             | TerrainNodeKind::Terrace(_)
             | TerrainNodeKind::Distort(_)
             | TerrainNodeKind::FeatureMask(_)
