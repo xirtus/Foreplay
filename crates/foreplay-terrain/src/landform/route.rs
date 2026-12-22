@@ -41,7 +41,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LandRoute {
-    /// Its points are pins the route has to pass. A `bmx` profile makes it a trail.
+    /// Its points are pins. The route starts and ends on them and passes the
+    /// others within a turning circle. A `bmx` profile makes it a trail.
     pub spec: RoadSpec,
     /// Find a way between the pins. Off keeps the drawn line.
     pub follow_land: bool,
@@ -305,6 +306,8 @@ fn fit_route(land: &CarveOutput, route: &LandRoute, shaping: &RouteShaping) -> R
         // Round the turns to what the traffic can steer; the ends stay pinned.
         let spacing = (spec.half_width_m * if trail { 3.0 } else { 3.5 }).max(2.5);
         let mut points = resample(&points, spacing);
+        cut_spurs(&mut points, spec.half_width_m);
+        let mut points = resample(&points, spacing);
         for _ in 0..if trail { 3 } else { 8 } {
             let before = points.clone();
             for i in 1..before.len().saturating_sub(1) {
@@ -468,6 +471,31 @@ fn follow_land(land: &CarveOutput, from: Vec2, to: Vec2, max_grade: f32, trail: 
         k = usize::from(from_lane[i][k]);
     }
     path
+}
+
+/// Two legs can run into a pin and straight back out. Traffic cannot turn that
+/// tightly, so the route passes beside the pin instead.
+fn cut_spurs(points: &mut Vec<Vec2>, half_width_m: f32) {
+    let (gap, longest) = (half_width_m * 9.0, half_width_m * 40.0);
+    let mut i = 0;
+    while i + 2 < points.len() {
+        let mut along = 0.0;
+        let mut back = None;
+        for j in i + 1..points.len() {
+            along += points[j].distance(points[j - 1]);
+            if along > longest {
+                break;
+            }
+            let apart = points[i].distance(points[j]);
+            if apart < gap && along > 2.2 * apart.max(half_width_m * 4.0) {
+                back = Some(j);
+            }
+        }
+        if let Some(j) = back {
+            points.drain(i + 1..j);
+        }
+        i += 1;
+    }
 }
 
 /// Points at an even spacing, ends kept.
@@ -654,7 +682,30 @@ struct Formed {
 
 /// Depth of a ditch that carries the water of `area` square metres.
 fn ditch_depth(area: f32, shaping: &RouteShaping) -> f32 {
-    shaping.ditch_depth_m * (0.7 + 0.35 * libm::powf(area / 1000.0, 0.4)).min(2.2)
+    shaping.ditch_depth_m
+        * smoothstep(20.0, 250.0, area)
+        * (0.7 + 0.35 * libm::powf(area / 1000.0, 0.4)).min(2.2)
+}
+
+/// Ditch depth per station and side, eased along the road so that a ditch
+/// starts and ends as a hollow instead of a slot.
+fn ditch_profile(route: &FormedRoute, shaping: &RouteShaping) -> Vec<[f32; 2]> {
+    let small = if route.spec.bmx.is_some() { 0.35 } else { 1.0 };
+    let mut depth: Vec<[f32; 2]> = route
+        .stations
+        .iter()
+        .map(|s| s.ditch_m2.map(|area| small * ditch_depth(area, shaping)))
+        .collect();
+    for _ in 0..3 {
+        let before = depth.clone();
+        for (i, out) in depth.iter_mut().enumerate() {
+            let near = &before[i.saturating_sub(3)..(i + 4).min(before.len())];
+            for (side, value) in out.iter_mut().enumerate() {
+                *value = near.iter().map(|d| d[side]).sum::<f32>() / near.len() as f32;
+            }
+        }
+    }
+    depth
 }
 
 /// Cut and fill, then let walls and scree answer.
@@ -679,6 +730,7 @@ fn grade_routes(
     let mut fill_top = vec![f32::NEG_INFINITY; n];
     let mut heap = BinaryHeap::new();
     let mut graded = vec![false; n];
+    let ditches: Vec<_> = routes.iter().map(|r| ditch_profile(r, shaping)).collect();
     for i in 0..n {
         let Near {
             route,
@@ -688,6 +740,7 @@ fn grade_routes(
         if route == u32::MAX {
             continue;
         }
+        let ditches = &ditches[route as usize];
         let route = &routes[route as usize];
         let spec = &route.spec;
         let last = route.stations.len() - 1;
@@ -774,8 +827,11 @@ fn grade_routes(
                 DITCH_WIDTH_M
             }
             .max(cell * 1.5);
+            let deep = mix(ditches[k][side], ditches[k + 1][side]);
+            // A shallow ditch is also a narrow one.
+            let width = width * smoothstep(0.0, 0.3 * shaping.ditch_depth_m, deep).max(0.05);
+            let ditch = deep > 0.02;
             let across = past / width;
-            let ditch = water >= 40.0;
             let face = if ditch { past - width } else { past };
             if face >= 0.0 {
                 if face < cell * 2.5 {
@@ -784,13 +840,12 @@ fn grade_routes(
                 }
                 continue;
             }
-            let small = if spec.bmx.is_some() { 0.35 } else { 1.0 };
-            let depth = small * ditch_depth(water, shaping);
-            let bed = level - depth * (1.0 - (2.0 * across - 1.0).abs());
+            let bed = level - deep * (1.0 - (2.0 * across - 1.0).abs());
             graded[i] = true;
             land.rock.data[i] = land.rock.data[i].min(bed);
-            formed.washed[i] =
-                (1.0 - (2.0 * across - 1.0).abs()) * smoothstep(100.0, 6_000.0, water).max(0.25);
+            formed.washed[i] = (1.0 - (2.0 * across - 1.0).abs())
+                * smoothstep(100.0, 6_000.0, water).max(0.25)
+                * smoothstep(0.0, 0.2, deep);
         }
     }
 
@@ -888,9 +943,10 @@ fn wash_gullies(
                 i = next;
             }
             // The flow tree steps from cell to cell; the gully is a smooth line.
-            for _ in 0..6 {
+            let mut line = resample(&line, 1.5_f32.max(cell));
+            for _ in 0..5 {
                 let before = line.clone();
-                for i in 2..before.len().saturating_sub(1) {
+                for i in 1..before.len().saturating_sub(1) {
                     line[i] = before[i] * 0.5 + (before[i - 1] + before[i + 1]) * 0.25;
                 }
             }
@@ -1115,6 +1171,32 @@ mod tests {
                 assert_eq!(*before, worn.height.data[i]);
             }
         }
+    }
+
+    #[test]
+    fn a_route_does_not_run_into_a_pin_and_back_out() {
+        let mut line = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(40.0, 0.0),
+        ];
+        for (x, z) in [(41.0, 10.0), (42.0, 20.0), (43.0, 10.0), (44.0, 0.0)] {
+            line.push(Vec2::new(x, z));
+        }
+        line.push(Vec2::new(80.0, 0.0));
+        cut_spurs(&mut line, 1.2);
+        assert!(line.iter().all(|p| p.y < 1.0), "{line:?}");
+        assert_eq!((line[0].x, line[line.len() - 1].x), (0.0, 80.0));
+        // A wide switchback stays.
+        let bend = vec![
+            Vec2::ZERO,
+            Vec2::new(30.0, 0.0),
+            Vec2::new(30.0, 14.0),
+            Vec2::new(0.0, 14.0),
+        ];
+        let mut kept = bend.clone();
+        cut_spurs(&mut kept, 1.2);
+        assert_eq!(kept, bend);
     }
 
     #[test]
