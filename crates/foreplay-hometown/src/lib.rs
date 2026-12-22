@@ -5,6 +5,8 @@ pub mod assembly;
 #[cfg(feature = "collapse")]
 pub mod creature;
 pub mod frame;
+#[cfg(feature = "collapse")]
+pub mod fire;
 pub mod furnish;
 pub mod ground;
 pub mod items;

@@ -4,14 +4,15 @@
 //! `hometown [--usage office] [--storeys N] [--seed N] [--size WxH] [--samples N] [--shots DIR]
 //! [--view NAME]` with views `street`, `corner`, `back`, `cut` (front wall off), `top` (roof off)
 //! or `room:KIND`.
-//! `--film arm|giant|quake [--frames N] [--every N]` plays a disaster into numbered pictures.
+//! `--film arm|giant|quake|fire [--frames N] [--every N]` plays a disaster into numbered pictures.
 
 use bevy_math::Vec3;
 use foreplay_hometown::creature::{Grip, visit};
+use foreplay_hometown::fire::Fire;
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::ground::Ground;
 use foreplay_hometown::layout::{Brief, plan};
-use foreplay_hometown::model::{Building, Usage};
+use foreplay_hometown::model::{Building, ItemKind, Usage};
 use foreplay_hometown::parts::{Frame, Part, PartKind};
 use foreplay_hometown::render::debris::Debris;
 use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
@@ -178,6 +179,14 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         let wave = |f: f32, k: f32| (std::f32::consts::TAU * f * t + k).sin();
         Vec3::new(wave(1.1, 0.0) + 0.7 * wave(2.3, 1.0) + 0.4 * wave(4.7, 2.0), 0.8 * wave(0.9, 3.0) + 0.6 * wave(2.9, 0.5), 0.35 * wave(3.7, 1.5)) * (5.5 * rise)
     };
+    let mut fire = (scene == "fire").then(|| {
+        let mut f = Fire::new(&w);
+        let seat = |k| b.storeys[0].rooms.iter().flat_map(|r| &r.items).find(|i| i.kind == k).map(|i| i.id);
+        let first = [ItemKind::Sofa, ItemKind::Desk, ItemKind::Bed].into_iter().find_map(seat).expect("something to burn");
+        let at = w.parts.iter().find(|p| p.owner.item == first).expect("its parts").center;
+        f.light(&w, at, 0.35);
+        f
+    });
     if scene == "arm" {
         let (a, b) = at(0.0);
         w.add_limb(Limb { a, b, radius: r });
@@ -197,6 +206,10 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
             Vec::new()
         };
         w.step(if scene == "quake" { quake(t) } else { Vec3::ZERO });
+        if let Some(f) = &mut fire {
+            f.step(&mut w, 1.0 / 60.0);
+            debris.burn(f, 1.0 / 60.0);
+        }
         debris.hear(&w.events, &w.parts);
         debris.step(dev, queue, 1.0 / 60.0);
         let ms = w.tally.structure_ms + w.tally.pieces_ms;
@@ -209,8 +222,23 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         if grip.is_some() {
             painter.set_creature(dev, queue, &bones);
         }
-        let changed = w.take_changed();
-        painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], broken: w.broken[i], ..Default::default() }).expect("parts");
+        let mut changed = w.take_changed();
+        if let Some(f) = &mut fire {
+            f.moved(&w, &changed);
+            changed.extend(f.touched());
+            changed.sort_unstable();
+            changed.dedup();
+            painter.set_fire_light(queue, b, f, t);
+            println!("   fire {:.1} ms, {} flames", f.ms, f.flames.len());
+        }
+        let state = |i: usize| State {
+            hidden: w.gone[i],
+            broken: w.broken[i],
+            burn: fire.as_ref().map_or(0.0, |f| f.char(i)),
+            glow: fire.as_ref().map_or(0.0, |f| f.glow(i)),
+            ..Default::default()
+        };
+        painter.update(queue, &w.parts, changed, state).expect("parts");
         let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, lit| debris.draw(dev, queue, enc, lit)).clone();
         let px = read_back(dev, queue, &t);
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");

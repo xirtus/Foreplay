@@ -167,4 +167,38 @@ mod falls {
         let lost: Vec<_> = w.parts.iter().zip(&w.gone).filter(|(_, gone)| !**gone).map(|(p, _)| p).filter(|p| !(p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0)).map(|p| (p.kind, p.center, p.half)).collect();
         assert!(lost.is_empty(), "{} lost: {:?}", lost.len(), &lost[..lost.len().min(6)]);
     }
+
+    #[test]
+    fn a_house_burns_from_the_living_room() {
+        use crate::fire::Fire;
+        use crate::model::RoomKind;
+        let b = plan(&Brief::new(Usage::House));
+        let mut w = Wreck::new(build(&b, Detail::for_building(&b)), crate::ground::Ground::around(&b), 1.0 / 60.0);
+        let mut f = Fire::new(&w);
+        // an hour of fire in a minute
+        f.haste = 60.0;
+        let room = b.storeys[0].rooms.iter().find(|r| r.kind == RoomKind::Living).expect("a living room");
+        let seat = room.items.iter().find(|i| i.kind == crate::model::ItemKind::Sofa).expect("a sofa");
+        let sofa = w.parts.iter().find(|p| p.owner.item == seat.id).expect("its parts").center;
+        f.light(&w, sofa, 0.35);
+        let (lo, hi) = room.bounds();
+        let (lo, hi) = (Vec3::new(lo[0] as f32, lo[1] as f32, 0.0), Vec3::new(hi[0] as f32, hi[1] as f32, 2.4));
+        let mut slow = 0.0f32;
+        let mut hottest = 0.0f32;
+        for i in 1..=3600 {
+            if f.step(&mut w, 1.0 / 60.0) {
+                slow = slow.max(f.ms);
+            }
+            w.step(Vec3::ZERO);
+            let c = w.take_changed();
+            f.moved(&w, &c);
+            hottest = hottest.max(f.room(lo, hi));
+            if i % 600 == 0 {
+                let gone = w.gone.iter().filter(|g| **g).count();
+                eprintln!("{:>3} s: room {:>4.0} C, {} flames, {gone} gone, {} stand, fire {:.1} ms, {:?}", i / 60, f.room(lo, hi), f.flames.len(), w.tally.standing_parts, f.ms, (w.tally.structure_ms, w.tally.pieces_ms));
+            }
+        }
+        assert!(hottest > 500.0, "the room only got to {hottest} C");
+        assert!(w.tally.standing_parts < w.parts.len() * 8 / 10, "nothing burnt down");
+    }
 }

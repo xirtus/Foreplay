@@ -29,6 +29,8 @@ pub enum Event {
     Shatter { part: u32, velocity: Vec3 },
     /// A loose piece of drywall or tile was crushed to powder and crumbs.
     Crumble { part: u32, velocity: Vec3 },
+    /// A part burnt away.
+    Ash { part: u32 },
     /// Loose pieces struck something.
     Impact { at: Vec3, material: Material, force: f32 },
 }
@@ -601,6 +603,59 @@ impl Wreck {
         for d in dead {
             self.joint_dead[d as usize] = true;
         }
+    }
+
+    /// Leaves a part's fasteners `left` of their strength, 1 to 0.
+    pub fn weaken(&mut self, part: u32, left: f32) {
+        let links: Vec<u32> = self.links_of(part).collect();
+        for k in links {
+            let s = self.joint_spring[k as usize];
+            if s != NONE {
+                let spring = &mut self.solver.springs[s as usize];
+                if left < spring.left - 0.02 {
+                    spring.left = left.max(0.01);
+                    self.quiet = 0;
+                }
+            }
+        }
+    }
+
+    /// Lets go of a part that only hangs on others, such as a sheet whose screws no longer hold.
+    pub fn drop_part(&mut self, part: u32) {
+        let i = part as usize;
+        if self.node[i] == NONE && self.host[i] != NONE && !self.gone[i] {
+            self.tear(part);
+        }
+    }
+
+    /// Takes a part out of the world: it has burnt away.
+    pub fn burn_away(&mut self, part: u32) {
+        let i = part as usize;
+        if self.gone[i] {
+            return;
+        }
+        if self.node[i] == NONE {
+            self.drop_part(part);
+        } else {
+            let cut: Vec<u32> = self.links_of(part).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+            for k in cut {
+                self.kill_joint(k);
+            }
+            if self.body_of[i] == 0 {
+                self.split(0);
+            }
+        }
+        if !self.gone[i] {
+            self.shatter(part);
+            self.events.pop();
+            self.events.push(Event::Ash { part });
+        }
+    }
+
+    /// Joints between parts, as they were built.
+    #[must_use]
+    pub fn joints(&self) -> &[Joint] {
+        &self.joints
     }
 
     /// Lets a limb take part from now on.

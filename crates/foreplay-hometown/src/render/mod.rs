@@ -470,6 +470,29 @@ impl Painter {
         queue.write_buffer(&self.rooms_buf, 0, bytemuck::cast_slice(&self.lamps.rooms));
     }
 
+    /// Lamps, and the light of flames in every room; a fire puts the room's lamps out.
+    #[cfg(feature = "collapse")]
+    pub fn set_fire_light(&mut self, queue: &wgpu::Queue, b: &Building, fire: &crate::fire::Fire, time: f32) {
+        self.set_lamps(queue, b, |_, _| 1.0);
+        for (k, r) in self.lamps.rooms.iter_mut().enumerate() {
+            let (lo, hi) = (Vec3::new(r.lo[0], -r.hi[2], r.lo[1]), Vec3::new(r.hi[0], -r.lo[2], r.hi[1]));
+            let power: f32 = fire.flames.iter().filter(|f| f.at.cmpgt(lo).all() && f.at.cmplt(hi).all()).map(|f| f.power).sum();
+            let hot = fire.room(lo, hi);
+            let lamps = 1.0 - ((hot - 150.0) / 250.0).clamp(0.0, 1.0);
+            let area = (hi.x - lo.x) * (hi.y - lo.y);
+            let glow = (power / area / 60.0).min(3.0);
+            let t = time * 9.0 + k as f32 * 2.7;
+            let flicker = 0.85 + 0.1 * t.sin() + 0.08 * (t * 2.3).sin() + 0.05 * (t * 5.1).sin();
+            let sum = lamps + glow * flicker;
+            let mix = glow * flicker / sum.max(1e-3);
+            for (c, fire) in r.tint.iter_mut().zip([1.0, 0.36, 0.07]) {
+                *c += (fire - *c) * mix;
+            }
+            r.hi[3] = sum;
+        }
+        queue.write_buffer(&self.rooms_buf, 0, bytemuck::cast_slice(&self.lamps.rooms));
+    }
+
     /// Sends the parts named in `changed`, which must be those given to [`Self::set`].
     pub fn update(
         &mut self,

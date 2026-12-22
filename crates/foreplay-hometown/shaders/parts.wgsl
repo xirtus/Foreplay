@@ -452,7 +452,7 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     }
     if (s.glow > 0.0) {
         let c = fbm((shown.local * l.half + l.offset) * 22.0 + vec3f(0.0), l.seed + 3u);
-        k.albedo += vec3f(5.0, 1.25, 0.14) * s.glow * smoothstep(0.42, 0.75, c + 0.18 * s.glow);
+        k.albedo += vec3f(5.0, 0.85, 0.07) * s.glow * smoothstep(0.56, 0.80, c + 0.12 * s.glow);
     }
     if ((l.material & 0x400u) != 0u) { k.albedo = mix(k.albedo, vec3f(1.6, 0.10, 0.85), 0.28); }
     o.albedo = vec4f(k.albedo, k.rough);
