@@ -40,9 +40,7 @@
 //!     cargo run --release -p foreplay-player --bin continuum_c02_release_60hz_proof -- \
 //!       --out docs/design/continuum-c02-release-60hz-v1 --repo-root .
 
-#![cfg(target_os = "macos")]
 #![forbid(unsafe_code)]
-#![recursion_limit = "256"]
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -56,10 +54,10 @@ use bevy_math::Vec3;
 use foreplay_ir::{
     ContinuumEffectNode, ContinuumEffectRecipeSource, ContinuumRecipe, IrScene, IrValue, NodeId,
 };
-use foreplay_player::PlayerRuntime;
 use foreplay_player::continuum_metal_timing as mt;
 use foreplay_player::continuum_producer::ContinuumParticleProducer;
 use foreplay_player::runtime::create_ir_node;
+use foreplay_player::PlayerRuntime;
 use foreplay_render::gpu_particles_advanced::{
     AdvancedParticleSimInput, ParticleCompactionMetrics, ParticleCompactionReadback,
     ParticleResidencyMetrics,
@@ -68,7 +66,7 @@ use foreplay_render::gpu_scratch::{
     blocking_readback_map_batches, blocking_readback_mapped_buffers,
 };
 use foreplay_render::{GpuAllocMetrics, ZeroCopyViewportBridge};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.c02-release-60hz-receipt/v1";
@@ -80,19 +78,14 @@ const RECIPE_REL_PATH: &str =
 const RECIPE_RES_PATH: &str =
     "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json";
 const RECIPE_JSON: &str = include_str!(
-    "../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+    "../../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
 );
-const RECIPE_SHA256: &str =
-    "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
-const SEED_SHA256: &str =
-    "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
+const RECIPE_SHA256: &str = "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e";
+const SEED_SHA256: &str = "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5";
 /// G4q zero-copy shared-content verified hashes (RGBA8, 192x192): off tick 3, step 1, step 24.
-const REF_OFF_SHA256: &str =
-    "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340";
-const REF_STEP1_SHA256: &str =
-    "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a";
-const REF_STEP24_SHA256: &str =
-    "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3";
+const REF_OFF_SHA256: &str = "6d586e614d821df0ff2acea5be53bd307540872a9eddd5d08c5f6342b507c340";
+const REF_STEP1_SHA256: &str = "9f26554f4016656ef14dfd63220dae9ae8783d6f0ece40b3e72094d82690201a";
+const REF_STEP24_SHA256: &str = "7f81dd83d8e4990005d301d2a90050a99f3679d2429ff27dc35d022ef75e3ec3";
 
 const TARGET_PARTICLES: u32 = 100_000;
 const TARGET_TRAIL_CAPACITY: u32 = 8;
@@ -412,8 +405,7 @@ fn compaction_delta(
     ParticleCompactionMetrics {
         alive_compaction_steps: after.alive_compaction_steps - before.alive_compaction_steps,
         compaction_dispatches: after.compaction_dispatches - before.compaction_dispatches,
-        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads
-            - before.indirect_arg_cpu_uploads,
+        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads - before.indirect_arg_cpu_uploads,
         compaction_readbacks: after.compaction_readbacks - before.compaction_readbacks,
     }
 }
@@ -521,10 +513,7 @@ impl Checks {
     fn json(&self) -> Value {
         let mut map = serde_json::Map::new();
         for (name, ok, detail) in &self.items {
-            map.insert(
-                name.clone(),
-                json!({ "pass": ok, "detail": detail }),
-            );
+            map.insert(name.clone(), json!({ "pass": ok, "detail": detail }));
         }
         Value::Object(map)
     }
@@ -758,7 +747,9 @@ fn measure_round(
             .render_device
             .render_scene_unified_zero_copy(&input, &mut bridge)?;
         if !mt::wait_complete_since(&device, boundary, COMPLETION_WAIT) {
-            return Err(format!("round {round}: off warm-up command buffers did not complete").into());
+            return Err(
+                format!("round {round}: off warm-up command buffers did not complete").into(),
+            );
         }
         let records = mt::take_since(boundary);
         off_gpu_busy_union_ms = union_span_ms(
@@ -779,11 +770,16 @@ fn measure_round(
 
     let (alloc_before_enable, off_res, off_comp) = snapshot_metrics(&mut rt);
     if off_res.is_some() || off_comp.is_some() {
-        return Err(format!("round {round}: particle runner exists while effect is disabled").into());
+        return Err(
+            format!("round {round}: particle runner exists while effect is disabled").into(),
+        );
     }
 
     if !rt.set_continuum_particle_effect_enabled(true) {
-        return Err(format!("round {round}: scene-defined producer missing after PlayerRuntime::new").into());
+        return Err(format!(
+            "round {round}: scene-defined producer missing after PlayerRuntime::new"
+        )
+        .into());
     }
 
     let seed_for_predicate = rt
@@ -877,7 +873,10 @@ fn measure_round(
         let (gpu_envelope_ms, gpu_windows) = if all_windows.is_empty() {
             (0.0, Vec::new())
         } else {
-            let min_s = all_windows.iter().map(|w| w.0).fold(f64::INFINITY, f64::min);
+            let min_s = all_windows
+                .iter()
+                .map(|w| w.0)
+                .fold(f64::INFINITY, f64::min);
             let max_e = all_windows
                 .iter()
                 .map(|w| w.1)
@@ -1206,7 +1205,7 @@ fn parse_args() -> Result<Args, String> {
 // Main
 // ------------------------------------------------------------------------------------------
 
-fn main() {
+pub fn main() {
     if let Err(err) = run() {
         eprintln!("continuum_c02_release_60hz_proof failed: {err}");
         std::process::exit(1);
@@ -1237,9 +1236,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recipe_disk = fs::read(repo_root.join(RECIPE_REL_PATH))?;
     let recipe_disk_sha = sha256_hex(&recipe_disk);
     let embedded_sha = sha256_hex(RECIPE_JSON.as_bytes());
-    let recipe = ContinuumRecipe::from_json(RECIPE_JSON)
-        .map_err(|e| format!("100k IR recipe: {e}"))?;
-    recipe.validate().map_err(|e| format!("recipe validate: {e}"))?;
+    let recipe =
+        ContinuumRecipe::from_json(RECIPE_JSON).map_err(|e| format!("100k IR recipe: {e}"))?;
+    recipe
+        .validate()
+        .map_err(|e| format!("recipe validate: {e}"))?;
     checks.add(
         "exact_100k_recipe_identity",
         recipe.seed == TARGET_SEED
@@ -1349,7 +1350,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let frame_p50 = stat_num(&stats_json(&frame_wall), "p50");
     let encode_wall_p95 = stat_num(&stats_json(&encode_wall), "p95");
     let gpu_busy_p95 = stat_num(&stats_json(&gpu_busy_arr), "p95");
-    let particle_step_p95 = stat_num(&stats_json(&values(&samples, |s| s.stage_busy_ms[0])), "p95");
+    let particle_step_p95 = stat_num(
+        &stats_json(&values(&samples, |s| s.stage_busy_ms[0])),
+        "p95",
+    );
     let steady_frame_p95 = stat_num(&stats_json(&values(&steady, |s| s.frame_wall_ms)), "p95");
 
     let gate_g2 = frame_p95 <= FRAME_BUDGET_MS;
@@ -1369,10 +1373,16 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .all(|r| r.adapter_info.get("backend").and_then(Value::as_str) == Some("Metal")),
         format!(
             "adapter={} hardware={} metal_backend={} adapter_info={}",
-            rounds.first().map(|r| r.adapter_summary.clone()).unwrap_or_default(),
+            rounds
+                .first()
+                .map(|r| r.adapter_summary.clone())
+                .unwrap_or_default(),
             rounds.iter().all(|r| r.hardware),
             rounds.iter().all(|r| r.metal_backend),
-            rounds.first().map(|r| r.adapter_info.clone()).unwrap_or(Value::Null),
+            rounds
+                .first()
+                .map(|r| r.adapter_info.clone())
+                .unwrap_or(Value::Null),
         ),
     );
     checks.add(
@@ -1390,13 +1400,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         rounds.iter().all(|r| {
             r.scene_error.is_none()
                 && r.binding_json.get("node_name").and_then(Value::as_str) == Some("EmberShell")
-                && r.binding_json.get("recipe_reference").and_then(Value::as_str)
+                && r.binding_json
+                    .get("recipe_reference")
+                    .and_then(Value::as_str)
                     == Some(RECIPE_RES_PATH)
                 && r.binding_json.get("resolved_recipe_path").is_some()
         }),
         format!(
             "binding={} scene_error={:?}",
-            rounds.first().map(|r| r.binding_json.clone()).unwrap_or(Value::Null),
+            rounds
+                .first()
+                .map(|r| r.binding_json.clone())
+                .unwrap_or(Value::Null),
             rounds.first().and_then(|r| r.scene_error.clone()),
         ),
     );
@@ -1439,8 +1454,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             .all(|s| s.blocking_map_batches == 0 && s.blocking_mapped_buffers == 0),
         format!(
             "max map batches={} max mapped buffers={} over {n} frames",
-            samples.iter().map(|s| s.blocking_map_batches).max().unwrap_or(0),
-            samples.iter().map(|s| s.blocking_mapped_buffers).max().unwrap_or(0)
+            samples
+                .iter()
+                .map(|s| s.blocking_map_batches)
+                .max()
+                .unwrap_or(0),
+            samples
+                .iter()
+                .map(|s| s.blocking_mapped_buffers)
+                .max()
+                .unwrap_or(0)
         ),
     );
     let seed_frames: Vec<&&FrameSample> = samples.iter().filter(|s| s.step == 1).collect();
@@ -1495,9 +1518,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     checks.add(
         "alive_compaction_and_args_consistent",
-        samples.iter().all(|s| {
-            s.args_consistent && s.alive_indices_ascending && s.trail_indices_ascending
-        }),
+        samples
+            .iter()
+            .all(|s| s.args_consistent && s.alive_indices_ascending && s.trail_indices_ascending),
         format!(
             "step 24 billboard_args={:?} ribbon_args={:?} trail_count={:?}",
             samples.last().map(|s| s.billboard_args),
@@ -1557,10 +1580,15 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     checks.add(
         "producer_emitted_one_frame_input_per_enabled_step",
-        rounds.iter().all(|r| r.producer_frames_emitted == args.steps as u64),
+        rounds
+            .iter()
+            .all(|r| r.producer_frames_emitted == args.steps as u64),
         format!(
             "producer frames_emitted={} steps={}",
-            rounds.first().map(|r| r.producer_frames_emitted).unwrap_or(0),
+            rounds
+                .first()
+                .map(|r| r.producer_frames_emitted)
+                .unwrap_or(0),
             args.steps
         ),
     );
@@ -1729,8 +1757,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     if all_pass {
         Ok(())
     } else {
-        Err("one or more measurement-trust checks failed (see receipt.json)"
-            .to_string()
-            .into())
+        Err(
+            "one or more measurement-trust checks failed (see receipt.json)"
+                .to_string()
+                .into(),
+        )
     }
 }
