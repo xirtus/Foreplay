@@ -43,7 +43,10 @@ pub use shapes::Shapes;
 pub const SOIL_LOOK_WGSL: &str = include_str!("../shaders/soil_look.wgsl");
 
 /// WGSL: what each piece looks like, dry (`piece_look`); no bindings.
-pub const PIECE_LOOK_WGSL: &str = include_str!("../shaders/piece_look.wgsl");
+pub const PIECE_LOOK_WGSL: &str = concat!(
+    include_str!("../../foreplay-quarry/shaders/rock_look.wgsl"),
+    include_str!("../shaders/piece_look.wgsl")
+);
 
 /// WGSL: sun, sky, wetness and tone for a G-buffer of pieces (`light`).
 pub const PIECE_LIGHT_WGSL: &str = include_str!("../shaders/piece_light.wgsl");

@@ -31,6 +31,7 @@ required-features = ["render"]
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 wgpu = { workspace = true, optional = true }
