@@ -4,7 +4,8 @@
 #   1. Continuum C-02 contract + full render record (skipped if fresh results exist)
 #   2. Snow:      foreplay-snow snowfield --bench
 #   3. Raindrops: raindrop_macro --bench 120 at 1920x1080, garden and studio
-#   4. Neptune shoreline (only once it has a bench mode; see SHORE_ARGS)
+#   4. Tessera 1M view on Metal (cross-checks the cluster DAG against Linux)
+#   5. Neptune shoreline bench, calm sea and default surf
 # Each step waits for an idle Mac (1-min load < 3) and is killed after 40 minutes.
 # Own worktree + target dir next to fp-engine (never DeepSeek's tree); both deleted at the end.
 # Results: ~/Projects/deluxeSoftware/bench-results/<stamp>/
@@ -32,7 +33,7 @@ step() {  # step NAME CMD...  -> $OUT/NAME.txt, exit code in summary
   wait_idle
   echo "=== $name: $* (load $(load))"
   limit 2400 "$@" > "$OUT/$name.txt" 2>&1; local rc=$?
-  tail -n 25 "$OUT/$name.txt"
+  tail -n 40 "$OUT/$name.txt"
   echo "$name exit=$rc load_before=$(load)" >> "$OUT/summary.txt"
 }
 checkout() {  # checkout REF
@@ -59,14 +60,18 @@ fi
 cargo build --release -p foreplay-snow --features app --bin snowfield || echo "snow build failed" >> "$OUT/summary.txt"
 step snow "$TGT/release/snowfield" --bench
 
-# Neptune shoreline: set SHORE_ARGS here once fernbank_island has a self-exiting bench mode.
-SHORE_ARGS=()
-if [ ${#SHORE_ARGS[@]} -gt 0 ]; then
-  cargo build --release -p foreplay-player --bin fernbank_island || echo "shore build failed" >> "$OUT/summary.txt"
-  step shoreline "$TGT/release/fernbank_island" "${SHORE_ARGS[@]}"
-else
-  echo "shoreline: no bench mode yet, skipped" | tee -a "$OUT/summary.txt"
-fi
+# Tessera 1M on Metal: the cluster DAG and coverage must now match Linux exactly
+# (docs/design/tessera-second-backend-linux-vulkan-v1, deterministic sin/cos mesh).
+( cd scripts/probe/tessera_second_backend && cargo build --release ) || echo "tessera probe build failed" >> "$OUT/summary.txt"
+mkdir -p "$OUT/tessera"
+step tessera-metal "$TGT/release/tessera-second-backend-probe" --out "$OUT/tessera" --backend metal \
+  --stacks 700 --slices 720 --width 1024 --height 576 --warmup 1 --label metal-det-mesh
+
+# Neptune shoreline (rocky shore, calm and default surf).
+# Headless, prints median/p95/worst per stage and per GPU pass, exits on its own.
+cargo build --release -p foreplay-player --bin fernbank_island || echo "shore build failed" >> "$OUT/summary.txt"
+step shoreline-calm "$TGT/release/fernbank_island" --rocky-shore-bench 240 1920x1080 --calm
+step shoreline-surf "$TGT/release/fernbank_island" --rocky-shore-bench 240 1920x1080
 
 # --- raindrops live on master ---
 cd /

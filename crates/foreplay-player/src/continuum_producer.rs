@@ -30,6 +30,7 @@ use foreplay_ir::{
     ContinuumCapability, ContinuumEmitterConfigValues, ContinuumRecipe, CONTINUUM_RECIPE_SCHEMA,
 };
 use foreplay_render::continuum_vfx::ContinuumEmitterConfig;
+use foreplay_render::det_math::det_sin_cos;
 use foreplay_render::gpu_particles_advanced::{
     AdvancedGpuParticle, AdvancedParticleSimInput, ParticleBurst, RibbonTrailMesh,
     SubEmitterConfig, MAX_SUB_EMITTER_GENERATION,
@@ -687,47 +688,6 @@ fn splitmix_unit(state: &mut u64) -> f32 {
     ((splitmix64(state) >> 40) as f32) / ((1u64 << 24) as f32)
 }
 
-/// Sine and cosine that give the same bits on every platform and build profile.
-///
-/// `f32::sin`/`cos` call the platform libm (Apple and glibc round differently, and debug and
-/// release builds can differ too), which made the authored seed differ between the Mac and Linux.
-/// This uses only `+ - * /` and `round` in `f64` (Rust never fuses or reorders them), reducing to
-/// `|r| <= pi/4` and summing Taylor terms well past `f32` precision before rounding to `f32`.
-fn det_sin_cos(x: f32) -> (f32, f32) {
-    const HALF_PI: f64 = std::f64::consts::FRAC_PI_2;
-    let xd = x as f64;
-    let k = (xd / HALF_PI).round();
-    let r = xd - k * HALF_PI;
-    let r2 = r * r;
-    // Horner forms of the Taylor series to r^17 / r^16 (error < 1e-17 for |r| <= pi/4).
-    let s = r
-        * (1.0
-            + r2 * (-1.0 / 6.0
-                + r2 * (1.0 / 120.0
-                    + r2 * (-1.0 / 5040.0
-                        + r2 * (1.0 / 362_880.0
-                            + r2 * (-1.0 / 39_916_800.0
-                                + r2 * (1.0 / 6_227_020_800.0
-                                    + r2 * (-1.0 / 1_307_674_368_000.0
-                                        + r2 * (1.0 / 355_687_428_096_000.0)))))))));
-    let c = 1.0
-        + r2 * (-1.0 / 2.0
-            + r2 * (1.0 / 24.0
-                + r2 * (-1.0 / 720.0
-                    + r2 * (1.0 / 40_320.0
-                        + r2 * (-1.0 / 3_628_800.0
-                            + r2 * (1.0 / 479_001_600.0
-                                + r2 * (-1.0 / 87_178_291_200.0
-                                    + r2 * (1.0 / 20_922_789_888_000.0))))))));
-    let (sin, cos) = match (k as i64).rem_euclid(4) {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    };
-    (sin as f32, cos as f32)
-}
-
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -754,18 +714,6 @@ mod tests {
     /// value `b6095cfa…` came from Apple libm sin/cos and never matched Linux.
     const EMBER_SEED_SHA256: &str =
         "a4e89294e52682bf8a41c18be5fef56c38789a0fce18c4fa909e99f9aabce7b6";
-
-    #[test]
-    fn det_sin_cos_matches_libm_to_f32_precision_over_the_seed_range() {
-        let mut worst = 0.0f32;
-        for i in 0..=100_000u32 {
-            let x = std::f32::consts::TAU * (i as f32 / 100_000.0);
-            let (s, c) = det_sin_cos(x);
-            worst = worst.max((s - x.sin()).abs()).max((c - x.cos()).abs());
-        }
-        assert!(worst <= 2.5e-7, "worst error {worst}");
-        assert_eq!(det_sin_cos(0.0), (0.0, 1.0));
-    }
 
     #[test]
     fn embedded_ir_recipe_builds_the_same_deterministic_resident_seed() {
