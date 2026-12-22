@@ -17,6 +17,7 @@ members = [
     "crates/foreplay-render",
     "crates/foreplay-anatomy",
     "crates/foreplay-people",
+    "crates/foreplay-motion",
     "crates/foreplay-terrain",
     "crates/foreplay-snow",
     "crates/foreplay-physics",
