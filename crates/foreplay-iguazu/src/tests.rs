@@ -180,3 +180,145 @@ fn bad_input_is_refused() {
     let hf = HeightField { width: 4, depth: 4, origin_xz: [0.0; 2], cell: 0.1, heights: vec![0.0; 15] };
     assert!(sys.set_height_field(&device, &queue, &hf).is_err());
 }
+
+#[test]
+fn a_grain_shades_what_is_under_it_and_is_shaded_by_what_is_above_it() {
+    let Some((device, queue)) = gpu() else { return };
+    const N: u32 = 64;
+    let target = |format| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    };
+    let read = |t: &wgpu::Texture, aspect| -> Vec<u8> {
+        let row = N * 4;
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * N),
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect },
+            wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+            t.size(),
+        );
+        queue.submit([enc.finish()]);
+        read_buffer(&device, &queue, &buf, 0, u64::from(row * N))
+    };
+    let depth_format = wgpu::TextureFormat::Depth32Float;
+    let sun_map = target(depth_format);
+    let sun_view = sun_map.create_view(&Default::default());
+    // Two still grains of 0.2 m, one 1 m above the other and 0.5 m to the side of the third.
+    let mut sys = IguazuSystem::new(&device, 8, 8).expect("system");
+    let grain = |x: f32, y: f32| Particle::new([x, y, 0.0], [0.0; 3], 60.0, [0.5; 3], 0.2);
+    sys.emit(&queue, &[grain(-0.5, 1.5), grain(-0.5, 0.5), grain(0.5, 0.5)]);
+    let mut enc = device.create_command_encoder(&Default::default());
+    sys.step(&queue, &mut enc, &IguazuConfig { gravity: [0.0; 3], ..IguazuConfig::default() }, 1.0 / 1000.0, 0.0);
+    // The sun stands overhead; its map covers 2 x 2 m, from 2 m up down to the ground.
+    let sun = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -0.5, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]];
+    let look = DrawSettings { sun_dir: [0.0, 1.0, 0.0], lumpiness: 0.0, ..DrawSettings::default() };
+    let caster = SunCaster::new(&device, &sys, depth_format).expect("caster");
+    caster.prepare(&queue, sun, &look);
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &sun_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        caster.draw(&sys, &mut pass);
+    }
+    queue.submit([enc.finish()]);
+    let raw = read(&sun_map, wgpu::TextureAspect::DepthOnly);
+    let depth: &[f32] = bytemuck::cast_slice(&raw);
+    let at = |x: f32| depth[(N / 2 * N) as usize + ((x * 0.5 + 0.5) * N as f32) as usize];
+    assert!((at(-0.5) - 0.25).abs() < 0.01 && (at(0.5) - 0.75).abs() < 0.01, "{} {}", at(-0.5), at(0.5));
+    let shaded = depth.iter().filter(|d| **d < 1.0).count() as f32 / (N * N) as f32 * 4.0;
+    let discs = 2.0 * std::f32::consts::PI * 0.04;
+    assert!((shaded - discs).abs() < 0.1 * discs, "{shaded} m2 of ground in shadow, two discs are {discs}");
+
+    let mut draw = IguazuRenderer::new(&device, &sys, Look::Lit, wgpu::TextureFormat::Rgba8Unorm, depth_format).expect("renderer");
+    let (color, depth) = (target(wgpu::TextureFormat::Rgba8Unorm), target(depth_format));
+    let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+    // Seen from the front, a little from above.
+    let cam = Camera::look_at([0.0, 1.0, 3.0], [0.0, 1.0, 0.0], 60f32.to_radians(), 1.0, 0.1, 10.0);
+    let mut shoot = |map: Option<SunMap<'_>>| {
+        draw.set_sun_map(&device, &sys, map);
+        draw.prepare(&queue, &cam, &look);
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &cv,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &dv,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            draw.draw_live(&sys, &mut pass);
+        }
+        queue.submit([enc.finish()]);
+        let px = read(&color, wgpu::TextureAspect::All);
+        // brightness on the upper half of a grain
+        [(-0.5f32, 1.5f32), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
+            let s = N as f32 * 0.5 / (3.0 * 30f32.to_radians().tan());
+            let (i, j) = ((N as f32 * 0.5 + x * s) as usize, (N as f32 * 0.5 - (y + 0.1 - 1.0) * s) as usize);
+            i32::from(px[(j * N as usize + i) * 4])
+        })
+    };
+    let open = shoot(None);
+    let [top, below, beside] = shoot(Some(SunMap { depth: &sun_view, view_proj: sun }));
+    assert!(open.iter().all(|c| *c > 60), "all three are sunlit without a map: {open:?}");
+    assert!((top - open[0]).abs() <= 1 && (beside - open[2]).abs() <= 1, "no grain shades itself");
+    assert!(below * 2 < open[1], "the lower grain is in the shadow of the upper one: {below} of {}", open[1]);
+}
+
+#[test]
+fn only_the_ground_that_changed_is_sent_and_crumbs_land_on_it() {
+    let Some((device, queue)) = gpu() else { return };
+    let (mut hf, cfg) = (ground(), resting());
+    let all = u64::from(hf.width * hf.depth * 4);
+    let mut sys = IguazuSystem::new(&device, 4_096, 4_096).expect("system");
+    assert_eq!(sys.set_height_field(&device, &queue, &hf), Ok(all));
+    assert_eq!(sys.set_height_field(&device, &queue, &hf), Ok(0), "nothing new, nothing sent");
+    // a mound of 9 x 7 cells across the seam between two bands
+    for (z, x) in (28..35).flat_map(|z| (30..39).map(move |x| (z, x))) {
+        hf.heights[z * 64 + x] += 0.08;
+    }
+    assert_eq!(sys.set_height_field(&device, &queue, &hf), Ok(9 * 7 * 4));
+    // a pit in the far corner
+    hf.heights[64 * 64 - 1] -= 0.05;
+    assert_eq!(sys.set_height_field(&device, &queue, &hf), Ok(4));
+    sys.emit(&queue, &shower(2_000));
+    for s in 0..1_200u32 {
+        let mut enc = device.create_command_encoder(&Default::default());
+        sys.step(&queue, &mut enc, &cfg, 1.0 / 120.0, s as f32 / 120.0);
+        queue.submit([enc.finish()]);
+    }
+    let rested = sys.read_rested(&device, &queue);
+    assert_eq!(rested.len(), 2_000);
+    let on_mound = |r: &&Rested| (0.0..0.2).contains(&r.pos_radius[0]) && (-0.1..0.05).contains(&r.pos_radius[2]);
+    assert!(rested.iter().filter(on_mound).count() > 3, "some land on the mound");
+    for r in &rested {
+        let [x, y, z, radius] = r.pos_radius;
+        let gap = y - radius - hf.height_at(x, z);
+        assert!(gap.abs() < 0.002, "a crumb rests {gap} m off the ground at ({x}, {z})");
+    }
+}

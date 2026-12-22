@@ -1722,6 +1722,7 @@ fn node_pins_for_kind(kind: &VisualGraphNodeKind) -> Vec<VisualPinDescriptor> {
                     }
                 }
                 SopOp::BooleanCsg { .. }
+                | SopOp::SolidBoolean(_)
                 | SopOp::CopyToPoints { .. }
                 | SopOp::VdbCombine { .. }
                 | SopOp::SurfaceTransfer(_)
@@ -1842,6 +1843,7 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Extrude(_) => "Extrude",
         SopOp::ForEach(_) => "ForEach",
         SopOp::BuildingShell(_) => "BuildingShell",
+        SopOp::SolidBoolean(_) => "SolidBoolean",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",

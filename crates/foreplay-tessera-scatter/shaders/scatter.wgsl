@@ -30,6 +30,7 @@ struct Frame {
     counts: vec4u,                      // x = instance count, y = bucket count, zw = ground cells
     ground: vec4f,                      // ground map: xy = corner, z = cell size, w = largest rise or fall
     wind: vec4f,                        // xy = velocity (m/s, world x and z), z = time (s), w = gustiness
+    drift: vec4f,                       // xy = how far the air has moved (m)
     shadow_vp: mat4x4f,                 // world to the sun's clip space
     shadow: vec4f,                      // x = 1 when on, z = penumbra (uv), w = normal offset (m)
 };
@@ -78,23 +79,9 @@ fn respond(inst: Instance) -> Stand {
 
 struct Point { at: vec3f, normal: vec3f };
 
-fn wind_noise(p: vec2f) -> f32 {
-    let i = floor(p);
-    let f = p - i;
-    let t = f * f * (3.0 - 2.0 * f);
-    let c = vec2i(i);
-    let n = vec4f(wind_corner(c), wind_corner(c + vec2i(1, 0)), wind_corner(c + vec2i(0, 1)), wind_corner(c + vec2i(1, 1)));
-    return mix(mix(n.x, n.y, t.x), mix(n.z, n.w, t.x), t.y);
-}
-fn wind_corner(c: vec2i) -> f32 { return scatter_chance(bitcast<u32>(c.x) * 0x8da6b343u ^ bitcast<u32>(c.y) * 0xd8163841u); }
-
-// How hard the wind pushes at world (x, z): 1 on average in a 5 m/s wind. Gusts are carried along
-// with the wind, a wide one with a small one inside.
+// How hard the wind pushes at world (x, z): 1 on average in a 5 m/s wind.
 fn scatter_wind(xz: vec2f) -> f32 {
-    let v = frame.wind.xy;
-    let q = xz - v * frame.wind.z;
-    let gust = 1.4 * wind_noise(q / 1.9) + 0.6 * wind_noise(q / 0.55 + 31.0) - 1.0;
-    return dot(v, v) / 25.0 * max(1.0 + 1.3 * frame.wind.w * gust, 0.0);
+    return dot(frame.wind.xy, frame.wind.xy) / 25.0 * wind_gust(xz, frame.drift.xy, frame.wind.w, 0.0);
 }
 
 // Bends one point of a mesh in the wind. Every stem is an arc that starts upright at the root, so

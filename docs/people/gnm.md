@@ -6,7 +6,7 @@ in two ways.
 1. **Shapes on our own people** (`foreplay-people`, no download, about 7 MB): random real faces, any face given as
    170 numbers, and 21 expressions. See [Scanned faces](README.md#how-it-works) and
    [the data notes](../../crates/foreplay-people/data/README.md).
-   ![Four generated people today and with scanned faces](scan-faces.jpg)
+   ![The named people with scanned faces](scan-faces.jpg)
    ![Today's smile and the scanned smile](scan-smile.jpg)
    ![The average woman's and man's face at four body mass indexes](scan-weight.jpg)
 2. **The full model** (`foreplay-gnm`): reads Google's `gnm_head.npz` and `gnm_body.npz` as published and evaluates

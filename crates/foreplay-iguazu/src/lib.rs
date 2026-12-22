@@ -18,6 +18,8 @@
 //!   shades each as a small lumpy sphere (crumbs, droplets, gravel), `Glow` as a soft additive
 //!   disc (sparks, embers), `Spray` as sunlit water droplets with an optional, physically placed
 //!   rainbow. Moving particles can stretch along their path as motion blur.
+//! * **Shadows.** [`SunCaster`] draws the particles into a sun shadow map of yours, and
+//!   [`IguazuRenderer::set_sun_map`] lets the particles be shaded by it.
 //! * **CPU reference.** [`step_cpu`] runs the same step on the CPU for tests and tools.
 //!
 //! Particle layout: 48 bytes ([`Particle`]), 100,000 particles = 4.8 MB.
@@ -50,9 +52,11 @@ use wgpu::util::DeviceExt;
 mod camera;
 mod cargo;
 mod cpu;
+mod sun;
 pub use camera::Camera;
 pub use cargo::Cargo;
 pub use cpu::{curl_noise, step_cpu, CpuStep};
+pub use sun::{SunCaster, SunMap};
 
 const STEP_WGSL: &str = include_str!("../shaders/step.wgsl");
 const DRAW_WGSL: &str = include_str!("../shaders/draw.wgsl");
@@ -60,6 +64,8 @@ const WORKGROUP: u32 = 64;
 /// Settings slots, so several steps recorded into one submit each keep their own settings.
 const PARAM_SLOTS: u32 = 64;
 const PARAM_STRIDE: u32 = 256;
+/// Rows of a height field that are compared and sent together.
+const HEIGHT_BAND: usize = 32;
 
 /// One particle, 48 bytes. Alive while `vel_life[3] > 0` and `pos_age[3] < vel_life[3]`.
 #[repr(C)]
@@ -210,6 +216,8 @@ struct GpuView {
     sky_color: [f32; 4],
     ground_color: [f32; 4],
     eye: [f32; 4],
+    sun_vp: [[f32; 4]; 4],
+    sun_map: [f32; 4],
 }
 
 /// Why something could not be built.
@@ -459,8 +467,10 @@ impl IguazuSystem {
         })
     }
 
-    /// Sets (or replaces) the uneven ground particles collide with.
-    pub fn set_height_field(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, hf: &HeightField) -> Result<(), IguazuError> {
+    /// Sets (or replaces) the uneven ground particles collide with. For ground of the same size
+    /// as before, only the parts that changed travel to the GPU, so it is cheap to call every
+    /// frame. Returns the bytes sent.
+    pub fn set_height_field(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, hf: &HeightField) -> Result<u64, IguazuError> {
         if hf.width == 0 || hf.depth == 0 || hf.heights.len() != (hf.width * hf.depth) as usize || hf.cell <= 0.0 || hf.cell.is_nan() {
             return Err(IguazuError(format!(
                 "height field {}x{} with {} heights and cell {} is inconsistent",
@@ -470,17 +480,43 @@ impl IguazuSystem {
                 hf.cell
             )));
         }
+        let width = hf.width as usize;
         // ground that only changed its heights keeps its texture
-        let old = self.height.take().filter(|(_, h)| (h.width, h.depth) == (hf.width, hf.depth));
-        let fresh = old.is_none();
-        let tex = old.map_or_else(|| Self::height_texture(device, hf), |(t, _)| t);
-        queue.write_texture(
-            tex.as_image_copy(),
-            bytemuck::cast_slice(&hf.heights),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(hf.width * 4), rows_per_image: Some(hf.depth) },
-            wgpu::Extent3d { width: hf.width, height: hf.depth, depth_or_array_layers: 1 },
-        );
-        if fresh {
+        let (tex, known) = match self.height.take().filter(|(_, h)| (h.width, h.depth) == (hf.width, hf.depth)) {
+            Some((tex, old)) => (tex, Some(old)),
+            None => (Self::height_texture(device, hf), None),
+        };
+        let mut sent = 0;
+        for band in (0..hf.depth as usize).step_by(HEIGHT_BAND) {
+            let rows = band..(band + HEIGHT_BAND).min(hf.depth as usize);
+            let cells = rows.start * width..rows.end * width;
+            // the rows and columns between which something changed
+            let (mut x, mut z) = ((0, width), (rows.start, rows.end));
+            if let Some(old) = &known {
+                (x, z) = ((width, 0), (rows.end, rows.start));
+                for (k, (a, b)) in cells.clone().zip(old.heights[cells].iter().zip(&hf.heights[rows.start * width..])) {
+                    if a.to_bits() != b.to_bits() {
+                        x = (x.0.min(k % width), x.1.max(k % width + 1));
+                        z = (z.0.min(k / width), z.1.max(k / width + 1));
+                    }
+                }
+            }
+            if x.0 >= x.1 {
+                continue;
+            }
+            let (first, last) = (z.0 * width + x.0, (z.1 - 1) * width + x.1);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d { x: x.0 as u32, y: z.0 as u32, z: 0 },
+                    ..tex.as_image_copy()
+                },
+                bytemuck::cast_slice(&hf.heights[first..last]),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(hf.width * 4), rows_per_image: None },
+                wgpu::Extent3d { width: (x.1 - x.0) as u32, height: (z.1 - z.0) as u32, depth_or_array_layers: 1 },
+            );
+            sent += ((x.1 - x.0) * (z.1 - z.0) * 4) as u64;
+        }
+        if known.is_none() {
             self.bind = Self::make_bind(
                 device,
                 &self.layout,
@@ -494,7 +530,7 @@ impl IguazuSystem {
             );
         }
         self.height = Some((tex, hf.clone()));
-        Ok(())
+        Ok(sent)
     }
 
     /// The slot the next [`Self::emit`] starts at, for [`Cargo::room`].
@@ -648,6 +684,9 @@ pub enum Look {
     /// Soft sunlit water droplets (waterfalls, fountains, mist). Covers what is behind it, glows
     /// when the sun is behind it, and can show a rainbow ([`DrawSettings::rainbow`]).
     Spray,
+    /// Soft puffs that grow as they age (dust, smoke). It starts at a third of the particle's
+    /// radius and ends at twice that radius.
+    Dust,
 }
 
 /// Light and size settings for [`IguazuRenderer`].
@@ -663,7 +702,7 @@ pub struct DrawSettings {
     pub lumpiness: f32,
     /// Motion blur: moving particles stretch along their path by this many seconds of travel.
     pub stretch: f32,
-    /// Opacity of one particle at its centre (Glow and Spray).
+    /// Opacity of one particle at its centre (Glow, Spray and Dust).
     pub opacity: f32,
     /// Rainbow strength (Spray only; 0 = off, 1 = natural). It stands where a real one would:
     /// 42 degrees around the point opposite the sun, so keep the sun behind the camera.
@@ -689,6 +728,8 @@ impl Default for DrawSettings {
 /// Draws an [`IguazuSystem`]'s live and resting particles.
 pub struct IguazuRenderer {
     view: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sun_vp: Option<[[f32; 4]; 4]>,
     bind: wgpu::BindGroup,
     live: wgpu::RenderPipeline,
     rested: wgpu::RenderPipeline,
@@ -717,6 +758,22 @@ impl IguazuRenderer {
                 storage(1, true, wgpu::ShaderStages::VERTEX),
                 storage(2, true, wgpu::ShaderStages::VERTEX),
                 storage(3, true, wgpu::ShaderStages::VERTEX),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
             ],
         });
         let view = device.create_buffer(&wgpu::BufferDescriptor {
@@ -725,16 +782,7 @@ impl IguazuRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("iguazu_draw_bind"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: view.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: system.particles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: system.alive.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: system.rested.as_entire_binding() },
-            ],
-        });
+        let bind = sun::bind(device, &layout, &view, system, None);
         let (live, rested, shadow) = checked(device, "iguazu draw shader", || {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("iguazu_draw"),
@@ -745,6 +793,7 @@ impl IguazuRenderer {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             });
+            let vs = if look == Look::Dust { "vs_dust" } else { "vs_live" };
             let (fs, blend, write) = match look {
                 Look::Lit => ("fs_lit", None, true),
                 Look::Glow => (
@@ -755,6 +804,7 @@ impl IguazuRenderer {
                     }),
                     false,
                 ),
+                Look::Dust => ("fs_dust", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), false),
                 Look::Spray => ("fs_spray", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), false),
             };
             let make = |vs: &str, fs: &str, blend: Option<wgpu::BlendState>, write: bool| {
@@ -787,12 +837,20 @@ impl IguazuRenderer {
                 })
             };
             (
-                make("vs_live", fs, blend, write),
+                make(vs, fs, blend, write),
                 make("vs_rested", fs, blend, write),
                 make("vs_shadow", "fs_shadow", Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), false),
             )
         })?;
-        Ok(Self { view, bind, live, rested, shadow })
+        Ok(Self { view, layout, sun_vp: None, bind, live, rested, shadow })
+    }
+
+    /// Lets the sun's shadow map shade the particles from the next [`Self::prepare`] on, or stops
+    /// it with `None`. Call it again when the map moves. The light is looked up once per particle,
+    /// for the looks `Lit` and `Spray`.
+    pub fn set_sun_map(&mut self, device: &wgpu::Device, system: &IguazuSystem, map: Option<SunMap<'_>>) {
+        self.sun_vp = map.map(|m| m.view_proj);
+        self.bind = sun::bind(device, &self.layout, &self.view, system, map.map(|m| m.depth));
     }
 
     /// Writes this frame's camera and light. Call before the render pass.
@@ -806,6 +864,8 @@ impl IguazuRenderer {
             sky_color: [s.sky_color[0], s.sky_color[1], s.sky_color[2], 0.0],
             ground_color: [s.ground_color[0], s.ground_color[1], s.ground_color[2], 0.0],
             eye: [camera.eye[0], camera.eye[1], camera.eye[2], s.rainbow.max(0.0)],
+            sun_vp: self.sun_vp.unwrap_or_default(),
+            sun_map: [f32::from(u8::from(self.sun_vp.is_some())), 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&v));
     }

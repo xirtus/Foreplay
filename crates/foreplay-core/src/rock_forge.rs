@@ -20,10 +20,12 @@ use serde::{Deserialize, Serialize};
 use crate::causal_field::ResponseCardId;
 use crate::seed_tree_pcg::{SeedTreeRng, splitmix64};
 
+mod cave;
 mod recipe;
 mod silhouette;
 mod volume;
 use recipe::{RecipeField, RockEnvelope};
+pub use cave::{cave_spec, cook_cave_volume};
 pub use recipe::{RockBedding, RockLodLevel, cook_rock_lods, cook_rock_recipe};
 pub use volume::{cook_rock_volume, stone_spec};
 
@@ -65,7 +67,7 @@ pub enum RockError {
     InvalidVoronoiConfig,
     #[error("invalid RockForge recipe: {0}")]
     InvalidRecipe(String),
-    #[error("use the terrain volume cook for cave and tunnel output")]
+    #[error("use cook_cave_volume for cave and tunnel output")]
     RequiresTerrainVolume,
     #[error("the rock surface cannot be projected from its interior origin")]
     NonRadialSurface,

@@ -437,6 +437,12 @@ impl Handful {
     /// The handful held `lift` above where it lay, gripped at (x, z): the middle is pinched
     /// together and up, the rim of the mat hangs down.
     pub fn raised(&self, x: f32, z: f32, lift: f32) -> Vec<Piece> {
+        self.draped(x, z, lift, 1.0)
+    }
+
+    /// The same with how far the mat has sagged about the grip: 0 lies as it lay, 1 hangs.
+    pub fn draped(&self, x: f32, z: f32, lift: f32, sag: f32) -> Vec<Piece> {
+        let curve = 9.0 * sag.max(1e-3);
         self.sheets
             .iter()
             .map(|s| {
@@ -450,10 +456,10 @@ impl Handful {
                     V3::default()
                 };
                 // a mat drapes: its slope grows with distance from the grip
-                let a = clamp(r * 9.0, 0.0, 1.25);
+                let a = clamp(r * curve, 0.0, 1.25);
                 let (sn, cs) = a.sin_cos();
-                let bend = 1.0 / 9.0;
-                let (fall, run) = if r * 9.0 < 1.25 {
+                let bend = 1.0 / curve;
+                let (fall, run) = if r * curve < 1.25 {
                     (bend * (1.0 - cs), bend * sn)
                 } else {
                     let e = r - 1.25 * bend;

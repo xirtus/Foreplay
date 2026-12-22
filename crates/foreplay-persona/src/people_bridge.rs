@@ -729,6 +729,35 @@ pub fn people_params(person: &Person) -> FaceParams {
     }
 }
 
+/// [`people_params`] for someone from [`foreplay_people::SCAN_CAST`], with
+/// their own age, brows, lashes, lips and hair cut.
+#[must_use]
+pub fn scan_person_params(who: &foreplay_people::ScanPerson, person: &Person) -> FaceParams {
+    let mut p = people_params(person);
+    p.age_years = who.age;
+    // Brow height, arch, drop, thickness, density; lashes; lip colour; hair.
+    let (brow, lashes, lips, hair) = match who.name {
+        "Freya" => ([1.12, 0.34, 0.14, 0.50, 0.55], 0.7, 0.55, HairStyle::LongWavy),
+        "Marisol" => ([0.98, 0.52, 0.30, 0.66, 0.9], 0.75, 0.7, HairStyle::Bob),
+        "Imani" => ([1.10, 0.46, 0.22, 0.56, 0.8], 0.75, 0.6, HairStyle::Coily),
+        "Mina" => ([1.08, 0.16, 0.10, 0.52, 0.65], 0.6, 0.6, HairStyle::Long),
+        "Yuna" => ([1.12, 0.30, 0.34, 0.42, 0.45], 0.3, 0.35, HairStyle::Bob),
+        "Kenji" => ([0.90, 0.24, 0.26, 0.80, 0.8], 0.1, 0.1, HairStyle::Short),
+        "Ren" => ([1.02, 0.12, 0.06, 0.62, 0.65], 0.2, 0.2, HairStyle::Short),
+        // Paloma, and anyone new: as generated.
+        _ => return p,
+    };
+    let [height, arch, drop, thickness, density] = brow;
+    p.brow_shape = Some(BrowShape { height, arch, drop, thickness, density });
+    p.lash_fullness = lashes;
+    p.lip_colour = lips;
+    p.hair = hair;
+    if who.name == "Ren" {
+        p.stubble = 0.0;
+    }
+    p
+}
+
 /// An iris colour (linear RGB): brown is most common, lighter eyes more
 /// likely with fair skin.
 #[must_use]

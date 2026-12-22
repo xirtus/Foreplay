@@ -1,0 +1,32 @@
+[package]
+name = "foreplay-caves"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "CaveForge: caverns, karst passages, lava tubes, slot canyons and hewn tunnels cooked as a volume. Rock breaks along beds and joints, blocks fall, seeping water grows the dripstone, and the walking route is kept clear and checked"
+
+[features]
+default = []
+# Path-traced pictures with wgpu: the `caveshot` program.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "caveshot"
+path = "src/bin/caveshot.rs"
+required-features = ["render"]
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-quarry = { path = "../foreplay-quarry" }
+libm = "0.2.16"
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true
