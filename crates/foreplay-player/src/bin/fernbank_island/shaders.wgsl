@@ -510,9 +510,21 @@ fn decode_material(
             m.albedo = mix(granite, vec3<f32>(0.22, 0.205, 0.11), patina * 0.62)
                 * (0.83 + n_hi * 0.22 + n_micro * 0.14 + rims * 0.10) * (1.0 - 0.80 * cracks)
                 * porous_darkening + vec3f(0.14, 0.133, 0.119) * feldspar * (1.0 - rain_wet * 0.54);
+            // Algae and the daily tide stain the foot dark; lichen and salt
+            // bleach the crown in patches.
+            let tide = 1.0 - smoothstep(-0.05, 0.42, wp.y - SEA_LEVEL_Y + (n_mid - 0.5) * 0.7 + (n_hi - 0.5) * 0.18);
+            let bleached = smoothstep(0.50, 0.68, n_mid * 0.55 + n_hi * 0.45) * smoothstep(0.1, 0.8, n.y);
+            m.albedo = mix(m.albedo * (1.0 + 0.28 * bleached), m.albedo * vec3f(0.42, 0.45, 0.36), tide * 0.85);
             m.roughness = mix(0.86 - n_hi * 0.17, 0.23 + crevice * 0.17, rain_wet);
-            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.30;
-            let micro = vec3<f32>(n_fine_dx, (n_micro - 0.5) * 0.4, n_fine_dz) * 0.62;
+            // The low sun turns any broad normal wobble into dark blotches, so
+            // most of the relief sits at grain scale: pits and crystals.
+            let relief = vec3<f32>(n_dx, (n_hi - 0.5) * 0.4, n_dz) * 0.09;
+            let pit = wp * 21.0;
+            let pits = vec3f(noise3(pit + vec3f(0.3, 0.0, 0.0)) - noise3(pit - vec3f(0.3, 0.0, 0.0)),
+                noise3(pit + vec3f(0.0, 0.3, 0.0)) - noise3(pit - vec3f(0.0, 0.3, 0.0)),
+                noise3(pit + vec3f(0.0, 0.0, 0.3)) - noise3(pit - vec3f(0.0, 0.0, 0.3)))
+                * 0.30 * (1.0 - smoothstep(0.010, 0.030, px));
+            let micro = vec3<f32>(n_fine_dx, (n_micro - 0.5) * 0.4, n_fine_dz) * 0.20 + pits;
             m.normal_perturb = relief + micro * (1.0 - rain_wet * 0.52);
         }
         case MAT_SWASH_BEACH: {
@@ -1020,10 +1032,15 @@ fn shade_solid(in: SolidVertOut, front_facing: bool) -> vec4<f32> {
         frame.sky_zenith.rgb * vec3<f32>(0.68, 0.86, 1.18),
         hemi,
     );
+    // On a sunlit beach the bright sand and haze fill the shade as well, so it
+    // is blue-grey, not navy.
+    let fill_luma = dot(sky_fill, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let beach_fill = mix(sky_fill, fill_luma * vec3<f32>(1.10, 1.0, 0.92), 0.62 * frame.sky_horizon.w);
     let ground_bounce = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.18, 0.16, 0.12), sun_vis) * (1.0 - hemi);
     let ao = clamp(in.ao, 0.15, 1.0);
-    let amb_scale = select(0.48, 0.16, frame.flags.z > 0.5);
-    color = color + mat.albedo * (sky_fill + ground_bounce) * ao * amb_scale * (1.0 - mat.metallic * 0.65);
+    // Shade on the open beach keeps a third of the lit sand's brightness.
+    let amb_scale = select(mix(0.48, 0.95, frame.sky_horizon.w), 0.16, frame.flags.z > 0.5);
+    color = color + mat.albedo * (beach_fill + ground_bounce) * ao * amb_scale * (1.0 - mat.metallic * 0.65);
 
     // Crisp specular environment reflection for glossy / wet-rock / metallic surfaces
     let refl = reflect(-v, n);
