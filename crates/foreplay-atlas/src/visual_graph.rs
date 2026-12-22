@@ -1848,6 +1848,9 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::Knife(_) => "Knife",
         SopOp::SurfaceWalk(_) => "SurfaceWalk",
         SopOp::CurveAnimate(_) => "CurveAnimate",
+        SopOp::AutoSeam(_) => "AutoSeam",
+        SopOp::UvFlatten(_) => "UvFlatten",
+        SopOp::UvLayout(_) => "UvLayout",
     }
 }
 
@@ -2032,6 +2035,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.05,
+                mode: Default::default(),
             },
         );
         dag.connect(n_cube, 0, n_wrangle, 0).unwrap();

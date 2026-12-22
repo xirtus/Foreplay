@@ -186,6 +186,7 @@ impl SopPresetTemplate {
                 SopOp::AutoUv {
                     scale: 1.0,
                     padding: 0.04,
+                    mode: Default::default(),
                 },
             ),
             Self::PolyReduceHalf => (
@@ -376,6 +377,7 @@ fn build_default_sop_and_fhda() -> (
         SopOp::AutoUv {
             scale: 1.0,
             padding: 0.04,
+            mode: Default::default(),
         },
     );
 

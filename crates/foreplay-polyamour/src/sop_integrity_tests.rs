@@ -455,6 +455,7 @@ fn moving_a_wire_to_another_port_is_not_served_from_the_cache() {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.0,
+                mode: Default::default(),
             },
         );
         dag.connect(node, 0, tail, 0).unwrap();
@@ -869,6 +870,7 @@ fn every_operator_carries_exactly_what_its_manifest_declares() {
             SopOp::PolyExtrude(p) => p.group = Some("one".into()),
             SopOp::Bevel(p) => p.edge_group = Some("one".into()),
             SopOp::Extrude(p) => p.group = Some("one".into()),
+            SopOp::UvFlatten(p) => p.seam_group = "one".into(),
             _ => {}
         }
         let m = op.manifest();

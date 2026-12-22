@@ -75,6 +75,9 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "ConvexDecompose",
     "Bevel",
     "Extrude",
+    "AutoSeam",
+    "UvFlatten",
+    "UvLayout",
 ];
 
 /// One input or output port.
@@ -376,6 +379,20 @@ fn serialized_param_names(op: &SopOp) -> Vec<String> {
     names
 }
 
+/// Chart id and the numbers every UV node leaves behind.
+fn uv_chart_writes() -> Vec<AttrAccess> {
+    let mut w = vec![AttrAccess::named(
+        AttrDomain::Primitive,
+        crate::uv_chain::CHART_ATTR,
+    )];
+    w.extend(
+        crate::uv_chain::REPORT_ATTRS
+            .iter()
+            .map(|a| AttrAccess::named(AttrDomain::Detail, a)),
+    );
+    w
+}
+
 impl SopOp {
     /// Stable kind name of this operator (one of [`SOP_OP_KINDS`]).
     pub fn kind_name(&self) -> &'static str {
@@ -421,6 +438,9 @@ impl SopOp {
             SopOp::ConvexDecompose(_) => "ConvexDecompose",
             SopOp::Bevel(_) => "Bevel",
             SopOp::Extrude(_) => "Extrude",
+            SopOp::AutoSeam(_) => "AutoSeam",
+            SopOp::UvFlatten(_) => "UvFlatten",
+            SopOp::UvLayout(_) => "UvLayout",
         }
     }
 
@@ -483,6 +503,9 @@ impl SopOp {
             | SopOp::AttrWrangle { .. }
             | SopOp::PolyReduceAttr { .. }
             | SopOp::AutoUv { .. }
+            | SopOp::AutoSeam(_)
+            | SopOp::UvFlatten(_)
+            | SopOp::UvLayout(_)
             | SopOp::Connectivity { .. }
             | SopOp::PolyBevel(_)
             | SopOp::PolyExtrude(_)
@@ -835,17 +858,73 @@ impl SopOp {
                     G::CpuOnly,
                     C::NLogN,
                 ),
-                SopOp::AutoUv { .. } => (
-                    geo_in(),
-                    vec![n(Point, "P"), n(Vertex, "point_ref")],
-                    vec![n(Vertex, "uv0"), n(Vertex, "uv1")],
-                    T::None,
-                    false,
-                    Halo::Global,
-                    I::PassThrough,
-                    G::CpuOnly,
-                    C::NLogN,
-                ),
+                SopOp::AutoUv { mode, .. } => {
+                    let mut writes = vec![n(Vertex, "uv0"), n(Vertex, "uv1")];
+                    if matches!(mode, crate::uv_chain::AutoUvMode::Charts(_)) {
+                        writes.extend(uv_chart_writes());
+                    }
+                    (
+                        geo_in(),
+                        vec![n(Point, "P"), n(Vertex, "point_ref")],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::AutoSeam(p) => {
+                    let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
+                    reads.extend(p.visibility_attr.iter().map(|a| n(Point, a)));
+                    (
+                        geo_in(),
+                        reads,
+                        uv_chart_writes(),
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::UvFlatten(_) => {
+                    let mut writes = vec![n(Vertex, "uv0")];
+                    writes.extend(uv_chart_writes());
+                    (
+                        geo_in(),
+                        vec![n(Point, "P"), n(Vertex, "point_ref")],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::UvLayout(_) => {
+                    let mut writes = vec![n(Vertex, "uv0"), n(Vertex, "uv1")];
+                    writes.extend(uv_chart_writes());
+                    (
+                        geo_in(),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "point_ref"),
+                            n(Vertex, "uv0"),
+                            n(Prim, crate::uv_chain::CHART_ATTR),
+                        ],
+                        writes,
+                        T::None,
+                        false,
+                        Halo::Global,
+                        I::PassThrough,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
                 SopOp::Connectivity {
                     class_attr,
                     by,
@@ -1441,6 +1520,7 @@ pub(crate) mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.01,
+                mode: Default::default(),
             },
             SopOp::Connectivity {
                 class_attr: "class".into(),
@@ -1506,6 +1586,9 @@ pub(crate) mod tests {
                 ..Default::default()
             }),
             SopOp::Extrude(crate::extrude::ExtrudeParams::default()),
+            SopOp::AutoSeam(crate::uv_chain::AutoSeamNode::default()),
+            SopOp::UvFlatten(crate::uv_chain::UvFlattenNode::default()),
+            SopOp::UvLayout(crate::uv_chain::UvLayoutNode::default()),
         ]
     }
 
