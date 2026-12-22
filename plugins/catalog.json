@@ -595,6 +595,45 @@
     "notes": ""
   },
   {
+    "id": "foreplay-snow",
+    "name": "Snow you can dig, pack, throw and build with",
+    "category": "physics",
+    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body.",
+    "status": "experimental",
+    "crate": "foreplay-snow",
+    "paths": [
+      "crates/foreplay-snow",
+      "scripts/snow"
+    ],
+    "entry": [
+      "Snow",
+      "Detail",
+      "Play"
+    ],
+    "used_by": [],
+    "controls": {
+      "B": "roll a big ball, set it, stack a snowman",
+      "F": "pack the ball",
+      "Left mouse / E": "throw",
+      "N / G": "set the ball into a wall / smooth it",
+      "Right mouse / R": "dig a handful"
+    },
+    "depends": [
+      "avatar-locomotion"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "snow"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-snow/README.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. A sand version is planned for sandcastles."
+  },
+  {
     "id": "fp-parkour",
     "name": "First-person parkour",
     "category": "gameplay",
@@ -1269,17 +1308,21 @@
     "id": "persona",
     "name": "Persona digital humans",
     "category": "character",
-    "summary": "Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor.",
+    "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair, 4K skin bakes, foot and hand anatomy under the skin).",
     "status": "experimental",
     "crate": "foreplay-persona",
     "paths": [
       "crates/foreplay-persona",
       "crates/foreplay-render/src/persona_gpu.rs",
+      "crates/foreplay-render/src/persona_hair_gpu.rs",
+      "crates/foreplay-player/src/portable_persona.rs",
       "crates/foreplay-editor/src/persona_studio.rs"
     ],
     "entry": [
       "PersonaBodySolver",
-      "PersonaBodyParams",
+      "PersonaShapeSpace",
+      "FaceRig",
+      "ScalpHair",
       "DnaReader",
       "GarmentDrapeSolver"
     ],
@@ -1291,9 +1334,11 @@
       "character"
     ],
     "license": "MPL-2.0",
-    "docs": [],
-    "repo": "",
-    "notes": "Gemini work on the Mac, not committed yet. Next: drive the sandbox hero and NPCs with Persona bodies."
+    "docs": [
+      "docs/persona/super-persona-status.md"
+    ],
+    "repo": "xirtus/Foreplay",
+    "notes": "Committed on the super-persona-wip trunk (Claude owns it since 2026-12-22). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
     "id": "play-runtime",
