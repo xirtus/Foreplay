@@ -402,6 +402,126 @@ impl Part {
         parts
     }
 
+    /// Triangulate every flat face anew and drop points in the middle of straight edges.
+    /// Repeated cuts leave many slivers; the shape does not change. Faces are the triangles
+    /// with one tag; a tag that is not flat stays as it is. If the result does not match the
+    /// old volume, the part is returned unchanged.
+    pub(crate) fn tidy(self, eps: f64) -> Part {
+        let mut faces: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (i, &tag) in self.tags.iter().enumerate() {
+            faces.entry(tag).or_default().push(i);
+        }
+        let mut locked = vec![false; self.pts.len()];
+        let mut out = Part::default();
+        let mut keep: Vec<([u32; 3], u32)> = Vec::new();
+        // Rim successor maps of the flat faces: (tag, normal, edges).
+        let mut rims: Vec<(u32, DVec3, Vec<(u32, u32)>)> = Vec::new();
+        for (&tag, tris) in &faces {
+            let n: DVec3 = tris
+                .iter()
+                .map(|&i| {
+                    let [a, b, c] = self.tri(&self.tris[i]);
+                    (b - a).cross(c - a)
+                })
+                .sum::<DVec3>()
+                .normalize_or_zero();
+            let d = n.dot(self.pts[self.tris[tris[0]][0] as usize]);
+            let mut pts = tris.iter().flat_map(|&i| self.tris[i]);
+            if n == DVec3::ZERO || pts.any(|v| (n.dot(self.pts[v as usize]) - d).abs() > eps * 8.0)
+            {
+                for &i in tris {
+                    keep.push((self.tris[i], tag));
+                    self.tris[i].iter().for_each(|&v| locked[v as usize] = true);
+                }
+                continue;
+            }
+            let mut net: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+            for &i in tris {
+                let t = self.tris[i];
+                for e in 0..3 {
+                    let (a, b) = (t[e], t[(e + 1) % 3]);
+                    if a != b {
+                        *net.entry((a.min(b), a.max(b))).or_insert(0) += if a < b { 1 } else { -1 };
+                    }
+                }
+            }
+            let rim = net
+                .into_iter()
+                .filter(|(_, c)| *c != 0)
+                .map(|((a, b), c)| if c > 0 { (a, b) } else { (b, a) })
+                .collect();
+            rims.push((tag, n, rim));
+        }
+        // A point goes when exactly two faces pass it, both straight.
+        loop {
+            let mut uses: BTreeMap<u32, Vec<(usize, u32, u32)>> = BTreeMap::new();
+            for (f, (_, _, rim)) in rims.iter().enumerate() {
+                let next: BTreeMap<u32, u32> = rim.iter().copied().collect();
+                for &(a, v) in rim {
+                    if let Some(&b) = next.get(&v) {
+                        uses.entry(v).or_default().push((f, a, b));
+                    }
+                }
+            }
+            let mut touched = vec![false; self.pts.len()];
+            let mut gone = 0;
+            for (v, u) in uses {
+                let [(f, a, b), (g, c, d)] = u[..] else {
+                    continue;
+                };
+                if locked[v as usize] || f == g || (a, b) != (d, c) || a == b {
+                    continue;
+                }
+                if [a, b, v].iter().any(|&x| touched[x as usize]) {
+                    continue; // next round
+                }
+                let (p, q, x) = (
+                    self.pts[a as usize],
+                    self.pts[b as usize],
+                    self.pts[v as usize],
+                );
+                let line = (q - p).normalize_or_zero();
+                let r = x - p;
+                let t = r.dot(line);
+                if t <= 0.0 || t >= p.distance(q) || (r - line * t).length() > eps {
+                    continue;
+                }
+                for (h, from, to) in [(f, a, b), (g, c, d)] {
+                    let rim = &mut rims[h].2;
+                    rim.retain(|e| e.0 != v && e.1 != v);
+                    rim.push((from, to));
+                }
+                for x in [a, b, v] {
+                    touched[x as usize] = true;
+                }
+                gone += 1;
+            }
+            if gone == 0 {
+                break;
+            }
+        }
+        for (tag, n, rim) in &rims {
+            keep.extend(cap(rim, &self.pts, *n).into_iter().map(|t| (t, *tag)));
+        }
+        let mut remap = vec![u32::MAX; self.pts.len()];
+        for (t, tag) in keep {
+            out.tags.push(tag);
+            out.tris.push(t.map(|v| {
+                if remap[v as usize] == u32::MAX {
+                    remap[v as usize] = out.pts.len() as u32;
+                    out.pts.push(self.pts[v as usize]);
+                }
+                remap[v as usize]
+            }));
+        }
+        let (old, new) = (self.volume(), out.volume());
+        if (old - new).abs() <= old.abs() * 1e-7 && out.tris.len() <= self.tris.len() {
+            out
+        } else {
+            self
+        }
+    }
+
     /// Cut by `n.x = d`: the part behind the plane and the part in front, both capped.
     pub(crate) fn cut(&self, n: DVec3, d: f64, eps: f64, cap_tag: u32) -> [Part; 2] {
         let s: Vec<f64> = self

@@ -241,7 +241,8 @@ fn shatter(part: &Part, parent: PieceId, sites: &[Vec3]) -> (Vec<Cell>, Vec<CutK
                 }
                 reach = cell.pts.iter().map(|p| p.distance(s)).fold(0.0, f64::max);
             }
-            (cell.components(), used)
+            let parts = cell.components().into_iter().map(|p| p.tidy(eps));
+            (parts.collect(), used)
         })
         .collect();
     let mut cells = Vec::new();
@@ -1126,6 +1127,10 @@ mod tests {
         eprintln!("{:?}", a.report);
         assert_eq!(a.top().count(), 5);
         assert_eq!((a.report.leaves, a.report.pieces), (125, 155));
+        // Repeated cutting must not pile up slivers: a cell has about 15 faces.
+        let tris: usize = a.leaf_set().pieces.iter().map(|p| p.polygons.len()).sum();
+        eprintln!("{} triangles per leaf", tris / 125);
+        assert!(tris < 125 * 60, "{tris}");
         assert!((a.source_volume - 1.2).abs() < 1e-5);
         // Volume tree: every parent, and the root.
         let sum: f64 = a
