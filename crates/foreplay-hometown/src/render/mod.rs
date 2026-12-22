@@ -148,6 +148,17 @@ impl Default for Daylight {
     }
 }
 
+/// The lit picture before it is toned, for those who draw more into it.
+#[derive(Debug)]
+pub struct Lit<'a> {
+    pub colour: &'a wgpu::TextureView,
+    pub depth: &'a wgpu::TextureView,
+    pub camera: &'a ScatterCamera,
+    pub sun_vp: [[f32; 4]; 4],
+    pub sun_map: &'a wgpu::TextureView,
+    pub day: &'a Daylight,
+}
+
 struct Targets {
     size: (u32, u32),
     samples: u32,
@@ -500,8 +511,7 @@ impl Painter {
     }
 
     /// Draws a picture `size` pixels large, each pixel from `samples` by `samples` points.
-    /// `extra` may add its own draws (dust, sparks) over the lit picture; it gets the HDR colour
-    /// and depth targets.
+    /// `extra` may add its own draws (dust, sparks) over the lit picture.
     pub fn draw(
         &mut self,
         dev: &wgpu::Device,
@@ -510,7 +520,7 @@ impl Painter {
         samples: u32,
         eye: &Eye,
         day: &Daylight,
-        extra: &mut dyn FnMut(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView, &ScatterCamera),
+        extra: &mut dyn FnMut(&mut wgpu::CommandEncoder, &Lit),
     ) -> &wgpu::Texture {
         if self.targets.as_ref().is_none_or(|t| t.size != size || t.samples != samples) {
             self.targets = Some(self.make_targets(dev, size, samples));
@@ -591,7 +601,7 @@ impl Painter {
         }
         screen_pass(&mut enc, &[&t.albedo, &t.normal], &self.skin, &t.skin_bind);
         screen_pass(&mut enc, &[&t.hdr], &self.light, &t.light_bind);
-        extra(&mut enc, &t.hdr, &t.depth, &cam);
+        extra(&mut enc, &Lit { colour: &t.hdr, depth: &t.depth, camera: &cam, sun_vp, sun_map: &self.sun_map, day });
         let out = t.picture.create_view(&Default::default());
         screen_pass(&mut enc, &[&out], &self.tone, &t.tone_bind);
         queue.submit([enc.finish()]);

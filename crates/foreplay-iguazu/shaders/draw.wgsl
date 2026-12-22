@@ -202,6 +202,7 @@ fn vs_dust(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     o.uv = CORNERS[vi];
     o.color = p.color_size.rgb;
     o.seed = idx;
+    o.light = sunlight(p.pos_age.xyz, p.color_size.w);
     o.fade = smoothstep(0.0, 0.04, t) * pow(1.0 - t, 1.6);
     return o;
 }
@@ -237,7 +238,7 @@ fn fs_dust(i: VsOut) -> @location(0) vec4f {
     let deep = 0.25 + 0.75 * hash(i.seed * 11u);
     let lit = deep * smoothstep(-0.35, 0.95, dot(nor, normalize(v.sun_dir.xyz)));
     let hemi = mix(v.ground_color.rgb, v.sky_color.rgb, nor.y * 0.5 + 0.5);
-    return vec4f(i.color * (v.sun_color.rgb * lit * 0.42 + hemi * 0.6) * a, a);
+    return vec4f(i.color * (v.sun_color.rgb * lit * i.light * 0.42 + hemi * 0.6) * a, a);
 }
 
 // One rainbow band: `deg` from the point opposite the sun, peak at `at`, width `w`.

@@ -2,14 +2,13 @@
 //! What is too small to be a part: plaster dust, crumbs, splinters, glass and sparks, flown by
 //! Iguazu on the graphics card. A [`Wreck`](crate::wreck::Wreck)'s events say where it comes from.
 
-use super::{DEPTH, Daylight, HDR, up};
+use super::{DEPTH, HDR, Lit, up};
 use crate::assembly::Material;
 use crate::ground::Ground;
 use crate::parts::Part;
 use crate::wreck::Event;
 use bevy_math::Vec3;
-use foreplay_tessera_scatter::ScatterCamera;
-use iguazu::{Camera, DrawSettings, HeightField, IguazuConfig, IguazuError, IguazuRenderer, IguazuSystem, Look, Particle};
+use iguazu::{Camera, DrawSettings, HeightField, IguazuConfig, IguazuError, IguazuRenderer, IguazuSystem, Look, Particle, SunMap};
 
 /// Most new particles of each sort in one step, so that a great blow stays affordable.
 const MOST: [usize; 3] = [260, 2400, 700];
@@ -210,10 +209,12 @@ impl Debris {
     }
 
     /// Draws over the lit picture; made for the last argument of [`Painter::draw`](super::Painter::draw).
-    pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, colour: &wgpu::TextureView, depth: &wgpu::TextureView, cam: &ScatterCamera, day: &Daylight) {
+    pub fn draw(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, lit: &Lit) {
+        let (cam, day) = (lit.camera, lit.day);
         let row = |r: usize| Vec3::new(cam.view_proj[0][r], cam.view_proj[1][r], cam.view_proj[2][r]).normalize().to_array();
         let camera = Camera { view_proj: cam.view_proj, eye: cam.position, right: row(0), up: row(1) };
-        for s in &self.sorts {
+        for s in &mut self.sorts {
+            s.painter.set_sun_map(dev, &s.system, Some(SunMap { view_proj: lit.sun_vp, depth: lit.sun_map }));
             let light = DrawSettings {
                 sun_dir: up(day.sun).normalize().into(),
                 sun_color: day.sun_colour.into(),
@@ -226,13 +227,13 @@ impl Debris {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("hometown debris"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: colour,
+                view: lit.colour,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
+                view: lit.depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),

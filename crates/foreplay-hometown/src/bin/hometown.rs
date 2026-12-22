@@ -139,7 +139,7 @@ fn main() {
             .set(&dev, &queue, &b, &f.parts, |i| State { hidden: hide(&f.parts[i]), ..Default::default() })
             .expect("parts");
         let clock = Instant::now();
-        let t = painter.draw(&dev, &queue, o.size, o.samples, &eye, &Daylight::default(), &mut |_, _, _, _| {}).clone();
+        let t = painter.draw(&dev, &queue, o.size, o.samples, &eye, &Daylight::default(), &mut |_, _| {}).clone();
         let px = read_back(&dev, &queue, &t);
         let path = o.dir.join(format!("{:?}-{}.png", o.brief.usage, name.replace(':', "-")).to_lowercase());
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
@@ -186,7 +186,7 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         println!("{i}: {:?}", w.tally);
         let changed = w.take_changed();
         painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], broken: w.broken[i], ..Default::default() }).expect("parts");
-        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, colour, depth, cam| debris.draw(queue, enc, colour, depth, cam, &day)).clone();
+        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &day, &mut |enc, lit| debris.draw(dev, queue, enc, lit)).clone();
         let px = read_back(dev, queue, &t);
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
         image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}.png", i / every))).expect("write picture");
