@@ -57,6 +57,7 @@ mount -t overlay -o "lowerdir=$LOWER,upperdir=/ov/u,workdir=/ov/w" live /new_roo
 say "live root up ($LOWER)"
 mkdir -p /new_root/mnt/x17stick /new_root/x17bin
 mount --move /stick /new_root/mnt/x17stick
+RES=/new_root/mnt/x17stick/x17vk/results/${RES##*/}   # the stick now lives under the new root
 # reboot/poweroff for a PID-1 shell: sync + sysrq (the live root's reboot wants a running init).
 for c in reboot poweroff halt; do printf '#!/bin/sh\nsync; echo s >/proc/sysrq-trigger; sleep 2; echo u >/proc/sysrq-trigger; sleep 1; echo b >/proc/sysrq-trigger\n' >/new_root/x17bin/$c; chmod +x /new_root/x17bin/$c; done
 cat >/new_root/x17vk-run.sh <<'RUN'
@@ -76,13 +77,6 @@ RUN
 chmod +x /new_root/x17vk-run.sh
 # GPU drivers from the oracle initramfs, with its GSP/R535 firmware (usr/lib/firmware/nvidia),
 # before switch_root so the firmware is found. Log to the stick first: if this hangs, we know.
-# Hardware watchdog (best effort): if the kernel freezes in a GPU driver, the chipset resets the
-# x17 after 60 s and it starts SexOS. The modules come from the oracle's own live root. busybox
-# watchdog is one process that needs no files, so it keeps feeding after switch_root.
-/usr/bin/modprobe -d /lo/root iTCO_wdt 2>>/run/x17vk.log; sleep 1
-if [ -c /dev/watchdog ]; then
-  $B watchdog -t 10 -T 60 /dev/watchdog && say "watchdog on: $(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null)"
-else say "no hardware watchdog"; fi
 say "loading i915"; cp /run/x17vk.log "$RES/"; sync
 modprobe i915 2>>/run/x17vk.log
 say "loading nouveau ($(arg nouveau.config))"; cp /run/x17vk.log "$RES/"; sync
