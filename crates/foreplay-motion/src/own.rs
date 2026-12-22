@@ -24,6 +24,8 @@ const ANKLE: f32 = 0.08;
 /// Ankle to the ball of the foot, and back to the heel, on the floor.
 const BALL: f32 = 0.13;
 const HEEL: f32 = 0.055;
+/// How much wider the feet stand than they walk.
+const STAND_OUT: f32 = 0.035;
 
 /// How somebody moves.
 #[derive(Clone, Copy, Debug)]
@@ -198,28 +200,16 @@ impl Steps {
         (pivot + r.z, r.y, pitch)
     }
 
-    /// Ankle position along the way and height, foot pitch, toe bend.
-    fn foot(&self, t: f32, half: f32) -> (f32, f32, f32, f32) {
-        let ph = t / self.stride_s + half;
-        let (n, x) = (ph.floor(), ph.fract());
-        let stride = self.speed * self.stride_s;
-        let print = |n: f32| stride * (n - half + self.duty * 0.5) - self.trail;
-        if x < self.duty {
-            let (z, y, pitch) = self.stance(x / self.duty);
-            return (print(n) + z, y, pitch, pitch.max(0.0));
+    /// The same feet at share `a` of the gait (0 = flat on the ground).
+    fn eased(&self, a: f32) -> Self {
+        Self {
+            strike: self.strike * a,
+            push: self.push * a,
+            trail: self.trail * a,
+            ..*self
         }
-        let u = (x - self.duty) / (1.0 - self.duty);
-        let (z0, y0, p0) = self.stance(1.0);
-        let (z1, y1, p1) = self.stance(0.0);
-        let e = smooth(u);
-        let arc = (PI * u.powf(self.lift_early)).sin();
-        (
-            (print(n) + z0).lerp(print(n + 1.0) + z1, e),
-            y0.lerp(y1, e) + self.lift * arc,
-            p0.lerp(p1, smooth(u * 1.15)),
-            self.push * (1.0 - smooth(u * 3.0)),
-        )
     }
+
 }
 
 trait Lerp {
@@ -243,6 +233,8 @@ struct Upper {
     hip_drop: f32,
     /// Upper arm away from the T-pose, degrees.
     arm_down: f32,
+    /// Hips turned away from the chest's heading (moving sideways), degrees.
+    twist: f32,
 }
 
 /// Spine, arms and head for stride phase `w` (0 = left heel strike).
@@ -262,18 +254,19 @@ fn upper(sk: &Skeleton, rot: &mut [Quat], w: f32, u: &Upper) {
     let turn = -u.hip_turn * w.cos();
     // The hip over the swinging leg drops.
     let drop = u.hip_drop * (w - 0.5).sin();
-    set("Hips", ry(turn) * rz(drop) * rx(u.lean * 0.4));
+    let untwist = -u.twist / 3.0;
+    set("Hips", ry(u.twist + turn) * rz(drop) * rx(u.lean * 0.4));
     set(
         "Spine1",
-        ry(-turn * 0.6) * rz(-drop * 0.5) * rx(u.lean * 0.2),
+        ry(untwist - turn * 0.6) * rz(-drop * 0.5) * rx(u.lean * 0.2),
     );
     set(
         "Spine2",
-        ry(-turn * 0.6) * rz(-drop * 0.4) * rx(u.lean * 0.2),
+        ry(untwist - turn * 0.6) * rz(-drop * 0.4) * rx(u.lean * 0.2),
     );
     set(
         "Chest",
-        ry(-turn * 0.6) * rz(-drop * 0.3) * rx(u.lean * 0.2),
+        ry(untwist - turn * 0.6) * rz(-drop * 0.3) * rx(u.lean * 0.2),
     );
     // The neck gives back most of it, so the eyes stay level.
     set(
@@ -303,8 +296,84 @@ fn upper(sk: &Skeleton, rot: &mut [Quat], w: f32, u: &Upper) {
     }
 }
 
+impl Upper {
+    /// Standing at ease.
+    fn standing(style: &Style, breath: f32) -> Self {
+        Self {
+            lean: style.lean * 0.4 - 0.6 * breath,
+            head_down: style.head_down,
+            arm_swing: 0.0,
+            arm_back: -2.0 + 0.8 * breath,
+            elbow: style.elbow * 0.7,
+            elbow_swing: 0.0,
+            hip_turn: 0.0,
+            hip_drop: 0.0,
+            arm_down: 81.0 - 0.6 * breath,
+            twist: 0.0,
+        }
+    }
+
+    fn lerp(&self, to: &Self, a: f32) -> Self {
+        Self {
+            lean: self.lean.lerp(to.lean, a),
+            head_down: self.head_down.lerp(to.head_down, a),
+            arm_swing: self.arm_swing.lerp(to.arm_swing, a),
+            arm_back: self.arm_back.lerp(to.arm_back, a),
+            elbow: self.elbow.lerp(to.elbow, a),
+            elbow_swing: self.elbow_swing.lerp(to.elbow_swing, a),
+            hip_turn: self.hip_turn.lerp(to.hip_turn, a),
+            hip_drop: self.hip_drop.lerp(to.hip_drop, a),
+            arm_down: self.arm_down.lerp(to.arm_down, a),
+            twist: self.twist.lerp(to.twist, a),
+        }
+    }
+}
+
+/// When a gait is under way: always, or from a stand and back to one.
+#[derive(Clone, Copy)]
+enum When {
+    Always,
+    Burst {
+        /// Standing first, then easing in, going, easing out, seconds.
+        wait: f32,
+        ease: f32,
+        going: f32,
+        /// Where in the stride it starts, 0..1.
+        phase: f32,
+    },
+}
+
+impl When {
+    /// Share of full speed at `t`, and the seconds of full speed that would
+    /// have gone as far.
+    fn at(self, t: f32) -> (f32, f32) {
+        let Self::Burst { wait, ease, going, .. } = self else {
+            return (1.0, t);
+        };
+        // The way gone over an eased ramp, for x in 0..1.
+        let ramp = |x: f32| x * x * x - 0.5 * x * x * x * x;
+        let up = ((t - wait) / ease).clamp(0.0, 1.0);
+        let down = ((t - wait - ease - going) / ease).clamp(0.0, 1.0);
+        let full = (t - wait - ease).clamp(0.0, going);
+        (smooth(up) - smooth(down), ease * ramp(up) + full + ease * (down - ramp(down)))
+    }
+
+    fn phase(self) -> f32 {
+        match self {
+            Self::Always => 0.0,
+            Self::Burst { phase, .. } => phase,
+        }
+    }
+}
+
+
+/// `way` is the direction of travel from the chest's heading, degrees to the
+/// left; feet point where the hips do.
 fn gait(
     steps: &Steps,
+    style: &Style,
+    way: f32,
+    when: When,
     seconds: f32,
     foot_out: f32,
     hips: impl Fn(f32) -> Vec3,
@@ -318,30 +387,54 @@ fn gait(
         rot: vec![],
     };
     let mut g = Globals::default();
+    let travel = Quat::from_rotation_y(way.to_radians()) * Vec3::Z;
+    let along = |a: f32| Quat::from_rotation_y((up.twist * a).to_radians());
+    let rest = Upper::standing(style, 0.0);
+    // Footprint `n` of a leg: how much under way it is, and where it is.
+    let print = |n: f32, half: f32, side: f32| {
+        let (a, gone) = when.at((n - half + steps.duty * 0.5 - when.phase()) * steps.stride_s);
+        let out = (style.foot_out + STAND_OUT).lerp(foot_out, a);
+        let place = travel * (gone * steps.speed) + along(a) * Vec3::new(out * side, 0.0, -steps.trail * a - 0.01 * (1.0 - a));
+        (steps.eased(a), a, place)
+    };
     for i in 0..(seconds * FPS) as usize {
         let t = i as f32 / FPS;
-        let w = TAU * t / steps.stride_s;
-        let root = hips(w) + Vec3::Z * steps.speed * t;
+        let (a, gone) = when.at(t);
+        let ph = t / steps.stride_s + when.phase();
+        let w = TAU * ph;
+        let root = Vec3::new(0.0, 0.960, 0.0).lerp(along(1.0) * hips(w), a) + travel * steps.speed * gone;
         let mut rot = vec![Quat::IDENTITY; sk.len()];
-        upper(&sk, &mut rot, w, up);
+        upper(&sk, &mut rot, w, &rest.lerp(up, a));
         for (k, leg) in rig.legs.iter().enumerate() {
             let side = if k == 0 { 1.0 } else { -1.0 };
-            let (z, y, pitch, toe) = steps.foot(t, 0.5 * k as f32);
+            let half = 0.5 * k as f32;
+            let (n, x) = ((ph + half).floor(), (ph + half).fract());
+            let (from, a0, p0) = print(n, half, side);
+            let (place, a, z, y, pitch, toe);
+            if x < steps.duty {
+                (z, y, pitch) = from.stance(x / steps.duty);
+                (place, a, toe) = (p0, a0, pitch.max(0.0));
+            } else {
+                let u = (x - steps.duty) / (1.0 - steps.duty);
+                let (to, a1, p1) = print(n + 1.0, half, side);
+                let ((z0, y0, r0), (z1, y1, r1)) = (from.stance(1.0), to.stance(0.0));
+                let e = smooth(u);
+                // A foot that has nowhere to go stays down.
+                let lift = steps.lift * (p0.distance(p1) / 0.25).min(1.0);
+                place = p0.lerp(p1, e);
+                a = a0.lerp(a1, e);
+                z = z0.lerp(z1, e);
+                y = y0.lerp(y1, e) + lift * (PI * u.powf(steps.lift_early)).sin();
+                pitch = r0.lerp(r1, smooth(u * 1.15));
+                toe = from.push.max(0.0) * (1.0 - smooth(u * 3.0));
+            }
             // A bent knee to start from, so it always bends forward.
             rot[leg.hip] = Quat::from_rotation_x(-0.4);
             rot[leg.knee] = Quat::from_rotation_x(0.8);
             sk.fk(root, &rot, &mut g);
-            two_bone(
-                &sk,
-                &mut rot,
-                &mut g,
-                root,
-                *leg,
-                Vec3::new(foot_out * side, y, z),
-            );
+            two_bone(&sk, &mut rot, &mut g, root, *leg, place + along(a) * Vec3::new(0.0, y, z));
             // Toes a little out.
-            let foot =
-                Quat::from_rotation_y(0.10 * side) * Quat::from_rotation_x(pitch.to_radians());
+            let foot = along(a) * Quat::from_rotation_y(0.14f32.lerp(0.10, a) * side) * Quat::from_rotation_x(pitch.to_radians());
             rot[leg.ankle] = (g.rot[leg.knee].inverse() * foot).normalize();
             rot[leg.toe] = Quat::from_rotation_x(-toe.to_radians());
         }
@@ -385,8 +478,9 @@ pub fn walk(style: &Style) -> Clip {
         hip_turn: style.hip_turn,
         hip_drop: style.hip_drop,
         arm_down: 80.0,
+        twist: 0.0,
     };
-    gait(&steps, 9.0, style.foot_out, hips, &up)
+    gait(&steps, style, 0.0, When::Always, 9.0, style.foot_out, hips, &up)
 }
 
 /// A steady run: 3.7 m/s is a jog, 7.4 a sprint.
@@ -423,8 +517,63 @@ pub fn run(style: &Style, speed: f32) -> Clip {
         hip_turn: style.hip_turn + mix(3.0, 6.0),
         hip_drop: style.hip_drop * 0.8,
         arm_down: 74.0,
+        twist: 0.0,
     };
-    gait(&steps, 9.0, 0.035, hips, &up)
+    gait(&steps, style, 0.0, When::Always, 9.0, 0.035, hips, &up)
+}
+
+/// Moving `way` degrees to the left of where the chest faces (90 = side
+/// steps, 180 = backing up). The hips turn half way along, so the feet never
+/// cross.
+pub fn strafe(style: &Style, way: f32, speed: f32) -> Clip {
+    strafe_when(style, way, speed, When::Always, 6.0)
+}
+
+/// The same from a stand and back to one, starting at `phase` (0..1) of the
+/// stride.
+pub fn strafe_burst(style: &Style, way: f32, speed: f32, phase: f32) -> Clip {
+    let when = When::Burst { wait: 0.7, ease: 0.35, going: 1.2, phase };
+    strafe_when(style, way, speed, when, 4.0)
+}
+
+fn strafe_when(style: &Style, way: f32, speed: f32, when: When, seconds: f32) -> Clip {
+    // 0 = walk, 1 = run.
+    let f = ((speed - 1.6) / 1.6).clamp(0.0, 1.0);
+    let mix = |walk: f32, run: f32| walk.lerp(run, f);
+    let back = way.abs() > 100.0;
+    let twist = if back { (way - 180.0 * way.signum()) * 0.5 } else { way * 0.5 };
+    // How much the feet roll heel to toe (1), or toe to heel (-1).
+    let roll = (way - twist).to_radians().cos();
+    let steps = Steps {
+        speed,
+        stride_s: mix(0.92, 0.62) - 0.012 * speed,
+        duty: mix(0.60, 0.30),
+        strike: mix(14.0, 6.0) * roll,
+        push: if roll < 0.0 { 16.0 * roll } else { 40.0 * roll },
+        lift: mix(0.05, 0.13),
+        lift_early: 0.85,
+        trail: mix(0.03, 0.02),
+    };
+    let ahead = (steps.speed * steps.stride_s * steps.duty * 0.5 + 0.06).min(0.5);
+    let low = ((0.835f32.powi(2) - ahead * ahead).sqrt() + ANKLE + 0.045).min(mix(0.93, 0.87));
+    let mid = TAU * steps.duty;
+    let hips = move |w: f32| {
+        let walk = 1.0 - (2.0 * w - 0.5).cos();
+        Vec3::new(0.012 * (w - 0.5).sin(), low + mix(0.012 * walk, -0.024 * (2.0 * w - mid).cos()), 0.0)
+    };
+    let up = Upper {
+        lean: mix(1.0, 5.0) * if back { -0.3 } else { 1.0 } + style.lean * 0.5,
+        head_down: style.head_down,
+        arm_swing: mix(style.arm_swing * 0.4, 16.0),
+        arm_back: mix(0.0, 8.0),
+        elbow: mix(style.elbow + 8.0, 78.0),
+        elbow_swing: mix(3.0, 8.0),
+        hip_turn: 3.0 * roll,
+        hip_drop: style.hip_drop * 0.6,
+        arm_down: mix(78.0, 72.0),
+        twist,
+    };
+    gait(&steps, style, way, when, seconds, style.foot_out + mix(0.02, 0.0), hips, &up)
 }
 
 /// Standing and breathing.
@@ -449,17 +598,7 @@ pub fn stand(style: &Style) -> Clip {
             0.0,
         );
         let mut rot = vec![Quat::IDENTITY; sk.len()];
-        let up = Upper {
-            lean: style.lean * 0.4 - 0.6 * breath,
-            head_down: style.head_down,
-            arm_swing: 0.0,
-            arm_back: -2.0 + 0.8 * breath,
-            elbow: style.elbow * 0.7,
-            elbow_swing: 0.0,
-            hip_turn: 0.0,
-            hip_drop: 0.0,
-            arm_down: 81.0 - 0.6 * breath,
-        };
+        let up = Upper::standing(style, breath);
         upper(&sk, &mut rot, 0.0, &up);
         rot[0] = Quat::from_rotation_z(0.02 * shift) * rot[0];
         for (k, leg) in rig.legs.iter().enumerate() {
@@ -473,7 +612,7 @@ pub fn stand(style: &Style) -> Clip {
                 &mut g,
                 root,
                 *leg,
-                Vec3::new((style.foot_out + 0.035) * side, ANKLE, -0.01),
+                Vec3::new((style.foot_out + STAND_OUT) * side, ANKLE, -0.01),
             );
             rot[leg.ankle] =
                 (g.rot[leg.knee].inverse() * Quat::from_rotation_y(0.14 * side)).normalize();
@@ -503,6 +642,18 @@ pub fn database(style: &Style) -> Database {
     }
     for k in [0.75f32, 1.2, 1.45] {
         clips.push((format!("walk_{k}"), self::walk(&style.paced(k))));
+    }
+    // Every way but ahead; mirrored below for the other side.
+    for way in [45.0f32, 90.0, 135.0, 180.0] {
+        for (gait, speed) in [("walk", 1.0f32), ("walk", 1.5), ("walk", 1.9), ("run", 2.6), ("run", 3.4), ("run", 4.3)] {
+            clips.push((format!("{gait}_strafe_{way}_{speed}"), strafe(style, way, speed)));
+        }
+        for (speed, phase) in [(1.0f32, 0.1f32), (1.0, 0.35), (1.6, 0.1), (1.6, 0.35)] {
+            clips.push((
+                format!("walk_strafe_{way}_{speed}_start_stop_{phase}"),
+                strafe_burst(style, way, speed, phase),
+            ));
+        }
     }
     for (name, c) in [("walk", &walk), ("run", &jog), ("run_sprint", &sprint)] {
         if let Some(g) = Gait::new(&sk, c, &stand) {

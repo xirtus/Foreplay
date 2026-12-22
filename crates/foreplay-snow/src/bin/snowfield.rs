@@ -6,6 +6,7 @@
 //! - `--until 200`: stop that scene after so many frames
 //! - `--browser`: resolve everything as coarsely as the browser version does
 //! - `--size 1920x1080` in real pixels, `--temp -3`, `--light golden|noon|blue`
+//! - `--igloo 0,6`: a finished igloo stands there
 //! - `--weather 4,60`: before the scene, so many seconds at so many degrees (repeat it: a thaw, then a frost)
 //! - `--at 0,9,0`: start the scene there, turned so many degrees
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
@@ -13,6 +14,7 @@ use bevy_math::Vec2;
 use foreplay_snow::Detail;
 use foreplay_snow::play::fight::Level;
 use foreplay_snow::play::foley::{self, Foley};
+use foreplay_snow::play::igloo::Igloo;
 use foreplay_snow::play::show::{ACTS, Show, Sky};
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
@@ -33,6 +35,7 @@ struct Options {
     temp: f32,
     weather: Vec<(f32, f32)>,
     at: Option<(f32, f32, f32)>,
+    igloo: Option<(f32, f32)>,
     light: Light,
     shots: Option<String>,
     only: Option<String>,
@@ -58,6 +61,7 @@ fn options() -> Result<Options, Failure> {
         temp: -3.0,
         weather: vec![],
         at: None,
+        igloo: None,
         light: Light::golden(),
         shots: None,
         only: None,
@@ -93,6 +97,11 @@ fn options() -> Result<Options, Failure> {
                 let mut n = v.split(',').map(str::parse::<f32>);
                 let mut n = || n.next().ok_or("--at wants x,z,degrees");
                 o.at = Some((n()??, n()??, n()??.to_radians()));
+            }
+            "--igloo" => {
+                let v = value()?;
+                let (x, z) = v.split_once(',').ok_or("--igloo wants x,z")?;
+                o.igloo = Some((x.parse()?, z.parse()?));
             }
             "--weather" => {
                 let v = value()?;
@@ -302,6 +311,11 @@ fn scene(o: &Options) -> Result<(), Failure> {
         adapter.get_info().backend
     );
     let mut p = Play::new(o.detail, o.temp);
+    if let Some((x, z)) = o.igloo {
+        let mut g = Igloo::new(&mut p.snow, x, z, 0.0);
+        (g.placed, g.changes) = (g.blocks.len(), 1);
+        p.igloo = Some(g);
+    }
     for &(t, s) in &o.weather {
         p.weather(t, s);
     }
