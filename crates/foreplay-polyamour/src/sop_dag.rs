@@ -319,6 +319,12 @@ pub enum SopOp {
     RbdMaterialFracture {
         recipe: Box<crate::fracture_asset::FractureRecipe>,
     },
+    /// T23. Weighted blend of input 0 (base) toward inputs 1.. (targets) on validated point
+    /// correspondence (point numbers or an id attribute); see [`crate::sop_blend`].
+    BlendShapes(crate::sop_blend::BlendShapesParams),
+    /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
+    /// positions reproduce an input exactly (see [`crate::sop_blend`]).
+    SequenceBlend(crate::sop_blend::SequenceBlendParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1274,6 +1280,32 @@ fn eval_sop_op(
                 port: 0,
             })?;
             Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
+        }
+        SopOp::BlendShapes(params) => {
+            let base = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let targets: Vec<&GeoDetail> = inputs[1..].iter().map(|a| a.as_ref()).collect();
+            crate::sop_blend::blend_shapes(base, &targets, params).map_err(|msg| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("BlendShapes: {msg}"),
+                }
+            })
+        }
+        SopOp::SequenceBlend(params) => {
+            if inputs.is_empty() {
+                return Err(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                });
+            }
+            let seq: Vec<&GeoDetail> = inputs.iter().map(|a| a.as_ref()).collect();
+            crate::sop_blend::sequence_blend(&seq, params).map_err(|msg| SopError::Modeling {
+                node: node_id,
+                msg: format!("SequenceBlend: {msg}"),
+            })
         }
     }
 }

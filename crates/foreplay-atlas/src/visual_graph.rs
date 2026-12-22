@@ -1831,6 +1831,8 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::PolyFill(_) => "PolyFill",
         SopOp::Subdivide(_) => "Subdivide",
         SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+        SopOp::BlendShapes(_) => "BlendShapes",
+        SopOp::SequenceBlend(_) => "SequenceBlend",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",
