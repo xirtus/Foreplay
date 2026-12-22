@@ -136,10 +136,10 @@ fn kind(l: Lithology) -> Kind {
             jut: 0.000,
             ledge: 0.0,
             bed: 0.4,
-            pit: 0.0042,
+            pit: 0.0060,
         },
         Lithology::Sandstone => Kind {
-            skew: 0.24,
+            skew: 0.36,
             cuts: (1, 3),
             rough: 0.036,
             hackle: 0.30,
@@ -150,7 +150,7 @@ fn kind(l: Lithology) -> Kind {
             pit: 0.0042,
         },
         Lithology::Limestone => Kind {
-            skew: 0.26,
+            skew: 0.36,
             cuts: (2, 4),
             rough: 0.038,
             hackle: 0.2,
@@ -343,11 +343,17 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
         }
     }
     let cuts = k.cuts.0 + (r.f() * (k.cuts.1 - k.cuts.0 + 1) as f32) as u32;
-    for _ in 0..cuts {
+    for i in 0..cuts {
         let mut n = r.dir();
         // mostly across the upper corners and edges, where blocks lose them
         n.y = n.y.abs() * if r.f() < 0.75 { 1.0 } else { -1.0 };
-        let d = reach(n) * r.range(0.56, 0.98);
+        let mut d = reach(n) * r.range(0.56, 0.98);
+        if i == 0 {
+            // one corner is always well gone, or the rock is a box
+            let a = r.f() * std::f32::consts::TAU;
+            n = Vec3::new(libm::cosf(a), r.range(0.35, 1.0), libm::sinf(a)).normalize();
+            d = reach(n) * r.range(0.50, 0.68);
+        }
         faces.push(Face::new(n, d, amp, k.hackle, freq * 1.3, &mut r));
     }
     // whatever the planes say, the rock keeps to its size
@@ -476,6 +482,10 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
     wear(&mut g, &mut fresh, 0.06 + 0.35 * spec.wear, l * 0.045);
     strike(&mut g, &mut fresh, spec.chips - old, l * 0.75, amp, &mut r);
     wear(&mut g, &mut fresh, 0.03 + 0.10 * spec.wear, l * 0.018);
+
+    // Small bites out of the edges, too late to be worn round.
+    let bites = (spec.chips as f32 * 2.5 * (1.0 - river) * (1.2 - spec.wear)) as u32;
+    strike(&mut g, &mut fresh, bites, l * 0.32, amp, &mut r);
 
     crack(&mut g, &mut fresh, spec, &faces, mid, l, &mut r);
 
@@ -636,9 +646,12 @@ fn crack(
             }
             // runs in from the surface, and only along part of its length
             let run = smooth(-0.12, 0.35, noise(q * (2.1 / l) + off + Vec3::splat(31.0)));
-            let inn = (1.0 + old[i] / (depth * run.max(0.02))).clamp(0.0, 1.0);
-            let w = open * inn * run * (1.0 + 0.3 * noise(q * (9.0 / l) + off));
-            v.max(w - e)
+            // It ends by getting shallow, not thin: a slit thinner than a cell would break up
+            // into a row of holes.
+            let deep = depth * run - open * 0.4;
+            let w = open * (1.0 + 0.25 * noise(q * (9.0 / l) + off));
+            let narrow = (1.0 + 0.5 * old[i] / depth).clamp(0.4, 1.0);
+            v.max((w * narrow - e).min(old[i] + deep))
         });
         for (f, (a, b)) in fresh.iter_mut().zip(g.v.iter().zip(old)) {
             if a > b {

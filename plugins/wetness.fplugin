@@ -2,18 +2,21 @@
   "id": "wetness",
   "name": "Wetness",
   "category": "weather",
-  "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+  "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, moss, stone, pavement, leaves and bark. Runoff at laminar-film and Manning speed fills puddles by volume, a canopy that goes on dripping after the rain, and BeadSheet: single drops on rock that grow, merge, cling by contact angle, let go, slide and leave streaks. With the matching WGSL look.",
   "status": "experimental",
   "crate": "foreplay-wetness",
   "paths": [
     "crates/foreplay-wetness/src/lib.rs",
     "crates/foreplay-wetness/src/map.rs",
+    "crates/foreplay-wetness/src/beads.rs",
     "crates/foreplay-wetness/shaders/wet_look.wgsl"
   ],
   "entry": [
     "Wet",
     "Material",
     "WetMap",
+    "Canopy",
+    "BeadSheet",
     "retention",
     "WET_LOOK_WGSL"
   ],
@@ -31,5 +34,5 @@
   "license": "MPL-2.0",
   "docs": [],
   "repo": "",
-  "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
+  "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
 }
