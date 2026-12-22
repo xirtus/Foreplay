@@ -136,7 +136,10 @@ impl IrisMaps {
                 let th = i as f32 * dth;
                 let a = th / tau;
                 let c = coll(th);
-                let inner_t = smoothstep(c + 0.05, c - 0.03, rho);
+                // The pupillary-zone colour bleeds unevenly into the ciliary
+                // zone: flames along the fibres, no drawn edge.
+                let bleed = 0.07 * fbm(a * 40.0, rho * 2.0, 6.0, 40, 3, seed ^ 0xb1ed);
+                let inner_t = smoothstep(c + 0.13 + bleed, c - 0.05, rho).powf(1.3);
                 let mut p = r.outer.lerp(r.inner, inner_t);
                 // Blotches and radial streaks of pigment.
                 let blot = fbm(a * 9.0, rho * 3.0, 0.5, 9, 4, seed ^ 0xb107);

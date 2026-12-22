@@ -479,16 +479,14 @@ pub struct EyeLidDistances {
 #[must_use]
 pub fn eye_lid_distances(eye: &EyeGlobe, p: Vec3) -> EyeLidDistances {
     let ax = Vec3::Y.cross(eye.gaze).normalize_or(Vec3::X);
-    let ends = [eye.upper_margin.first(), eye.upper_margin.last()];
-    let (mut inner, mut outer) = (f32::MAX, f32::MAX);
-    for e in ends.into_iter().flatten() {
-        let dist = (p - *e).length();
-        if (*e - eye.centre).dot(ax) * eye.side < 0.0 {
-            inner = inner.min(dist);
-        } else {
-            outer = outer.min(dist);
-        }
-    }
+    // The corners are the margin points furthest along the eye's width
+    // (the margins' end points need not be the tips once lids are reshaped).
+    let along = |e: &Vec3| (*e - eye.centre).dot(ax) * eye.side;
+    let margin = eye.upper_margin.iter().chain(&eye.lower_margin);
+    let inner_tip = margin.clone().min_by(|a, b| along(a).total_cmp(&along(b)));
+    let outer_tip = margin.max_by(|a, b| along(a).total_cmp(&along(b)));
+    let inner = inner_tip.map_or(f32::MAX, |e| (p - *e).length());
+    let outer = outer_tip.map_or(f32::MAX, |e| (p - *e).length());
     EyeLidDistances {
         upper: poly_dist(p, &eye.upper_margin),
         lower: poly_dist(p, &eye.lower_margin),
@@ -807,11 +805,24 @@ pub fn shade_eye_grown(
         sky: &'a F,
         to_world: &'a dyn Fn(Vec3) -> Vec3,
         lights: Vec<(Vec3, f32)>,
+        windows: Vec<(Vec3, Vec3)>,
         lid: f32,
     }
     impl<F: Fn(Vec3) -> Vec3> foreplay_eyes::Surroundings for Around<'_, F> {
         fn sky(&self, dir: Vec3) -> Vec3 {
-            (self.sky)((self.to_world)(dir))
+            // Each key light is a softbox: the wet eye mirrors a bright
+            // window with soft edges, not a pin-point.
+            let mut c = (self.sky)((self.to_world)(dir));
+            for (w, col) in &self.windows {
+                let wx = Vec3::Y.cross(*w).normalize_or(Vec3::X);
+                let wy = w.cross(wx);
+                if dir.dot(*w) > 0.0 {
+                    let (x, y) = (dir.dot(wx).abs(), dir.dot(wy).abs());
+                    let k = smoothstep01((0.16 - x) / 0.03) * smoothstep01((0.11 - y) / 0.03);
+                    c += *col * (14.0 * k);
+                }
+            }
+            c
         }
         fn visibility(&self, _p: Vec3, dir: Vec3) -> f32 {
             for (ld, vis) in &self.lights {
@@ -840,43 +851,57 @@ pub fn shade_eye_grown(
                 (to_local(l.dir), sn * 0.6 + sw * 0.4)
             })
             .collect(),
+        windows: lights.iter().filter(|l| l.colour.max_element() > 1.0).map(|l| (to_local(l.dir), l.colour)).collect(),
         lid,
     };
     let s = 1000.0;
     let pl = to_local(p - eye.centre) * s;
     let vl = to_local(v);
     let on_globe = to_local(d) * (eye.radius * s);
+    // Over the iris the mesh hugs the true globe, so trace the real view
+    // ray (a faceted mesh would bend the limbus into lobes); toward the lid
+    // margins, where the mesh bulges off the sphere, slide the ray smoothly
+    // onto the matching globe point so there is no seam.
+    let phi = to_local(d).z.clamp(-1.0, 1.0).acos();
+    let limbus_phi = (eye.iris_radius / eye.radius).clamp(0.0, 1.0).asin();
+    let slide = smoothstep01((phi - limbus_phi - 0.08) / 0.45);
+    let start = pl + (on_globe - pl) * slide;
     // Trace the real view ray through the true globe and cornea first (the
     // faceted mesh would otherwise bend the limbus into lobes); only where it
     // misses near the lid margins, aim at the matching point on the globe.
     let Some(hit) = grown
-        .trace(pl + vl * 40.0, -vl, &around, &local_lights)
+        .trace(start + vl * 40.0, -vl, &around, &local_lights)
         .or_else(|| grown.trace(on_globe + vl * 40.0, -vl, &around, &local_lights))
     else {
         return shade_eye_with(eye, p, v, lids, lights, sky, iris, seed);
     };
     let mut c = hit.radiance;
     // Inner corner caruncle (pink, wet) as in the classic shader.
-    let caruncle = 1.0 - (inner / 0.003).clamp(0.0, 1.0);
-    let k = caruncle * caruncle * (3.0 - 2.0 * caruncle);
+    // From the corner tip, the plica and caruncle: pink, moist tissue that
+    // fills the inner corner, with a soft wet sheen.
+    let k = smoothstep01(1.0 - inner / 0.0065).powf(0.6);
     if k > 0.0 {
         let mut lit = Vec3::ZERO;
+        let mut wet = Vec3::ZERO;
+        let nc = (d + v * 0.6).normalize();
         for l in lights {
-            lit += l.colour * ((d.dot(l.dir) + 0.25) / 1.25).max(0.0);
+            lit += l.colour * ((d.dot(l.dir) + 0.4) / 1.4).max(0.0);
+            wet += l.colour * ggx(nc, v, l.dir, 0.18, 0.025) * 0.5;
         }
-        c = c.lerp(Vec3::new(0.55, 0.26, 0.24) * (lit + sky(d) * 0.8) * lid, k);
+        let tissue = Vec3::new(0.62, 0.22, 0.21) * (lit * 0.55 + sky(d) * 0.6) + wet;
+        c = c.lerp(tissue, k);
     }
     // Tear meniscus along the lower lid: a thin continuous wet bead. Its
     // concave surface reflects a broad band of the sky and a soft glint,
     // never isolated white patches.
-    if dl < 0.0005 {
-        let w = smoothstep01(1.0 - dl / 0.0005);
+    if dl < 0.001 {
+        let w = smoothstep01(1.0 - dl / 0.001);
         let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
-        let mut m = sky(nm) * 0.06 * w;
+        let mut m = sky(nm) * 0.3 * w;
         for l in lights {
-            m += l.colour * ggx(nm, v, l.dir, 0.22, 0.025) * w * 0.12;
+            m += l.colour * ggx(nm, v, l.dir, 0.2, 0.06) * w * 0.25;
         }
-        c += m.min(Vec3::splat(0.8));
+        c += m.min(Vec3::splat(1.0));
     }
     c
 }

@@ -184,7 +184,9 @@ impl Eye {
                 // The iridocorneal angle: deep, unlit tissue.
                 return Vec3::new(0.012, 0.009, 0.008) * env.irradiance(q, Vec3::Z) * 2.0;
             }
-            let (zs, _) = if r < a.pupil_radius {
+            // The pupil margin is never a perfect circle.
+            let pr = a.pupil_radius * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+            let (zs, _) = if r < pr {
                 // The pupil is an opening in a thin sheet, not a well.
                 (self.iris_z(a.pupil_radius, th).0 - 0.03, 0.0)
             } else {
@@ -197,7 +199,8 @@ impl Eye {
                 let h = prev.lerp(q, t);
                 let r = h.x.hypot(h.y);
                 let th = h.y.atan2(h.x);
-                if r < a.pupil_radius {
+                let pr = a.pupil_radius * (1.0 + 0.02 * (5.0 * th + 1.3).sin() + 0.012 * (11.0 * th + 0.4).sin());
+                if r < pr {
                     // The pupil: light into the eye rarely comes back out.
                     return Vec3::new(0.006, 0.0035, 0.003) * env.irradiance(h, Vec3::Z);
                 }
