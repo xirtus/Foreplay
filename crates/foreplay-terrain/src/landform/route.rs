@@ -442,12 +442,12 @@ fn follow_land(land: &CarveOutput, from: Vec2, to: Vec2, max_grade: f32, trail: 
             let own = 1.5 * smoothstep(0.2, 1.1, steep(p, 4.0))
                 + 0.8 * land.channel.sample_bilinear_uv(uv.x, uv.y);
             let mut best = (f32::INFINITY, 0);
-            for j in 0..LANES {
+            for (j, reached) in cost[i - 1].iter().enumerate() {
                 let q = at(i - 1, j);
                 let run = p.distance(q).max(1e-3);
                 let grade = (level - height.sample_bilinear(q)).abs() / run / max_grade;
                 let swing = (lane(k) - lane(j)) / (step * 0.4);
-                let total = cost[i - 1][j]
+                let total = reached
                     + (grade - 0.6).max(0.0).powi(2)
                     + 0.6 * swing * swing
                     + 0.3 * (run / (step * 0.4) - 1.0).max(0.0);
