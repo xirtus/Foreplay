@@ -116,11 +116,32 @@ fn rock_crust(p: vec3f, size: f32, share: f32, seed: f32) -> vec3f {
     return best;
 }
 
+// Marks of water on the steep sides of a rock. Worked out in the rock's own space, so nothing
+// stretches or repeats.
+//
+// x: 1 where water runs down and leaves its dark film. y: 1 along the rim of a run, where it
+// dries and leaves a pale line.
+fn rock_runs(p: vec3f, n: vec3f, up: vec3f, old: f32) -> vec2f {
+    let steep = rock_ss(0.80, 0.35, abs(dot(n, up))) * old;
+    if (steep <= 0.0) { return vec2f(0.0); }
+    // some stretches of the edge above shed water, most do not
+    let y = dot(p, up);
+    let gate = rock_ss(-0.12, 0.30, rock_n((p - up * y * 0.75) * 7.0 + 91.0)) * steep;
+    if (gate <= 0.0) { return vec2f(0.0); }
+    // narrow across, long down, wandering a little, each with its own length
+    let side = p - up * y + vec3f(rock_n(p * 11.0 + 3.0), 0.0, rock_n(p * 11.0 + 9.0)) * 0.009;
+    let q = side * 42.0 + up * y * 1.9;
+    let v = rock_n(q) + 0.45 * rock_n(q * 2.7 + 11.0) + 0.10 * rock_n(p * 160.0);
+    return vec2f(rock_ss(0.10, 0.34, v), rock_ss(-0.02, 0.05, v) * rock_ss(0.14, 0.07, v)) * gate;
+}
+
 fn rock_look(a: RockAt) -> RockSkin {
     let s = vec3f(rock_f(rock_h(vec3i(i32(a.seed), 1, 7))), rock_f(rock_h(vec3i(i32(a.seed), 2, 7))),
                   rock_f(rock_h(vec3i(i32(a.seed), 3, 7))));
     let p = a.p + s * 23.0;
-    let old = 1.0 - a.fresh;
+    // A scar has a border: the mesh only knows it to a few millimetres, so roughen and sharpen it.
+    let ragged = a.fresh + 0.16 * rock_n(p * 60.0) + 0.10 * rock_n(p * 190.0) * rock_keep(0.005, a.px);
+    let old = 1.0 - 0.62 * rock_ss(0.30, 0.48, ragged) * a.fresh;
     var c: vec3f;          // the rock inside
     var skin: vec3f;       // the weathered rind
     var bump_mm = 0.35;    // height of the grain
@@ -143,14 +164,14 @@ fn rock_look(a: RockAt) -> RockSkin {
         let mean = feld * share.x + quartz * share.y + mica * share.z;
         c = mean;
         if (k > 0.0) {
-            let g = rock_grains(p / 0.0036);
+            let g = rock_grains(p / 0.0030 + 0.45 * vec3f(blot, broad, -blot) + 0.30 * rock_n(p / 0.0019));
             var one = feld * (0.85 + 0.3 * g.z);
             if (g.y > share.x) { one = quartz * (0.8 + 0.4 * g.z); }
             if (g.y > share.x + share.y) { one = mica * (0.6 + 1.2 * g.z); }
-            c = mix(mean, one, k * 0.85);
+            c = mix(mean, one, k * mix(0.38, 0.55, a.fresh));
         }
-        skin = mix(c * 0.62, mean * vec3f(0.46, 0.42, 0.36), 0.72);
-        bump_mm = 0.45;
+        skin = mix(c * 0.38, mean * vec3f(0.315, 0.255, 0.20), 0.70);
+        bump_mm = 0.80;
         bump_w = 0.0055;
     } else if (a.kind == 1u) {
         // sandstone: iron in the beds
@@ -195,6 +216,9 @@ fn rock_look(a: RockAt) -> RockSkin {
     let side = a.p - a.up * dot(a.p, a.up);
     let run = rock_fbm(vec3f(side.x, side.z, side.y) * 21.0 + a.up * dot(a.p, a.up) * 1.6 + s * 9.0, 3);
     c *= 1.0 - 0.38 * rock_ss(0.05, 0.55, run) * old * rock_ss(0.75, 0.25, abs(level));
+    let runs = rock_runs(p, a.n, a.up, old);
+    c *= mix(vec3f(1.0), vec3f(0.46, 0.43, 0.41), runs.x);
+    c = mix(c, vec3f(0.30, 0.29, 0.26), 0.20 * runs.y);
     let hollow = rock_ss(0.88, 0.45, a.open);
     c *= mix(vec3f(1.0), vec3f(0.50, 0.45, 0.38), hollow * 0.85);
 
@@ -209,7 +233,46 @@ fn rock_look(a: RockAt) -> RockSkin {
     // and the face is uneven at a finger's width, more than the mesh can hold
     if (k3 > 0.0) {
         let q = p / 0.022;
-        slope += (rock_nd(q).xyz + 0.9 * rock_nd(q * 2.3 + 5.0).xyz) * 0.085 * old * k3;
+        let a1 = rock_nd(q);
+        let a2 = rock_nd(rock_turn(q));
+        let a3 = rock_nd(rock_turn(rock_turn(q)));
+        slope += (a1.xyz + 1.1 * a2.xyz + 1.0 * a3.xyz * rock_keep(0.0055, a.px)) * 0.075 * old * k3;
+        c *= 1.0 + 0.16 * a2.w + 0.14 * a3.w;
+    }
+    // little broken facets, each tipped its own way
+    let kf = rock_keep(0.006, a.px);
+    if (kf > 0.0) {
+        let q = p / 0.0065;
+        let g = rock_grains(q + 0.35 * vec3f(rock_n(q * 1.7), rock_n(q * 1.7 + 30.0), rock_n(q * 1.7 + 60.0)));
+        let rugged = 0.35 + 0.65 * rock_ss(-0.3, 0.4, rock_n(p * 11.0 + 3.0));
+        slope += (g.yzw - 0.5) * 0.42 * rugged * kf;
+        c *= 1.0 + 0.24 * (g.y - 0.5) * rugged * kf;
+    }
+    // Weathered skin crumbles: knobs and hollows from a finger's width down to a grain. The
+    // hollows keep dust and shade, the knobs are rubbed pale.
+    let kc = rock_keep(0.012, a.px);
+    if (kc > 0.0) {
+        let q = p / 0.012;
+        let h1 = rock_nd(q);
+        let h2 = rock_nd(rock_turn(q));
+        let h3 = rock_nd(rock_turn(rock_turn(q)));
+        let k3b = rock_keep(0.003, a.px);
+        let k4b = rock_keep(0.0015, a.px);
+        let h4 = rock_nd(rock_turn(rock_turn(rock_turn(q))));
+        let much = old * (0.45 + 0.75 * rock_ss(-0.4, 0.4, rock_n(p * 9.0 + 71.0)));
+        slope += (h1.xyz + 1.15 * h2.xyz + 1.25 * h3.xyz * k3b + 1.2 * h4.xyz * k4b) * 0.18 * much * kc;
+        let h = h1.w + 0.6 * h2.w + 0.5 * h3.w * k3b + 0.4 * h4.w * k4b;
+        c *= 1.0 + much * kc * (0.42 * rock_ss(0.0, 0.7, h) - 0.52 * rock_ss(0.0, -0.6, h));
+    }
+    // sockets where a grain or a pebble fell out
+    let k4 = rock_keep(0.0045, a.px);
+    if (k4 > 0.0) {
+        let q = p / 0.0085;
+        let h = rock_nd(q);
+        let where_ = rock_ss(-0.2, 0.4, rock_n(p * 14.0 + 21.0));
+        let socket = rock_ss(0.34, 0.52, h.w) * where_ * k4;
+        c *= 1.0 - 0.55 * socket;
+        slope -= h.xyz * 0.45 * rock_ss(0.26, 0.38, h.w) * rock_ss(0.62, 0.44, h.w) * where_ * k4;
     }
 
     // Lichen likes old open faces with light.

@@ -88,6 +88,40 @@ the older way, to compare.
 
     cargo run --release -p foreplay-soil --features app --bin forestlive
 
+The title bar and `target/forest-times.txt` say how many milliseconds the graphics card spent on
+each step of a frame. The same without a window: `--features render --bin forestlive -- --frames 120
+--size 1920x1080`.
+
+`forestshow` films the floor frame by frame (moss, a spade digging, the cut wall, bare hands pulling
+mulch apart), however long a frame takes, and goes on where it stopped:
+
+    cargo run --release -p foreplay-soil --features show --bin forestshow -- --dir OUT
+
+The dig, the heap and which leaves come away are the crate's; how the spade, the hands and the
+falling pieces move is scripted in the film.
+
 opens a window: click to look, W A S D to walk, Q and E lower and higher, hold the left button to
 lift a handful of mulch, Space moves the sun. `--frames N --shots DIR` runs without a window and
 prints times. Speed on a real graphics card is not measured yet.
+
+## Throwing soil
+
+With the `iguazu` feature, `throw::Throw` turns a dug `Spoil` into particles on the graphics card.
+Each crumb is one horizon's soil and knows its kilograms. Where it comes to rest its mass goes back
+into the field with `spill`, so the heap grows out of the crumbs that made it.
+
+```rust
+let mut throw = Throw::new(&dev, &queue, &soil, 1 << 16)?;
+let spoil = soil.dig(x, z, 0.12, 0.08);
+throw.particles.set_height_field(&dev, &queue, &ground(&soil))?;
+throw.fling(&queue, &mut soil, &spoil, Toss { from, velocity, spread: 0.08, crumbs: 5000 });
+// every frame
+throw.step(&queue, &mut encoder, dt);
+throw.collect(&dev, &mut encoder);
+// after submitting
+throw.settle(&dev, &queue, &mut soil)?;
+```
+
+`soil.mass()` + `throw.in_flight()` + `throw.outside()` always adds up. Nothing waits
+for the graphics card: what lands in one frame is ground a frame or two later.
+`soilthrow` draws it: `cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR`.

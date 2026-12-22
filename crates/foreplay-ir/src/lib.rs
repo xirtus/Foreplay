@@ -6,6 +6,7 @@
 
 pub mod catalog;
 pub mod continuum_recipe;
+pub mod iguazu;
 pub mod curves_noise;
 pub mod flora_patch;
 pub mod flora_recipe;
@@ -41,6 +42,7 @@ pub use continuum_recipe::{
     ContinuumForces, ContinuumLengthUnit, ContinuumRecipe, ContinuumRecipeError,
     ContinuumRibbonRecipe, ContinuumTimeUnit, ContinuumUnits,
 };
+pub use iguazu::{IGUAZU_EFFECT_NODE_CLASS, is_iguazu_effect_class};
 pub use curves_noise::{
     CellularDistanceFunction, CellularReturnType, Curve, Curve2D, Curve2DSample, Curve3D,
     Curve3DSample, CurvePoint, CurvePoint2D, CurvePoint3D, DomainWarpFractalType, DomainWarpType,

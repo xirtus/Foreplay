@@ -52,6 +52,56 @@ struct TakeMorph {
     deltas: Vec<(usize, Vec3)>,
 }
 
+/// How far the lids rest toward a blink (0 open, 1 shut). A relaxed upper lid
+/// covers the top 1 to 2 mm of the iris. `FOREPLAY_PERSONA_LID_REST` overrides.
+fn lid_rest() -> f32 {
+    std::env::var("FOREPLAY_PERSONA_LID_REST")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map_or(LID_REST, |value| value.clamp(0.0, 1.0))
+}
+
+const LID_REST: f32 = 0.16;
+/// Wet pink flesh of the lid margin and the inner corner.
+const LID_FLESH: [f32; 3] = [0.46, 0.15, 0.13];
+/// The tear line and corner cartilage lie in the skin's own surface; this far
+/// behind it they only show where the skin is open.
+const STRIP_DEPTH_M: f32 = 0.0008;
+/// Skin this close to the tear line is margin; it is skin again at the outer
+/// distance.
+const MARGIN_INNER_M: f32 = 0.0004;
+const MARGIN_OUTER_M: f32 = 0.0018;
+
+/// Pink the head skin along the tear line and in the inner eye corner. The
+/// head texture is plain skin colour there, so the corner read as a hole
+/// patched with cheek.
+fn wet_lid_margins(parts: &mut [Part]) {
+    let edge: Vec<Vec3> = parts
+        .iter()
+        .filter(|part| part.eye_edge)
+        .flat_map(|part| part.draw.item.vertices.iter())
+        .map(|vertex| Vec3::from_array(vertex.position))
+        .collect();
+    let Some(&first) = edge.first() else { return };
+    let (min, max) = edge.iter().fold((first, first), |(min, max), &p| (min.min(p), max.max(p)));
+    let reach = Vec3::splat(MARGIN_OUTER_M);
+    for part in parts.iter_mut().filter(|part| part.authored_scalp) {
+        for vertex in &mut part.draw.item.vertices {
+            let point = Vec3::from_array(vertex.position);
+            if point.cmplt(min - reach).any() || point.cmpgt(max + reach).any() {
+                continue;
+            }
+            let near = edge.iter().map(|p| p.distance(point)).fold(f32::INFINITY, f32::min);
+            let t = ((MARGIN_OUTER_M - near) / (MARGIN_OUTER_M - MARGIN_INNER_M)).clamp(0.0, 1.0);
+            let amount = t * t * (3.0 - 2.0 * t);
+            for (channel, flesh) in vertex.color.iter_mut().zip(LID_FLESH) {
+                *channel *= 1.0 + (flesh / LID_FLESH[0] - 1.0) * amount * 0.5;
+            }
+        }
+    }
+}
+
 fn garment_driver(
     part: &Part,
     skins: &[GlbSkin],
@@ -634,6 +684,13 @@ pub(super) fn stage_with_quality(
                     *weight
                 });
                 deformed |= weight != default;
+                // A character made with wide-open lids looks startled; the
+                // blink shape starts a little way down.
+                let lid_rest = if key == "face/blink_both" && default == 0.0 {
+                    lid_rest()
+                } else {
+                    0.0
+                };
                 let mut take_morph = take.filter(|frame| frame.contains_key(&key)).map(|_| {
                     take_morphs.insert(key.clone());
                     TakeMorph {
@@ -648,6 +705,8 @@ pub(super) fn stage_with_quality(
                     positions.iter_mut().zip(&mut rest).zip(deltas).enumerate()
                 {
                     let delta = Vec3::from_array(delta);
+                    *point += delta * lid_rest;
+                    let delta = delta * (1.0 - lid_rest);
                     *point += delta * weight;
                     *rest += delta * default;
                     if delta != Vec3::ZERO
@@ -669,6 +728,18 @@ pub(super) fn stage_with_quality(
                     .and_then(|extras| serde_json::from_str::<serde_json::Value>(extras.get()).ok())
                     .and_then(|extras| extras["sourceMeshName"].as_str().and_then(super::eyes::eyeball_side))
                     .is_some();
+            let strip = super::eyes::procedural_eyes_enabled()
+                && source_primitive
+                    .extras()
+                    .as_ref()
+                    .is_some_and(|extras| {
+                        extras.get().contains("\"eyeEdge") || extras.get().contains("\"cartilage")
+                    });
+            if strip {
+                for point in positions.iter_mut().chain(&mut rest) {
+                    point.z -= STRIP_DEPTH_M;
+                }
+            }
             if procedural_eyeball {
                 // Normals stay the authored ones (the cornea's), so the
                 // light and its highlight still read as on the clear dome.
@@ -806,15 +877,24 @@ pub(super) fn stage_with_quality(
             if let Some(left) = eyeball {
                 maps = Some(super::eyes::eyeball_maps(left));
             }
+            // The tear line is a see-through film in the source. Drawn solid
+            // it cut in and out of the skin as broken lavender slivers, so it
+            // takes the wet pink of the lid margin it lies on.
+            let tear_flesh = eye_edge && super::eyes::procedural_eyes_enabled();
+            if tear_flesh {
+                maps = None;
+            }
             // Head parts exported with no material fall back to glTF's
             // default (white, metallic 1.0), which mirrors the sky: the eye
             // corner cartilage then shows as broken white-blue slivers and
             // the teeth as chrome. Give them their real surfaces.
-            let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none())
+            let [r, g, b] = LID_FLESH;
+            let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none() || tear_flesh)
                 .then(|| match source_mesh_name.as_deref() {
                     Some(name) if name.starts_with("cartilage") => {
-                        Some(([0.55, 0.30, 0.28, 1.0], 0.35))
+                        Some(([r, g, b, 1.0], 0.35))
                     }
+                    Some(_) if tear_flesh => Some(([r, g, b, 1.0], 0.35)),
                     Some(name) if name.starts_with("teeth") => {
                         Some(([0.80, 0.75, 0.66, 1.0], 0.30))
                     }
@@ -936,6 +1016,9 @@ pub(super) fn stage_with_quality(
     } else {
         None
     };
+    if super::eyes::procedural_eyes_enabled() {
+        wet_lid_margins(&mut parts);
+    }
     let draw_sources = parts.iter().map(|part| part.source).collect();
     let cloth_draws = parts
         .iter()

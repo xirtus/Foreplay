@@ -27,6 +27,7 @@ pub mod field;
 pub mod horizon;
 #[cfg(feature = "render")]
 pub mod live;
+pub mod map;
 pub mod mulch;
 #[cfg(feature = "render")]
 pub mod pieces;
@@ -34,6 +35,8 @@ pub mod pieces;
 pub mod render;
 pub mod scatter;
 pub mod shapes;
+#[cfg(feature = "iguazu")]
+pub mod throw;
 
 pub use field::{BULK, Soil, Spoil, Stone};
 pub use horizon::{ALL, Horizon, LAYERS, Stuff};

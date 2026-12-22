@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Tessera scatter: draw hundreds of thousands of instances of many small prototype meshes
 //! (moss tufts, leaves, twigs, roots, stones, clods) with GPU frustum culling and a per-instance
-//! LOD pick by projected size, Niagara/Nanite style: one compute pass writes compacted visible
+//! LOD pick by projected size: one compute pass writes compacted visible
 //! lists and indirect draw arguments, then one indexed indirect draw per (prototype, LOD).
 //!
 //! * Each prototype brings its own LOD list (LOD 0 = full). LOD `l` is used while the instance's
@@ -14,21 +14,31 @@
 //! * Shading of the surface is the caller's: a WGSL function
 //!   `fn scatter_material(s: ScatterSurface) -> vec4f` (rgb albedo in linear space, alpha =
 //!   ambient occlusion) appended to the shader. [`DEFAULT_MATERIAL_WGSL`] is a plain fallback.
-//! * [`ScatterRenderer::with_options`] adds depth-only views (shadow maps, each with its own
-//!   frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
 //! * [`select_cpu`] is the exact CPU reference of the GPU selection, for tests and tools.
 //!
-//! Layouts are `repr(C)` and match the soil crate's renderer-neutral buffers: [`ScatterInstance`]
-//! is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
+//! * [`ScatterRenderer::with_sun_shadows`] adds soft sun shadows: the same instances, culled a
+//!   second time for the sun's view and drawn at the detail the camera sees. Other renderers can
+//!   draw into the same map.
+//! * [`ScatterRenderer::with_options`] adds depth-only views (your own shadow maps, each with
+//!   its own frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
+//! * [`ScatterRenderer::set_ground`] ties the scatter to a [`GroundMap`]: dig, step or pile up
+//!   soil there and the floor, plants and litter answer on the GPU, with only the changed tiles
+//!   sent.
+//!
+//! Layouts are `repr(C)` and renderer-neutral: [`ScatterInstance`] is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
 
 use std::fmt;
 
 use bytemuck::{Pod, Zeroable};
 
-pub mod camera;
-pub mod demo_scene;
 mod gpu;
-pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats};
+mod ground;
+pub mod camera;
+#[cfg(any(test, feature = "demo"))]
+pub mod demo_scene;
+pub use foreplay_ground::{Cell as GroundCell, GroundMap};
+pub use ground::{respond, GroundResponse};
+pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 
 /// One placed copy of a prototype. 64 bytes.
 #[repr(C)]
@@ -99,6 +109,18 @@ pub struct ScatterLight {
     pub ground_color: [f32; 3],
 }
 
+/// The part of the world that gets sun shadows: a ball around `center`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunShadow {
+    pub center: [f32; 3],
+    /// Half the width of the square the map covers, in metres.
+    pub radius: f32,
+    /// How far towards the sun casters are looked for (tree tops), in metres.
+    pub reach: f32,
+    /// Penumbra half-width in metres.
+    pub softness: f32,
+}
+
 impl Default for ScatterLight {
     fn default() -> Self {
         Self {
@@ -156,11 +178,7 @@ pub fn prototype_bounds(p: &ScatterPrototype) -> ([f32; 3], f32) {
     if lo[0] > hi[0] {
         return ([0.0; 3], 0.0);
     }
-    let c = [
-        (lo[0] + hi[0]) * 0.5,
-        (lo[1] + hi[1]) * 0.5,
-        (lo[2] + hi[2]) * 0.5,
-    ];
+    let c = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
     let mut r2 = 0.0f32;
     for v in p.lods.iter().flat_map(|l| l.vertices.iter()) {
         let d = [v.pos[0] - c[0], v.pos[1] - c[1], v.pos[2] - c[2]];
@@ -192,7 +210,7 @@ pub fn validate_prototypes(protos: &[ScatterPrototype]) -> Result<(), ScatterErr
                     l.vertices.len()
                 )));
             }
-            if !(l.min_px < prev) || !(l.min_px >= 0.0) {
+            if l.min_px.is_nan() || l.min_px >= prev || l.min_px < 0.0 {
                 return Err(ScatterError(format!(
                     "prototype {pi} LOD {li}: min_px {} must be >= 0 and below the previous LOD's",
                     l.min_px
@@ -208,29 +226,13 @@ pub fn validate_prototypes(protos: &[ScatterPrototype]) -> Result<(), ScatterErr
 /// view-projection with clip depth 0..1, normalised.
 #[must_use]
 pub fn frustum_planes(view_proj: &[[f32; 4]; 4]) -> [[f32; 4]; 6] {
-    let row = |i: usize| {
-        [
-            view_proj[0][i],
-            view_proj[1][i],
-            view_proj[2][i],
-            view_proj[3][i],
-        ]
-    };
+    let row = |i: usize| [view_proj[0][i], view_proj[1][i], view_proj[2][i], view_proj[3][i]];
     let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
     let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
     let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
-    let mut p = [
-        add(r3, r0),
-        sub(r3, r0),
-        add(r3, r1),
-        sub(r3, r1),
-        r2,
-        sub(r3, r2),
-    ];
+    let mut p = [add(r3, r0), sub(r3, r0), add(r3, r1), sub(r3, r1), r2, sub(r3, r2)];
     for pl in &mut p {
-        let n = (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2])
-            .sqrt()
-            .max(1e-20);
+        let n = (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]).sqrt().max(1e-20);
         for x in pl.iter_mut() {
             *x /= n;
         }
@@ -246,6 +248,25 @@ pub fn select_cpu(
     instances: &[ScatterInstance],
     camera: &ScatterCamera,
 ) -> Vec<Option<u8>> {
+    pick(protos, instances, camera, &vec![0.0; protos.len()])
+}
+
+/// [`select_cpu`] for a scatter that answers a [`GroundMap`], with one response per prototype.
+#[must_use]
+pub fn select_cpu_on_ground(
+    protos: &[ScatterPrototype],
+    instances: &[ScatterInstance],
+    camera: &ScatterCamera,
+    map: &GroundMap,
+    responses: &[GroundResponse],
+) -> Vec<Option<u8>> {
+    let slack: Vec<f32> = responses.iter().map(|&how| ground::slack(how, map)).collect();
+    let stand: Vec<_> = instances.iter().map(|i| respond(i, *responses.get(i.proto as usize)?, map)).collect();
+    let placed: Vec<ScatterInstance> = stand.iter().zip(instances).map(|(s, i)| s.unwrap_or(*i)).collect();
+    pick(protos, &placed, camera, &slack).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
+}
+
+fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: &[f32]) -> Vec<Option<u8>> {
     let bounds: Vec<([f32; 3], f32)> = protos.iter().map(prototype_bounds).collect();
     let planes = frustum_planes(&camera.view_proj);
     instances
@@ -262,15 +283,11 @@ pub fn select_cpu(
             let col = |j: usize| m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j];
             let r = r0 * col(0).max(col(1)).max(col(2)).sqrt();
             for pl in &planes {
-                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -r {
+                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -(r + slack[inst.proto as usize]) {
                     return None;
                 }
             }
-            let d = [
-                c[0] - camera.position[0],
-                c[1] - camera.position[1],
-                c[2] - camera.position[2],
-            ];
+            let d = [c[0] - camera.position[0], c[1] - camera.position[1], c[2] - camera.position[2]];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
             let px = 2.0 * r * camera.proj_scale / dist;
             p.lods.iter().position(|l| px >= l.min_px).map(|l| l as u8)

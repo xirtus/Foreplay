@@ -223,7 +223,9 @@ impl Eye {
     ) -> Vec3 {
         let a = &self.anatomy;
         let s = self.iris.sample(a.iris_rho(r), th);
-        let n = self.iris_normal(r, th);
+        // Lighting uses a softened relief normal: the full fibre normals
+        // alias into glitter once the iris is only tens of pixels wide.
+        let n = Vec3::Z.lerp(self.iris_normal(r, th), 0.35).normalize();
         let mut e = Vec3::ZERO;
         let cz = Vec3::new(0.0, 0.0, a.cornea_centre_z());
         for l in lights {
@@ -251,7 +253,7 @@ impl Eye {
         let v = -d;
         let mut spec = 0.0;
         for l in lights {
-            spec += ggx(n, v, l.dir, 0.45, l.size) * 0.03;
+            spec += ggx(n, v, l.dir, 0.6, l.size) * 0.008;
         }
         diffuse + Vec3::splat(spec) * s.cavity
     }

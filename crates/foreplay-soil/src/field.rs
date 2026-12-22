@@ -520,7 +520,6 @@ impl Soil {
     /// by how far each is below the limit (as the snow's melt shares its water), never past level.
     /// Sweeps alternate direction so the heap stays round. Returns whether anything moved.
     fn slump(&mut self, x: f32, z: f32, reach: f32) -> bool {
-        let n = self.n as i64;
         let cells = self.disc(x, z, reach);
         let mut moved = false;
         let flip = self.rng.u() & 1 == 1;
@@ -530,69 +529,85 @@ impl Soil {
             cells.iter().map(|c| c.0).collect()
         };
         for k in order {
-            let tv = self.turned_depth(k);
-            if tv <= 1e-5 {
-                continue;
-            }
-            let (i, j) = ((k % self.n) as i64, (k / self.n) as i64);
-            let lim = self.repose(k)
-                * self.cell
-                * (0.85 + 0.3 * foreplay_lattice::util::h2(i as i32, j as i32));
-            let mut drops = [(0usize, 0.0f32); 8];
-            let mut sum = 0.0;
-            let mut cnt = 0;
-            for (di, dj) in [
-                (1, 0),
-                (-1, 0),
-                (0, 1),
-                (0, -1),
-                (1, 1),
-                (1, -1),
-                (-1, 1),
-                (-1, -1),
-            ] {
-                let (a, b) = (i + di, j + dj);
-                if a < 0 || b < 0 || a >= n || b >= n {
-                    continue;
-                }
-                let m = (b * n + a) as usize;
-                let run = if di != 0 && dj != 0 {
-                    std::f32::consts::SQRT_2
-                } else {
-                    1.0
-                };
-                let over = (self.top[k] - self.top[m] - lim * run) / run;
-                if over > 0.0 {
-                    drops[cnt] = (m, over);
-                    sum += over;
-                    cnt += 1;
-                }
-            }
-            if cnt == 0 {
-                continue;
-            }
-            // move half the excess, at most what the heap holds here; stop once it is a hair
-            let mv = (0.5 * sum / (cnt as f32 + 1.0)).min(tv);
-            if mv < 2e-5 {
-                continue;
-            }
-            let frac = mv / tv;
-            let mut part = Spoil::default();
-            for q in 0..LAYERS {
-                part.kg[q] = self.turned[k].kg[q] * frac;
-                self.turned[k].kg[q] -= part.kg[q];
-            }
-            for &(m, over) in drops.iter().take(cnt) {
-                let f = over / sum;
-                for q in 0..LAYERS {
-                    self.turned[m].kg[q] += part.kg[q] * f;
-                }
-                self.refresh(m);
-            }
-            self.refresh(k);
-            moved = true;
+            moved |= self.ease(k);
         }
         moved
+    }
+
+    /// Lets column `k` shed turned soil if it stands too steep. Returns whether any moved.
+    pub(crate) fn ease(&mut self, k: usize) -> bool {
+        let n = self.n as i64;
+        let tv = self.turned_depth(k);
+        if tv <= 1e-5 {
+            return false;
+        }
+        let (i, j) = ((k % self.n) as i64, (k / self.n) as i64);
+        let lim = self.repose(k)
+            * self.cell
+            * (0.85 + 0.3 * foreplay_lattice::util::h2(i as i32, j as i32));
+        let mut drops = [(0usize, 0.0f32); 8];
+        let mut sum = 0.0;
+        let mut cnt = 0;
+        for (di, dj) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let (a, b) = (i + di, j + dj);
+            if a < 0 || b < 0 || a >= n || b >= n {
+                continue;
+            }
+            let m = (b * n + a) as usize;
+            let run = if di != 0 && dj != 0 {
+                std::f32::consts::SQRT_2
+            } else {
+                1.0
+            };
+            let over = (self.top[k] - self.top[m] - lim * run) / run;
+            if over > 0.0 {
+                drops[cnt] = (m, over);
+                sum += over;
+                cnt += 1;
+            }
+        }
+        if cnt == 0 {
+            return false;
+        }
+        // move half the excess, at most what the heap holds here; stop once it is a hair
+        let mv = (0.5 * sum / (cnt as f32 + 1.0)).min(tv);
+        if mv < 2e-5 {
+            return false;
+        }
+        let frac = mv / tv;
+        let mut part = Spoil::default();
+        for q in 0..LAYERS {
+            part.kg[q] = self.turned[k].kg[q] * frac;
+            self.turned[k].kg[q] -= part.kg[q];
+        }
+        for &(m, over) in drops.iter().take(cnt) {
+            let f = over / sum;
+            for q in 0..LAYERS {
+                self.turned[m].kg[q] += part.kg[q] * f;
+            }
+            self.refresh(m);
+        }
+        self.refresh(k);
+        true
+    }
+
+    /// Drops `spoil` (kg by horizon) on column `k` as it is; [`Soil::ease`] levels it out.
+    #[cfg(feature = "iguazu")]
+    pub(crate) fn drop_on(&mut self, k: usize, spoil: &Spoil) {
+        let a = self.cell * self.cell;
+        for q in 0..LAYERS {
+            self.turned[k].kg[q] += spoil.kg[q] / a;
+        }
+        self.refresh(k);
     }
 
     /// A foot (or a hand, a knee, a tyre) pressing an ellipse at (x, z) with half axes `ax`

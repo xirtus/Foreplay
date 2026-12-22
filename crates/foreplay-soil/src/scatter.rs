@@ -271,6 +271,17 @@ impl Builder<'_> {
         let j = ((z - self.w.z + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0) as usize;
         self.top[j * self.tn + i]
     }
+    /// Is there a field stone within `r` of here?
+    fn near_rock(&self, x: f32, z: f32, r: f32) -> bool {
+        [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)]
+            .iter()
+            .any(|(a, b)| {
+                let cell = |v: f32, mid: f32| {
+                    ((v - mid + self.w.half) / TOP_CELL).clamp(0.0, self.tn as f32 - 1.0) as usize
+                };
+                self.rock[cell(z + b, self.w.z) * self.tn + cell(x + a, self.w.x)]
+            })
+    }
     /// Raise the top inside an ellipse (half axes `ax` along `yaw`, `az` across) to `f(u, v)`,
     /// u and v in metres along the axes.
     fn stamp(&mut self, x: f32, z: f32, yaw: f32, ax: f32, az: f32, f: impl Fn(f32, f32) -> f32) {
@@ -494,7 +505,13 @@ impl Builder<'_> {
             let yaw = self.r.f() * TAU;
             let up = v3(0.05 * self.r.s(), 1.0, 0.05 * self.r.s()).norm();
             let (x, y, z) = Self::frame(up, yaw);
-            let proto = self.pick(&self.sh.stones.clone());
+            // the large ones have lain longest and are round
+            let proto = if st.r > 0.15 {
+                let n = crate::shapes::ROUND.len();
+                self.sh.stones.start + crate::shapes::ROUND[self.r.u() as usize % n]
+            } else {
+                self.pick(&self.sh.stones.clone())
+            };
             let seat = &self.sh.seats[(proto - self.sh.stones.start) as usize];
             // stands as far out of the ground as the field says, a third or more of it buried;
             // a low one is a flatter stone, not only a deeper one
@@ -797,10 +814,10 @@ impl Builder<'_> {
                 let e = 0.01;
                 let gx = (self.top_at(x + e, z) - self.top_at(x - e, z)) / (2.0 * e);
                 let gz = (self.top_at(x, z + e) - self.top_at(x, z - e)) / (2.0 * e);
-                let m = 0.55 * fbm2(x * 5.0 + 9.0, z * 5.0, 3) + 0.02 - 0.25 * gx - 0.1 * gz;
+                let m = 0.55 * fbm2(x * 5.0 + 9.0, z * 5.0, 3) - 0.03 - 0.25 * gx - 0.1 * gz;
                 t = 0.020
                     * smooth(0.02, 0.22, m + 0.10 * vn2(x * 60.0, z * 60.0))
-                    * smooth(1.7, 0.9, (gx * gx + gz * gz).sqrt());
+                    * smooth(1.15, 0.55, (gx * gx + gz * gz).sqrt());
             }
             if t < 0.0055 {
                 continue;
@@ -927,6 +944,10 @@ impl Builder<'_> {
                 let l = lerp(0.036, 0.082, self.r.f().powf(1.2));
                 let yaw = self.r.f() * TAU;
                 let (y, mut up) = self.rest(x, z, yaw, l * 0.42, l * 0.22);
+                // a leaf slides off the steep side of a stone
+                if up.y < 0.80 && self.near_rock(x, z, l * 0.45) {
+                    continue;
+                }
                 let tilt = if crisp { 0.34 } else { 0.10 };
                 up = (up + v3(self.r.s(), 0.0, self.r.s()) * tilt).norm();
                 let (fx, fy, fz) = Self::frame(up, yaw);

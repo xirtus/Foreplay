@@ -172,6 +172,11 @@ pub struct SopCache {
     pub hits: u64,
     pub misses: u64,
     pub evictions: u64,
+    /// Bevels cooked last, newest first, by cook key of their input: when only the width
+    /// changes, the next cook starts from here.
+    bevels: Vec<(MerkleHash, crate::bevel::BevelMemo)>,
+    /// Bevels that were cooked from an entry of `bevels`.
+    pub bevel_reuses: u64,
 }
 
 impl Default for SopCache {
@@ -197,6 +202,8 @@ impl SopCache {
             hits: 0,
             misses: 0,
             evictions: 0,
+            bevels: Vec::new(),
+            bevel_reuses: 0,
         }
     }
 
@@ -226,6 +233,11 @@ impl SopCache {
     /// Content hash of `geo`, remembered while it lives.
     pub(crate) fn geo_hash(&mut self, geo: &Arc<GeoDetail>) -> MerkleHash {
         self.geo_hashes.hash(geo)
+    }
+
+    /// Uses `hash` for `geo`. It must identify the contents among all this cache sees.
+    pub(crate) fn remember_hash(&mut self, geo: &Arc<GeoDetail>, hash: MerkleHash) {
+        self.geo_hashes.remember(geo, hash);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -268,6 +280,7 @@ impl SopCache {
         self.by_age.clear();
         self.bytes = 0;
         self.geo_hashes.clear();
+        self.bevels.clear();
     }
 
     fn remove(&mut self, hash: &MerkleHash) {
@@ -288,6 +301,37 @@ impl SopCache {
             self.remove(&hash);
             self.evictions += 1;
         }
+    }
+
+    /// Same result as [`crate::bevel::bevel`]; `input` is the cook key of `src`.
+    fn bevel(
+        &mut self,
+        input: MerkleHash,
+        src: &GeoDetail,
+        params: &crate::bevel::BevelParams,
+    ) -> Result<(GeoDetail, crate::topo_delta::TopoDelta), crate::bevel::BevelError> {
+        /// Two bevel nodes may be dragged in turn; more would only hold memory.
+        const KEEP: usize = 2;
+        let known = self
+            .bevels
+            .iter()
+            .position(|(k, m)| *k == input && m.fits(params));
+        let mut memo = match known {
+            Some(i) => {
+                self.bevel_reuses += 1;
+                self.bevels.remove(i).1
+            }
+            None => crate::bevel::BevelMemo::new(src, params)?,
+        };
+        let out = memo.cook(src, params);
+        if out
+            .as_ref()
+            .is_ok_and(|o| resident_bytes(&o.0) <= self.byte_limit / 4)
+        {
+            self.bevels.insert(0, (input, memo));
+            self.bevels.truncate(KEEP);
+        }
+        out.map(|o| (o.0, o.1))
     }
 
     fn begin_cook(&mut self) {
@@ -522,6 +566,9 @@ pub enum SopOp {
     /// Runs a sub-graph per piece, per element or a number of times, with feedback, per-piece
     /// caching and stable merge order (see [`crate::sop_foreach`]).
     ForEach(Box<crate::sop_foreach::ForEachParams>),
+    /// Footprint polygons to whole buildings: walls with cut openings, floors, trims and roof
+    /// ([`crate::building_shell`]).
+    BuildingShell(Box<crate::building_shell::BuildingShellParams>),
 }
 
 /// Node record inside [`SopDag`].
@@ -1132,6 +1179,18 @@ impl SopDag {
                 crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, cache)?;
             report.loops.push((node_id, done));
             geo
+        } else if let (SopOp::Bevel(p), Some(src), Some(up)) =
+            (&node.op, inputs.first(), self.first_input(node_id))
+        {
+            let (geo, delta) =
+                cache
+                    .bevel(hashes[&up], src, p)
+                    .map_err(|e| SopError::Modeling {
+                        node: node_id,
+                        msg: format!("Bevel: {e}"),
+                    })?;
+            topo_delta = Some(delta);
+            geo
         } else {
             eval_sop_op(
                 node_id,
@@ -1154,6 +1213,12 @@ impl SopDag {
         trace_mark(report, CookOutcome::Cooked);
         cache.insert(hash, Arc::clone(&result));
         Ok(result)
+    }
+
+    /// Node whose output [`CookInputs::first`] holds.
+    fn first_input(&self, node: SopNodeId) -> Option<SopNodeId> {
+        let wires = self.bound_inputs(node);
+        wires.iter().rev().find(|w| w.0 == 0).map(|w| w.1)
     }
 
     /// Detects a maximal linear chain ending at `tail_id` consisting solely of pure element-wise
@@ -1836,6 +1901,16 @@ fn eval_sop_op(
             *topo_delta = delta;
             Ok(geo)
         }
+        SopOp::BuildingShell(p) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            crate::building_shell::building_shell(src, p).map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: format!("BuildingShell: {e}"),
+            })
+        }
         SopOp::ForEach(p) => {
             let mut cache = SopCache::new();
             crate::sop_foreach::cook_foreach(node_id, p, &inputs.slots, ctx, &mut cache)
@@ -1992,12 +2067,13 @@ fn eval_scatter(
     };
 
     let min_r2 = min_radius.max(0.0) * min_radius.max(0.0);
-    let mut placed: Vec<Vec3> = Vec::with_capacity(count);
+    let mut placed = 0;
+    let mut grid = (min_r2 > 0.0).then(|| crate::scatter::ReachGrid::new(min_r2, count, total_area));
     let mut samples: Vec<([usize; 3], [f32; 3])> = Vec::with_capacity(count);
     let max_attempts = count.saturating_mul(16).max(64);
 
     for _ in 0..max_attempts {
-        if placed.len() >= count {
+        if placed >= count {
             break;
         }
         let target = next_f32() * total_area;
@@ -2013,10 +2089,13 @@ fn eval_scatter(
         let b2 = r1 * r2;
         let pos = tri[0] * b0 + tri[1] * b1 + tri[2] * b2;
 
-        if min_r2 > 0.0 && placed.iter().any(|p| p.distance_squared(pos) < min_r2) {
+        if grid.as_ref().is_some_and(|g| g.any_within(pos)) {
             continue;
         }
-        placed.push(pos);
+        if let Some(g) = &mut grid {
+            g.push(pos);
+        }
+        placed += 1;
         samples.push((refs, [b0, b1, b2]));
         let pt_idx = out.add_point(pos) as usize;
         let orient = Quat::from_rotation_arc(Vec3::Y, normal);
