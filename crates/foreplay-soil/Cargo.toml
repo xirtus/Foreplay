@@ -16,6 +16,11 @@ name = "soilpatch"
 path = "src/bin/soilpatch.rs"
 required-features = ["render"]
 
+[[bin]]
+name = "forestfloor"
+path = "src/bin/forestfloor.rs"
+required-features = ["render"]
+
 [dependencies]
 libm = "0.2.16"
 foreplay-lattice = { path = "../foreplay-lattice" }

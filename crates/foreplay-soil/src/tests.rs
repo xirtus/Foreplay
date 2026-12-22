@@ -137,3 +137,58 @@ fn shader_is_valid_wgsl() {
     .validate(&module)
     .expect("soil_look.wgsl validates");
 }
+
+#[test]
+fn pieces_lie_on_the_ground_and_repeat() {
+    use crate::{Shapes, Window, scatter};
+    let shapes = Shapes::grow(5);
+    for p in &shapes.all {
+        assert!(p.reach.is_finite() && p.reach > 0.1);
+        let mut last = usize::MAX;
+        for m in &p.lods {
+            assert!(m.i.iter().all(|&k| (k as usize) < m.v.len()));
+            assert!(m.v.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
+            assert!(m.triangles() < last, "each level is lighter than the one before");
+            last = m.triangles();
+        }
+    }
+    let mut s = Soil::forest(120, 0.01, 11, true);
+    let spoil = s.dig(0.1, 0.0, 0.12, 0.3);
+    s.spill(-0.25, 0.0, 0.1, &spoil);
+    let w = Window {
+        x: 0.0,
+        z: 0.0,
+        half: 0.4,
+    };
+    let f = scatter(&s, &shapes, w, 7);
+    assert!(f.pieces.len() > 2000, "{} pieces", f.pieces.len());
+    for q in &f.pieces {
+        let [x, y, z] = q.at();
+        assert!((q.proto as usize) < shapes.all.len());
+        assert!(q.m.iter().flatten().all(|v| v.is_finite()));
+        // nothing hangs in the air: a rim or a pile can carry a piece a little over its column
+        let near = (-6..=6)
+            .flat_map(|a| (-6..=6).map(move |b| (a, b)))
+            .map(|(a, b)| s.height(x + a as f32 * 0.01, z + b as f32 * 0.01))
+            .fold(f32::MIN, f32::max);
+        assert!(y < near + 0.09, "piece at {x} {y} {z} floats over {near}");
+    }
+    let again = scatter(&s, &shapes, w, 7);
+    assert_eq!(f.pieces, again.pieces);
+}
+
+#[test]
+fn piece_shader_is_valid_wgsl() {
+    let src = format!(
+        "{}\n{}",
+        foreplay_wetness::WET_LOOK_WGSL,
+        crate::PIECES_WGSL
+    );
+    let m = naga::front::wgsl::parse_str(&src).expect("parse");
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&m)
+    .expect("valid");
+}

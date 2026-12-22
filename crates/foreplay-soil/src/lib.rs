@@ -24,13 +24,22 @@
 pub mod field;
 pub mod horizon;
 #[cfg(feature = "render")]
+pub mod pieces;
+#[cfg(feature = "render")]
 pub mod render;
+pub mod scatter;
+pub mod shapes;
 
 pub use field::{BULK, Soil, Spoil, Stone};
 pub use horizon::{ALL, Horizon, LAYERS, Stuff};
+pub use scatter::{Floor, Piece, Window, scatter};
+pub use shapes::Shapes;
 
 /// WGSL: the dry look of the forest floor (`soil_look`, `soil_forest_floor`, `soil_relief`).
 pub const SOIL_LOOK_WGSL: &str = include_str!("../shaders/soil_look.wgsl");
+
+/// WGSL: draws the floor piece by piece (moss leaves, litter, clods, stones, twigs, roots).
+pub const PIECES_WGSL: &str = include_str!("../shaders/pieces.wgsl");
 
 #[cfg(test)]
 mod tests;

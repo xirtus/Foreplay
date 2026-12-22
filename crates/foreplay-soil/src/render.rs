@@ -84,11 +84,11 @@ impl std::fmt::Display for Failure {
 }
 impl std::error::Error for Failure {}
 
-fn norm(v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn norm(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
     [v[0] / l, v[1] / l, v[2] / l]
 }
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -319,42 +319,43 @@ impl Renderer {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
         self.queue.submit([enc.finish()]);
-        self.read(&out)
+        read_back(&self.dev, &self.queue, &out)
     }
+}
 
-    fn read(&self, t: &wgpu::Texture) -> Vec<u8> {
-        let (w, h) = (t.width(), t.height());
-        let row = (w * 4).next_multiple_of(256);
-        let b = self.dev.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: (row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.dev.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            t.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &b,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
+/// Copy a picture back from the card.
+pub(crate) fn read_back(dev: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+    let (w, h) = (t.width(), t.height());
+    let row = (w * 4).next_multiple_of(256);
+    let b = dev.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = dev.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        t.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &b,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
             },
-            t.size(),
-        );
-        self.queue.submit([enc.finish()]);
-        b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.dev.poll(wgpu::PollType::wait_indefinitely());
-        let v = b.slice(..).get_mapped_range();
-        v.map_or_else(
-            |_| vec![],
-            |v| {
-                v.chunks(row as usize)
-                    .flat_map(|r| r[..w as usize * 4].iter().copied())
-                    .collect()
-            },
-        )
-    }
+        },
+        t.size(),
+    );
+    queue.submit([enc.finish()]);
+    b.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    let v = b.slice(..).get_mapped_range();
+    v.map_or_else(
+        |_| vec![],
+        |v| {
+            v.chunks(row as usize)
+                .flat_map(|r| r[..w as usize * 4].iter().copied())
+                .collect()
+        },
+    )
 }
