@@ -363,7 +363,24 @@ fn land(s: Surface, n0: vec3f, t: f32) -> Out {
     let lush = fbm(vec3f(q.xy * 0.35, 0.0), 3u);
     let dry = smoothstep(0.52, 0.75, fbm(vec3f(q.xy * 0.9, 4.0), 13u));
     let blade = mix(mix(vec3f(0.060, 0.115, 0.022), vec3f(0.105, 0.165, 0.040), lush), vec3f(0.23, 0.21, 0.085), dry * 0.4) * 0.72;
-    if (s.material == 102u) {
+    if (s.material >= 103u) {
+        // a creature's hide, horn and heart; `t` is the crack between plates
+        let p = s.world_pos * 0.5;
+        let mottle = fbm(p * 0.9, 31u);
+        if (s.material == 103u) {
+            c = mix(vec3f(0.050, 0.075, 0.105), vec3f(0.135, 0.115, 0.150), smoothstep(0.35, 0.7, mottle));
+            c = mix(c * (0.8 + 0.4 * noise(p * 40.0, 3u)), vec3f(0.018, 0.014, 0.020), t);
+            // the belly is paler
+            c = mix(c, vec3f(0.24, 0.19, 0.18), 0.35 * smoothstep(0.1, 0.9, -n.y));
+            rough = mix(0.48, 0.9, t);
+        } else if (s.material == 104u) {
+            c = mix(vec3f(0.42, 0.35, 0.25), vec3f(0.12, 0.085, 0.06), t * 0.7 + 0.3 * mottle);
+            rough = 0.38;
+        } else {
+            c = vec3f(9.0, 0.7, 3.2) * (0.6 + 0.8 * noise(p * 5.0, 2u));
+        }
+        o.normal = vec4f(n, 0.0);
+    } else if (s.material == 102u) {
         let own = noise(q * 30.0, 6u);
         c = mix(blade * 0.40, blade * (1.25 + 0.5 * own), t);
         rough = 0.62;

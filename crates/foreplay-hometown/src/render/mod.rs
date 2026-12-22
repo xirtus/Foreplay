@@ -5,6 +5,8 @@
 //! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
 
 pub mod debris;
+#[cfg(feature = "collapse")]
+mod giant;
 mod land;
 mod shapes;
 
@@ -187,6 +189,8 @@ pub struct Painter {
     glass: ScatterRenderer,
     /// The ground and what grows on it, for the footprint it was made for.
     land: Option<(Ground, ScatterRenderer)>,
+    #[cfg(feature = "collapse")]
+    giant: Option<giant::Giant>,
     looks: wgpu::Buffer,
     skin: wgpu::RenderPipeline,
     /// Part number to its place in the solid or glass list.
@@ -373,6 +377,8 @@ impl Painter {
             solid,
             glass,
             land: None,
+            #[cfg(feature = "collapse")]
+            giant: None,
             light,
             tone,
         })
@@ -493,6 +499,12 @@ impl Painter {
         Ok(())
     }
 
+    /// Puts a creature in the scene; no bones takes it out.
+    #[cfg(feature = "collapse")]
+    pub fn set_creature(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, bones: &[crate::creature::Bone]) {
+        self.giant.get_or_insert_with(|| giant::Giant::new(dev)).set(queue, bones);
+    }
+
     /// Draws every sky direction again on the next picture instead of a few.
     pub fn refresh_sky(&mut self) {
         self.stale = SKY_VIEWS;
@@ -564,7 +576,18 @@ impl Painter {
             proj_scale: size as f32 / (2.0 * r) * 1.0e4,
         };
         self.solid.encode_cull_view(queue, &mut enc, 1, &map_cam(sun_vp, SUN_SIZE, shadow.radius), 0.0);
-        depth_pass(&mut enc, &self.sun_map, |p| self.solid.draw_depth(p, 1));
+        #[cfg(feature = "collapse")]
+        if let Some(g) = &self.giant {
+            g.prepare(queue, false, &cam.view_proj, (w, h));
+            g.prepare(queue, true, &sun_vp, (SUN_SIZE, SUN_SIZE));
+        }
+        depth_pass(&mut enc, &self.sun_map, |p| {
+            self.solid.draw_depth(p, 1);
+            #[cfg(feature = "collapse")]
+            if let Some(g) = &self.giant {
+                g.draw(p, true);
+            }
+        });
         for _ in 0..self.stale {
             let i = self.turn;
             self.turn = (self.turn + 1) % SKY_VIEWS;
@@ -588,6 +611,10 @@ impl Painter {
             self.solid.draw(&mut pass);
             if let Some((_, l)) = &self.land {
                 l.draw(&mut pass);
+            }
+            #[cfg(feature = "collapse")]
+            if let Some(g) = &self.giant {
+                g.draw(&mut pass, false);
             }
         }
         {
