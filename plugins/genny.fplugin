@@ -1,0 +1,35 @@
+{
+  "id": "genny",
+  "name": "Genny anatomy and tissue",
+  "category": "character",
+  "summary": "Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies.",
+  "status": "experimental",
+  "crate": "foreplay-anatomy",
+  "paths": [
+    "crates/foreplay-anatomy",
+    "crates/foreplay-render/src/anatomy"
+  ],
+  "entry": [
+    "generate_anatomy",
+    "AnatomyDna",
+    "AnatomySolver"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "persona"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "anatomy",
+    "persona"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/genny/README.md",
+    "docs/ai/ANATOMY.md"
+  ],
+  "repo": "",
+  "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Try it: cargo run --release -p foreplay-render --example genny_anatomy_probe. The one-call game entry GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin) and the pose suite arrive with Foreplay PR 32."
+}

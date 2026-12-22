@@ -3,7 +3,7 @@
   "name": "Persona digital humans",
   "category": "character",
   "summary": "Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor.",
-  "status": "mac-only",
+  "status": "experimental",
   "crate": "foreplay-persona",
   "paths": [
     "crates/foreplay-persona",

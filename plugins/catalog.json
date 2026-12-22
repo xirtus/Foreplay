@@ -295,6 +295,38 @@
     "notes": ""
   },
   {
+    "id": "continuum",
+    "name": "Continuum GPU particles",
+    "category": "vfx",
+    "summary": "GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-ir/src/continuum_recipe.rs",
+      "crates/foreplay-player/src/continuum_producer.rs",
+      "crates/foreplay-player/src/continuum_scene.rs",
+      "crates/foreplay-render/src/gpu_particles_advanced.rs"
+    ],
+    "entry": [
+      "ContinuumRecipe",
+      "ContinuumParticleProducer"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "vfx",
+      "particles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/continuum-100k-runtime-v1"
+    ],
+    "repo": "",
+    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof."
+  },
+  {
     "id": "destruction",
     "name": "Destruction and crush",
     "category": "physics",
@@ -304,7 +336,6 @@
     "paths": [
       "crates/foreplay-physics/src/chaos_fracture.rs",
       "crates/foreplay-physics/src/crush_collapse.rs",
-      "crates/foreplay-physics/src/destruction_cloth_crush.rs",
       "crates/foreplay-physics/src/vehicle_demolition.rs"
     ],
     "entry": [
@@ -321,7 +352,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": ""
+    "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
   },
   {
     "id": "editor",
@@ -618,6 +649,41 @@
     ],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "genny",
+    "name": "Genny anatomy and tissue",
+    "category": "character",
+    "summary": "Procedural human anatomy: skeleton, muscles, tendons, fat and skin grown from a compact AnatomyDna, plus a GPU tissue solver so bodies bulge, jiggle and slide under the skin when posed. Works on Persona bodies.",
+    "status": "experimental",
+    "crate": "foreplay-anatomy",
+    "paths": [
+      "crates/foreplay-anatomy",
+      "crates/foreplay-render/src/anatomy"
+    ],
+    "entry": [
+      "generate_anatomy",
+      "AnatomyDna",
+      "AnatomySolver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "anatomy",
+      "persona"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/genny/README.md",
+      "docs/ai/ANATOMY.md"
+    ],
+    "repo": "",
+    "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Try it: cargo run --release -p foreplay-render --example genny_anatomy_probe. The one-call game entry GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin) and the pose suite arrive with Foreplay PR 32."
   },
   {
     "id": "gi-pathtracing",
@@ -1070,7 +1136,7 @@
     "name": "Neural deformation",
     "category": "character",
     "summary": "Learned corrective deformation (tiny network weights, cluster hierarchy, fixed-point gradients) for muscles and cloth.",
-    "status": "mac-only",
+    "status": "experimental",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/neural_deform.rs"
@@ -1127,7 +1193,7 @@
     "name": "Cloth (Persona garments, B-spline cloth)",
     "category": "physics",
     "summary": "Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth.",
-    "status": "mac-only",
+    "status": "experimental",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/persona_cloth.rs",
@@ -1157,7 +1223,7 @@
     "name": "Persona digital humans",
     "category": "character",
     "summary": "Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor.",
-    "status": "mac-only",
+    "status": "experimental",
     "crate": "foreplay-persona",
     "paths": [
       "crates/foreplay-persona",
@@ -1293,6 +1359,44 @@
     "notes": ""
   },
   {
+    "id": "rockforge",
+    "name": "RockForge geology",
+    "category": "world",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export.",
+    "status": "shipping",
+    "crate": "foreplay-core",
+    "paths": [
+      "crates/foreplay-ir/src/rock_recipe.rs",
+      "crates/foreplay-core/src/rock_forge",
+      "crates/foreplay-terrain/src/rockforge.rs",
+      "crates/foreplay-export/src/rockforge.rs"
+    ],
+    "entry": [
+      "RockRecipe",
+      "cook_rock_recipe",
+      "cook_rock_terrain",
+      "plan_rock_cluster",
+      "export_rock_glb"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "terrain"
+    ],
+    "tags": [
+      "sandbox",
+      "geology",
+      "terrain",
+      "caves"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/README.md"
+    ],
+    "repo": "https://github.com/xirtus/rockforge",
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+  },
+  {
     "id": "rpg-core",
     "name": "RPG core: items, crafting, quests, saves",
     "category": "gameplay",
@@ -1354,6 +1458,34 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "sisko",
+    "name": "Sisko combat kernel",
+    "category": "gameplay",
+    "summary": "Tactical combat kernel: projectile ballistics, material penetration and ricochet, hit zones, hit feedback and rewind hit history for netplay. Foreplay owns aim, camera, recoil and weapon feel.",
+    "status": "external",
+    "crate": "sisko-core",
+    "paths": [],
+    "entry": [
+      "BallisticSolver",
+      "Projectile"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "combat"
+    ],
+    "tags": [
+      "combat",
+      "first-person"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/COMBAT_SISKO.md"
+    ],
+    "repo": "https://github.com/xirtus/sisko",
+    "notes": "sisko-core v0.1.0 (MPL-2.0, tag 8a31ead). Not in the Cargo graph of this branch yet: adding it is ENGINE R&D (see docs/ai/COMBAT_SISKO.md). Codex's branch codex/project-capabilities has the tactical-weapons adapter and the sisko-combat template; it joins the sandbox when that lands. Until then games use foreplay-fps combat."
   },
   {
     "id": "skate-classic",
@@ -1457,7 +1589,7 @@
     "status": "experimental",
     "crate": "foreplay-physics",
     "paths": [
-      "crates/foreplay-physics/src/chaos_flesh_vehicles_fluids.rs"
+      "crates/foreplay-physics/src/neural_deform.rs"
     ],
     "entry": [
       "ChaosFleshTetMesh"
@@ -1472,14 +1604,14 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": ""
+    "notes": "ChaosFleshTetMesh moved to neural_deform.rs on 2026-12-21; foreplay_physics::chaos_flesh_vehicles_fluids stays as a re-export."
   },
   {
     "id": "surf-feel-lab",
     "name": "Surf feel lab",
     "category": "gameplay",
     "summary": "Earlier surf model with balance meter, perfect-wave field and surf tricks (Gemini).",
-    "status": "mac-only",
+    "status": "experimental",
     "crate": "foreplay-physics",
     "paths": [
       "crates/foreplay-physics/src/surf.rs"
@@ -1603,27 +1735,65 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "Terrain graph: mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology, roads with C2 splines and roadside dressing, GPU pool.",
-    "status": "mac-only",
+    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
       "crates/foreplay-terrain"
     ],
     "entry": [
+      "TerrainGraph",
+      "HeightField",
       "synthesize_mountain",
-      "RoadSpline",
-      "RoadRouteConfig"
+      "route_road_anisotropic",
+      "grade_terrain_with_roads",
+      "GpuComputePool"
     ],
     "used_by": [],
     "controls": {},
     "depends": [],
     "tags": [
-      "level"
+      "sandbox",
+      "level",
+      "terrain"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/ai/README.md"
+    ],
+    "repo": "",
+    "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
+  },
+  {
+    "id": "tessera",
+    "name": "Tessera virtual geometry",
+    "category": "rendering",
+    "summary": "Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/tessera.rs",
+      "crates/foreplay-render/src/tessera",
+      "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "crates/foreplay-render/src/nanite_compressed_visbuf.rs"
+    ],
+    "entry": [
+      "DgfBlockPool",
+      "HardwareCompressedVisBufRenderer"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "nanite-meshlets"
+    ],
+    "tags": [
+      "rendering",
+      "virtual-geometry"
     ],
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": ""
+    "notes": "Opt-in (not in the sandbox by default yet): give a MeshInstance3D the tessera_authored_glb_path property and view it with the editor's Tessera VisBuf mode. Try: cargo run -p foreplay-render --example tessera_gpu_driven_visbuf."
   },
   {
     "id": "threejs",
