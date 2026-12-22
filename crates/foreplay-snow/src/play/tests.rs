@@ -252,3 +252,164 @@ fn both_palms_stay_on_a_rolled_ball() {
     println!("palms within {:.1} cm of the ball's skin", worst * 100.0);
     assert!(worst < 0.03, "palms {:.1} cm off the ball", worst * 100.0);
 }
+
+#[test]
+fn the_shovel_cuts_heaves_and_lays_a_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    (p.yaw, p.pitch) = (2.4, -0.45);
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(p.shovel.out, "the shovel comes out with empty hands");
+    let cut = |p: &mut Play| {
+        wait(p, 2, tap(|i| i.fire = true));
+        wait(p, 45, Input::default());
+    };
+    cut(&mut p);
+    let kg = p.shovel.kg;
+    println!("first load {kg:.2} kg, drift {:.4} kg", p.drift());
+    assert!(kg > 1.0 && kg <= 7.0, "a cut fills the blade: {kg} kg");
+    assert!(p.drift().abs() < 0.01, "the load is booked: {}", p.drift());
+    // heave it: it leaves the blade as flowing snow and broken pieces
+    wait(&mut p, 2, tap(|i| i.fire = true));
+    wait(&mut p, 30, Input::default());
+    assert!(p.shovel.kg == 0.0 && p.snow.flowing() > 0, "heaved");
+    // another load, laid down as built snow
+    cut(&mut p);
+    let (kg, built) = (p.shovel.kg, p.snow.w.volume());
+    wait(&mut p, 2, tap(|i| i.scoop = true));
+    wait(&mut p, 40, Input::default());
+    let laid = (p.snow.w.volume() - built) * p.snow.w.rho;
+    println!(
+        "laid {kg:.2} kg as {laid:.2} kg of built snow, drift {:.4}",
+        p.drift()
+    );
+    assert!(
+        p.shovel.kg == 0.0 && (laid - kg).abs() < kg * 0.35,
+        "laid as a block of about its own mass"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 1, tap(|i| i.shovel = true));
+    assert!(!p.shovel.out);
+}
+
+#[test]
+fn an_igloo_goes_up_block_by_block() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let tap = |k: fn(&mut Input)| {
+        let mut i = Input::default();
+        k(&mut i);
+        i
+    };
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing, "an igloo is started in front");
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!(
+        "{n} blocks, drift {:.4} kg after clearing the floor",
+        p.drift()
+    );
+    assert!(
+        (30..90).contains(&n),
+        "a dome of courses, a keystone and a tunnel: {n}"
+    );
+    assert!(
+        p.drift().abs() < 0.01,
+        "the floor dug out is heaped round it"
+    );
+    for k in 0..3 {
+        wait(&mut p, 12, Input::default());
+        wait(&mut p, 2, tap(|i| i.fire = true));
+        wait(&mut p, 25, Input::default());
+        assert_eq!(p.igloo.as_ref().unwrap().placed, k + 1, "block {k} set");
+    }
+    // every block meets the dome's shell: centres between the inner and outer radius
+    let g = p.igloo.as_ref().unwrap();
+    for b in &g.blocks[..n - 11] {
+        let r = (b.c + Vec3::new(0.0, 0.06, 0.0)).length();
+        assert!(r > 1.25 && r < 1.6, "block centre at {r} m");
+    }
+    // put aside and back: the same igloo goes on
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(!p.icing);
+    wait(&mut p, 1, tap(|i| i.igloo = true));
+    assert!(p.icing && p.igloo.as_ref().unwrap().placed == 3);
+}
+
+#[test]
+fn the_snowcat_ploughs_and_lets_you_out() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let mut i = Input {
+        cat: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, i);
+    assert!(p.cat.on, "climbed into the cab");
+    let (start, field) = (p.cat.p, p.snow.f.mass());
+    i.cat = false;
+    i.walk.x = 1.0;
+    wait(&mut p, 150, i);
+    let gone = Vec2::new(p.cat.p.x - start.x, p.cat.p.z - start.z).length();
+    let moved = field - p.snow.f.mass();
+    println!(
+        "drove {gone:.1} m, {moved:.1} kg off the field, pile {:.1}, drift {:.4} kg",
+        p.cat.pile,
+        p.drift()
+    );
+    assert!(gone > 3.0, "it drives: {gone} m");
+    assert!(
+        p.cat.pile > 1.0 || moved.abs() > 1.0,
+        "the blade moves snow"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 60, Input::default());
+    wait(
+        &mut p,
+        1,
+        Input {
+            cat: true,
+            ..Default::default()
+        },
+    );
+    assert!(!p.cat.on, "climbed out");
+    let off = Vec2::new(p.cat.p.x, p.cat.p.z).distance(p.body.pos);
+    assert!(off > 0.8 && off < 2.0, "beside the cab: {off} m");
+}
+
+#[test]
+fn rivals_scoop_throw_and_go_down() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.set_fight(Some(fight::Level::Hard));
+    let (mut thrown, mut struck, mut down) = (0, 0, 0);
+    for _ in 0..60 * 25 {
+        p.update(1.0 / 60.0, &Input::default());
+        thrown += p.balls.list.iter().filter(|b| b.by > 0).count().min(1);
+        for e in &p.events {
+            match e {
+                Event::Struck { .. } => struck += 1,
+                Event::Down { .. } => down += 1,
+                _ => {}
+            }
+        }
+    }
+    let f = &p.fight;
+    println!(
+        "{thrown} frames with a rival's ball in the air, {struck} hits, {down} down; {}; drift {:.4} kg",
+        f.board(),
+        p.drift()
+    );
+    assert!(thrown > 30, "the rivals throw");
+    assert!(struck > 3, "and hit someone");
+    assert!(down > 0, "someone went down");
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    for r in &f.rivals {
+        let d = r.body.pos.length();
+        assert!(d < 16.0, "{} stays in the clearing: {d} m", r.name);
+    }
+    p.set_fight(None);
+    assert!(!p.fight.on && p.fight.held() == 0.0);
+}

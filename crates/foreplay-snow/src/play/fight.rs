@@ -1,0 +1,678 @@
+//! The other players: they take real snow from behind real walls, throw it at whoever is
+//! nearest, and get plastered. A port of the browser page's fight: three rivals, each with a few
+//! places to hide, who scoop, hide, aim, throw and move on.
+use super::arms::Thrown;
+use super::balls::{Balls, lob};
+use super::body::Body;
+use super::{Event, c3};
+use crate::util::{Rng, clamp, lerp, smooth};
+use crate::volume::Mesh;
+use crate::{Snow, v3};
+use bevy_math::{Quat, Vec2, Vec3};
+
+const UP: Vec3 = Vec3::Y;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Level {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+struct Skill {
+    /// aim error, radians
+    err: f32,
+    /// time spent aiming
+    aim: f32,
+    /// throwing speed
+    sp: f32,
+    /// how much of the target's motion is led
+    lead: f32,
+    /// time a scoop takes
+    scoop: f32,
+    /// how hard the walker is hurt
+    hurt: f32,
+}
+impl Level {
+    fn skill(self) -> Skill {
+        match self {
+            Level::Easy => Skill {
+                err: 0.085,
+                aim: 1.0,
+                sp: 13.0,
+                lead: 0.4,
+                scoop: 1.5,
+                hurt: 0.7,
+            },
+            Level::Normal => Skill {
+                err: 0.042,
+                aim: 0.62,
+                sp: 16.0,
+                lead: 0.85,
+                scoop: 1.05,
+                hurt: 1.0,
+            },
+            Level::Hard => Skill {
+                err: 0.018,
+                aim: 0.34,
+                sp: 19.5,
+                lead: 1.0,
+                scoop: 0.75,
+                hurt: 1.2,
+            },
+        }
+    }
+    pub fn parse(s: &str) -> Option<Level> {
+        match s {
+            "easy" => Some(Level::Easy),
+            "normal" => Some(Level::Normal),
+            "hard" => Some(Level::Hard),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Easy => "easy",
+            Level::Normal => "normal",
+            Level::Hard => "hard",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum St {
+    Move,
+    Scoop,
+    Hide,
+    Aim,
+    Throw,
+    Down,
+}
+
+/// Someone who can be aimed at: the walker first, then the rivals.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub chest: Vec3,
+    pub alive: bool,
+}
+impl Mark {
+    pub fn of(b: &Body, alive: bool) -> Mark {
+        Mark {
+            pos: b.pos,
+            vel: b.vel,
+            chest: b.joints[1].lerp(b.joints[2], 0.2),
+            alive,
+        }
+    }
+}
+/// Where a body can be hit: head, chest, hips and knees.
+pub fn targets(b: &Body) -> [(Vec3, f32); 5] {
+    let j = &b.joints;
+    [
+        (j[2] + UP * 0.06, 0.15),
+        (j[1].lerp(j[2], 0.2), 0.21),
+        (j[0], 0.19),
+        (j[3], 0.10),
+        (j[4], 0.10),
+    ]
+}
+
+#[derive(Debug)]
+pub struct Fighter {
+    pub name: &'static str,
+    pub coat: Vec3,
+    pub knit: Vec3,
+    covers: &'static [(f32, f32)],
+    ci: usize,
+    pub body: Body,
+    pub warm: f32,
+    pub score: u32,
+    pub alive: bool,
+    st: St,
+    t: f32,
+    did: bool,
+    wait: f32,
+    /// a ball in the right hand, and how heavy
+    pub armed: bool,
+    pub kg: f32,
+    tg: Option<usize>,
+    push: Vec3,
+    stag: f32,
+    lean: f32,
+    crouch: f32,
+}
+impl Fighter {
+    fn new(name: &'static str, coat: Vec3, knit: Vec3, covers: &'static [(f32, f32)]) -> Self {
+        Fighter {
+            name,
+            coat,
+            knit,
+            covers,
+            ci: 0,
+            body: Body::new(),
+            warm: 100.0,
+            score: 0,
+            alive: true,
+            st: St::Scoop,
+            t: 0.0,
+            did: false,
+            wait: 0.0,
+            armed: false,
+            kg: 0.0,
+            tg: None,
+            push: Vec3::ZERO,
+            stag: 0.0,
+            lean: 0.0,
+            crouch: 0.0,
+        }
+    }
+    fn go(&mut self, st: St) {
+        (self.st, self.t, self.did) = (st, 0.0, false);
+    }
+    fn spawn(&mut self, s: &mut Snow, i: usize, rng: &mut Rng) {
+        self.ci = i % self.covers.len();
+        let c = self.covers[self.ci];
+        let mut quiet = Vec::new();
+        self.body
+            .stand_at(s, Vec2::new(c.0, c.1), rng.f() * 6.0, &mut quiet);
+        (self.warm, self.alive) = (100.0, true);
+        (self.push, self.stag) = (Vec3::ZERO, 0.0);
+        self.go(St::Scoop);
+    }
+    /// Where the ball in the right hand is.
+    pub fn ball_at(&self) -> Vec3 {
+        self.body.hands[0]
+    }
+    /// The held ball breaks where it is: dropped, or its thrower knocked down.
+    fn drop_ball(&mut self, s: &mut Snow) {
+        if self.armed && self.kg > 0.0 {
+            s.burst(
+                c3(self.ball_at()),
+                v3(0.0, 0.3, 0.0),
+                self.kg,
+                0.05,
+                0.8,
+                190.0,
+                c3(UP),
+            );
+        }
+        (self.armed, self.kg) = (false, 0.0);
+    }
+    fn target(&mut self, me: usize, marks: &[Mark], rng: &mut Rng) -> Option<usize> {
+        let at = self.body.pos;
+        let mut best = (None, -9.0);
+        for (j, m) in marks.iter().enumerate() {
+            if j == me || !m.alive {
+                continue;
+            }
+            let sc = -m.pos.distance(at) * 0.10
+                + if j == 0 { 1.1 } else { 0.0 }
+                + if Some(j) == self.tg { 0.5 } else { 0.0 }
+                + rng.f() * 0.6;
+            if sc > best.1 {
+                best = (Some(j), sc);
+            }
+        }
+        best.0
+    }
+    /// Decide and act for `dt`. Returns where the feet should go; the caller keeps them out of
+    /// walls and hands it to `settle`.
+    #[allow(clippy::too_many_arguments)]
+    fn think(
+        &mut self,
+        s: &mut Snow,
+        balls: &mut Balls,
+        ball: &Mesh,
+        me: usize,
+        marks: &[Mark],
+        lv: &Skill,
+        rng: &mut Rng,
+        eye: Vec3,
+        dt: f32,
+        out: &mut Vec<Event>,
+    ) -> (Vec2, f32) {
+        self.t += dt;
+        let t = self.t;
+        self.stag = (self.stag - dt).max(0.0);
+        struct B {
+            pos: Vec2,
+            yaw: f32,
+            joints: [Vec3; 7],
+        }
+        let b = B {
+            pos: self.body.pos,
+            yaw: self.body.yaw,
+            joints: self.body.joints,
+        };
+        let mut vel = Vec2::ZERO;
+        let mut yaw = b.yaw;
+        let (mut cr, mut lean) = (0.0, 0.04);
+        if self.tg.is_none_or(|j| !marks[j].alive) || rng.f() < dt * 0.25 {
+            self.tg = self.target(me, marks, rng);
+        }
+        let tp = self.tg.map_or(Vec2::ZERO, |j| marks[j].pos);
+        let face = (tp.x - b.pos.x).atan2(tp.y - b.pos.y);
+        let f = Vec3::new(b.yaw.sin(), 0.0, b.yaw.cos());
+        let rt = Vec3::new(-f.z, 0.0, f.x);
+        let (chest, head) = (b.joints[1], b.joints[2]);
+        let mut reach = [None, None];
+        let down_pole = -f * 0.8 - UP * 0.8 + rt * 0.6;
+        match self.st {
+            St::Move => {
+                let c = self.covers[self.ci];
+                let d = Vec2::new(c.0, c.1) - b.pos;
+                if d.length() < 0.25 {
+                    self.go(if self.armed { St::Hide } else { St::Scoop });
+                } else {
+                    let deep = clamp(s.f.depth(b.pos.x, b.pos.y) / 0.4, 0.0, 1.0);
+                    vel = d.normalize() * (3.4 / (1.0 + 1.1 * deep));
+                    yaw = d.x.atan2(d.y);
+                    lean = 0.16;
+                    if t > 7.0 {
+                        self.ci = (self.ci + 1) % self.covers.len();
+                        self.go(St::Move);
+                    }
+                }
+            }
+            St::Scoop => {
+                let k = t / lv.scoop;
+                yaw = face;
+                cr = smooth(0.0, 0.25, k) * 0.85;
+                lean = 0.5 * smooth(0.05, 0.3, k) * (1.0 - smooth(0.55, 0.8, k));
+                let mut g = Vec3::new(b.pos.x, 0.0, b.pos.y) + f * 0.42 + rt * 0.10;
+                g.y = s.f.surf(g.x, g.z);
+                let up = smooth(0.5, 0.75, k);
+                let lift = (1.0 - up) * lerp(0.10, -0.06, smooth(0.2, 0.45, k));
+                let r = g.lerp(chest + f * 0.30 + rt * 0.05, up) + UP * lift;
+                let l =
+                    (g - rt * 0.2).lerp(chest + f * 0.30 - rt * 0.04 + UP * 0.05, up) + UP * lift;
+                reach = [
+                    Some((r, down_pole)),
+                    Some((l, -f * 0.8 - UP * 0.8 - rt * 0.6)),
+                ];
+                if k > 0.42 && !self.did {
+                    self.did = true;
+                    let kg = s.f.carve(g.x, g.y + 0.015, g.z, 0.09, 0.10, 0.09, 0.0, 0.8);
+                    self.kg = kg.min(0.16);
+                    if kg > self.kg {
+                        s.burst(
+                            v3(g.x, g.y + 0.05, g.z),
+                            c3(-f * 0.3 + UP * 0.9),
+                            kg - self.kg,
+                            0.07,
+                            0.7,
+                            190.0,
+                            c3(UP),
+                        );
+                    }
+                    self.armed = self.kg > 0.01;
+                }
+                if k >= 1.0 {
+                    self.wait = 0.25 + rng.f() * 0.9 * lv.aim;
+                    self.go(if self.armed { St::Hide } else { St::Scoop });
+                }
+            }
+            St::Hide => {
+                yaw = face;
+                cr = 0.85;
+                reach[0] = Some((chest + f * 0.30 + rt * 0.06, down_pole));
+                if t > self.wait {
+                    if rng.f() < 0.25 {
+                        self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.go(St::Move);
+                    } else {
+                        self.go(St::Aim);
+                    }
+                }
+            }
+            St::Aim => {
+                yaw = face;
+                let k = clamp(t / 0.3, 0.0, 1.0);
+                let w = head
+                    + rt * lerp(0.10, 0.27, k)
+                    + f * lerp(0.2, -0.16, k)
+                    + UP * lerp(-0.2, 0.08, k);
+                reach = [
+                    Some((w, rt * 0.6 - UP * 0.5 - f * 0.3)),
+                    Some((
+                        head + f * 0.40 - rt * 0.15 - UP * 0.16,
+                        -rt * 0.7 - UP * 0.6,
+                    )),
+                ];
+                if t > 0.3 + lv.aim {
+                    self.go(St::Throw);
+                }
+            }
+            St::Throw => {
+                yaw = face;
+                let k = clamp(t / 0.16, 0.0, 1.0);
+                let w = head
+                    + rt * lerp(0.27, 0.02, k)
+                    + f * lerp(-0.16, 0.46, k)
+                    + UP * lerp(0.08, -0.02, k);
+                reach[0] = Some((w, rt * 0.6 - UP * 0.6));
+                if t > 0.09 && !self.did && self.armed {
+                    self.did = true;
+                    if let Some(j) = self.tg {
+                        let from = self.ball_at();
+                        let m = marks[j];
+                        let d = from.distance(m.chest);
+                        let lead = Vec3::new(m.vel.x, 0.0, m.vel.y) * (d / lv.sp * lv.lead);
+                        let to = m.chest + lead + UP * 0.05;
+                        let mut v = lob(from, to, lv.sp * (0.92 + 0.16 * rng.f()));
+                        let e = lv.err * (1.0 + 0.5 * m.vel.length() / 3.0);
+                        let mut g = || (rng.f() + rng.f() + rng.f() - 1.5) * 1.2;
+                        v = Quat::from_axis_angle(UP, g() * e) * v;
+                        v.y += g() * e * lv.sp * 0.7;
+                        balls.throw_by(
+                            s,
+                            Thrown {
+                                p: from,
+                                q: Quat::IDENTITY,
+                                speed: v.length(),
+                                r: 0.05,
+                                kg: self.kg,
+                                pack: 0.55,
+                                mesh: ball.clone(),
+                            },
+                            v,
+                            me as u8,
+                        );
+                        out.push(Event::Throw(0.4 / (1.0 + eye.distance(from) * 0.2)));
+                        (self.armed, self.kg) = (false, 0.0);
+                    }
+                }
+                if t > 0.45 {
+                    if rng.f() < 0.3 {
+                        self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                        self.go(St::Move);
+                    } else {
+                        self.go(St::Scoop);
+                    }
+                }
+            }
+            St::Down => {
+                let k = smooth(0.0, 0.5, t) * (1.0 - smooth(3.6, 4.4, t));
+                cr = k * 1.25;
+                lean = -0.75 * k;
+                let g = Vec3::new(b.pos.x, 0.0, b.pos.y);
+                for (h, sd) in [(0, 1.0), (1, -1.0)] {
+                    let mut p = g + rt * (sd * 0.42) - f * 0.25;
+                    p.y = s.f.surf(p.x, p.z) + 0.05;
+                    if k > 0.3 {
+                        reach[h] = Some((p, -f - UP * 0.3 + rt * sd));
+                    }
+                }
+                if t > 4.6 {
+                    let next = self.ci + 1;
+                    self.spawn(s, next, rng);
+                }
+            }
+        }
+        if self.stag > 0.0 {
+            vel *= 0.3;
+            lean = -0.25;
+        }
+        self.body.reach = reach;
+        let ease = |r: f32| 1.0 - (-dt * r).exp();
+        self.crouch += (cr - self.crouch) * ease(10.0);
+        self.lean += (lean - self.lean) * ease(9.0);
+        self.push *= (-dt * 5.0).exp();
+        let to = self.body.pos + (vel + Vec2::new(self.push.x, self.push.z)) * dt;
+        (to, yaw)
+    }
+    fn settle(&mut self, s: &mut Snow, to: Vec2, yaw: f32, dt: f32) {
+        let b = &mut self.body;
+        (b.crouch, b.lean) = (self.crouch.min(1.0), self.lean);
+        let mut quiet = Vec::new();
+        b.walk(s, to, yaw, dt, &mut quiet);
+        b.pose(dt);
+    }
+}
+
+/// Juniper, Otis and Wren, each with the places behind the walls they hide.
+const COVERS: [&[(f32, f32)]; 3] = [
+    &[(9.6, 2.4), (9.7, 3.6), (10.2, 6.4), (9.4, 1.0)],
+    &[(-8.1, 2.2), (-8.0, 3.4), (-5.2, 6.0), (-8.2, 0.9)],
+    &[(3.0, -6.4), (4.2, -6.2), (1.8, -6.5), (6.4, -3.4)],
+];
+
+#[derive(Debug)]
+pub struct Fight {
+    pub on: bool,
+    pub level: Level,
+    /// knock-downs that win
+    pub goal: u32,
+    pub rivals: Vec<Fighter>,
+    /// the walker's warmth (100 full, 0 down), score, and seconds left lying in the snow
+    pub warm: f32,
+    pub score: u32,
+    pub down: f32,
+    /// who won: 0 the walker, 1 and on a rival
+    pub over: Option<u8>,
+    /// the last knock-downs, newest first: who threw, who went down
+    pub feed: Vec<(&'static str, &'static str)>,
+    rng: Rng,
+    /// the ball a rival holds and throws
+    pub ball: Mesh,
+}
+impl Fight {
+    pub fn new() -> Fight {
+        let mut ball = Mesh::default();
+        super::shapes::ball(&mut ball, Vec3::ZERO, 0.05, 7, 0.0);
+        for v in ball.v.chunks_exact_mut(8) {
+            v[7] = 0.0;
+        }
+        let rivals = [
+            (
+                "Juniper",
+                Vec3::new(0.10, 0.24, 0.11),
+                Vec3::new(0.72, 0.42, 0.04),
+            ),
+            (
+                "Otis",
+                Vec3::new(0.42, 0.20, 0.03),
+                Vec3::new(0.05, 0.10, 0.30),
+            ),
+            (
+                "Wren",
+                Vec3::new(0.27, 0.08, 0.26),
+                Vec3::new(0.62, 0.62, 0.60),
+            ),
+        ]
+        .into_iter()
+        .zip(COVERS)
+        .map(|((n, c, k), cv)| Fighter::new(n, c, k, cv))
+        .collect();
+        Fight {
+            on: false,
+            level: Level::Normal,
+            goal: 8,
+            rivals,
+            warm: 100.0,
+            score: 0,
+            down: 0.0,
+            over: None,
+            feed: vec![],
+            rng: Rng(4242),
+            ball,
+        }
+    }
+    pub fn start(&mut self, s: &mut Snow, level: Level) {
+        self.level = level;
+        for (i, f) in self.rivals.iter_mut().enumerate() {
+            f.drop_ball(s);
+            f.score = 0;
+            f.spawn(s, i, &mut self.rng);
+            f.body.pose(1.0 / 60.0);
+        }
+        (self.on, self.warm, self.score, self.down) = (true, 100.0, 0, 0.0);
+        (self.over, self.feed) = (None, vec![]);
+    }
+    pub fn stop(&mut self, s: &mut Snow) {
+        for f in &mut self.rivals {
+            f.drop_ball(s);
+        }
+        self.on = false;
+    }
+    /// Snow held in rivals' hands, for the ledger.
+    pub fn held(&self) -> f64 {
+        self.rivals.iter().map(|f| f.kg as f64).sum()
+    }
+    fn name(&self, who: usize) -> &'static str {
+        if who == 0 {
+            "You"
+        } else {
+            self.rivals[who - 1].name
+        }
+    }
+    /// Move the rivals. `walker` is the player's own mark; `push` keeps feet out of walls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        s: &mut Snow,
+        balls: &mut Balls,
+        walker: Mark,
+        eye: Vec3,
+        dt: f32,
+        push: &dyn Fn(&Snow, Vec2, f32) -> Vec2,
+        out: &mut Vec<Event>,
+    ) {
+        if !self.on {
+            return;
+        }
+        let dt = if self.over.is_some() { dt * 0.35 } else { dt };
+        self.down = (self.down - dt).max(0.0);
+        if self.down == 0.0 && self.warm <= 0.0 {
+            self.warm = 100.0;
+        }
+        let mut marks = vec![walker];
+        marks.extend(self.rivals.iter().map(|f| Mark::of(&f.body, f.alive)));
+        let lv = self.level.skill();
+        for i in 0..self.rivals.len() {
+            let f = &mut self.rivals[i];
+            let (to, yaw) = f.think(
+                s,
+                balls,
+                &self.ball,
+                i + 1,
+                &marks,
+                &lv,
+                &mut self.rng,
+                eye,
+                dt,
+                out,
+            );
+            let to = to + push(s, to, 0.26);
+            f.settle(s, to, yaw, dt);
+            marks[i + 1] = Mark::of(&f.body, f.alive);
+        }
+        balls.people.truncate(1);
+        balls
+            .people
+            .extend(self.rivals.iter().map(|f| targets(&f.body)));
+    }
+    /// A ball hit someone (0 the walker): warm them less, push them, and count a knock-down.
+    #[allow(clippy::too_many_arguments)]
+    pub fn struck(
+        &mut self,
+        s: &mut Snow,
+        who: usize,
+        by: u8,
+        part: u8,
+        v: Vec3,
+        r: f32,
+        pack: f32,
+        out: &mut Vec<Event>,
+    ) -> f32 {
+        if !self.on {
+            return 0.0;
+        }
+        let pw = clamp(v.length() / 17.0, 0.35, 1.5)
+            * (r / 0.046).powf(1.4)
+            * match part {
+                0 => 1.7,
+                3 | 4 => 0.7,
+                _ => 1.0,
+            }
+            * (1.0 + 0.5 * pack);
+        let dmg = 24.0 * pw;
+        let fell = if who == 0 {
+            if self.down > 0.0 {
+                return 0.0;
+            }
+            self.warm -= dmg * self.level.skill().hurt;
+            let fell = self.warm <= 0.0;
+            if fell {
+                self.down = 3.0;
+            }
+            fell
+        } else {
+            let f = &mut self.rivals[who - 1];
+            if !f.alive {
+                return 0.0;
+            }
+            f.warm -= dmg;
+            f.push += v * (0.055 * pw);
+            f.stag = 0.35;
+            if f.st == St::Aim && self.rng.f() < 0.6 {
+                f.drop_ball(s);
+                f.go(St::Scoop);
+            }
+            let fell = f.warm <= 0.0;
+            if fell {
+                f.alive = false;
+                f.drop_ball(s);
+                f.go(St::Down);
+                f.body.reach = [None, None];
+            }
+            fell
+        };
+        if fell {
+            out.push(Event::Down { who, by });
+            if by as usize != who {
+                if by == 0 {
+                    self.score += 1;
+                } else {
+                    self.rivals[by as usize - 1].score += 1;
+                }
+            }
+            self.feed
+                .insert(0, (self.name(by as usize), self.name(who)));
+            self.feed.truncate(4);
+            let won = if by == 0 {
+                self.score
+            } else {
+                self.rivals[by as usize - 1].score
+            };
+            if won >= self.goal && self.over.is_none() {
+                self.over = Some(by);
+                out.push(Event::Won { by });
+            }
+        }
+        pw
+    }
+    /// The score line: yours first, then each rival's, and the goal.
+    pub fn board(&self) -> String {
+        let mut t = format!("You {}", self.score);
+        for f in &self.rivals {
+            t += &format!(" · {} {}", f.name, f.score);
+        }
+        t += &format!(" (first to {}, {})", self.goal, self.level.name());
+        if let Some(w) = self.over {
+            t += &format!(" — {} won", self.name(w as usize));
+        } else if self.down > 0.0 {
+            t += " — you are down";
+        } else {
+            t += &format!(" — warmth {:.0}", self.warm.max(0.0));
+        }
+        t
+    }
+}
+impl Default for Fight {
+    fn default() -> Fight {
+        Fight::new()
+    }
+}
