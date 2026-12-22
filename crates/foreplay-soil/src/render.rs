@@ -323,8 +323,8 @@ impl Renderer {
     }
 }
 
-/// Copy a picture back from the card.
-pub(crate) fn read_back(dev: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+/// Copy an RGBA8 picture back from the card, row by row; it must allow `COPY_SRC`.
+pub fn read_back(dev: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
     let (w, h) = (t.width(), t.height());
     let row = (w * 4).next_multiple_of(256);
     let b = dev.create_buffer(&wgpu::BufferDescriptor {

@@ -181,19 +181,23 @@ fn pieces_lie_on_the_ground_and_repeat() {
 }
 
 #[test]
-fn piece_shader_is_valid_wgsl() {
-    let src = format!(
-        "{}\n{}",
-        foreplay_wetness::WET_LOOK_WGSL,
-        crate::PIECES_WGSL
-    );
-    let m = naga::front::wgsl::parse_str(&src).expect("parse");
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&m)
-    .expect("valid");
+fn piece_shaders_are_valid_wgsl() {
+    for (name, last) in [("still", crate::PIECES_WGSL), ("live", crate::LIVE_WGSL)] {
+        let src = [
+            foreplay_wetness::WET_LOOK_WGSL,
+            crate::PIECE_LOOK_WGSL,
+            crate::PIECE_LIGHT_WGSL,
+            last,
+        ]
+        .join("\n");
+        let m = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&m)
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    }
 }
 
 #[test]
@@ -233,4 +237,24 @@ fn mulch_comes_apart_and_keeps_its_books() {
     let n = m.sheets.len();
     let mean = |s: &[crate::mulch::Sheet]| s.iter().map(|q| q.decay).sum::<f32>() / s.len() as f32;
     assert!(mean(&m.sheets[..n / 4]) > mean(&m.sheets[3 * n / 4..]) + 0.3);
+}
+
+#[test]
+fn one_sided_shapes_face_outward() {
+    // the live renderer skips the backs of solid pieces, so their triangles must wind outward
+    let shapes = crate::Shapes::grow(5);
+    for (n, p) in shapes.all.iter().enumerate().filter(|(_, p)| !p.two_sided) {
+        for (l, m) in p.lods.iter().enumerate() {
+            let volume: f32 =
+                m.i.chunks_exact(3)
+                    .map(|t| {
+                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.v[i as usize].pos);
+                        a[0] * (b[1] * c[2] - b[2] * c[1])
+                            + a[1] * (b[2] * c[0] - b[0] * c[2])
+                            + a[2] * (b[0] * c[1] - b[1] * c[0])
+                    })
+                    .sum();
+            assert!(volume > 0.0, "shape {n} ({:?}) level {l}: {volume}", p.kind);
+        }
+    }
 }

@@ -415,8 +415,8 @@ fn tube(m: &mut Mesh, pts: &[(V3, f32)], sides: usize, aux: f32) {
     for i in 0..pts.len() as u32 - 1 {
         for k in 0..s {
             let (k0, k1) = (base + i * s + k, base + i * s + (k + 1) % s);
-            m.tri(k0, k0 + s, k1);
-            m.tri(k1, k0 + s, k1 + s);
+            m.tri(k0, k1, k0 + s);
+            m.tri(k1, k1 + s, k0 + s);
         }
     }
     // caps
@@ -424,9 +424,9 @@ fn tube(m: &mut Mesh, pts: &[(V3, f32)], sides: usize, aux: f32) {
         for k in 1..s - 1 {
             let b = base + ring * s;
             if flip {
-                m.tri(b, b + k, b + k + 1);
-            } else {
                 m.tri(b, b + k + 1, b + k);
+            } else {
+                m.tri(b, b + k, b + k + 1);
             }
         }
     }

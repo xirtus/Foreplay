@@ -12,34 +12,34 @@ use crate::{Floor, Piece, Shapes};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-type M4 = [[f32; 4]; 4];
+pub(crate) type M4 = [[f32; 4]; 4];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct Frame {
-    clip: M4,
-    back: M4,
-    eye: [f32; 4],
-    sun: [f32; 4],
-    sun_c: [f32; 4],
-    sky_c: [f32; 4],
-    size: [f32; 4],
-    sun_clip: M4,
-    sun_map: [f32; 4],
+pub(crate) struct Frame {
+    pub(crate) clip: M4,
+    pub(crate) back: M4,
+    pub(crate) eye: [f32; 4],
+    pub(crate) sun: [f32; 4],
+    pub(crate) sun_c: [f32; 4],
+    pub(crate) sky_c: [f32; 4],
+    pub(crate) size: [f32; 4],
+    pub(crate) sun_clip: M4,
+    pub(crate) sun_map: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct SkyDir {
-    clip: M4,
-    dir: [f32; 4],
-    map: [f32; 4],
+pub(crate) struct SkyDir {
+    pub(crate) clip: M4,
+    pub(crate) dir: [f32; 4],
+    pub(crate) map: [f32; 4],
 }
 
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SUN_MAP: u32 = 8192;
 const SKY_MAP: u32 = 2048;
 /// Depth range of the light maps (m).
-const RANGE: f32 = 12.0;
+pub(crate) const RANGE: f32 = 12.0;
 
 /// One mesh in the shared buffers.
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +95,7 @@ impl Loaded {
     }
 }
 
-fn mul(a: &M4, b: &M4) -> M4 {
+pub(crate) fn mul(a: &M4, b: &M4) -> M4 {
     let mut o = [[0.0; 4]; 4];
     for (c, oc) in o.iter_mut().enumerate() {
         for (r, v) in oc.iter_mut().enumerate() {
@@ -108,7 +108,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 /// World to view: x right, y up, looking down -z.
-fn view(eye: [f32; 3], fwd: [f32; 3]) -> (M4, [f32; 3], [f32; 3]) {
+pub(crate) fn view(eye: [f32; 3], fwd: [f32; 3]) -> (M4, [f32; 3], [f32; 3]) {
     let up0 = if fwd[1].abs() > 0.999 {
         [0.0, 0.0, 1.0]
     } else {
@@ -125,7 +125,7 @@ fn view(eye: [f32; 3], fwd: [f32; 3]) -> (M4, [f32; 3], [f32; 3]) {
     (m, r, u)
 }
 /// Orthographic map of a square of half size `half` around `mid`, seen along `-dir`.
-fn ortho(mid: [f32; 3], dir: [f32; 3], half: f32, shift: (f32, f32)) -> M4 {
+pub(crate) fn ortho(mid: [f32; 3], dir: [f32; 3], half: f32, shift: (f32, f32)) -> M4 {
     let eye = [
         mid[0] + dir[0] * RANGE * 0.5,
         mid[1] + dir[1] * RANGE * 0.5,
@@ -140,6 +140,78 @@ fn ortho(mid: [f32; 3], dir: [f32; 3], half: f32, shift: (f32, f32)) -> M4 {
         [shift.0, shift.1, 0.0, 1.0],
     ];
     mul(&p, &v)
+}
+
+/// Camera, sun and canopy of a shot drawn `w` by `h`, for a patch around `mid`.
+pub(crate) fn frame(
+    shot: &Shot,
+    (w, h): (u32, u32),
+    mid: [f32; 3],
+    half: f32,
+    sky: u32,
+    sun_map: u32,
+) -> Frame {
+    let fwd = norm(std::array::from_fn(|a| shot.target[a] - shot.eye[a]));
+    let (v, r, u) = view(shot.eye, fwd);
+    let f = 1.0 / (shot.fov.to_radians() * 0.5).tan();
+    let asp = w as f32 / h as f32;
+    let near = 0.02;
+    // endless far plane: depth = 1 - near / distance
+    let proj = [
+        [f / asp, 0.0, 0.0, 0.0],
+        [0.0, f, 0.0, 0.0],
+        [0.0, 0.0, -1.0, -1.0],
+        [0.0, 0.0, -near, 0.0],
+    ];
+    let clip = mul(&proj, &v);
+    // its inverse, by hand: clip (x, y, d, 1) -> view ray over w = near / (1 - d)
+    let unproj = [
+        [asp / f, 0.0, 0.0, 0.0],
+        [0.0, 1.0 / f, 0.0, 0.0],
+        [0.0, 0.0, 0.0, -1.0 / near],
+        [0.0, 0.0, -1.0, 1.0 / near],
+    ];
+    let cam = [
+        [r[0], r[1], r[2], 0.0],
+        [u[0], u[1], u[2], 0.0],
+        [-fwd[0], -fwd[1], -fwd[2], 0.0],
+        [shot.eye[0], shot.eye[1], shot.eye[2], 1.0],
+    ];
+    let sun = norm(shot.sun);
+    Frame {
+        clip,
+        back: mul(&cam, &unproj),
+        eye: [shot.eye[0], shot.eye[1], shot.eye[2], shot.exposure],
+        sun: [sun[0], sun[1], sun[2], shot.sun_strength],
+        sun_c: [
+            shot.sun_colour[0],
+            shot.sun_colour[1],
+            shot.sun_colour[2],
+            shot.canopy,
+        ],
+        sky_c: [
+            shot.sky_colour[0],
+            shot.sky_colour[1],
+            shot.sky_colour[2],
+            sky as f32,
+        ],
+        size: [w as f32, h as f32, shot.samples.max(1) as f32, shot.wet],
+        sun_clip: ortho(mid, sun, half, (0.0, 0.0)),
+        sun_map: [
+            sun_map as f32,
+            2.0 * half / sun_map as f32,
+            RANGE,
+            0.0004 * shot.wet,
+        ],
+    }
+}
+
+/// Direction `s` of an even spread of `n` over the sky, nothing below 3 degrees.
+pub(crate) fn sky_dir(s: f32, n: f32, turn: f32) -> [f32; 3] {
+    let y = 0.05 + 0.95 * (s + 0.5) / n;
+    let a = turn * 2.399_963;
+    let q = (1.0 - y * y).sqrt();
+    [q * a.cos(), y, q * a.sin()]
 }
 
 impl PieceRenderer {
@@ -160,8 +232,10 @@ impl PieceRenderer {
             label: Some("pieces"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}\n{}",
+                    "{}\n{}\n{}\n{}",
                     foreplay_wetness::WET_LOOK_WGSL,
+                    crate::PIECE_LOOK_WGSL,
+                    crate::PIECE_LIGHT_WGSL,
                     crate::PIECES_WGSL
                 )
                 .into(),
@@ -409,60 +483,8 @@ impl PieceRenderer {
     pub fn draw(&self, l: &Loaded, shot: &Shot, sky: u32) -> Vec<u8> {
         let k = shot.samples.max(1);
         let (w, h) = (shot.width * k, shot.height * k);
-        let fwd = norm(std::array::from_fn(|a| shot.target[a] - shot.eye[a]));
-        let (v, r, u) = view(shot.eye, fwd);
-        let f = 1.0 / (shot.fov.to_radians() * 0.5).tan();
-        let asp = w as f32 / h as f32;
-        let near = 0.02;
-        // endless far plane: depth = 1 - near / distance
-        let proj = [
-            [f / asp, 0.0, 0.0, 0.0],
-            [0.0, f, 0.0, 0.0],
-            [0.0, 0.0, -1.0, -1.0],
-            [0.0, 0.0, -near, 0.0],
-        ];
-        let clip = mul(&proj, &v);
-        // its inverse, by hand: clip (x, y, d, 1) -> view ray over w = near / (1 - d)
-        let unproj = [
-            [asp / f, 0.0, 0.0, 0.0],
-            [0.0, 1.0 / f, 0.0, 0.0],
-            [0.0, 0.0, 0.0, -1.0 / near],
-            [0.0, 0.0, -1.0, 1.0 / near],
-        ];
-        let cam = [
-            [r[0], r[1], r[2], 0.0],
-            [u[0], u[1], u[2], 0.0],
-            [-fwd[0], -fwd[1], -fwd[2], 0.0],
-            [shot.eye[0], shot.eye[1], shot.eye[2], 1.0],
-        ];
-        let sun = norm(shot.sun);
         let half = l.half * 1.12;
-        let frame = Frame {
-            clip,
-            back: mul(&cam, &unproj),
-            eye: [shot.eye[0], shot.eye[1], shot.eye[2], shot.exposure],
-            sun: [sun[0], sun[1], sun[2], shot.sun_strength],
-            sun_c: [
-                shot.sun_colour[0],
-                shot.sun_colour[1],
-                shot.sun_colour[2],
-                shot.canopy,
-            ],
-            sky_c: [
-                shot.sky_colour[0],
-                shot.sky_colour[1],
-                shot.sky_colour[2],
-                sky as f32,
-            ],
-            size: [w as f32, h as f32, k as f32, shot.wet],
-            sun_clip: ortho(l.mid, sun, half, (0.0, 0.0)),
-            sun_map: [
-                SUN_MAP as f32,
-                2.0 * half / SUN_MAP as f32,
-                RANGE,
-                0.0004 * shot.wet,
-            ],
-        };
+        let frame = frame(shot, (w, h), l.mid, half, sky, SUN_MAP);
         let uni = |bytes: &[u8]| {
             self.dev
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -532,7 +554,7 @@ impl PieceRenderer {
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         };
-        let (seen, seen_d) = self.plan(l, shot, 0, Some(&clip));
+        let (seen, seen_d) = self.plan(l, shot, 0, Some(&frame.clip));
         let (shade, shade_d) = self.plan(l, shot, 1, None);
         let (seen, shade) = (inst(&seen), inst(&shade));
         let run = |pass: &mut wgpu::RenderPass<'_>, b: &wgpu::Buffer, d: &[Draw]| {
@@ -614,11 +636,7 @@ impl PieceRenderer {
         let gg = lit(&self.gather, &sky_v, false);
         let gf = auto_frame(&self.gather);
         for s in 0..sky {
-            // even over the half sphere, nothing below 3 degrees
-            let y = 0.05 + 0.95 * (s as f32 + 0.5) / sky as f32;
-            let a = s as f32 * 2.399_963;
-            let q = (1.0 - y * y).sqrt();
-            let dir = [q * a.cos(), y, q * a.sin()];
+            let dir = sky_dir(s as f32, sky as f32, s as f32);
             // shift the map by part of a texel each time, so its grid never shows
             let j = |m: f32| ((s as f32 * m).fract() - 0.5) * 2.0 / SKY_MAP as f32;
             let sd = SkyDir {
@@ -660,7 +678,7 @@ impl PieceRenderer {
     }
 }
 
-fn clear_depth(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+pub(crate) fn clear_depth(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAttachment<'_> {
     wgpu::RenderPassDepthStencilAttachment {
         view,
         depth_ops: Some(wgpu::Operations {

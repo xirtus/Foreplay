@@ -692,12 +692,14 @@
       "Shapes",
       "scatter",
       "Mulch",
-      "PieceRenderer"
+      "PieceRenderer",
+      "LiveFloor"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
-      "wetness"
+      "wetness",
+      "tessera-scatter"
     ],
     "tags": [
       "sandbox",
@@ -710,7 +712,7 @@
       "crates/foreplay-soil/README.md"
     ],
     "repo": "",
-    "notes": "Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
   },
   {
     "id": "fp-parkour",
