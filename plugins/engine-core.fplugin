@@ -1,0 +1,28 @@
+{
+  "id": "engine-core",
+  "name": "Engine core (IR, core, platform, assets)",
+  "category": "core",
+  "summary": "Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins).",
+  "status": "shipping",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-ir",
+    "crates/foreplay-core/src/lib.rs",
+    "crates/foreplay-platform",
+    "crates/foreplay-assets"
+  ],
+  "entry": [
+    "ForeplayTransform3D",
+    "HostTarget"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "core"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "foreplay-core holds many systems in one crate; `fpkit scan` lists its big modules as uncatalogued until they get their own plugin."
+}

@@ -1,0 +1,25 @@
+[package]
+name = "{{crate}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+description = "{{name}}: a Foreplay game (template {{template}})"
+
+# A game is its own workspace; it builds against the engine checkout by path.
+[workspace]
+
+[dependencies]
+foreplay-showcase = { path = "{{engine}}/crates/foreplay-showcase" }
+foreplay-gameplay = { path = "{{engine}}/crates/foreplay-gameplay" }
+foreplay-physics = { path = "{{engine}}/crates/foreplay-physics" }
+foreplay-fps = { path = "{{engine}}/crates/foreplay-fps" }
+
+[profile.release]
+debug = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

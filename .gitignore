@@ -22,3 +22,5 @@ release-secret.txt
 /.codex/
 __pycache__/
 *.pyc
+/assets-local/
+/games/

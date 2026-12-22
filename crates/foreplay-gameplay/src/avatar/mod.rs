@@ -6,7 +6,7 @@
 //!   landing impacts. Mirrors `Expedition::simulate` / `Expedition::integrate`
 //!   (foreplay-physics/src/expedition.rs) and `FernbankLocomotionExt`
 //!   (foreplay-player/src/fernbank_locomotion.rs).
-//! - `moves.rs`: Hyper dodge roll and falling ledge catch, ledge hang, Voyager
+//! - `moves.rs`: Hyper dodge roll and falling ledge catch (into the ledge hang), Voyager
 //!   wall run, landing roll and coil tuck, crouch headroom.
 //! - `flight.rs`: wingsuit (lift/drag polar, banked coordinated turns, flare,
 //!   land vs crash) and ram-air parachute. Mirrors `AerodynamicPolar`,
@@ -75,6 +75,8 @@ pub enum AvatarEvent {
     Vaulted,
     ClimbStart,
     LedgeMantle,
+    /// Caught a ledge by the hands.
+    LedgeGrab,
     WallBoost,
     WingsuitOpen,
     ParachuteOpen,
@@ -93,7 +95,8 @@ pub enum AvatarEvent {
     JetpackOff,
     JetpackEmpty,
     DodgeRoll,
-    /// Crouch tapped just before a big impact: rolled it off, no damage.
+    /// Crouch tapped just before a big impact, or touched down from a glide /
+    /// canopy: rolled it off, no damage.
     LandingRoll {
         speed: f32,
     },
@@ -157,6 +160,45 @@ pub(crate) struct Mantle {
     pub dur: f32,
     /// Horizontal speed to keep after the move (vault) / ledge boost.
     pub exit_speed: f32,
+    /// Where the hands go: the obstacle's top edge nearest the start.
+    pub edge: Vec3,
+    /// A vault (low, at speed: hands plant and the legs swing over) rather
+    /// than a mantle (pull up onto the top).
+    pub vault: bool,
+}
+
+/// Hanging from a ledge by the hands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hang {
+    /// Height of the ledge top (the hands).
+    pub edge_y: f32,
+    /// Outward wall normal (xz).
+    pub wall_n: Vec2,
+}
+
+/// What a traversal move is doing, for hand / foot placement on edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Traversal {
+    None,
+    /// Vaulting or mantling: start feet, landing feet, the edge the hands
+    /// plant on, progress 0..1, vault or mantle.
+    Mantle {
+        from: Vec3,
+        to: Vec3,
+        edge: Vec3,
+        progress: f32,
+        vault: bool,
+    },
+    /// Hanging from a ledge: the edge point straight ahead of the chest and
+    /// the outward wall normal.
+    Hang {
+        edge: Vec3,
+        wall_n: Vec2,
+    },
+    /// Free climbing a wall (hands and feet on the face).
+    Climb {
+        wall_n: Vec2,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -207,6 +249,10 @@ pub struct Avatar {
     pub health: f32,
     /// 0..1 sprint / climb stamina.
     pub stamina: f32,
+    /// Stamina regen and sprint drain come from outside (Oxide survival
+    /// vitals, `oxide_body.rs`); the rig then only spends its action costs
+    /// (jump, slide, climb, wall boost, hang).
+    pub stamina_external: bool,
     /// Seconds of air left underwater.
     pub breath: f32,
     pub grounded: bool,
@@ -222,8 +268,11 @@ pub struct Avatar {
     pub(crate) slide_dir: Vec2,
     pub(crate) slide_cooldown: f32,
     pub(crate) recover: f32,
+    /// Landing roll in progress: (elapsed, duration) seconds.
+    pub(crate) roll: Option<(f32, f32)>,
     pub(crate) wall_n: Vec2,
     pub(crate) mantle: Option<Mantle>,
+    pub(crate) hang: Option<Hang>,
     pub(crate) wing: Wing,
     pub(crate) gait: f32,
     pub(crate) lean: Vec2,
@@ -242,8 +291,6 @@ pub struct Avatar {
     pub(crate) last_wall_n: Vec2,
     /// Legs tucked in the air (coil jump).
     pub(crate) tuck: bool,
-    /// Ledge top while hanging.
-    pub(crate) hang_top: f32,
 }
 
 impl Avatar {
@@ -260,6 +307,7 @@ impl Avatar {
             tuning,
             health: 100.0,
             stamina: 1.0,
+            stamina_external: false,
             breath: tuning.breath_max,
             grounded: true,
             board: None,
@@ -272,8 +320,10 @@ impl Avatar {
             slide_dir: Vec2::ZERO,
             slide_cooldown: 0.0,
             recover: 0.0,
+            roll: None,
             wall_n: Vec2::ZERO,
             mantle: None,
+            hang: None,
             wing: Wing::default(),
             gait: 0.0,
             lean: Vec2::ZERO,
@@ -290,7 +340,6 @@ impl Avatar {
             wall_cooldown: 0.0,
             last_wall_n: Vec2::ZERO,
             tuck: false,
-            hang_top: 0.0,
         }
     }
 
@@ -306,7 +355,21 @@ impl Avatar {
         self.peak_y
     }
 
+    /// Continuous stamina change (sprint drain < 0, regen > 0), skipped when
+    /// an outside survival model owns the meter.
+    pub(crate) fn stamina_over_time(&mut self, rate: f32, dt: f32) {
+        if !self.stamina_external {
+            self.stamina = (self.stamina + rate * dt).clamp(0.0, 1.0);
+        }
+    }
+
     pub(crate) fn set_mode(&mut self, m: AvatarMode) {
+        if !matches!(
+            m,
+            AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch
+        ) {
+            self.roll = None;
+        }
         if self.mode != m {
             self.mode = m;
             self.mode_time = 0.0;
@@ -323,6 +386,7 @@ impl Avatar {
         self.yaw = yaw;
         self.vel = Vec3::ZERO;
         self.mantle = None;
+        self.hang = None;
         self.board = None;
         self.set_mode(AvatarMode::Walk);
     }
@@ -423,7 +487,6 @@ impl Avatar {
             AvatarMode::Wipeout => self.step_wipeout(&inp, world, t, dt),
             AvatarMode::Roll => self.step_roll(&inp, world, t, dt),
             AvatarMode::WallRun => self.step_wallrun(&inp, pressed, world, dt),
-            AvatarMode::Hang => self.step_hang(&inp, pressed, world, dt),
             _ => self.step_ground(&inp, pressed, world, t, dt),
         }
 
@@ -481,10 +544,12 @@ impl Avatar {
             }
             _ => (self.pos, self.yaw, self.lean),
         };
-        let (action, action_id) = match (self.mantle, self.mode) {
-            (Some(m), _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+        let (action, action_id) = match (self.mantle, self.roll, self.mode) {
+            (Some(m), _, _) => ((m.t / m.dur).clamp(0.0, 1.0), 0),
+            // forward landing roll out of a glide (hero anim action 6)
+            (None, Some((t, d)), _) => ((t / d).clamp(0.0, 1.0), 6),
             // 6 = whole-body forward roll (combat uses 1-5)
-            (None, AvatarMode::Roll) => (
+            (None, None, AvatarMode::Roll) => (
                 (self.mode_time / self.roll_time.max(1e-3)).clamp(0.0, 1.0),
                 6,
             ),
@@ -505,6 +570,40 @@ impl Avatar {
             action_id,
             board: None,
         }
+    }
+
+    /// The traversal move in progress (hand / foot targets for the pose).
+    #[must_use]
+    pub fn traversal(&self) -> Traversal {
+        if let Some(m) = self.mantle {
+            return Traversal::Mantle {
+                from: m.from,
+                to: m.to,
+                edge: m.edge,
+                progress: (m.t / m.dur).clamp(0.0, 1.0),
+                vault: m.vault,
+            };
+        }
+        if self.mode == AvatarMode::Climb {
+            if let Some(h) = self.hang {
+                let into = -h.wall_n;
+                let p = self.pos + Vec3::new(into.x, 0.0, into.y) * (self.tuning.radius + 0.08);
+                return Traversal::Hang {
+                    edge: Vec3::new(p.x, h.edge_y, p.z),
+                    wall_n: h.wall_n,
+                };
+            }
+            return Traversal::Climb {
+                wall_n: self.wall_n,
+            };
+        }
+        Traversal::None
+    }
+
+    /// Hanging from a ledge.
+    #[must_use]
+    pub fn hanging(&self) -> bool {
+        self.mode == AvatarMode::Climb && self.hang.is_some()
     }
 
     /// Wingsuit glide ratio (L/D) of the last tick, 0 when not flying.

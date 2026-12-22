@@ -1,0 +1,26 @@
+{
+  "id": "advanced-lighting",
+  "name": "MegaLights, Substrate, Lumen cards, hair volumes",
+  "category": "render",
+  "summary": "Stochastic many-light direct lighting with Substrate layered BSDFs, Lumen-style surface cache cards and radiance cache, virtual shadow maps, hair volumes.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/megalights_substrate.rs",
+    "crates/foreplay-render/src/lumen_vsm_hair_volumes.rs"
+  ],
+  "entry": [
+    "MegaLightSource",
+    "LumenMeshCard"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

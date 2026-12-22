@@ -1,0 +1,12 @@
+{
+  "preset": "FullConvergence",
+  "viewport_width": 1280,
+  "viewport_height": 720,
+  "water_level_y": 0.0,
+  "swe_substeps": 2,
+  "plunge_couple_strength": 1.0,
+  "hex_tiling_strength": 1.0,
+  "rainbow_intensity": 1.0,
+  "glory_intensity": 1.0,
+  "sun_shaft_intensity": 1.0
+}

@@ -1,0 +1,1 @@
+[{"t":0.3,"jetpack":true},{"t":0.5,"jump":2.0},{"t":1.4,"shot":"jetpack_liftoff"},{"t":2.6,"shot":"jetpack_climb"},{"t":3.0,"mv":[0,1],"sprint":true},{"t":5.0,"shot":"jetpack_cruise"},{"t":6.0,"mv":[0,0],"sprint":false},{"t":7.0,"shot":"jetpack_hover"},{"t":7.2,"crouch":true},{"t":12.0,"crouch":false},{"t":12.5,"shot":"jetpack_landed"}]

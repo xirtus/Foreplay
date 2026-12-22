@@ -9,9 +9,10 @@ pub mod save_slot;
 pub mod sexos_runtime;
 pub mod xr_server;
 
+pub use gamepad_gilrs::{GilrsGamepadBridge, RumbleEffect};
+#[cfg(not(target_os = "hermit"))]
 pub use gamepad_gilrs::{
-    GilrsGamepadBridge, RumbleEffect, from_winit_keycode, from_winit_mouse_button, map_gilrs_axis,
-    map_gilrs_button,
+    from_winit_keycode, from_winit_mouse_button, map_gilrs_axis, map_gilrs_button,
 };
 pub use input_map::{
     ActionConfig, GamepadAxisId, GamepadButtonId, InputEvent, InputMap, InputServer, InputTrigger,

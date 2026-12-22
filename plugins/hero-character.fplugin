@@ -1,0 +1,31 @@
+{
+  "id": "hero-character",
+  "name": "Hero character and animation",
+  "category": "character",
+  "summary": "The playable hero: our own models (Andreas Xirtus) with CPU skinning, procedural gait and mode poses for every activity, props (board, wingsuit membranes, weapons), plus NPC model loading.",
+  "status": "shipping",
+  "crate": "foreplay-showcase",
+  "paths": [
+    "crates/foreplay-showcase/src/play/hero.rs",
+    "crates/foreplay-showcase/src/play/hero",
+    "crates/foreplay-showcase/src/play/models"
+  ],
+  "entry": [
+    "Hero",
+    "CharacterAsset",
+    "AnimLib"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/game.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "character"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": "Model files are local-only (assets-local/suprasurfer, scripts/fetch_suprasurfer_assets.sh); without them a procedural hero is used. Persona will replace both."
+}

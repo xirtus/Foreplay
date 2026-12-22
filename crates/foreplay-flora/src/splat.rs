@@ -881,7 +881,9 @@ impl FarCanopyHierarchy {
             entry.sum_crown_area += std::f32::consts::PI * crown_r * crown_r;
             entry.sum_albedo += Vec3::from_array(sp.leaf_summer);
             entry.sum_leaf_area += leaf_cnt * sp.leaf_len * sp.leaf_len * sp.leaf_aspect * s * s;
-            entry.species_counts[sp_idx] += 1;
+            // The far-canopy mix packs 8 species weights; species past the 8th
+            // (Douglas fir, redwood, hazel...) share the last slot.
+            entry.species_counts[sp_idx.min(7)] += 1;
         }
 
         let cell_area = fine_cell * fine_cell;

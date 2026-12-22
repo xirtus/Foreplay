@@ -36,6 +36,11 @@ pub mod social_economy;
 pub mod vitals;
 pub mod world_env;
 pub mod world_interaction;
+pub use oxide_mst as mst;
+pub use oxide_mst::{
+    GlobalSaveManager, MstClient, MstRegistry, MstServer, MstWorld, MstWorldConfig,
+    MstWorldSaveEnvelope,
+};
 
 use std::fmt;
 

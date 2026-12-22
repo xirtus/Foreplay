@@ -1,0 +1,4 @@
+# Share the engine's build folder: the engine is compiled once for every game
+# (and the disk does not fill up with copies of it).
+[build]
+target-dir = "{{engine}}/target"

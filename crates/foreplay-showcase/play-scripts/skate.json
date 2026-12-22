@@ -1,0 +1,13 @@
+[
+  {"t": 0.0, "mv": [0, 1]},
+  {"t": 0.4, "shot": "skate_pushing"},
+  {"t": 0.6, "mv": [0, 0]},
+  {"t": 1.2, "shot": "skate_kicker_air"},
+  {"t": 1.8, "jump": 0.12},
+  {"t": 2.05, "shot": "skate_ollie_air"},
+  {"t": 2.9, "shot": "skate_grinding"},
+  {"t": 4.15, "sprint": true},
+  {"t": 4.4, "shot": "skate_powerslide"},
+  {"t": 4.8, "sprint": false},
+  {"t": 6.0, "shot": "skate_line_landed"}
+]
