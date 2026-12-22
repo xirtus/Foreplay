@@ -11,6 +11,7 @@
 //! `--frames N` runs without a window and prints times: `[--size WxH] [--shots DIR] [--still]
 //! [--half M] [--sky-maps]`; the last draws every piece into the sky depth maps instead of letting
 //! the floor remember its sky light, to compare.
+use foreplay_soil::clock::STEPS;
 use foreplay_soil::live::LiveFloor;
 use foreplay_soil::render::{Shot, read_back};
 use foreplay_soil::{Floor, Mulch, Piece, Shapes, Soil, Window, scatter};
@@ -127,6 +128,7 @@ fn device(
     }))
     .expect("graphics adapter");
     let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: LiveFloor::features(&adapter),
         required_limits: LiveFloor::limits(pieces).using_resolution(adapter.limits()),
         ..Default::default()
     }))
@@ -140,6 +142,33 @@ fn main() {
     match o.frames {
         Some(n) => walk(&o, &scene, n),
         None => window::open(&o, scene),
+    }
+}
+
+/// Each step's share of a frame, in words for the title bar and the times file.
+fn shares(live: &mut LiveFloor) -> String {
+    match live.times() {
+        Some((ms, _)) => STEPS
+            .iter()
+            .zip(ms)
+            .map(|(name, t)| format!("{name} {t:.1}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        None => "no step times from this graphics card".into(),
+    }
+}
+
+/// Add a line to forest-times.txt, in `target` if there is one here.
+fn note(line: &str) {
+    use std::io::Write;
+    let dir = std::path::Path::new("target");
+    let dir = if dir.is_dir() { dir } else { ".".as_ref() };
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("forest-times.txt"));
+    if let Ok(mut f) = file {
+        let _ = writeln!(f, "{line}");
     }
 }
 
@@ -189,10 +218,16 @@ fn walk(o: &Options, s: &Scene, frames: u32) {
     let first = times.remove(0);
     times.sort_by(f32::total_cmp);
     if let Some(mid) = times.get(times.len() / 2) {
-        println!(
-            "first frame {first:.0} ms, then {mid:.1} ms a frame (median of {})",
-            times.len()
+        let line = format!(
+            "{} at {}x{}: first frame {first:.0} ms, then {mid:.1} ms a frame (median of {}); ms by step: {}",
+            adapter.get_info().name,
+            o.size.0,
+            o.size.1,
+            times.len(),
+            shares(&mut live)
         );
+        println!("{line}");
+        note(&line);
     }
     for (name, (n, tri)) in ["seen", "sun map", "one sky map"]
         .iter()
@@ -212,7 +247,7 @@ mod window {
 
 #[cfg(feature = "app")]
 mod window {
-    use super::{Options, Scene, device, light};
+    use super::{Options, Scene, device, light, note, shares};
     use foreplay_soil::live::LiveFloor;
     use foreplay_soil::render::Shot;
     use foreplay_soil::{Handful, Piece};
@@ -486,10 +521,14 @@ mod window {
             let t = self.frames.1.elapsed().as_secs_f32();
             if t > 1.0 {
                 let fps = self.frames.0 as f32 / t;
-                card.window.set_title(&format!(
-                    "Forest floor: {fps:.0} fps at {}x{}",
-                    size.0, size.1
-                ));
+                let line = format!(
+                    "{fps:.0} fps at {}x{}, ms by step: {}",
+                    size.0,
+                    size.1,
+                    shares(&mut card.live)
+                );
+                card.window.set_title(&format!("Forest floor: {line}"));
+                note(&line);
                 self.frames = (0, Instant::now());
             }
         }
