@@ -10,7 +10,8 @@
 //! cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR [frames-every-n] [person-seed]
 //!
 //! BVH_DIR holds the motion clips (kept outside the repo, see
-//! docs/LEARNED_ANIMATION.md); clips missing from it are skipped.
+//! docs/LEARNED_ANIMATION.md); clips missing from it are skipped. `own` in its
+//! place uses Foreplay's own motion (`foreplay_motion::own`).
 
 #[path = "common/stage.rs"]
 mod stage;
@@ -22,11 +23,13 @@ use foreplay_motion::control::Wish;
 use foreplay_motion::database::{Database, Weights};
 use foreplay_motion::grow::Gait;
 use foreplay_motion::metrics::Recorder;
+use foreplay_motion::own::{self, Style};
 use foreplay_motion::runtime::{LoopBaseline, Matcher, Output};
 use foreplay_motion::skeleton::{Clip, Globals, Skeleton, yaw_of};
 use foreplay_people::{Hair, Legs, Outfit, Person, PersonRecipe, Sleeves};
 use stage::{Actor, Footprint, View, render};
 use std::io::Write;
+use std::sync::Arc;
 
 const CLIPS: &[&str] = &[
     "idle_neutral",
@@ -126,6 +129,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         skel.get_or_insert(sk);
         clips.push((name.to_string(), clip));
     }
+    if args[1] == "own" {
+        // Foreplay's own footsteps, no motion files at all.
+        let style = Style::default();
+        skel = Some(own::skeleton());
+        clips = vec![
+            ("idle_neutral".into(), own::stand(&style)),
+            ("walk_forward".into(), own::walk(&style)),
+            ("run_sprint".into(), own::run(&style)),
+        ];
+    }
     let skel = skel.ok_or("no clips found")?;
     if std::env::var_os("FP_NO_GROW").is_none() {
         let find = |n: &str| clips.iter().find(|c| c.0 == n).map(|c| &c.1);
@@ -157,8 +170,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     person.set_outfit(Outfit { top: [1.0, 0.05, 0.32], bottom: [0.035, 0.03, 0.10], shoes: teal, hair_color: [0.02, 0.012, 0.05], sleeves: Sleeves::Short, legs: Legs::Long, hair: Hair::Short, barefoot: false });
     let colors = person.vertex_colors();
     let mut walkers = [(); 2].map(|_| Walker::new(&person, &skel).expect("checked above"));
-    let db = Database::build(skel, &clips, Weights::default());
-    eprintln!("database: {} clips, {} frames, {} joints", clips.len(), db.frames.len(), db.skeleton.len());
+    let mut db = Database::build(skel, &clips, Weights::default());
+    db.prefer_steady(own::is_special);
+    let db = Arc::new(db);
+    eprintln!(
+        "database: {} clips, {} frames, {} joints",
+        clips.len(),
+        db.frames.len(),
+        db.skeleton.len()
+    );
     let ground = {
         let mut v: Vec<f32> = Vec::new();
         let mut g = foreplay_motion::skeleton::Globals::default();
@@ -176,8 +196,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Only draw this many seconds, e.g. FP_SHOW=1.4,3.0
     let shown = std::env::var("FP_SHOW").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some(a.parse().ok()?..b.parse().ok()?))).unwrap_or(0.0..f32::MAX);
     let total = (19.0 * fps) as usize;
-    let mut before = LoopBaseline::new(&db, "idle_neutral", "walk_forward", "run_sprint", Vec3::ZERO, 0.0);
-    let mut after = Matcher::new(&db, "idle_neutral", Vec3::ZERO, 0.0);
+    let mut before = LoopBaseline::new(
+        &db,
+        "idle_neutral",
+        "walk_forward",
+        "run_sprint",
+        Vec3::ZERO,
+        0.0,
+    );
+    let mut after = Matcher::new(db.clone(), "idle_neutral", Vec3::ZERO, 0.0);
     let (mut ob, mut oa) = (Output::default(), Output::default());
     let mut tracks = [Track { marks: vec![], cam_target: Vec3::new(0.0, 1.0, 0.0) }, Track { marks: vec![], cam_target: Vec3::new(0.0, 1.0, 0.0) }];
     let (w, h) = (960usize, 720usize);

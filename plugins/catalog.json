@@ -1007,7 +1007,7 @@
     "id": "learned-motion",
     "name": "Learned motion (motion matching locomotion)",
     "category": "character",
-    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Bring your own clips; none ship in the repo.",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -1019,7 +1019,9 @@
       "Matcher::step",
       "Wish",
       "grow::Gait",
-      "body::BodyDriver"
+      "body::BodyDriver",
+      "own::database",
+      "foreplay_people::Mover"
     ],
     "used_by": [],
     "controls": {},
@@ -1033,7 +1035,7 @@
       "docs/LEARNED_ANIMATION.md"
     ],
     "repo": "",
-    "notes": "Drives Genny people in the demo, not the game avatar yet, so it is not tagged sandbox. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+    "notes": "Moves the persona-people passers-by; the playable character does not use it yet. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
     "id": "mass-city",
