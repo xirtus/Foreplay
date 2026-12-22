@@ -8,12 +8,13 @@
 //! MIT/Apache-2.0 ideas from `Graphite` (generation-indexed DAG), `Blackjack` (procedural
 //! geometry operators), `Stream` (paged CoW caching), and `Manifold` (watertight CSG/fracture).
 
+use crate::geo_carry::{PrimSource, carry_detail, carry_from_prims, import_column, merge_geo};
 use crate::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind, GeoVdbAttachment,
-    PackedGeoKind, PackedGeoPayload,
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoGroup, GeoPrimKind,
+    GeoVdbAttachment, GroupDomain, PackedGeoKind, PackedGeoPayload,
 };
-use crate::mesh::{PolyFace, PolyMesh};
-use crate::ops::{BooleanOp, boolean_csg};
+use crate::mesh::PolyFace;
+use crate::ops::{BooleanOp, boolean_csg_geo};
 use crate::primitives::{
     primitive_cone, primitive_cube, primitive_cylinder, primitive_grid, primitive_ico_sphere,
     primitive_plane, primitive_torus, primitive_uv_sphere,
@@ -601,15 +602,84 @@ impl SopDag {
         false
     }
 
-    pub(crate) fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
-        let mut pairs: Vec<(usize, SopNodeId)> = self
+    /// Wires into `node` as `(input index, source)`, sorted by index.
+    ///
+    /// The index is the port number for operators with fixed ports; wires beyond the last port
+    /// are ignored. `Merge` and `SequenceBlend` take a list, so theirs is the position in port
+    /// (then wire) order. `BlendShapes` pairs target `i` with weight `i - 1`, so an unwired
+    /// target below a wired one reads the base (no change) instead of shifting the weights.
+    fn bound_inputs(&self, node: SopNodeId) -> Vec<(usize, SopNodeId)> {
+        let mut wires: Vec<(usize, SopNodeId)> = self
             .edges
             .iter()
             .filter(|e| e.to_node == node)
             .map(|e| (e.to_port, e.from_node))
             .collect();
-        pairs.sort_by_key(|p| p.0);
-        pairs.into_iter().map(|(_, n)| n).collect()
+        wires.sort_by_key(|w| w.0);
+        let Some(n) = self.get_node(node) else {
+            return wires;
+        };
+        match (n.op.max_inputs(), &n.op) {
+            // A bypassed node passes port 0 on, whatever its operator accepts.
+            (Some(max), _) => wires.retain(|w| n.flags.bypass || w.0 < max),
+            (None, SopOp::BlendShapes(p)) => {
+                if let Some(&(0, base)) = wires.first() {
+                    let mut full: Vec<SopNodeId> = Vec::with_capacity(wires.len());
+                    for &(port, from) in &wires {
+                        // Targets past the last weight weigh 0; their gaps do not matter.
+                        while full.len() < port.min(p.weights.len() + 1) {
+                            full.push(base);
+                        }
+                        full.push(from);
+                    }
+                    wires = full.into_iter().enumerate().collect();
+                }
+            }
+            (None, SopOp::SequenceBlend(_)) if wires.first().is_some_and(|w| w.0 > 0) => {}
+            (None, _) => {
+                for (i, w) in wires.iter_mut().enumerate() {
+                    w.0 = i;
+                }
+            }
+        }
+        wires
+    }
+
+    /// Sources feeding `node`, in input order (see [`Self::bound_inputs`]).
+    pub(crate) fn upstream_inputs(&self, node: SopNodeId) -> Vec<SopNodeId> {
+        self.bound_inputs(node).into_iter().map(|w| w.1).collect()
+    }
+
+    /// Fails if any node needed for `node` lacks a required input, sources first.
+    ///
+    /// Runs before the cache is read: cache keys do not include port numbers, so a wire moved
+    /// to the wrong port would otherwise be answered with the old result.
+    fn check_wiring(
+        &self,
+        node: SopNodeId,
+        visited: &mut BTreeSet<SopNodeId>,
+    ) -> Result<(), SopError> {
+        if !visited.insert(node) {
+            return Ok(());
+        }
+        let n = self.get_node(node).ok_or(SopError::NodeNotFound(node))?;
+        if n.flags.lock && n.locked_geo.is_some() {
+            return Ok(());
+        }
+        let bound = self.bound_inputs(node);
+        for &(_, up) in &bound {
+            self.check_wiring(up, visited)?;
+        }
+        let required = n.op.required_inputs();
+        let required = match n.flags.bypass {
+            false => required,
+            // An unwired bypassed node is empty, but input 1 never stands in for input 0.
+            true => required.min(usize::from(!bound.is_empty())),
+        };
+        match (0..required).find(|port| !bound.iter().any(|w| w.0 == *port)) {
+            Some(port) => Err(SopError::MissingInput { node, port }),
+            None => Ok(()),
+        }
     }
 
     fn downstream_count(&self, node: SopNodeId) -> usize {
@@ -712,6 +782,7 @@ impl SopDag {
         ctx: &WrangleEvalContext,
         report: &mut CookReport,
     ) -> Result<Arc<GeoDetail>, SopError> {
+        self.check_wiring(target, &mut BTreeSet::new())?;
         let mut hashes = BTreeMap::new();
         let output_hash = self.collect_cook_hashes(
             target,
@@ -786,28 +857,17 @@ impl SopDag {
         }
 
         // Lazy field fusion check: collapse sequential pure element-wise wrangle/transform chain
-        if let Some((base_node_opt, fused_sources, domain, chain_len)) =
-            self.detect_fusible_chain(node_id)
-            && chain_len >= 2
+        if let Some((base_node_opt, steps, domain)) = self.detect_fusible_chain(node_id)
+            && steps.len() >= 2
         {
+            let chain_len = steps.len();
             let mut geo = if let Some(base_id) = base_node_opt {
                 (*self.eval_node(base_id, cache, external_inputs, ctx, hashes, report)?).clone()
             } else {
                 GeoDetail::new()
             };
-            let src_refs: Vec<&str> = fused_sources.iter().map(String::as_str).collect();
-            let compiled = CompiledWrangle::compile_fused(&src_refs, domain).map_err(|e| {
-                SopError::Wrangle {
-                    node: node_id,
-                    msg: e.to_string(),
-                }
-            })?;
-            compiled
-                .execute(&mut geo, ctx)
-                .map_err(|e| SopError::Wrangle {
-                    node: node_id,
-                    msg: e.to_string(),
-                })?;
+            run_fused_steps(&mut geo, &steps, domain, ctx)
+                .map_err(|msg| SopError::Wrangle { node: node_id, msg })?;
             report.fused_chains += 1;
             report.fused_nodes += chain_len;
             report.cooked_nodes += 1;
@@ -817,16 +877,16 @@ impl SopDag {
             return Ok(arc);
         }
 
-        let upstream = self.upstream_inputs(node_id);
-        let mut inputs = Vec::with_capacity(upstream.len());
-        for up in upstream {
-            inputs.push(self.eval_node(up, cache, external_inputs, ctx, hashes, report)?);
+        let mut inputs = CookInputs::default();
+        for (port, up) in self.bound_inputs(node_id) {
+            let geo = self.eval_node(up, cache, external_inputs, ctx, hashes, report)?;
+            inputs.bind(port, geo);
         }
 
         if node.flags.bypass {
             let out = inputs
-                .into_iter()
-                .next()
+                .first()
+                .cloned()
                 .unwrap_or_else(|| Arc::new(GeoDetail::new()));
             trace_mark(report, CookOutcome::Bypassed);
             cache.insert(hash, Arc::clone(&out));
@@ -834,14 +894,19 @@ impl SopDag {
         }
 
         let mut topo_delta = None;
-        let result = Arc::new(eval_sop_op(
+        let mut result = eval_sop_op(
             node_id,
             &node.op,
             &inputs,
             external_inputs,
             ctx,
             &mut topo_delta,
-        )?);
+        )?;
+        // Whole-geometry data follows input 0 through operators that rebuild the elements.
+        if let Some(first) = inputs.first() {
+            carry_detail(&mut result, first);
+        }
+        let result = Arc::new(result);
         if let Some(delta) = topo_delta {
             report.topo_deltas.push((node_id, delta));
         }
@@ -852,12 +917,13 @@ impl SopDag {
     }
 
     /// Detects a maximal linear chain ending at `tail_id` consisting solely of pure element-wise
-    /// `AttrWrangle` (on matching `AttrDomain`) and `Transform` nodes (which lower to `Point` wrangles).
+    /// `AttrWrangle` (on matching `AttrDomain`) and unrotated `Transform` nodes (which act on the
+    /// `Point` domain). Returns the node feeding the chain and the steps in cook order.
     fn detect_fusible_chain(
         &self,
         tail_id: SopNodeId,
-    ) -> Option<(Option<SopNodeId>, Vec<String>, AttrDomain, usize)> {
-        let mut chain_nodes: Vec<(SopNodeId, String)> = Vec::new();
+    ) -> Option<(Option<SopNodeId>, Vec<FusedStep<'_>>, AttrDomain)> {
+        let mut steps: Vec<FusedStep<'_>> = Vec::new();
         let mut cur_id = tail_id;
         let mut target_domain: Option<AttrDomain> = None;
 
@@ -869,25 +935,25 @@ impl SopDag {
             if cur_id != tail_id && self.downstream_count(cur_id) > 1 {
                 break;
             }
-            let (dom, code) = match &node.op {
+            let (dom, step) = match &node.op {
                 SopOp::AttrWrangle { domain, code } => {
                     let compiled = CompiledWrangle::compile(code, *domain).ok()?;
                     if !compiled.ir.is_pure_elementwise {
                         break;
                     }
-                    (*domain, code.clone())
+                    (*domain, FusedStep::Wrangle(code))
                 }
                 SopOp::Transform {
                     translate,
                     rotate_deg,
                     scale,
-                } if *rotate_deg == [0.0, 0.0, 0.0] => {
-                    let code = format!(
-                        "@P = vec3(@P.x * {:.6} + {:.6}, @P.y * {:.6} + {:.6}, @P.z * {:.6} + {:.6});",
-                        scale[0], translate[0], scale[1], translate[1], scale[2], translate[2]
-                    );
-                    (AttrDomain::Point, code)
-                }
+                } if *rotate_deg == [0.0, 0.0, 0.0] => (
+                    AttrDomain::Point,
+                    FusedStep::Transform {
+                        translate: *translate,
+                        scale: *scale,
+                    },
+                ),
                 _ => break,
             };
             if let Some(td) = target_domain {
@@ -897,28 +963,89 @@ impl SopDag {
             } else {
                 target_domain = Some(dom);
             }
-            chain_nodes.push((cur_id, code));
-
-            let ups = self.upstream_inputs(cur_id);
-            if ups.len() != 1 {
-                let base = ups.into_iter().next();
-                chain_nodes.reverse();
-                let count = chain_nodes.len();
-                let codes = chain_nodes.into_iter().map(|(_, c)| c).collect();
-                return Some((base, codes, target_domain?, count));
+            steps.push(step);
+            match self.upstream_inputs(cur_id).first() {
+                Some(&up) => cur_id = up,
+                None => {
+                    steps.reverse();
+                    return Some((None, steps, target_domain?));
+                }
             }
-            cur_id = ups[0];
         }
 
-        if chain_nodes.len() < 2 {
+        // `cur_id` is the first node that did not join: the input of the chain.
+        if steps.len() < 2 {
             return None;
         }
-        chain_nodes.reverse();
-        let first_id = chain_nodes[0].0;
-        let base = self.upstream_inputs(first_id).into_iter().next();
-        let count = chain_nodes.len();
-        let codes = chain_nodes.into_iter().map(|(_, c)| c).collect();
-        Some((base, codes, target_domain?, count))
+        steps.reverse();
+        Some((Some(cur_id), steps, target_domain?))
+    }
+}
+
+/// One node of a fused element-wise chain, holding its exact parameters.
+enum FusedStep<'a> {
+    Wrangle(&'a str),
+    Transform {
+        translate: [f32; 3],
+        scale: [f32; 3],
+    },
+}
+
+/// Runs a fused chain in place on one geometry: neighbouring wrangles compile to one program,
+/// transforms run the same kernel as an unfused node (so results match bit for bit, normals
+/// included).
+fn run_fused_steps(
+    geo: &mut GeoDetail,
+    steps: &[FusedStep<'_>],
+    domain: AttrDomain,
+    ctx: &WrangleEvalContext,
+) -> Result<(), String> {
+    let mut i = 0;
+    while i < steps.len() {
+        let sources: Vec<&str> = steps[i..]
+            .iter()
+            .map_while(|s| match s {
+                FusedStep::Wrangle(code) => Some(*code),
+                FusedStep::Transform { .. } => None,
+            })
+            .collect();
+        if let FusedStep::Transform { translate, scale } = &steps[i] {
+            eval_transform(geo, *translate, [0.0; 3], *scale);
+            i += 1;
+        } else {
+            CompiledWrangle::compile_fused(&sources, domain)
+                .and_then(|c| c.execute(geo, ctx))
+                .map_err(|e| e.to_string())?;
+            i += sources.len();
+        }
+    }
+    Ok(())
+}
+
+/// Cooked inputs of one node, addressed by port (see [`SopDag::bound_inputs`]).
+#[derive(Default)]
+struct CookInputs {
+    slots: Vec<Option<Arc<GeoDetail>>>,
+}
+
+impl CookInputs {
+    fn bind(&mut self, port: usize, geo: Arc<GeoDetail>) {
+        if self.slots.len() <= port {
+            self.slots.resize(port + 1, None);
+        }
+        self.slots[port] = Some(geo);
+    }
+
+    fn get(&self, port: usize) -> Option<&Arc<GeoDetail>> {
+        self.slots.get(port)?.as_ref()
+    }
+
+    fn first(&self) -> Option<&Arc<GeoDetail>> {
+        self.get(0)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &GeoDetail> {
+        self.slots.iter().flatten().map(Arc::as_ref)
     }
 }
 
@@ -935,7 +1062,7 @@ fn trace_mark(report: &mut CookReport, outcome: CookOutcome) {
 fn eval_sop_op(
     node_id: SopNodeId,
     op: &SopOp,
-    inputs: &[Arc<GeoDetail>],
+    inputs: &CookInputs,
     external_inputs: &[Arc<GeoDetail>],
     ctx: &WrangleEvalContext,
     topo_delta: &mut Option<crate::topo_delta::TopoDelta>,
@@ -951,7 +1078,7 @@ fn eval_sop_op(
             segments,
             rings,
         } => Ok(eval_primitive_gen(*kind, *size, *segments, *rings)),
-        SopOp::Merge => Ok(eval_merge(inputs)),
+        SopOp::Merge => Ok(eval_merge(&inputs.iter().collect::<Vec<_>>())),
         SopOp::Transform {
             translate,
             rotate_deg,
@@ -977,10 +1104,7 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            let poly_a = a.to_polymesh();
-            let poly_b = b.to_polymesh();
-            let out_poly = boolean_csg(&poly_a, &poly_b, *op);
-            Ok(GeoDetail::from_polymesh(&out_poly))
+            Ok(boolean_csg_geo(a, b, *op))
         }
         SopOp::Scatter {
             count,
@@ -1094,7 +1218,12 @@ fn eval_sop_op(
                 None
             };
             if let Some(vol) = a.vdb_volumes.first() {
-                Ok(convert_vdb(&vol.tree, ref_geo))
+                let mut out = convert_vdb(&vol.tree, ref_geo);
+                // Text attributes were copied as ids of the reference's interner.
+                if let Some(r) = ref_geo {
+                    out.interner = r.interner.clone();
+                }
+                Ok(out)
             } else {
                 Ok((**a).clone())
             }
@@ -1336,7 +1465,7 @@ fn eval_sop_op(
                 node: node_id,
                 port: 0,
             })?;
-            let targets: Vec<&GeoDetail> = inputs[1..].iter().map(|a| a.as_ref()).collect();
+            let targets: Vec<&GeoDetail> = inputs.iter().skip(1).collect();
             crate::sop_blend::blend_shapes(base, &targets, params).map_err(|msg| {
                 SopError::Modeling {
                     node: node_id,
@@ -1345,13 +1474,13 @@ fn eval_sop_op(
             })
         }
         SopOp::SequenceBlend(params) => {
-            if inputs.is_empty() {
+            if inputs.first().is_none() {
                 return Err(SopError::MissingInput {
                     node: node_id,
                     port: 0,
                 });
             }
-            let seq: Vec<&GeoDetail> = inputs.iter().map(|a| a.as_ref()).collect();
+            let seq: Vec<&GeoDetail> = inputs.iter().collect();
             crate::sop_blend::sequence_blend(&seq, params).map_err(|msg| SopError::Modeling {
                 node: node_id,
                 msg: format!("SequenceBlend: {msg}"),
@@ -1397,99 +1526,8 @@ fn eval_primitive_gen(
     GeoDetail::from_polymesh(&mesh)
 }
 
-fn eval_merge(inputs: &[Arc<GeoDetail>]) -> GeoDetail {
-    let mut out = GeoDetail::new();
-    for inp in inputs {
-        let base_pt = out.point_count as u32;
-        for pt in 0..inp.point_count {
-            out.add_point(inp.point_position(pt));
-        }
-        // Copy custom point attributes
-        for (name, src_col) in &inp.point_attrs {
-            if name == "P" {
-                continue;
-            }
-            let rule = inp.get_attr_interp_rule(AttrDomain::Point, name);
-            out.ensure_attr(AttrDomain::Point, name, src_col.kind(), rule);
-            if let Some(dst_col) = out.point_attrs.get_mut(name) {
-                for pt in 0..inp.point_count {
-                    dst_col.copy_from(base_pt as usize + pt, src_col, pt);
-                }
-            }
-        }
-        let mat_col = inp.prim_attrs.get("material_id");
-        let smooth_col = inp.prim_attrs.get("smooth");
-        let frac_col = inp.prim_attrs.get("fracture_piece_id");
-        let uv0_col = inp.vertex_attrs.get("uv0");
-        let norm_col = inp.vertex_attrs.get("N");
-
-        for (p_idx, prim) in inp.primitives.iter().enumerate() {
-            match *prim {
-                GeoPrimKind::Polygon {
-                    vert_start,
-                    vert_count,
-                } => {
-                    let n = vert_count as usize;
-                    let mut pts = Vec::with_capacity(n);
-                    let mut uvs = Vec::with_capacity(n);
-                    let mut norms = Vec::with_capacity(n);
-                    for i in 0..n {
-                        let vi = vert_start as usize + i;
-                        pts.push(base_pt + inp.vertex_point_ref(vi));
-                        uvs.push(match uv0_col {
-                            Some(AttrColumn::Vec2(c)) => c.get_or_default(vi),
-                            _ => [0.0, 0.0],
-                        });
-                        norms.push(match norm_col {
-                            Some(AttrColumn::Vec3(c)) => Vec3::from_array(c.get_or_default(vi)),
-                            _ => Vec3::Y,
-                        });
-                    }
-                    let mat = match mat_col {
-                        Some(AttrColumn::U32(c)) => c.get_or_default(p_idx),
-                        _ => 0,
-                    };
-                    let smooth = match smooth_col {
-                        Some(AttrColumn::U32(c)) => c.get_or_default(p_idx) != 0,
-                        _ => false,
-                    };
-                    let dst_p = out.add_polygon(&pts, &uvs, Some(&norms), mat, smooth);
-                    if let (Some(AttrColumn::I32(sc)), Some(AttrColumn::I32(dc))) =
-                        (frac_col, out.prim_attrs.get_mut("fracture_piece_id"))
-                        && let Some(fid) = sc.get(p_idx)
-                    {
-                        dc.set(dst_p, fid);
-                    }
-                }
-                GeoPrimKind::Polyline {
-                    vert_start,
-                    vert_count,
-                } => {
-                    let pts: Vec<u32> = (0..vert_count as usize)
-                        .map(|i| base_pt + inp.vertex_point_ref(vert_start as usize + i))
-                        .collect();
-                    out.add_polyline(&pts);
-                }
-                GeoPrimKind::Packed { packed_idx, .. } => {
-                    if let Some(payload) = inp.packed_payloads.get(packed_idx as usize) {
-                        out.add_packed_primitive(payload.clone());
-                    }
-                }
-                GeoPrimKind::Vdb { volume_idx } => {
-                    if let Some(vol) = inp.vdb_volumes.get(volume_idx as usize) {
-                        out.add_vdb_primitive(Arc::clone(vol));
-                    }
-                }
-            }
-        }
-        for vol in &inp.vdb_volumes {
-            if !out.vdb_volumes.iter().any(|v| Arc::ptr_eq(v, vol)) {
-                out.add_vdb_primitive(Arc::clone(vol));
-            }
-        }
-    }
-    out.rebuild_edge_table();
-    out
+fn eval_merge(inputs: &[&GeoDetail]) -> GeoDetail {
+    merge_geo(inputs).0
 }
 
 fn eval_transform(geo: &mut GeoDetail, translate: [f32; 3], rotate_deg: [f32; 3], scale: [f32; 3]) {
@@ -1547,7 +1585,7 @@ fn eval_scatter(
         AttrInterpRule::Lerp,
     );
 
-    let mut tris: Vec<([Vec3; 3], Vec3, f32)> = Vec::new();
+    let mut tris: Vec<([Vec3; 3], Vec3, f32, [usize; 3])> = Vec::new();
     let mut total_area = 0.0f32;
     for prim in &src.primitives {
         if let GeoPrimKind::Polygon {
@@ -1580,7 +1618,8 @@ fn eval_scatter(
                 let area = 0.5 * cross.length();
                 if area > 1e-6 {
                     total_area += area;
-                    tris.push(([p0, p1, p2], cross.normalize_or(Vec3::Y), total_area));
+                    let refs = [pt0, pt1, pt2];
+                    tris.push(([p0, p1, p2], cross.normalize_or(Vec3::Y), total_area, refs));
                 }
             }
         }
@@ -1599,6 +1638,7 @@ fn eval_scatter(
 
     let min_r2 = min_radius.max(0.0) * min_radius.max(0.0);
     let mut placed: Vec<Vec3> = Vec::with_capacity(count);
+    let mut samples: Vec<([usize; 3], [f32; 3])> = Vec::with_capacity(count);
     let max_attempts = count.saturating_mul(16).max(64);
 
     for _ in 0..max_attempts {
@@ -1607,7 +1647,7 @@ fn eval_scatter(
         }
         let target = next_f32() * total_area;
         let idx = tris.partition_point(|t| t.2 < target).min(tris.len() - 1);
-        let (tri, normal, _) = tris[idx];
+        let (tri, normal, _, refs) = tris[idx];
         let mut r1 = next_f32().sqrt();
         let r2 = next_f32();
         if r1 > 1.0 {
@@ -1622,6 +1662,7 @@ fn eval_scatter(
             continue;
         }
         placed.push(pos);
+        samples.push((refs, [b0, b1, b2]));
         let pt_idx = out.add_point(pos) as usize;
         let orient = Quat::from_rotation_arc(Vec3::Y, normal);
         if let Some(AttrColumn::Vec3(c)) = out.point_attrs.get_mut("N") {
@@ -1635,6 +1676,29 @@ fn eval_scatter(
         }
     }
 
+    // Surface point attributes and groups, sampled where each point landed. The placement
+    // attributes authored above are not inherited.
+    out.interner = src.interner.clone();
+    for (name, col) in &src.point_attrs {
+        if out.point_attrs.contains_key(name) {
+            continue;
+        }
+        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
+        out.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+        if let Some(dst) = out.point_attrs.get_mut(name) {
+            for (i, &(refs, w)) in samples.iter().enumerate() {
+                if let Some(v) = col.interpolate_barycentric(refs, w, rule, &src.interner) {
+                    dst.set_value(i, v);
+                }
+            }
+        }
+    }
+    for (name, grp) in &src.point_groups {
+        for (i, (refs, w)) in samples.iter().enumerate() {
+            let k = (0..3).fold(0, |k, j| if w[j] > w[k] { j } else { k });
+            out.set_group_member(GroupDomain::Point, name, i, grp.contains(refs[k]));
+        }
+    }
     out
 }
 
@@ -1684,6 +1748,15 @@ fn eval_copy_to_points(
                     geo: Some(Arc::clone(&shared_proto)),
                 });
             }
+            // Output point `i` is template point `i`; the prototype keeps its data inside.
+            for (name, col) in pts.point_attrs.iter().filter(|(n, _)| *n != "P") {
+                let copy = import_column(col, &pts.interner, &mut out.interner);
+                let rule = pts.get_attr_interp_rule(AttrDomain::Point, name);
+                out.set_attr_interp_rule(AttrDomain::Point, name, rule);
+                out.point_attrs.insert(name.clone(), copy);
+            }
+            out.point_groups = pts.point_groups.clone();
+            carry_detail(&mut out, pts);
             out
         }
         CopyToPointsMode::Realized => {
@@ -1728,9 +1801,33 @@ fn eval_copy_to_points(
                         );
                     }
                 }
-                copies.push(Arc::new(copy));
+                // The copy inherits its template point, except what placed it. Prototype
+                // attributes of the same name win.
+                for (name, col) in &pts.point_attrs {
+                    if matches!(name.as_str(), "P" | "N" | "orient" | "pscale")
+                        || copy.point_attrs.contains_key(name)
+                    {
+                        continue;
+                    }
+                    let col = import_column(col, &pts.interner, &mut copy.interner);
+                    let rule = pts.get_attr_interp_rule(AttrDomain::Point, name);
+                    copy.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+                    if let Some(dst) = copy.point_attrs.get_mut(name) {
+                        for pt in 0..copy.point_count {
+                            dst.copy_from(pt, &col, i);
+                        }
+                    }
+                }
+                for (name, _) in pts.point_groups.iter().filter(|(_, g)| g.contains(i)) {
+                    for pt in 0..copy.point_count {
+                        copy.set_group_member(GroupDomain::Point, name, pt, true);
+                    }
+                }
+                copies.push(copy);
             }
-            eval_merge(&copies)
+            let mut out = eval_merge(&copies.iter().collect::<Vec<_>>());
+            carry_detail(&mut out, pts);
+            out
         }
     }
 }
@@ -1739,6 +1836,8 @@ fn eval_copy_to_points(
 struct ClipPoly {
     verts: Vec<Vec3>,
     material_id: u32,
+    /// Source primitive; `None` for interior caps.
+    prim: Option<u32>,
 }
 
 pub(crate) fn eval_voronoi_fracture(
@@ -1796,10 +1895,12 @@ pub(crate) fn eval_voronoi_fracture(
             base_polys.push(ClipPoly {
                 verts,
                 material_id: mat,
+                prim: Some(p_idx as u32),
             });
         }
     }
 
+    let mut sources = Vec::new();
     for (si, &site_i) in sites.iter().enumerate() {
         let mut shard_polys = base_polys.clone();
         for (sj, &site_j) in sites.iter().enumerate() {
@@ -1862,10 +1963,21 @@ pub(crate) fn eval_voronoi_fracture(
             if let Some(AttrColumn::I32(fc)) = out.prim_attrs.get_mut("fracture_piece_id") {
                 fc.set(p_idx, si as i32);
             }
+            sources.push(poly.prim.map(|prim| PrimSource {
+                prim,
+                offset: explode,
+            }));
         }
     }
 
-    out.rebuild_edge_table();
+    // Surface shards keep the data of the face they were cut from; interior caps are new.
+    carry_from_prims(
+        &mut out,
+        src,
+        &sources,
+        &["fracture_piece_id"],
+        (usize::MAX, &|_, _| true),
+    );
     out
 }
 
@@ -1927,6 +2039,7 @@ fn clip_poly_halfspace(
         Some(ClipPoly {
             verts: out,
             material_id: poly.material_id,
+            prim: poly.prim,
         })
     } else {
         None
@@ -2008,7 +2121,11 @@ fn build_planar_cap_polys(
             if winding_n.dot(outward_n) < 0.0 {
                 verts.reverse();
             }
-            caps.push(ClipPoly { verts, material_id });
+            caps.push(ClipPoly {
+                verts,
+                material_id,
+                prim: None,
+            });
         }
     }
     caps
@@ -2059,10 +2176,13 @@ fn eval_attr_transfer(
         attrs.to_vec()
     };
 
+    let mut columns: BTreeMap<&String, AttrColumn> = BTreeMap::new();
     for name in &transfer_list {
         if let Some(col) = src.point_attrs.get(name) {
             let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
             dst.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+            // Text ids only mean something in their own interner.
+            columns.insert(name, import_column(col, &src.interner, &mut dst.interner));
         }
     }
 
@@ -2106,7 +2226,7 @@ fn eval_attr_transfer(
         }
 
         for name in &transfer_list {
-            let Some(src_col) = src.point_attrs.get(name) else {
+            let Some(src_col) = columns.get(name) else {
                 continue;
             };
             let Some(dst_col) = dst.point_attrs.get_mut(name) else {
@@ -2151,8 +2271,17 @@ fn eval_poly_reduce_attr(
     // Work on indexed PolyMesh vertices so quadric collapses preserve connectivity
     let mut positions = orig_poly.positions.clone();
     let mut tri_faces: Vec<[usize; 3]> = Vec::new();
-    let mut tri_mats: Vec<u16> = Vec::new();
-    for face in &orig_poly.faces {
+    // Source primitive and vertices of each triangle.
+    let mut tri_src: Vec<(usize, [usize; 3])> = Vec::new();
+    let polygons = src
+        .primitives
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| match *p {
+            GeoPrimKind::Polygon { vert_start, .. } => Some((i, vert_start as usize)),
+            _ => None,
+        });
+    for (face, (prim, start)) in orig_poly.faces.iter().zip(polygons) {
         let n = face.verts.len();
         if n < 3 {
             continue;
@@ -2163,7 +2292,7 @@ fn eval_poly_reduce_attr(
                 face.verts[k] as usize,
                 face.verts[k + 1] as usize,
             ]);
-            tri_mats.push(face.material_slot);
+            tri_src.push((prim, [start, start + k, start + k + 1]));
         }
     }
     let _ = tris;
@@ -2320,43 +2449,82 @@ fn eval_poly_reduce_attr(
         }
     }
 
-    // Compact surviving triangles into output PolyMesh -> GeoDetail
-    let mut out_poly = PolyMesh::new();
+    // Compact surviving triangles. Collapses move corners but every face, corner and point still
+    // has the source element it started as.
+    let mut out = GeoDetail::new();
+    out.interner = src.interner.clone();
     let mut remap: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut prim_src = Vec::new();
+    let mut vert_src = Vec::new();
     for (ti, &tri) in tri_faces.iter().enumerate() {
         if !alive_tri[ti] {
             continue;
         }
-        let a = find_rep(&mut uf, tri[0]);
-        let b = find_rep(&mut uf, tri[1]);
-        let c = find_rep(&mut uf, tri[2]);
-        if a == b || b == c || c == a {
+        let reps = tri.map(|v| find_rep(&mut uf, v));
+        if reps[0] == reps[1] || reps[1] == reps[2] || reps[2] == reps[0] {
             continue;
         }
-        let mut get_v = |idx: usize| -> u32 {
-            if let Some(&ni) = remap.get(&idx) {
-                ni
-            } else {
-                let ni = out_poly.add_vertex(positions[idx]);
-                remap.insert(idx, ni);
-                ni
-            }
-        };
-        let va = get_v(a);
-        let vb = get_v(b);
-        let vc = get_v(c);
-        out_poly.add_face(
-            vec![va, vb, vc],
-            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-            false,
-            tri_mats[ti],
-        );
+        let refs = reps.map(|v| {
+            *remap
+                .entry(v)
+                .or_insert_with(|| out.add_point(positions[v]))
+        });
+        out.add_polygon(&refs, &[], None, 0, false);
+        prim_src.push(tri_src[ti].0);
+        vert_src.extend(tri_src[ti].1);
     }
-
-    let mut out_geo = GeoDetail::from_polymesh(&out_poly);
-    // Transfer preserved point attributes from source
-    eval_attr_transfer(&mut out_geo, src, AttrDomain::Point, &[], 1.0, 3);
-    out_geo
+    // Point values are resampled at the moved positions, the rest is copied. Face normals are
+    // new because the faces moved.
+    eval_attr_transfer(&mut out, src, AttrDomain::Point, &[], 1.0, 3);
+    for (domain, from) in [
+        (AttrDomain::Vertex, &vert_src),
+        (AttrDomain::Primitive, &prim_src),
+    ] {
+        for (name, col) in src.domain_attrs(domain) {
+            if matches!(name.as_str(), "point_ref" | "N" | "tangent" | "smooth") {
+                continue;
+            }
+            let mut dst = AttrColumn::new_default(col.kind(), from.len());
+            for (i, &si) in from.iter().enumerate() {
+                dst.copy_from(i, col, si);
+            }
+            out.set_attr_interp_rule(domain, name, src.get_attr_interp_rule(domain, name));
+            out.domain_attrs_mut(domain).insert(name.clone(), dst);
+        }
+    }
+    for (name, grp) in &src.prim_groups {
+        let mut g = GeoGroup::new(GroupDomain::Prim, out.prim_count);
+        for (i, &p) in prim_src.iter().enumerate() {
+            g.set(i, grp.contains(p));
+        }
+        out.prim_groups.insert(name.clone(), g);
+    }
+    // A point or edge that absorbed a group member belongs to the group.
+    let point_of: Vec<Option<u32>> = (0..n_verts)
+        .map(|v| remap.get(&find_rep(&mut uf, v)).copied())
+        .collect();
+    for (name, grp) in &src.point_groups {
+        let mut g = GeoGroup::new(GroupDomain::Point, out.point_count);
+        for p in grp.iter_set_bits() {
+            if let Some(Some(o)) = point_of.get(p) {
+                g.set(*o as usize, true);
+            }
+        }
+        out.point_groups.insert(name.clone(), g);
+    }
+    out.rebuild_edge_table();
+    for (name, grp) in &src.edge_groups {
+        let mut g = GeoGroup::new(GroupDomain::Edge, out.edge_table.len());
+        for e in grp.iter_set_bits().filter_map(|i| src.edge_table.get(i)) {
+            if let [Some(a), Some(b)] = e.map(|p| point_of.get(p as usize).copied().flatten())
+                && let Some(&i) = out.edge_index_map.get(&[a.min(b), a.max(b)])
+            {
+                g.set(i, true);
+            }
+        }
+        out.edge_groups.insert(name.clone(), g);
+    }
+    out
 }
 
 fn eval_auto_uv(geo: &mut GeoDetail, scale: f32, padding: f32) {

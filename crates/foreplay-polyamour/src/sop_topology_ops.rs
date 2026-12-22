@@ -13,7 +13,9 @@
 //!
 //! Licensed under `MPL-2.0`.
 
-use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind};
+use crate::geo_detail::{
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoPrimKind, GroupDomain,
+};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -383,8 +385,32 @@ pub fn find_shortest_path(
     })
 }
 
+/// Copies point attributes and groups of the visited points onto the path (authored
+/// `source_point` / `path_cost` stay).
+fn carry_path_points(out: &mut GeoDetail, src: &GeoDetail, points: &[u32]) {
+    out.interner = src.interner.clone();
+    for (name, col) in &src.point_attrs {
+        if out.point_attrs.contains_key(name) {
+            continue;
+        }
+        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
+        out.ensure_attr(AttrDomain::Point, name, col.kind(), rule);
+        if let Some(dst) = out.point_attrs.get_mut(name) {
+            for (i, &p) in points.iter().enumerate() {
+                dst.copy_from(i, col, p as usize);
+            }
+        }
+    }
+    for (name, grp) in &src.point_groups {
+        for (i, &p) in points.iter().enumerate() {
+            out.set_group_member(GroupDomain::Point, name, i, grp.contains(p as usize));
+        }
+    }
+}
+
 /// Builds the operator output: a single polyline whose points carry `source_point` (input
-/// point index) and `path_cost`, plus `path_cost` / `path_status` detail attributes.
+/// point index) and `path_cost`, plus `path_cost` / `path_status` detail attributes. Other
+/// point attributes and groups follow their points.
 ///
 /// On failure the output has no primitives, `path_status` holds
 /// [`PathError::status_code`] and `path_cost` is `-1`.
@@ -419,6 +445,7 @@ pub fn shortest_path_geometry(geo: &GeoDetail, start: u32, end: u32, cost: &Path
                 ids.push(id);
             }
             out.add_polyline(&ids);
+            carry_path_points(&mut out, geo, &path.points);
             (0, path.total_cost as f32)
         }
         Err(e) => (e.status_code(), -1.0),

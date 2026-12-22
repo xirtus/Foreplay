@@ -7,6 +7,7 @@ pub mod constraint_graph;
 pub mod curve_animate;
 pub mod fhda_interface;
 pub mod fracture_asset;
+pub mod geo_carry;
 pub mod geo_detail;
 pub mod io;
 pub mod kinefx;
@@ -37,6 +38,8 @@ pub mod semantic_tags;
 pub mod sop_blend;
 pub mod sop_cut;
 pub mod sop_dag;
+#[cfg(test)]
+mod sop_integrity_tests;
 pub mod sop_manifest;
 pub mod sop_modeling;
 pub mod sop_topology_ops;
