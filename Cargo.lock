@@ -2393,8 +2393,12 @@ dependencies = [
 name = "foreplay-wetness"
 version = "1.1.0"
 dependencies = [
+ "bytemuck",
+ "image",
  "libm",
  "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
