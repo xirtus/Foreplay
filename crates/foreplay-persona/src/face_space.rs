@@ -111,6 +111,9 @@ impl BrowShape {
         let fall = smoothstep(0.62, 1.05, t);
         let centre = self.height + self.arch * rise - self.drop * fall;
         let thick = self.thickness * (1.0 - 0.62 * smoothstep(0.45, 1.05, t));
+        // The inner end starts thin and high, so a resting face looks calm.
+        let start = 1.0 - smoothstep(0.0, 0.3, t);
+        let (centre, thick) = (centre + 0.06 * start, thick * (1.0 - 0.35 * start));
         (centre - 0.5 * thick, centre + 0.5 * thick)
     }
 }
@@ -309,7 +312,9 @@ impl BrowShape {
         let keep = edge
             * self.density
             * (1.0 - 0.3 * r.along)
-            * (0.3 + 0.7 * smoothstep(0.0, 0.18, r.along));
+            * (0.3 + 0.7 * smoothstep(0.0, 0.18, r.along))
+            // The tail runs around the temple, where hairs bunch up seen from the front.
+            * smoothstep(1.0, 0.86, r.along);
         (r.rand < keep).then(|| BrowRoot {
             across: ((y - lo) / (hi - lo).max(0.05)).clamp(0.0, 1.0),
             ..*r
@@ -588,7 +593,7 @@ fn lip_weight(p: Vec3) -> f32 {
     let seam = 155.77 - 0.29 * u * u;
     let taper = (1.0 - u * u).max(0.0);
     // Cupid's bow: peaks at |x| ~ 0.5 cm, a dip in the middle.
-    let bow = 0.08 * (-((ax - 0.5) / 0.28).powi(2)).exp() - 0.05 * (-(ax / 0.22).powi(2)).exp();
+    let bow = 0.12 * (-((ax - 0.62) / 0.42).powi(2)).exp() - 0.08 * (-(ax / 0.3).powi(2)).exp();
     let up = 0.62 * taper.powf(0.65) + bow;
     let low = 0.92 * taper.powf(0.55);
     let soft = 0.12;

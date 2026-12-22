@@ -535,6 +535,7 @@ fn main() {
     let mut yaw = 0.0_f32;
     let mut pitch = 0.0_f32;
     let mut camera_rise: Option<f32> = None;
+    let mut zoom = 1.0_f32;
     let (mut w, mut h) = (900usize, 1100usize);
     let mut view = "portrait";
     let mut over: Vec<(String, String)> = Vec::new();
@@ -581,6 +582,7 @@ fn main() {
             }
             "--face" => face = v.parse().unwrap_or(0),
             "--pitch" => pitch = v.parse().unwrap_or(0.0),
+            "--zoom" => zoom = v.parse().unwrap_or(1.0),
             "--rise" => camera_rise = v.parse().ok(),
             "--yaw" => yaw = v.parse().unwrap_or(0.0),
             "--size" => {
@@ -918,7 +920,7 @@ fn main() {
     // The long lens looks down a little: a relaxed head sits a few degrees lower
     // than the rest pose.
     let rise = camera_rise.unwrap_or(if view == "long" { 0.075 } else { 0.01 });
-    let mut cam = Camera::look(target + Vec3::new(0.0, rise, dist), target, focal);
+    let mut cam = Camera::look(target + Vec3::new(0.0, rise, dist), target, focal * zoom);
 
     if let Some(r) = &rig {
         let mut eyes = r.eyes(&scene.pos, cam.eye);

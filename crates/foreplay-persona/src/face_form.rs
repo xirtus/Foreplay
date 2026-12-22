@@ -638,7 +638,7 @@ pub struct FormMix {
     pub sculpt: FaceSculpt,
     /// A scanned head ([`foreplay_people::ScanFaces`] numbers) in place of the
     /// learned head and the CC0 sculpt.
-    pub scan: Option<&'static [f32; IDENTITY]>,
+    pub scan: Option<Box<[f32; IDENTITY]>>,
 }
 
 impl FormMix {
@@ -672,12 +672,12 @@ impl FormMix {
 
     /// A form over a scanned head.
     #[must_use]
-    pub fn scanned(form: &'static crate::face_lifelike::ScanForm) -> Self {
+    pub fn scanned(form: &crate::face_lifelike::ScanForm) -> Self {
         let mut mix = Self {
             head: [0.0; HEAD_COMPONENTS],
             sculpted_head: 0.0,
             sculpt: FaceSculpt::default(),
-            scan: Some(&form.scan),
+            scan: Some(Box::new(form.scan)),
         };
         for &(name, v) in form.sliders {
             mix.add(name, v);

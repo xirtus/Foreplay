@@ -509,14 +509,14 @@ impl FaceSculpt {
         let i = (x as usize).min(5);
         let rim = RIM[i] + (RIM[i + 1] - RIM[i]) * (x - i as f32);
         let behind = r - rim;
-        let w = smooth01((angle - 56.0) / 34.0)
+        let w = smooth01((angle - 104.0) / 46.0)
             * smooth01((222.0 - angle) / 70.0)
             * smooth01((behind + 0.02) / 0.22)
             * smooth01((1.5 - behind) / 1.2)
             * smooth01((8.75 - q.x) / 0.35)
             * smooth01(q.x - 4.0);
         // Over the top the rim stays level with the head; it frees itself behind.
-        let pull = 0.62 * (1.0 - 0.62 * smooth01((130.0 - angle) / 50.0));
+        let pull = 0.62 * (1.0 - 0.62 * smooth01((150.0 - angle) / 40.0));
         Vec3::new(-0.32, -pull * up / r, -pull * ahead / r) * w * self.ear_free
     }
 

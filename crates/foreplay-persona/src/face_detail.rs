@@ -235,8 +235,8 @@ const OLD_FOLDS: [[f32; 7]; 9] = [
     [2.00, 160.70, 4.10, 159.30, -0.25, 0.20, 0.30],
     [4.25, 159.20, 4.70, 155.40, 0.25, 0.16, 0.16],
     [5.20, 158.80, 5.35, 154.60, 0.30, 0.16, 0.13],
-    [0.50, 163.50, 0.72, 166.30, 0.06, 0.12, 0.45],
-    [1.05, 164.30, 1.30, 166.00, 0.08, 0.10, 0.20],
+    [0.50, 163.50, 0.72, 165.90, 0.06, 0.20, 0.34],
+    [1.05, 164.30, 1.30, 165.80, 0.08, 0.18, 0.14],
     [3.45, 154.20, 3.80, 151.80, 0.12, 0.17, 0.25],
 ];
 
@@ -252,8 +252,12 @@ fn old_age(p: Vec3, r: &RegionSample, seed: u32) -> (f32, f32) {
         p.y + 0.22 * fbm(p * 0.6 + Vec3::splat(7.0), 2, seed ^ 0x62),
         p.z,
     );
+    // Folds are never evenly deep along their length.
+    let uneven = 0.75 + 0.75 * fbm(p * 0.9, 2, seed ^ 0x68);
     let (mut h, mut dark) = (0.0_f32, 0.0_f32);
     for [x0, y0, x1, y1, bow, width, depth] in OLD_FOLDS {
+        // Soft enough to read as skin, not as a drawn line.
+        let (width, depth) = (1.3 * width, 0.7 * depth);
         let (ex, ey) = (x1 - x0, y1 - y0);
         let len = (ex * ex + ey * ey).sqrt();
         let (ex, ey) = (ex / len, ey / len);
@@ -265,20 +269,20 @@ fn old_age(p: Vec3, r: &RegionSample, seed: u32) -> (f32, f32) {
         // Positive on the outer side; the bow curves the line outward.
         let d = dx * -ey + dy * ex - bow * 4.0 * t * (1.0 - t);
         let ends = smoothstep(-0.15, 0.2, t) * smoothstep(1.15, 0.75, t);
-        let groove = (-(d / width) * (d / width)).exp() * ends;
+        let groove = (-(d / width) * (d / width)).exp() * ends * uneven;
         let m = (d - 2.4 * width) / (1.9 * width);
         h += depth * (0.3 * (-m * m).exp() * ends - groove);
         dark = dark.max(groove * depth);
     }
     if r.forehead > 0.01 {
-        let y = p.y + 0.5 * fbm(Vec3::new(p.x * 0.4, 0.0, 0.0), 2, seed ^ 0x63);
+        let y = p.y + 0.7 * fbm(Vec3::new(p.x * 0.4, p.y * 0.35, 0.0), 2, seed ^ 0x63);
         let t = (y - 165.2) / 0.85;
         let k = t.round();
-        let d = (t - k) / 0.13;
+        let d = (t - k) / 0.23;
         let broken = smoothstep(-0.15, 0.4, fbm(Vec3::new(p.x * 0.45, k * 3.0, 0.0), 2, seed ^ 0x64));
-        let line = (-d * d).exp() * broken * r.forehead;
+        let line = (-d * d).exp() * broken * uneven * r.forehead;
         h -= 0.3 * line;
-        dark = dark.max(0.3 * line);
+        dark = dark.max(0.18 * line);
     }
     // Upright lines around the lips.
     let lip = smoothstep(156.2, 156.6, p.y) * smoothstep(158.0, 157.2, p.y)
@@ -326,7 +330,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         let (d, id) = worley(p / cell, look.seed ^ 0x9071);
         let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
         let pit = smoothstep(rad, rad * 0.25, d);
-        h -= pit * (0.1 + 0.08 * r.nose) * pore_amt;
+        h -= pit * (0.1 - 0.03 * r.nose) * pore_amt;
         // Pores sit in a faint raised rim (sebaceous mounds).
         h += smoothstep(rad * 1.9, rad, d) * (1.0 - pit) * 0.006 * pore_amt;
     }
@@ -359,7 +363,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         let w = p.x + fbm(p * 2.5, 2, look.seed ^ 21) * 0.06;
         let t = w / 0.085;
         let line = smoothstep(0.7, 1.0, 1.0 - (2.0 * (t - t.round())).abs());
-        h -= line * 0.02 * r.lips;
+        h -= line * 0.011 * r.lips;
         h += fbm(p * 18.0, 2, look.seed ^ 22) * 0.006 * r.lips;
     }
 
@@ -380,7 +384,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
     // Lines set in slowly, then fast: faint at 30, up to half a millimetre at 75.
     let set_in = age * (1.0 + 3.2 * age * age);
     // Forehead: horizontal, broken lines (static with age, deep when the brows rise).
-    let fh_depth = 0.09 * set_in + raise * (0.05 + 0.1 * age);
+    let fh_depth = 0.09 * set_in * (1.0 - old) + raise * (0.05 + 0.1 * age);
     if r.forehead > 0.01 && fh_depth > 0.002 {
         let y = p.y + fbm(Vec3::new(p.x * 0.35, 0.0, 0.0), 2, look.seed ^ 31) * 0.35;
         let t = (y - 165.0) / 0.95;
@@ -397,7 +401,7 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         h -= line * broken * r.forehead * fh_depth;
     }
     // Between the brows: one or two vertical lines when frowning (the "11").
-    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * set_in;
+    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * set_in * (1.0 - old);
     if gl_depth > 0.002 && p.z > 11.0 && p.y > 163.4 && p.y < 167.0 && p.x.abs() < 1.6 {
         let x = p.x.abs() + fbm(Vec3::new(0.0, p.y * 0.8, 0.0), 2, look.seed ^ 35) * 0.08;
         let line =
@@ -500,7 +504,7 @@ pub fn face_colour_map(p: Vec3, seed: u32, bare: f32) -> Vec3 {
     tint(&mut c, Vec3::new(0.5, 0.47, 0.46), spot(1.55, 163.2, 0.7, 1.1));
     // Nose.
     let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0);
-    tint(&mut c, Vec3::new(0.9, 0.42, 0.44), patchy * spot(0.0, 161.1, 0.7, 1.6));
+    tint(&mut c, Vec3::new(0.94, 0.66, 0.66), patchy * spot(0.0, 161.1, 0.7, 1.6));
     c *= Vec3::ONE + Vec3::new(0.12, 0.04, 0.09) * spot(0.0, 159.3, 0.8, 0.7);
     tint(&mut c, Vec3::new(0.66, 0.5, 0.5), spot(1.95, 158.6, 0.3, 0.7));
     // Mouth corners, the hollow under the lip, and the paler ring around them.
@@ -584,9 +588,9 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         // Larger, fainter ones among them, with ragged edges.
         let rag = Vec3::splat(0.05 * fbm(p * 9.0, 2, look.seed ^ 0xf3ef));
         let (d, id) = worley((p + rag) / 0.36, look.seed ^ 0xf3ee);
-        let keep = smoothstep(1.0 - look.freckles * (0.25 * r.face + 0.55 * zone), 1.0, id);
+        let keep = smoothstep(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, id);
         let size = 0.14 + 0.24 * (id * 13.0).fract();
-        mel += smoothstep(size, size * 0.55, d) * keep * (0.1 + 0.2 * (id * 5.0).fract());
+        mel += smoothstep(size, size * 0.55, d) * keep * (0.18 + 0.3 * (id * 5.0).fract());
     }
     // A few moles.
     {
@@ -675,7 +679,7 @@ pub fn head_atlas_uv(p: Vec3) -> Option<[f32; 2]> {
 #[must_use]
 pub fn skin_roughness(r: &RegionSample) -> f32 {
     let t_zone = (r.forehead * 0.8 + r.nose).min(1.0);
-    0.48 - 0.17 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.23 * r.lips + 0.05 * r.cheeks
+    0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips
 }
 
 /// Iris colour at `rho` (0 pupil edge .. 1 limbus) and angle `theta`.

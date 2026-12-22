@@ -241,8 +241,8 @@ const OLD_LINES = array<vec4<f32>, 9>(
     vec4<f32>(2.0, 160.7, 4.1, 159.3),
     vec4<f32>(4.25, 159.2, 4.7, 155.4),
     vec4<f32>(5.2, 158.8, 5.35, 154.6),
-    vec4<f32>(0.5, 163.5, 0.72, 166.3),
-    vec4<f32>(1.05, 164.3, 1.3, 166.0),
+    vec4<f32>(0.5, 163.5, 0.72, 165.9),
+    vec4<f32>(1.05, 164.3, 1.3, 165.8),
     vec4<f32>(3.45, 154.2, 3.8, 151.8),
 );
 // Bow, half width (cm), depth (mm).
@@ -253,8 +253,8 @@ const OLD_SHAPE = array<vec3<f32>, 9>(
     vec3<f32>(-0.25, 0.2, 0.3),
     vec3<f32>(0.25, 0.16, 0.16),
     vec3<f32>(0.3, 0.16, 0.13),
-    vec3<f32>(0.06, 0.12, 0.45),
-    vec3<f32>(0.08, 0.1, 0.2),
+    vec3<f32>(0.06, 0.2, 0.34),
+    vec3<f32>(0.08, 0.18, 0.14),
     vec3<f32>(0.12, 0.17, 0.25),
 );
 
@@ -267,13 +267,15 @@ fn old_age(p: vec3<f32>, r: Region, seed: u32) -> vec2<f32> {
         abs(p.x) + 0.22 * fbm(p * 0.55, 2u, seed ^ 0x61u),
         p.y + 0.22 * fbm(p * 0.6 + vec3<f32>(7.0), 2u, seed ^ 0x62u),
     );
+    let uneven = 0.75 + 0.75 * fbm(p * 0.9, 2u, seed ^ 0x68u);
     var h = 0.0;
     var dark = 0.0;
     var lines = OLD_LINES;
     var shapes = OLD_SHAPE;
     for (var i = 0; i < 9; i++) {
         let l = lines[i];
-        let s = shapes[i];
+        // Soft enough to read as skin, not as a drawn line.
+        let s = shapes[i] * vec3<f32>(1.0, 1.3, 0.7);
         let len = length(l.zw - l.xy);
         let e = (l.zw - l.xy) / len;
         let dq = q - l.xy;
@@ -283,20 +285,20 @@ fn old_age(p: vec3<f32>, r: Region, seed: u32) -> vec2<f32> {
         }
         let d = -dq.x * e.y + dq.y * e.x - s.x * 4.0 * t * (1.0 - t);
         let ends = smoothstep_r(-0.15, 0.2, t) * smoothstep_r(1.15, 0.75, t);
-        let groove = exp(-(d / s.y) * (d / s.y)) * ends;
+        let groove = exp(-(d / s.y) * (d / s.y)) * ends * uneven;
         let m = (d - 2.4 * s.y) / (1.9 * s.y);
         h += s.z * (0.3 * exp(-m * m) * ends - groove);
         dark = max(dark, groove * s.z);
     }
     if (r.forehead > 0.01) {
-        let y = p.y + 0.5 * fbm(vec3<f32>(p.x * 0.4, 0.0, 0.0), 2u, seed ^ 0x63u);
+        let y = p.y + 0.7 * fbm(vec3<f32>(p.x * 0.4, p.y * 0.35, 0.0), 2u, seed ^ 0x63u);
         let t = (y - 165.2) / 0.85;
         let k = rround(t);
-        let d = (t - k) / 0.13;
+        let d = (t - k) / 0.23;
         let broken = smoothstep_r(-0.15, 0.4, fbm(vec3<f32>(p.x * 0.45, k * 3.0, 0.0), 2u, seed ^ 0x64u));
-        let line = exp(-d * d) * broken * r.forehead;
+        let line = exp(-d * d) * broken * uneven * r.forehead;
         h -= 0.3 * line;
-        dark = max(dark, 0.3 * line);
+        dark = max(dark, 0.18 * line);
     }
     let lip = smoothstep_r(156.2, 156.6, p.y) * smoothstep_r(158.0, 157.2, p.y)
         + smoothstep_r(154.6, 154.2, p.y) * smoothstep_r(153.0, 153.7, p.y);
@@ -333,7 +335,7 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let w = worley(p / cell, look.seed ^ 0x9071u);
         let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
         let pit = smoothstep_r(rad, rad * 0.25, w.x);
-        h -= pit * (0.1 + 0.08 * r.nose) * pore_amt;
+        h -= pit * (0.1 - 0.03 * r.nose) * pore_amt;
         h += smoothstep_r(rad * 1.9, rad, w.x) * (1.0 - pit) * 0.006 * pore_amt;
     }
 
@@ -359,7 +361,7 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let w = p.x + fbm(p * 2.5, 2u, look.seed ^ 21u) * 0.06;
         let t = w / 0.085;
         let line = smoothstep_r(0.7, 1.0, 1.0 - abs(2.0 * (t - rround(t))));
-        h -= line * 0.02 * r.lips;
+        h -= line * 0.011 * r.lips;
         h += fbm(p * 18.0, 2u, look.seed ^ 22u) * 0.006 * r.lips;
     }
 
@@ -377,7 +379,7 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     let frown = clamp(look.frown, 0.0, 1.0);
     // Lines set in slowly, then fast: faint at 30, up to half a millimetre at 75.
     let set_in = age * (1.0 + 3.2 * age * age);
-    let fh_depth = 0.09 * set_in + raise * (0.05 + 0.1 * age);
+    let fh_depth = 0.09 * set_in * (1.0 - old) + raise * (0.05 + 0.1 * age);
     if (r.forehead > 0.01 && fh_depth > 0.002) {
         let y = p.y + fbm(vec3<f32>(p.x * 0.35, 0.0, 0.0), 2u, look.seed ^ 31u) * 0.35;
         let t = (y - 165.0) / 0.95;
@@ -389,7 +391,7 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         );
         h -= line * broken * r.forehead * fh_depth;
     }
-    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * set_in;
+    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * set_in * (1.0 - old);
     if (gl_depth > 0.002 && p.z > 11.0 && p.y > 163.4 && p.y < 167.0 && abs(p.x) < 1.6) {
         let x = abs(p.x) + fbm(vec3<f32>(0.0, p.y * 0.8, 0.0), 2u, look.seed ^ 35u) * 0.08;
         let line = smoothstep_r(0.16, 0.0, abs(x - 0.55)) + 0.5 * smoothstep_r(0.12, 0.0, abs(x - 0.95));
@@ -454,7 +456,7 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
 
 fn skin_roughness(r: Region) -> f32 {
     let t_zone = min(r.forehead * 0.8 + r.nose, 1.0);
-    return 0.48 - 0.17 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.23 * r.lips + 0.05 * r.cheeks;
+    return 0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
 }
 
 fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
@@ -475,7 +477,7 @@ fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
     var c = face_tint(mix(vec3<f32>(0.56, 0.42, 0.5), vec3<f32>(0.86, 0.76, 0.76), bare), smoothstep_r(1.0, 0.12, ex * ex + ey * ey));
     c *= face_tint(vec3<f32>(0.5, 0.47, 0.46), face_spot(q, 1.55, 163.2, 0.7, 1.1));
     let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0u);
-    c *= face_tint(vec3<f32>(0.9, 0.42, 0.44), patchy * face_spot(q, 0.0, 161.1, 0.7, 1.6));
+    c *= face_tint(vec3<f32>(0.94, 0.66, 0.66), patchy * face_spot(q, 0.0, 161.1, 0.7, 1.6));
     c *= vec3<f32>(1.0) + vec3<f32>(0.12, 0.04, 0.09) * face_spot(q, 0.0, 159.3, 0.8, 0.7);
     c *= face_tint(vec3<f32>(0.66, 0.5, 0.5), face_spot(q, 1.95, 158.6, 0.3, 0.7));
     c *= face_tint(vec3<f32>(0.6, 0.54, 0.52), face_spot(q, 2.75, 155.42, 0.5, 0.26));
@@ -534,9 +536,9 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         mel += spot * (0.12 + 0.28 * fract(w.y * 7.0));
         let rag = vec3<f32>(0.05 * fbm(p * 9.0, 2u, look.seed ^ 0xf3efu));
         let b = worley((p + rag) / 0.36, look.seed ^ 0xf3eeu);
-        let keep_b = smoothstep_r(1.0 - look.freckles * (0.25 * r.face + 0.55 * zone), 1.0, b.y);
+        let keep_b = smoothstep_r(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, b.y);
         let size_b = 0.14 + 0.24 * fract(b.y * 13.0);
-        mel += smoothstep_r(size_b, size_b * 0.55, b.x) * keep_b * (0.1 + 0.2 * fract(b.y * 5.0));
+        mel += smoothstep_r(size_b, size_b * 0.55, b.x) * keep_b * (0.18 + 0.3 * fract(b.y * 5.0));
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);

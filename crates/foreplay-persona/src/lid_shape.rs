@@ -43,15 +43,20 @@ struct Outline {
     lower: [f32; 11],
     /// Rise of the outer corner over the inner one, radians.
     tilt: f32,
+    /// How far the inner corner dips toward the nose, as a share of the width.
+    dip: f32,
 }
+/// Where along the opening the inner corner's dip ends.
+const DIP_END: f32 = 0.24;
 const ALMOND: Outline = Outline {
     upper: [
-        0.0, 0.086, 0.152, 0.197, 0.218, 0.222, 0.211, 0.182, 0.137, 0.075, 0.0,
+        0.0, 0.104, 0.176, 0.220, 0.237, 0.240, 0.236, 0.218, 0.180, 0.110, 0.0,
     ],
     lower: [
-        0.0, 0.026, 0.056, 0.090, 0.112, 0.124, 0.127, 0.118, 0.095, 0.054, 0.0,
+        0.0, 0.016, 0.050, 0.088, 0.113, 0.126, 0.130, 0.122, 0.099, 0.057, 0.0,
     ],
     tilt: 0.08,
+    dip: 0.034,
 };
 const LEVEL: Outline = Outline {
     upper: [
@@ -61,6 +66,7 @@ const LEVEL: Outline = Outline {
         0.0, 0.018, 0.038, 0.060, 0.076, 0.085, 0.087, 0.080, 0.062, 0.034, 0.0,
     ],
     tilt: 0.065,
+    dip: 0.018,
 };
 /// How far the skin follows above and below, as a share of the width.
 const FOLLOW: [f32; 2] = [0.42, 0.36];
@@ -146,7 +152,8 @@ pub fn almond_offsets(
         let middle = 0.5 * (inner.y + outer.y);
         let shut = 1.0 - 1.1 * (closed - 0.2).max(0.0);
         let target = |u: f32| {
-            let base = middle + (u.clamp(0.0, 1.0) - 0.5) * width * slant;
+            let base = middle + (u.clamp(0.0, 1.0) - 0.5) * width * slant
+                - form.dip * width * (1.0 - smooth01(u / DIP_END));
             (
                 base + width * open * shut * curve(&form.upper, u),
                 base - width * open * curve(&form.lower, u),
@@ -227,7 +234,7 @@ pub fn smooth_lids(eyes: &[EyeOpening; 2], faces: &[[u32; 3]], positions: &mut [
         };
         for (i, &p) in positions.iter().enumerate() {
             let u = (p.x - a.x) * eye.side / width;
-            if !(-0.15..=1.35).contains(&u) || p.z < a.z.min(b.z) - 0.2 * width {
+            if !(-0.26..=1.35).contains(&u) || p.z < a.z.min(b.z) - 0.2 * width {
                 continue;
             }
             let along = smooth01((u + 0.15) / 0.25) * smooth01((1.35 - u) / 0.25);
@@ -237,6 +244,12 @@ pub fn smooth_lids(eyes: &[EyeOpening; 2], faces: &[[u32; 3]], positions: &mut [
                 + smooth01((above - 0.02) / 0.06) * smooth01((0.42 - above) / 0.2);
             if w > 0.0 {
                 weight.insert(i as u32, w * along);
+            }
+            // The scans pinch a line into the skin past the inner corner.
+            let past = smooth01((0.0 - u) / 0.03) * smooth01((0.16 - (p.y - a.y).abs() / width) / 0.1);
+            if past > 0.0 {
+                let w = weight.entry(i as u32).or_insert(0.0);
+                *w = w.max(past * smooth01((u + 0.26) / 0.1));
             }
             if above > 0.0 && above < 0.4 {
                 lids.push((i, u, above, width));

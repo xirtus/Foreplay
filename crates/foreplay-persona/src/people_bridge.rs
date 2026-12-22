@@ -492,6 +492,22 @@ pub fn natural_age(recipe: &PersonRecipe) -> f32 {
     20.0 + 56.0 * Rng::new(recipe.seed ^ 0xA6E5_0F17).uniform().powf(1.6)
 }
 
+/// How much of each group's average face ([`ScanFaces::average`]: Middle
+/// Eastern, Asian, white, black) suits a recipe's skin, so tone and features
+/// belong together.
+fn natural_groups(recipe: &PersonRecipe) -> [f32; 4] {
+    let mut r = Rng::new(recipe.seed ^ 0x6209_5EED);
+    let deep = ((recipe.skin_tone - 0.45) / 0.2).clamp(0.0, 1.0);
+    let fair = ((0.5 - recipe.skin_tone) / 0.25).clamp(0.0, 1.0);
+    let mut own = || r.uniform().powi(3) + 0.02;
+    [
+        own() * (1.0 - deep) * (1.4 - fair),
+        own() * (1.0 - deep),
+        own() * (1.0 - deep) * (0.2 + fair),
+        own() * 0.3 * (1.0 - fair) + deep,
+    ]
+}
+
 /// The face for a recipe: its own place in the range of real faces
 /// ([`crate::face_range`]), aged and filled out to match, with finer variation.
 #[must_use]
@@ -501,11 +517,28 @@ pub fn natural_face(recipe: &PersonRecipe) -> FormMix {
     let typical_fat = if man { 0.18 } else { 0.27 };
     let range = FaceRange {
         sex: f32::from(u8::from(man)),
-        ways: std::array::from_fn(|_| 0.85 * r.normal().clamp(-1.8, 1.8) * recipe.face_variety),
+        ways: std::array::from_fn(|_| r.normal().clamp(-1.8, 1.8) * recipe.face_variety),
         age: ((natural_age(recipe) - 32.0) / 43.0).clamp(0.0, 1.0),
-        weight: ((recipe.body_fat - typical_fat) / 0.2).clamp(-0.6, 1.1),
+        weight: 0.6 * ((recipe.body_fat - typical_fat) / 0.2).clamp(-0.6, 1.1),
     };
     let mut face = range.face();
+    if let Some(scan) = &mut face.scan {
+        let scans = ScanFaces::builtin();
+        let own = scans.average(recipe.sex, natural_groups(recipe));
+        let any = scans.average(recipe.sex, [1.0; 4]);
+        let mut r = Rng::new(recipe.seed ^ 0x5CA4_FACE);
+        for (i, s) in scan.iter_mut().enumerate() {
+            let n = r.normal().clamp(-2.0, 2.0);
+            *s += own[i] - any[i] + 0.65 * recipe.face_variety * scans.spread[i] * n;
+        }
+        if let Some(kg) = recipe.mass_kg {
+            let bmi = kg / (recipe.height_m * recipe.height_m);
+            // The rest of a build's effect is in the sliders.
+            scans.set_weight(&mut scan[..], scans.average_bmi + 0.6 * (bmi - 23.5));
+        }
+    }
+    // Resting, not wide-eyed.
+    face.add("eye_open", if man { 0.3 } else { -0.7 });
     let mut r = Rng::new(recipe.seed ^ 0x5C0F_7ACE);
     for name in SCULPT_CONTROLS {
         let spread = VARIATION.iter().find(|v| v.0 == name).map_or(0.0, |v| v.1);
@@ -529,8 +562,8 @@ fn natural_brows(recipe: &PersonRecipe) -> BrowShape {
     let mut r = Rng::new(recipe.seed ^ 0xB120_5EED);
     let man = recipe.sex.clamp(0.0, 1.0);
     BrowShape {
-        height: 1.42 - 0.35 * man + 0.16 * (r.uniform() - 0.5),
-        arch: 0.32 - 0.1 * man + 0.24 * (r.uniform() - 0.5),
+        height: 1.46 - 0.33 * man + 0.16 * (r.uniform() - 0.5),
+        arch: 0.27 - 0.1 * man + 0.24 * (r.uniform() - 0.5),
         drop: 0.1 + 0.2 * r.uniform(),
         thickness: 0.72 + 0.12 * man + 0.25 * (r.uniform() - 0.5),
         density: 0.65 + 0.25 * r.uniform(),
@@ -541,6 +574,7 @@ fn natural_brows(recipe: &PersonRecipe) -> BrowShape {
 fn with_face(recipe: &PersonRecipe, face: &FormMix) -> PersonRecipe {
     PersonRecipe {
         sculpted_head: recipe.sculpted_head * face.sculpted_head,
+        scan_face: if face.scan.is_some() { 1.0 } else { recipe.scan_face },
         ..recipe.clone()
     }
 }
@@ -551,7 +585,11 @@ fn with_face(recipe: &PersonRecipe, face: &FormMix) -> PersonRecipe {
 /// As [`Person::new`].
 pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::PersonError> {
     let face = natural_face(recipe);
-    let mut p = Person::new(&with_face(recipe, &face))?;
+    let own = with_face(recipe, &face);
+    let mut p = match &face.scan {
+        Some(scan) => Person::with_scan_face(&own, &scan[..])?,
+        None => Person::new(&own)?,
+    };
     face.apply(&mut p);
     Ok(p)
 }
@@ -597,7 +635,10 @@ pub fn shapely_person(
     for (b, v) in body.iter_mut().zip(c) {
         *b = v;
     }
-    let mut p = Person::from_body_coefficients(recipe, body)?;
+    let mut p = match &face.scan {
+        Some(scan) => Person::from_body_and_scan_face(recipe, body, &scan[..])?,
+        None => Person::from_body_coefficients(recipe, body)?,
+    };
     face.apply(&mut p);
     let man = recipe.sex > 0.5;
     shape_eyes(&mut p, if man { EyeShape::Level } else { EyeShape::Almond });
@@ -667,13 +708,13 @@ pub fn people_params(person: &Person) -> FaceParams {
         },
         brow_fullness: 0.9,
         lash_fullness: if r.sex > 0.5 { 0.1 } else { 0.3 },
-        flush: if r.sex > 0.5 { 0.6 } else { 0.9 },
+        flush: if r.sex > 0.5 { 0.5 } else { 0.6 },
         lip_colour: if r.sex > 0.5 { 0.1 } else { 0.45 },
         lid_rest: 0.2,
         age_years: natural_age(r),
         bare: if r.sex > 0.5 { 1.0 } else { 0.6 },
         brow_shape: Some(natural_brows(r)),
-        eye_shade: if r.sex > 0.5 { 0.4 } else { 0.7 },
+        eye_shade: if r.sex > 0.5 { 0.27 } else { 0.42 },
         natural_lashes: true,
         hair: hair_style(person),
         hair_colour: v3(person.outfit.hair_color),

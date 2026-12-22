@@ -127,7 +127,11 @@ impl PersonRecipe {
             muscle: (1.0 + 0.12 * r.normal()).clamp(0.75, 1.35),
             variety: 0.6,
             face_variety: 0.85,
-            skin_tone: r.uniform(),
+            // Fair to light tan for most, deep for about one in seven.
+            skin_tone: {
+                let t = r.uniform();
+                if t < 0.85 { 0.1 + t * 0.44 } else { 0.56 + (t - 0.85) * 2.2 }
+            },
             sculpted_head: 1.0,
             head_size: 1.0,
             scan_face: 0.0,
@@ -366,6 +370,18 @@ impl Person {
         body: [f32; BODY_COMPONENTS],
     ) -> Result<Self, PersonError> {
         Self::build(recipe, body, None, None)
+    }
+
+    /// As [`Person::from_body_coefficients`], with this exact scanned face.
+    ///
+    /// # Errors
+    /// If the anatomy fit fails.
+    pub fn from_body_and_scan_face(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+    ) -> Result<Self, PersonError> {
+        Self::build(recipe, body, None, Some(face))
     }
 
     fn build(

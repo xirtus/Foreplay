@@ -860,7 +860,8 @@ pub fn shade_eye_grown(
             None => local_lights.push(foreplay_eyes::EyeLight { dir, colour: l.colour, size: 0.05 }),
         }
     }
-    let brightest = lights.iter().map(|l| l.colour.max_element()).fold(0.0, f32::max);
+    // Softboxes sampled as many small lights count as the one they are.
+    let brightest = local_lights.iter().map(|l| l.colour.max_element()).fold(0.0, f32::max);
     let around = Around {
         sky: &sky,
         to_world: &to_world,
@@ -871,7 +872,11 @@ pub fn shade_eye_grown(
                 (to_local(l.dir), sn * 0.6 + sw * 0.4)
             })
             .collect(),
-        windows: lights.iter().filter(|l| l.colour.max_element() > 0.6 * brightest).map(|l| (to_local(l.dir), l.colour)).collect(),
+        windows: local_lights
+            .iter()
+            .filter(|l| l.colour.max_element() > 0.6 * brightest)
+            .map(|l| (l.dir, l.colour))
+            .collect(),
         lid,
     };
     let s = 1000.0;
@@ -908,7 +913,7 @@ pub fn shade_eye_grown(
     // Inner corner caruncle (pink, wet) as in the classic shader.
     // From the corner tip, the plica and caruncle: pink, moist tissue that
     // fills the inner corner, with a soft wet sheen.
-    let k = smoothstep01(1.0 - inner / 0.0028);
+    let k = smoothstep01(1.25 - inner / 0.0034);
     if k > 0.0 {
         let mut lit = Vec3::ZERO;
         let mut wet = Vec3::ZERO;
@@ -917,7 +922,7 @@ pub fn shade_eye_grown(
             lit += l.colour * ((d.dot(l.dir) + 0.4) / 1.4).max(0.0);
             wet += l.colour * ggx(nc, v, l.dir, 0.18, 0.025) * 0.5;
         }
-        let tissue = Vec3::new(0.48, 0.17, 0.16) * (lit * 0.45 + sky(d) * 0.45) + wet * 0.6;
+        let tissue = Vec3::new(0.40, 0.14, 0.13) * (lit * 0.36 + sky(d) * 0.45) + wet * 0.6;
         c = c.lerp(tissue, k);
     }
     // Tear meniscus along the lower lid: a thin continuous wet bead. Its
