@@ -13,6 +13,8 @@
 //!   bilinear/bicubic sampling, analytical normal/slope/curvature queries),
 //!   named [`MaskField`] layers (`f32`/`u8`), `RGBA16F`-compatible [`RoadsideField`],
 //!   and [`TerrainChunkOutput`].
+//! - [`layered_erosion`]: rock, debris, sediment and water in metres, with a feature
+//!   size in metres so that gullies do not follow the grid resolution.
 //! - [`noise`]: Seed-deterministic SIMD-friendly CPU and WGSL (`FBM_WGSL`,
 //!   `RIDGED_WGSL`, `DOMAIN_WARP_WGSL`) value, gradient, simplex, and Voronoi noise.
 //! - [`gpu_pool`]: [`GpuComputePool`] managing ping-pong `wgpu::Texture` and storage
@@ -36,6 +38,7 @@ pub mod graph;
 pub mod hydrology;
 pub mod interchange;
 pub mod landform;
+pub mod layered_erosion;
 pub mod local_edit;
 pub mod moonshots;
 pub mod noise;
@@ -74,6 +77,10 @@ pub use graph::{
     MerkleHasher, MountainConfig, MountainMode, NodeBlend, NodeId, NoiseFbmConfig, OutputConfig,
     ResolutionTier, RoadNetworkConfig, SRiverConfig, StochasticTransportConfig, TerrainGraph,
     TerrainNode, TerrainNodeKind, ThermalErosionConfig, VectorReshapeConfig,
+};
+pub use layered_erosion::{
+    ErosionMasks, ErosionPreset, LayeredErosion, LayeredErosionConfig, LayeredErosionOutput,
+    MassLedger, erode_layered,
 };
 pub use moonshots::{
     GpuMicroReliefUniforms, MAX_MICRO_RELIEF_WEIGHTS, MICRO_RELIEF_UPSAMPLE_WGSL,

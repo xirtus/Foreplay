@@ -455,35 +455,129 @@ pub(crate) fn edge_uses(geo: &GeoDetail, refs: &[u32]) -> Vec<EdgeUse> {
     uses
 }
 
-/// Same table as [`GeoDetail::rebuild_edge_table`] on a geometry without edge groups, built by
-/// sorting instead of one map insertion per edge.
-pub(crate) fn build_edge_table(geo: &mut GeoDetail, refs: &[u32]) {
-    let mut seq: Vec<(u64, u32)> = Vec::with_capacity(refs.len() + geo.loose_edges.len());
-    for kind in &geo.primitives {
-        if !matches!(kind, GeoPrimKind::Polygon { .. }) {
-            continue;
-        }
-        let r = prim_range(kind);
-        for v in r.clone() {
-            let w = if v + 1 == r.end { r.start } else { v + 1 };
-            seq.push((edge_key(refs[v], refs[w]), seq.len() as u32));
-        }
-    }
-    for e in &geo.loose_edges {
-        seq.push((edge_key(e[0], e[1]), seq.len() as u32));
-    }
+fn split_key(k: u64) -> [u32; 2] {
+    [(k >> 32) as u32, k as u32]
+}
+
+/// Edge keys of a run of primitives, one per polygon corner, in corner order. Corners past the
+/// end of `refs` count as point 0.
+fn corner_edges<'a>(prims: &'a [GeoPrimKind], refs: &'a [u32]) -> impl Iterator<Item = u64> + 'a {
+    let at = |v: usize| refs.get(v).copied().unwrap_or(0);
+    prims
+        .iter()
+        .filter(|kind| matches!(kind, GeoPrimKind::Polygon { .. }))
+        .flat_map(move |kind| {
+            let r = prim_range(kind);
+            r.clone().map(move |v| {
+                let w = if v + 1 == r.end { r.start } else { v + 1 };
+                edge_key(at(v), at(w))
+            })
+        })
+}
+
+/// Distinct keys as `(key, place of first use)`, sorted by key.
+fn first_uses(keys: impl Iterator<Item = u64>) -> Vec<(u64, u32)> {
+    let mut seq: Vec<(u64, u32)> = keys.zip(0u32..).collect();
     seq.par_sort_unstable();
     seq.dedup_by_key(|e| e.0);
-    seq.par_sort_unstable_by_key(|e| e.1);
-    let split = |k: u64| [(k >> 32) as u32, k as u32];
-    geo.edge_table = seq.iter().map(|e| split(e.0)).collect();
-    let mut index: Vec<([u32; 2], usize)> = seq
+    seq
+}
+
+/// Turns the places of first use into ranks (0, 1, 2, ...).
+fn rank_places(seq: &mut [(u64, u32)]) {
+    let top = seq.iter().map(|e| e.1 as usize + 1).max().unwrap_or(0);
+    let mut rank = vec![0u32; top];
+    for e in &*seq {
+        rank[e.1 as usize] = 1;
+    }
+    let mut next = 0;
+    for r in &mut rank {
+        next += std::mem::replace(r, next);
+    }
+    for e in seq {
+        e.1 = rank[e.1 as usize];
+    }
+}
+
+/// Fills the edge table and its index from every polygon edge, then the loose edges, in order
+/// of first use. `refs` holds the point of every vertex. Edge groups are not touched.
+pub(crate) fn build_edge_table(geo: &mut GeoDetail, refs: &[u32]) {
+    let loose = geo.loose_edges.iter().map(|e| edge_key(e[0], e[1]));
+    let mut seq = first_uses(corner_edges(&geo.primitives, refs).chain(loose));
+    rank_places(&mut seq);
+    geo.edge_table = vec![[0; 2]; seq.len()];
+    for &(k, i) in &seq {
+        geo.edge_table[i as usize] = split_key(k);
+    }
+    geo.edge_index_map = seq
         .iter()
-        .enumerate()
-        .map(|(i, e)| (split(e.0), i))
+        .map(|&(k, i)| (split_key(k), i as usize))
         .collect();
-    index.par_sort_unstable();
-    geo.edge_index_map = index.into_iter().collect();
+}
+
+/// [`build_edge_table`] for a geometry made of independent runs: run `i` owns the primitives
+/// from `runs[i].0`, the points from `runs[i].1` and the loose edges from `runs[i].2`. Returns
+/// false, with nothing changed, when an edge leaves the points of its run.
+pub(crate) fn build_edge_table_in_runs(
+    geo: &mut GeoDetail,
+    refs: &[u32],
+    runs: &[[usize; 3]],
+) -> bool {
+    struct Run {
+        /// Edges sorted by key, with their place in the output table.
+        edges: Vec<(u64, u32)>,
+        /// How many of them come from polygons.
+        polygon: u32,
+    }
+    let ends = [geo.primitives.len(), geo.point_count, geo.loose_edges.len()];
+    let built: Option<Vec<Run>> = runs
+        .par_iter()
+        .with_min_len(16)
+        .enumerate()
+        .map(|(i, start)| {
+            let end = runs.get(i + 1).unwrap_or(&ends);
+            let own = start[1] as u32..end[1] as u32;
+            let loose = &geo.loose_edges[start[2]..end[2]];
+            let mut inside = true;
+            let mut corners = 0;
+            let keys = corner_edges(&geo.primitives[start[0]..end[0]], refs)
+                .inspect(|_| corners += 1)
+                .chain(loose.iter().map(|e| edge_key(e[0], e[1])))
+                .inspect(|k| inside &= split_key(*k).iter().all(|p| own.contains(p)));
+            let mut edges = first_uses(keys);
+            let polygon = edges.iter().filter(|e| e.1 < corners).count() as u32;
+            rank_places(&mut edges);
+            inside.then_some(Run { edges, polygon })
+        })
+        .collect();
+    let Some(mut built) = built else {
+        return false;
+    };
+    // The table lists the polygon edges of all runs first, then the loose ones.
+    let polygons: u32 = built.iter().map(|r| r.polygon).sum();
+    let (mut p, mut l) = (0, polygons);
+    for run in &mut built {
+        for e in &mut run.edges {
+            e.1 = if e.1 < run.polygon {
+                e.1 + p
+            } else {
+                e.1 - run.polygon + l
+            };
+        }
+        p += run.polygon;
+        l += run.edges.len() as u32 - run.polygon;
+    }
+    geo.edge_table = vec![[0; 2]; l as usize];
+    for &(k, i) in built.iter().flat_map(|r| &r.edges) {
+        geo.edge_table[i as usize] = split_key(k);
+    }
+    // Runs follow each other in point order, so the keys are already sorted.
+    geo.edge_index_map = built
+        .iter()
+        .flat_map(|r| &r.edges)
+        .map(|&(k, i)| (split_key(k), i as usize))
+        .collect();
+    true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -839,6 +933,24 @@ impl Surface {
             .map(|[a, b, c]| (a.min(*b).min(*c), a.max(*b).max(*c)))
             .collect();
         self.tree = Some(Nearest::new(&boxes));
+    }
+
+    /// Closest surface point, looking no further than triangle `known`.
+    pub(crate) fn closest_from(&self, p: Vec3, known: u32) -> Option<Hit> {
+        let dist2 = |i: u32| {
+            let [a, b, c] = self.corners[i as usize];
+            closest_on_tri(p, a, b, c).0.distance_squared(p)
+        };
+        let limit = dist2(known);
+        let limit = if limit.is_finite() {
+            limit
+        } else {
+            f32::INFINITY
+        };
+        let (tri, d2) = self.tree.as_ref()?.closest(p, limit, dist2)?;
+        let [a, b, c] = self.corners[tri as usize];
+        let (pos, bary) = closest_on_tri(p, a, b, c);
+        Some(Hit { tri, bary, pos, d2 })
     }
 
     /// Closest surface point among triangles accepted by `keep`.

@@ -803,6 +803,10 @@ fn build_d8_drainage_tree(
 
 /// Coupled hydraulic erosion combining Lagrangian particle droplet carving with
 /// mass-conserving Eulerian shallow-water sediment transport.
+///
+/// Classic mode, kept as it was for saved graphs: its droplet count and life are
+/// capped, so large maps erode less than small ones. For a result that does not
+/// follow resolution use [`crate::layered_erosion::erode_layered`].
 pub fn erode_hydraulic(
     height: &HeightField,
     config: &HydraulicErosionConfig,

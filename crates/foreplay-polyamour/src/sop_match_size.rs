@@ -287,8 +287,13 @@ pub fn exact_bounds(geo: &GeoDetail) -> Option<Bounds> {
     // Points and local box of every distinct shared content.
     type Shared = (Vec<Vec3>, Span);
     let mut shared: HashMap<usize, Shared> = HashMap::new();
+    let mut last = None;
     for pay in &geo.packed_payloads {
         if let Some(g) = &pay.geo {
+            // Runs of one content are looked up once.
+            if last.replace(Arc::as_ptr(g)) == Some(Arc::as_ptr(g)) {
+                continue;
+            }
             shared.entry(Arc::as_ptr(g) as usize).or_insert_with(|| {
                 let p = content(g, 0);
                 let s = span(&p);

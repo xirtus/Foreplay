@@ -598,6 +598,8 @@ pub enum TerrainNodeKind {
     FeatureMask(FeatureMaskConfig),
     /// Ground colour and plant cover from the layers below.
     PaintGround(GroundConfig),
+    /// Rock, debris, sediment and water solver with a feature size in metres.
+    LayeredErosion(crate::layered_erosion::LayeredErosionConfig),
 }
 
 impl TerrainNodeKind {
@@ -644,6 +646,7 @@ impl TerrainNodeKind {
             Self::Distort(_) => 19,
             Self::FeatureMask(_) => 20,
             Self::PaintGround(_) => 21,
+            Self::LayeredErosion(_) => 16,
         }
     }
 
@@ -804,6 +807,7 @@ impl TerrainNodeKind {
             Self::Distort(c) => hash_config(h, c),
             Self::FeatureMask(c) => hash_config(h, c),
             Self::PaintGround(c) => hash_config(h, c),
+            Self::LayeredErosion(c) => c.hash_params(h),
         }
     }
 }

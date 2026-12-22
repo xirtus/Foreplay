@@ -1734,6 +1734,11 @@ impl TerrainComputeBackend for CpuParallelBackend {
                 out.insert_mask(thermal.scree_mask)?;
                 Ok(out)
             }
+            TerrainNodeKind::LayeredErosion(cfg) => {
+                let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
+                crate::layered_erosion::eval_node(&mut out, cfg)?;
+                Ok(out)
+            }
             TerrainNodeKind::HydraulicErosion(cfg) => {
                 let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
                 const HYDRAULIC_NODE_SEED: u64 = 0x4859_4452_4F5F_0001;
@@ -4096,6 +4101,11 @@ impl WgpuComputeBackend {
                 let thermal = self.dispatch_thermal_erosion_gpu(&out.heightfield, cfg)?;
                 out.heightfield = thermal.height;
                 out.insert_mask(thermal.scree_mask)?;
+                Ok(out)
+            }
+            TerrainNodeKind::LayeredErosion(cfg) => {
+                let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
+                crate::layered_erosion::eval_node(&mut out, cfg)?;
                 Ok(out)
             }
             TerrainNodeKind::HydraulicErosion(cfg) => {
