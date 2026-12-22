@@ -152,7 +152,7 @@ impl ScleraMaps {
 
         let blue = smoothstep(40.0, 15.0, r.age) * 0.5;
         let yellow = smoothstep(35.0, 75.0, r.age);
-        let base = Vec3::new(0.56, 0.43, 0.40)
+        let base = Vec3::new(0.74, 0.6, 0.55)
             .lerp(Vec3::new(0.66, 0.67, 0.68), blue)
             .lerp(Vec3::new(0.68, 0.60, 0.47), yellow * 0.55);
         let blood = Vec3::new(0.52, 0.10, 0.09);
