@@ -21,6 +21,9 @@
 //!   draw into the same map.
 //! * [`ScatterRenderer::with_options`] adds depth-only views (your own shadow maps, each with
 //!   its own frustum and LOD bias), output into the caller's own G-buffer, and a caller bind group.
+//! * [`ScatterRenderer::set_ground`] ties the scatter to a [`GroundMap`]: dig, step or pile up
+//!   soil there and the floor, plants and litter answer on the GPU, with only the changed tiles
+//!   sent.
 //!
 //! Layouts are `repr(C)` and renderer-neutral: [`ScatterInstance`] is 64 bytes, [`ScatterVertex`] 36 bytes, indices are `u32`.
 
@@ -29,9 +32,12 @@ use std::fmt;
 use bytemuck::{Pod, Zeroable};
 
 mod gpu;
+mod ground;
 pub mod camera;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo_scene;
+pub use foreplay_ground::{Cell as GroundCell, GroundMap};
+pub use ground::{respond, GroundResponse};
 pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 
 /// One placed copy of a prototype. 64 bytes.
@@ -242,6 +248,25 @@ pub fn select_cpu(
     instances: &[ScatterInstance],
     camera: &ScatterCamera,
 ) -> Vec<Option<u8>> {
+    pick(protos, instances, camera, &vec![0.0; protos.len()])
+}
+
+/// [`select_cpu`] for a scatter that answers a [`GroundMap`], with one response per prototype.
+#[must_use]
+pub fn select_cpu_on_ground(
+    protos: &[ScatterPrototype],
+    instances: &[ScatterInstance],
+    camera: &ScatterCamera,
+    map: &GroundMap,
+    responses: &[GroundResponse],
+) -> Vec<Option<u8>> {
+    let slack: Vec<f32> = responses.iter().map(|&how| ground::slack(how, map)).collect();
+    let stand: Vec<_> = instances.iter().map(|i| respond(i, *responses.get(i.proto as usize)?, map)).collect();
+    let placed: Vec<ScatterInstance> = stand.iter().zip(instances).map(|(s, i)| s.unwrap_or(*i)).collect();
+    pick(protos, &placed, camera, &slack).into_iter().zip(stand).map(|(l, s)| s.and(l)).collect()
+}
+
+fn pick(protos: &[ScatterPrototype], instances: &[ScatterInstance], camera: &ScatterCamera, slack: &[f32]) -> Vec<Option<u8>> {
     let bounds: Vec<([f32; 3], f32)> = protos.iter().map(prototype_bounds).collect();
     let planes = frustum_planes(&camera.view_proj);
     instances
@@ -258,7 +283,7 @@ pub fn select_cpu(
             let col = |j: usize| m[0][j] * m[0][j] + m[1][j] * m[1][j] + m[2][j] * m[2][j];
             let r = r0 * col(0).max(col(1)).max(col(2)).sqrt();
             for pl in &planes {
-                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -r {
+                if pl[0] * c[0] + pl[1] * c[1] + pl[2] * c[2] + pl[3] < -(r + slack[inst.proto as usize]) {
                     return None;
                 }
             }

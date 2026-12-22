@@ -36,7 +36,16 @@ fn moss_colour(tone: f32, tip: f32, r: f32) -> vec3f {
     return mix(deep, bright, tip * tip) * (0.75 + 0.5 * r);
 }
 
+// Trodden plants and leaves: mud and water pressed into them.
 fn scatter_material(s: ScatterSurface) -> vec4f {
+    let c = forest_material(s);
+    let soft = s.material == 1u || s.material == 2u || (s.material >= 5u && s.material <= 8u);
+    if (!soft || VIEW != 0u) { return c; }
+    let trod = smoothstep(0.35, 0.9, scatter_ground(s.world_pos.xz).wear);
+    return vec4f(mix(c.rgb, c.rgb * 0.30 + vec3f(0.006, 0.004, 0.002), trod), mix(c.a, 0.6 * c.a, trod));
+}
+
+fn forest_material(s: ScatterSurface) -> vec4f {
     if (VIEW == 1u) { return vec4f(lod_colour(s.lod) * (0.75 + 0.25 * h1(s.seed)), 0.9); }
     if (VIEW == 2u) {
         let r = h1(s.seed);
@@ -51,8 +60,17 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
             var c = mix(vec3f(0.020, 0.012, 0.007), vec3f(0.095, 0.058, 0.032), grain);
             c = mix(c, vec3f(0.13, 0.085, 0.045), smoothstep(0.62, 0.75, vnoise(w * vec3f(160.0, 20.0, 60.0))) * 0.6);
             let far = smoothstep(1.5, 4.5, distance(w, frame.cam_pos_proj_scale.xyz));
-            c = mix(c, moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise(w * 90.0)), 0.5), s.aux * 0.95);
-            return vec4f(c, mix(0.45, 0.8, far));
+            // dug or heaped: black humus first, then brown topsoil, pale subsoil at the bottom
+            let g = scatter_ground(w.xz);
+            let deep = -g.height + (vnoise(w * 38.0) - 0.5) * 0.030;
+            var soil = mix(vec3f(0.022, 0.014, 0.009), vec3f(0.088, 0.050, 0.026), smoothstep(0.025, 0.060, deep));
+            soil = mix(soil, vec3f(0.200, 0.128, 0.068), smoothstep(0.095, 0.135, deep));
+            soil = mix(soil, mix(vec3f(0.050, 0.029, 0.016), vec3f(0.165, 0.100, 0.052), vnoise(w * 48.0)), smoothstep(1.0, 8.0, g.loose));
+            soil *= 0.45 + 1.1 * grain;
+            c = mix(c, soil, max(smoothstep(0.3, 0.9, g.wear), smoothstep(1.0, 8.0, g.loose)));
+            let moss = clamp(s.aux + g.growth, 0.0, 1.0) * (1.0 - 0.8 * smoothstep(0.4, 1.0, g.wear));
+            c = mix(c, moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise(w * 90.0)), 0.5), moss * 0.95);
+            return vec4f(c, mix(0.45, 0.8, far) * mix(1.0, 0.45, smoothstep(0.01, 0.14, -g.height)));
         }
         case 1u: { return vec4f(moss_colour(clamp(area * 1.3 - 0.1 + (r - 0.5) * 0.35, 0.0, 1.0), s.aux, r), 0.12 + 0.88 * s.aux * s.aux); }
         case 2u: {                                             // fallen leaves, russet to straw
