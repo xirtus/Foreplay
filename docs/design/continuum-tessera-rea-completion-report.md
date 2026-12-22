@@ -624,3 +624,12 @@ Lead verification: foreplay-ir tests 61+4 pass; REA validator OK + 16 self-tests
 - **Cargo CI gates:** `cargo-foreplay-ir-tests` + GPU skipped guard in workflow; local wrapper exit 0 (61+4 IR tests; receipt `cargo_checks_executed=true`, `gpu_checks_executed=false`); no Actions run.
 
 Lead verification was recorded through the six agents (Tessera gate 10 tests, DAG 27, Continuum indirect 5+1+1, IR consumer 5+7, CI wrapper exit 0, T3 script). Details and blockers are on the [closure board](continuum-tessera-closure-board.md); goal remains active.
+
+## Post-closure remediation — Wave F
+
+- **Tessera DAG hierarchy fixed** (20,971 clusters, 4 levels, all nodes have one parent; 16,846 links); hierarchical cull matches flat GPU oracle all 50 views, primary 1460 clusters / 186,706 tris; legacy control IoU .998971; 373 holes confirmed inside silhouette but unsolved; 13 tests pass.
+- **Tessera work-item cap removed**: 3,072-item cut renders at 1024×576 with depth-resolved u32 work-item index, 100% coverage, 196,614 pixels from item ≥2048, zero mismatches; 5 tests.
+- **Tessera same-device eframe handoff wired**: WgpuRenderDevice::from_existing + WgpuSetup::Existing; 9 targeted editor tests, gate host 6 frames zero-copy 5/readbacks 1; actual eframe window unverified.
+- **Continuum spawn/burst channel**: 100k capacity proof 25/25; seed → append 10k → GPU burst 20k; deterministic; post-burst 59 steps zero uploads/allocs; 6 gpu tests.
+- **T3 AO readout**: truth mean AO .9072; cheap H0 hemisphere MAE .0218/.0216 passes ≤.05, p95 .090/.094, occlusion fraction delta .012/.014; shipped AO passes MAE but under-calls occlusion.
+- **Trim runtime route**: PlayerRuntime attach/select cached material set, 12/12 proof, 72.79% changed pixels; 6 trim tests; still proof-level, no scene node/cook.

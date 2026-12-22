@@ -171,6 +171,14 @@ def main() -> int:
                 "continuum-ci-cargo-gates-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-E document: {rel}")
+    for rel in ("tessera-dag-hierarchy-v1/receipt.json",
+                "tessera-work-item-cap-v1/receipt.json",
+                "tessera-eframe-host-v1/receipt.json",
+                "continuum-spawn-channel-v1/receipt.json",
+                "matsynth-trim-dense-truth-t3-ao-v1/dense_truth_t3_ao_report_v1.json",
+                "matsynth-trim-mip-tail-runtime-proof-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-F document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

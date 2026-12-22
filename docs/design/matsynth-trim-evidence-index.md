@@ -39,6 +39,12 @@
 | Continuum IR recipe consumer (G1c) | [continuum-ir-recipe-consumer-v1](continuum-ir-recipe-consumer-v1/README.md) | player producer now consumes foreplay-ir recipe; 13/13 proof; 5+7 tests |
 | T3 dense truth (G7b) | [matsynth-trim-dense-truth-t3-v1](matsynth-trim-dense-truth-t3-v1/README.md) | displaced-block T3, silhouette p95 passes sampled grids, strict depth max fails all |
 | Cargo CI gates (G6b) | [continuum-ci-cargo-gates-v1](continuum-ci-cargo-gates-v1/README.md) | workflow cargo job + local gate wrapper exit 0; Actions unrun |
+| Tessera DAG hierarchy (G3e) | [tessera-dag-hierarchy-v1](tessera-dag-hierarchy-v1/README.md) | 20,971-cluster valid DAG; hierarchical==flat all 50 views; 373 holes open |
+| Tessera work-item cap (G3f) | [tessera-work-item-cap-v1](tessera-work-item-cap-v1/README.md) | 3,072-item cut renders, 100% coverage, index buffer; 5 tests |
+| Tessera eframe host (G3g) | [tessera-eframe-host-v1](tessera-eframe-host-v1/README.md) | same-device Existing handoff; zero-copy 5/6 gate host frames; window unverified |
+| Continuum spawn channel (G4d) | [continuum-spawn-channel-v1](continuum-spawn-channel-v1/README.md) | 100k capacity spawn/burst, 25/25 proof, 6 tests |
+| T3 AO dense truth (G7c) | [matsynth-trim-dense-truth-t3-ao-v1](matsynth-trim-dense-truth-t3-ao-v1/README.md) | AO MAE pass, p95/occlusion trade measured, own T3 only |
+| Trim runtime proof (G2c) | [matsynth-trim-mip-tail-runtime-proof-v1](matsynth-trim-mip-tail-runtime-proof-v1/README.md) | PlayerRuntime attach/select quad, 12/12, 72.79% px; 6 tests |
 
 ## Verify all evidence manifests
 
