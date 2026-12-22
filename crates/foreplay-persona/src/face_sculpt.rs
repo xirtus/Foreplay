@@ -79,10 +79,22 @@ pub struct FaceSculpt {
     pub forehead_height: f32,
     /// Wider whole face vs narrower (leaner).
     pub face_width: f32,
+    /// Eyes, nose and mouth sit higher on the head vs lower (a taller cranium).
+    pub feature_level: f32,
+    /// Lids open taller (rounder eyes) vs narrower, at the same eye width.
+    pub eye_open: f32,
+    /// Lower face tapers in to a small chin vs stays broad.
+    pub face_taper: f32,
+    /// Thicker neck vs slimmer.
+    pub neck_width: f32,
+    /// Wider skull and face, ears included, vs a narrower head.
+    pub head_width: f32,
+    /// Longer lower face (mouth, jaw and chin move together) vs shorter.
+    pub face_length: f32,
 }
 
 /// Every control's name, for menus and command lines (same order as the fields).
-pub const SCULPT_CONTROLS: [&str; 29] = [
+pub const SCULPT_CONTROLS: [&str; 35] = [
     "nose_length",
     "nose_width",
     "nose_bridge",
@@ -112,6 +124,12 @@ pub const SCULPT_CONTROLS: [&str; 29] = [
     "mouth_width",
     "forehead_height",
     "face_width",
+    "feature_level",
+    "eye_open",
+    "face_taper",
+    "neck_width",
+    "head_width",
+    "face_length",
 ];
 
 impl FaceSculpt {
@@ -146,6 +164,12 @@ impl FaceSculpt {
             "mouth_width" => &mut self.mouth_width,
             "forehead_height" => &mut self.forehead_height,
             "face_width" => &mut self.face_width,
+            "feature_level" => &mut self.feature_level,
+            "eye_open" => &mut self.eye_open,
+            "face_taper" => &mut self.face_taper,
+            "neck_width" => &mut self.neck_width,
+            "head_width" => &mut self.head_width,
+            "face_length" => &mut self.face_length,
             _ => return None,
         })
     }
@@ -177,14 +201,15 @@ impl FaceSculpt {
     /// Displacement in centimetres for a vertex at mean-mesh point `p` (cm).
     #[must_use]
     pub fn displacement_cm(&self, p: Vec3) -> Vec3 {
-        // Only the head moves; the neck and body stay put.
+        let whole = self.whole_head_cm(p);
+        // The regional controls move only the head; the neck and body stay put.
         if p.y < 147.0 || p.z < -12.0 {
-            return Vec3::ZERO;
+            return whole;
         }
         let s = p.x.signum();
         let q = Vec3::new(p.x.abs(), p.y, p.z);
         let mirror = |d: Vec3| Vec3::new(d.x * s, d.y, d.z);
-        let mut d = Vec3::ZERO;
+        let mut d = whole;
 
         // Nose, in a frame along the ridge from the nasion to the tip, so the
         // profile bends as one line (no lumps or notches).
@@ -200,6 +225,9 @@ impl FaceSculpt {
         let eye_core = bump(q, ec, Vec3::new(2.0, 1.35, 3.2));
         d += mirror(eye * Vec3::new(0.45, 0.0, 0.0)) * self.eye_spacing;
         d += mirror(eye_core * Vec3::new(q.x - ec.x, q.y - ec.y, 0.0) * 0.2) * self.eye_size;
+        // The upper lid lifts more than the lower one drops, as real lids do.
+        let lid = if q.y > ec.y { 0.42 } else { 0.3 };
+        d += eye_core * Vec3::new(0.0, (q.y - ec.y) * lid, 0.0) * self.eye_open;
         let ang = 0.11 * self.eye_tilt;
         let r = Vec3::new(q.x - ec.x, q.y - ec.y, 0.0);
         let rot = Vec3::new(
@@ -253,6 +281,37 @@ impl FaceSculpt {
         // Forehead: the top of the head rises; the brows stay.
         let fh = smooth01((p.y - 165.5) / 4.0);
         d += Vec3::new(0.0, 0.6 * fh, 0.0) * self.forehead_height;
+        d
+    }
+
+    /// Proportions that act on the whole head and neck: where the features sit
+    /// on the skull, how the lower face tapers, and how thick the neck is.
+    fn whole_head_cm(&self, p: Vec3) -> Vec3 {
+        let mut d = Vec3::ZERO;
+        if p.y < 140.0 {
+            return d;
+        }
+        // Heights slide between the chin and the crown, which both stay, so the
+        // ears keep their place beside the eyes and nose.
+        let level = smooth01((p.y - 150.5) / 12.0) * smooth01((173.0 - p.y) / 9.0);
+        d.y += 0.9 * level * self.feature_level;
+        // Taper: nothing at the cheekbones, most at the chin; the ears stay.
+        let taper = smooth01((159.5 - p.y) / 7.5)
+            * smooth01((p.y - 146.0) / 4.0)
+            * smooth01((p.z + 1.5) / 6.0);
+        d.x -= 0.14 * p.x * taper * self.face_taper;
+        // Lower face: grows from the nose base to the chin and jaw line, then
+        // eases out down the neck so no fold forms under the chin.
+        let lower = smooth01((159.0 - p.y) / 7.0) * smooth01((p.y - 140.0) / 9.0);
+        d.y -= 1.3 * lower * smooth01((p.z + 4.0) / 8.0) * self.face_length;
+        d.x += 0.08 * p.x * smooth01((p.y - 149.0) / 7.0) * self.head_width;
+        // Neck, about its own axis; fades into the jaw and the shoulders.
+        let front = smooth01((p.z - 6.0) / 4.0);
+        let neck = smooth01((p.y - 141.0) / 6.0)
+            * smooth01((158.0 - p.y) / 7.0)
+            * (1.0 - front)
+            * smooth01((11.0 - p.x.abs()) / 4.0);
+        d += Vec3::new(p.x, 0.0, 0.5 * (p.z + 1.0)) * (0.14 * neck * self.neck_width);
         d
     }
 
@@ -404,6 +463,8 @@ mod tests {
                 Vec3::new(0.8, 159.3, 14.8),
                 Vec3::new(3.3, 163.4, 12.0),
                 Vec3::new(0.0, 161.2, 14.4),
+                Vec3::new(5.5, 149.0, 1.0),
+                Vec3::new(3.3, 162.9, 12.0),
             ]
             .iter()
             .any(|&p| s.displacement_cm(p).length() > 0.05);

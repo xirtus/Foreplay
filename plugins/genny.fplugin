@@ -12,7 +12,11 @@
   "entry": [
     "generate_anatomy",
     "AnatomyDna",
-    "AnatomySolver"
+    "AnatomySolver",
+    "GennyCharacter",
+    "GennyCharacter::step_protocol",
+    "pose::protocol_pose",
+    "rigged::GennyBody"
   ],
   "used_by": [],
   "controls": {},
@@ -30,6 +34,6 @@
     "docs/genny/README.md",
     "docs/ai/ANATOMY.md"
   ],
-  "repo": "",
-  "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Try it: cargo run --release -p foreplay-render --example genny_anatomy_probe. The one-call game entry GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin) and the pose suite arrive with Foreplay PR 32."
+  "repo": "https://github.com/xirtus/genny",
+  "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Game entry: GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin / correction_for). Realistic bodies to put it on: plugin persona-people (foreplay-people). Try: cargo run --release -p foreplay-render --example genny_pose_suite. Standalone GPL-3 repo: github.com/xirtus/genny."
 }

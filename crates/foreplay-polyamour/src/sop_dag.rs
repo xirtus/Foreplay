@@ -319,6 +319,28 @@ pub enum SopOp {
     RbdMaterialFracture {
         recipe: Box<crate::fracture_asset::FractureRecipe>,
     },
+    /// T10. Arc-length / curvature-adaptive curve resampling (`section_loom::resample`).
+    Resample(crate::section_loom::ResampleParams),
+    /// T10. Sweep sections along spine curves with rotation-minimising frames
+    /// (`section_loom::sweep`); input 1 supplies profiles for `SectionShape::Input`.
+    Sweep(crate::section_loom::SweepParams),
+    /// T10. Skin a surface through ordered curves (`section_loom::loft`).
+    Loft(crate::section_loom::LoftParams),
+    /// T11. Edge-loop insertion across a quad ring (`sop_cut::loop_cut`).
+    LoopCut(crate::sop_cut::LoopCutParams),
+    /// T11. Plane knife with side groups (`sop_cut::knife`).
+    Knife(crate::sop_cut::KnifeParams),
+    /// T28. Curves walked over a surface along a field (`surface_walk::surface_walk`);
+    /// input 1 optionally supplies seed points.
+    SurfaceWalk(crate::surface_walk::SurfaceWalkParams),
+    /// T31. Time-indexed curve keys sampled at a time (`curve_animate::curve_animate`).
+    CurveAnimate(crate::curve_animate::CurveAnimateParams),
+    /// T23. Weighted blend of input 0 (base) toward inputs 1.. (targets) on validated point
+    /// correspondence (point numbers or an id attribute); see [`crate::sop_blend`].
+    BlendShapes(crate::sop_blend::BlendShapesParams),
+    /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
+    /// positions reproduce an input exactly (see [`crate::sop_blend`]).
+    SequenceBlend(crate::sop_blend::SequenceBlendParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1274,6 +1296,66 @@ fn eval_sop_op(
                 port: 0,
             })?;
             Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
+        }
+        SopOp::Resample(_)
+        | SopOp::Sweep(_)
+        | SopOp::Loft(_)
+        | SopOp::SurfaceWalk(_)
+        | SopOp::CurveAnimate(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let second = inputs.get(1).map(|g| g.as_ref());
+            let err = |msg: String| SopError::Modeling { node: node_id, msg };
+            match op {
+                SopOp::Resample(p) => Ok(crate::section_loom::resample(src, p)),
+                SopOp::Sweep(p) => crate::section_loom::sweep(src, second, p).map_err(err),
+                SopOp::Loft(p) => crate::section_loom::loft(src, p).map_err(err),
+                SopOp::SurfaceWalk(p) => Ok(crate::surface_walk::surface_walk(src, second, p)),
+                SopOp::CurveAnimate(p) => crate::curve_animate::curve_animate(src, p).map_err(err),
+                _ => unreachable!(),
+            }
+        }
+        SopOp::LoopCut(_) | SopOp::Knife(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let result = match op {
+                SopOp::LoopCut(p) => crate::sop_cut::loop_cut(src, p),
+                SopOp::Knife(p) => crate::sop_cut::knife(src, p),
+                _ => unreachable!(),
+            };
+            let (geo, delta) = result.map_err(|msg| SopError::Modeling { node: node_id, msg })?;
+            *topo_delta = Some(delta);
+            Ok(geo)
+        }
+        SopOp::BlendShapes(params) => {
+            let base = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let targets: Vec<&GeoDetail> = inputs[1..].iter().map(|a| a.as_ref()).collect();
+            crate::sop_blend::blend_shapes(base, &targets, params).map_err(|msg| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("BlendShapes: {msg}"),
+                }
+            })
+        }
+        SopOp::SequenceBlend(params) => {
+            if inputs.is_empty() {
+                return Err(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                });
+            }
+            let seq: Vec<&GeoDetail> = inputs.iter().map(|a| a.as_ref()).collect();
+            crate::sop_blend::sequence_blend(&seq, params).map_err(|msg| SopError::Modeling {
+                node: node_id,
+                msg: format!("SequenceBlend: {msg}"),
+            })
         }
     }
 }

@@ -596,6 +596,47 @@
     "notes": ""
   },
   {
+    "id": "foreplay-sand",
+    "name": "Wet sand you can walk on, dig, drip and build with",
+    "category": "physics",
+    "summary": "A wet sand shoreline with one mass ledger: live shallow-water waves over a water table, sand that soaks, drains and takes footprints, MLS-MPM flowing sand, drips, spade and bucket, castles the tide takes, a big rolled ball for a sand man (the shared lattice Roller). Wetting and drying use the shared foreplay-wetness numbers. The surfer is a Genny person (foreplay-people scan body) on the walker's bones.",
+    "status": "experimental",
+    "crate": "foreplay-sand",
+    "paths": [
+      "crates/foreplay-sand"
+    ],
+    "entry": [
+      "Shore",
+      "Field",
+      "Water",
+      "Play"
+    ],
+    "used_by": [],
+    "controls": {
+      "1 to 5": "hands, spade, bucket, drip, big ball",
+      "Enter": "let the tide in",
+      "F / N / G / B": "pack, set down, smooth, cut an arch",
+      "Left mouse / E": "throw, cut, turn the bucket out, drip, set the ball down or stack it",
+      "Right mouse / R": "scoop, fill the bucket, start a big ball"
+    },
+    "depends": [
+      "persona-people",
+      "wetness"
+    ],
+    "tags": [
+      "sandbox",
+      "physics",
+      "sand",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-sand/README.md"
+    ],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-sand --features app --bin shoreline (--play, --game, --scene NAME, --shots DIR, --bench). FOREPLAY_SAND_PERSON=<seed> picks another surfer, 0 brings back the drawn figure. Physics match the browser version bit for bit (tests/browser_match.rs)."
+  },
+  {
     "id": "foreplay-snow",
     "name": "Snow you can dig, pack, throw and build with",
     "category": "physics",
@@ -704,7 +745,11 @@
     "entry": [
       "generate_anatomy",
       "AnatomyDna",
-      "AnatomySolver"
+      "AnatomySolver",
+      "GennyCharacter",
+      "GennyCharacter::step_protocol",
+      "pose::protocol_pose",
+      "rigged::GennyBody"
     ],
     "used_by": [],
     "controls": {},
@@ -722,8 +767,8 @@
       "docs/genny/README.md",
       "docs/ai/ANATOMY.md"
     ],
-    "repo": "",
-    "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Try it: cargo run --release -p foreplay-render --example genny_anatomy_probe. The one-call game entry GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin) and the pose suite arrive with Foreplay PR 32."
+    "repo": "https://github.com/xirtus/genny",
+    "notes": "Genny = our procedural Houdini-style anatomy tool (the Houdini Otis rig is a reference only, never copied). Game entry: GennyCharacter (new -> settle -> step(pose, activation, dt) -> read_skin / correction_for). Realistic bodies to put it on: plugin persona-people (foreplay-people). Try: cargo run --release -p foreplay-render --example genny_pose_suite. Standalone GPL-3 repo: github.com/xirtus/genny."
   },
   {
     "id": "gi-pathtracing",
@@ -957,6 +1002,38 @@
     "docs": [],
     "repo": "",
     "notes": "No flame VFX or backpack mesh yet; the HUD shows fuel."
+  },
+  {
+    "id": "learned-motion",
+    "name": "Learned motion (motion matching locomotion)",
+    "category": "character",
+    "summary": "Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person, plus a clip study tool and numbers for foot skate and pops. Bring your own clips; none ship in the repo.",
+    "status": "experimental",
+    "crate": "foreplay-motion",
+    "paths": [
+      "crates/foreplay-motion"
+    ],
+    "entry": [
+      "bvh::parse",
+      "Database::build",
+      "Matcher::step",
+      "Wish",
+      "grow::Gait",
+      "body::BodyDriver"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "character",
+      "animation"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/LEARNED_ANIMATION.md"
+    ],
+    "repo": "",
+    "notes": "Drives Genny people in the demo, not the game avatar yet, so it is not tagged sandbox. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
   },
   {
     "id": "mass-city",
@@ -1259,6 +1336,49 @@
     "notes": ""
   },
   {
+    "id": "persona-people",
+    "name": "Persona people (realistic crowds and heroes)",
+    "category": "character",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+    "status": "experimental",
+    "crate": "foreplay-people",
+    "paths": [
+      "crates/foreplay-people",
+      "crates/foreplay-showcase/src/play/crowd.rs"
+    ],
+    "entry": [
+      "Person::random",
+      "Person::crowd",
+      "Person::new",
+      "PersonRecipe",
+      "Person::animate",
+      "Person::mesh",
+      "FaceMuscles",
+      "Expression",
+      "Motion",
+      "Outfit"
+    ],
+    "used_by": [
+      "foreplay-showcase"
+    ],
+    "controls": {},
+    "depends": [
+      "genny"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "persona",
+      "people"
+    ],
+    "license": "MPL-2.0 AND Apache-2.0",
+    "docs": [
+      "docs/people/README.md"
+    ],
+    "repo": "https://github.com/xirtus/genny",
+    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+  },
+  {
     "id": "persona",
     "name": "Persona digital humans",
     "category": "character",
@@ -1392,6 +1512,45 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "raindrops",
+    "name": "Raindrops",
+    "category": "weather",
+    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline.",
+    "status": "experimental",
+    "crate": "foreplay-raindrops",
+    "paths": [
+      "crates/foreplay-raindrops/src/lib.rs",
+      "crates/foreplay-raindrops/src/physics.rs",
+      "crates/foreplay-raindrops/src/scene.rs",
+      "crates/foreplay-raindrops/src/world.rs",
+      "crates/foreplay-raindrops/src/gpu.rs",
+      "crates/foreplay-raindrops/shaders/raindrops.wgsl",
+      "crates/foreplay-raindrops/shaders/rain_world.wgsl"
+    ],
+    "entry": [
+      "Impact",
+      "Schedule",
+      "Timeline",
+      "Renderer",
+      "RainWorldPass"
+    ],
+    "used_by": [
+      "crates/foreplay-raindrops/src/bin/raindrop_macro.rs",
+      "crates/foreplay-player/src/bin/rainline/graphics.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "weather",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Run: cargo run --release -p foreplay-raindrops --bin raindrop_macro -- --showcase [--set garden]. Bench: --bench 120 --size 1920x1080. Level: rainline --capture-rain-cinema DIR (slow-mo creek macro, then through the hornbeam)."
   },
   {
     "id": "rapier-physics",
@@ -2078,6 +2237,41 @@
     ],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "wetness",
+    "name": "Wetness",
+    "category": "weather",
+    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+    "status": "experimental",
+    "crate": "foreplay-wetness",
+    "paths": [
+      "crates/foreplay-wetness/src/lib.rs",
+      "crates/foreplay-wetness/src/map.rs",
+      "crates/foreplay-wetness/shaders/wet_look.wgsl"
+    ],
+    "entry": [
+      "Wet",
+      "Material",
+      "WetMap",
+      "retention",
+      "WET_LOOK_WGSL"
+    ],
+    "used_by": [
+      "crates/foreplay-raindrops/src/world.rs",
+      "crates/foreplay-player/src/bin/rainline/rain_wet.rs"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "sandbox",
+      "weather",
+      "water"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
   },
   {
     "id": "wingsuit",

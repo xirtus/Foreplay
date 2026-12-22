@@ -1,0 +1,46 @@
+[package]
+name = "foreplay-sand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "A wet sand shoreline: live shallow-water waves, a water table, sand you can dig, squeeze, drip and build with, and castles the tide takes, under one mass ledger"
+
+[features]
+default = []
+# Draw it with wgpu.
+render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
+# Hands, tools, a walker, the beach, the filmed scenes and the tide game.
+play = ["render", "dep:foreplay-people", "dep:foreplay-anatomy", "foreplay-lattice/kit"]
+# The window: `cargo run --release -p foreplay-sand --features app --bin shoreline`
+app = ["play", "dep:winit", "dep:pollster", "dep:image", "dep:egui", "dep:egui-wgpu", "dep:cpal"]
+
+[[bin]]
+name = "shoreline"
+path = "src/bin/shoreline/main.rs"
+required-features = ["app"]
+
+[dependencies]
+libm = "0.2.16"
+foreplay-lattice = { path = "../foreplay-lattice" }
+foreplay-wetness = { path = "../foreplay-wetness" }
+bevy_math = { workspace = true, optional = true }
+# bevy_math re-exports these types but not the switch that lets them go to the graphics card as bytes
+glam = { version = "0.33", default-features = false, features = ["bytemuck"], optional = true }
+bytemuck = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+winit = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+# the surfer is a Genny person
+foreplay-people = { path = "../foreplay-people", optional = true }
+foreplay-anatomy = { path = "../foreplay-anatomy", optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
+
+[lints]
+workspace = true

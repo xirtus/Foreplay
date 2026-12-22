@@ -18,7 +18,8 @@ pub mod play;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod snow;
-pub mod util;
+/// Shared with the sand: [`foreplay_lattice::util`].
+pub use foreplay_lattice::util;
 pub mod volume;
 
 pub use snow::{Detail, Hit, Ledger, Snow};
