@@ -20,6 +20,15 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
   (overall mass) is bisected to hit the requested mass at a Siri density for the body fat. The other
   components are random within the population spread, so every seed is a different person.
+- **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
+  starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
+  wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
+  MHR head components then vary it per person.
+- **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
+  sliders (straighter, finer noses; softer jaws and fuller lips for women, firmer jaws and brows for
+  men); `shapely_person(recipe, 1.0)` also slims a wider waist toward the CC0 sculpts' waist-to-hip
+  ratio (women 0.67, men 0.82; our population average is about 0.77 and 0.97) at the same height and
+  mass; `people_face` gives Persona eyeballs, lashes and brows on posed skin.
 - **Skeleton**: Genny (`foreplay-anatomy`). `fit_dna` fits Genny's skeleton to the body's joints and
   `GennyBody::from_rigged` rigs the skin to Genny bones, so `Person::anatomy` can drive
   `foreplay_render::anatomy::GennyCharacter` for muscle and fat motion.
@@ -32,11 +41,13 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
+- `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
 ## Known gaps
-- Eyes on the lod1 mesh are flat (no eyeball): Persona's FaceRig/eye shader is the fix (Persona line).
-- No hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
+- Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
+  them yet. No teeth or tongue.
+- No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Hands are MHR's smooth glove; fingers follow one Genny carpal bone.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
