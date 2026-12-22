@@ -315,12 +315,41 @@ impl Play {
         );
         self.eye_y = None;
     }
+    /// What melts besides the ground and the walls: the igloo's ice, the ball in the hand, the one being rolled.
+    fn thaw(&mut self, dt: f32) {
+        self.snow.f.shade.clear();
+        if let Some(g) = &self.igloo {
+            self.snow.f.shade.push((g.c.x, g.c.z, 1.75));
+        }
+        let f = &self.snow.f;
+        let (ice, packed) = (f.melt_depth(dt, igloo::ICE), f.melt_depth(dt, 400.0));
+        if packed <= 0.0 {
+            return;
+        }
+        self.arms.melt(&mut self.snow, packed);
+        let kg = self.roller.melt(&mut self.snow, packed);
+        self.snow.drip(kg);
+        if self.igloo.as_mut().is_some_and(|g| g.melt(ice))
+            && let Some(g) = self.igloo.take()
+        {
+            // too thin to stand: every block comes down in pieces
+            for (p, r, kg) in g.rubble() {
+                self.snow.source(kg);
+                // ice, not snow: hard enough to land whole. Crushed to grains, half a ton would pile up in spikes
+                self.snow.lump(c3(p), v3(0.0, -0.2, 0.0), r, kg, 6.0, 1.0);
+            }
+            self.icing = false;
+            self.igloo_gen = self.igloo_gen.wrapping_add(1);
+            self.events.push(Event::Ice(1.0));
+        }
+    }
     /// Let `secs` seconds of weather at `t` degrees pass over the clearing, then go back to today's.
     pub fn weather(&mut self, t: f32, secs: f32) {
         let today = self.snow.f.temp;
         self.snow.set_temp(t);
         for _ in 0..(secs * 10.0) as usize {
-            self.snow.f.melt(0.1);
+            self.thaw(0.1);
+            self.snow.melt(0.1);
             self.snow.f.relax(self.snow.detail.tiles);
         }
         self.snow.set_temp(today);
@@ -476,6 +505,7 @@ impl Play {
             0.0,
             0.2 + 0.2 * (t * 0.17).sin(),
         );
+        self.thaw(dt);
         self.snow.step(dt);
         self.env.update(&mut self.snow, &mut self.rng, eye.p, dt);
         self.drift += Vec3::new(dt * 0.5, 0.0, dt * 0.2);
@@ -873,6 +903,7 @@ impl Play {
         self.fight.stop(&mut self.snow);
         self.balls.list.clear();
         self.igloo = None;
+        self.snow.f.shade.clear();
         self.icing = false;
         self.igloo_gen = self.igloo_gen.wrapping_add(1);
         (self.cat.on, self.cat.here, self.cat.v) = (false, false, 0.0);

@@ -25,6 +25,8 @@ pub struct Snow {
     pub scratch: Vec<u32>,
     pub start_mass: f64,
     snap: Vec<f32>,
+    /// bricks melted so far; every so often one is checked for snow left hanging
+    thinned: u32,
 }
 /// How finely the snow is resolved. The forms, masses and strengths are the same at every setting;
 /// only the size of the pieces that carry them changes.
@@ -108,6 +110,7 @@ impl Snow {
             scratch: vec![],
             start_mass: 0.0,
             snap: vec![],
+            thinned: 0,
         }
     }
     pub fn reset(&mut self, t: f32) {
@@ -278,7 +281,7 @@ impl Snow {
                 self.b[bi].awake = false;
             }
         }
-        self.f.melt(dt);
+        self.melt(dt);
         self.d.step(dt, &mut self.f, &self.w);
         self.f.relax(self.detail.tiles);
     }
@@ -314,6 +317,22 @@ impl Snow {
         for b in self.b.iter_mut() {
             b.material(t);
         }
+    }
+    /// One step of the weather: the ground, then what is built. What has lost its footing falls.
+    pub fn melt(&mut self, dt: f32) {
+        self.f.melt(dt, &self.w);
+        self.w.melted += self.f.melt_depth(dt, self.w.rho);
+        for (c, kg) in self.w.melt(4) {
+            self.f.drained += kg as f64;
+            self.thinned += 1;
+            if self.thinned.is_multiple_of(12) {
+                self.world_fall(c, 0.9);
+            }
+        }
+    }
+    /// Water that ran off something melting outside the ground: a ball in the hand, one being rolled.
+    pub fn drip(&mut self, kg: f32) {
+        self.f.drained += kg as f64;
     }
     pub fn ledger(&self) -> Ledger {
         let total = self.total();
@@ -358,6 +377,7 @@ impl Snow {
                 phi: phi.clone(),
                 dirty: true,
                 solid: 0,
+                melted: 0.0,
             });
         }
         self.start_mass += (self.w.volume() * self.w.rho) as f64;
