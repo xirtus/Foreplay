@@ -1735,11 +1735,11 @@ impl IslandRenderer {
                     // every wave front is backlit (Swash look-targets, section 2).
                     Vec3::new(-0.61, 0.21, -0.77).normalize(),
                     0.0,
-                    [1.0, 0.83, 0.60, 5.6],
+                    [1.0, 0.80, 0.53, 7.4],
                     // Look-targets, section 3.3: deep blue overhead falling
                     // to a pale green-yellow horizon.
-                    [0.068, 0.158, 0.340, 1.0],
-                    [0.50, 0.55, 0.49, 1.0],
+                    [0.085, 0.205, 0.400, 1.0],
+                    [0.60, 0.70, 0.61, 1.0],
                 )
             } else if self.shore_light && weather == WeatherPreset::GoldenHour {
                 (

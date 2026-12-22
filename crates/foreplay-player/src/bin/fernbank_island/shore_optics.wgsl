@@ -213,6 +213,41 @@ fn shore_bubbles(p: vec2f, cell_m: f32, share: f32, pixel_m: f32, sun_xz: vec2f)
     return found;
 }
 
+/// Rocks and dunes mirrored in the water: a short march of the reflected ray
+/// through the opaque depth. rgb = what it meets, a = how sure.
+fn shore_mirror(origin: vec3f, ray: vec3f, pixel: vec2f) -> vec4f {
+    if ray.y < 0.01 {
+        return vec4f(0.0);
+    }
+    let size = vec2f(textureDimensions(shore_color));
+    let eye = frame.camera_pos.xyz;
+    var travel = 0.10 + 0.10 * hash21(pixel);
+    for (var i = 0; i < 18; i += 1) {
+        let p = origin + ray * travel;
+        let clip = frame.view_proj * vec4f(p, 1.0);
+        if clip.w < 0.05 {
+            break;
+        }
+        let at = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * size;
+        if any(at < vec2f(1.0)) || any(at > size - 2.0) {
+            break;
+        }
+        let depth = textureLoad(shore_depth, vec2i(at), 0);
+        if depth < 0.999997 {
+            let met = shore_unproject(at, depth, size);
+            let behind = distance(eye, p) - distance(eye, met);
+            // Only things that stand out of the water can be mirrored.
+            if behind > 0.0 && behind < 0.25 + travel * 0.45 && met.y > origin.y + 0.01 {
+                let rim = min(min(at.x, at.y), min(size.x - at.x, size.y - at.y));
+                return vec4f(textureLoad(shore_color, vec2i(at), 0).rgb,
+                    smoothstep(2.0, 60.0, rim) * (1.0 - smoothstep(6.0, 11.0, travel)));
+            }
+        }
+        travel = travel * 1.27 + 0.03;
+    }
+    return vec4f(0.0);
+}
+
 fn shade_shore_water(in: TransVertOut) -> vec4f {
     let depth = max(0.0, in.uv.x);
     let wp = in.world_pos;
@@ -236,16 +271,18 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
     // underlying smooth medium direction near the wet/dry boundary.
     let medium_n = safe_normalize(mix(vec3f(0.0, 1.0, 0.0), n, 0.67));
     let receiver = shore_receiver(in, medium_n, v);
-    // Linear absorption per metre, fitted to the depth colours in Swash's
-    // look-targets (orange-brown at 5 cm, green at 15 cm, blue-green at
-    // 40 cm). The receiver is display encoded, so attenuate it in linear
-    // light: x^2.2 * exp(-a d), encoded again, is x * exp(-a d / 2.2).
-    let absorb = vec3f(1.25, 0.50, 0.42);
+    // Absorption per metre, tuned by eye against Swash's pictures so that
+    // the sand stays brown in the thin sheet and turns grey-green, not teal,
+    // with depth. The receiver comes from an sRGB target, so it is linear.
+    let absorb = vec3f(0.66, 0.33, 0.35);
     // Stirred-up sand and bubbles veil the bed beyond the first half metre,
     // equally in all colours, so deep water turns grey-blue instead of teal.
     let veil_beam = exp(-0.42 * max(receiver.path - 0.35, 0.0));
-    let beam = exp(-receiver.path * absorb / 2.2) * veil_beam;
-    let surface_length = smoothstep(0.027, 0.29, receiver.path);
+    let beam = exp(-receiver.path * absorb) * veil_beam;
+    // The air-water mirror does not depend on depth. Only the last few
+    // millimetres hand over to the wet sand's own sheen. Weakening it over a
+    // rock just below the surface made the rock look cast in glass.
+    let surface_length = smoothstep(0.003, 0.030, receiver.path);
     let fresnel = 0.0204 + 0.9796 * pow(1.0 - max(dot(n, v), 0.002), 5.0)
         * mix(1.0, surface_length, receiver.direct);
     let ndotl = max(dot(n, sun), 0.0);
@@ -263,15 +300,21 @@ fn shade_shore_water(in: TransVertOut) -> vec4f {
         * receiver.direct * (1.0 - 0.84 * storm);
     let transmission = receiver.color * (1.0 + caustics * 0.92) * beam * (1.0 - fresnel);
 
-    let sky = evaluate_sky(reflect(-v, n));
+    let mirror = reflect(-v, n);
+    let scene = shore_mirror(wp, mirror, in.clip_pos.xy);
+    let sky = evaluate_sky(vec3f(mirror.x, abs(mirror.y), mirror.z));
     let half_vector = safe_normalize(v + sun);
     let half_cos = max(dot(n, half_vector), 0.0);
     let sparkle = (pow(half_cos, 240.0) * 2.60 + pow(half_cos, 64.0) * 0.24)
         * shadow * (1.0 - storm * 0.77) * frame.sun_color.rgb;
     let scatter = vec3f(0.026, 0.050, 0.064) * (1.0 - beam) * (0.69 + ndotl * 0.40);
     let forward = pow(max(dot(v, -sun), 0.0), 4.0);
-    let lit = sky * (fresnel * 0.56) + scatter + sparkle;
-    let clear_water = transmission + agx_tonemap(lit) * (0.54 + fresnel * 0.46);
+    let lit = sky * (fresnel * 0.86) + scatter + sparkle;
+    let open_water = transmission + agx_tonemap(lit) * (0.54 + fresnel * 0.46);
+    // Where the mirrored ray meets a rock, its picture replaces the sky.
+    let mirrored = transmission + scene.rgb * fresnel
+        + agx_tonemap(scatter + sparkle * (1.0 - scene.a)) * 0.54;
+    let clear_water = mix(open_water, mirrored, scene.a);
 
     // Foam after Zicore/swash (MIT): one continuous thickness T decides the
     // look. T compares the simulated density with a baked, rank-equalised

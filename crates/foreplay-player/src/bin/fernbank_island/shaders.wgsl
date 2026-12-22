@@ -186,7 +186,11 @@ fn agx_tonemap(hdr_in: vec3<f32>) -> vec3<f32> {
 
     // Punchy subtle filmic saturation boost
     let luma = dot(val, vec3<f32>(0.2126, 0.7152, 0.0722));
-    val = clamp(mix(vec3<f32>(luma), val, 1.10), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Surf Cove (sky_horizon.w = 1) keeps the colour and contrast of a clear
+    // low-sun day; AgX alone washes both out (Swash look-targets, section 3).
+    let shore = frame.sky_horizon.w * (1.0 - 0.7 * frame.sun_dir.w);
+    val = clamp(mix(vec3<f32>(luma), val, mix(1.10, 1.40, shore)), vec3<f32>(0.0), vec3<f32>(1.0));
+    val = mix(val, val * val * (3.0 - 2.0 * val), 0.30 * shore);
 
     // Convert AgX display-encoded curve back to linear so hardware sRGB target encodes once
     return pow(val, vec3<f32>(2.2));
@@ -541,8 +545,8 @@ fn decode_material(
                 * grain
                 // Look-targets, section 3.1: damp 0.72 and saturated 0.50 of
                 // dry, and more orange, not only darker.
-                * mix(vec3f(1.0), vec3f(0.80, 0.71, 0.60), damp)
-                * mix(vec3f(1.0), vec3f(0.78, 0.68, 0.55), soaked);
+                * mix(vec3f(1.0), vec3f(0.76, 0.72, 0.65), damp)
+                * mix(vec3f(1.0), vec3f(0.62, 0.58, 0.51), soaked);
             let matte_rough = mix(mix(0.87, 0.80, damp), 0.52 + n_hi * 0.10, soaked);
             m.roughness = mix(matte_rough, 0.052 + n_hi * 0.045, film_wet);
             let film_flatten = 1.0 - 0.62 * film_wet;
