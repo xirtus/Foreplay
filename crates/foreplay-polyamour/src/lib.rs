@@ -24,8 +24,12 @@ pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
 pub mod sop_dag;
+pub mod sop_manifest;
+pub mod sop_topology_ops;
+pub mod sop_trace;
 pub mod sparse_sdf;
 pub mod terrain_pick;
+pub mod topo_delta;
 pub mod uv_atlas;
 pub mod wrangle_vm;
 
