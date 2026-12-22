@@ -21,6 +21,8 @@
 //! Without features nothing here knows about a graphics card; `render` adds a close-up
 //! renderer and the `soilpatch` pictures.
 
+#[cfg(feature = "render")]
+pub mod clock;
 pub mod field;
 pub mod horizon;
 #[cfg(feature = "render")]

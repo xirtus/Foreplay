@@ -552,8 +552,40 @@ impl MouthRig {
             .zip(&self.jaw)
             .map(|(p, &w)| up.apply(*p).lerp(low.apply(*p), w))
             .collect();
+        let back = self.behind_lip(mean_cm, posed_m, &m.positions, up.scale.z);
+        for p in &mut m.positions {
+            p.z += back;
+        }
         m.normals = crate::face_space::vertex_normals(&m.positions, &m.indices);
         m
+    }
+
+    /// How far the mouth must move back (<= 0, in posed units) so that no part
+    /// of the upper arch comes through the skin above the lip: faces with a
+    /// short or flat upper lip leave less room than the mean one.
+    fn behind_lip(&self, mean_cm: &[Vec3], posed: &[Vec3], mouth: &[Vec3], cm: f32) -> f32 {
+        let skin: Vec<Vec3> = mean_cm
+            .iter()
+            .zip(posed)
+            .filter(|(m, _)| m.x.abs() < 3.4 && m.y > 156.0 && m.y < 159.4 && m.z > 10.5)
+            .map(|(_, p)| *p)
+            .collect();
+        let reach = (0.3 * cm).powi(2);
+        let mut back = 0.0_f32;
+        for ((p, rest), jaw) in mouth.iter().zip(&self.rest.rest_cm).zip(&self.jaw) {
+            if *jaw > 0.5 || rest.z < 10.0 || rest.y < 156.0 {
+                continue;
+            }
+            let over = skin
+                .iter()
+                .filter(|s| (s.x - p.x).powi(2) + (s.y - p.y).powi(2) < reach)
+                .map(|s| s.z)
+                .fold(f32::MIN, f32::max);
+            if over > f32::MIN {
+                back = back.min(over - 0.25 * cm - p.z);
+            }
+        }
+        back.max(-1.6 * cm)
     }
 
     /// The rest mesh (cm), for tests and tools.

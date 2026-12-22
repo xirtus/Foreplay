@@ -930,9 +930,12 @@ pub fn surface_transfer(
         });
     }
 
+    let mut clock = crate::phase_clock::Phases::start("transfer");
     let mut report = TransferReport::default();
     let mut surface = Surface::new(src, |_| true);
+    clock.lap("triangles");
     surface.index();
+    clock.lap("tree");
     if surface.is_empty()
         && !(lists[1].1.is_empty() && lists[2].1.is_empty() && prim_groups.is_empty())
     {
@@ -1004,17 +1007,23 @@ pub fn surface_transfer(
 
     if !lists[0].1.is_empty() || !point_groups.is_empty() {
         let cloud = surface.is_empty().then(|| PointCloud::new(positions(src)));
+        let hits = if cloud.is_some() {
+            Vec::new()
+        } else {
+            surface.closest_all(&dst_pos, |_, _| true)
+        };
         let found: Vec<(Sample, f32)> = dst_pos
             .par_iter()
             .with_min_len(512)
-            .map(|&p| {
+            .enumerate()
+            .map(|(i, &p)| {
                 let (idx, w, d) = if let Some(cloud) = &cloud {
                     let Some((i, d2)) = cloud.closest(p) else {
                         return (None, 0.0);
                     };
                     ([i as usize; 3], [1.0, 0.0, 0.0], d2.sqrt())
                 } else {
-                    let Some(h) = surface.closest(p, |_| true) else {
+                    let Some(h) = &hits[i] else {
                         return (None, 0.0);
                     };
                     let v = surface.verts[h.tri as usize];
@@ -1031,10 +1040,12 @@ pub fn surface_transfer(
                 )
             })
             .collect();
+        clock.lap("search");
         let far = found.iter().map(|f| f.1).fold(0.0, furthest);
         let samples: Vec<Sample> = found.into_iter().map(|f| f.0).collect();
         tally(&samples, far, &mut report);
         write(dst, Point, &lists[0].1, &samples, &mut report);
+        clock.lap("write");
         for name in &point_groups {
             let g = &src.point_groups[name];
             for (i, s) in samples.iter().enumerate() {
@@ -1053,19 +1064,21 @@ pub fn surface_transfer(
         if lists[1].1.is_empty() && lists[2].1.is_empty() && prim_groups.is_empty() {
             Vec::new()
         } else {
-            dst.primitives
+            // Primitives without corners have no centre, and NaN finds nothing.
+            let middle: Vec<Vec3> = dst
+                .primitives
                 .par_iter()
-                .with_min_len(256)
+                .with_min_len(2048)
                 .map(|kind| {
                     let r = prim_range(kind);
                     if r.is_empty() {
-                        return None;
+                        return Vec3::NAN;
                     }
                     let n = r.len() as f32;
-                    let c = r.map(|v| dst_pos[dst_refs[v] as usize]).sum::<Vec3>() / n;
-                    surface.closest(c, |_| true)
+                    r.map(|v| dst_pos[dst_refs[v] as usize]).sum::<Vec3>() / n
                 })
-                .collect()
+                .collect();
+            surface.closest_all(&middle, |_, _| true)
         };
     if !lists[1].1.is_empty() {
         let island = islands(src, params.island_attr.as_deref());
@@ -1081,20 +1094,29 @@ pub fn surface_transfer(
                 owner[v] = p;
             }
         }
-        let found: Vec<(Sample, f32)> = (0..dst.vertex_count)
-            .into_par_iter()
+        // Island each corner reads, and where it looks from.
+        let home: Vec<Option<u32>> = owner
+            .iter()
+            .map(|p| {
+                let h = centres.get(*p)?.as_ref()?;
+                Some(tri_island[h.tri as usize])
+            })
+            .collect();
+        let from: Vec<Vec3> = (0..dst.vertex_count)
+            .map(|v| match home[v] {
+                Some(_) => dst_pos[dst_refs[v] as usize],
+                None => Vec3::NAN,
+            })
+            .collect();
+        let hits = if single {
+            surface.closest_all(&from, |_, _| true)
+        } else {
+            surface.closest_all(&from, |v, t| Some(tri_island[t as usize]) == home[v])
+        };
+        let found: Vec<(Sample, f32)> = hits
+            .par_iter()
             .with_min_len(512)
-            .map(|v| {
-                let Some(Some(home)) = centres.get(owner[v]) else {
-                    return (None, 0.0);
-                };
-                let want = tri_island[home.tri as usize];
-                let p = dst_pos[dst_refs[v] as usize];
-                let hit = if single {
-                    surface.closest(p, |_| true)
-                } else {
-                    surface.closest(p, |t| tri_island[t as usize] == want)
-                };
+            .map(|hit| {
                 let Some(h) = hit else { return (None, 0.0) };
                 let d = h.d2.sqrt();
                 let k = strength(d);

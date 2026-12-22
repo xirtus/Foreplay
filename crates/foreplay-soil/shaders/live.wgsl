@@ -118,7 +118,9 @@ fn remembered(at: vec2<f32>) -> vec4<f32> {
     mean /= 9.0;
     let spread = sqrt(max(square / 9.0 - mean * mean, vec3<f32>(0.0)));
     var old = vec4<f32>(0.0);
-    if (L.jitter.z > 0.5) {
+    if (L.jitter.z > 1.5) {
+        // a cut: nothing to remember
+    } else if (L.jitter.z > 0.5) {
         old = textureLoad(history, p, 0);
     } else {
         // where this point was a frame ago

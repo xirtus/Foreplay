@@ -11,8 +11,7 @@
 //! - `recalc_normals_outward`: ensures all face normals point outward.
 //! - `fill_boundary_holes`: caps open boundary loops to seal watertight meshes.
 
-use crate::geo_carry::{PrimSource, carry_from_prims, merge_geo};
-use crate::geo_detail::{GeoDetail, GeoGroup, GeoPrimKind, GroupDomain};
+use crate::geo_detail::GeoDetail;
 use crate::mesh::{HalfEdgeMesh, PolyFace, PolyMesh};
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
@@ -292,7 +291,7 @@ pub fn csg_mesh_to_polymesh(csg: &foreplay_core::csg::CsgMesh) -> PolyMesh {
 }
 
 /// Evaluates constructive solid geometry (Union, Difference, Intersect) between two meshes
-/// using `foreplay_core::csg` double-precision BSP boolean operations, preserving normals
+/// using the exact solver of `foreplay_core::arrangement`, preserving normals
 /// and watertight 2-manifold topology.
 pub fn boolean_csg(a: &PolyMesh, b: &PolyMesh, op: BooleanOp) -> PolyMesh {
     let solved = boolean_solve(polymesh_to_csg_mesh(a), polymesh_to_csg_mesh(b), op);
@@ -341,99 +340,13 @@ pub const BOOLEAN_EDGE_CUT: &str = "boolean_cut_edge";
 /// * The groups [`BOOLEAN_GROUP_A`], [`BOOLEAN_GROUP_B`], [`BOOLEAN_GROUP_CUT`] and
 ///   [`BOOLEAN_EDGE_CUT`] describe this boolean; same-named groups of the inputs are replaced.
 /// * Polylines, packed geometry, volumes and loose points bound no solid and are dropped.
-#[must_use]
-pub fn boolean_csg_geo(a: &GeoDetail, b: &GeoDetail, op: BooleanOp) -> GeoDetail {
-    let (src, bases) = merge_geo(&[a, b]);
-    let split = bases[1].prim;
-    // The solver hands each triangle's material through every split, so it carries the source
-    // primitive index here. Real materials are ordinary primitive attributes.
-    let soup = |g: &GeoDetail, base: usize| {
-        let mesh = g.to_polymesh();
-        let polygons = g
-            .primitives
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| matches!(p, GeoPrimKind::Polygon { .. }))
-            .map(|(i, _)| i);
-        let mut csg = polymesh_to_csg_mesh(&mesh);
-        csg.triangle_materials.clear();
-        for (face, prim) in mesh.faces.iter().zip(polygons) {
-            if face.verts.len() < 3 {
-                continue;
-            }
-            let normal = mesh.compute_face_normal(face);
-            let count = PolyMesh::ear_clip_polygon(&face.verts, &mesh.positions, normal).len();
-            let filled = csg.triangle_materials.len() + count;
-            csg.triangle_materials.resize(filled, (base + prim) as u32);
-        }
-        csg
-    };
-    let solved = boolean_solve(soup(a, 0), soup(b, split), op);
-
-    let mut out = GeoDetail::new();
-    let mut points: BTreeMap<u32, u32> = BTreeMap::new();
-    let mut sources = Vec::with_capacity(solved.triangle_count());
-    for (tri, &prim) in solved
-        .indices
-        .chunks_exact(3)
-        .zip(&solved.triangle_materials)
-    {
-        let refs: Vec<u32> = tri
-            .iter()
-            .map(|&i| {
-                *points.entry(i).or_insert_with(|| {
-                    out.add_point(Vec3::from_array(solved.positions[i as usize]))
-                })
-            })
-            .collect();
-        out.add_polygon(&refs, &[], None, 0, false);
-        sources.push(Some(PrimSource {
-            prim,
-            offset: Vec3::ZERO,
-        }));
-    }
-    let has = |side: usize, name: &str| [a, b][side].point_attrs.contains_key(name);
-    carry_from_prims(&mut out, &src, &sources, &[], (split, &has));
-
-    // ---- provenance groups ----
-    let from_b: Vec<bool> = sources
-        .iter()
-        .map(|s| s.is_some_and(|s| s.prim as usize >= split))
-        .collect();
-    let mut faces_of: Vec<Vec<usize>> = vec![Vec::new(); out.edge_table.len()];
-    for (prim, kind) in out.primitives.iter().enumerate() {
-        if let GeoPrimKind::Polygon { vert_start, .. } = *kind {
-            let p = [0, 1, 2].map(|k| out.vertex_point_ref(vert_start as usize + k));
-            for (u, v) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
-                if let Some(&e) = out.edge_index_map.get(&[u.min(v), u.max(v)]) {
-                    faces_of[e].push(prim);
-                }
-            }
-        }
-    }
-    let mut groups = [(); 3].map(|()| GeoGroup::new(GroupDomain::Prim, out.prim_count));
-    let mut seam = GeoGroup::new(GroupDomain::Edge, out.edge_table.len());
-    for (prim, &b) in from_b.iter().enumerate() {
-        groups[usize::from(b)].set(prim, true);
-    }
-    for (e, faces) in faces_of.iter().enumerate() {
-        if faces.iter().any(|&f| from_b[f]) && faces.iter().any(|&f| !from_b[f]) {
-            seam.set(e, true);
-            for &f in faces {
-                groups[2].set(f, true);
-            }
-        }
-    }
-    let [ga, gb, cut] = groups;
-    for (name, g) in [
-        (BOOLEAN_GROUP_A, ga),
-        (BOOLEAN_GROUP_B, gb),
-        (BOOLEAN_GROUP_CUT, cut),
-    ] {
-        out.prim_groups.insert(name.into(), g);
-    }
-    out.edge_groups.insert(BOOLEAN_EDGE_CUT.into(), seam);
-    out
+/// * Input that is not closed is an error; [`crate::solid_boolean`] can use the BSP solver.
+pub fn boolean_csg_geo(
+    a: &GeoDetail,
+    b: &GeoDetail,
+    op: BooleanOp,
+) -> Result<GeoDetail, crate::solid_boolean::SolidBooleanError> {
+    crate::solid_boolean::plain(a, b, op)
 }
 
 /// Recalculates face vertex windings so all normals consistently point outward from mesh centroid.

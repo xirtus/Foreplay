@@ -39,9 +39,9 @@ mod wind;
 pub mod camera;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo_scene;
-pub use foreplay_ground::{Cell as GroundCell, GroundMap};
+pub use foreplay_ground::{Cell as GroundCell, GroundMap, Wind};
 pub use ground::{respond, GroundResponse};
-pub use wind::{Sway, Wind};
+pub use wind::Sway;
 pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 
 /// One placed copy of a prototype. 64 bytes.

@@ -349,6 +349,8 @@ impl PolyMesh {
 
         let is_ccw = signed_area >= 0.0;
 
+        // Small faces need a smaller threshold than faces of about one unit.
+        let flat = 1e-7 * signed_area.abs().min(1.0);
         let mut remaining: Vec<usize> = (0..n).collect();
         let mut triangles = Vec::with_capacity(n - 2);
 
@@ -371,7 +373,7 @@ impl PolyMesh {
 
                 // Check convexity: cross product (b - a) x (c - b)
                 let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-                let is_convex = if is_ccw { cross > 1e-7 } else { cross < -1e-7 };
+                let is_convex = if is_ccw { cross > flat } else { cross < -flat };
 
                 if !is_convex {
                     continue;

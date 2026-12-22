@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Wind through whatever is scattered. The bending itself is `in_wind` in the shader.
 
-/// The wind of one frame, for [`crate::ScatterRenderer::set_wind`]. The default is calm.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Wind {
-    /// World x and z, in m/s. 2 stirs leaves, 5 is a breeze, 10 bends everything.
-    pub velocity: [f32; 2],
-    /// Seconds since any moment you like.
-    pub time: f32,
-    /// 0 is a steady wind, 1 a gusty one. Gusts travel with the wind.
-    pub gusts: f32,
-}
-
 /// How a prototype moves in a wind of 5 m/s, for [`crate::ScatterRenderer::set_sway`]. The push
 /// grows with the square of the wind's speed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

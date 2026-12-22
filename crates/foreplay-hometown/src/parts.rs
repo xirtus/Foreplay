@@ -42,6 +42,8 @@ pub enum PartKind {
     Mullion,
     Stair,
     Item,
+    /// One brick, slate or moulding of the outside: carries nothing, held by what is behind it.
+    Facing,
 }
 
 impl PartKind {
@@ -214,6 +216,85 @@ impl Frame {
     #[must_use]
     pub fn mass(&self) -> f64 {
         self.parts.iter().map(|p| f64::from(p.mass())).sum()
+    }
+
+    /// Fixes pieces of the outside, each to the nearest part behind it within `reach`. What is
+    /// too far from the structure is fixed to the pieces that are fixed already, and what is
+    /// near nothing stands on the ground. Call after [`Self::join`]. Gives the number of the
+    /// first piece.
+    pub fn face(&mut self, pieces: &[Part], reach: f32) -> usize {
+        const CELL: f32 = 0.5;
+        type Grid = HashMap<bevy_math::IVec3, Vec<u32>>;
+        let first = self.parts.len();
+        let key = |v: Vec3| (v / CELL).floor().as_ivec3();
+        let enter = |grid: &mut Grid, i: usize, p: &Part| {
+            let r = p.reach() + Vec3::splat(reach);
+            let (lo, hi) = (key(p.center - r), key(p.center + r));
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        grid.entry(bevy_math::IVec3::new(x, y, z)).or_default().push(i as u32);
+                    }
+                }
+            }
+        };
+        let mut grid = Grid::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            if p.kind.is_structure() || matches!(p.kind, PartKind::Masonry | PartKind::Sheathing | PartKind::RoofSheet) {
+                enter(&mut grid, i, p);
+            }
+        }
+        let mut held: Vec<Option<(u32, Vec3)>> = vec![None; pieces.len()];
+        let mut open: Vec<usize> = (0..pieces.len()).collect();
+        while !open.is_empty() && !grid.is_empty() {
+            let mut next = Grid::new();
+            open.retain(|&k| {
+                let p = &pieces[k];
+                let near = grid.get(&key(p.center)).into_iter().flatten().map(|&h| {
+                    let q = self.parts.get(h as usize).unwrap_or_else(|| &pieces[h as usize - first]);
+                    let local = q.rotation.inverse() * (p.center - q.center);
+                    let at = q.center + q.rotation * local.clamp(-q.half, q.half);
+                    (h, at, at.distance(p.center))
+                });
+                let near = near.filter(|n| n.2 < reach + p.half.min_element()).min_by(|a, b| a.2.total_cmp(&b.2));
+                let Some((h, at, _)) = near else { return true };
+                held[k] = Some((h, at));
+                enter(&mut next, first + k, p);
+                false
+            });
+            grid = next;
+        }
+        for (p, held) in pieces.iter().zip(held) {
+            let i = self.parts.len() as u32;
+            let mut h = p.half.to_array();
+            h.sort_by(f32::total_cmp);
+            let area = 4.0 * h[1] * h[2];
+            // some beds of mortar are good, some have been dust for years
+            let luck = (mix(u64::from(p.board.seed) ^ u64::from(i)) >> 40) as f32 / (1u64 << 24) as f32;
+            let luck = 0.12 + 1.3 * luck * luck;
+            let (kind, tension, shear) = match p.material {
+                Material::Glass => (JointKind::Gasket, 700.0, 900.0),
+                Material::Timber | Material::Oak | Material::Steel => (JointKind::Screw, 2.5e3 * luck, 3.5e3 * luck),
+                _ => (JointKind::Mortar, (0.25e6 * area).min(9.0e3) * luck, (0.4e6 * area).min(14.0e3) * luck),
+            };
+            let weight = p.mass() * 9.81;
+            let (tension, shear) = (tension.max(2.5 * weight), shear.max(3.0 * weight));
+            let (b, at) = held.unwrap_or((GROUND, p.center - Vec3::Z * p.reach().z));
+            self.joints.push(Joint {
+                a: i,
+                b,
+                kind,
+                at,
+                normal: (at - p.center).normalize_or(Vec3::NEG_Z),
+                patch: [h[2], h[1]],
+                tension,
+                shear,
+                compression: 1.0e6,
+                moment: tension * h[1],
+            });
+            self.parts.push(*p);
+        }
+        first
     }
 
     /// Drops parts that hang on nothing (a beam end inside a shaft) and joins without them.

@@ -162,6 +162,7 @@ fn main() {
         flush: params.flush,
         lip_colour: params.lip_colour,
         bare: params.bare,
+        eye_shade: params.eye_shade,
         wrinkles: Wrinkles::default(),
     };
     let with = |w: Wrinkles| SkinLook {

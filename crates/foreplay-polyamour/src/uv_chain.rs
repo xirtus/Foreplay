@@ -803,6 +803,7 @@ pub fn uv_layout(geo: &mut GeoDetail, n: &UvLayoutNode) -> Result<UvReport, UvCh
 
 /// `AutoUv` with charts: seams, flatten and layout in one call.
 pub fn auto_uv(geo: &mut GeoDetail, p: &AutoUvCharts) -> Result<UvReport, UvChainError> {
+    let mut clock = crate::phase_clock::Phases::start("auto uv");
     let src = Source::new(geo);
     if src.is_empty() {
         let r = UvReport {
@@ -812,11 +813,13 @@ pub fn auto_uv(geo: &mut GeoDetail, p: &AutoUvCharts) -> Result<UvReport, UvChai
         write_report(geo, &r);
         return Ok(r);
     }
+    clock.lap("read");
     let node = AutoSeamNode {
         seams: p.seams.clone(),
         ..AutoSeamNode::default()
     };
     let s = find_seams(geo, &src, &node)?;
+    clock.lap("seams");
     let mut r = place(
         geo,
         &src,
@@ -824,11 +827,13 @@ pub fn auto_uv(geo: &mut GeoDetail, p: &AutoUvCharts) -> Result<UvReport, UvChai
         &s.flat.face_chart,
         &p.layout,
     )?;
+    clock.lap("place");
     r.seam_length_m = s.seam_length_m;
     r.recut = s.recut;
     write_seams(geo, SEAM_GROUP, &s.graph);
     write_charts(geo, &src, &s.flat.face_chart);
     write_report(geo, &r);
+    clock.lap("write");
     Ok(r)
 }
 
@@ -944,6 +949,7 @@ fn place(
         .copied()
         .filter(|c| !users.contains_key(c))
         .collect();
+    let mut clock = crate::phase_clock::Phases::start("place");
     let mut out = vec![[0.0f32; 2]; corner.len()];
     let mut unplaced = Vec::new();
     let res = f64::from(n.map_px);
@@ -1009,6 +1015,7 @@ fn place(
             }
         }
     }
+    clock.lap("pack");
     // Stacked charts copy the corners of their twin, polygon by polygon.
     let mut uv = src.to_vertices(geo, &out);
     for (s, pairs) in &stacked {
@@ -1035,6 +1042,7 @@ fn place(
         .map(|k| *k.0)
         .collect();
     let quality = measure(&shown, &pick(&all));
+    clock.lap("quality");
     let r = UvReport {
         charts: members.len() as u32,
         fill: quality.uv_area / f64::from(n.pages),

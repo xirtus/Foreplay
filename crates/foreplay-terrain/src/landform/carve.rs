@@ -41,6 +41,9 @@ pub struct CarveConfig {
     pub scree: f32,
     pub repose_deg: f32,
     pub rounds: u32,
+    /// Deepest soil on the slopes. It gathers on ledges, buries some of them and
+    /// leaves others bare. Zero keeps bare rock.
+    pub soil_m: f32,
 }
 
 impl Default for CarveConfig {
@@ -55,6 +58,7 @@ impl Default for CarveConfig {
             scree: 0.3,
             repose_deg: 34.0,
             rounds: 4,
+            soil_m: 0.0,
         }
     }
 }
@@ -64,7 +68,10 @@ impl Default for CarveConfig {
 pub struct CarveOutput {
     /// Visible ground: rock plus scree.
     pub height: HeightField,
+    /// Firm ground: rock and the soil held on it.
     pub rock: HeightField,
+    /// Soil in metres; part of `rock`.
+    pub soil_m: MaskField,
     /// Loose rock at the foot of cliffs, metres.
     pub scree_m: MaskField,
     /// Strength of the bed at the surface, `0..=1`.
@@ -132,6 +139,8 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
     let mut channel = vec![0.0_f32; rock.data.len()];
     draw_channels(&mut rock, &mut channel, &reaches);
     lay_back_walls(&mut rock, &bedrock, config, 1.0);
+    let layers = beds_at_surface(&rock, &bedrock);
+    let soil = settle_soil(&mut rock, &channel, config);
     let scree = shed_scree(&rock, &channel, config);
 
     let (w, h) = (ground.width, ground.height);
@@ -141,22 +150,100 @@ pub fn carve_bedrock(ground: &HeightField, config: &CarveConfig) -> Result<Carve
         .iter_mut()
         .zip(&scree)
         .for_each(|(h, s)| *h += s);
-    let layers = beds_at_surface(&rock, &bedrock);
+    let hardness = layers
+        .iter()
+        .zip(&soil)
+        .map(|(bed, &soil)| soften(bed.0, soil))
+        .collect();
     let cut = ground
         .data
         .iter()
         .zip(&rock.data)
-        .map(|(a, b)| a - b)
+        .map(|(a, b)| (a - b).max(0.0))
         .collect();
     Ok(CarveOutput {
         height,
         scree_m: MaskField::from_f32("scree_m", w, h, scree)?,
-        hardness: MaskField::from_f32("hardness", w, h, layers.iter().map(|l| l.0).collect())?,
+        hardness: MaskField::from_f32("hardness", w, h, hardness)?,
         bed_tone: MaskField::from_f32("bed_tone", w, h, layers.iter().map(|l| l.1).collect())?,
         channel: MaskField::from_f32("channel", w, h, channel)?,
         cut_m: MaskField::from_f32("cut_m", w, h, cut)?,
+        soil_m: MaskField::from_f32("soil_m", w, h, soil)?,
         rock,
     })
+}
+
+/// Strength of a bed under this much soil.
+pub(super) fn soften(hardness: f32, soil_m: f32) -> f32 {
+    hardness + (0.08 - hardness) * smoothstep(0.1, 0.8, soil_m)
+}
+
+/// Lay soil on the slopes and return its depth. A ledge catches it on the tread
+/// and loses it from the lip, so ledges show in broken, uneven stretches.
+fn settle_soil(rock: &mut HeightField, channel: &[f32], config: &CarveConfig) -> Vec<f32> {
+    let deepest = config.soil_m.max(0.0);
+    let n = rock.data.len();
+    let mut soil = vec![0.0_f32; n];
+    if deepest <= 0.0 {
+        return soil;
+    }
+    let (w, h) = (rock.width as usize, rock.height as usize);
+    let cell = rock.cell_size;
+    let radius = (config.bedrock.formation_m * 0.45 / cell).clamp(1.0, 200.0) as usize;
+    let mut even = rock.data.clone();
+    for _ in 0..3 {
+        even = box_blur(&even, w, radius);
+        even = box_blur(&even, h, radius);
+    }
+    let seed = fold_seed_u64(config.bedrock.seed) ^ 0x5011_AB1E;
+    {
+        let rock = &*rock;
+        let even = &even;
+        fill_rows(w, &mut soil, |z, row| {
+            for (x, out) in row.iter_mut().enumerate() {
+                let i = z * w + x;
+                let at = rock.cell_world_pos(x as u32, z as u32);
+                let gx = even[z * w + (x + 1).min(w - 1)] - even[z * w + x.saturating_sub(1)];
+                let gz = even[(z + 1).min(h - 1) * w + x] - even[z.saturating_sub(1) * w + x];
+                let slope = libm::hypotf(gx, gz) / (2.0 * cell);
+                let holds = 1.0 - smoothstep(0.75, 1.35, slope);
+                let patch = fractal(at.x, at.y, config.bedrock.formation_m * 6.0, 4, seed);
+                let cover = smoothstep(-0.42, 0.22, patch);
+                let thin = deepest * 0.22 * (1.0 + fractal(at.x, at.y, 5.0, 3, seed ^ 9));
+                let hollow = 1.25 * (even[i] - rock.data[i]) + thin;
+                *out = hollow.clamp(0.0, deepest)
+                    * cover
+                    * holds
+                    * (1.0 - smoothstep(0.0, 0.3, channel[i]));
+            }
+        });
+    }
+    rock.data.iter_mut().zip(&soil).for_each(|(r, s)| *r += s);
+    soil
+}
+
+/// Mean over `2 radius + 1` cells of each row, written transposed, so two calls
+/// blur both directions and restore the layout.
+fn box_blur(data: &[f32], w: usize, radius: usize) -> Vec<f32> {
+    let h = data.len() / w;
+    let mut turned = vec![0.0_f32; data.len()];
+    let mut rows = vec![0.0_f32; data.len()];
+    fill_rows(w, &mut rows, |z, out| {
+        let row = &data[z * w..(z + 1) * w];
+        let at = |i: isize| f64::from(row[i.clamp(0, w as isize - 1) as usize]);
+        let r = radius as isize;
+        let mut sum: f64 = (-r..=r).map(at).sum();
+        for (x, out) in out.iter_mut().enumerate() {
+            *out = (sum / (2 * r + 1) as f64) as f32;
+            sum += at(x as isize + r + 1) - at(x as isize - r);
+        }
+    });
+    for z in 0..h {
+        for x in 0..w {
+            turned[x * h + z] = rows[z * w + x];
+        }
+    }
+    turned
 }
 
 /// Hardness and tone of the bed at every cell.
@@ -694,6 +781,25 @@ mod tests {
             }
         }
         f
+    }
+
+    #[test]
+    fn soil_buries_parts_of_the_ledges_and_stays_within_its_depth() {
+        let ground = slot(200, 1.0);
+        let bare = carve_bedrock(&ground, &CarveConfig::default()).unwrap();
+        let config = CarveConfig {
+            soil_m: 1.5,
+            ..Default::default()
+        };
+        let covered = carve_bedrock(&ground, &config).unwrap();
+        let depth: Vec<f32> = (0..200 * 200)
+            .map(|i| covered.soil_m.get_f32(i % 200, i / 200))
+            .collect();
+        assert!(depth.iter().all(|d| (0.0..=1.5).contains(d)));
+        assert!(depth.iter().any(|&d| d > 0.5) && depth.iter().any(|&d| d < 0.05));
+        for ((a, b), d) in bare.rock.data.iter().zip(&covered.rock.data).zip(&depth) {
+            assert!((b - a - d).abs() < 1e-3);
+        }
     }
 
     #[test]

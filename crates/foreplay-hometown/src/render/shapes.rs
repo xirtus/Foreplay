@@ -193,42 +193,68 @@ fn splinters(both: bool, seed: u32) -> Mesh {
     m
 }
 
-/// A sheet torn along some of its sides: bit 0 is +X, 1 is +Y, 2 is -X, 3 is -Y.
+/// A sheet torn along some of its sides: bit 0 is +X, 1 is +Y, 2 is -X, 3 is -Y. The layers of
+/// the sheet part at different places, and sides that did not tear have lost their corners.
 fn torn_sheet(sides: u32, seed: u32) -> Mesh {
-    const STEPS: u32 = 11;
+    const STEPS: u32 = 22;
+    const LAYERS: u32 = 3;
     let mut m = Mesh::default();
     let rnd = |k: u32| crate::model::mix(u64::from(seed) << 32 | u64::from(k)) as f32 / u64::MAX as f32;
-    let mut ring: Vec<([f32; 2], f32)> = Vec::new();
-    for side in 0..4u32 {
-        let torn = sides >> side & 1 == 1;
-        let before = sides >> ((side + 3) % 4) & 1 == 1;
-        for i in 0..STEPS {
-            if !torn && i > 0 {
-                continue;
+    let smooth = |k: u32, x: f32| {
+        let (i, f) = (x.floor(), x.fract());
+        let f = f * f * (3.0 - 2.0 * f);
+        rnd(k + i as u32) * (1.0 - f) + rnd(k + i as u32 + 1) * f
+    };
+    let ring = |layer: u32| -> Vec<([f32; 2], f32)> {
+        let mut out = Vec::new();
+        for side in 0..4u32 {
+            let torn = sides >> side & 1 == 1;
+            let next = sides >> ((side + 1) % 4) & 1 == 1;
+            let before = sides >> ((side + 3) % 4) & 1 == 1;
+            let k = side * 200;
+            // whole sides keep their line but for a bite near each end
+            let bite = [0.04 + 0.24 * rnd(k + 190).powi(2), 0.04 + 0.24 * rnd(k + 191).powi(2)];
+            for i in 0..STEPS {
+                let u = i as f32 / STEPS as f32;
+                let along = -1.0 + 2.0 * u;
+                let end = (1.0 - along.abs()).min(1.0);
+                let inset = if torn {
+                    // long bays, short teeth, and hairs that differ from layer to layer
+                    let bay = smooth(k, u * 3.0);
+                    let tooth = smooth(k + 20, u * 9.0);
+                    0.01 + 0.34 * bay * bay + 0.15 * tooth + 0.09 * rnd(k + 60 + i + 40 * layer)
+                } else {
+                    let b = bite[usize::from(along > 0.0)];
+                    let nick = (smooth(k + 100, u * 11.0) - 0.62).max(0.0) * 0.22;
+                    (b - end).max(0.0) * (0.5 + 0.8 * rnd(k + 60 + i + 40 * layer)) + nick
+                };
+                let shift = if torn { 0.06 * (rnd(k + 150 + i) - 0.5) } else { 0.0 };
+                let (mut lo, mut hi) = (0.0, 0.0);
+                if before {
+                    lo = 0.10 * smooth(k + 170, u);
+                }
+                if next {
+                    hi = 0.10 * smooth(k + 171, u);
+                }
+                let t = (along + shift).clamp(-1.0 + lo, 1.0 - hi);
+                let o = 1.0 - inset;
+                let p = match side {
+                    0 => [o, t],
+                    1 => [-t, o],
+                    2 => [-o, -t],
+                    _ => [t, -o],
+                };
+                out.push((p, if torn || inset > 0.004 { 0.0 } else { 1.0 }));
             }
-            let t = -1.0 + 2.0 * i as f32 / STEPS as f32;
-            // big bites with small teeth
-            let slow = rnd(side * 100 + i / 3) * 0.5 + rnd(side * 100 + i / 3 + 1) * 0.5;
-            let mut inset = if torn { 0.02 + 0.16 * slow + 0.13 * rnd(side * 100 + 50 + i) } else { 0.0 };
-            if i == 0 && torn && !before {
-                inset *= 0.6;
-            }
-            let along = if i == 0 && before { t + 0.10 * rnd(side + 900) + 0.03 } else { t };
-            let along = if torn && i > 0 { along + 0.10 * (rnd(side * 100 + 70 + i) - 0.5) } else { along };
-            let out = 1.0 - inset;
-            let p = match side {
-                0 => [out, along],
-                1 => [-along, out],
-                2 => [-out, -along],
-                _ => [along, -out],
-            };
-            ring.push((p, if torn { 0.0 } else { 1.0 }));
         }
-    }
-    let n = ring.len();
-    for z in [-1.0f32, 1.0] {
+        out
+    };
+    let rings: Vec<_> = (0..=LAYERS).map(ring).collect();
+    let n = rings[0].len();
+    let z_of = |l: u32| -1.0 + 2.0 * l as f32 / LAYERS as f32;
+    for (z, r) in [(-1.0f32, &rings[0]), (1.0, &rings[LAYERS as usize])] {
         let mid = m.point([0.0, 0.0, z], [0.0, 0.0, z], [0.5; 2]);
-        for (p, _) in &ring {
+        for (p, _) in r {
             m.point([p[0], p[1], z], [0.0, 0.0, z], [0.5; 2]);
         }
         for i in 0..n as u32 {
@@ -236,9 +262,106 @@ fn torn_sheet(sides: u32, seed: u32) -> Mesh {
             m.0.indices.extend(if z > 0.0 { [mid, a, b] } else { [mid, b, a] });
         }
     }
-    for i in 0..n {
-        let ((p, whole), (q, _)) = (ring[i], ring[(i + 1) % n]);
-        m.facet(&[[p[0], p[1], -1.0], [q[0], q[1], -1.0], [q[0], q[1], 1.0], [p[0], p[1], 1.0]], whole);
+    for l in 0..LAYERS {
+        // steps between the layers, then the side of each
+        let (low, high) = (&rings[l as usize], &rings[l as usize + 1]);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let whole = low[i].1.min(high[i].1);
+            let at = |r: &Vec<([f32; 2], f32)>, i: usize, z: f32| [r[i].0[0], r[i].0[1], z];
+            m.facet(&[at(low, i, z_of(l)), at(low, j, z_of(l)), at(high, j, z_of(l + 1)), at(high, i, z_of(l + 1))], whole);
+        }
+    }
+    m
+}
+
+/// A torn batt of glass wool, X along it, Z through it: bulging, ragged, fibres sticking out.
+fn wool(seed: u32) -> Mesh {
+    const N: [u32; 2] = [18, 10];
+    // half size of the usual batt piece, to give fibres their length in metres
+    const HALF: [f32; 3] = [0.60, 0.185, 0.064];
+    let rnd = |k: u32| crate::model::mix(u64::from(seed) << 32 | u64::from(k)) as f32 / u64::MAX as f32;
+    let mut m = Mesh::default();
+    let point = |i: u32, j: u32, top: bool| -> [f32; 3] {
+        let (x, y) = (-1.0 + 2.0 * i as f32 / N[0] as f32, -1.0 + 2.0 * j as f32 / N[1] as f32);
+        let k = i * 64 + j * 2 + u32::from(top);
+        let end = 1.0 - x.abs().powi(6);
+        let side = 1.0 - y.abs().powi(4);
+        let pull_x = if i == 0 || i == N[0] { 0.02 + 0.20 * rnd(j + 7000 + i) } else { 0.0 };
+        let pull_y = if j == 0 || j == N[1] { 0.02 + 0.14 * rnd(i + 8000 + j) } else { 0.0 };
+        let z = (0.22 + 0.62 * side * (0.35 + 0.65 * end)) * (0.72 + 0.4 * rnd(k)) + 0.05;
+        [x * (1.0 - pull_x), y * (1.0 - pull_y), if top { z } else { -z }]
+    };
+    for top in [false, true] {
+        for i in 0..N[0] {
+            for j in 0..N[1] {
+                let mut q = [point(i, j, top), point(i + 1, j, top), point(i + 1, j + 1, top), point(i, j + 1, top)];
+                if !top {
+                    q.reverse();
+                }
+                m.facet(&[q[0], q[1], q[2]], 0.0);
+                m.facet(&[q[0], q[2], q[3]], 0.0);
+            }
+        }
+    }
+    let rim: Vec<(u32, u32)> = (0..N[0]).map(|i| (i, 0)).chain((0..N[1]).map(|j| (N[0], j))).chain((0..N[0]).map(|i| (N[0] - i, N[1]))).chain((0..N[1]).map(|j| (0, N[1] - j))).collect();
+    for (k, &(i, j)) in rim.iter().enumerate() {
+        let (p, q) = rim[(k + 1) % rim.len()];
+        m.facet(&[point(i, j, false), point(p, q, false), point(p, q, true), point(i, j, true)], 0.0);
+    }
+    // tufts: fibres in bunches, most along the torn rim
+    for t in 0..90u32 {
+        let r = |k: u32| rnd(t * 40 + k + 20_000);
+        let (i, j) = if t % 3 == 0 { ((r(0) * 17.9) as u32, (r(1) * 9.9) as u32) } else { rim[(r(0) * rim.len() as f32) as usize % rim.len()] };
+        let root = point(i, j, r(2) > 0.5);
+        let out = [root[0].powi(5) + 0.5 * (r(3) - 0.5), root[1].powi(3) + 0.5 * (r(4) - 0.5), root[2] + 0.4 * (r(5) - 0.5)];
+        for f in 0..5u32 {
+            let r = |k: u32| rnd(t * 400 + f * 16 + k + 60_000);
+            let len = 0.018 + 0.05 * r(0) * r(1);
+            let d: Vec<f32> = (0..3).map(|k| (out[k] + 0.9 * (r(2 + k as u32) - 0.5)) * len / HALF[k]).collect();
+            let w: Vec<f32> = (0..3).map(|k| (r(5 + k as u32) - 0.5) * 0.004 / HALF[k]).collect();
+            let c = |s: f32, w_: f32| [0, 1, 2].map(|k| (root[k] + d[k] * s + w[k] * w_ - if k == 2 { 0.10 * s * s } else { 0.0 }).clamp(-1.25, 1.25));
+            m.facet(&[c(-0.1, -1.0), c(-0.1, 1.0), c(0.55, 0.7)], 0.0);
+            m.facet(&[c(0.45, -0.7), c(0.45, 0.7), c(1.0, 0.0)], 0.0);
+        }
+    }
+    m
+}
+
+/// What fire leaves of a stick along X: thinned, waisted, its ends burnt to points.
+fn charred(seed: u32) -> Mesh {
+    const N: [u32; 2] = [18, 12];
+    let rnd = |k: u32| crate::model::mix(u64::from(seed) << 32 | u64::from(k)) as f32 / u64::MAX as f32;
+    let lump = |k: u32, x: f32| {
+        let f = x.fract();
+        rnd(k + x as u32) * (1.0 - f) + rnd(k + x as u32 + 1) * f
+    };
+    let mut m = Mesh::default();
+    let ends = [0.05 + 0.30 * rnd(1), 0.05 + 0.30 * rnd(2)];
+    let at = |i: u32, j: u32| -> [f32; 3] {
+        let u = i as f32 / N[0] as f32;
+        let (s, c) = (TAU * (j % N[1]) as f32 / N[1] as f32).sin_cos();
+        // nearly square, corners gone first
+        let sq = (c.abs().powf(3.5) + s.abs().powf(3.5)).powf(-1.0 / 3.5);
+        let tip = (u / ends[0]).min((1.0 - u) / ends[1]).clamp(0.0, 1.0).sqrt();
+        let own = 0.62 + 0.34 * lump(100, u * 5.0) - 0.16 * rnd(300 + i * 16 + j % N[1]);
+        let r = sq * own * (0.12 + 0.88 * tip);
+        let x = -1.0 + 2.0 * u;
+        [x + 0.03 * (rnd(900 + i * 16 + j % N[1]) - 0.5), c * r, s * r]
+    };
+    for i in 0..N[0] {
+        for j in 0..N[1] {
+            let q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
+            m.facet(&[q[0], q[2], q[1]], 0.0);
+            m.facet(&[q[0], q[3], q[2]], 0.0);
+        }
+    }
+    for i in [0, N[0]] {
+        let mut ring: Vec<[f32; 3]> = (0..N[1]).map(|j| at(i, j)).collect();
+        if i == 0 {
+            ring.reverse();
+        }
+        m.facet(&ring, 0.0);
     }
     m
 }
@@ -290,9 +413,12 @@ fn chunk(seed: u32) -> Mesh {
 /// Prototype numbers of the broken shapes.
 pub const STICK: u32 = 6;
 pub const SHEET: u32 = STICK + 4;
-pub const CHUNK: u32 = SHEET + 10;
+pub const CHUNK: u32 = SHEET + 2 * TORN.len() as u32;
+pub const WOOL: u32 = CHUNK + 3;
+pub const CHAR: u32 = WOOL + 2;
+pub const COUNT: u32 = CHAR + 3;
 /// Torn sides of the sheet shapes; every other pattern is one of these turned round.
-pub const TORN: [u32; 5] = [0b0001, 0b0011, 0b0101, 0b0111, 0b1111];
+pub const TORN: [u32; 6] = [0b0000, 0b0001, 0b0011, 0b0101, 0b0111, 0b1111];
 
 fn broken() -> Vec<ScatterPrototype> {
     let mut all: Vec<Mesh> = Vec::new();
@@ -303,12 +429,14 @@ fn broken() -> Vec<ScatterPrototype> {
         all.extend([torn_sheet(sides, 21), torn_sheet(sides, 22)]);
     }
     all.extend([chunk(31), chunk(32), chunk(33)]);
-    let plain = |m: Mesh| {
+    all.extend([wool(41), wool(42)]);
+    all.extend([charred(51), charred(52), charred(53)]);
+    let plain = |(k, m): (usize, Mesh)| {
         let mut far = Mesh::default();
         far.block([-0.93; 3], [0.93; 3]);
-        ScatterPrototype { lods: vec![m.lod(16.0), far.lod(TINY)], material: 6, two_sided: false }
+        ScatterPrototype { lods: vec![m.lod(16.0), far.lod(TINY)], material: 6, two_sided: (WOOL..CHAR).contains(&(k as u32 + STICK)) }
     };
-    all.into_iter().map(plain).collect()
+    all.into_iter().enumerate().map(plain).collect()
 }
 
 /// In the order of [`Shape`], then the broken shapes.

@@ -1,4 +1,7 @@
-//! Robust Pure-Rust BSP / Plane-Splitting CSG Boolean Solid Geometry (`foreplay-core::csg`).
+//! Constructive solid geometry (`foreplay-core::csg`).
+//!
+//! Booleans use the exact [`crate::arrangement`] solver. The older BSP / plane-splitting solver
+//! described below stays as [`CsgBrush::boolean_bsp`] and takes input that is not closed.
 //!
 //! Licensed under `MPL-2.0`.
 //!
@@ -8,6 +11,7 @@
 //! 2-manifold indexed triangle meshes ([`CsgMesh`]) for level grayboxing and direct
 //! [`crate::nav_baker::NavGeometryInput`] export.
 
+use crate::arrangement::{Arrangement, ArrangementError, SolidInput};
 use crate::nav_baker::NavGeometryInput;
 use bevy_math::{DVec3, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
@@ -564,19 +568,86 @@ fn split_polygon(poly: CsgPoly, plane: CsgPlane) -> SplitPoly {
 #[derive(Clone, Debug)]
 pub struct CsgBrush {
     polygons: Vec<CsgPoly>,
+    /// Set by the exact solver: point numbers of each polygon (all triangles) and the points.
+    solved: Option<(Vec<[u32; 3]>, Vec<DVec3>)>,
 }
 
 impl CsgBrush {
     pub fn empty() -> Self {
         Self {
             polygons: Vec::new(),
+            solved: None,
         }
     }
 
     /// Evaluates a boolean operation (`Union`, `Intersection`, `Subtraction`) returning a new [`CsgBrush`].
     ///
-    /// Mirrors `CSGBrushOperation::merge_brushes` (`modules/csg/csg.cpp`).
+    /// Uses the exact [`crate::arrangement`] solver. Input that it refuses, such as an open
+    /// surface, goes to [`Self::boolean_bsp`].
     pub fn boolean(&self, other: &CsgBrush, op: CsgOperation) -> CsgBrush {
+        self.boolean_exact(other, op)
+            .unwrap_or_else(|_| self.boolean_bsp(other, op))
+    }
+
+    /// Exact boolean, or the reason why there is none.
+    pub fn boolean_exact(
+        &self,
+        other: &CsgBrush,
+        op: CsgOperation,
+    ) -> Result<CsgBrush, ArrangementError> {
+        let arranged = Arrangement::new(&[self.solid_input(), other.solid_input()])?;
+        let mesh = arranged.extract(
+            |i| match op {
+                CsgOperation::Union => i[0] || i[1],
+                CsgOperation::Intersection => i[0] && i[1],
+                CsgOperation::Subtraction => i[0] && !i[1],
+            },
+            None,
+        )?;
+        let mut polygons = Vec::with_capacity(mesh.faces.len());
+        let mut tris = Vec::with_capacity(mesh.faces.len());
+        for face in &mesh.faces {
+            let from = [self, other][face.input as usize];
+            let source = &from.polygons[face.polygon as usize];
+            let mut plane = source.plane;
+            if face.flipped {
+                plane.flip();
+            }
+            // An edge with a point of its own makes a quad; its corner 0 may be on that edge.
+            let corners = fan_from_clear_corner(&face.points, &mesh.positions);
+            for t in corners {
+                tris.push(t);
+                polygons.push(CsgPoly {
+                    vertices: t.map(|i| mesh.positions[i as usize]).to_vec(),
+                    plane,
+                    material_id: source.material_id,
+                });
+            }
+        }
+        Ok(CsgBrush {
+            polygons,
+            solved: Some((tris, mesh.positions)),
+        })
+    }
+
+    fn solid_input(&self) -> SolidInput {
+        let mut s = SolidInput::default();
+        for (i, p) in self.polygons.iter().enumerate() {
+            let base = s.positions.len() as u32;
+            s.positions.extend(&p.vertices);
+            for k in 1..p.vertices.len() as u32 - 1 {
+                s.triangles.push([base, base + k, base + k + 1]);
+                s.polygons.push(i as u32);
+            }
+        }
+        s
+    }
+
+    /// The older plane-splitting solver. It accepts open input but has fixed tolerances and a
+    /// depth limit, so finely faceted round shapes can come out wrong.
+    ///
+    /// Mirrors `CSGBrushOperation::merge_brushes` (`modules/csg/csg.cpp`).
+    pub fn boolean_bsp(&self, other: &CsgBrush, op: CsgOperation) -> CsgBrush {
         if self.polygons.is_empty() {
             return match op {
                 CsgOperation::Union => other.clone(),
@@ -622,6 +693,7 @@ impl CsgBrush {
 
         CsgBrush {
             polygons: a.all_polygons(),
+            solved: None,
         }
     }
 
@@ -704,6 +776,7 @@ impl CsgBrush {
 
         Self {
             polygons: transformed_polys,
+            solved: None,
         }
     }
 
@@ -712,6 +785,13 @@ impl CsgBrush {
     pub fn to_mesh(&self) -> CsgMesh {
         if self.polygons.is_empty() {
             return CsgMesh::default();
+        }
+        if let Some((tris, points)) = &self.solved {
+            let raw = tris
+                .iter()
+                .zip(&self.polygons)
+                .map(|(t, p)| (*t, p.plane.normal, p.material_id));
+            return build_csg_mesh(points, raw, 0.0);
         }
 
         let mut weld_positions: Vec<DVec3> = Vec::new();
@@ -821,17 +901,47 @@ impl CsgBrush {
             }
         }
 
+        build_csg_mesh(&weld_positions, raw_tris, 1e-12)
+    }
+}
+
+/// Splits a face of three or more points into triangles with area, starting at a real corner.
+fn fan_from_clear_corner(points: &[u32], at: &[DVec3]) -> Vec<[u32; 3]> {
+    let n = points.len();
+    let area = |t: [u32; 3]| {
+        let [a, b, c] = t.map(|i| at[i as usize]);
+        (b - a).cross(c - a).length_squared()
+    };
+    let fan = |s: usize| -> Vec<[u32; 3]> {
+        (1..n - 1)
+            .map(|k| [points[s], points[(s + k) % n], points[(s + k + 1) % n]])
+            .collect()
+    };
+    let worst = |f: &[[u32; 3]]| f.iter().map(|&t| area(t)).fold(f64::INFINITY, f64::min);
+    (0..if n == 3 { 1 } else { n })
+        .map(fan)
+        .max_by(|a, b| worst(a).total_cmp(&worst(b)))
+        .unwrap_or_default()
+}
+
+/// Indexed mesh with averaged normals. Triangles of at most `min_area2` (twice the area) go.
+fn build_csg_mesh(
+    weld_positions: &[DVec3],
+    raw_tris: impl IntoIterator<Item = ([u32; 3], DVec3, u32)>,
+    min_area2: f64,
+) -> CsgMesh {
+    {
         // Build clean vertex normals (flat-shaded per split or smooth vertex averaged)
         let mut final_positions: Vec<[f32; 3]> = Vec::with_capacity(weld_positions.len());
         let mut normal_accum: Vec<DVec3> = vec![DVec3::ZERO; weld_positions.len()];
         let mut final_uvs: Vec<[f32; 2]> = Vec::with_capacity(weld_positions.len());
-        for &p in &weld_positions {
+        for &p in weld_positions {
             final_positions.push([p.x as f32, p.y as f32, p.z as f32]);
             final_uvs.push([(p.x + p.z) as f32 * 0.5, p.y as f32 * 0.5]);
         }
 
-        let mut indices = Vec::with_capacity(raw_tris.len() * 3);
-        let mut triangle_materials = Vec::with_capacity(raw_tris.len());
+        let mut indices = Vec::new();
+        let mut triangle_materials = Vec::new();
         for ([a, b, c], n, mat) in raw_tris {
             if a == b || b == c || c == a {
                 continue;
@@ -840,7 +950,7 @@ impl CsgBrush {
             let pb = weld_positions[b as usize];
             let pc = weld_positions[c as usize];
             let area2 = (pb - pa).cross(pc - pa).length();
-            if area2 <= 1e-12 {
+            if min_area2 > 0.0 && area2 <= min_area2 {
                 continue;
             }
             indices.extend_from_slice(&[a, b, c]);

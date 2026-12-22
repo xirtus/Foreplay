@@ -43,6 +43,7 @@ struct SkinLook {
     flush: f32,
     lip_colour: f32,
     bare: f32,
+    eye_shade: f32,
 }
 
 struct Light {
@@ -233,6 +234,91 @@ fn under_eye(p: vec3<f32>, c: vec3<f32>, depth: f32) -> f32 {
     return 0.0;
 }
 
+const OLD_LINES = array<vec4<f32>, 9>(
+    vec4<f32>(1.95, 159.2, 2.95, 155.2),
+    vec4<f32>(2.75, 154.9, 3.15, 152.5),
+    vec4<f32>(2.0, 161.05, 4.5, 161.2),
+    vec4<f32>(2.0, 160.7, 4.1, 159.3),
+    vec4<f32>(4.25, 159.2, 4.7, 155.4),
+    vec4<f32>(5.2, 158.8, 5.35, 154.6),
+    vec4<f32>(0.5, 163.5, 0.72, 165.9),
+    vec4<f32>(1.05, 164.3, 1.3, 165.8),
+    vec4<f32>(3.45, 154.2, 3.8, 151.8),
+);
+// Bow, half width (cm), depth (mm).
+const OLD_SHAPE = array<vec3<f32>, 9>(
+    vec3<f32>(0.18, 0.17, 0.75),
+    vec3<f32>(0.1, 0.14, 0.42),
+    vec3<f32>(-0.62, 0.12, 0.42),
+    vec3<f32>(-0.25, 0.2, 0.3),
+    vec3<f32>(0.25, 0.16, 0.16),
+    vec3<f32>(0.3, 0.16, 0.13),
+    vec3<f32>(0.06, 0.2, 0.34),
+    vec3<f32>(0.08, 0.18, 0.14),
+    vec3<f32>(0.12, 0.17, 0.25),
+);
+
+// Folds and wrinkles of an old face: height (mm), light lost.
+fn old_age(p: vec3<f32>, r: Region, seed: u32) -> vec2<f32> {
+    if (p.z < 3.0 || p.y < 150.0) {
+        return vec2<f32>(0.0);
+    }
+    let q = vec2<f32>(
+        abs(p.x) + 0.22 * fbm(p * 0.55, 2u, seed ^ 0x61u),
+        p.y + 0.22 * fbm(p * 0.6 + vec3<f32>(7.0), 2u, seed ^ 0x62u),
+    );
+    let uneven = 0.75 + 0.75 * fbm(p * 0.9, 2u, seed ^ 0x68u);
+    var h = 0.0;
+    var dark = 0.0;
+    var lines = OLD_LINES;
+    var shapes = OLD_SHAPE;
+    for (var i = 0; i < 9; i++) {
+        let l = lines[i];
+        // Soft enough to read as skin, not as a drawn line.
+        let s = shapes[i] * vec3<f32>(1.0, 1.3, 0.7);
+        let len = length(l.zw - l.xy);
+        let e = (l.zw - l.xy) / len;
+        let dq = q - l.xy;
+        let t = dot(dq, e) / len;
+        if (t < -0.15 || t > 1.15) {
+            continue;
+        }
+        let d = -dq.x * e.y + dq.y * e.x - s.x * 4.0 * t * (1.0 - t);
+        let ends = smoothstep_r(-0.15, 0.2, t) * smoothstep_r(1.15, 0.75, t);
+        let groove = exp(-(d / s.y) * (d / s.y)) * ends * uneven;
+        let m = (d - 2.4 * s.y) / (1.9 * s.y);
+        h += s.z * (0.3 * exp(-m * m) * ends - groove);
+        dark = max(dark, groove * s.z);
+    }
+    if (r.forehead > 0.01) {
+        let y = p.y + 0.7 * fbm(vec3<f32>(p.x * 0.4, p.y * 0.35, 0.0), 2u, seed ^ 0x63u);
+        let t = (y - 165.2) / 0.85;
+        let k = rround(t);
+        let d = (t - k) / 0.23;
+        let broken = smoothstep_r(-0.15, 0.4, fbm(vec3<f32>(p.x * 0.45, k * 3.0, 0.0), 2u, seed ^ 0x64u));
+        let line = exp(-d * d) * broken * uneven * r.forehead;
+        h -= 0.3 * line;
+        dark = max(dark, 0.18 * line);
+    }
+    let lip = smoothstep_r(156.2, 156.6, p.y) * smoothstep_r(158.0, 157.2, p.y)
+        + smoothstep_r(154.6, 154.2, p.y) * smoothstep_r(153.0, 153.7, p.y);
+    if (lip > 0.01 && q.x < 2.6) {
+        let t = p.x / 0.33 + 0.9 * fbm(p * 1.1, 2u, seed ^ 0x65u);
+        let d = (t - rround(t)) / 0.2;
+        h -= 0.22 * exp(-d * d) * lip * smoothstep_r(2.6, 1.8, q.x);
+    }
+    let wz = p.z * 0.7;
+    let a = value_noise(vec3<f32>(p.x * 3.2 + p.y * 2.2, p.y * 11.0 - p.x * 8.0, wz * 3.0), seed ^ 0x66u);
+    let b = value_noise(vec3<f32>(p.x * 9.0 + p.y * 7.0, p.y * 2.4 - p.x * 1.6, wz * 3.0), seed ^ 0x67u);
+    let fine = smoothstep_r(0.16, 0.0, abs(a)) + smoothstep_r(0.16, 0.0, abs(b));
+    h -= 0.13 * fine * (0.5 + 0.8 * r.cheeks + 0.4 * r.lids);
+    return vec2<f32>(h, dark) * (1.0 - r.lips) * min(r.face, 1.0);
+}
+
+fn old_age_amount(look: SkinLook) -> f32 {
+    return smoothstep_r(0.45, 1.0, clamp((look.age_years - 20.0) / 50.0, 0.0, 1.2));
+}
+
 // Skin micro relief height in millimetres at rest point p (cm).
 fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     let age = clamp((look.age_years - 20.0) / 50.0, 0.0, 1.2);
@@ -249,29 +335,33 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let w = worley(p / cell, look.seed ^ 0x9071u);
         let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
         let pit = smoothstep_r(rad, rad * 0.25, w.x);
-        h -= pit * 0.1 * pore_amt;
+        h -= pit * (0.1 - 0.03 * r.nose) * pore_amt;
         h += smoothstep_r(rad * 1.9, rad, w.x) * (1.0 - pit) * 0.006 * pore_amt;
     }
 
     if (face > 0.01) {
-        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids);
+        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids) * (1.0 - 0.7 * r.nose);
         h += fbm(p * 4.2, 3u, look.seed ^ 0x6b1du) * 0.045 * soft * (1.0 + 0.6 * age);
     }
 
-    let micro = face * (1.0 - 0.7 * r.lips);
+    let micro = face * (1.0 - 0.7 * r.lips) * (1.0 - 0.8 * r.nose);
     if (micro > 0.01) {
         let a = worley2(p / 0.035, look.seed ^ 0x3c3cu);
         let edge = smoothstep_r(0.12, 0.0, a.y - a.x);
         let b = worley2(p / 0.012, look.seed ^ 0x4d4du);
         let fine = smoothstep_r(0.1, 0.0, b.y - b.x);
-        h -= (edge * 0.012 + fine * 0.003) * micro * (1.0 + 0.8 * age);
+        h -= (edge * 0.02 * (1.0 + 0.8 * r.lids) + fine * 0.004) * micro * (1.0 + 0.8 * age);
+        if (r.lids > 0.01) {
+            let c = worley2(p * vec3<f32>(0.8, 1.25, 1.0) / 0.075, look.seed ^ 0x5e5eu);
+            h -= smoothstep_r(0.22, 0.0, c.y - c.x) * 0.04 * r.lids * micro;
+        }
     }
 
     if (r.lips > 0.01) {
         let w = p.x + fbm(p * 2.5, 2u, look.seed ^ 21u) * 0.06;
         let t = w / 0.085;
         let line = smoothstep_r(0.7, 1.0, 1.0 - abs(2.0 * (t - rround(t))));
-        h -= line * 0.02 * r.lips;
+        h -= line * 0.011 * r.lips;
         h += fbm(p * 18.0, 2u, look.seed ^ 22u) * 0.006 * r.lips;
     }
 
@@ -279,12 +369,17 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         return h;
     }
     let h_before_lines = h;
+    let old = old_age_amount(look);
+    if (old > 0.0) {
+        h += old * old_age(p, r, look.seed).x;
+    }
     let raise = clamp(look.brow_raise, 0.0, 1.0);
     let smile = clamp(look.smile, 0.0, 1.0);
     let squint = max(clamp(look.squint, 0.0, 1.0), 0.6 * smile);
     let frown = clamp(look.frown, 0.0, 1.0);
-
-    let fh_depth = 0.09 * age + raise * (0.05 + 0.1 * age);
+    // Lines set in slowly, then fast: faint at 30, up to half a millimetre at 75.
+    let set_in = age * (1.0 + 3.2 * age * age);
+    let fh_depth = 0.09 * set_in * (1.0 - old) + raise * (0.05 + 0.1 * age);
     if (r.forehead > 0.01 && fh_depth > 0.002) {
         let y = p.y + fbm(vec3<f32>(p.x * 0.35, 0.0, 0.0), 2u, look.seed ^ 31u) * 0.35;
         let t = (y - 165.0) / 0.95;
@@ -296,31 +391,31 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         );
         h -= line * broken * r.forehead * fh_depth;
     }
-    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * age;
+    let gl_depth = frown * (0.06 + 0.08 * age) + 0.025 * set_in * (1.0 - old);
     if (gl_depth > 0.002 && p.z > 11.0 && p.y > 163.4 && p.y < 167.0 && abs(p.x) < 1.6) {
         let x = abs(p.x) + fbm(vec3<f32>(0.0, p.y * 0.8, 0.0), 2u, look.seed ^ 35u) * 0.08;
         let line = smoothstep_r(0.16, 0.0, abs(x - 0.55)) + 0.5 * smoothstep_r(0.12, 0.0, abs(x - 0.95));
         let span = smoothstep_r(163.4, 164.2, p.y) * smoothstep_r(167.0, 165.6, p.y);
         h -= line * span * gl_depth;
     }
-    let cf_depth = 0.07 * age + squint * (0.04 + 0.08 * age);
+    let cf_depth = 0.07 * set_in + squint * (0.04 + 0.08 * age);
     if (cf_depth > 0.002) {
         h -= crows_feet(p, OUTER_CANTHUS_L, squint, cf_depth, look.seed);
         h -= crows_feet(p, OUTER_CANTHUS_R, squint, cf_depth, look.seed);
     }
-    let ue_depth = 0.045 * age + squint * (0.03 + 0.05 * age);
+    let ue_depth = 0.045 * set_in + squint * (0.03 + 0.05 * age);
     if (ue_depth > 0.002) {
         h -= under_eye(p, EYE_CENTRE_L, ue_depth);
         h -= under_eye(p, EYE_CENTRE_R, ue_depth);
     }
-    let nl_depth = smile * 0.08 + 0.06 * age;
+    let nl_depth = smile * 0.08 + 0.06 * set_in;
     if (nl_depth > 0.002 && p.z > 9.5 && p.y > 153.8 && p.y < 159.6) {
         let ax = abs(p.x);
         let u = clamp((159.2 - p.y) / 4.6, 0.0, 1.0);
         let line_x = 1.95 + 0.9 * u + 0.35 * u * u;
         let d = ax - line_x;
         let span = smoothstep_r(159.6, 158.9, p.y) * smoothstep_r(154.4, 155.8, p.y);
-        let groove = exp(-pow(d / 0.11, 2.0));
+        let groove = exp(-pow(d / (0.11 + 0.08 * age), 2.0));
         let mound = exp(-pow((d - 0.35) / 0.3, 2.0));
         h -= groove * span * nl_depth;
         h += mound * span * nl_depth * 0.35;
@@ -345,18 +440,23 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         * (0.55 + 0.9 * r.nose + 0.55 * r.cheeks + 0.25 * r.forehead)
         * (1.0 - r.lips)
         * (1.0 - 0.8 * r.lids);
+    let old = old_age_amount(look);
+    var folds = 0.0;
+    if (old > 0.0) {
+        folds = 0.55 * old * min(old_age(p, r, look.seed).y, 1.0);
+    }
     if (amt < 0.01) {
-        return 0.0;
+        return folds;
     }
     let cell = 0.055 - 0.013 * r.nose;
     let w = worley(p / cell, look.seed ^ 0x9071u);
     let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
-    return smoothstep_r(rad, rad * 0.25, w.x) * 0.2 * min(amt, 1.5);
+    return max(smoothstep_r(rad, rad * 0.25, w.x) * (0.2 + 0.1 * r.nose) * min(amt, 1.5), folds);
 }
 
 fn skin_roughness(r: Region) -> f32 {
     let t_zone = min(r.forehead * 0.8 + r.nose, 1.0);
-    return 0.5 - 0.13 * t_zone - 0.04 * r.lids - 0.2 * r.lips + 0.05 * r.cheeks;
+    return 0.41 - 0.14 * t_zone - 0.09 * r.nose - 0.17 * r.lids - 0.2 * r.lips;
 }
 
 fn face_spot(q: vec3<f32>, x: f32, y: f32, rx: f32, ry: f32) -> f32 {
@@ -375,9 +475,9 @@ fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
     let ex = (q.x - 3.35) / 2.35;
     let ey = (q.y - 162.35) / ry;
     var c = face_tint(mix(vec3<f32>(0.56, 0.42, 0.5), vec3<f32>(0.86, 0.76, 0.76), bare), smoothstep_r(1.0, 0.12, ex * ex + ey * ey));
-    c *= face_tint(vec3<f32>(0.78, 0.78, 0.74), face_spot(q, 1.35, 162.9, 0.6, 0.9));
+    c *= face_tint(vec3<f32>(0.5, 0.47, 0.46), face_spot(q, 1.55, 163.2, 0.7, 1.1));
     let patchy = 0.8 + 0.4 * value_noise(p * 1.7, seed ^ 0xc0u);
-    c *= face_tint(vec3<f32>(0.86, 0.55, 0.62), patchy * face_spot(q, 0.0, 161.6, 0.85, 1.5));
+    c *= face_tint(vec3<f32>(0.94, 0.66, 0.66), patchy * face_spot(q, 0.0, 161.1, 0.7, 1.6));
     c *= vec3<f32>(1.0) + vec3<f32>(0.12, 0.04, 0.09) * face_spot(q, 0.0, 159.3, 0.8, 0.7);
     c *= face_tint(vec3<f32>(0.66, 0.5, 0.5), face_spot(q, 1.95, 158.6, 0.3, 0.7));
     c *= face_tint(vec3<f32>(0.6, 0.54, 0.52), face_spot(q, 2.75, 155.42, 0.5, 0.26));
@@ -388,6 +488,29 @@ fn face_colour_map(p: vec3<f32>, seed: u32, bare: f32) -> vec3<f32> {
     c *= face_tint(vec3<f32>(1.0, 0.9, 0.93), blotch * face_spot(q, 0.0, 152.4, 1.6, 0.9));
     let fine = fbm(p * 4.5, 3u, seed ^ 0xf2u);
     return c * (vec3<f32>(1.0) + vec3<f32>(0.07, 0.13, 0.14) * fine);
+}
+
+fn lash_line(x: f32, y: f32) -> f32 {
+    let u = clamp((x - 3.25) / 1.4, -1.0, 1.0);
+    let edge = 162.06 + 0.69 * (1.0 - u * u);
+    return smoothstep_r(edge - 0.1, edge, y) * smoothstep_r(edge + 0.3, edge + 0.1, y);
+}
+
+fn eye_shade_map(p: vec3<f32>) -> vec3<f32> {
+    let x = abs(p.x);
+    let k = (x - 3.35) / 1.75;
+    let wide = exp(-k * k * k * k) * smoothstep_r(8.0, 9.5, p.z);
+    let lid = wide * smoothstep_r(162.3, 162.7, p.y) * smoothstep_r(163.6, 163.1, p.y);
+    let above = wide * smoothstep_r(163.0, 163.45, p.y) * smoothstep_r(165.0, 163.6, p.y);
+    let below = wide * smoothstep_r(160.5, 161.6, p.y) * smoothstep_r(162.3, 161.9, p.y);
+    let dx = (x - 1.75) / 0.55;
+    let dy = (p.y - 162.7) / 0.9;
+    let corner = exp(-(dx * dx + dy * dy));
+    return mix(vec3<f32>(1.0), vec3<f32>(0.97, 0.79, 0.83), lid)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.62, 0.52, 0.59), above)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.79, 0.81), below)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.62, 0.62), corner)
+        * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.3, 0.3), 0.8 * wide * lash_line(x, p.y));
 }
 
 fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
@@ -411,17 +534,31 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         let size = 0.18 + 0.22 * fract(w.y * 17.0);
         let spot = smoothstep_r(size, size * 0.3, w.x) * keep;
         mel += spot * (0.12 + 0.28 * fract(w.y * 7.0));
+        let rag = vec3<f32>(0.05 * fbm(p * 9.0, 2u, look.seed ^ 0xf3efu));
+        let b = worley((p + rag) / 0.36, look.seed ^ 0xf3eeu);
+        let keep_b = smoothstep_r(1.0 - look.freckles * (0.45 * r.face + 0.5 * zone), 1.0, b.y);
+        let size_b = 0.14 + 0.24 * fract(b.y * 13.0);
+        mel += smoothstep_r(size_b, size_b * 0.55, b.x) * keep_b * (0.18 + 0.3 * fract(b.y * 5.0));
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);
-        if (w.y > 0.93 && r.lips < 0.1 && r.lids < 0.3) {
+        if (w.y > 0.93 && r.lips < 0.1 && r.lids < 0.3 && r.nose < 0.1) {
             mel += smoothstep_r(0.06, 0.025, w.x) * 0.9;
         }
     }
     var c = chromophore_albedo(mel, blood);
     c *= mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.86, 0.92), r.lids * 0.5);
+    let old = old_age_amount(look);
+    if (old > 0.0) {
+        let folds = old * min(old_age(p, r, look.seed).y, 1.0);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.68, 0.64), folds);
+    }
+    if (look.eye_shade > 0.0) {
+        c *= mix(vec3<f32>(1.0), eye_shade_map(p), look.eye_shade);
+    }
     if (look.flush > 0.0 && r.face > 0.0) {
-        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face);
+        c *= mix(vec3<f32>(1.0), face_colour_map(p, look.seed, look.bare), look.flush * r.face)
+            * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.92, 1.0), look.flush * r.face);
     }
     let stubble = r.beard * smoothstep_r(0.55, 1.0, look.sex_spectrum);
     if (stubble > 0.0) {
@@ -498,10 +635,10 @@ fn shade_skin(s: SkinPoint, v: vec3<f32>, lights: Lights) -> vec3<f32> {
         diffuse += l.colour * e;
         let nl = dot(s.n, l.dir);
         let term = max(max((nl + 0.3) / 1.3, 0.0) - max(nl, 0.0), 0.0) * sw;
-        diffuse += l.colour * vec3<f32>(0.24, 0.08, 0.045) * term * select(0.5, 1.0, li == 0u);
+        diffuse += l.colour * vec3<f32>(0.12, 0.05, 0.03) * term * select(0.5, 1.0, li == 0u);
         diffuse += l.colour * vec3<f32>(0.45, 0.15, 0.08) * max(-nl, 0.0) * s.thin * sw;
-        let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
+            + 0.35 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;
