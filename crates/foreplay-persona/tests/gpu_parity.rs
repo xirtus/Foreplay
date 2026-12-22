@@ -48,7 +48,7 @@ fn test_lights() -> Lights {
 fn skin_kernel(@builtin(global_invocation_id) id: vec3<u32>) {
     let n_samples = arrayLength(&inp) / 34u;
     if (id.x >= n_samples) { return; }
-    let o = id.x * 34u;
+    let o = id.x * 35u;
     let p = v3(o);
     let n = v3(o + 3u);
     let w1 = v3(o + 6u);
