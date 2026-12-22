@@ -5,10 +5,12 @@
 //! [`PersonRecipe`] -> [`Person`]: a realistic, rigged, posable human.
 
 use crate::basis::Basis;
+use crate::body_layers::BodyLayers;
 use crate::body_shape::{BodyShape, BodyTape};
 use crate::extremities::{self, LimbEnd};
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
+use crate::life::{Hormones, Life};
 use crate::outfit::{Outfit, Region};
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
@@ -55,6 +57,12 @@ pub struct PersonRecipe {
     /// Sliders per body area, on top of the height and mass above (the mass
     /// changes with them; [`Person::mass_kg`] is the result).
     pub body: BodyShape,
+    /// Single muscles, tone, fat pads and bones, on top of the sliders.
+    pub layers: BodyLayers,
+    /// Set with [`PersonRecipe::set_hormones`]; `None` = typical for `sex`.
+    pub hormones: Option<Hormones>,
+    /// Set with [`PersonRecipe::set_life`]; `None` = an ordinary 30.
+    pub life: Option<Life>,
 }
 
 impl Default for PersonRecipe {
@@ -73,6 +81,9 @@ impl Default for PersonRecipe {
             head_size: 1.0,
             scan_face: 0.0,
             body: BodyShape::SCAN,
+            layers: BodyLayers::NONE,
+            hormones: None,
+            life: None,
         }
     }
 }
@@ -141,6 +152,9 @@ impl PersonRecipe {
             head_size: 1.0,
             scan_face: 0.0,
             body: BodyShape::SCAN,
+            layers: BodyLayers::NONE,
+            hormones: None,
+            life: None,
         }
     }
 
@@ -496,8 +510,9 @@ impl Person {
             body_c[0] = 0.5 * (lo + hi);
         }
         let (mut pos, mut joints, mut vol) = shape(&body_c);
-        if !recipe.body.is_scan() || finish.is_some() {
+        if !recipe.body.is_scan() || !recipe.layers.is_none() || finish.is_some() {
             recipe.body.apply(&mut pos, &mut joints);
+            recipe.layers.apply(&mut pos, &mut joints);
             if let Some(f) = finish {
                 f(&mut pos, &joints);
             }

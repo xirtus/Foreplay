@@ -26,6 +26,11 @@
 //! * **Body sliders**: [`PersonRecipe::body`] changes one [`BodyArea`] at a
 //!   time (waist, hips, chest, thighs...), and [`BODY_TYPES`] holds named
 //!   builds to start from, slim to heavy to very muscular.
+//! * **Whole-person sliders**: estrogen and testosterone
+//!   ([`PersonRecipe::set_hormones`]) and age, fitness and weight
+//!   ([`PersonRecipe::set_life`]).
+//! * **Layers**: [`PersonRecipe::layers`] grows one [`Muscle`], thickens one
+//!   [`FatPad`] or changes one [`Bone`].
 //! * **Skeleton** is Genny's anatomy ([`foreplay_anatomy`]): bones, 86
 //!   muscles and a tissue cage fitted to each body, so
 //!   `foreplay_render::anatomy::GennyCharacter` can add muscle and fat
@@ -46,10 +51,12 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod body_layers;
 pub mod body_shape;
 pub mod body_types;
 pub mod extremities;
 pub mod face;
+pub mod life;
 pub mod motion;
 pub mod mover;
 pub mod outfit;
@@ -58,11 +65,13 @@ pub mod scan_cast;
 pub mod scan_face;
 pub mod scan_feature;
 
+pub use body_layers::{BodyLayers, Bone, FatPad, Muscle};
 pub use body_shape::{BodyArea, BodyShape, BodyTape};
 pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
+pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};

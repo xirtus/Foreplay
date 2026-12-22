@@ -295,7 +295,7 @@ impl BodyTape {
 /// Height of the mean body the areas are drawn on, metres.
 const MEAN_HEIGHT: f32 = 1.727;
 
-fn scale_of(v: &[[f32; 3]]) -> f32 {
+pub(crate) fn scale_of(v: &[[f32; 3]]) -> f32 {
     let (lo, hi) = v
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
@@ -303,26 +303,26 @@ fn scale_of(v: &[[f32; 3]]) -> f32 {
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
-fn ease(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn ease(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// 1 between `b` and `c`, falling to 0 at `a` and `d`.
-fn plateau(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
+pub(crate) fn plateau(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
     ease(a, b, x) * (1.0 - ease(c, d, x))
 }
 
 /// A smooth mound: 1 at the middle, 0 at `q` = 1.
-fn mound(q2: f32) -> f32 {
+pub(crate) fn mound(q2: f32) -> f32 {
     let t = (1.0 - q2).max(0.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn unit(a: [f32; 3]) -> [f32; 3] {
@@ -704,17 +704,23 @@ impl Guide {
                 [
                     p[0],
                     0.0,
-                    0.85 * (p[2] - rib_z).min(0.0) + 0.35 * (p[2] - rib_z).max(0.0),
+                    0.85 * (p[2] - rib_z).min(0.0) + 0.35 * ease(1.16, 1.30, y) * (p[2] - rib_z).max(0.0),
                 ],
             );
             put(
                 A::Waist,
-                plateau(0.94, 1.09, 1.13, 1.23, y) * body,
-                [p[0], 0.0, 0.8 * (p[2] - waist_z)],
+                plateau(1.01, 1.12, 1.15, 1.27, y) * body,
+                // From the sides and back: the front runs straight down, so the
+                // stomach has no shelf under a small waist.
+                [
+                    p[0],
+                    0.0,
+                    0.7 * (p[2] - waist_z).min(0.0) + 0.15 * (p[2] - waist_z).max(0.0),
+                ],
             );
             put(
                 A::Hips,
-                plateau(0.56, 0.84, 0.90, 1.12, y) * body,
+                plateau(0.56, 0.84, 0.95, 1.13, y) * body,
                 [p[0], 0.0, 0.55 * (p[2] - hip_z)],
             );
             let lat = plateau(1.17, 1.26, 1.30, 1.40, y)
@@ -809,8 +815,56 @@ impl Guide {
     }
 }
 
+/// Limb joints and arm shares on the mean body, for the other layers.
+pub(crate) struct LimbJoints {
+    /// Share of arm bones per vertex.
+    pub arm: Vec<f32>,
+    /// Share of hand bones per vertex.
+    pub hand: Vec<f32>,
+    /// Shoulder, elbow, wrist; left then right.
+    pub arms: [[usize; 3]; 2],
+    /// Hip, knee, ankle; left then right.
+    pub legs: [[usize; 3]; 2],
+    /// 1 or -1 for joints of the left or right arm.
+    pub arm_joint: Vec<f32>,
+    /// 1 for joints past the wrist.
+    pub hand_joint: Vec<f32>,
+    pub spine: usize,
+}
+
+pub(crate) fn limb_joints() -> &'static LimbJoints {
+    static L: OnceLock<LimbJoints> = OnceLock::new();
+    L.get_or_init(|| {
+        let (g, b) = (Guide::builtin(), Basis::builtin());
+        const HAND: [&str; 5] = ["pinky", "ring", "middle", "index", "thumb"];
+        let hand_joint: Vec<f32> = b
+            .joints
+            .iter()
+            .map(|j| {
+                let is_hand = HAND.iter().any(|s| j.name.contains(s)) || j.name.ends_with("_wrist");
+                f32::from(u8::from(is_hand))
+            })
+            .collect();
+        LimbJoints {
+            arm: g.arm.clone(),
+            hand: (0..b.vertex_count())
+                .map(|v| {
+                    (0..8)
+                        .map(|k| hand_joint[b.skin_joints[v][k] as usize] * b.skin_weights[v][k])
+                        .sum()
+                })
+                .collect(),
+            arms: g.arms,
+            legs: g.legs,
+            arm_joint: g.arm_joint.clone(),
+            hand_joint,
+            spine: g.spine,
+        }
+    })
+}
+
 /// Mean-body normals.
-fn b_normal(i: usize) -> [f32; 3] {
+pub(crate) fn b_normal(i: usize) -> [f32; 3] {
     static N: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
     N.get_or_init(|| {
         let b = Basis::builtin();

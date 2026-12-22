@@ -26,7 +26,7 @@ use bevy_math::Vec3;
 use foreplay_people::basis::{Basis, HeadSculpts, SparseBlock};
 use foreplay_people::person::Rng;
 use foreplay_people::scan_face::SCAN_EXPRESSIONS;
-use foreplay_people::{Person, PersonRecipe, ScanExpression, ScanFaces};
+use foreplay_people::{Muscle, Person, PersonRecipe, ScanExpression, ScanFaces};
 use std::sync::OnceLock;
 
 fn v3(p: [f32; 3]) -> Vec3 {
@@ -607,8 +607,9 @@ pub fn defined_person(recipe: &PersonRecipe, face: Option<&[f32]>) -> Result<Per
     let params = DefinitionParams {
         body_fat: recipe.body_fat,
         muscle: recipe.muscle,
-        amount: 1.0,
+        amount: recipe.layers.tone,
         female: 1.0 - recipe.sex,
+        sizes: Muscle::ALL.map(|m| recipe.layers.muscle(m)),
     };
     Person::sculpted(recipe, face, &|skin, joints| {
         let mut body: Vec<Vec3> = skin.iter().map(|&p| v3(p)).collect();
@@ -631,7 +632,7 @@ pub fn persona_person(recipe: &PersonRecipe) -> Result<Person, foreplay_people::
     let own = with_face(recipe, &face);
     let scan = face.scan.as_ref().map(|s| &s[..]);
     let mut p = match scan {
-        _ if !recipe.body.is_scan() => defined_person(&own, scan)?,
+        _ if !recipe.body.is_scan() || !recipe.layers.is_none() => defined_person(&own, scan)?,
         Some(scan) => Person::with_scan_face(&own, scan)?,
         None => Person::new(&own)?,
     };

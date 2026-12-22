@@ -2,7 +2,7 @@
   "id": "persona-people",
   "name": "Persona people (realistic crowds and heroes)",
   "category": "character",
-  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 27 named adult builds from bony to very heavy with muscle definition, separate estrogen and testosterone sliders, age, fitness and weight sliders, single muscles, tone, fat pads and bones, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
   "status": "experimental",
   "crate": "foreplay-people",
   "paths": [

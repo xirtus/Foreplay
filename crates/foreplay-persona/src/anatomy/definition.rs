@@ -29,6 +29,8 @@
 
 use bevy_math::{Mat3, Quat, Vec3};
 
+use foreplay_people::body_layers::{MUSCLES, Muscle};
+
 use super::rig::PersonaRig;
 use super::tissue::{ellipsoid, smin};
 
@@ -45,11 +47,14 @@ pub struct DefinitionParams {
     /// women's breasts cover the chest muscle and the lower abdomen stays
     /// smooth, with the vertical line of the abdomen instead of a six-pack.
     pub female: f32,
+    /// Size of each muscle group, left and right, as in
+    /// [`BodyLayers::muscle`](foreplay_people::BodyLayers::muscle).
+    pub sizes: [[f32; 2]; MUSCLES],
 }
 
 impl Default for DefinitionParams {
     fn default() -> Self {
-        Self { body_fat: 0.15, muscle: 1.0, amount: 1.0, female: 0.0 }
+        Self { body_fat: 0.15, muscle: 1.0, amount: 1.0, female: 0.0, sizes: [[0.0; 2]; MUSCLES] }
     }
 }
 
@@ -90,6 +95,48 @@ pub struct DefinitionMuscle {
 }
 
 impl DefinitionMuscle {
+    /// The group this muscle grows and flexes with.
+    #[must_use]
+    pub fn group(&self) -> Muscle {
+        let is = |s: &str| self.name.starts_with(s);
+        match self.name {
+            _ if is("pectoralis") => Muscle::Pecs,
+            _ if is("deltoid") => Muscle::Delts,
+            _ if is("trapezius") => Muscle::Traps,
+            _ if is("infraspinatus") => Muscle::RearShoulder,
+            _ if is("latissimus") => Muscle::Lats,
+            _ if is("erector") => Muscle::LowerBack,
+            _ if is("rectus abdominis") => Muscle::Abs,
+            _ if is("external oblique") => Muscle::Obliques,
+            _ if is("serratus") => Muscle::Serratus,
+            _ if is("gluteus") => Muscle::Glutes,
+            _ if is("triceps") => Muscle::Triceps,
+            "biceps brachii" | "brachialis" => Muscle::Biceps,
+            "biceps femoris" | "semitendinosus" => Muscle::Hamstrings,
+            "adductors" => Muscle::Adductors,
+            _ if is("forearm") || is("brachioradialis") => Muscle::Forearms,
+            _ if is("gastrocnemius") || is("soleus") || is("tibialis") => Muscle::Calves,
+            _ => Muscle::Quads,
+        }
+    }
+
+    /// 0 = left, 1 = right.
+    #[must_use]
+    pub fn side(&self) -> usize {
+        usize::from(self.center.x < 0.0)
+    }
+
+    /// How much a skin point rides on this muscle: 1 over its belly, 0 past
+    /// its edge.
+    #[must_use]
+    pub fn cover(&self, p: Vec3) -> f32 {
+        let q = self.inv_rot * (p - self.center);
+        let r = self.radii * 1.45;
+        let deep = 1.0 - smoothstep(0.02, 0.05, (q.y - self.radii.y).abs());
+        let t = (1.0 - (q.x / r.x).powi(2) - (q.z / r.z).powi(2)).max(0.0);
+        t * t * (3.0 - 2.0 * t) * deep
+    }
+
     fn sdf(&self, p: Vec3) -> f32 {
         ellipsoid(self.inv_rot * (p - self.center), self.radii)
     }
@@ -314,6 +361,64 @@ pub fn definition_muscles(rig: &PersonaRig, joints: &[Vec3], body: &[Vec3], face
     out
 }
 
+/// How far each skin vertex rides on each muscle group (left, right):
+/// `(group * 2 + side, share)` pairs, shares above 1 % only.
+#[must_use]
+pub fn muscle_cover(body: &[Vec3], muscles: &[DefinitionMuscle]) -> Vec<Vec<(u8, f32)>> {
+    body.iter()
+        .map(|&p| {
+            let mut on: Vec<(u8, f32)> = Vec::new();
+            for m in muscles {
+                let w = m.cover(p);
+                if w > 0.01 {
+                    let id = (m.group() as usize * 2 + m.side()) as u8;
+                    match on.iter_mut().find(|o| o.0 == id) {
+                        // The heads of one muscle share the skin between them.
+                        Some(o) => o.1 = o.1.max(w),
+                        None => on.push((id, w)),
+                    }
+                }
+            }
+            on
+        })
+        .collect()
+}
+
+/// Grows (or wastes) single muscles under the skin.
+fn grow_muscles(body: &mut [Vec3], faces: &[[u32; 3]], muscles: &[DefinitionMuscle], sizes: &[[f32; 2]; MUSCLES]) {
+    let raw: Vec<f32> = body
+        .iter()
+        .map(|&p| {
+            // The heads of one muscle share the skin between them.
+            let mut on = [[0.0_f32; 2]; MUSCLES];
+            for m in muscles {
+                let (g, side) = (m.group(), m.side());
+                if sizes[g as usize][side] != 0.0 {
+                    // GUESS: one step adds a little under half the visible
+                    // thickness; broad sheets hide more under the skin.
+                    let step = m.radii.y
+                        * match g {
+                            Muscle::Lats => 1.3,
+                            Muscle::Abs => 0.9,
+                            Muscle::Traps => 0.65,
+                            // Mostly the big one behind, not the hip side.
+                            Muscle::Glutes if m.name == "gluteus medius" => 0.12,
+                            _ => 0.45,
+                        };
+                    let o = &mut on[g as usize][side];
+                    *o = o.max(step * m.cover(p));
+                }
+            }
+            on.iter().flatten().zip(sizes.iter().flatten()).map(|(a, b)| a * b).sum()
+        })
+        .collect();
+    let grow = smooth(&raw, &adjacency(body.len(), faces), 6);
+    let normals = vertex_normals(body, faces);
+    for ((p, n), g) in body.iter_mut().zip(&normals).zip(&grow) {
+        *p += *n * *g;
+    }
+}
+
 /// Sculpts muscle definition into `body` (in place) and returns the relief
 /// per vertex (metres, along the normal).
 ///
@@ -321,7 +426,14 @@ pub fn definition_muscles(rig: &PersonaRig, joints: &[Vec3], body: &[Vec3], face
 /// Panics if the rig lacks MHR's body joints.
 #[must_use]
 pub fn sculpt_definition(body: &mut [Vec3], faces: &[[u32; 3]], rig: &PersonaRig, joints: &[Vec3], params: DefinitionParams) -> Vec<f32> {
-    let muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
+    let mut muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
+    if params.sizes != [[0.0; 2]; MUSCLES] {
+        grow_muscles(body, faces, &muscles, &params.sizes);
+        muscles = definition_muscles(rig, joints, body, faces, params.muscle, params.female);
+        for m in &mut muscles {
+            m.radii.y *= (1.0 + 0.22 * params.sizes[m.group() as usize][m.side()]).max(0.4);
+        }
+    }
     let j = |n: &str| joints[rig.joint(n).expect("MHR joint")];
     // Nearest-bone regions.
     let mut segs = vec![

@@ -32,10 +32,24 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   (`tests/body_shape.rs`). `Person::tape` reads the measurements back. -2 to 2 is the everyday range, 5 the limit.
   The step sizes are our estimate of one standard deviation among adults, not taken from a survey table.
   The recipe's mass is matched before the sliders; `Person::mass_kg` reports the finished body.
-- **Named builds** (`BODY_TYPES`): Willow, Runner, Classic, Straight, Pear, Lifter, Curvy, Full (women) and Lean,
-  Everyman, Swimmer, Statue, Titan, Stocky, Dad, Giant (men). `body_type("Statue").unwrap().recipe(seed)` makes a
-  new person with that build, `recipe.with_build(b)` puts it on someone you have.
-  Bodies are adults only and smooth at the groin, as if under underwear.
+- **Named builds** (`BODY_TYPES`, 27): women Petite, Wisp, Reed, Willow, Runner, Classic, Classic slim, Hourglass,
+  Straight, Pear, Lifter, Curvy, Full, Grand, and the earlier "Classic, first cut"; men Rail, Compact, Lean, Everyman,
+  Swimmer, Statue, Titan, Stocky, Dad, Giant, Tower, Colossus. From 42 to 195 kg and 1.50 to 2.08 m.
+  `body_type("Statue").unwrap().recipe(seed)` makes a new person with that build, `recipe.with_build(b)` puts it on
+  someone you have. Bodies are adults only and smooth at the groin, as if under underwear.
+- **Hormones** (`PersonRecipe::set_hormones`): estrogen and testosterone, two separate sliders from 0 to 1. Typical
+  levels for the build change nothing; the rest widens hips or shoulders, moves fat and grows muscle.
+- **Life** (`PersonRecipe::set_life`): age (18 to 95), fitness and weight. `Life::at(t)` runs through a whole adult
+  life with one slider, `Life::stoop` adds the posture. Both kinds write into the recipe's own fields and can be moved
+  back without a trace.
+- **Layers** (`PersonRecipe::layers`, a `BodyLayers`): 17 muscle groups (left and right apart), `tone` (how sharply
+  muscles show), 13 fat pads in centimetres and 14 bones in standard deviations, each on its own. Muscles and tone
+  need Persona (`persona_person` or `defined_person`).
+  How strongly hormones, life and layers act is our estimate, set by eye.
+
+![Hormones](body-hormones.jpg)
+![Range](body-range.jpg)
+
 - **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
