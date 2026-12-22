@@ -7,6 +7,7 @@ pub mod character_motion;
 pub mod continuum_metal_timing;
 pub mod continuum_producer;
 pub mod continuum_scene;
+pub mod iguazu;
 pub mod debug_ipc;
 pub mod embedded_pack;
 pub mod fernbank_brand;

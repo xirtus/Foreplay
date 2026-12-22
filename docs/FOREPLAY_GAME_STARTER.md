@@ -19,7 +19,7 @@ cd games/my-game && cargo run --release
 
 This gives a game on Fernbank Island with every system tagged `sandbox`
 switched on (movement, swimming, surf, wingsuit, jetpack, skate, cars, combat,
-first person, town life, Neptune water, Oxide survival, Flora, Genny, Continuum,
+first person, town life, Neptune water, Oxide survival, Flora, Genny, Iguazu,
 RockForge, terrain) and an `AGENTS.md` that lists them. See
 [MAKING_A_GAME.md](MAKING_A_GAME.md) and [PLUGINS.md](PLUGINS.md).
 
@@ -67,7 +67,7 @@ resolver needs to connect the template, Studio, player, and packager.
 | Visual job | Foreplay modules | Showcase measure |
 | --- | --- | --- |
 | Dense geometry and culling | **GPU Meshlets** in `foreplay-render::meshlet`, with `nanite_cluster_gpu`, `nanite_virtual_stream`, and `nanite_frame_graph` for cluster, streaming, and frame-graph experiments. | Show screen-space error, stable silhouette detail, indirect draws, overdraw and peak resident bytes. Verify the selected path is active in the scene. |
-| Effects | **Continuum VFX**, `gpu_particles_advanced`, `fluid_particles_gpu`, and `volumetric_fog`. | Place distinct ember, dust, mist and spray emitters with depth interaction and bounded budgets. Compare in motion as well as in stills. |
+| Effects | **Iguazu** (formerly Continuum; `continuum_vfx`), `gpu_particles_advanced`, `fluid_particles_gpu`, and `volumetric_fog`. | Place distinct ember, dust, mist and spray emitters with depth interaction and bounded budgets. Compare in motion as well as in stills. |
 | Water | **Neptune**, with Poseidon-derived spectral IFFT and FluidFlux-style shallow water, river, and waterfall work. Oxide currently uses its bounded Neptune basin optics. | Test clear depth gradients and stable reflections at the shore. Verify whitewater and vapor originate at real contacts. A waterfall needs an authored bed, spillway, and operating water domain. |
 | Lighting and materials | **Lumen Zero**, `pbr_gi`, `screen_space_gi`, atmosphere, and the engine's BVH/path-tracing tools. | Compare exposure, contact shadows, stable light and material response with and without each pass. Separate features actually active in Oxide from those demonstrated elsewhere. |
 | Terrain and dressing | `foreplay-terrain` for erosion and hydrology, `foreplay_core::sdf_caves` for volumes and surface extraction, and PCG assembly and foliage passes. | Derive materials and scatter from slope, bedrock, moisture and deposits. Use authored travel clearance to constrain terrain and decoration. |

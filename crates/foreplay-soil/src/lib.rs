@@ -48,6 +48,9 @@ pub const PIECE_LOOK_WGSL: &str = include_str!("../shaders/piece_look.wgsl");
 /// WGSL: sun, sky, wetness and tone for a G-buffer of pieces (`light`).
 pub const PIECE_LIGHT_WGSL: &str = include_str!("../shaders/piece_light.wgsl");
 
+/// WGSL: sky light remembered by the floor itself, baked from two maps seen from above.
+pub const LIGHT_MEMORY_WGSL: &str = include_str!("../shaders/light_memory.wgsl");
+
 /// WGSL: lights a G-buffer of pieces frame by frame ([`live`](crate::live) with `render`).
 pub const LIVE_WGSL: &str = include_str!("../shaders/live.wgsl");
 
