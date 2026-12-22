@@ -394,8 +394,11 @@ mod tests {
             assert!(vertex.normal.iter().all(|value| value.is_finite()));
             assert_eq!(vertex.kind, RESIDUE_KIND);
             assert!(vertex.foam > 0.0 && vertex.foam <= 1.0);
-            assert!((0.0..1.0).contains(&vertex.uv[0]));
-            assert!((i % PATCH_VERTICES == 0) || vertex.uv[0] == 0.0);
+            if i % PATCH_VERTICES == 0 {
+                assert_eq!(vertex.uv[0], 1.0);
+            } else {
+                assert_eq!(vertex.uv[0], 0.0);
+            }
 
             let x = vertex.position[0];
             let z = vertex.position[2];

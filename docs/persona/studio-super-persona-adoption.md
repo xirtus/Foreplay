@@ -1,4 +1,4 @@
-# Studio ↔ Super Persona adoption (round 32)
+# Studio ↔ Super Persona adoption (round 32; G7-1 note round 51)
 
 **Snapshot:** 2026-12-21 (round 32). Scope: the Persona Studio Body tab's
 `SuperPersonaProgram` authoring path exposes **all 25 program commands**: the
@@ -893,3 +893,18 @@ Round-5 tests (preserved):
 (From earlier rounds: the `super_persona_session` module export in `lib.rs`, the
 registry-driven 128-control body section, and the symmetry checkbox. Round 23
 generalised the former body-only undo/redo to whole editable state.)
+
+
+## Round 51 — G7-1 scene/reload LOD reference
+
+`scene_placement_command` also writes the placed node's selected-LOD scene
+reference, `persona_lod_tier` (`HeroLod0` / `NearLod1` / `CrowdLod2` /
+`ImpostorLod3`), from `SuperPersonaSession::selected_lod()` /
+`set_selected_lod(PersonaLodTier)`. Player's `PortablePersonaScene::load` seeds
+`PersonaInstance.lod_tier` from that property (absent = `HeroLod0`; unknown is
+a load error). The checked-in end-to-end test
+`crates/foreplay-editor/tests/g7_scene_reload_integrity.rs` covers place →
+save → reopen → delete → undo → character-digest/LOD/state verification →
+Player reload. See [g7-1-scene-reload-round51.md](g7-1-scene-reload-round51.md).
+G7 gate state is unchanged (round-50 receipt FAIL 0/4); this is G7-1 component
+evidence only.

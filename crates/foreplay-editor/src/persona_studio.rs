@@ -5152,6 +5152,12 @@ mod tests {
                 .get(crate::worldcraft::persona_sandbox::DOCUMENT_REVISION),
             Some(&IrValue::I64(0))
         );
+        assert_eq!(
+            placed_node
+                .properties
+                .get(crate::super_persona_session::SCENE_LOD_TIER),
+            Some(&IrValue::String("HeroLod0".to_string()))
+        );
         assert_eq!(placed_node.groups, vec!["persona".to_string()]);
         assert_eq!(
             placed_node.properties.get("position"),

@@ -1413,7 +1413,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let _ = writeln!(
         r,
-        "    \"encoding\": \"HighPrecision16B (16-16-16) + GlobalGridSnap 2^-12 m (G3h shared-grid mode), post-bug\";"
+        "    \"encoding\": \"HighPrecision16B (16-16-16) + GlobalGridSnap 2^-12 m (G3h shared-grid mode), post-bug\","
     );
     let _ = writeln!(r, "    \"max_work_items_for_device\": {}", max_work_items);
     let _ = writeln!(r, "  }},");

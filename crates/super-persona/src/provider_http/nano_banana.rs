@@ -178,8 +178,51 @@ impl NanoBananaJobs {
         let mut store = self.files.lock()?;
         self.check_job(&store, job)?;
         store.ledger.approve(job, review_digest)?;
+        let request = store.ledger.get(job)?.request().clone();
+        store
+            .capabilities
+            .grant_on_approval(job, &request, review_digest);
         store.save()?;
         store.receipt(job, None)
+    }
+
+    /// Returns the persisted capability for this job (including a revocation).
+    pub fn capability(&self, job: &str) -> Result<Option<ProviderCapability>, ProviderHttpError> {
+        let store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        Ok(store.capabilities.get(job).cloned())
+    }
+
+    /// Explicitly grants transport for this finalized image job and review
+    /// digest. It can re-grant after `revoke_capability`.
+    pub fn grant_capability(
+        &self,
+        job: &str,
+        review_digest: &str,
+    ) -> Result<ProviderCapability, ProviderHttpError> {
+        let mut store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        let record = store.ledger.get(job)?;
+        if record.review_digest() != review_digest {
+            return Err(ProviderJobError::ApprovalMismatch.into());
+        }
+        let capability = store
+            .capabilities
+            .grant(job, record.request(), review_digest);
+        store.save()?;
+        Ok(capability)
+    }
+
+    /// Revokes the job's provider capability. Future network submission and
+    /// cached-response recovery are blocked with `CapabilityRevoked`.
+    pub fn revoke_capability(&self, job: &str) -> Result<ProviderCapability, ProviderHttpError> {
+        let mut store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        let Some(capability) = store.capabilities.revoke(job) else {
+            return Err(ProviderHttpError::CapabilityNotGranted);
+        };
+        store.save()?;
+        Ok(capability)
     }
 
     pub fn status(&self, job: &str) -> Result<ProviderHttpReceipt, ProviderHttpError> {
@@ -209,6 +252,8 @@ impl NanoBananaJobs {
         store
             .ledger
             .begin_submission(job, &request.review_payload()?)?;
+        // Capability is checked before saving Submitting or calling the network.
+        store.require_capability(job)?;
         store.save()?;
 
         let review_digest = store.ledger.get(job)?.review_digest();
@@ -250,6 +295,7 @@ impl NanoBananaJobs {
         if store.ledger.get(job)?.state() != &ProviderJobState::Submitting {
             return Err(ProviderJobError::InvalidTransition.into());
         }
+        store.require_capability(job)?;
         let result = CachedResponse::read(&self.cache_path(job))?;
         finish_response(&mut store, job, &result)
     }

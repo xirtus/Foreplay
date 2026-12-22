@@ -5,6 +5,7 @@
 use std::{
     io::{BufRead, BufReader},
     net::{TcpListener, TcpStream},
+    process::Command,
     thread,
     time::Instant,
 };
@@ -899,4 +900,368 @@ fn tripo_recovers_exact_external_id_and_reports_expired_output() {
     ));
     assert!(!file.exists());
     server.join().unwrap();
+}
+
+fn no_request_client(generator: Generator) -> (ProviderClient, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let mut client = ProviderClient::new(generator, "fixture-key").unwrap();
+    match generator {
+        Generator::Meshy => client.api = format!("{root}/openapi/v2"),
+        Generator::Tripo => client.api = format!("{root}/v3"),
+    }
+    client.assets = vec![format!("{root}/assets/")];
+    client.agent = Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(1)))
+        .build()
+        .into();
+    (client, listener)
+}
+
+fn assert_no_connection(listener: &TcpListener) {
+    assert!(matches!(
+        listener.accept(),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock
+    ));
+}
+
+#[test]
+fn capability_grant_revoke_blocks_future_work_and_requires_approval() {
+    let project = TestProject::new();
+    let jobs = project.jobs();
+    let plan = jobs.plan("body", &project.request, 30).unwrap();
+
+    // A capability is transport permission, not approval. Granting it on a
+    // Draft job still refuses submission before any network attempt.
+    let granted = jobs.grant_capability("body", &plan.review_digest).unwrap();
+    assert_eq!(granted.state, ProviderCapabilityState::Granted);
+    assert_eq!(granted.job, "body");
+    assert_eq!(granted.provider, Provider::Meshy);
+    assert_eq!(granted.operation, Operation::Generate);
+    assert_eq!(granted.project, jobs.files.project);
+    assert_eq!(
+        jobs.capability("body").unwrap().unwrap().state,
+        ProviderCapabilityState::Granted
+    );
+    let (client, listener) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs.submit(&client, "body", &project.request),
+        Err(ProviderHttpError::Ledger(
+            ProviderJobError::InvalidTransition
+        ))
+    ));
+    assert_no_connection(&listener);
+    assert_eq!(jobs.status("body").unwrap().state, ProviderJobState::Draft);
+
+    // Explicit approval grants the capability and permits the real (loopback)
+    // submission. The provider receives the call only after approval.
+    jobs.approve("body", &plan.review_digest).unwrap();
+    assert_eq!(
+        jobs.capability("body").unwrap().unwrap().state,
+        ProviderCapabilityState::Granted
+    );
+    let (client, server) = mock(Generator::Meshy, |_| {
+        vec![Box::new(|headers, _, stream| {
+            assert!(headers.starts_with("post /openapi/v2/text-to-3d "));
+            response(
+                stream,
+                "202 Accepted",
+                "",
+                &task("PENDING", Value::Null, Value::Null),
+            );
+        })]
+    });
+    assert_eq!(
+        jobs.submit(&client, "body", &project.request)
+            .unwrap()
+            .state,
+        ProviderJobState::InProgress {
+            task: "task-a".into()
+        }
+    );
+    server.join().unwrap();
+
+    // Revocation is persisted, survives reopening, and blocks the next poll
+    // before any socket connection is attempted.
+    let revoked = jobs.revoke_capability("body").unwrap();
+    assert_eq!(revoked.state, ProviderCapabilityState::Revoked);
+    let reopened = project.jobs();
+    assert_eq!(
+        reopened.capability("body").unwrap().unwrap().state,
+        ProviderCapabilityState::Revoked
+    );
+    let (blocked_client, blocked_listener) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        reopened.poll(&blocked_client, "body"),
+        Err(ProviderHttpError::CapabilityRevoked)
+    ));
+    assert_no_connection(&blocked_listener);
+    assert_eq!(
+        reopened.status("body").unwrap().state,
+        ProviderJobState::InProgress {
+            task: "task-a".into()
+        }
+    );
+
+    // Explicit re-grant is possible and resumes provider work.
+    reopened
+        .grant_capability("body", &plan.review_digest)
+        .unwrap();
+    assert_eq!(
+        reopened.capability("body").unwrap().unwrap().state,
+        ProviderCapabilityState::Granted
+    );
+    let (client, server) = mock(Generator::Meshy, |_| {
+        vec![Box::new(|headers, _, stream| {
+            assert!(headers.starts_with("get /openapi/v2/tasks/task-a "));
+            response(
+                stream,
+                "200 OK",
+                "",
+                &task("IN_PROGRESS", Value::Null, Value::Null),
+            );
+        })]
+    });
+    assert!(matches!(
+        reopened.poll(&client, "body").unwrap().state,
+        ProviderJobState::InProgress { .. }
+    ));
+    server.join().unwrap();
+
+    // An approved job with no persisted capability grant is stopped before
+    // begin_submission is saved or any network call is made.
+    let project2 = TestProject::new();
+    let jobs2 = project2.jobs();
+    let plan2 = jobs2.plan("ungranted", &project2.request, 30).unwrap();
+    jobs2.approve("ungranted", &plan2.review_digest).unwrap();
+    fs::remove_file(&jobs2.files.capabilities).unwrap();
+    let (client2, listener2) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs2.submit(&client2, "ungranted", &project2.request),
+        Err(ProviderHttpError::CapabilityNotGranted)
+    ));
+    assert_no_connection(&listener2);
+    assert_eq!(
+        jobs2.status("ungranted").unwrap().state,
+        ProviderJobState::Approved
+    );
+
+    // Repeating approve does not silently undo a revocation; only explicit
+    // grant_capability does. Submission stays blocked and Approved on disk.
+    let project3 = TestProject::new();
+    let jobs3 = project3.jobs();
+    let plan3 = jobs3.plan("replay", &project3.request, 30).unwrap();
+    jobs3.approve("replay", &plan3.review_digest).unwrap();
+    jobs3.revoke_capability("replay").unwrap();
+    jobs3.approve("replay", &plan3.review_digest).unwrap();
+    assert_eq!(
+        jobs3.capability("replay").unwrap().unwrap().state,
+        ProviderCapabilityState::Revoked
+    );
+    assert!(matches!(
+        jobs3.grant_capability("replay", "wrong-review"),
+        Err(ProviderHttpError::Ledger(
+            ProviderJobError::ApprovalMismatch
+        ))
+    ));
+    let (client3, listener3) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs3.submit(&client3, "replay", &project3.request),
+        Err(ProviderHttpError::CapabilityRevoked)
+    ));
+    assert_no_connection(&listener3);
+    assert_eq!(
+        jobs3.status("replay").unwrap().state,
+        ProviderJobState::Approved
+    );
+}
+
+const RESTART_WIZARD: &str = "SP_PROVIDER_RESTART_WIZARD";
+const RESTART_REQUEST: &str = "SP_PROVIDER_RESTART_REQUEST";
+const RESTART_MARKER: &str = "SP_PROVIDER_RESTART_MARKER";
+const RESTART_TEST: &str =
+    "provider_http::tests::fresh_process_restart_reconciliation_blocks_duplicate_pending_cost";
+
+fn restart_reconcile_child(wizard: &Path, request: &Path) {
+    let jobs = ProviderJobs::open(wizard, Generator::Meshy).unwrap();
+    assert_eq!(
+        jobs.status("photo-fit").unwrap().state,
+        ProviderJobState::Submitting
+    );
+    assert_eq!(
+        jobs.status("duplicate").unwrap().state,
+        ProviderJobState::Approved
+    );
+    assert_eq!(
+        jobs.capability("duplicate").unwrap().unwrap().state,
+        ProviderCapabilityState::Granted
+    );
+
+    // Reconcile before resubmitting: the persisted Submitting intent of a
+    // different job with the same provider/operation/project/payload blocks
+    // the duplicate locally, with no socket connection attempted.
+    let (client, listener) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs.submit(&client, "duplicate", request),
+        Err(ProviderHttpError::Ledger(
+            ProviderJobError::UnresolvedDuplicate
+        ))
+    ));
+    assert_no_connection(&listener);
+    let (client, listener) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs.submit(&client, "photo-fit", request),
+        Err(ProviderHttpError::Ledger(
+            ProviderJobError::InvalidTransition
+        ))
+    ));
+    assert_no_connection(&listener);
+    assert_eq!(
+        jobs.status("duplicate").unwrap().state,
+        ProviderJobState::Approved
+    );
+
+    // Reconcile the ambiguous submission with the existing provider task,
+    // then verify the pending cost still blocks a duplicate resubmit.
+    let payload: Value = serde_json::from_slice(
+        &jobs
+            .payload_request(&fs::read(request).unwrap())
+            .unwrap()
+            .payload,
+    )
+    .unwrap();
+    let (client, server) = mock(Generator::Meshy, |_| {
+        let payload = payload.clone();
+        vec![Box::new(move |headers, _, stream| {
+            assert!(headers.starts_with("get /openapi/v2/tasks/task-a "));
+            response(
+                stream,
+                "200 OK",
+                "Retry-After: 6\r\n",
+                &task("IN_PROGRESS", payload.clone(), Value::Null),
+            );
+        })]
+    });
+    let recovered = jobs
+        .recover(&client, "photo-fit", request, "task-a")
+        .unwrap();
+    assert_eq!(
+        recovered.state,
+        ProviderJobState::InProgress {
+            task: "task-a".into()
+        }
+    );
+    assert_eq!(recovered.retry_after_seconds, Some(6));
+    server.join().unwrap();
+
+    let (client, listener) = no_request_client(Generator::Meshy);
+    assert!(matches!(
+        jobs.submit(&client, "duplicate", request),
+        Err(ProviderHttpError::Ledger(
+            ProviderJobError::UnresolvedDuplicate
+        ))
+    ));
+    assert_no_connection(&listener);
+    assert_eq!(
+        jobs.status("duplicate").unwrap().state,
+        ProviderJobState::Approved
+    );
+    let ledger = fs::read_to_string(&jobs.files.ledger).unwrap();
+    assert!(!ledger.contains("fixture-key"));
+    assert!(!ledger.contains("An original character in a canvas jacket"));
+    let capabilities = fs::read_to_string(&jobs.files.capabilities).unwrap();
+    assert!(!capabilities.contains("fixture-key"));
+}
+
+#[test]
+fn fresh_process_restart_reconciliation_blocks_duplicate_pending_cost() {
+    if let (Ok(wizard), Ok(request), Ok(marker)) = (
+        std::env::var(RESTART_WIZARD),
+        std::env::var(RESTART_REQUEST),
+        std::env::var(RESTART_MARKER),
+    ) {
+        restart_reconcile_child(Path::new(&wizard), Path::new(&request));
+        fs::write(marker, b"child ran").unwrap();
+        std::process::exit(0);
+    }
+
+    let project = TestProject::new();
+    let jobs = project.jobs();
+    project.approve("photo-fit");
+    project.approve("duplicate");
+    // The provider receives the request but no response: this leaves the
+    // durable ledger in Submitting for the whole rest of the test.
+    let (client, server) = mock(Generator::Meshy, |_| {
+        vec![Box::new(|headers, _, _| {
+            assert!(headers.starts_with("post /openapi/v2/text-to-3d "));
+        })]
+    });
+    assert!(matches!(
+        jobs.submit(&client, "photo-fit", &project.request),
+        Err(ProviderHttpError::Transport)
+    ));
+    server.join().unwrap();
+    assert_eq!(
+        jobs.status("photo-fit").unwrap().state,
+        ProviderJobState::Submitting
+    );
+    assert_eq!(
+        jobs.status("duplicate").unwrap().state,
+        ProviderJobState::Approved
+    );
+
+    let marker = project.folder.path().join("restart-child-ran.txt");
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture"])
+        .env(RESTART_WIZARD, &project.wizard_path)
+        .env(RESTART_REQUEST, &project.request)
+        .env(RESTART_MARKER, &marker)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "fresh restart child failed: {}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        marker.is_file(),
+        "fresh child did not run the exact restart test: {}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    // The child reconciled the original task; the pending cost still blocks
+    // the duplicate and no second Submitting/InProgress intent was created.
+    assert_eq!(
+        jobs.status("photo-fit").unwrap().state,
+        ProviderJobState::InProgress {
+            task: "task-a".into()
+        }
+    );
+    assert_eq!(
+        jobs.status("duplicate").unwrap().state,
+        ProviderJobState::Approved
+    );
+    let ledger: ProviderJobLedger =
+        serde_json::from_str(&fs::read_to_string(&jobs.files.ledger).unwrap()).unwrap();
+    let pending = ledger
+        .iter()
+        .filter(|(_, job)| {
+            matches!(
+                job.state(),
+                ProviderJobState::Submitting
+                    | ProviderJobState::InProgress { .. }
+                    | ProviderJobState::OutputAvailable { .. }
+            )
+        })
+        .count();
+    assert_eq!(pending, 1, "only the original task may be pending");
+    let ledger_text = fs::read_to_string(&jobs.files.ledger).unwrap();
+    assert!(!ledger_text.contains("fixture-key"));
+    assert!(!ledger_text.contains("An original character in a canvas jacket"));
 }

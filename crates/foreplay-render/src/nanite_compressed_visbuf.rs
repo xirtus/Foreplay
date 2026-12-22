@@ -1000,15 +1000,15 @@ fn cs_compressed_sw_raster(
 fn cs_finalize_hw_args() {
     let hw_cnt = atomicLoad(&routing_buf.hw_clusters_count);
     let cap = uniforms.counts_flags.y;
-    let active = min(hw_cnt, cap);
+    let hw_active = min(hw_cnt, cap);
     routing_buf.hw_vertex_count = uniforms.counts_flags.z * 3u;
-    atomicStore(&routing_buf.hw_instance_count, active);
+    atomicStore(&routing_buf.hw_instance_count, hw_active);
     routing_buf.hw_first_vertex = 0u;
     routing_buf.hw_first_instance = 0u;
     // GPU-computed indirect compute grid for the mode-2 fallback consumer: one workgroup
     // (64 threads = 2 triangles/thread) per queued cluster slot.
-    hw_dispatch_args[0] = min(active, 65535u);
-    hw_dispatch_args[1] = (active + 65534u) / 65535u;
+    hw_dispatch_args[0] = min(hw_active, 65535u);
+    hw_dispatch_args[1] = (hw_active + 65534u) / 65535u;
     hw_dispatch_args[2] = 1u;
 }
 
@@ -1027,6 +1027,63 @@ struct HwClipPoly {
     v: array<vec4<f32>, 8>,
     n: u32,
 };
+
+// WGSL has no `inverse` builtin. Cofactor inverse of a 4x4 column-major matrix (gl-matrix
+// layout, `m[col][row]`); a singular matrix returns the input unchanged.
+fn hw_mat4_inverse(m: mat4x4<f32>) -> mat4x4<f32> {
+    let a00 = m[0][0];
+    let a01 = m[0][1];
+    let a02 = m[0][2];
+    let a03 = m[0][3];
+    let a10 = m[1][0];
+    let a11 = m[1][1];
+    let a12 = m[1][2];
+    let a13 = m[1][3];
+    let a20 = m[2][0];
+    let a21 = m[2][1];
+    let a22 = m[2][2];
+    let a23 = m[2][3];
+    let a30 = m[3][0];
+    let a31 = m[3][1];
+    let a32 = m[3][2];
+    let a33 = m[3][3];
+
+    let b00 = a00 * a11 - a01 * a10;
+    let b01 = a00 * a12 - a02 * a10;
+    let b02 = a00 * a13 - a03 * a10;
+    let b03 = a01 * a12 - a02 * a11;
+    let b04 = a01 * a13 - a03 * a11;
+    let b05 = a02 * a13 - a03 * a12;
+    let b06 = a20 * a31 - a21 * a30;
+    let b07 = a20 * a32 - a22 * a30;
+    let b08 = a20 * a33 - a23 * a30;
+    let b09 = a21 * a32 - a22 * a31;
+    let b10 = a21 * a33 - a23 * a31;
+    let b11 = a22 * a33 - a23 * a32;
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (abs(det) < 1e-30) {
+        return m;
+    }
+    let inv_det = 1.0 / det;
+    var out: mat4x4<f32>;
+    out[0][0] = (a11 * b11 - a12 * b10 + a13 * b09) * inv_det;
+    out[0][1] = (-a01 * b11 + a02 * b10 - a03 * b09) * inv_det;
+    out[0][2] = (a31 * b05 - a32 * b04 + a33 * b03) * inv_det;
+    out[0][3] = (-a21 * b05 + a22 * b04 - a23 * b03) * inv_det;
+    out[1][0] = (-a10 * b11 + a12 * b08 - a13 * b07) * inv_det;
+    out[1][1] = (a00 * b11 - a02 * b08 + a03 * b07) * inv_det;
+    out[1][2] = (-a30 * b05 + a32 * b02 - a33 * b01) * inv_det;
+    out[1][3] = (a20 * b05 - a22 * b02 + a23 * b01) * inv_det;
+    out[2][0] = (a10 * b10 - a11 * b08 + a13 * b06) * inv_det;
+    out[2][1] = (-a00 * b10 + a01 * b08 - a03 * b06) * inv_det;
+    out[2][2] = (a30 * b04 - a31 * b02 + a33 * b00) * inv_det;
+    out[2][3] = (-a20 * b04 + a21 * b02 - a23 * b00) * inv_det;
+    out[3][0] = (-a10 * b09 + a11 * b07 - a12 * b06) * inv_det;
+    out[3][1] = (a00 * b09 - a01 * b07 + a02 * b06) * inv_det;
+    out[3][2] = (-a30 * b03 + a31 * b01 - a32 * b00) * inv_det;
+    out[3][3] = (a20 * b03 - a21 * b01 + a22 * b00) * inv_det;
+    return out;
+}
 
 fn hw_clip_distance(p: vec4<f32>, plane: u32, near_eps: f32) -> f32 {
     if (plane == 0u) {
@@ -1179,8 +1236,8 @@ fn cs_compressed_hw_queue_fallback(
     let lid = lid_vec.x;
     let slot = wg_id.y * 65535u + wg_id.x;
     let cap = uniforms.counts_flags.y;
-    let active = min(atomicLoad(&routing_buf.hw_clusters_count), cap);
-    if (slot >= active) {
+    let hw_active = min(atomicLoad(&routing_buf.hw_clusters_count), cap);
+    if (slot >= hw_active) {
         return;
     }
     if (lid == 0u) {
@@ -1196,7 +1253,7 @@ fn cs_compressed_hw_queue_fallback(
     let w_f = uniforms.viewport_params.x;
     let h_f = uniforms.viewport_params.y;
     let near_eps = uniforms.viewport_params.w;
-    let inv_vp = inverse(uniforms.view_proj);
+    let inv_vp = hw_mat4_inverse(uniforms.view_proj);
     let omm_enabled = (item.const_attr_mask & CONST_SOFTWARE_OMM_BIT) != 0u;
     let omm_empty = omm_enabled && item._pad0 == 0u && item._pad1 == 0u;
 
@@ -2302,6 +2359,16 @@ impl HardwareCompressedVisBufPipeline {
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC,
         });
+        // The fallback dispatch reads these args as INDIRECT, which cannot share a usage scope
+        // with the read-write storage binding that `cs_finalize_hw_args` writes. Copy the
+        // finalized grid into this separate args-only buffer (see the compute-encoder copy).
+        let hw_dispatch_indirect_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_hw_fallback_dispatch_args_indirect"),
+            contents: bytemuck::cast_slice(&hw_dispatch_init),
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        });
 
         let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("nanite_compressed_raster_bg"),
@@ -2492,6 +2559,7 @@ impl HardwareCompressedVisBufPipeline {
 
         // Pass 3b: Consume the GPU-built mode-2 queue. The dispatch grid is read from the
         // `hw_dispatch_args` buffer `cs_finalize_hw_args` just wrote (zero when nothing queued).
+        encoder.copy_buffer_to_buffer(&hw_dispatch_args_buf, 0, &hw_dispatch_indirect_buf, 0, 16);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("nanite_compressed_hw_queue_fallback_pass"),
@@ -2499,7 +2567,7 @@ impl HardwareCompressedVisBufPipeline {
             });
             pass.set_pipeline(&self.hw_queue_fallback_pipeline);
             pass.set_bind_group(0, &raster_bg, &[]);
-            pass.dispatch_workgroups_indirect(&hw_dispatch_args_buf, 0);
+            pass.dispatch_workgroups_indirect(&hw_dispatch_indirect_buf, 0);
         }
 
         // Pass 4: Compressed-in-VRAM Deferred PBR + Sky + MegaLights + ACES Tonemap resolve.
@@ -2529,7 +2597,7 @@ impl HardwareCompressedVisBufPipeline {
         );
         encoder.copy_buffer_to_buffer(&routing_buf, 0, &staging_routing, 0, routing_total_bytes);
         encoder.copy_buffer_to_buffer(&hw_queue_counters_buf, 0, &staging_hw_counters, 0, 32);
-        encoder.copy_buffer_to_buffer(&hw_dispatch_args_buf, 0, &staging_hw_dispatch, 0, 16);
+        encoder.copy_buffer_to_buffer(&hw_dispatch_indirect_buf, 0, &staging_hw_dispatch, 0, 16);
 
         queue.submit(Some(encoder.finish()));
 
@@ -2751,6 +2819,7 @@ pub struct HardwareCompressedVisBufRenderer {
     routing_bytes: u64,
     hw_queue_counters_buf: wgpu::Buffer,
     hw_dispatch_args_buf: wgpu::Buffer,
+    hw_dispatch_indirect_buf: wgpu::Buffer,
     raster_bg: wgpu::BindGroup,
     shade_bg: wgpu::BindGroup,
 
@@ -2942,6 +3011,13 @@ impl HardwareCompressedVisBufRenderer {
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC,
+        });
+        let hw_dispatch_indirect_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_compressed_gpu_hw_fallback_dispatch_args_indirect"),
+            contents: bytemuck::cast_slice(&[0u32; 4]),
+            usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
         });
 
         let raster_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -3184,6 +3260,7 @@ impl HardwareCompressedVisBufRenderer {
             routing_bytes,
             hw_queue_counters_buf,
             hw_dispatch_args_buf,
+            hw_dispatch_indirect_buf,
             raster_bg,
             shade_bg,
             output_texture,
@@ -3353,6 +3430,7 @@ impl HardwareCompressedVisBufRenderer {
             pass.set_bind_group(0, &self.raster_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
+        encoder.copy_buffer_to_buffer(&self.hw_dispatch_args_buf, 0, &self.hw_dispatch_indirect_buf, 0, 16);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("nanite_compressed_gpu_hw_queue_fallback_pass"),
@@ -3360,7 +3438,7 @@ impl HardwareCompressedVisBufRenderer {
             });
             pass.set_pipeline(&self.pipeline.hw_queue_fallback_pipeline);
             pass.set_bind_group(0, &self.raster_bg, &[]);
-            pass.dispatch_workgroups_indirect(&self.hw_dispatch_args_buf, 0);
+            pass.dispatch_workgroups_indirect(&self.hw_dispatch_indirect_buf, 0);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -3577,7 +3655,7 @@ impl HardwareCompressedVisBufRenderer {
             self.routing_bytes,
         );
         encoder.copy_buffer_to_buffer(&self.hw_queue_counters_buf, 0, &staging_hw_counters, 0, 32);
-        encoder.copy_buffer_to_buffer(&self.hw_dispatch_args_buf, 0, &staging_hw_dispatch, 0, 16);
+        encoder.copy_buffer_to_buffer(&self.hw_dispatch_indirect_buf, 0, &staging_hw_dispatch, 0, 16);
         queue.submit(Some(encoder.finish()));
 
         let rgba8_raw = read_staging_bytes(device, &staging_rgba8)?;
@@ -4503,5 +4581,134 @@ mod tests {
         println!(
             "[>2048 visbuf work items] {ITEMS} items, {covered}/{total} covered, {ge_2048} px from work items >= 2048"
         );
+    }
+
+    fn push_raw_cluster(
+        pool: &mut PackedClusterPool,
+        vertices: &[([f32; 3], [f32; 3])],
+        tris: &[[u8; 3]],
+    ) -> usize {
+        let verts: Vec<GpuVisBufVertex> = vertices
+            .iter()
+            .map(|(p, n)| GpuVisBufVertex::new(*p, *n, [0.5, 0.5]))
+            .collect();
+        pool.push_cluster(
+            &verts,
+            tris,
+            ClusterEncodeOptions {
+                profile: ClusterVertexProfile::Full12B,
+                global_grid_snap: None,
+            },
+        )
+        .expect("raw cluster must encode")
+    }
+
+    #[test]
+    fn compressed_visbuf_hw_queue_fallback_rasterizes_mode2_clusters() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping hw-queue fallback test: no hardware wgpu adapter");
+            return;
+        };
+        let width = 256u32;
+        let height = 192u32;
+        let eye = Vec3::new(0.0, 0.0, 4.0);
+        let mut cam = crate::PerspectiveCamera3D::new(eye, 55.0, width as f32 / height as f32);
+        cam.near = 0.1;
+        cam.far = 100.0;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+
+        let mut pool = PackedClusterPool::new();
+        // Left half: a very large quad -> both triangles exceed the 64 px SW extent limit.
+        let large = push_raw_cluster(
+            &mut pool,
+            &[
+                ([-4.0, -3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([0.0, -3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([0.0, 3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([-4.0, 3.0, -1.0], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2], [0, 2, 3]],
+        );
+        // Small control quad: stays on the SW compute path.
+        let small = push_raw_cluster(
+            &mut pool,
+            &[
+                ([0.7, -1.1, -1.0], [0.0, 0.0, 1.0]),
+                ([1.5, -1.1, -1.0], [0.0, 0.0, 1.0]),
+                ([1.5, -0.3, -1.0], [0.0, 0.0, 1.0]),
+                ([0.7, -0.3, -1.0], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2], [0, 2, 3]],
+        );
+        // Right half: one vertex behind the camera -> near-plane crossing mode 2.
+        let near = push_raw_cluster(
+            &mut pool,
+            &[
+                ([0.05, -1.5, 2.0], [0.0, 0.0, 1.0]),
+                ([2.6, -1.5, 2.0], [0.0, 0.0, 1.0]),
+                ([1.3, 1.5, 4.6], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2]],
+        );
+        let work_items = vec![
+            GpuCompressedClusterWorkItem::new(0, large as u32),
+            GpuCompressedClusterWorkItem::new(0, small as u32),
+            GpuCompressedClusterWorkItem::new(0, near as u32),
+        ];
+        let instances = vec![GpuVisBufInstance::default()];
+        let raster_cfg = SwRasterConfig::default();
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            ..Default::default()
+        };
+        let out = HardwareCompressedVisBufPipeline::new(device)
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &[],
+            )
+            .expect("hw queue fallback execution");
+
+        println!("routing: {:?}", out.routing_counters);
+        println!(
+            "queue: {:?} args {:?} dispatch {:?}",
+            out.hw_cluster_queue, out.hw_indirect_args, out.hw_fallback_dispatch
+        );
+        println!("hw counters: {:?}", out.hw_queue_counters);
+        println!(
+            "covered {} / {}",
+            out.covered_pixel_count(),
+            (width * height) as usize
+        );
+
+        let mut hw_pixels = 0usize;
+        let mut sw_pixels = 0usize;
+        for (i, &d) in out.depth_bits.iter().enumerate() {
+            if d == 0 {
+                continue;
+            }
+            if out.hw_cluster_queue.contains(&out.work_item_indices[i]) {
+                hw_pixels += 1;
+            } else {
+                sw_pixels += 1;
+            }
+        }
+        println!("hw_pixels={hw_pixels} sw_pixels={sw_pixels}");
+
+        assert!(out.routing_counters.hw_clusters_count >= 2);
+        assert_eq!(out.hw_queue_counters.clusters_consumed as usize, out.hw_cluster_queue.len());
+        assert_eq!(out.hw_fallback_dispatch, [out.hw_cluster_queue.len() as u32, 1, 1]);
+        assert!(hw_pixels > 0, "mode-2 fallback produced no pixels");
+        assert!(out.hw_queue_counters.pixels_written > 0);
     }
 }

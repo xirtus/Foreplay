@@ -3803,7 +3803,7 @@ struct GpuCollider {
 struct GpuSpawnEvent {
     pos_and_seed: vec4<f32>,
     vel_and_count: vec4<f32>,
-    meta: vec4<u32>,
+    event_meta: vec4<u32>,
 };
 
 struct SimCounters {
@@ -4158,7 +4158,7 @@ fn cs_consume_sub_emitters(@builtin(global_invocation_id) gid: vec3<u32>) {
     let base_seed = bitcast<u32>(ev.pos_and_seed.w);
     let pool_off = u.pool_and_frame.x;
     let init_cursor = u.pool_and_frame.z;
-    let child_generation = (ev.meta.x + 1u) << 8u;
+    let child_generation = (ev.event_meta.x + 1u) << 8u;
 
     for (var k = 0u; k < cnt; k = k + 1u) {
         // Deterministic capacity budget: only the first `pool_len` child attempts of this call
@@ -4249,7 +4249,7 @@ struct AdvancedGpuParticle {
 struct GpuSpawnEvent {
     pos_and_seed: vec4<f32>,
     vel_and_count: vec4<f32>,
-    meta: vec4<u32>,
+    event_meta: vec4<u32>,
 };
 
 struct SimCounters {
@@ -4431,7 +4431,7 @@ fn cs_sub_consume(@builtin(global_invocation_id) gid: vec3<u32>) {
     // base is recoverable without a second counter.
     let cursor_base = atomicLoad(&counters.spawned_children) - budget;
     let ev = events[ev_idx];
-    let child_generation = (ev.meta.x + 1u) << 8u;
+    let child_generation = (ev.event_meta.x + 1u) << 8u;
     for (var k = 0u; k < spawn_count; k = k + 1u) {
         let child_idx = ev_idx * spawn_count + k;
         if (child_idx >= budget) {

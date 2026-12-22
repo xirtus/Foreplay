@@ -26,6 +26,7 @@
 //!       --out docs/design/continuum-subemitter-cascade-v1
 
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 
 use std::error::Error;
 use std::fs;
@@ -288,8 +289,6 @@ fn run_scale_script(
         if step == 1 {
             seed_residency = runner.residency_metrics();
             initial_alive = out.particles.iter().filter(|p| p.is_alive()).count() as u32;
-            // First checkpoint + counter readback created every verification staging buffer.
-            seed_alloc = runner.metrics();
         }
         if !do_readback {
             continue;
@@ -340,6 +339,11 @@ fn run_scale_script(
             parent_seeds_intact,
             alive_indices_in_capacity: rb.alive_indices.iter().all(|&i| i < CAPACITY as u32),
         });
+        if step == 1 {
+            // The first full checkpoint's compaction readback created the last verification
+            // staging buffers; from here on the steady state must allocate nothing.
+            seed_alloc = runner.metrics();
+        }
     }
 
     let end_residency = runner.residency_metrics();
@@ -581,6 +585,14 @@ fn main() {
     }
 }
 
+fn checkpoint_at(script: &ScaleScript, step: usize) -> &Checkpoint {
+    script
+        .checkpoints
+        .iter()
+        .find(|c| c.step == step)
+        .expect("checkpoint")
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let args = parse_args().map_err(|e| format!("{e}"))?;
     fs::create_dir_all(&args.out)?;
@@ -618,24 +630,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     let script_b = run_scale_script(device, queue, &seed)?;
     let probe = run_overflow_probe(device, queue)?;
 
-    let checkpoint = |script: &ScaleScript, step: usize| -> &Checkpoint {
-        script
-            .checkpoints
-            .iter()
-            .find(|c| c.step == step)
-            .expect("checkpoint")
-    };
-    let c1 = checkpoint(&script_a, 1);
-    let c2 = checkpoint(&script_a, 2);
-    let c16 = checkpoint(&script_a, 16);
-    let c17 = checkpoint(&script_a, 17);
-    let c21 = checkpoint(&script_a, 21);
-    let c31 = checkpoint(&script_a, 31);
-    let c35 = checkpoint(&script_a, 35);
-    let c36 = checkpoint(&script_a, 36);
-    let c45 = checkpoint(&script_a, 45);
-    let c51 = checkpoint(&script_a, 51);
-    let c70 = checkpoint(&script_a, 70);
+    let c1 = checkpoint_at(&script_a, 1);
+    let c2 = checkpoint_at(&script_a, 2);
+    let c16 = checkpoint_at(&script_a, 16);
+    let c17 = checkpoint_at(&script_a, 17);
+    let c21 = checkpoint_at(&script_a, 21);
+    let c31 = checkpoint_at(&script_a, 31);
+    let c35 = checkpoint_at(&script_a, 35);
+    let c36 = checkpoint_at(&script_a, 36);
+    let c45 = checkpoint_at(&script_a, 45);
+    let c51 = checkpoint_at(&script_a, 51);
+    let c70 = checkpoint_at(&script_a, 70);
 
     checks.check(
         "scale_capacity_100k_seed_and_active_range",

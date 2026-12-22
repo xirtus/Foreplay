@@ -25,6 +25,8 @@ pub use tissue_quality::{PersonaTissueBudget, PersonaTissueQuality};
 
 use bevy_math::{EulerRot, Quat, Vec3};
 use foreplay_ir::{IrNode, IrScene, IrValue, NodeId};
+use crate::persona_runtime::select_lod_tier;
+use foreplay_persona::PersonaLodTier;
 use foreplay_persona::authored_groom::AuthoredGroom;
 use foreplay_persona::body_controls::BodyControlState;
 use foreplay_persona::secondary_motion::SecondaryMotionRegionId;
@@ -81,6 +83,10 @@ pub struct PersonaInstance {
     /// Evaluation summary for `body_controls` (absent when the document has no
     /// attached state).
     pub body_control_summary: Option<PersonaBodyControlSummary>,
+    /// Canonical Persona LOD tier. The `persona_lod_tier` scene-reference
+    /// property seeds it at load (absent = `HeroLod0`); the latest camera view
+    /// may then update it via `PortablePersonaScene::update_lod_tiers`.
+    pub lod_tier: PersonaLodTier,
     /// The exact body-control-evaluated rest positions of the canonical MHR
     /// body primitive for the pinned document's `body_controls` snapshot
     /// (before Player staging normalization, morphs, skinning or animation).
@@ -210,6 +216,42 @@ impl PortablePersonaScene {
 
     pub fn instances(&self) -> &BTreeMap<NodeId, PersonaInstance> {
         &self.instances
+    }
+
+    /// Selects the canonical Persona LOD tier for every loaded instance from
+    /// the node placement and `camera_position` (same thresholds as the
+    /// Persona runtime's `select_lod_tier`). Updates only the `lod_tier`
+    /// selection state; revision, controls, skinning, groom and cloth state
+    /// are left untouched. Returns the chosen tiers.
+    ///
+    /// Published persona documents currently carry a single authored
+    /// resolution, so no alternate LOD draw set exists yet: every tier binds
+    /// the same draws and no geometry pop is introduced.
+    pub fn update_lod_tiers(
+        &mut self,
+        scene: &IrScene,
+        camera_position: Vec3,
+    ) -> BTreeMap<NodeId, PersonaLodTier> {
+        let mut selected = BTreeMap::new();
+        for (&id, instance) in &mut self.instances {
+            let Some(node) = scene.nodes.get(&id) else {
+                continue;
+            };
+            let distance = camera_position.distance(placement(node, instance.height).origin);
+            let tier = select_lod_tier(distance);
+            instance.lod_tier = tier;
+            selected.insert(id, tier);
+        }
+        selected
+    }
+
+    /// Current LOD tier of every loaded instance (initially `HeroLod0` until
+    /// the first `update_lod_tiers` call).
+    pub fn lod_tiers(&self) -> BTreeMap<NodeId, PersonaLodTier> {
+        self.instances
+            .iter()
+            .map(|(&id, instance)| (id, instance.lod_tier))
+            .collect()
     }
 
     /// Supply the current view for portable tissue selection on subsequent simulation ticks.
@@ -375,6 +417,28 @@ fn load_instance(scene_path: &Path, node: &IrNode) -> Result<PersonaInstance, St
     Ok(instance)
 }
 
+/// Reads the selected LOD tier from a placed Persona's scene reference.
+///
+/// `persona_lod_tier` is optional; an old scene without it keeps the default
+/// `HeroLod0`. The four values are the exact [`PersonaLodTier`] variant names.
+fn selected_lod_tier(node: &IrNode) -> Result<PersonaLodTier, String> {
+    match node.properties.get("persona_lod_tier") {
+        None => Ok(PersonaLodTier::HeroLod0),
+        Some(IrValue::String(value)) => match value.as_str() {
+            "HeroLod0" => Ok(PersonaLodTier::HeroLod0),
+            "NearLod1" => Ok(PersonaLodTier::NearLod1),
+            "CrowdLod2" => Ok(PersonaLodTier::CrowdLod2),
+            "ImpostorLod3" => Ok(PersonaLodTier::ImpostorLod3),
+            _ => Err(
+                "persona_lod_tier must be one of HeroLod0, NearLod1, CrowdLod2, ImpostorLod3".into(),
+            ),
+        },
+        Some(_) => {
+            Err("persona_lod_tier must be a string (HeroLod0, NearLod1, CrowdLod2, ImpostorLod3)".into())
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn stage_instance(
     node: &IrNode,
@@ -385,6 +449,7 @@ fn stage_instance(
     take: Option<PortableTake>,
     body_controls: Option<&BodyControlState>,
 ) -> Result<PersonaInstance, String> {
+    let initial_lod_tier = selected_lod_tier(node)?;
     if let Some(overrides) = node.properties.get("persona_live_controls") {
         let IrValue::Map(overrides) = overrides else {
             return Err("persona_live_controls must be a map".into());
@@ -470,6 +535,7 @@ fn stage_instance(
             },
         ),
         body_control_rest_positions: staged.body_control_rest_positions,
+        lod_tier: initial_lod_tier,
         draws: staged.draws,
         draw_sources: staged.draw_sources,
         playback: staged.playback,
@@ -1286,6 +1352,147 @@ mod tests {
                 .unwrap_err()
                 .contains("current revision is 2")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn portable_persona_lod_tiers_select_by_distance_and_preserve_loaded_state() {
+        let root = std::env::temp_dir().join(format!(
+            "player-persona-lod-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let draft = root.join("draft");
+        fs::create_dir_all(draft.join("Characters")).unwrap();
+        let document_path = draft.join("Characters/Hero.persona.json");
+        let glb_path = draft.join("Characters/Hero.glb");
+        fs::write(&glb_path, animated_triangle()).unwrap();
+        CharacterDocument::create(
+            &document_path,
+            &glb_path,
+            CharacterSourceProvenance {
+                origin: CharacterSourceOrigin::Local,
+                label: "lod fixture".into(),
+            },
+        )
+        .unwrap();
+
+        let id = NodeId::new(1, 1).unwrap();
+        let mut actor = crate::runtime::create_ir_node(id, "Actor", "MeshInstance3D");
+        actor.properties.insert(
+            "persona_document".into(),
+            IrValue::String("Characters/Hero.persona.json".into()),
+        );
+        actor
+            .properties
+            .insert("persona_document_revision".into(), IrValue::I64(0));
+        actor.properties.insert(
+            "persona_live_controls".into(),
+            IrValue::Map(BTreeMap::from([("body/height".into(), IrValue::F64(1.0))])),
+        );
+        let mut scene = IrScene::new("Portable LOD tier fixture");
+        scene.nodes.insert(id, actor);
+        fs::write(draft.join("Cast.fscn"), scene.to_fscn_string()).unwrap();
+        let path = draft.join("Cast.fscn");
+        let mut read = IrScene::from_fscn_str(&fs::read_to_string(&path).unwrap()).unwrap();
+
+        let staged = PortablePersonaScene::load(&path, &read).unwrap();
+        let source = staged.instances()[&id].draw_sources[0];
+        let vertex_count = staged.instances()[&id].draws[0].item.vertices.len();
+
+        // Add a small valid FPCLOTH1 sidecar so cloth-playback state is part of
+        // the state-preservation check across LOD tiers.
+        let mut cloth = Vec::new();
+        cloth.extend_from_slice(b"FPCLOTH1");
+        cloth.extend_from_slice(&2_u32.to_le_bytes());
+        cloth.extend_from_slice(&(vertex_count as u32).to_le_bytes());
+        cloth.extend_from_slice(&0_u32.to_le_bytes());
+        cloth.extend_from_slice(&(source.0 as u32).to_le_bytes());
+        cloth.extend_from_slice(&(source.1 as u32).to_le_bytes());
+        cloth.extend_from_slice(&24.0_f32.to_le_bytes());
+        for frame in 0..2 {
+            for vertex in 0..vertex_count {
+                for channel in 0..3 {
+                    let value = 0.01 * (frame as f32 + 1.0) + 0.0001 * (vertex as f32 + channel as f32);
+                    cloth.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        fs::write(draft.join("Characters/Hero.cloth"), cloth).unwrap();
+        read.nodes
+            .get_mut(&id)
+            .unwrap()
+            .properties
+            .insert(
+                "persona_cloth_playback".into(),
+                IrValue::String("Characters/Hero.cloth".into()),
+            );
+        let mut staged = PortablePersonaScene::load(&path, &read).unwrap();
+        let instance = &staged.instances()[&id];
+        assert!(instance.cloth_playback.is_some());
+        assert!(instance.source_skins > 0);
+        assert!(instance.source_clips > 0);
+        assert_eq!(instance.lod_tier, PersonaLodTier::HeroLod0);
+
+        let snapshot = |instance: &PersonaInstance| {
+            (
+                instance.revision,
+                instance.controls.clone(),
+                instance.source_skins,
+                instance.source_clips,
+                instance.body_controls.clone(),
+                instance.body_control_summary,
+                instance.body_control_rest_positions.clone(),
+                instance.authored_groom_counts(),
+                instance.authored_groom_rendered_curves(),
+                instance
+                    .cloth_playback
+                    .as_ref()
+                    .map(|cloth| (cloth.frame_count(), cloth.vertex_count, cloth.draw_index)),
+                instance.draw_sources.clone(),
+            )
+        };
+        let before = snapshot(&staged.instances()[&id]);
+
+        let origin = placement(&read.nodes[&id], staged.instances()[&id].height).origin;
+        let mut geometry = Vec::new();
+        for (distance, expected) in [
+            (0.0_f32, PersonaLodTier::HeroLod0),
+            (5.999, PersonaLodTier::HeroLod0),
+            (6.0, PersonaLodTier::NearLod1),
+            (17.999, PersonaLodTier::NearLod1),
+            (18.0, PersonaLodTier::CrowdLod2),
+            (44.999, PersonaLodTier::CrowdLod2),
+            (45.0, PersonaLodTier::ImpostorLod3),
+        ] {
+            let selected = staged.update_lod_tiers(&read, origin + Vec3::Z * distance);
+            assert_eq!(selected[&id], expected, "distance {distance}");
+            assert_eq!(staged.instances()[&id].lod_tier, expected);
+            assert_eq!(staged.lod_tiers()[&id], expected);
+            assert_eq!(
+                snapshot(&staged.instances()[&id]),
+                before,
+                "state must be preserved across the tier change at {distance}m"
+            );
+            let positions: Vec<[f32; 3]> = staged
+                .draws(&read.nodes[&id], 0.0)
+                .unwrap()
+                .next()
+                .unwrap()
+                .item
+                .vertices
+                .iter()
+                .map(|vertex| vertex.position)
+                .collect();
+            geometry.push(positions);
+        }
+        // No alternate LOD draw set is authored: all tiers bind the same
+        // geometry and cloth playback, so the transition introduces no pop.
+        assert!(geometry.windows(2).all(|pair| pair[0] == pair[1]));
+
         fs::remove_dir_all(root).unwrap();
     }
 }

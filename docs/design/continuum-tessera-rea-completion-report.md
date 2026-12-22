@@ -641,3 +641,13 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **Resident sub-emitters**: GPU deterministic 3-pass expansion; 100k proof 17/17, 120k children over 40k ring, 120 steps, no post-seed allocs; 6 gpu tests.
 - **Full-frame GPU timing**: fixed empty-marker Metal issue; 64px/1k control valid 11/11 but 100k/192px hits Metal timestamp bug and stays NOT_MEASURED. Partial.
 - **Gutter-safe atlas**: 4608×2304, 128 px halo, 768 px/m; 19/19 checks, 451,920 boundary footprints 0 violations, baseline negative control 64,560 violations; CPU only.
+
+## Post-closure remediation — Wave H
+
+- **Tessera GPU hierarchy traversal**: topology-only upload, 4 level-synchronous compute dispatches per cull, no selected ids uploaded; 50/50 sweep GPU == CPU oracle == flat GPU cull, 329 workgroups/cull, 13 buffers/3.0MB; deterministic hash; fixed CPU oracle self_error*max_scale bug. Still static grids/no indirect dispatch, no Hi-Z, standalone not main-view wired.
+- **HW queue consumer**: mode-2 clusters now raster via indirect compute fallback WGSL; synthetic 256×192 from 870→27,060 covered px, 26,190 hw pixels, IoU .999778 vs software-split control; not a hardware RenderPass/vertex-pull.
+- **Page streaming**: real TSPG page payloads, hash-checked file reads, residency state, upload rebuild; 6,016-tri sphere 12 pages; evict 17,473 px, reload bit-identical. No GPU page-fault feedback/async.
+- **Timing v2**: 1280-slot persistent query pool + completion-resolved double reads still fails on 100k Metal (r≈0, p95 spread 3.52, inversions survive 8 retries). Still NOT_MEASURED.
+- **Sub-emitter cascade**: max_generation 2, deterministic snapshot/cursor/budget; 100k proof 17/17; 11 gpu tests pass.
+- **REA refresh**: 76 claims/158 sources/15 unknowns/31 gates; 13 verified proof-scoped; validator+16 tests.
+- **Perf comparison**: 1024×576 1M LOD0 slice; CPU submit median 0.688 ms vs legacy 50.715; sync frame wall 7.518 vs 82.283 ms; pipelined 15.647 vs 89.529 ms; load-contended tails and qualified timestamp probe.

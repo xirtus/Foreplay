@@ -2970,18 +2970,18 @@ fn cs_hierarchy_cull_clusters(
     let index_count = packed_meta & 0xFFFFu;
     let cluster_lod = (packed_meta >> 16u) & 0xFFu;
     let use_lod = (cull_flags & CULL_FLAG_LOD) != 0u && (inst_flags & INST_FLAG_FORCE_LOD0) == 0u;
-    var active: bool = false;
+    var is_active: bool = false;
     if (use_lod) {
         let self_err_px = project_error_px(
             vec4<f32>(world_center, world_radius),
             self_err_local * max_scale,
         );
-        active = self_err_px < u_frame.proj_viewport_err.y;
+        is_active = self_err_px < u_frame.proj_viewport_err.y;
     } else {
-        active = cluster_lod == 0u;
+        is_active = cluster_lod == 0u;
     }
 
-    if (active) {
+    if (is_active) {
         // 3. Conservative local-space backface normal-cone test (active nodes only).
         let cutoff = cluster.normal_cone.w;
         if ((cull_flags & CULL_FLAG_BACKFACE) != 0u
@@ -3047,8 +3047,8 @@ fn cs_hierarchy_cull_clusters(
 
     // 5. Descend: atomically append this node's children to the next (finer) frontier.
     atomicAdd(&state_counters[stat_base + STAT_DESCENDED], 1u);
-    let node = dag_nodes[item.cluster_index];
-    let child_count = node.child_count;
+    let dag_node = dag_nodes[item.cluster_index];
+    let child_count = dag_node.child_count;
     if (level == 0u || child_count == 0u) {
         atomicAdd(&state_counters[stat_base + STAT_DEAD_END], 1u);
         return;
@@ -3059,7 +3059,7 @@ fn cs_hierarchy_cull_clusters(
         for (var k: u32 = 0u; k < child_count; k = k + 1u) {
             frontier_items[u_pass.frontier_out_offset + base + k] = GpuClusterDagWorkItem(
                 item.instance_index,
-                child_indices[node.first_child + k],
+                child_indices[dag_node.first_child + k],
             );
         }
     } else {
@@ -3461,7 +3461,7 @@ pub fn hierarchical_cull_clusters_top_down(
                     let self_err_px = project_error_px_cpu(
                         world_center,
                         world_radius,
-                        c.self_error,
+                        c.self_error * max_scale,
                         proj_scale,
                         near,
                         eye,
@@ -5388,6 +5388,13 @@ impl NaniteClusterHierarchyCullerGpu {
         self.root_count
     }
 
+    /// Number of `(instance, root)` work items seeded into the top-level frontier.
+    #[inline]
+    #[must_use]
+    pub const fn seeded_frontier_items(&self) -> u32 {
+        self.root_count.saturating_mul(self.instance_count)
+    }
+
     /// Total number of child-index edges in the GPU topology.
     #[inline]
     #[must_use]
@@ -6051,7 +6058,7 @@ mod tests {
                 Some(parent) => {
                     assert_eq!(node.parent, parent);
                     assert!(!node.is_root());
-                    assert_ne!(node.flags & GpuClusterDagNode::FLAG_ROOT, 0, "not root");
+                    assert_eq!(node.flags & GpuClusterDagNode::FLAG_ROOT, 0, "not root flag");
                 }
                 None => {
                     assert_eq!(node.parent, u32::MAX);

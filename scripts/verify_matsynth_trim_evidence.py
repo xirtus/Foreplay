@@ -186,6 +186,14 @@ def main() -> int:
                 "matsynth-trim-gutter-repack-v1/validation_report.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-G document: {rel}")
+    for rel in ("tessera-gpu-hierarchy-v1/receipt.json",
+                "tessera-hwqueue-consumer-v1/receipt.json",
+                "tessera-page-streaming-v1/receipt.json",
+                "continuum-gpu-timing-v2/receipt.json",
+                "continuum-subemitter-cascade-v1/receipt.json",
+                "tessera-perf-comparison-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-H document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

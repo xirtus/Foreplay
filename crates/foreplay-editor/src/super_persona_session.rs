@@ -30,6 +30,7 @@ use foreplay_persona::body_controls::{BodyControlId, BodyControlState, BodyContr
 use foreplay_persona::humanoit_macro::HumanoitMacroState;
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
 use foreplay_persona::provider_jobs::ProviderJobLedger;
+use foreplay_persona::PersonaLodTier;
 use super_persona::{
     CharacterAnimationClip, CharacterDocument, CharacterFacePose, CharacterGarmentAttachment,
     CharacterGroomReceipt, CommitReceipt, RightsLedger, SUPER_PERSONA_PROJECT_FILE,
@@ -52,6 +53,23 @@ pub const STUDIO_ACTOR: &str = "foreplay-editor.persona-studio";
 /// The Studio Body tab now exposes the full registry through
 /// `BodyControlRegistry`, not just this control.
 pub const STUDIO_BODY_CONTROL: BodyControlId = BodyControlId::BuildMuscleMass;
+
+/// Scene node property carrying the selected LOD tier of a placed Super
+/// Persona character (`HeroLod0` / `NearLod1` / `CrowdLod2` / `ImpostorLod3`).
+/// It is part of the stable scene reference alongside `persona_document` and
+/// `persona_document_revision`; absence means the default `HeroLod0`.
+pub const SCENE_LOD_TIER: &str = "persona_lod_tier";
+
+/// The wire name written into `SCENE_LOD_TIER` for a selected tier.
+#[must_use]
+pub const fn selected_lod_tier_name(tier: PersonaLodTier) -> &'static str {
+    match tier {
+        PersonaLodTier::HeroLod0 => "HeroLod0",
+        PersonaLodTier::NearLod1 => "NearLod1",
+        PersonaLodTier::CrowdLod2 => "CrowdLod2",
+        PersonaLodTier::ImpostorLod3 => "ImpostorLod3",
+    }
+}
 
 /// How the body-control state the derived Studio preview evaluates relates
 /// to the attached [`CharacterDocument`]'s published `body_controls`.
@@ -122,6 +140,11 @@ pub struct SuperPersonaSession {
     /// Not persisted: after reopening a project the document must be attached
     /// again before a scene placement can be built from it.
     character_document_path: Option<PathBuf>,
+    /// Selected LOD tier for the NEXT Super Persona scene placement. It is
+    /// written into the placed node's `persona_lod_tier` scene-reference
+    /// property; the scene, not this editor preference, is the persisted source
+    /// of truth. Defaults to `HeroLod0`.
+    selected_lod: PersonaLodTier,
 }
 
 /// Full editable state of an open program.
@@ -227,6 +250,7 @@ impl SuperPersonaSession {
             preview_geometry_source: PreviewGeometrySource::BodyControls,
             preview_error: None,
             character_document_path: None,
+            selected_lod: PersonaLodTier::HeroLod0,
         })
     }
 
@@ -1271,6 +1295,19 @@ impl SuperPersonaSession {
         self.character_document_path.as_deref()
     }
 
+    /// The LOD tier the next Super Persona scene placement will pin.
+    #[must_use]
+    pub fn selected_lod(&self) -> PersonaLodTier {
+        self.selected_lod
+    }
+
+    /// Chooses the LOD tier the next scene placement writes into the node's
+    /// `persona_lod_tier` scene-reference property. This is an editor-level
+    /// placement preference, not a SuperPersonaProgram revision.
+    pub fn set_selected_lod(&mut self, tier: PersonaLodTier) {
+        self.selected_lod = tier;
+    }
+
     /// Whether an attached CharacterDocument (and the file path it was opened
     /// from) is available for a scene placement command.
     #[must_use]
@@ -1286,7 +1323,9 @@ impl SuperPersonaSession {
     ///
     /// The node carries the existing scene-reference properties
     /// `persona_document` (the document path relative to the scene file) and
-    /// `persona_document_revision` (the CharacterDocument revision). The
+    /// `persona_document_revision` (the CharacterDocument revision), plus
+    /// `persona_lod_tier` from [`SuperPersonaSession::selected_lod`] (the
+    /// default `HeroLod0` survives reloads as that exact wire name). The
     /// command is checked with `CharacterDocument::resolve_scene_reference`:
     /// the exact pinned revision must resolve from the scene folder and equal
     /// the attached snapshot. The document must live inside the scene folder.
@@ -1367,6 +1406,10 @@ impl SuperPersonaSession {
             (
                 crate::worldcraft::persona_sandbox::DOCUMENT_REVISION.to_string(),
                 IrValue::I64(revision as i64),
+            ),
+            (
+                SCENE_LOD_TIER.to_string(),
+                IrValue::String(selected_lod_tier_name(self.selected_lod).to_string()),
             ),
             (
                 "position".to_string(),

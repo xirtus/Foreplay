@@ -50,6 +50,12 @@
 | Resident sub-emitters (G4e) | [continuum-resident-subemitter-v1](continuum-resident-subemitter-v1/README.md) | 120k child spawns / 40k ring, 17/17 proof |
 | Full-frame GPU timing (G4f) | [continuum-gpu-timing-v1](continuum-gpu-timing-v1/README.md) | marker fix; 64px control valid, 100k Metal timestamp NOT_MEASURED |
 | Gutter-safe atlas (G2d) | [matsynth-trim-gutter-repack-v1](matsynth-trim-gutter-repack-v1/README.md) | 128px halo, 451,920 footprints 0 violations |
+| Tessera GPU hierarchy (G3l) | [tessera-gpu-hierarchy-v1](tessera-gpu-hierarchy-v1/README.md) | 50/50 sweep GPU==CPU==flat, 4 dispatches/cull |
+| Tessera HW queue consumer (G3j) | [tessera-hwqueue-consumer-v1](tessera-hwqueue-consumer-v1/README.md) | mode-2 compute fallback, 26,190 px, IoU .999778 vs split control |
+| Tessera page streaming (G3k) | [tessera-page-streaming-v1](tessera-page-streaming-v1/README.md) | 12-page/95,664 B payload; evict 17,473 px, reload bit-identical |
+| Continuum timing v2 (G4g) | [continuum-gpu-timing-v2](continuum-gpu-timing-v2/README.md) | persistent pool attempted; 100k Metal inversion persists; NOT_MEASURED |
+| Continuum sub-emitter cascade (G4h) | [continuum-subemitter-cascade-v1](continuum-subemitter-cascade-v1/README.md) | 2-gen cascade, 100k proof 17/17, 11 gpu tests |
+| Tessera perf comparison (G3m) | [tessera-perf-comparison-v1](tessera-perf-comparison-v1/README.md) | CPU submit 73.7× median, sync frame 10.9×, load-contended |
 
 ## Verify all evidence manifests
 

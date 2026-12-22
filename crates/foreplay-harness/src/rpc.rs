@@ -3580,6 +3580,11 @@ mod tests {
             "super_persona_clear_character_animation_clip",
             "super_persona_set_identity_sculpt",
             "super_persona_begin_provider_job_submission",
+            "super_persona_provider_job_status",
+            "super_persona_export_gate_status",
+            "super_persona_select_character",
+            "super_persona_get_selection",
+            "super_persona_clear_selection",
             "super_persona_undo",
             "super_persona_save",
         ] {
@@ -3590,7 +3595,7 @@ mod tests {
                 .iter()
                 .filter(|name| name.starts_with("super_persona_"))
                 .count(),
-            30
+            35
         );
 
         // Attach through MCP tools/call, then mutate via direct JSON-RPC.
@@ -4896,6 +4901,204 @@ mod tests {
         assert_eq!(reloaded.revision(), 6);
         assert!(reloaded.snapshot().provider_job_ledger.is_none());
         assert!(reloaded.snapshot().identity_sculpt.is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpc_super_persona_status_and_selection_tools() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "foreplay_harness_super_persona_status_rpc_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let project_dir = root.join("project");
+        std::fs::create_dir_all(&project_dir).expect("project directory");
+        super_persona::SuperPersonaProgram::new_project("Status RPC")
+            .expect("seed project")
+            .save(&project_dir)
+            .expect("save seed project");
+        let source = root.join("fixture/Assets/Hero GLB.glb");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("asset dir");
+        let gltf_json = br#"{"asset":{"version":"2.0"},"extras":{"tone":"a"}}"#;
+        let json_len = gltf_json.len().next_multiple_of(4);
+        let mut glb = b"glTF".to_vec();
+        glb.extend(2_u32.to_le_bytes());
+        glb.extend((20 + json_len as u32).to_le_bytes());
+        glb.extend((json_len as u32).to_le_bytes());
+        glb.extend(b"JSON");
+        glb.extend(gltf_json);
+        glb.resize(20 + json_len, b' ');
+        std::fs::write(&source, glb).expect("write GLB");
+        let document_path = root.join("fixture/Hero.persona.json");
+        let document = super_persona::CharacterDocument::create(
+            &document_path,
+            &source,
+            super_persona::CharacterSourceProvenance {
+                origin: super_persona::CharacterSourceOrigin::Humanoit,
+                label: "Status RPC fixture".into(),
+            },
+        )
+        .expect("create document");
+        let selection_file = root.join("session/selection-state.json");
+        let mut session = HarnessSession::new(IrScene::new("SuperPersona status tools"));
+        session
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        session
+            .super_persona
+            .set_selection_state_file(&selection_file)
+            .expect("selection state file");
+        let path = project_dir.display().to_string();
+        let document_text = document_path.display().to_string();
+
+        let listed = rpc_call(&mut session, 920, "tools/list", json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for expected in [
+            "super_persona_provider_job_status",
+            "super_persona_export_gate_status",
+            "super_persona_select_character",
+            "super_persona_get_selection",
+            "super_persona_clear_selection",
+        ] {
+            assert!(names.contains(&expected), "tools/list missing '{expected}'");
+        }
+        let gate_tool = listed["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .find(|tool| tool["name"] == "super_persona_export_gate_status")
+            .expect("export gate tool");
+        assert_eq!(
+            gate_tool["inputSchema"]["properties"]["known_license_ids"]["type"],
+            "array"
+        );
+        assert_eq!(gate_tool["inputSchema"]["additionalProperties"], false);
+
+        let attached = rpc_call(
+            &mut session,
+            921,
+            "super_persona_attach_character_document",
+            json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_text
+            }),
+        );
+        assert_eq!(attached["result"]["receipt"]["new_revision"], 1);
+
+        let selected = rpc_call(
+            &mut session,
+            922,
+            "tools/call",
+            json!({
+                "name": "super_persona_select_character",
+                "arguments": {"path": path, "expected_revision": 1}
+            }),
+        );
+        let selected = &selected["result"]["structuredContent"];
+        assert_eq!(selected["success"], true);
+        assert_eq!(selected["persisted"], true);
+        assert_eq!(selected["selection"]["project_revision"], 1);
+        assert_eq!(selected["selection"]["character_document_revision"], 0);
+        assert_eq!(
+            selected["selection"]["character_source_sha256"],
+            document.source().sha256.as_str()
+        );
+
+        let selection = rpc_call(&mut session, 923, "super_persona_get_selection", json!({}));
+        assert_eq!(selection["result"]["selection"], selected["selection"]);
+
+        let gate = rpc_call(
+            &mut session,
+            924,
+            "super_persona_export_gate_status",
+            json!({
+                "path": path,
+                "expected_revision": 1,
+                "known_license_ids": []
+            }),
+        );
+        assert_eq!(gate["result"]["allowed"], false);
+        assert_eq!(gate["result"]["blockers"][0]["code"], "no_rights_ledger");
+        assert!(gate["result"].get("receipt").is_none());
+
+        let jobs = rpc_call(
+            &mut session,
+            925,
+            "super_persona_provider_job_status",
+            json!({"path": path, "expected_revision": 1}),
+        );
+        assert_eq!(jobs["result"]["ledger_present"], false);
+        assert_eq!(jobs["result"]["job_count"], 0);
+
+        let retitled = rpc_call(
+            &mut session,
+            926,
+            "super_persona_set_title",
+            json!({"path": path, "expected_revision": 1, "title": "Status RPC revised"}),
+        );
+        assert_eq!(retitled["result"]["receipt"]["new_revision"], 2);
+        let stale_selection = rpc_call(
+            &mut session,
+            927,
+            "super_persona_select_character",
+            json!({"path": path, "expected_revision": 1}),
+        );
+        assert!(
+            stale_selection["error"]["message"]
+                .as_str()
+                .expect("stale selection error")
+                .contains("stale revision: expected 1, actual 2"),
+            "unexpected stale selection response: {stale_selection}"
+        );
+
+        let reselected = rpc_call(
+            &mut session,
+            928,
+            "super_persona_select_character",
+            json!({"path": path, "expected_revision": 2}),
+        );
+        assert_eq!(reselected["result"]["selection"]["project_revision"], 2);
+        assert_eq!(
+            reselected["result"]["selection"]["title"],
+            "Status RPC revised"
+        );
+
+        let mut reloaded = HarnessSession::new(IrScene::new("Reloaded status tools"));
+        reloaded
+            .super_persona
+            .add_allowed_root(&root)
+            .expect("allowed root");
+        reloaded
+            .super_persona
+            .set_selection_state_file(&selection_file)
+            .expect("selection state file");
+        let persisted = rpc_call(&mut reloaded, 929, "super_persona_get_selection", json!({}));
+        assert_eq!(
+            persisted["result"]["selection"],
+            reselected["result"]["selection"]
+        );
+
+        let cleared = rpc_call(
+            &mut session,
+            930,
+            "super_persona_clear_selection",
+            json!({}),
+        );
+        assert_eq!(cleared["result"]["cleared"], true);
+        let cleared_reload = rpc_call(&mut reloaded, 931, "super_persona_get_selection", json!({}));
+        assert_eq!(cleared_reload["result"]["selected"], false);
 
         let _ = std::fs::remove_dir_all(&root);
     }

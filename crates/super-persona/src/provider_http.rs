@@ -27,10 +27,15 @@ use crate::{
     wizard::{PersonaWizard, Stage, WizardError},
 };
 
+mod capability;
 pub mod nano_banana;
 mod references;
 mod tripo;
 
+pub use capability::{
+    PROVIDER_CAPABILITY_LEDGER_SCHEMA, ProviderCapability, ProviderCapabilityLedger,
+    ProviderCapabilityState,
+};
 use references::ReferenceImage;
 pub use references::{ReferenceReceipt, ReferenceView};
 
@@ -41,6 +46,12 @@ const GLB_LIMIT: u64 = 256_000_000;
 pub enum ProviderHttpError {
     #[error(transparent)]
     Ledger(#[from] ProviderJobError),
+    #[error(
+        "provider capability is not granted for this job; approve or explicitly grant it first"
+    )]
+    CapabilityNotGranted,
+    #[error("provider capability was revoked; future provider work is blocked")]
+    CapabilityRevoked,
     #[error(transparent)]
     Wizard(#[from] WizardError),
     #[error("provider file I/O: {0}")]
@@ -309,8 +320,53 @@ impl ProviderJobs {
         let mut store = self.files.lock()?;
         self.check_job(&store, job)?;
         store.ledger.approve(job, review_digest)?;
+        let request = store.ledger.get(job)?.request().clone();
+        store
+            .capabilities
+            .grant_on_approval(job, &request, review_digest);
         store.save()?;
         store.receipt(job, None)
+    }
+
+    /// Returns the persisted capability for this job (including a revocation),
+    /// or `None` if this job has never been approved/granted.
+    pub fn capability(&self, job: &str) -> Result<Option<ProviderCapability>, ProviderHttpError> {
+        let store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        Ok(store.capabilities.get(job).cloned())
+    }
+
+    /// Explicitly grants transport for this job and exact review digest. This
+    /// does not approve a Draft job; `approve` is still required for network.
+    /// It can re-grant after `revoke_capability`.
+    pub fn grant_capability(
+        &self,
+        job: &str,
+        review_digest: &str,
+    ) -> Result<ProviderCapability, ProviderHttpError> {
+        let mut store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        let record = store.ledger.get(job)?;
+        if record.review_digest() != review_digest {
+            return Err(ProviderJobError::ApprovalMismatch.into());
+        }
+        let capability = store
+            .capabilities
+            .grant(job, record.request(), review_digest);
+        store.save()?;
+        Ok(capability)
+    }
+
+    /// Revokes the job's provider capability. Future submit/poll/recover/
+    /// download transport checks return `CapabilityRevoked` before networking.
+    pub fn revoke_capability(&self, job: &str) -> Result<ProviderCapability, ProviderHttpError> {
+        let mut store = self.files.lock()?;
+        self.check_job(&store, job)?;
+        let Some(capability) = store.capabilities.revoke(job) else {
+            return Err(ProviderHttpError::CapabilityNotGranted);
+        };
+        store.save()?;
+        Ok(capability)
     }
 
     pub fn status(&self, job: &str) -> Result<ProviderHttpReceipt, ProviderHttpError> {
@@ -339,6 +395,9 @@ impl ProviderJobs {
         self.check_job(&store, job)?;
         self.check_client(client)?;
         store.ledger.begin_submission(job, &payload.payload)?;
+        // Check capability before saving the Submitting intent or any network
+        // call. A failed check leaves the persisted ledger at Approved.
+        store.require_capability(job)?;
         store.save()?;
 
         let wire = match client.generation_body(&payload) {
@@ -402,6 +461,7 @@ impl ProviderJobs {
             return Err(ProviderJobError::ApprovalMismatch.into());
         }
         self.check_client(client)?;
+        store.require_capability(job)?;
         let references = approved_payload.operation() == Operation::GenerateFromReferences;
         let (task, retry) = client.read(task_id, references)?;
         let approved: serde_json::Map<String, Value> =
@@ -447,6 +507,7 @@ impl ProviderJobs {
             return store.receipt(job, None);
         };
         self.check_client(client)?;
+        store.require_capability(job)?;
         let (latest, retry) = client.read(
             task,
             saved.request().operation == Operation::GenerateFromReferences,
@@ -485,6 +546,7 @@ impl ProviderJobs {
             return Err(ProviderJobError::InvalidTransition.into());
         };
         self.check_client(client)?;
+        store.require_capability(job)?;
         let (latest, _) = client.read(
             task,
             saved.request().operation == Operation::GenerateFromReferences,
@@ -576,6 +638,7 @@ struct WizardJobFiles {
     wizard_path: PathBuf,
     wizard_folder: PathBuf,
     ledger: PathBuf,
+    capabilities: PathBuf,
     project: String,
 }
 
@@ -587,10 +650,17 @@ impl WizardJobFiles {
             wizard_folder.join(wizard_path.file_name().ok_or(WizardError::SnapshotPath)?);
         let ledger =
             wizard_folder.join(wizard_path.with_extension("jobs.json").file_name().unwrap());
+        let capabilities = wizard_folder.join(
+            wizard_path
+                .with_extension("capabilities.json")
+                .file_name()
+                .unwrap(),
+        );
         Ok(Self {
             wizard_path,
             wizard_folder,
             ledger,
+            capabilities,
             project,
         })
     }
@@ -613,9 +683,26 @@ impl WizardJobFiles {
             Err(error) if error.kind() == io::ErrorKind::NotFound => ProviderJobLedger::default(),
             Err(error) => return Err(error.into()),
         };
+        let capabilities = match fs::symlink_metadata(&self.capabilities) {
+            Ok(metadata) if metadata.is_file() => {
+                let bytes = read_limited(File::open(&self.capabilities)?, JSON_LIMIT)?;
+                let capabilities: ProviderCapabilityLedger = serde_json::from_slice(&bytes)?;
+                if !capabilities.valid_for(&self.project) {
+                    return Err(ProviderJobError::Invalid.into());
+                }
+                capabilities
+            }
+            Ok(_) => return Err(ProviderHttpError::Output),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                ProviderCapabilityLedger::new(&self.project)
+            }
+            Err(error) => return Err(error.into()),
+        };
         Ok(LockedLedger {
             path: &self.ledger,
+            capabilities_path: &self.capabilities,
             ledger,
+            capabilities,
             _lock: lock,
         })
     }
@@ -623,22 +710,37 @@ impl WizardJobFiles {
 
 struct LockedLedger<'a> {
     path: &'a Path,
+    capabilities_path: &'a Path,
     ledger: ProviderJobLedger,
+    capabilities: ProviderCapabilityLedger,
     _lock: File,
 }
 
 impl LockedLedger<'_> {
     fn save(&self) -> Result<(), ProviderHttpError> {
-        let bytes = serde_json::to_vec_pretty(&self.ledger)?;
-        if bytes.len() as u64 > JSON_LIMIT {
-            return Err(ProviderHttpError::Size);
+        save_json_atomic(self.path, &self.ledger)?;
+        save_json_atomic(self.capabilities_path, &self.capabilities)
+    }
+
+    /// Checks the persisted job-scoped capability immediately before a
+    /// network or job-progress step. Revocation persists across reopen and is
+    /// rejected even if the provider job is already approved.
+    fn require_capability(&self, job: &str) -> Result<(), ProviderHttpError> {
+        let record = self.ledger.get(job)?;
+        let Some(capability) = self.capabilities.get(job) else {
+            return Err(ProviderHttpError::CapabilityNotGranted);
+        };
+        if capability.state == ProviderCapabilityState::Revoked {
+            return Err(ProviderHttpError::CapabilityRevoked);
         }
-        let folder = parent(self.path);
-        let mut staged = tempfile::NamedTempFile::new_in(folder)?;
-        staged.write_all(&bytes)?;
-        staged.as_file().sync_all()?;
-        staged.persist(self.path).map_err(|error| error.error)?;
-        sync_folder(folder)
+        if capability.project != record.request().project
+            || capability.provider != record.request().provider
+            || capability.operation != record.request().operation
+            || capability.review_digest != record.review_digest()
+        {
+            return Err(ProviderHttpError::CapabilityNotGranted);
+        }
+        Ok(())
     }
 
     fn receipt(
@@ -658,6 +760,19 @@ impl LockedLedger<'_> {
             references: Vec::new(),
         })
     }
+}
+
+fn save_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ProviderHttpError> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    if bytes.len() as u64 > JSON_LIMIT {
+        return Err(ProviderHttpError::Size);
+    }
+    let folder = parent(path);
+    let mut staged = tempfile::NamedTempFile::new_in(folder)?;
+    staged.write_all(&bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|error| error.error)?;
+    sync_folder(folder)
 }
 
 pub struct ProviderClient {

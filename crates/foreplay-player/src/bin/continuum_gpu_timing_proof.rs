@@ -707,6 +707,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Err(err) => {
                         attempts += 1;
                         failed_profile_attempts += 1;
+                        eprintln!("[retry] round={round} kind=off frame={i} attempt={attempts} err={err}");
                         if attempts >= MAX_PROFILE_ATTEMPTS { return Err(err.into()); }
                     }
                 }
@@ -753,6 +754,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     Err(err) => {
                         attempts += 1;
                         failed_profile_attempts += 1;
+                        eprintln!("[retry] round={round} kind=on frame={i} attempt={attempts} err={err}");
                         if attempts >= MAX_PROFILE_ATTEMPTS { return Err(err.into()); }
                     }
                 }
@@ -901,6 +903,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         let off_sum_stats = off_summary["encoder_sum_ms"].clone();
         let delta_p50 = stat_num(&on_sum_stats, "p50") - stat_num(&off_sum_stats, "p50");
 
+        let per_command_series = |samples: &[ProfSample]| -> Value {
+            let mut m = Map::new();
+            for name in ALL_COMMANDS {
+                let vals = command_values(samples, name);
+                if !vals.is_empty() {
+                    m.insert(
+                        name.to_string(),
+                        json!(vals.iter().map(|v| r6(*v)).collect::<Vec<_>>()),
+                    );
+                }
+            }
+            Value::Object(m)
+        };
         let alive_measured: Vec<u32> = on_sample_alive.clone();
         let alive_positive_count = alive_positive.len();
         on_surface_overlay_series.push(json!(on_surface
@@ -929,6 +944,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             "final_on_hdr_sha256": on_last_hdr,
             "final_on_equals_off_unprofiled": on_last_hdr == off_unprofiled_hdr,
             "alive_reaches_zero": alive_last == 0,
+            "measured_off_ms_by_command": per_command_series(&off_samples),
+            "measured_on_ms_by_command": per_command_series(&on_samples),
+            "measured_off_raw_ticks": off_samples.iter().map(|s| s.raw_ticks.clone()).collect::<Vec<_>>(),
+            "measured_on_raw_ticks": on_samples.iter().map(|s| s.raw_ticks.clone()).collect::<Vec<_>>(),
+            "measured_off_query_range_start": off_samples.iter().map(|s| s.query_range_start).collect::<Vec<_>>(),
+            "measured_on_query_range_start": on_samples.iter().map(|s| s.query_range_start).collect::<Vec<_>>(),
         }));
     }
 

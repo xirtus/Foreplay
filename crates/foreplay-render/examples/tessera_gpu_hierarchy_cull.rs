@@ -36,9 +36,9 @@ use std::time::Instant;
 use bevy_math::{Mat4, Vec3};
 use foreplay_render::nanite_cluster_gpu::{
     ClusterBuildConfig, ClusterDagBuildDiagnostics, ClusterDagBuilder, ClusterDagGpuTopology,
-    ClusterDagStats, ClusteredMesh, GpuClusterCullStats, GpuDrawIndexedIndirectArgs,
-    GpuHierarchyCullReadback, GpuVisibleClusterDraw, NaniteClusterCullerGpu,
-    NaniteClusterHierarchyCullerGpu, NaniteCullParams, DEFAULT_CULL_FLAGS,
+    ClusterDagStats, ClusteredMesh, DEFAULT_CULL_FLAGS, GpuClusterCullStats,
+    GpuDrawIndexedIndirectArgs, GpuHierarchyCullReadback, GpuVisibleClusterDraw,
+    NaniteClusterCullerGpu, NaniteClusterHierarchyCullerGpu, NaniteCullParams,
     hierarchical_cull_clusters_top_down,
 };
 use foreplay_render::{PerspectiveCamera3D, WgpuRenderDevice};
@@ -201,18 +201,6 @@ fn u32_array(v: &[u32]) -> String {
     s
 }
 
-fn u64_array(v: &[u64]) -> String {
-    let mut s = String::from("[");
-    for (i, x) in v.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        let _ = write!(s, "{x}");
-    }
-    s.push(']');
-    s
-}
-
 fn fnv1a64_words(words: &[u32]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for word in words {
@@ -234,7 +222,9 @@ fn selection_hash(keys: &[(u32, u32)]) -> u64 {
     fnv1a64_words(&words)
 }
 
-fn sorted_cpu_keys(cpu: &foreplay_render::nanite_cluster_gpu::HierarchicalClusterCut) -> Vec<(u32, u32)> {
+fn sorted_cpu_keys(
+    cpu: &foreplay_render::nanite_cluster_gpu::HierarchicalClusterCut,
+) -> Vec<(u32, u32)> {
     let mut keys: Vec<(u32, u32)> = cpu
         .selected
         .iter()
@@ -261,7 +251,10 @@ fn ancestor_overlap_violations(mesh: &ClusteredMesh, keys: &[(u32, u32)]) -> usi
 }
 
 /// Per-level statistics parity between the GPU readback and the CPU oracle.
-fn level_stats_match(gpu: &GpuHierarchyCullReadback, cpu: &foreplay_render::nanite_cluster_gpu::HierarchicalClusterCut) -> bool {
+fn level_stats_match(
+    gpu: &GpuHierarchyCullReadback,
+    cpu: &foreplay_render::nanite_cluster_gpu::HierarchicalClusterCut,
+) -> bool {
     if gpu.level_stats.len() != cpu.level_stats.len() {
         return false;
     }
@@ -279,7 +272,15 @@ fn level_stats_match(gpu: &GpuHierarchyCullReadback, cpu: &foreplay_render::nani
 fn sorted_draw_args(draws: &[GpuDrawIndexedIndirectArgs]) -> Vec<(u32, u32, u32, i32, u32)> {
     let mut v: Vec<_> = draws
         .iter()
-        .map(|d| (d.index_count, d.instance_count, d.first_index, d.base_vertex, d.first_instance))
+        .map(|d| {
+            (
+                d.index_count,
+                d.instance_count,
+                d.first_index,
+                d.base_vertex,
+                d.first_instance,
+            )
+        })
         .collect();
     v.sort_unstable();
     v
@@ -499,7 +500,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         let gpu = hier.readback(device, queue)?;
         let hierarchy_ms = t_h.elapsed().as_secs_f64() * 1000.0;
         if let Some(err) = pollster::block_on(scope.pop()) {
-            return Err(format!("wgpu validation error during hierarchy cull view {si}: {err}").into());
+            return Err(
+                format!("wgpu validation error during hierarchy cull view {si}: {err}").into(),
+            );
         }
         if gpu.overflow != 0 {
             return Err(format!("hierarchy cull overflow on view {si}: {}", gpu.overflow).into());
@@ -516,7 +519,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             && gpu.selected_triangles() == cpu.selected_triangles
             && gpu.nodes_visited() == cpu.nodes_visited;
         let stats_match = level_stats_match(&gpu, &cpu);
-        let records_match = sorted_visible(gpu.selected.clone()) == sorted_visible(cpu.selected.clone());
+        let records_match =
+            sorted_visible(gpu.selected.clone()) == sorted_visible(cpu.selected.clone());
         let draw_args_match = sorted_draw_args(&gpu.draws) == sorted_draw_args(&cpu.draw_args);
 
         // 3c. Flat GPU cull (existing cs_cull_clusters) as a second oracle.
@@ -534,13 +538,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         flat_clusters.sort_unstable();
         let mut hier_clusters: Vec<u32> = gpu_keys.iter().map(|&(_, c)| c).collect();
         hier_clusters.sort_unstable();
-        let flat_match = flat_clusters == hier_clusters && flat_stats.visible_draws == gpu.selected_count;
-        let flat_hash = selection_hash(
-            &hier_clusters
-                .iter()
-                .map(|&c| (0u32, c))
-                .collect::<Vec<_>>(),
-        );
+        let flat_match =
+            flat_clusters == hier_clusters && flat_stats.visible_draws == gpu.selected_count;
+        let hash_flat =
+            selection_hash(&hier_clusters.iter().map(|&c| (0u32, c)).collect::<Vec<_>>());
 
         // 3d. Deterministic repeat of the GPU hierarchy cull.
         let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -564,7 +565,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         let frustum_by_lod: Vec<u32> = gpu.level_stats.iter().map(|s| s.frustum_culled).collect();
         let backface_by_lod: Vec<u32> = gpu.level_stats.iter().map(|s| s.backface_culled).collect();
         let descended_by_lod: Vec<u32> = gpu.level_stats.iter().map(|s| s.descended).collect();
-        let children_by_lod: Vec<u32> = gpu.level_stats.iter().map(|s| s.children_enqueued).collect();
+        let children_by_lod: Vec<u32> = gpu
+            .level_stats
+            .iter()
+            .map(|s| s.children_enqueued)
+            .collect();
 
         println!(
             "sweep[{si}]: dist={dist:.1} fov={cam_fov:.0} off={off:.1} errpx={err_px:.1} selected={} tris={} visited={}/{} lod={:?} gpu==cpu={} gpu==flat={} repeat={} hash={hash_gpu:016x}",
@@ -659,7 +664,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "{{");
     let _ = writeln!(r, "  \"schema\": \"tessera-gpu-hierarchy-v1\",");
     let _ = writeln!(r, "  \"date\": \"2026-12-22\",");
-    let _ = writeln!(r, "  \"board_item\": \"Wave H G3l - GPU hierarchy traversal (first GPU compute kernel)\",");
+    let _ = writeln!(
+        r,
+        "  \"board_item\": \"Wave H G3l - GPU hierarchy traversal (first GPU compute kernel)\","
+    );
     let _ = writeln!(
         r,
         "  \"command\": \"CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpu-hierarchy-target cargo run --release -p foreplay-render --example tessera_gpu_hierarchy_cull -- --out <dir> --stacks {} --slices {} --width {} --height {}\",",
@@ -676,60 +684,178 @@ fn run() -> Result<(), Box<dyn Error>> {
         "    \"is_hardware_accelerated_report\": {},",
         device_wrapper.is_hardware_accelerated()
     );
-    let _ = writeln!(r, "    \"adapter_summary\": \"{}\"", json_escape(&device_wrapper.adapter_summary()));
+    let _ = writeln!(
+        r,
+        "    \"adapter_summary\": \"{}\"",
+        json_escape(&device_wrapper.adapter_summary())
+    );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"mesh\": {{");
-    let _ = writeln!(r, "    \"kind\": \"deterministic procedural displaced UV-sphere (closed; not an authored asset)\",");
-    let _ = writeln!(r, "    \"stacks\": {}, \"slices\": {},", args.stacks, args.slices);
-    let _ = writeln!(r, "    \"triangles\": {triangle_count}, \"vertices\": {vertex_count},");
+    let _ = writeln!(
+        r,
+        "    \"kind\": \"deterministic procedural displaced UV-sphere (closed; not an authored asset)\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"stacks\": {}, \"slices\": {},",
+        args.stacks, args.slices
+    );
+    let _ = writeln!(
+        r,
+        "    \"triangles\": {triangle_count}, \"vertices\": {vertex_count},"
+    );
     let _ = writeln!(r, "    \"builder_ms\": {builder_ms:.3},");
     let _ = writeln!(r, "    \"lod_count\": {},", mesh.lod_count);
-    let _ = writeln!(r, "    \"lod_cluster_counts\": {},", u32_array(&mesh.lod_cluster_counts));
-    let _ = writeln!(r, "    \"lod_triangle_counts\": {},", u32_array(&mesh.lod_triangle_counts));
+    let _ = writeln!(
+        r,
+        "    \"lod_cluster_counts\": {},",
+        u32_array(&mesh.lod_cluster_counts)
+    );
+    let _ = writeln!(
+        r,
+        "    \"lod_triangle_counts\": {},",
+        u32_array(&mesh.lod_triangle_counts)
+    );
     let _ = writeln!(r, "    \"total_clusters\": {},", mesh.total_clusters());
-    let _ = writeln!(r, "    \"build_diagnostics\": {{\"groups_attempted\": {}, \"groups_simplified\": {}, \"pair_fallback_groups\": {}, \"pair_fallbacks_simplified\": {}, \"pass_through_parents\": {}, \"parent_links\": {}}}", dag_diag.groups_attempted, dag_diag.groups_simplified, dag_diag.pair_fallback_groups, dag_diag.pair_fallbacks_simplified, dag_diag.pass_through_parents, dag_diag.parent_links);
+    let _ = writeln!(
+        r,
+        "    \"build_diagnostics\": {{\"groups_attempted\": {}, \"groups_simplified\": {}, \"pair_fallback_groups\": {}, \"pair_fallbacks_simplified\": {}, \"pass_through_parents\": {}, \"parent_links\": {}}}",
+        dag_diag.groups_attempted,
+        dag_diag.groups_simplified,
+        dag_diag.pair_fallback_groups,
+        dag_diag.pair_fallbacks_simplified,
+        dag_diag.pass_through_parents,
+        dag_diag.parent_links
+    );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"dag\": {{");
     let _ = writeln!(r, "    \"valid\": true,");
-    let _ = writeln!(r, "    \"cluster_count\": {}, \"edge_count\": {}, \"root_count\": {}, \"leaf_count\": {},", dag_stats.cluster_count, dag_stats.edge_count, dag_stats.root_count, dag_stats.leaf_count);
-    let _ = writeln!(r, "    \"nodes_by_lod\": {},", u32_array(&dag_stats.nodes_by_lod));
-    let _ = writeln!(r, "    \"roots_by_lod\": {},", u32_array(&dag_stats.roots_by_lod));
-    let _ = writeln!(r, "    \"leaves_by_lod\": {},", u32_array(&dag_stats.leaves_by_lod));
-    let _ = writeln!(r, "    \"max_children_per_parent\": {},", dag_stats.max_children_per_parent);
-    let _ = writeln!(r, "    \"gpu_topology\": {{\"nodes\": {}, \"child_indices\": {}, \"roots\": {}, \"max_lod_level\": {}, \"topology_hash_fnv1a64\": \"0x{topology_hash:016x}\"}}", topology.nodes.len(), topology.child_indices.len(), topology.roots.len(), topology.max_lod_level);
+    let _ = writeln!(
+        r,
+        "    \"cluster_count\": {}, \"edge_count\": {}, \"root_count\": {}, \"leaf_count\": {},",
+        dag_stats.cluster_count, dag_stats.edge_count, dag_stats.root_count, dag_stats.leaf_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"nodes_by_lod\": {},",
+        u32_array(&dag_stats.nodes_by_lod)
+    );
+    let _ = writeln!(
+        r,
+        "    \"roots_by_lod\": {},",
+        u32_array(&dag_stats.roots_by_lod)
+    );
+    let _ = writeln!(
+        r,
+        "    \"leaves_by_lod\": {},",
+        u32_array(&dag_stats.leaves_by_lod)
+    );
+    let _ = writeln!(
+        r,
+        "    \"max_children_per_parent\": {},",
+        dag_stats.max_children_per_parent
+    );
+    let _ = writeln!(
+        r,
+        "    \"gpu_topology\": {{\"nodes\": {}, \"child_indices\": {}, \"roots\": {}, \"max_lod_level\": {}, \"topology_hash_fnv1a64\": \"0x{topology_hash:016x}\"}}",
+        topology.nodes.len(),
+        topology.child_indices.len(),
+        topology.roots.len(),
+        topology.max_lod_level
+    );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"gpu_traversal\": {{");
     let _ = writeln!(r, "    \"kernel\": \"cs_hierarchy_cull_clusters\",");
-    let _ = writeln!(r, "    \"wgsl_source\": \"NANITE_CLUSTER_HIERARCHY_CULL_WGSL in nanite_cluster_gpu.rs\",");
+    let _ = writeln!(
+        r,
+        "    \"wgsl_source\": \"NANITE_CLUSTER_HIERARCHY_CULL_WGSL in nanite_cluster_gpu.rs\","
+    );
     let _ = writeln!(r, "    \"workgroup_size\": 64,");
-    let _ = writeln!(r, "    \"passes\": \"one compute dispatch per cluster LOD level, highest LOD first; level-synchronous frontier in one shared GPU work-item store\",");
+    let _ = writeln!(
+        r,
+        "    \"passes\": \"one compute dispatch per cluster LOD level, highest LOD first; level-synchronous frontier in one shared GPU work-item store\","
+    );
     let _ = writeln!(r, "    \"dispatches_per_cull\": {dispatch_count},");
-    let _ = writeln!(r, "    \"total_workgroups_per_cull\": {total_workgroups_per_cull},");
+    let _ = writeln!(
+        r,
+        "    \"total_workgroups_per_cull\": {total_workgroups_per_cull},"
+    );
     let _ = writeln!(r, "    \"dispatch_schedule\": [");
     for (i, d) in dispatch_schedule.iter().enumerate() {
-        let comma = if i + 1 == dispatch_schedule.len() { "" } else { "," };
-        let _ = writeln!(r, "      {{\"lod_level\": {}, \"workgroups\": {}, \"frontier_capacity\": {}}}{comma}", d.lod_level, d.workgroups, d.frontier_capacity);
+        let comma = if i + 1 == dispatch_schedule.len() {
+            ""
+        } else {
+            ","
+        };
+        let _ = writeln!(
+            r,
+            "      {{\"lod_level\": {}, \"workgroups\": {}, \"frontier_capacity\": {}}}{comma}",
+            d.lod_level, d.workgroups, d.frontier_capacity
+        );
     }
     let _ = writeln!(r, "    ],");
-    let _ = writeln!(r, "    \"frontier_capacities\": {},", u32_array(hier.frontier_capacities()));
-    let _ = writeln!(r, "    \"frontier_offsets\": {},", u32_array(hier.frontier_offsets()));
-    let _ = writeln!(r, "    \"seeded_top_frontier_items\": {},", hier.root_count());
-    let _ = writeln!(r, "    \"max_selected_draws\": {},", hier.max_selected_draws());
+    let _ = writeln!(
+        r,
+        "    \"frontier_capacities\": {},",
+        u32_array(hier.frontier_capacities())
+    );
+    let _ = writeln!(
+        r,
+        "    \"frontier_offsets\": {},",
+        u32_array(hier.frontier_offsets())
+    );
+    let _ = writeln!(
+        r,
+        "    \"seeded_top_frontier_items\": {},",
+        hier.seeded_frontier_items()
+    );
+    let _ = writeln!(
+        r,
+        "    \"max_selected_draws\": {},",
+        hier.max_selected_draws()
+    );
     let _ = writeln!(r, "    \"buffer_count\": {},", hier.buffer_count());
     let _ = writeln!(r, "    \"buffer_usage_bytes\": {{");
     let _ = writeln!(r, "      \"clusters\": {},", buffer_usage.clusters_bytes);
     let _ = writeln!(r, "      \"instances\": {},", buffer_usage.instances_bytes);
     let _ = writeln!(r, "      \"dag_nodes\": {},", buffer_usage.dag_nodes_bytes);
-    let _ = writeln!(r, "      \"child_indices\": {},", buffer_usage.child_indices_bytes);
-    let _ = writeln!(r, "      \"frontier_items\": {},", buffer_usage.frontier_bytes);
-    let _ = writeln!(r, "      \"visible_draws\": {},", buffer_usage.visible_draws_bytes);
-    let _ = writeln!(r, "      \"indirect_draws\": {},", buffer_usage.indirect_draws_bytes);
+    let _ = writeln!(
+        r,
+        "      \"child_indices\": {},",
+        buffer_usage.child_indices_bytes
+    );
+    let _ = writeln!(
+        r,
+        "      \"frontier_items\": {},",
+        buffer_usage.frontier_bytes
+    );
+    let _ = writeln!(
+        r,
+        "      \"visible_draws\": {},",
+        buffer_usage.visible_draws_bytes
+    );
+    let _ = writeln!(
+        r,
+        "      \"indirect_draws\": {},",
+        buffer_usage.indirect_draws_bytes
+    );
     let _ = writeln!(r, "      \"state\": {},", buffer_usage.state_bytes);
-    let _ = writeln!(r, "      \"frame_uniform\": {},", buffer_usage.frame_uniform_bytes);
-    let _ = writeln!(r, "      \"pass_uniforms\": {},", buffer_usage.pass_uniforms_bytes);
+    let _ = writeln!(
+        r,
+        "      \"frame_uniform\": {},",
+        buffer_usage.frame_uniform_bytes
+    );
+    let _ = writeln!(
+        r,
+        "      \"pass_uniforms\": {},",
+        buffer_usage.pass_uniforms_bytes
+    );
     let _ = writeln!(r, "      \"total\": {}", buffer_usage.total_bytes());
     let _ = writeln!(r, "    }},");
-    let _ = writeln!(r, "    \"host_uploads\": [\"GpuClusterBounds (sphere/cone/errors)\", \"GpuClusterInstance (transforms/mesh_info)\", \"GpuClusterDagNode (parent/first_child/child_count/flags)\", \"child index adjacency list\", \"(instance, root) top-frontier seed only\", \"pass uniforms\", \"state template: zero counters + seeded frontier length\"],");
+    let _ = writeln!(
+        r,
+        "    \"host_uploads\": [\"GpuClusterBounds (sphere/cone/errors)\", \"GpuClusterInstance (transforms/mesh_info)\", \"GpuClusterDagNode (parent/first_child/child_count/flags)\", \"child index adjacency list\", \"(instance, root) top-frontier seed only\", \"pass uniforms\", \"state template: zero counters + seeded frontier length\"],"
+    );
     let _ = writeln!(r, "    \"selection_computed_on_cpu\": false,");
     let _ = writeln!(r, "    \"selected_ids_uploaded\": false,");
     let _ = writeln!(r, "    \"supports_hiz_occlusion\": false,");
@@ -739,63 +865,231 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "    \"views\": {},", views.len());
     let _ = writeln!(r, "    \"views_matching_cpu_oracle\": {views_cpu},");
     let _ = writeln!(r, "    \"views_matching_flat_gpu_cull\": {views_flat},");
-    let _ = writeln!(r, "    \"views_matching_cpu_oracle_record_fields\": {views_records},");
-    let _ = writeln!(r, "    \"views_matching_cpu_oracle_draw_args\": {views_draw_args},");
-    let _ = writeln!(r, "    \"views_matching_cpu_oracle_level_stats\": {views_stats},");
+    let _ = writeln!(
+        r,
+        "    \"views_matching_cpu_oracle_record_fields\": {views_records},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"views_matching_cpu_oracle_draw_args\": {views_draw_args},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"views_matching_cpu_oracle_level_stats\": {views_stats},"
+    );
     let _ = writeln!(r, "    \"views_deterministic_repeat\": {views_repeat},");
-    let _ = writeln!(r, "    \"views_zero_ancestor_overlap\": {views_overlap_zero},");
+    let _ = writeln!(
+        r,
+        "    \"views_zero_ancestor_overlap\": {views_overlap_zero},"
+    );
     let _ = writeln!(r, "    \"min_hierarchy_nodes_visited\": {min_visited},");
     let _ = writeln!(r, "    \"max_hierarchy_nodes_visited\": {max_visited},");
-    let _ = writeln!(r, "    \"min_visited_fraction_of_flat\": {min_visited_fraction:.6},");
-    let _ = writeln!(r, "    \"max_visited_fraction_of_flat\": {max_visited_fraction:.6},");
+    let _ = writeln!(
+        r,
+        "    \"min_visited_fraction_of_flat\": {min_visited_fraction:.6},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"max_visited_fraction_of_flat\": {max_visited_fraction:.6},"
+    );
     let _ = writeln!(r, "    \"hierarchy_runs_per_view\": 2,");
-    let _ = writeln!(r, "    \"total_hierarchy_compute_dispatches\": {total_hierarchy_dispatches},");
-    let _ = writeln!(r, "    \"total_hierarchy_workgroups_dispatched\": {total_hierarchy_workgroups},");
-    let _ = writeln!(r, "    \"total_flat_gpu_cull_dispatches\": {total_flat_dispatches},");
-    let _ = writeln!(r, "    \"sweep_selection_hash_fnv1a64\": \"0x{sweep_hash_first:016x}\",");
-    let _ = writeln!(r, "    \"sweep_selection_hash_second_run\": \"0x{sweep_hash_second:016x}\",");
-    let _ = writeln!(r, "    \"sweep_wall_ms_including_readbacks\": {sweep_wall_ms:.3}");
+    let _ = writeln!(
+        r,
+        "    \"total_hierarchy_compute_dispatches\": {total_hierarchy_dispatches},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"total_hierarchy_workgroups_dispatched\": {total_hierarchy_workgroups},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"total_flat_gpu_cull_dispatches\": {total_flat_dispatches},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"sweep_selection_hash_fnv1a64\": \"0x{sweep_hash_first:016x}\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"sweep_selection_hash_second_run\": \"0x{sweep_hash_second:016x}\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"sweep_wall_ms_including_readbacks\": {sweep_wall_ms:.3}"
+    );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"views\": [");
     for (i, v) in views.iter().enumerate() {
         let comma = if i + 1 == views.len() { "" } else { "," };
         let _ = writeln!(r, "    {{");
-        let _ = writeln!(r, "      \"view\": {i}, \"distance_m\": {:.3}, \"fov_y_deg\": {:.1}, \"target_x\": {:.3}, \"pixel_error_threshold\": {:.2}, \"near\": {:.4}, \"far\": {:.3},", v.distance, v.fov, v.target_x, v.err_px, v.near, v.far);
-        let _ = writeln!(r, "      \"flags\": {:#x}, \"selected_clusters\": {}, \"selected_triangles\": {}, \"selected_index_count\": {},", DEFAULT_CULL_FLAGS, v.selected, v.selected_triangles, v.selected_index_count);
-        let _ = writeln!(r, "      \"selected_by_lod\": {},", u32_array(&v.selected_by_lod));
-        let _ = writeln!(r, "      \"visited_by_lod\": {},", u32_array(&v.visited_by_lod));
-        let _ = writeln!(r, "      \"frontier_len_by_lod\": {},", u32_array(&v.frontier_len));
-        let _ = writeln!(r, "      \"frustum_culled_by_lod\": {},", u32_array(&v.frustum_by_lod));
-        let _ = writeln!(r, "      \"backface_culled_by_lod\": {},", u32_array(&v.backface_by_lod));
-        let _ = writeln!(r, "      \"descended_by_lod\": {},", u32_array(&v.descended_by_lod));
-        let _ = writeln!(r, "      \"children_enqueued_by_lod\": {},", u32_array(&v.children_by_lod));
-        let _ = writeln!(r, "      \"hierarchy_nodes_visited\": {}, \"flat_total_tested\": {}, \"visited_fraction\": {:.6},", v.visited, v.flat_total_tested, v.visited as f64 / v.flat_total_tested.max(1) as f64);
-        let _ = writeln!(r, "      \"dispatch_workgroups\": {},", u32_array(&v.dispatch_workgroups));
-        let _ = writeln!(r, "      \"matches_cpu_oracle\": {}, \"matches_flat_gpu_cull\": {}, \"deterministic_repeat\": {}, \"records_match\": {}, \"draw_args_match\": {}, \"level_stats_match\": {},", v.cpu_match, v.flat_match, v.repeat_match, v.records_match, v.draw_args_match, v.stats_match);
-        let _ = writeln!(r, "      \"ancestor_overlap_violations\": {},", v.overlap_violations);
-        let _ = writeln!(r, "      \"hash_gpu_fnv1a64\": \"0x{:016x}\", \"hash_gpu_second_fnv1a64\": \"0x{:016x}\", \"hash_cpu_fnv1a64\": \"0x{:016x}\", \"hash_flat_gpu_fnv1a64\": \"0x{:016x}\",", v.hash_gpu, v.hash_gpu_second, v.hash_cpu, v.hash_flat);
-        let _ = writeln!(r, "      \"hierarchy_encode_submit_readback_wall_ms\": {:.3}, \"cpu_oracle_ms\": {:.3}", v.hierarchy_ms, v.cpu_ms);
+        let _ = writeln!(
+            r,
+            "      \"view\": {i}, \"distance_m\": {:.3}, \"fov_y_deg\": {:.1}, \"target_x\": {:.3}, \"pixel_error_threshold\": {:.2}, \"near\": {:.4}, \"far\": {:.3},",
+            v.distance, v.fov, v.target_x, v.err_px, v.near, v.far
+        );
+        let _ = writeln!(
+            r,
+            "      \"flags\": {}, \"selected_clusters\": {}, \"selected_triangles\": {}, \"selected_index_count\": {},",
+            DEFAULT_CULL_FLAGS, v.selected, v.selected_triangles, v.selected_index_count
+        );
+        let _ = writeln!(
+            r,
+            "      \"selected_by_lod\": {},",
+            u32_array(&v.selected_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"visited_by_lod\": {},",
+            u32_array(&v.visited_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"frontier_len_by_lod\": {},",
+            u32_array(&v.frontier_len)
+        );
+        let _ = writeln!(
+            r,
+            "      \"frustum_culled_by_lod\": {},",
+            u32_array(&v.frustum_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"backface_culled_by_lod\": {},",
+            u32_array(&v.backface_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"descended_by_lod\": {},",
+            u32_array(&v.descended_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"children_enqueued_by_lod\": {},",
+            u32_array(&v.children_by_lod)
+        );
+        let _ = writeln!(
+            r,
+            "      \"hierarchy_nodes_visited\": {}, \"flat_total_tested\": {}, \"visited_fraction\": {:.6},",
+            v.visited,
+            v.flat_total_tested,
+            v.visited as f64 / v.flat_total_tested.max(1) as f64
+        );
+        let _ = writeln!(
+            r,
+            "      \"dispatch_workgroups\": {},",
+            u32_array(&v.dispatch_workgroups)
+        );
+        let _ = writeln!(
+            r,
+            "      \"matches_cpu_oracle\": {}, \"matches_flat_gpu_cull\": {}, \"deterministic_repeat\": {}, \"records_match\": {}, \"draw_args_match\": {}, \"level_stats_match\": {},",
+            v.cpu_match,
+            v.flat_match,
+            v.repeat_match,
+            v.records_match,
+            v.draw_args_match,
+            v.stats_match
+        );
+        let _ = writeln!(
+            r,
+            "      \"ancestor_overlap_violations\": {},",
+            v.overlap_violations
+        );
+        let _ = writeln!(
+            r,
+            "      \"hash_gpu_fnv1a64\": \"0x{:016x}\", \"hash_gpu_second_fnv1a64\": \"0x{:016x}\", \"hash_cpu_fnv1a64\": \"0x{:016x}\", \"hash_flat_gpu_fnv1a64\": \"0x{:016x}\",",
+            v.hash_gpu, v.hash_gpu_second, v.hash_cpu, v.hash_flat
+        );
+        let _ = writeln!(
+            r,
+            "      \"hierarchy_encode_submit_readback_wall_ms\": {:.3}, \"cpu_oracle_ms\": {:.3}",
+            v.hierarchy_ms, v.cpu_ms
+        );
         let _ = writeln!(r, "    }}{comma}");
     }
     let _ = writeln!(r, "  ],");
     let _ = writeln!(r, "  \"primary_view_index\": {primary_idx},");
     let _ = writeln!(r, "  \"primary_view\": {{");
-    let _ = writeln!(r, "    \"distance_m\": {:.3}, \"fov_y_deg\": {:.1}, \"target_x\": {:.3}, \"pixel_error_threshold\": {:.2}, \"near\": {:.4}, \"far\": {:.3},", primary.distance, primary.fov, primary.target_x, primary.err_px, primary.near, primary.far);
-    let _ = writeln!(r, "    \"selected_clusters\": {}, \"selected_triangles\": {}, \"selected_by_lod\": {},", primary.selected, primary.selected_triangles, u32_array(&primary.selected_by_lod));
-    let _ = writeln!(r, "    \"hierarchy_nodes_visited\": {}, \"flat_total_tested\": {}, \"visited_fraction\": {:.6},", primary.visited, primary.flat_total_tested, primary.visited as f64 / primary.flat_total_tested.max(1) as f64);
-    let _ = writeln!(r, "    \"visited_by_lod\": {}, \"frontier_len_by_lod\": {}, \"frustum_culled_by_lod\": {}, \"backface_culled_by_lod\": {}, \"descended_by_lod\": {}, \"children_enqueued_by_lod\": {},", u32_array(&primary.visited_by_lod), u32_array(&primary.frontier_len), u32_array(&primary.frustum_by_lod), u32_array(&primary.backface_by_lod), u32_array(&primary.descended_by_lod), u32_array(&primary.children_by_lod));
-    let _ = writeln!(r, "    \"dispatch_count\": {dispatch_count}, \"dispatch_workgroups\": {}, \"total_workgroups\": {total_workgroups_per_cull},", u32_array(&primary.dispatch_workgroups));
-    let _ = writeln!(r, "    \"hash_gpu_fnv1a64\": \"0x{:016x}\", \"hash_gpu_second_fnv1a64\": \"0x{:016x}\", \"hash_cpu_fnv1a64\": \"0x{:016x}\", \"hash_flat_gpu_fnv1a64\": \"0x{:016x}\"", primary.hash_gpu, primary.hash_gpu_second, primary.hash_cpu, primary.hash_flat);
+    let _ = writeln!(
+        r,
+        "    \"distance_m\": {:.3}, \"fov_y_deg\": {:.1}, \"target_x\": {:.3}, \"pixel_error_threshold\": {:.2}, \"near\": {:.4}, \"far\": {:.3},",
+        primary.distance, primary.fov, primary.target_x, primary.err_px, primary.near, primary.far
+    );
+    let _ = writeln!(
+        r,
+        "    \"selected_clusters\": {}, \"selected_triangles\": {}, \"selected_by_lod\": {},",
+        primary.selected,
+        primary.selected_triangles,
+        u32_array(&primary.selected_by_lod)
+    );
+    let _ = writeln!(
+        r,
+        "    \"hierarchy_nodes_visited\": {}, \"flat_total_tested\": {}, \"visited_fraction\": {:.6},",
+        primary.visited,
+        primary.flat_total_tested,
+        primary.visited as f64 / primary.flat_total_tested.max(1) as f64
+    );
+    let _ = writeln!(
+        r,
+        "    \"visited_by_lod\": {}, \"frontier_len_by_lod\": {}, \"frustum_culled_by_lod\": {}, \"backface_culled_by_lod\": {}, \"descended_by_lod\": {}, \"children_enqueued_by_lod\": {},",
+        u32_array(&primary.visited_by_lod),
+        u32_array(&primary.frontier_len),
+        u32_array(&primary.frustum_by_lod),
+        u32_array(&primary.backface_by_lod),
+        u32_array(&primary.descended_by_lod),
+        u32_array(&primary.children_by_lod)
+    );
+    let _ = writeln!(
+        r,
+        "    \"dispatch_count\": {dispatch_count}, \"dispatch_workgroups\": {}, \"total_workgroups\": {total_workgroups_per_cull},",
+        u32_array(&primary.dispatch_workgroups)
+    );
+    let _ = writeln!(
+        r,
+        "    \"hash_gpu_fnv1a64\": \"0x{:016x}\", \"hash_gpu_second_fnv1a64\": \"0x{:016x}\", \"hash_cpu_fnv1a64\": \"0x{:016x}\", \"hash_flat_gpu_fnv1a64\": \"0x{:016x}\"",
+        primary.hash_gpu, primary.hash_gpu_second, primary.hash_cpu, primary.hash_flat
+    );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"verification\": {{");
-    let _ = writeln!(r, "    \"all_views_gpu_equals_cpu_oracle\": {},", views_cpu == views.len());
-    let _ = writeln!(r, "    \"all_views_gpu_equals_flat_gpu_cull\": {},", views_flat == views.len());
-    let _ = writeln!(r, "    \"all_views_record_fields_equal\": {},", views_records == views.len());
-    let _ = writeln!(r, "    \"all_views_draw_args_equal\": {},", views_draw_args == views.len());
-    let _ = writeln!(r, "    \"all_views_level_stats_equal\": {},", views_stats == views.len());
-    let _ = writeln!(r, "    \"all_views_deterministic_repeat\": {},", views_repeat == views.len());
-    let _ = writeln!(r, "    \"all_views_no_ancestor_overlap\": {},", views_overlap_zero == views.len());
-    let _ = writeln!(r, "    \"sweep_hash_identical_across_two_runs\": {},", sweep_hash_first == sweep_hash_second);
+    let _ = writeln!(
+        r,
+        "    \"all_views_gpu_equals_cpu_oracle\": {},",
+        views_cpu == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_gpu_equals_flat_gpu_cull\": {},",
+        views_flat == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_record_fields_equal\": {},",
+        views_records == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_draw_args_equal\": {},",
+        views_draw_args == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_level_stats_equal\": {},",
+        views_stats == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_deterministic_repeat\": {},",
+        views_repeat == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"all_views_no_ancestor_overlap\": {},",
+        views_overlap_zero == views.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"sweep_hash_identical_across_two_runs\": {},",
+        sweep_hash_first == sweep_hash_second
+    );
     let _ = writeln!(r, "    \"all_checks_pass\": {}", all_ok);
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"limitations\": [");
@@ -819,11 +1113,24 @@ fn run() -> Result<(), Box<dyn Error>> {
     fs::write(&receipt_path, r)?;
     println!(
         "sweep: {} views, cpu_oracle={} flat_gpu={} record_fields={} draw_args={} stats={} repeat={} overlap_zero={} sweep_hash=0x{:016x}",
-        views.len(), views_cpu, views_flat, views_records, views_draw_args, views_stats, views_repeat, views_overlap_zero, sweep_hash_first
+        views.len(),
+        views_cpu,
+        views_flat,
+        views_records,
+        views_draw_args,
+        views_stats,
+        views_repeat,
+        views_overlap_zero,
+        sweep_hash_first
     );
     println!(
         "primary view {primary_idx}: selected={} tris={} visited={}/{} lod={:?} hash=0x{:016x}",
-        primary.selected, primary.selected_triangles, primary.visited, primary.flat_total_tested, primary.selected_by_lod, primary.hash_gpu
+        primary.selected,
+        primary.selected_triangles,
+        primary.visited,
+        primary.flat_total_tested,
+        primary.selected_by_lod,
+        primary.hash_gpu
     );
     println!("wrote {}", receipt_path.display());
     if !all_ok {

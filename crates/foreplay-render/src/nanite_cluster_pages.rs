@@ -1185,17 +1185,9 @@ impl HostPageResidency {
         }
 
         let reloaded = self.residency[page_id as usize].evict_count > 0;
-        self.residency[page_id as usize].state = PageResidencyState::Requested;
 
-        let (slot, evicted_page) = self
-            .pool
-            .stream_in_page(page_id)
-            .ok_or(ClusterPageError::NoResidentSlot)?;
-        let mut payload_bytes_evicted = 0u64;
-        if let Some(evicted) = evicted_page {
-            payload_bytes_evicted = self.release_evicted_slot(evicted, slot, clusters);
-        }
-
+        // Read + validate before mutating the slot table, so a corrupted/short payload leaves the
+        // residency state and the pool exactly as they were.
         let bytes = self.source.read_page(page_id)?;
         let parsed = ParsedClusterPage::parse(&bytes)?;
         if parsed.header.page_id != page_id {
@@ -1218,8 +1210,18 @@ impl HostPageResidency {
                 actual: parsed.payload_bytes(),
             });
         }
-
         let payload_len = u64::from(parsed.header.payload_bytes);
+
+        self.residency[page_id as usize].state = PageResidencyState::Requested;
+        let Some((slot, evicted_page)) = self.pool.stream_in_page(page_id) else {
+            self.residency[page_id as usize].state = row_state;
+            return Err(ClusterPageError::NoResidentSlot);
+        };
+        let mut payload_bytes_evicted = 0u64;
+        if let Some(evicted) = evicted_page {
+            payload_bytes_evicted = self.release_evicted_slot(evicted, slot, clusters);
+        }
+
         self.slot_payloads[slot as usize] = Some(parsed);
         self.slot_pages[slot as usize] = Some(page_id);
 
@@ -1864,12 +1866,13 @@ mod tests {
         let filtered = upload.filter_work_items(&work_items);
         assert_eq!(
             filtered.iter().map(|w| w.cluster_id).collect::<Vec<_>>(),
-            vec![0, 1, 2, 3]
+            vec![2, 3, 0, 1]
         );
-        assert_eq!(upload.pool_cluster_to_canonical, vec![2, 3, 4, 5]);
+        // Slot 0 now holds page 2 (clusters 4,5); slot 1 holds page 1 (clusters 2,3).
+        assert_eq!(upload.pool_cluster_to_canonical, vec![4, 5, 2, 3]);
         assert_eq!(
             upload.canonical_to_pool_cluster,
-            vec![NON_RESIDENT_SLOT, NON_RESIDENT_SLOT, 0, 1, 2, 3]
+            vec![NON_RESIDENT_SLOT, NON_RESIDENT_SLOT, 2, 3, 0, 1]
         );
     }
 

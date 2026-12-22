@@ -1062,6 +1062,8 @@ impl PlayerRuntime {
         }
 
         self.portable_personas.set_tissue_view(cam, h, false);
+        self.portable_personas
+            .update_lod_tiers(&self.scene_tree.active_scene, cam.position);
 
         let mut draw_items = self.roads.draws.clone();
         draw_items.extend(self.rocks.draws_for_view(&cam, height));

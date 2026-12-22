@@ -2127,6 +2127,37 @@ mod tests {
     }
 
     #[test]
+    fn resident_pool_explicit_evict_frees_slot_and_never_evicts_pinned_roots() {
+        let tight = VramPoolBudget::new(4 * 128 * 1024, 128 * 1024, 20 * 1024 * 1024 * 1024);
+        let mut pool = ResidentClusterPool::new(tight);
+        pool.begin_frame();
+        let (root_slot, _) = pool.pin_root_page(0).expect("pin root");
+        assert!(pool.stream_in_page(10).is_some());
+        assert!(pool.stream_in_page(20).is_some());
+        assert!(pool.stream_in_page(30).is_some());
+        assert_eq!(pool.used_vram_bytes(), tight.max_vram_bytes);
+
+        // Explicit eviction of an unpinned page frees its slot and drops the page mapping.
+        assert!(pool.evict_page(10));
+        assert_eq!(pool.resident_slot(10), None);
+        assert_eq!(pool.used_vram_bytes(), 3 * 128 * 1024);
+        assert_eq!(pool.total_evictions(), 1);
+        assert!(!pool.evict_page(10), "already evicted");
+
+        // Pinned roots are never evictable.
+        assert!(!pool.evict_page(0));
+        assert_eq!(pool.resident_slot(0), Some(root_slot));
+
+        // The freed slot is reused by the next stream-in without evicting another page.
+        let (slot, evicted) = pool.stream_in_page(40).expect("stream 40");
+        assert_eq!(evicted, None);
+        assert_eq!(slot, 1);
+        assert_eq!(pool.resident_slot(40), Some(1));
+        assert_eq!(pool.used_vram_bytes(), tight.max_vram_bytes);
+        assert_eq!(pool.total_evictions(), 1);
+    }
+
+    #[test]
     fn watertight_dag_cut_and_parent_fallback_on_page_fault() {
         let mut scene = build_virtual_cluster_dag_scene(8);
         let mut cam = PerspectiveCamera3D::new(Vec3::ZERO, 60.0, 16.0 / 9.0);

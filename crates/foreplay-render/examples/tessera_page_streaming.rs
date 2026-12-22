@@ -924,6 +924,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "    \"rgba8_exact_reference\": {}, \"depth_bits_exact_reference\": {}, \"payloads_exact_reference\": {}, \"work_item_indices_exact_reference\": {},", reloaded.frame.rgba8 == reference.frame.rgba8, reloaded.frame.depth_bits == reference.frame.depth_bits, reloaded.frame.payloads == reference.frame.payloads, reloaded.frame.work_item_indices == reference.frame.work_item_indices);
     let _ = writeln!(r, "    \"covered_pixels\": {}, \"digests\": {}, \"digest_equal_to_reference\": {}, \"png\": \"frame_after_reload.png\"", reloaded.frame.covered_pixel_count(), digests_json(&reloaded_digests), reloaded_digests == reference_digests);
     let _ = writeln!(r, "  }},");
+    let _ = writeln!(r, "  \"manager_totals_after_reload\": {{\"payload_bytes_read\": {}, \"payload_bytes_evicted\": {}, \"pages_loaded\": {}, \"pages_reloaded\": {}, \"pages_evicted\": {}, \"hash_checks_passed\": {}, \"resident_page_count\": {}, \"used_vram_bytes\": {}, \"budget_vram_bytes\": {}}},",
+        stream.total_payload_bytes_read(), stream.total_payload_bytes_evicted(), stream.total_pages_loaded(), stream.total_pages_reloaded(), stream.total_pages_evicted(), stream.total_hash_checks_passed(), stream.resident_page_count(), stream.pool().used_vram_bytes(), stream.pool().budget().max_vram_bytes);
 
     let mut tight_states = String::from("[");
     for i in 0..page_count {
@@ -946,6 +948,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "    \"pages_loaded\": {}, \"pages_evicted\": {}, \"expected_evictions\": {}, \"payload_bytes_read\": {}, \"hash_checks_passed\": {}, \"used_vram_bytes\": {}, \"budget_vram_bytes\": {},", tight_loaded, tight_evicted, expected_evictions, tight_bytes_read, tight_hash_checks, tight.pool().used_vram_bytes(), tight.pool().budget().max_vram_bytes);
     let _ = writeln!(r, "    \"final_resident_pages\": {}, \"final_resident_payload_bytes\": {},", u32_array(&tight_upload.resident_pages), tight_upload.resident_payload_bytes);
     let _ = writeln!(r, "    \"residency_after\": {},", tight_states);
+    let _ = writeln!(r, "    \"manager_totals\": {{\"payload_bytes_read\": {}, \"payload_bytes_evicted\": {}, \"pages_loaded\": {}, \"pages_reloaded\": {}, \"pages_evicted\": {}, \"hash_checks_passed\": {}}},", tight.total_payload_bytes_read(), tight.total_payload_bytes_evicted(), tight.total_pages_loaded(), tight.total_pages_reloaded(), tight.total_pages_evicted(), tight.total_hash_checks_passed());
     let _ = writeln!(r, "    \"frame\": {{\"covered_pixels\": {}, \"covered_delta_vs_reference\": {}, \"digests\": {}, \"work_item_count\": {}, \"png\": \"frame_tight_budget.png\"}}", tight_covered, reference_covered as i64 - tight_covered as i64, digests_json(&tight_digests), tight_frame.work_item_count);
     let _ = writeln!(r, "  }},");
 

@@ -17,12 +17,15 @@
 //! canonicalized before use; symlink or `..` escapes outside an allowed root
 //! are rejected.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use foreplay_persona::body_controls::{BodyControlRegistry, BodyControlState};
 use foreplay_persona::mhpkg_look::MhpkgLookSpec;
+use foreplay_persona::provider_jobs::ProviderJobState;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use super_persona::program_cli::{
     ProgramSummary, parse_body_controls_json, parse_character_animation_clip_json,
@@ -31,8 +34,9 @@ use super_persona::program_cli::{
     parse_provider_job_ledger_json, parse_rights_ledger_json,
 };
 use super_persona::{
-    CharacterDocument, CommitReceipt, SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange,
-    SuperPersonaCommand, SuperPersonaError, SuperPersonaProgram,
+    CharacterDocument, CommitReceipt, RedistributionClass, RightsPolicy,
+    SUPER_PERSONA_PROJECT_FILE, SuperPersonaChange, SuperPersonaCommand, SuperPersonaError,
+    SuperPersonaProgram,
 };
 
 /// Default actor recorded in revision receipts when a request omits `actor`.
@@ -46,7 +50,56 @@ fn default_allowed_root() -> PathBuf {
     std::env::temp_dir().join("foreplay_harness_super_persona")
 }
 
-const METHODS: [&str; 30] = [
+/// Environment variable overriding the JSON selection-state file used by
+/// default `HarnessSession`s.
+pub const SELECTION_STATE_ENV: &str = "FOREPLAY_HARNESS_SUPER_PERSONA_SELECTION_FILE";
+/// Default file for the persistent selected character/revision session state.
+fn default_selection_state_file() -> PathBuf {
+    default_allowed_root().join("selection-state.json")
+}
+
+/// The selected character/revision snapshot persisted by the harness session.
+///
+/// It pins the canonical project path, project revision/id/title and the
+/// attached CharacterDocument's revision and source receipt. The selection is
+/// a read-only locator/snapshot: selecting does not open or mutate the
+/// SuperPersonaProgram, and no program state is cached beyond this metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuperPersonaSelection {
+    pub project_path: String,
+    pub project_id: String,
+    pub project_revision: u64,
+    pub title: String,
+    pub character_document_revision: u64,
+    pub character_source_relative_path: String,
+    pub character_source_sha256: String,
+    pub character_source_bytes: u64,
+}
+
+impl SuperPersonaSelection {
+    fn from_program(path: &Path, program: &SuperPersonaProgram) -> Result<Self, String> {
+        let document = program.character_document().ok_or_else(|| {
+            "cannot select a character: no character document is attached".to_string()
+        })?;
+        let path_text = path
+            .to_str()
+            .ok_or_else(|| "project path is not valid UTF-8".to_string())?;
+        let source = document.source();
+        Ok(Self {
+            project_path: path_text.to_string(),
+            project_id: program.project_id().to_string(),
+            project_revision: program.revision(),
+            title: program.title().to_string(),
+            character_document_revision: document.revision(),
+            character_source_relative_path: source.relative_path.clone(),
+            character_source_sha256: source.sha256.clone(),
+            character_source_bytes: source.bytes,
+        })
+    }
+}
+
+const METHODS: [&str; 35] = [
     "super_persona_show",
     "super_persona_set_title",
     "super_persona_replace_look",
@@ -75,6 +128,11 @@ const METHODS: [&str; 30] = [
     "super_persona_clear_character_animation_clip",
     "super_persona_set_identity_sculpt",
     "super_persona_begin_provider_job_submission",
+    "super_persona_provider_job_status",
+    "super_persona_export_gate_status",
+    "super_persona_select_character",
+    "super_persona_get_selection",
+    "super_persona_clear_selection",
     "super_persona_undo",
     "super_persona_save",
 ];
@@ -87,6 +145,8 @@ const METHODS: [&str; 30] = [
 #[derive(Clone, Debug)]
 pub struct SuperPersonaMcp {
     allowed_roots: Vec<PathBuf>,
+    selection: RefCell<Option<SuperPersonaSelection>>,
+    selection_state_path: Option<PathBuf>,
 }
 
 impl SuperPersonaMcp {
@@ -104,7 +164,104 @@ impl SuperPersonaMcp {
     pub fn with_allowed_roots(roots: Vec<PathBuf>) -> Self {
         Self {
             allowed_roots: roots,
+            selection: RefCell::new(None),
+            selection_state_path: None,
         }
+    }
+
+    /// Configures the JSON file used to persist selection/revision state.
+    ///
+    /// This is harness configuration, not an MCP parameter. With this set,
+    /// select/clear write the selection atomically and a freshly constructed
+    /// state with the same file reloads it lazily.
+    pub fn set_selection_state_file(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
+        let path = path.as_ref();
+        if !path.is_absolute() {
+            return Err(format!(
+                "selection state file '{}' must be an absolute path",
+                path.display()
+            ));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "cannot create selection state directory '{}': {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        self.selection_state_path = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    /// The configured persistent selection state file, if any.
+    #[must_use]
+    pub fn selection_state_file(&self) -> Option<&Path> {
+        self.selection_state_path.as_deref()
+    }
+
+    fn load_selection(&self, method: &str) -> Result<Option<SuperPersonaSelection>, String> {
+        let Some(path) = &self.selection_state_path else {
+            return Ok(self.selection.borrow().clone());
+        };
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
+                    "{method}: cannot read selection state '{}': {error}",
+                    path.display()
+                ));
+            }
+        };
+        let selection: Option<SuperPersonaSelection> =
+            serde_json::from_slice(&bytes).map_err(|error| {
+                format!(
+                    "{method}: invalid selection state '{}': {error}",
+                    path.display()
+                )
+            })?;
+        *self.selection.borrow_mut() = selection.clone();
+        Ok(selection)
+    }
+
+    fn persist_selection(
+        &self,
+        method: &str,
+        selection: Option<SuperPersonaSelection>,
+    ) -> Result<(), String> {
+        if let Some(path) = &self.selection_state_path {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "{method}: cannot create selection state directory '{}': {error}",
+                        parent.display()
+                    )
+                })?;
+            }
+            let bytes = serde_json::to_vec_pretty(&selection)
+                .map_err(|error| format!("{method}: cannot encode selection state: {error}"))?;
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("selection-state.json");
+            let temporary = path.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
+            fs::write(&temporary, bytes).map_err(|error| {
+                format!(
+                    "{method}: cannot write selection state '{}': {error}",
+                    temporary.display()
+                )
+            })?;
+            if let Err(error) = fs::rename(&temporary, path) {
+                let _ = fs::remove_file(&temporary);
+                return Err(format!(
+                    "{method}: cannot replace selection state '{}': {error}",
+                    path.display()
+                ));
+            }
+        }
+        *self.selection.borrow_mut() = selection;
+        Ok(())
     }
 
     /// Canonicalizes and adds one existing directory as an allowed root.
@@ -254,8 +411,14 @@ impl SuperPersonaMcp {
 
 impl Default for SuperPersonaMcp {
     fn default() -> Self {
+        let selection_state_path = std::env::var_os(SELECTION_STATE_ENV)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(default_selection_state_file);
         let mut state = Self {
             allowed_roots: vec![default_allowed_root()],
+            selection: RefCell::new(None),
+            selection_state_path: Some(selection_state_path),
         };
         if let Some(raw) = std::env::var_os(ALLOWED_ROOTS_ENV) {
             for root in std::env::split_paths(&raw) {
@@ -311,6 +474,22 @@ pub fn schemas() -> Vec<Value> {
         }
         properties.insert("actor".to_string(), actor.clone());
         properties.insert("request_id".to_string(), request_id.clone());
+        let mut required = vec!["path", "expected_revision"];
+        required.extend_from_slice(extra_required);
+        json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false
+        })
+    };
+    let read_status = |extra: Value, extra_required: &[&str]| {
+        let mut properties = Map::new();
+        properties.insert("path".to_string(), path.clone());
+        properties.insert("expected_revision".to_string(), expected_revision.clone());
+        if let Value::Object(extra_properties) = extra {
+            properties.extend(extra_properties);
+        }
         let mut required = vec!["path", "expected_revision"];
         required.extend_from_slice(extra_required);
         json!({
@@ -575,6 +754,32 @@ pub fn schemas() -> Vec<Value> {
         }),
         &["ledger", "job_id", "exact_request"],
     );
+    let provider_job_status_schema = read_status(
+        json!({
+            "job_id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional exact provider job id; when omitted all persisted jobs are returned."
+            }
+        }),
+        &[],
+    );
+    let export_gate_status_schema = read_status(
+        json!({
+            "known_license_ids": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "description": "The licence ids the caller recognises for redistributable export. A ledger licence id outside this set blocks export."
+            }
+        }),
+        &["known_license_ids"],
+    );
+    let select_character_schema = read_status(json!({}), &[]);
+    let selection_schema = json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+    });
     let simple_schema = || mutation(json!({}), &[]);
     vec![
         json!({
@@ -724,6 +929,34 @@ pub fn schemas() -> Vec<Value> {
             "inputSchema": begin_provider_job_submission_schema
         }),
         json!({
+            "name": "super_persona_provider_job_status",
+            "description": "Read the persisted provider-job status ledger of a saved Super Persona project without writing it. Returns every job or one requested job_id, with its typed ProviderJobState and review digest. Requires the caller's expected_revision.",
+            "inputSchema": provider_job_status_schema,
+            "annotations": {"readOnlyHint": true}
+        }),
+        json!({
+            "name": "super_persona_export_gate_status",
+            "description": "Evaluate the read-only publish/export-gate status of a saved Super Persona project against a caller-supplied licence policy. Reports allowed, blockers and, when allowed, the export receipt; writes nothing. Requires the caller's expected_revision.",
+            "inputSchema": export_gate_status_schema,
+            "annotations": {"readOnlyHint": true}
+        }),
+        json!({
+            "name": "super_persona_select_character",
+            "description": "Select and persist the project's attached character/revision snapshot in this harness session (optionally JSON-file-backed), after checking expected_revision. Does not mutate the SuperPersonaProgram or its project bytes.",
+            "inputSchema": select_character_schema
+        }),
+        json!({
+            "name": "super_persona_get_selection",
+            "description": "Read the persisted selected character/revision snapshot from this harness session (or its configured selection state file). No mutation.",
+            "inputSchema": selection_schema,
+            "annotations": {"readOnlyHint": true}
+        }),
+        json!({
+            "name": "super_persona_clear_selection",
+            "description": "Clear the selected character/revision snapshot from this harness session and its configured selection state file. Does not mutate the SuperPersonaProgram or its project bytes.",
+            "inputSchema": selection_schema
+        }),
+        json!({
             "name": "super_persona_undo",
             "description": "Create the next revision whose content equals the state before the most recent committed revision, persist it and return the receipt and summary. Undo has no request id and records actor 'undo'.",
             "inputSchema": {
@@ -842,6 +1075,117 @@ fn apply_and_save(
         .save(path)
         .map_err(|error| format!("{method}: {error}"))?;
     Ok(outcome_value(method, path, &receipt, program))
+}
+
+fn check_expected_revision(
+    method: &str,
+    program: &SuperPersonaProgram,
+    expected: u64,
+) -> Result<(), String> {
+    if program.revision() != expected {
+        return Err(format!(
+            "{method}: stale revision: expected {expected}, actual {}",
+            program.revision()
+        ));
+    }
+    Ok(())
+}
+
+fn provider_job_state_name(state: &ProviderJobState) -> &'static str {
+    match state {
+        ProviderJobState::Draft => "draft",
+        ProviderJobState::Approved => "approved",
+        ProviderJobState::Submitting => "submitting",
+        ProviderJobState::InProgress { .. } => "in_progress",
+        ProviderJobState::OutputAvailable { .. } => "output_available",
+        ProviderJobState::Ready { .. } => "ready",
+        ProviderJobState::ResponseReady { .. } => "response_ready",
+        ProviderJobState::Failed { .. } => "failed",
+        ProviderJobState::Cancelled { .. } => "cancelled",
+    }
+}
+
+fn export_gate_status_value(
+    path: &Path,
+    program: &SuperPersonaProgram,
+    known_license_ids: &[String],
+) -> Value {
+    let policy = RightsPolicy::new(known_license_ids.iter().cloned());
+    let gate = program.export_character_document(&policy);
+
+    let mut blockers = Vec::new();
+    let mut document_present = false;
+    let mut ledger_present = false;
+    let mut rights_record_count = 0usize;
+    match program.character_document() {
+        None => blockers.push(json!({
+            "code": "no_character_document",
+            "message": "cannot gate redistributable export: no character document is attached"
+        })),
+        Some(document) => {
+            document_present = true;
+            match document.rights_ledger() {
+                None => blockers.push(json!({
+                    "code": "no_rights_ledger",
+                    "message": "cannot gate redistributable export: no character rights ledger is attached"
+                })),
+                Some(ledger) => {
+                    ledger_present = true;
+                    rights_record_count = ledger.len();
+                    for record in ledger.records() {
+                        match record.license_id.as_deref() {
+                            Some(license_id)
+                                if !license_id.trim().is_empty()
+                                    && policy.knows_license(license_id) => {}
+                            Some(license_id) => blockers.push(json!({
+                                "code": "unknown_license",
+                                "asset_id": record.asset_id,
+                                "license_id": license_id
+                            })),
+                            None => blockers.push(json!({
+                                "code": "unknown_license",
+                                "asset_id": record.asset_id,
+                                "license_id": null
+                            })),
+                        }
+                        if record.redistribution != RedistributionClass::Redistributable {
+                            blockers.push(json!({
+                                "code": "not_redistributable",
+                                "asset_id": record.asset_id,
+                                "redistribution": record.redistribution
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let (allowed, export_receipt, gate_error) = match gate {
+        Ok(receipt) => (true, Some(json!(receipt)), Value::Null),
+        Err(error) => (false, None, json!(error.to_string())),
+    };
+    if !allowed && blockers.is_empty() {
+        blockers.push(json!({
+            "code": "gate_refused",
+            "message": gate_error
+        }));
+    }
+    json!({
+        "success": true,
+        "path": path.display().to_string(),
+        "project_id": program.project_id(),
+        "revision": program.revision(),
+        "document_present": document_present,
+        "ledger_present": ledger_present,
+        "rights_record_count": rights_record_count,
+        "known_license_ids": known_license_ids,
+        "allowed": allowed,
+        "publish_ready": allowed,
+        "export_receipt": export_receipt,
+        "gate_error": gate_error,
+        "blockers": blockers,
+    })
 }
 
 /// Handles one Super Persona method call. `params` must be an object (or
@@ -1710,6 +2054,131 @@ pub fn dispatch(state: &SuperPersonaMcp, method: &str, params: &Value) -> Result
                 &actor,
                 request_id.as_deref(),
             )
+        }
+        "super_persona_provider_job_status" => {
+            allow_keys(method, object, &["path", "expected_revision", "job_id"])?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let job_id = match object.get("job_id") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(job_id)) if !job_id.is_empty() => Some(job_id.clone()),
+                Some(Value::String(_)) => {
+                    return Err(format!("{method}: 'job_id' must not be empty"));
+                }
+                Some(_) => return Err(format!("{method}: 'job_id' must be a string")),
+            };
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            check_expected_revision(method, &program, expected)?;
+            let ledger = program.snapshot().provider_job_ledger.as_ref();
+            let mut jobs = Vec::new();
+            if let Some(ledger) = ledger {
+                for (id, job) in ledger.iter() {
+                    if job_id.as_deref().is_some_and(|wanted| wanted != id) {
+                        continue;
+                    }
+                    jobs.push(json!({
+                        "job_id": id,
+                        "state_name": provider_job_state_name(job.state()),
+                        "state": job.state(),
+                        "review_digest": job.review_digest(),
+                        "request": job.request(),
+                    }));
+                }
+            }
+            if let Some(requested) = &job_id
+                && jobs.is_empty()
+            {
+                return Err(format!("{method}: provider job '{requested}' not found"));
+            }
+            Ok(json!({
+                "success": true,
+                "path": path.display().to_string(),
+                "project_id": program.project_id(),
+                "revision": program.revision(),
+                "ledger_present": ledger.is_some(),
+                "job_count": jobs.len(),
+                "requested_job_id": job_id,
+                "jobs": jobs,
+            }))
+        }
+        "super_persona_export_gate_status" => {
+            allow_keys(
+                method,
+                object,
+                &["path", "expected_revision", "known_license_ids"],
+            )?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let known_license_ids = match object.get("known_license_ids") {
+                None => return Err(format!("{method}: missing 'known_license_ids'")),
+                Some(Value::Array(items)) => {
+                    let mut ids = Vec::with_capacity(items.len());
+                    for item in items {
+                        let Some(id) = item.as_str() else {
+                            return Err(format!(
+                                "{method}: 'known_license_ids' items must be strings"
+                            ));
+                        };
+                        if id.is_empty() {
+                            return Err(format!(
+                                "{method}: 'known_license_ids' items must not be empty"
+                            ));
+                        }
+                        ids.push(id.to_string());
+                    }
+                    ids
+                }
+                Some(_) => {
+                    return Err(format!("{method}: 'known_license_ids' must be an array"));
+                }
+            };
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            check_expected_revision(method, &program, expected)?;
+            Ok(export_gate_status_value(
+                &path,
+                &program,
+                &known_license_ids,
+            ))
+        }
+        "super_persona_select_character" => {
+            allow_keys(method, object, &["path", "expected_revision"])?;
+            let raw_path = required_string(method, object, "path")?;
+            let expected = required_revision(method, object)?;
+            let path = state.resolve_project_file(method, &raw_path)?;
+            let program =
+                SuperPersonaProgram::open(&path).map_err(|error| format!("{method}: {error}"))?;
+            check_expected_revision(method, &program, expected)?;
+            let selection = SuperPersonaSelection::from_program(&path, &program)
+                .map_err(|error| format!("{method}: {error}"))?;
+            state.persist_selection(method, Some(selection.clone()))?;
+            Ok(json!({
+                "success": true,
+                "selection": selection,
+                "persisted": state.selection_state_path.is_some(),
+            }))
+        }
+        "super_persona_get_selection" => {
+            allow_keys(method, object, &[])?;
+            let selection = state.load_selection(method)?;
+            Ok(json!({
+                "success": true,
+                "selected": selection.is_some(),
+                "selection": selection,
+            }))
+        }
+        "super_persona_clear_selection" => {
+            allow_keys(method, object, &[])?;
+            let previous = state.load_selection(method)?;
+            state.persist_selection(method, None)?;
+            Ok(json!({
+                "success": true,
+                "cleared": previous.is_some(),
+                "selection": null,
+            }))
         }
         "super_persona_undo" => {
             allow_keys(method, object, &["path", "expected_revision"])?;
@@ -3349,6 +3818,426 @@ mod tests {
             stored_ledger.get("job-1").expect("stored job").state(),
             ProviderJobState::Submitting
         ));
+    }
+
+    #[test]
+    fn status_tools_are_strict_read_only_and_report_jobs_and_export_gate() {
+        let allowed = temp_dir("status_tools");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Status tools")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let project_file = project_dir.join(super_persona::SUPER_PERSONA_PROJECT_FILE);
+        let state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        let path = project_dir.display().to_string();
+
+        let original = fs::read(&project_file).expect("original project bytes");
+        let initial_jobs = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 0}),
+        )
+        .expect("empty provider job status");
+        assert_eq!(initial_jobs["ledger_present"], false);
+        assert_eq!(initial_jobs["job_count"], 0);
+        assert_eq!(initial_jobs["jobs"], json!([]));
+        let initial_gate = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({"path": path, "expected_revision": 0, "known_license_ids": []}),
+        )
+        .expect("export gate status without a document");
+        assert_eq!(initial_gate["allowed"], false);
+        assert_eq!(initial_gate["publish_ready"], false);
+        assert_eq!(initial_gate["document_present"], false);
+        assert_eq!(initial_gate["blockers"][0]["code"], "no_character_document");
+        assert_eq!(fs::read(&project_file).expect("unchanged bytes"), original);
+
+        let document_path = character_fixture(&allowed);
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_path.display().to_string()
+            }),
+        )
+        .expect("attach character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+        let gate_without_ledger = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({"path": path, "expected_revision": 1, "known_license_ids": []}),
+        )
+        .expect("export gate status without a ledger");
+        assert_eq!(gate_without_ledger["allowed"], false);
+        assert_eq!(gate_without_ledger["document_present"], true);
+        assert_eq!(gate_without_ledger["ledger_present"], false);
+        assert_eq!(
+            gate_without_ledger["blockers"][0]["code"],
+            "no_rights_ledger"
+        );
+
+        let mut ledger = RightsLedger::new();
+        ledger.insert(RightsRecord::new(
+            "asset-a",
+            "LicenseRef-Known-A",
+            RedistributionClass::Redistributable,
+        ));
+        ledger.insert(RightsRecord::new(
+            "asset-b",
+            "LicenseRef-Known-B",
+            RedistributionClass::Redistributable,
+        ));
+        let rights_set = dispatch(
+            &state,
+            "super_persona_set_character_rights_ledger",
+            &json!({
+                "path": path,
+                "expected_revision": 1,
+                "ledger": serde_json::to_value(&ledger).expect("serialize rights ledger")
+            }),
+        )
+        .expect("set rights ledger");
+        assert_eq!(rights_set["receipt"]["new_revision"], 2);
+        let after_rights = fs::read(&project_file).expect("project bytes at revision 2");
+
+        let denied = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "known_license_ids": ["LicenseRef-Known-A"]
+            }),
+        )
+        .expect("gate denied by unknown licence");
+        assert_eq!(denied["allowed"], false);
+        assert_eq!(denied["blockers"].as_array().unwrap().len(), 1);
+        assert_eq!(denied["blockers"][0]["code"], "unknown_license");
+        assert_eq!(denied["blockers"][0]["asset_id"], "asset-b");
+        assert_eq!(denied["blockers"][0]["license_id"], "LicenseRef-Known-B");
+        assert_eq!(denied["export_receipt"], Value::Null);
+        assert!(
+            denied["gate_error"]
+                .as_str()
+                .unwrap()
+                .contains("unknown licence")
+        );
+        assert_eq!(
+            fs::read(&project_file).expect("unchanged after denial"),
+            after_rights
+        );
+
+        let allowed_gate = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "known_license_ids": ["LicenseRef-Known-A", "LicenseRef-Known-B"]
+            }),
+        )
+        .expect("gate allowed");
+        assert_eq!(allowed_gate["allowed"], true);
+        assert_eq!(allowed_gate["publish_ready"], true);
+        assert_eq!(allowed_gate["blockers"], json!([]));
+        assert_eq!(allowed_gate["export_receipt"]["revision"], 2);
+        assert_eq!(
+            allowed_gate["export_receipt"]["asset_ids"],
+            json!(["asset-a", "asset-b"])
+        );
+        assert_eq!(
+            allowed_gate["export_receipt"]["canonical_digest"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+        assert_eq!(
+            fs::read(&project_file).expect("unchanged after allow"),
+            after_rights
+        );
+
+        let invalid_ids = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "known_license_ids": "LicenseRef-Known-A"
+            }),
+        )
+        .expect_err("known_license_ids must be an array");
+        assert!(invalid_ids.contains("'known_license_ids' must be an array"));
+        let unknown_param = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 2, "extra": true}),
+        )
+        .expect_err("unknown status parameter must be rejected");
+        assert!(unknown_param.contains("unknown parameter 'extra'"));
+
+        let exact_request = b"status tool exact request".to_vec();
+        let request = ProviderRequest {
+            provider: Provider::Meshy,
+            operation: Operation::Generate,
+            project: "status-tools-provider".to_string(),
+            payload_digest: super_persona::ControlTake::sha256(&exact_request),
+            estimate: CostEstimate {
+                units: 1,
+                unit_name: "credits".to_string(),
+            },
+        };
+        let mut job_ledger = ProviderJobLedger::default();
+        job_ledger.draft("job-1", request).expect("draft job");
+        let review = job_ledger.get("job-1").expect("job").review_digest();
+        job_ledger.approve("job-1", &review).expect("approve job");
+        let submitted = dispatch(
+            &state,
+            "super_persona_begin_provider_job_submission",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "ledger": serde_json::to_value(&job_ledger).expect("serialize ledger"),
+                "job_id": "job-1",
+                "exact_request": serde_json::to_value(&exact_request).expect("serialize request"),
+                "request_id": "status-job-1"
+            }),
+        )
+        .expect("begin provider job submission");
+        assert_eq!(submitted["receipt"]["new_revision"], 3);
+        let after_submit = fs::read(&project_file).expect("project bytes at revision 3");
+
+        let jobs = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 3}),
+        )
+        .expect("provider job status");
+        assert_eq!(jobs["success"], true);
+        assert_eq!(jobs["ledger_present"], true);
+        assert_eq!(jobs["job_count"], 1);
+        assert_eq!(jobs["jobs"][0]["job_id"], "job-1");
+        assert_eq!(jobs["jobs"][0]["state_name"], "submitting");
+        assert_eq!(jobs["jobs"][0]["state"]["state"], "submitting");
+        assert_eq!(jobs["jobs"][0]["request"]["provider"], "meshy");
+        assert_eq!(
+            jobs["jobs"][0]["request"]["payload_digest"],
+            super_persona::ControlTake::sha256(&exact_request)
+        );
+        assert!(jobs["jobs"][0]["review_digest"].as_str().is_some());
+        assert_eq!(
+            fs::read(&project_file).expect("unchanged by job status"),
+            after_submit
+        );
+
+        let one_job = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 3, "job_id": "job-1"}),
+        )
+        .expect("single provider job status");
+        assert_eq!(one_job["job_count"], 1);
+        assert_eq!(one_job["requested_job_id"], "job-1");
+        let missing_job = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 3, "job_id": "missing"}),
+        )
+        .expect_err("missing job id must be reported");
+        assert!(missing_job.contains("provider job 'missing' not found"));
+        let stale = dispatch(
+            &state,
+            "super_persona_provider_job_status",
+            &json!({"path": path, "expected_revision": 2}),
+        )
+        .expect_err("stale status read must fail");
+        assert!(stale.contains("stale revision: expected 2, actual 3"));
+        let stale_gate = dispatch(
+            &state,
+            "super_persona_export_gate_status",
+            &json!({
+                "path": path,
+                "expected_revision": 2,
+                "known_license_ids": ["LicenseRef-Known-A", "LicenseRef-Known-B"]
+            }),
+        )
+        .expect_err("stale export gate status read must fail");
+        assert!(stale_gate.contains("stale revision: expected 2, actual 3"));
+        assert_eq!(
+            fs::read(&project_file).expect("all status reads unchanged"),
+            after_submit
+        );
+    }
+
+    #[test]
+    fn selection_state_is_strict_revision_checked_and_persistent() {
+        let allowed = temp_dir("selection_state");
+        let project_dir = allowed.join("project");
+        fs::create_dir_all(&project_dir).expect("project dir");
+        SuperPersonaProgram::new_project("Selection state")
+            .expect("new project")
+            .save(&project_dir)
+            .expect("save project");
+        let project_file = project_dir.join(super_persona::SUPER_PERSONA_PROJECT_FILE);
+        let selection_file = allowed.join("session/selection-state.json");
+        let mut state = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        state
+            .set_selection_state_file(&selection_file)
+            .expect("selection state file");
+        let path = project_dir.display().to_string();
+        let document_path = character_fixture(&allowed);
+        let document = CharacterDocument::open(&document_path).expect("open document");
+        let source_sha = document.source().sha256.clone();
+        let document_revision = document.revision();
+
+        let none =
+            dispatch(&state, "super_persona_get_selection", &json!({})).expect("empty selection");
+        assert_eq!(none["selected"], false);
+        assert_eq!(none["selection"], Value::Null);
+        let unexpected = dispatch(
+            &state,
+            "super_persona_get_selection",
+            &json!({"path": path}),
+        )
+        .expect_err("get_selection takes no params");
+        assert!(unexpected.contains("unknown parameter 'path'"));
+
+        let no_document = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 0}),
+        )
+        .expect_err("selection needs an attached document");
+        assert!(no_document.contains("no character document is attached"));
+
+        let before_attach = fs::read(&project_file).expect("project bytes before attach");
+        let attached = dispatch(
+            &state,
+            "super_persona_attach_character_document",
+            &json!({
+                "path": path,
+                "expected_revision": 0,
+                "character_document_path": document_path.display().to_string()
+            }),
+        )
+        .expect("attach character document");
+        assert_eq!(attached["receipt"]["new_revision"], 1);
+        let after_attach = fs::read(&project_file).expect("project bytes after attach");
+        assert_ne!(before_attach, after_attach);
+
+        let stale_select = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 0}),
+        )
+        .expect_err("stale selection must fail");
+        assert!(stale_select.contains("stale revision: expected 0, actual 1"));
+        assert_eq!(
+            dispatch(&state, "super_persona_get_selection", &json!({})).unwrap()["selected"],
+            false
+        );
+
+        let selected = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 1}),
+        )
+        .expect("select character");
+        assert_eq!(selected["persisted"], true);
+        assert_eq!(selected["selection"]["project_revision"], 1);
+        assert_eq!(
+            selected["selection"]["character_document_revision"],
+            document_revision
+        );
+        assert_eq!(selected["selection"]["character_source_sha256"], source_sha);
+        assert_eq!(
+            selected["selection"]["character_source_relative_path"],
+            "Assets/Hero GLB.glb"
+        );
+        assert!(
+            selected["selection"]["project_id"]
+                .as_str()
+                .unwrap()
+                .starts_with("sp_")
+        );
+        assert_eq!(selected["selection"]["title"], "Selection state");
+        assert_eq!(
+            selected["selection"]["project_path"],
+            fs::canonicalize(&project_file)
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        assert_eq!(fs::read(&project_file).unwrap(), after_attach);
+        assert!(selection_file.is_file());
+
+        let read_back =
+            dispatch(&state, "super_persona_get_selection", &json!({})).expect("read selection");
+        assert_eq!(read_back["selected"], true);
+        assert_eq!(read_back["selection"], selected["selection"]);
+
+        let mut reopened = SuperPersonaMcp::with_allowed_roots(vec![allowed.clone()]);
+        reopened
+            .set_selection_state_file(&selection_file)
+            .expect("selection state file");
+        let persisted = dispatch(&reopened, "super_persona_get_selection", &json!({}))
+            .expect("load persisted selection");
+        assert_eq!(persisted["selection"], selected["selection"]);
+
+        let retitled = dispatch(
+            &state,
+            "super_persona_set_title",
+            &json!({"path": path, "expected_revision": 1, "title": "Selection state revised"}),
+        )
+        .expect("retitle project");
+        assert_eq!(retitled["receipt"]["new_revision"], 2);
+        let still_selected = dispatch(&state, "super_persona_get_selection", &json!({}))
+            .expect("old selection snapshot");
+        assert_eq!(still_selected["selection"]["project_revision"], 1);
+        let stale_again = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 1}),
+        )
+        .expect_err("selection after a revision change must stale-conflict");
+        assert!(stale_again.contains("stale revision: expected 1, actual 2"));
+        let selected_again = dispatch(
+            &state,
+            "super_persona_select_character",
+            &json!({"path": path, "expected_revision": 2}),
+        )
+        .expect("reselect at current revision");
+        assert_eq!(selected_again["selection"]["project_revision"], 2);
+        assert_eq!(
+            selected_again["selection"]["title"],
+            "Selection state revised"
+        );
+
+        let cleared =
+            dispatch(&state, "super_persona_clear_selection", &json!({})).expect("clear selection");
+        assert_eq!(cleared["cleared"], true);
+        assert_eq!(cleared["selection"], Value::Null);
+        assert_eq!(
+            dispatch(&state, "super_persona_get_selection", &json!({})).unwrap()["selected"],
+            false
+        );
+        let after_clear = dispatch(&reopened, "super_persona_get_selection", &json!({}))
+            .expect("reload cleared selection");
+        assert_eq!(after_clear["selected"], false);
+        let cleared_again = dispatch(&reopened, "super_persona_clear_selection", &json!({}))
+            .expect("clear missing selection is idempotent");
+        assert_eq!(cleared_again["cleared"], false);
+
+        fs::write(&selection_file, br#"{"project_path":"x"}"#)
+            .expect("write malformed persisted selection");
+        let malformed = dispatch(&reopened, "super_persona_get_selection", &json!({}))
+            .expect_err("malformed persisted selection must be rejected strictly");
+        assert!(malformed.contains("invalid selection state"), "{malformed}");
     }
 
     #[test]

@@ -279,3 +279,58 @@ fn definite_rejection_can_retry_but_ambiguous_delivery_blocks_a_duplicate() {
     ));
     server.join().unwrap();
 }
+
+#[test]
+fn revoked_capability_blocks_nano_banana_network_and_cached_recovery() {
+    let fixture = Fixture::new();
+    fixture.approve("front");
+    let jobs = fixture.jobs();
+    assert_eq!(
+        jobs.capability("front").unwrap().unwrap().state,
+        ProviderCapabilityState::Granted
+    );
+    jobs.revoke_capability("front").unwrap();
+
+    // A revoked capability stops the paid network submission before transport.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let client = NanoBananaClient {
+        api: format!("{root}/v1beta"),
+        agent: ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(1)))
+            .build()
+            .into(),
+        key: "fixture-key".into(),
+    };
+    assert!(matches!(
+        jobs.submit(&client, "front", &fixture.request),
+        Err(ProviderHttpError::CapabilityRevoked)
+    ));
+    assert!(matches!(
+        listener.accept(),
+        Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    assert!(matches!(
+        jobs.status("front").unwrap().state,
+        ProviderJobState::Approved
+    ));
+
+    // Simulate a ledger that reached Submitting before the crash: recovery of
+    // the cached response is also blocked by the persisted revocation.
+    let request = PreparedRequest::read(&fs::read(&fixture.request).unwrap(), &jobs.files).unwrap();
+    let mut store = jobs.files.lock().unwrap();
+    store
+        .ledger
+        .begin_submission("front", &request.review_payload().unwrap())
+        .unwrap();
+    store.save().unwrap();
+    drop(store);
+    assert!(matches!(
+        jobs.recover("front"),
+        Err(ProviderHttpError::CapabilityRevoked)
+    ));
+}

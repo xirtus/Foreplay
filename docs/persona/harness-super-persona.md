@@ -1,12 +1,13 @@
 # Harness / MCP Super Persona program surface
 
-Status: additive round-32 surface. `foreplay-harness` now exposes all
-twenty-five current `SuperPersonaProgram` commands through 30
-`super_persona_*` tools. The `super-persona program-*` CLI has 28 subcommands
-covering all twenty-five commands (plus show/undo and the single-body-control
-convenience); round 32 adds animation-clip set/clear, identity sculpt, and
-provider-job submission to the round-30 garment-exposed surface.
-`foreplay-harness` now depends on
+Status: additive round-51 surface. `foreplay-harness` advertises **35
+`super_persona_*` tools**: the 30 command/show/save/undo tools cover all
+twenty-five current `SuperPersonaProgram` commands, and five additional
+read/session tools cover provider-job status, export-gate (publish-readiness)
+status, and selected-character/revision selection state. The `super-persona
+program-*` CLI remains 28 subcommands covering all twenty-five commands (plus
+show/undo and the single-body-control convenience). `foreplay-harness` now
+depends on
 `super-persona` (MPL-2.0) and exposes the revisioned
 `SuperPersonaProgram` through JSON-RPC and MCP tools. The legacy
 `persona_inspect` / `persona_command` surface
@@ -26,7 +27,7 @@ Every method below is available both as:
 - an MCP tool advertised by `tools/list` under the bare name and callable via
   `tools/call` (`{"name": "super_persona_show", "arguments": {...}}`).
 
-`tools/list` advertises these 30 tools:
+`tools/list` advertises these 35 tools:
 
 | Method | Required params | Optional params |
 | --- | --- | --- |
@@ -58,26 +59,35 @@ Every method below is available both as:
 | `super_persona_clear_character_animation_clip` | `path`, `expected_revision`, `clip_name` | `actor`, `request_id` |
 | `super_persona_set_identity_sculpt` | `path`, `expected_revision`, `sculpt` | `actor`, `request_id` |
 | `super_persona_begin_provider_job_submission` | `path`, `expected_revision`, `ledger`, `job_id`, `exact_request` | `actor`, `request_id` |
+| `super_persona_provider_job_status` | `path`, `expected_revision` | `job_id` |
+| `super_persona_export_gate_status` | `path`, `expected_revision`, `known_license_ids` | — |
+| `super_persona_select_character` | `path`, `expected_revision` | — |
+| `super_persona_get_selection` | — | — |
+| `super_persona_clear_selection` | — | — |
 | `super_persona_undo` | `path`, `expected_revision` | — |
 | `super_persona_save` | `path` | `expected_revision` |
 
-Together these cover all twenty-five current `SuperPersonaCommand` variants
-plus show/save. `SetBodyControls` and `SetCharacterControls` each have a
-single-control convenience method and a complete-map method; `undo` is the
-program's linear undo. The Humanoit 29-control macro state is separate from
-the 128-control `body_controls` registry; neither overwrites the other. Face
-pose (`CharacterFacePose`), the per-document rights ledger, the authored groom
-receipt, validated garment attachments and validated animation clip receipts
-are embedded inside the attached `CharacterDocument`; the identity sculpt and
-provider-job ledger live on the project state.
+The 30 command/show/save/undo tools cover all twenty-five current
+`SuperPersonaCommand` variants plus show/save. The other five are
+non-command read/session tools: provider-job status, export-gate status, and
+select/get/clear selection. `SetBodyControls` and `SetCharacterControls` each
+have a single-control convenience method and a complete-map method; `undo` is
+the program's linear undo. The Humanoit 29-control macro state is separate
+from the 128-control `body_controls` registry; neither overwrites the other.
+Face pose (`CharacterFacePose`), the per-document rights ledger, the authored
+groom receipt, validated garment attachments and validated animation clip
+receipts are embedded inside the attached `CharacterDocument`; the identity
+sculpt and provider-job ledger live on the project state.
 
-Unknown parameters are rejected. Every call is stateless at the harness level:
-it opens the saved project with `SuperPersonaProgram::open`, runs at most one
-typed command through `SuperPersonaProgram::apply` (or `undo`), and saves the
+Unknown parameters are rejected. Every command, show and status call opens the
+saved project with `SuperPersonaProgram::open`; command methods run at most one
+typed command through `SuperPersonaProgram::apply` (or `undo`) and save the
 whole project, including its revision and append-only `edit_log`, through
-`SuperPersonaProgram::save`. No command edits project JSON directly, and no
-open program is cached between requests — the saved project file is the source
-of truth.
+`SuperPersonaProgram::save`. Status calls never write the project. Selection
+tools write only the harness selection metadata (optionally a JSON selection
+state file) and never the SuperPersonaProgram or project bytes. No command
+edits project JSON directly, and no open program is cached between requests —
+the saved project file is the source of truth.
 
 Successful responses are deterministic JSON with `success: true`. Mutating
 methods return the program's original `CommitReceipt` plus a compact
@@ -91,19 +101,19 @@ methods return the program's original `CommitReceipt` plus a compact
 - `path`: absolute path to a saved project directory (which must contain
   `super-persona.project.json`) or a `.json` project file. See path limits
   below.
-- `expected_revision`: required non-negative integer for every mutation and
-  undo. It must equal the project revision read from disk. A mismatch returns
-  a JSON-RPC `-32602` error whose message contains
-  `stale revision: expected <n>, actual <m>`; nothing is mutated or written.
-  The error is prefixed with the method name.
+- `expected_revision`: required non-negative integer for every mutation,
+  undo, select and read-only project-status call. It must equal the project
+  revision read from disk. A mismatch returns a JSON-RPC `-32602` error whose
+  message contains `stale revision: expected <n>, actual <m>`; nothing is
+  mutated or written. The error is prefixed with the method name.
 - `actor`: optional non-empty string recorded in the receipt/ledger. Defaults
   to `foreplay-harness.mcp`.
 - `request_id`: optional non-empty idempotency key for every command method
-  above (all except `super_persona_show`, `super_persona_undo` and
-  `super_persona_save`). Replaying the same command with the same id returns
-  the original receipt without creating another revision; reusing an id for a
-  different command is rejected. `undo` and `save` do not accept `request_id`
-  or `actor`.
+  above (all except show, undo, save and the five status/selection/session
+  tools). Replaying the same command with the same id returns the original
+  receipt without creating another revision; reusing an id for a different
+  command is rejected. undo, save and the status/selection tools do not accept
+  `request_id` or `actor`.
 - Errors (validation, stale revision, unknown body control, path denial,
   idempotency conflict, nothing to undo, missing file) are JSON-RPC
   `-32602 Invalid params` responses with a deterministic
@@ -679,6 +689,74 @@ stored ledger's job to `Submitting` and reports `provider_job_ledger` in
 undo/reopen. There is no separate approve-submission RPC tool; the caller
 supplies the approved ledger.
 
+### `super_persona_provider_job_status`
+
+Params: `{ "path": "<abs path>", "expected_revision": 13 }` and optional
+`job_id` (non-empty string). Read-only: opens the project, enforces the current
+revision, and reports the persisted `provider_job_ledger` without writing.
+
+Response fields: `success`, `path`, `project_id`, `revision`,
+`ledger_present`, `job_count`, `requested_job_id`, and `jobs`. Each job is
+`{job_id, state_name, state, review_digest, request}` where `state` is the
+typed `ProviderJobState` JSON and `state_name` is one of draft, approved,
+submitting, in_progress, output_available, ready, response_ready, failed,
+cancelled. With no ledger attached, `ledger_present` is false and `jobs` is
+empty; an explicit unknown `job_id` is an error. This is observation only: it
+does not call a provider or advance a job.
+
+### `super_persona_export_gate_status`
+
+Params: `{ "path": "<abs path>", "expected_revision": 14, "known_license_ids":
+["LicenseRef-..."] }`. `known_license_ids` is an array of non-empty strings
+(the caller's recognised licence set). Read-only.
+
+The tool evaluates the real
+`SuperPersonaProgram::export_character_document(&RightsPolicy::new(...))`
+gate on the saved document snapshot without exporting bytes or writing.
+Response fields: `success`, `path`, `project_id`, `revision`,
+`document_present`, `ledger_present`, `rights_record_count`,
+`known_license_ids`, `allowed`, `publish_ready` (alias of `allowed`),
+`export_receipt` (null when denied, otherwise `{revision, canonical_digest,
+asset_ids}`), `gate_error`, and `blockers`. Blockers are structured:
+`no_character_document`, `no_rights_ledger`, `unknown_license`,
+`not_redistributable` (with `asset_id` and licence/redistribution detail), or
+a fallback `gate_refused`. This is readiness/publish-gate status only; there
+is no publish-release command or file export tool.
+
+### `super_persona_select_character`
+
+Params: `{ "path": "<abs path>", "expected_revision": 15 }`. Opens the saved
+project, enforces the current revision, requires an attached CharacterDocument
+and snapshots the selected character/revision locator into session state. It
+does not change project bytes or program revision. The selected object records
+`project_path` (canonical project file), `project_id`, `project_revision`,
+`title`, `character_document_revision`,
+`character_source_relative_path`, `character_source_sha256` and
+`character_source_bytes`. A stale revision or missing document rejects before
+changing the prior selection.
+
+Selection is held in `SuperPersonaMcp` via interior mutability and survives
+subsequent tool calls in the same harness session. When a selection state file
+is configured (default `HarnessSession`: `FOREPLAY_HARNESS_SUPER_PERSONA_SELECTION_FILE`
+if set, otherwise `std::env::temp_dir()/foreplay_harness_super_persona/selection-state.json`;
+a `with_allowed_roots` state starts memory-only unless
+`set_selection_state_file` is called), the strict `SuperPersonaSelection` JSON
+object/null is atomically replaced and lazily reloaded by a new state. The
+selection is a snapshot, not an open-program cache: later edits do not
+auto-update its recorded revision; reselect with the current revision.
+
+### `super_persona_get_selection`
+
+Params: `{}` only. Returns `{success, selected, selection}` with the saved
+selection snapshot object or `null`. Reads the configured state file when
+present; no project or program mutation.
+
+### `super_persona_clear_selection`
+
+Params: `{}` only. Clears in-memory and configured file selection state;
+returns `{success, cleared, selection: null}`. `cleared` is false when there
+was no selection; repeated clears are accepted. It never mutates the project.
+
 ### `super_persona_undo`
 
 Params: `{ "path": "<abs path>", "expected_revision": 1 }`.
@@ -755,13 +833,14 @@ inside the allowed root). A source GLB hash mismatch is rejected before the
 program is applied; tampered documents never reach `apply`.
 
 Not provided by this surface: a generic `super_persona_command` escape hatch,
-a redistributable-export gate or publish-release flow (the per-document rights
-ledger data commands are exposed, but no tool evaluates the export
-precondition), provider transport/draft/approval transitions beyond the lone
-`BeginProviderJobSubmission` command, or a persistent open-project session id.
-All twenty-five current program command variants are covered by the methods
-above. `super_persona_show` still reports whatever look or character_document
-is already embedded in the project.
+an actual publish-release flow or file export (readiness is reported by the
+read-only `super_persona_export_gate_status`; the method-only
+`export_character_document` is not transported), provider transport,
+draft/approval transitions or workflow commands beyond the lone
+`BeginProviderJobSubmission` command (status is readable), or a persistent
+open-program session id. All twenty-five current program command variants are
+covered by the methods above. `super_persona_show` still reports whatever look
+or character_document is already embedded in the project.
 
 ## What remains / limitations
 
@@ -777,13 +856,18 @@ is already embedded in the project.
   walking undo stack: a second undo restores the state before the first undo.
   Multi-step history (and any redo affordance) remains a session/Studio
   concern.
-- Rights-ledger export gating/publish-release, provider transport or
-  provider-job workflow transitions beyond the single
-  `BeginProviderJobSubmission` command, preview overlays, and scene/render
-  consumption of project body/macro state are not part of this slice. All
+- The export-gate status tool is read-only: no export bytes, publish-release
+  flow, rights notice/consent pack, or provider transport/draft/approval
+  transition beyond `BeginProviderJobSubmission` is provided. Provider job
+  status reads the persisted ledger but never calls a provider. All
   twenty-five current typed `SuperPersonaCommand` variants are exposed; the
   method-only `export_character_document` is not a command variant, and an
   arbitrary-command passthrough remains unavailable.
+- The legacy sandbox OSC transport in `foreplay-editor`
+  (`persona_live_protocol.rs` / `worldcraft/persona_live.rs`) exists
+  separately (UDP 17470 with target/revision-token commands); this harness
+  `super_persona_*` surface does not implement a new OSC endpoint and does
+  not share its selected-person token state with the selection tools above.
 - The legacy `persona_inspect` / `persona_command` semantics and session state
   are intentionally unchanged; they do not observe or mutate
   `SuperPersonaProgram` projects.
@@ -795,7 +879,7 @@ is already embedded in the project.
 
 - `crates/foreplay-harness/src/super_persona_mcp.rs` unit tests: outside-root
   and relative-path rejection, symlink escape rejection, unknown parameter /
-  missing revision rejection, schema coverage for all 30 methods, character
+  missing revision rejection, schema coverage for all 35 methods, character
   document attachment/control/publish/reset/clear lifecycle, character
   document path confinement and tampered-source rejection, typed
   `ReplaceLook` round-trip when the optional reference fixture is present,
@@ -806,7 +890,10 @@ is already embedded in the project.
   missing-id/clear/undo/reload coverage, animation clip set/replay/invalid-
   receipt/clear/undo/reload coverage, and identity-sculpt topology/unknown-
   field/set/replay/undo plus provider-job typing/approval/exact-request/replay/
-  undo/saved-state coverage.
+  undo/saved-state coverage, plus read-only provider-job/export-gate status
+  (blockers, allowed receipt, stale-revision and invalid-input rejection,
+  unchanged project bytes) and strict revision-checked persistent selection
+  state (snapshot fields, reselect after stray change, file reload and clear).
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_program_roundtrip_conflict_undo_and_reload`: starts a
   `HarnessSession`, checks `tools/list`, applies a body control, replays the
@@ -816,7 +903,7 @@ is already embedded in the project.
   outside-root path.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_character_document_and_body_lifecycle_tools`: checks all
-  30 advertised tools, attaches a real `.persona.json` via
+  35 advertised tools, attaches a real `.persona.json` via
   `CharacterDocument::open`, edits single and complete character control maps,
   publishes body controls, resets and clears body controls, clears the
   character document, reloads the project, and verifies revision 8.
@@ -843,9 +930,15 @@ is already embedded in the project.
   revision 4.
 - `crates/foreplay-harness/src/rpc.rs`
   `rpc_super_persona_animation_sculpt_and_provider_job_tools`: checks all 30
-  tools, sets/validates/clears an animation clip, rejects invalid topology,
-  sets an identity sculpt, submits a provider job via MCP `tools/call`, and
-  verifies saved/undo state at revisions 5 and 6.
+  command tools, sets/validates/clears an animation clip, rejects invalid
+  topology, sets an identity sculpt, submits a provider job via MCP
+  `tools/call`, and verifies saved/undo state at revisions 5 and 6.
+- `crates/foreplay-harness/src/rpc.rs`
+  `rpc_super_persona_status_and_selection_tools`: checks the five new tool
+  schemas, reads job/export-gate status, selects a character at a revision,
+  loads it from a persisted selection file in a fresh harness session, rejects
+  stale reselect after an edit, sees the old selection snapshot unchanged, and
+  clears selection across sessions.
 
 Run with:
 
