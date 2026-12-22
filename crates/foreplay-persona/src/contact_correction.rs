@@ -58,13 +58,33 @@ impl ContactCorrectionReceipt {
     /// Parses and validates a persisted receipt.
     pub fn from_json_str(text: &str) -> Result<Self, String> {
         let receipt: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        if receipt.schema != CONTACT_CORRECTION_SCHEMA {
+        receipt.validate()?;
+        Ok(receipt)
+    }
+
+    /// Validates the schema and that every serialized offset is finite.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema != CONTACT_CORRECTION_SCHEMA {
             return Err(format!(
                 "unexpected contact-correction schema {:?}",
-                receipt.schema
+                self.schema
             ));
         }
-        Ok(receipt)
+        if !self.margin_mm.is_finite() || self.margin_mm < 0.0 {
+            return Err("invalid contact-correction margin".into());
+        }
+        for offset in self
+            .hair_offsets
+            .iter()
+            .flat_map(|offset| offset.offset_m.into_iter())
+            .chain(self.root_offsets.iter().flat_map(|offset| offset.offset_m.into_iter()))
+            .chain(self.cloth_offsets.iter().flat_map(|offset| offset.offset_m.into_iter()))
+        {
+            if !offset.is_finite() {
+                return Err("non-finite contact-correction offset".into());
+            }
+        }
+        Ok(())
     }
 
     /// Applies hair point and root offsets to the probe's sampled strand order.
@@ -85,6 +105,64 @@ impl ContactCorrectionReceipt {
                 .get_mut(offset.strand)
                 .ok_or_else(|| format!("root offset strand {} out of range", offset.strand))?;
             strand.root_pos += Vec3::from_array(offset.offset_m);
+        }
+        Ok(())
+    }
+
+    /// Applies hair/root offsets when the preview sampled a different strand
+    /// budget than the receipt's 1000-strand probe (Hero 68005, Near 34002,
+    /// Crowd 17001, Impostor 0). Offset `strand` indices are in the receipt
+    /// sample basis: source curve index = `strand * curve_count / sample_count`.
+    /// That source curve is found in the current rendered budget by the same
+    /// `index * curve_count / rendered_count` sampling rule as
+    /// `AuthoredGroom::strands_at_pose`. Returns (hair point offsets, root
+    /// offsets) actually applied; curves not present in this budget are skipped.
+    pub fn apply_to_sampled_strands(
+        &self,
+        strands: &mut [HairStrand],
+        curve_count: usize,
+    ) -> Result<(usize, usize), String> {
+        let sample_count = self.root_offsets.len().max(
+            self.hair_offsets.iter().map(|o| o.strand + 1).max().unwrap_or(0),
+        );
+        if strands.is_empty() || curve_count == 0 || sample_count == 0 {
+            return Ok((0, 0));
+        }
+        let rendered_count = strands.len();
+        let mut by_curve = std::collections::HashMap::with_capacity(rendered_count);
+        for rendered_index in 0..rendered_count {
+            let curve_index =
+                (rendered_index as u64 * curve_count as u64 / rendered_count as u64) as usize;
+            by_curve.insert(curve_index, rendered_index);
+        }
+        let mut hair_applied = 0usize;
+        let mut root_applied = 0usize;
+        for offset in &self.hair_offsets {
+            let curve_index = (offset.strand as u64 * curve_count as u64 / sample_count as u64) as usize;
+            let Some(&rendered_index) = by_curve.get(&curve_index) else { continue };
+            let point = strands[rendered_index]
+                .control_points
+                .get_mut(offset.point)
+                .ok_or_else(|| format!("hair offset point {} out of range", offset.point))?;
+            *point += Vec3::from_array(offset.offset_m);
+            hair_applied += 1;
+        }
+        for offset in &self.root_offsets {
+            let curve_index = (offset.strand as u64 * curve_count as u64 / sample_count as u64) as usize;
+            let Some(&rendered_index) = by_curve.get(&curve_index) else { continue };
+            strands[rendered_index].root_pos += Vec3::from_array(offset.offset_m);
+            root_applied += 1;
+        }
+        Ok((hair_applied, root_applied))
+    }
+
+    /// Vec3 variant for the source-intake PreviewMesh positions.
+    pub fn apply_to_cloth_vec3(&self, positions: &mut [Vec3]) -> Result<(), String> {
+        for offset in &self.cloth_offsets {
+            let point = positions
+                .get_mut(offset.vertex)
+                .ok_or_else(|| format!("cloth offset vertex {} out of range", offset.vertex))?;
+            *point += Vec3::from_array(offset.offset_m);
         }
         Ok(())
     }

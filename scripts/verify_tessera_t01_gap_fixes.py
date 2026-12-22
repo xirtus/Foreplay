@@ -18,7 +18,13 @@ This does not run GPU code and does not make a T-01 closure claim. It checks tha
     shipped GLB SHA-256, the persistent node is a path-only .fscn, the view source
     counts equal the GLB counts, coverage > 0 and the forced resync reused the view;
   * the updated clause table is internally consistent and still NOT CLOSED
-    (windowed/presented and second-backend clauses stay NOT_MEASURED);
+    (T01-12 windowed/presented is PASS via the unlocked eframe window receipts;
+    second-backend T01-13 stays NOT_MEASURED);
+  * the unlocked real eframe window receipts are real: gate-sphere same-device
+    zero-copy counters (3 frames, 1 readback, 1 registration), the delivered
+    2880x1732 screenshot hash, and the separate GPU-driven 1M window capture
+    (1,006,560 triangles, 3 frames) is honestly recorded as CPU-presented with
+    zero copy disabled; the older blocked eframe-window receipt is untouched;
   * the source anchors it relies on still exist.
 
 Exit status: 0 = verified, 1 = verification error.
@@ -48,6 +54,16 @@ OLD_G3U_SHA = "cedac828401f09e3aaa122b4209b0b4ed8ff157b437160fbe784e8c355d38bdb"
 GLB = "crates/foreplay-player/src/bin/rainline/data/beech-2.glb"
 VIEW_SRC = "crates/foreplay-editor/src/tessera_gpu_driven_view.rs"
 GLB_SRC = "crates/foreplay-editor/src/tessera_authored_glb.rs"
+WINDOW_DIR = "docs/design/tessera-eframe-window-unlocked-v1"
+WINDOW_RECEIPT = f"{WINDOW_DIR}/receipt.json"
+WINDOW_MANIFEST = f"{WINDOW_DIR}/manifest.json"
+GPU1M_DIR = f"{WINDOW_DIR}/gpu-driven-1m"
+GPU1M_RECEIPT = f"{GPU1M_DIR}/receipt.json"
+GPU1M_MANIFEST = f"{GPU1M_DIR}/manifest.json"
+WINDOW_SCREENSHOT_SHA = "fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd"
+GPU1M_SCREENSHOT_SHA = "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+OLD_EFRAME_WINDOW = "docs/design/tessera-eframe-window-v1/receipt.json"
+OLD_EFRAME_WINDOW_SHA = "a715ba2ba0d0a134a303fcec91331125142315efcec968a493037d5ad6121355"
 
 
 class VerificationError(RuntimeError):
@@ -313,25 +329,172 @@ def verify(root: Path = ROOT) -> dict:
     _check("tessera_authored_glb_node_path(node)" in viewport_src,
            "viewport no longer resolves the authored GLB node property")
 
+    # ---- unlocked real eframe window evidence (T01-12) -----------------------------------
+    window = _json(WINDOW_RECEIPT)
+    window_manifest = _json(WINDOW_MANIFEST)
+    gpu1m = _json(GPU1M_RECEIPT)
+    gpu1m_manifest = _json(GPU1M_MANIFEST)
+    _check(_sha(root / OLD_EFRAME_WINDOW) == OLD_EFRAME_WINDOW_SHA,
+           "the historical blocked eframe-window receipt was edited")
+    for wm, base, label in ((window_manifest, WINDOW_DIR, "eframe window"),
+                            (gpu1m_manifest, GPU1M_DIR, "gpu-driven 1M window")):
+        _check(isinstance(wm.get("artifacts"), dict) and wm["artifacts"],
+               f"{label} manifest has no artifacts")
+        for rel, meta in wm["artifacts"].items():
+            path = root / base / rel
+            _check(path.is_file(), f"missing {label} artifact {rel}")
+            _check(path.stat().st_size == meta["bytes"],
+                   f"{label} artifact byte size changed: {rel}")
+            _check(_sha(path) == meta["sha256"],
+                   f"{label} artifact sha256 changed: {rel}")
+
+    _check(window["schema"] == "foreplay.tessera_eframe_window.v1",
+           "window receipt schema changed")
+    _check(window["status"] == "captured", "window receipt status is not captured")
+    _check(window["gate_flags"]["t01_closed"] is False, "window receipt claims t01_closed")
+    wc = window["capture_host"]
+    _check(wc["actual_eframe_window"] is True and wc["eframe_run_native"] is True,
+           "window receipt is not an actual eframe window run")
+    _check(wc["os_screen_recording_used"] is False,
+           "window receipt claims an OS screen capture")
+    _check(window["handoff"]["setup_kind"] == "Existing", "window handoff is not Existing")
+    for key in ("instance_same", "adapter_same", "device_same", "queue_same",
+                "host_install_ok"):
+        _check(window["handoff"][key] is True, f"window handoff {key} is not true")
+    zc = window["zero_copy"]
+    _check(zc["zero_copy_present_frames"] == 3, "gate-sphere zero-copy frames != 3")
+    _check(zc["same_device_host"] is True and zc["host_install_ok"] is True,
+           "gate-sphere window has no same-device host")
+    _check(zc["registrations"] == 1 and zc["stale_registrations_released"] == 0,
+           "gate-sphere native registration count changed")
+    _check(zc["cpu_presentation_frames"] == 1, "gate-sphere CPU presentation copies != 1")
+    _check(zc["native_present_error"] is None and zc["validation_render_error"] is None,
+           "gate-sphere window recorded a presentation/validation error")
+    _check(zc["tessera_frames_rendered"] > zc["zero_copy_present_frames"],
+           "gate-sphere rendered frames do not cover the zero-copy frames")
+    wf = window["gate_flags"]
+    for key in ("g3o_actual_eframe_window_zero_copy_verified",
+                "g3o_window_screenshot_captured", "g3o_actual_eframe_window_opened",
+                "g3o_same_device_host_installed_in_window"):
+        _check(wf[key] is True, f"window gate flag {key} is not true")
+    _check(wf["g3o_actual_eframe_window_gpu_driven_screenshot_captured"] is False,
+           "gate-sphere receipt claims a GPU-driven capture")
+    ss = wc["screenshot"]
+    _check((ss["width"], ss["height"]) == (2880, 1732),
+           "gate-sphere window screenshot is not 2880x1732")
+    shot = root / WINDOW_DIR / ss["file_name"]
+    _check(_png_size(shot) == (ss["width"], ss["height"]),
+           "gate-sphere window PNG dimensions disagree with the receipt")
+    _check(shot.stat().st_size == ss["png_bytes"],
+           "gate-sphere window PNG byte size disagrees with the receipt")
+    _check(_sha(shot) == WINDOW_SCREENSHOT_SHA,
+           "gate-sphere window screenshot sha256 changed")
+    _check(ss["lit_pixels_rgb_gt_24"] > 0
+           and ss["non_black_pixels"] == ss["width"] * ss["height"],
+           "gate-sphere window screenshot has no lit pixels")
+    _check(wc["surface_status"]["acquire_other_status_calls"] == 0,
+           "gate-sphere window acquired with a non-Occluded error status")
+    _check(wc["surface_status"]["acquire_occluded_calls"] == 2,
+           "gate-sphere window Occluded acquire count changed")
+    _check(wc["screenshot_requested_at_ui_pass"] == 4
+           and wc["screenshot_received_at_ui_pass"] == 6
+           and wc["egui_ui_passes_in_window"] == 6,
+           "gate-sphere screenshot pass numbers changed")
+
+    _check(gpu1m["schema"] == "foreplay.tessera_eframe_window.v1",
+           "GPU-driven window receipt schema changed")
+    _check(gpu1m["status"] == "captured", "GPU-driven window receipt status is not captured")
+    _check(gpu1m["gate_flags"]["t01_closed"] is False,
+           "GPU-driven window receipt claims t01_closed")
+    g1f = gpu1m["gate_flags"]
+    for key in ("g3o_actual_eframe_window_gpu_driven_screenshot_captured",
+                "g3o_actual_eframe_window_gpu_driven_view_rendered",
+                "g3o_gpu_driven_1m_scene_present_in_window",
+                "g3o_gpu_driven_1m_window_captured",
+                "g3o_actual_eframe_window_opened",
+                "g3o_same_device_host_installed_in_window"):
+        _check(g1f[key] is True, f"GPU-driven window gate flag {key} is not true")
+    _check(g1f["g3o_actual_eframe_window_zero_copy_verified"] is False,
+           "GPU-driven window receipt falsely claims zero-copy")
+    gv = gpu1m["gpu_driven_view"]
+    _check(gv["view_mode"] == "ViewMode3D::TesseraVisBufGpuDriven",
+           "GPU-driven window view mode changed")
+    _check(gv["available"] is True and gv["builds"] == 1
+           and gv["frames_rendered"] == 3 and gv["presentation_readbacks"] == 3,
+           "GPU-driven window build/frame/readback counts changed")
+    _check(gv["texture_handle_set"] is True and gv["error"] is None
+           and gv["draw_only_frames"] == 0,
+           "GPU-driven window did not set a texture or recorded an error")
+    gsc = gv["scene_counts"]
+    _check(gv["source_triangles"] == 1_006_560 and gsc["source_vertices"] == 505_421,
+           "GPU-driven window 1M source counts changed")
+    _check(gsc["draw_items"] == 1 and gsc["instances"] == 1,
+           "GPU-driven window scene is not the single persistent node")
+    _check(gsc["dag_clusters"] == 20_997 and gsc["dag_lod_count"] == 4
+           and gsc["dag_triangles_per_lod"][0] == 1_006_560,
+           "GPU-driven window DAG counts changed")
+    _check(gv["dispatch_counts"]["raster_workgroups"] == [20_997, 1, 1]
+           and gv["dispatch_counts"]["raster_indirect"] is True,
+           "GPU-driven window indirect raster dispatch changed")
+    _check("CPU presentation copy" in gv["basis"],
+           "GPU-driven window receipt no longer records its CPU presentation path")
+    _check(gpu1m["zero_copy"]["zero_copy_present_frames"] == 0
+           and gpu1m["zero_copy"]["registrations"] == 0,
+           "GPU-driven window zero-copy counters must be 0")
+    _check(gpu1m["tessera_view"]["available"] is False,
+           "GPU-driven window receipt unexpectedly has the TesseraVisBuf view available")
+    ss2 = gpu1m["capture_host"]["screenshot"]
+    _check((ss2["width"], ss2["height"]) == (2880, 1732),
+           "GPU-driven window screenshot is not 2880x1732")
+    shot2 = root / GPU1M_DIR / ss2["file_name"]
+    _check(_png_size(shot2) == (ss2["width"], ss2["height"]),
+           "GPU-driven window PNG dimensions disagree with the receipt")
+    _check(shot2.stat().st_size == ss2["png_bytes"],
+           "GPU-driven window PNG byte size disagrees with the receipt")
+    _check(_sha(shot2) == GPU1M_SCREENSHOT_SHA,
+           "GPU-driven window screenshot sha256 changed")
+    _check(gpu1m["handoff"]["setup_kind"] == "Existing"
+           and gpu1m["handoff"]["host_install_ok"] is True,
+           "GPU-driven window handoff is not the same-device host")
+
     # ---- updated clause table -------------------------------------------------------------
     _check(gates["overall"]["closed"] is False, "updated gates claim closure")
+    _check(gates["overall"]["verdict"] == "NOT_CLOSED",
+           "updated gates overall verdict is not NOT_CLOSED")
     counts = {"PASS": 0, "PARTIAL": 0, "FAIL": 0, "NOT_MEASURED": 0}
     for gate in gates["gates"]:
         _check(gate["verdict"] in counts, f"bad verdict for {gate['id']}")
         counts[gate["verdict"]] += 1
     _check(counts == gates["overall"]["verdict_counts"],
            "updated gate verdict counts do not recompute")
+    _check(counts == {"PASS": 12, "PARTIAL": 0, "FAIL": 0, "NOT_MEASURED": 1},
+           "updated gate verdict counts are not 12 PASS / 1 NOT_MEASURED")
     by_id = {gate["id"]: gate for gate in gates["gates"]}
     _check(by_id["T01-3"]["verdict"] == "PASS", "T01-3 was not updated to PASS")
     _check(by_id["T01-8"]["verdict"] == "PASS", "T01-8 was not updated to PASS")
     _check(by_id["T01-10"]["verdict"] == "PASS", "T01-10 was not updated to PASS")
-    _check(by_id["T01-12"]["verdict"] == "NOT_MEASURED",
-           "T01-12 must stay NOT_MEASURED (no on-screen frame)")
+    _check(by_id["T01-12"]["verdict"] == "PASS",
+           "T01-12 was not updated to PASS from the window capture")
     _check(by_id["T01-13"]["verdict"] == "NOT_MEASURED",
            "T01-13 must stay NOT_MEASURED (no second backend)")
     _check(by_id["T01-11"]["verdict"] in ("PASS", "PARTIAL"),
            "T01-11 verdict changed unexpectedly")
+    addendum = gates.get("window_addendum")
+    _check(isinstance(addendum, dict), "updated gates have no window_addendum")
+    _check((root / addendum["receipt"]).is_file()
+           and (root / addendum["gpu_driven_1m_receipt"]).is_file(),
+           "window_addendum does not point at the unlocked window receipts")
+    _check(addendum["gate_sphere"]["receipt_sha256"] == _sha(root / WINDOW_RECEIPT),
+           "window_addendum gate-sphere receipt hash disagrees")
+    _check(addendum["gpu_driven_1m"]["receipt_sha256"] == _sha(root / GPU1M_RECEIPT),
+           "window_addendum GPU-driven receipt hash disagrees")
+    _check(addendum["gate_sphere"]["zero_copy_present_frames"] == 3
+           and addendum["gpu_driven_1m"]["zero_copy_present_frames"] == 0
+           and addendum["gpu_driven_1m"]["zero_copy_verified"] is False,
+           "window_addendum zero-copy scope disagrees with the receipts")
     return {
+        "window_gate_sphere_zero_copy_frames": zc["zero_copy_present_frames"],
+        "window_gpu_driven_1m_source_triangles": gv["source_triangles"],
         "verdict_counts": counts,
         "coverage_iou": cov["coverage_iou"],
         "dispatch_total": receipt["dispatch"]["total_compute_dispatches_per_frame"],

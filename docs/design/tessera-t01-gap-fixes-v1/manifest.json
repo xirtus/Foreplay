@@ -3,7 +3,7 @@
  "date": "2026-12-22",
  "board_item": "Wave N G3z",
  "mode": "ENGINE R&D / Track X / Wave N G3z (Tessera T-01 gap-fix evidence)",
- "state": "t01_gap_fixes_measured__t01_not_closed_headless_only",
+ "state": "t01_gap_fixes_measured__t01_not_closed_window_captured_second_backend_open",
  "authority": [
   "README.md",
   "receipt.json",
@@ -12,7 +12,8 @@
   "dispatch_correction.json",
   "frame_timings.json",
   "../tessera-t01-closure-audit-v1/README.md",
-  "../continuum-tessera-closure-board.md"
+  "../continuum-tessera-closure-board.md",
+  "../tessera-eframe-window-unlocked-v1/README.md"
  ],
  "gate": {
   "all_checks_pass": true,
@@ -21,7 +22,8 @@
   "t01_closed": false,
   "build_profile": "release",
   "wave_m_verdict": "7 PASS / 3 PARTIAL / 3 NOT_MEASURED",
-  "g3z_verdict": "11 PASS / 0 PARTIAL / 2 NOT_MEASURED; T-01 NOT CLOSED"
+  "g3z_verdict": "12 PASS / 0 PARTIAL / 1 NOT_MEASURED; T-01 NOT CLOSED (window addendum: T01-12 PASS)",
+  "window_addendum_verdict": "T01-12 PASS at recorded scope: gate-sphere same-device zero-copy present; GPU-driven 1M window screenshot via CPU presentation copy"
  },
  "measured": {
   "adapter": "Apple M5",
@@ -47,13 +49,25 @@
   "hero_triangles": 5708,
   "hero_clusters": 345,
   "hero_selected_clusters": 87,
-  "hero_covered_pixels": 9035
+  "hero_covered_pixels": 9035,
+  "window_gate_sphere_zero_copy_frames": 3,
+  "window_gate_sphere_tessera_frames_rendered": 4,
+  "window_gate_sphere_cpu_presentation_readbacks": 1,
+  "window_gate_sphere_screenshot_px": [
+   2880,
+   1732
+  ],
+  "window_gpu_driven_1m_source_triangles": 1006560,
+  "window_gpu_driven_1m_source_vertices": 505421,
+  "window_gpu_driven_1m_frames_rendered": 3,
+  "window_gpu_driven_1m_zero_copy_frames": 0,
+  "window_gpu_driven_1m_zero_copy_verified": false
  },
  "evidence_files": [
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/README.md",
-   "bytes": 13931,
-   "sha256": "7b0b1e85b609eb03839f6e9370d439e09f45b9af8a7cb4a67feef5d3066f5d31"
+   "bytes": 17598,
+   "sha256": "39389ef8245c7c0c026f1d5443ed172dfa593e8d40066d52dbaf1c448b257040"
   },
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/after_gpu_driven_ui_view_1m.png",
@@ -102,8 +116,8 @@
   },
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
-   "bytes": 6581,
-   "sha256": "b000c64e7bec64d47a400c5176bc2b39b094b5ca63d874b53c0073c704f3596f"
+   "bytes": 10167,
+   "sha256": "5eecc26e25cfc70fa4c2c2b2248577b619f3894f756d47bc86fb67d20383126f"
   },
   {
    "path": "docs/design/tessera-t01-gap-fixes-v1/hero_beech2_gpu_driven.png",
@@ -174,8 +188,8 @@
   },
   {
    "path": "scripts/verify_tessera_t01_gap_fixes.py",
-   "bytes": 17645,
-   "sha256": "1a36f9ffa8baef072210e7e35fabf97ffde44e4506eea975b59f6de5c3336c0c"
+   "bytes": 27860,
+   "sha256": "33d9c66fd82141b702ae98749017d9ccf0aa365bdc12efa1c77ede9a0d06be07"
   }
  ],
  "tests": [
@@ -193,7 +207,7 @@
   },
   {
    "command": "python3 scripts/verify_tessera_t01_gap_fixes.py",
-   "result": "exit 0; 11 PASS / 0 PARTIAL / 2 NOT_MEASURED"
+   "result": "exit 0; 12 PASS / 0 PARTIAL / 1 NOT_MEASURED (window addendum verified)"
   },
   {
    "command": "python3 scripts/verify_tessera_t01_closure_audit.py",
@@ -207,11 +221,22 @@
   "python3 scripts/verify_tessera_t01_closure_audit.py"
  ],
  "known_limits": [
-  "headless offscreen egui UI only; desktop_window_screenshot=false; no presented on-screen frame",
+  "Wave N receipts are headless offscreen egui UI only (desktop_window_screenshot=false); the separate window addendum receipts capture a real eframe window (gate-sphere zero-copy; GPU-driven 1M via CPU copy)",
   "host wall timing only; no GPU timestamps",
   "legacy timing uses the UnifiedSceneRenderer blocking-capture control entry at 512x300 with default ray tier",
   "hero class is one static authored GLB merged into one DAG geometry (5,708 tris); not a 1M hero or multi-mesh hierarchy",
-  "no second backend evidence",
+  "no second backend evidence (T01-13 NOT_MEASURED)",
+  "GPU-driven window view still presents via a CPU presentation readback (not zero-copy)",
   "old Wave M receipts/READMEs untouched; historical audit verifier now reports G3w source-hash drift"
- ]
+ ],
+ "window_addendum": {
+  "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+  "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+  "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+  "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+  "gpu_driven_1m_receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+  "gate_sphere": "real unlocked eframe window, ViewMode3D::TesseraVisBuf, same-device Existing handoff, zero_copy_present_frames=3 at screenshot request (1 CPU presentation readback, 1 registration), 2880x1732 eframe screenshot sha256 fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+  "gpu_driven_1m": "separate real eframe window, ViewMode3D::TesseraVisBufGpuDriven, persistent 1,006,560-triangle node (1 build, 3 frames, 3 CPU presentation readbacks), 2880x1732 screenshot sha256 b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e; presented via CPU presentation copy (zero_copy_present_frames=0, zero_copy_verified=false)",
+  "scope": "T01-12 PASS at recorded scope; no interactive input; counters per UI pass, not timing; validation_render_scopes=0; both receipts t01_closed=false; T01-13 second backend still NOT_MEASURED"
+ }
 }

@@ -11,7 +11,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 12,
       "line_end": 19,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "7dc2a7338ed6cfb76ff7423a5a0c7c8aed814e95bc4a9951ec45a818ea75ac37",
       "note": "Opened gaps at the start of the Wave C goal; closure conditions and write scopes."
     },
@@ -24,7 +24,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 147,
       "line_end": 156,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "8af5457be5a1cc666b4bdc52c93a9b7337b55fa0ab5684cacb2a8e648e4dc34f",
       "note": "Records that prior Nanite/Niagara evidence had no ev_ ids, exported bundle, or machine-readable claim ledger."
     },
@@ -37,7 +37,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 5,
       "line_end": 6,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "66635849f3147f7a3e6cf6d0886c3e00350db03dd825cda6ec13bb1c7adff760",
       "note": "Audited checkout and UE 5.9.0 CL 61469031 provenance."
     },
@@ -50,7 +50,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 158,
       "line_end": 167,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "cf052d8a129c720d26d01889039a46a7ac9fb24df4fa96cb1c7c8fc426ccb24e",
       "note": "Boundary scale counts; surface counts are not semantic coverage."
     },
@@ -63,7 +63,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 489,
       "line_end": 489,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "6936be6fc05efc2d9e6083d47ecbc83a0dc41b1b8bfeeeb8b91ad5cd5731c451",
       "note": "Records release.yml as the only CI workflow and that it ran no tests at audit time."
     },
@@ -102,7 +102,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 87,
       "line_end": 87,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "60052f6a8b69d4459517696e6091405ab150e5644eed43c66da6562319c13f59",
       "note": "Tessera live draw gap row and closure gate."
     },
@@ -193,7 +193,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 89,
       "line_end": 89,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "de734bcefa5687cdaa4799e0fd5aafc9238fe292b976064d91172f474b8d0dfa",
       "note": "General codec with attributes and bounded worst-case gap row."
     },
@@ -232,7 +232,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 433,
       "line_end": 433,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "08a0327e0d30e0d810f4eadf78bba05c4ae6c45b114b3d39279d904afeb8fa81",
       "note": "Records fixed -10 at 5.000 B/tri and adaptive -7 at 3.000 B/tri on the 8x8 grid."
     },
@@ -258,7 +258,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 88,
       "line_end": 88,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "c04ccd4fc594a2868a17bf83677ab4f30caaf9ab24d5ea185e5450e99ae1fd71",
       "note": "Persistent GPU resources and capability adapter gap row."
     },
@@ -297,7 +297,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 48,
       "line_end": 48,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "13b204c3dc5610861be1203972587b8f7c635db12e87f1c96fadde07a0ce8d26",
       "note": "Records the real GPU compressed-visibility path is not wired to the player or Tessera encoder."
     },
@@ -388,7 +388,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 63,
       "line_end": 63,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "76307b1f7bad5b18147f14d6e3e03c5702ce2bdd3f748f3b553952ec44c20f5e",
       "note": "Records flip_gpu None, tier2 new_cpu, no FLIP/Vellum/Houdini/ML upres/NPS stepping."
     },
@@ -427,7 +427,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 111,
       "line_end": 111,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "ac1506ef3de5994cc07d66afa06329cc93dafb7c3bcde85757dc8b9842b8cc96",
       "note": "Persistent live Continuum runtime and renderer gap row."
     },
@@ -438,11 +438,11 @@
       "title": "AdvancedParticlesGpuRunner::dispatch_inner stateless upload branch",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 2674,
-      "line_end": 2743,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
-      "excerpt_sha256": "b267490cf052df764fdf6122a780071aa9ceff9abff99adbe56d982e37145500",
-      "note": "Refreshed after Wave C: the stateless branch re-uploads pt_p/pt_tr and resets counters; the new resident non-seed branch sets upload_state=false."
+      "line_start": 2678,
+      "line_end": 2756,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
+      "excerpt_sha256": "54cef0b8a3ad80c27c5e6c7d8456c9c0fc53c427b157ee6e2886e13fe16a0a21",
+      "note": "Refreshed after Wave N: the stateless branch re-uploads pt_p/pt_tr and resets counters; a resident non-seed step uploads no state and now also skips the trail-ring scratch copy; seeding with an empty seed payload fails closed. Re-anchored after the G4r edit line shift."
     },
     {
       "source_id": "REA-S-0035",
@@ -466,7 +466,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 914,
       "line_end": 942,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
       "excerpt_sha256": "0bf4825786740ef7518b86e651368dba5d3dac5a110d42d22d393922f98fbbc8",
       "note": "Option<AdvancedParticleSimInput>; initialized None in UnifiedRenderFrameInput::new."
     },
@@ -505,7 +505,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 490,
       "line_end": 490,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "a3f751621e4b2369c2df50978477a5307847fa52687367aba621523252f8a146",
       "note": "used_gpu is not adapter identity or a hardware-timestamp measurement."
     },
@@ -531,7 +531,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 110,
       "line_end": 110,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "b86d2ab4033c90782e2db382563a65f5cccab452a4e82a3fccfa882f93b9b7aa",
       "note": "Continuum authored system/emitter/module asset gap row."
     },
@@ -557,7 +557,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 65,
       "line_end": 65,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "c91867f3a52a6b4dc3775586de97f3ac3c7cbe16879f0a8b3f9a933baab4002c",
       "note": "Records ContinuumStepOutput has no render path binding indirect_args."
     },
@@ -583,7 +583,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 25,
       "line_end": 28,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "dd9b6eda5128bd7095255ec854a3f1414ad383f179374d0dd77ff8b590cb6769",
       "note": "Records test failure with 5.000 B/tri on the 8x8 grid and .fntc-v2 threshold failure."
     },
@@ -596,7 +596,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 434,
       "line_end": 434,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "0836aae9de7779f80304f8656ae4aae2c2c04d90c1306c88b5e4c3801bf8a4ca",
       "note": "Records fntc gate requalified at 512 and remaining TPS failure 7606.1."
     },
@@ -622,7 +622,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 138,
       "line_end": 138,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "90c33c349072d3cae24f212544d46343ba177909e12cc4d1abef8a39b7ed4c66",
       "note": "Records no enforced test/CI gate, GPU early returns and invariants_held true without adapter."
     },
@@ -635,7 +635,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 328,
       "line_end": 328,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "747385d4ce2052e790d90a26a6ca9eb89df6832ca7893db50fd4d91ff4830d2b",
       "note": "Roughness bound as height in the Fernbank causal-tile adapter; prior relief captures invalid."
     },
@@ -648,7 +648,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 423,
       "line_end": 423,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "105f826d04d04b5d4d4ae5a3e2b4da5527542f791ff88411524de0d985570a5f",
       "note": "Round 1 fix and recorded regression test result; earlier captures withdrawn."
     },
@@ -687,7 +687,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 326,
       "line_end": 326,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "18ae692869587457a75c7533a8a1be43721c314cf4a4e1ac3fa10071cd420022",
       "note": "120 presets, Material fields, height-first generator, bounded proofs."
     },
@@ -700,7 +700,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 330,
       "line_end": 330,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "3881c47b5a3128260b0db673ded1e1467bce053ac2413eda0506e9153f17971e",
       "note": "16x16 tiles at 6-14 m give 375-875 mm/texel; 112.5 mm/texel at 1.8 m vs 1-10 mm/texel."
     },
@@ -726,7 +726,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 425,
       "line_end": 425,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "c2f105e5f2751d2e5431d356bb397ce83c2e6f90619f90bd72bcf7f67d4aa580",
       "note": "Round 1 schema/validation/density contract, 12 tests, deliberate omissions."
     },
@@ -765,7 +765,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 428,
       "line_end": 428,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "f09a7a23f3470669c5cacb83b608fa7a844e41fb701ee0cc039eafe1a8f7e1b9",
       "note": "Recorded 7 builder tests and full baseline fixture hashes."
     },
@@ -778,7 +778,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 431,
       "line_end": 431,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "92dc921c8ed5ecb211fa15a5f627736dd33bfe97dd83347f0ad79f2284668b56",
       "note": "12/12 regions min border gap 0 px; per-region mip tails only."
     },
@@ -791,7 +791,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 20,
       "line_end": 20,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "52c04331832bf841f619b6c6582e074ad8e87312bc5c54a0a85eccaacd7d8e76",
       "note": "Dense-truth warning: height-regenerated normals fail 6 degree p95; T2/T3/T4 absent."
     },
@@ -804,7 +804,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 334,
       "line_end": 334,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "5a58e124d78e71150a398be4d97abd9874680c82f2bd7b5e1b87707a906047e7",
       "note": "MIT/forbid unsafe/70 tests; conditional GO; measured unwind/pack limits and density CV."
     },
@@ -843,7 +843,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 427,
       "line_end": 427,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "fe903a872ad592ae1ced8259ff5d1f9c478a61db4d2c5c4e0fce933f90f6cdfa",
       "note": "Round 2 adapter, 15 tests, not wired to IR/EditorCommand/cook/bake."
     },
@@ -856,7 +856,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 419,
       "line_end": 419,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "cb825a463250eeb90d1f67acf21e480a0dfce225dc9b7875e37597b7ad4516ab",
       "note": "MatSynth MPL-2.0; foil-core MIT; Blender add-on GPL-3.0-or-later excluded."
     },
@@ -869,7 +869,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 198,
       "line_end": 198,
-      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
       "excerpt_sha256": "9803785b6dc50f435b4f8fc73c503bdc0b3c2a1eb3bd609e260b2275dd59c0b3",
       "note": "Cites Epic docs that practical Nanite limits depend on scene conditions."
     },
@@ -903,7 +903,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 39,
       "line_end": 50,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "50bb0a601b364d73e6a2416b74581a73059b5802c5c07513b2332f2fae3664f4"
     },
     {
@@ -1332,7 +1332,7 @@
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
       "line_start": 2396,
       "line_end": 2427,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "313bab39e6cbf82526b6b8530b0210fedff0c0e7a6d5c65f38d2490a224dbde0"
     },
     {
@@ -1343,9 +1343,9 @@
       "note": "gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic: 8 resident steps, CPU parity, two fresh runners match, legacy re-uploads twice.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 5092,
-      "line_end": 5176,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "line_start": 5103,
+      "line_end": 5187,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "101f2fc8b1fd94c83c59da518015076e1a863e03b9911a352be24363ff10a8b3"
     },
     {
@@ -1353,13 +1353,13 @@
       "kind": "repo_file",
       "disposition": "read",
       "title": "Unified renderer resident consumer branch",
-      "note": "resident_state == true calls runner.step_resident; default false calls the stateless run oracle.",
+      "note": "Wave N G4r changed the resident consumer: resident p_cnt = max(particles.len(), resident_capacity) so a header-only post-seed input still reports 100,000 slots; non-resident input unchanged.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 4021,
-      "line_end": 4043,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
-      "excerpt_sha256": "ee9bdc43df738b54bc99f9b1e4bb8a60738dcd27a1297407e06365f1cf679729"
+      "line_end": 4052,
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
+      "excerpt_sha256": "cf2faeb15d23793a654b8acffc75785efaec7c5f558f5f5928ed535114b76709"
     },
     {
       "source_id": "REA-S-0106",
@@ -1514,21 +1514,21 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 938,
       "line_end": 948,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
       "excerpt_sha256": "6a87935928b3b133febd3a43d67a6decdf03cf880cbdfe543ac52b90a803e9ae"
     },
     {
       "source_id": "REA-S-0118",
       "kind": "repo_file",
       "disposition": "read",
-      "title": "Refreshed ledger README recorded local result (Wave J-M snapshot)",
+      "title": "Refreshed ledger README recorded local result (Wave N-O snapshot)",
       "note": "Worktree-pinned copy of the snapshot run output (validator OK, 16 self-tests OK, deterministic wrapper fields).",
       "pin": "worktree",
       "path": "docs/ports/convergence/rea/README.md",
-      "line_start": 299,
-      "line_end": 305,
-      "sha256": "1b75b7c802f50f11b464b2a8a8ae40d70761db786dea099b82920965e6608f19",
-      "excerpt_sha256": "5e3cfbb2befb7e29850312ab32305c700af812c5dd861252fe42563d838e8142"
+      "line_start": 357,
+      "line_end": 362,
+      "sha256": "e57f055f130ae05816f0a5c62f6fe8aa3aa4063f8c9ae70d76e29321a59e23a6",
+      "excerpt_sha256": "9751a0ba93e56c0182bc25a5b3ccfbd518a6650ef69cd5e358b753a5841dda91"
     },
     {
       "source_id": "REA-S-0119",
@@ -1540,7 +1540,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 67,
       "line_end": 76,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "d8414d4997e44c9a8dc24517aaba81abf7ef2106af3f0d20174481ba09ef1fb4"
     },
     {
@@ -1553,7 +1553,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 97,
       "line_end": 106,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "005cabd938cb98a7f192d74d4fa9a27779fbfe643dfc93f6628ece49c5615a5e"
     },
     {
@@ -1566,7 +1566,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 125,
       "line_end": 134,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "e09bdd9b3748515027ded58b363ac32a11f5e22e982edde309b70057ced0ab96"
     },
     {
@@ -1579,7 +1579,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 150,
       "line_end": 170,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "5b7ef5ffc9188dc4afda5512f09256733f8540152cfa03a29aee2d5b0813ce71"
     },
     {
@@ -1928,9 +1928,9 @@
       "note": "Writes only new 64-byte records at offset, no whole-state upload.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 3213,
-      "line_end": 3234,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "line_start": 3224,
+      "line_end": 3245,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "8eed32d4eb1bacd7c2b29271236c8904388457107c10aa7c457fdb94a29cfa3f"
     },
     {
@@ -1941,9 +1941,9 @@
       "note": "Deterministic resident sub-emitter expansion shader.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 4281,
-      "line_end": 4351,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "line_start": 4292,
+      "line_end": 4362,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "a41f63c5db6c600a58ba0625493bdbcf93669b1cadb8b0821be7293c2ad22bf6"
     },
     {
@@ -1969,7 +1969,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 1101,
       "line_end": 1176,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
       "excerpt_sha256": "c9e7c0641ecdb5e4c7e46c35931a4f8cc8ced9e98abc205e894639c91a5efdeb"
     },
     {
@@ -2411,7 +2411,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 1101,
       "line_end": 1176,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
       "excerpt_sha256": "c9e7c0641ecdb5e4c7e46c35931a4f8cc8ced9e98abc205e894639c91a5efdeb"
     },
     {
@@ -2489,7 +2489,7 @@
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
       "line_start": 495,
       "line_end": 525,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "de5274d5d849b5fce6a83cbcca9357d4e9340c32b1cd0e6b818470186960f09b"
     },
     {
@@ -2500,9 +2500,9 @@
       "note": "Cascade-aware resident sub-emitter expansion.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 4271,
-      "line_end": 4321,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "line_start": 4282,
+      "line_end": 4332,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "344653a75201007005b6cecffd468128f24268de02526025603b199955c2d364"
     },
     {
@@ -2515,7 +2515,7 @@
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
       "line_start": 2389,
       "line_end": 2427,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "189360aad2d53a793e5232f272d228a5facb474c4a4227492135ca3e0b7f2726"
     },
     {
@@ -2812,9 +2812,9 @@
       "note": "Renderer-only radius multiplier setter (non-IR).",
       "pin": "commit",
       "path": "crates/foreplay-player/src/continuum_producer.rs",
-      "line_start": 388,
-      "line_end": 413,
-      "sha256": "30afc37cc66cfc38c7edbddd33186d657b710b0d2b325fe4307481c51c786242",
+      "line_start": 414,
+      "line_end": 439,
+      "sha256": "0954c18b8cd3a6746b6aef467d3ba9ff30bc9c63319b497fb56920f3ad4b93fb",
       "excerpt_sha256": "d06f895204a65b0a1777f062a51e247c6c530a55cddb39b28465427314491e70"
     },
     {
@@ -3230,7 +3230,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 194,
       "line_end": 200,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "1fd1d4680be625505702730bc8118c09e3e8f728cb44f1f1946971107a83b19e"
     },
     {
@@ -3243,7 +3243,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 202,
       "line_end": 213,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "b2a0e26eb0bb1e286c8d72a1b49428f4609fef742f6e89be7d982e9f1b01287b"
     },
     {
@@ -3256,7 +3256,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 239,
       "line_end": 249,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "52c774e4bef9b573ac310e42e0a47ad088a45a55f438f64ce474c203d9ebe0bf"
     },
     {
@@ -3269,7 +3269,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 180,
       "line_end": 249,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "8481160a4e4d525da6419c15a8fcfdc1b3d07cd387b600bfed09a75a647314c9"
     },
     {
@@ -3281,7 +3281,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 266,
       "line_end": 277,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "01d6060af03035845d42a04001c90df2008ce6443b9caff8906c07fea8f3c517",
       "note": "Wave J outcome: G3p RenderPass, G3q GPU page-fault loop, G3r indirect hierarchy, G3s GPU-driven main view, G4i native timing and G5d ledger refresh 3."
     },
@@ -3294,7 +3294,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 293,
       "line_end": 303,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "4094c331f9e04dd67db4fe49ef0b2fe9c919e27a403f9465ec7f9e46329dc29a",
       "note": "Wave K outcome: G3t Hi-Z, G3u 1M view, G3v view RenderPass, G4k C-02 dossier, G4l cascade pixels."
     },
@@ -3307,7 +3307,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 318,
       "line_end": 334,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "40c19300526b79f844a81f15d96d2ff22cf204e2c57a60ba6b82b4e76c7530e7",
       "note": "Wave L outcome: G3x Hi-Z view, G3w persistent 1M scene, G4m exact timing, G4n readback-free path."
     },
@@ -3320,7 +3320,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 349,
       "line_end": 358,
-      "sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
       "excerpt_sha256": "a635264f395123c669c46b24ad32abf245134141094402ba9ea92100e7e62243",
       "note": "Wave M outcome: G4o optimization, G4p scene node, G4q shared-content parity, G3y T-01 audit. Also carries the 13-dispatch correction."
     },
@@ -3775,7 +3775,7 @@
       "path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
       "line_start": 30,
       "line_end": 45,
-      "sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343",
+      "sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f",
       "excerpt_sha256": "2ddc80594e3d77e3daafadaffc6a0c479f11f98952077cca461c5b17c895bafb",
       "note": "Pinned receipt/gate-table anchor for the recorded pass and measured summary; see README for complete numbers."
     },
@@ -3788,7 +3788,7 @@
       "path": "docs/design/continuum-c02-closure-v1/gates.json",
       "line_start": 7,
       "line_end": 25,
-      "sha256": "c502beb836a89a90a645fdf6d9daf17abbcbe5a2a91b4d5395bdeaebcef26ea8",
+      "sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde",
       "excerpt_sha256": "ebe268b24349402a93922a554ffe813b4dcbbab257402ad17af27160fb9f7c0a",
       "note": "Pinned receipt/gate-table anchor for the recorded pass and measured summary; see README for complete numbers."
     },
@@ -3892,7 +3892,7 @@
       "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
       "line_start": 44,
       "line_end": 52,
-      "sha256": "cdec58611378ec761efa0928cea26a452c15823e288daf2b231f39a62e3203ff",
+      "sha256": "bd8b924d1841247328265f948040ef96d01acab782861126d14fed6557eade37",
       "excerpt_sha256": "46630aac86abdade2f9c16b8f413518d58fe8d62140f16914e6b1abe11b5318d",
       "note": "New editor view mode added by Wave J."
     },
@@ -3905,7 +3905,7 @@
       "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
       "line_start": 1,
       "line_end": 35,
-      "sha256": "019d6b5772aa3b01a4e373c29a51b524d13b5146a51a4311b4ae7e88fa324faf",
+      "sha256": "84517bf97e5f5bfcde8daba3b023b1cc5126be31c096cad74373bc5cb163bef1",
       "excerpt_sha256": "99caf582199676a9fc511cc0006e7abb8fa4dcff14b6e9fa35638e714740105e",
       "note": "Module docs: GPU-driven view, persistent 1M scene node and opt-in Hi-Z."
     },
@@ -3918,7 +3918,7 @@
       "path": "crates/foreplay-player/src/continuum_metal_timing.rs",
       "line_start": 1,
       "line_end": 40,
-      "sha256": "cff7c1651e9c966be0ee56c47d371f8769d5b8317198509c7571ee743c29f793",
+      "sha256": "1fa2aec06046d405ddd8f407f27bff772296872bec88bfdc85222aefd2c122bb",
       "excerpt_sha256": "2eb18339128a133db4d7395000078ec3e5caa34eb1acc3de03c568666de0aaae",
       "note": "MTLCommandBuffer GPUStartTime/GPUEndTime interposition; no wgpu query path."
     },
@@ -3955,9 +3955,9 @@
       "title": "TesseraGpuDrivenViewState::enable_hiz_occlusion (G3x)",
       "pin": "commit",
       "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
-      "line_start": 955,
-      "line_end": 985,
-      "sha256": "019d6b5772aa3b01a4e373c29a51b524d13b5146a51a4311b4ae7e88fa324faf",
+      "line_start": 959,
+      "line_end": 989,
+      "sha256": "84517bf97e5f5bfcde8daba3b023b1cc5126be31c096cad74373bc5cb163bef1",
       "excerpt_sha256": "45ce84bad25b5bf684244c2da40ea1d98d292aa57d33ce8045bae21359385843",
       "note": "Opt-in conservative Hi-Z binding into the real GPU-driven editor view; default off."
     },
@@ -3970,7 +3970,7 @@
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
       "line_start": 495,
       "line_end": 530,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "680d846d78f13c01cd838f9ad92e64b8c806ee66f9520fd5d37cf11f2bf56054",
       "note": "Sub-emitter generation cap used by the cascade unified-pixel proof."
     },
@@ -3996,7 +3996,7 @@
       "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
       "line_start": 440,
       "line_end": 465,
-      "sha256": "019d6b5772aa3b01a4e373c29a51b524d13b5146a51a4311b4ae7e88fa324faf",
+      "sha256": "84517bf97e5f5bfcde8daba3b023b1cc5126be31c096cad74373bc5cb163bef1",
       "excerpt_sha256": "e16487bf3220125c2004874f8cb4f307d5565ae758cbe7ff4b5d475ccfdfbb68",
       "note": "Persistent 1M scene node primitive and stacks/slices/radius property names."
     },
@@ -4009,7 +4009,7 @@
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
       "line_start": 2280,
       "line_end": 2310,
-      "sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
       "excerpt_sha256": "bdaba28192b48405a005c02f0dece06a2728352a8e640ef40e9942d99a50f479",
       "note": "16 B/vertex draw-only ribbon payload; readback path and TrailVertex unchanged."
     },
@@ -4048,7 +4048,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 836,
       "line_end": 860,
-      "sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
       "excerpt_sha256": "238f2de5dd797575ed8c9726c70ff65fd77beac1b3201de200c98a9545f8e62c",
       "note": "Opt-in policy clearing blocking-only features for shared-content zero-copy parity."
     },
@@ -4077,6 +4077,513 @@
       "sha256": "a0e2071defbb72cd59695fcabd13c5933b3261756a14e6e8f3ae93fa9ff374ac",
       "excerpt_sha256": "53b0c5b35043a4eb73f135e11890959fbe952d4803adabfcef995c8ad0b30037",
       "note": "Read-only fail-closed verifier for the seven-gate C-02 dossier."
+    },
+    {
+      "source_id": "REA-S-0315",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Closure board Wave N G3z T-01 gap-fix outcome row",
+      "note": "Wave N G3z outcome: 11 PASS / 0 PARTIAL / 2 NOT_MEASURED; dispatch 13, same-view IoU, host timing, beech-2 GLB; T-01 not closed.",
+      "pin": "commit",
+      "path": "docs/design/continuum-tessera-closure-board.md",
+      "line_start": 370,
+      "line_end": 374,
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
+      "excerpt_sha256": "5384fe0a9e2d9ef0d117d93d01712d2674b78c4ffb657b93f7336530c1d1c4e2"
+    },
+    {
+      "source_id": "REA-S-0316",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Closure board Wave N G4r and G5e outcome rows",
+      "note": "Wave N release 60 Hz measurement (G2 FAIL), CPU hotspot fix and ledger refresh 4 row.",
+      "pin": "commit",
+      "path": "docs/design/continuum-tessera-closure-board.md",
+      "line_start": 376,
+      "line_end": 385,
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
+      "excerpt_sha256": "cc5cdc785b38c9eef196a21811d0dc5faef67e8fff4c5059bfcdad68a339507b"
+    },
+    {
+      "source_id": "REA-S-0317",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Closure board Wave O pipelined and second-backend outcome rows",
+      "note": "Wave O G4s pipelined 1 PASS / 3 FAIL and G3aa no second-backend frame; T01-13 NOT_MEASURED.",
+      "pin": "commit",
+      "path": "docs/design/continuum-tessera-closure-board.md",
+      "line_start": 398,
+      "line_end": 405,
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
+      "excerpt_sha256": "aea9d6affc20d787bce932686970931707ebe7491055917f2668716d6452dc72"
+    },
+    {
+      "source_id": "REA-S-0318",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Closure board Wave N plan rows (G4r, G3z, G5e)",
+      "note": "Wave N work packages: release 60Hz measurement, T-01 gap fixes, ledger refresh 4.",
+      "pin": "commit",
+      "path": "docs/design/continuum-tessera-closure-board.md",
+      "line_start": 362,
+      "line_end": 368,
+      "sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
+      "excerpt_sha256": "526a0198c0e8843624ce9e270fdfb240242aab3aefa7b159ab9f02d57fb7f5f7"
+    },
+    {
+      "source_id": "REA-S-0319",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Wave N G3z T-01 gap-fix proof README",
+      "note": "Clause verdicts 11 PASS / 0 PARTIAL / 2 NOT_MEASURED; dispatch correction, same-view pair, timing, authored GLB; limits.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/README.md",
+      "line_start": 1,
+      "line_end": 199,
+      "sha256": "7b0b1e85b609eb03839f6e9370d439e09f45b9af8a7cb4a67feef5d3066f5d31",
+      "excerpt_sha256": "bcbbf58c3e4ba96ecd9eb7f12177f827b2b5438367e583cbc6a140150333ab9f"
+    },
+    {
+      "source_id": "REA-S-0320",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Wave N G4r C-02 release 60 Hz proof README",
+      "note": "Release frame-wall G2 FAIL (p95 67.297 ms), CPU encode p95 11.808 ms, GPU busy p95 8.354 ms, G3 PASS 1.783 ms, CPU hotspot fix.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-release-60hz-v1/README.md",
+      "line_start": 1,
+      "line_end": 283,
+      "sha256": "3fbaaaf15faecbcf4fbce26a4d52f5b26a58f1b0e68efc7ee951431593392b6b",
+      "excerpt_sha256": "f99f34668d070e21c0d6428ffbb953e10aa3778ce4d454f36fb730bbf304524e"
+    },
+    {
+      "source_id": "REA-S-0321",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Wave O G4s C-02 pipelined throughput proof README",
+      "note": "4 repeats: G2-P 1 PASS / 3 FAIL; sync 24-step control fails all; serial G3 passes; depth-2 in-flight semantics; finite-lifetime recipe limit.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/README.md",
+      "line_start": 1,
+      "line_end": 239,
+      "sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f",
+      "excerpt_sha256": "04354a9e2cf7c378b3670ae5827330abe5f5bf6aefb701d679e0cbb51bd02d97"
+    },
+    {
+      "source_id": "REA-S-0322",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "Wave O G3aa second-backend probe README",
+      "note": "No second-backend GPU-driven frame: Metal-only default, MoltenVK MSL compile failure, GL/ANGLE ES3.0 render-only; T01-13 NOT_MEASURED.",
+      "pin": "commit",
+      "path": "docs/design/tessera-second-backend-probe-v1/README.md",
+      "line_start": 1,
+      "line_end": 232,
+      "sha256": "8a081ac164d6cd8610ce19613917eadb2fc1ea1eb36f79de166c5759697a423b",
+      "excerpt_sha256": "45f872767cb871b056b4ec6547203c830d48b2a31b5d954d80e3fd3bc1f45e89"
+    },
+    {
+      "source_id": "REA-S-0323",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z gap-fix receipt header, adapter, checks and verdict flags",
+      "note": "all_checks_pass=true, adapter Apple M5 Metal, 10 checks, t01_closed=false.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "line_start": 1,
+      "line_end": 30,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+      "excerpt_sha256": "991ae86ffa474057716aa1071220a51cbe9f96d4ae40e2ba598dcc984162c2fa"
+    },
+    {
+      "source_id": "REA-S-0324",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z dispatch correction block (13 compute dispatches per frame)",
+      "note": "4 cull + 3 prepare + produce 1 + clear 1 + raster 1 + finalize 1 + HW fallback 1 + shade 1 = 13; corrected from the Wave M receipt total 10.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "line_start": 32,
+      "line_end": 96,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+      "excerpt_sha256": "d53738a47552996d46d3eb4027f872a2ee325bc577cd8668c30e8b0da29287f4"
+    },
+    {
+      "source_id": "REA-S-0325",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z same-view real-editor-UI before/after coverage block",
+      "note": "Coverage IoU 0.999967771, both 31,027 / only-legacy 1 / only-GPU 0, whole-frame diff 144,000/144,000.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "line_start": 223,
+      "line_end": 313,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+      "excerpt_sha256": "f7a53613ca04ca6abfb3bebb90e390af07e6fccf8fe3ed983c0af26d85fa772b"
+    },
+    {
+      "source_id": "REA-S-0326",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z timing comparison and deterministic-block block",
+      "note": "GPU-driven presenting p95 11.809709 ms vs legacy 92.757291 ms; both 48-frame blocks share RGBA SHA-256 e4752ed1; host wall only.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "line_start": 356,
+      "line_end": 381,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+      "excerpt_sha256": "f43fb24209f8f084b2759c6da4ab2abdc58b09635ff74352c2503b4f6b16a42f"
+    },
+    {
+      "source_id": "REA-S-0327",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z authored beech-2 GLB hero block",
+      "note": "beech-2.glb 5,708 tris / 6,837 verts / 3 merged primitives; persistent path-only node; 345 clusters, 87 selected, 9,035 px, 2 builds.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+      "line_start": 97,
+      "line_end": 184,
+      "sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+      "excerpt_sha256": "40fb2cbed1c11c69f1a59fd969bf276d987397ea10b3ca2fa7683e55f882e3d1"
+    },
+    {
+      "source_id": "REA-S-0328",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z updated 13-clause T-01 verdict table",
+      "note": "11 PASS / 0 PARTIAL / 0 FAIL / 2 NOT_MEASURED, NOT_CLOSED; NOTE the overall.summary text carries stale 1.945/175.215 ms timing vs the receipt/README/clause T01-11 11.810/92.757 ms.",
+      "pin": "commit",
+      "path": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
+      "line_start": 1,
+      "line_end": 112,
+      "sha256": "b000c64e7bec64d47a400c5176bc2b39b094b5ca63d874b53c0073c704f3596f",
+      "excerpt_sha256": "a3e23b17032334aaea0e9a5507f83960350a5af47ebbe077cb6d8ef02a40480a"
+    },
+    {
+      "source_id": "REA-S-0329",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r release aggregates: frame wall, encode wall, GPU busy/idle/wait",
+      "note": "frame wall p50 10.173916 / p95 67.296791 ms; encode wall p95 11.807542; GPU busy union p95 8.353666; idle/wait tails.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "line_start": 11,
+      "line_end": 66,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a",
+      "excerpt_sha256": "c9336aedb90b49819a780baac4a2871a4bd04c7d4f74a67b95696744a60dc043"
+    },
+    {
+      "source_id": "REA-S-0330",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r gate verdict block (G2 FAIL, G3 PASS)",
+      "note": "G2 frame wall p95 67.296791 > 16.666668 FAIL; G3 particle_step p95 1.782999 PASS; GPU busy union 8.353666 PASS.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "line_start": 493,
+      "line_end": 516,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a",
+      "excerpt_sha256": "795f8beddaae28b84a921ca8733191f445b45049dd7c48dae7455a4159271f2b"
+    },
+    {
+      "source_id": "REA-S-0331",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r cpu_hotspot_probe block",
+      "note": "seed payload 19,200,000 B; producer frame_input steady p50 0.000041 ms, particles len 0 steady; seed_input clone p50 0.765917 ms.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "line_start": 462,
+      "line_end": 492,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a",
+      "excerpt_sha256": "514d04fb1e256993b4b69fa59c3d024bb016ec2d49747c9df1f71e16a8c55134"
+    },
+    {
+      "source_id": "REA-S-0332",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r status and verdict block",
+      "note": "status pass, G2 FAIL, G2_steady FAIL, G3 PASS, gpu_busy_union PASS; offscreen shared-content target only.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "line_start": 753,
+      "line_end": 760,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a",
+      "excerpt_sha256": "66d491e49fc91271fccf8822f4bb8c2466151e8aa49514b17f2d108683133178"
+    },
+    {
+      "source_id": "REA-S-0333",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s gates block (repeat D)",
+      "note": "G2-P FAIL; sync per-frame wait FAIL; serial G3 p95 1.457791 PASS; encode 11.549667 PASS; GPU busy 5.262791 PASS; all-window p95 24.28975 FAIL.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+      "line_start": 287,
+      "line_end": 351,
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b",
+      "excerpt_sha256": "c6c00cc418a8df91c45604801f72684a029f5742da7e97fb82f53ee69fc2645e"
+    },
+    {
+      "source_id": "REA-S-0334",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s windowed_aggregates block",
+      "note": "steps 1..24 seed+fill p95 140.008; step 4..24 post-fill heavy; steps 4..120 post-fill; finite-lifetime dilution recorded.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+      "line_start": 922,
+      "line_end": 1188,
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b",
+      "excerpt_sha256": "b10f1a6f58b41bb07552f08464de60cc38b8726ecb51566a83946d9401c2668d"
+    },
+    {
+      "source_id": "REA-S-0335",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s repeat A gates block (the one passing repeat)",
+      "note": "G2-P PASS: post-seed inter-submit p95 11.848 ms, all-frame 12.532 ms, encode/busy within budget. Older sync-gate field is stale (diluted window).",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+      "line_start": 283,
+      "line_end": 335,
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838",
+      "excerpt_sha256": "b687c82ef419bee44e31bb93c608a3a998067326813d4f1955349c74746bd89e"
+    },
+    {
+      "source_id": "REA-S-0336",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s repeat B gates block (FAIL)",
+      "note": "G2-P FAIL: post-seed 59.820 ms, heavy 41.228 ms, encode p95 54.867 ms; 24/24 checks.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+      "line_start": 283,
+      "line_end": 345,
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3",
+      "excerpt_sha256": "50740ed3e3770924cf6092c3ecde4e1f2cc6007997e6a8e65e736be1353f2f19"
+    },
+    {
+      "source_id": "REA-S-0337",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s repeat C gates block (FAIL)",
+      "note": "G2-P FAIL: post-seed 38.911 ms, heavy 17.637 ms, encode p95 35.556 ms; 24/24 checks.",
+      "pin": "commit",
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json",
+      "line_start": 281,
+      "line_end": 343,
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65",
+      "excerpt_sha256": "93bc63d1b00de065bc25d9bf6fb9cf2edda956e3b8aaa0150cd6ea4baefecbed"
+    },
+    {
+      "source_id": "REA-S-0338",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3aa second-backend receipt verdict header",
+      "note": "verdict string, second_backend_gpu_driven_frame=false, t01_closed=false, t01_13_second_backend still NOT_MEASURED, core_modified=false, wgpu 30.0.2.",
+      "pin": "commit",
+      "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+      "line_start": 1,
+      "line_end": 15,
+      "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2",
+      "excerpt_sha256": "62bf3da4c21b9d55880374023b5358475346e9c1dd54478b8efede95879519a9"
+    },
+    {
+      "source_id": "REA-S-0339",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3aa Vulkan/MoltenVK block",
+      "note": "Apple M5/Vulkan/IntegratedGpu adapter; minimal compute/render readbacks pass; 1M GPU-driven fails hierarchy-culler MSL compile; adapter limits.",
+      "pin": "commit",
+      "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+      "line_start": 128,
+      "line_end": 184,
+      "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2",
+      "excerpt_sha256": "ad8f3c2d4b2b8aae175dfcea9fa18c9e48b3e5c65cf28e7b2772e7d934b805f9"
+    },
+    {
+      "source_id": "REA-S-0340",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3aa GL/ANGLE block",
+      "note": "ANGLE Apple M5 GLES 3.0 adapter; compute/storage limits all 0; downlevel WebGL2 device; render PASS, compute FAIL; four host bundles.",
+      "pin": "commit",
+      "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+      "line_start": 202,
+      "line_end": 263,
+      "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2",
+      "excerpt_sha256": "f3d9b1d182dad0180f03b18afb6ad7d8a21e7d65eb05c87680e165e0e8d194f5"
+    },
+    {
+      "source_id": "REA-S-0341",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3aa safe_capability_fallback block",
+      "note": "Metal is the only working GPU-driven Tessera path; Vulkan partial; GL render-only; no core change.",
+      "pin": "commit",
+      "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+      "line_start": 279,
+      "line_end": 284,
+      "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2",
+      "excerpt_sha256": "2478eb5298957bb0cc626e09643531e21e5cd327cbf97351b49f835db6056080"
+    },
+    {
+      "source_id": "REA-S-0342",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z prepare_dispatch_count and total_compute_dispatches formula",
+      "note": "prepare passes 3; total = cull + prepare + 6; comment records the old formula 10 vs 13.",
+      "pin": "commit",
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "line_start": 934,
+      "line_end": 951,
+      "sha256": "84517bf97e5f5bfcde8daba3b023b1cc5126be31c096cad74373bc5cb163bef1",
+      "excerpt_sha256": "94067ba44fbe76e0d2e4b41462f119c236a6bab5c9987960ce03fb985ce6b6e3"
+    },
+    {
+      "source_id": "REA-S-0343",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z authored GLB scene-node module docs and property constant",
+      "note": "Path-only tessera_authored_glb_path; merges glTF primitives into one TriangulatedMesh; single shared DAG geometry.",
+      "pin": "commit",
+      "path": "crates/foreplay-editor/src/tessera_authored_glb.rs",
+      "line_start": 1,
+      "line_end": 30,
+      "sha256": "75a6d9566a2a566fe42ecf2707e86a9781c2100cf2e457bcc172f7076c648dfd",
+      "excerpt_sha256": "810a6349823744235fc540bc7f903db7376c488a941835f82edde823593ddaeb"
+    },
+    {
+      "source_id": "REA-S-0344",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z resolve_node_tri_mesh authored GLB branch",
+      "note": "Normal scene sync resolves the authored GLB node into the same TriangulatedMesh contract.",
+      "pin": "commit",
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "line_start": 2367,
+      "line_end": 2375,
+      "sha256": "bd8b924d1841247328265f948040ef96d01acab782861126d14fed6557eade37",
+      "excerpt_sha256": "eba2d0e366aea3452223a5e100f3567fda9954da7f39f91c4114d5776314cc44"
+    },
+    {
+      "source_id": "REA-S-0345",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r seed_payload_emitted first-frame-only seed logic",
+      "note": "First frame returns the full seed clone; later frames return header-only input with no particle/trail payload.",
+      "pin": "commit",
+      "path": "crates/foreplay-player/src/continuum_producer.rs",
+      "line_start": 519,
+      "line_end": 553,
+      "sha256": "0954c18b8cd3a6746b6aef467d3ba9ff30bc9c63319b497fb56920f3ad4b93fb",
+      "excerpt_sha256": "85221724c1815a2979d92abe083228e944fcf2acd5bf9df38dc85a6f2980f3f4"
+    },
+    {
+      "source_id": "REA-S-0346",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r fail-closed seedless resident step check",
+      "note": "A seed call with empty particles returns RenderHardwareError::Execution; seedless is valid only for an already-seeded same layout.",
+      "pin": "commit",
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "line_start": 2527,
+      "line_end": 2542,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
+      "excerpt_sha256": "a4577f9a46042ba22d1df603ff62121e207a2cfc2b3e8512832a6855eea03859"
+    },
+    {
+      "source_id": "REA-S-0347",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r trail-ring scratch copies only on state upload",
+      "note": "Resident non-seed steps skip the 12.8 MB trail-ring scratch copy and event clear.",
+      "pin": "commit",
+      "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "line_start": 2664,
+      "line_end": 2672,
+      "sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
+      "excerpt_sha256": "331314350b5c7686377580c4458f1484ace2813a486fa7dff4d5ca1af1059420"
+    },
+    {
+      "source_id": "REA-S-0348",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r capacity-aware resident particle count",
+      "note": "Resident p_cnt = max(particles.len(), resident_capacity) so header-only input reports 100,000 slots; non-resident unchanged.",
+      "pin": "commit",
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "line_start": 4040,
+      "line_end": 4052,
+      "sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
+      "excerpt_sha256": "39519f5d9c54b722a72dbb7e5418eaecb6eb3a1396c24436614f22ebb0573bc4"
+    },
+    {
+      "source_id": "REA-S-0349",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s all_completed_in_range lock-only predicate",
+      "note": "True when every record in [start,end) completed; never polls the device; used to retire the oldest pipelined frame.",
+      "pin": "commit",
+      "path": "crates/foreplay-player/src/continuum_metal_timing.rs",
+      "line_start": 378,
+      "line_end": 405,
+      "sha256": "1fa2aec06046d405ddd8f407f27bff772296872bec88bfdc85222aefd2c122bb",
+      "excerpt_sha256": "a56db84d29a2e94481b11edbdc12b2f248ea7e3e23608f8a956e9f28579647ea"
+    },
+    {
+      "source_id": "REA-S-0350",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4r release 60 Hz proof binary header",
+      "note": "Exact 100k persistent-node path, zero-copy shared policy, release profile, host wall + native Metal command-buffer timing, no per-frame readback.",
+      "pin": "commit",
+      "path": "crates/foreplay-player/src/bin/continuum_c02_release_60hz_proof.rs",
+      "line_start": 1,
+      "line_end": 30,
+      "sha256": "7cc1119531ada5619bd64995112d2c3fd4b5586ca03658495ee774804b70d1b0",
+      "excerpt_sha256": "21a9ea8f3e374e5fa01f323a7d2b51baf6359db77db3db7e924bbcf6686ac191"
+    },
+    {
+      "source_id": "REA-S-0351",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G4s pipelined throughput proof binary header",
+      "note": "Depth-bounded submission without per-frame completion wait; poll-based ring retirement; same one wgpu queue.",
+      "pin": "commit",
+      "path": "crates/foreplay-player/src/bin/continuum_c02_pipelined_throughput_proof.rs",
+      "line_start": 1,
+      "line_end": 30,
+      "sha256": "574c2f4dda8c81e4571b4a40475d7ad185f3349320ae41cc6db63374deedb9f1",
+      "excerpt_sha256": "7d57bd0d38f1501ad35f55a043e456e21c76c334c346f4f80ca7d188032a49f4"
+    },
+    {
+      "source_id": "REA-S-0352",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3z gap-fix verifier header",
+      "note": "Read-only fail-closed checks of file hashes, dispatch correction 10->13, IoU arithmetic, timing recomputation, GLB hero and updated 13-clause table.",
+      "pin": "commit",
+      "path": "scripts/verify_tessera_t01_gap_fixes.py",
+      "line_start": 1,
+      "line_end": 25,
+      "sha256": "1a36f9ffa8baef072210e7e35fabf97ffde44e4506eea975b59f6de5c3336c0c",
+      "excerpt_sha256": "65d777d952b88ad0e133c0794e768f4a492e8256172f301d56549c2ee7443ebc"
+    },
+    {
+      "source_id": "REA-S-0353",
+      "kind": "repo_file",
+      "disposition": "read",
+      "title": "G3aa second-backend probe orchestrator header",
+      "note": "Standalone probe crate; builds default/Vulkan-portability/ANGLE feature sets in an isolated target dir; writes runs/ receipts and logs.",
+      "pin": "commit",
+      "path": "scripts/probe/tessera_second_backend_probe.py",
+      "line_start": 1,
+      "line_end": 20,
+      "sha256": "f283225334c2f99dac83bbff95150c5761b1b979a005cd99dad67d5b90485284",
+      "excerpt_sha256": "cab44c838a144b1ae8c06a743aeb46dd6c091d82eac112570a3f74a2537954ec"
     }
   ]
 }

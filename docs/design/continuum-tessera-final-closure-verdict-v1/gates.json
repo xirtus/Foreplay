@@ -1,0 +1,375 @@
+{
+  "schema": "foreplay.continuum_tessera_final_closure_verdict.gates.v1",
+  "date": "2026-12-22",
+  "mode": "ENGINE R&D / Track X convergence",
+  "board_item": "Wave P G3ab",
+  "as_of": {
+    "head": "611076fa",
+    "head_subject": "Round 83: Player runtime consumes persisted contact correction (hair + available cloth)",
+    "worktree_clean": false,
+    "note": "As-of 2026-12-22 07:24 CST. Adds the unlocked real eframe window evidence (docs/design/tessera-eframe-window-unlocked-v1/, recorded 07:18-07:24 CST) on top of the Wave P records; the REA ledger is the committed snapshot pinned at 63705c68. Read-only re-evaluation of recorded receipts; no feature code changed by this verdict."
+  },
+  "overall": {
+    "verdict": "NOT_CLOSED",
+    "goal_achieved": false,
+    "closure_claim": false,
+    "summary": "C-02 is not closed (G2 60Hz fails; other gates pass at scope); T-01 is not closed (12 PASS / 1 NOT_MEASURED: second backend; T01-12 windowed present now PASS via the unlocked eframe window receipts: gate-sphere same-device zero-copy 3 frames, GPU-driven 1M window screenshot via CPU presentation copy); the REA ledger validates but has 0 closed claims and open unknowns; the original closure-board gaps are not all measured or explicitly blocked."
+  },
+  "tracks": {
+    "c02": "NOT_CLOSED",
+    "t01": "NOT_CLOSED",
+    "rea_ledger": "VALIDATES_NOT_CLOSED",
+    "original_closure_board_gaps_all_measured_or_blocked": false
+  },
+  "c02": {
+    "verdict": "NOT_CLOSED",
+    "historical_gate_source": "docs/design/continuum-c02-closure-v1/gates.json",
+    "historical_snapshot": "Wave K v1: 3 PASS / 4 PARTIAL; superseded by Wave P v2",
+    "rescoring_note": "Current verdicts are the Wave P G4t C-02 closure dossier v2, which re-evaluates the same seven gate texts against the Wave L-O receipts: 5 PASS / 1 PARTIAL / 1 FAIL / 0 NOT_MEASURED.",
+    "gate_results": [
+      {
+        "id": "G1",
+        "gate": "production scene path",
+        "verdict": "PARTIAL",
+        "scope": "persistent ContinuumEffect3D node delivered and used by the release path; all captures 192x192 offscreen; no windowed/swapchain/present or editor-viewport capture at 100k; no dedicated inspector/cook route",
+        "evidence": "docs/design/continuum-scene-node-v1/receipt.json: 851 B .fscn, PlayerRuntime auto-resolves producer (no attach call), 11/11 proof, alive 100k->47420, 19,847/36,864 px changed (53.84%), all 24 HDR hashes equal the attach proof; G4r release path also uses the node",
+        "what_would_close": [
+          "A 100k windowed/presented or editor-viewport capture through the scene-defined producer (pixels + frame counters), or an explicit owner scope waiver for the offscreen PlayerRuntime entrypoint",
+          "Optional: dedicated editor picker/inspector and cooked artifact route"
+        ]
+      },
+      {
+        "id": "G2",
+        "gate": "100k particles 60 Hz",
+        "verdict": "FAIL",
+        "scope": "release exact recipe, offscreen zero-copy shared-content 192x192; windowed present not measured",
+        "evidence": "Wave N release frame wall p50 10.174 / p95 67.297 ms vs 16.666668 budget (steady p95 30.357), CPU encode p95 11.808, GPU busy union p95 8.354; Wave O pipelined 1 PASS / 3 FAIL (repeat A post-seed p95 11.848; B/C/D 59.82/38.91/16.86; heavy-window 41.23/17.64/43.89)",
+        "evidence_files": [
+          "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+          "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+          "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+          "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+          "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json"
+        ],
+        "what_would_close": [
+          "Pre-declared release protocol on the exact recipe (100k alive, trail 8, sections 6, seed 1337, persistent scene node, zero-copy shared-content, no per-frame readback)",
+          ">=4 independent repeats on a recorded adequately idle host where EVERY repeat's 60 Hz metric is <=16.666668 ms (post-seed inter-submission and/or full presented frame including GPU completion wait; report heavy steps 4-24 and whole run separately)",
+          "Remove or bound the GPU completion-wait / host-load tail; do not cherry-pick a passing repeat",
+          "If pipelined, show heavy-window per-CB particle_step p95 <2 ms (G3) is preserved"
+        ]
+      },
+      {
+        "id": "G3",
+        "gate": "p95 GPU sim cost < 2 ms",
+        "verdict": "PASS",
+        "scope": "particle_step bundle on the exact production 100k recipe, serial path; not surface_overlay/draw, not pipelined per-CB",
+        "evidence": "Wave M optimization: exact recipe particle_step p95 1.596292 ms (from 3.592), p50 1.406710, max 4.844, 72 frames, 20/20 checks, final HDR hash identical; Wave N release p95 1.782999; Wave O serial repeats 1.456/1.388/1.520/1.458. Pipelined heavy-window p95 up to 2.53/2.62 ms in two repeats (not preserved)."
+      },
+      {
+        "id": "G4",
+        "gate": "zero map/readback per frame",
+        "verdict": "PASS",
+        "scope": "zero-copy shared-content path, 29 timed frames; 6 verification maps after the timed window; default BlockingCapture path still reads back and SSGI/SSR parity is not implemented",
+        "evidence": "docs/design/continuum-c02-readback-free-v1/receipt.json: blocking map batches delta 0, mapped-buffer delta 0, empty hdr/rgba/depth vectors; alive 100k->47420; off->on 19,612/36,864 px (53.20%). Shared-content parity 0 changed pixels / HDR16 identical all 29 frames."
+      },
+      {
+        "id": "G5",
+        "gate": "zero per-frame pipeline/buffer creation",
+        "verdict": "PASS",
+        "scope": "23 post-seed frames at 192x192; 24-enabled-frame window only",
+        "evidence": "100k runtime receipt: 0 buffers/textures/bind groups/bytes created post-seed; pipeline counts constant 6/7/12; seed is the only allocation"
+      },
+      {
+        "id": "G6",
+        "gate": "visible pixels",
+        "verdict": "PASS",
+        "scope": "192x192 offscreen existence proof, not an art-directed look",
+        "evidence": "100k runtime: off->on 19,842/36,864 px (53.82%), mean abs delta 0.868690, max 13.32875; 24 distinct HDR hashes; aligned same-tick control and deterministic replay"
+      },
+      {
+        "id": "G7",
+        "gate": "no fallback counted as pass",
+        "verdict": "PASS",
+        "scope": "Apple M5 / Metal / IntegratedGpu only; no cross-backend validation",
+        "evidence": "hardware_adapter true; every on-step particles_output_present=true, draw_calls=4, 24 resident steps, 0 post-seed state uploads/counter resets; software branch returns particles_output None and is not executed"
+      }
+    ],
+    "verdict_counts": {
+      "PASS": 5,
+      "PARTIAL": 1,
+      "FAIL": 1,
+      "NOT_MEASURED": 0
+    },
+    "extra_brief_criterion": {
+      "criterion": "one game event or WorldField input visibly changes the result",
+      "verdict": "NOT_MEASURED",
+      "note": "Not one of the seven gates. Spawn/burst, sub-emitter and cascade channels exist but no game-event/WorldField source is exercised. Needs one external event with an aligned control visibly changing pixels and alive/compaction state."
+    },
+    "authoritative_gate_source": "docs/design/continuum-c02-closure-v2/gates.json"
+  },
+  "t01": {
+    "verdict": "NOT_CLOSED",
+    "source_gates": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
+    "supersedes": "docs/design/tessera-t01-closure-audit-v1/gates.json (Wave M 7 PASS / 3 PARTIAL / 3 NOT_MEASURED)",
+    "verdict_counts": {
+      "PASS": 12,
+      "PARTIAL": 0,
+      "FAIL": 0,
+      "NOT_MEASURED": 1
+    },
+    "clauses": [
+      {
+        "id": "T01-1",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-2",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-3",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-4",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-5",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-6",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-7",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-8",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-9",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-10",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-11",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-12",
+        "verdict": "PASS"
+      },
+      {
+        "id": "T01-13",
+        "verdict": "NOT_MEASURED"
+      }
+    ],
+    "open_clauses": [
+      {
+        "id": "T01-13",
+        "clause": "both macOS/Metal and at least one non-Apple backend pass or report an explicit unsupported fallback",
+        "verdict": "NOT_MEASURED",
+        "blocker": "Wave O probe: default wgpu on Apple is Metal-only; MoltenVK adapter works and minimal readbacks pass but 1M GPU-driven fails MSL compile (gl_WorkGroupSize, spvArrayCopyFromConstantToThreadGroup); CPU-selected VisBuf fallback shader compile fails; ANGLE GL is ES3.0 render-only with compute limits 0; MoltenVK is the same Apple M5 hardware.",
+        "what_would_close": "A qualifying second-backend receipt for the 1M GPU-driven view (selected/produced counts, depth/rgba8/identity oracle mismatches, coverage/IoU, validation clean, steady allocations) on a non-Metal/non-Apple backend; or an explicit owner-recorded unsupported-fallback disposition. The negative probe is not such a receipt."
+      }
+    ],
+    "key_evidence": {
+      "dispatches_per_frame": 13,
+      "dispatch_formula": "4 indirect cull + 3 prepare + produce + clear + indirect raster + finalize + indirect HW fallback + shade = 13 compute dispatches (+1 composite)",
+      "same_view_before_after_iou": 0.9999677710455073,
+      "hero_asset": "authored rainline beech-2.glb, 5,708 tris, 345 clusters, 87 selected, 9,035 px (single static merged mesh; not a 1M hero / multi-mesh hierarchy)",
+      "per_view_presenting_p95_ms": 11.809709,
+      "legacy_unified_p95_ms": 92.757291,
+      "timing_scope": "Wave N per-view host wall, no GPU timestamps, fixed 512x300 camera; window addendum counters are per UI pass and not a timing claim",
+      "window_gate_sphere_zero_copy_frames": 3,
+      "window_gate_sphere_tessera_frames_rendered": 4,
+      "window_gate_sphere_screenshot_px": [
+        2880,
+        1732
+      ],
+      "window_gate_sphere_screenshot_sha256": "fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+      "window_gpu_driven_1m_source_triangles": 1006560,
+      "window_gpu_driven_1m_frames_rendered": 3,
+      "window_gpu_driven_1m_screenshot_px": [
+        2880,
+        1732
+      ],
+      "window_gpu_driven_1m_screenshot_sha256": "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e",
+      "window_gpu_driven_1m_present": "CPU presentation copy (ColorImage -> egui TextureHandle); zero_copy_present_frames=0; g3o_actual_eframe_window_zero_copy_verified=false for that receipt",
+      "window_evidence": "docs/design/tessera-eframe-window-unlocked-v1/README.md"
+    }
+  },
+  "rea_ledger": {
+    "verdict": "VALIDATES_NOT_CLOSED",
+    "snapshot_pin": "63705c68df4c2864f20d8618f743ce6a3944700f",
+    "current_head": "63705c68",
+    "counts": {
+      "claims": 121,
+      "sources": 353,
+      "unknowns": 16,
+      "owners": 6,
+      "gates": 69
+    },
+    "claims_by_status": {
+      "verified": 34,
+      "partial": 36,
+      "open": 14,
+      "unknown": 2,
+      "superseded": 35,
+      "closed": 0
+    },
+    "unknowns_by_status": {
+      "open": 10,
+      "blocked": 3,
+      "resolved": 3
+    },
+    "gates_by_status": {
+      "pass": 63,
+      "fail": 2,
+      "skipped-unavailable": 3,
+      "not-run": 1
+    },
+    "named_skipped_unavailable_gates": [
+      "REA-G-0002",
+      "REA-G-0003",
+      "REA-G-0043"
+    ],
+    "named_not_run_gate": "REA-G-0004",
+    "named_open_unknowns": [
+      "REA-U-0002",
+      "REA-U-0009",
+      "REA-U-0011",
+      "REA-U-0012",
+      "REA-U-0016"
+    ],
+    "verified_scope": "all 34 verified claims are proof-scoped; 0 claims closed",
+    "validator_command": "python3 scripts/verify_rea_evidence_ledger.py",
+    "validator_result": "exit 0: 121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates; verified=34; open unknowns=13 (open+blocked); skipped gates=3; pin=63705c6",
+    "selftests_result": "python3 docs/ports/convergence/rea/test_ledger_validator.py -> 16 tests OK in 98.665 s",
+    "what_would_close": [
+      "A further ledger refresh at the closing commit adding any new window/second-backend receipts and the Wave P C-02 v2 verdict",
+      "Run the GitHub Actions workflow (never run) and configure branch protection",
+      "GPU runner gate receipts or an accepted unavailable disposition for the 3 skipped gates; resolve the 2 failed gates with the later native-timing / second-backend evidence",
+      "Close the 10 open + 3 blocked unknowns with evidence; disposition every declared T/C/P row (REA-U-0009 says only sampled)",
+      "Change claims to closed only after their full gate passes, not just a proof"
+    ],
+    "refresh": "Wave N-O ledger snapshot re-pinned to 63705c68 (counts unchanged from refresh 5)",
+    "named_failed_gates": [
+      "REA-G-0035",
+      "REA-G-0068"
+    ]
+  },
+  "original_closure_board": [
+    {
+      "id": "G1",
+      "disposition": "MEASURED_PASS_SCOPE",
+      "note": "relief bound bug fixed (SSIM 0.975739 / 0.946128 crop); parity residual ruled out, not claimed"
+    },
+    {
+      "id": "G2",
+      "disposition": "MEASURED_PASS_SCOPE",
+      "note": "mip-tail consumer used in all-12-region capture; loader/route/gutter slices later; no production/cook/catalog consumer"
+    },
+    {
+      "id": "G3",
+      "disposition": "OPEN",
+      "note": "T-01 12 PASS / 1 NOT_MEASURED (second backend); not closed"
+    },
+    {
+      "id": "G4",
+      "disposition": "OPEN",
+      "note": "C-02 v2: 5 PASS / 1 PARTIAL / 1 FAIL (G1 PARTIAL, G2 60 Hz FAIL); not closed"
+    },
+    {
+      "id": "G5",
+      "disposition": "PARTIAL",
+      "note": "validator OK; Wave N-O refresh re-pinned 63705c68: 121 claims (34 proof-scoped verified, 0 closed), 353 sources, 16 unknowns, 69 gates; pin 63705c68"
+    },
+    {
+      "id": "G6",
+      "disposition": "OPEN",
+      "note": "local wrapper only (gpu_checks_executed=false); Actions never run; no branch protection; no GPU job"
+    },
+    {
+      "id": "G7",
+      "disposition": "MEASURED_PASS_SCOPE",
+      "note": "T3 own-asset silhouette/AO measured; T2/T4/AAA not measured, not claimed"
+    },
+    {
+      "id": "G8",
+      "disposition": "OPEN",
+      "note": "DAG/streaming/IR/cook first slices exist; broad T/C/P ledger sampled only (REA-U-0009)"
+    }
+  ],
+  "all_outstanding_measured_or_blocked": false,
+  "all_outstanding_explanation": "Mix of measured-and-passing at scope (G1/G2/G7, six C-02 gates, T-01 clauses 1-12), one measured FAIL (C-02 G2), NOT_MEASURED clauses (T-01 second backend, WorldField/game-event input), and not-run/unstarted rows (CI Actions, ledger unknowns, broad ledger, production wiring). Not every outstanding requirement is measured or explicitly blocked.",
+  "open_blocker_ids": [
+    "C02-G2-60Hz",
+    "T01-13-second-backend",
+    "C02-worldfield-game-event",
+    "REA-ledger-open-unknowns",
+    "CI-actions-never-run",
+    "C02-default-SSGI-SSR-parity"
+  ],
+  "current_screen_lock_reprobe": {
+    "file": "docs/design/continuum-tessera-final-closure-verdict-v1/screen_lock_reprobe.txt",
+    "local_time": "2026-12-22 06:52:27 CST",
+    "cg_session_screen_is_locked": null,
+    "io_console_locked": false,
+    "launchctl_managername": "Aqua",
+    "conclusion": "Key absent (nil) and IOConsoleLocked=No; earlier Wave I/M records had CGSSessionScreenIsLocked=1. This historical probe attempted no window capture; a later unlocked retry did capture the real eframe window (see window_addendum): gate-sphere zero-copy present + screenshot, and a separate GPU-driven 1M window screenshot via CPU presentation copy."
+  },
+  "verifier": "scripts/verify_continuum_tessera_final_closure_verdict.py",
+  "window_addendum": {
+    "date": "2026-12-22",
+    "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+    "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+    "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+    "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+    "gpu_driven_1m_receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+    "gate_sphere": {
+      "status": "captured",
+      "view_mode": "ViewMode3D::TesseraVisBuf",
+      "handoff": "Existing; instance/adapter/device/queue same; host_install_ok",
+      "zero_copy_present_frames": 3,
+      "tessera_frames_rendered": 4,
+      "cpu_presentation_readbacks": 1,
+      "registrations": 1,
+      "screenshot_px": [
+        2880,
+        1732
+      ],
+      "screenshot_bytes": 2658650,
+      "screenshot_sha256": "fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+      "surface_status": "2 early Occluded acquires, 0 other non-success; delivered eframe Event::Screenshot",
+      "gate_flag": "g3o_actual_eframe_window_zero_copy_verified=true"
+    },
+    "gpu_driven_1m": {
+      "status": "captured",
+      "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+      "source_triangles": 1006560,
+      "source_vertices": 505421,
+      "dag_clusters": 20997,
+      "builds": 1,
+      "frames_rendered": 3,
+      "presentation_readbacks": 3,
+      "zero_copy_present_frames": 0,
+      "zero_copy_verified": false,
+      "presentation": "CPU presentation copy (ColorImage -> egui TextureHandle)",
+      "screenshot_px": [
+        2880,
+        1732
+      ],
+      "screenshot_bytes": 2431555,
+      "screenshot_sha256": "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+    },
+    "scope": "T01-12 PASS at recorded scope: real presented eframe window for the gate-sphere same-device zero-copy TesseraVisBuf path, plus a separate real-window GPU-driven 1M screenshot presented via CPU copy. No interactive input; counters per UI pass, not timing; validation_render_scopes=0; t01_closed=false."
+  }
+}

@@ -25,6 +25,8 @@ struct Part {
     rest_bounds: (Vec3, Vec3),
     animated: Option<AnimatedPart>,
     authored_scalp: bool,
+    /// Authored ChaosCloth/Tina garment draw; used for G5-4 contact offsets.
+    cloth: bool,
 }
 
 #[derive(Debug)]
@@ -272,6 +274,9 @@ struct AttachmentSpan {
 pub(super) struct Staged {
     pub(super) draws: Vec<PersonaDraw>,
     pub(super) draw_sources: Vec<(usize, usize)>,
+    /// Indices into `draws` of the authored cloth draws, in source order
+    /// (Tina top then shorts). Used for the G5-4 global cloth-offset order.
+    pub(super) cloth_draws: Vec<usize>,
     pub(super) playback: Option<Playback>,
     pub(super) source_skins: usize,
     pub(super) source_clips: usize,
@@ -747,19 +752,23 @@ pub(super) fn stage_with_quality(
                 }
             }
             let maps = imported.and_then(|material| material.pbr.clone());
-            let authored_scalp = groom_attached
-                && source_primitive
-                    .extras()
-                    .as_ref()
-                    .and_then(|extras| serde_json::from_str::<serde_json::Value>(extras.get()).ok())
-                    .and_then(|extras| extras["sourceMeshName"].as_str().map(str::to_owned))
-                    .as_deref()
-                    .or(source.name())
-                    == Some("head_lod0_mesh");
+            let source_mesh_name = source_primitive
+                .extras()
+                .as_ref()
+                .and_then(|extras| serde_json::from_str::<serde_json::Value>(extras.get()).ok())
+                .and_then(|extras| extras["sourceMeshName"].as_str().map(str::to_owned))
+                .or_else(|| source.name().map(str::to_owned))
+                .or_else(|| node.name.clone());
+            let authored_scalp =
+                groom_attached && source_mesh_name.as_deref() == Some("head_lod0_mesh");
+            let cloth = source_mesh_name.as_deref().is_some_and(|name| {
+                name.starts_with("ChaosClothAsset_") || name.starts_with("Tina ")
+            });
             parts.push(Part {
                 rest_bounds,
                 animated,
                 authored_scalp,
+                cloth,
                 source: (node.index, source_primitive.index()),
                 draw: PersonaDraw {
                     maps,
@@ -857,6 +866,12 @@ pub(super) fn stage_with_quality(
         None
     };
     let draw_sources = parts.iter().map(|part| part.source).collect();
+    let cloth_draws = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| part.cloth)
+        .map(|(index, _)| index)
+        .collect();
     let mut animated = Vec::new();
     let draws = parts
         .into_iter()
@@ -898,6 +913,7 @@ pub(super) fn stage_with_quality(
     Ok(Staged {
         draws,
         draw_sources,
+        cloth_draws,
         playback,
         source_skins: asset.skins.len(),
         source_clips: asset.animations.len(),

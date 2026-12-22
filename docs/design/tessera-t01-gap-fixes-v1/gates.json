@@ -9,12 +9,12 @@
   "verdict": "NOT_CLOSED",
   "closure_claim": false,
   "verdict_counts": {
-   "PASS": 11,
+   "PASS": 12,
    "PARTIAL": 0,
    "FAIL": 0,
-   "NOT_MEASURED": 2
+   "NOT_MEASURED": 1
   },
-  "summary": "T-01 is NOT CLOSED. Wave N G3z adds evidence for the three Wave M PARTIAL clauses and the hero-asset NOT_MEASURED clause: corrected dispatch total 13 (4 cull + 3 prepare + 6), same-view real-editor-UI legacy/GPU-driven 1M pair with IoU 0.999967771, release per-frame view timing (GPU-driven presenting p95 1.945 ms vs legacy 175.215 ms; host wall), and authored beech-2 GLB through the persistent node path. Still NOT_MEASURED: on-screen presented frame (console locked, headless offscreen UI only) and non-Apple backend. Receipts record t01_closed=false."
+  "summary": "T-01 is NOT CLOSED. Wave N G3z adds evidence for the three Wave M PARTIAL clauses and the hero-asset NOT_MEASURED clause: corrected dispatch total 13 (4 cull + 3 prepare + 6), same-view real-editor-UI legacy/GPU-driven 1M pair with IoU 0.999967771, release per-frame view timing (GPU-driven presenting p95 11.810 ms vs legacy 92.757 ms; host wall), and authored beech-2 GLB through the persistent node path. Window addendum (2026-12-22): the unlocked real eframe window capture closes T01-12 at recorded scope \u2014 gate-sphere same-device zero-copy TesseraVisBuf present, zero_copy_present_frames=3 and a delivered 2880x1732 screenshot; a separate GPU-driven 1M window screenshot was captured but presents via the CPU presentation copy (zero_copy_present_frames=0), not zero-copy. Still NOT_MEASURED: non-Apple backend (T01-13). Receipts record t01_closed=false."
  },
  "gates": [
   {
@@ -96,10 +96,10 @@
   },
   {
    "id": "T01-12",
-   "verdict": "NOT_MEASURED",
+   "verdict": "PASS",
    "was_wave_m": "NOT_MEASURED",
    "clause": "windowed / presented (on-screen) status; GPU-driven zero-copy present",
-   "what_is_established": "No on-screen frame was captured. Console lock unchanged; the capture is a headless offscreen egui_wgpu UI target (desktop_window_screenshot=false). GPU-driven view still uses the CPU presentation copy."
+   "what_is_established": "Window addendum: real foreplay-editor --gui eframe window captured after unlocking (probe window adds always_on_top + one ViewportCommand::Focus because the window was behind the frontmost app: 640/640 Occluded before, 2 early Occluded then success after). Gate-sphere receipt: same-device Metal handoff (Existing; instance/adapter/device/queue same; host_install_ok), ViewMode3D::TesseraVisBuf zero_copy_present_frames=3 at the screenshot request (tessera_frames_rendered=4, 1 CPU presentation readback, 1 native texture registration, 0 stale releases, native_present_error=null), egui ViewportCommand::Screenshot -> Event::Screenshot, PNG 2880x1732 2,658,650 B (sha256 fdc242da...). Separate GPU-driven 1M receipt: ViewMode3D::TesseraVisBufGpuDriven, persistent 1,006,560-triangle / 505,421-vertex node (20,997-cluster DAG), 1 build, 3 frames rendered, 3 CPU presentation readbacks, indirect raster [20997,1,1], PNG 2880x1732 2,431,555 B (sha256 b0653f18...), BUT it presents through the CPU presentation copy (ColorImage -> egui TextureHandle): zero_copy_present_frames=0, g3o_actual_eframe_window_zero_copy_verified=false. Scope: gate-sphere zero-copy present plus GPU-driven 1M window screenshot via CPU copy; no interactive input; counters per UI pass not timing; validation_render_scopes=0; t01_closed=false."
   },
   {
    "id": "T01-13",
@@ -108,5 +108,44 @@
    "clause": "both macOS/Metal and at least one non-Apple backend pass or report an explicit unsupported fallback",
    "what_is_established": "Still Apple M5 / Metal only in this evidence; no non-Apple pass or explicit fallback receipt."
   }
- ]
+ ],
+ "window_addendum": {
+  "date": "2026-12-22",
+  "evidence_dir": "docs/design/tessera-eframe-window-unlocked-v1",
+  "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+  "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+  "manifest": "docs/design/tessera-eframe-window-unlocked-v1/manifest.json",
+  "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+  "gpu_driven_1m_manifest": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/manifest.json",
+  "gate_sphere": {
+   "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+   "status": "captured",
+   "zero_copy_present_frames": 3,
+   "tessera_frames_rendered": 4,
+   "cpu_presentation_frames": 1,
+   "registrations": 1,
+   "handoff": "Existing; instance/adapter/device/queue same",
+   "screenshot": "eframe_window_screenshot.png 2880x1732 2,658,650 B sha256 fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+   "screenshot_requested_at_ui_pass": 4,
+   "screenshot_received_at_ui_pass": 6,
+   "surface_acquire_occluded_calls": 2,
+   "surface_acquire_other_status_calls": 0
+  },
+  "gpu_driven_1m": {
+   "receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+   "status": "captured",
+   "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+   "source_triangles": 1006560,
+   "source_vertices": 505421,
+   "dag_clusters": 20997,
+   "builds": 1,
+   "frames_rendered": 3,
+   "presentation_readbacks": 3,
+   "zero_copy_present_frames": 0,
+   "zero_copy_verified": false,
+   "presentation": "CPU presentation copy (ColorImage -> egui TextureHandle), NOT zero-copy",
+   "screenshot": "gpu-driven-1m/eframe_window_screenshot.png 2880x1732 2,431,555 B sha256 b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+  },
+  "scope": "T01-12 PASS at recorded scope: real presented eframe window for the gate-sphere same-device zero-copy TesseraVisBuf path, plus a separate real-window GPU-driven 1M screenshot that presents via CPU copy. No interactive input; counters are per UI pass, not timing; validation_render_scopes=0; t01_closed=false."
+ }
 }

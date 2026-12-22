@@ -370,7 +370,7 @@
       "what_is_established": [
         "All new receipts report hardware_accelerated=true on Apple M5 / Metal / IntegratedGpu: G4p scene node, G4m exact timing, G4o sim optimization, G4n readback-free, G4q parity, G4r release, G4s pipelined. v1 100k runtime and native timing receipts are also hardware accelerated.",
         "100k runtime v1: all 24 on frames have particles_output_present=true and draw_calls=4 (2 scene + 2 GPU-indirect particle draws); 1 resident seed and 24 resident steps; software fallback would return particles_output=None and fail the checks.",
-        "Readback-free path draw calls off 2 -> on 4; pipelined checks require particles_output/hash equality; the recipe's cp_reference fallback is a declared capability, not the executed path."
+        "Readback-free path draw calls off 2 -> on 4; pipelined checks require particles_output/hash equality; the recipe's cpu_reference fallback is a declared capability, not the executed path."
       ],
       "gaps": [
         "Single host/backend (Apple M5 / Metal) only; no cross-backend validation was performed (second-backend probe exists for Tessera, not this gate)."
@@ -610,7 +610,7 @@
     {
       "path": "docs/design/continuum-c02-closure-v1/gates.json",
       "bytes": 23076,
-      "sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde"
+      "sha256": "46854dbd914ca570e4006009dabd2d8c790c8632b348b793f3049134b679a1b3"
     },
     {
       "path": "docs/design/continuum-c02-closure-v1/README.md",

@@ -30,7 +30,7 @@
       "closure_gate": "A validator passes on real repository citations and the convergence-gates job is enabled as a required check; GPU and performance gates remain separate.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
         "crate": null,
         "symbol": "G5/G6 rows",
         "test_names": [],
@@ -63,7 +63,7 @@
       "closure_gate": "Adopt the ledger-local namespace explicitly; export a real REA bundle separately only if its evidence ids come from that bundle.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S3.1 evidence is prose",
         "test_names": [],
@@ -98,7 +98,7 @@
       "closure_gate": "Enumerate the authorized UE 5.9.0 boundary at CL 61469031 with path, line count, sha256 and disposition for every file; do not commit UE source.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S3.2 source surface",
         "test_names": [],
@@ -554,12 +554,12 @@
       "closure_gate": "Add a stateful resident step entry point and prove no whole-particle upload or counter reset in steady state, with multi-step parity and visible pixels.",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+        "file_sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::run_inner",
         "test_names": [],
-        "line_start": 2551,
-        "line_end": 2559
+        "line_start": 2560,
+        "line_end": 2568
       },
       "superseded_by": "REA-E-0042",
       "note": "Superseded by REA-E-0042: at pin b59fcc9 run_inner delegates to dispatch_inner; the stateless resident=None branch still re-uploads state, while step_resident(Some(seed)) is the new stateful path."
@@ -594,7 +594,7 @@
       "closure_gate": "At pin b59fcc9 the unified resident branch exists (REA-S-0105) but no production runtime caller sets particles=Some; the proof binary is not a production producer. Produce one authored effect via runtime.rs (not a proof binary) and capture off/on.",
       "target": {
         "repo_path": "crates/foreplay-render/src/unified_pipeline.rs",
-        "file_sha256": "2fa04d0ca2a264f6408b0d2de2791107805b9eb7cc309bca2c0fb6aee122c9b1",
+        "file_sha256": "d5c86e77c1de8755f27f254cf1f9e2af4b6fe0a25766723c35b62d1eba2e67c1",
         "crate": "foreplay-render",
         "symbol": "UnifiedRenderFrameInput::particles",
         "test_names": [],
@@ -776,7 +776,7 @@
       "closure_gate": "Re-run the current suite and record the result; this row is historical and must not be read as current.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "megawave all-nine initial failure",
         "test_names": [],
@@ -852,7 +852,7 @@
       "closure_gate": "Add a required GPU runner job that fails on absent adapter, and a receipt distinguishing PASS, FAIL and SKIPPED_UNAVAILABLE.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "P-05 test/CI gate row",
         "test_names": [],
@@ -1000,7 +1000,7 @@
       "closure_gate": "Retain this as a generator-strength finding, not a trim-sheet, texel-density or AAA-quality closure.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S6.1 what is real",
         "test_names": [],
@@ -1034,7 +1034,7 @@
       "closure_gate": "Compute per-triangle px/m from real UVs and world areas; target >=95% of triangles within +-5% of a chosen density and report exceptions.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S6.1 actual density",
         "test_names": [],
@@ -1139,7 +1139,7 @@
       "closure_gate": "Repack with the required gutter or wire per-region mip tails into the real sampler, then validate cross-chart bleed with a capture.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S6.8 round 8 gutter audit",
         "test_names": [],
@@ -1174,7 +1174,7 @@
       "closure_gate": "Run a corrected or final-filter comparison, or record the limitation in the proof and plan without a truth claim.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
         "crate": null,
         "symbol": "G7 dense-truth warning",
         "test_names": [],
@@ -1240,7 +1240,7 @@
       "closure_gate": "Use unwrap then Pack only when every chart is pre-cut to one tile; keep typed failure states and do not claim trim-band layout or uniform density.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "foil conditional GO and measured limits",
         "test_names": [],
@@ -1305,7 +1305,7 @@
       "closure_gate": "Keep the licence notice and pins in provenance records; review any external asset capture before it enters the repository.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "S6.7 Licence and provenance",
         "test_names": [],
@@ -1341,7 +1341,7 @@
       "closure_gate": "Fetch and archive a dated, licence-reviewed snapshot with response hash before treating the URL text as verified evidence; otherwise keep it an external reference.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee",
+        "file_sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac",
         "crate": null,
         "symbol": "Epic Nanite/Niagara references",
         "test_names": [],
@@ -1379,7 +1379,7 @@
       "closure_gate": "A green GitHub Actions run of convergence-gates.yml, branch protection marking rea-evidence-ledger required, and a GPU CI runner; local proof gates do not replace those, and other ledger rows remain uncovered (REA-U-0009).",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
         "crate": null,
         "symbol": "Wave C outcome and still-open list",
         "test_names": [],
@@ -1547,7 +1547,7 @@
       "closure_gate": "Close production C-02: production runtime producer, 100k/60Hz GPU timing, alive compaction/indirect draw, persistent spawn/sub-emitter, IR recipe and main-view capture (REA-U-0012).",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "9fb93d1fe48ee6751506a5b3a860cba8cf660de432e70bef2e0b9fe8efda5d5a",
+        "file_sha256": "5024654e0d5aabb6999ced8aa20abf795176c66311c7e43c582cb1d30f4f9cf1",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::step_resident",
         "test_names": [
@@ -1866,7 +1866,7 @@
       "closure_gate": "A later refresh with a clean committed pin, and a GitHub Actions run plus branch protection proving the required-check workflow (REA-U-0011).",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
         "crate": null,
         "symbol": "Wave G outcome rows / ledger refresh",
         "test_names": [],
@@ -3401,7 +3401,7 @@
         "test_names": [],
         "line_start": 194,
         "line_end": 249,
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e"
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9"
       }
     },
     {
@@ -3904,7 +3904,7 @@
       "superseded_by": null,
       "target": {
         "repo_path": "docs/design/continuum-c02-closure-v1/gates.json",
-        "file_sha256": "c502beb836a89a90a645fdf6d9daf17abbcbe5a2a91b4d5395bdeaebcef26ea8",
+        "file_sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde",
         "crate": null,
         "symbol": "G4k C-02 dossier verdict (3 PASS / 4 PARTIAL)",
         "test_names": [],
@@ -4228,7 +4228,7 @@
       ],
       "claim": "Wave M G3y read-only T-01 closure audit: T-01 NOT CLOSED; 13 audited clauses = 7 PASS / 3 PARTIAL / 0 FAIL / 3 NOT_MEASURED. PASS: real 1M persistent node into editor view, GPU indirect dispatch, oracle 0 mismatches, steady no-readback/HAL delta 0, visible 31,027 px, validation clean, 1M actual source. PARTIAL: dispatch-count total (actual 13 compute dispatches/frame, not the receipts 10: 4 cull + 3 prepare + produce + clear + raster + finalize + HW fallback + shade; receipt totals were not corrected), before/after lacks a same-view off->on pair (legacy control uses the reduced config), perf only a standalone benchmark without presented total-frame p95. NOT_MEASURED: hero asset class, windowed/presented (console locked, Occluded 479/479), non-Apple backend. Verifier checks 27 evidence hashes/source anchors and self-test; no scorecard row flipped. Every receipt still records t01_closed=false.",
       "disposition": "recorded_result",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-TESSERA",
@@ -4248,10 +4248,10 @@
         "REA-G-0062"
       ],
       "closure_gate": "Preserve the NOT CLOSED verdict: fix dispatch-count receipts, add same-view before/after and presented perf, supply a hero asset, capture a presented frame and a non-Apple backend or explicit fallback; re-audit afterwards.",
-      "superseded_by": null,
+      "superseded_by": "REA-E-0115",
       "target": {
         "repo_path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
-        "file_sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343",
+        "file_sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f",
         "crate": null,
         "symbol": "G3y T-01 closure audit verdict (7 PASS / 3 PARTIAL / 3 NOT_MEASURED)",
         "test_names": [],
@@ -4269,7 +4269,7 @@
       ],
       "claim": "Wave J-M ledger refresh at pin 4e4511ca (Wave M closure commit is 633317bd; the snapshot re-reads every commit-pinned source/target at the current clean HEAD): re-pinned from 4f881f9a, re-hashed 79 changed source files and re-pointed 38 source excerpt ranges (plus 5 claim target ranges and 22 target hashes). Added 18 Wave J-M proof claims REA-E-0094..0111, this refresh record and two remaining-gap claims (REA-E-0113 T-01, REA-E-0114 C-02); new sources REA-S-0253..0314 and gates REA-G-0045..0063. Superseded REA-E-0089/0090/0091. Unknowns REA-U-0002/U-0012/U-0016 reworded; U-0009/U-0011 carry this refresh. Validator OK, 16 self-tests OK, gate_wrapper exit 0 with gpu_checks_executed=false; verified count is proof-scoped only and no closure-board row is closed.",
       "disposition": "recorded_result",
-      "status": "partial",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-LEDGER",
@@ -4290,10 +4290,10 @@
         "REA-G-0063"
       ],
       "closure_gate": "Re-run the refresh after the next wave; the ledger is a snapshot and does not adjudicate prose truth or execute GPU tests.",
-      "superseded_by": null,
+      "superseded_by": "REA-E-0119",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "c261ce7a2f955451947c3275cccec33daf81e9274bb60adad180e043d3b3e02e",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
         "crate": null,
         "symbol": "Closure board Wave M outcome and dispatch correction",
         "test_names": [],
@@ -4311,7 +4311,7 @@
       ],
       "claim": "Remaining T-01 gap at pin 4e4511ca: the Wave M audit records T-01 NOT CLOSED (7 PASS / 3 PARTIAL / 3 NOT_MEASURED, t01_closed=false). Missing closure evidence: (a) dispatch-count totals say 10 but the actual total is 13 compute dispatches/frame; (b) the before/after receipt is a legacy-control pair, not a same-view off->on pair, and the control uses the reduced G3i config; (c) perf is standalone G3m only, with no main-view or presented total-frame p95; (d) hero asset class is not measured (procedural sphere only, one DAG mesh per view); (e) windowed/presented is blocked (locked console, Occluded 479/479) and the GPU-driven view uses a CPU presentation copy with no zero-copy present route; (f) no non-Apple backend pass or explicit unsupported fallback. No closure claim is made.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-TESSERA",
@@ -4330,10 +4330,10 @@
         "REA-G-0001"
       ],
       "closure_gate": "Close all T-01 clauses with receipts: correct dispatch totals, same-view before/after with equal config, presented total-frame p95, hero asset/multi-mesh, presented frame, non-Apple backend; then re-audit. Do not flip the scorecard row to PASS until then.",
-      "superseded_by": null,
+      "superseded_by": "REA-E-0120",
       "target": {
         "repo_path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
-        "file_sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343",
+        "file_sha256": "b10a565f1203196f4500026afbf0da08f2c728d0e307869de73be7f4dc9e412f",
         "crate": null,
         "symbol": "G3y T-01 remaining gap (NOT CLOSED)",
         "test_names": [],
@@ -4351,7 +4351,7 @@
       ],
       "claim": "Remaining C-02 gap at pin 4e4511ca: C-02 is NOT CLOSED after Wave M. The exact-production G3 gate PASSES (particle_step p95 1.596292 ms, 20/20, byte-identical final HDR). G2 still FAILS: the 192x192 BlockingCapture render wall is p50 80.73 / p95 122.84 ms and no presented 60 Hz frame exists. Also unproven: default SSGI/SSR parity (shared-content parity is opt-in, default gap 9,275/36,864 px), windowed/presented 100k zero-copy path, a cook/catalog consumer, cross-backend validation. The C-02 dossier gate table was not re-scored after Wave L/M. No closure is claimed.",
       "disposition": "confirmed_gap",
-      "status": "open",
+      "status": "superseded",
       "authority": "observed",
       "uncertainty": "low",
       "owner_id": "REA-O-CONTINUUM",
@@ -4369,7 +4369,7 @@
         "REA-G-0001"
       ],
       "closure_gate": "Close G2 with a real 60 Hz presented frame at 100k, implement or explicitly scope default SSGI/SSR parity, add the windowed zero-copy/cook path and cross-backend validation, then re-score the seven C-02 gates.",
-      "superseded_by": null,
+      "superseded_by": "REA-E-0121",
       "target": {
         "repo_path": "docs/design/continuum-c02-sim-optimization-v1/README.md",
         "file_sha256": "9f9f7a2908f70ba8fc21c5ea62f2abfaf7df64d490b66c33408bf3f74cc51998",
@@ -4380,6 +4380,326 @@
         "line_end": 25
       },
       "note": "Wave M remaining C-02 gap; supersedes REA-E-0091."
+    },
+    {
+      "evidence_id": "REA-E-0115",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave N G3z T-01 gap-fix evidence on Apple M5 Metal: T-01 is still NOT CLOSED (t01_closed=false) with the clause table now 11 PASS / 0 PARTIAL / 0 FAIL / 2 NOT_MEASURED. Dispatch total corrected to 13 compute dispatches/frame = 4 cull + 3 single-workgroup prepare + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1 (+1 composite); the fresh receipt reports 13, the source formula is fixed and the old Wave M receipts stay frozen at 10. Same-view real-editor-UI pair (legacy LitPbrAgx default RT-Shadows tier, then GPU-driven; same persistent 1M node / camera / tick; 480x300 after the centred crop): coverage IoU 0.999967771, both 31,027 / only-legacy 1 / only-GPU 0; whole-frame pixel diff 144,000/144,000 because shading and clear colours differ. Release per-frame host-wall timing at 512x300: GPU-driven presenting p95 11.810 ms vs legacy UnifiedSceneRenderer blocking-capture p95 92.757 ms (48-sample blocks identical RGBA SHA-256); host wall only, no GPU timestamps. Authored beech-2.glb (5,708 tris / 6,837 verts / 3 merged primitives) drawn through a persistent MeshInstance3D tessera_authored_glb_path node: 345 DAG clusters, 87 selected, 9,035 covered px, 2 builds total, forced resync reused the view. Remaining NOT_MEASURED: on-screen presented frame (headless offscreen only, console locked) and non-Apple backend. Source inconsistency flagged: gates.json overall.summary says 1.945/175.215 ms while the receipt, the T01-11 clause and the README all say 11.810/92.757 ms; this ledger follows the receipt.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0315",
+        "REA-S-0319",
+        "REA-S-0323",
+        "REA-S-0324",
+        "REA-S-0325",
+        "REA-S-0326",
+        "REA-S-0327",
+        "REA-S-0328",
+        "REA-S-0342",
+        "REA-S-0343",
+        "REA-S-0344",
+        "REA-S-0352"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002",
+        "REA-U-0016"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0064",
+        "REA-G-0065"
+      ],
+      "closure_gate": "Provide an on-screen presented frame (unlock the console; this is headless offscreen UI only) and a non-Apple backend pass or explicit fallback, then re-audit all 13 T-01 clauses; the per-view host-wall benchmark is not a presented whole-frame p95. t01_closed stays false.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/tessera-t01-gap-fixes-v1/README.md",
+        "file_sha256": "7b0b1e85b609eb03839f6e9370d439e09f45b9af8a7cb4a67feef5d3066f5d31",
+        "crate": null,
+        "symbol": "T-01 gap fixes: 11 PASS / 0 PARTIAL / 2 NOT_MEASURED (NOT CLOSED)",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 199
+      },
+      "note": "Wave N G3z; supersedes the Wave M clause verdicts in REA-E-0111. Host wall only; one static merged GLB, not a multi-mesh hero."
+    },
+    {
+      "evidence_id": "REA-E-0116",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4",
+        "G2"
+      ],
+      "claim": "Wave N G4r: fresh release build of the exact 100k recipe (seed 1337, trail 8, sections 6, radius_scale .16) through the persistent ContinuumEffect3D node, zero-copy shared-content policy, 192x192 offscreen, 3 rounds x 24 steps (n=72), 22/22 measurement-trust checks, no per-frame readback. G2 still FAILS: wait-inclusive frame wall p50 10.174 / p95 67.297 ms vs the 16.667 ms budget (before 13.684 / 81.050). CPU encode p50 4.191 / p95 11.808 ms and GPU busy union p95 8.354 ms are inside budget; the blocker is the GPU completion-wait tail / idle envelope (steady wait p95 28.64, idle p95 10.91 ms; host load 31-36). G3 particle_step p95 1.783 ms PASS. Alive 100k->47,420 in all 3 rounds; RGBA checkpoints 6d586e61 / 9f26554f / 7f81dd83 match the G4q shared-content reference. CPU hotspot fixed: producer emits the 19.2MB seed payload only on its first frame then a header-only input; runner skips the 12.8MB trail-ring scratch copy and event clear on resident non-seed steps; resident p_cnt uses capacity; a seedless seeding call fails closed. Release tests: gpu_particles 11 pass and named zero-copy/unified tests pass; debug player continuum 13 pass; release player continuum 10 pass + 3 fail on pre-existing debug seed-hash constants. No window/present; single Apple M5 Metal host.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0316",
+        "REA-S-0320",
+        "REA-S-0329",
+        "REA-S-0330",
+        "REA-S-0331",
+        "REA-S-0332",
+        "REA-S-0345",
+        "REA-S-0346",
+        "REA-S-0347",
+        "REA-S-0348",
+        "REA-S-0350"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0066"
+      ],
+      "closure_gate": "G2 still fails at p95 67.297 ms; separate the GPU wait tail from host load with a quiet-host rerun and produce a presented 60 Hz frame; this is an offscreen 192x192 single-host result, not C-02 closure.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/continuum-c02-release-60hz-v1/README.md",
+        "file_sha256": "3fbaaaf15faecbcf4fbce26a4d52f5b26a58f1b0e68efc7ee951431593392b6b",
+        "crate": null,
+        "symbol": "G4r release 60Hz gate: G2 FAIL, G3 PASS",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 283
+      },
+      "note": "Wave N G4r; G2 FAIL, G3 PASS; offscreen only; load-contended host."
+    },
+    {
+      "evidence_id": "REA-E-0117",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4",
+        "G2"
+      ],
+      "claim": "Wave O G4s: pipelined steady-throughput proof of the exact 100k zero-copy/shared-content path, release build, 192x192 offscreen, depth 2, 3x120 frames per repeat, 4 repeats. G2 remains NOT CLOSED: the defined G2-P post-seed/post-fill pipelined cadence is 1 PASS / 3 FAIL and not reproducible. Repeat A passes (post-seed inter-submit p95 11.848 ms, heavy steps 4-24 12.305 ms, min steady 143.29 fps); B/C/D fail (post-seed p95 59.82 / 38.91 / 16.86 ms; heavy 41.23 / 17.64 / 43.89 ms). GPU busy union p95 5.3-7.6 ms in all repeats; failed repeats have CPU encode p95 54.87 / 35.56 / 11.55 ms under host load 25-31. The synchronous 24-step frame-wall control fails all repeats (31.28 / 31.71 / 23.07 / 45.19 ms). Pipelining is real (in_flight {1:1, 2:119}; up to 98 incomplete CBs after submit; same-queue step seq < overlay seq; 0 map probes; post-seed 0 uploads/allocs; hashes and alive correct) but the gate cannot be cherry-picked. G3 uses the serial control: particle_step p95 1.456 / 1.388 / 1.520 / 1.458 ms PASS; pipelined per-command-buffer G3 is not equivalent. 24/24 measurement-trust checks in every repeat. Repeat A's older sync-gate field was computed on the diluted 120-step window and is superseded by the README 24-step value. The exact recipe decays to 0 alive by ~step 40, so the 120-frame p95 is diluted; no sustained 100k-alive workload exists.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0317",
+        "REA-S-0321",
+        "REA-S-0333",
+        "REA-S-0334",
+        "REA-S-0335",
+        "REA-S-0336",
+        "REA-S-0337",
+        "REA-S-0349",
+        "REA-S-0351"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0067"
+      ],
+      "closure_gate": "G2 is not closed: the steady pipelined cadence passes only 1 of 4 repeats and the synchronous 24-step wall fails all repeats; a quiet-host rerun under a predeclared measure and a real presented frame are needed. No sustained 100k-alive workload.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/continuum-c02-pipelined-throughput-v1/README.md",
+        "file_sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f",
+        "crate": null,
+        "symbol": "G4s pipelined throughput: G2-P 1 PASS / 3 FAIL; G2 not closed",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 239
+      },
+      "note": "Wave O G4s; G2-P 1 PASS / 3 FAIL; offscreen; finite-lifetime recipe; do not cherry-pick repeat A."
+    },
+    {
+      "evidence_id": "REA-E-0118",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Wave O G3aa second-backend probe (no engine change): NO second-backend GPU-driven Tessera frame; T01-13 remains NOT_MEASURED and t01_closed=false. The default wgpu 30.0.2 build on Apple is Metal-only. With wgpu/vulkan-portability + MoltenVK 1.4.2 the Apple M5 / Vulkan / IntegratedGpu adapter and device work and minimal compute and render readbacks match Metal SHA-256, but the 1M GPU-driven path fails at NaniteClusterHierarchyCullerGpu::new (MoltenVK MSL compile: undeclared gl_WorkGroupSize, spvArrayCopyFromConstantToThreadGroup; device lost then create_buffer panic); the CPU-selected compressed-VisBuf fallback also fails (float4[8] MSL conversion). With wgpu/angle + host-app-bundled ANGLE the adapter is GLES 3.0: downlevel device, render readback passes, compute fails (compute/storage limits 0; four host bundles same). The Metal 1M baseline reproduces the G3n hashes. Vulkan via MoltenVK is still the same Apple M5 hardware, not an independent non-Apple proof.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0317",
+        "REA-S-0322",
+        "REA-S-0338",
+        "REA-S-0339",
+        "REA-S-0340",
+        "REA-S-0341",
+        "REA-S-0353"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0068"
+      ],
+      "closure_gate": "T01-13 still needs a non-Apple backend GPU-driven frame or an explicitly accepted explicit unsupported fallback at T-01 audit scope; this probe documents host-local unsupported results only and flips no clause.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/tessera-second-backend-probe-v1/README.md",
+        "file_sha256": "8a081ac164d6cd8610ce19613917eadb2fc1ea1eb36f79de166c5759697a423b",
+        "crate": null,
+        "symbol": "G3aa second-backend probe: no cross-backend GPU-driven frame",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 232
+      },
+      "note": "Wave O G3aa; no cross-backend frame; T01-13 NOT_MEASURED."
+    },
+    {
+      "evidence_id": "REA-E-0119",
+      "family": "ledger",
+      "row_refs": [
+        "G5",
+        "G6"
+      ],
+      "claim": "Wave N/O REA ledger refresh at pin 63705c68 (previous pin 4e4511ca; includes the Wave O closure commit 8b6231f8 and Round 81): every commit-pinned source and target was re-read at the new pin. 67 source entries changed whole-file SHA-256; 59 excerpt anchors matched at the same lines, 6 were remapped by exact text and 2 were re-anchored (REA-S-0034 gpu_particles_advanced upload branch; REA-S-0105 unified_pipeline resident consumer). 22 claim targets changed hash and 1 target range moved (REA-E-0015). After the Wave O commit 8b6231f8 moved to HEAD 63705c68, only the closure board changed among cited files: 19 closure-board sources and 7 closure-board targets were re-hashed at identical line anchors. Adds claims REA-E-0115..0121 (4 Wave N/O proof results, this refresh, T-01 and C-02 remaining gaps), sources REA-S-0315..0353 and gates REA-G-0064..0069. Supersedes REA-E-0111 (Wave M clause verdicts, by the Wave N gap-fix claim), REA-E-0112 (refresh), REA-E-0113 (T-01 gap) and REA-E-0114 (C-02 gap). Unknowns REA-U-0002/U-0012/U-0016 are reworded to the Wave O state; U-0009/U-0011 carry this refresh. Validator OK, 16 self-tests OK, gate_wrapper exit 0 with gpu_checks_executed=false; verified claims remain proof-scoped only and no closure-board row is closed.",
+      "disposition": "recorded_result",
+      "status": "partial",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-LEDGER",
+      "source_ids": [
+        "REA-S-0315",
+        "REA-S-0316",
+        "REA-S-0317",
+        "REA-S-0318",
+        "REA-S-0320",
+        "REA-S-0321",
+        "REA-S-0322",
+        "REA-S-0118"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0009",
+        "REA-U-0011"
+      ],
+      "gate_ids": [
+        "REA-G-0001",
+        "REA-G-0069"
+      ],
+      "closure_gate": "Re-run the refresh after the next wave; the ledger is a snapshot and does not adjudicate prose truth or execute GPU tests.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/continuum-tessera-closure-board.md",
+        "file_sha256": "4e6cacc5ed1f0d132fd777d129e5ab9fde925e0ccf18126507f55269e6e911e9",
+        "crate": null,
+        "symbol": "Closure board Wave O outcome rows",
+        "test_names": [],
+        "line_start": 398,
+        "line_end": 405
+      },
+      "note": "Wave N/O ledger refresh record; supersedes REA-E-0112."
+    },
+    {
+      "evidence_id": "REA-E-0120",
+      "family": "tessera",
+      "row_refs": [
+        "T-01",
+        "G3"
+      ],
+      "claim": "Remaining T-01 gap after Waves M/N/O at pin 63705c68: T-01 is NOT CLOSED (t01_closed=false; 11 PASS / 0 PARTIAL / 0 FAIL / 2 NOT_MEASURED after Wave N G3z). Closed since Wave M: dispatch-count total corrected to 13; same-view real-editor-UI before/after pair (IoU 0.999967771); release per-view host-wall timing (GPU-driven presenting p95 11.810 vs legacy 92.757 ms); authored beech-2.glb path (5,708 tris, 9,035 px, one static merged mesh). Still NOT_MEASURED: (a) on-screen/windowed presented frame - headless offscreen UI only, desktop_window_screenshot=false, console locked, no zero-copy present for the GPU-driven view; (b) non-Apple backend - the Wave O G3aa probe found no second-backend GPU-driven frame: MoltenVK fails on the hierarchy-culler MSL compile and GL/ANGLE is ES3.0 render-only with compute limits 0, so T01-13 stays NOT_MEASURED. Scope is still one static merged GLB or procedural sphere, no multi-mesh hero hierarchy, no streaming/skinning, no Hi-Z (opt-in off), host-wall per-view timings only (no presented whole-frame p95). No closure claim.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-TESSERA",
+      "source_ids": [
+        "REA-S-0315",
+        "REA-S-0316",
+        "REA-S-0317",
+        "REA-S-0319",
+        "REA-S-0322",
+        "REA-S-0328"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0002",
+        "REA-U-0016"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Capture an on-screen presented GPU-driven frame (unlock the console) and a non-Apple backend pass or explicit fallback; add a presented whole-frame p95; then re-audit all T-01 clauses. Do not flip the scorecard.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
+        "file_sha256": "b000c64e7bec64d47a400c5176bc2b39b094b5ca63d874b53c0073c704f3596f",
+        "crate": null,
+        "symbol": "G3z T-01 remaining gap (NOT CLOSED, 11 PASS / 2 NOT_MEASURED)",
+        "test_names": [],
+        "line_start": 7,
+        "line_end": 18
+      },
+      "note": "Wave N/O remaining T-01 gap; supersedes REA-E-0113 and the Wave M clause verdicts in REA-E-0111."
+    },
+    {
+      "evidence_id": "REA-E-0121",
+      "family": "continuum",
+      "row_refs": [
+        "C-02",
+        "G4"
+      ],
+      "claim": "Remaining C-02 gap after Waves N/O at pin 63705c68: C-02 is NOT CLOSED. Exact-production G3 PASSES on the serial awaited definition (Wave N release particle_step p95 1.783 ms; Wave O serial control 1.456 / 1.388 / 1.520 / 1.458 ms across 4 repeats) and the persistent ContinuumEffect3D node + shared-content zero-copy parity remain proof-scoped. G2 STILL FAILS: Wave N release frame wall p95 67.297 ms (p50 10.174) on the exact 100k zero-copy/shared 192x192 path with 22/22 checks; CPU encode p95 11.808 ms and GPU busy union p95 8.354 ms are inside budget, the blocker is the GPU completion-wait tail / instrumented idle envelope under host load 31-36. The Wave O pipelined depth-2 trial is genuinely non-blocking but G2-P is 1 PASS / 3 FAIL across 4 repeats (A passes: post-seed p95 11.848 / heavy 12.305 ms; B/C/D fail; the synchronous 24-step control fails all: 31.28 / 31.71 / 23.07 / 45.19 ms), and the recipe decays to 0 alive by ~step 40 so the 120-frame p95 is diluted. Still unproven: a presented/windowed 60 Hz frame at 100k, default SSGI/SSR parity (shared policy is opt-in), a cook/catalog consumer, cross-backend validation, a sustained 100k-alive workload. No closure claim.",
+      "disposition": "confirmed_gap",
+      "status": "open",
+      "authority": "observed",
+      "uncertainty": "low",
+      "owner_id": "REA-O-CONTINUUM",
+      "source_ids": [
+        "REA-S-0316",
+        "REA-S-0317",
+        "REA-S-0320",
+        "REA-S-0321",
+        "REA-S-0329",
+        "REA-S-0330",
+        "REA-S-0333",
+        "REA-S-0334",
+        "REA-S-0335",
+        "REA-S-0336",
+        "REA-S-0337"
+      ],
+      "contradicting_source_ids": [],
+      "unknown_ids": [
+        "REA-U-0012"
+      ],
+      "gate_ids": [
+        "REA-G-0001"
+      ],
+      "closure_gate": "Close G2 with a reproducible predeclared 60 Hz measurement and a real presented 100k frame, implement or explicitly scope default SSGI/SSR parity, add the windowed/cook path and cross-backend validation, then re-score all seven C-02 gates. Do not use the diluted 120-frame p95 or cherry-pick repeat A.",
+      "superseded_by": null,
+      "target": {
+        "repo_path": "docs/design/continuum-c02-pipelined-throughput-v1/README.md",
+        "file_sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f",
+        "crate": null,
+        "symbol": "G4s remaining C-02 gap: G2 NOT CLOSED",
+        "test_names": [],
+        "line_start": 1,
+        "line_end": 239
+      },
+      "note": "Wave N/O remaining C-02 gap; supersedes REA-E-0114."
     }
   ]
 }

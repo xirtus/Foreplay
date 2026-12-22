@@ -229,6 +229,11 @@ pub struct GroomReceipt {
     /// Round-62 G5-2 persisted derived cards summary (None = no cards).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cards: Option<GroomCardsReceipt>,
+    /// Round-82 opt-in persisted G5-4 contact-correction receipt. The authored
+    /// GLB and groom sidecars are unchanged; when present the preview applies
+    /// these offsets to sampled hair points/roots and cloth vertices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    contact_correction: Option<foreplay_persona::contact_correction::ContactCorrectionReceipt>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -396,6 +401,7 @@ impl GroomReceipt {
             source_bytes: Some(expected_bytes),
             render_config: GroomRenderConfig::default(),
             cards: None,
+            contact_correction: None,
         };
         receipt.validate()?;
         Ok(receipt)
@@ -407,6 +413,9 @@ impl GroomReceipt {
         self.render_config.validate()?;
         if let Some(cards) = &self.cards {
             cards.validate()?;
+        }
+        if let Some(contact_correction) = &self.contact_correction {
+            contact_correction.validate().map_err(groom_error)?;
         }
         match (&self.source_sha256, self.source_bytes) {
             (Some(sha256), Some(bytes)) => {
@@ -521,6 +530,25 @@ impl GroomReceipt {
             cards.validate()?;
         }
         self.cards = cards;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Round-82 opt-in persisted G5-4 contact-correction receipt.
+    #[must_use]
+    pub fn contact_correction(&self) -> Option<&foreplay_persona::contact_correction::ContactCorrectionReceipt> {
+        self.contact_correction.as_ref()
+    }
+
+    /// Return this receipt with a persisted contact-correction receipt.
+    pub fn with_contact_correction(
+        mut self,
+        contact_correction: Option<foreplay_persona::contact_correction::ContactCorrectionReceipt>,
+    ) -> Result<Self, CharacterDocumentError> {
+        if let Some(contact_correction) = &contact_correction {
+            contact_correction.validate().map_err(groom_error)?;
+        }
+        self.contact_correction = contact_correction;
         self.validate()?;
         Ok(self)
     }
