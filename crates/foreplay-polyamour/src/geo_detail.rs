@@ -826,6 +826,11 @@ impl StringInterner {
         (&self.strings, &self.index)
     }
 
+    /// Interns every string of `self` into `into`; entry `id` is the id there.
+    pub(crate) fn remap_into(&self, into: &mut StringInterner) -> Vec<u32> {
+        self.strings.iter().map(|s| into.intern(s)).collect()
+    }
+
     pub fn resolve(&self, id: u32) -> &str {
         self.strings
             .get(id as usize)
@@ -1249,8 +1254,12 @@ impl GeoDetail {
 
     /// Appends a packed primitive referencing `payload`.
     pub fn add_packed_primitive(&mut self, payload: PackedGeoPayload) -> usize {
-        let pt_pos = Vec3::from_array(payload.position);
-        let _pt = self.add_point(pt_pos);
+        self.add_point(Vec3::from_array(payload.position));
+        self.push_packed_primitive(payload)
+    }
+
+    /// Like [`Self::add_packed_primitive`] for callers that already copied the instance's point.
+    pub(crate) fn push_packed_primitive(&mut self, payload: PackedGeoPayload) -> usize {
         let packed_idx = self.packed_payloads.len() as u32;
         let kind = payload.kind;
         let frag_id = payload.fragment_id;

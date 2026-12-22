@@ -309,7 +309,11 @@ impl PolyMesh {
     /// Ear-clipping triangulation algorithm for an arbitrary planar n-gon.
     ///
     /// Returns a list of `[local_i0, local_i1, local_i2]` triangle vertex indices.
-    fn ear_clip_polygon(verts: &[u32], positions: &[Vec3], normal: Vec3) -> Vec<[usize; 3]> {
+    pub(crate) fn ear_clip_polygon(
+        verts: &[u32],
+        positions: &[Vec3],
+        normal: Vec3,
+    ) -> Vec<[usize; 3]> {
         let n = verts.len();
         if n == 3 {
             return vec![[0, 1, 2]];

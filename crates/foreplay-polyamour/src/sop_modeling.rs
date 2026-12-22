@@ -939,7 +939,8 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
                 }
                 GeoPrimKind::Packed { packed_idx, .. } => {
                     if let Some(payload) = src.packed_payloads.get(packed_idx as usize) {
-                        out.add_packed_primitive(payload.clone());
+                        // Its point is an ordinary source point and is already kept.
+                        out.push_packed_primitive(payload.clone());
                     }
                 }
                 GeoPrimKind::Vdb { volume_idx } => {
