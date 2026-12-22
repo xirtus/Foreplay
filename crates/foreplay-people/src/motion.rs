@@ -55,7 +55,7 @@ impl Motion {
     /// The pose at time `t` seconds (loops).
     pub fn pose(self, asset: &AnatomyAsset, t: f32) -> PoseSpec {
         let phase = (t / self.period()).rem_euclid(1.0);
-        match self {
+        let mut pose = match self {
             Motion::TPose => PoseSpec::rest(),
             Motion::Idle => idle(phase),
             Motion::Walk => walk(asset, phase),
@@ -65,8 +65,34 @@ impl Motion {
                     phase: phase * 16.0,
                 },
             ),
+        };
+        curl_fingers(
+            &mut pose,
+            match self {
+                Motion::TPose => 0.0,
+                Motion::Idle | Motion::Walk => 0.35,
+                Motion::Run => 0.8,
+            },
+        );
+        pose
+    }
+}
+
+/// Bends the fingers of both hands: 0 flat, 0.35 at rest by the side, 1 a
+/// loose fist. The little finger bends most, the thumb folds across.
+pub fn curl_fingers(p: &mut PoseSpec, amount: f32) {
+    for (finger, more) in [(2, 0.8), (3, 0.95), (4, 1.05), (5, 1.15)] {
+        for (bone, degrees) in [("proximal", 62.0), ("middle", 78.0), ("distal", 45.0)] {
+            p.rotate_sym(
+                &format!("finger_{bone}_{finger}"),
+                Z,
+                -degrees * more * amount,
+            );
         }
     }
+    p.rotate_sym("metacarpal_1", X, 25.0 * amount);
+    p.rotate_sym("finger_proximal_1", Y, 25.0 * amount);
+    p.rotate_sym("finger_distal_1", Y, 40.0 * amount);
 }
 
 fn relaxed_arms(p: &mut PoseSpec, swing: [f32; 2], elbow: f32) {
