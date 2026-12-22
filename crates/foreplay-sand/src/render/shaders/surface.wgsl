@@ -15,7 +15,15 @@
         let h0 = swell_(w, k, fine); let hx = swell_(w + vec2f(e, 0.), k, fine); let hz = swell_(w + vec2f(0., e), k, fine); wr = vec3f(h0, lines_(xz, p.y));
         var dl = 0.; if (dist < 9.) { dl = lines_(xz, p.y + .092 * e) - wr.z; } n = normalize(n - vec3f(hx.x - h0.x, 0., hz.x - h0.x + .0016 * dl) / e * wash * 1.25);
     }
+    // the dry upper beach is combed by the wind
+    let dry = ss(.20, .06, wet) * ss(.35, .75, loose) * ss(.30, .80, rel) * ss(18., 5., dist); var crest = 0.;
+    if (dry > 0.) {
+        let e = max(.003, dist * .0012); let r0 = ripple_(xz); let rx = ripple_(xz + vec2f(e, 0.)); let rz = ripple_(xz + vec2f(0., e));
+        let amp = .0055 * dry * (.55 + .45 * vn(xz * .45 + 9.)); crest = r0.y * dry;
+        n = normalize(n - vec3f(rx.x - r0.x, 0., rz.x - r0.x) / e * amp);
+    }
     let gn = n; var z = grain_normal(p, foot, n, dist, mix(.40, .85, loose) * mix(1., .45, ss(.93, 1., wet)));
+    z.tone -= .13 * crest; // coarse, darker grains collect on the crests
     let jit = h21(frag + .5);
     var ao = 1.; if (inside && dist < 24.) { ao = mix(ground_ao(p, jit), 1., ss(14., 24., dist)); }
     var sh = sun_shadow(p, gn, frag);
