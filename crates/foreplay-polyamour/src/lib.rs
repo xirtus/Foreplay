@@ -36,13 +36,17 @@ pub mod section_loom;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
+pub mod sop_attr_ops;
 pub mod sop_blend;
+pub mod sop_cleanup;
 pub mod sop_cut;
 pub mod sop_dag;
 #[cfg(test)]
 mod sop_integrity_tests;
+pub mod sop_kit;
 pub mod sop_manifest;
 pub mod sop_modeling;
+pub mod sop_normals;
 pub mod sop_topology_ops;
 pub mod sop_trace;
 pub mod sparse_sdf;
