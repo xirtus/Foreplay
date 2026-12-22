@@ -15,6 +15,7 @@ path = "src/main.rs"
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-persona = { path = "../foreplay-persona" }
+foreplay-eyes = { path = "../foreplay-eyes" }
 super-persona = { path = "../super-persona" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
