@@ -27,6 +27,7 @@ pub mod body;
 pub mod build;
 pub mod ground;
 pub mod idle;
+pub mod jump;
 pub mod learned;
 pub mod look;
 pub mod model;

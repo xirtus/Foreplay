@@ -184,6 +184,8 @@ struct Steps {
     lift_early: f32,
     /// How far behind mid-stance the print lies under the hips, metres.
     trail: f32,
+    /// Turning on the way, rad/s to the left.
+    spin: f32,
 }
 
 impl Steps {
@@ -394,47 +396,53 @@ fn gait(
     let print = |n: f32, half: f32, side: f32| {
         let (a, gone) = when.at((n - half + steps.duty * 0.5 - when.phase()) * steps.stride_s);
         let out = (style.foot_out + STAND_OUT).lerp(foot_out, a);
-        let place = travel * (gone * steps.speed) + along(a) * Vec3::new(out * side, 0.0, -steps.trail * a - 0.01 * (1.0 - a));
-        (steps.eased(a), a, place)
+        let turn = along(a) * Quat::from_rotation_y(gone * steps.spin);
+        let place = travel * (gone * steps.speed) + turn * Vec3::new(out * side, 0.0, -steps.trail * a - 0.01 * (1.0 - a));
+        (steps.eased(a), a, gone, place)
     };
     for i in 0..(seconds * FPS) as usize {
         let t = i as f32 / FPS;
         let (a, gone) = when.at(t);
         let ph = t / steps.stride_s + when.phase();
         let w = TAU * ph;
-        let root = Vec3::new(0.0, 0.960, 0.0).lerp(along(1.0) * hips(w), a) + travel * steps.speed * gone;
+        let heading = Quat::from_rotation_y(gone * steps.spin);
+        let root = heading * Vec3::new(0.0, 0.960, 0.0).lerp(along(1.0) * hips(w), a) + travel * steps.speed * gone;
         let mut rot = vec![Quat::IDENTITY; sk.len()];
         upper(&sk, &mut rot, w, &rest.lerp(up, a));
+        rot[0] = heading * rot[0];
         for (k, leg) in rig.legs.iter().enumerate() {
             let side = if k == 0 { 1.0 } else { -1.0 };
             let half = 0.5 * k as f32;
             let (n, x) = ((ph + half).floor(), (ph + half).fract());
-            let (from, a0, p0) = print(n, half, side);
-            let (place, a, z, y, pitch, toe);
+            let (from, a0, g0, p0) = print(n, half, side);
+            let (place, a, gone, z, y, pitch, toe);
             if x < steps.duty {
                 (z, y, pitch) = from.stance(x / steps.duty);
-                (place, a, toe) = (p0, a0, pitch.max(0.0));
+                (place, a, gone, toe) = (p0, a0, g0, pitch.max(0.0));
             } else {
                 let u = (x - steps.duty) / (1.0 - steps.duty);
-                let (to, a1, p1) = print(n + 1.0, half, side);
+                let (to, a1, g1, p1) = print(n + 1.0, half, side);
                 let ((z0, y0, r0), (z1, y1, r1)) = (from.stance(1.0), to.stance(0.0));
                 let e = smooth(u);
                 // A foot that has nowhere to go stays down.
-                let lift = steps.lift * (p0.distance(p1) / 0.25).min(1.0);
+                let turned = ((g1 - g0) * steps.spin).abs();
+                let lift = steps.lift * (p0.distance(p1) / 0.25 + turned / 0.5).min(1.0);
                 place = p0.lerp(p1, e);
                 a = a0.lerp(a1, e);
+                gone = g0.lerp(g1, e);
                 z = z0.lerp(z1, e);
                 y = y0.lerp(y1, e) + lift * (PI * u.powf(steps.lift_early)).sin();
                 pitch = r0.lerp(r1, smooth(u * 1.15));
                 toe = from.push.max(0.0) * (1.0 - smooth(u * 3.0));
             }
+            let to_foot = along(a) * Quat::from_rotation_y(gone * steps.spin);
             // A bent knee to start from, so it always bends forward.
             rot[leg.hip] = Quat::from_rotation_x(-0.4);
             rot[leg.knee] = Quat::from_rotation_x(0.8);
             sk.fk(root, &rot, &mut g);
-            two_bone(&sk, &mut rot, &mut g, root, *leg, place + along(a) * Vec3::new(0.0, y, z));
+            two_bone(&sk, &mut rot, &mut g, root, *leg, place + to_foot * Vec3::new(0.0, y, z));
             // Toes a little out.
-            let foot = along(a) * Quat::from_rotation_y(0.14f32.lerp(0.10, a) * side) * Quat::from_rotation_x(pitch.to_radians());
+            let foot = to_foot * Quat::from_rotation_y(0.14f32.lerp(0.10, a) * side) * Quat::from_rotation_x(pitch.to_radians());
             rot[leg.ankle] = (g.rot[leg.knee].inverse() * foot).normalize();
             rot[leg.toe] = Quat::from_rotation_x(-toe.to_radians());
         }
@@ -455,6 +463,7 @@ pub fn walk(style: &Style) -> Clip {
         lift: 0.035,
         lift_early: 0.8,
         trail: 0.07,
+        spin: 0.0,
     };
     // The hips are lowest at heel strike, as high as the front leg reaches;
     // longer steps mean lower hips.
@@ -497,6 +506,7 @@ pub fn run(style: &Style, speed: f32) -> Clip {
         lift: mix(0.20, 0.36),
         lift_early: 0.75,
         trail: 0.05,
+        spin: 0.0,
     };
     // Lowest in mid-stance, highest between steps.
     let mid = TAU * steps.duty;
@@ -553,6 +563,7 @@ fn strafe_when(style: &Style, way: f32, speed: f32, when: When, seconds: f32) ->
         lift: mix(0.05, 0.13),
         lift_early: 0.85,
         trail: mix(0.03, 0.02),
+        spin: 0.0,
     };
     let ahead = (steps.speed * steps.stride_s * steps.duty * 0.5 + 0.06).min(0.5);
     let low = ((0.835f32.powi(2) - ahead * ahead).sqrt() + ANKLE + 0.045).min(mix(0.93, 0.87));
@@ -574,6 +585,38 @@ fn strafe_when(style: &Style, way: f32, speed: f32, when: When, seconds: f32) ->
         twist,
     };
     gait(&steps, style, way, when, seconds, style.foot_out + mix(0.02, 0.0), hips, &up)
+}
+
+/// Stepping round on the spot at `rate` rad/s to the left, from a stand and
+/// back to one, `going` seconds long at full rate.
+pub fn turn(style: &Style, rate: f32, going: f32, phase: f32) -> Clip {
+    // Quicker turns take quicker steps, never more than about 70 degrees each.
+    let stride_s = (1.05 - 0.09 * rate).max(0.62);
+    let steps = Steps {
+        speed: 0.0,
+        stride_s,
+        duty: 0.62,
+        strike: 0.0,
+        push: 16.0,
+        lift: 0.05,
+        lift_early: 0.85,
+        trail: 0.0,
+        spin: rate,
+    };
+    let hips = move |w: f32| Vec3::new(0.022 * (w - 0.5).sin(), 0.945 - 0.006 * (2.0 * w - 0.5).cos(), 0.0);
+    let up = Upper {
+        arm_swing: 4.0,
+        arm_back: 0.0,
+        elbow: style.elbow,
+        arm_down: 78.0,
+        hip_drop: style.hip_drop * 0.4,
+        // The chest goes ahead of the hips.
+        twist: -2.5 * rate,
+        ..Upper::standing(style, 0.0)
+    };
+    let ease = 0.25;
+    let when = When::Burst { wait: 0.7, ease, going, phase };
+    gait(&steps, style, 0.0, when, 1.9 + going + 2.0 * ease, style.foot_out + 0.02, hips, &up)
 }
 
 /// Standing and breathing.
@@ -653,6 +696,12 @@ pub fn database(style: &Style) -> Database {
                 format!("walk_strafe_{way}_{speed}_start_stop_{phase}"),
                 strafe_burst(style, way, speed, phase),
             ));
+        }
+    }
+    // Round on the spot; mirrored below for the other way.
+    for rate in [1.2f32, 2.4, 4.0, 5.5] {
+        for (going, phase) in [(0.1f32, 0.1f32), (0.1, 0.35), (1.8, 0.1), (1.8, 0.6)] {
+            clips.push((format!("spin_{rate}_{going}_{phase}"), turn(style, rate, going, phase)));
         }
     }
     for (name, c) in [("walk", &walk), ("run", &jog), ("run_sprint", &sprint)] {

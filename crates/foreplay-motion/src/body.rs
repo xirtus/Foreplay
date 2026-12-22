@@ -134,8 +134,37 @@ pub struct BodyDriver {
     src_ankle: f32,
     /// Smoothed sole correction per foot, metres.
     sole_fix: [f32; 2],
+    /// Heels raised for reach, radians.
+    heel_up: [f32; 2],
     hips_drop: f32,
     order: Vec<usize>,
+}
+
+/// The foot's turn that raises the heel by `angle` over the ball, which lies
+/// at `ball` from the ankle.
+pub fn heel_turn(ball: Vec3, angle: f32) -> Quat {
+    let ahead = Vec3::new(ball.x, 0.0, ball.z).normalize_or(Vec3::Z);
+    Quat::from_axis_angle(Vec3::Y.cross(ahead), angle)
+}
+
+/// How far (radians) the heel of a planted foot must come up over the ball for
+/// a leg of length `reach` from `hip` to get to it: 0 when it does already or
+/// when raising the heel does not help, as for a foot out in front.
+pub fn heel_up(hip: Vec3, ankle: Vec3, ball: Vec3, reach: f32) -> f32 {
+    const MOST: f32 = 0.7;
+    let far = |angle: f32| (ankle + ball - heel_turn(ball, angle) * ball).distance(hip) - reach;
+    if far(0.0) <= 0.0 || far(0.05) >= far(0.0) {
+        return 0.0;
+    }
+    if far(MOST) > 0.0 {
+        return MOST;
+    }
+    let (mut low, mut high) = (0.0, MOST);
+    for _ in 0..12 {
+        let mid = 0.5 * (low + high);
+        if far(mid) > 0.0 { low = mid } else { high = mid }
+    }
+    high
 }
 
 impl BodyDriver {
@@ -212,6 +241,7 @@ impl BodyDriver {
             src: rig,
             sole_fix: [0.0; 2],
             hips_drop: 0.0,
+            heel_up: [0.0; 2],
             order,
         })
     }
@@ -273,7 +303,18 @@ impl BodyDriver {
             t.y += self.sole_fix[k].max(-low);
             targets[k] = t;
         }
-        // Lower the hips when a standing leg cannot reach.
+        // A standing foot left behind out of reach comes up on its ball.
+        for k in 0..2 {
+            let leg = self.legs[k];
+            let (l1, l2) = self.lengths(leg);
+            let ball = pose.world[leg.foot] * (leg.sole[1] - self.bones[leg.foot].head);
+            let heel_up = if contact[k] { heel_up(pose.pos[leg.thigh], targets[k], ball, (l1 + l2) * 0.985) } else { 0.0 };
+            self.heel_up[k] = heel_up.max(self.heel_up[k] * (1.0 - blend));
+            let turn = heel_turn(ball, self.heel_up[k]);
+            targets[k] += ball - turn * ball;
+            pose.world[leg.foot] = (turn * pose.world[leg.foot]).normalize();
+        }
+        // Lower the hips when a standing leg still cannot reach.
         let mut drop: f32 = 0.0;
         for k in 0..2 {
             let leg = self.legs[k];

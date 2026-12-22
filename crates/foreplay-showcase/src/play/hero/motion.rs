@@ -26,6 +26,7 @@ use crate::play::models::clip::{Clip, LocalPose};
 use crate::play::models::skel::{Bone, Skel, Trs};
 use crate::play::models::CharacterAsset;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_motion::body::{heel_turn, heel_up};
 use foreplay_core::ik_motion::solve_two_bone_ik;
 use foreplay_core::locomotion_crafter::{
     compute_pose_velocities, AnatomicalLookAtConfig, AnatomicalLookAtSolver, BonePoseInertializer, FootPhaseSyncGroup, FootSyncEventKind, FootSyncMarker, HumanoidPoseTrs, JointTrs, JointVelocity, QuinticScalarDecay,
@@ -368,6 +369,7 @@ pub struct Grounding {
     placed: f32,
     /// How much lower the hips ride for legs shorter than the motion's, m.
     stretch: f32,
+    heel_up: [f32; 2],
     pub enabled: bool,
     pub stats: GroundStats,
     trs: Vec<Trs>,
@@ -376,7 +378,7 @@ pub struct Grounding {
 
 impl Grounding {
     pub fn new(asset: &CharacterAsset) -> Self {
-        Self { feet: measure_feet(asset), lock: Default::default(), pelvis: 0.0, pelvis_v: 0.0, ik_w: 0.0, placed: 0.0, stretch: 0.0, enabled: true, stats: GroundStats::default(), trs: Vec::new(), g: Vec::new() }
+        Self { feet: measure_feet(asset), lock: Default::default(), pelvis: 0.0, pelvis_v: 0.0, ik_w: 0.0, placed: 0.0, stretch: 0.0, heel_up: [0.0; 2], enabled: true, stats: GroundStats::default(), trs: Vec::new(), g: Vec::new() }
     }
 
     fn ground(world: &dyn WorldQuery, x: f32, z: f32, ref_y: f32) -> f32 {
@@ -539,12 +541,31 @@ impl Grounding {
                 want_y[i] += (contact + p[i].lift - want_y[i]) * self.placed;
             }
         }
+        // ---- heels up over the ball where shorter legs than the motion's need it
+        if let Some(p) = inp.feet {
+            for i in 0..2 {
+                let [th, sh, _] = chains[i];
+                let (hip, knee) = ((w2s * g[th]).w_axis.truncate(), (w2s * g[sh]).w_axis.truncate());
+                let reach = 0.985 * (hip.distance(knee) + knee.distance(f[i].ankle));
+                let ankle = Vec3::new(targets[i].x, want_y[i], targets[i].y);
+                let ball = f[i].v[1];
+                let need = if p[i].stands { heel_up(hip + Vec3::Y * self.pelvis, ankle, ball, reach) } else { 0.0 };
+                self.heel_up[i] = need.max(self.heel_up[i] * (1.0 - ease(dt, 0.05)));
+                let turn = heel_turn(ball, self.heel_up[i] * self.placed);
+                let to = ankle + ball - turn * ball;
+                targets[i] = Vec2::new(to.x, to.z);
+                want_y[i] = to.y;
+                f[i].v = f[i].v.map(|v| turn * v);
+                rots[i] = (turn * rots[i]).normalize();
+            }
+        }
         // ---- pelvis: down to the lower foot, up when both feet must rise
         let dy = [want_y[0] - f[0].ankle.y, want_y[1] - f[1].ankle.y];
         let mut target_p = dy[0].min(dy[1]);
         if inp.feet.is_some() {
             // The motion carries the hips; only the ground moves them, and a
-            // standing foot out of reach.
+            // standing foot out of reach that coming up on its ball (for one
+            // left behind) does not bring near enough.
             let mut p = [0, 1].map(|i| Self::ground(world, targets[i].x, targets[i].y, ref_y) - ref_y).into_iter().fold(f32::MAX, f32::min);
             let mut stretch = 0.0f32;
             for i in 0..2 {

@@ -119,6 +119,11 @@ it; backward steps land toe first. `Matcher::follow` uses them when the body
 goes some other way than it faces without turning towards it, and only then
 searches them, so people who just walk pay nothing extra.
 
+Turning on the spot (`own::turn`, clips `spin_*`) is stepping round, at rates
+from 1.2 to 5.5 rad/s, chest ahead of the hips. `Matcher::follow` looks a little
+ahead along the turn, so a quick look round is caught up with in about a third
+of a second and a slow one takes small steps.
+
 ### In a game
 
 ```rust
@@ -133,9 +138,19 @@ The island's passers-by (`foreplay-showcase`, plugin `persona-people`) use it.
 
 The player does too (plugin `learned-motion`, `Hero::use_learned_motion`):
 `play/hero/learned.rs` puts the motion on the 30-joint hero rig for standing,
-walking, running and sprinting in any direction; jumps, climbing, swimming,
-boards and weapons keep their own poses on top or instead. Feet follow slopes and
-steps. Imported bodies take it through their usual retarget.
+turning on the spot, walking, running and sprinting in any direction; climbing,
+swimming, boards and weapons keep their own poses on top or instead. Feet follow slopes and
+steps.
+
+Jumps (`play/hero/jump.rs`) push off the foot that stood last, carry the other
+knee, and reach for the ground when it is about 0.3 s away; standing jumps use
+both feet and the arms. Running on starts with the foot that came down. The
+knees give by how hard the landing was, over feet that stay where they are.
+
+Imported bodies take the pose through their usual retarget; `Grounding` then
+puts the ball of each foot where the motion has it (`GroundIn::feet`), since
+other leg proportions alone make planted feet slide (27 cm/s on the Meshy hero,
+5 with it).
 
 When a planted foot can no longer reach its print (a hard turn, a stop from a
 sprint), it takes a quick step to the new one instead of dragging. Between two
@@ -166,6 +181,5 @@ at the person's ankles:
 Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
 tree or the learned stage 2 is needed before crowds use it.
 
-Missing: slopes and stairs, stepping when the body turns on the spot over
-planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
+Missing: slopes and stairs on people, relaxed fingers (Genny's hand skin follows one bone), motion
 that differs by mass and age.
