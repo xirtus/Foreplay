@@ -316,7 +316,7 @@ pub(crate) fn half_edges(polys: &[Poly]) -> HalfEdges {
     he
 }
 
-fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
+pub(crate) fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
     match he.get(&(a, b)) {
         Some(v) if v.len() == 1 => Some(v[0]),
         _ => None,
@@ -324,12 +324,12 @@ fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
 }
 
 /// An edge is manifold when it has exactly one half-edge in each direction.
-fn is_manifold_edge(he: &HalfEdges, a: u32, b: u32) -> bool {
+pub(crate) fn is_manifold_edge(he: &HalfEdges, a: u32, b: u32) -> bool {
     single(he, a, b).is_some() && single(he, b, a).is_some()
 }
 
 /// Corners of each point: point -> sorted list of `(poly, corner)`.
-fn point_corners(polys: &[Poly], point_count: usize) -> Vec<Vec<(usize, usize)>> {
+pub(crate) fn point_corners(polys: &[Poly], point_count: usize) -> Vec<Vec<(usize, usize)>> {
     let mut out = vec![Vec::new(); point_count];
     for (pi, poly) in polys.iter().enumerate() {
         for (c, &p) in poly.pts.iter().enumerate() {
@@ -430,7 +430,7 @@ fn group_points(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>>
     )
 }
 
-fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> {
+pub(crate) fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> {
     let name = name.as_ref()?;
     Some(
         geo.prim_groups
@@ -440,7 +440,7 @@ fn group_prims(geo: &GeoDetail, name: &Option<String>) -> Option<BTreeSet<u32>> 
     )
 }
 
-fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
+pub(crate) fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
     match geo.point_attrs.get(name)? {
         AttrColumn::F32(c) => c.get(pt as usize),
         AttrColumn::I32(c) => c.get(pt as usize).map(|v| v as f32),
@@ -1563,7 +1563,7 @@ pub fn poly_bevel(
     Ok(emit_topo(build))
 }
 
-fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
+pub(crate) fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
     let mut i = 0;
     while pts.len() > 1 && i < pts.len() {
         let j = (i + 1) % pts.len();

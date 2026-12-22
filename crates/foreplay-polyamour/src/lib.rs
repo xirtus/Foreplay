@@ -2,6 +2,7 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod bevel;
 pub mod cage_bake;
 pub mod constraint_graph;
 pub mod curve_animate;
