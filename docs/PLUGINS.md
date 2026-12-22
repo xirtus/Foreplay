@@ -35,7 +35,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Engine core (IR, core, platform, assets)** `engine-core` | shipping (53682 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
+| **Engine core (IR, core, platform, assets)** `engine-core` | shipping (53765 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
 | **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (3645 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
 
 ## gameplay
@@ -104,14 +104,14 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | **GI and path tracing** `gi-pathtracing` | experimental (10702 lines) | Wavefront path tracing with ReSTIR DI, hybrid RT GI, compute GI, Lumen-style zero-cost GI. | `crates/foreplay-render/src/gpu_pathtracer.rs`<br>`crates/foreplay-render/src/wavefront_restir.rs`<br>`crates/foreplay-render/src/hybrid_rt_gi.rs`<br>`crates/foreplay-render/src/gpu_gi_compute.rs`<br>`crates/foreplay-render/src/lumen_zero.rs` | `GpuPathScene`, `RestirConfig` |
 | **Showcase renderer** `island-renderer` | shipping (7437 lines) | The wgpu renderer the sandbox runs on: PBR, GTAO, sky and fog, Fernbank grade, dynamic resolution, per-frame dynamic draws and overlays. | `crates/foreplay-showcase/src/render.rs`<br>`crates/foreplay-showcase/src/shaders` | `Renderer`, `View`, `PlayStats` |
 | **Meshlets and cluster culling** `nanite-meshlets` | experimental (16510 lines) | Nanite-style meshlet clusters, GPU cluster culling, virtual geometry streaming and GPU foliage culling. | `crates/foreplay-render/src/meshlet.rs`<br>`crates/foreplay-render/src/meshlet`<br>`crates/foreplay-render/src/nanite_cluster_gpu.rs`<br>`crates/foreplay-render/src/nanite_virtual_stream.rs`<br>`crates/foreplay-render/src/gpu_foliage_cull.rs`<br>`crates/foreplay-render/src/visbuf_pipeline.rs` | `GpuClusterInstance` |
-| **Particles and VFX** `vfx` | experimental (4481 lines) | Continuum GPU particles (Niagara-style emitters), flux swarms. | `crates/foreplay-render/src/continuum_vfx.rs`<br>`crates/foreplay-render/src/flux_swarm.rs` | `ContinuumEmitterConfig` |
+| **Particles and VFX** `vfx` | experimental (4481 lines) | Iguazu (formerly Continuum) GPU particle emitters, flux swarms. | `crates/foreplay-render/src/continuum_vfx.rs`<br>`crates/foreplay-render/src/flux_swarm.rs` | `ContinuumEmitterConfig` |
 | **Visibility buffer, 3D Gaussian splats, super-resolution** `visbuffer-splats-sr` | experimental (8373 lines) | GPU visibility buffer with meshlet culling, hybrid 3D Gaussian splatting and vendor-free WGSL super-resolution (ForeplaySR). | `crates/foreplay-render/src/gpu_visbuf_3dgs_sr.rs`<br>`crates/foreplay-render/src/hybrid_visbuf_sdf.rs` | `GpuVisBufferTexel` |
 
 ## rendering
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (1834 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `select_cpu` |
+| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (3357 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `SunShadow`, `select_cpu` |
 | **Tessera virtual geometry** `tessera` | experimental (18822 lines) | Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates. | `crates/foreplay-render/src/tessera.rs`<br>`crates/foreplay-render/src/tessera`<br>`crates/foreplay-render/src/nanite_cluster_gpu.rs`<br>`crates/foreplay-render/src/nanite_compressed_visbuf.rs` | `DgfBlockPool`, `HardwareCompressedVisBufRenderer` |
 
 ## tools
@@ -121,7 +121,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | **Atlas (semantic task graph)** `atlas` | shipping (15578 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
 | **Foreplay editor** `editor` | shipping (113284 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (21421 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
-| **fpkit (plugins and templates)** `fpkit` | shipping (1008 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
+| **fpkit (plugins and templates)** `fpkit` | shipping (1033 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
 | **Godot bridge** `godot-bridge` | shipping (41852 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
 | **Harness (MCP / JSON-RPC)** `harness-mcp` | shipping (28664 lines) | Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools). | `crates/foreplay-harness` | `HarnessSession` |
 | **Polymour procedural modelling** `polyamour` | shipping (101277 lines) | Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite. | `crates/foreplay-polyamour` | `SopDag`, `SopOp`, `GeoDetail`, `SopOpManifest`, `FractureSet`, `ConstraintGraph`, `FhdaInterface`, `RemeshSpec` |
@@ -138,14 +138,14 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Continuum GPU particles** `continuum` | experimental (10659 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. | `crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs` | `ContinuumRecipe`, `ContinuumParticleProducer` |
+| **Iguazu GPU particles (formerly Continuum)** `iguazu` | experimental (10789 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as an IguazuEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. Called Continuum until 2026-12-22. | `crates/foreplay-ir/src/iguazu.rs`<br>`crates/foreplay-player/src/iguazu.rs`<br>`crates/foreplay-render/src/iguazu.rs`<br>`crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs` | `is_iguazu_effect_class`, `ContinuumRecipe`, `ContinuumParticleProducer` |
 
 ## water
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **FluidFlux lab app** `fluid-lab` | experimental (11186 lines) | The fluid_flux_v2 lab: presets, captures and side-by-side compares for water work. | `crates/foreplay-player/src/bin/fluid_flux_v2.rs` |  |
-| **Neptune water (engine wiring)** `neptune-water` | shipping (3683 lines) | Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off). | `crates/foreplay-showcase/src/ocean.rs`<br>`crates/foreplay-showcase/src/falls_fx.rs`<br>`crates/foreplay-render/src/ifft_ocean_cpu.rs`<br>`crates/foreplay-render/src/neptune_plugin.rs`<br>`crates/foreplay-render/src/lib.rs`<br>`crates/foreplay-showcase/src/water_rt.rs`<br>`crates/foreplay-player/src/ocean_rt.rs` | `SeaOcean`, `FallsFx`, `IfftOceanCpuField`, `WaterRt`, `MstOceanRt` |
+| **Neptune water (engine wiring)** `neptune-water` | shipping (3684 lines) | Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off). | `crates/foreplay-showcase/src/ocean.rs`<br>`crates/foreplay-showcase/src/falls_fx.rs`<br>`crates/foreplay-render/src/ifft_ocean_cpu.rs`<br>`crates/foreplay-render/src/neptune_plugin.rs`<br>`crates/foreplay-render/src/lib.rs`<br>`crates/foreplay-showcase/src/water_rt.rs`<br>`crates/foreplay-player/src/ocean_rt.rs` | `SeaOcean`, `FallsFx`, `IfftOceanCpuField`, `WaterRt`, `MstOceanRt` |
 | **Neptune (standalone crate)** `neptune` | external | Standalone wgpu water engine: infinite CDLOD hex ocean, shallow water, multiphase waterfalls, ballistic particles and mist optics, APIC/FLIP with SSFR, water acoustics, NeptuneWorld presets. | https://github.com/xirtus/neptune | `NeptuneWater`, `UnifiedFluidWorld`, `OceanCascade6` |
 
 ## weather
@@ -270,7 +270,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-physics/src/godot_bridge.rs` (5668 lines)
 - `crates/foreplay-render/src/mst_ground_system.rs` (5461 lines)
 - `crates/foreplay-render/src/wgpu_backend.rs` (5420 lines)
-- `crates/foreplay-player/src/runtime.rs` (5097 lines)
+- `crates/foreplay-player/src/runtime.rs` (5100 lines)
 - `crates/foreplay-render/src/fluid_flux_gpu.rs` (4965 lines)
 - `crates/foreplay-player/src/hydration.rs` (4804 lines)
 - `crates/foreplay-showcase/src/play` (4669 lines)
