@@ -72,6 +72,15 @@ pub struct Walker {
     pub step: f32,
 }
 
+/// One rock layer of the land around, so a cave shows the beds that the cliffs above it show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layer {
+    /// Height of its bottom, metres from the world's origin along the beds' upward normal.
+    pub base: f32,
+    /// 0 soft .. 1 hard. Soft layers wear back.
+    pub hard: f32,
+}
+
 /// A cave to cook.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveSpec {
@@ -89,6 +98,8 @@ pub struct CaveSpec {
     pub bed: f32,
     /// The beds' upward normal. (0, 1, 0) lies flat.
     pub bed_up: Vec3,
+    /// Layers of the land, lowest first. The last one goes on up. Empty makes them from the seed.
+    pub layers: Vec<Layer>,
     /// Share of the rock that broke along its joints instead of wearing smooth, 0..1.
     pub breakdown: f32,
     /// How much the ceiling drips and how long it has: 0 dry, 1 crowded with dripstone.
@@ -124,6 +135,7 @@ impl CaveSpec {
             cell: 0.10,
             bed,
             bed_up: Vec3::new(0.10, 1.0, -0.06),
+            layers: Vec::new(),
             breakdown,
             drip,
             rubble,
@@ -185,6 +197,16 @@ impl CaveSpec {
         ok("bed", self.bed, 0.05, 20.0)?;
         ok("bed_up", self.bed_up.length(), 0.1, 10.0)?;
         ok("bed_up.y", self.bed_up.normalize_or_zero().y, 0.3, 1.0)?;
+        if self.layers.len() > 4096 {
+            return Err("a cave takes up to 4096 layers".into());
+        }
+        for l in &self.layers {
+            ok("layer base", l.base, -1.0e5, 1.0e5)?;
+            ok("layer hardness", l.hard, 0.0, 1.0)?;
+        }
+        if self.layers.windows(2).any(|w| w[1].base <= w[0].base) {
+            return Err("layers must rise".into());
+        }
         ok("breakdown", self.breakdown, 0.0, 1.0)?;
         ok("drip", self.drip, 0.0, 1.0)?;
         ok("rubble", self.rubble, 0.0, 1.0)?;
