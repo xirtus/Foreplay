@@ -56,147 +56,9 @@ fn road_cell(p: vec2<f32>) -> Cell {
     return cell_mix(cell_mix(cell_at(k), cell_at(k + 1u), t.x), cell_mix(cell_at(k + R.size.x), cell_at(k + R.size.x + 1u), t.x), t.y);
 }
 
-// One size of crushed stone, `s` metres apart, `cov` of the places taken.
-struct Chip {
-    d: f32,         // inside its edge (m), below 0 outside
-    h: f32,         // top face against the rolled level (m), its slope included
-    id: u32,
-    q: vec2<f32>,   // from its middle
-}
-fn chips(p: vec2<f32>, s: f32, cov: f32, salt: u32) -> Chip {
-    let g = floor(p / s);
-    var best = Chip(-s, 0.0, 0u, vec2<f32>(0.0));
-    var next = -s;
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            let c = vec2<i32>(g) + vec2<i32>(i, j);
-            let id = rh(c, salt);
-            if (rf(id, 0u) > cov) { continue; }
-            let q = p - (vec2<f32>(c) + 0.5 + 0.42 * (vec2<f32>(rf(id, 1u), rf(id, 2u)) * 2.0 - 1.0)) * s;
-            let r = s * (0.36 + 0.30 * rf(id, 3u));
-            if (dot(q, q) > r * r * 1.7) { continue; }
-            // an uneven six-sided outline
-            let a = rf(id, 4u) * 6.2831853;
-            let cs = cos(a);
-            let sn = sin(a);
-            let u = vec2<f32>(cs * q.x + sn * q.y, cs * q.y - sn * q.x);
-            let v = vec2<f32>(u.x + (rf(id, 5u) - 0.5) * 0.7 * u.y, u.y);
-            var d = 1e9;
-            d = min(d, r * (0.62 + 0.38 * rf(id, 6u)) - v.x);
-            d = min(d, r * (0.62 + 0.38 * rf(id, 7u)) + v.x);
-            let e = 0.866 * v.y + 0.5 * v.x;
-            d = min(d, r * (0.60 + 0.40 * rf(id, 8u)) - e);
-            d = min(d, r * (0.60 + 0.40 * rf(id, 9u)) + e);
-            let f = 0.866 * v.y - 0.5 * v.x;
-            d = min(d, r * (0.60 + 0.40 * rf(id, 10u)) - f);
-            d = min(d, r * (0.60 + 0.40 * rf(id, 11u)) + f);
-            if (d > best.d) {
-                next = best.d;
-                let tilt = (vec2<f32>(rf(id, 12u), rf(id, 13u)) - 0.5);
-                best = Chip(d, dot(q, tilt), id, q);
-            } else { next = max(next, d); }
-        }
-    }
-    // two that would overlap share a border with a hair of bitumen in it
-    best.d = min(best.d, (best.d - next) * 0.6 - s * 0.02);
-    return best;
-}
-
 // far off, grass is only its colour
 fn meadow(p: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(0.098, 0.106, 0.040) * (1.0 + 0.6 * fb(vec3<f32>(p * vec2<f32>(0.9, 0.35), 2.0)));
-}
-
-struct Bed { h: f32, c: vec3<f32>, rough: f32, kind: f32 }
-
-// Rolled asphalt: big stones lying flat, smaller ones between them, bitumen between those.
-fn asphalt(p: vec2<f32>, px: f32, load: f32, ravel: f32) -> Bed {
-    let s0 = R.build.y;
-    let depth = R.build.z;
-    let age = R.build.w;
-    let seed = u32(R.more.y) * 16u;
-    let fine = vn(vec3<f32>(p * 700.0, 1.0)) * keep(0.0014, px);
-    let grain = vn(vec3<f32>(p * 1900.0, 7.0)) * keep(0.0006, px);
-    var h = -depth * (1.05 + 0.45 * vn(vec3<f32>(p * 160.0, 3.0))) + 0.00018 * fine + 0.00008 * grain;
-    let floor_ = h;
-    let tar = mix(vec3<f32>(0.0155, 0.0150, 0.0150), vec3<f32>(0.070, 0.065, 0.057), age);
-    var c = tar * (1.0 + 0.25 * fine + 0.2 * grain);
-    var rough = mix(0.50, 0.80, age);
-    var kind = 1.0;
-    var bare_all = 0.0;
-    for (var k = 0u; k < 4u; k++) {
-        let s = s0 * array<f32, 4>(1.0, 0.60, 0.35, 0.20)[k];
-        let see = keep(s * 0.8, px);
-        let cov = array<f32, 4>(0.60, 0.62, 0.70, 0.85)[k];
-        if (see <= 0.0) { bare_all = mix(bare_all, 0.72, 0.5 * cov); continue; }
-        let t = chips(p + f32(k) * 3.7, s, cov, seed + k);
-        if (t.d <= -0.15 * s) { continue; }
-        // how deep the roller left it below the level; polished ones are the proud ones
-        let sink = pow(rf(t.id, 14u), 2.2) * depth * 1.7 + f32(k) * depth * 0.16;
-        if (rf(t.id, 15u) < ravel * array<f32, 4>(0.9, 1.1, 0.8, 0.6)[k]) {
-            // plucked out: its bed is left
-            let hole = sqrt(clamp(t.d / (0.35 * s), 0.0, 1.0));
-            let low = floor_ - 0.42 * s * hole;
-            if (t.d > 0.0) { h = min(h, low); c = mix(c, tar * 0.8, hole); kind = 1.0; }
-            continue;
-        }
-        let round_ = s * mix(0.14, 0.26, load);
-        let b = 1.0 - clamp(t.d / round_, 0.0, 1.0);
-        let edge = round_ * 0.9 * (1.0 - sqrt(max(1.0 - b * b, 0.0)));
-        let face = 0.00010 * vn(vec3<f32>(t.q * 900.0, rf(t.id, 16u) * 40.0)) * keep(0.001, px);
-        let top = -sink + clamp(t.h, -0.6 * depth, 0.6 * depth) * (1.0 - 0.5 * load) + face * (1.0 - 0.7 * load) - edge;
-        let over = top - h;
-        let on = ss(-0.00004, 0.00010, over) * ss(-0.02 * s, 0.03 * s, t.d);
-        if (on > 0.0) {
-            h = mix(h, top, on);
-            // bitumen wears off the tops first, and stays in the lee of the edges
-            let bare = ss(0.30, 0.62, 0.55 * age + 0.50 * load + 0.30 * ss(0.0, 0.35 * s, t.d) + 0.38 * (rf(t.id, 17u) - 0.5)
-                + 0.22 * vn(vec3<f32>(p * 330.0, 11.0)) - 0.20 - 0.9 * sink / (depth * 1.7));
-            let cs = mix(tar * (1.05 + 0.3 * fine), stone_colour(t.id, t.q, px), bare);
-            c = mix(c, cs, on);
-            rough = mix(rough, mix(rough, mix(0.72, 0.42, load), bare), on);
-            kind = select(kind, 0.0, on > 0.5);
-        }
-        // a stone too fine to see here leaves only its average
-        h = mix(-0.6 * depth, h, mix(1.0, see, 0.6));
-        c = mix(mix(tar, STONE_MEAN, 0.62 * ss(0.1, 0.9, age * 0.8 + 0.4 * load)) * 0.92, c, see);
-    }
-    c = mix(c, mix(tar, STONE_MEAN, 0.62 * ss(0.1, 0.9, age * 0.8 + 0.4 * load)) * 0.92, bare_all);
-    return Bed(h, c, rough, kind);
-}
-
-// Broken stone in fines, never bound: shoulders, the bed under asphalt, gravel roads.
-// `stony` 0 earth .. 1 all stone, `flat_` how hard it is rolled.
-fn gravel_bed(p: vec2<f32>, px: f32, s0: f32, stony: f32, flat_: f32, earth: vec3<f32>) -> Bed {
-    let seed = u32(R.more.y) * 16u + 8u;
-    let lump = fb(vec3<f32>(p * 46.0, 2.0)) * keep(0.02, px);
-    let crumb = fb(vec3<f32>(p * 260.0, 5.0)) * keep(0.003, px);
-    let sand = vn(vec3<f32>(p * 1300.0, 9.0)) * keep(0.0008, px);
-    var h = (0.0045 * lump + 0.0020 * crumb) * (1.0 - 0.72 * flat_) + 0.00025 * sand;
-    var c = earth * (1.0 + 0.34 * crumb + 0.22 * sand + 0.22 * lump);
-    c = mix(c, vec3<f32>(0.36, 0.32, 0.26), ss(0.55, 0.8, sand) * 0.35);
-    var rough = 0.92;
-    for (var k = 0u; k < 4u; k++) {
-        let s = s0 * array<f32, 4>(1.0, 0.52, 0.27, 0.14)[k];
-        let see = keep(s * 0.8, px);
-        let cov = clamp(stony * array<f32, 4>(0.30, 0.55, 0.75, 0.95)[k] + array<f32, 4>(0.02, 0.05, 0.10, 0.16)[k], 0.0, 0.95);
-        if (see <= 0.0) { c = mix(c, STONE_MEAN * 1.15, 0.35 * cov); continue; }
-        let t = chips(p + f32(k) * 5.1 + 0.4, s, cov, seed + k);
-        if (t.d <= 0.0) { continue; }
-        let up = s * (0.16 * (rf(t.id, 14u) - 0.35) + 0.05) * (1.0 - 0.55 * flat_);
-        let round_ = s * 0.20;
-        let b = 1.0 - clamp(t.d / round_, 0.0, 1.0);
-        let top = h * 0.25 + up + 0.7 * t.h * (1.0 - 0.6 * flat_) - round_ * (1.0 - sqrt(max(1.0 - b * b, 0.0)))
-            + 0.00018 * vn(vec3<f32>(t.q * 600.0, rf(t.id, 16u) * 40.0)) * keep(0.0016, px);
-        let on = ss(-0.0001, 0.0003, top - h);
-        // dusty in the corners, cleaner on top
-        let film = 0.30 + 0.45 * b + 0.25 * vn(vec3<f32>(p * 210.0, 4.0));
-        let cs = mix(stone_colour(t.id, t.q, px) * 1.15, earth * 1.05, clamp(film, 0.0, 0.85));
-        h = mix(h, top, on * see);
-        c = mix(c, cs, on * see);
-        rough = mix(rough, 0.80, on);
-    }
-    return Bed(h, c, rough, 3.0);
 }
 
 // Concrete for walking on: broomed across, tooled joints, worn to its sand.
@@ -309,7 +171,7 @@ fn road_skin(p: vec2<f32>, px: f32) -> Skin {
         let tint = mix(vec3<f32>(0.205, 0.150, 0.098), vec3<f32>(0.262, 0.214, 0.155), cell.dust);
         let damp = 0.80 + 0.35 * fb(vec3<f32>(p * 1.3, 8.0));
         let packed = clamp(cell.load * 1.1, 0.0, 1.0);
-        var b = gravel_bed(p, px, R.build.y, cell.gravel, packed, tint * damp);
+        var b = gravel_bed(p, px, R.build.y, cell.gravel, packed, tint * damp, u32(R.more.y));
         // tyre prints: bars leaning either way from the middle of the tread
         if (cell.print > 0.0) {
             let pw = 0.5 + 0.5 * vn(vec3<f32>(p * vec2<f32>(3.0, 0.9), 55.0));
@@ -369,7 +231,7 @@ fn road_skin(p: vec2<f32>, px: f32) -> Skin {
     let edge = cell.inside + (vn(vec3<f32>(p * 110.0, 61.0)) + 0.6 * vn(vec3<f32>(p * 290.0, 63.0))) * 0.0040;
     var under: Bed;
     if (edge < 0.006) {
-        under = gravel_bed(p, px, 0.024, mix(0.85, 0.12, verge), 0.35, earth);
+        under = gravel_bed(p, px, 0.024, mix(0.85, 0.12, verge), 0.35, earth, u32(R.more.y));
         under.h += cell.base + 0.008 * verge * fb(vec3<f32>(p * 70.0, 6.0));
     }
     if (edge < -0.004) {
@@ -380,7 +242,7 @@ fn road_skin(p: vec2<f32>, px: f32) -> Skin {
         return o;
     }
     // ---- asphalt
-    var b = asphalt(p, px, cell.load, cell.ravel);
+    var b = asphalt(p, px, cell.load, cell.ravel, Laid(R.build.y, R.build.z, R.build.w, u32(R.more.y)));
     var h = b.h;
     var c = b.c;
     var rough = b.rough;

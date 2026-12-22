@@ -26,7 +26,7 @@ surface follows from how the road was built and what it went through.
 crushed stone, each with its own outline, sink, tilt, mineral and wear, bitumen between them, worn
 paint that runs over the stones, sealed cracks, broomed concrete with joints, crust, lichen and
 gum, tyre prints and gravel in fines. `px` is the width of a sample; finer detail fades into its
-average instead of flickering.
+average instead of flickering, and a test holds that average to the colour seen up close.
 
 ## Drawing it (`render`, headless)
 
@@ -64,3 +64,8 @@ cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DI
 - The road here is a straight stretch in its own frame, gently bent for pictures. It will follow
   the routes that TerrainForge fits into the land (`RoadSpec` in, route stations out).
 - Cobbles, bridges, junctions.
+
+## Pictures
+
+In `docs/design/causeway-road-surfaces/`. The `-before-after` sheets put Causeway's older pictures
+next to the new ones; the place and the camera are not the same.

@@ -236,6 +236,7 @@ fn dome(q: vec3<f32>, n: vec3<f32>, alb: vec3<f32>, sunny: f32, px: f32, spin: f
 
 struct Spot {
     q: vec3<f32>, n: vec3<f32>, c: vec3<f32>, rough: f32, sat: f32, depth: f32, kind: f32, trans: f32, bumps: f32,
+    slope: f32,     // mean square slope of the stones too fine to see from here
 }
 
 fn shade(s: Spot, z: f32, px: f32, pix: vec2<f32>) -> vec3<f32> {
@@ -281,8 +282,12 @@ fn shade(s: Spot, z: f32, px: f32, pix: vec2<f32>) -> vec3<f32> {
         let film = max(s.depth, 0.00045 * wet_ss(0.40, 0.95, s.sat));
         c += wet_sheen(n, n, v, l, s.sat, 0.0, 6.0, 1.0, sunc, env);
         let up = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), wet_ss(0.0004, 0.0016, s.depth)));
-        let w = wet_film(up, v, film);
-        let m = reflect(-v, up);
+        // unseen stones still tilt the water towards the eye, so it mirrors less than a flat
+        // skin would: the mean Fresnel of a rough water face (Bruneton, Neyret, Holzschuch 2010)
+        let tilt = sqrt(s.slope) * (1.0 - wet_ss(0.0004, 0.0016, s.depth));
+        let w = (0.025 + 0.975 * pow(1.0 - max(dot(up, v), 0.0), 5.0 * exp(-2.69 * tilt)) / (1.0 + 22.7 * pow(tilt, 1.5))) * wet_film_cover(film);
+        var m = reflect(-v, up);
+        m.y = abs(m.y) + tilt;
         let mirror = around(normalize(vec3<f32>(m.x, abs(m.y) + 0.004, m.z))) * mix(dm.open, 1.0, wet_ss(0.0004, 0.0016, s.depth));
         c = c * (1.0 - w) + mirror * w;
         c += sunc * wet_ggx(max(dot(up, h), 0.0), mix(0.20, 0.09, wet_ss(0.0004, 0.0016, s.depth))) * 0.02 / max(nv, 0.12) * 0.25 * wet_film_cover(film);
@@ -394,6 +399,8 @@ fn light(@builtin(global_invocation_id) id: vec3<u32>) {
         s.depth = m.y;
         s.kind = m.z;
         s.bumps = m.w;
+        // measured on asphalt and gravel; concrete is floated smoother
+        s.slope = mix(0.10, 0.04, ss(3.4, 4.0, m.z)) * (1.0 - exp(-e / 0.001));
         out = shade(s, z, px, pix);
     } else {
         depth = 1e4;

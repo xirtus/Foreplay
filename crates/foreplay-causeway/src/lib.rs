@@ -29,7 +29,7 @@ pub use road::{Build, Cell, Class, Contact, Loose, Road};
 /// `foreplay_soil::PIECE_LOOK_WGSL`, whose noise it uses, and [`ROAD_STONE_WGSL`].
 pub const ROAD_SURFACE_WGSL: &str = include_str!("../shaders/road_surface.wgsl");
 
-/// WGSL: colour of one crushed stone (`stone_colour`).
+/// WGSL: crushed stone (`stone_colour`) and layers of it (`asphalt`, `gravel_bed`); no bindings.
 pub const ROAD_STONE_WGSL: &str = include_str!("../shaders/road_stone.wgsl");
 /// WGSL: finds the road with a ray and lights it. For [`render`].
 pub const ROAD_LIGHT_WGSL: &str = include_str!("../shaders/road_light.wgsl");

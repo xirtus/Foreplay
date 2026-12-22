@@ -122,3 +122,79 @@ fn a_spinning_wheel_moves_stones_and_earth_but_makes_none() {
     assert!((dug.rut - dug.stones - dug.dust).abs() < 1e-12);
     assert!((before - height(&road) - dug.rut).abs() < 0.02 * dug.rut, "rut {} against {}", before - height(&road), dug.rut);
 }
+
+/// Detail too fine to see fades into its average, so the average has to be the right one:
+/// otherwise the road changes colour where a renderer switches to coarser detail.
+#[cfg(feature = "render")]
+#[test]
+fn a_road_keeps_its_colour_from_near_to_far() {
+    use wgpu::util::DeviceExt;
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("IGUAZU_REQUIRE_GPU").is_none(), "no graphics adapter");
+        eprintln!("no adapter: skipping GPU check");
+        return;
+    };
+    let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    const SIZES: usize = 9;
+    const KINDS: usize = 5;
+    let src = [
+        foreplay_soil::PIECE_LOOK_WGSL,
+        crate::ROAD_STONE_WGSL,
+        r"
+@group(0) @binding(0) var<storage, read_write> out: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn mean(@builtin(global_invocation_id) id: vec3<u32>) {
+    let px = 0.0002 * pow(2.0, f32(id.x));
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < 2048u; i++) {
+        let p = 0.6 * vec2<f32>(rf(i * 7u + id.z, 1u), rf(i * 7u + id.z, 2u));
+        var b: Bed;
+        if (id.y < 3u) { b = asphalt(p, px, 0.5 * f32(id.y), 0.0, Laid(0.011, 0.0011, 0.75, 4u)); }
+        else { b = gravel_bed(p, px, 0.022, 0.3 + 0.5 * f32(id.y - 3u), 0.35, vec3<f32>(0.215, 0.178, 0.132), 4u); }
+        sum += vec4<f32>(b.c, b.h);
+    }
+    out[(id.y * 9u + id.x) * 16u + id.z] = sum / 2048.0;
+}",
+    ]
+    .join("\n");
+    let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
+    let pipe = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("mean"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let bytes = (SIZES * KINDS * 16 * 16) as u64;
+    let out = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+    let back = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &vec![0; bytes as usize], usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ });
+    let group = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: out.as_entire_binding() }] });
+    let mut enc = dev.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipe);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(SIZES as u32, KINDS as u32, 16);
+    }
+    enc.copy_buffer_to_buffer(&out, 0, &back, 0, bytes);
+    queue.submit([enc.finish()]);
+    back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    let _ = dev.poll(wgpu::PollType::wait_indefinitely());
+    let v: Vec<[f32; 4]> = bytemuck::pod_collect_to_vec(&back.slice(..).get_mapped_range().expect("mapped"));
+    let mut worst = 0.0f32;
+    for kind in 0..KINDS {
+        let mean: Vec<[f32; 4]> = (0..SIZES)
+            .map(|s| [0, 1, 2, 3].map(|a| v[(kind * SIZES + s) * 16..][..16].iter().map(|m| m[a]).sum::<f32>() / 16.0))
+            .collect();
+        println!("kind {kind}");
+        for (s, m) in mean.iter().enumerate() {
+            println!("  {:6.2} mm: {:.4} {:.4} {:.4}  {:+.2} mm", 0.2 * (1 << s) as f32, m[0], m[1], m[2], m[3] * 1000.0);
+            for a in 0..3 {
+                worst = worst.max((m[a] / mean[0][a] - 1.0).abs());
+            }
+        }
+    }
+    assert!(worst < 0.07, "colour is off by {:.0} % at some distance", worst * 100.0);
+}
