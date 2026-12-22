@@ -543,6 +543,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     }
     // The level's depth holds the creek bed, not the transparent water above
     // it: if the ray crosses the water surface first, that is our surface.
+    let t_bed = t_scene;
     var on_water = false;
     var calm = 0.0;     // 1 = level water, 0 = too steep or broken for rings
     let seen = receive(px);
@@ -807,25 +808,27 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
         let n_w = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
         let f = fresnel(dot(-rd, n_w));
         let refl = sky(reflect(rd, n_w));
+        // The level has already drawn this water, so add only what the ripples change: the
+        // sky they turn towards us, and close up the bed they bend. Nothing is painted over,
+        // so there is no edge where the rings fade out.
+        let f0 = fresnel(dot(-rd, vec3<f32>(0.0, 1.0, 0.0)));
+        let r0 = sky(reflect(rd, vec3<f32>(0.0, 1.0, 0.0)));
+        var delta = f * refl - f0 * r0;
+        var still = f0 * r0 + vec3<f32>(0.03, 0.06, 0.06);
         if (close) {
-            // Replace the level's water here: refracted bed + reflection.
-            let bend = (n_w.xz) * 0.06;
-            let bed = scene_at(uv + bend * vec2<f32>(1.0, -1.0)) * vec3<f32>(0.62, 0.82, 0.80) + vec3<f32>(0.035, 0.08, 0.08);
-            let fade = smoothstep(3.0, 2.0, t_scene) * calm;
-            let c = mix(bed, refl, f);
-            over(&acc, c, fade);
+            let clear = exp(-max(t_bed - t_scene, 0.0) * vec3<f32>(1.6, 0.7, 0.6)) * smoothstep(3.0, 2.0, t_scene);
+            let bed0 = scene_at(uv) * clear;
+            let bed1 = scene_at(uv + n_w.xz * vec2<f32>(0.06, -0.06)) * clear;
+            delta = delta + (1.0 - f) * bed1 - (1.0 - f0) * bed0;
+            still = still + (1.0 - f0) * bed0;
+        }
+        let fade = smoothstep(ripple_d, ripple_d * 0.6, t_scene) * calm;
+        let grey = vec3<f32>(0.3, 0.6, 0.1);
+        let lum = dot(delta, grey);
+        if (lum >= 0.0) {
+            acc.c = acc.c + (1.0 - acc.a) * max(delta, vec3<f32>(0.0)) * fade;
         } else {
-            // Further away: add only what the ripples change.
-            let f0 = fresnel(dot(-rd, vec3<f32>(0.0, 1.0, 0.0)));
-            let r0 = sky(reflect(rd, vec3<f32>(0.0, 1.0, 0.0)));
-            let delta = f * refl - f0 * r0;
-            let fade = smoothstep(ripple_d, ripple_d * 0.6, t_scene) * calm;
-            let lum = dot(delta, vec3<f32>(0.3, 0.6, 0.1));
-            if (lum >= 0.0) {
-                acc.c = acc.c + delta * fade;
-            } else {
-                over(&acc, vec3<f32>(0.0), clamp(-lum * 1.5, 0.0, 0.35) * fade);
-            }
+            over(&acc, vec3<f32>(0.0), clamp(-lum / dot(still, grey), 0.0, 0.6) * fade);
         }
         water_done = true;
     }
