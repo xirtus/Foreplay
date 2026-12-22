@@ -7,6 +7,7 @@
 //! wires and furniture hang on what carries them and tear off at the strength of their fasteners.
 
 use crate::assembly::Material;
+use crate::ground::Ground;
 use crate::parts::{Frame, GROUND, Joint, JointKind, Part, PartKind};
 use crate::solver::{Node, Pair6, Solver, Spring};
 use bevy_math::{Quat, Vec3};
@@ -93,6 +94,7 @@ pub struct Wreck {
     body_of: Vec<u32>,
     bodies: Vec<Option<Body>>,
     collider: Vec<Option<r3d::ColliderHandle>>,
+    ground: Ground,
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
     gravity_load: Vec<Pair6>,
@@ -151,7 +153,7 @@ fn soft_collider(p: &Part, mass: f32, i: u32, small: bool) -> r3d::ColliderBuild
 impl Wreck {
     /// Takes over a building. `dt` is the time step it will be moved with.
     #[must_use]
-    pub fn new(frame: Frame, dt: f32) -> Self {
+    pub fn new(frame: Frame, ground: Ground, dt: f32) -> Self {
         let Frame { parts, joints } = frame;
         let n = parts.len();
         let mut start = vec![0u32; n + 1];
@@ -194,6 +196,7 @@ impl Wreck {
             body_of: vec![0; n],
             bodies: Vec::new(),
             collider: vec![None; n],
+            ground,
             world: r3d::PhysicsWorld::new(),
             limbs: Vec::new(),
             gravity_load: Vec::new(),
@@ -379,8 +382,16 @@ impl Wreck {
         w.integration_parameters.dt = dt;
         w.integration_parameters.normalized_max_corrective_velocity = 1.5;
         w.integration_parameters.num_solver_iterations = 4;
-        // the ground, a little under the lawn's top
-        w.insert_collider(r3d::ColliderBuilder::cuboid(400.0, 400.0, 5.0).translation(Vec3::new(0.0, 0.0, -5.05)).friction(0.9), None);
+        // the ground: rapier's height fields are Y up
+        let (n, step) = (321usize, 0.5f32);
+        let (from, z) = self.ground.grid(n, step);
+        let side = (n - 1) as f32 * step;
+        let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
+        let field = r3d::ColliderBuilder::heightfield(heights, Vec3::new(side, 1.0, side))
+            .rotation(Vec3::X * std::f32::consts::FRAC_PI_2)
+            .translation(Vec3::new(from.x + side * 0.5, from.y + side * 0.5, 0.0))
+            .friction(0.9);
+        w.insert_collider(field, None);
         for (i, p) in self.rest.iter().enumerate() {
             if !flimsy(p) {
                 self.collider[i] = Some(w.insert_collider(soft_collider(p, self.mass[i], i as u32, false), None));
@@ -769,9 +780,11 @@ impl Wreck {
                 continue;
             }
             self.tally.awake += 1;
-            if rb.center_of_mass().z < -1.0 {
+            let c = rb.center_of_mass();
+            let ground = self.ground.height(c.x, c.y);
+            if c.z < ground - 0.25 {
                 // slipped through the lawn: put it back on top
-                let up = Vec3::Z * (0.3 - rb.center_of_mass().z);
+                let up = Vec3::Z * (ground + 0.2 - c.z);
                 let handle = b.handle;
                 let rb = &mut self.world.bodies[handle];
                 let p = *rb.position();

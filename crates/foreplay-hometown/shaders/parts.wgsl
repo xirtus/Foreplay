@@ -191,24 +191,6 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
         case 28u: { base = vec3f(0.70, 0.57, 0.40) * (0.85 + 0.3 * noise(q * 500.0, s)); k.rough = 0.6; }
         case 29u: { base = vec3f(0.75, 0.73, 0.68) * (0.85 + 0.2 * step(0.5, fract(q.z * 600.0))); k.rough = 0.9; }
         case 30u: { base = vec3f(0.10, 0.22, 0.06) * (0.7 + 0.6 * hash1(s)); k.rough = 0.6; }
-        case 100u: {                                                                                           // the ground: lawn
-            let f = fbm(vec3f(q.xy * 0.5, 0.0), 3u);
-            let g = noise(vec3f(q.xy * 60.0, 0.0), 4u);
-            base = mix(vec3f(0.07, 0.11, 0.03), vec3f(0.16, 0.19, 0.06), f) * (0.45 + 1.0 * g);
-            k.rough = 1.0;
-            k.bump = vec3f(noise(vec3f(q.xy * 70.0, 2.0), 5u) - 0.5, noise(vec3f(q.xy * 70.0, 9.0), 5u) - 0.5, 0.0) * 0.8;
-        }
-        case 101u: {                                                                                           // paving slabs
-            let g = abs(fract(q.xy / vec2f(0.9, 0.6)) - 0.5) * vec2f(0.9, 0.6);
-            let gap = 1.0 - smoothstep(0.0, 0.006, min(0.45 - g.x, 0.30 - g.y));
-            let id = vec3i(vec2i(floor(q.xy / vec2f(0.9, 0.6))), 0);
-            base = vec3f(0.34, 0.33, 0.315) * (0.85 + 0.25 * hash3i(id, 7u)) * (0.85 + 0.3 * fbm(vec3f(q.xy * 6.0, 0.0), 9u)) * (1.0 - 0.6 * gap);
-            k.rough = 0.9;
-        }
-        case 102u: {                                                                                           // asphalt road
-            base = vec3f(0.075) * (0.6 + 0.8 * noise(vec3f(q.xy * 190.0, 0.0), 2u)) * (0.85 + 0.3 * fbm(vec3f(q.xy * 0.8, 0.0), 6u));
-            k.rough = 0.95;
-        }
         default: {}
     }
     k.albedo = base;
@@ -369,6 +351,47 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     return o;
 }
 
+/// Lawn, road and grass; `t` is the height along a blade.
+fn land(s: Surface, n0: vec3f, t: f32) -> Out {
+    let q = vec3f(s.world_pos.x, -s.world_pos.z, 0.0);
+    var o: Out;
+    var c: vec3f;
+    var n = n0;
+    var rough = 1.0;
+    let near = 1.0 - smoothstep(0.002, 0.02, s.px);
+    // where the lawn is lush, dry or clover
+    let lush = fbm(vec3f(q.xy * 0.35, 0.0), 3u);
+    let dry = smoothstep(0.52, 0.75, fbm(vec3f(q.xy * 0.9, 4.0), 13u));
+    let blade = mix(mix(vec3f(0.060, 0.115, 0.022), vec3f(0.105, 0.165, 0.040), lush), vec3f(0.23, 0.21, 0.085), dry * 0.4) * 0.72;
+    if (s.material == 102u) {
+        let own = noise(q * 30.0, 6u);
+        c = mix(blade * 0.40, blade * (1.25 + 0.5 * own), t);
+        rough = 0.62;
+        // blades let light through, so both sides are as bright as the tuft's top
+        o.normal = vec4f(normalize(vec3f(n.x * sign(n.y), abs(n.y), n.z * sign(n.y)) + vec3f(0.0, 0.6, 0.0)), 0.0);
+    } else if (s.material == 101u) {
+        // tar, stones, a sealed crack here and there
+        let stone = noise(q * 150.0, 2u);
+        let wear = fbm(vec3f(q.xy * vec2f(0.12, 1.1), 0.0), 6u);
+        c = vec3f(0.062, 0.061, 0.060) * (0.75 + 0.5 * wear) * mix(1.0, 0.55 + 0.9 * stone, near);
+        let line = abs(fbm(vec3f(q.xy * 0.33, 0.0), 21u) - 0.5);
+        c *= mix(0.35, 1.0, smoothstep(0.0, 0.004 + s.px * 0.1, line));
+        n = normalize(n + (vec3f(stone, 0.0, noise(q * 150.0, 8u)) - vec3f(0.5, 0.0, 0.5)) * 0.5 * near);
+        rough = 0.9;
+        o.normal = vec4f(n, 0.0);
+    } else {
+        let g = noise(q * 55.0, 4u);
+        let soil = vec3f(0.085, 0.060, 0.036) * (0.6 + 0.8 * noise(q * 90.0, 9u));
+        let far = blade * (0.62 + 0.55 * mix(0.5, g, near));
+        // close by the tufts stand in front, so what shows between them is thatch and soil
+        c = mix(far, mix(soil, blade * 0.55, 0.45 + 0.4 * g), near * 0.8);
+        n = normalize(n + (vec3f(g, 0.0, noise(q * 55.0, 5u)) - vec3f(0.5, 0.0, 0.5)) * 0.9 * near);
+        o.normal = vec4f(n, 0.0);
+    }
+    o.albedo = vec4f(c, rough);
+    return o;
+}
+
 @fragment fn fs(@builtin(position) pos: vec4f) -> Out {
     let at = vec2i(pos.xy);
     let id = textureLoad(t_id, at, 0).xy;
@@ -384,13 +407,14 @@ fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
     let ray = s.world_pos - sc.eye.xyz;
     let dist = length(ray);
     s.px = max(dist * sc.eye.w / max(abs(dot(ray / dist, n0)), 0.25), 0.0001);
+    if (s.material >= 100u) { return land(s, n0, g.w); }
     let l = looks[s.seed];
     let m = l.material & 0xffu;
     let shown = part_skin(s, l, m, n0);
     var k = shown.k;
     var n = shown.n;
     // worn arrises: the last millimetres of a box edge turn towards the light
-    if (s.material == 0u && m < 100u) {
+    if (s.material == 0u) {
         let d = max(1.0 - abs(shown.local), vec3f(0.0)) * l.half;
         let w = min(0.004, min(l.half.x, min(l.half.y, l.half.z)) * 0.3);
         let far = s.px;

@@ -4,11 +4,12 @@
 
 use super::{DEPTH, Daylight, HDR, up};
 use crate::assembly::Material;
+use crate::ground::Ground;
 use crate::parts::Part;
 use crate::wreck::Event;
 use bevy_math::Vec3;
 use foreplay_tessera_scatter::ScatterCamera;
-use iguazu::{Camera, DrawSettings, IguazuConfig, IguazuError, IguazuRenderer, IguazuSystem, Look, Particle};
+use iguazu::{Camera, DrawSettings, HeightField, IguazuConfig, IguazuError, IguazuRenderer, IguazuSystem, Look, Particle};
 
 /// Most new particles of each sort in one step, so that a great blow stays affordable.
 const MOST: [usize; 3] = [260, 2400, 700];
@@ -53,17 +54,28 @@ const fn metal(m: Material) -> bool {
 }
 
 impl Debris {
-    /// `ground` is the height the crumbs come to rest on.
+    /// Crumbs come to rest on `ground`.
     ///
     /// # Errors
     /// When the graphics card cannot make the particle systems.
-    pub fn new(dev: &wgpu::Device, ground: f32) -> Result<Self, IguazuError> {
+    pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, ground: &Ground) -> Result<Self, IguazuError> {
+        // Iguazu is Y up, so the rows run against the building's Y
+        let (n, step) = (257usize, 0.5f32);
+        let (from, z) = ground.grid(n, step);
+        let field = HeightField {
+            width: n as u32,
+            depth: n as u32,
+            origin_xz: [from.x, -(from.y + (n - 1) as f32 * step)],
+            cell: step,
+            heights: (0..n).rev().flat_map(|j| z[j * n..(j + 1) * n].iter().copied()).collect(),
+        };
         let sort = |room, rest, look, cfg, draw| -> Result<Sort, IguazuError> {
-            let system = IguazuSystem::new(dev, room, rest)?;
+            let mut system = IguazuSystem::new(dev, room, rest)?;
+            system.set_height_field(dev, queue, &field)?;
             let painter = IguazuRenderer::new(dev, &system, look, HDR, DEPTH)?;
             Ok(Sort { system, painter, cfg, draw, fresh: Vec::new() })
         };
-        let floor = IguazuConfig { floor_y: ground, ..Default::default() };
+        let floor = IguazuConfig { floor_y: -50.0, ..Default::default() };
         Ok(Self {
             sorts: [
                 sort(

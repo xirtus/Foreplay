@@ -126,7 +126,7 @@ mod falls {
 
     fn wreck(u: Usage) -> Wreck {
         let b = plan(&Brief::new(u));
-        Wreck::new(build(&b, Detail::for_building(&b)), 1.0 / 60.0)
+        Wreck::new(build(&b, Detail::for_building(&b)), crate::ground::Ground::around(&b), 1.0 / 60.0)
     }
 
     #[test]

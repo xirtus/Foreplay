@@ -5,8 +5,10 @@
 //! Tessera is Y up and the building is Z up: (x, y, z) becomes (x, z, -y).
 
 pub mod debris;
+mod land;
 mod shapes;
 
+use crate::ground::Ground;
 use crate::model::{Building, ItemKind, RoomKind};
 use crate::parts::{Part, PartKind};
 use bevy_math::{Mat3, Vec3};
@@ -26,6 +28,13 @@ const IDS_WGSL: &str = r"
 struct GBufferOut { @location(0) id: vec2u, @location(1) normal: vec4f };
 fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
     return GBufferOut(vec2u(s.seed + 1u, s.material | select(0u, 256u, s.aux > 0.5)), vec4f(n, s.a));
+}
+";
+/// The land has one look; its shape and the height along a blade go in its place.
+const LAND_WGSL: &str = r"
+struct GBufferOut { @location(0) id: vec2u, @location(1) normal: vec4f };
+fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
+    return GBufferOut(vec2u(s.seed + 1u, s.material), vec4f(n, s.aux));
 }
 ";
 const GLASS_WGSL: &str = r"
@@ -165,6 +174,8 @@ struct Lamps {
 pub struct Painter {
     solid: ScatterRenderer,
     glass: ScatterRenderer,
+    /// The ground and what grows on it, for the footprint it was made for.
+    land: Option<(Ground, ScatterRenderer)>,
     looks: wgpu::Buffer,
     skin: wgpu::RenderPipeline,
     /// Part number to its place in the solid or glass list.
@@ -256,31 +267,6 @@ fn look(p: &Part, s: &State) -> Look {
         center: p.center.into(),
         pad: 0.0,
     }
-}
-
-/// Lawn, pavement and road around a building that stands on `lo`..`hi`.
-fn site(lo: Vec3, hi: Vec3) -> Vec<(Part, u32)> {
-    let slab = |x0: f32, x1: f32, y0: f32, y1: f32, top: f32, kind: u32| {
-        let half = Vec3::new(x1 - x0, y1 - y0, 2.0) * 0.5;
-        let p = Part {
-            kind: PartKind::Foundation,
-            center: Vec3::new((x0 + x1) * 0.5, (y0 + y1) * 0.5, top - 1.0),
-            half,
-            paint: crate::parts::BARE,
-            ..Default::default()
-        };
-        (p, kind)
-    };
-    let (far, front) = (260.0, lo.y);
-    vec![
-        slab(-far, far, front - 7.0, far, -0.05, 100),
-        slab(-far, far, front - 9.6, front - 7.0, -0.03, 101),
-        slab(-far, far, front - 18.0, front - 9.6, -0.16, 102),
-        slab(-far, far, front - 20.6, front - 18.0, -0.03, 101),
-        slab(-far, far, -far, front - 20.6, -0.05, 100),
-        // the path to the door
-        slab((lo.x + hi.x) * 0.5 - 1.0, (lo.x + hi.x) * 0.5 + 1.0, front - 7.0, front + 0.2, -0.03, 101),
-    ]
 }
 
 impl Painter {
@@ -375,6 +361,7 @@ impl Painter {
             targets: None,
             solid,
             glass,
+            land: None,
             light,
             tone,
         })
@@ -404,10 +391,26 @@ impl Painter {
             looks.push(look(p, &s));
         }
         self.ground = looks.len();
-        for (p, kind) in site(lo, hi) {
+        let ground = Ground::around(b);
+        // number `self.ground` is the land itself
+        looks.push(look(&Part { half: Vec3::ONE, paint: crate::parts::BARE, ..Default::default() }, &State::default()));
+        for p in ground.paving() {
             solid.push(instance(&p, looks.len() as u32, &State::default()));
-            let centre = Vec3::new(p.center.x, p.center.y, 0.0);
-            looks.push(Look { material: kind, offset: centre.into(), half: p.half.into(), size: [600.0, 599.0, 2.0], ..look(&p, &State::default()) });
+            looks.push(look(&p, &State::default()));
+        }
+        if self.land.as_ref().is_none_or(|l| l.0 != ground) {
+            let options = ScatterOptions {
+                output: ScatterOutput::GBuffer(&[IDS, HDR]),
+                depth_format: DEPTH,
+                depth_view_format: DEPTH,
+                depth_views: 0,
+                extra_layout: None,
+            };
+            let r = ScatterRenderer::with_options(dev, &land::prototypes(&ground), LAND_WGSL, &options)?;
+            self.land = Some((ground, r));
+        }
+        if let Some((g, r)) = &mut self.land {
+            r.set_instances(dev, &land::instances(g, self.ground as u32))?;
         }
         // any board may break into any broken shape
         let mut room = vec![0; shapes::STICK as usize];
@@ -541,6 +544,9 @@ impl Painter {
         let light = ScatterLight::default();
         self.solid.encode_cull(queue, &mut enc, &cam, &light);
         self.glass.encode_cull(queue, &mut enc, &cam, &light);
+        if let Some((_, l)) = &self.land {
+            l.encode_cull(queue, &mut enc, &cam, &light);
+        }
         let map_cam = |vp, size: u32, r: f32| ScatterCamera {
             view_proj: vp,
             position: (up(self.ball.0) + Vec3::Y * 1.0e4).into(),
@@ -570,6 +576,9 @@ impl Painter {
                 ..Default::default()
             });
             self.solid.draw(&mut pass);
+            if let Some((_, l)) = &self.land {
+                l.draw(&mut pass);
+            }
         }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

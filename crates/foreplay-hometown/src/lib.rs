@@ -4,6 +4,7 @@
 pub mod assembly;
 pub mod frame;
 pub mod furnish;
+pub mod ground;
 pub mod items;
 pub mod layout;
 pub mod model;

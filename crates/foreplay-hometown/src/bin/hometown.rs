@@ -7,6 +7,7 @@
 
 use bevy_math::Vec3;
 use foreplay_hometown::frame::{self, Detail};
+use foreplay_hometown::ground::Ground;
 use foreplay_hometown::layout::{Brief, plan};
 use foreplay_hometown::model::{Building, Usage};
 use foreplay_hometown::parts::{Frame, Part, PartKind};
@@ -152,9 +153,10 @@ fn main() {
 fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Painter, b: &Building, f: Frame, scene: &str, frames: u32, every: u32) {
     let (eye, _) = view(b, &o.views[0]);
     let (lo, hi, top) = b.extent();
-    let mut w = Wreck::new(f, 1.0 / 60.0);
+    let ground = Ground::around(b);
+    let mut w = Wreck::new(f, ground, 1.0 / 60.0);
     painter.set(dev, queue, b, &w.parts, |_| State::default()).expect("parts");
-    let mut debris = Debris::new(dev, 0.02).expect("particles");
+    let mut debris = Debris::new(dev, queue, &ground).expect("particles");
     let day = Daylight::default();
     let r = 1.1f32;
     let at = |t: f32| {
