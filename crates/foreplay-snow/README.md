@@ -72,6 +72,19 @@ Snow per frame over the 691 frames of the fixed scene, four cloud cores, Decembe
 | Native, same detail | 1.5 ms | 6.7 ms | 7.5 ms |
 | Native, fine | 5.2 ms | 14.8 ms | 21 ms |
 
+Two changes then cut the slow frames. A clump of flowing snow (the ball in the glove, a
+fresh scoop) sat in so few columns that spreading it over cores left most of them idle;
+now eight fixed runs of particles each fill their own copy of the clump's grid box and the
+copies are summed in run order, so the answer still does not depend on the number of
+cores. And a whole burst of pieces that fell asleep together used to sink into the ground
+in one frame; now at most 400 sink per frame (`Detail::settle`, unlimited in the browser
+setting). Snow alone over the same scene, same four cores, one run each, without drawing:
+
+| | Median | 99th percentile | Slowest |
+| --- | --- | --- | --- |
+| Native, fine, before | 4.5 ms | 12-17 ms | 15-21 ms |
+| Native, fine, after | 3.6 ms | 7.5 ms | 8.7 ms |
+
 **Not measured:** any real graphics card, any Mac, and so the frame rate. Run
 `--bench` there before calling it fast.
 

@@ -46,6 +46,9 @@ pub struct Detail {
     /// slumping: sweeps per frame and tiles looked at per frame
     pub passes: usize,
     pub tiles: usize,
+    /// sleeping pieces that may sink into the ground in one frame; the rest wait a frame, so a
+    /// whole burst settling at once does not cost one long frame
+    pub settle: usize,
     pub parallel: bool,
 }
 impl Detail {
@@ -63,6 +66,7 @@ impl Detail {
         crumb: 0.007,
         passes: 3,
         tiles: 64,
+        settle: usize::MAX,
         parallel: false,
     };
     /// Half the cell size, five grains for one, and every core.
@@ -79,6 +83,7 @@ impl Detail {
         crumb: 0.0045,
         passes: 6,
         tiles: 1024,
+        settle: 400,
         parallel: true,
     };
 }
@@ -87,10 +92,12 @@ impl Snow {
         let bubble = || Bubble::new(q.grid, q.particles, q.flow, q.parallel);
         let mut f = Field::new(Grid::new(q.cells, q.cell));
         (f.passes, f.parallel) = (q.passes, q.parallel);
+        let mut d = Debris::new(q.lumps, q.grains, q.split, q.crumb, q.parallel);
+        d.settle = q.settle;
         Snow {
             detail: q,
             f,
-            d: Debris::new(q.lumps, q.grains, q.split, q.crumb, q.parallel),
+            d,
             w: World::new(),
             b: [bubble(), bubble()],
             saved: vec![],

@@ -8,6 +8,8 @@ use crate::util::*;
 
 /// Particles are sorted into columns of B x B cells so that columns that do not touch run at once.
 const B: usize = 4;
+/// Runs of particles that fill their own copy of a clump's grid box (see `Bubble::step`).
+const RUNS: usize = 8;
 type M3 = [f32; 9]; // row major
 const I3: M3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
@@ -115,8 +117,9 @@ pub struct Bubble {
     bx: [usize; 6],
     order: Vec<u32>, // particles sorted by column
     start: Vec<u32>,
-    cols: Vec<(f32, V3)>, // terrain height and normal per grid column
+    cols: Vec<(f32, V3)>,     // terrain height and normal per grid column
     sol: Vec<f32>, // distance to built snow per node, looked up once per frame (NaN: not yet)
+    part: Vec<Vec<[f32; 4]>>, // a clump's share of the grid per run of particles, summed after
     pub theta_c: f32,
     pub theta_s: f32,
     pub xi: f32,
@@ -144,6 +147,7 @@ impl Bubble {
             bx: [0, gx, 0, gy, 0, gz],
             cols: vec![(0.0, v3(0.0, 1.0, 0.0)); gx * gz],
             sol: vec![],
+            part: vec![],
             theta_c: 2.5e-2,
             theta_s: 7.5e-3,
             xi: 10.0,
@@ -296,7 +300,48 @@ impl Bubble {
             sz: gx * gy,
         };
         let gv = Nodes(self.gv.as_mut_ptr());
-        if self.parallel {
+        let (bw, bh, bd) = (nb[1] - nb[0], nb[3] - nb[2], nb[5] - nb[4]);
+        let boxed = bw * bh * bd;
+        if self.parallel && self.p.len() > 600 && boxed * RUNS <= self.p.len() * 64 {
+            // A clump (a ball in the glove, a fresh scoop) fills only a few columns, so colouring would
+            // leave most cores idle. Instead each of RUNS fixed runs of particles fills its own copy of
+            // the clump's box, and the copies are summed node by node in run order. Runs are cut the
+            // same way on any number of cores, so the answer does not depend on them.
+            if self.part.len() < RUNS {
+                self.part.resize(RUNS, vec![]);
+            }
+            let off = [nb[0], nb[2], nb[4]];
+            let run = self.p.len().div_ceil(RUNS);
+            let p = &self.p;
+            slices(true, &mut self.part[..RUNS], 1, |r, part| {
+                let part = &mut part[0];
+                part.clear();
+                part.resize(boxed, [0.0; 4]);
+                let q = Nodes(part.as_mut_ptr());
+                for p in p.iter().skip(r * run).take(run) {
+                    // SAFETY: this run's own copy, sized to the box that holds every particle's 27 nodes.
+                    unsafe { sim.put_in(p, q, off, bw, bw * bh) }
+                }
+            });
+            let part = &self.part[..RUNS];
+            let layers: Vec<usize> = (0..bd).collect();
+            let gv = &gv;
+            each(true, &layers, |&z| {
+                for y in 0..bh {
+                    let at = (z * bh + y) * bw;
+                    let row = ((nb[4] + z) * gy + nb[2] + y) * gx + nb[0];
+                    for x in 0..bw {
+                        let mut s = [0.0f32; 4];
+                        for c in part {
+                            let n = c[at + x];
+                            s = [s[0] + n[0], s[1] + n[1], s[2] + n[2], s[3] + n[3]];
+                        }
+                        // SAFETY: each layer of the box belongs to one worker.
+                        unsafe { *gv.0.add(row + x) = s }
+                    }
+                }
+            });
+        } else if self.parallel {
             // Counting sort into columns; a column writes two nodes past its edge, so columns of one
             // colour of a 2 x 2 pattern never meet. Inside a column the order is the particles' own.
             let (cx, cz) = (gx.div_ceil(B), gz.div_ceil(B));
@@ -465,6 +510,15 @@ impl Scatter {
     /// Nobody else may touch those nodes meanwhile.
     #[inline(always)]
     unsafe fn put(&self, p: &Particle, gv: Nodes) {
+        // SAFETY: passed on.
+        unsafe { self.put_in(p, gv, [0; 3], self.sy, self.sz) }
+    }
+    /// [`Self::put`] into a box of the grid that starts at node `off`, with its own row strides.
+    ///
+    /// # Safety
+    /// As for `put`, and the box must hold all 27 nodes.
+    #[inline(always)]
+    unsafe fn put_in(&self, p: &Particle, gv: Nodes, off: [usize; 3], sy: usize, sz: usize) {
         // SAFETY: the caller's promise; particles are kept three cells inside the grid.
         unsafe {
             let g = (p.x - self.org) * self.inv;
@@ -512,7 +566,7 @@ impl Scatter {
             for z in 0..3 {
                 for y in 0..3 {
                     let wyz = w[y].y * w[z].z;
-                    let row = (bz + z) * self.sz + (by + y) * self.sy + bx;
+                    let row = (bz - off[2] + z) * sz + (by - off[1] + y) * sy + bx - off[0];
                     let (dy, dz) = ((y as f32 - fx.y) * self.dx, (z as f32 - fx.z) * self.dx);
                     for x in 0..3 {
                         let ww = w[x].x * wyz;

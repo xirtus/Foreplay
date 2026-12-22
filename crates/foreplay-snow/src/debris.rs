@@ -52,6 +52,8 @@ pub struct Debris {
     /// radius of the smallest crumb a burst may leave as a solid piece
     pub crumb: f32,
     pub parallel: bool,
+    /// sleeping lumps that may sink into the ground per step (see `Detail::settle`)
+    pub settle: usize,
     pub l: Vec<Lump>,
     pub g: Vec<Grain>,
     pub rng: Rng,
@@ -70,6 +72,7 @@ impl Debris {
             split,
             crumb,
             parallel,
+            settle: usize::MAX,
             l: Vec::with_capacity(max_l),
             g: Vec::with_capacity(max_g),
             rng: Rng(0x9e3779b9),
@@ -227,6 +230,7 @@ impl Debris {
         let spheres = std::mem::take(&mut self.spheres);
         let mut i = 0;
         let crowded = self.l.len() > self.max_l * 3 / 4;
+        let mut sunk = 0;
         while i < self.l.len() {
             let mut p = self.l[i];
             p.age += dt;
@@ -249,7 +253,9 @@ impl Debris {
                     i += 1;
                     continue;
                 }
-                if p.rest > if crowded { 1.5 } else { 45.0 } || !field.g.inside(p.x.x, p.x.z) {
+                let due = p.rest > if crowded { 1.5 } else { 45.0 } && sunk < self.settle;
+                if due || !field.g.inside(p.x.x, p.x.z) {
+                    sunk += 1;
                     let rho = p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9);
                     field.deposit(
                         p.x.x,
