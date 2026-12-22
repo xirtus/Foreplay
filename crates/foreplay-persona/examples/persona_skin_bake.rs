@@ -161,6 +161,7 @@ fn main() {
         freckles: params.freckles,
         flush: params.flush,
         lip_colour: params.lip_colour,
+        bare: params.bare,
         wrinkles: Wrinkles::default(),
     };
     let with = |w: Wrinkles| SkinLook {
