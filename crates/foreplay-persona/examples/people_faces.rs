@@ -13,6 +13,22 @@ use foreplay_persona::people_bridge::{people_face, people_hair, persona_person, 
 use foreplay_persona::scalp_hair::{brow_colour, scalp_weight, shade_hair};
 use bevy_math::Vec3;
 use foreplay_people::Region;
+use foreplay_persona::face_space::IrisColour;
+use foreplay_persona::skin_shading::{SkinLight, eye_lid_distances, shade_eye_grown};
+
+/// The People recipe's iris RGB as one of Persona's iris colours.
+fn iris_class(c: [f32; 3]) -> IrisColour {
+    let [r, g, b] = c;
+    if b > r * 0.95 {
+        IrisColour::Blue
+    } else if g > r * 0.9 {
+        IrisColour::Green
+    } else if r + g + b > 0.3 {
+        IrisColour::Hazel
+    } else {
+        IrisColour::Brown
+    }
+}
 
 type V = [f32; 3];
 fn sub(a: V, b: V) -> V {
@@ -67,6 +83,44 @@ impl Canvas {
             h,
             z: vec![f32::INFINITY; w * h],
             rgb: vec![[0.11, 0.115, 0.13]; w * h],
+        }
+    }
+    /// Triangle mesh shaded per pixel by `shade(world point)` (the eyes).
+    fn shaded_mesh(&mut self, cam: &Cam, pos: &[V], tris: &[[u32; 3]], shade: &dyn Fn(V) -> V) {
+        let pr: Vec<V> = pos.iter().map(|&p| cam.proj(p)).collect();
+        for t in tris {
+            let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            let (p0, p1, p2) = (pr[i0], pr[i1], pr[i2]);
+            let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let x0 = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as isize;
+            let x1 = (p0[0].max(p1[0]).max(p2[0]).ceil() as isize).min(self.w as isize - 1);
+            let y0 = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as isize;
+            let y1 = (p0[1].max(p1[1]).max(p2[1]).ceil() as isize).min(self.h as isize - 1);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((p1[0] - px) * (p2[1] - py) - (p1[1] - py) * (p2[0] - px)) / area;
+                    let w1 = ((p2[0] - px) * (p0[1] - py) - (p2[1] - py) * (p0[0] - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                    let idx = y as usize * self.w + x as usize;
+                    if z >= self.z[idx] {
+                        continue;
+                    }
+                    self.z[idx] = z;
+                    let mut q = [0.0; 3];
+                    for k in 0..3 {
+                        q[k] = w0 * pos[i0][k] + w1 * pos[i1][k] + w2 * pos[i2][k];
+                    }
+                    self.rgb[idx] = shade(q);
+                }
+            }
         }
     }
     /// Lit triangle mesh with per-vertex colours; `wet` adds a sharp highlight.
@@ -182,6 +236,8 @@ fn main() {
     let seed: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(107);
     let sculpt = !args.iter().any(|a| a == "--scan");
     let real_hair = !args.iter().any(|a| a == "--painted-hair");
+    // `--classic-eyes`: the old flat per-vertex eyes, for before/after sheets.
+    let classic_eyes = args.iter().any(|a| a == "--classic-eyes");
     if args.iter().any(|a| a == "--bodies") {
         bodies(&out, seed);
         return;
@@ -255,34 +311,53 @@ fn main() {
                     let q = *v - (*v - g.centre).normalize_or(g.gaze) * 0.0007;
                     [q.x, q.y, q.z]
                 }).collect();
-                let up = [0.0f32, 1.0, 0.0];
-                let cols: Vec<V> = pos
-                    .iter()
-                    .map(|&q| {
-                        let d = dot(norm(sub(q, ctr)), gaze).clamp(-1.0, 1.0);
-                        let s = g.radius * d.acos();
-                        if s < g.pupil_radius {
-                            [0.01, 0.01, 0.012]
-                        } else if s < g.iris_radius {
-                            let t = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
-                            let ring = if t > 0.85 { 0.45 } else { 1.0 };
-                            face.iris.map(|v| v * ring * (0.8 + 0.5 * (1.0 - t)))
-                        } else {
-                            // Sclera: not paper white, darker toward the corners
-                            // and under the upper lid's shadow.
-                            let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
-                            let high = (dot(sub(q, ctr), up) / g.radius).clamp(-1.0, 1.0);
-                            let shade = (1.0 - 0.45 * corner) * (1.0 - 0.35 * high.max(0.0));
-                            [0.40 * shade, 0.37 * shade, 0.35 * shade]
-                        }
-                    })
-                    .collect();
                 let tris: Vec<[u32; 3]> = g
                     .indices
                     .chunks_exact(3)
                     .map(|t| [t[0], t[1], t[2]])
                     .collect();
-                cv.mesh(&cam, &pos, &tris, &cols, 1.0);
+                if classic_eyes {
+                    let up = [0.0f32, 1.0, 0.0];
+                    let cols: Vec<V> = pos
+                        .iter()
+                        .map(|&q| {
+                            let d = dot(norm(sub(q, ctr)), gaze).clamp(-1.0, 1.0);
+                            let s = g.radius * d.acos();
+                            if s < g.pupil_radius {
+                                [0.01, 0.01, 0.012]
+                            } else if s < g.iris_radius {
+                                let t = (s - g.pupil_radius) / (g.iris_radius - g.pupil_radius);
+                                let ring = if t > 0.85 { 0.45 } else { 1.0 };
+                                face.iris.map(|v| v * ring * (0.8 + 0.5 * (1.0 - t)))
+                            } else {
+                                let corner = ((s - g.iris_radius) / (g.radius * 0.9)).clamp(0.0, 1.0);
+                                let high = (dot(sub(q, ctr), up) / g.radius).clamp(-1.0, 1.0);
+                                let shade = (1.0 - 0.45 * corner) * (1.0 - 0.35 * high.max(0.0));
+                                [0.40 * shade, 0.37 * shade, 0.35 * shade]
+                            }
+                        })
+                        .collect();
+                    cv.mesh(&cam, &pos, &tris, &cols, 1.0);
+                    continue;
+                }
+                // The shared procedural eye (foreplay-eyes), lit like the skin:
+                // key, weak fill, dim studio ambient.
+                let lights = [
+                    SkinLight { dir: Vec3::new(0.5, 0.6, 0.65).normalize(), colour: Vec3::splat(1.15 * 3.14), soft: 1, shadow: None },
+                    SkinLight { dir: Vec3::new(-0.6, 0.1, 0.5).normalize(), colour: Vec3::splat(0.3 * 3.14), soft: 1, shadow: None },
+                ];
+                let view = -Vec3::from(cam.fwd);
+                let iris = iris_class(face.iris);
+                let seed = (seed + row) as u32;
+                let shade = |q: V| -> V {
+                    let p = Vec3::from(q);
+                    // Undo the 0.7 mm inset: shade on the true globe.
+                    let p = g.centre + (p - g.centre).normalize_or(g.gaze) * g.radius;
+                    let lids = eye_lid_distances(g, p);
+                    let c = shade_eye_grown(g, p, view, &lids, &lights, |_| Vec3::splat(0.14), iris, seed);
+                    [c.x, c.y, c.z]
+                };
+                cv.shaded_mesh(&cam, &pos, &tris, &shade);
             }
             let hair = brow_colour(Vec3::from(p.outfit.hair_color)).to_array();
             for (k, h) in face.hairs.iter().enumerate() {

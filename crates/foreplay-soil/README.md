@@ -79,6 +79,13 @@ plausible settings, not measurements. The lifted mat is posed, not simulated.
 something was pulled apart; the ground mesh stays. The sun's shadow map is redrawn when something
 moves, one of 16 sky directions is renewed each frame, and frames are blended.
 
+Better, tell it what lies still: `set_floor(&dev, &pieces, around)` and `set_loose(&dev, &pieces)`.
+The floor then remembers its own sky light (`light_memory.wgsl`): two maps from straight above,
+baked into 48 bytes a cell of 5 mm, and only near `around` when a small spot changed. The sky maps
+draw the loose pieces alone. Put in `loose` whatever hangs over something else, such as a held
+handful or the side of a pile: a map from above cannot see under it. `forestlive --sky-maps` draws
+the older way, to compare.
+
     cargo run --release -p foreplay-soil --features app --bin forestlive
 
 opens a window: click to look, W A S D to walk, Q and E lower and higher, hold the left button to

@@ -182,7 +182,8 @@ fn pieces_lie_on_the_ground_and_repeat() {
 
 #[test]
 fn piece_shaders_are_valid_wgsl() {
-    for (name, last) in [("still", crate::PIECES_WGSL), ("live", crate::LIVE_WGSL)] {
+    let live = format!("{}\n{}", crate::LIGHT_MEMORY_WGSL, crate::LIVE_WGSL);
+    for (name, last) in [("still", crate::PIECES_WGSL), ("live", &live)] {
         let src = [
             foreplay_wetness::WET_LOOK_WGSL,
             crate::PIECE_LOOK_WGSL,
@@ -257,4 +258,77 @@ fn one_sided_shapes_face_outward() {
             assert!(volume > 0.0, "shape {n} ({:?}) level {l}: {volume}", p.kind);
         }
     }
+}
+
+/// Baking only around a change gives the same bytes as baking the whole floor again.
+#[cfg(feature = "render")]
+#[test]
+fn light_memory_refreshed_in_part_equals_whole() {
+    use crate::live::LiveFloor;
+    use crate::render::Shot;
+    use crate::{Shapes, Window, scatter};
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
+        eprintln!("no graphics adapter: skipped");
+        return;
+    };
+    let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: LiveFloor::limits(100_000).using_resolution(adapter.limits()),
+        ..Default::default()
+    }))
+    .expect("device");
+    let shapes = Shapes::grow(5);
+    let soil = Soil::forest(200, 0.01, 11, false);
+    let w = Window {
+        x: 0.0,
+        z: 0.0,
+        half: 0.6,
+    };
+    let before = scatter(&soil, &shapes, w, 7);
+    // clear a hand's breadth off centre, as a rake would
+    let (x, z, r) = (0.35, -0.30, 0.05);
+    let near = |p: &crate::Piece| (p.at()[0] - x).hypot(p.at()[2] - z);
+    let mut after = before.pieces.clone();
+    after.retain(|p| near(p) > r);
+    let gone = before.pieces.len() - after.len();
+    assert!(gone > 10, "only {gone} pieces cleared");
+    // the largest piece reaches this far from where it is placed
+    let r = r + 0.15;
+    let shot = Shot {
+        width: 32,
+        height: 32,
+        eye: [0.0, 1.0, 0.8],
+        target: [0.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    let read = |live: &mut LiveFloor| {
+        live.draw(&dev, &queue, &shot);
+        let from = live.memory();
+        let to = dev.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: from.size(),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = dev.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(from, 0, &to, 0, from.size());
+        queue.submit([enc.finish()]);
+        to.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        dev.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        to.slice(..).get_mapped_range().expect("mapped").to_vec()
+    };
+    let mut live = LiveFloor::new(&dev, &before, &shapes).expect("live");
+    live.set_floor(&dev, &before.pieces, None).expect("floor");
+    let old = read(&mut live);
+    live.set_floor(&dev, &after, Some((x, z, r)))
+        .expect("floor");
+    let part = read(&mut live);
+    live.set_floor(&dev, &after, None).expect("floor");
+    let whole = read(&mut live);
+    assert!(old != whole, "clearing a spot changed nothing");
+    let off = part.iter().zip(&whole).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "bytes left stale");
 }

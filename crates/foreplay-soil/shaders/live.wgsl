@@ -5,7 +5,9 @@
 // foreplay-soil: lights the forest floor frame by frame (src/live.rs). Tessera scatter has drawn
 // the G-buffer and the light maps. `lit` gathers sky light from a ring of depth maps, one of
 // which is renewed each frame, and adds sun and wetness; `resolve` blends frames into one another.
-// Comes after wet_look.wgsl, piece_look.wgsl and piece_light.wgsl.
+// With the light memory in use the depth maps hold only loose things, and what lies still shades
+// by what light_memory.wgsl remembers. Comes after wet_look.wgsl, piece_look.wgsl,
+// piece_light.wgsl and light_memory.wgsl.
 
 struct Live {
     before: mat4x4<f32>,     // world to last frame's clip, unjittered
@@ -29,6 +31,9 @@ fn sky_light(p: vec2<i32>, d: f32) -> vec4<f32> {
     let q = world_at(p, d);
     let bounce = vec3<f32>(0.060, 0.050, 0.026);
     var sum = vec4<f32>(0.0);
+    let remembers = M.place.y > 0.5;
+    var around: Standing;
+    if (remembers) { around = standing(q + nn * M.map.y); }
     for (var i = 0; i < 16; i++) {
         let l = L.sky[i].dir.xyz;
         let texel = L.sky[i].dir.w;
@@ -44,6 +49,7 @@ fn sky_light(p: vec2<i32>, d: f32) -> vec4<f32> {
             let gap = (c.z - textureLoad(sky_maps, tx, i, 0)) * L.sky[i].map.y;
             if (gap > 0.0) { vis = select(0.0, 0.55 * exp(-gap / 0.0045), thin_kind(kind)); }
         }
+        if (remembers) { vis *= sky_past(&around, l, thin_kind(kind)); }
         sum += vec4<f32>((sky_from(l) * vis + bounce * (1.0 - vis)) * share, vis);
     }
     return sum / 16.0;
