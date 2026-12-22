@@ -9,8 +9,9 @@ use bevy_math::Vec3;
 use foreplay_hometown::frame::{self, Detail};
 use foreplay_hometown::layout::{Brief, plan};
 use foreplay_hometown::model::{Building, Usage};
-use foreplay_hometown::parts::{Part, PartKind};
+use foreplay_hometown::parts::{Frame, Part, PartKind};
 use foreplay_hometown::render::{Daylight, Eye, Painter, State, read_back};
+use foreplay_hometown::wreck::{Limb, Wreck};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -20,11 +21,12 @@ struct Options {
     samples: u32,
     dir: PathBuf,
     views: Vec<String>,
+    film: Option<(String, u32, u32)>,
 }
 
 fn options() -> Options {
     let mut brief = Brief::new(Usage::House);
-    let mut o = Options { brief, size: (1280, 720), samples: 2, dir: PathBuf::from("shots"), views: Vec::new() };
+    let mut o = Options { brief, size: (1280, 720), samples: 2, dir: PathBuf::from("shots"), views: Vec::new(), film: None };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| panic!("{a} needs a value"));
@@ -45,11 +47,16 @@ fn options() -> Options {
             }
             "--samples" => o.samples = val().parse().expect("number"),
             "--shots" => o.dir = PathBuf::from(val()),
+            "--film" => o.film = Some((val(), 240, 1)),
+            "--frames" => o.film.as_mut().expect("--film first").1 = val().parse().expect("number"),
+            "--every" => o.film.as_mut().expect("--film first").2 = val().parse().expect("number"),
             "--view" => o.views.push(val()),
             _ => panic!("unknown option {a}"),
         }
     }
-    if o.views.is_empty() {
+    if o.views.is_empty() && o.film.is_some() {
+        o.views = vec!["corner".into()];
+    } else if o.views.is_empty() {
         o.views = ["street", "cut"].map(String::from).to_vec();
     }
     o.brief = brief;
@@ -120,6 +127,10 @@ fn main() {
     .expect("device");
     let mut painter = Painter::new(&dev).expect("painter");
     std::fs::create_dir_all(&o.dir).expect("make shots dir");
+    if let Some((scene, frames, every)) = &o.film {
+        film(&o, &dev, &queue, &mut painter, &b, f, scene, *frames, *every);
+        return;
+    }
     for name in &o.views {
         let (eye, hide) = view(&b, name);
         painter
@@ -133,4 +144,45 @@ fn main() {
         image::DynamicImage::ImageRgba8(img).to_rgb8().save(&path).expect("write picture");
         println!("{} in {:.0} ms", path.display(), clock.elapsed().as_secs_f32() * 1000.0);
     }
+}
+
+/// Plays a disaster and writes every `every`-th step as a picture.
+#[allow(clippy::too_many_arguments)]
+fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Painter, b: &Building, f: Frame, scene: &str, frames: u32, every: u32) {
+    let (eye, _) = view(b, &o.views[0]);
+    let (lo, hi, top) = b.extent();
+    let mut w = Wreck::new(f, 1.0 / 60.0);
+    painter.set(dev, queue, b, &w.parts, |_| State::default()).expect("parts");
+    let r = 1.1f32;
+    let at = |t: f32| {
+        let x = lo[0] as f32 - 3.0 + 9.0 * t;
+        (Vec3::new(x, hi[1] as f32, top as f32 * 0.35), Vec3::new(x, lo[1] as f32 - 2.0, top as f32 * 1.2))
+    };
+    if scene == "arm" {
+        let (a, b) = at(0.0);
+        w.add_limb(Limb { a, b, radius: r });
+    }
+    let (mut physics, mut worst) = (0.0f32, 0.0f32);
+    for i in 0..frames {
+        let t = i as f32 / 60.0;
+        if scene == "arm" {
+            let (a, b) = at(t.min(0.9));
+            w.move_limb(0, a, b);
+        }
+        w.step(Vec3::ZERO);
+        let ms = w.tally.structure_ms + w.tally.pieces_ms;
+        physics += ms;
+        worst = worst.max(ms);
+        if i % every != 0 {
+            continue;
+        }
+        println!("{i}: {:?}", w.tally);
+        let changed = w.take_changed();
+        painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], ..Default::default() }).expect("parts");
+        let t = painter.draw(dev, queue, o.size, o.samples, &eye, &Daylight::default(), &mut |_, _, _, _| {}).clone();
+        let px = read_back(dev, queue, &t);
+        let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
+        image::DynamicImage::ImageRgba8(img).to_rgb8().save(o.dir.join(format!("{scene}-{:04}.png", i / every))).expect("write picture");
+    }
+    println!("physics {:.1} ms a step, worst {worst:.0}", physics / frames as f32);
 }

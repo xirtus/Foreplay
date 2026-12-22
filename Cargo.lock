@@ -2046,6 +2046,7 @@ dependencies = [
  "foreplay-tessera-scatter",
  "image",
  "pollster",
+ "rapier3d",
  "serde",
  "wgpu",
  "winit",

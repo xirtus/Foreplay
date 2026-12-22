@@ -8,6 +8,9 @@ pub mod items;
 pub mod layout;
 pub mod model;
 pub mod parts;
+pub mod solver;
+#[cfg(feature = "collapse")]
+pub mod wreck;
 #[cfg(feature = "render")]
 pub mod render;
 

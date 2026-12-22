@@ -8,19 +8,22 @@ description = "Whole buildings as data: rooms, walls, furniture and the real lay
 
 [features]
 default = []
+# Buildings that bend, break and fall: rapier3d moves the pieces.
+collapse = ["dep:rapier3d"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu"]
 # The window of the `hometown` program.
-app = ["render", "dep:winit"]
+app = ["render", "collapse", "dep:winit"]
 
 [[bin]]
 name = "hometown"
 path = "src/bin/hometown.rs"
-required-features = ["render"]
+required-features = ["render", "collapse"]
 
 [dependencies]
 bevy_math = { workspace = true }
 serde = { workspace = true }
+rapier3d = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }

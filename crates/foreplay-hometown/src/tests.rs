@@ -115,3 +115,53 @@ fn name(b: &Building, p: &crate::parts::Part) -> String {
         None => format!("{:?} {:?}", p.kind, p.material),
     }
 }
+
+#[cfg(feature = "collapse")]
+mod falls {
+    use super::*;
+    use crate::frame::{Detail, build};
+    use crate::wreck::{Limb, Wreck};
+    use bevy_math::Vec3;
+
+    fn wreck(u: Usage) -> Wreck {
+        let b = plan(&Brief::new(u));
+        Wreck::new(build(&b, Detail::for_building(&b)), 1.0 / 60.0)
+    }
+
+    #[test]
+    fn left_alone_they_stand() {
+        for u in Usage::ALL {
+            let t = std::time::Instant::now();
+            let mut w = wreck(u);
+            let made = t.elapsed().as_millis();
+            let all = w.parts.len();
+            let t = std::time::Instant::now();
+            for _ in 0..60 {
+                w.step(Vec3::ZERO);
+            }
+            eprintln!("{u:?}: made in {made} ms, {} reinforced, {} of {all} stand, 60 steps {} ms", w.reinforced, w.tally.standing_parts, t.elapsed().as_millis());
+            assert_eq!(w.tally.standing_parts, all, "{u:?} lost parts by itself");
+        }
+    }
+
+    #[test]
+    fn a_giant_arm_goes_through_a_house() {
+        let mut w = wreck(Usage::House);
+        let at = |t: f32| (Vec3::new(-6.0 + 9.0 * t, 4.0, 3.5), Vec3::new(-6.0 + 9.0 * t, -6.0, 9.5));
+        let (a, b) = at(0.0);
+        w.add_limb(Limb { a, b, radius: 1.1 });
+        let all = w.parts.len();
+        let mut worst = (0.0f32, 0.0f32);
+        for i in 1..=150 {
+            let (a, b) = at((i as f32 / 60.0).min(1.6));
+            w.move_limb(0, a, b);
+            w.step(Vec3::ZERO);
+            worst = (worst.0.max(w.tally.structure_ms), worst.1.max(w.tally.pieces_ms));
+            if i % 15 == 0 {
+                eprintln!("{i}: {:?} worst {worst:?}", w.tally);
+            }
+        }
+        assert!(w.tally.standing_parts < all * 9 / 10, "nothing fell");
+        assert!(w.parts.iter().all(|p| p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0));
+    }
+}
