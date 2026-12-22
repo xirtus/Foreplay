@@ -88,6 +88,18 @@ the older way, to compare.
 
     cargo run --release -p foreplay-soil --features app --bin forestlive
 
+The title bar and `target/forest-times.txt` say how many milliseconds the graphics card spent on
+each step of a frame. The same without a window: `--features render --bin forestlive -- --frames 120
+--size 1920x1080`.
+
+`forestshow` films the floor frame by frame (moss, a spade digging, the cut wall, bare hands pulling
+mulch apart), however long a frame takes, and goes on where it stopped:
+
+    cargo run --release -p foreplay-soil --features show --bin forestshow -- --dir OUT
+
+The dig, the heap and which leaves come away are the crate's; how the spade, the hands and the
+falling pieces move is scripted in the film.
+
 opens a window: click to look, W A S D to walk, Q and E lower and higher, hold the left button to
 lift a handful of mulch, Space moves the sun. `--frames N --shots DIR` runs without a window and
 prints times. Speed on a real graphics card is not measured yet.

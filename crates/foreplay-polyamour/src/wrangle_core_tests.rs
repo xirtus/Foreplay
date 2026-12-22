@@ -54,8 +54,7 @@ fn check_wgsl(c: &CompiledWrangle) {
         valid::{Capabilities, ValidationFlags, Validator},
     };
     let text = c.to_wgsl();
-    let module =
-        parse_str(&text).unwrap_or_else(|e| panic!("{}\n{text}", e.emit_to_string(&text)));
+    let module = parse_str(&text).unwrap_or_else(|e| panic!("{}\n{text}", e.emit_to_string(&text)));
     Validator::new(ValidationFlags::all(), Capabilities::empty())
         .validate(&module)
         .unwrap_or_else(|e| panic!("{}\n{text}", e.emit_to_string(&text)));
@@ -246,11 +245,19 @@ const CASES: &[(&str, &str, bool)] = &[
     ("smoothstep", "smoothstep(-5.0, 5.0, a)", false),
     ("ramp", "ramp(a, -5.0, 1.0, 0.0, b, 4.0, c)", false),
     ("distance", "distance(vec3(a, b, c), vec3(c, d, e))", false),
-    ("distance2", "distance2(vec3(a, b, c), vec3(c, d, e))", false),
+    (
+        "distance2",
+        "distance2(vec3(a, b, c), vec3(c, d, e))",
+        false,
+    ),
     ("length2", "length2(vec3(a, b, c))", false),
     ("sum", "sum(vec3(a, b, c), d)", false),
     ("avg", "avg(a, b, c, d, e)", false),
-    ("reflect", "reflect(vec3(a, b, c), normalize(vec3(c, d, e))).x", false),
+    (
+        "reflect",
+        "reflect(vec3(a, b, c), normalize(vec3(c, d, e))).x",
+        false,
+    ),
     ("project", "project(vec3(a, b, c), vec3(c, d, e)).y", false),
     ("sqrt", "sqrt(a)", false),
     ("exp", "exp(a)", false),
@@ -336,7 +343,11 @@ fn maths_match_reference_values() {
             );
         };
         close(wm::Fn1::Exp.eval(a as f32), a.exp(), "exp");
-        close(wm::Fn1::Log.eval(a.abs() as f32), f64::from(a.abs() as f32).ln(), "log");
+        close(
+            wm::Fn1::Log.eval(a.abs() as f32),
+            f64::from(a.abs() as f32).ln(),
+            "log",
+        );
         close(wm::Fn1::Atan.eval(a as f32), a.atan(), "atan");
         close(wm::Fn1::Asin.eval(u as f32), u.asin(), "asin");
         close(wm::Fn1::Acos.eval(u as f32), u.acos(), "acos");
@@ -366,7 +377,10 @@ fn maths_match_reference_values() {
             }
         }
     }
-    let mean = (0..10_000).map(|i| f64::from(wm::rand(0, &[i as f32]))).sum::<f64>() / 1e4;
+    let mean = (0..10_000)
+        .map(|i| f64::from(wm::rand(0, &[i as f32])))
+        .sum::<f64>()
+        / 1e4;
     assert!((mean - 0.5).abs() < 0.01, "{mean}");
 }
 
@@ -399,7 +413,10 @@ fn operators_types_and_statements() {
         ("@out = fit(5, 2, 2, 7, 9);", 7.0),
         ("@out = remap(20, 0, 10, 0, 1);", 2.0),
         ("@out = ramp(0.75, 0, 0, 0.5, 1, 1, 3);", 2.0),
-        ("@out = length(reflect({1, -1, 0}, {0, 1, 0}) - {1, 1, 0});", 0.0),
+        (
+            "@out = length(reflect({1, -1, 0}, {0, 1, 0}) - {1, 1, 0});",
+            0.0,
+        ),
         ("@out = @missing + 4;", 4.0),
         ("@out = clamp(5, 3, 1);", 1.0),
     ] {
@@ -420,7 +437,10 @@ fn operators_types_and_statements() {
 #[test]
 fn loops_run_with_breaks_and_budget() {
     for (src, want) in [
-        ("float s; for (int i = 0; i < 5000; i++) s += 1; @out = s;", 5000.0),
+        (
+            "float s; for (int i = 0; i < 5000; i++) s += 1; @out = s;",
+            5000.0,
+        ),
         ("int i = 0; while (i < 100) { i += 7; } @out = i;", 105.0),
         ("int i = 0; do { i++; } while (i < 0); @out = i;", 1.0),
         (
@@ -431,12 +451,27 @@ fn loops_run_with_breaks_and_budget() {
             "int n; for (int i = 0; i < 40; i++) for (int j = 0; j < 40; j++) { if (j > i) break; n++; } @out = n;",
             820.0,
         ),
-        ("int i; for (i = 0; ; i++) { if (i == 12) break; } @out = i;", 12.0),
-        ("@out = 1; for (int i = 0; i < 3; i++) { @out *= 2; } return; @out = 0;", 8.0),
-        ("@out = 1; for (int i = 0; i < 50; i++) { @out += 2; if (i == 9) return; } @out = 0;", 21.0),
-        ("if (0) { int i = 1; while (i > 0) { i++; } } @out = 3;", 3.0),
+        (
+            "int i; for (i = 0; ; i++) { if (i == 12) break; } @out = i;",
+            12.0,
+        ),
+        (
+            "@out = 1; for (int i = 0; i < 3; i++) { @out *= 2; } return; @out = 0;",
+            8.0,
+        ),
+        (
+            "@out = 1; for (int i = 0; i < 50; i++) { @out += 2; if (i == 9) return; } @out = 0;",
+            21.0,
+        ),
+        (
+            "if (0) { int i = 1; while (i > 0) { i++; } } @out = 3;",
+            3.0,
+        ),
         // Euclid
-        ("int a = 1071, b = 462; while (b) { int t = b; b = a % b; a = t; } @out = a;", 21.0),
+        (
+            "int a = 1071, b = 462; while (b) { int t = b; b = a % b; a = t; } @out = a;",
+            21.0,
+        ),
     ] {
         assert_eq!(out(src, 0), want, "{src}");
         check_wgsl(&compile(src).unwrap());
@@ -457,7 +492,10 @@ fn loops_run_with_breaks_and_budget() {
         .unwrap_err();
     let text = e.to_string();
     assert!(matches!(e, WrangleError::Budget { limit: 10_000, .. }));
-    assert!(text.contains("line 2") && text.contains("element 3"), "{text}");
+    assert!(
+        text.contains("line 2") && text.contains("element 3"),
+        "{text}"
+    );
     let rt = WrangleRuntime {
         budget: WrangleBudget {
             max_loop_steps: 30_000,
@@ -475,7 +513,10 @@ fn loops_run_with_breaks_and_budget() {
 #[test]
 fn user_functions_are_inlined() {
     for (src, want) in [
-        ("float sq(float x) { return x * x; } @out = sq(3) + sq(sq(2));", 25.0),
+        (
+            "float sq(float x) { return x * x; } @out = sq(3) + sq(sq(2));",
+            25.0,
+        ),
         (
             "int fact(int n) { int r = 1; for (int i = 2; i <= n; i++) r *= i; return r; } @out = fact(6);",
             720.0,
@@ -488,8 +529,14 @@ fn user_functions_are_inlined() {
             "int first(int n) { for (int i = 1; i < 1000; i++) { if (i * i > n) return i; } return -1; } @out = first(200);",
             15.0,
         ),
-        ("void put(float v) { @out = v; } put(4); if (0) put(5);", 4.0),
-        ("vec3 up2(vec3 p) { p.y += 2; return p; } vec3 q = {1, 1, 1}; @out = up2(q).y * 10 + q.y;", 31.0),
+        (
+            "void put(float v) { @out = v; } put(4); if (0) put(5);",
+            4.0,
+        ),
+        (
+            "vec3 up2(vec3 p) { p.y += 2; return p; } vec3 q = {1, 1, 1}; @out = up2(q).y * 10 + q.y;",
+            31.0,
+        ),
     ] {
         assert_eq!(out(src, 0), want, "{src}");
         check_wgsl(&compile(src).unwrap());
@@ -501,7 +548,10 @@ fn user_functions_are_inlined() {
 #[test]
 fn errors_name_the_place_and_near_names() {
     for (src, parts) in [
-        ("float a = 1;\n@out = lenght(@P);", &["line 2", "length"][..]),
+        (
+            "float a = 1;\n@out = lenght(@P);",
+            &["line 2", "length"][..],
+        ),
         ("float speed = 1;\n@out = sped;", &["line 2", "speed"]),
         ("float a = 1;\n  @out = a +;", &["line 2", "column 13"]),
         ("@out = 2 ^ 3;", &["pow"]),
@@ -517,8 +567,25 @@ fn errors_name_the_place_and_near_names() {
     }
     // Broken input never panics.
     for src in [
-        "", ";;", "{", "for (", "@", "$", "\"", "1e", "é = 1;", "/*", "@out = ;", "if", "a.b.c",
-        "foreach (", "int f(", "x[", "@out = {1", "vec3 p = {1};", "int[] a;",
+        "",
+        ";;",
+        "{",
+        "for (",
+        "@",
+        "$",
+        "\"",
+        "1e",
+        "é = 1;",
+        "/*",
+        "@out = ;",
+        "if",
+        "a.b.c",
+        "foreach (",
+        "int f(",
+        "x[",
+        "@out = {1",
+        "vec3 p = {1};",
+        "int[] a;",
     ] {
         let _ = compile(src);
     }
@@ -559,7 +626,11 @@ fn gradients_flow_through_loops_and_functions() {
         for (int i = 0; i < 60; i++) { s = s * 0.9 + sin(s * $b) * 0.1; if (s < 0.2) break; }
         @out = f(s + $a) * exp(-$b);";
     let c = compile(src).unwrap();
-    assert!(c.ir.instrs.iter().any(|i| matches!(i, IrInstr::Loop { .. })));
+    assert!(
+        c.ir.instrs
+            .iter()
+            .any(|i| matches!(i, IrInstr::Loop { .. }))
+    );
     let g = GeoDetail::from_polymesh(&primitive_cube(2.0));
     let at = |a: f32, b: f32| {
         c.eval_with_gradients(&g, &["a", "b"], &[a, b], "out", 0, 0, 0.0)
@@ -569,8 +640,14 @@ fn gradients_flow_through_loops_and_functions() {
     let h = 2e-3;
     let da = (at(1.3 + h, 1.7).0 - at(1.3 - h, 1.7).0) / (2.0 * h);
     let db = (at(1.3, 1.7 + h).0 - at(1.3, 1.7 - h).0) / (2.0 * h);
-    assert!((grad[0] - da).abs() < 5e-3 * da.abs().max(1.0), "{grad:?} {da}");
-    assert!((grad[1] - db).abs() < 5e-3 * db.abs().max(1.0), "{grad:?} {db}");
+    assert!(
+        (grad[0] - da).abs() < 5e-3 * da.abs().max(1.0),
+        "{grad:?} {da}"
+    );
+    assert!(
+        (grad[1] - db).abs() < 5e-3 * db.abs().max(1.0),
+        "{grad:?} {db}"
+    );
 }
 
 /// Random program text from a seed.
@@ -612,7 +689,11 @@ fn fuzz_program(seed: u32) -> String {
                     1 => format!("b += {e};"),
                     2 => format!("k = {e};"),
                     3 => format!("@foo = {e};"),
-                    4 => format!("if ({e}) {{ {} }} else {{ {} }}", self.stmts(d - 1), self.stmts(d - 1)),
+                    4 => format!(
+                        "if ({e}) {{ {} }} else {{ {} }}",
+                        self.stmts(d - 1),
+                        self.stmts(d - 1)
+                    ),
                     5 => format!(
                         "for (int i{d} = 0; i{d} < {}; i{d}++) {{ {} if ({e}) break; }}",
                         [3, 60, 100][self.below(3)],
@@ -653,7 +734,11 @@ fn fuzzed_programs_do_not_depend_on_threads() {
         let src = fuzz_program(seed);
         let c = compile(&src).unwrap_or_else(|e| panic!("{src}\n{e}"));
         check_wgsl(&c);
-        loops += usize::from(c.ir.instrs.iter().any(|i| matches!(i, IrInstr::Loop { .. })));
+        loops += usize::from(
+            c.ir.instrs
+                .iter()
+                .any(|i| matches!(i, IrInstr::Loop { .. })),
+        );
         let runs: Vec<_> = pools
             .iter()
             .map(|p| {
@@ -709,8 +794,14 @@ fn timing_ten_step_loop_on_a_million_points() {
     let base = random_points(1_000_000, 1.0);
     let body = "s = s * 0.5 + sin(s + @P.y);";
     for (what, src) in [
-        ("unrolled by hand", format!("float s = @P.x; {} @out = s;", body.repeat(10))),
-        ("for 10", format!("float s = @P.x; for (int i = 0; i < 10; i++) {{ {body} }} @out = s;")),
+        (
+            "unrolled by hand",
+            format!("float s = @P.x; {} @out = s;", body.repeat(10)),
+        ),
+        (
+            "for 10",
+            format!("float s = @P.x; for (int i = 0; i < 10; i++) {{ {body} }} @out = s;"),
+        ),
         (
             "native 10",
             format!("float s = @P.x; int i; while (i < 10) {{ {body} i++; }} @out = s;"),

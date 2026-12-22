@@ -9,7 +9,8 @@ use crate::geo_detail::{
     AttrColumn, AttrDomain, AttrInterpRule, AttrType, AttrValue, GeoDetail, GeoGroup, GeoPrimKind,
     GroupDomain, PagedColumn,
 };
-use crate::remesh::{Bvh, closest_on_tri};
+use crate::nearest_tree::{Found, Nearest, map_along_curve};
+use crate::remesh::closest_on_tri;
 use crate::selection_raycast::canonical_edge;
 use bevy_math::Vec3;
 use rayon::prelude::*;
@@ -723,95 +724,12 @@ impl Selection {
 // Nearest queries
 // ---------------------------------------------------------------------------------------------
 
-/// Box tree whose nearest query breaks distance ties by the lowest item id.
-pub(crate) struct Nearest {
-    bvh: Bvh,
-}
-
-impl Nearest {
-    pub(crate) fn new(boxes: &[(Vec3, Vec3)]) -> Self {
-        Self {
-            bvh: Bvh::build(boxes),
-        }
-    }
-
-    /// Closest item with `dist2(item) <= limit`. `dist2` may return infinity to veto an item.
-    pub(crate) fn closest(
-        &self,
-        p: Vec3,
-        limit: f32,
-        mut dist2: impl FnMut(u32) -> f32,
-    ) -> Option<(u32, f32)> {
-        let nodes = &self.bvh.nodes;
-        if nodes.is_empty() || !p.is_finite() {
-            return None;
-        }
-        let mut best = (u32::MAX, limit);
-        let mut stack = [(0u32, 0.0f32); 96];
-        let mut sp = 1;
-        while sp > 0 {
-            sp -= 1;
-            let (n, d) = stack[sp];
-            if d > best.1 {
-                continue;
-            }
-            let node = &nodes[n as usize];
-            if node.count > 0 {
-                let s = node.start as usize;
-                for &i in &self.bvh.items[s..s + node.count as usize] {
-                    let d = dist2(i);
-                    if d < best.1 || (d == best.1 && i < best.0 && d.is_finite()) {
-                        best = (i, d);
-                    }
-                }
-            } else {
-                let (l, r) = (n + 1, node.right);
-                let dl = Bvh::box_d2(&nodes[l as usize], p);
-                let dr = Bvh::box_d2(&nodes[r as usize], p);
-                let pair = if dl <= dr {
-                    [(r, dr), (l, dl)]
-                } else {
-                    [(l, dl), (r, dr)]
-                };
-                for e in pair {
-                    if e.1 <= best.1 && sp < stack.len() {
-                        stack[sp] = e;
-                        sp += 1;
-                    }
-                }
-            }
-        }
-        (best.0 != u32::MAX).then_some(best)
-    }
-
-    /// Calls `hit` for every item whose box is within `sqrt(r2)` of `p` (any order).
-    pub(crate) fn within(&self, p: Vec3, r2: f32, mut hit: impl FnMut(u32)) {
-        if self.bvh.nodes.is_empty() {
-            return;
-        }
-        let mut stack = vec![0u32];
-        while let Some(n) = stack.pop() {
-            let node = &self.bvh.nodes[n as usize];
-            if Bvh::box_d2(node, p) > r2 {
-                continue;
-            }
-            if node.count > 0 {
-                let s = node.start as usize;
-                for &i in &self.bvh.items[s..s + node.count as usize] {
-                    hit(i);
-                }
-            } else {
-                stack.push(node.right);
-                stack.push(n + 1);
-            }
-        }
-    }
-}
-
 /// Points as a nearest query; non-finite points are never found.
 pub(crate) struct PointCloud {
     ids: Vec<u32>,
     pub(crate) pos: Vec<Vec3>,
+    /// Positions by slot of the tree.
+    sorted: Vec<Vec3>,
     tree: Nearest,
 }
 
@@ -824,18 +742,22 @@ impl PointCloud {
             .iter()
             .map(|&i| (pos[i as usize], pos[i as usize]))
             .collect();
+        let tree = Nearest::new(&boxes);
         Self {
-            tree: Nearest::new(&boxes),
+            sorted: tree.items.iter().map(|k| boxes[*k as usize].0).collect(),
+            tree,
             ids,
             pos,
         }
     }
 
     pub(crate) fn closest(&self, p: Vec3) -> Option<(u32, f32)> {
-        let (k, d) = self.tree.closest(p, f32::INFINITY, |k| {
-            self.pos[self.ids[k as usize] as usize].distance_squared(p)
-        })?;
-        Some((self.ids[k as usize], d))
+        let f = self
+            .tree
+            .closest(p, Found::nothing(f32::INFINITY), |slot, _| {
+                self.sorted[slot as usize].distance_squared(p)
+            })?;
+        Some((self.ids[f.id as usize], f.d2))
     }
 
     /// `(squared distance, point)` of every point within `r2`, sorted.
@@ -869,54 +791,92 @@ pub(crate) struct Surface {
     pub(crate) verts: Vec<[u32; 3]>,
     pub(crate) prim: Vec<u32>,
     tree: Option<Nearest>,
+    /// Corners by slot of the tree, and the slot of every triangle.
+    sorted: Vec<[Vec3; 3]>,
+    slot: Vec<u32>,
 }
 
 impl Surface {
     /// Triangles of every polygon in `keep`; triangles with non-finite corners are skipped.
-    pub(crate) fn new(geo: &GeoDetail, keep: impl Fn(usize) -> bool) -> Self {
+    pub(crate) fn new(geo: &GeoDetail, keep: impl Fn(usize) -> bool + Sync) -> Self {
         let pos = positions(geo);
         let refs = point_refs(geo);
-        let mut s = Self {
+        let empty = || Self {
             corners: Vec::new(),
             verts: Vec::new(),
             prim: Vec::new(),
             tree: None,
+            sorted: Vec::new(),
+            slot: Vec::new(),
         };
-        for (prim, kind) in geo.primitives.iter().enumerate() {
-            if !matches!(kind, GeoPrimKind::Polygon { .. }) || !keep(prim) {
-                continue;
-            }
-            let r = prim_range(kind);
-            if r.len() < 3 {
-                continue;
-            }
-            let at = |k: usize| {
-                pos.get(refs[r.start + k] as usize)
-                    .copied()
-                    .unwrap_or(Vec3::NAN)
-            };
-            let mut push = |t: [usize; 3]| {
-                let c = t.map(&at);
-                if c.iter().all(|p| p.is_finite()) {
-                    s.corners.push(c);
-                    s.verts.push(t.map(|k| (r.start + k) as u32));
-                    s.prim.push(prim as u32);
-                }
-            };
-            if r.len() == 3 {
-                push([0, 1, 2]);
-            } else {
-                let local: Vec<Vec3> = (0..r.len()).map(at).collect();
-                if local.iter().any(|p| !p.is_finite()) {
+        const RUN: usize = 8192;
+        let run = |(k, kinds): (usize, &[GeoPrimKind])| {
+            let mut s = empty();
+            s.verts.reserve(2 * kinds.len());
+            s.prim.reserve(2 * kinds.len());
+            for (i, kind) in kinds.iter().enumerate() {
+                let prim = k * RUN + i;
+                if !matches!(kind, GeoPrimKind::Polygon { .. }) || !keep(prim) {
                     continue;
                 }
-                let n = crate::sop_modeling::newell_pos(&local).normalize_or(Vec3::Y);
-                let ids: Vec<u32> = (0..r.len() as u32).collect();
-                for t in crate::mesh::PolyMesh::ear_clip_polygon(&ids, &local, n) {
-                    push(t);
+                let r = prim_range(kind);
+                if r.len() < 3 {
+                    continue;
+                }
+                let at = |k: usize| {
+                    pos.get(refs[r.start + k] as usize)
+                        .copied()
+                        .unwrap_or(Vec3::NAN)
+                };
+                let mut push = |t: [usize; 3]| {
+                    let c = t.map(&at);
+                    if c.iter().all(|p| p.is_finite()) {
+                        s.verts.push(t.map(|k| (r.start + k) as u32));
+                        s.prim.push(prim as u32);
+                    }
+                };
+                if r.len() == 3 {
+                    push([0, 1, 2]);
+                } else if r.len() == 4 {
+                    // The split that ear clipping gives every quad.
+                    if (0..4).all(|k| at(k).is_finite()) {
+                        push([0, 1, 2]);
+                        push([0, 2, 3]);
+                    }
+                } else {
+                    let local: Vec<Vec3> = (0..r.len()).map(at).collect();
+                    if local.iter().any(|p| !p.is_finite()) {
+                        continue;
+                    }
+                    let n = crate::sop_modeling::newell_pos(&local).normalize_or(Vec3::Y);
+                    let ids: Vec<u32> = (0..r.len() as u32).collect();
+                    for t in crate::mesh::PolyMesh::ear_clip_polygon(&ids, &local, n) {
+                        push(t);
+                    }
                 }
             }
+            s
+        };
+        let runs: Vec<Self> = geo
+            .primitives
+            .par_chunks(RUN)
+            .enumerate()
+            .map(run)
+            .collect();
+        let mut s = empty();
+        let total = runs.iter().map(|r| r.prim.len()).sum();
+        s.verts.reserve(total);
+        s.prim.reserve(total);
+        for r in runs {
+            s.verts.extend_from_slice(&r.verts);
+            s.prim.extend_from_slice(&r.prim);
         }
+        s.corners = s
+            .verts
+            .par_iter()
+            .with_min_len(4096)
+            .map(|v| v.map(|v| pos[refs[v as usize] as usize]))
+            .collect();
         s
     }
 
@@ -932,39 +892,66 @@ impl Surface {
             .with_min_len(4096)
             .map(|[a, b, c]| (a.min(*b).min(*c), a.max(*b).max(*c)))
             .collect();
-        self.tree = Some(Nearest::new(&boxes));
+        let tree = Nearest::new(&boxes);
+        self.sorted = tree
+            .items
+            .par_iter()
+            .with_min_len(4096)
+            .map(|t| self.corners[*t as usize])
+            .collect();
+        self.slot = vec![0; tree.items.len()];
+        for (slot, t) in tree.items.iter().enumerate() {
+            self.slot[*t as usize] = slot as u32;
+        }
+        self.tree = Some(tree);
+    }
+
+    fn search(&self, p: Vec3, known: Option<u32>, keep: impl Fn(u32) -> bool) -> Option<Hit> {
+        let dist2 = |slot: u32| {
+            let [a, b, c] = self.sorted[slot as usize];
+            closest_on_tri(p, a, b, c).0.distance_squared(p)
+        };
+        let start = known
+            .map(|id| {
+                let slot = self.slot[id as usize];
+                let d2 = dist2(slot);
+                Found { id, slot, d2 }
+            })
+            .filter(|f| f.d2.is_finite())
+            .unwrap_or(Found::nothing(f32::INFINITY));
+        let f = self.tree.as_ref()?.closest(p, start, |slot, id| {
+            if keep(id) { dist2(slot) } else { f32::INFINITY }
+        })?;
+        let [a, b, c] = self.sorted[f.slot as usize];
+        let (pos, bary) = closest_on_tri(p, a, b, c);
+        Some(Hit {
+            tri: f.id,
+            bary,
+            pos,
+            d2: f.d2,
+        })
     }
 
     /// Closest surface point, looking no further than triangle `known`.
     pub(crate) fn closest_from(&self, p: Vec3, known: u32) -> Option<Hit> {
-        let dist2 = |i: u32| {
-            let [a, b, c] = self.corners[i as usize];
-            closest_on_tri(p, a, b, c).0.distance_squared(p)
-        };
-        let limit = dist2(known);
-        let limit = if limit.is_finite() {
-            limit
-        } else {
-            f32::INFINITY
-        };
-        let (tri, d2) = self.tree.as_ref()?.closest(p, limit, dist2)?;
-        let [a, b, c] = self.corners[tri as usize];
-        let (pos, bary) = closest_on_tri(p, a, b, c);
-        Some(Hit { tri, bary, pos, d2 })
+        self.search(p, Some(known), |_| true)
     }
 
-    /// Closest surface point among triangles accepted by `keep`.
-    pub(crate) fn closest(&self, p: Vec3, keep: impl Fn(u32) -> bool) -> Option<Hit> {
-        let (tri, d2) = self.tree.as_ref()?.closest(p, f32::INFINITY, |i| {
-            if !keep(i) {
-                return f32::INFINITY;
+    /// Closest surface point of every point, among the triangles that `keep(point, triangle)`
+    /// accepts. Points are visited along a curve, each starting from the hit before it.
+    pub(crate) fn closest_all(
+        &self,
+        points: &[Vec3],
+        keep: impl Fn(usize, u32) -> bool + Sync,
+    ) -> Vec<Option<Hit>> {
+        map_along_curve(points, |i, last: &mut Option<u32>| {
+            let known = last.filter(|t| keep(i, *t));
+            let hit = self.search(points[i], known, |t| keep(i, t));
+            if let Some(h) = &hit {
+                *last = Some(h.tri);
             }
-            let [a, b, c] = self.corners[i as usize];
-            closest_on_tri(p, a, b, c).0.distance_squared(p)
-        })?;
-        let [a, b, c] = self.corners[tri as usize];
-        let (pos, bary) = closest_on_tri(p, a, b, c);
-        Some(Hit { tri, bary, pos, d2 })
+            hit
+        })
     }
 }
 

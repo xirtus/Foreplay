@@ -27,8 +27,15 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 - **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
   learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
   a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head
-  components. The face gets fuller or leaner with the person's body mass index (`ScanFaces::set_weight`). `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit,
-  and `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
+  components. The face gets fuller or leaner with the person's body mass index (`ScanFaces::set_weight`). `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit.
+  `PersonRecipe::random_scanned(seed)` is a random person with one, and picks a skin tone that goes with the face:
+  deep tones come with a clear share of the group they are common in, other mixes run fair to tan.
+  `SCAN_CAST` holds named people we want to keep (Paloma, Freya, Marisol, Imani, Mina, Yuna, Kenji, Ren), built with
+  `scan_person("Mina")`. `ScanFaces::leaning` makes a face for one group: averages look mild, so go 1.5 to 2 times as far.
+  `ScanFaces::shape(&mut face, &[(ScanFeature::JawWidth, -2.0)])` changes one of 16 measurements (face, jaw, chin, eyes,
+  nose, mouth, brow), counted in standard deviations among real people. The other measurements stay put and the rest
+  of the face follows as it does in real people. `people_bridge::scan_person_params` gives the named people their age, brows, lips and hair.
+  `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
 - **Scanned expressions**: `Person::set_scan_expression(ScanExpression::Smile, 0.9)`. 20 averages from the same
   scans plus a closed-lip smile. Brows, eyes, cheeks and mouth move together, so they look calmer than a muscle mix.
 - **Head size**: the scan mean is about 8.4 heads tall because its skull is low. `head_size_offset`
@@ -105,5 +112,5 @@ See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile
 cargo run --release -p foreplay-persona --example persona_face_portrait -- out.ppm --person 21
 ```
 
-Add `--scan SEED` for a scanned face on a cast member's or a generated person's styling, and
+Use `--scan-cast Mina` for one of the named scanned people. Add `--scan SEED` for a scanned face on a cast member's or a generated person's styling, and
 `--scan-expr Smile=0.9` for a scanned expression.

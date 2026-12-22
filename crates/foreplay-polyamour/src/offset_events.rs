@@ -16,6 +16,7 @@
 //! Everything runs in `f64` with ordered containers, so results repeat bit for bit.
 
 use bevy_math::{DVec2, DVec3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -92,6 +93,10 @@ impl Growth {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Timed<K>(f64, K);
+
+/// Fronts one thread takes at least.
+const FEW: usize = 256;
+
 impl<K: PartialEq> Eq for Timed<K> {}
 impl<K: Ord> PartialOrd for Timed<K> {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
@@ -112,12 +117,10 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
     let mut slots: Vec<(u32, usize, usize)> =
         Vec::with_capacity(fronts.iter().map(|f| f.pos.len()).sum());
     // (front, reflex corner) pairs that need contact tests
-    let mut reflex: Vec<Vec<usize>> = Vec::with_capacity(fronts.len());
-    for (fi, f) in fronts.iter().enumerate() {
+    let turned = |f: &Front| {
         let n = f.pos.len();
         let mut r = Vec::new();
         for i in 0..n {
-            slots.push((f.key[i], fi, i));
             let prev = (1..n)
                 .map(|k| f.pos[i] - f.pos[(i + n - k) % n])
                 .find(|d| d.length_squared() > 0.0);
@@ -130,9 +133,13 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
                 r.push(i);
             }
         }
-        reflex.push(r);
+        r
+    };
+    let reflex: Vec<Vec<usize>> = fronts.par_iter().with_min_len(FEW).map(turned).collect();
+    for (fi, f) in fronts.iter().enumerate() {
+        slots.extend(f.key.iter().enumerate().map(|(i, k)| (*k, fi, i)));
     }
-    slots.sort_unstable();
+    slots.par_sort_unstable();
     let frozen_at = |frozen: &BTreeMap<u32, f64>, k: u32| frozen.get(&k).copied();
     let state = |frozen: &BTreeMap<u32, f64>, fi: usize, i: usize, t: f64| -> (DVec3, DVec3) {
         let f = &fronts[fi];
@@ -184,21 +191,45 @@ pub fn grow(fronts: &[Front], target: f64, policy: StopPolicy) -> Growth {
     };
     type Key = (usize, usize, usize);
     const EDGE: usize = usize::MAX;
-    let mut heap: BinaryHeap<Timed<Key>> = BinaryHeap::new();
-    for (fi, f) in fronts.iter().enumerate() {
-        for i in 0..f.pos.len() {
+    // Growth ends at the first event past the target, so one of those is enough.
+    let first = |fi: usize| {
+        let n = fronts[fi].pos.len();
+        let mut found: Vec<Timed<Key>> = Vec::new();
+        let mut past: Option<Timed<Key>> = None;
+        let mut add = |t: f64, key: Key| {
+            let e = Timed(t, key);
+            if !(t > target) {
+                found.push(e);
+            } else if past.as_ref().is_none_or(|p| e > *p) {
+                past = Some(e);
+            }
+        };
+        for i in 0..n {
             if let Some(t) = collapse(&out.frozen, fi, i, 0.0) {
-                heap.push(Timed(t, (fi, i, EDGE)));
+                add(t, (fi, i, EDGE));
             }
         }
         for &i in &reflex[fi] {
-            for j in 0..f.pos.len() {
+            for j in 0..n {
                 if let Some(t) = contact(&out.frozen, fi, i, j, 0.0) {
-                    heap.push(Timed(t, (fi, i, j)));
+                    add(t, (fi, i, j));
                 }
             }
         }
+        (found, past)
+    };
+    let begun: Vec<_> = (0..fronts.len())
+        .into_par_iter()
+        .with_min_len(FEW)
+        .map(first)
+        .collect();
+    let mut heap: BinaryHeap<Timed<Key>> = BinaryHeap::new();
+    let mut past = None;
+    for (found, late) in begun {
+        heap.extend(found);
+        past = past.max(late);
     }
+    heap.extend(past);
     while let Some(Timed(t, (fi, i, j))) = heap.pop() {
         out.first_event.get_or_insert(t);
         if t > target || policy == StopPolicy::Never || !t.is_finite() {

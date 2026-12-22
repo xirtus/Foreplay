@@ -14,6 +14,8 @@ render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay
 iguazu = ["dep:foreplay-iguazu", "dep:wgpu"]
 # `forestlive` opens a window to walk around in.
 app = ["render", "dep:winit"]
+# `forestshow` films the showcase, with the sand's bare hands.
+show = ["render", "dep:foreplay-sand", "dep:bevy_math"]
 
 [[bin]]
 name = "soilpatch"
@@ -31,6 +33,11 @@ path = "src/bin/forestlive.rs"
 required-features = ["render"]
 
 [[bin]]
+name = "forestshow"
+path = "src/bin/forestshow/main.rs"
+required-features = ["show"]
+
+[[bin]]
 name = "soilthrow"
 path = "src/bin/soilthrow.rs"
 required-features = ["render", "iguazu"]
@@ -41,6 +48,8 @@ foreplay-lattice = { path = "../foreplay-lattice" }
 foreplay-ground = { path = "../foreplay-ground" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-wetness = { path = "../foreplay-wetness" }
+foreplay-sand = { path = "../foreplay-sand", features = ["play"], optional = true }
+bevy_math = { workspace = true, optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 wgpu = { workspace = true, optional = true }
