@@ -44,9 +44,26 @@ impl UnifiedAuthoredGroomDraw {
         scale: f32,
         look: AuthoredGroomLook,
     ) -> Self {
+        Self::from_world_strands_with_look_and_vertex_tints(strands, None, scale, look)
+    }
+
+    /// As [`Self::from_world_strands_with_look`], with optional per-point
+    /// tints (root first, then each control point) so a strand can change
+    /// colour from root to tip. Mismatched entries use the strand tint.
+    pub fn from_world_strands_with_look_and_vertex_tints(
+        strands: &[HairStrand],
+        vertex_tints: Option<&[Vec<Vec3>]>,
+        scale: f32,
+        look: AuthoredGroomLook,
+    ) -> Self {
         let radii_m = [0.00001 * scale, 0.00025 * scale];
-        let segments =
-            PersonaHeroStrandPass::pack_strand_segments(strands, 1, radii_m[0], radii_m[1]);
+        let segments = PersonaHeroStrandPass::pack_strand_segments_with_vertex_tints(
+            strands,
+            vertex_tints,
+            1,
+            radii_m[0],
+            radii_m[1],
+        );
         let mut bounds = [Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)];
         for strand in strands {
             for position in std::iter::once(&strand.root_pos).chain(&strand.control_points) {

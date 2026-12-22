@@ -463,3 +463,87 @@ fn fine_pieces_are_never_bigger() {
         }
     }
 }
+
+// ---- water ----
+/// `secs` seconds of weather at `t` degrees.
+fn weather(s: &mut Snow, t: f32, secs: f32) {
+    s.f.thaw = 1.0;
+    s.set_temp(t);
+    for _ in 0..(secs * 10.0) as usize {
+        s.f.melt(0.1);
+        s.f.relax(400);
+    }
+}
+#[test]
+fn thaw_drains_and_books_every_gram() {
+    let mut s = fresh(BOTH[0], -3.0);
+    let (m0, d0) = (s.total(), s.f.depth(1.0, 3.0));
+    weather(&mut s, 4.0, 60.0);
+    let l = s.ledger();
+    let share = |s: &Snow, over: f32| {
+        s.f.liq.iter().filter(|&&l| l > over).count() as f32 / s.f.liq.len() as f32
+    };
+    println!(
+        "drained {:.0} of {m0:.0} kg, drift {:.4}, depth {d0:.3} -> {:.3}, damp {:.3} slush {:.3}",
+        l.drained,
+        l.drift,
+        s.f.depth(1.0, 3.0),
+        share(&s, 0.01),
+        share(&s, 0.25)
+    );
+    assert!(l.drained > m0 * 0.02 && l.drained < m0 * 0.5);
+    close(s.total(), m0, m0 * 1e-6);
+    assert!(s.f.depth(1.0, 3.0) < d0 - 0.02);
+    assert!(share(&s, 0.01) > 0.9);
+    let slushy = share(&s, 0.25);
+    assert!(
+        slushy > 0.002 && slushy < 0.4,
+        "slush only in hollows: {slushy}"
+    );
+    assert!(
+        s.f.h
+            .iter()
+            .chain(&s.f.rho)
+            .chain(&s.f.liq)
+            .all(|v| v.is_finite() && *v >= 0.0)
+    );
+}
+#[test]
+fn frost_after_a_thaw_leaves_a_crust() {
+    let mut s = fresh(BOTH[0], -6.0);
+    let (x, z) = (-4.0, 9.0);
+    let step = |s: &mut Snow, x: f32, kpa: f32| s.f.stamp_foot(x, z, 0.0, 0.31, 0.115, kpa, 1);
+    let dry = s.f.props_at(x, z).cohesion;
+    weather(&mut s, 3.0, 50.0);
+    s.set_temp(-6.0);
+    assert!(
+        s.f.props_at(x, z).cohesion > dry,
+        "damp snow packs in the cold too"
+    );
+    weather(&mut s, -6.0, 90.0);
+    assert!(s.f.liquid(x, z) < 1e-3 && s.f.glaze(x, z) > 0.8);
+    let soft = step(&mut s, x, 40.0);
+    let hard = step(&mut s, x + 0.6, 90.0);
+    println!(
+        "soft step {:.3}, hard step {:.3} broke {:.2}",
+        soft.sink, hard.sink, hard.broke
+    );
+    assert!(soft.sink < 0.06 && hard.sink > soft.sink * 2.0 && hard.broke > 0.5);
+    // once all has frozen the weather costs nothing more
+    weather(&mut s, -6.0, 60.0);
+    assert!(s.f.dried);
+}
+#[test]
+fn slush_lies_flat_and_will_not_pack() {
+    let mut s = fresh(BOTH[0], -3.0);
+    weather(&mut s, 1.0, 1.0);
+    let packs = |s: &Snow, l: f32| {
+        let mut f = Field::new(s.f.g);
+        f.temp = -8.0;
+        f.liq = vec![l; f.h.len()];
+        f.props_at(0.0, 0.0)
+    };
+    let (dry, damp, slush) = (packs(&s, 0.0), packs(&s, 0.03), packs(&s, 0.45));
+    assert!(damp.cohesion > dry.cohesion && slush.cohesion < 0.3);
+    assert!(slush.repose_tan < 0.5 * dry.repose_tan);
+}

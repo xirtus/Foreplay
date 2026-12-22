@@ -20,6 +20,7 @@ cargo run --release -p foreplay-snow --features app --bin snowfield
 | C | climb into the snowcat (or out); W/S drive, A/D steer, Q raises the blade, which ploughs the snow ahead into a heap and breaks walls |
 | P | start a snowball fight against Juniper, Otis and Wren, or end it. They scoop real snow, hide behind the walls, aim and throw; each hit cools you, and at zero warmth you are down for three seconds. First to 8 knock-downs wins; the score is in the window title |
 | H | play the showcase, or stop it: eight scenes (wading, gloves, impact, shovel, snowman, plough, igloo, fight), each a script pressing the same keys on the live snow with its own cameras. Space skips to the next scene; the title shows the scene and its caption |
+| - and = | one degree colder or warmer. Above freezing the snow melts, packs wet and turns to slush in the hollows; back below freezing it gets a crust that carries a soft step |
 | M | sound on or off |
 | T, 1 2 3 | slow motion, evening / noon / blue light |
 | Esc | let go of the mouse |

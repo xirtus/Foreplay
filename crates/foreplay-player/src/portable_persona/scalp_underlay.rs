@@ -95,6 +95,22 @@ pub(super) fn apply(
             texel[channel] = (skin + (f32::from(rgb_srgb[channel]) - skin) * t).round() as u8;
         }
     }
+    // Scalp under hair is matte: the skin's own sheen on the painted area
+    // read as a pale grey veil through the fine fringe strands.
+    let (mask_w, mask_h) = (width as usize, height as usize);
+    if let Some(roughness) = textures.roughness.as_mut() {
+        let (rw, rh, rough) = roughness.edit_base_level();
+        let (rw, rh) = (rw as usize, rh as usize);
+        for (index, texel) in rough.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (index % rw, index / rw);
+            let weight = mask[(y * mask_h / rh) * mask_w + x * mask_w / rw];
+            if weight == 0 {
+                continue;
+            }
+            let t = f32::from(weight) / 255.0 * STRENGTH;
+            texel[1] = (f32::from(texel[1]) + (255.0 - f32::from(texel[1])) * t).round() as u8;
+        }
+    }
     Some(UnderlayReport {
         texels_painted,
         vertices_covered,
@@ -111,12 +127,12 @@ fn override_rgb() -> Option<[u8; 3]> {
 /// Shadowed-hair colour for the underlay, as sRGB8. The strand shader's
 /// melanin model has no closed form for "what colour does this groom read
 /// as", so the value is measured: the median of shadowed hair pixels in a
-/// Hero close-up of Tina (THICK look, self-shadowed) is about (150, 110, 70);
-/// the underlay uses 85 % of it, (128, 94, 60).
+/// Hero close-up of Tina (THICK look, self-shadowed, fill 0.35) is about (90, 58, 33);
+/// the underlay uses 85 % of it, (78, 50, 29).
 /// It follows the look's hue tint; `FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB`
 /// overrides it per groom.
 fn underlay_rgb(look: &AuthoredGroomLook) -> [u8; 3] {
-    const MEASURED_ROUND15: [f32; 3] = [128.0, 94.0, 60.0];
+    const MEASURED_ROUND15: [f32; 3] = [78.0, 50.0, 29.0];
     let base = AuthoredGroomLook::ROUND15.tint_rgb;
     std::array::from_fn(|channel| {
         let hue = look.tint_rgb[channel] / base[channel].max(1e-3);

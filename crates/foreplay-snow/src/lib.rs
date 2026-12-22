@@ -12,6 +12,7 @@
 
 pub mod debris;
 pub mod field;
+pub mod melt;
 pub mod mpm;
 #[cfg(feature = "play")]
 pub mod play;
