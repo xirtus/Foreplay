@@ -442,6 +442,29 @@ fn over(acc: ptr<function, Acc>, c: vec3<f32>, a: f32) {
     (*acc).a = (*acc).a + (1.0 - (*acc).a) * a;
 }
 
+// Normal from depth over a wide (±3 px) baseline, taking the nearer side each way so
+// silhouettes don't bend it: per-triangle derivatives make low-poly rocks look faceted.
+fn smooth_normal(px: vec2<i32>, P: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>, on_water: bool) -> vec3<f32> {
+    if (on_water) { return vec3<f32>(0.0, 1.0, 0.0); }
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    var e: array<vec3<f32>, 4>;
+    let offs = array<vec2<i32>, 4>(vec2<i32>(3, 0), vec2<i32>(-3, 0), vec2<i32>(0, 3), vec2<i32>(0, -3));
+    for (var i = 0; i < 4; i = i + 1) {
+        let q = clamp(px + offs[i], vec2<i32>(0), dims - 1);
+        let d = textureLoad(scene_depth, q, 0);
+        e[i] = world_at((vec2<f32>(q) + 0.5) * rf.res.zw, min(d, 0.99999));
+    }
+    // pick, per axis, the side whose depth is closer to P's (stays on the same surface)
+    var dx = e[0] - P;
+    if (length(e[1] - P) < length(dx)) { dx = P - e[1]; }
+    var dy = e[2] - P;
+    if (length(e[3] - P) < length(dy)) { dy = P - e[3]; }
+    var n = normalize(cross(dy, dx));
+    if (any(n != n)) { n = vec3<f32>(0.0, 1.0, 0.0); }
+    if (dot(n, rd) > 0.0) { n = -n; }
+    return n;
+}
+
 @fragment
 fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
@@ -468,10 +491,12 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
             on_water = true;
         }
     }
-    let n_s = normalize(cross(dpdy(P), dpdx(P)));
+    let n_s = smooth_normal(px, P, ro, rd, on_water);
     let time = rf.eye.w;
     let shutter = rf.params.z;
-    let dbg = u32(rf.params.w);
+    var dbg = u32(rf.params.w);
+    // 32: wet surfaces only (the opaque-layer instance): no drops, splashes or water.
+    if ((dbg & 32u) != 0u) { dbg = dbg | 15u; }
     // Angular size of a pixel, for anti-aliasing tiny drops.
     let pix = 1.4 * length(world_at(uv + vec2<f32>(rf.res.z, 0.0), 1.0) - far) / length(far - ro);
     var acc: Acc;
@@ -522,7 +547,9 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                         if (!behind_scene) {
                             let col = shade_drop(ro, rd, c, r, uv);
                             // Distant streaks fade into the level's own rain.
-                            let fade = smoothstep(14.0, 6.0, hit.x);
+                            // Drops right at the lens are out of focus: let them go before
+                            // they fill the frame as solid shards.
+                            let fade = smoothstep(14.0, 6.0, hit.x) * smoothstep(0.25, 0.7, hit.x);
                             over(&acc, col, hit.y * fade);
                             found = true;
                         }
@@ -591,15 +618,16 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                                     let f = fresnel(abs(dot(-rd, nn)));
                                     // Thin clear sheet: the scene behind shows
                                     // through, bent a little by the curvature.
-                                    let bend = nn.xy * vec2<f32>(1.0, -1.0) * 0.015;
-                                    let behind = scene_at(uv + bend);
                                     let spec = pow(max(dot(reflect(rd, nn), rf.sun.xyz), 0.0), 120.0) * rf.sun.w * 3.0;
                                     let edge = pow(1.0 - abs(dot(-rd, nn)), 3.0);
-                                    var c = mix(behind * 0.92, sky(reflect(rd, nn)), f) + vec3<f32>(spec);
-                                    c = c + rf.sky_h.rgb * edge * 0.25;
+                                    // Mostly clear: the frame behind stays (it is already the
+                                    // right, wet colour); the sheet adds a Fresnel reflection,
+                                    // a faint rim and the sun glint.
+                                    let a = clamp(f + edge * 0.08, 0.0, 0.2);
+                                    let c = (sky(reflect(rd, nn)) * f + rf.sky_h.rgb * edge * 0.03 + vec3<f32>(spec) * 0.5) / max(a, 1e-3);
                                     best_t = t;
-                                    best_c = c;
-                                    best_a = 1.0;
+                                    best_c = min(c, vec3<f32>(1.5));
+                                    best_a = a;
                                     break;
                                 }
                                 t = t + max(dd * 0.9, 1e-5);
@@ -635,7 +663,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                                 if (hit.y > 0.01 && hit.x < best_t) {
                                     best_t = hit.x;
                                     best_c = shade_drop(ro, rd, c, r, uv);
-                                    best_a = hit.y;
+                                    best_a = hit.y * 0.25;
                                 }
                             }
                         }
@@ -742,6 +770,28 @@ fn wet_texel(xz: vec2<f32>) -> vec4<f32> {
 }
 
 // Wetness at a point, bilinear in saturation and film (material from the nearest cell).
+// Bilinear ground height of the wet map at xz (smooth across cells), or -1e9 off the map.
+fn ground_at(xz: vec2<f32>) -> f32 {
+    let f = (xz - rf.wet_a.xy) / rf.wet_a.z - 0.5;
+    let b = floor(f);
+    let t = f - b;
+    let o = rf.wet_a.xy + (b + 0.5) * rf.wet_a.z;
+    let c = rf.wet_a.z;
+    let z00 = wet_texel(o).z;
+    let z10 = wet_texel(o + vec2<f32>(c, 0.0)).z;
+    let z01 = wet_texel(o + vec2<f32>(0.0, c)).z;
+    let z11 = wet_texel(o + vec2<f32>(c, c)).z;
+    if (min(min(z00, z10), min(z01, z11)) < -1.0e8) { return -1.0e9; }
+    return mix(mix(z00, z10, t.x), mix(z01, z11, t.x), t.y);
+}
+// Smooth normal of the wet map's ground (cell-scale), for surfaces lying on it.
+fn ground_normal(xz: vec2<f32>) -> vec3<f32> {
+    let c = rf.wet_a.z;
+    let gx = ground_at(xz + vec2<f32>(c, 0.0)) - ground_at(xz - vec2<f32>(c, 0.0));
+    let gz = ground_at(xz + vec2<f32>(0.0, c)) - ground_at(xz - vec2<f32>(0.0, c));
+    if (abs(gx) > 1.0e6 || abs(gz) > 1.0e6) { return vec3<f32>(0.0, 1.0, 0.0); }
+    return normalize(vec3<f32>(-gx, 2.0 * c, -gz));
+}
 fn wet_at(xz: vec2<f32>) -> vec4<f32> {
     let f = (xz - rf.wet_a.xy) / rf.wet_a.z - 0.5;
     let b = floor(f);
@@ -812,7 +862,14 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dis
     let v = -rd;
     let base_d = scene_at(uv);
     let base = to_linear(base_d);
-    let above = p.y - w.z;
+    let gz = ground_at(p.xz);
+    let above = p.y - select(w.z, gz, gz > -1.0e8);
+    // Lying on the mapped ground: use its smooth normal (low-poly rocks and terrain look
+    // faceted with per-pixel depth normals); standing above it: walls, trunks, leaves.
+    let on_ground = 1.0 - smoothstep(0.25, 0.6, above);
+    if (on_ground > 0.0) {
+        n = normalize(mix(n, ground_normal(p.xz), 0.85 * on_ground));
+    }
     let mat_id = u32(floor(w.w));
     let open = clamp(fract(w.w) / 0.99, 0.0, 1.0);
     let l = normalize(rf.sun.xyz);
@@ -826,32 +883,52 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dis
     let lum_w = vec3<f32>(0.2126, 0.7152, 0.0722);
     let base_l = max(dot(base, lum_w), 1e-4);
     // Rock walls and boulders stand above the ground cells they cover: still stone.
-    if (above > 0.45 && mat_id != 1u) {
+    var wall = vec4<f32>(0.0);
+    var wall_done = false;
+    if (on_ground < 1.0) {
         let leafy = base.g > base.r * 1.05 && base.g > base.b * 1.1;
         if (leafy) {
             // Waxy leaves: no pores, so they barely darken; beads throw tiny separate
             // highlights. Never a sheet mirror.
             let cover = wet_film_cover(rf.wet_b.x * 2.0);
-            if (cover < 0.01) { return vec4<f32>(0.0); }
-            k = 1.0 - 0.08 * cover;
+            if (cover < 0.01 && on_ground <= 0.0) { return vec4<f32>(0.0); }
+            // Wet leaves: a touch darker and deeper in colour, plus a broad, soft sky
+            // sheen from the water film over the wax (strongest at grazing angles).
+            k = 1.0 - 0.15 * cover;
+            let fr_l = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+            add = to_linear(sky(reflect(rd, n))) * fr_l * 0.12 * cover * mix(0.3, 1.0, open);
             let bead = h1(pcg(u32(floor(p.x * 140.0)) * 2654435761u ^ u32(floor(p.y * 140.0)) * 40503u ^ u32(floor(p.z * 140.0)) * 9176u));
             if (bead < 0.05 * cover && dist < 12.0) {
                 let bn = normalize(n + vec3<f32>(h1(gh) - 0.5, h1(gh ^ 3u) - 0.5, h1(gh ^ 7u) - 0.5) * 1.6);
-                add = sun_c * pow(max(dot(reflect(rd, bn), l), 0.0), 80.0) * 1.2;
+                add = add + sun_c * pow(max(dot(reflect(rd, bn), l), 0.0), 80.0) * 1.2;
             }
-            return wet_out(base_d, base, k, add);
+            if (on_ground <= 0.0) { return wet_out(base_d, base, k, add); }
+            wall = vec4<f32>(add, k);
+            wall_done = true;
         }
-        // Bark soaks and darkens, with a faint sheen.
-        let sat = rf.wet_b.y;
-        if (sat < 0.01) { return vec4<f32>(0.0); }
-        k = dot(wet_albedo(base, sat, 14.0, 0.6), lum_w) / base_l;
-        add = wet_sheen(n, n, v, l, sat, 0.0, 14.0, 0.25, sun_c, to_linear(sky(reflect(rd, n))) * 0.4);
-        return wet_out(base_d, base, k, add);
+        if (!wall_done) {
+            // Bark and rock walls soak and darken, with a faint sheen.
+            let sat_w = rf.wet_b.y;
+            var kw = 1.0;
+            var aw = vec3<f32>(0.0);
+            if (sat_w >= 0.01) {
+                kw = dot(wet_albedo(base, sat_w, 14.0, 0.85), lum_w) / base_l;
+                // No normal-dependent highlight here: walls and boulders are low-poly, and
+                // per-pixel depth normals would light their facets one by one. A soft,
+                // even sheen of the sky instead.
+                aw = to_linear(rf.sky_h.rgb) * 0.025 * wet_damp(sat_w, 14.0) * mix(0.4, 1.0, open);
+            }
+            if (on_ground <= 0.0) { return wet_out(base_d, base, kw, aw); }
+            wall = vec4<f32>(aw, kw);
+        }
     }
     let m = rf.mats[min(mat_id, 7u)];
     let sat = w.x;
     let film = w.y;
-    if (sat < 0.01 && film < 0.00002) { return vec4<f32>(0.0); }
+    if (sat < 0.01 && film < 0.00002) {
+        if (on_ground < 1.0) { return wet_out(base_d, base, mix(wall.w, 1.0, on_ground), wall.rgb * (1.0 - on_ground)); }
+        return vec4<f32>(0.0);
+    }
     k = dot(wet_albedo(base, sat, m.x, m.y), lum_w) / base_l;
     // What a wet surface reflects: the sky where it is open, the dark wood under a canopy.
     let wood = vec3<f32>(0.018, 0.022, 0.016);
@@ -881,6 +958,10 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dis
         }
         k = k * mix(1.0, 0.6, puddle) * (1.0 - fw);
         add = add * (1.0 - fw) + refl * fw + sun_c * open * wet_ggx(max(dot(fn_, normalize(v + l)), 0.0), 0.15) * 0.05 * cover;
+    }
+    if (on_ground < 1.0) {
+        k = mix(wall.w, k, on_ground);
+        add = mix(wall.rgb, add, on_ground);
     }
     return wet_out(base_d, base, k, add);
 }

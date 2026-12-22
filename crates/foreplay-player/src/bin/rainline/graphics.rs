@@ -271,6 +271,9 @@ pub struct Graphics {
     precipitation_lens: PrecipitationLensSettings,
     /// Physically based raindrops: falling drops, splashes, creek ripples.
     rain_world: foreplay_raindrops::world::RainWorldPass,
+    /// Second instance of the rain pass that only darkens/sheens wet surfaces, drawn into
+    /// the opaque radiance before creek reflections, mist, water and falls go on top.
+    rain_wet_layer: foreplay_raindrops::world::RainWorldPass,
     rain_world_settings: foreplay_raindrops::world::RainWorldSettings,
     /// (slow-motion factor, shutter in level seconds) for the rain pass.
     rain_world_clock: (f32, f32),
@@ -322,6 +325,10 @@ struct FrameTargets {
     main_depth: wgpu::TextureView,
     sampled_depth: wgpu::TextureView,
     opaque: wgpu::TextureView,
+    opaque_texture: wgpu::Texture,
+    /// Copy of `opaque` the wet layer reads while it writes `opaque`.
+    opaque_copy: wgpu::TextureView,
+    opaque_copy_texture: wgpu::Texture,
     geometry: wgpu::BindGroup,
     radiance: wgpu::BindGroup,
 }
@@ -362,19 +369,31 @@ impl FrameTargets {
     ) -> Self {
         let main_depth = depth(device, size.0, size.1, false);
         let sampled_depth = depth(device, size.0, size.1, true);
-        let opaque = device
+        let opaque_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Rainline opaque radiance"),
+            size: extent(size.0, size.1, 1),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let opaque = opaque_texture.create_view(&Default::default());
+        let opaque_copy_texture = device
             .create_texture(&wgpu::TextureDescriptor {
-                label: Some("Rainline opaque radiance"),
+                label: Some("Rainline opaque radiance (wet layer input)"),
                 size: extent(size.0, size.1, 1),
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
-            })
-            .create_view(&Default::default());
+            });
+        let opaque_copy = opaque_copy_texture.create_view(&Default::default());
         let geometry = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rainline depth and sun visibility"),
             layout: depth_layout,
@@ -409,6 +428,9 @@ impl FrameTargets {
             main_depth,
             sampled_depth,
             opaque,
+            opaque_texture,
+            opaque_copy,
+            opaque_copy_texture,
             geometry,
             radiance,
         }
@@ -1264,6 +1286,7 @@ impl Graphics {
         let precipitation = PrecipitationPass::new(&device, format, DEPTH_FORMAT);
         let precipitation_lens_pass = PrecipitationLensPass::new(&device, format, DEPTH_FORMAT);
         let mut rain_world = foreplay_raindrops::world::RainWorldPass::new(&device, format);
+        let mut rain_wet_layer = foreplay_raindrops::world::RainWorldPass::new(&device, format);
         {
             // Top-down water heights from the creek and pool surfaces.
             let positions: Vec<[f32; 3]> = world.water.vertices.iter().map(|v| v.position).collect();
@@ -1282,10 +1305,12 @@ impl Graphics {
                     1024,
                 );
                 rain_world.set_water_map(&device, &queue, &map);
+                rain_wet_layer.set_water_map(&device, &queue, &map);
             }
         }
         let rain_wet = super::rain_wet::LevelWetness::build(world);
         rain_world.set_wet_map(&device, &queue, &rain_wet.map);
+        rain_wet_layer.set_wet_map(&device, &queue, &rain_wet.map);
         let mut falls = FluidWaterfallStreaksGpu::new(
             &device,
             FluidWaterfallStreaksConfig {
@@ -1401,6 +1426,7 @@ impl Graphics {
             precipitation_lens_pass,
             precipitation_lens: PrecipitationLensSettings::default(),
             rain_world,
+            rain_wet_layer,
             rain_world_settings: foreplay_raindrops::world::RainWorldSettings {
                 enabled: false,
                 ..Default::default()
@@ -1559,6 +1585,7 @@ impl Graphics {
     pub(super) fn advance_wetness(&mut self, dt: f32, rain_mm_h: f32) {
         self.rain_wet.step(dt, rain_mm_h);
         self.rain_world.set_wet_map(&self.device, &self.queue, &self.rain_wet.map);
+        self.rain_wet_layer.set_wet_map(&self.device, &self.queue, &self.rain_wet.map);
         self.rain_world_settings.leaf_film_m = self.rain_wet.leaf.film;
         self.rain_world_settings.bark_sat = self.rain_wet.bark.sat;
     }
@@ -2155,6 +2182,56 @@ impl Graphics {
             self.draw_world(&mut pass);
             hero.draw(&mut pass);
         }
+        let (slowmo, shutter_s) = self.rain_world_clock;
+        let rain_camera = foreplay_raindrops::world::RainWorldCamera {
+                    view_proj: view_projection.to_cols_array_2d(),
+                    inv_view_proj: view_projection.inverse().to_cols_array_2d(),
+                    eye: view.eye.to_array(),
+                    time_s: time,
+                    slowmo,
+                    shutter_s,
+                    resolution: [self.size.0, self.size.1],
+                    sun_dir: sun.to_array(),
+                    sun_strength: 0.35,
+                    sky_horizon: [0.66, 0.70, 0.72],
+                    sky_zenith: [0.50, 0.55, 0.60],
+        };
+        // Wet surfaces belong to the opaque layer: darken and sheen it here, so creek
+        // reflections, mist, water and falls are drawn over wet rock rather than painted over.
+        if self.rain_world_settings.enabled && layers != FrameLayers::Opaque && self.rain_world_settings.debug & 16 == 0 {
+            encoder.copy_texture_to_texture(
+                self.targets.opaque_texture.as_image_copy(),
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.targets.opaque_copy_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                extent(self.size.0, self.size.1, 1),
+            );
+            let mut wet_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Rainline wet surfaces"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.opaque,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                ..Default::default()
+            });
+            let mut settings = self.rain_world_settings.clone();
+            settings.debug |= 32; // wet surfaces only
+            self.rain_wet_layer.draw(
+                &self.device,
+                &self.queue,
+                &mut wet_pass,
+                &rain_camera,
+                &settings,
+                &self.targets.opaque_copy,
+                &self.targets.sampled_depth,
+            );
+        }
         let mut loaded = attachment(&self.targets.main_depth);
         loaded.depth_ops.as_mut().expect("depth ops").load = wgpu::LoadOp::Load;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2317,25 +2394,14 @@ impl Graphics {
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            let (slowmo, shutter_s) = self.rain_world_clock;
+            let mut settings = self.rain_world_settings.clone();
+            settings.debug |= 16; // wetness already went into the opaque layer
             self.rain_world.draw(
                 &self.device,
                 &self.queue,
                 &mut rain_pass,
-                &foreplay_raindrops::world::RainWorldCamera {
-                    view_proj: view_projection.to_cols_array_2d(),
-                    inv_view_proj: view_projection.inverse().to_cols_array_2d(),
-                    eye: view.eye.to_array(),
-                    time_s: time,
-                    slowmo,
-                    shutter_s,
-                    resolution: [self.size.0, self.size.1],
-                    sun_dir: sun.to_array(),
-                    sun_strength: 0.35,
-                    sky_horizon: [0.66, 0.70, 0.72],
-                    sky_zenith: [0.50, 0.55, 0.60],
-                },
-                &self.rain_world_settings,
+                &rain_camera,
+                &settings,
                 &self.targets.opaque,
                 &self.targets.sampled_depth,
             );
