@@ -199,6 +199,28 @@ const CUES: &[Cue] = &[
     }),
     (1300, |_, i| i.fire = true),
     (1302, |_, i| i.fire = false),
+    // the snowcat: turn round, climb in, plough across the clearing, climb out
+    (1320, |p, i| {
+        p.yaw += 2.6;
+        i.igloo = true
+    }),
+    (1321, |_, i| {
+        i.igloo = false;
+        i.cat = true
+    }),
+    (1322, |p, i| {
+        i.cat = false;
+        i.walk.x = 1.0;
+        p.pitch = 0.1
+    }),
+    (1420, |_, i| i.walk.y = 0.4),
+    (1470, |_, i| i.walk = Vec2::ZERO),
+    (1500, |_, i| i.cat = true),
+    (1501, |p, i| {
+        i.cat = false;
+        p.yaw += 1.9;
+        p.pitch = -0.25
+    }),
 ];
 const SHOTS: &[(u32, &str)] = &[
     (30, "arena"),
@@ -220,6 +242,9 @@ const SHOTS: &[(u32, &str)] = &[
     (1230, "laid"),
     (1290, "block"),
     (1318, "igloo"),
+    (1400, "snowcat"),
+    (1460, "ploughing"),
+    (1530, "ploughed"),
 ];
 
 fn scene(o: &Options) -> Result<(), Failure> {
@@ -395,7 +420,7 @@ impl App {
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
         println!(
-            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block). T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block), C drives the snowcat (Q lifts the blade). T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
             adapter.get_info().name
         );
         Ok(Run {
@@ -443,7 +468,8 @@ impl App {
             self.input.roll,
             self.input.shovel,
             self.input.igloo,
-        ) = (false, false, false, false, false, false);
+            self.input.cat,
+        ) = (false, false, false, false, false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
         if let Some((mix, _)) = &run.ears {
             let e = run.p.eye();
@@ -520,6 +546,7 @@ impl App {
             KeyCode::KeyB => i.roll = true,
             KeyCode::KeyV => i.shovel = true,
             KeyCode::KeyI => i.igloo = true,
+            KeyCode::KeyC => i.cat = true,
             KeyCode::KeyT => self.slow = !self.slow,
             KeyCode::KeyM => {
                 if let Some(run) = &mut self.run {
