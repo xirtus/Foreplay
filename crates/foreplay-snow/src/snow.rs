@@ -825,3 +825,102 @@ impl Snow {
         m
     }
 }
+
+/// The snow as ground for the shared tools.
+impl foreplay_lattice::ground::Ground for Snow {
+    fn surf(&self, x: f32, z: f32) -> f32 {
+        self.f.surf(x, z)
+    }
+    fn depth(&self, x: f32, z: f32) -> f32 {
+        self.f.depth(x, z)
+    }
+    fn base(&self, x: f32, z: f32) -> f32 {
+        self.f.ground_h(x, z)
+    }
+    fn packs(&self, _x: f32, _z: f32) -> f32 {
+        props(self.f.temp).cohesion
+    }
+    fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, rho: f32, n: V3) {
+        Snow::burst(self, p, v, kg, r, spread, rho, n)
+    }
+    fn build_blob(&mut self, b: &Blob, k: f32, kg: f32) -> f32 {
+        self.world_add(b, k, Some(kg))
+    }
+    fn dig_built(&mut self, b: &Blob, k: f32) -> f32 {
+        self.world_sub(b, k)
+    }
+    fn built_rho(&self) -> f32 {
+        self.w.rho
+    }
+    fn mpm_wake(&mut self, c: V3, dx: f32) -> usize {
+        Snow::mpm_wake(self, c, dx)
+    }
+    fn mpm_ball(&mut self, b: usize, c: V3, r: f32, kg: f32, v: V3, pack: f32) {
+        Snow::mpm_ball(self, b, c, r, kg, v, pack)
+    }
+    fn carve(
+        &mut self,
+        x: f32,
+        y: f32,
+        z: f32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        yaw: f32,
+        rough: f32,
+    ) -> f32 {
+        self.f.carve(x, y, z, rx, ry, rz, yaw, rough)
+    }
+    fn carve_strip(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        hw: f32,
+        hl: f32,
+        ybot: f32,
+        clear: f32,
+        wander: f32,
+    ) -> f32 {
+        self.f.carve_quad(x, z, yaw, hw, hl, ybot, clear, wander)
+    }
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32, pack: f32) {
+        let (rho, loose, lump) = if pack > 0.0 {
+            (200.0 + 100.0 * pack, 1.0 - 0.2 * pack, 0.5 + 0.3 * pack)
+        } else {
+            (200.0, 1.0, 0.5)
+        };
+        self.f.deposit(x, z, kg, sx, sz, 0.0, rho, loose, lump);
+    }
+    fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
+        self.f.press(x, z, r, kpa, flat)
+    }
+    fn plough(
+        &mut self,
+        a: (f32, f32),
+        b: (f32, f32),
+        r: f32,
+        ybot: f32,
+        ahead: f32,
+        spray: f32,
+        up: f32,
+        dt: f32,
+    ) -> f32 {
+        Snow::plough(self, a, b, r, ybot, ahead, spray, up, dt)
+    }
+    fn ball(&self, i: usize) -> &Ball {
+        &self.balls[i]
+    }
+    fn ball_mut(&mut self, i: usize) -> &mut Ball {
+        &mut self.balls[i]
+    }
+    fn ball_mesh(&mut self, i: usize) {
+        Snow::ball_mesh(self, i, None)
+    }
+    fn build_ball(&mut self, i: usize, p: V3, q: Q, k: f32) -> f32 {
+        self.world_ball(i, p, q, k)
+    }
+    fn rng(&mut self) -> &mut Rng {
+        &mut self.d.rng
+    }
+}

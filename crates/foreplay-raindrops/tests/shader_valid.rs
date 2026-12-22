@@ -13,7 +13,8 @@ fn raindrops_wgsl_validates() {
 
 #[test]
 fn rain_world_wgsl_validates() {
-    let src = foreplay_raindrops::world::SHADER;
+    let owned = foreplay_raindrops::world::shader_source();
+    let src = owned.as_str();
     let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
     let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default());
     v.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));

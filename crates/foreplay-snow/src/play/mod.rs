@@ -207,7 +207,7 @@ impl Play {
         snow.reset(temp);
         let env = Env::new(&mut snow);
         let arms = Arms::new(&mut snow);
-        let shovel = Shovel::new(&mut snow);
+        let shovel = Shovel::new(&mut snow, 230.0);
         let mut p = Play {
             shovel,
             igloo: None,
@@ -866,7 +866,7 @@ impl Play {
         self.igloo_gen = self.igloo_gen.wrapping_add(1);
         (self.cat.on, self.cat.here, self.cat.v) = (false, false, 0.0);
         self.roller = Roller::default();
-        self.shovel = Shovel::new(&mut self.snow);
+        self.shovel = Shovel::new(&mut self.snow, 230.0);
         self.arms.drop_ball(&mut self.snow);
         self.snow.reset(temp);
         self.wipe = true;

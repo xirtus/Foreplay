@@ -162,19 +162,28 @@ pub fn dress(p: &Person, seg: &[(Vec3, Vec3); 13]) -> Option<(Mesh, Skin, Fitted
     }
     // each walker bone's carry from the posed person onto the walker's rest
     let mut carry = [Mat4::IDENTITY; 13];
-    for (k, ((na, ta), (nb, tb))) in ENDS.iter().enumerate() {
-        let (ma, mb) = (at(find(na)?, *ta), at(find(nb)?, *tb));
+    let ends = ENDS
+        .iter()
+        .map(|((na, ta), (nb, tb))| Some((at(find(na)?, *ta), at(find(nb)?, *tb))))
+        .collect::<Option<Vec<_>>>()?;
+    // the head is scaled whole, by how much taller the walker stands than the person
+    // (hip to neck and hip to ankle), so it keeps the person's adult proportions
+    let tall = |k: usize| seg[k].0.distance(seg[k].1) / ends[k].0.distance(ends[k].1).max(1e-4);
+    let up = |k: usize| ends[k].0.distance(ends[k].1);
+    let grow = (tall(0) * up(0) + tall(1) * up(1) + tall(7) * up(7) + tall(8) * up(8))
+        / (up(0) + up(1) + up(7) + up(8));
+    for (k, &(ma, mb)) in ends.iter().enumerate() {
         let (wa, wb) = seg[k];
         let pole = if k == 9 || k == 12 { Vec3::Y } else { Vec3::Z };
-        // the head keeps its own size; limbs and trunk take the walker's lengths
-        let stretch = if k == 2 {
-            1.0
+        // limbs and trunk take the walker's lengths
+        let scale = if k == 2 {
+            Vec3::splat(grow)
         } else {
-            (wa.distance(wb) / ma.distance(mb).max(1e-4)).clamp(0.8, 1.25)
+            Vec3::new(1.0, tall(k).clamp(0.8, 1.25), 1.0)
         };
         let to = Mat4::from_translation(wa)
             * Mat4::from_mat3(frame(wa, wb, pole))
-            * Mat4::from_scale(Vec3::new(1.0, stretch, 1.0));
+            * Mat4::from_scale(scale);
         let from = Mat4::from_translation(ma) * Mat4::from_mat3(frame(ma, mb, pole));
         carry[k] = to * from.inverse();
     }
@@ -339,5 +348,26 @@ mod tests {
             m.i.len() / 3
         );
         assert!(hi > 1.65 && hi < 1.9 && lo < 0.2, "{lo} {hi}");
+    }
+
+    /// Adults stand about 7.5 heads tall (crown to chin), the surfer too.
+    #[test]
+    fn the_surfer_has_an_adult_head() {
+        let seg = super::super::body::segments();
+        let (m, _, fit) = super::surfer(&seg).expect("a person");
+        let base = &foreplay_people::basis::Basis::builtin().base;
+        let at = [0.0, 1.52, 0.137];
+        let d2 = |p: &[f32; 3]| -> f32 { p.iter().zip(&at).map(|(a, b)| (a - b).powi(2)).sum() };
+        let chin = (0..base.len())
+            .min_by(|&a, &b| d2(&base[a]).total_cmp(&d2(&base[b])))
+            .unwrap();
+        let low = m.v.chunks(8).map(|v| v[1]).fold(f32::MAX, f32::min);
+        let chin_y = m.v[chin * 8 + 1];
+        let heads = (fit.crown - low) / (fit.crown - chin_y);
+        eprintln!(
+            "crown {:.3} chin {chin_y:.3} floor {low:.3}: {heads:.2} heads tall",
+            fit.crown
+        );
+        assert!((7.0..8.0).contains(&heads), "{heads} heads tall");
     }
 }

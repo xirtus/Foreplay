@@ -27,6 +27,8 @@ struct Part {
     authored_scalp: bool,
     /// Authored ChaosCloth/Tina garment draw; used for G5-4 contact offsets.
     cloth: bool,
+    /// Eye edge (tear line) strip: outlines the lid opening for lashes and brows.
+    eye_edge: bool,
 }
 
 #[derive(Debug)]
@@ -277,6 +279,8 @@ pub(super) struct Staged {
     /// Indices into `draws` of the authored cloth draws, in source order
     /// (Tina top then shorts). Used for the G5-4 global cloth-offset order.
     pub(super) cloth_draws: Vec<usize>,
+    /// Indices into `draws` of the eye edge (tear line) draws.
+    pub(super) eye_edge_draws: Vec<usize>,
     pub(super) playback: Option<Playback>,
     pub(super) source_skins: usize,
     pub(super) source_clips: usize,
@@ -772,8 +776,12 @@ pub(super) fn stage_with_quality(
             // the teeth as chrome. Give them their real surfaces.
             let unmaterialled: Option<([f32; 4], f32)> = (material.index().is_none())
                 .then(|| match source_mesh_name.as_deref() {
-                    Some(name) if name.starts_with("cartilage") => Some(([0.55, 0.30, 0.28, 1.0], 0.35)),
-                    Some(name) if name.starts_with("teeth") => Some(([0.80, 0.75, 0.66, 1.0], 0.30)),
+                    Some(name) if name.starts_with("cartilage") => {
+                        Some(([0.55, 0.30, 0.28, 1.0], 0.35))
+                    }
+                    Some(name) if name.starts_with("teeth") => {
+                        Some(([0.80, 0.75, 0.66, 1.0], 0.30))
+                    }
                     _ => None,
                 })
                 .flatten();
@@ -785,6 +793,7 @@ pub(super) fn stage_with_quality(
                 animated,
                 authored_scalp,
                 cloth,
+                eye_edge,
                 source: (node.index, source_primitive.index()),
                 draw: PersonaDraw {
                     maps,
@@ -894,6 +903,12 @@ pub(super) fn stage_with_quality(
         .filter(|(_, part)| part.cloth)
         .map(|(index, _)| index)
         .collect();
+    let eye_edge_draws = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| part.eye_edge)
+        .map(|(index, _)| index)
+        .collect();
     let mut animated = Vec::new();
     let draws = parts
         .into_iter()
@@ -936,6 +951,7 @@ pub(super) fn stage_with_quality(
         draws,
         draw_sources,
         cloth_draws,
+        eye_edge_draws,
         playback,
         source_skins: asset.skins.len(),
         source_clips: asset.animations.len(),

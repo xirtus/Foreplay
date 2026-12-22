@@ -10,10 +10,13 @@ description = "The core that snow and sand share: deterministic math and noise, 
 default = []
 # Share the work over all cores. The result is the same with one core or many.
 parallel = ["dep:rayon"]
+# Tools that work on any ground: rolling a big ball, setting and stacking it.
+kit = ["dep:bevy_math"]
 
 [dependencies]
 libm = "0.2.16"
 rayon = { version = "1.12", optional = true }
+bevy_math = { workspace = true, optional = true }
 
 [lints]
 workspace = true
