@@ -14,10 +14,26 @@ use bevy_math::Vec3;
 
 /// Surfaces of the level's meshes (see environment.wgsl).
 fn rock(surface: u32) -> bool {
-    matches!(surface, 1 | 19 | 27 | 63)
+    matches!(surface, 1 | 19 | 27 | 63 | 76)
 }
 fn foliage(surface: u32) -> bool {
     matches!(surface, 4 | 29 | 38 | 39 | 13 | 16 | 17 | 18 | 20 | 22 | 24 | 26)
+}
+
+/// A leaf tip that lets go of a drop now and then, always over the same spot.
+pub struct LeafTip {
+    /// Where its drops land: a point over the rock (they fall straight down from it).
+    pub over: Vec3,
+    pub every_s: f32,
+    /// Drop diameter (m).
+    pub size: f32,
+    due_s: f32,
+}
+
+impl LeafTip {
+    pub fn new(over: Vec3, every_s: f32, size: f32) -> LeafTip {
+        LeafTip { over, every_s: every_s.max(0.02), size, due_s: 0.0 }
+    }
 }
 
 pub struct LevelWetness {
@@ -31,6 +47,8 @@ pub struct LevelWetness {
     pub rock: Wet,
     /// Single beads on the rocks near the camera.
     pub beads: BeadSheet,
+    /// Leaf tips that drip on the rocks, besides the spread-out drip of the canopy.
+    pub tips: Vec<LeafTip>,
     /// Rock triangles of the level, and where the followed patch was last cut from them.
     rocks: Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
     patch: Option<Vec3>,
@@ -135,6 +153,7 @@ impl LevelWetness {
             bark: Wet::default(),
             rock: Wet::default(),
             beads: BeadSheet::new(Grip::ROCK),
+            tips: Vec::new(),
             rocks,
             patch: None,
             covered,
@@ -186,7 +205,7 @@ impl LevelWetness {
     const BEAD_AREA: f32 = 3.0;
 
     /// Follow the beads on the rocks around `eye` for `dt` seconds of `rain_mm_h`. Rock that
-    /// comes into reach is given the last two minutes of its weather first.
+    /// comes into reach is given its recent weather first.
     pub fn step_beads(&mut self, eye: Vec3, look: Vec3, dt: f32, rain_mm_h: f32) {
         let centre = eye + look.normalize_or_zero() * 0.8;
         let moved = self.patch.is_none_or(|p| p.distance(centre) > 0.6);
@@ -233,7 +252,7 @@ impl LevelWetness {
             self.patch = Some(centre);
             // Catch up with the weather this rock has had.
             if self.rock.film > 0.0 || rain_mm_h > 0.0 {
-                self.beads.settle(rate, &sizes, 120.0);
+                self.beads.settle(rate, &sizes, 40.0, 0.0004);
             }
         }
         let mut left = dt.min(2.0);
@@ -241,7 +260,40 @@ impl LevelWetness {
             let h = left.min(1.0 / 60.0);
             left -= h;
             self.beads.rain(rate, &sizes, h);
+            for tip in &mut self.tips {
+                tip.due_s -= h;
+                if tip.due_s <= 0.0 {
+                    tip.due_s += tip.every_s;
+                    if let Some((p, n)) = below(&self.rocks, tip.over) {
+                        self.beads.place(p, n, std::f32::consts::PI / 6.0 * tip.size.powi(3));
+                    }
+                }
+            }
             self.beads.step(h, if rain_mm_h > 0.0 { 0.0 } else { Material::STONE.evaporate });
         }
     }
+}
+
+/// The first rock straight below `from`: the point and its normal.
+fn below(rocks: &[([[f32; 3]; 3], [[f32; 3]; 3])], from: Vec3) -> Option<([f32; 3], [f32; 3])> {
+    let mut best: Option<(Vec3, Vec3)> = None;
+    for (p, n) in rocks {
+        let [a, b, c] = p.map(Vec3::from);
+        let (u, v, w) = (b - a, c - a, from - a);
+        let det = u.x * v.z - u.z * v.x;
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let s = (w.x * v.z - w.z * v.x) / det;
+        let t = (u.x * w.z - u.z * w.x) / det;
+        if s < 0.0 || t < 0.0 || s + t > 1.0 {
+            continue;
+        }
+        let hit = a + u * s + v * t;
+        if hit.y <= from.y && best.is_none_or(|(q, _)| hit.y > q.y) {
+            let [na, nb, nc] = n.map(Vec3::from);
+            best = Some((hit, (na * (1.0 - s - t) + nb * s + nc * t).normalize_or(Vec3::Y)));
+        }
+    }
+    best.map(|(p, n)| (p.into(), n.into()))
 }

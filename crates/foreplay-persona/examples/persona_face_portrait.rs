@@ -15,7 +15,9 @@
 //! fingers) via [`foreplay_persona::face_space::attach_head`].
 //! `--scan SEED|FILE` shapes a lod0 face from Google GNM's head scans
 //! ([`foreplay_people::ScanFaces`]) instead of `--cast`'s or `--face`'s own;
-//! `--scan-expr Happy=0.8` adds a scanned expression.
+//! `--scan-cast NAME` draws one of [`foreplay_people::SCAN_CAST`],
+//! `--scan-expr Happy=0.8` adds a scanned expression, `--tone 0..1` sets the
+//! skin of a `--person`.
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
@@ -526,6 +528,9 @@ fn main() {
     let mut cast: Option<&CastMember> = None;
     let mut recipe: Option<PersonRecipe> = None;
     let mut scan: Option<String> = None;
+    let mut tone: Option<f32> = None;
+    // Someone from the named scanned people.
+    let mut named: Option<&foreplay_people::ScanPerson> = None;
     let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
     let mut yaw = 0.0_f32;
@@ -556,6 +561,10 @@ fn main() {
             "--scan" => {
                 scan = Some(v.clone());
             }
+            "--scan-cast" => {
+                named = Some(foreplay_people::scan_person(&v).expect("scan cast name"));
+            }
+            "--tone" => tone = v.parse().ok(),
             "--cast" => {
                 cast = Some(cast_member(&v).expect("cast name"));
             }
@@ -608,7 +617,14 @@ fn main() {
     }
     // A generated game person (seed) instead of a hand-made face preset.
     let mut person: Option<Person> = recipe.map(|mut r| {
+        let seed = scan.as_ref().and_then(|s| s.parse().ok());
+        if let Some(seed) = seed {
+            r = PersonRecipe::random_scanned(seed);
+            r.variety = 0.4;
+        }
+        r.skin_tone = tone.unwrap_or(r.skin_tone);
         let made = match &scan {
+            Some(_) if seed.is_some() => Person::new(&r),
             Some(s) => {
                 r.scan_face = 1.0;
                 Person::with_scan_face(&r, &scan_numbers(s, r.sex))
@@ -617,6 +633,9 @@ fn main() {
         };
         made.expect("person")
     });
+    if let Some(p) = named {
+        person = Some(p.person().expect("person"));
+    }
     if let Some(p) = &person {
         params = people_params(p);
         space = Some(shape_space().clone());
@@ -709,7 +728,7 @@ fn main() {
             _ => {}
         }
     }
-    if scan.is_some() {
+    if scan.is_some() || named.is_some() {
         // The scanned face stands alone: no other head shape on top.
         cc0 = 1.0;
         params.head = Default::default();

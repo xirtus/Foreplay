@@ -1708,7 +1708,7 @@
     "id": "raindrops",
     "name": "Raindrops",
     "category": "weather",
-    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline.",
+    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline. Close up, beads on rock are ray-marched domes that bend the rock and focus the sun; LensPass adds a macro lens with shallow focus to any level.",
     "status": "experimental",
     "crate": "foreplay-raindrops",
     "paths": [
@@ -1717,6 +1717,8 @@
       "crates/foreplay-raindrops/src/scene.rs",
       "crates/foreplay-raindrops/src/world.rs",
       "crates/foreplay-raindrops/src/gpu.rs",
+      "crates/foreplay-raindrops/src/lens.rs",
+      "crates/foreplay-raindrops/shaders/lens.wgsl",
       "crates/foreplay-raindrops/shaders/raindrops.wgsl",
       "crates/foreplay-raindrops/shaders/rain_world.wgsl"
     ],
@@ -1725,7 +1727,8 @@
       "Schedule",
       "Timeline",
       "Renderer",
-      "RainWorldPass"
+      "RainWorldPass",
+      "LensPass"
     ],
     "used_by": [
       "crates/foreplay-raindrops/src/bin/raindrop_macro.rs",
@@ -1793,7 +1796,9 @@
       "plan_rock_cluster",
       "export_rock_glb"
     ],
-    "used_by": [],
+    "used_by": [
+      "crates/foreplay-player/src/bin/rainline/ground.rs"
+    ],
     "controls": {},
     "depends": [
       "terrain"
@@ -2151,7 +2156,7 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
     "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
@@ -2161,6 +2166,10 @@
       "TerrainGraph",
       "HeightField",
       "synthesize_mountain",
+      "carve_bedrock",
+      "carve_with_routes",
+      "Bedrock",
+      "paint_ground",
       "route_road_anisotropic",
       "grade_terrain_with_roads",
       "GpuComputePool"
@@ -2175,7 +2184,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/ai/README.md"
+      "docs/ai/README.md",
+      "docs/design/terrainforge.md"
     ],
     "repo": "",
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
@@ -2500,7 +2510,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
   },
   {
     "id": "wingsuit",
