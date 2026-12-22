@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SideFX procedural tools portfolio — gap register and clean-room REA plan</title>
+<meta name="description" content="Sortable, filterable register of 32 missing or partial SideFX/Houdini-inspired procedural tools for Polymour and Foreplay, with clean-room REA probes, native Rust reinvention and gates.">
+<style>
+:root{--bg:#0b0f14;--bg2:#0f1620;--panel:#121a24;--panel2:#162231;--ink:#e7eef7;--muted:#98a7b7;--line:#26384a;--line2:#31475c;--accent:#5fe3c4;--accent2:#f4c15d;--bad:#ff7b7b;--warn:#ffcf6b;--good:#71e6a5;--blue:#78b9ff;--purple:#c4a6ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(1200px 700px at 10% -10%,#132235 0%,transparent 60%),radial-gradient(900px 500px at 100% 0%,#181a2f 0%,transparent 55%),var(--bg);color:var(--ink);font:14.5px/1.55 var(--sans)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1840px;margin:0 auto;padding:0 28px}
+header.hero{padding:42px 0 26px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(20,33,48,.85),rgba(11,15,20,.2))}
+.kicker{font:600 12px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:clamp(30px,4vw,54px);line-height:1.05;margin:12px 0 10px;letter-spacing:-.02em;max-width:1300px}
+.lede{font-size:18px;color:#c3d1df;max-width:1150px;margin:0 0 18px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;color:var(--muted);font-size:13px}
+.meta a{color:var(--accent)}
+nav.toc{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+nav.toc a{border:1px solid var(--line2);padding:6px 11px;border-radius:999px;font-size:12.5px;color:#cbdcdf;background:#101a24}
+nav.toc a:hover{border-color:var(--accent);text-decoration:none}
+main{padding-bottom:70px}
+section{padding:34px 0 8px}
+h2{font-size:25px;margin:0 0 6px;letter-spacing:-.01em}h3{font-size:17px;margin:20px 0 6px}
+.sub{color:var(--muted);margin:0 0 16px;max-width:1200px}
+.panel{background:linear-gradient(180deg,var(--panel),#0f1720);border:1px solid var(--line);border-radius:12px;padding:17px 20px}
+.grid2{display:grid;grid-template-columns:1.1fr .9fr;gap:18px}@media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+ul.clean{margin:8px 0 0;padding-left:19px}ul.clean li{margin:5px 0}
+ol.top8{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:1000px){ol.top8{grid-template-columns:1fr}}
+ol.top8 li a{display:flex;gap:12px;align-items:flex-start;background:linear-gradient(180deg,#152233,#111a25);border:1px solid var(--line);border-radius:10px;padding:11px 13px;color:var(--ink)}
+ol.top8 li a:hover{border-color:var(--accent);text-decoration:none;background:#182939}
+.t8rank{font:700 22px/1 var(--mono);color:var(--accent);min-width:34px}
+.t8body{display:flex;flex-direction:column;gap:3px}.t8meta{font:11.5px/1.35 var(--mono);color:var(--muted)}.t8why{color:#b9c9d8;font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.card b{display:block;font-size:26px;color:var(--accent)}.card span{color:var(--muted);font-size:12px}@media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:16px 0 12px}
+.field{display:flex;flex-direction:column;gap:4px;font:11.5px/1.3 var(--mono);color:var(--muted)}
+.field select,.field input{background:#0c141d;color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:7px 9px;font:13px var(--sans);min-width:110px}
+.field input{min-width:250px}button.reset{background:#12202c;color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:7px 11px;cursor:pointer}button.reset:hover{border-color:var(--accent)}
+#count{font:12.5px var(--mono);color:var(--accent);margin:0 0 7px}
+.table-scroll{overflow:auto;max-height:80vh;border:1px solid var(--line2);border-radius:10px;background:#0d141c;box-shadow:0 16px 60px rgba(0,0,0,.35)}
+table#tools{border-collapse:separate;border-spacing:0;min-width:2380px;width:100%;font-size:12.5px}
+#tools th{position:sticky;top:0;z-index:5;background:#0b131c;border-bottom:1px solid var(--line2);text-align:left;vertical-align:bottom;padding:0}
+#tools th button.sortbtn{appearance:none;background:transparent;border:0;color:#d9e7f2;font:600 12px/1.25 var(--sans);text-align:left;cursor:pointer;width:100%;padding:10px 9px;display:flex;gap:5px;align-items:flex-start}
+#tools th button.sortbtn:hover{color:var(--accent)}#tools th .arrow{color:var(--muted);font-size:11px;line-height:1.2}
+#tools th[aria-sort="ascending"] .arrow{color:var(--accent)}#tools th[aria-sort="descending"] .arrow{color:var(--accent)}
+#tools td{padding:9px 9px;border-bottom:1px solid #1e2c3a;vertical-align:top;line-height:1.45;overflow-wrap:anywhere;hyphens:auto}
+#tools tbody tr:nth-child(even) td{background:#101923}#tools tbody tr:hover td{background:#172634}
+#tools td:nth-child(1){position:sticky;left:0;z-index:2;background:#0d151f;font-weight:700;color:var(--accent);text-align:center}
+#tools tbody tr:nth-child(even) td:nth-child(1){background:#101923}
+.tid{font:10.5px var(--mono);color:var(--muted)}.tool strong{display:block;margin-top:1px;font-size:13px}
+.need{font:700 17px var(--mono)}.need.p0{color:var(--good)}.need.p1{color:var(--blue)}.need.p2{color:var(--muted)}.need.p3{color:#788795}
+.tier{font:10.5px var(--mono);color:var(--muted)}
+.badge{font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:2px 5px;border-radius:4px;border:1px solid}
+.badge.missing{color:#ffd2d2;border-color:#a14a4a;background:#35191c}.badge.partial{color:#ffe6a8;border-color:#a17c3a;background:#352a15}
+.depth{font:10.5px var(--mono);color:#a8d9ff}
+.risk.low{color:var(--good)}.risk.medium{color:var(--warn)}.risk.high{color:var(--bad)}
+code{font:11.5px/1.4 var(--mono);color:#b6d7ff;background:#101a24;padding:1px 4px;border-radius:3px;white-space:normal}
+.owner code{font-size:11px}.url{font:10.5px/1.35 var(--mono);color:#6f8496;word-break:break-all}.doc a{font-size:12.5px}
+.delta{color:#a8b8c7;font-size:12px}
+table.have{border-collapse:collapse;width:100%;font-size:12.5px}table.have td,table.have th{border-bottom:1px solid #223240;padding:8px 9px;text-align:left;vertical-align:top}table.have th{background:#0d151e;color:#cbdfe9;font-size:12px}table.have tr:nth-child(even) td{background:#101923}
+table.tax{border-collapse:collapse;width:100%;font-size:12.5px}table.tax th{background:#0d151e;text-align:left;padding:8px 9px;border-bottom:1px solid #26394a}table.tax td{padding:8px 9px;border-bottom:1px solid #1d2c3b;vertical-align:top}table.tax tr:nth-child(even) td{background:#101923}
+.callout{border-left:3px solid var(--accent);background:#11202a;padding:11px 15px;border-radius:0 8px 8px 0;margin:12px 0}
+.small{font-size:12.5px;color:var(--muted)}.mono{font-family:var(--mono)}.nowrap{white-space:nowrap}
+footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--muted);font-size:12.5px}
+details{margin:8px 0}summary{cursor:pointer;color:var(--accent)}
+.k{color:var(--accent2)}.ok{color:var(--good)}
+@media print{body{background:#fff;color:#000}.table-scroll{max-height:none;overflow:visible}nav.toc,.controls{display:none}#tools th{position:static}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+<div class="kicker">ENGINE R&amp;D · Polymour / Foreplay · SideFX procedural tools</div>
+<h1>Tools we don't have yet that Houdini can teach us</h1>
+<p class="lede">A gap register and clean-room REA plan for Polymour and Foreplay, beyond Genny anatomy/Otis. 32 missing or partial tool families: what to probe in Houdini 22.0.540 Apprentice with black-box observations, what to reinvent natively in Rust, and how to prove it. The sortable table is the primary deliverable.</p>
+<div class="meta"><span>Date: 2026-12-22</span><span>Repo: fp-engine</span><span>Reference build: Houdini 22.0.540 (Apprentice session)</span><span>Docs checked 2026-12-22</span><span><a href="sidefx-procedural-tools-portfolio.json">JSON data</a></span><span><a href="sidefx-procedural-tools-portfolio.md">Supporting Markdown</a></span></div>
+<nav class="toc"><a href="#top8">Top 8</a><a href="#register">Filterable register</a><a href="#already">Already owned</a><a href="#rea-protocol">REA protocol</a><a href="#licence">Licence boundary</a><a href="#taxonomy">Family taxonomy</a><a href="#thesis">Architecture thesis</a><a href="#unknowns">Unknowns</a></nav>
+</div></header>
+<main class="wrap">
+
+<section id="summary">
+<div class="grid2">
+<div class="panel">
+<h2 style="margin-top:0">The gap in one paragraph</h2>
+<p class="sub" style="margin-bottom:8px">The current procedural stack is real: typed four-domain geometry, a cached SOP DAG with 16 operators, WrangleVM, sparse SDF/VDB, a 15-operator terrain graph, PolyCop, TOPs with checkpoints and a live Rainline publish path. But the everyday modelling vocabulary is thin (bevel, extrude, subdivision, remesh and topology edits exist only as direct modifiers or not at all), the authoring layer for simulation is missing (no authored constraint graph, fracture asset or particle/pyro recipe), UVs stop at a single-slice foil adapter, and a recipe has no typed interface. Those are the Houdini things worth REA now.</p>
+<div class="cards">
+<div class="card"><b>32</b><span>missing / partial tools</span></div>
+<div class="card"><b>14</b><span>missing</span></div>
+<div class="card"><b>18</b><span>partial</span></div>
+<div class="card"><b>8</b><span>P0 needs now</span></div>
+</div>
+<p class="small" style="margin-top:10px">Need score = user-visible gap × reuse × downstream leverage × fit (proposal, 0–100). Tiers: P0 ≥85 · P1 70–84 · P2 50–69 · P3 &lt;50. It is a prioritisation aid, not a measurement.</p>
+</div>
+<div class="panel">
+<h2 style="margin-top:0">What this is not</h2>
+<ul class="clean">
+<li>Not a clone list. Every row is a native reinvention over our own types; Houdini is the behavioural spec.</li>
+<li>Not an import plan. No .hip/.hipnc/.hda/.otl, no proprietary solver or network extraction. Public docs, parameters and black-box outputs only.</li>
+<li>Not a re-run of Genny. Anatomy/Otis tissue is owned by foreplay-anatomy and the Genny reports; it is not in this register.</li>
+<li>Not a measurement. No new benchmark was run; all gates are proposed. Prior receipts are linked from the supporting docs.</li>
+</ul>
+<div class="callout small">The installed <span class="mono">hython</span> 22.0.540 was called for a node-catalog metadata read on 2026-12-22 and returned <span class="mono">No licenses could be found</span>. Record node/parameter metadata only after the Apprentice licence is live.</div>
+</div>
+</div>
+</section>
+
+<section id="top8">
+<h2>Build these next — the 8 P0 bets</h2>
+<p class="sub">Highest need score. Each links to its full row. Start with the operator contract underneath them: every operator declares ports, domains, topology change, reads/writes, halo, cache key and CPU/GPU parity.</p>
+<ol class="top8"><li><a href="#tool-T01"><span class="t8rank">01</span><span class="t8body"><strong>PolyBevel 3.0</strong><span class="t8meta">Modeling · need 95 · M/medium · L2 cook</span><span class="t8why">Every hard-surface workflow hits bevel. The existing modifier is width-only; this has the best payoff-to-risk ratio.</span></span></a></li>
+<li><a href="#tool-T02"><span class="t8rank">02</span><span class="t8body"><strong>PolyExtrude</strong><span class="t8meta">Modeling · need 92 · M/medium · L2 cook</span><span class="t8why">Turns an API call into an authorable operator; unlocks walls, insets, panels and repeated assemblies.</span></span></a></li>
+<li><a href="#tool-T03"><span class="t8rank">03</span><span class="t8body"><strong>RBD constraint network (glue / hinge / break)</strong><span class="t8meta">Simulation · need 90 · XL/high · L3 time-series</span><span class="t8why">Foreplay&#x27;s real differentiator is a game that simulates authored breakage; no authored constraint contract exists today.</span></span></a></li>
+<li><a href="#tool-T04"><span class="t8rank">04</span><span class="t8body"><strong>Quad Remesh</strong><span class="t8meta">Modeling · need 88 · XL/high · L2 cook</span><span class="t8why">No usable remesh path exists; every downstream LOD, UV and collision workflow depends on it.</span></span></a></li>
+<li><a href="#tool-T05"><span class="t8rank">05</span><span class="t8body"><strong>RBD Material Fracture asset</strong><span class="t8meta">Simulation · need 87 · XL/high · L3 time-series</span><span class="t8why">Converts existing fracture kernels into a game-ready, ID-stable, mass-checked destruction asset.</span></span></a></li>
+<li><a href="#tool-T06"><span class="t8rank">06</span><span class="t8body"><strong>UV Flatten (seam graph + pinned charts)</strong><span class="t8meta">UV &amp; texturing · need 86 · M/medium · L2 cook</span><span class="t8why">Unwrap exists through foil; the missing seam graph and persistent charts block iterative UV work.</span></span></a></li>
+<li><a href="#tool-T07"><span class="t8rank">07</span><span class="t8body"><strong>HDA-style typed recipe interface (parameters, ports, presets)</strong><span class="t8meta">Pipeline &amp; assets · need 86 · M/low · L1 metadata</span><span class="t8why">The recipes already validate; without a typed interface they are not reusable tools.</span></span></a></li>
+<li><a href="#tool-T08"><span class="t8rank">08</span><span class="t8body"><strong>Vellum constraint authoring (cloth, hair, grains, wires)</strong><span class="t8meta">Simulation · need 85 · XL/high · L3 time-series</span><span class="t8why">Cloth/groom solvers are present but the artist&#x27;s constraint authoring layer is missing.</span></span></a></li></ol>
+</section>
+
+<section id="register">
+<h2>The register — sortable and filterable</h2>
+<p class="sub">Default sort: need score, highest first. Click a column header to sort. Combine filters (AND) plus free-text search. Works from <span class="mono">file://</span>; no CDN, no external CSS/JS, no network requests. All 32 rows are in the static HTML, so content remains readable with JavaScript off.</p>
+<div class="controls" role="search" aria-label="Filter tools">
+<label class="field">Search all text<input id="q" type="search" placeholder="bevel, UV, particle, numpy..."></label>
+<label class="field">Family<select id="f-family"><option value="">All</option>
+<option value="Modeling">Modeling</option>
+<option value="UV &amp; texturing">UV &amp; texturing</option>
+<option value="Attributes &amp; VEX">Attributes &amp; VEX</option>
+<option value="Volumes">Volumes</option>
+<option value="Simulation">Simulation</option>
+<option value="Animation &amp; rigging">Animation &amp; rigging</option>
+<option value="Baking &amp; lookdev">Baking &amp; lookdev</option>
+<option value="Pipeline &amp; assets">Pipeline &amp; assets</option>
+<option value="Interchange">Interchange</option>
+<option value="Authoring UX">Authoring UX</option>
+<option value="Splats">Splats</option></select></label>
+<label class="field">Status<select id="f-status"><option value="">All</option>
+<option value="missing">missing</option>
+<option value="partial">partial</option></select></label>
+<label class="field">Need tier<select id="f-tier"><option value="">All</option>
+<option value="P0">P0</option>
+<option value="P1">P1</option>
+<option value="P2">P2</option>
+<option value="P3">P3</option></select></label>
+<label class="field">Effort<select id="f-effort"><option value="">All</option>
+<option value="S">S</option>
+<option value="M">M</option>
+<option value="L">L</option>
+<option value="XL">XL</option></select></label>
+<label class="field">Risk<select id="f-risk"><option value="">All</option>
+<option value="low">low</option>
+<option value="medium">medium</option>
+<option value="high">high</option></select></label>
+<label class="field">REA depth<select id="f-depth"><option value="">All</option>
+<option value="L1 metadata">L1 metadata</option>
+<option value="L2 cook">L2 cook</option>
+<option value="L3 time-series">L3 time-series</option>
+<option value="L4 session">L4 session</option></select></label>
+<button class="reset" id="reset" type="button">Reset filters &amp; sort</button>
+</div>
+<p id="count" aria-live="polite">Showing all 32 tools</p>
+<div class="table-scroll" tabindex="0" aria-label="Procedural tool gap register, horizontally scrollable">
+<table id="tools">
+<thead><tr><th scope="col" data-key="rank" data-kind="numeric" aria-sort="none"><button type="button" class="sortbtn" data-key="rank">#<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="tool" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="tool">Tool / workflow<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="family" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="family">Family<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="status" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="status">Status<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="need" data-kind="numeric" aria-sort="none"><button type="button" class="sortbtn" data-key="need">Need score<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="rea_depth" data-kind="depth" aria-sort="none"><button type="button" class="sortbtn" data-key="rea_depth">REA depth<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="doc" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="doc">Houdini public doc URL<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="rea" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="rea">What to REA (black-box observables)<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="reinvention" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="reinvention">Native Rust reinvention<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="owner" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="owner">Owner path<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="gate" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="gate">Measurable gate (proposed)<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="effort" data-kind="effort" aria-sort="none"><button type="button" class="sortbtn" data-key="effort">Effort<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="risk" data-kind="risk" aria-sort="none"><button type="button" class="sortbtn" data-key="risk">Risk<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="license" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="license">Licence boundary<span class="arrow" aria-hidden="true">↕</span></button></th><th scope="col" data-key="delta" data-kind="text" aria-sort="none"><button type="button" class="sortbtn" data-key="delta">Δ vs existing bets / docs<span class="arrow" aria-hidden="true">↕</span></button></th></tr></thead>
+<tbody>
+<tr id="tool-T01" data-rank="1" data-tool="polybevel 3.0" data-family="Modeling" data-status="partial" data-tier="P0" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="95">
+<td class="num rank">1</td>
+<td class="tool"><span class="tid">T01</span> <strong>PolyBevel 3.0</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">95</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/polybevel.html" target="_blank" rel="noopener noreferrer">PolyBevel 3.0</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/polybevel.html</span></td>
+<td>Cook a labelled cube, cylinder rim and open boundary with 0/1/2/4 segments; vary chamfer vs round, angle threshold, overlap clamp and harden normals. Record new edge/face counts, vertex positions, boundary topology, UV and material inheritance.</td>
+<td>Promote bevel to SopOp::PolyBevel over a shared edge/vertex Selection. Add clamp-overlap, profile and round/chamfer modes to the existing bevel_edges kernel; every result carries a TopoDelta and an attribute-policy table. CPU f32 first.</td>
+<td class="owner"><code>foreplay-polyamour: ops.rs, sop_dag.rs, geo_detail.rs; editor Model dock</code></td>
+<td>Chamfer and round areas match analytic values inside the declared tolerance; zero new non-manifold edges; 1/2-segment corners stay closed; UV seams and material IDs follow the policy; warm==cold digest; undo round-trips.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs + black-box Apprentice output only. Original Rust kernel; no HDA/OTL or Houdini network copied.</td>
+<td class="delta">New. No existing bet delivers production bevel; the supporting plan calls for operator breadth but gives no gate.</td>
+</tr>
+<tr id="tool-T02" data-rank="2" data-tool="polyextrude" data-family="Modeling" data-status="partial" data-tier="P0" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="92">
+<td class="num rank">2</td>
+<td class="tool"><span class="tid">T02</span> <strong>PolyExtrude</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">92</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/polyextrude.html" target="_blank" rel="noopener noreferrer">PolyExtrude</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/polyextrude.html</span></td>
+<td>Extrude one or many faces with distance and inset, per-face and pivot modes; twist and taper side walls; inspect cap winding, side/cap groups, and whether UV/material attributes follow caps vs side walls.</td>
+<td>SopOp::PolyExtrude over a face Selection: per-face distance/inset, taper, twist, output side/cap groups and attribute policy. Reuse extrude_faces/inset_faces and expose them as graph nodes instead of direct calls.</td>
+<td class="owner"><code>foreplay-polyamour: ops.rs, sop_dag.rs; editor Model dock</code></td>
+<td>Analytic box/grid extrusion volume and area; caps closed and outward-facing; selected region kept as a group; UV seams/material per policy; two extrusions stack; warm==cold.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs + black-box Apprentice output; original code; no HDA/OTL.</td>
+<td class="delta">Extends direct-call ops into the SOP contract; no earlier bet.</td>
+</tr>
+<tr id="tool-T03" data-rank="3" data-tool="rbd constraint network (glue / hinge / break)" data-family="Simulation" data-status="missing" data-tier="P0" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="90">
+<td class="num rank">3</td>
+<td class="tool"><span class="tid">T03</span> <strong>RBD constraint network (glue / hinge / break)</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p0">90</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/dop/rbdsolver.html" target="_blank" rel="noopener noreferrer">RBD Solver</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/dop/rbdsolver.html</span></td>
+<td>Black-box a 3-body chain with glue/hinge/cone-twist constraints and break thresholds; drop and spin it. Record break order and step, parameters, collision filtering, impulses and cache/restart behaviour.</td>
+<td>A ConstraintGraph document keyed by stable element IDs: glue/hinge/slide/pin/friction, break threshold and collision layer. Compile per existing solver; emit deterministic ConstraintEvents. Do not unify solvers.</td>
+<td class="owner"><code>foreplay-physics (constraint compile); foreplay-core (schema); foreplay-polyamour (authoring); editor</code></td>
+<td>Three-body break at the same tick in three reruns; conservation ledger inside stated tolerance; the forbidden collision-layer pair is actually filtered; checkpoint replay; graph CPU reference vs GPU within tolerance.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs + black-box Apprentice only; original constraint schema/compiler; no HDA/OTL or solver code.</td>
+<td class="delta">New authoring contract. Gemini #5 (defer one global solver) does not cover it; original #5 only fits wind from Vellum motion.</td>
+</tr>
+<tr id="tool-T04" data-rank="4" data-tool="quad remesh" data-family="Modeling" data-status="missing" data-tier="P0" data-effort="XL" data-risk="high" data-readepth="L2 cook" data-need="88">
+<td class="num rank">4</td>
+<td class="tool"><span class="tid">T04</span> <strong>Quad Remesh</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p0">88</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/quadremesh.html" target="_blank" rel="noopener noreferrer">Quad Remesh</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/quadremesh.html</span></td>
+<td>Remesh a labelled closed high-poly object and an open sheet; vary target density, hard-edge/feature angle, symmetry and quad dominance. Record quad fraction, valence histogram, counts, boundaries, feature preservation and attribute transfer.</td>
+<td>First adaptive SDF-to-Surface-Nets remesh, then a quad-dominant field-aligned remesh. RemeshSpec { target_edge_m, adaptive, feature_angle_deg, symmetry }; quantise output for deterministic topology; transfer attributes and groups.</td>
+<td class="owner"><code>foreplay-polyamour: sparse_sdf.rs, sop_dag.rs (proposed remesh module); editor</code></td>
+<td>Closed in gives closed out; no self-intersection on labelled fixtures; feature-edge dihedral preserved at the declared tolerance; average edge error vs target; quad fraction on the organic fixture; unclaimed attribute regions reported.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs + black-box Apprentice; original mesher; no HDA/OTL. Existing open-source meshers stay separately licensed.</td>
+<td class="delta">New. Earlier bets assume topology exists; only ico-sphere subdivision is present.</td>
+</tr>
+<tr id="tool-T05" data-rank="5" data-tool="rbd material fracture asset" data-family="Simulation" data-status="partial" data-tier="P0" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="87">
+<td class="num rank">5</td>
+<td class="tool"><span class="tid">T05</span> <strong>RBD Material Fracture asset</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">87</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/rbdmaterialfracture.html" target="_blank" rel="noopener noreferrer">RBD Material Fracture</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/rbdmaterialfracture.html</span></td>
+<td>Fracture a layered column and a pane with materials/thickness; record shard count, interior cap material, convexity, mass/inertia summary and the break response of an impact. Watch cache and restart.</td>
+<td>FractureSet: piece/shard IDs, interior material, convex collider proxy, mass/inertia, threshold. Pre-fracture authoring; runtime near-shard simulation plus far baked representation. Reuse the existing Voronoi/chaos-fracture kernels but add the asset contract and transition.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs (VoronoiFracture), rock_authoring.rs; foreplay-physics chaos_fracture; foreplay-render LOD</code></td>
+<td>Mass/inertia ledger; intact collision equals the intact source; break at the authored impulse; shards stable at fixed tick; render and collider agree on piece IDs; far/near switch has no ID or position jump.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs + black-box Apprentice; original asset contract; no HDA/OTL/solver code.</td>
+<td class="delta">New asset and transition bet; extends existing VoronoiFracture and chaos fracture rather than re-betting them.</td>
+</tr>
+<tr id="tool-T06" data-rank="6" data-tool="uv flatten (seam graph + pinned charts)" data-family="UV &amp; texturing" data-status="partial" data-tier="P0" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="86">
+<td class="num rank">6</td>
+<td class="tool"><span class="tid">T06</span> <strong>UV Flatten (seam graph + pinned charts)</strong></td>
+<td><span class="family">UV &amp; texturing</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">86</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/uvflatten.html" target="_blank" rel="noopener noreferrer">UV Flatten</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/uvflatten.html</span></td>
+<td>Cut a two-chart hard-surface mesh on pinned seams, unwrap, re-pin a loop and vary seam cuts. Record UV orientation, overlap, angle/area distortion summaries, chart segmentation and persistence of chart ids across a small topology edit.</td>
+<td>Make seams and pins first-class UvChart data tied to stable edge IDs; keep foil-core for the solve but add persistent chart IDs, provenance and local recook. Expose distortion per chart and make it visible.</td>
+<td class="owner"><code>foreplay-polyamour: uv_atlas.rs, geo_detail.rs; editor UV tool</code></td>
+<td>No flipped or overlapping charts; signed area consistent; pinned chart stays put; chart ids survive or report a split; angle-distortion p95 inside the declared threshold; source faces and seams round-trip.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Existing foil-core pin stays as-is; behaviour from public docs; original wrapper/chart layer; no HDA/OTL.</td>
+<td class="delta">New authoring item. #7 routes charts to material but never builds flattening/pinning; the foil adapter already unwraps as a first slice.</td>
+</tr>
+<tr id="tool-T07" data-rank="7" data-tool="hda-style typed recipe interface (parameters, ports, presets)" data-family="Pipeline &amp; assets" data-status="partial" data-tier="P0" data-effort="M" data-risk="low" data-readepth="L1 metadata" data-need="86">
+<td class="num rank">7</td>
+<td class="tool"><span class="tid">T07</span> <strong>HDA-style typed recipe interface (parameters, ports, presets)</strong></td>
+<td><span class="family">Pipeline &amp; assets</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">86</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L1 metadata</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/assets/intro.html" target="_blank" rel="noopener noreferrer">Digital assets</a><br><span class="url">https://www.sidefx.com/docs/houdini/assets/intro.html</span></td>
+<td>Promote a small graph&#x27;s parameters: typed range/unit/enum/help/groups, two presets, a rename/migration, exposed ports; inspect validation and how the interface is displayed. Use public type-property/parameter docs and the Apprentice parameter UI.</td>
+<td>Extend .fhda with FhdaInterface: typed input/output ports, ParamSpec (label, unit, range, enum, help, group, visible-when), presets, version and migration. Generate editor UI, validation and docs from that one schema.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs; foreplay-editor; foreplay-harness</code></td>
+<td>Three shipped assets expressed with no bespoke UI code; UI and harness produce the same digest for the same values; out-of-range/enum inputs rejected before cooking; old parameter version migrates; unknown params give a named diagnostic.</td>
+<td class="num">M</td>
+<td><span class="risk r-low">low</span></td>
+<td>Public docs; original schema and UI generation; no HDA/OTL import or distribution.</td>
+<td class="delta">Goes beyond the existing .fhda bindings and validation; the TOP archive-migration proposal only covers older packages.</td>
+</tr>
+<tr id="tool-T08" data-rank="8" data-tool="vellum constraint authoring (cloth, hair, grains, wires)" data-family="Simulation" data-status="partial" data-tier="P0" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="85">
+<td class="num rank">8</td>
+<td class="tool"><span class="tid">T08</span> <strong>Vellum constraint authoring (cloth, hair, grains, wires)</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p0">85</span><br><span class="tier t0">P0 · Now</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html" target="_blank" rel="noopener noreferrer">Vellum Constraints</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html</span></td>
+<td>Black-box a pinned cloth strip, stitched panels, a wire and a small grain pile under gravity/wind; record stretch/bend/pin behaviour, seam opening, collisions, parameter ranges and timings.</td>
+<td>Author constraints and material presets as units-bearing ConstraintGraph data compiled to existing cloth/Continuum solvers. Add panels/seams, attachment pins and breakable constraints; keep solver specialisation; reuse vellum_gpu, the cloth path and persona groom links.</td>
+<td class="owner"><code>foreplay-render: vellum_gpu.rs, continuum.rs; foreplay-physics; foreplay-core constraint schema</code></td>
+<td>Pinned strip stays pinned; seam opening &lt;=1 mm p95 in the declared pose; gravity drape time/distance within tolerance of reference; no energy growth; wind response; restart; penetration inside tolerance in the fixed case.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs + black-box Apprentice; original authoring layer; no HDA/OTL/solver code.</td>
+<td class="delta">Extends #5 (fit wind modes from Vellum motion) to the missing authoring layer. No global solver unification.</td>
+</tr>
+<tr id="tool-T09" data-rank="9" data-tool="copernicus bake geometry textures (cage / normal / ao / id)" data-family="Baking &amp; lookdev" data-status="partial" data-tier="P1" data-effort="L" data-risk="medium" data-readepth="L2 cook" data-need="84">
+<td class="num rank">9</td>
+<td class="tool"><span class="tid">T09</span> <strong>Copernicus bake geometry textures (cage / normal / AO / ID)</strong></td>
+<td><span class="family">Baking &amp; lookdev</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">84</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/cop/bakegeometrytextures.html" target="_blank" rel="noopener noreferrer">Bake Geometry Textures</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/cop/bakegeometrytextures.html</span></td>
+<td>Bake a high-poly slab to a low-poly chart with a cage; vary ray range, cage offset and UV padding. Record tangent-normal space, AO/height/curvature/material-ID outputs, miss counts, seams and gutters.</td>
+<td>BakeSpec { source, target, cage, ray_margin, maps, denoise } over existing BVH/lightmapper infrastructure. Emit typed linear maps, per-texel coverage/first-hit diagnostics and chart IDs; no new image graph needed initially.</td>
+<td class="owner"><code>foreplay-render: lightmapper_bake, rays_house, causal_matsynth; foreplay-polyamour: live_bakers; editor bake UI</code></td>
+<td>Coverage above threshold with hit/miss classified; tangent-frame handedness consistent; normal round-trip on a known plane; material-ID pixels exact; padding valid through a mip chain; cage misses name their texels; re-bake reuses chart IDs.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original baking code; OpenVDB or USD only as optional Apache-2.0/attribution-aware references.</td>
+<td class="delta">Builds on render-research R2 and MatSynth bake proposals; no cage/normal/AO/ID bake product exists today.</td>
+</tr>
+<tr id="tool-T10" data-rank="10" data-tool="sweep + loft + resample" data-family="Modeling" data-status="partial" data-tier="P1" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="83">
+<td class="num rank">10</td>
+<td class="tool"><span class="tid">T10</span> <strong>Sweep + Loft + Resample</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">83</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/sweep.html" target="_blank" rel="noopener noreferrer">Sweep</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/sweep.html</span></td>
+<td>Sweep 2D sections along a 3D curve with scale/twist; loft three profiles; resample by length. Record cross-section frames, closed-section closure, UVs, caps and attributes.</td>
+<td>SectionLoom: arc-length resampling, rotation-minimising frames, multi-profile loft, caps, UV layout and attribute interpolation, generalising the Flora organ sampler instead of cloning a node.</td>
+<td class="owner"><code>foreplay-polyamour: arbor_geometry.rs (source sampler), new geometry module; foreplay-flora</code></td>
+<td>Straight sweep matches analytic tube area/volume; no unintended twist over a 3/4 turn; closed profiles close with no seam; resampled segment lengths uniform; attributes follow stations; warm==cold.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original curve/section code; no HDA/OTL.</td>
+<td class="delta">Generalises #3&#x27;s Flora organ profiles to all modeling; no prior general SOP sweep bet.</td>
+</tr>
+<tr id="tool-T11" data-rank="11" data-tool="topology cut / bridge / fill / loop" data-family="Modeling" data-status="partial" data-tier="P1" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="82">
+<td class="num rank">11</td>
+<td class="tool"><span class="tid">T11</span> <strong>Topology cut / bridge / fill / loop</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">82</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/polybridge.html" target="_blank" rel="noopener noreferrer">PolyBridge</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/polybridge.html</span></td>
+<td>Loop-cut a cylinder at a fraction, bridge two boundary loops, fill a hole and knife a face. Record new edge loops, winding, boundary-closure state, UV seams, groups and normals.</td>
+<td>SopOp::LoopCut/Knife/BridgeLoops/FillHoles driven by Selection; every result returns TopoDelta; cap n-gons allowed but tagged for optional triangulation; preserve winding and interpolate attributes by policy.</td>
+<td class="owner"><code>foreplay-polyamour: ops.rs, sop_dag.rs, geo_detail.rs</code></td>
+<td>Labels classify all new elements; no zero-area or inverted faces; bridge matches loop count or fails with a diagnostic; fill closes boundaries; existing loop_cut/knife regressions stay green; undo persists.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original operators; no HDA/OTL.</td>
+<td class="delta">New graph operators over existing direct calls; no prior bet covers these edits.</td>
+</tr>
+<tr id="tool-T12" data-rank="12" data-tool="vdb reshape / sdf morphology (offset, dilate, erode, smooth)" data-family="Volumes" data-status="missing" data-tier="P1" data-effort="L" data-risk="medium" data-readepth="L2 cook" data-need="82">
+<td class="num rank">12</td>
+<td class="tool"><span class="tid">T12</span> <strong>VDB Reshape / SDF morphology (offset, dilate, erode, smooth)</strong></td>
+<td><span class="family">Volumes</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p1">82</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/vdbreshapesdf.html" target="_blank" rel="noopener noreferrer">VDB Reshape SDF</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/vdbreshapesdf.html</span></td>
+<td>Offset, dilate/erode, smooth and reshape an analytic sphere/capsule SDF. Record signed-distance error, band width, brick occupancy, seams and conversion to mesh.</td>
+<td>Add SdfOp::{Offset,Smooth,Reshape,Resample} to GpuSparseSdfTree (quantised i8 narrow band): widen the band, dirty bricks with a halo, use tile-local kernels; CPU then WGSL. Every op declares its error envelope.</td>
+<td class="owner"><code>foreplay-polyamour: sparse_sdf.rs; foreplay-render for WGSL</code></td>
+<td>Sphere offset thickness inside the declared voxel error; volume change tracks offset; no seam cracks; unaffected bricks keep identity; conversions match a fresh build after a local edit; warm==cold.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs + black-box; original kernels; no OpenVDB/Houdini code copied (OpenVDB is Apache-2.0 if separately adopted).</td>
+<td class="delta">#6 (sparse cliff edits) uses VDB but never adds the filter/morphology family; new.</td>
+</tr>
+<tr id="tool-T13" data-rank="13" data-tool="node info, cooktrace and attribute visualizers" data-family="Authoring UX" data-status="partial" data-tier="P1" data-effort="L" data-risk="low" data-readepth="L2 cook" data-need="82">
+<td class="num rank">13</td>
+<td class="tool"><span class="tid">T13</span> <strong>Node Info, CookTrace and attribute visualizers</strong></td>
+<td><span class="family">Authoring UX</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">82</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/network/info.html" target="_blank" rel="noopener noreferrer">Node Info</a><br><span class="url">https://www.sidefx.com/docs/houdini/network/info.html</span></td>
+<td>On a small graph with one heavy node, inspect per-node cook time, cache hits, sizes and attribute writer; compare attribute tables with viewport visualizers. Use public Performance Monitor, Node Info and Geometry Spreadsheet behaviour.</td>
+<td>Emit CookTrace events { node, input hash, wall time, bytes, cache hit, GPU interval } from the existing SopDag; add a node-info overlay, an attribute-writer index from TopoDelta/op manifests, and a small typed visualizer system.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs; foreplay-editor: spreadsheet.rs, viewport_3d.rs; foreplay-harness</code></td>
+<td>Node times reconcile with the host timer; profiler off adds no cost; &gt;=95% of displayed attributes report a writer; before/after attribute diff; visualizers render without changing geometry; trace replays.</td>
+<td class="num">L</td>
+<td><span class="risk r-low">low</span></td>
+<td>Public docs; original trace/UI; no HDA/OTL.</td>
+<td class="delta">Moonshot #1 traced a face; this is the missing everyday diagnostic product. The spreadsheet itself exists — do not rebuild it.</td>
+</tr>
+<tr id="tool-T14" data-rank="14" data-tool="vex spatial and geometry-building intrinsics" data-family="Attributes &amp; VEX" data-status="partial" data-tier="P1" data-effort="L" data-risk="medium" data-readepth="L2 cook" data-need="81">
+<td class="num rank">14</td>
+<td class="tool"><span class="tid">T14</span> <strong>VEX spatial and geometry-building intrinsics</strong></td>
+<td><span class="family">Attributes &amp; VEX</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">81</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/vex/" target="_blank" rel="noopener noreferrer">VEX</a><br><span class="url">https://www.sidefx.com/docs/houdini/vex/</span></td>
+<td>In a wrangle, call nearpoints returning an array, xyzdist, sample a volume, add/remove points and prims, set attributes. Record arrays, deterministic ordering, error paths and budget behaviour; compare public VEX function semantics.</td>
+<td>Extend WrangleVM: bounded array values, deterministic spatial index, field sampling, geometry-build ops and writer sets (addpoint, setpointattrib). Keep pure functions CPU/WGSL-identical; budgets and typed errors.</td>
+<td class="owner"><code>foreplay-polyamour: wrangle_vm.rs, geo_detail.rs</code></td>
+<td>Conformance table for the new intrinsics; sorted neighbour order stable across worker counts; add/remove changes the element map and is reported by TopoDelta; budget overflow is an error not a panic; pure subset matches WGSL.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public VEX function semantics as a spec; original VM; no VEX implementation code copied.</td>
+<td class="delta">Gemini #3 optimises the existing pure subset; this adds missing semantics (arrays, field sample, topology creation).</td>
+</tr>
+<tr id="tool-T15" data-rank="15" data-tool="uv layout / udim / texel density" data-family="UV &amp; texturing" data-status="partial" data-tier="P1" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="80">
+<td class="num rank">15</td>
+<td class="tool"><span class="tid">T15</span> <strong>UV Layout / UDIM / texel density</strong></td>
+<td><span class="family">UV &amp; texturing</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">80</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/uvlayout.html" target="_blank" rel="noopener noreferrer">UV Layout</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/uvlayout.html</span></td>
+<td>Pack four charts with padding; request a texel density that needs two UDIM tiles; record pages, gutters, coverage, density spread and the failure message when a chart cannot fit.</td>
+<td>UvPackSpec { resolution, margin_px, target_density, tile_grid, charts } with explicit page IDs, mip-safe gutters and per-chart density receipts. Keep foil-core as solver; extend its 1024-grid single-tile limits with our paging rules.</td>
+<td class="owner"><code>foreplay-polyamour: uv_atlas.rs; foreplay-render: lightmapper_bake (UV2 consumer)</code></td>
+<td>No overlaps; coverage above threshold; requested density honoured per chart or type-errored; gutters valid through the mip range; multi-page assignments stable; UV2 stays valid; receipts count the same as before.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Existing foil-core pin; original paging layer; public docs; no HDA/OTL.</td>
+<td class="delta">Extends the existing foil adapter&#x27;s documented limits (single-tile chart, per-chart density, no trim-repack); not a new unwrap.</td>
+</tr>
+<tr id="tool-T16" data-rank="16" data-tool="biped retarget (kinefx)" data-family="Animation &amp; rigging" data-status="missing" data-tier="P1" data-effort="L" data-risk="medium" data-readepth="L3 time-series" data-need="78">
+<td class="num rank">16</td>
+<td class="tool"><span class="tid">T16</span> <strong>Biped Retarget (KineFX)</strong></td>
+<td><span class="family">Animation &amp; rigging</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p1">78</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/kinefx--biped_retarget.html" target="_blank" rel="noopener noreferrer">Biped Retarget</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/kinefx--biped_retarget.html</span></td>
+<td>Retarget a walk between two skeletons of different proportions using groups/T-pose inputs; record joint-angle outputs, foot-contact error and clipping; compare with simple rotation copy.</td>
+<td>RetargetSpec { joint map, rest-pose groups, IK chains, reach, root policy } plus full-body IK correction after normalized root-relative mapping. Stable joint IDs; bake the clip; name the broken group if mapping is incomplete.</td>
+<td class="owner"><code>foreplay-core: skeleton_modifiers.rs; foreplay-persona: rig_eval.rs; foreplay-polyamour: kinefx.rs</code></td>
+<td>Foot contact p95 &lt;=2 cm on the owned clip; no joint-limit violation; retarget -&gt; bake -&gt; reopen digest; determinism; missing joint map names the group.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original retarget solver; no HDA/OTL.</td>
+<td class="delta">Extends #4 (socket components) to motion transfer; no previous retarget bet.</td>
+</tr>
+<tr id="tool-T17" data-rank="17" data-tool="subdivide with creases and boundaries" data-family="Modeling" data-status="partial" data-tier="P1" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="77">
+<td class="num rank">17</td>
+<td class="tool"><span class="tid">T17</span> <strong>Subdivide with creases and boundaries</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">77</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/subdivide.html" target="_blank" rel="noopener noreferrer">Subdivide</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/subdivide.html</span></td>
+<td>Subdivide a cube and a bordered patch at levels 1-3 with crease edges/vertices and boundary modes; record corner positions, boundary shape and limit behaviour.</td>
+<td>SopOp::Subdivide over the existing Catmull-Clark/simple PolyModifier, adding crease weights, boundary interpolation, per-edge rules and group outputs; subdivision-aware attribute interpolation; optional limit-surface display.</td>
+<td class="owner"><code>foreplay-polyamour: modifiers.rs, ops.rs, sop_dag.rs; editor</code></td>
+<td>Cube Catmull-Clark positions match known values; crease weight increases sharpness monotonically; boundaries remain bounded; UV seams stay; volume converges; 4 fixtures; warm==cold.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original subdivision code; no HDA/OTL.</td>
+<td class="delta">Exposes a modifier as a SOP and adds the missing crease/boundary rules; no bet covers it.</td>
+</tr>
+<tr id="tool-T18" data-rank="18" data-tool="connectivity classes and uv islands" data-family="Attributes &amp; VEX" data-status="missing" data-tier="P1" data-effort="S" data-risk="low" data-readepth="L2 cook" data-need="76">
+<td class="num rank">18</td>
+<td class="tool"><span class="tid">T18</span> <strong>Connectivity classes and UV islands</strong></td>
+<td><span class="family">Attributes &amp; VEX</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p1">76</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/connectivity.html" target="_blank" rel="noopener noreferrer">Connectivity</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/connectivity.html</span></td>
+<td>Classify connected components and UV islands on a split-asset mesh; delete an edge and observe classes. Record class attribute type/range, counts and how the class is used by groups.</td>
+<td>SopOp::Connectivity { class_attr, use_uv_islands } writes deterministic class keys from stable element IDs; cached union-find adjacency; Selection can reference a class; feeds per-piece cooking.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs, geo_detail.rs, selectors.rs</code></td>
+<td>Components match the labelled six-piece fixture; class order deterministic; after a deleted edge counts update; no vertex duplication; class survives a warm cook; per-piece cook uses it unchanged.</td>
+<td class="num">S</td>
+<td><span class="risk r-low">low</span></td>
+<td>Public docs; original union-find/operator; no HDA/OTL.</td>
+<td class="delta">New; no existing operator or bet covers connected components.</td>
+</tr>
+<tr id="tool-T19" data-rank="19" data-tool="pop emission and particle lifecycle" data-family="Simulation" data-status="partial" data-tier="P1" data-effort="L" data-risk="medium" data-readepth="L3 time-series" data-need="74">
+<td class="num rank">19</td>
+<td class="tool"><span class="tid">T19</span> <strong>POP emission and particle lifecycle</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p1">74</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/dop/popsolver.html" target="_blank" rel="noopener noreferrer">POP Solver</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/dop/popsolver.html</span></td>
+<td>Emit from points and a volume with birth/life ranges, advect through a velocity field and kill on collision; record counts by age, paths, seed reproducibility and event counts.</td>
+<td>ParticleRecipe (sources, birth, life, forces, field advection, collision, death, events) compiled to GPU particle storage; stable (source, birth tick, slot) IDs; sparse pages; deterministic per-source RNG streams.</td>
+<td class="owner"><code>foreplay-render: continuum_vfx.rs; foreplay-core for the recipe schema</code></td>
+<td>Birth/death counts exact; identical on replay and across worker order; mass ledger; emitter edit invalidates only affected pages/IDs; checkpoint restart; fixed-case budget.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original recipe/IDs; no HDA/OTL.</td>
+<td class="delta">Adds the missing authored lifecycle to existing VFX particles; not in the 12 bets.</td>
+</tr>
+<tr id="tool-T20" data-rank="20" data-tool="joint rotate and pose-space correctives" data-family="Animation &amp; rigging" data-status="missing" data-tier="P1" data-effort="M" data-risk="medium" data-readepth="L3 time-series" data-need="72">
+<td class="num rank">20</td>
+<td class="tool"><span class="tid">T20</span> <strong>Joint rotate and pose-space correctives</strong></td>
+<td><span class="family">Animation &amp; rigging</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p1">72</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/character/kinefx/rig_components/jointrotatecorrective.html" target="_blank" rel="noopener noreferrer">Joint Rotate Corrective</a><br><span class="url">https://www.sidefx.com/docs/houdini/character/kinefx/rig_components/jointrotatecorrective.html</span></td>
+<td>Rotate an elbow/knee through 0-90 degrees; record the volume collapse and corrective target. Vary driver joint and blend radius; observe when it applies relative to skinning.</td>
+<td>CorrectiveSpec { drivers, angle ranges, residual targets, falloff } evaluated after skinning in a fixed order; compact per-bind-pose deltas; apply after LBS and before final normals; inspectable weights.</td>
+<td class="owner"><code>foreplay-persona: rig_eval.rs; foreplay-polyamour: kinefx.rs; foreplay-render skin</code></td>
+<td>Improves elbow-collapse volume vs LBS on held-out angles; no seam gaps at the joint; declared delta storage; correctives survive LOD; deterministic; fallback when drivers are missing.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original corrective basis; no HDA/OTL.</td>
+<td class="delta">Original #4 is socket/rig components; no corrective-shape bet.</td>
+</tr>
+<tr id="tool-T21" data-rank="21" data-tool="find shortest path" data-family="Attributes &amp; VEX" data-status="missing" data-tier="P1" data-effort="S" data-risk="low" data-readepth="L2 cook" data-need="70">
+<td class="num rank">21</td>
+<td class="tool"><span class="tid">T21</span> <strong>Find Shortest Path</strong></td>
+<td><span class="family">Attributes &amp; VEX</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p1">70</span><br><span class="tier t1">P1 · Next</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/findshortestpath.html" target="_blank" rel="noopener noreferrer">Find Shortest Path</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/findshortestpath.html</span></td>
+<td>Find a path between two points across a grid with an obstacle and an optional edge cost; record path order, length, tie handling and unreachable handling.</td>
+<td>SopOp::FindShortestPath on the existing adjacency with edge-length or cost attribute; deterministic tie-breaking; returns a curve with stable element references and optional per-segment attribute sampling.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs, selectors.rs</code></td>
+<td>Grid-path length equals analytic value; obstacle avoided; unreachable returns a typed result; two cost metrics differ correctly; path starts/ends at requested elements; round-trip; worker-order independent.</td>
+<td class="num">S</td>
+<td><span class="risk r-low">low</span></td>
+<td>Public docs; original path solver; no HDA/OTL.</td>
+<td class="delta">New; not in earlier bets.</td>
+</tr>
+<tr id="tool-T22" data-rank="22" data-tool="convert vdb with adaptive meshing" data-family="Volumes" data-status="partial" data-tier="P2" data-effort="L" data-risk="medium" data-readepth="L2 cook" data-need="68">
+<td class="num rank">22</td>
+<td class="tool"><span class="tid">T22</span> <strong>Convert VDB with adaptive meshing</strong></td>
+<td><span class="family">Volumes</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p2">68</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/convertvdb.html" target="_blank" rel="noopener noreferrer">Convert VDB</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/convertvdb.html</span></td>
+<td>Convert a sphere and a sharp box SDF at three resolutions; vary adaptivity/iso/sharpen options; record triangle count, Hausdorff/volume error, sharp edges, manifoldness and seams.</td>
+<td>MeshingPolicy { iso, adaptive, error_bound, sharpen, feature_angle } on convert: dual-contouring/Hermite or adaptive Surface Nets; attribute transfer; per-chunk deterministic topology; claim an error bound.</td>
+<td class="owner"><code>foreplay-polyamour: sparse_sdf.rs (convert_vdb); foreplay-render WGSL</code></td>
+<td>Volume/area error inside the declared budget; box edge dihedral recovered; adaptive mesh meets the error bound with fewer triangles than fixed on the smooth fixture; manifold; seams closed; warm==cold.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs; original mesher; no HDA/OTL.</td>
+<td class="delta">Hardens the existing fixed Surface Nets path; #6 never addresses meshing quality.</td>
+</tr>
+<tr id="tool-T23" data-rank="23" data-tool="blend shapes / sequence blend" data-family="Modeling" data-status="partial" data-tier="P2" data-effort="S" data-risk="low" data-readepth="L2 cook" data-need="66">
+<td class="num rank">23</td>
+<td class="tool"><span class="tid">T23</span> <strong>Blend Shapes / Sequence Blend</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p2">66</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/blendshapes.html" target="_blank" rel="noopener noreferrer">Blend Shapes 2.0</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/blendshapes.html</span></td>
+<td>Blend two same-topology shapes by point attribute/delta weights and sequence-blend three; record positions, normals, UV and the error for wrong topology.</td>
+<td>SopOp::BlendShapes using stable point correspondence/point IDs with a weight attribute, plus SequenceBlend; validate correspondence; normals recomputed by rule; share with Persona&#x27;s blendshape evaluator.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs; foreplay-persona: rig_eval.rs</code></td>
+<td>Weight 0/0.5/1 exact on positions; topology mismatch errors explicitly; normals follow; sequence endpoints equal inputs; blend-array memory reported; warm digest.</td>
+<td class="num">S</td>
+<td><span class="risk r-low">low</span></td>
+<td>Public docs; original blend op; no HDA/OTL.</td>
+<td class="delta">Persona has blendshapes; a general mesh SOP blend is missing — new.</td>
+</tr>
+<tr id="tool-T24" data-rank="24" data-tool="compiled cook regions (compiled blocks)" data-family="Pipeline &amp; assets" data-status="partial" data-tier="P2" data-effort="L" data-risk="high" data-readepth="L2 cook" data-need="65">
+<td class="num rank">24</td>
+<td class="tool"><span class="tid">T24</span> <strong>Compiled cook regions (compiled blocks)</strong></td>
+<td><span class="family">Pipeline &amp; assets</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p2">65</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/model/compile.html" target="_blank" rel="noopener noreferrer">Compiled blocks</a><br><span class="url">https://www.sidefx.com/docs/houdini/model/compile.html</span></td>
+<td>Mark a chain of pure point wrangles plus transforms; cook with edits at three scopes; observe whether the chain is compiled/resident, what is recooked, wall/GPU time. Use public compiled-block info and the performance monitor.</td>
+<td>CompiledRegion in SopDag: an acyclic pure-op subset with declared per-element/partition scope, shader/pipeline cache and CPU fallback; reuse WrangleVM::to_wgsl. Explicit read/write/halo contracts.</td>
+<td class="owner"><code>foreplay-polyamour: sop_dag.rs, wrangle_vm.rs</code></td>
+<td>Same output as unfused within tolerance; no wrong-cache hit; an edit touches only its declared partitions; measured speedup on the real chain (report, do not promise); fallback works when shader compile fails.</td>
+<td class="num">L</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs; original compile/caching; no HDA/OTL.</td>
+<td class="delta">Gemini #3 covers algebraic rewrites; #2 covers partition recook; GPU-resident compilation is new.</td>
+</tr>
+<tr id="tool-T25" data-rank="25" data-tool="usd layer composition, payloads and variants" data-family="Interchange" data-status="missing" data-tier="P2" data-effort="L" data-risk="medium" data-readepth="L2 cook" data-need="64">
+<td class="num rank">25</td>
+<td class="tool"><span class="tid">T25</span> <strong>USD layer composition, payloads and variants</strong></td>
+<td><span class="family">Interchange</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">64</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/solaris/usd.html" target="_blank" rel="noopener noreferrer">USD basics (Solaris)</a><br><span class="url">https://www.sidefx.com/docs/houdini/solaris/usd.html</span></td>
+<td>Open a tiny authored stage with reference/payload/variant and two layers; record how opinions resolve, units, instancing and flattening. Use public USD basics and a self-authored stage only.</td>
+<td>Native versioned component/variant selection already planned in #9; add a narrow read/write adapter for a supported USD subset (units, transforms, materials, instancing, variants) that reports unsupported opinions. USD stays optional import/export, not a runtime dependency.</td>
+<td class="owner"><code>foreplay-export: USD adapter; foreplay-ir; foreplay-polyamour: io.rs</code></td>
+<td>Round-trip the subset with every unsupported field reported; 10k-instance six-prototype fixture (already #9); variant selection and layer ordering; meter-space bounds; stable ids.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>OpenUSD&#x27;s Apache-2.0-based licence and NOTICE apply if adopted; authoring adapter only; no USD runtime requirement; public docs for behaviour.</td>
+<td class="delta">#9 already owns instancing/variants; this adds the concrete composition probe and adapter boundary.</td>
+</tr>
+<tr id="tool-T26" data-rank="26" data-tool="sparse pyro / combustion fields" data-family="Simulation" data-status="missing" data-tier="P2" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="62">
+<td class="num rank">26</td>
+<td class="tool"><span class="tid">T26</span> <strong>Sparse Pyro / combustion fields</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">62</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/dop/pyrosolver_sparse.html" target="_blank" rel="noopener noreferrer">Pyro Solver (Sparse)</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/dop/pyrosolver_sparse.html</span></td>
+<td>Smoke/fire box source; record density, temperature, velocity, active mask, buoyancy, turbulence, timings and restart. Use public sparse-solver parameter docs; no asset inspection.</td>
+<td>Bounded sparse gas solver: four-field state plus active mask; sources; advection/diffusion, buoyancy/combustion; optional authoring job; GPU compute where the fixture passes; cache checkpoints.</td>
+<td class="owner"><code>foreplay-render: continuum/fluid modules; foreplay-core jobs; proposed gas module</code></td>
+<td>Plume vs reference inside an error ledger; divergence near zero; mass/energy ledger; active-cell fraction; identical restart; runtime budget; smaller case matches a reference.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs; original solver; no HDA/OTL/solver code; H22 GPU Pyro is reference only.</td>
+<td class="delta">No prior bet; the roadmap only mentions Pyro as future coverage.</td>
+</tr>
+<tr id="tool-T27" data-rank="27" data-tool="ml deformer (train from simulation, infer corrections)" data-family="Animation &amp; rigging" data-status="missing" data-tier="P2" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="60">
+<td class="num rank">27</td>
+<td class="tool"><span class="tid">T27</span> <strong>ML Deformer (train from simulation, infer corrections)</strong></td>
+<td><span class="family">Animation &amp; rigging</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">60</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/ml/train_solutions/mldeformer.html" target="_blank" rel="noopener noreferrer">ML Deformer case study (H20.5)</a><br><span class="url">https://www.sidefx.com/docs/houdini/ml/train_solutions/mldeformer.html</span></td>
+<td>Train a deformer from a generated pose set with the Apprentice ML workflow (public docs), apply to held-out poses; record inference residual, bounds and required input drivers. Stay at docs/black-box level.</td>
+<td>SurrogateSpec { drivers, outputs, error envelope, out-of-distribution detector, fallback }. Offline fit (GPL tool) uses PCA/linear basis or a small MLP; the MPL runtime infers corrections and falls back to the solver. Not a wind cartridge.</td>
+<td class="owner"><code>foreplay-export (fit); foreplay-persona: rig_eval; foreplay-render</code></td>
+<td>Held-out pose error vs high-fidelity sim; beats an LBS baseline; inference below solver cost; out-of-domain pose caught and falls back; deterministic artifact; size and training-data digest recorded.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs only; original training/inference; training data ours; offline fit in GPL-side tools; MPL runtime has no GPL dep.</td>
+<td class="delta">Gemini #7 is learned FX; this is a general simulation-to-deformer compiler.</td>
+</tr>
+<tr id="tool-T28" data-rank="28" data-tool="walk on surface" data-family="Modeling" data-status="missing" data-tier="P2" data-effort="M" data-risk="medium" data-readepth="L2 cook" data-need="58">
+<td class="num rank">28</td>
+<td class="tool"><span class="tid">T28</span> <strong>Walk on Surface</strong></td>
+<td><span class="family">Modeling</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">58</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/products/whats-new-in-h22/" target="_blank" rel="noopener noreferrer">Walk on Surface (Houdini 22)</a><br><span class="url">https://www.sidefx.com/products/whats-new-in-h22/</span></td>
+<td>Walk a curve over a hill/saddle from seeds with direction and vector-field modes; record step length, surface gap, termination at boundary, samples/frames.</td>
+<td>SurfaceWalker on GeoDetail triangles: project to surface, project direction to the tangent, geodesic step, re-anchor; emits curve plus frame attributes; vector-field input; deterministic seed.</td>
+<td class="owner"><code>foreplay-polyamour: new geometry query module; foreplay-terrain for HF input</code></td>
+<td>Stays within the distance tolerance of the surface; step lengths within tolerance; terminates at boundary; saddle path stable; two fields give different labelled outputs; no loop; restart.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public H22 notes; original code; no HDA/OTL.</td>
+<td class="delta">New; Gemini #9 covers grammar growth, not general surface walking.</td>
+</tr>
+<tr id="tool-T29" data-rank="29" data-tool="gaussian splat sops (h22)" data-family="Splats" data-status="missing" data-tier="P2" data-effort="L" data-risk="high" data-readepth="L2 cook" data-need="57">
+<td class="num rank">29</td>
+<td class="tool"><span class="tid">T29</span> <strong>Gaussian Splat SOPs (H22)</strong></td>
+<td><span class="family">Splats</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">57</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L2 cook</span></td>
+<td class="doc"><a href="https://www.sidefx.com/products/whats-new-in-h22/gaussian-splats/" target="_blank" rel="noopener noreferrer">Houdini 22 Gaussian Splats</a><br><span class="url">https://www.sidefx.com/products/whats-new-in-h22/gaussian-splats/</span></td>
+<td>Import a self-authored small splat set; clip by region and scalar field; instance; combine with mesh; record count, bounds, visual before/after and memory. Use H22 public GSplat docs.</td>
+<td>GaussianSet as a procedural geometry domain alongside mesh/field: attributes (centre, scale, rotation, opacity, SH), ops (filter/clip/LOD/convert-to-SDF-or-mesh), stable splat IDs and provenance. Reuse existing Gaussian render/runtime paths.</td>
+<td class="owner"><code>foreplay-polyamour geometry; foreplay-render gaussian_causal_splats; foreplay-flora splat paths</code></td>
+<td>Clipping touches only declared splats; count/opacity/coverage budget; stable IDs; generated collider/silhouette check; LOD switch; memory and frame time recorded; no regression to mesh path.</td>
+<td class="num">L</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public H22 notes; original ops; no HDA/OTL or shipped splat assets.</td>
+<td class="delta">Gemini #2 covers hybrid SDF/mesh/splats as output choice; this is the H22 authoring surface.</td>
+</tr>
+<tr id="tool-T30" data-rank="30" data-tool="mpm / granular material patch" data-family="Simulation" data-status="missing" data-tier="P2" data-effort="XL" data-risk="high" data-readepth="L3 time-series" data-need="55">
+<td class="num rank">30</td>
+<td class="tool"><span class="tid">T30</span> <strong>MPM / granular material patch</strong></td>
+<td><span class="family">Simulation</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">55</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/nodes/sop/mpmsolver.html" target="_blank" rel="noopener noreferrer">MPM Solver</a><br><span class="url">https://www.sidefx.com/docs/houdini/nodes/sop/mpmsolver.html</span></td>
+<td>A granular column and a snow patch under gravity; record yield, angle of repose, mass, volume; optionally water coupling. Use public MLS-MPM parameter descriptions only.</td>
+<td>Bounded MLS-MPM patch (affine particle-in-cell) on existing sparse/grid infrastructure, with material parameters (E, nu, friction, cohesion), a material-state envelope and deterministic ordering. Use only for wet soil/snow where tests demand; not a universal solver.</td>
+<td class="owner"><code>foreplay-physics / foreplay-render continuum; foreplay-core schema</code></td>
+<td>Mass loss &lt;=1% in the fixed case; angle of repose within tolerances; water-coupling ledger; fixed-tick digest; budget; comparison with a high-resolution reference.</td>
+<td class="num">XL</td>
+<td><span class="risk r-high">high</span></td>
+<td>Public docs + papers; original kernel; no HDA/OTL/solver code.</td>
+<td class="delta">Gemini #5 deferred a single unified solver; this is a bounded local experiment, not that.</td>
+</tr>
+<tr id="tool-T31" data-rank="31" data-tool="curve animate" data-family="Animation &amp; rigging" data-status="missing" data-tier="P2" data-effort="M" data-risk="medium" data-readepth="L3 time-series" data-need="52">
+<td class="num rank">31</td>
+<td class="tool"><span class="tid">T31</span> <strong>Curve Animate</strong></td>
+<td><span class="family">Animation &amp; rigging</span></td>
+<td><span class="badge missing">missing</span></td>
+<td class="num"><span class="need p2">52</span><br><span class="tier t2">P2 · Later</span></td>
+<td><span class="depth">L3 time-series</span></td>
+<td class="doc"><a href="https://www.sidefx.com/products/whats-new-in-h22/" target="_blank" rel="noopener noreferrer">Houdini 22 Curve Animate</a><br><span class="url">https://www.sidefx.com/products/whats-new-in-h22/</span></td>
+<td>Animate curve point positions, tangents and topology counts across 3 frames; record interpolation quality, correspondence, and whether self-intersection is avoided.</td>
+<td>Time-indexed curve deltas with resampled correspondence (arc length plus shape matching); interpolation and collision-free blend diagnostics; feeds SectionLoom and strand outputs.</td>
+<td class="owner"><code>foreplay-polyamour curves / arbor_geometry; foreplay-editor timeline</code></td>
+<td>Frame samples interpolate exactly at keyed times; no correspondence jumps; surfaces built from animated sections stay closed; no self-intersection on the owned test; data round-trips.</td>
+<td class="num">M</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public H22 notes; original code; no HDA/OTL.</td>
+<td class="delta">H22 feature; not covered by any bet.</td>
+</tr>
+<tr id="tool-T32" data-rank="32" data-tool="houdini engine session sync / shared-memory transport" data-family="Pipeline &amp; assets" data-status="partial" data-tier="P3" data-effort="L" data-risk="medium" data-readepth="L4 session" data-need="48">
+<td class="num rank">32</td>
+<td class="tool"><span class="tid">T32</span> <strong>Houdini Engine Session Sync / shared-memory transport</strong></td>
+<td><span class="family">Pipeline &amp; assets</span></td>
+<td><span class="badge partial">partial</span></td>
+<td class="num"><span class="need p3">48</span><br><span class="tier t3">P3 · Watch</span></td>
+<td><span class="depth">L4 session</span></td>
+<td class="doc"><a href="https://www.sidefx.com/docs/houdini/unreal/session.html" target="_blank" rel="noopener noreferrer">Houdini Engine sessions</a><br><span class="url">https://www.sidefx.com/docs/houdini/unreal/session.html</span></td>
+<td>Open an Apprentice session and an asset; change a parameter, inspect session sync/undo/dirty state, latency and data transfer. Use only public session docs and our own asset.</td>
+<td>Keep the existing semantic revision contract; add a standalone/provider session adapter only after the platform shows shared allocation, lifetime and fence ordering. No Houdini Engine SDK or licence dependency in runtime.</td>
+<td class="owner"><code>foreplay-polyamour: live_link.rs; foreplay-platform; foreplay-player runtime</code></td>
+<td>Edit -&gt; publish -&gt; visible across processes; reconnect; stale/superseded edit rejected; bytes copied and fallback reported; no mixed revisions; session close cleans resources.</td>
+<td class="num">L</td>
+<td><span class="risk r-medium">medium</span></td>
+<td>Public docs + black-box session observation; no Houdini Engine SDK; Apprentice assets never enter the runtime; no HDA/OTL.</td>
+<td class="delta">Existing PLNK live link and Rainline publish cover the semantic core; session transport is unverified.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="small">Status: <strong>missing</strong> = no native path; <strong>partial</strong> = pieces exist in the named repo paths but the tool/workflow is not usable end to end. Owner paths are the current crates and files; text such as "proposed" names a suggested new module. Gates are proposed. REA depth legend: <strong>L1 metadata</strong> public docs + node/parameter metadata only; <strong>L2 cook</strong> one controlled self-authored cook; <strong>L3 time-series</strong> multi-frame black-box run with observable ledgers; <strong>L4 session</strong> stateful multi-operation/cross-process session.</p>
+</section>
+
+<section id="already">
+<h2>Already owned — do not re-bet these</h2>
+<p class="sub">These capabilities exist and are the baseline the register measures against. "Partial" rows above are where the gap is; they should extend these, not replace them.</p>
+<div class="table-scroll" style="max-height:none"><table class="have"><thead><tr><th>Capability</th><th>What exists</th><th>Owner path</th></tr></thead><tbody>
+<tr><td><strong>Geometry attributes</strong></td><td>Four typed domains (point, vertex, primitive, detail), interpolation rules, groups, packed payloads.</td><td><code>foreplay-polyamour/src/geo_detail.rs</code></td></tr>
+<tr><td><strong>SOP DAG and cook cache</strong></td><td>16 operators, demand cooking, warm/cold keys, wrangle fusion, display/bypass/lock flags, CookReport.</td><td><code>foreplay-polyamour/src/sop_dag.rs</code></td></tr>
+<tr><td><strong>WrangleVM</strong></td><td>VEX-inspired parser/VM, CPU + WGSL codegen, e-graph rewrite, gradient eval; xyzdist and nearpoints count only.</td><td><code>foreplay-polyamour/src/wrangle_vm.rs</code></td></tr>
+<tr><td><strong>Sparse SDF / VDB</strong></td><td>Brick tree with quantised narrow band, VDB from polygons, combine, advect, mesh conversion, HDDA raycast and WGSL.</td><td><code>foreplay-polyamour/src/sparse_sdf.rs</code></td></tr>
+<tr><td><strong>Boolean CSG</strong></td><td>Exact f64 BSP path via foreplay-core::csg, wired behind SopOp::BooleanCsg.</td><td><code>foreplay-polyamour/src/sop_dag.rs, crates/foreplay-core/src/csg.rs</code></td></tr>
+<tr><td><strong>Scatter, copy, instances</strong></td><td>SopOp::Scatter and SopOp::CopyToPoints with Realized and Packed modes.</td><td><code>foreplay-polyamour/src/sop_dag.rs</code></td></tr>
+<tr><td><strong>RockForge and Voronoi fracture</strong></td><td>Geology/strata attributes, RockRecipeSop, VoronoiFracture, chaos_fracture kernel.</td><td><code>foreplay-polyamour/src/{rock_authoring,sop_dag}.rs; foreplay-core/src/rock_forge.rs; foreplay-physics/src/chaos_fracture.rs</code></td></tr>
+<tr><td><strong>Modifier stack</strong></td><td>Nine modifiers: mirror, Catmull-Clark/simple subdivision, array, solidify, bevel, triangulate, weld, displace, smooth.</td><td><code>foreplay-polyamour/src/modifiers.rs</code></td></tr>
+<tr><td><strong>UV authoring</strong></td><td>foil-core seam unwrap/pack, exact texel density, diagnostics, lightmap gutter minimum and receipt. Has known limits.</td><td><code>foreplay-polyamour/src/uv_atlas.rs</code></td></tr>
+<tr><td><strong>Terrain graph</strong></td><td>15 operators incl. erosion, thermal, stochastic transport, living weathering, aeolian, glaciation, cliffs, road network.</td><td><code>foreplay-terrain/src/graph.rs</code></td></tr>
+<tr><td><strong>PolyCop</strong></td><td>13 node kinds incl. WGSL COP node, PBR assembly, AOVs, SlapComp; typed CopCable channels.</td><td><code>foreplay-terrain/src/poly_cop.rs</code></td></tr>
+<tr><td><strong>TOPs / PDG-style scheduler</strong></td><td>Wedge, AttributeCreate, SopCook, CopBake, partitions, cache, checkpoint export/import.</td><td><code>foreplay-core/src/tops.rs</code></td></tr>
+<tr><td><strong>.fhda recipes</strong></td><td>Parameter binding and required-port validation at load/cook; 108 Polyamour library cases cited in the backlog.</td><td><code>foreplay-polyamour/src/sop_dag.rs; docs/design/polymour-overhaul/houdini-workflow-backlog.md</code></td></tr>
+<tr><td><strong>KineFX foundations</strong></td><td>Skeleton conversion, capture weights, packed character folder; skeleton modifiers and animation graph nodes.</td><td><code>foreplay-polyamour/src/kinefx.rs; foreplay-core/src/skeleton_modifiers.rs</code></td></tr>
+<tr><td><strong>Persona rig, blendshape, groom</strong></td><td>Sparse rig evaluation, blendshape arrays, hair_groom guides and followers.</td><td><code>foreplay-persona/src/{rig_eval,hair_groom}.rs; foreplay-render groom follower shader</code></td></tr>
+<tr><td><strong>Vellum/Continuum cloth</strong></td><td>vellum_gpu cloth, continuum tiers, snapshot consumption, cloth modulation.</td><td><code>foreplay-render/src/{vellum_gpu,continuum}.rs</code></td></tr>
+<tr><td><strong>Crowd and ragdoll</strong></td><td>Crowd avoidance, GPU crowd animation, active ragdoll locomotion; planted-foot gate still open (bet #11).</td><td><code>foreplay-render/src/persona_crowd_anim_gpu.rs; foreplay-physics/src/active_ragdoll_locomotion.rs</code></td></tr>
+<tr><td><strong>Water and shores</strong></td><td>Neptune reach, runoff, flow and obstacle stamping; ocean/whitewater references already researched.</td><td><code>crates/foreplay-player/src/bin/rainline/water.rs; docs/design/polymour-overhaul/world-research.md</code></td></tr>
+<tr><td><strong>Baking and probes</strong></td><td>UV2 SH1/SH9 lightmapper, FPSH9 probes, UV Print, baked-probe player consumer.</td><td><code>foreplay-render/src/lightmapper_bake; foreplay-render/src/rays_house/causal_matsynth; foreplay-player/src/baked_probe_view.rs</code></td></tr>
+<tr><td><strong>Geometry spreadsheet</strong></td><td>GeoDetail::inspect_spreadsheet, harness foreplay/spreadsheet_slice, editor spreadsheet tab.</td><td><code>foreplay-polyamour/src/geo_detail.rs; foreplay-harness/src/poly_mcp.rs; foreplay-editor/src/tabs/spreadsheet.rs</code></td></tr>
+<tr><td><strong>Live publication</strong></td><td>PLNK v1 loopback transport, Rainline live boulder/ditch/cave edits, save/reopen and checkpoint receipts.</td><td><code>foreplay-polyamour/src/live_link.rs; docs/design/polymour-overhaul/verification-status.md</code></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="rea-protocol">
+<h2>Clean-room REA protocol (what is allowed)</h2>
+<div class="grid2">
+<div class="panel"><h3 style="margin-top:0">per tool probe recipe</h3>
+<ol class="clean">
+<li><strong>Fresh Apprentice scene</strong> at 22.0.540, record build, OS, GPU and date. Build only from built-in primitives or our own self-authored inputs.</li>
+<li><strong>Set public parameters</strong> and record the exact values (node help / parameter UI is public documentation).</li>
+<li><strong>Capture observable outputs</strong>: counts, positions, attribute tables, group membership, images, timings, logs. For time-dependent tools, capture several frames and per-step ledgers.</li>
+<li><strong>Store numbers/hashes and findings in the repo</strong>; keep any Apprentice screenshots and <span class="mono">.hipnc</span> outside it and do not use them commercially.</li>
+<li><strong>Never</strong> read or copy node/solver implementation, decompile, extract proprietary HDA/OTL networks, or read shipped HDA internals via hython.</li>
+<li><strong>Record the claim as a failure or success against the proposed gate;</strong> if behaviour is undocumented, say "observed once, not guaranteed".</li>
+</ol>
+</div>
+<div class="panel"><h3 style="margin-top:0">REA depth filter</h3>
+<ul class="clean">
+<li><span class="mono">L1 metadata</span> — docs plus node/parameter metadata only. Enough to learn the interface, not behaviour.</li>
+<li><span class="mono">L2 cook</span> — one controlled input → geometry/attribute/image output, with counts and timing.</li>
+<li><span class="mono">L3 time-series</span> — multiple frames / steps: simulation, animation, cache restart, break events.</li>
+<li><span class="mono">L4 session</span> — cross-operation, cross-process state: Session Sync, undo, reconnect, cache lifetime.</li>
+</ul>
+<p class="small">The hython node catalog is metadata, not a licence to introspect any shipped digital asset. The 2026-12-22 attempt failed for lack of a live licence; retry before any UI/UX claims.</p>
+</div>
+</div>
+</section>
+
+<section id="licence">
+<h2>Licence and provenance boundary</h2>
+<div class="grid2">
+<div class="panel"><h3 style="margin-top:0">Houdini Apprentice and SideFX content</h3>
+<ul class="clean">
+<li><strong>Apprentice is non-commercial.</strong> It cannot be used in the same pipeline as commercial Houdini; Apprentice-created digital assets cannot be used with Houdini Engine or Engine Indie; the scene format is its own (.hipnc); 1080p render cap; watermark except .picnc; no third-party renderers. <a href="https://www.sidefx.com/faq/apprentice/" target="_blank" rel="noopener">SideFX Apprentice FAQ</a></li>
+<li><strong>Houdini Engine</strong> (Unreal/Unity/etc.) needs the corresponding licence. We do not depend on it at runtime and do not ship Engine plugins.</li>
+<li><strong>Never</strong> commit .hip/.hipnc/.hda/.otl or extracted proprietary networks. Docs and tutorials are reference behaviour; write original fixtures and record numbers only.</li>
+<li><strong>No Houdini code</strong> enters MPL runtime crates. Runtime (foreplay-ir, core, polyamour, render, physics, terrain, flora, persona, anatomy) stays MPL-2.0; editor/export/verifier/atlas/harness GPL split is unchanged. GPL helpers (offline fitting, migration, bake tools that need them) stay on the authoring side.</li>
+</ul>
+</div>
+<div class="panel"><h3 style="margin-top:0">Ecosystem and open formats</h3>
+<ul class="clean">
+<li><strong>SideFX Labs</strong> is official, free and open-source by SideFX (hundreds of tools), but its <a href="https://github.com/sideeffects/SideFXLabs/blob/Development/LICENSE.md" target="_blank" rel="noopener">LICENSE</a> is BSD-style with a no-endorsement clause: retain notice, do not imply endorsement; check per-asset notices before adopting any HDA. Labs behaviour is a valid reference for our own kernels.</li>
+<li><strong>MOPs</strong> is third-party (Henry Foster), LGPL-3.0 for the core and a paid MOPs Plus add-on — not SideFX. Do not copy its HDA code; LGPL obligations are a separate decision. <a href="https://www.motionoperators.com/info/mops/" target="_blank" rel="noopener">MOPs</a></li>
+<li><strong>OpenUSD</strong>: Apache-2.0-based licence with a trademark variation; inspect LICENSE/NOTICE. <strong>OpenVDB</strong>: Apache-2.0. <strong>Alembic</strong>: BSD-3-Clause. All are optional interchange/adapter choices, never a runtime requirement.</li>
+<li><strong>MatSynth/foil-core/MikkTSpace/xatlas</strong> have their own notices; existing pins must be preserved. New third-party code needs a pinned commit, exact files and transitive notices.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="taxonomy">
+<h2>Family taxonomy — the Houdini procedural landscape</h2>
+<p class="sub">What SideFX has and what it is good for. All SideFX links checked for HTTP 200 on 2026-12-22. The register is a prioritised 32-tool cut of this landscape, not the whole manual.</p>
+<div class="table-scroll" style="max-height:none"><table class="tax"><thead><tr><th style="width:15%">Family</th><th style="width:44%">What it is good for</th><th>Official entry points</th></tr></thead><tbody>
+<tr><td><strong>SOP modeling and attributes</strong></td><td>Point/vertex/primitive/detail attributes, selection groups, procedural edit operators and a cached DAG. The core authoring grammar.</td><td><a href="https://www.sidefx.com/docs/houdini/model/attributes.html" target="_blank" rel="noopener noreferrer">Geometry attributes</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/polyextrude.html" target="_blank" rel="noopener noreferrer">PolyExtrude</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/polybevel.html" target="_blank" rel="noopener noreferrer">PolyBevel</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/subdivide.html" target="_blank" rel="noopener noreferrer">Subdivide</a></td></tr>
+<tr><td><strong>VEX, VOP, compiled blocks</strong></td><td>Expression language run over geometry, visual VOP networks, and compile regions that keep pure work parallel or GPU-resident.</td><td><a href="https://www.sidefx.com/docs/houdini/vex/" target="_blank" rel="noopener noreferrer">VEX</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/attribwrangle.html" target="_blank" rel="noopener noreferrer">Attribute Wrangle</a> · <a href="https://www.sidefx.com/docs/houdini/model/compile.html" target="_blank" rel="noopener noreferrer">Compiled blocks</a></td></tr>
+<tr><td><strong>Curves, sweep, loft, UV</strong></td><td>Profiles along curves, morphs between same-topology forms, seam flattening, packing and UDIM charts.</td><td><a href="https://www.sidefx.com/docs/houdini/nodes/sop/sweep.html" target="_blank" rel="noopener noreferrer">Sweep</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/uvflatten.html" target="_blank" rel="noopener noreferrer">UV Flatten</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/uvlayout.html" target="_blank" rel="noopener noreferrer">UV Layout</a></td></tr>
+<tr><td><strong>Volumes and VDB</strong></td><td>Sparse level sets and fields for hard unions, offsets, smoothing, advection, remeshing and simulation state.</td><td><a href="https://www.sidefx.com/docs/houdini/model/volumes.html" target="_blank" rel="noopener noreferrer">Volumes</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/vdbfrompolygons.html" target="_blank" rel="noopener noreferrer">VDB from Polygons</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/vdbreshapesdf.html" target="_blank" rel="noopener noreferrer">VDB Reshape SDF</a></td></tr>
+<tr><td><strong>HeightFields and biomes</strong></td><td>2.5D terrain fields with erosion, masks, scattering and biome assignment; shared by terrain, scatter and tools.</td><td><a href="https://www.sidefx.com/docs/houdini/heightfields/" target="_blank" rel="noopener noreferrer">HeightFields</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/heightfield_erode.html" target="_blank" rel="noopener noreferrer">HeightField Erode</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/heightfield_maskbyfeature.html" target="_blank" rel="noopener noreferrer">Mask by Feature</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/labs--biome_region_assign-1.2.html" target="_blank" rel="noopener noreferrer">Labs Biome Region Assign</a></td></tr>
+<tr><td><strong>USD / Solaris / Karma</strong></td><td>Layered scene composition, variants, payloads, instancing and render outputs; also Houdini&#x27;s interchange spine.</td><td><a href="https://www.sidefx.com/docs/houdini/solaris/usd.html" target="_blank" rel="noopener noreferrer">USD basics</a> · <a href="https://www.sidefx.com/docs/houdini/solaris/component_builder.html" target="_blank" rel="noopener noreferrer">Component Builder</a> · <a href="https://www.sidefx.com/docs/houdini/solaris/support/point_instancing.html" target="_blank" rel="noopener noreferrer">Point instancing</a> · <a href="https://www.sidefx.com/docs/houdini/solaris/support/aovs.html" target="_blank" rel="noopener noreferrer">AOVs</a></td></tr>
+<tr><td><strong>HDA and Houdini Engine</strong></td><td>Digital assets with typed parameters and ports; sessions, Session Sync and packaging into host editors.</td><td><a href="https://www.sidefx.com/docs/houdini/assets/intro.html" target="_blank" rel="noopener noreferrer">Digital assets</a> · <a href="https://www.sidefx.com/docs/houdini/unreal/session.html" target="_blank" rel="noopener noreferrer">Sessions</a> · <a href="https://www.sidefx.com/docs/houdini/unreal/packaging.html" target="_blank" rel="noopener noreferrer">Packaging</a></td></tr>
+<tr><td><strong>PDG / TOPs</strong></td><td>Dependency graphs of work items for wedges, caches, partitions, farm jobs and restartable asset sweeps.</td><td><a href="https://www.sidefx.com/docs/houdini/tops/intro.html" target="_blank" rel="noopener noreferrer">TOPs intro</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/top/wedge.html" target="_blank" rel="noopener noreferrer">Wedge</a></td></tr>
+<tr><td><strong>RBD, fracture and constraints</strong></td><td>Rigid-body dynamics with material-aware fracture, glue/hinge/break constraint networks and destruction assets.</td><td><a href="https://www.sidefx.com/docs/houdini/nodes/sop/rbdmaterialfracture.html" target="_blank" rel="noopener noreferrer">RBD Material Fracture</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/dop/rbdsolver.html" target="_blank" rel="noopener noreferrer">RBD Solver</a></td></tr>
+<tr><td><strong>Vellum</strong></td><td>Unified constraint authoring for cloth, hair, grains and wires with pins, attachments and solver settings separated.</td><td><a href="https://www.sidefx.com/docs/houdini/vellum/index.html" target="_blank" rel="noopener noreferrer">Vellum</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html" target="_blank" rel="noopener noreferrer">Vellum Constraints</a></td></tr>
+<tr><td><strong>FLIP, oceans and whitewater</strong></td><td>Liquid simulation, spectra-driven ocean and separate foam/spray/bubble views.</td><td><a href="https://www.sidefx.com/docs/houdini/fluid/oceans.html" target="_blank" rel="noopener noreferrer">Oceans</a> · <a href="https://www.sidefx.com/docs/houdini/fluid/whitewater.html" target="_blank" rel="noopener noreferrer">Whitewater</a> · <a href="https://www.sidefx.com/docs/houdini/fluid/sopnarrowband.html" target="_blank" rel="noopener noreferrer">Narrow-band FLIP</a></td></tr>
+<tr><td><strong>POPs and sparse Pyro</strong></td><td>Particle emission/lifecycle/advection and sparse gas/flame state with active regions.</td><td><a href="https://www.sidefx.com/docs/houdini/nodes/dop/popsolver.html" target="_blank" rel="noopener noreferrer">POP Solver</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/dop/popadvectbyvolumes.html" target="_blank" rel="noopener noreferrer">POP Advect by Volumes</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/dop/pyrosolver_sparse.html" target="_blank" rel="noopener noreferrer">Pyro Solver (Sparse)</a></td></tr>
+<tr><td><strong>MPM and granular</strong></td><td>Continuum material state for snow, soil, sand with yield and cohesion profiles.</td><td><a href="https://www.sidefx.com/docs/houdini/nodes/sop/mpmsolver.html" target="_blank" rel="noopener noreferrer">MPM Solver</a> · <a href="https://www.sidefx.com/docs/houdini/mpm/mpmvsothers.html" target="_blank" rel="noopener noreferrer">MPM vs other solvers</a></td></tr>
+<tr><td><strong>Crowds and ragdoll</strong></td><td>Agents on terrain with foot planting, state adaptation and animation/ragdoll transitions.</td><td><a href="https://www.sidefx.com/docs/houdini/crowds/footplanting.html" target="_blank" rel="noopener noreferrer">Crowd foot planting</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/agentterrainadaptation.html" target="_blank" rel="noopener noreferrer">Agent Terrain Adaptation</a></td></tr>
+<tr><td><strong>KineFX, APEX, CHOPs, grooming</strong></td><td>Rigs as geometry, components, retargeting, correctives, multi-rate channels and guide-based hair/fur.</td><td><a href="https://www.sidefx.com/docs/houdini/character/kinefx/overview.html" target="_blank" rel="noopener noreferrer">KineFX</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/kinefx--biped_retarget.html" target="_blank" rel="noopener noreferrer">Biped Retarget</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/chop/index.html" target="_blank" rel="noopener noreferrer">CHOPs</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/sop/guidedeform.html" target="_blank" rel="noopener noreferrer">Guide Deform</a></td></tr>
+<tr><td><strong>Copernicus, baking, ML</strong></td><td>Layered image graphs, texture baking, and trainable deformer/solver surrogates.</td><td><a href="https://www.sidefx.com/docs/houdini/copernicus/intro.html" target="_blank" rel="noopener noreferrer">Copernicus</a> · <a href="https://www.sidefx.com/docs/houdini/nodes/cop/bakegeometrytextures.html" target="_blank" rel="noopener noreferrer">Bake Geometry Textures</a> · <a href="https://www.sidefx.com/docs/houdini/solaris/support/karma_texture_baker.html" target="_blank" rel="noopener noreferrer">Karma texture baker</a> · <a href="https://www.sidefx.com/docs/houdini/ml/train_solutions/mldeformer.html" target="_blank" rel="noopener noreferrer">ML Deformer</a></td></tr>
+<tr><td><strong>Labs and ecosystem</strong></td><td>SideFX Labs is official, open-source (BSD-style, no endorsement) and includes Maps Baker, Fast Remesh, Biome, Road Generator. MOPs (Henry Foster) is a third-party LGPL tool; MOPs Plus is commercial. Treat community tools as workflow references only unless separately cleared.</td><td><a href="https://www.sidefx.com/docs/houdini/labs/" target="_blank" rel="noopener noreferrer">SideFX Labs</a> · <a href="https://github.com/sideeffects/SideFXLabs/blob/Development/LICENSE.md" target="_blank" rel="noopener noreferrer">Labs LICENSE</a> · <a href="https://www.motionoperators.com/info/mops/" target="_blank" rel="noopener noreferrer">MOPs</a></td></tr>
+<tr><td><strong>Authoring UX</strong></td><td>Geometry spreadsheet, node info, performance monitor, visualizers: the loop that makes procedural data debuggable.</td><td><a href="https://www.sidefx.com/docs/houdini/ref/panes/geosheet.html" target="_blank" rel="noopener noreferrer">Geometry spreadsheet</a> · <a href="https://www.sidefx.com/docs/houdini/network/info.html" target="_blank" rel="noopener noreferrer">Node Info</a> · <a href="https://www.sidefx.com/docs/houdini/ref/panes/perfmon.html" target="_blank" rel="noopener noreferrer">Performance Monitor</a> · <a href="https://www.sidefx.com/docs/houdini/basics/visualizers.html" target="_blank" rel="noopener noreferrer">Visualizers</a></td></tr>
+<tr><td><strong>Houdini 22 additions</strong></td><td>Gaussian splat creation/animation/relighting, Quad Remesh improvements, Walk on Surface, Curve Animate, GPU Pyro in Copernicus; terrain and oceans moved into Copernicus.</td><td><a href="https://www.sidefx.com/products/whats-new-in-h22/" target="_blank" rel="noopener noreferrer">What&#x27;s new H22</a> · <a href="https://www.sidefx.com/products/whats-new-in-h22/gaussian-splats/" target="_blank" rel="noopener noreferrer">Gaussian Splats</a> · <a href="https://www.sidefx.com/products/whats-new-in-h22/world-building/" target="_blank" rel="noopener noreferrer">World Building</a> · <a href="https://www.sidefx.com/products/whats-new-in-h22/vfx/" target="_blank" rel="noopener noreferrer">VFX</a></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="thesis">
+<h2>What would make us better than UE + Blender + Houdini combined</h2>
+<p class="sub">The honest claim is not "we have more features". It is that the procedural recipe, the authored asset and the running game state are one revisioned system, with the same kernels on CPU/GPU and stable identity through every edit.</p>
+<div class="grid2">
+<div class="panel"><h3 style="margin-top:0">The thesis: one recipe, many products, one clock</h3>
+<ul class="clean">
+<li><strong>One typed revisioned recipe graph</strong> feeds authoring (Polymour / editor / MCP) and runtime. Inputs, operator versions, seeds and local overrides are diffable IR.</li>
+<li><strong>Stable identity</strong> of elements, charts, pieces, constraints and particles across recooks; every operator returns a TopoDelta and an explicit loss report.</li>
+<li><strong>Incremental, scoped cook</strong>: declare read/write sets, per-element partitions, halos and cache keys; otherwise locality is a promise without a mechanism.</li>
+<li><strong>Products derived from one revision</strong>: render mesh, collider, rail, navigation, smoke field, audio event. No export step, no second source of truth.</li>
+<li><strong>Live play while editing</strong>: stage products, validate, publish atomically on a tick/frame boundary; carry simulation state with explicit handoff.</li>
+<li><strong>CPU authority · GPU kernels</strong>: one numeric contract with stated tolerances, CPU reference and GPU path, not two producers.</li>
+</ul>
+</div>
+<div class="panel"><h3 style="margin-top:0">Where incumbents are stronger (be honest)</h3>
+<ul class="clean">
+<li>Houdini: breadth, mature solvers, reliability at production scale, depth of artist UX and ecosystems. We are far behind in operator count and solver hardening.</li>
+<li>Blender: free, huge modelling/UV/rig user base, mature basic operators and add-ons.</li>
+<li>Unreal: runtime rendering and streaming tech, console support, publisher pipeline and massive content ecosystem.</li>
+<li>What we can measure: edit→visible latency, pages/nodes not cooked, bytes shipped, state preservation, render/collision/water agreement, deterministic replay. A 1,000× claim is only valid for a narrow local edit on a named fixture; never for whole frames.</li>
+</ul>
+</div>
+</div>
+<div class="callout small"><strong>First measurable advantages to chase:</strong> (1) a P0 operator set that raises "agent-authored edit" success on hard-surface/UV fixtures; (2) constraint/fracture recipes that survive from editor to live player with stable IDs and break events; (3) an asset interface requiring zero bespoke UI per tool; (4) an edit→publish loop preserving unaffected pieces at declared cost. These are the tests, not promotional claims.</div>
+</section>
+
+<section id="unknowns">
+<h2>Unknowns and next probes</h2>
+<div class="panel"><ul class="clean">
+<li>No new benchmark was run. Gates/scores are proposals; prior receipts remain the evidence for current capability.</li>
+<li>hython node-catalog access failed on 2026-12-22 for lack of an Apprentice licence. Retry when live; record node type, parameter schema, descriptions only.</li>
+<li>Houdini behaviour statements are from public manuals, what's-new pages and the 22.0.540 session documented by Genny. They were not re-run for every node.</li>
+<li>Effort/risk values are relative estimates (S/M/L/XL, low/medium/high), not engineering quotes.</li>
+<li>This inventory is a source read, not a new build/test run; see <a href="verification-status.md">verification status</a> and <a href="houdini-workflow-backlog.md">workflow backlog</a> for the receipt baseline.</li>
+<li>Licences can change; Labs, OpenUSD, OpenVDB and community-tool notices need a per-file check before adoption.</li>
+</ul>
+<h3>Quick probes (small, self-authored inputs)</h3>
+<ol class="clean">
+<li>Cube → PolyBevel → PolyExtrude → Subdivide: capture node-info counts, spreadsheet rows and digests.</li>
+<li>Three-body RBD glue/hinge break: repeat 3×, record break tick and impulse ledger.</li>
+<li>Retarget one owned walk clip to a differently proportioned rig: foot contact error.</li>
+<li>Cage-bake a two-chart slab: hit/miss, normal orientation, material-ID parity.</li>
+<li>Cloth strip (pin, stretch, bend) and grain pile: seam opening, drape timing, mass ledger.</li>
+</ol>
+</div>
+<p class="small">Sources and deeper delta notes: <a href="sidefx-procedural-tools-portfolio.md">supporting Markdown</a>, <a href="sidefx-procedural-tools-portfolio.json">JSON</a>. Related earlier docs: <a href="README.md">overhaul overview</a>, <a href="houdini-workflow-backlog.md">workflow backlog</a>, <a href="../../../docs/sidefx-foreplay-moonshots.md">original 12 bets</a>, <a href="../../../docs/sidefx-foreplay-gemini-review.md">Gemini review</a>, <a href="../../../docs/genny/README.md">Genny</a>.</p>
+</section>
+
+</main>
+<footer><div class="wrap">SideFX procedural tools portfolio · 2026-12-22 · ENGINE R&amp;D research report. Sortable register built with inline JS only; no external requests. Houdini is a trademark of Side Effects Software; this report is independent research, not endorsed by SideFX.</div></footer>
+<script>
+(function () {
+  var table = document.getElementById('tools');
+  if (!table) return;
+  var tbody = table.tBodies[0];
+  var rows = Array.prototype.slice.call(tbody.rows);
+  var headers = Array.prototype.slice.call(table.querySelectorAll('thead th[data-key]'));
+  var state = { key: 'need', dir: -1 };
+  var effort = { S: 1, M: 2, L: 3, XL: 4 };
+  var risk = { low: 1, medium: 2, high: 3 };
+  var depth = { L1: 1, L2: 2, L3: 3, L4: 4 };
+  function val(tr, key) {
+    var d = tr.dataset;
+    switch (key) {
+      case 'rank': return +d.rank;
+      case 'need': return +d.need;
+      case 'effort': return effort[d.effort] || 9;
+      case 'risk': return risk[d.risk] || 9;
+      case 'rea_depth': return depth[d.readepth.slice(0, 2)] || 9;
+      case 'tool': return d.tool;
+      case 'family': return d.family;
+      case 'status': return d.status;
+      default: return (d[key] || '').toLowerCase();
+    }
+  }
+  function sortBy(key, dir) {
+    state.key = key; state.dir = dir;
+    rows.sort(function (a, b) {
+      var av = val(a, key), bv = val(b, key), c = 0;
+      if (typeof av === 'number' && typeof bv === 'number') c = av - bv;
+      else c = String(av).localeCompare(String(bv));
+      if (c === 0) c = (+a.dataset.rank) - (+b.dataset.rank);
+      return c * dir;
+    });
+    rows.forEach(function (r) { tbody.appendChild(r); });
+    headers.forEach(function (th) {
+      th.setAttribute('aria-sort', th.dataset.key === key ? (dir < 0 ? 'descending' : 'ascending') : 'none');
+    });
+  }
+  headers.forEach(function (th) {
+    var btn = th.querySelector('button');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var key = th.dataset.key;
+      var dir = state.key === key ? -state.dir : (key === 'need' || key === 'rank' || key === 'effort' || key === 'risk' || key === 'rea_depth' ? -1 : 1);
+      sortBy(key, dir);
+    });
+  });
+  function $(id) { return document.getElementById(id); }
+  var f = { family: 'f-family', status: 'f-status', tier: 'f-tier', effort: 'f-effort', risk: 'f-risk', depth: 'f-depth' };
+  function apply() {
+    var q = ($('q').value || '').trim().toLowerCase();
+    var shown = 0;
+    rows.forEach(function (tr) {
+      var d = tr.dataset;
+      var ok = (!q || tr.textContent.toLowerCase().indexOf(q) !== -1) &&
+        (!$(f.family).value || d.family === $(f.family).value) &&
+        (!$(f.status).value || d.status === $(f.status).value) &&
+        (!$(f.tier).value || d.tier === $(f.tier).value) &&
+        (!$(f.effort).value || d.effort === $(f.effort).value) &&
+        (!$(f.risk).value || d.risk === $(f.risk).value) &&
+        (!$(f.depth).value || d.readepth === $(f.depth).value);
+      tr.hidden = !ok;
+      if (ok) shown++;
+    });
+    $('count').textContent = 'Showing ' + shown + ' of ' + rows.length + ' tools · sort: ' + state.key + (state.dir < 0 ? ' ↓' : ' ↑');
+  }
+  ['q','f-family','f-status','f-tier','f-effort','f-risk','f-depth'].forEach(function (id) {
+    var el = $(id); if (el) el.addEventListener('input', apply);
+  });
+  var reset = $('reset');
+  if (reset) reset.addEventListener('click', function () {
+    ['q','f-family','f-status','f-tier','f-effort','f-risk','f-depth'].forEach(function (id) { var el = $(id); if (el) el.value = ''; });
+    sortBy('need', -1); apply();
+  });
+  sortBy('need', -1);
+  apply();
+})();
+</script>
+</body></html>

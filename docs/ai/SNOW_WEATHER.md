@@ -93,6 +93,11 @@ reaches a draw or a physics receipt.
   `sync_to_world_field`/`update_world_field_region`, and use the field's
   `ResponseCard` for grip. Remember `sync_to_world_field` overwrites target
   cells in its region; scope it to owned snow cells.
+- **Snow handled by hand (dig, pack, throw, build):**
+  [`foreplay-snow`](../../crates/foreplay-snow/README.md). `Snow` owns depth,
+  packing, loose pieces, balls and walls under one ledger. Its own window,
+  `snowfield`, is the only scene that uses it so far. Do not run it beside a
+  second pack over the same ground.
 - **Weather visuals/atmosphere:** `foreplay-render::weather_surface` and the
   atmosphere/weather modules. They consume a weather state; they must not be
   the gameplay snowfall or wetness authority.
@@ -118,6 +123,7 @@ reaches a draw or a physics receipt.
 ```sh
 cargo test --locked -p foreplay-physics --lib xtricky_snow
 cargo run --locked -p foreplay-player --bin rainline -- --verify-snow-drive
+cargo test --locked --release -p foreplay-snow --features app
 ```
 
 Add a deterministic weather sequence with one warm and one cold step, check
