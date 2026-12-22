@@ -334,13 +334,13 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
     // Uneven flesh under the skin, a few millimetres across: breaks up the
     // smooth sheen that makes skin read as plastic.
     if face > 0.01 {
-        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids);
+        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids) * (1.0 - 0.7 * r.nose);
         h += fbm(p * 4.2, 3, look.seed ^ 0x6b1d) * 0.045 * soft * (1.0 + 0.6 * age);
     }
 
     // Stratum corneum microrelief: a polygonal network of fine furrows
     // (cell edges of a Worley pattern, ~0.35 mm cells), shallower on the lips.
-    let micro = face * (1.0 - 0.7 * r.lips);
+    let micro = face * (1.0 - 0.7 * r.lips) * (1.0 - 0.8 * r.nose);
     if micro > 0.01 {
         let (f1, f2) = worley2(p / 0.035, look.seed ^ 0x3c3c);
         let edge = smoothstep(0.12, 0.0, f2 - f1);
@@ -581,6 +581,12 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         let size = 0.18 + 0.22 * (id * 17.0).fract();
         let spot = smoothstep(size, size * 0.3, d) * keep;
         mel += spot * (0.12 + 0.28 * (id * 7.0).fract());
+        // Larger, fainter ones among them, with ragged edges.
+        let rag = Vec3::splat(0.05 * fbm(p * 9.0, 2, look.seed ^ 0xf3ef));
+        let (d, id) = worley((p + rag) / 0.36, look.seed ^ 0xf3ee);
+        let keep = smoothstep(1.0 - look.freckles * (0.25 * r.face + 0.55 * zone), 1.0, id);
+        let size = 0.14 + 0.24 * (id * 13.0).fract();
+        mel += smoothstep(size, size * 0.55, d) * keep * (0.1 + 0.2 * (id * 5.0).fract());
     }
     // A few moles.
     {

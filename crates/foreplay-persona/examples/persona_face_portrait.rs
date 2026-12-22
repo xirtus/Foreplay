@@ -506,6 +506,10 @@ fn knit(p: Vec3) -> f32 {
 
 /// A scanned face: a seed, or a file with its numbers.
 fn scan_numbers(s: &str, sex: f32) -> Vec<f32> {
+    // `cast:NAME`, someone from the house cast.
+    if let Some(c) = s.strip_prefix("cast:").and_then(cast_member) {
+        return c.face().scan.expect("a scanned cast member").to_vec();
+    }
     if let Ok(seed) = s.parse() {
         return foreplay_people::ScanFaces::builtin().random(seed, sex, 0.85);
     }
@@ -607,8 +611,13 @@ fn main() {
         i += 2;
     }
     let mut params = face_preset(face);
+    let mut cast_scan = false;
     if let Some(c) = cast {
         params = c.params();
+        if scan.is_none() && c.face().scan.is_some() {
+            scan = Some(format!("cast:{}", c.name));
+            cast_scan = true;
+        }
     }
     // A generated game person (seed) instead of a hand-made face preset.
     let mut person: Option<Person> = recipe.map(|mut r| {
@@ -733,7 +742,7 @@ fn main() {
         // The scanned face stands alone: no other head shape on top.
         cc0 = 1.0;
         params.head = Default::default();
-        if !over.iter().any(|(k, _)| k == "sculpt") {
+        if !cast_scan && !over.iter().any(|(k, _)| k == "sculpt") {
             params.sculpt = Default::default();
         }
     }

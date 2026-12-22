@@ -714,6 +714,7 @@ impl FaceRange {
             head: std::array::from_fn(|i| at(&HEAD[i])),
             sculpted_head: at(&SCULPTED).max(0.0),
             sculpt: FaceSculpt::default(),
+            scan: None,
         };
         for (name, r) in &SLIDERS {
             face.add(name, at(r));

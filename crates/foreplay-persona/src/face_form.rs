@@ -11,6 +11,7 @@ use crate::face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
 use crate::face_space::HEAD_COMPONENTS;
 use foreplay_people::Person;
 use foreplay_people::basis::Basis;
+use foreplay_people::scan_face::IDENTITY;
 
 /// One form.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -635,6 +636,9 @@ pub struct FormMix {
     pub sculpted_head: f32,
     /// The sliders.
     pub sculpt: FaceSculpt,
+    /// A scanned head ([`foreplay_people::ScanFaces`] numbers) in place of the
+    /// learned head and the CC0 sculpt.
+    pub scan: Option<&'static [f32; IDENTITY]>,
 }
 
 impl FormMix {
@@ -651,12 +655,43 @@ impl FormMix {
         Self::between(&REAL_FORMS, man, t)
     }
 
+    /// One form as it is.
+    #[must_use]
+    pub fn of(form: &FaceForm) -> Self {
+        let mut mix = Self {
+            head: form.head,
+            sculpted_head: form.sculpted_head,
+            sculpt: FaceSculpt::default(),
+            scan: None,
+        };
+        for &(name, v) in form.sliders {
+            mix.add(name, v);
+        }
+        mix
+    }
+
+    /// A form over a scanned head.
+    #[must_use]
+    pub fn scanned(form: &'static crate::face_lifelike::ScanForm) -> Self {
+        let mut mix = Self {
+            head: [0.0; HEAD_COMPONENTS],
+            sculpted_head: 0.0,
+            sculpt: FaceSculpt::default(),
+            scan: Some(&form.scan),
+        };
+        for &(name, v) in form.sliders {
+            mix.add(name, v);
+        }
+        mix
+    }
+
     fn between(forms: &[FaceForm; 4], man: bool, t: f32) -> Self {
         let i = if man { 2 } else { 0 };
         let mut mix = Self {
             head: [0.0; HEAD_COMPONENTS],
             sculpted_head: 0.0,
             sculpt: FaceSculpt::default(),
+            scan: None,
         };
         for (form, w) in [(&forms[i], 1.0 - t), (&forms[i + 1], t)] {
             for (h, f) in mix.head.iter_mut().zip(form.head) {
@@ -689,8 +724,13 @@ impl FormMix {
 
     /// Gives a person this face in place of the average one of their sex (their
     /// own `face_variety` stays on top). Build the person with
-    /// `sculpted_head: self.sculpted_head` in the recipe.
+    /// `sculpted_head: self.sculpted_head` in the recipe, or a scanned one with
+    /// [`Person::with_scan_face`] and `scan_face: 1.0`.
     pub fn apply(&self, person: &mut Person) {
+        if self.scan.is_some() {
+            crate::people_bridge::sculpt_face(person, &self.sculpt);
+            return;
+        }
         let b = Basis::builtin();
         let mut d = vec![[0.0_f32; 3]; b.base.len()];
         let k = person.rest_height() / (crate::face_sculpt::MEAN_HEIGHT_CM * 0.01);

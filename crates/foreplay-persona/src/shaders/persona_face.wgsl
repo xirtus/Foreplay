@@ -338,11 +338,11 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     }
 
     if (face > 0.01) {
-        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids);
+        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids) * (1.0 - 0.7 * r.nose);
         h += fbm(p * 4.2, 3u, look.seed ^ 0x6b1du) * 0.045 * soft * (1.0 + 0.6 * age);
     }
 
-    let micro = face * (1.0 - 0.7 * r.lips);
+    let micro = face * (1.0 - 0.7 * r.lips) * (1.0 - 0.8 * r.nose);
     if (micro > 0.01) {
         let a = worley2(p / 0.035, look.seed ^ 0x3c3cu);
         let edge = smoothstep_r(0.12, 0.0, a.y - a.x);
@@ -532,6 +532,11 @@ fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
         let size = 0.18 + 0.22 * fract(w.y * 17.0);
         let spot = smoothstep_r(size, size * 0.3, w.x) * keep;
         mel += spot * (0.12 + 0.28 * fract(w.y * 7.0));
+        let rag = vec3<f32>(0.05 * fbm(p * 9.0, 2u, look.seed ^ 0xf3efu));
+        let b = worley((p + rag) / 0.36, look.seed ^ 0xf3eeu);
+        let keep_b = smoothstep_r(1.0 - look.freckles * (0.25 * r.face + 0.55 * zone), 1.0, b.y);
+        let size_b = 0.14 + 0.24 * fract(b.y * 13.0);
+        mel += smoothstep_r(size_b, size_b * 0.55, b.x) * keep_b * (0.1 + 0.2 * fract(b.y * 5.0));
     }
     {
         let w = worley(p / 1.7, look.seed ^ 0x301eu);

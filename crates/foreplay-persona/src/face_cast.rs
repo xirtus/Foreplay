@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The house cast: ready people with fixed faces, hair and colours, in named
-//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted) and "first real"
-//! (the first true-to-life generation).
+//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted), "first real"
+//! and "real" (the first true-to-life generations), "eighth wave", and
+//! "lifelike" (scanned heads, the closest to real people).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
 //! head, so a game can ask for "Rosa" by name and always get the same face:
@@ -15,7 +16,8 @@
 //! assert!(rosa.height_m > 1.5);
 //! ```
 
-use crate::face_form::{FormMix, average_head};
+use crate::face_form::{FaceForm, FormMix, average_head};
+use crate::face_lifelike::{EIGHTH_WAVE, LIFELIKE, ScanForm};
 use crate::face_sculpt::FaceSculpt;
 use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
 use crate::lid_shape::EyeShape;
@@ -69,6 +71,10 @@ pub enum Shape {
         /// 0 none .. 1 all.
         heritage: f32,
     },
+    /// One of the eighth wave's own forms ([`crate::face_lifelike`]).
+    Own(&'static FaceForm),
+    /// A scanned head under the sliders ([`crate::face_lifelike`]).
+    Scan(&'static ScanForm),
     /// As `Form`, between the second-generation forms.
     Real {
         /// 0 first form .. 1 second form.
@@ -721,7 +727,7 @@ pub const FIRST_REAL: [CastMember; 12] = [
 ];
 
 /// Natural finish for the second generation; everyone adds their own brows.
-const BARE: Groom = Groom {
+pub(crate) const BARE: Groom = Groom {
     brows: 1.0,
     flush: 0.8,
     freckles: 0.2,
@@ -735,13 +741,13 @@ const BARE: Groom = Groom {
 };
 
 /// [`BARE`] for men: a flatter, calmer opening.
-const BARE_MAN: Groom = Groom {
+pub(crate) const BARE_MAN: Groom = Groom {
     eyes: EyeShape::Level,
     ..BARE
 };
 
 /// Brows from height, arch, drop, thickness and density.
-const fn brows(
+pub(crate) const fn brows(
     height: f32,
     arch: f32,
     drop: f32,
@@ -1048,10 +1054,12 @@ pub const REAL: [CastMember; 9] = [
 ];
 
 /// The named sets of ready people.
-pub const CAST_SETS: [(&str, &[CastMember]); 3] = [
+pub static CAST_SETS: [(&str, &[CastMember]); 5] = [
     ("cavepeople", &CAVEPEOPLE),
     ("first real", &FIRST_REAL),
     ("real", &REAL),
+    ("eighth wave", &EIGHTH_WAVE),
+    ("lifelike", &LIFELIKE),
 ];
 
 /// Everyone in every set.
@@ -1084,7 +1092,18 @@ impl CastMember {
                     head: ready.head,
                     sculpted_head: self.sculpted_head,
                     sculpt,
+                    scan: None,
                 }
+            }
+            Shape::Own(form) => {
+                let mut mix = FormMix::of(form);
+                self.finish(&mut mix);
+                mix
+            }
+            Shape::Scan(form) => {
+                let mut mix = FormMix::scanned(form);
+                self.finish(&mut mix);
+                mix
             }
             Shape::Form { t, heritage } | Shape::Real { t, heritage } => {
                 let mut mix = if matches!(self.shape, Shape::Real { .. }) {
@@ -1098,16 +1117,22 @@ impl CastMember {
                     *a -= m;
                 }
                 mix.add_face(&apart, &ready.sculpt, heritage);
-                for &(name, v) in self.own {
-                    mix.add(name, v);
-                }
-                mix.sculpted_head *= self.sculpted_head;
+                self.finish(&mut mix);
                 mix
             }
         }
     }
 
-    /// Settings for Persona's face rig, skin shader and portrait renderer.
+    fn finish(&self, mix: &mut FormMix) {
+        for &(name, v) in self.own {
+            mix.add(name, v);
+        }
+        mix.sculpted_head *= self.sculpted_head;
+    }
+
+    /// Settings for Persona's face rig, skin shader and portrait renderer. A
+    /// scanned face also needs [`FormMix::scan`] on the mesh
+    /// ([`crate::people_bridge::scan_face_offsets`]).
     #[must_use]
     pub fn params(&self) -> FaceParams {
         let face = self.face();
@@ -1149,15 +1174,20 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
         PersonRecipe::woman(1, 1.68, 59.0)
     };
     let face = c.face();
-    let mut p = Person::new(&PersonRecipe {
+    let recipe = PersonRecipe {
         face_variety: 0.0,
         skin_tone: c.skin_tone,
         sculpted_head: face.sculpted_head,
+        scan_face: if face.scan.is_some() { 1.0 } else { 0.0 },
         ..base
-    })?;
+    };
+    let mut p = match &face.scan {
+        Some(scan) => Person::with_scan_face(&recipe, &scan[..])?,
+        None => Person::new(&recipe)?,
+    };
     match c.shape {
         Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
-        Shape::Form { .. } | Shape::Real { .. } => face.apply(&mut p),
+        _ => face.apply(&mut p),
     }
     if c.groom.eyes != EyeShape::Round {
         shape_eyes(&mut p, c.groom.eyes);
@@ -1179,6 +1209,8 @@ mod tests {
     fn look_sliders(c: &CastMember) -> &'static [(&'static str, f32)] {
         match c.shape {
             Shape::Look(l, _) => l.sliders,
+            Shape::Own(form) => form.sliders,
+            Shape::Scan(form) => form.sliders,
             Shape::Form { .. } | Shape::Real { .. } => &[],
         }
     }

@@ -901,7 +901,7 @@ pub fn shade_eye_grown(
         * (0.3 + 0.7 * (outer.min(inner) / 0.009).clamp(0.0, 1.0));
     let white = smoothstep01((phi - limbus_phi + 0.05) / 0.06);
     // Lids and lashes shade the iris most of all, so it reads deep, not lit.
-    let deep = Vec3::new(0.82, 0.66, 0.74) * (0.7 + 0.3 * smoothstep01(du / 0.006));
+    let deep = Vec3::new(0.95, 0.8, 0.86) * (0.75 + 0.25 * smoothstep01(du / 0.006));
     let mut c = hit.radiance
         * Vec3::new(0.42, 0.24, 0.19).lerp(Vec3::ONE, open)
         * deep.lerp(Vec3::new(0.86, 0.73, 0.69), white);
