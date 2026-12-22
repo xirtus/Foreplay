@@ -1380,6 +1380,39 @@
     "notes": ""
   },
   {
+    "id": "persona-eyes",
+    "name": "Procedural eyes (shared eyeball for Persona, Genny people and imported characters)",
+    "category": "character",
+    "summary": "Grown eyes: two-shell anatomy (cornea dome over a recessed iris), pigment-model iris colours, iris fibres/crypts/collarette relief, branching sclera vessels, cornea refraction, caustic, limbal ring, tear film, socket shadow; bakes PBR maps for imported eyeballs.",
+    "status": "experimental",
+    "crate": "foreplay-eyes",
+    "paths": [
+      "crates/foreplay-eyes/src",
+      "crates/foreplay-persona/src/skin_shading.rs",
+      "crates/foreplay-player/src/portable_persona/eyes.rs"
+    ],
+    "entry": [
+      "EyeRecipe",
+      "Eye::trace",
+      "Eye::bake",
+      "shade_eye_grown"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "persona"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "eyes"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
+  },
+  {
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",

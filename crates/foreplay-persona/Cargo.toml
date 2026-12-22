@@ -9,6 +9,7 @@ description = "Persona: lean, ECS-native character stack with reference-format D
 [dependencies]
 foreplay-core = { path = "../foreplay-core" }
 foreplay-people = { path = "../foreplay-people" }
+foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-matsynth = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
