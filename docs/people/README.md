@@ -78,7 +78,10 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 ```
 
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
-Ember (men). `people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
+Ember (men). The "neighbours" set is truer to life (`NEIGHBOURS`: Iris, Freya, Naomi, Mei, Marco, Theo, Kofi, Jun), with
+fuller brows, flushed skin and dark roots; those settings are each member's `Groom`.
+
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each
 person mixes two of the `FACE_LOOKS` (soft, striking; strong, lean, rugged) and adds their own
 variation. That table is the only place that sets the style of generated faces, so a look can be
 changed or removed there without touching code. The looks are slider values on our own head; no
