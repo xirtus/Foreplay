@@ -13,6 +13,12 @@ pub mod building_shell;
 mod building_tests;
 pub mod building_trim;
 pub mod cage_bake;
+pub mod classical;
+pub mod classical_column;
+pub mod classical_run;
+#[cfg(test)]
+mod classical_tests;
+pub mod classical_wall;
 pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
@@ -94,6 +100,8 @@ mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
+pub mod temple;
+pub mod white_house;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;
