@@ -88,12 +88,19 @@ def limb(v, t, keep_relief, skin, rounds, target, nail):
         r = m @ r
     v = q + (v - q) * r
     v = fair(v, t, *rounds)
+    # Soften the nail rims so the thinned mesh does not fold there.
+    v = fair(v, t, 12, 0.8 * ease(0.02, 0.5, averager(len(v), t) @ (averager(len(v), t) @ nail)))
     n = normals(v, t)
     n[~np.isfinite(n).all(1)] = 0
     sv, st = fast_simplification.simplify(v.astype("f4"), t.astype("i4"), target_reduction=1 - target / len(t), agg=3)
     sv = sv.astype(float)
     i = cKDTree(v).query(sv)[1]
-    return sv, st.astype(np.int64), n[i], nail[i]
+    st, n = st.astype(np.int64), n[i]
+    # Nail rims overhang in the fine mesh; the thinned mesh keeps its own normals there.
+    g = normals(sv, st)
+    bad = (g * n).sum(1) < 0.7
+    n = np.where(bad[:, None], g, n)
+    return sv, st, n, nail[i]
 
 
 def frames(v, t):

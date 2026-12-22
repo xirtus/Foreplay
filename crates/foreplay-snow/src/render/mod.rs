@@ -1192,7 +1192,15 @@ impl Renderer {
             self.scratch.clear();
             for j in z..z + TILE {
                 for k in j * gn + x..j * gn + x + w {
-                    for v in [s.f.h[k], s.f.rho[k] * (1.0 / 917.0), s.f.loose[k], 0.0] {
+                    // water above nothing, crust below
+                    let wet = if s.f.liq.is_empty() {
+                        0.0
+                    } else if s.f.liq[k] > 0.0 {
+                        s.f.liq[k]
+                    } else {
+                        -s.f.ice[k]
+                    };
+                    for v in [s.f.h[k], s.f.rho[k] * (1.0 / 917.0), s.f.loose[k], wet] {
                         self.scratch.extend_from_slice(&half(v).to_ne_bytes());
                     }
                 }

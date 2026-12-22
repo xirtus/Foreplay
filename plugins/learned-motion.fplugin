@@ -6,7 +6,8 @@
   "status": "experimental",
   "crate": "foreplay-motion",
   "paths": [
-    "crates/foreplay-motion"
+    "crates/foreplay-motion",
+    "crates/foreplay-showcase/src/play/hero/learned.rs"
   ],
   "entry": [
     "bvh::parse",
@@ -23,11 +24,12 @@
   "depends": [],
   "tags": [
     "character",
-    "animation"
+    "animation",
+    "sandbox"
   ],
   "license": "MPL-2.0",
   "docs": [
     "docs/LEARNED_ANIMATION.md"
   ],
-  "notes": "Moves the persona-people passers-by; the playable character does not use it yet. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
+  "notes": "Moves the player on foot in any direction (side steps and backing up included), and the persona-people passers-by. Demo: cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR."
 }

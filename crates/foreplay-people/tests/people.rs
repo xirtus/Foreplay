@@ -139,13 +139,15 @@ fn movers_keep_planted_feet_still_and_stay_with_the_game() {
             let (mut slide, mut planted, mut last) = (0.0f32, 0.0f32, m.feet());
             for i in 0..60 * 14 {
                 let t = i as f32 * dt;
-                // Stand, walk, bend round to the left, run, stop.
+                // Stand, walk, bend round to the left, run, sprint, stop.
                 let want = if t < 1.0 || t > 11.0 {
                     0.0
-                } else if t < 8.0 {
+                } else if t < 7.0 {
                     1.3
-                } else {
+                } else if t < 9.0 {
                     3.6
+                } else {
+                    7.2
                 };
                 speed += (want - speed) * (1.0 - (-4.0 * dt).exp());
                 yaw += if (4.0..5.0).contains(&t) {
@@ -160,7 +162,9 @@ fn movers_keep_planted_feet_still_and_stay_with_the_game() {
                 for k in 0..2 {
                     let gone = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
                     let b = feet[k].ankle;
-                    if last[k].stands && feet[k].stands {
+                    // Braking from a sprint skids, as it does for anybody.
+                    let skid = (11.0..12.2).contains(&t);
+                    if last[k].stands && feet[k].stands && !skid {
                         // Rolling over heel or ball moves one, never both.
                         slide += gone(last[k].ankle, b).min(gone(last[k].ball, feet[k].ball));
                         planted += dt;
@@ -226,4 +230,33 @@ fn real_hands_and_feet_follow_every_body_and_pose() {
         p.real_hands = false;
         assert_eq!(p.mesh(&skin).indices.len(), 36_874 * 3);
     }
+}
+
+#[test]
+fn fingers_bend_at_their_own_joints() {
+    use foreplay_people::motion::curl_fingers;
+    let p = Person::new(&PersonRecipe::woman(4, 1.7, 62.0)).unwrap();
+    let flat = foreplay_people::PoseSpec::rest();
+    let mut fist = flat.clone();
+    curl_fingers(&mut fist, 1.0);
+    let (a, b) = (p.pose(&flat).unwrap(), p.pose(&fist).unwrap());
+    let len = |u: [f32; 3], v: [f32; 3]| (0..3).map(|k| (u[k] - v[k]).powi(2)).sum::<f32>().sqrt();
+    // The left fingertip comes down toward the palm; nothing above the wrist moves.
+    let tip = (0..a.len())
+        .max_by(|&i, &j| a[i][0].total_cmp(&a[j][0]))
+        .unwrap();
+    assert!(b[tip][0] < a[tip][0] - 0.05 && b[tip][1] < a[tip][1] - 0.01);
+    let wrist = a[tip][0] - 0.24;
+    for (u, v) in a.iter().zip(&b) {
+        assert!(u[0].abs() > wrist || len(*u, *v) < 1e-4);
+    }
+    // Skin edges keep their length: bones turn about this hand's joints.
+    let mut stretched = 0;
+    for t in p.triangles() {
+        let (i, j) = (t[0] as usize, t[1] as usize);
+        if len(b[i], b[j]) > 2.5 * len(a[i], a[j]) + 0.002 {
+            stretched += 1;
+        }
+    }
+    assert!(stretched < 20, "{stretched} stretched edges");
 }

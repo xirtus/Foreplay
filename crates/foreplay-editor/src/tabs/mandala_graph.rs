@@ -1325,8 +1325,7 @@ fn render_sop_network_tab(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         let is_cached = app
             .mandala_graph_state
             .sop_cache
-            .entries
-            .contains_key(&merkle);
+            .contains(&merkle);
 
         let border_col = if node.flags.display {
             CHROMA_GOLD_POLYAMOUR

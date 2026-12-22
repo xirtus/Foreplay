@@ -8,7 +8,7 @@
 //! band of vellus and baby hairs; authored grooms usually leave it out.
 //!
 //! Edge roots are found once at the rest pose: a root is on the edge when
-//! it has fewer than half the median number of neighbours within
+//! it has fewer than 3/5 of the median number of neighbours within
 //! `RADIUS_M`. Each edge strand then grows `PER_EDGE` fuzz strands from
 //! jittered roots that follow the parent's first direction with a curl.
 
@@ -21,10 +21,10 @@ use foreplay_persona::HairStrand;
 pub(super) const FUZZ_ENV: &str = "FOREPLAY_PERSONA_HAIRLINE_FUZZ";
 
 const RADIUS_M: f32 = 0.004;
-const PER_EDGE: usize = 6;
+const PER_EDGE: usize = 12;
 const JITTER_M: f32 = 0.0015;
 /// Fuzz roots step out of the groom onto the skin by up to this much.
-const OUTWARD_M: f32 = 0.004;
+const OUTWARD_M: f32 = 0.009;
 const MIN_LEN_M: f32 = 0.005;
 const MAX_LEN_M: f32 = 0.014;
 const POINTS: usize = 6;
@@ -72,7 +72,7 @@ pub(super) fn edge_strands(roots: &[Vec3]) -> Vec<(usize, Vec3)> {
     let mut sorted: Vec<usize> = stats.iter().map(|(count, _)| *count).collect();
     sorted.sort_unstable();
     let median = sorted[sorted.len() / 2];
-    let threshold = median / 2;
+    let threshold = median * 3 / 5;
     stats
         .iter()
         .enumerate()
@@ -97,11 +97,16 @@ pub(super) fn grow(parents: &[(&HairStrand, Vec3)], seed: u32) -> Vec<HairStrand
         let width = parent.widths.first().copied().unwrap_or(0.00003) * WIDTH_SCALE;
         for k in 0..PER_EDGE {
             let mut rng = Hash(seed ^ (index as u32).wrapping_mul(0x9e37_79b9) ^ (k as u32) << 24);
+            // Squared: dense at the edge, thinning out gradually over 9 mm
+            // so the bare forehead triangle and the parting fill without a
+            // painted line.
+            let reach = rng.unit() * rng.unit();
             let root = parent.root_pos
-                + outward * rng.unit() * OUTWARD_M
+                + outward * reach * OUTWARD_M
                 + tangent * rng.signed() * JITTER_M
                 + bitangent * rng.signed() * JITTER_M;
-            let length = MIN_LEN_M + (MAX_LEN_M - MIN_LEN_M) * rng.unit();
+            // Shorter and finer the further out (baby hairs).
+            let length = (MIN_LEN_M + (MAX_LEN_M - MIN_LEN_M) * rng.unit()) * (1.0 - 0.5 * reach);
             // Fuzz lifts off the skin and lies down toward the parent's flow.
             let lift = 0.35 + 0.4 * rng.unit();
             let flow = (along + outward * 0.5).normalize_or(along);

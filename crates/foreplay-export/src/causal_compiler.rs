@@ -663,7 +663,12 @@ impl ScanToFhdaCompiler {
             });
         }
 
-        let fhda_json = asset.to_json()?;
+        let mut fhda_json = asset.to_json()?;
+        if fhda_json.len() >= self.config.max_fhda_json_bytes {
+            // Multi-node recipes (volume, flora) only fit the budget without indentation.
+            fhda_json = serde_json::to_string(&asset)
+                .map_err(|e| SopError::Serialization(e.to_string()))?;
+        }
         let fhda_bytes = fhda_json.len();
         if fhda_bytes >= self.config.max_fhda_json_bytes {
             return Err(CausalCompilerError::FhdaBudgetExceeded {

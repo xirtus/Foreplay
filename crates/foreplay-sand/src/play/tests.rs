@@ -49,6 +49,7 @@ fn every_tool_works_and_no_sand_goes_missing() {
     let mut i = Input::default();
     let (mut spade, mut bucket, mut behind) = (0.0f32, 0.0f32, 0.0f32);
     let mut tower = false;
+    let mut laid = 0.0f32;
     let (mut ball, mut built) = (0.0f32, 0.0f32);
     for n in 0..=tour::LAST {
         tour::cue(n, &mut b.play_mut(), &mut i);
@@ -68,12 +69,28 @@ fn every_tool_works_and_no_sand_goes_missing() {
         match n {
             190 => assert!(p.arms.kg > 0.1, "nothing was scooped"),
             262 => assert!(!p.arms.has(), "the ball is still in the hand"),
+            2385 => assert!(p.digger.s.kg > 5.0, "shovel: {} kg", p.digger.s.kg),
+            2460 => assert!(p.digger.s.kg == 0.0, "the load is still on the shovel"),
+            2539 => laid = p.st.s.built(),
+            2600 => assert!(p.st.s.built() - laid > 5.0, "no block was laid"),
+            2870 => assert!(
+                p.fort.g.as_ref().is_some_and(|g| g.placed > 5),
+                "no wall goes up"
+            ),
             1120 => assert!(p.arms.wet > 0.9, "no soaked sand: {}", p.arms.wet),
             _ => {}
         }
         if n % 30 == 0 {
             let m = p.missing();
             assert!(m.abs() < 0.12, "frame {n}: {m} kg missing");
+            // nothing hangs in the air: what rests, rests on sand
+            for l in &p.st.s.d.l {
+                let up = (l.x.y - p.st.s.surf(l.x.x, l.x.z)).min(p.st.world_sd(g3(l.x)));
+                assert!(
+                    l.rest < 0.5 || up < l.r * 2.0 + 0.05,
+                    "frame {n}: a lump rests {up} m up"
+                );
+            }
         }
     }
     assert!(
@@ -82,7 +99,8 @@ fn every_tool_works_and_no_sand_goes_missing() {
     );
     // the big ball grew on damp sand, and both balls of the sand man went in as built sand
     let p = b.play();
-    let gain = p.st.s.built() - built;
+    let gain = laid - built;
+    assert!(p.fort.g.as_ref().is_some_and(|g| g.done()), "the fort");
     assert!(
         ball > 5.0 && gain > ball * 1.5,
         "ball {ball} kg, built {gain} kg more"

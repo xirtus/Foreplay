@@ -9,6 +9,7 @@
 //! A [`Mover`] is one person's body in motion: tell it every frame where the
 //! game has the person, get a pose for [`Person::pose`].
 
+use crate::motion::curl_fingers;
 use crate::{Person, PoseSpec};
 use bevy_math::Vec3;
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
@@ -19,7 +20,7 @@ use foreplay_motion::skeleton::Globals;
 use std::sync::Arc;
 
 /// Faster than this (at 1.75 m) people run, m/s.
-const RUN_FROM: f32 = 2.2;
+const RUN_FROM: f32 = 1.95;
 
 /// Motion shared by many people of one style.
 #[derive(Clone)]
@@ -55,6 +56,8 @@ pub struct Mover {
     out: Output,
     scaled: Globals,
     pose: BodyPose,
+    /// How far the fingers are bent, see [`curl_fingers`].
+    curl: f32,
     clock: f32,
     /// Person size / library size.
     scale: f32,
@@ -89,6 +92,7 @@ impl Mover {
             out: Output::default(),
             scaled: Globals::default(),
             pose: BodyPose::default(),
+            curl: 0.35,
             clock: 0.0,
             scale,
         };
@@ -116,6 +120,9 @@ impl Mover {
     fn advance(&mut self, pos: Vec3, yaw: f32, vel: Vec3) {
         let k = self.scale;
         let run = vel.length() / k > RUN_FROM;
+        // Hands close over about a third of a second when a run starts.
+        let want = if run { 0.8 } else { 0.35 };
+        self.curl += (want - self.curl) * (3.0 / self.library.db.fps).min(1.0);
         self.matcher.allowed.clear();
         self.matcher
             .allowed
@@ -146,6 +153,7 @@ impl Mover {
         for (i, axis, degrees) in self.pose.turns() {
             spec.rotate(&self.driver.bones[i].name, axis.to_array(), degrees);
         }
+        curl_fingers(&mut spec, self.curl);
         spec
     }
 

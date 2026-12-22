@@ -231,6 +231,10 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     if o.plugins.as_deref().is_some_and(|l| l.iter().any(|p| p == "persona-people")) {
         g.use_persona_people();
     }
+    // Learned walking and running for the player, opt-in the same way.
+    if o.plugins.as_deref().is_some_and(|l| l.iter().any(|p| p == "learned-motion")) {
+        g.use_learned_motion();
+    }
     PluginGate { inner: g, on: gate.on }
 }
 

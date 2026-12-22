@@ -481,3 +481,75 @@ fn the_showcase_plays_every_scene() {
     assert!(blocks >= 40, "the igloo went up: {blocks} blocks");
     assert!(throws > 10, "the rivals fought");
 }
+#[test]
+fn balls_and_the_igloo_melt_away() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.yaw = 2.4;
+    p.igloo = Some(igloo::Igloo::new(&mut p.snow, 3.0, 6.0, 0.0));
+    let g = p.igloo.as_mut().unwrap();
+    g.placed = g.blocks.len();
+    let at = p.body.pos;
+    p.roller.start(&mut p.snow, at.x + 0.8, at.y, 0.2);
+    let (r0, kg0) = (p.roller.r, p.roller.kg);
+    let floor = p.snow.f.surf(3.0, 6.0);
+    let d0 = p.drift();
+    p.weather(4.0, 60.0);
+    let thin = p.igloo.as_ref().unwrap().blocks[0].thin;
+    println!(
+        "rolled ball {r0:.3} m {kg0:.1} kg -> {:.3} m {:.1} kg, blocks {:.0} mm thinner, drift {:.4}",
+        p.roller.r,
+        p.roller.kg,
+        thin * 1e3,
+        p.drift() - d0
+    );
+    assert!(p.roller.r < r0 - 0.02 && p.roller.kg < kg0 * 0.8);
+    assert!(thin > 0.01 && thin < 0.03);
+    assert!(
+        (p.snow.f.surf(3.0, 6.0) - floor).abs() < 1e-3,
+        "the floor is in the shade"
+    );
+    p.weather(6.0, 90.0);
+    assert!(p.igloo.is_none(), "too thin to stand");
+    let up = p.snow.d.mass();
+    assert!(up > 100.0, "it came down in pieces: {up} kg");
+    wait(&mut p, 240, Input::default());
+    println!("drift {:.4} after it fell", p.drift() - d0);
+    let hang = p.snow.d.l.iter().filter(|l| l.kg > 0.1);
+    let hang = hang.map(|l| l.x.y - l.r - p.snow.f.surf(l.x.x, l.x.z));
+    let hang = hang.fold(f32::MIN, f32::max);
+    println!("highest piece {hang:.2} m over the snow under it");
+    assert!(hang < 0.1, "nothing hangs in the air");
+    let mut top = f32::MIN;
+    for i in -20..=20 {
+        for j in -20..=20 {
+            top = top.max(p.snow.f.surf(3.0 + i as f32 * 0.1, 6.0 + j as f32 * 0.1));
+        }
+    }
+    println!("highest snow {:.2} m over the floor", top - floor);
+    assert!(top - floor < 1.0, "a heap, not spikes");
+    assert!((p.drift() - d0).abs() < 0.5);
+}
+#[test]
+fn a_ball_in_the_hand_melts() {
+    let mut p = looking(-1.6, -0.75);
+    wait(
+        &mut p,
+        1,
+        Input {
+            scoop: true,
+            ..Default::default()
+        },
+    );
+    wait(&mut p, 240, Input::default());
+    let (r, kg, d) = (p.arms.r, p.arms.kg, p.drift());
+    p.set_temp(5.0);
+    wait(&mut p, 600, Input::default());
+    println!(
+        "{r:.4} m {kg:.3} kg -> {:.4} m {:.3} kg, drift {:.4}",
+        p.arms.r,
+        p.arms.kg,
+        p.drift() - d
+    );
+    assert!(r > 0.02 && p.arms.r < r - 0.003 && p.arms.kg < kg * 0.8);
+    assert!((p.drift() - d).abs() < 0.02);
+}

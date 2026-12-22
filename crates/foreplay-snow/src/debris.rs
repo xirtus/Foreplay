@@ -1,7 +1,7 @@
 //! Broken snow: rigid lumps that split again on impact, grains, and airborne powder.
 use crate::field::*;
 use crate::util::*;
-use crate::volume::World;
+use crate::volume::{FAR, World};
 
 pub const SHAPES: usize = 10;
 
@@ -239,8 +239,8 @@ impl Debris {
                 p.rest += dt;
                 // the ground may have been dug away, or a boot may arrive
                 let s = field.surf(p.x.x, p.x.z);
-                let mut wake =
-                    s < p.x.y - p.r * 1.6 - 0.02 && !(has && world.sample(p.x) < p.r * 1.5);
+                let mut wake = s < p.x.y - p.r * 1.6 - 0.02
+                    && !(has && world.sample(p.x) < (p.r * 1.5).min(FAR * 0.999));
                 for s in &spheres {
                     if (p.x - s.c).len() < s.r + p.r * 0.7 && s.v.dot(s.v) > 0.05 {
                         wake = true;
@@ -308,7 +308,8 @@ impl Debris {
             }
             if has {
                 let d = world.sample(p.x);
-                if d < rr {
+                // `FAR` only says that nothing is near: a lump bigger than that would hang in the air
+                if d < rr && d < FAR * 0.999 {
                     let n = world.grad(p.x);
                     p.x += n * (rr - d);
                     let vn = p.v.dot(n);

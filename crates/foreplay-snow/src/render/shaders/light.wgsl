@@ -44,12 +44,15 @@ fn fogged(c: vec3f, p: vec3f) -> vec3f {
     return mix(c, mix(g.fog_c.rgb, sky_color(d / l), .55), clamp(f, 0., 1.));
 }
 // dens: 0 fresh powder .. 1 ice. thin: 0 solid .. 1 translucent crumb. ao: how much sky it sees.
+var<private> soak: f32 = 0.; // water in the snow being shaded, 0..1; set before shade_snow
 fn shade_snow(p: vec3f, n: vec3f, gn: vec3f, ao: f32, sh: f32, dens: f32, thin: f32, glint: f32) -> vec3f {
-    let e = g.cam.xyz - p; let dist = length(e); let v = e / dist; let sun = g.sun.xyz; let wet = g.sun.w; let nl = dot(n, sun);
+    let e = g.cam.xyz - p; let dist = length(e); let v = e / dist; let sun = g.sun.xyz; let wet = max(g.sun.w, soak); let nl = dot(n, sun);
     // light that enters the pack leaves again a few millimetres away, a little bluer
     let w = .22 + .35 * thin; let dif = max((nl + w) / (1. + w), 0.); let term = mix(vec3f(1.), vec3f(.80, .92, 1.12), ss(.45, -.1, nl));
     let back = pow(max(dot(-v, sun), 0.), 3.) * (.10 + .55 * thin) * max(1. - abs(nl), 0.);
     var alb = mix(vec3f(.93, .945, .965), vec3f(.70, .80, .90), ss(.32, .85, dens) * .75); alb = mix(alb, alb * vec3f(.80, .86, .93), wet * .8);
+    // slush: the pores are full, light goes in and comes back grey and blue
+    alb = mix(alb, vec3f(.21, .29, .35), ss(.36, .72, soak) * .85);
     // sky light in a hollow bounces off snow many times: red dies first
     let aoc = pow(vec3f(clamp(ao, .02, 1.)), vec3f(1.35, 1.02, .70));
     let amb = mix(g.bounce_c.rgb, mix(g.hor_c.rgb, g.sky_c.rgb, .62), n.y * .5 + .5) * aoc; let sc = g.sun_c.rgb;

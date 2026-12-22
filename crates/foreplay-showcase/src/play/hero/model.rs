@@ -109,6 +109,8 @@ pub struct ModelBody {
     /// Weight of the procedural upper body over a clip this frame (hit
     /// flinches from `play::ragdoll`).
     pub proc_upper: f32,
+    /// The procedural pose is the learned motion this frame: take all of it.
+    pub learned: bool,
 }
 
 /// Character-space hips height while paddling (the procedural paddle
@@ -228,6 +230,7 @@ impl ModelBody {
             moving: false,
             layers: (false, false),
             proc_upper: 0.0,
+            learned: false,
         }
         .with_surf_fix()
     }
@@ -379,6 +382,10 @@ impl ModelBody {
             self.src = src;
         }
         let mut out = match src {
+            Src::Loco if self.learned => {
+                self.moving = v > 0.25;
+                self.from_proc(sk, pose)
+            }
             Src::Loco => self.locomotion(sk, pose, v, dt),
             Src::Clip(_) => {
                 self.player.speed = match a.mode {
@@ -488,7 +495,8 @@ impl ModelBody {
         self.gaze.apply(&skel, &mut out, scene_to_world, look_at.filter(|_| gaze_ok), dt);
         let on_feet = matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) && a.grounded && !matches!(src, Src::Clip(_));
         let idle = match src {
-            Src::Loco => !self.moving,
+            // The learned motion steps by itself when it turns on the spot.
+            Src::Loco => !self.moving && !self.learned,
             Src::Proc => v < 0.12 && a.mode != AvatarMode::Crouch,
             _ => v < 0.12,
         };

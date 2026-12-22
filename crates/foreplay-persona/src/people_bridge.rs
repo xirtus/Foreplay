@@ -565,6 +565,7 @@ pub fn people_hair(person: &Person, skin: &[[f32; 3]], strands: usize) -> Vec<Gr
         style: hair_style(person),
         colour: v3(person.outfit.hair_color),
         grey: 0.0,
+        dark_roots: 0.0,
         part: if person.recipe.sex > 0.5 { 0.6 } else { 0.3 },
         strands,
         seed: person.recipe.seed as u32,

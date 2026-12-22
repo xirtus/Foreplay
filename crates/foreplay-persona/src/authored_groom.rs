@@ -98,13 +98,15 @@ impl AuthoredGroomLook {
     };
     /// Thick-hair look (2026-12-22, chosen from side-by-side close-ups): the
     /// Round-15 look with a narrower, weaker primary sheen (longitudinal
-    /// roughness 0.55 -> 0.25, specular 1.15 -> 0.2) and less multiple
+    /// roughness 0.55 -> 0.25, specular 1.15 -> 0.08) and less multiple
     /// scattering (2.25 -> 1.4). The wide sheen read as a pale grey film over
     /// the whole groom, and at 0.45 flat strands beside the parting still
-    /// mirrored the sky as grey-lilac patches; 0.2 reads as solid hair.
+    /// mirrored the sky as grey-lilac patches (still visible at 0.2 once
+    /// the Player's self-shadow fill dropped; a narrow 0.12 lobe instead
+    /// sparkles like grey hairs). 0.08 reads as solid hair.
     pub const THICK: Self = Self {
         roughness_longitudinal: 0.25,
-        specular_scale: 0.2,
+        specular_scale: 0.08,
         dual_scatter_scale: 1.4,
         ..Self::ROUND15
     };

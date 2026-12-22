@@ -75,6 +75,10 @@ pub struct SkinLook {
     pub seed: u32,
     /// Freckle density 0 .. 1 (sun-exposed areas: nose, cheeks, forehead).
     pub freckles: f32,
+    /// Extra redness of the nose, cheeks and lids, 0 .. 1.
+    pub flush: f32,
+    /// Lip colour, 0 bare .. 1 deep red.
+    pub lip_colour: f32,
     /// Expression wrinkles.
     pub wrinkles: Wrinkles,
 }
@@ -400,6 +404,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
             fbm(p * 0.45 + Vec3::splat(9.0), 3, look.seed ^ 0x7a),
         ) * (r.cheeks + r.nose + 0.4)
             * r.face;
+    blood += look.flush * (0.2 * r.face + 0.9 * r.cheeks + 1.3 * r.nose + 1.0 * r.lids + 0.5 * r.ears)
+        * (0.75 + 0.5 * fbm(p * 1.1 + Vec3::splat(4.0), 2, look.seed ^ 0xf1));
     // Freckles: small melanin spots, densest on the nose bridge and cheeks.
     if look.freckles > 0.0 && r.face > 0.0 {
         // Sun-exposed mask: nose bridge and upper cheeks, thinning outwards, with
@@ -418,7 +424,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
         let keep = smoothstep(1.0 - look.freckles * zone * 0.75, 1.0, id);
         let size = 0.18 + 0.22 * (id * 17.0).fract();
         let spot = smoothstep(size, size * 0.3, d) * keep;
-        mel += spot * (0.4 + 0.5 * (id * 7.0).fract());
+        mel += spot * (0.12 + 0.28 * (id * 7.0).fract());
     }
     // A few moles.
     {
@@ -429,6 +435,7 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     }
     let mut c = chromophore_albedo(mel, blood);
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.86, 0.92), r.lids * 0.5);
+    c *= Vec3::ONE.lerp(Vec3::new(0.72, 0.6, 0.64), (r.lids * look.flush).min(1.0));
     // Beard shadow (men), stubble under the skin.
     let stubble = r.beard * smoothstep(0.55, 1.0, look.sex_spectrum);
     if stubble > 0.0 {
@@ -437,7 +444,8 @@ pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     }
     // Lips: thin epithelium over dense capillaries: much more blood, less melanin.
     if r.lips > 0.0 {
-        let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * Vec3::new(0.78, 0.62, 0.68);
+        let lip = chromophore_albedo(mel * 0.85 + 0.15, 1.05) * Vec3::new(0.78, 0.62, 0.68)
+            * Vec3::ONE.lerp(Vec3::new(1.02, 0.42, 0.48), look.lip_colour);
         c = c.lerp(lip, r.lips);
     }
     // Pores and fine furrows read slightly darker.

@@ -220,6 +220,16 @@ impl Debris {
         self.time += dt;
         self.plops.clear();
         let has = !world.none();
+        // the browser lets a thrown clod come to rest in thin air once there are drips on the beach
+        let old = field.as_in_browser;
+        let near = |p: V3| if old { world.sample(p) } else { world.near(p) };
+        let away = |p: V3| {
+            if old {
+                world.grad(p)
+            } else {
+                world.near_grad(p)
+            }
+        };
         let mut born: Vec<(V3, V3, f32, f32, f32, V3)> = vec![];
         let spheres = std::mem::take(&mut self.spheres);
         let mut i = 0;
@@ -235,8 +245,7 @@ impl Debris {
             }
             if p.rest > 0.25 {
                 p.rest += dt;
-                let mut wake =
-                    s < p.x.y - p.r * 1.6 - 0.02 && !(has && world.sample(p.x) < p.r * 1.5);
+                let mut wake = s < p.x.y - p.r * 1.6 - 0.02 && !(has && near(p.x) < p.r * 1.5);
                 for b in &spheres {
                     if (p.x - b.c).len() < b.r + p.r * 0.7 && b.v.dot(b.v) > 0.05 {
                         wake = true;
@@ -308,9 +317,9 @@ impl Debris {
                 }
             }
             if has {
-                let d = world.sample(p.x);
+                let d = near(p.x);
                 if d < rr {
-                    let n = world.grad(p.x);
+                    let n = away(p.x);
                     p.x += n * (rr - d);
                     let vn = p.v.dot(n);
                     if vn < 0.0 {
@@ -410,7 +419,7 @@ impl Debris {
                     }
                 }
                 Kind::Drop => {
-                    if g.x.y < top || (has && world.sample(g.x) < 0.0) {
+                    if g.x.y < top || (has && near(g.x) < 0.0) {
                         dead = true;
                         if top < s + 0.001 && Field::inside(g.x.x, g.x.z) && g.r > 0.0022 {
                             // a dark spot on dry sand
@@ -426,7 +435,7 @@ impl Debris {
                         }
                     }
                 }
-                Kind::Sand => dead |= g.x.y < s || (has && world.sample(g.x) < 0.0),
+                Kind::Sand => dead |= g.x.y < s || (has && near(g.x) < 0.0),
             }
             if dead {
                 if g.kg > 0.0 {

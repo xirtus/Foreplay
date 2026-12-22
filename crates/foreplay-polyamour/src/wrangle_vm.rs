@@ -2119,7 +2119,8 @@ impl CompiledWrangle {
         let mut param_map: BTreeMap<String, usize> = BTreeMap::new();
         for (i, instr) in self.ir.instrs.iter().enumerate() {
             let expr = match instr {
-                IrInstr::Const(v) => format!("{:.6}", if v.is_finite() { *v } else { 0.0 }),
+                // `{:?}` is the shortest text that parses back to the same `f32`.
+                IrInstr::Const(v) => format!("{:?}", if v.is_finite() { *v } else { 0.0 }),
                 IrInstr::LoadBuiltin(b) => match b.as_str() {
                     "Time" => "u_wrangle.time".to_string(),
                     "ptnum" => "f32(idx)".to_string(),

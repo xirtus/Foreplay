@@ -27,6 +27,7 @@ pub mod body;
 pub mod build;
 pub mod ground;
 pub mod idle;
+pub mod learned;
 pub mod look;
 pub mod model;
 pub mod motion;
@@ -67,6 +68,7 @@ pub struct Hero {
     talking: bool,
     /// Hand / foot targets for this frame (traversal edges), consumed by the next pose.
     pub limb_ik: Option<crate::play::traverse::LimbIk>,
+    learned_rx: Option<std::sync::mpsc::Receiver<Arc<foreplay_motion::database::Database>>>,
 }
 
 impl std::fmt::Debug for Hero {
@@ -123,6 +125,7 @@ impl Hero {
             board_model: None,
             talking: false,
             limb_ik: None,
+            learned_rx: None,
         }
     }
 
@@ -165,6 +168,12 @@ impl Hero {
         self.anim.idle = s;
     }
 
+    /// Walk and run with the learned motion in `style` (`foreplay-motion`),
+    /// from the moment it is built (~0.1 s on a worker thread).
+    pub fn use_learned_motion(&mut self, style: foreplay_motion::own::Style) {
+        self.learned_rx = Some(learned::Learned::spawn(style));
+    }
+
     /// World point the head turns towards.
     pub fn set_look_at(&mut self, p: Option<Vec3>) {
         self.anim.look_at = p;
@@ -182,6 +191,11 @@ impl Hero {
     pub fn pose_with(&mut self, anim: &AnimState, world: &dyn WorldQuery, t: f32, phys: Option<&mut crate::play::ragdoll::Physique>) -> Vec<DynDraw> {
         // imported bodies look with the engine's anatomical solver on the
         // model itself; the procedural rig keeps its own look layer
+        if let Some(db) = self.learned_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.anim.learned = learned::Learned::new(db, &self.ch.sk);
+            self.learned_rx = None;
+        }
+        self.anim.flat_feet = self.body_model.is_some();
         let look_at = self.anim.look_at;
         if self.body_model.is_some() {
             self.anim.look_at = None;
@@ -236,6 +250,7 @@ impl Hero {
         if let Some(b) = self.body_model.as_mut() {
             let dip = self.anim.landing_dip();
             b.proc_upper = upper;
+            b.learned = self.anim.learned_on;
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else {
             Arc::make_mut(&mut self.body);

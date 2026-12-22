@@ -73,6 +73,8 @@ pub struct HairParams {
     pub part: f32,
     /// Number of strands (real heads have ~100k; 30-60k reads as full).
     pub strands: usize,
+    /// Dark natural roots under dyed hair, 0 .. 1.
+    pub dark_roots: f32,
     /// Seed for roots, clumps and frizz.
     pub seed: u32,
 }
@@ -85,6 +87,7 @@ impl Default for HairParams {
             grey: 0.0,
             part: 0.25,
             strands: 40_000,
+            dark_roots: 0.0,
             seed: 5,
         }
     }
@@ -97,6 +100,17 @@ pub struct GrownStrand {
     pub strand: HairStrand,
     /// Linear fibre colour.
     pub colour: Vec3,
+    /// Dark natural roots, 0 .. 1.
+    pub dark_roots: f32,
+}
+
+impl GrownStrand {
+    /// Fibre colour `at` metres from the scalp: dark near the root when dyed hair has grown out.
+    #[must_use]
+    pub fn colour_at(&self, at: f32) -> Vec3 {
+        let root = self.dark_roots * (1.0 - ((at - 0.004) / 0.022).clamp(0.0, 1.0));
+        self.colour.lerp(Vec3::new(0.02, 0.014, 0.011), root)
+    }
 }
 
 /// Scalp weight (0 bare skin .. 1 full hair) at a mean-mesh point (cm).
@@ -390,6 +404,7 @@ impl ScalpHair {
                     tip_width: style.width * 0.3,
                 },
                 colour,
+                dark_roots: params.dark_roots * (0.7 + 0.3 * rnd(21)),
             });
         }
         out

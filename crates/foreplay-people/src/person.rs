@@ -504,7 +504,10 @@ impl Person {
 
     /// Bone matrices for a pose (pass to [`Person::skin`]).
     pub fn bone_matrices(&self, pose: &PoseSpec) -> Result<Vec<Affine>, PersonError> {
-        skinning_matrices(&self.anatomy, pose).map_err(|e| PersonError::Pose(format!("{e:?}")))
+        let mut mats = skinning_matrices(&self.anatomy, pose)
+            .map_err(|e| PersonError::Pose(format!("{e:?}")))?;
+        self.body.seat_fingers(&mut mats);
+        Ok(mats)
     }
 
     /// Skin positions for bone matrices (linear blend, 4 bones per vertex).
