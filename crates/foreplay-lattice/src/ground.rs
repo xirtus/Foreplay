@@ -42,8 +42,9 @@ pub trait Ground {
         clear: f32,
         wander: f32,
     ) -> f32;
-    /// Let `kg` fall loose over sx by sz around (x, z).
-    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32);
+    /// Let `kg` fall over sx by sz around (x, z): loose at `pack` 0 (what falls off a tool), heaped
+    /// and patted at 1 (what is dug out to build).
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32, pack: f32);
     /// Press a disc of radius `r` with `kpa` of load, flattening by `flat` 0..1; returns how far it sank.
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32;
     /// Push stuff aside along a-b, as a blade or a ball's shoulder; returns kg moved.

@@ -3,9 +3,11 @@
 use crate::util::{V3, v3};
 use bevy_math::Vec3;
 
+pub mod igloo;
 pub mod roller;
 pub mod shovel;
 
+pub use igloo::Igloo;
 pub use roller::{ROLL, Roller};
 pub use shovel::{LOAD, Shovel};
 
