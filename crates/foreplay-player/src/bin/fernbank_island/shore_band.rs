@@ -47,7 +47,9 @@ use neptune::ShallowWaterGrid;
 
 use super::rocky_shore_sim::bed_height;
 
-/// Accepted Surf Cove band: x in [-12, 12], z in [-9.6, 2.4], metres.
+/// Accepted Surf Cove band: x in [-12, 12], z in [-4.8, 7.2], metres. It
+/// starts shoreward of the breakers (crest near z = -8.6) and ends above the
+/// highest run-up (z = 4.6); an edge in the breaker zone piles water up.
 /// All four edges lie on coarse (0.4 m) grid lines and the extent is an
 /// integer number of 0.15 m cells.
 pub const SURF_COVE_BAND_RECT_XZ: [f32; 4] = [-12.0, -4.8, 12.0, 7.2];
@@ -1980,5 +1982,33 @@ mod attempt3_diag {
             format!("{x:.1}:{:.2}/{:.2}", band.sample_world(x, z).surface_height, band.sample_world(x, z).depth)
         }).collect();
         println!("DIAG row0 values: {}", vals.join(" "));
+    }
+
+    /// A band edge inside the breaker zone piled the neighbouring coarse row
+    /// up to a metre high (the white spikes of 07-clear-shallows).
+    #[test]
+    fn shore_band_edge_does_not_pile_up_the_coarse_sea() {
+        let mut plain = ShoreSim::new(&[]).unwrap();
+        let mut banded = ShoreSim::new_with_micro_swash(&[]).unwrap();
+        let grid = &plain.grid;
+        let row = ((SURF_COVE_BAND_RECT_XZ[1] - grid.origin_xz.y) / grid.cell_size).round()
+            as usize
+            - 1;
+        let (mut plain_peak, mut band_peak) = (f32::MIN, f32::MIN);
+        for _ in 0..840 {
+            plain.step();
+            banded.step();
+            for x in 30..90 {
+                let level = |grid: &ShallowWaterGrid| {
+                    grid.effective_bed_height(x, row) + grid.water_depth[row * grid.width + x]
+                };
+                plain_peak = plain_peak.max(level(&plain.grid));
+                band_peak = band_peak.max(level(&banded.grid));
+            }
+        }
+        assert!(
+            band_peak < plain_peak + 0.35,
+            "coarse row beside the band peaks at {band_peak} m, {plain_peak} m without the band"
+        );
     }
 }

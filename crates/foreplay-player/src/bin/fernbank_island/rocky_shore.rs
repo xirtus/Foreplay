@@ -63,10 +63,12 @@ const BAND_SKIRT_M: f32 = 1.2;
 /// at least one coarse water triangle, so trimmed coarse triangles leave no gap.
 const BAND_SKIRT_OVERLAP_M: f32 = 0.45;
 
+/// The fine swash band is on by default; `FOREPLAY_SHORE_MICRO=0` keeps the
+/// coarse-only sheet for comparison.
 fn micro_swash_requested() -> bool {
-    matches!(
+    !matches!(
         std::env::var("FOREPLAY_SHORE_MICRO").ok().as_deref(),
-        Some("1") | Some("true") | Some("on")
+        Some("0") | Some("false") | Some("off")
     )
 }
 
@@ -837,6 +839,33 @@ impl Study {
                     band_y * w + coarse_eta(x, z) * (1.0 - w)
                 }
             };
+            // Draw a lightly smoothed surface: two binomial passes remove the
+            // cell-to-cell zigzag a shallow-water jump leaves at its front.
+            // The solver state is untouched, and the outer ring (weight 0)
+            // keeps the coarse heights exactly so the seam stays closed.
+            let mut heights = Vec::with_capacity(nx * nz);
+            for iz in 0..nz {
+                for ix in 0..nx {
+                    heights.push(height_at(ex0 + ix as f32 * cell, ez0 + iz as f32 * cell));
+                }
+            }
+            for _ in 0..2 {
+                let source = heights.clone();
+                for iz in 1..nz - 1 {
+                    for ix in 1..nx - 1 {
+                        let at = iz * nx + ix;
+                        let mut sum = 0.0;
+                        for (dz, wz) in [(-1_isize, 1.0_f32), (0, 2.0), (1, 1.0)] {
+                            for (dx, wx) in [(-1_isize, 1.0_f32), (0, 2.0), (1, 1.0)] {
+                                let j = (at as isize + dz * nx as isize + dx) as usize;
+                                sum += source[j] * wz * wx;
+                            }
+                        }
+                        let w = weight_at(ex0 + ix as f32 * cell, ez0 + iz as f32 * cell);
+                        heights[at] += (sum / 16.0 - source[at]) * w;
+                    }
+                }
+            }
             let base = self.water.len() as u32;
             for iz in 0..nz {
                 let z = ez0 + iz as f32 * cell;
@@ -844,12 +873,13 @@ impl Study {
                     let x = ex0 + ix as f32 * cell;
                     let sample = band_sample_at(x, z);
                     let w = weight_at(x, z);
-                    let y = height_at(x, z);
-                    // One fine cell: a shorter step reads the kinks between
-                    // bilinear patches and shades the sheet as crumpled facets.
-                    let eps = cell;
-                    let dhdx = (height_at(x + eps, z) - height_at(x - eps, z)) / (2.0 * eps);
-                    let dhdz = (height_at(x, z + eps) - height_at(x, z - eps)) / (2.0 * eps);
+                    let y = heights[iz * nx + ix];
+                    let (left, right) = (ix.saturating_sub(1), (ix + 1).min(nx - 1));
+                    let (back, front) = (iz.saturating_sub(1), (iz + 1).min(nz - 1));
+                    let dhdx = (heights[iz * nx + right] - heights[iz * nx + left])
+                        / ((right - left) as f32 * cell);
+                    let dhdz = (heights[front * nx + ix] - heights[back * nx + ix])
+                        / ((front - back) as f32 * cell);
                     let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize_or_zero();
                     let band_foam = if sample.valid {
                         (sample.foam * 0.80).min(0.62)
@@ -2156,6 +2186,18 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
                 &mut study,
                 &mut renderer,
                 camera(view),
+                weather,
+            )?;
+        }
+        if !movie && tick >= 504 && (tick - 504) % 56 == 0 {
+            // One wave period at the clear-shallows camera: run-up, thin
+            // sheet, retreat and the wet band it leaves.
+            capture_frame(
+                out,
+                &format!("13-runup-{}.png", (tick - 504) / 56),
+                &mut study,
+                &mut renderer,
+                camera(4),
                 weather,
             )?;
         }

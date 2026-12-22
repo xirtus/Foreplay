@@ -219,7 +219,9 @@ fn evaluate_sky(dir_in: vec3<f32>) -> vec3<f32> {
         let cloud_uv = dir.xz * cloud_t * 0.0022 + vec2<f32>(time_s * 0.012, time_s * 0.006);
         let c_base = fbm2(cloud_uv);
         let c_detail = fbm2(cloud_uv * 2.7 - vec2<f32>(time_s * 0.018, 0.0));
-        let coverage = mix(0.46, 0.24, storm);
+        // Surf Cove (sky_horizon.w = 1) starts nearly cloudless; the squall
+        // still closes the deck.
+        let coverage = mix(0.46 + 0.22 * frame.sky_horizon.w, 0.24, storm);
         let cloud_density = smoothstep(coverage, coverage + 0.34, c_base * 0.72 + c_detail * 0.36);
 
         // Simple silver-lining self-shadow along sun vector
@@ -495,7 +497,10 @@ fn decode_material(
         case MAT_SWASH_BEACH: {
             let ripples = sin(wp.z * 16.0 + wp.x * 1.8 + n_mid * 5.3) * 0.5 + 0.5;
             let fine = 1.0 - smoothstep(0.012, 0.049, surface_pixel_m);
-            let shell_grain = smoothstep(0.50, 0.82, noise3(wp * 42.0)) * fine;
+            // Grain is a few percent of luminance (Swash look-targets, section
+            // 6); shell fragments are rare instead of a regular blotch pattern.
+            let shell_grain = smoothstep(0.86, 0.95, noise3(wp * 42.0)) * fine;
+            let grain = 1.0 + (noise3(wp * 170.0) - 0.5) * 0.12 * fine;
             let dry = mix(vec3<f32>(0.32, 0.263, 0.196), vec3<f32>(0.54, 0.465, 0.342), n_hi * 0.63 + n_low * 0.37);
             let dunes = uv.x * smoothstep(0.21, 0.57, n_mid * 0.48 + n_low * 0.52);
             let dune_soil = mix(vec3f(0.24, 0.23, 0.135), vec3f(0.26, 0.30, 0.133), n_mid);
@@ -507,7 +512,9 @@ fn decode_material(
             let pore_wet = clamp(wetness + frame.sun_dir.w * 0.22 * clamp(n.y, 0.0, 1.0), 0.0, 1.0);
             let film_wet = clamp(film, 0.0, 1.0);
             m.albedo = mix(sand, vec3f(0.105, 0.088, 0.071) + shell_grain * 0.19, ash)
-                * mix(1.0, 0.45, pore_wet)
+                * grain
+                // Wet sand turns more orange, not only darker.
+                * mix(vec3f(1.0), vec3f(0.62, 0.48, 0.33), pore_wet)
                 * mix(1.0, 0.82, film_wet);
             let matte_rough = mix(0.87, 0.55 + n_hi * 0.12, pore_wet);
             m.roughness = mix(matte_rough, 0.052 + n_hi * 0.045, film_wet);
