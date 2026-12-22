@@ -40,6 +40,7 @@
 
 #![forbid(unsafe_code)]
 
+use foreplay_render::det_math::{det_cos, det_sin, det_sin_cos};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::Write as _;
@@ -656,14 +657,14 @@ fn displaced_sphere(
     let mut uvs = Vec::with_capacity((stacks + 1) * (slices + 1));
     let mut indices = Vec::with_capacity(stacks * slices * 6);
     let rock_radius = |dir: Vec3| -> f32 {
-        let n1 = (dir.x * 3.1 + dir.y * 2.3).sin() * (dir.z * 2.7).cos();
-        let n2 = (dir.y * 6.7 - dir.z * 5.3).sin() * 0.35;
+        let n1 = det_sin(dir.x * 3.1 + dir.y * 2.3) * det_cos(dir.z * 2.7);
+        let n2 = det_sin(dir.y * 6.7 - dir.z * 5.3) * 0.35;
         radius * (1.0 + 0.14 * n1 + 0.05 * n2)
     };
     for iy in 0..=stacks {
         let v = iy as f32 / stacks as f32;
         let theta = v * std::f32::consts::PI;
-        let (sin_t, cos_t) = (theta.sin(), theta.cos());
+        let (sin_t, cos_t) = det_sin_cos(theta);
         for ix in 0..=slices {
             let u = ix as f32 / slices as f32;
             let phi = if ix == slices {
@@ -671,7 +672,8 @@ fn displaced_sphere(
             } else {
                 u * std::f32::consts::TAU
             };
-            let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin()).normalize();
+            let (sin_p, cos_p) = det_sin_cos(phi);
+            let dir = Vec3::new(sin_t * cos_p, cos_t, sin_t * sin_p).normalize();
             let p = dir * rock_radius(dir);
             positions.push(p.to_array());
             normals.push(dir.to_array());

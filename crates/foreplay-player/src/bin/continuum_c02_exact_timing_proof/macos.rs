@@ -39,9 +39,7 @@
 //!   cargo run -p foreplay-player --bin continuum_c02_exact_timing_proof -- \
 //!       --out docs/design/continuum-c02-exact-timing-v1
 
-#![cfg(target_os = "macos")]
 #![forbid(unsafe_code)]
-#![recursion_limit = "256"]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -52,7 +50,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use foreplay_ir::{
-    CONTINUUM_RECIPE_SCHEMA, ContinuumBudgetTier, ContinuumRecipe, IrScene, IrValue, NodeId,
+    ContinuumBudgetTier, ContinuumRecipe, IrScene, IrValue, NodeId, CONTINUUM_RECIPE_SCHEMA,
 };
 use foreplay_player::continuum_metal_timing as mt;
 use foreplay_player::continuum_producer::ContinuumParticleProducer;
@@ -63,7 +61,7 @@ use foreplay_render::gpu_particles_advanced::{
     ParticleResidencyMetrics,
 };
 use foreplay_render::{GpuAllocMetrics, UnifiedRenderFrameOutput};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.c02-exact-timing-receipt/v1";
@@ -72,7 +70,7 @@ const MANIFEST_SCHEMA: &str = "continuum.c02-exact-timing-manifest/v1";
 const RUNTIME_RECIPE_PATH: &str =
     "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json";
 const RUNTIME_RECIPE_JSON: &str = include_str!(
-    "../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+    "../../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
 );
 const TARGET_PARTICLES: u32 = 100_000;
 const RENDER_RADIUS_SCALE: f32 = 0.16;
@@ -283,8 +281,7 @@ fn compaction_delta(
     ParticleCompactionMetrics {
         alive_compaction_steps: after.alive_compaction_steps - before.alive_compaction_steps,
         compaction_dispatches: after.compaction_dispatches - before.compaction_dispatches,
-        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads
-            - before.indirect_arg_cpu_uploads,
+        indirect_arg_cpu_uploads: after.indirect_arg_cpu_uploads - before.indirect_arg_cpu_uploads,
         compaction_readbacks: after.compaction_readbacks - before.compaction_readbacks,
     }
 }
@@ -741,18 +738,19 @@ fn sample_json(s: &FrameSample) -> Value {
         let idx = stage.index();
         stage_busy.insert(stage.name().into(), json!(r6(s.stage_busy_ms[idx])));
         stage_env.insert(stage.name().into(), json!(r6(s.stage_envelope_ms[idx])));
-        stage_sum.insert(
-            stage.name().into(),
-            json!(r6(s.stage_sum_duration_ms[idx])),
-        );
+        stage_sum.insert(stage.name().into(), json!(r6(s.stage_sum_duration_ms[idx])));
         stage_count.insert(stage.name().into(), json!(s.stage_record_count[idx]));
         stage_first.insert(
             stage.name().into(),
-            json!(r6((s.stage_first_start_s[idx] - s.total_first_start_s) * 1000.0)),
+            json!(r6(
+                (s.stage_first_start_s[idx] - s.total_first_start_s) * 1000.0
+            )),
         );
         stage_last.insert(
             stage.name().into(),
-            json!(r6((s.stage_last_end_s[idx] - s.total_first_start_s) * 1000.0)),
+            json!(r6(
+                (s.stage_last_end_s[idx] - s.total_first_start_s) * 1000.0
+            )),
         );
     }
     json!({
@@ -1000,7 +998,9 @@ fn measure_round(
 
     let (alloc_before_enable, off_res, off_comp) = snapshot_metrics(&mut rt);
     if off_res.is_some() || off_comp.is_some() {
-        return Err(format!("round {round}: particle runner exists while effect is disabled").into());
+        return Err(
+            format!("round {round}: particle runner exists while effect is disabled").into(),
+        );
     }
 
     if !rt.set_continuum_particle_effect_enabled(true) {
@@ -1173,7 +1173,7 @@ fn write_manifest(out_dir: &Path, repo_root: &Path) -> Result<(), Box<dyn Error>
 // Main run
 // ------------------------------------------------------------------------------------------
 
-fn main() {
+pub fn main() {
     if let Err(err) = run() {
         eprintln!("continuum_c02_exact_timing_proof failed: {err}");
         std::process::exit(1);
@@ -1193,10 +1193,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     producer_template
         .set_render_radius_scale(RENDER_RADIUS_SCALE)
         .map_err(|e| format!("100k producer radius scale: {e}"))?;
-    let recipe_matches_on_disk = args
-        .repo_root
-        .join(RUNTIME_RECIPE_PATH)
-        .exists()
+    let recipe_matches_on_disk = args.repo_root.join(RUNTIME_RECIPE_PATH).exists()
         && sha256_file(&args.repo_root.join(RUNTIME_RECIPE_PATH))? == recipe_sha;
 
     println!(
@@ -1223,8 +1220,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         && recipe.seed == 1337
         && producer_template.particle_count() == TARGET_PARTICLES as usize
         && producer_template.seed_input().particles.len() == TARGET_PARTICLES as usize
-        && producer_template.seed_input().trail_ring.len()
-            == TARGET_PARTICLES as usize * 8
+        && producer_template.seed_input().trail_ring.len() == TARGET_PARTICLES as usize * 8
         && recipe_matches_on_disk;
     checks.check(
         "exact_production_100k_recipe",
@@ -1266,11 +1262,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             .iter()
             .map(|s| s.stage(Stage::ParticleStep))
             .collect();
-        let overlay_vals: Vec<f64> = r
-            .samples
-            .iter()
-            .map(|s| s.stage(Stage::Overlay))
-            .collect();
+        let overlay_vals: Vec<f64> = r.samples.iter().map(|s| s.stage(Stage::Overlay)).collect();
         let total_vals: Vec<f64> = r.samples.iter().map(|s| s.total_busy_ms).collect();
         let wall_vals: Vec<f64> = r.samples.iter().map(|s| s.wall_ms).collect();
         eprintln!(
@@ -1328,7 +1320,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut stage_stats_steady: Map<String, Value> = Map::new();
     for stage in STAGES {
         let vals: Vec<f64> = all_samples.iter().map(|s| s.stage(stage)).collect();
-        if all_samples.iter().any(|s| s.stage_record_count[stage.index()] > 0) {
+        if all_samples
+            .iter()
+            .any(|s| s.stage_record_count[stage.index()] > 0)
+        {
             stage_stats.insert(stage.name().to_string(), stats_json(&vals));
         }
         let steady: Vec<f64> = all_samples
@@ -1430,10 +1425,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let alive_predicate_all = all_samples.iter().all(|s| s.alive == s.expected_alive);
     let alive_first = all_samples.first().map(|s| s.alive).unwrap_or(0);
     let alive_last = all_samples.last().map(|s| s.alive).unwrap_or(0);
-    let alive_first_expected = all_samples
-        .first()
-        .map(|s| s.expected_alive)
-        .unwrap_or(0);
+    let alive_first_expected = all_samples.first().map(|s| s.expected_alive).unwrap_or(0);
     let alive_last_expected = all_samples.last().map(|s| s.expected_alive).unwrap_or(0);
     let args_consistent_all = all_samples.iter().all(|s| s.args_consistent);
     let alive_indices_all_ok = all_samples
@@ -1454,10 +1446,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let off_no_particle_labels = round_results.iter().all(|r| !r.off_particle_labels_present);
     let off_no_runner = true; // measure_round fails closed if a runner exists while disabled
     let _ = off_no_runner;
-    let distinct_final_hashes: BTreeSet<&String> = round_results
-        .iter()
-        .map(|r| &r.final_hdr_sha256)
-        .collect();
+    let distinct_final_hashes: BTreeSet<&String> =
+        round_results.iter().map(|r| &r.final_hdr_sha256).collect();
     let identical_final_hash_all = distinct_final_hashes.len() == 1;
     let identical_alive_series_all = round_results
         .windows(2)
@@ -1470,8 +1460,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             && s.residency_delta.resident_seeds == 1
             && s.residency_delta.resident_steps == 1
             && s.residency_delta.uniform_uploads == 1
-            && s.residency_delta.particle_state_bytes_uploaded
-                == u64::from(TARGET_PARTICLES) * 64
+            && s.residency_delta.particle_state_bytes_uploaded == u64::from(TARGET_PARTICLES) * 64
     });
     let steady_ok = all_samples.iter().filter(|s| s.step >= 2).all(|s| {
         s.residency_delta.particle_state_uploads == 0
@@ -1537,8 +1526,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _steady_wall_p95 = stat_num(&steady_wall_stats, "p95");
 
     let g3_pass = step_p95.is_finite() && step_p95 < G3_LIMIT_MS;
-    let g3_including_draw_pass =
-        sim_draw_p95.is_finite() && sim_draw_p95 < G3_LIMIT_MS;
+    let g3_including_draw_pass = sim_draw_p95.is_finite() && sim_draw_p95 < G3_LIMIT_MS;
     let all_total_busy_under_budget = total_busy.iter().all(|&v| v < FRAME_BUDGET_MS);
     let g2_pass = false;
     let g2_reason = format!(

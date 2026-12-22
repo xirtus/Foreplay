@@ -8,9 +8,10 @@
 //! distance, a parting, a thin LOD tier); film and game grooms hide them the
 //! same way, with a painted scalp under the strands.
 //!
-//! Density comes from the groom's own roots at the rest pose: each head
-//! vertex counts the roots within `radius_m`, so the edge fades out as the
-//! roots thin and there is no hard painted hairline.
+//! Density comes from the groom itself at the rest pose: each head vertex
+//! counts the roots and strand points within `RADIUS_M` of it, so hair lying
+//! on the skin (a swept fringe) is covered too, and the edge fades out as
+//! the hair thins, with no hard painted hairline.
 
 use std::collections::HashMap;
 
@@ -29,8 +30,8 @@ pub(super) const UNDERLAY_RGB_ENV: &str = "FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB";
 /// Roots are about 1 mm apart on the Tina groom; 4 mm gathers ~50 at full
 /// density and a handful at the hairline.
 const RADIUS_M: f32 = 0.004;
-/// Root count within `RADIUS_M` that reads as full coverage.
-const FULL_COUNT: f32 = 14.0;
+/// Root and strand-point count within `RADIUS_M` that reads as full coverage.
+const FULL_COUNT: f32 = 40.0;
 /// How far the underlay replaces the skin at full density.
 const STRENGTH: f32 = 0.92;
 
@@ -65,7 +66,12 @@ pub(super) fn apply(
     if strands.is_empty() {
         return None;
     }
-    let roots: Vec<Vec3> = strands.iter().map(|strand| strand.root_pos).collect();
+    // Roots, plus every strand point lying on the skin: a fringe swept over
+    // the forehead covers skin that has no roots under it.
+    let roots: Vec<Vec3> = strands
+        .iter()
+        .flat_map(|strand| std::iter::once(strand.root_pos).chain(strand.control_points.iter().copied()))
+        .collect();
     let rgb_srgb = override_rgb().unwrap_or_else(|| underlay_rgb(look));
 
     let density = vertex_density(&positions, &roots);
@@ -76,7 +82,7 @@ pub(super) fn apply(
     let albedo = textures.albedo.as_mut()?;
     let (width, height, rgba) = albedo.edit_base_level();
     let mask = raster_density(&head.item.vertices, &head.item.indices, &density, width, height);
-    let mask = blur(&mask, width as usize, height as usize, (width.max(height) / 512).max(1) as usize);
+    let mask = blur(&mask, width as usize, height as usize, (width.max(height) / 160).max(1) as usize);
     let mut texels_painted = 0;
     for (texel, &weight) in rgba.chunks_exact_mut(4).zip(&mask) {
         if weight == 0 {

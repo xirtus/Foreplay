@@ -448,6 +448,13 @@ impl IslandGame {
         }
     }
 
+    /// Passers-by as Persona people (plugin `persona-people`).
+    pub fn use_persona_people(&mut self) {
+        if let Some(c) = self.alive.crowd.as_mut() {
+            c.use_persona_people(7);
+        }
+    }
+
     pub fn new(scene: Arc<Scene>, spawn: &str) -> Self {
         IslandWorld::register_props(&scene.content.instanced);
         let base = match spawn {

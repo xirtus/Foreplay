@@ -35,6 +35,7 @@
 //! capacity, and the produce pass still uses the static capacity grid. The Hi-Z path is opt-in
 //! (default off) and uses the existing VisBuf depth-output readback as its depth source.
 
+use foreplay_render::det_math::{det_cos, det_sin, det_sin_cos};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -476,14 +477,14 @@ pub fn tessera_gpu_driven_displaced_sphere_tri_mesh(
     let mut uvs = Vec::with_capacity(vertex_count);
     let mut indices = Vec::with_capacity(stacks * slices * 6);
     let rock_radius = |dir: Vec3| -> f32 {
-        let n1 = (dir.x * 3.1 + dir.y * 2.3).sin() * (dir.z * 2.7).cos();
-        let n2 = (dir.y * 6.7 - dir.z * 5.3).sin() * 0.35;
+        let n1 = det_sin(dir.x * 3.1 + dir.y * 2.3) * det_cos(dir.z * 2.7);
+        let n2 = det_sin(dir.y * 6.7 - dir.z * 5.3) * 0.35;
         radius * (1.0 + 0.14 * n1 + 0.05 * n2)
     };
     for iy in 0..=stacks {
         let v = iy as f32 / stacks as f32;
         let theta = v * std::f32::consts::PI;
-        let (sin_t, cos_t) = (theta.sin(), theta.cos());
+        let (sin_t, cos_t) = det_sin_cos(theta);
         for ix in 0..=slices {
             let u = ix as f32 / slices as f32;
             let phi = if ix == slices {
@@ -491,7 +492,8 @@ pub fn tessera_gpu_driven_displaced_sphere_tri_mesh(
             } else {
                 u * std::f32::consts::TAU
             };
-            let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin()).normalize();
+            let (sin_p, cos_p) = det_sin_cos(phi);
+            let dir = Vec3::new(sin_t * cos_p, cos_t, sin_t * sin_p).normalize();
             let p = dir * rock_radius(dir);
             positions.push(p);
             normals.push(dir);

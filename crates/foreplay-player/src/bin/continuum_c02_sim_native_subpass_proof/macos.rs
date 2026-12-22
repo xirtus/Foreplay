@@ -21,7 +21,6 @@
 //! Usage:
 //!   continuum_c02_sim_native_subpass_proof --out <dir> [--steps 24] [--rounds 3] [--repo-root .]
 
-#![cfg(target_os = "macos")]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
@@ -33,16 +32,16 @@ use std::time::{Duration, Instant};
 use bevy_math::Vec3;
 use foreplay_player::continuum_metal_timing as mt;
 use foreplay_player::continuum_producer::ContinuumParticleProducer;
-use foreplay_render::WgpuRenderDevice;
 use foreplay_render::gpu_particles_advanced::AdvancedParticlesGpuRunner;
-use serde_json::{Map, Value, json};
+use foreplay_render::WgpuRenderDevice;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.c02-sim-native-subpass-receipt/v1";
 const RECIPE_PATH: &str =
     "docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json";
 const RECIPE_JSON: &str = include_str!(
-    "../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+    "../../../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
 );
 const RENDER_RADIUS_SCALE: f32 = 0.16;
 const CAMERA_POS: [f32; 3] = [0.0, 0.55, 3.6];
@@ -141,7 +140,11 @@ fn stats(samples: &[f64]) -> Value {
     let mut s = samples.to_vec();
     s.sort_by(|a, b| a.total_cmp(b));
     let n = s.len();
-    let mean = if n == 0 { 0.0 } else { s.iter().sum::<f64>() / n as f64 };
+    let mean = if n == 0 {
+        0.0
+    } else {
+        s.iter().sum::<f64>() / n as f64
+    };
     json!({
         "n": n,
         "p50": r6(percentile(&s, 0.50)),
@@ -179,7 +182,7 @@ fn union_span_ms(windows: &[(f64, f64)]) -> f64 {
     total * 1000.0
 }
 
-fn main() {
+pub fn main() {
     if let Err(err) = run() {
         eprintln!("continuum_c02_sim_native_subpass_proof failed: {err}");
         std::process::exit(1);
@@ -194,10 +197,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recipe_sha = sha256_hex(RECIPE_JSON.as_bytes());
     let recipe_disk_sha = sha256_hex(&recipe_on_disk);
     if recipe_sha != recipe_disk_sha {
-        return Err(format!(
-            "embedded recipe sha {recipe_sha} != on-disk {recipe_disk_sha}"
-        )
-        .into());
+        return Err(
+            format!("embedded recipe sha {recipe_sha} != on-disk {recipe_disk_sha}").into(),
+        );
     }
 
     let gpu = WgpuRenderDevice::new_or_fallback();
@@ -243,7 +245,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             let _out = runner.step_resident(device, queue, &input)?;
             let wall_ms = wall.elapsed().as_secs_f64() * 1000.0;
             if !mt::wait_complete_since(device, boundary, WAIT) {
-                return Err(format!("round {round} step {step}: command buffers did not complete").into());
+                return Err(
+                    format!("round {round} step {step}: command buffers did not complete").into(),
+                );
             }
             let records = mt::take_since(boundary);
             let mut windows = Vec::new();
@@ -255,12 +259,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                     .fold(f64::INFINITY, f64::min);
                 let seq: Vec<Value> = records
                     .iter()
-                    .map(|r| json!({
-                        "label": r.label,
-                        "start_ms": r6((r.gpu_start_s - min_start) * 1000.0),
-                        "end_ms": r6((r.gpu_end_s - min_start) * 1000.0),
-                        "dur_ms": r6(r.gpu_duration_ms()),
-                    }))
+                    .map(|r| {
+                        json!({
+                            "label": r.label,
+                            "start_ms": r6((r.gpu_start_s - min_start) * 1000.0),
+                            "end_ms": r6((r.gpu_end_s - min_start) * 1000.0),
+                            "dur_ms": r6(r.gpu_duration_ms()),
+                        })
+                    })
                     .collect();
                 windows_diag.push(json!({"step": step, "records": seq}));
             }
@@ -283,7 +289,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             }
             for expected in STAGE_LABELS {
                 if !counts.contains_key(expected) {
-                    *missing_expected_labels.entry(expected.to_string()).or_insert(0) += 1;
+                    *missing_expected_labels
+                        .entry(expected.to_string())
+                        .or_insert(0) += 1;
                 }
             }
             let bundle = union_span_ms(&windows);

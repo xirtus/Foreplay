@@ -18,6 +18,8 @@ cargo run --release -p foreplay-snow --features app --bin snowfield
 | V | take the shovel out or put it away; left mouse cuts a load, left again heaves it, right mouse lays it as a block |
 | I | start an igloo in front of you (or go on with it); left mouse sends the block in hand to where its outline shows; I again puts it aside |
 | C | climb into the snowcat (or out); W/S drive, A/D steer, Q raises the blade, which ploughs the snow ahead into a heap and breaks walls |
+| P | start a snowball fight against Juniper, Otis and Wren, or end it. They scoop real snow, hide behind the walls, aim and throw; each hit cools you, and at zero warmth you are down for three seconds. First to 8 knock-downs wins; the score is in the window title |
+| H | play the showcase, or stop it: eight scenes (wading, gloves, impact, shovel, snowman, plough, igloo, fight), each a script pressing the same keys on the live snow with its own cameras. Space skips to the next scene; the title shows the scene and its caption |
 | M | sound on or off |
 | T, 1 2 3 | slow motion, evening / noon / blue light |
 | Esc | let go of the mouse |
@@ -32,6 +34,8 @@ snowfield --size 1280x720        # in real pixels; also sizes the window
 snowfield --browser              # as coarse as the browser version, to compare
 snowfield --shots out --sound out.wav   # what the fixed scene sounds like
 snowfield --shots out --watch 2.3,40   # pictures from 2.3 m away, 40° round from the front
+snowfield --fight hard           # start in a snowball fight (easy, normal or hard)
+snowfield --show 1               # start the showcase at scene 1; with --shots, pictures of each beat
 ```
 
 The walker is a real human shape under the parka when `scripts/snow/fetch_body.sh` has fetched
@@ -101,5 +105,9 @@ setting). Snow alone over the same scene, same four cores, one run each, without
 
 ## Not here
 
-The browser page's rivals and showcase. No other Foreplay scene uses this crate yet; one that does must hand over its
+Everything on the browser page is here now. Two differences in the showcase: the native walker's
+arms follow the roller, shovel and igloo blocks as a player's do rather than the browser's hand-placed
+poses, and the bough throw and the lantern inside the igloo are left out.
+
+No other Foreplay scene uses this crate yet; one that does must hand over its
 depth to `Field` rather than keep a second pack beside it.

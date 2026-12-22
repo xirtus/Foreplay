@@ -1825,6 +1825,17 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::AttrTransfer { .. } => "AttrTransfer",
         SopOp::PolyReduceAttr { .. } => "PolyReduceAttr",
         SopOp::AutoUv { .. } => "AutoUv",
+        SopOp::PolyBevel(_) => "PolyBevel",
+        SopOp::PolyExtrude(_) => "PolyExtrude",
+        SopOp::PolyBridge(_) => "PolyBridge",
+        SopOp::PolyFill(_) => "PolyFill",
+        SopOp::Subdivide(_) => "Subdivide",
+        SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
+        SopOp::Connectivity { .. } => "Connectivity",
+        SopOp::FindShortestPath { .. } => "FindShortestPath",
+        SopOp::Remesh { .. } => "Remesh",
+        SopOp::SdfMorph { .. } => "SdfMorph",
+        SopOp::ConvertVdbAdaptive { .. } => "ConvertVdbAdaptive",
     }
 }
 

@@ -144,8 +144,23 @@ fn zoom_views(
         for _ in 0..warmup {
             runtime.render_offscreen_unified_hdr(w, h).expect("warm-up frame");
         }
+        let mut input = runtime.unified_scene_input(w, h).expect("scene input");
+        // Screen-space GI is single-frame noise in an offscreen capture (dark,
+        // speckled skin); it is off unless FOREPLAY_HAIR_VIEWS_OFF says otherwise.
+        if let Ok(flags) = std::env::var("FOREPLAY_HAIR_VIEWS_OFF").or_else(|_| Ok::<_, ()>("ssgi".into())) {
+            for flag in flags.split(',').filter(|f| !f.is_empty()) {
+                match flag {
+                    "ssgi" => input.config.enable_ssgi = false,
+                    "ssr" => input.config.enable_ssr = false,
+                    "fog" => input.config.enable_volumetric_fog = false,
+                    "rays" => input.config.rays = Default::default(),
+                    other => panic!("unknown flag {other}"),
+                }
+            }
+        }
         let frame = runtime
-            .render_offscreen_unified_hdr(w, h)
+            .render_device
+            .render_scene_unified_hdr(&input)
             .unwrap_or_else(|error| panic!("render {name}: {error:?}"));
         let ps = runtime.portable_personas();
         let tier = ps.lod_tiers()[&persona];
