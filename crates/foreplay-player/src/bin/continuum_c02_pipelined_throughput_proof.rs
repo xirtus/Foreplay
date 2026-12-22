@@ -1270,6 +1270,11 @@ fn pipelined_round(
     };
 
     let _ = (last_submit, alloc_before_enable);
+    let final_draw_calls = draw_calls_of(&samples);
+    let final_particles_output_present = samples
+        .last()
+        .is_some_and(|s| s.particles_output_present);
+    let final_tick = samples.last().map(|s| s.tick).unwrap_or(0);
 
     Ok(RoundResult {
         round,
@@ -1298,15 +1303,13 @@ fn pipelined_round(
         final_sections: rb.sections,
         final_billboard_args: rb.billboard_args,
         final_ribbon_args: rb.ribbon_args,
-        final_draw_calls: draw_calls_of(&samples),
-        final_particles_output_present: samples
-            .last()
-            .is_some_and(|s| s.particles_output_present),
+        final_draw_calls,
+        final_particles_output_present,
         producer_frames_emitted: stats.frames_emitted,
         producer_last_frame_index: stats.last_frame_index,
         producer_recipe_sha256,
         producer_seed_sha256,
-        final_tick: samples.last().map(|s| s.tick).unwrap_or(0),
+        final_tick,
     })
 }
 
@@ -1622,6 +1625,7 @@ fn serial_control_round(
         .continuum_particle_effect()
         .ok_or("serial control: producer was detached")?
         .stats();
+    let _ = prev_comp;
 
     Ok(SerialResult {
         samples,
@@ -2094,7 +2098,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     >= (r.samples.len() * 3) / 4
             }),
         format!(
-            "depth={} : in_flight_after_submit histograms {} ; frames_submit_returned_with_incomplete_cb per round {:?} ; max incomplete CBs after submit per round {:?}",
+            "depth={} : in_flight_after_submit histograms {:?} ; frames_submit_returned_with_incomplete_cb per round {:?} ; max incomplete CBs after submit per round {:?}",
             args.depth,
             rounds
                 .iter()

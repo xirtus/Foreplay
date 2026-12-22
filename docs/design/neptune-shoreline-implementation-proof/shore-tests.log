@@ -1,4 +1,22 @@
-    Blocking waiting for file lock on build directory
+   Compiling foreplay-ir v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-ir)
+   Compiling foreplay-core v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-core)
+   Compiling foreplay-platform v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-platform)
+   Compiling foreplay-abilities v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-abilities)
+   Compiling foreplay-gdscript v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-gdscript)
+   Compiling foreplay-ai v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-ai)
+   Compiling foreplay-fps v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-fps)
+   Compiling foreplay-script v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-script)
+   Compiling foreplay-flora v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-flora)
+   Compiling foreplay-rpg v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-rpg)
+   Compiling foreplay-persona v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-persona)
+   Compiling foreplay-net v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-net)
+   Compiling foreplay-audio v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-audio)
+   Compiling foreplay-gameplay v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-gameplay)
+   Compiling foreplay-gdext v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-gdext)
+   Compiling foreplay-assets v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-assets)
+   Compiling foreplay-physics v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-physics)
+   Compiling foreplay-render v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-render)
+   Compiling foreplay-polyamour v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-polyamour)
 warning: unused import: `compute_linear_hdr_metrics`
   --> crates/foreplay-render/src/rays_house/denoiser.rs:36:45
    |
@@ -7,9 +25,11 @@ warning: unused import: `compute_linear_hdr_metrics`
    |
    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
 
+   Compiling super-persona v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/super-persona)
+   Compiling foreplay-sim v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-sim)
+   Compiling foreplay-terrain v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-terrain)
 warning: `foreplay-render` (lib) generated 1 warning (run `cargo fix --lib -p foreplay-render` to apply 1 suggestion)
    Compiling foreplay-player v1.1.0 (/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/crates/foreplay-player)
-cargo(58381) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
 warning: method `frame_count` is never used
    --> crates/foreplay-player/src/portable_persona/cloth_playback.rs:105:12
     |
@@ -20,6 +40,12 @@ warning: method `frame_count` is never used
     |            ^^^^^^^^^^^
     |
     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `strand_budget_for_lod` is never used
+   --> crates/foreplay-player/src/portable_persona/groom.rs:284:15
+    |
+284 | pub(super) fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) -> usize {
+    |               ^^^^^^^^^^^^^^^^^^^^^
 
 warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(Debug)]` or a manual implementation
   --> crates/foreplay-player/src/character_motion.rs:42:1
@@ -42,8 +68,7 @@ warning: type does not implement `std::fmt::Debug`; consider adding `#[derive(De
 224 | | }
     | |_^
 
-warning: `foreplay-player` (lib) generated 3 warnings
-cargo(58790) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+warning: `foreplay-player` (lib) generated 4 warnings
 warning: unused import: `super::*`
     --> crates/foreplay-player/src/bin/fernbank_island/shore_band.rs:1860:9
      |
@@ -53,14 +78,22 @@ warning: unused import: `super::*`
      = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
 
 warning: variable does not need to be mutable
+    --> crates/foreplay-player/src/bin/fernbank_island/rocky_shore.rs:1986:9
+     |
+1986 |     let mut fail = |what: &str, receipt: &shore_bed::SandToolReceipt| -> String {
+     |         ----^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
    --> crates/foreplay-player/src/bin/fernbank_island/shore_residue.rs:178:9
     |
 178 |     let mut vertex = |position: Vec3, normal: Vec3, density: f32, feather: f32, age_s: f32| {
     |         ----^^^^^^
     |         |
     |         help: remove this `mut`
-    |
-    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
 
 warning: method `set_lens_seed` is never used
    --> crates/foreplay-player/src/bin/fernbank_island/renderer.rs:228:12
@@ -144,16 +177,22 @@ warning: methods `surface_height_at`, `breaking_at`, `front_at`, `flow_at`, `tic
 922 |     pub fn last_receipt(&self) -> BandReceipt {
     |            ^^^^^^^^^^^^
 
+warning: constant `TOOL_MAX_RADIUS_M` is never used
+  --> crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs:90:7
+   |
+90 | const TOOL_MAX_RADIUS_M: f32 = 2.5;
+   |       ^^^^^^^^^^^^^^^^^
+
 warning: methods `origin` and `is_bound` are never used
-   --> crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs:257:19
+   --> crates/foreplay-player/src/bin/fernbank_island/shore_bed.rs:324:19
     |
-179 | impl ShoreBed {
+245 | impl ShoreBed {
     | ------------- methods in this implementation
 ...
-257 |     pub(super) fn origin(&self) -> Vec2 {
+324 |     pub(super) fn origin(&self) -> Vec2 {
     |                   ^^^^^^
 ...
-584 |     pub(super) fn is_bound(&self) -> bool {
+669 |     pub(super) fn is_bound(&self) -> bool {
     |                   ^^^^^^^^
 
 warning: method `reset` is never used
@@ -165,39 +204,46 @@ warning: method `reset` is never used
 101 |     pub(super) fn reset(&mut self) {
     |                   ^^^^^
 
-warning: `foreplay-player` (bin "fernbank_island" test) generated 9 warnings (run `cargo fix --bin "fernbank_island" -p foreplay-player --tests` to apply 2 suggestions)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 11m 58s
-     Running unittests src/bin/fernbank_island.rs (target/debug/deps/fernbank_island-ce31e5e914a2d902)
+warning: `foreplay-player` (bin "fernbank_island" test) generated 11 warnings (run `cargo fix --bin "fernbank_island" -p foreplay-player --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 19s
+     Running unittests src/bin/fernbank_island.rs (target/debug/deps/fernbank_island-fa5162d7c9a8e0c7)
 
-running 58 tests
-test renderer::shore_lens::tests::aged_wetness_handles_edges ... ok
-test renderer::shore_lens::tests::aged_wetness_is_exponential_with_a_dry_threshold ... ok
-test renderer::shore_lens::tests::lens_film_defaults_dry ... ok
-test renderer::shore_lens::tests::lens_film_clamps_splash_and_rejects_bad_dt ... ok
+running 65 tests
 test renderer::shore_lens::tests::lens_film_splash_keeps_the_thicker_film ... ok
+test renderer::shore_lens::tests::aged_wetness_handles_edges ... ok
 test renderer::shore_lens::tests::lens_film_full_splash_is_gone_after_about_two_seconds ... ok
+test renderer::shore_lens::tests::lens_film_defaults_dry ... ok
 test renderer::shore_lens::tests::lens_film_single_step_and_stepped_decay_agree ... ok
 test renderer::shore_lens::tests::lens_film_wet_is_aged_then_advanced ... ok
+test renderer::shore_lens::tests::aged_wetness_is_exponential_with_a_dry_threshold ... ok
 test renderer::shore_lens::tests::lens_state_defaults_dry_and_inactive ... ok
+test renderer::shore_lens::tests::lens_film_clamps_splash_and_rejects_bad_dt ... ok
 test renderer::shore_lens::tests::lens_state_seed_roundtrips_and_rejects_non_finite ... ok
-synthetic front: centre breaking=0.328
 test renderer::shore_lens::tests::lens_state_setter_clamps_and_roundtrips ... ok
 test rocky_shore_sim::tests::free_film_recedes_before_pore_stain ... ok
+synthetic front: centre breaking=0.328
 test shore_band::tests::breaking_is_read_only_and_requires_rise_steepness_and_convergence ... ok
-test shore_band::tests::flat_water_and_dry_cells_report_no_breaking ... ok
 test renderer::shore_lens::tests::shore_lens_wgsl_parses_and_validates_with_naga ... ok
-test shore_bed::tests::grid_bed_feedback_matches_the_dense_field ... ok
+test shore_band::tests::flat_water_and_dry_cells_report_no_breaking ... ok
 test shore_bed::tests::dry_stamp_is_shallower_and_repeat_boots_respect_bounds ... ok
+test shore_bed::tests::grid_bed_feedback_matches_the_dense_field ... ok
 test shore_bed::tests::boot_stamp_cuts_rims_and_balances_volume ... ok
+test shore_bed::tests::dig_cuts_a_bounded_bowl_and_ledger_closes ... ok
+test shore_bed::tests::invalid_tool_arguments_are_rejected_without_mutation ... ok
+test shore_bed::tests::pour_heap_never_exceeds_its_counted_source_budget ... ok
 test shore_bed::tests::avalanche_moves_a_tall_pile_downhill_conserving_volume ... ok
 test shore_bed::tests::rejects_invalid_dimensions_and_base_values ... ok
+test shore_bed::tests::rill_runs_downhill_and_ledgers_its_cut_volume ... ok
+test shore_bed::tests::sand_tools_are_deterministic_and_snapshot_round_trips ... ok
+test shore_bed::tests::smooth_conserves_volume_and_reduces_the_peak ... ok
 RUNUP amplitude=0.08 threshold=0.012 band=-0.122 coarse_interp=0.012 diff=-0.134
 RUNUP amplitude=0.08 threshold=0.020 band=-0.178 coarse_interp=-0.112 diff=-0.066
-RUNUP amplitude=0.11 threshold=0.012 band=-0.134 coarse_interp=0.002 diff=-0.136
-RUNUP amplitude=0.11 threshold=0.020 band=-0.182 coarse_interp=-0.130 diff=-0.052
 SWITCH90 receipt tick=90 debit=0.01434 credit=0.01472 exchange=0.02907 band_vol=165.8379 ledger_resid=2.016e-3 ledger_rel=1.198e-5 total_err=2.028e-3 plain_err=-2.213e-6
 test shore_band::tests::micro_swash_switch_is_off_by_default_and_band_is_optional ... ok
+test shore_bed::tests::wall_line_is_bounded_and_closed_against_its_source_budget ... ok
 test shore_bed::tests::zero_delta_reproduces_the_untouched_bed ... ok
+RUNUP amplitude=0.11 threshold=0.012 band=-0.134 coarse_interp=0.002 diff=-0.136
+RUNUP amplitude=0.11 threshold=0.020 band=-0.182 coarse_interp=-0.130 diff=-0.052
 test shore_breakers::tests::moving_crest_bridges_noisy_columns_and_lands_on_the_receiver ... ok
 test shore_camps::tests::selection_prefers_safe_shelter_and_preserves_camp_ids ... ok
 test shore_camps::tests::unsafe_and_missing_arrival_data_cannot_be_committed ... ok
@@ -206,20 +252,20 @@ test shore_dragon::tests::downwash_only_tracks_the_leads_low_offshore_downstroke
 test shore_dragon::tests::flank_camera_frames_the_flock_without_occupying_a_camp ... ok
 test shore_dragon::tests::meshes_and_instances_remain_valid_through_one_flight ... ok
 test shore_dragon::tests::three_dragons_share_meshes_but_use_separate_flight_lanes_and_finishes ... ok
+CLOSED1200 drift=2.231e-6 ledger_ratio=4.077e-7 exchange=627.0631 m3 worst_tick=3.370e-5 debit=324.6285 credit=302.4346 peak_breaking=0.496
 test shore_dragon::tests::weather_moves_the_dragon_and_the_same_wind_replays_exactly ... ok
 test shore_hearth::tests::cutting_fuel_leaves_wind_driven_smoke_and_coals ... ok
 test shore_hearth::tests::split_fuel_logs_have_closed_indexed_hulls_and_disjoint_uv_charts ... ok
 test shore_hearth::tests::the_fire_emits_one_proxy_in_front_of_its_ray_box ... ok
 test shore_hearth::tests::wet_grain_suppresses_flame_emits_steam_and_replays ... ok
-CLOSED1200 drift=2.231e-6 ledger_ratio=4.077e-7 exchange=627.0631 m3 worst_tick=3.370e-5 debit=324.6285 credit=302.4346 peak_breaking=0.496
 RUNUP amplitude=0.14 threshold=0.012 band=-0.144 coarse_interp=-0.042 diff=-0.102
 RUNUP amplitude=0.14 threshold=0.020 band=-0.194 coarse_interp=-0.202 diff=0.008
 RUNUP amplitude=0.18 threshold=0.012 band=-0.148 coarse_interp=-0.030 diff=-0.118
 RUNUP amplitude=0.18 threshold=0.020 band=-0.198 coarse_interp=-0.182 diff=-0.016
 test shore_band::tests::closed_coupled_fixture_conserves_and_replays_over_1200_ticks ... ok
+test rocky_shore_sim::tests::rocks_deflect_the_breaker_and_swash_leaves_a_wet_band ... ok
 RUNUP amplitude=0.26 threshold=0.012 band=-0.198 coarse_interp=-0.246 diff=0.048
 RUNUP amplitude=0.26 threshold=0.020 band=-0.250 coarse_interp=-0.294 diff=0.044
-test rocky_shore_sim::tests::rocks_deflect_the_breaker_and_swash_leaves_a_wet_band ... ok
 RUNUP amplitude=0.34 threshold=0.012 band=-0.002 coarse_interp=-0.212 diff=0.210
 RUNUP amplitude=0.34 threshold=0.020 band=-0.052 coarse_interp=-0.274 diff=0.222
 test shore_band::tests::low_crest_fine_band_changes_runup_reach_vs_interpolated_coarse ... ok
@@ -236,9 +282,6 @@ test shore_weather::tests::weather_geometry_is_repeatable_and_bounded ... ok
 test waterfall::tests::generated_pulses_share_the_shoreline_contact_and_foam_fields ... ok
 test shore_residue::tests::live_sim_residue_projects_to_bounded_finite_patches ... ok
 test shore_bed::tests::solid_rock_cell_never_loses_bed_height ... ok
-test shore_band::attempt3_diag::diag_band_boundary_surface has been running for over 60 seconds
-test shore_bed::tests::long_flow_sweep_does_not_run_away_or_produce_nan has been running for over 60 seconds
-test shore_bed::tests::quiet_fixture_keeps_footprints_for_sixty_seconds has been running for over 60 seconds
 DIAG row row=0 z=-9.53 max_y=2.031 max_jump=2.925 at x=-3.97 large_jumps=76 top=(2.9250445, -3.9749994, -9.525001)
 DIAG row row=1 z=-9.38 max_y=1.999 max_jump=2.850 at x=-3.97 large_jumps=74 top=(2.849786, -3.9749994, -9.375)
 DIAG row row=2 z=-9.23 max_y=2.222 max_jump=2.509 at x=-4.72 large_jumps=57 top=(2.5085516, -4.725, -9.225)
@@ -250,6 +293,8 @@ DIAG row row=79 z=2.32 max_y=0.707 max_jump=0.211 at x=-7.12 large_jumps=0 top=(
 DIAG max curvature 1.177 at (-4.725, -9.225)
 DIAG row0 values: -11.9:-0.75/0.72 -9.5:0.78/2.25 -7.1:0.98/2.45 -4.7:2.03/3.53 -2.3:1.29/2.80 0.1:1.06/2.52 2.5:-0.51/0.90 4.9:1.02/2.43 7.3:0.94/2.37 9.7:0.77/2.17
 test shore_band::attempt3_diag::diag_band_boundary_surface ... ok
+test shore_bed::tests::long_flow_sweep_does_not_run_away_or_produce_nan has been running for over 60 seconds
+test shore_bed::tests::quiet_fixture_keeps_footprints_for_sixty_seconds has been running for over 60 seconds
 test shore_landscape::eelgrass::tests::eelgrass_placement_is_deterministic_and_only_appends_to_the_meadow has been running for over 60 seconds
 test shore_landscape::eelgrass::tests::eelgrass_roots_stay_on_the_submerged_bed_with_tips_under_the_surface has been running for over 60 seconds
 test shore_landscape::eelgrass::tests::eelgrass_roots_stay_outside_the_cooked_rock_footprints has been running for over 60 seconds
@@ -261,6 +306,6 @@ test shore_bed::tests::long_flow_sweep_does_not_run_away_or_produce_nan ... ok
 test shore_landscape::eelgrass::tests::eelgrass_placement_is_deterministic_and_only_appends_to_the_meadow ... ok
 test shore_bed::tests::quiet_fixture_keeps_footprints_for_sixty_seconds ... ok
 
-test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 193.33s
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 195.61s
 
 exit=0

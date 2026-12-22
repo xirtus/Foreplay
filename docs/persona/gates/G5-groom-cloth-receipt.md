@@ -85,3 +85,10 @@ even-sampled curves, 4,515 control points): hair 5 behind, 3 deeper than
 deeper than 0.5 mm (1.195%), worst −1.7240 mm. Predeclared tolerances fail
 (hair worst, root anchor, cloth deep%, cloth worst). Rest only; normal-sign
 proxy, not parity. G5-4 remains FAIL. See research/g5-4-geometry-proxy-round77.md.
+
+**Round 78 note (uncommitted, not re-audited):** rest-pose in-memory contact
+correction (margin 0.25 mm; roots snapped, hair/cloth pushed along nearest
+normal) passes same round-77 contract: hair deep 3→0, worst −1.0257→+0.2500mm;
+root 0.1801→0.0001mm; cloth deep 134→0, worst −1.7240→+0.2488mm. Fit moved
+10 hair points (max 1.2757mm) and 459 cloth vertices (max 1.9740mm); authored
+assets unchanged. Still rest proxy, no pose/LOD validation; G5-4 FAIL.
