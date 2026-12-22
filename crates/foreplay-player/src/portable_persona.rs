@@ -62,6 +62,8 @@ pub struct PersonaTissueMetrics {
 pub(crate) struct PersonaDraw {
     pub(crate) item: HardwareDrawItem3D,
     pub(crate) maps: Option<Arc<ImportedPbrTextures>>,
+    /// Subsurface scattering strength for the unified pass (skin draws).
+    pub(crate) sss_strength: f32,
 }
 
 /// Summary of a pinned document's body-control evaluation applied to the
@@ -505,6 +507,7 @@ impl PortablePersonaScene {
             PersonaDraw {
                 item,
                 maps: draw.maps.clone(),
+                sss_strength: draw.sss_strength,
             }
         }))
     }
