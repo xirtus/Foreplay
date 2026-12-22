@@ -1,0 +1,263 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Soil in the air: what [`Soil::dig`] lifts flies as Iguazu particles on the GPU, and where
+//! each crumb comes to rest its mass goes back into the field with [`Soil::spill`].
+//!
+//! Every crumb is one horizon's soil and knows its kilograms, so nothing is made or lost: the
+//! soil in the field, plus [`Throw::in_flight`], plus [`Throw::outside`] always adds up.
+
+use crate::{ALL, BULK, Horizon, Soil, Spoil};
+use foreplay_lattice::util::Rng;
+use iguazu::{Cargo, HeightField, IguazuConfig, IguazuError, IguazuSystem, Particle};
+use std::collections::BTreeMap;
+
+/// One flying crumb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crumb {
+    pub at: [f32; 3],
+    pub radius: f32,
+    /// Seconds since it was thrown.
+    pub age: f32,
+    pub horizon: Horizon,
+    /// Stays the same while it flies.
+    pub slot: u32,
+}
+
+/// Soil flying over a patch.
+#[derive(Debug)]
+pub struct Throw {
+    /// The particles, for drawing with `iguazu::IguazuRenderer`.
+    pub particles: IguazuSystem,
+    pub config: IguazuConfig,
+    cargo: Cargo<Spoil>,
+    outside: Spoil,
+    rng: Rng,
+    time: f32,
+}
+
+/// The surface of a patch as ground for the particles.
+#[must_use]
+pub fn ground(soil: &Soil) -> HeightField {
+    let half = soil.cell * 0.5;
+    HeightField {
+        width: soil.n as u32,
+        depth: soil.n as u32,
+        origin_xz: [soil.origin.0 + half, soil.origin.1 + half],
+        cell: soil.cell,
+        heights: soil.top.clone(),
+    }
+}
+
+impl Throw {
+    /// Room for `crumbs` flying at once over `soil`.
+    pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue, soil: &Soil, crumbs: u32) -> Result<Throw, IguazuError> {
+        let mut particles = IguazuSystem::new(dev, crumbs, crumbs)?;
+        particles.set_height_field(dev, queue, &ground(soil))?;
+        let config = IguazuConfig {
+            drag: 0.25,
+            restitution: 0.12,
+            friction: 0.55,
+            rest_speed: 0.10,
+            rest_min_age: 0.10,
+            ..Default::default()
+        };
+        Ok(Throw {
+            particles,
+            config,
+            cargo: Cargo::new(crumbs),
+            outside: Spoil::default(),
+            rng: Rng(7),
+            time: 0.0,
+        })
+    }
+
+    /// Throws `spoil` as about `crumbs` crumbs from around `from` (a ball `spread` wide) at
+    /// `velocity`. Crumbs that had to make room for these land at once where they started.
+    pub fn fling(&mut self, queue: &wgpu::Queue, soil: &mut Soil, spoil: &Spoil, from: [f32; 3], velocity: [f32; 3], spread: f32, crumbs: u32) {
+        let total = spoil.total();
+        if total <= 0.0 || crumbs == 0 {
+            return;
+        }
+        let (mut flying, mut loads) = (Vec::new(), Vec::new());
+        let speed = velocity.iter().map(|v| v * v).sum::<f32>().sqrt();
+        for h in ALL {
+            let kg = spoil.kg[h.index()];
+            if kg <= 0.0 {
+                continue;
+            }
+            let n = ((crumbs as f32 * kg / total).round() as u32).max(1);
+            // crumbs of many sizes: weights first, then the exact share of the mass
+            let w: Vec<f32> = (0..n).map(|_| 0.03 + self.rng.f().powi(7) * 4.0).collect();
+            let sum: f32 = w.iter().sum();
+            for w in w {
+                let mut load = Spoil::default();
+                load.kg[h.index()] = kg * w / sum;
+                let r = (load.volume() * BULK * 0.75 / std::f32::consts::PI).cbrt();
+                let (p, v) = (self.ball(spread), self.ball(0.16 * speed));
+                // the load slides off the blade: what leaves last leaves slower and lower
+                let late = self.rng.f().powi(2);
+                let pace = 1.0 - 0.45 * late;
+                let c = h.linear();
+                let shade = 0.8 + 0.3 * w.min(1.0);
+                flying.push(Particle::new(
+                    [from[0] + p[0], from[1] + p[1].abs(), from[2] + p[2]],
+                    [0, 1, 2].map(|i| velocity[i] * pace + v[i] * (0.5 + late)),
+                    1e9,
+                    [c[0] * shade, c[1] * shade, c[2] * shade],
+                    r,
+                ));
+                loads.push(load);
+            }
+        }
+        // More crumbs than slots would overwrite each other within this one throw.
+        let room = self.particles.capacity() as usize;
+        while loads.len() > room {
+            let (Some(extra), Some(_)) = (loads.pop(), flying.pop()) else { break };
+            let k = loads.len() % room;
+            loads[k].add(&extra);
+        }
+        let first = self.particles.emit(queue, &flying);
+        for early in self.cargo.load(first, loads) {
+            Self::lay(soil, &mut self.outside, from[0], from[2], &early);
+        }
+    }
+
+    /// Records one step of flight.
+    pub fn step(&mut self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, dt: f32) {
+        self.time += dt;
+        self.particles.step(queue, encoder, &self.config, dt, self.time);
+    }
+
+    /// Turns every crumb that has come to rest since the last call into ground, and shows the
+    /// new surface to those still flying. Returns how many landed. Blocks until the GPU is done.
+    pub fn settle(&mut self, dev: &wgpu::Device, queue: &wgpu::Queue, soil: &mut Soil) -> Result<usize, IguazuError> {
+        let landed = self.cargo.unload(&self.particles.read_rested(dev, queue));
+        if landed.is_empty() {
+            return Ok(0);
+        }
+        let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.particles.clear_rested(&mut enc);
+        queue.submit([enc.finish()]);
+        // one small heap per column, in a fixed order whatever order the crumbs landed in
+        let mut heaps: BTreeMap<(usize, usize), Vec<(u32, Spoil)>> = BTreeMap::new();
+        for (r, load) in &landed {
+            match soil.at(r.pos_radius[0], r.pos_radius[2]) {
+                Some(column) => heaps.entry(column).or_default().push((r.slot(), *load)),
+                None => self.outside.add(load),
+            }
+        }
+        for ((i, j), mut loads) in heaps {
+            loads.sort_by_key(|(slot, _)| *slot);
+            let mut heap = Spoil::default();
+            loads.iter().for_each(|(_, l)| heap.add(l));
+            let (x, z) = soil.centre(i, j);
+            Self::lay(soil, &mut self.outside, x, z, &heap);
+        }
+        self.particles.set_height_field(dev, queue, &ground(soil))?;
+        Ok(landed.len())
+    }
+
+    /// A random offset, dense in the middle and at most `r` long.
+    fn ball(&mut self, r: f32) -> [f32; 3] {
+        let up = self.rng.f() * 2.0 - 1.0;
+        let (sn, cs) = (self.rng.f() * std::f32::consts::TAU).sin_cos();
+        let flat = (1.0 - up * up).max(0.0).sqrt();
+        let d = r * self.rng.f().powf(0.7);
+        [flat * cs * d, up * d, flat * sn * d]
+    }
+
+    fn lay(soil: &mut Soil, outside: &mut Spoil, x: f32, z: f32, spoil: &Spoil) {
+        if soil.at(x, z).is_some() {
+            soil.spill(x, z, soil.cell * 0.9, spoil);
+        } else {
+            outside.add(spoil);
+        }
+    }
+
+    /// Every crumb in the air, read back from the GPU: to draw them as real clods, or to check.
+    #[must_use]
+    pub fn crumbs(&self, dev: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Crumb> {
+        let all = self.particles.read_particles(dev, queue);
+        let flying = (0u32..).zip(all).filter(|(_, p)| p.is_alive());
+        flying
+            .filter_map(|(slot, p)| {
+                let load = self.cargo.get(slot)?;
+                let horizon = ALL.into_iter().find(|h| load.kg[h.index()] > 0.0)?;
+                let [x, y, z, age] = p.pos_age;
+                Some(Crumb { at: [x, y, z], radius: p.color_size[3], age, horizon, slot })
+            })
+            .collect()
+    }
+
+    /// Soil still in the air (kg by horizon).
+    #[must_use]
+    pub fn in_flight(&self) -> Spoil {
+        let mut s = Spoil::default();
+        self.cargo.in_flight().for_each(|l| s.add(l));
+        s
+    }
+
+    /// Soil that landed beyond the edge of the patch (kg by horizon).
+    #[must_use]
+    pub fn outside(&self) -> Spoil {
+        self.outside
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thrown_spadeful_becomes_ground_again_and_no_soil_is_lost() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            assert!(std::env::var_os("IGUAZU_REQUIRE_GPU").is_none(), "no graphics adapter");
+            eprintln!("no adapter: skipping GPU check");
+            return;
+        };
+        let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+        // a 2 m patch of forest floor in 1.6 cm columns
+        let mut soil = Soil::forest(128, 0.0156, 5, false);
+        let before = soil.mass();
+        let start = soil.height(0.55, 0.0);
+        let mut throw = Throw::new(&dev, &queue, &soil, 4096).expect("throw");
+        let spoil = soil.dig(-0.35, 0.0, 0.12, 0.15);
+        throw.particles.set_height_field(&dev, &queue, &ground(&soil)).expect("ground");
+        assert!(spoil.total() > 1.0, "a real spadeful: {} kg", spoil.total());
+        let y = soil.height(-0.35, 0.0) + 0.30;
+        throw.fling(&queue, &mut soil, &spoil, [-0.35, y, 0.0], [1.9, 1.7, 0.0], 0.06, 3000);
+
+        let books = |soil: &Soil, throw: &Throw| {
+            let (m, f, o) = (soil.mass(), throw.in_flight(), throw.outside());
+            for h in ALL {
+                let q = h.index();
+                let now = m[q] + f64::from(f.kg[q]) + f64::from(o.kg[q]);
+                assert!((now - before[q]).abs() <= 1e-4 * before[q].max(1.0), "{h:?}: {} kg became {now}", before[q]);
+            }
+        };
+        books(&soil, &throw);
+        let crumbs = throw.crumbs(&dev, &queue);
+        assert!((2990..=3010).contains(&crumbs.len()), "{} crumbs fly", crumbs.len());
+        let mut landed = 0;
+        for _ in 0..40 {
+            let mut enc = dev.create_command_encoder(&Default::default());
+            for _ in 0..12 {
+                throw.step(&queue, &mut enc, 1.0 / 120.0);
+            }
+            queue.submit([enc.finish()]);
+            landed += throw.settle(&dev, &queue, &mut soil).expect("settle");
+            books(&soil, &throw);
+            if throw.in_flight().total() == 0.0 {
+                break;
+            }
+        }
+        assert_eq!(throw.in_flight().total(), 0.0, "every crumb has landed ({landed} so far)");
+        assert!((2990..=3010).contains(&landed), "{landed} crumbs landed");
+        assert!(throw.outside().total() < 0.1 * spoil.total(), "most of it stays on the patch");
+        let heap = (0..=20).map(|i| soil.height(0.2 + 0.03 * i as f32, 0.0) - start).fold(f32::MIN, f32::max);
+        assert!(heap > 0.005, "a heap rises where it landed: {heap} m");
+    }
+}
