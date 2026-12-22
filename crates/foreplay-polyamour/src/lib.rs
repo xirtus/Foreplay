@@ -2,11 +2,13 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod bevel;
 pub mod cage_bake;
 pub mod constraint_graph;
 pub mod convex_decompose;
 pub mod convex_hull;
 pub mod curve_animate;
+pub mod extrude;
 pub mod fhda_interface;
 pub mod fracture_asset;
 pub mod fracture_levels;
@@ -22,6 +24,7 @@ pub mod live_link;
 pub mod mesh;
 pub mod mesh_slicer;
 pub mod modifiers;
+pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
 pub mod persona_bridge;

@@ -1834,6 +1834,8 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::BlendShapes(_) => "BlendShapes",
         SopOp::SequenceBlend(_) => "SequenceBlend",
         SopOp::ConvexDecompose(_) => "ConvexDecompose",
+        SopOp::Bevel(_) => "Bevel",
+        SopOp::Extrude(_) => "Extrude",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",
