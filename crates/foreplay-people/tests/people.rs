@@ -227,3 +227,32 @@ fn real_hands_and_feet_follow_every_body_and_pose() {
         assert_eq!(p.mesh(&skin).indices.len(), 36_874 * 3);
     }
 }
+
+#[test]
+fn fingers_bend_at_their_own_joints() {
+    use foreplay_people::motion::curl_fingers;
+    let p = Person::new(&PersonRecipe::woman(4, 1.7, 62.0)).unwrap();
+    let flat = foreplay_people::PoseSpec::rest();
+    let mut fist = flat.clone();
+    curl_fingers(&mut fist, 1.0);
+    let (a, b) = (p.pose(&flat).unwrap(), p.pose(&fist).unwrap());
+    let len = |u: [f32; 3], v: [f32; 3]| (0..3).map(|k| (u[k] - v[k]).powi(2)).sum::<f32>().sqrt();
+    // The left fingertip comes down toward the palm; nothing above the wrist moves.
+    let tip = (0..a.len())
+        .max_by(|&i, &j| a[i][0].total_cmp(&a[j][0]))
+        .unwrap();
+    assert!(b[tip][0] < a[tip][0] - 0.05 && b[tip][1] < a[tip][1] - 0.01);
+    let wrist = a[tip][0] - 0.24;
+    for (u, v) in a.iter().zip(&b) {
+        assert!(u[0].abs() > wrist || len(*u, *v) < 1e-4);
+    }
+    // Skin edges keep their length: bones turn about this hand's joints.
+    let mut stretched = 0;
+    for t in p.triangles() {
+        let (i, j) = (t[0] as usize, t[1] as usize);
+        if len(b[i], b[j]) > 2.5 * len(a[i], a[j]) + 0.002 {
+            stretched += 1;
+        }
+    }
+    assert!(stretched < 20, "{stretched} stretched edges");
+}

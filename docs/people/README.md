@@ -50,7 +50,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 
 `Person::mesh` replaces the scan's smooth gloves with hands that have knuckles, tendons and nails
 (`Person::real_hands`, on by default; turn it off for far crowds). Set `Outfit::barefoot` for feet with
-real toes instead of shoes. Both ride on the body, so they fit every shape and pose. They come from
+real toes instead of shoes. Both ride on the body, so they fit every shape and pose.
+The fingers bend with Genny's finger bones: every built-in motion has relaxed hands, and
+`motion::curl_fingers(&mut pose, amount)` closes them (1 = a loose fist). They come from
 Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook_hands_feet`, then
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
@@ -58,7 +60,6 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
-- Fingers follow one Genny carpal bone, so hands stay open in every pose.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
 ## In games
