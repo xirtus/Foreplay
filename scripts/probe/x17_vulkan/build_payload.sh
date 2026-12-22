@@ -29,6 +29,8 @@ PY
 cp "$HERE/autorun.sh" "$P/"
 (cd "$HERE/inject" && mkdir -p "$WORK/inj/usr" && cp -r lib "$WORK/inj/" && cp -r lib "$WORK/inj/usr/" \
   && cd "$WORK/inj" && tar czf "$P/x17vk-inject.tar.gz" --owner=0 --group=0 lib usr)
-cp "$HERE/ventoy.json.x17vk" "$WORK/"
-(cd "$WORK" && tar czf "$OUT" x17vk ventoy.json.x17vk)
+(cd "$HERE/v7/inject" && tar czf "$P/x17vk-inject-v7.tar.gz" --owner=0 --group=0 usr)
+mkdir -p "$P/v7" && cp "$HERE/v7/kernels.cfg" "$P/v7/"
+cp "$HERE/ventoy.json.x17vk" "$HERE/ventoy.json.x17vk-v7" "$WORK/"
+(cd "$WORK" && tar czf "$OUT" x17vk ventoy.json.x17vk ventoy.json.x17vk-v7)
 sha256sum "$OUT"; rm -rf "$WORK"
