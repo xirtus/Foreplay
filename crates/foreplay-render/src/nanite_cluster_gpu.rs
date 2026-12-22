@@ -3068,6 +3068,52 @@ fn cs_hierarchy_cull_clusters(
 }
 "#;
 
+/// Tiny single-invocation compute shader that turns one GPU frontier length into the
+/// `dispatch_workgroups_indirect` argument block for the next (finer) LOD level.
+///
+/// The level-synchronous hierarchy cull cannot write its own successor's dispatch size: the
+/// frontier length is only final once every workgroup of the current level has finished. This
+/// pass runs right after a level's cull pass (one 1x1x1 workgroup) and writes
+/// `ceil(frontier_len / 64)` (clamped to `[1, ceil(frontier_capacity / 64)]` for a non-empty
+/// level) into `dispatch_args[level]`, which the next `encode_cull` pass consumes via
+/// `dispatch_workgroups_indirect`.
+pub const NANITE_HIERARCHY_DISPATCH_ARGS_WGSL: &str = r#"
+struct GpuHierarchyPassUniforms {
+    lod_level: u32,
+    frontier_capacity: u32,
+    next_frontier_capacity: u32,
+    frontier_in_offset: u32,
+    frontier_out_offset: u32,
+    reserved0: u32,
+    reserved1: u32,
+    reserved2: u32,
+};
+
+struct HierarchyIndirectDispatchArgs {
+    x: u32,
+    y: u32,
+    z: u32,
+};
+
+@group(0) @binding(0) var<storage, read_write> state_counters: array<atomic<u32>>;
+@group(0) @binding(1) var<storage, read_write> dispatch_args: array<HierarchyIndirectDispatchArgs>;
+@group(0) @binding(2) var<uniform> u_pass: GpuHierarchyPassUniforms;
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_hierarchy_prepare_dispatch() {
+    let level = u_pass.lod_level;
+    let frontier_len = atomicLoad(&state_counters[2u + level]);
+    let max_groups = (u_pass.frontier_capacity + 63u) / 64u;
+    let needed = (frontier_len + 63u) / 64u;
+    // One workgroup floor for non-empty levels keeps every indirect dispatch dimension >= 1
+    // (empty frontiers then early-out in the cull kernel); an overflowed frontier is clamped to
+    // the static per-level ceiling.
+    var groups = max(needed, 1u);
+    groups = min(groups, max_groups);
+    dispatch_args[level] = HierarchyIndirectDispatchArgs(groups, 1u, 1u);
+}
+"#;
+
 // ============================================================================
 // 4. Hardware wgpu 30 Nanite Cluster Culler & Indirect Draw Driver
 // ============================================================================
@@ -4766,15 +4812,54 @@ pub const fn hierarchy_cull_level_stats_word(lod_count: u32, level: u32) -> usiz
         + level as usize * HIERARCHY_LEVEL_STAT_WORDS
 }
 
-/// One compute dispatch of the level-synchronous hierarchy traversal.
+/// One **static upper-bound** dispatch slot of the level-synchronous hierarchy traversal.
+///
+/// Before G3r the culler dispatched exactly this grid. It is retained as the budget ceiling that
+/// the GPU-driven indirect grid cannot exceed; the workgroups actually dispatched per view are
+/// in [`GpuHierarchyCullReadback::dispatched_workgroups`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HierarchyCullDispatch {
     /// Cluster LOD level processed by this pass (descending order).
     pub lod_level: u32,
-    /// Compute workgroups dispatched (`ceil(frontier_capacity / 64)`).
+    /// Static upper-bound compute workgroups (`ceil(frontier_capacity / 64)`).
     pub workgroups: u32,
     /// Static per-level frontier capacity in `(instance, cluster)` work items.
     pub frontier_capacity: u32,
+}
+
+/// 12-byte `dispatch_workgroups_indirect` argument block (x/y/z workgroup counts).
+///
+/// One entry per LOD level lives in the culler's dispatch-args storage buffer; the GPU writes
+/// each non-top entry from the preceding level's final frontier length.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct HierarchyIndirectDispatchArgs {
+    /// Workgroups along x (`ceil(frontier_len / 64)`, at least 1 for a non-empty level).
+    pub x: u32,
+    /// Always 1.
+    pub y: u32,
+    /// Always 1.
+    pub z: u32,
+}
+
+const _: () = assert!(size_of::<HierarchyIndirectDispatchArgs>() == 12);
+const _: () = assert!(align_of::<HierarchyIndirectDispatchArgs>() == 4);
+
+/// Number of workgroups the indirect cull dispatches for one LOD level with `frontier_len`
+/// frontier items and a static `frontier_capacity`.
+///
+/// Mirrors `cs_hierarchy_prepare_dispatch` (and the static top-level seed): `ceil(len / 64)`,
+/// clamped to `[1, ceil(capacity / 64)]` for a non-empty level, and 0 for an empty level capacity
+/// (that level is skipped by the encoder).
+#[must_use]
+pub const fn hierarchy_indirect_workgroups(frontier_len: u32, frontier_capacity: u32) -> u32 {
+    if frontier_capacity == 0 {
+        return 0;
+    }
+    let needed = frontier_len.div_ceil(NANITE_CULL_WORKGROUP_SIZE);
+    let groups = if needed == 0 { 1 } else { needed };
+    let max = frontier_capacity.div_ceil(NANITE_CULL_WORKGROUP_SIZE);
+    if groups < max { groups } else { max }
 }
 
 /// Bytes allocated by [`NaniteClusterHierarchyCullerGpu`] (excluding the flat culler).
@@ -4788,6 +4873,8 @@ pub struct HierarchyCullBufferUsage {
     pub dag_nodes_bytes: u64,
     /// `u32` child-index adjacency list.
     pub child_indices_bytes: u64,
+    /// Per-LOD 12-byte `dispatch_workgroups_indirect` argument blocks (GPU-written).
+    pub dispatch_args_bytes: u64,
     /// Shared `(instance, cluster)` frontier work-item store for all LOD levels.
     pub frontier_bytes: u64,
     /// 32-byte [`GpuVisibleClusterDraw`] output records.
@@ -4810,6 +4897,7 @@ impl HierarchyCullBufferUsage {
             + self.instances_bytes
             + self.dag_nodes_bytes
             + self.child_indices_bytes
+            + self.dispatch_args_bytes
             + self.frontier_bytes
             + self.visible_draws_bytes
             + self.indirect_draws_bytes
@@ -4824,6 +4912,9 @@ impl HierarchyCullBufferUsage {
 pub struct GpuHierarchyCullReadback {
     /// Per-level atomic telemetry (index = LOD level).
     pub level_stats: Vec<GpuHierarchyCullLevelStats>,
+    /// Workgroups actually dispatched by the per-level indirect cull in this run
+    /// (index = LOD level; read from the GPU-written dispatch-args buffer).
+    pub dispatched_workgroups: Vec<u32>,
     /// Selected active cut nodes (compacted order; atomic race order is not portable).
     pub selected: Vec<GpuVisibleClusterDraw>,
     /// Matching indirect draw arguments in the same slot order as `selected`.
@@ -4867,6 +4958,12 @@ impl GpuHierarchyCullReadback {
         self.level_stats.iter().map(|s| s.visited as u64).sum()
     }
 
+    /// Total workgroups the indirect cull dispatched in this run (sum over LOD levels).
+    #[must_use]
+    pub fn total_dispatched_workgroups(&self) -> u32 {
+        self.dispatched_workgroups.iter().copied().sum()
+    }
+
     /// Total triangles of the selected cut.
     #[must_use]
     pub fn selected_triangles(&self) -> u64 {
@@ -4882,19 +4979,20 @@ impl GpuHierarchyCullReadback {
 /// 1. Host uploads **topology only**: [`ClusterDagGpuTopology`] (`parent`, child adjacency,
 ///    roots), the existing [`GpuClusterBounds`] errors/spheres and [`GpuClusterInstance`]
 ///    transforms. No selected ids are ever computed on the CPU for the GPU cut.
-/// 2. `lod_count` compute dispatches, one per LOD level from the top down (level-synchronous
-///    frontier). Each dispatch reads the frontier produced by the previous one, evaluates the
+/// 2. `lod_count` indirect compute dispatches (`dispatch_workgroups_indirect`), one per LOD
+///    level from the top down (level-synchronous frontier), driven by the GPU frontier length.
+///    Each dispatch reads the frontier produced by the previous one, evaluates the
 ///    frustum/error/backface predicates, appends visible draws or descends children via atomics.
+///    A one-invocation prepare pass after every non-bottom level converts the final frontier
+///    length into the next level's workgroup count.
 /// 3. The output buffers have the same ABI as [`NaniteClusterCullerGpu`]
 ///    ([`GpuVisibleClusterDraw`] + [`GpuDrawIndexedIndirectArgs`]); read back with
 ///    [`Self::readback`] (one state copy + one output copy).
 ///
 /// Current limits: single `ClusteredMesh` per culler (instances address it via
-/// `mesh_info[0] == 0`); no Hi-Z occlusion; dispatch grid per level is sized from the static
-/// per-level node capacity (a frontier that prunes early still dispatches those workgroups and
-/// early-outs — a GPU-driven indirect dispatch is the next step). Each `encode_cull` must be
-/// submitted before the next call on the same culler (the uniform/state buffers are reused), the
-/// same serialization rule as the flat culler.
+/// `mesh_info[0] == 0`); no Hi-Z occlusion. Each `encode_cull` must be submitted before the next
+/// call on the same culler (the uniform/state/dispatch-args buffers are reused), the same
+/// serialization rule as the flat culler.
 #[derive(Debug)]
 #[allow(dead_code)] // input/topology buffers stay resident; bind groups reference them
 pub struct NaniteClusterHierarchyCullerGpu {
@@ -4908,8 +5006,12 @@ pub struct NaniteClusterHierarchyCullerGpu {
     visible_draws_buffer: wgpu::Buffer,
     indirect_buffer: wgpu::Buffer,
     state_buffer: wgpu::Buffer,
+    dispatch_args_buffer: wgpu::Buffer,
+    dispatch_args_template: Vec<HierarchyIndirectDispatchArgs>,
+    prepare_pipeline: wgpu::ComputePipeline,
     pass_uniform_buffers: Vec<wgpu::Buffer>,
     lod_bind_groups: Vec<wgpu::BindGroup>,
+    prepare_bind_groups: Vec<wgpu::BindGroup>,
     state_template: Vec<u32>,
     lod_count: u32,
     instance_count: u32,
@@ -5006,6 +5108,34 @@ impl NaniteClusterHierarchyCullerGpu {
             layout: Some(&pipeline_layout),
             module: &shader,
             entry_point: Some("cs_hierarchy_cull_clusters"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        // Single-invocation prepare pass: GPU frontier length -> next level's indirect args.
+        let dispatch_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_hierarchy_dispatch_args_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_HIERARCHY_DISPATCH_ARGS_WGSL.into()),
+        });
+        let dispatch_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_hierarchy_dispatch_args_bgl"),
+            entries: &[
+                bgl_storage(0, false),
+                bgl_storage(1, false),
+                bgl_uniform(2),
+            ],
+        });
+        let dispatch_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("nanite_hierarchy_dispatch_args_pl"),
+                bind_group_layouts: &[Some(&dispatch_bgl)],
+                immediate_size: 0,
+            });
+        let prepare_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_hierarchy_prepare_dispatch"),
+            layout: Some(&dispatch_pipeline_layout),
+            module: &dispatch_shader,
+            entry_point: Some("cs_hierarchy_prepare_dispatch"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -5107,6 +5237,21 @@ impl NaniteClusterHierarchyCullerGpu {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
+        let mut dispatch_args_template =
+            vec![HierarchyIndirectDispatchArgs::default(); lod_count as usize];
+        dispatch_args_template[top as usize].x = state_template
+            [HIERARCHY_STATE_FRONTIER_BASE + top as usize]
+            .div_ceil(NANITE_CULL_WORKGROUP_SIZE);
+        dispatch_args_template[top as usize].y = 1;
+        dispatch_args_template[top as usize].z = 1;
+        let dispatch_args_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_dispatch_args"),
+            contents: bytemuck::cast_slice(&dispatch_args_template),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::INDIRECT,
+        });
 
         let mut pass_uniform_buffers = Vec::with_capacity(lod_count as usize);
         let mut lod_bind_groups = Vec::with_capacity(lod_count as usize);
@@ -5182,6 +5327,30 @@ impl NaniteClusterHierarchyCullerGpu {
             lod_bind_groups.push(bind_group);
         }
 
+        // One prepare bind group per target level (binds that level's pass uniform so the
+        // single-invocation shader knows which frontier length to convert).
+        let mut prepare_bind_groups = Vec::with_capacity(lod_count as usize);
+        for lod in 0..lod_count {
+            prepare_bind_groups.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nanite_hierarchy_dispatch_args_bg"),
+                layout: &dispatch_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: state_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: dispatch_args_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: pass_uniform_buffers[lod as usize].as_entire_binding(),
+                    },
+                ],
+            }));
+        }
+
         Ok(Self {
             pipeline,
             frame_uniform_buffer,
@@ -5193,8 +5362,12 @@ impl NaniteClusterHierarchyCullerGpu {
             visible_draws_buffer,
             indirect_buffer,
             state_buffer,
+            dispatch_args_buffer,
+            dispatch_args_template,
+            prepare_pipeline,
             pass_uniform_buffers,
             lod_bind_groups,
+            prepare_bind_groups,
             state_template,
             lod_count,
             instance_count,
@@ -5208,11 +5381,19 @@ impl NaniteClusterHierarchyCullerGpu {
         })
     }
 
-    /// Encode the per-level hierarchy cull: one compute dispatch per LOD level (top down).
+    /// Encode the per-level hierarchy cull: one **indirect** compute dispatch per LOD level (top
+    /// down), sized from the GPU frontier length written by the previous level.
     ///
-    /// The per-frame uniform block and the state template are written through `queue`; the
-    /// encoder's compute passes are ordered so each level's frontier atomics are visible to the
-    /// next level's dispatch. Returns an error for unsupported cull flags (Hi-Z).
+    /// Each cull pass issues `dispatch_workgroups_indirect` from the per-level 12-byte argument
+    /// block. After a non-bottom level's cull pass, a single-invocation prepare pass reads the
+    /// level's final `frontier_len` from `state_counters` and writes the next level's
+    /// `[ceil(len / 64), 1, 1]` args (clamped to the static ceiling). The top level's args are
+    /// reset from the seeded root count every call.
+    ///
+    /// The per-frame uniform block, the state template and the dispatch-arg template are written
+    /// through `queue`; the encoder's compute passes are ordered so each level's frontier atomics
+    /// are visible to the next level's dispatch. Returns an error for unsupported cull flags
+    /// (Hi-Z).
     pub fn encode_cull(
         &self,
         queue: &wgpu::Queue,
@@ -5233,11 +5414,30 @@ impl NaniteClusterHierarchyCullerGpu {
             0,
             bytemuck::cast_slice(&self.state_template),
         );
+        queue.write_buffer(
+            &self.dispatch_args_buffer,
+            0,
+            bytemuck::cast_slice(&self.dispatch_args_template),
+        );
+        let top = self.lod_count - 1;
+        let seed = self.state_template[HIERARCHY_STATE_FRONTIER_BASE + top as usize];
+        if seed == 0 || self.instance_count == 0 {
+            // No roots / no instances: the state template already reset every counter to zero.
+            return Ok(());
+        }
+        let top_args = HierarchyIndirectDispatchArgs {
+            x: seed.div_ceil(NANITE_CULL_WORKGROUP_SIZE),
+            y: 1,
+            z: 1,
+        };
+        queue.write_buffer(
+            &self.dispatch_args_buffer,
+            u64::from(top) * size_of::<HierarchyIndirectDispatchArgs>() as u64,
+            bytemuck::bytes_of(&top_args),
+        );
 
         for lod in (0..self.lod_count).rev() {
-            let workgroups = self.frontier_capacities[lod as usize]
-                .div_ceil(NANITE_CULL_WORKGROUP_SIZE);
-            if workgroups == 0 {
+            if self.frontier_capacities[lod as usize] == 0 {
                 continue;
             }
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -5246,7 +5446,20 @@ impl NaniteClusterHierarchyCullerGpu {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.lod_bind_groups[lod as usize], &[]);
-            pass.dispatch_workgroups(workgroups, 1, 1);
+            pass.dispatch_workgroups_indirect(
+                &self.dispatch_args_buffer,
+                u64::from(lod) * size_of::<HierarchyIndirectDispatchArgs>() as u64,
+            );
+            drop(pass);
+            if lod > 0 {
+                let mut prep = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("nanite_hierarchy_prepare_dispatch_pass"),
+                    timestamp_writes: None,
+                });
+                prep.set_pipeline(&self.prepare_pipeline);
+                prep.set_bind_group(0, &self.prepare_bind_groups[(lod - 1) as usize], &[]);
+                prep.dispatch_workgroups(1, 1, 1);
+            }
         }
         Ok(())
     }
@@ -5268,6 +5481,14 @@ impl NaniteClusterHierarchyCullerGpu {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let args_bytes = self.dispatch_args_template.len()
+            * size_of::<HierarchyIndirectDispatchArgs>();
+        let args_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_hierarchy_dispatch_args_readback"),
+            size: args_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nanite_hierarchy_state_readback_copy"),
         });
@@ -5278,8 +5499,19 @@ impl NaniteClusterHierarchyCullerGpu {
             0,
             state_bytes as u64,
         );
+        enc.copy_buffer_to_buffer(
+            &self.dispatch_args_buffer,
+            0,
+            &args_staging,
+            0,
+            args_bytes as u64,
+        );
         queue.submit(Some(enc.finish()));
         let raw = read_mapped_bytes(device, &state_staging, state_bytes)?;
+        let args_raw = read_mapped_bytes(device, &args_staging, args_bytes)?;
+        let dispatch_args: Vec<HierarchyIndirectDispatchArgs> =
+            bytemuck::cast_slice(&args_raw).to_vec();
+        let dispatched_workgroups: Vec<u32> = dispatch_args.iter().map(|a| a.x).collect();
         let words: Vec<u32> = bytemuck::cast_slice(&raw).to_vec();
         let selected_count = words[HIERARCHY_STATE_SELECTED_WORD];
         let overflow = words[HIERARCHY_STATE_OVERFLOW_WORD];
@@ -5345,6 +5577,7 @@ impl NaniteClusterHierarchyCullerGpu {
         }
         Ok(GpuHierarchyCullReadback {
             level_stats,
+            dispatched_workgroups,
             selected,
             draws,
             selected_count,
@@ -5423,7 +5656,9 @@ impl NaniteClusterHierarchyCullerGpu {
         self.total_frontier_capacity
     }
 
-    /// Dispatch schedule in submission order (top LOD first).
+    /// Static **ceiling** schedule in submission order (top LOD first): the fixed grid the
+    /// pre-G3r culler dispatched. The indirect grid is always `<=` these workgroup counts; read
+    /// the actual per-view counts from [`GpuHierarchyCullReadback::dispatched_workgroups`].
     #[must_use]
     pub fn dispatch_schedule(&self) -> Vec<HierarchyCullDispatch> {
         (0..self.lod_count)
@@ -5437,7 +5672,8 @@ impl NaniteClusterHierarchyCullerGpu {
             .collect()
     }
 
-    /// Number of compute dispatches encoded per cull (levels whose capacity is non-zero).
+    /// Number of per-level indirect hierarchy cull dispatches encoded per cull (levels whose
+    /// capacity is non-zero). Each is one `dispatch_workgroups_indirect`.
     #[must_use]
     pub fn dispatch_count(&self) -> u32 {
         self.frontier_capacities
@@ -5446,7 +5682,7 @@ impl NaniteClusterHierarchyCullerGpu {
             .count() as u32
     }
 
-    /// Total workgroups dispatched per cull across all levels.
+    /// Static upper bound of workgroups per cull across all levels (the old fixed grid).
     #[must_use]
     pub fn total_workgroups_per_cull(&self) -> u32 {
         self.frontier_capacities
@@ -5467,6 +5703,8 @@ impl NaniteClusterHierarchyCullerGpu {
             instances_bytes: inst * size_of::<GpuClusterInstance>() as u64,
             dag_nodes_bytes: n * size_of::<GpuClusterDagNode>() as u64,
             child_indices_bytes: edges * size_of::<u32>() as u64,
+            dispatch_args_bytes: u64::from(self.lod_count)
+                * size_of::<HierarchyIndirectDispatchArgs>() as u64,
             frontier_bytes: frontier * size_of::<GpuClusterDagWorkItem>() as u64,
             visible_draws_bytes: u64::from(self.max_selected_draws)
                 * size_of::<GpuVisibleClusterDraw>() as u64,
@@ -5516,11 +5754,37 @@ impl NaniteClusterHierarchyCullerGpu {
         &self.state_buffer
     }
 
+    /// Per-level 12-byte `dispatch_workgroups_indirect` argument blocks (GPU-written after the
+    /// first level).
+    #[inline]
+    #[must_use]
+    pub fn dispatch_args_buffer(&self) -> &wgpu::Buffer {
+        &self.dispatch_args_buffer
+    }
+
+    /// Number of single-invocation prepare dispatches encoded per cull (one after every
+    /// non-bottom non-empty level).
+    #[must_use]
+    pub fn prepare_dispatch_count(&self) -> u32 {
+        self.frontier_capacities
+            .iter()
+            .skip(1)
+            .filter(|c| **c > 0)
+            .count() as u32
+    }
+
+    /// Total compute dispatches encoded per cull: indirect cull passes plus prepare passes.
+    #[must_use]
+    pub fn total_compute_dispatches_per_cull(&self) -> u32 {
+        self.dispatch_count() + self.prepare_dispatch_count()
+    }
+
     /// Number of resident buffers (clusters, instances, DAG nodes, children, frontier, visible,
-    /// indirect, state, frame uniform, plus one pass-uniform buffer per LOD level).
+    /// indirect draws, state, dispatch args, frame uniform, plus one pass-uniform buffer per LOD
+    /// level).
     #[must_use]
     pub fn buffer_count(&self) -> u32 {
-        9 + self.lod_count
+        10 + self.lod_count
     }
 }
 
@@ -6184,6 +6448,19 @@ mod tests {
         let mut pruned_views = 0usize;
         let mut repeat_hash_mismatches = 0usize;
         let mut saw_lod_above_zero = false;
+        let mut indirect_savings_views = 0usize;
+        let static_workgroups = hier.total_workgroups_per_cull();
+        assert_eq!(
+            static_workgroups,
+            hier.frontier_capacities()
+                .iter()
+                .map(|c| c.div_ceil(NANITE_CULL_WORKGROUP_SIZE))
+                .sum::<u32>()
+        );
+        assert_eq!(
+            hier.total_compute_dispatches_per_cull(),
+            hier.dispatch_count() + hier.prepare_dispatch_count()
+        );
         for (vi, &(dist, fov, err, offset_x, flags, label)) in sweep.iter().enumerate() {
             let eye = Vec3::new(0.0, 0.0, dist);
             let target = Vec3::new(offset_x, 0.0, 0.0);
@@ -6202,6 +6479,26 @@ mod tests {
             let gpu = hier.readback(&device, &queue).expect("hierarchy readback");
             if let Some(validation_error) = pollster::block_on(scope.pop()) {
                 panic!("wgpu validation error on view {vi}: {validation_error}");
+            }
+            // The indirect per-level grid must equal ceil(frontier_len / 64) (1-workgroup floor
+            // for a non-empty level) and never exceed the static ceiling.
+            assert_eq!(gpu.dispatched_workgroups.len(), mesh.lod_count as usize);
+            let mut actual_workgroups = 0u32;
+            for (level, &capacity) in hier.frontier_capacities().iter().enumerate() {
+                let expected = hierarchy_indirect_workgroups(gpu.frontier_len[level], capacity);
+                assert_eq!(
+                    gpu.dispatched_workgroups[level], expected,
+                    "view {vi} ({label}) lod {level} indirect workgroups"
+                );
+                assert!(
+                    gpu.dispatched_workgroups[level] <= capacity.div_ceil(NANITE_CULL_WORKGROUP_SIZE),
+                    "view {vi} ({label}) lod {level} indirect grid exceeds static ceiling"
+                );
+                actual_workgroups += gpu.dispatched_workgroups[level];
+            }
+            assert_eq!(gpu.total_dispatched_workgroups(), actual_workgroups);
+            if actual_workgroups < static_workgroups {
+                indirect_savings_views += 1;
             }
 
             let cpu = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
@@ -6311,6 +6608,10 @@ mod tests {
         assert_eq!(repeat_hash_mismatches, 0, "canonical selection hash not deterministic");
         assert!(pruned_views > 0, "traversal must visit fewer nodes than flat on some views");
         assert!(saw_lod_above_zero, "sweep must select some non-LOD0 nodes");
+        assert!(
+            indirect_savings_views > 0,
+            "indirect dispatch must shrink the grid on some views"
+        );
     }
 
     #[test]
@@ -6383,6 +6684,14 @@ mod tests {
                 .expect("encode multi-instance hierarchy cull");
             queue.submit(Some(enc.finish()));
             let gpu = hier.readback(&device, &queue).expect("multi-instance readback");
+            assert_eq!(gpu.dispatched_workgroups.len(), hier.lod_count() as usize);
+            for (level, &capacity) in hier.frontier_capacities().iter().enumerate() {
+                assert_eq!(
+                    gpu.dispatched_workgroups[level],
+                    hierarchy_indirect_workgroups(gpu.frontier_len[level], capacity),
+                    "multi-instance indirect workgroups at LOD {level}"
+                );
+            }
             let cpu = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
                 .expect("multi-instance CPU oracle");
             assert_eq!(gpu.overflow, 0);

@@ -149,6 +149,9 @@ fn parse_view_mode_3d(value: &str) -> Result<ViewMode3D, String> {
         "litnormal" => Ok(ViewMode3D::LitNormal),
         "litpbragx" | "pbr" | "agx" => Ok(ViewMode3D::LitPbrAgx),
         "tessera" | "tesseravisbuf" | "visbuf" => Ok(ViewMode3D::TesseraVisBuf),
+        "tesseradag" | "tesseragpudriven" | "tesseravisbufgpudriven" | "gpudriven" => {
+            Ok(ViewMode3D::TesseraVisBufGpuDriven)
+        }
         "unshaded" => Ok(ViewMode3D::Unshaded),
         "wireframe" => Ok(ViewMode3D::Wireframe),
         "overdraw" => Ok(ViewMode3D::Overdraw),
@@ -157,7 +160,8 @@ fn parse_view_mode_3d(value: &str) -> Result<ViewMode3D, String> {
         "windvectors" => Ok(ViewMode3D::WindVectors),
         _ => Err(format!(
             "unknown 3D view mode {value:?}; expected one of lit-normal, lit-pbr-agx, \
-             tessera-visbuf, unshaded, wireframe, overdraw, collision, foliage-lods, wind-vectors"
+             tessera-visbuf, tessera-gpu-driven, unshaded, wireframe, overdraw, collision, \
+             foliage-lods, wind-vectors"
         )),
     }
 }

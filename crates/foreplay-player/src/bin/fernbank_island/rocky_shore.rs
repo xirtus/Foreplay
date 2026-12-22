@@ -1980,7 +1980,7 @@ fn stage_sand_tools_proof(
     let heading = (line_to - line_from).normalize_or_zero();
     let right = Vec2::new(heading.y, -heading.x);
     let land = Vec2::new(-right.x, -right.y);
-    let bucket_start = 0.0036_f64;
+    let bucket_start = 0.0072_f64;
     let mut bucket = bucket_start;
     let mut receipts: Vec<serde_json::Value> = Vec::new();
     let mut fail = |what: &str, receipt: &shore_bed::SandToolReceipt| -> String {
@@ -1991,7 +1991,7 @@ fn stage_sand_tools_proof(
     };
 
     let dig_a_at = center + land * 0.30 + heading * 0.95;
-    let dig_a = study.bed.dig(dig_a_at, 0.26, 0.028);
+    let dig_a = study.bed.dig(dig_a_at, 0.26, 0.034);
     if !dig_a.applied {
         return Err(fail("dig A", &dig_a));
     }
@@ -2000,8 +2000,8 @@ fn stage_sand_tools_proof(
 
     for (index, offset) in [0.42_f32, 0.0, -0.58].into_iter().enumerate() {
         let at = center + land * (0.30 + 0.02 * index as f32) + heading * offset;
-        let budget = bucket.min(0.0010);
-        let receipt = study.bed.pour_heap(at, 0.25, 0.04, budget);
+        let budget = bucket.min(0.0016);
+        let receipt = study.bed.pour_heap(at, 0.25, 0.05, budget);
         if !receipt.applied {
             return Err(fail("pour_heap", &receipt));
         }
@@ -2016,8 +2016,8 @@ fn stage_sand_tools_proof(
 
     let wall_from = center + land * 0.62 - heading * 0.66;
     let wall_to = center + land * 0.62 + heading * 0.66;
-    let wall_budget = bucket.min(0.0016);
-    let wall = study.bed.wall_line(wall_from, wall_to, 0.16, 0.045, 0.8, wall_budget);
+    let wall_budget = bucket.min(0.0030);
+    let wall = study.bed.wall_line(wall_from, wall_to, 0.16, 0.06, 0.8, wall_budget);
     if !wall.applied {
         return Err(fail("wall_line", &wall));
     }
@@ -2035,7 +2035,7 @@ fn stage_sand_tools_proof(
     receipts.push(sand_tool_json(&rill));
 
     let dig_b_at = center + land * 0.26 - heading * 0.98;
-    let dig_b = study.bed.dig(dig_b_at, 0.24, 0.026);
+    let dig_b = study.bed.dig(dig_b_at, 0.24, 0.032);
     if !dig_b.applied {
         return Err(fail("dig B", &dig_b));
     }
@@ -2293,14 +2293,17 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     receipt["shore_bed_at_footprint_tick"] = study.bed_receipt();
     receipt["footprint_staging"] = footprint_staging;
 
-    // ---- T6 sand hand-tools proof (same camera, tick 840): 8 counted ops ---
+    // ---- T6 sand hand-tools proof (tick 840): 8 counted ops ----------------
     let sand_tools = stage_sand_tools_proof(&mut study, line_from, line_to)?;
+    // Dedicated close camera centred on the tool cluster (0.5 m landward of
+    // the footprint line) with low golden-hour light to sculpt the relief.
+    let tools_view = footprint_camera(line_from + Vec2::new(0.0, 0.5), line_to + Vec2::new(0.0, 0.5));
     capture_bed_frame(
         out,
         "12-sand-tools.png",
         &mut study,
         &mut renderer,
-        footprint_view,
+        tools_view,
         weather,
     )?;
     receipt["sand_tools"] = sand_tools;

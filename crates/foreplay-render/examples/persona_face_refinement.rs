@@ -346,6 +346,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "head albedo {tex_w}x{tex_h} sRGB; head normal {tex_w}x{tex_h} linear (green-inverted, verified parity convention)"
     );
 
+    // ---------- Round 55: local authored eye maps (git-ignored, local validation only) ----------
+    let eye_input_dir = output.join("round55-eye-inputs");
+    let eye_left_base_img =
+        image::open(eye_input_dir.join("eye_left_authored_basecolor.png"))?.to_rgba8();
+    let eye_right_base_img =
+        image::open(eye_input_dir.join("eye_right_authored_basecolor.png"))?.to_rgba8();
+    let eye_left_normal_img =
+        image::open(eye_input_dir.join("eye_left_authored_normal.png"))?.to_rgba8();
+    let eye_right_normal_img =
+        image::open(eye_input_dir.join("eye_right_authored_normal.png"))?.to_rgba8();
+    let (eye_left_base_w, eye_left_base_h) = eye_left_base_img.dimensions();
+    let (eye_right_base_w, eye_right_base_h) = eye_right_base_img.dimensions();
+    let (eye_left_normal_w, eye_left_normal_h) = eye_left_normal_img.dimensions();
+    let (eye_right_normal_w, eye_right_normal_h) = eye_right_normal_img.dimensions();
+    let eye_left_base = eye_left_base_img.into_raw();
+    let eye_right_base = eye_right_base_img.into_raw();
+    let eye_left_normal = eye_left_normal_img.into_raw();
+    let eye_right_normal = eye_right_normal_img.into_raw();
+    println!(
+        "round55 authored eye maps (local-only): basecolor L {eye_left_base_w}x{eye_left_base_h}, R {eye_right_base_w}x{eye_right_base_h}; normal L {eye_left_normal_w}x{eye_left_normal_h}, R {eye_right_normal_w}x{eye_right_normal_h} (adapted from raw T_EyeSclera_N + T_Iris_F_N; no SRMF/roughness map supplied)"
+    );
+
     // ---------- authored-skin SRMF scalar prior ----------
     let body_srmf_img = image::open(&body_srmf_path)?.to_rgba8();
     let (srmf_w, srmf_h) = body_srmf_img.dimensions();
@@ -586,6 +608,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
     };
     let eye_look_lid = PersonaEyeLookOverride {
         pupil_dilation: 0.22,
@@ -600,6 +623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
     };
     let eye_look_refined = PersonaEyeLookOverride {
         pupil_dilation: 0.22,
@@ -614,6 +638,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
     };
     // Round 12 socket-AO experiment: same look plus an extra upper-lid /
     // corner occlusion multiplier on the eye's existing shadow curves.
@@ -622,6 +647,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
         ..eye_look_refined
     };
     // Round 14: same look plus real key-shadow-map occlusion for the eye pass.
@@ -629,12 +655,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 1.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
         ..eye_look_v12_socket
     };
     // Round 18: same look plus owned procedural iris detail (no authored map).
     let eye_look_v18 = PersonaEyeLookOverride {
         iris_detail: 1.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
         ..eye_look_v14
     };
     // Round 37 G4-4: transport the authored eye values directly (pupil
@@ -672,6 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let authored_iris = authored_iris_from(&look);
     let eye_look_v40_authored_iris = PersonaEyeLookOverride {
         iris_authored: Some(authored_iris),
+        eye_normal_strength: 0.0,
         iris_detail: 1.0,
         ..eye_look_v38_cal
     };
@@ -679,6 +708,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // shader path applies those authored fields itself. Equals the old
     // iris_rgb_refined on MC Tina if the look values are applied.
     let iris_rgb_v40_base = [0.24_f32 * 0.6, 0.08_f32 * 0.6, 0.02_f32 * 0.6];
+    // Round 55: same authored iris/pupil fields + optional authored eye normal
+    // map. Strength 0.35 is a bounded visual diagnostic; 0 = no normal map.
+    let eye_look_v55_authored_eye = PersonaEyeLookOverride {
+        eye_normal_strength: 0.35,
+        ..eye_look_v40_authored_iris
+    };
     println!(
         "v40 authored iris: pattern_id {} radial_blend {} primary_uv {:?} secondary_uv {:?} color_blend {:.4} softness {:.4} shadow_details {:.4} limbal_size {:.4} limbal_softness {:.4} global_saturation {:.2}",
         authored_iris.pattern_id,
@@ -726,6 +761,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
     };
     let requests = [
         TileRequest {
@@ -1233,6 +1269,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             brows: false,
             brow_v16: true,
         },
+        // Round 55: actual authored eye basecolor map (UE 5.9 DCC eye bake).
+        TileRequest {
+            label: "eye-refined-v55-authored-bake",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_v40_base,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v40_authored_iris),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
+        // Round 55: + adapted authored eye normal map at strength 0.35.
+        TileRequest {
+            label: "eye-refined-v55-authored-bake-normal",
+            srmf: skin_srmf,
+            complexion: &skin_complexion,
+            iris_rgb: iris_rgb_v40_base,
+            normal: &refined_normal_v16,
+            eye_look: Some(eye_look_v55_authored_eye),
+            extra_eye_edge: false,
+            lashes: false,
+            strands: false,
+            soft_strands: false,
+            dense_strands: true,
+            variance: true,
+            brows: false,
+            brow_v16: true,
+        },
         // Round 38 jaw-open (same v18 eye look): clay teeth vs authored atlas.
         TileRequest {
             label: "eye-refined-v38-jaw-clay",
@@ -1276,6 +1346,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             (&head, &teeth)
         };
+        let authored_eye_maps = request.label.starts_with("eye-refined-v55-authored-bake");
+        let with_eye_normal = request.label == "eye-refined-v55-authored-bake-normal";
         let rgba = render_tile(
             &gpu,
             tile_head,
@@ -1309,6 +1381,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 authored_teeth_h,
             )),
             authored_teeth_tint,
+            authored_eye_maps.then_some((
+                eye_left_base.as_slice(),
+                eye_left_base_w,
+                eye_left_base_h,
+            )),
+            authored_eye_maps.then_some((
+                eye_right_base.as_slice(),
+                eye_right_base_w,
+                eye_right_base_h,
+            )),
+            with_eye_normal.then_some((
+                eye_left_normal.as_slice(),
+                eye_left_normal_w,
+                eye_left_normal_h,
+            )),
+            with_eye_normal.then_some((
+                eye_right_normal.as_slice(),
+                eye_right_normal_w,
+                eye_right_normal_h,
+            )),
         )
         .map_err(io::Error::other)?;
         let image = image::RgbaImage::from_raw(RENDER_SIZE, RENDER_SIZE, rgba.clone())
@@ -1723,6 +1815,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             0,
         );
         eye_v40_board.save(output.join("face-refinement-eye-v40-authored-iris-board.png"))?;
+
+        // Round 55 actual authored eye basecolor (+ adapted normal):
+        // UE | v40 authored numeric iris | v55 authored bake | v55 + normal.
+        let mut eye_v55_board = image::RgbaImage::new(TILE * 4, TILE);
+        image::imageops::replace(&mut eye_v55_board, &ue_small, 0, 0);
+        image::imageops::replace(
+            &mut eye_v55_board,
+            &small(find("eye-refined-v40-authored-iris")),
+            i64::from(TILE),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v55_board,
+            &small(find("eye-refined-v55-authored-bake")),
+            i64::from(TILE * 2),
+            0,
+        );
+        image::imageops::replace(
+            &mut eye_v55_board,
+            &small(find("eye-refined-v55-authored-bake-normal")),
+            i64::from(TILE * 3),
+            0,
+        );
+        eye_v55_board.save(output.join("face-refinement-eye-v55-authored-eye-board.png"))?;
+        let mut eye_v55_ablation = image::RgbaImage::new(TILE * 3, TILE);
+        for (i, label) in [
+            "eye-refined-v40-authored-iris",
+            "eye-refined-v55-authored-bake",
+            "eye-refined-v55-authored-bake-normal",
+        ]
+        .iter()
+        .enumerate()
+        {
+            image::imageops::replace(
+                &mut eye_v55_ablation,
+                &small(find(label)),
+                i64::from(TILE) * i as i64,
+                0,
+            );
+        }
+        eye_v55_ablation
+            .save(output.join("face-refinement-eye-v55-authored-eye-ablation-board.png"))?;
         // Round 38 jaw-open teeth atlas board: clay teeth | authored T_Gray_Teeth_D.
         let mut jaw_teeth_board = image::RgbaImage::new(TILE * 2, TILE);
         for (i, label) in [
@@ -2004,6 +2138,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 image::imageops::replace(&mut v38_zoom, &zoom(src), 720 * i as i64, 0);
             }
             v38_zoom.save(output.join("face-refinement-eye-v38-zoom.png"))?;
+            let v55_image = to_image(find("eye-refined-v55-authored-bake-normal"));
+            let v40_image = to_image(find("eye-refined-v40-authored-iris"));
+            let v55_sources: [&image::RgbaImage; 4] =
+                [&ue_1280, &v18_image, &v40_image, &v55_image];
+            let mut v55_zoom = image::RgbaImage::new(720 * 4, 520);
+            for (i, src) in v55_sources.iter().enumerate() {
+                image::imageops::replace(&mut v55_zoom, &zoom(src), 720 * i as i64, 0);
+            }
+            v55_zoom.save(output.join("face-refinement-eye-v55-authored-eye-zoom.png"))?;
             // Eye-band measurements: same boxes as the diagnosis in
             // docs/persona/face-refinement.md.
             print_eye_stats("UE", &ue_1280);
@@ -2071,6 +2214,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "eye-refined-v38-sclera-only",
                 "eye-refined-v38-cal",
                 "eye-refined-v40-authored-iris",
+                "eye-refined-v55-authored-bake",
+                "eye-refined-v55-authored-bake-normal",
                 "eye-refined-v38-jaw-clay",
                 "eye-refined-v38-jaw-authored-teeth",
             ] {
@@ -3842,6 +3987,7 @@ fn authored_eye_look(look: &MhpkgLookSpec, measured_aperture: [f32; 4]) -> Perso
         shadow_occlusion: 1.0,
         iris_detail: 1.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
         ..eye_look_from(look)
     }
 }
@@ -3895,6 +4041,7 @@ fn eye_look_from(look: &MhpkgLookSpec) -> PersonaEyeLookOverride {
         shadow_occlusion: 0.0,
         iris_detail: 0.0,
         iris_authored: None,
+        eye_normal_strength: 0.0,
     }
 }
 
@@ -3935,6 +4082,10 @@ fn render_tile(
     lighting: &PersonaStudioLightingOverride,
     authored_teeth_albedo: Option<(&[u8], u32, u32)>,
     teeth_tint: [f32; 4],
+    eye_left_albedo: Option<(&[u8], u32, u32)>,
+    eye_right_albedo: Option<(&[u8], u32, u32)>,
+    eye_left_normal_map: Option<(&[u8], u32, u32)>,
+    eye_right_normal_map: Option<(&[u8], u32, u32)>,
 ) -> Result<Vec<u8>, String> {
     let head_submesh = PersonaCharacterSubmesh {
         mesh: PersonaMeshInput {
@@ -3997,8 +4148,8 @@ fn render_tile(
     let mut submeshes = vec![
         head_submesh,
         teeth_submesh,
-        eye_submesh(eye_left),
-        eye_submesh(eye_right),
+        eye_submesh(eye_left, eye_left_albedo, eye_left_normal_map),
+        eye_submesh(eye_right, eye_right_albedo, eye_right_normal_map),
     ];
     if let Some(edge) = eye_edge_submesh {
         submeshes.push(edge);
@@ -4035,15 +4186,19 @@ fn render_tile(
     )
 }
 
-fn eye_submesh(eye: &SurfaceMesh) -> PersonaCharacterSubmesh<'_> {
+fn eye_submesh<'a>(
+    eye: &'a SurfaceMesh,
+    albedo: Option<(&'a [u8], u32, u32)>,
+    normal: Option<(&'a [u8], u32, u32)>,
+) -> PersonaCharacterSubmesh<'a> {
     PersonaCharacterSubmesh {
         mesh: PersonaMeshInput {
             positions: &eye.positions,
             normals: &eye.normals,
             uvs: &eye.uvs,
             indices: &eye.indices,
-            albedo_rgba: None,
-            normal_rgba: None,
+            albedo_rgba: albedo,
+            normal_rgba: normal,
             srmf_rgba: None,
             authored_skin: None,
         },

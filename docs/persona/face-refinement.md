@@ -1014,3 +1014,18 @@ fallback remains. `eye-refined-v40-authored-iris` keeps all gates: **lit 140,
 shadow 29, lid 18.3/1.00, catchlight 606, HF 4.50/8.26, band 39.0**; v38-cal→v40
 795 px >6 (iris only). Example 13 passed. No promoted G4-4 claim. Details:
 [Round 40 authored iris](research/face-skin-round40-authored-iris.md).
+
+
+## Round 55 — local authored eye maps wired (G4-4, no promotion)
+
+Found local licensed eye exports: UE 5.9 DCC `Eye Left/Right - Authored Base
+Color.png` (2048², f1d8a057/e31d3622, match Eye Material Receipt) and Iris006
+raw maps (hashes match Source Adaptation). Wired the official basecolor per
+eye into `eye_submesh` albedo and adapted 1024² normal `bacd7d5a…` through a
+new optional `t_eye_normal` binding + `eye_normal_strength` (old tiles 0).
+v40→v55-base: **2,090 px >6**, real golden iris/blood-vessel sclera. Gate
+delta: **lit 140→5, shadow 29→1, sclera-like 169→6** (old low-chroma gate
+collapses on authored pink sclera; catchlight 606, lid 18.3/1.00, HF
+unchanged) → fail, not promoted. Normal effect only 1 px >6 at strength .35.
+No eye SRMF/roughness map exists; maps are local-only, not committed. See
+[Round 55 authored eye maps](research/face-skin-round55-authored-eye-maps.md).

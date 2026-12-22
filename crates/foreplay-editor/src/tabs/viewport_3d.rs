@@ -41,6 +41,10 @@ pub enum ViewMode3D {
     /// Wave D G3b: the editor scene drawn by the persistent, GPU-resident
     /// `HardwareCompressedVisBufRenderer` (compressed clusters → SW visbuf → shade → composite).
     TesseraVisBuf,
+    /// Wave J G3s: the editor scene's real cluster DAG (built from the viewport mesh) culled on
+    /// the GPU by `NaniteClusterHierarchyCullerGpu` → `HardwareCompressedVisBufRenderer::new_gpu_driven`
+    /// (GPU-produced visbuf work items, indirect SW raster). No CPU-selected id list is uploaded.
+    TesseraVisBufGpuDriven,
     Unshaded,
     Wireframe,
     Overdraw,
@@ -179,6 +183,18 @@ pub struct Viewport3dResidentState {
     /// Camera the last Tessera VisBuf frame was rendered with (used by the slice capture to
     /// run the legacy control at the identical camera/aspect).
     pub tessera_last_camera: Option<foreplay_render::PerspectiveCamera3D>,
+    /// Wave J G3s: persistent GPU-driven hierarchical Tessera VisBuf view (DAG built from the
+    /// actual viewport draw items, GPU hierarchy cull + GPU-produced visbuf work items).
+    pub tessera_gpu_driven_view:
+        Option<crate::tessera_gpu_driven_view::TesseraGpuDrivenViewState>,
+    /// egui texture showing the GPU-driven view frame.
+    pub tessera_gpu_driven_view_tex: Option<egui::TextureHandle>,
+    /// Number of times the persistent GPU-driven view was (re)built for this resident state.
+    pub tessera_gpu_driven_view_builds: u32,
+    /// Last GPU-driven view construction/render error (shown in the viewport when set).
+    pub tessera_gpu_driven_view_error: Option<String>,
+    /// Camera the last GPU-driven frame was rendered with.
+    pub tessera_gpu_driven_last_camera: Option<foreplay_render::PerspectiveCamera3D>,
 }
 
 impl std::fmt::Debug for Viewport3dResidentState {
@@ -244,6 +260,11 @@ impl Viewport3dResidentState {
             tessera_view_builds: 0,
             tessera_view_error: None,
             tessera_last_camera: None,
+            tessera_gpu_driven_view: None,
+            tessera_gpu_driven_view_tex: None,
+            tessera_gpu_driven_view_builds: 0,
+            tessera_gpu_driven_view_error: None,
+            tessera_gpu_driven_last_camera: None,
         }
     }
 
@@ -675,6 +696,81 @@ impl Viewport3dResidentState {
         }
     }
 
+    /// Wave J G3s: one frame of the `ViewMode3D::TesseraVisBufGpuDriven` view.
+    ///
+    /// Builds the real cluster DAG from the viewport's actual `frame_input.draw_items` (one
+    /// shared geometry mesh; one instance per draw item), keeps the persistent
+    /// `NaniteClusterHierarchyCullerGpu` + `HardwareCompressedVisBufRenderer` (built with
+    /// `new_gpu_driven`, i.e. the GPU produces the visbuf work items from the culler's visible
+    /// records — no CPU-selected id list is uploaded), and renders cull + visbuf + composite in
+    /// one submission. Rebuilt only when the draw-item digest or viewport size changes.
+    pub fn render_tessera_gpu_driven_frame(
+        &mut self,
+        app: &ForeplayEditorApp,
+        cam: &foreplay_render::PerspectiveCamera3D,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let Some(device) = app.render_device.as_ref() else {
+            self.tessera_gpu_driven_view_error = Some("no wgpu render device".into());
+            return false;
+        };
+        if device.device().is_none() || device.queue().is_none() {
+            self.tessera_gpu_driven_view_error = Some("no live wgpu device/queue".into());
+            return false;
+        }
+        let digest =
+            crate::tessera_gpu_driven_view::gpu_driven_scene_digest(
+                &self.frame_input.draw_items,
+                width,
+                height,
+            );
+        let rebuild = self.tessera_gpu_driven_view.as_ref().map_or(true, |view| {
+            view.width != width || view.height != height || view.scene_digest != digest
+        });
+        if rebuild {
+            match crate::tessera_gpu_driven_view::TesseraGpuDrivenScene::from_draw_items(
+                &self.frame_input.draw_items,
+            ) {
+                Ok(scene) => {
+                    match crate::tessera_gpu_driven_view::TesseraGpuDrivenViewState::new(
+                        device, scene, width, height, digest,
+                    ) {
+                        Ok(view) => {
+                            self.tessera_gpu_driven_view = Some(view);
+                            self.tessera_gpu_driven_view_builds =
+                                self.tessera_gpu_driven_view_builds.saturating_add(1);
+                            self.tessera_gpu_driven_view_error = None;
+                        }
+                        Err(error) => {
+                            self.tessera_gpu_driven_view = None;
+                            self.tessera_gpu_driven_view_error = Some(error);
+                            return false;
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.tessera_gpu_driven_view = None;
+                    self.tessera_gpu_driven_view_error = Some(error);
+                    return false;
+                }
+            }
+        }
+        let lights = self.frame_input.lights.clone();
+        self.tessera_gpu_driven_last_camera = Some(cam.clone());
+        let time_sec = (app.session.tree.tick_count as f32) / 60.0;
+        let Some(view) = self.tessera_gpu_driven_view.as_mut() else {
+            return false;
+        };
+        match view.render_frame(device, cam, time_sec, &lights) {
+            Ok(_) => true,
+            Err(error) => {
+                self.tessera_gpu_driven_view_error = Some(error);
+                false
+            }
+        }
+    }
+
     /// Wave D G3b legacy control: one frame of the editor viewport's existing uncompressed
     /// `UnifiedSceneRenderer` path at the caller's camera / dimensions (the same inputs
     /// `draw_pbr_agx_viewport` → `render_viewport_frame` uses), returned with its NDC depth so
@@ -1014,6 +1110,10 @@ const VIEW_MODES: &[(ViewMode3D, &str)] = &[
     (ViewMode3D::LitNormal, "Lit Normal"),
     (ViewMode3D::LitPbrAgx, "Lit PBR AgX Filmic"),
     (ViewMode3D::TesseraVisBuf, "Tessera VisBuf (GPU compressed)"),
+    (
+        ViewMode3D::TesseraVisBufGpuDriven,
+        "Tessera VisBuf (GPU-driven hierarchy)",
+    ),
     (ViewMode3D::Unshaded, "Unshaded"),
     (ViewMode3D::Wireframe, "Wireframe"),
     (ViewMode3D::Overdraw, "Overdraw (Software-OMM)"),
@@ -1156,11 +1256,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     if app.view_mode_3d == ViewMode3D::TesseraVisBuf {
         draw_tessera_visbuf_viewport(app, &painter, rect);
     }
+    // 0c. Wave J G3s: GPU-driven hierarchical VisBuf view (DAG cull + GPU-produced work items).
+    if app.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven {
+        draw_tessera_gpu_driven_viewport(app, &painter, rect);
+    }
 
     // 1. Draw 3D Ground Grid (Y = 0)
     if !matches!(
         app.view_mode_3d,
-        ViewMode3D::Overdraw | ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+        ViewMode3D::Overdraw
+            | ViewMode3D::LitPbrAgx
+            | ViewMode3D::TesseraVisBuf
+            | ViewMode3D::TesseraVisBufGpuDriven
     ) {
         draw_ground_grid(&painter, &app.camera_3d, rect);
     }
@@ -1220,7 +1327,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 clicked
                     && matches!(
                         app.view_mode_3d,
-                        ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+                        ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf | ViewMode3D::TesseraVisBufGpuDriven
                     ),
             )
         })
@@ -1283,7 +1390,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         .then_some(node.name.as_str());
         if matches!(
             app.view_mode_3d,
-            ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf
+            ViewMode3D::LitPbrAgx | ViewMode3D::TesseraVisBuf | ViewMode3D::TesseraVisBufGpuDriven
         ) && (!selected
             || app.play_in_editor_running
             || crate::worldcraft::persona_sandbox::is_person(node))
@@ -2094,6 +2201,8 @@ fn draw_rays_house_status_bar(painter: &egui::Painter, rect: Rect, app: &Forepla
         if hw_gpu { "Unified-GPU" } else { "Unified-SW" }
     } else if app.view_mode_3d == ViewMode3D::TesseraVisBuf {
         "Tessera-VisBuf"
+    } else if app.view_mode_3d == ViewMode3D::TesseraVisBufGpuDriven {
+        "Tessera-VisBuf-GPU-driven"
     } else {
         "Standby"
     };
@@ -2685,6 +2794,83 @@ fn draw_tessera_visbuf_viewport(app: &mut ForeplayEditorApp, painter: &egui::Pai
                 rect.center(),
                 Align2::CENTER_CENTER,
                 format!("Tessera VisBuf unavailable: {error}"),
+                FontId::proportional(12.0),
+                Color32::from_rgb(255, 128, 128),
+            );
+        }
+    }
+}
+
+/// Wave J G3s: editor 3D viewport `ViewMode3D::TesseraVisBufGpuDriven` view mode.
+///
+/// The same padding / aspect / centred-UV crop as the `TesseraVisBuf` view: the viewport target
+/// width is padded to a multiple of 64 for the visbuf GPU copy and the projection uses the
+/// padded target aspect. The persistent view is built from the viewport's actual draw items:
+/// real cluster DAG → GPU hierarchy cull → GPU-produced visbuf work items → indirect raster →
+/// shade → composite. Pixels are presented through the editor's existing CPU presentation copy
+/// (`ZeroCopyViewportBridge` texture → `ColorImage` → egui `TextureHandle`), not a zero-copy
+/// present.
+fn draw_tessera_gpu_driven_viewport(app: &mut ForeplayEditorApp, painter: &egui::Painter, rect: Rect) {
+    let ctx = painter.ctx().clone();
+    let (raw_w, raw_h) = pbr_viewport_size(app, rect, ctx.pixels_per_point());
+    let raw_w = raw_w.max(1);
+    let raw_h = raw_h.max(1);
+    let width = raw_w.max(64).div_ceil(64) * 64;
+    let height = raw_h;
+    let pad_x = width.saturating_sub(raw_w) as f32;
+    let uv = Rect::from_min_max(
+        Pos2::new(0.5 * pad_x / width as f32, 0.0),
+        Pos2::new(1.0 - 0.5 * pad_x / width as f32, 1.0),
+    );
+    let forward = app.camera_3d.forward();
+    let rot = bevy_math::Quat::from_rotation_arc(Vec3::NEG_Z, forward);
+    let cam = foreplay_render::PerspectiveCamera3D {
+        position: app.camera_3d.eye(),
+        rotation: rot,
+        fov_y_radians: app.camera_3d.fov_y,
+        aspect_ratio: width as f32 / height as f32,
+        near: 0.1,
+        far: 1000.0,
+    };
+    let tex_id = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+        state.sync_scene_into_reusable_input(app);
+        if !state.render_tessera_gpu_driven_frame(app, &cam, width, height) {
+            return None;
+        }
+        let view = state.tessera_gpu_driven_view.as_ref()?;
+        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+            [view.width as usize, view.height as usize],
+            &view.last_frame_rgba,
+        );
+        let tex = match &mut state.tessera_gpu_driven_view_tex {
+            Some(existing) if existing.size() == [view.width as usize, view.height as usize] => {
+                existing.set(color_img, egui::TextureOptions::LINEAR);
+                existing
+            }
+            slot => {
+                let handle = ctx.load_texture(
+                    "viewport_tessera_visbuf_gpu_driven",
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                );
+                *slot = Some(handle);
+                slot.as_ref()
+                    .expect("tessera gpu-driven viewport texture handle initialized")
+            }
+        };
+        Some(tex.id())
+    });
+    if let Some(tex_id) = tex_id {
+        painter.image(tex_id, rect, uv, Color32::WHITE);
+    } else {
+        let error = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+            state.tessera_gpu_driven_view_error.clone()
+        });
+        if let Some(error) = error {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("Tessera GPU-driven VisBuf unavailable: {error}"),
                 FontId::proportional(12.0),
                 Color32::from_rgb(255, 128, 128),
             );

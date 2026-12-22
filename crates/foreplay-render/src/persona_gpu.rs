@@ -1461,6 +1461,10 @@ pub struct PersonaEyeLookOverride {
     /// Round 40: authored iris material numbers from the MetaHuman look.
     /// `None` leaves every prior tile byte-identical.
     pub iris_authored: Option<PersonaEyeIrisAuthored>,
+    /// Round 55: strength in `[0, 1]` for the optional eye normal map bound
+    /// through `PersonaMeshInput.normal_rgba`. `0.0` keeps legacy output;
+    /// only tiles that bind a real eye normal map set this.
+    pub eye_normal_strength: f32,
 }
 
 /// 16-byte aligned frame and 3-point studio lighting uniform block for [`PERSONA_MESH_SSS_WGSL`].
@@ -5992,8 +5996,12 @@ impl crate::WgpuRenderDevice {
                         ];
                         eye_uniforms.shadow_strength =
                             [look.shadow_occlusion.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
-                        eye_uniforms.iris_detail_controls =
-                            [look.iris_detail.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
+                        eye_uniforms.iris_detail_controls = [
+                            look.iris_detail.clamp(0.0, 1.0),
+                            0.0,
+                            0.0,
+                            look.eye_normal_strength.clamp(0.0, 1.0),
+                        ];
                         if let Some(iris) = look.iris_authored {
                             eye_uniforms.iris_authored_primary = [
                                 iris.primary_color_uv[0],
@@ -6031,6 +6039,11 @@ impl crate::WgpuRenderDevice {
                         eye_albedo_opt,
                         &shadow_view,
                         &shadow_sampler,
+                        if mesh.normal_rgba.is_some() {
+                            Some(normal_view)
+                        } else {
+                            None
+                        },
                     ))
                 } else {
                     None
@@ -8948,6 +8961,7 @@ mod tests {
             shadow_occlusion: 0.0,
             iris_detail: 0.0,
             iris_authored: None,
+            eye_normal_strength: 0.0,
         });
         let overridden = device
             .render_persona_character_offscreen_rgba(&looked, &[sub()], 96, 96)
@@ -9044,6 +9058,7 @@ mod tests {
             shadow_occlusion: 0.0,
             iris_detail: 0.0,
             iris_authored: None,
+            eye_normal_strength: 0.0,
         });
         let refined_img = device
             .render_persona_character_offscreen_rgba(&refined, &[sub()], 96, 96)
@@ -9069,6 +9084,7 @@ mod tests {
                 shadow_occlusion: 0.0,
                 iris_detail: 0.0,
                 iris_authored: None,
+                eye_normal_strength: 0.0,
             });
             let aperture_img = device
                 .render_persona_character_offscreen_rgba(&aperture_only, &[sub()], 96, 96)

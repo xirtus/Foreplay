@@ -247,3 +247,16 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | P-03 Cook artifact seed | **Immutable content-addressed cook manifest/cache delivered** | `cook_artifact` in foreplay-export: schema v1, source/settings/payload digests, compiler id/version, content address recomputed on load; blobs+manifests+last-good refs; atomic publish, failure/tamper leaves previous pointer. 19 tests pass; canonical rain address e678dd4a… and Tessera beech c476f59d…; source/compiler/settings change invalidates; CLI canonical/cook/show/last-good works. JSON canonicalizer only, not GPU-ready bits; no editor/catalog/runtime wiring. [README](continuum-cook-artifact-v1/README.md) |
 
 **Lead verification:** all dirs present. Rerun tests below. Remaining after I: actual window blocked on screen lock; 100k GPU timing still not valid; renderer still compute fallback not RenderPass; GPU page faults host-driven; main-view hookup for GPU-driven path; cook runtime consumers; rest of T/C/P ledger.
+
+---
+
+## Wave J — close the remaining runtime loops
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3p Hardware RenderPass | Replace compute fallback for mode-2 triangles with real graphics RenderPass / vertex pulling, same pixels as control. | `nanite_compressed_visbuf.rs`, new example/docs | real RenderPass dispatch and coverage/depth agreement; existing tests pass |
+| G3q GPU page-fault feedback | Wire GPU culler/page-miss queue to host page streaming so faults come from GPU, batch load/reload, visible next frames. | `nanite_cluster_pages.rs`, `nanite_virtual_stream.rs`, new example/docs | GPU-originated fault → load → visible proof; host-driven requests not sole trigger |
+| G3r Hierarchy indirect dispatch + Hi-Z | Replace static per-level grids with indirect dispatch, add Hi-Z occlusion rejection optional; compare results. | `nanite_cluster_gpu.rs`, new example/docs | actual indirect dispatch counts and oracle equality; Hi-Z measured if done |
+| G3s GPU-driven main view | Wire GPU-driven hierarchical visbuf into a real editor view (or new view mode) with 1M/mesh scene, capture; no CPU selection. | editor tessera view/proof/docs; no visbuf core edits if avoidable | window/headless view frame through GPU-driven path + oracle; limits explicit |
+| G4i GPU timing native | Try native Metal command-buffer timestamps / alternate backend cross-check to escape broken wgpu timestamps; 100k p50/p95 or exact block. | new timing backend/proof/docs only if possible; no core timing code rewrite | valid trusted 100k timing or evidence why no path on host |
+| G5d Ledger refresh 3 | Reconcile Wave-H/I evidence (GPU-driven visbuf, 100k runtime, five effects, scorecard, cook, window block) | docs/ports/convergence/rea/** + validator | updated ledger+validator pass; truthfully advanced claims |

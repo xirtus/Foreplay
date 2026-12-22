@@ -427,6 +427,9 @@ pub struct CompressedVisBufFrameOutput {
     /// Indirect compute workgroup grid (`[x, y, z]`) the mode-2 fallback actually dispatched,
     /// read back from the GPU dispatch-args buffer. `[0, 0, 0]` means the queue was empty.
     pub hw_fallback_dispatch: [u32; 3],
+    /// Which mode-2 hardware-queue consumer produced this frame (G3j compute fallback or G3p
+    /// graphics `RenderPass`).
+    pub hw_consumer: HwQueueConsumerMode,
     /// Exact compressed vs uncompressed VRAM accounting.
     pub vram_stats: CompressedVisBufVramStats,
     /// Always `true` when executed on live `wgpu::Device` hardware.
@@ -462,6 +465,25 @@ pub struct CompressedVisBufHwQueueCounters {
 
 const _: () = assert!(size_of::<CompressedVisBufHwQueueCounters>() == 32);
 const _: () = assert!(align_of::<CompressedVisBufHwQueueCounters>() == 4);
+
+/// Which consumer rasterizes clusters that `cs_compressed_sw_raster` routed to
+/// `hw_cluster_queue` (near-plane crossing, clip `z < 0`, or screen extent over the SW limit).
+///
+/// Both consumers read the GPU-built queue, clip in homogeneous clip space and write the same
+/// depth / payload / work-item layout, so the shade pass and every downstream readback are
+/// unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HwQueueConsumerMode {
+    /// `cs_compressed_hw_queue_fallback` (G3j): a per-pixel ray/triangle test dispatched
+    /// indirectly from the GPU queue count. Kept as the selectable oracle.
+    #[default]
+    ComputeFallback,
+    /// G3p: a real graphics `RenderPass` driven by `draw_indirect` from the GPU-built
+    /// `hw_indirect_args`, with a vertex shader that pulls each cluster vertex from the
+    /// compressed `PackedClusterPool` storage buffers. Fragment output is merged into the shared
+    /// VisBuffer depth / payload / work-item buffers by a small compute pass.
+    RenderPass,
+}
 
 impl CompressedVisBufFrameOutput {
     /// Unpack pixel `(x, y)` as `[R, G, B, A]` `u8` channels.
@@ -2896,6 +2918,14 @@ pub struct HardwareCompressedVisBufDispatchCounts {
     /// with `dispatch_workgroups_indirect`; its actual grid comes from the GPU queue count and is
     /// reported in `CompressedVisBufFrameOutput::hw_fallback_dispatch` after a readback.
     pub hw_fallback_indirect: bool,
+    /// `true`: the G3p hardware `RenderPass` consumer is selected for the mode-2 queue: one
+    /// `RenderPass` with three `R32Uint` coverage attachments and a `draw_indirect` from the
+    /// GPU-built `hw_indirect_args`, followed by the merge compute pass.
+    pub hw_render_pass_indirect: bool,
+    /// Number of `draw_indirect` calls issued per frame by the G3p `RenderPass` consumer
+    /// (`1` when selected, `0` for the compute fallback). The actual `DrawIndirectArgs` are
+    /// GPU-built and become visible through `CompressedVisBufFrameOutput::hw_indirect_args`.
+    pub hw_render_pass_draw_indirect_calls: u32,
     /// `true`: the `cs_compressed_sw_raster` pass is issued with `dispatch_workgroups_indirect`
     /// from GPU-produced selection args ([`HardwareCompressedVisBufRenderer::new_gpu_driven`]).
     /// The actual grid comes from the GPU selected count and is read back separately through

@@ -170,6 +170,9 @@ pub enum ClusterPageError {
     /// Header size math overflowed `usize`.
     #[error("cluster page header size arithmetic overflowed")]
     SizeOverflow,
+    /// Invalid configuration for [`GpuPageMissRequestPass`].
+    #[error("invalid GPU page-miss request configuration: {0}")]
+    InvalidGpuPageMissConfig(String),
 }
 
 // ============================================================================
@@ -1149,6 +1152,59 @@ impl HostPageResidency {
         self.residency.get(page_id as usize).map(|e| e.state)
     }
 
+    /// Pack the current page table into the residency bitset the GPU page-miss pass tests.
+    ///
+    /// Bit `p` of word `p / 32` is 1 iff page `p` is [`PageResidencyState::Resident`]. `Requested`
+    /// and `Evicted` pages are not resident and their bits stay 0. This is the authoritative
+    /// host-side residency table projected into the one-word-per-32-pages mask uploaded to the
+    /// GPU by [`GpuPageMissRequestPass::encode`].
+    #[must_use]
+    pub fn residency_bitset(&self) -> Vec<u32> {
+        let mut bits = vec![0u32; self.residency.len().div_ceil(32)];
+        for (page, row) in self.residency.iter().enumerate() {
+            if row.state == PageResidencyState::Resident {
+                bits[page / 32] |= 1u32 << (page % 32);
+            }
+        }
+        bits
+    }
+
+    /// Turn GPU-reported miss page ids into [`PageFaultRequest`]s for
+    /// [`Self::service_page_faults`].
+    ///
+    /// The page ids come from the GPU request buffer (`GpuPageMissRequestPass::readback`); this
+    /// helper only fills the request's cluster id and fixed-point priority from the host page
+    /// table so the existing host service path can consume it. The host **does not choose** which
+    /// pages are missing: it passes through exactly the ids given. The priority is a deterministic
+    /// host load policy (lower page id first) and is not a GPU visibility rank.
+    pub fn fault_requests_for_pages(
+        &self,
+        page_ids: &[u32],
+    ) -> Result<Vec<PageFaultRequest>, ClusterPageError> {
+        let page_count = self.table.page_count() as u32;
+        let mut out = Vec::with_capacity(page_ids.len());
+        for &page_id in page_ids {
+            let entry = self
+                .table
+                .entry(page_id)
+                .ok_or(ClusterPageError::UnknownPage(page_id))?;
+            let cluster_id = *entry
+                .cluster_ids
+                .first()
+                .ok_or(ClusterPageError::UnknownPage(page_id))?;
+            out.push(PageFaultRequest {
+                page_id,
+                cluster_id,
+                fallback_cluster_id: 0,
+                priority_sse_fixed: page_count
+                    .saturating_sub(page_id)
+                    .max(1)
+                    .saturating_mul(1024),
+            });
+        }
+        Ok(out)
+    }
+
     /// Load one page into a slot, reading + hashing real payload bytes.
     ///
     /// `clusters` is indexed by canonical cluster id (same id space as the page table); pass an
@@ -1462,6 +1518,557 @@ impl HostPageResidency {
         self.total_pages_evicted += 1;
         payload_bytes
     }
+}
+
+// ============================================================================
+// 4b. GPU page-miss request pass (G3q)
+// ============================================================================
+
+/// Workgroup size of `cs_page_miss_requests` (one invocation per selected cull record slot).
+pub const GPU_PAGE_MISS_WORKGROUP_SIZE: u32 = 64;
+
+/// Size in `u32` words of one `GpuVisibleClusterDraw` record (8 x 4 B = 32 B).
+///
+/// The kernel reads `visible_draws[i * GPU_VISIBLE_DRAW_WORDS + 1]` as the cluster index
+/// (word 1 of [`crate::nanite_cluster_gpu::GpuVisibleClusterDraw`]).
+pub const GPU_VISIBLE_DRAW_WORDS: u32 = 8;
+
+/// `request_state[0]`: number of page ids the GPU appended (including ones dropped on overflow).
+pub const GPU_PAGE_MISS_STATE_REQUEST_COUNT: usize = 0;
+/// `request_state[1]`: requests dropped because the request buffer capacity was reached.
+pub const GPU_PAGE_MISS_STATE_OVERFLOW: usize = 1;
+/// `request_state[2]`: selected records whose `cluster_index` was outside `cluster_to_page`.
+pub const GPU_PAGE_MISS_STATE_INVALID_CLUSTERS: usize = 2;
+/// `request_state[3]`: selected draw records the kernel examined.
+pub const GPU_PAGE_MISS_STATE_SELECTED_EXAMINED: usize = 3;
+/// Number of `u32` words in the request state buffer.
+pub const GPU_PAGE_MISS_STATE_WORDS: usize = 4;
+
+/// Per-dispatch uniform block for `cs_page_miss_requests`.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+struct GpuPageMissUniforms {
+    selected_capacity: u32,
+    cluster_count: u32,
+    page_count: u32,
+    max_requests: u32,
+}
+
+/// WGSL source of the GPU page-miss request kernel.
+///
+/// One invocation per `GpuVisibleClusterDraw` slot. Only records below the GPU-written
+/// `cull_state[0]` selected count are examined (the count is read on the GPU, never uploaded by
+/// the host). For each selected record the kernel reads the cluster index out of the draw record
+/// (`visible_draws[i * 8 + 1]`), maps it to a page id through `cluster_to_page`, tests the page's
+/// bit in the `residency_bits` mask and, for a non-resident page, appends the page id once to
+/// `miss_pages` using an `atomicOr` seen-bitset for de-duplication. The host only clears the
+/// counter and seen bitset; it never writes a page id into `miss_pages`.
+pub const NANITE_GPU_PAGE_MISS_WGSL: &str = r#"
+struct PageMissUniforms {
+    selected_capacity: u32,
+    cluster_count: u32,
+    page_count: u32,
+    max_requests: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: PageMissUniforms;
+// GpuVisibleClusterDraw array as u32 words (8 words / 32 B per record).
+@group(0) @binding(1) var<storage, read> visible_draws: array<u32>;
+// Hierarchy culler state buffer; word 0 is the GPU atomic selected count.
+@group(0) @binding(2) var<storage, read> cull_state: array<u32>;
+// cluster_index -> page id (u32::MAX = cluster is not paged).
+@group(0) @binding(3) var<storage, read> cluster_to_page: array<u32>;
+// One bit per page, uploaded from HostPageResidency::residency_bitset().
+@group(0) @binding(4) var<storage, read> residency_bits: array<u32>;
+// Output: unique missing page ids, in GPU atomic order.
+@group(0) @binding(5) var<storage, read_write> miss_pages: array<u32>;
+// [request_count, overflow, invalid_cluster_count, selected_examined]
+@group(0) @binding(6) var<storage, read_write> request_state: array<atomic<u32>>;
+// Seen-bitset so each missing page is appended exactly once (cleared by the host per dispatch).
+@group(0) @binding(7) var<storage, read_write> seen_bits: array<atomic<u32>>;
+
+@compute @workgroup_size(64)
+fn cs_page_miss_requests(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let selected = cull_state[0u];
+    let examined = min(selected, u.selected_capacity);
+    if (i >= examined) {
+        return;
+    }
+    atomicAdd(&request_state[3u], 1u);
+
+    let cluster = visible_draws[i * 8u + 1u];
+    if (cluster >= u.cluster_count) {
+        atomicAdd(&request_state[2u], 1u);
+        return;
+    }
+
+    let page = cluster_to_page[cluster];
+    if (page >= u.page_count) {
+        return;
+    }
+
+    let word = page >> 5u;
+    let mask = 1u << (page & 31u);
+    if ((residency_bits[word] & mask) != 0u) {
+        return;
+    }
+
+    let previous = atomicOr(&seen_bits[word], mask);
+    if ((previous & mask) != 0u) {
+        return;
+    }
+
+    let slot = atomicAdd(&request_state[0u], 1u);
+    if (slot < u.max_requests) {
+        miss_pages[slot] = page;
+    } else {
+        atomicAdd(&request_state[1u], 1u);
+    }
+}
+"#;
+
+/// Dispatch summary of one [`GpuPageMissRequestPass::encode`] call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuPageMissDispatch {
+    /// Compute workgroups dispatched in X (`ceil(selected_capacity / 64)`).
+    pub workgroups: u32,
+    /// Selected-draw capacity the pass was built for (cull `max_selected_draws`).
+    pub selected_capacity: u32,
+    /// Page ids in the virtual page table (valid `page id` universe).
+    pub page_count: u32,
+    /// Request buffer capacity in page ids (equals `page_count`).
+    pub max_requests: u32,
+}
+
+/// Verification readback of one GPU page-miss request pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuPageMissReadback {
+    /// Request count the GPU atomic produced (can exceed `raw_request_pages.len()` on overflow).
+    pub request_count: u32,
+    /// Requests that found no request-buffer slot (must be 0 for a complete list).
+    pub overflow: u32,
+    /// Selected records whose cluster index was outside `cluster_to_page`.
+    pub invalid_clusters: u32,
+    /// Selected records the kernel examined (`min(cull_state[0], selected_capacity)`).
+    pub selected_examined: u32,
+    /// Raw page ids in GPU atomic write order (set-compare or sort before hashing).
+    pub raw_request_pages: Vec<u32>,
+}
+
+impl GpuPageMissReadback {
+    /// Deterministic ascending miss-page list (the GPU already de-duplicated page ids).
+    #[must_use]
+    pub fn sorted_request_pages(&self) -> Vec<u32> {
+        let mut v = self.raw_request_pages.clone();
+        v.sort_unstable();
+        v
+    }
+}
+
+/// GPU pass turning a hierarchy-cull selection into a page-miss request list.
+///
+/// It reads (never writes) the hierarchy culler's `GpuVisibleClusterDraw` output and its atomic
+/// state word 0. Each selected `cluster_index` is mapped through `cluster_to_page`; the page's
+/// bit in the residency bitset decides miss vs hit; a miss appends the page id to the GPU
+/// request buffer exactly once.
+///
+/// Host contract: [`Self::encode`] writes **only** the residency bitset, the uniform block, and
+/// clears the request counter + de-duplication bitset. The host never writes a page id into the
+/// request buffer; the ids exist only in GPU memory until [`Self::readback`] copies them back
+/// for verification and to feed [`HostPageResidency::service_page_faults`].
+#[allow(dead_code)] // uniform/map buffers stay resident; the bind group references them
+#[derive(Debug)]
+pub struct GpuPageMissRequestPass {
+    pipeline: wgpu::ComputePipeline,
+    uniform_buffer: wgpu::Buffer,
+    cluster_to_page_buffer: wgpu::Buffer,
+    residency_buffer: wgpu::Buffer,
+    request_state_buffer: wgpu::Buffer,
+    miss_pages_buffer: wgpu::Buffer,
+    seen_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    cluster_count: u32,
+    page_count: u32,
+    max_requests: u32,
+    selected_capacity: u32,
+    residency_words: u32,
+    workgroups: u32,
+}
+
+impl GpuPageMissRequestPass {
+    /// Build the pass against a hierarchy culler's visible-draw and state buffers.
+    ///
+    /// `cluster_to_page` is indexed by the culler's `cluster_index` and holds page ids
+    /// (`u32::MAX` or any id `>= page_count` = cluster is not paged; skipped). Its length defines
+    /// `cluster_count`. `visible_draws_buffer` must be the culler's `visible_draws_buffer()` (an
+    /// array of `max_selected_draws` `GpuVisibleClusterDraw` records) and `cull_state_buffer`
+    /// its `state_buffer()` (word 0 = GPU selected count).
+    pub fn new(
+        device: &wgpu::Device,
+        cluster_to_page: &[u32],
+        page_count: u32,
+        max_selected_draws: u32,
+        visible_draws_buffer: &wgpu::Buffer,
+        cull_state_buffer: &wgpu::Buffer,
+    ) -> Result<Self, ClusterPageError> {
+        if cluster_to_page.is_empty() {
+            return Err(ClusterPageError::InvalidGpuPageMissConfig(
+                "cluster_to_page must not be empty".into(),
+            ));
+        }
+        if page_count == 0 {
+            return Err(ClusterPageError::InvalidGpuPageMissConfig(
+                "page_count must be > 0".into(),
+            ));
+        }
+        if max_selected_draws == 0 {
+            return Err(ClusterPageError::InvalidGpuPageMissConfig(
+                "max_selected_draws must be > 0".into(),
+            ));
+        }
+        let cluster_count = u32::try_from(cluster_to_page.len()).map_err(|_| {
+            ClusterPageError::InvalidGpuPageMissConfig("cluster_to_page length exceeds u32".into())
+        })?;
+        let max_requests = page_count;
+        let residency_words = page_count.div_ceil(32);
+        let workgroups = max_selected_draws.div_ceil(GPU_PAGE_MISS_WORKGROUP_SIZE);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nanite_gpu_page_miss_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(NANITE_GPU_PAGE_MISS_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nanite_gpu_page_miss_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage_layout_entry(1, true),
+                storage_layout_entry(2, true),
+                storage_layout_entry(3, true),
+                storage_layout_entry(4, true),
+                storage_layout_entry(5, false),
+                storage_layout_entry(6, false),
+                storage_layout_entry(7, false),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nanite_gpu_page_miss_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_page_miss_requests"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("cs_page_miss_requests"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_uniforms"),
+            size: size_of::<GpuPageMissUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cluster_to_page_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_gpu_page_miss_cluster_to_page"),
+            contents: bytemuck::cast_slice(cluster_to_page),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let residency_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_residency_bits"),
+            size: u64::from(residency_words) * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let request_state_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_request_state"),
+            size: (GPU_PAGE_MISS_STATE_WORDS * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let miss_pages_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_requests"),
+            size: u64::from(max_requests) * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let seen_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_seen_bits"),
+            size: u64::from(residency_words) * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nanite_gpu_page_miss_bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: visible_draws_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: cull_state_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: cluster_to_page_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: residency_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: miss_pages_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: request_state_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: seen_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        let pass = Self {
+            pipeline,
+            uniform_buffer,
+            cluster_to_page_buffer,
+            residency_buffer,
+            request_state_buffer,
+            miss_pages_buffer,
+            seen_buffer,
+            bind_group,
+            cluster_count,
+            page_count,
+            max_requests,
+            selected_capacity: max_selected_draws,
+            residency_words,
+            workgroups,
+        };
+        // Static input: cluster -> page map never changes for a page table.
+        // (The residency bitset is uploaded per encode call.)
+        Ok(pass)
+    }
+
+    /// Encode the clear + page-miss compute dispatch for this frame.
+    ///
+    /// `residency_bitset` must be `ceil(page_count / 32)` words, e.g.
+    /// [`HostPageResidency::residency_bitset`]. Host writes this frame: the residency bitset, the
+    /// uniform block and zeroes for the request counter/dedup bitset (never page ids).
+    pub fn encode(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        residency_bitset: &[u32],
+    ) -> Result<GpuPageMissDispatch, ClusterPageError> {
+        if residency_bitset.len() != self.residency_words as usize {
+            return Err(ClusterPageError::InvalidGpuPageMissConfig(format!(
+                "residency bitset has {} words, expected {} for {} pages",
+                residency_bitset.len(),
+                self.residency_words,
+                self.page_count
+            )));
+        }
+        let uniforms = GpuPageMissUniforms {
+            selected_capacity: self.selected_capacity,
+            cluster_count: self.cluster_count,
+            page_count: self.page_count,
+            max_requests: self.max_requests,
+        };
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_buffer(
+            &self.residency_buffer,
+            0,
+            bytemuck::cast_slice(residency_bitset),
+        );
+        queue.write_buffer(
+            &self.request_state_buffer,
+            0,
+            bytemuck::cast_slice(&[0u32; GPU_PAGE_MISS_STATE_WORDS]),
+        );
+        let zero_seen = vec![0u32; self.residency_words as usize];
+        queue.write_buffer(&self.seen_buffer, 0, bytemuck::cast_slice(&zero_seen));
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("nanite_gpu_page_miss_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.dispatch_workgroups(self.workgroups, 1, 1);
+        drop(pass);
+
+        Ok(GpuPageMissDispatch {
+            workgroups: self.workgroups,
+            selected_capacity: self.selected_capacity,
+            page_count: self.page_count,
+            max_requests: self.max_requests,
+        })
+    }
+
+    /// Copy the GPU request state + request list back to the host (verification readback).
+    ///
+    /// Returns at most `max_requests` page ids (the GPU atomic count is still reported in full;
+    /// a non-zero `overflow` means the list is incomplete — impossible when `max_requests ==
+    /// page_count` because the seen-bitset makes every page appear at most once).
+    pub fn readback(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<GpuPageMissReadback, ClusterPageError> {
+        let state_bytes = GPU_PAGE_MISS_STATE_WORDS * 4;
+        let pages_bytes = self.max_requests as usize * 4;
+        let state_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_state_readback"),
+            size: state_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let pages_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("nanite_gpu_page_miss_requests_readback"),
+            size: pages_bytes as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("nanite_gpu_page_miss_readback_copy"),
+        });
+        enc.copy_buffer_to_buffer(
+            &self.request_state_buffer,
+            0,
+            &state_staging,
+            0,
+            state_bytes as u64,
+        );
+        enc.copy_buffer_to_buffer(
+            &self.miss_pages_buffer,
+            0,
+            &pages_staging,
+            0,
+            pages_bytes as u64,
+        );
+        queue.submit(Some(enc.finish()));
+        let state = read_mapped_u32(device, &state_staging, state_bytes)?;
+        let pages = read_mapped_u32(device, &pages_staging, pages_bytes)?;
+        let request_count = state[GPU_PAGE_MISS_STATE_REQUEST_COUNT];
+        let n = (request_count as usize).min(self.max_requests as usize);
+        Ok(GpuPageMissReadback {
+            request_count,
+            overflow: state[GPU_PAGE_MISS_STATE_OVERFLOW],
+            invalid_clusters: state[GPU_PAGE_MISS_STATE_INVALID_CLUSTERS],
+            selected_examined: state[GPU_PAGE_MISS_STATE_SELECTED_EXAMINED],
+            raw_request_pages: pages[..n].to_vec(),
+        })
+    }
+
+    /// Selected-draw capacity the pass was built for.
+    #[inline]
+    #[must_use]
+    pub const fn selected_capacity(&self) -> u32 {
+        self.selected_capacity
+    }
+
+    /// Page count of the page table the pass was built for.
+    #[inline]
+    #[must_use]
+    pub const fn page_count(&self) -> u32 {
+        self.page_count
+    }
+
+    /// Request buffer capacity in page ids.
+    #[inline]
+    #[must_use]
+    pub const fn max_requests(&self) -> u32 {
+        self.max_requests
+    }
+
+    /// Request list GPU buffer (`u32` page ids in atomic write order).
+    #[inline]
+    #[must_use]
+    pub fn request_buffer(&self) -> &wgpu::Buffer {
+        &self.miss_pages_buffer
+    }
+
+    /// Request state GPU buffer (`[count, overflow, invalid, examined]`).
+    #[inline]
+    #[must_use]
+    pub fn request_state_buffer(&self) -> &wgpu::Buffer {
+        &self.request_state_buffer
+    }
+
+    /// Uniform workgroup count of the dispatch.
+    #[inline]
+    #[must_use]
+    pub const fn workgroups(&self) -> u32 {
+        self.workgroups
+    }
+}
+
+fn storage_layout_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn read_mapped_u32(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    byte_len: usize,
+) -> Result<Vec<u32>, ClusterPageError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| ClusterPageError::Io(format!("GPU poll failed during page-miss readback: {e}")))?;
+    rx.recv()
+        .map_err(|_| ClusterPageError::Io("page-miss GPU readback channel closed".into()))?
+        .map_err(|e| ClusterPageError::Io(format!("page-miss GPU map failed: {e}")))?;
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|e| ClusterPageError::Io(format!("page-miss GPU mapped range failed: {e}")))?;
+    let mut out = Vec::with_capacity(byte_len / 4);
+    for chunk in mapped[..byte_len.min(mapped.len())].chunks_exact(4) {
+        out.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    drop(mapped);
+    buffer.unmap();
+    Ok(out)
 }
 
 // ============================================================================
@@ -1933,5 +2540,130 @@ mod tests {
             result,
             Err(ClusterPageError::PayloadExceedsSlot { .. })
         ));
+    }
+
+    #[test]
+    fn residency_bitset_tracks_page_state_transitions() {
+        let pool = test_pool(4);
+        let (table, pages) = ClusterPageTable::partition(&pool, 2).expect("2 pages");
+        let source = MemoryClusterPageSource::from_pages(&pages);
+        let mut manager =
+            HostPageResidency::new(table, 2, Box::new(source)).expect("manager");
+        assert_eq!(manager.residency_bitset(), vec![0u32]);
+        manager.load_page(0, &mut []).expect("load page 0");
+        assert_eq!(manager.residency_bitset(), vec![0b01u32]);
+        manager.load_page(1, &mut []).expect("load page 1");
+        assert_eq!(manager.residency_bitset(), vec![0b11u32]);
+        assert!(manager.evict_page(1, &mut []).expect("evict page 1"));
+        assert_eq!(manager.residency_bitset(), vec![0b01u32]);
+    }
+
+    #[test]
+    fn gpu_page_miss_requests_follow_cull_selection_and_residency_bitset() {
+        use crate::nanite_cluster_gpu::GpuVisibleClusterDraw;
+        use wgpu::util::DeviceExt;
+
+        let device_wrap = crate::WgpuRenderDevice::new_or_fallback();
+        let Some(device) = device_wrap.device() else {
+            return;
+        };
+        let queue = device_wrap.queue().expect("wgpu queue");
+
+        // Four draw slots; the GPU cull state says three of them were selected. Record 2 repeats
+        // the cluster of record 0 (same page -> the GPU must emit the page id only once).
+        let draws = vec![
+            GpuVisibleClusterDraw {
+                instance_index: 0,
+                cluster_index: 5,
+                ..GpuVisibleClusterDraw::default()
+            },
+            GpuVisibleClusterDraw {
+                instance_index: 0,
+                cluster_index: 9,
+                ..GpuVisibleClusterDraw::default()
+            },
+            GpuVisibleClusterDraw {
+                instance_index: 0,
+                cluster_index: 5,
+                ..GpuVisibleClusterDraw::default()
+            },
+            GpuVisibleClusterDraw::default(),
+        ];
+        let draws_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("page_miss_test_draws"),
+            contents: bytemuck::cast_slice(&draws),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let mut state = vec![0u32; 4];
+        state[0] = 3;
+        let state_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("page_miss_test_state"),
+            contents: bytemuck::cast_slice(&state),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+
+        let mut cluster_to_page = vec![u32::MAX; 16];
+        cluster_to_page[5] = 1;
+        cluster_to_page[9] = 2;
+        cluster_to_page[3] = 0;
+        let pass = GpuPageMissRequestPass::new(
+            device,
+            &cluster_to_page,
+            4,
+            4,
+            &draws_buffer,
+            &state_buffer,
+        )
+        .expect("page-miss pass");
+        assert_eq!(pass.workgroups(), 1);
+        assert_eq!(pass.page_count(), 4);
+
+        let run = |bits: [u32; 1]| -> GpuPageMissReadback {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("page_miss_test_enc"),
+            });
+            pass.encode(queue, &mut enc, &bits).expect("encode miss pass");
+            queue.submit(Some(enc.finish()));
+            let err = pollster::block_on(scope.pop());
+            assert!(err.is_none(), "wgpu validation error in page-miss pass: {err:?}");
+            pass.readback(device, queue).expect("readback miss pass")
+        };
+
+        // Pages 0 and 1 resident -> selected cluster 5 (page 1) hits, cluster 9 (page 2) misses
+        // once despite the duplicate selected record.
+        let r = run([0b0011]);
+        assert_eq!(r.request_count, 1);
+        assert_eq!(r.raw_request_pages, vec![2]);
+        assert_eq!(r.selected_examined, 3);
+        assert_eq!(r.overflow, 0);
+        assert_eq!(r.invalid_clusters, 0);
+        assert_eq!(r.sorted_request_pages(), vec![2]);
+
+        // Nothing resident -> both selected pages are requested exactly once.
+        let r = run([0b0000]);
+        assert_eq!(r.request_count, 2);
+        assert_eq!(r.sorted_request_pages(), vec![1, 2]);
+        assert_eq!(r.selected_examined, 3);
+
+        // Everything resident -> the same selection produces no requests.
+        let r = run([0b1111]);
+        assert_eq!(r.request_count, 0);
+        assert!(r.raw_request_pages.is_empty());
+        assert_eq!(r.selected_examined, 3);
+
+        // The GPU reads the selected count from the cull state buffer: with count=1 only the
+        // first record (cluster 5 -> page 1) is examined.
+        queue.write_buffer(
+            &state_buffer,
+            0,
+            bytemuck::cast_slice(&[1u32, 0, 0, 0]),
+        );
+        let r = run([0b0000]);
+        assert_eq!(r.selected_examined, 1);
+        assert_eq!(r.sorted_request_pages(), vec![1]);
+        assert_eq!(r.request_count, 1);
     }
 }

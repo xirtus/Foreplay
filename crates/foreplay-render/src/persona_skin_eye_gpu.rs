@@ -353,6 +353,18 @@ impl PersonaEyeGpuPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                // Round 55: optional authored eye normal map (tainted only by
+                // the normal_strength uniform; fallback view otherwise).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -592,6 +604,7 @@ impl PersonaEyeGpuPass {
             eye_albedo_view,
             &self.fallback_shadow_view,
             &self.fallback_shadow_sampler,
+            None,
         )
     }
 
@@ -608,8 +621,10 @@ impl PersonaEyeGpuPass {
         eye_albedo_view: Option<&wgpu::TextureView>,
         shadow_view: &wgpu::TextureView,
         shadow_sampler: &wgpu::Sampler,
+        eye_normal_view: Option<&wgpu::TextureView>,
     ) -> wgpu::BindGroup {
         let albedo_view = eye_albedo_view.unwrap_or(&self.fallback_albedo_view);
+        let normal_view = eye_normal_view.unwrap_or(&self.fallback_albedo_view);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("persona_eye_gpu_pass_bg"),
             layout: &self.bind_group_layout,
@@ -633,6 +648,10 @@ impl PersonaEyeGpuPass {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(normal_view),
                 },
             ],
         })
@@ -1158,6 +1177,7 @@ struct PersonaEyeUniforms {
 @group(0) @binding(2) var s_eye_albedo: sampler;
 @group(0) @binding(3) var t_eye_shadow_map: texture_depth_2d;
 @group(0) @binding(4) var s_eye_shadow_cmp: sampler_comparison;
+@group(0) @binding(5) var t_eye_normal: texture_2d<f32>;
 
 struct EyeVertexIn {
     @builtin(instance_index) instance_idx: u32,
@@ -1433,6 +1453,24 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let eye_tex = textureSample(t_eye_albedo, s_eye_albedo, tex_uv);
     let tex_blend = clamp(eye_tex.a, 0.0, 1.0);
 
+    // Round 55: optional authored eye normal map. The fallback albedo view has
+    // zero RGB, so the strength (iris_detail_controls.w) must be 0 unless a
+    // tile explicitly binds a normal map. It perturbs the local eye normal
+    // before the corneal/sclera shading rays. (The authored map is tangent
+    // space; local XY is used as the eye's frontal tangent frame.)
+    let eye_normal_strength = clamp(u_eye.iris_detail_controls.w, 0.0, 1.0);
+    let eye_normal_sample = textureSample(t_eye_normal, s_eye_albedo, tex_uv).xyz;
+    let eye_normal_delta =
+        (eye_normal_sample.xy * 2.0 - vec2<f32>(1.0)) * eye_normal_strength;
+    let n_cornea_local_nm = safe_norm_eye(
+        n_cornea_local + vec3<f32>(eye_normal_delta, 0.0),
+        n_cornea_local,
+    );
+    let n_cornea_world_nm = safe_norm_eye(
+        r0 * n_cornea_local_nm.x + r1 * n_cornea_local_nm.y + r2 * n_cornea_local_nm.z,
+        n_cornea_world,
+    );
+
     // Round 40: authored iris material is active only when
     // `iris_detail_controls.y` is 1. Off keeps the legacy angle exactly
     // (`select` returns the original `theta`). Rotation uses turns; the
@@ -1578,13 +1616,17 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let ambient = max(u_eye.light_color_ambient.w, 0.0);
 
     let n_surf = safe_norm_eye(in.world_normal, r2);
+    let n_surf_nm = safe_norm_eye(
+        n_surf + r0 * eye_normal_delta.x + r1 * eye_normal_delta.y,
+        n_surf,
+    );
     let eye_key_visibility = sample_eye_key_shadow_pcf(in.world_pos, n_surf, light_dir);
     // Visibility doubles as a soft ambient-occlusion term (35 %): a blocked
     // sclera should not keep its full analytic ambient lift from the missing
     // socket depth. This only does anything when shadow_strength > 0.
     let eye_shadow_ao = mix(1.0, eye_key_visibility, 0.35);
     // Soft sclera subsurface scattering wrap with subtle hemoglobin terminator warmth.
-    let ndl_sclera = dot(n_surf, light_dir);
+    let ndl_sclera = dot(n_surf_nm, light_dir);
     let sclera_wrap = clamp((ndl_sclera + 0.42) / 1.42, 0.0, 1.0);
     let sss_d = (ndl_sclera + 0.08) / 0.32;
     let sclera_sss_band = exp(-(sss_d * sss_d)) * (1.0 - iris_outer_mask);
@@ -1594,9 +1636,9 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
         + vec3<f32>(ambient) * vec3<f32>(0.93, 0.95, 1.02) * eye_shadow_ao;
 
     // Iris illumination with internal corneal forward caustic opposite the key light.
-    let n_dot_l_iris = clamp((dot(n_cornea_world, light_dir) + 0.35) / 1.35, 0.0, 1.0);
+    let n_dot_l_iris = clamp((dot(n_cornea_world_nm, light_dir) + 0.35) / 1.35, 0.0, 1.0);
     let light_local = vec3<f32>(dot(light_dir, r0), dot(light_dir, r1), dot(light_dir, r2));
-    let caustic_term = clamp(-dot(n_cornea_local.xy, light_local.xy) * 0.55 + 0.45, 0.0, 1.0);
+    let caustic_term = clamp(-dot(n_cornea_local_nm.xy, light_local.xy) * 0.55 + 0.45, 0.0, 1.0);
     let caustic = caustic_term * caustic_term * 0.48 * pupil_mask;
     let iris_irr = diffuse_radiance * (n_dot_l_iris + caustic) * eye_key_visibility
         + vec3<f32>(ambient) * eye_shadow_ao;
@@ -1634,8 +1676,8 @@ fn fs_persona_eye(in: EyeVertexOut) -> @location(0) vec4<f32> {
     let shadow_tint = mix(vec3<f32>(0.88, 0.76, 0.72), vec3<f32>(1.0), upper_cast_shadow);
 
     // Sharp studio key-light corneal catchlight (dual-lobe GGX 0.025/0.065 + curved softbox).
-    let h_vec = safe_norm_eye(light_dir + view_dir, n_cornea_world);
-    let n_spec = safe_norm_eye(mix(n_surf, n_cornea_world, max(cornea_dome_blend, iris_outer_mask)), n_surf);
+    let h_vec = safe_norm_eye(light_dir + view_dir, n_cornea_world_nm);
+    let n_spec = safe_norm_eye(mix(n_surf_nm, n_cornea_world_nm, max(cornea_dome_blend, iris_outer_mask)), n_surf_nm);
     let n_dot_h = clamp(dot(n_spec, h_vec), 0.0, 1.0);
     let n_dot_l_spec = clamp(dot(n_spec, light_dir), 0.0, 1.0);
     let r_cornea = (1.0 - cornea_ior) / (1.0 + cornea_ior);
