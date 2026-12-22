@@ -41,7 +41,9 @@ run() { # label icd extra-args...
 FULL=(--stacks 700 --slices 720 --width 1024 --height 576 --warmup 1)
 
 run nvk-min nouveau_icd.json --skip-dag
-if ! grep -q '"minimal_ok": *true' "$R/nvk-min/receipt.json" 2>/dev/null; then
+V7=no; grep -q ' x17.vk.auto=1' /proc/cmdline && V7=yes   # v7: kernel already has GSP + R535 fw
+cat /proc/cmdline > "$R/cmdline.txt"
+if [ $V7 = no ] && ! grep -q '"minimal_ok": *true' "$R/nvk-min/receipt.json" 2>/dev/null; then
   # NVK needs nouveau with GSP firmware on Ampere. Add the firmware from the stick and reload
   # nouveau with GSP on (stop any display server holding it first).
   echo "nvk-min failed: reloading nouveau with GSP" >> "$R/summary.txt"
@@ -55,6 +57,14 @@ fi
 run nvk-1m-a nouveau_icd.json "${FULL[@]}"
 run nvk-1m-b nouveau_icd.json "${FULL[@]}"
 run nvk-1m-c nouveau_icd.json "${FULL[@]}"
+# The live system's own NVK (v6 ISO pins Mesa 25.0.3), with its own loader: a second driver build.
+SYS_ICD=$(ls /usr/share/vulkan/icd.d/nouveau_icd*.json 2>/dev/null | head -1)
+if [ -n "$SYS_ICD" ] && [ -e /usr/lib/libvulkan.so.1 ]; then
+  mkdir -p "$R/nvk-sys-1m"
+  env -u LD_LIBRARY_PATH VK_DRIVER_FILES="$SYS_ICD" timeout 180 "$PROBE" --out "$R/nvk-sys-1m" \
+    --backend vulkan --label nvk-sys-1m "${FULL[@]}" > "$R/nvk-sys-1m/run.log" 2>&1
+  echo "nvk-sys-1m exit=$? $(grep -o '"outcome": *"[^"]*"' "$R/nvk-sys-1m/receipt.json" 2>/dev/null | head -1)" >> "$R/summary.txt"
+fi
 run anv-1m   intel_icd.json   "${FULL[@]}"
 run lvp-1m   lvp_icd.json     "${FULL[@]}"
 # Keep the stick small: logs are mostly naga debug lines.
