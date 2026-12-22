@@ -782,6 +782,68 @@ impl GarmentContactSurface {
         best
     }
 
+    /// [`Self::closest_point`] limited to `max_distance_m`, or `None` when
+    /// nothing is that close. Much faster for points near the surface: it
+    /// starts with the bound and visits the nearer child box first. Where two
+    /// triangles are equally near it may name the other one.
+    #[must_use]
+    pub fn closest_point_within(&self, query: Vec3, max_distance_m: f64) -> Option<ClosestPoint> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let p = dv(query);
+        let mut best: Option<ClosestPoint> = None;
+        let mut best_sq = max_distance_m * max_distance_m;
+        let mut stack = [0_u32; 128];
+        let mut stack_len = 1_usize;
+        stack[0] = 0;
+
+        while stack_len > 0 {
+            stack_len -= 1;
+            let node = self.nodes[stack[stack_len] as usize];
+            if point_aabb_distance_squared(p, node.min, node.max) > best_sq {
+                continue;
+            }
+            if node.count > 0 {
+                let start = node.start as usize;
+                let end = start + node.count as usize;
+                for &tri_index in &self.order[start..end] {
+                    let tri = self.triangles[tri_index as usize];
+                    let a = dv(self.positions[tri[0] as usize]);
+                    let b = dv(self.positions[tri[1] as usize]);
+                    let c = dv(self.positions[tri[2] as usize]);
+                    let (q, bary) = closest_point_on_triangle(p, a, b, c);
+                    let d2 = (p - q).length_squared();
+                    if d2 < best_sq {
+                        best_sq = d2;
+                        let normal = (b - a).cross(c - a).normalize_or_zero();
+                        best = Some(ClosestPoint {
+                            distance_m: d2.sqrt(),
+                            triangle: tri_index,
+                            point: vec3(q),
+                            barycentric: [bary[0] as f32, bary[1] as f32, bary[2] as f32],
+                            normal: vec3(normal),
+                        });
+                    }
+                }
+            } else {
+                let distance = |child: u32| {
+                    let child = self.nodes[child as usize];
+                    point_aabb_distance_squared(p, child.min, child.max)
+                };
+                let (near, far) = if distance(node.left) <= distance(node.right) {
+                    (node.left, node.right)
+                } else {
+                    (node.right, node.left)
+                };
+                stack[stack_len] = far;
+                stack[stack_len + 1] = near;
+                stack_len += 2;
+            }
+        }
+        best
+    }
+
     /// First ray hit distance in `0..=max_distance`, or `None`.
     ///
     /// `direction` is normalised internally; a zero-length direction returns
@@ -1519,6 +1581,32 @@ pub fn compare_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_closest_point_agrees_with_the_full_search() {
+        // A 20 x 20 wavy sheet.
+        let at = |i: usize, j: usize| {
+            let (x, z) = (i as f32 * 0.01, j as f32 * 0.01);
+            Vec3::new(x, 0.01 * (x * 40.0).sin() * (z * 30.0).cos(), z)
+        };
+        let positions: Vec<Vec3> = (0..400).map(|k| at(k / 20, k % 20)).collect();
+        let triangles: Vec<[u32; 3]> = (0..19 * 19)
+            .flat_map(|k| {
+                let v = (k / 19 * 20 + k % 19) as u32;
+                [[v, v + 1, v + 20], [v + 1, v + 21, v + 20]]
+            })
+            .collect();
+        let surface = GarmentContactSurface::try_new(&positions, &triangles).unwrap();
+        for k in 0..500 {
+            let u = |m: u32| ((k * m) % 997) as f32 / 997.0;
+            let point = Vec3::new(u(37) * 0.19, u(101) * 0.06 - 0.03, u(211) * 0.19);
+            let full = surface.closest_point(point).unwrap();
+            match surface.closest_point_within(point, 0.01) {
+                Some(near) => assert!((near.distance_m - full.distance_m).abs() < 1e-12),
+                None => assert!(full.distance_m >= 0.01),
+            }
+        }
+    }
 
     fn cube(size: f32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let h = size * 0.5;

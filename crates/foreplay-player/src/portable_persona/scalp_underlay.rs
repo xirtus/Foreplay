@@ -9,14 +9,15 @@
 //! same way, with a painted scalp under the strands.
 //!
 //! Density comes from the groom itself at the rest pose: each head vertex
-//! counts the roots and strand points within `RADIUS_M` of it, so hair lying
-//! on the skin (a swept fringe) is covered too, and the edge fades out as
-//! the hair thins, with no hard painted hairline.
+//! counts the roots within `RADIUS_M` of it, so the edge fades out as the
+//! hair thins, with no hard painted hairline. Only roots count: painting
+//! under every strand that crosses the skin left a grey patch on the bare
+//! forehead behind the fringe.
 
 use std::collections::HashMap;
 
 use bevy_math::Vec3;
-use foreplay_persona::authored_groom::{AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook};
+use foreplay_persona::authored_groom::AuthoredGroomLook;
 
 use super::PersonaDraw;
 use super::glb::Scalp;
@@ -27,13 +28,15 @@ pub(super) const UNDERLAY_ENV: &str = "FOREPLAY_PERSONA_SCALP_UNDERLAY";
 /// Optional `r,g,b` sRGB override for the underlay colour.
 pub(super) const UNDERLAY_RGB_ENV: &str = "FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB";
 
-/// 7 mm gathers enough roots and strand points to cover a sparse fringe
-/// without leaving a painted edge.
-const RADIUS_M: f32 = 0.007;
-/// Root and strand-point count within `RADIUS_M` that reads as full coverage.
-const FULL_COUNT: f32 = 100.0;
+/// 5 mm bridges the parting without painting far past the last roots.
+const RADIUS_M: f32 = 0.005;
+/// Root count within `RADIUS_M` that reads as full coverage.
+const FULL_COUNT: f32 = 45.0;
 /// How far the underlay replaces the skin at full density.
-const STRENGTH: f32 = 0.92;
+const STRENGTH: f32 = 0.99;
+
+/// How much sky light the hair blocks at full density.
+const SKY_OCCLUSION: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct UnderlayReport {
@@ -51,7 +54,7 @@ pub(super) fn enabled() -> bool {
 pub(super) fn apply(
     head: &mut PersonaDraw,
     scalp: Scalp,
-    groom: &AuthoredGroom,
+    roots: &[Vec3],
     look: &AuthoredGroomLook,
 ) -> Option<UnderlayReport> {
     let positions: Vec<Vec3> = head
@@ -60,21 +63,12 @@ pub(super) fn apply(
         .iter()
         .map(|vertex| Vec3::from_array(vertex.position) * scalp.height + scalp.center)
         .collect();
-    let strands = groom
-        .strands_at_pose(&positions, AUTHORED_GROOM_ALL_CURVES)
-        .ok()?;
-    if strands.is_empty() {
+    if roots.is_empty() {
         return None;
     }
-    // Roots, plus every strand point lying on the skin: a fringe swept over
-    // the forehead covers skin that has no roots under it.
-    let roots: Vec<Vec3> = strands
-        .iter()
-        .flat_map(|strand| std::iter::once(strand.root_pos).chain(strand.control_points.iter().copied()))
-        .collect();
     let rgb_srgb = override_rgb().unwrap_or_else(|| underlay_rgb(look));
 
-    let density = vertex_density(&positions, &roots);
+    let density = vertex_density(&positions, roots);
     let vertices_covered = density.iter().filter(|&&value| value > 0.0).count();
 
     let maps = head.maps.as_mut()?;
@@ -82,7 +76,20 @@ pub(super) fn apply(
     let albedo = textures.albedo.as_mut()?;
     let (width, height, rgba) = albedo.edit_base_level();
     let mask = raster_density(&head.item.vertices, &head.item.indices, &density, width, height);
-    let mask = blur(&mask, width as usize, height as usize, (width.max(height) / 160).max(1) as usize);
+    let coverage = raster_density(
+        &head.item.vertices,
+        &head.item.indices,
+        &vec![1.0; density.len()],
+        width,
+        height,
+    );
+    let mask = blur_inside(
+        &mask,
+        &coverage,
+        width as usize,
+        height as usize,
+        (width.max(height) / 160).max(1) as usize,
+    );
     let mut texels_painted = 0;
     for (texel, &weight) in rgba.chunks_exact_mut(4).zip(&mask) {
         if weight == 0 {
@@ -95,21 +102,43 @@ pub(super) fn apply(
             texel[channel] = (skin + (f32::from(rgb_srgb[channel]) - skin) * t).round() as u8;
         }
     }
-    // Scalp under hair is matte: the skin's own sheen on the painted area
-    // read as a pale grey veil through the fine fringe strands.
+    // The skin's untinted highlight and sky reflection are small, but the
+    // tone mapper lifts dark colours, so even black paint came out mid-grey.
+    // Under hair the light is blocked and what gets out has the hair's colour:
+    // the painted area is matte, reflects in its own colour (metal-style
+    // tinted reflectance) and is occluded from the sky.
     let (mask_w, mask_h) = (width as usize, height as usize);
+    let (source_roughness, source_metallic) = (head.item.roughness, head.item.metallic);
+    // Tina's skin has no such map, only the two factors.
+    if textures.roughness.is_none() {
+        textures.roughness =
+            foreplay_render::ImportedImage::new(width, height, vec![255; mask.len() * 4])
+                .map(foreplay_render::ImportedImage::with_packed_metallic_roughness);
+    }
     if let Some(roughness) = textures.roughness.as_mut() {
         let (rw, rh, rough) = roughness.edit_base_level();
         let (rw, rh) = (rw as usize, rh as usize);
         for (index, texel) in rough.chunks_exact_mut(4).enumerate() {
             let (x, y) = (index % rw, index / rw);
             let weight = mask[(y * mask_h / rh) * mask_w + x * mask_w / rw];
-            if weight == 0 {
-                continue;
-            }
-            let t = f32::from(weight) / 255.0 * STRENGTH;
-            texel[1] = (f32::from(texel[1]) + (255.0 - f32::from(texel[1])) * t).round() as u8;
+            let t = f32::from(weight) / 255.0;
+            let toward_full = |value: f32| (value + (255.0 - value) * t).round() as u8;
+            // The material's factors move into the map.
+            texel[1] = toward_full(f32::from(texel[1]) * source_roughness);
+            texel[2] = toward_full(f32::from(texel[2]) * source_metallic);
         }
+        head.item.roughness = 1.0;
+        head.item.metallic = 1.0;
+    }
+    if textures.ambient_occlusion.is_none() {
+        let occlusion: Vec<u8> = mask
+            .iter()
+            .flat_map(|&weight| {
+                let open = 255.0 - f32::from(weight) * SKY_OCCLUSION;
+                [open.round() as u8, 0, 0, 255]
+            })
+            .collect();
+        textures.ambient_occlusion = foreplay_render::ImportedImage::new(width, height, occlusion);
     }
     Some(UnderlayReport {
         texels_painted,
@@ -126,13 +155,13 @@ fn override_rgb() -> Option<[u8; 3]> {
 
 /// Shadowed-hair colour for the underlay, as sRGB8. The strand shader's
 /// melanin model has no closed form for "what colour does this groom read
-/// as", so the value is measured: the median of shadowed hair pixels in a
-/// Hero close-up of Tina (THICK look, self-shadowed, fill 0.35) is about (90, 58, 33);
-/// the underlay uses 85 % of it, (78, 50, 29).
+/// as", so the value is measured: shadowed hair in a Hero close-up of Tina
+/// (THICK look, fill 0.35) is about (90, 58, 33) on screen. Fully lit paint
+/// has to be far darker than that, since the tone mapper lifts it.
 /// It follows the look's hue tint; `FOREPLAY_PERSONA_SCALP_UNDERLAY_RGB`
 /// overrides it per groom.
 fn underlay_rgb(look: &AuthoredGroomLook) -> [u8; 3] {
-    const MEASURED_ROUND15: [f32; 3] = [78.0, 50.0, 29.0];
+    const MEASURED_ROUND15: [f32; 3] = [36.0, 22.0, 12.0];
     let base = AuthoredGroomLook::ROUND15.tint_rgb;
     std::array::from_fn(|channel| {
         let hue = look.tint_rgb[channel] / base[channel].max(1e-3);
@@ -226,6 +255,25 @@ fn raster_density(
     mask
 }
 
+/// Blur that only averages texels inside the UV charts, and extends the value
+/// a little outside them. A plain blur mixed in the empty space next to the
+/// head's UV seam, which left a pale unpainted line down the parting.
+fn blur_inside(mask: &[u8], coverage: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
+    let value = blur(mask, w, h, radius);
+    let weight = blur(coverage, w, h, radius);
+    value
+        .iter()
+        .zip(&weight)
+        .map(|(&value, &weight)| {
+            if weight == 0 {
+                0
+            } else {
+                (u32::from(value) * 255 / u32::from(weight)).min(255) as u8
+            }
+        })
+        .collect()
+}
+
 /// Two-pass box blur, so the painted edge has no texel staircase.
 fn blur(mask: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> {
     let pass = |src: &[u8], horizontal: bool| -> Vec<u8> {
@@ -276,6 +324,14 @@ mod tests {
         assert!((density[0] - 1.0).abs() < 1e-6);
         assert_eq!(density[1], 0.0);
         assert!(density[2] > 0.0 && density[2] < 1.0, "edge fades: {}", density[2]);
+    }
+
+    #[test]
+    fn blur_does_not_fade_at_a_uv_seam() {
+        // Left half is a fully painted chart, right half is empty UV space.
+        let half: Vec<u8> = (0..256).map(|i| if i % 16 < 8 { 255 } else { 0 }).collect();
+        let out = blur_inside(&half, &half, 16, 16, 3);
+        assert!((0..256).filter(|i| i % 16 < 8).all(|i| out[i] >= 250));
     }
 
     #[test]
