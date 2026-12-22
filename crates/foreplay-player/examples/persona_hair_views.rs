@@ -44,7 +44,9 @@ fn main() {
     camera_node.properties.insert("fov".into(), IrValue::F64(FOV_Y_DEG as f64));
     scene.nodes.insert(camera, camera_node);
 
+    let started = std::time::Instant::now();
     let loaded = PortablePersonaScene::load(&scene_path, &scene).expect("load Persona scene");
+    eprintln!("Persona scene loaded in {:.1} s", started.elapsed().as_secs_f32());
     let origin = loaded.instances()[&persona]
         .placement_origin(&scene.nodes[&persona])
         .to_array();
@@ -109,7 +111,10 @@ fn zoom_views(
     label: &str,
 ) {
     // (name, camera offset from head, look-at offset, frame height in m, size)
-    let views: [(&str, [f32; 3], [f32; 3], f32, (u32, u32)); 10] = [
+    let views: [(&str, [f32; 3], [f32; 3], f32, (u32, u32)); 13] = [
+        ("top", [0.0, 1.5, 0.35], [0.0, 0.08, -0.03], 0.42, (1024, 1024)),
+        ("side", [1.5, 0.10, 0.0], [0.0, 0.06, -0.04], 0.42, (1024, 1024)),
+        ("back", [0.0, 0.25, -1.5], [0.0, 0.06, 0.0], 0.42, (1024, 1024)),
         ("eyes", [0.0, 0.0, 0.45], [0.0, 0.0, 0.08], 0.09, (1024, 1024)),
         ("hairline", [0.0, 0.10, 0.55], [0.0, 0.06, 0.06], 0.22, (1024, 1024)),
         ("crown", [0.35, 0.55, 0.75], [0.0, 0.08, 0.0], 0.42, (1024, 1024)),
@@ -156,6 +161,12 @@ fn zoom_views(
                     "fog" => input.config.enable_volumetric_fog = false,
                     "sss" => input.config.enable_sss = false,
                     "taa" => input.config.enable_taa = false,
+                    "lights" => input.lights.clear(),
+                    "gi" => { 
+                        input.config.scene.gi.ambient_energy = 0.0;
+                        input.config.scene.gi.sky_ibl_intensity = 0.0;
+                    }
+                    "groom" => input.authored_grooms.clear(),
                     "rays" => input.config.rays = Default::default(),
                     other => panic!("unknown flag {other}"),
                 }
