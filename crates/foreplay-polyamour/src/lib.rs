@@ -28,6 +28,7 @@ pub mod sop_dag;
 pub mod sparse_sdf;
 pub mod terrain_pick;
 pub mod uv_atlas;
+pub mod uv_seams;
 pub mod wrangle_vm;
 
 pub use arbor_geometry::*;
