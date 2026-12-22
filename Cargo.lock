@@ -2049,6 +2049,8 @@ name = "foreplay-motion"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "foreplay-anatomy",
+ "foreplay-people",
 ]
 
 [[package]]
@@ -2150,6 +2152,7 @@ dependencies = [
  "foreplay-script",
  "foreplay-sim",
  "foreplay-terrain",
+ "foreplay-wetness",
  "getrandom 0.4.3",
  "gltf",
  "image",
@@ -2179,6 +2182,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-persona",
  "gltf",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2203,6 +2207,7 @@ name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-wetness",
  "image",
  "naga",
  "pollster",
@@ -2414,6 +2419,14 @@ dependencies = [
  "proptest",
  "serde_json",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-wetness"
+version = "1.1.0"
+dependencies = [
+ "libm",
+ "naga",
 ]
 
 [[package]]

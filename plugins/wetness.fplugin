@@ -1,0 +1,35 @@
+{
+  "id": "wetness",
+  "name": "Wetness",
+  "category": "weather",
+  "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+  "status": "experimental",
+  "crate": "foreplay-wetness",
+  "paths": [
+    "crates/foreplay-wetness/src/lib.rs",
+    "crates/foreplay-wetness/src/map.rs",
+    "crates/foreplay-wetness/shaders/wet_look.wgsl"
+  ],
+  "entry": [
+    "Wet",
+    "Material",
+    "WetMap",
+    "retention",
+    "WET_LOOK_WGSL"
+  ],
+  "used_by": [
+    "crates/foreplay-raindrops/src/world.rs",
+    "crates/foreplay-player/src/bin/rainline/rain_wet.rs"
+  ],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "weather",
+    "water"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
+}

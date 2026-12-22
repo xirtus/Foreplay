@@ -15,6 +15,12 @@ use bytemuck::{Pod, Zeroable};
 
 pub const SHADER: &str = include_str!("../shaders/rain_world.wgsl");
 
+/// The full WGSL of the pass: the shared wet look followed by [`SHADER`].
+#[must_use]
+pub fn shader_source() -> String {
+    format!("{}\n{}", foreplay_wetness::WET_LOOK_WGSL, SHADER)
+}
+
 /// Rain settings a level or a cinematic changes over time.
 #[derive(Clone, Copy, Debug)]
 pub struct RainWorldSettings {
@@ -30,6 +36,10 @@ pub struct RainWorldSettings {
     /// Bits that switch parts off for profiling: 1 ripples, 2 crowns, 4 spray,
     /// 8 falling drops.
     pub debug: u32,
+    /// Water lying on leaves (m) and pore saturation of bark (0..1), from the level's
+    /// canopy wetness (see `foreplay_wetness`).
+    pub leaf_film_m: f32,
+    pub bark_sat: f32,
 }
 
 impl Default for RainWorldSettings {
@@ -41,6 +51,8 @@ impl Default for RainWorldSettings {
             splash_distance_m: 9.0,
             ripple_distance_m: 30.0,
             debug: 0,
+            leaf_film_m: 0.0,
+            bark_sat: 0.0,
         }
     }
 }
@@ -80,6 +92,9 @@ struct Uniform {
     sky_h: [f32; 4],
     sky_z: [f32; 4],
     water: [f32; 4],
+    wet_a: [f32; 4],
+    wet_b: [f32; 4],
+    mats: [[f32; 4]; 8],
 }
 
 /// Top-down water surface heights over a square region (`f32::NEG_INFINITY`
@@ -156,6 +171,11 @@ pub struct RainWorldPass {
     sampler: wgpu::Sampler,
     water_view: wgpu::TextureView,
     water: [f32; 4],
+    wet_tex: Option<wgpu::Texture>,
+    wet_view: wgpu::TextureView,
+    wet_a: [f32; 4],
+    wet_b: [f32; 2],
+    mats: [[f32; 4]; 8],
 }
 
 impl RainWorldPass {
@@ -163,7 +183,7 @@ impl RainWorldPass {
     pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rain world"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let tex = |binding, sample_type| wgpu::BindGroupLayoutEntry {
             binding,
@@ -197,6 +217,7 @@ impl RainWorldPass {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                tex(5, wgpu::TextureSampleType::Float { filterable: false }),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -243,7 +264,61 @@ impl RainWorldPass {
             ..Default::default()
         });
         let water_view = Self::water_texture(device, None, &WaterMap { origin: [0.0; 2], size_m: 1.0, res: 1, heights: vec![-1.0e9] });
-        Self { pipeline, layout, uniform, sampler, water_view, water: [0.0; 4] }
+        let (wet_tex, wet_view) = Self::wet_texture(device, 1, 1);
+        Self {
+            pipeline,
+            layout,
+            uniform,
+            sampler,
+            water_view,
+            water: [0.0; 4],
+            wet_tex: Some(wet_tex),
+            wet_view,
+            wet_a: [0.0; 4],
+            wet_b: [0.0; 2],
+            mats: [[0.0; 4]; 8],
+        }
+    }
+
+    fn wet_texture(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rain world wetness"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        (tex, view)
+    }
+
+    /// Give the pass the level's ground wetness (call after each `WetMap::step`). Ground,
+    /// rock and paths darken, shine and hold puddles by it; up to 8 materials.
+    pub fn set_wet_map(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, map: &foreplay_wetness::WetMap) {
+        let (w, h) = (map.nx as u32, map.nz as u32);
+        let same = self.wet_tex.as_ref().is_some_and(|t| t.width() == w && t.height() == h);
+        if !same {
+            let (t, v) = Self::wet_texture(device, w, h);
+            self.wet_tex = Some(t);
+            self.wet_view = v;
+        }
+        let texels = map.texels();
+        if let Some(t) = &self.wet_tex {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                bytemuck::cast_slice(&texels),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(16 * w), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        self.wet_a = [map.origin[0], map.origin[1], map.cell, 1.0];
+        self.wet_b = [w as f32, h as f32];
+        for (slot, m) in self.mats.iter_mut().zip(&map.materials) {
+            *slot = [m.dark_k, m.dark_full, m.sheen, if m.pools { 1.0 } else { 0.0 }];
+        }
     }
 
     fn water_texture(device: &wgpu::Device, queue: Option<&wgpu::Queue>, map: &WaterMap) -> wgpu::TextureView {
@@ -288,7 +363,7 @@ impl RainWorldPass {
         scene_color: &wgpu::TextureView,
         scene_depth: &wgpu::TextureView,
     ) {
-        if !settings.enabled || settings.rain_mm_h <= 0.0 {
+        if !settings.enabled {
             return;
         }
         let (w, h) = (camera.resolution[0].max(1) as f32, camera.resolution[1].max(1) as f32);
@@ -303,6 +378,9 @@ impl RainWorldPass {
             sky_h: [camera.sky_horizon[0], camera.sky_horizon[1], camera.sky_horizon[2], 1.0],
             sky_z: [camera.sky_zenith[0], camera.sky_zenith[1], camera.sky_zenith[2], settings.ripple_distance_m],
             water: self.water,
+            wet_a: self.wet_a,
+            wet_b: [settings.leaf_film_m, settings.bark_sat, self.wet_b[0], self.wet_b[1]],
+            mats: self.mats,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -314,6 +392,7 @@ impl RainWorldPass {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(scene_depth) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.water_view) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.wet_view) },
             ],
         });
         pass.set_pipeline(&self.pipeline);

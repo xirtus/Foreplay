@@ -75,6 +75,9 @@ pub struct Matcher<'a> {
     pub sync_halflife: f32,
     /// Most the character may lag the simulation, metres.
     pub sync_max: f32,
+    /// A jump must be better than playing on by this much (feature cost), so
+    /// the body does not hop between equals.
+    pub stay: f32,
     /// Per clip: may the matcher use it now (empty = all).
     pub allowed: Vec<bool>,
     pub transitions: usize,
@@ -97,6 +100,7 @@ impl<'a> Matcher<'a> {
             search_every: 3,
             sync_halflife: 1.0,
             sync_max: 0.5,
+            stay: 0.5,
             allowed: Vec::new(),
             transitions: 0,
             last_search_us: 0.0,
@@ -143,7 +147,7 @@ impl<'a> Matcher<'a> {
             self.last_search_us = t0.elapsed().as_secs_f64() * 1e6;
             let cur_cost = if forced { f32::INFINITY } else { db.cost(self.cur, &q) };
             let near = db.frames[best].clip == db.frames[self.cur].clip && db.frames[best].index.abs_diff(db.frames[self.cur].index) <= 3;
-            if forced || (!near && cost + 0.01 < cur_cost) {
+            if forced || (!near && cost + self.stay < cur_cost) {
                 let dst = pose_vel(db, best);
                 self.inert.transition(&self.shown, &dst);
                 self.cur = best;
