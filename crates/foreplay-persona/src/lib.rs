@@ -10,13 +10,17 @@
 //! - Foreplay REA (Reverse-Engineer-Anything) clean-room reference-character
 //!   ingestion and symbolic/packed GPU-first efficiency.
 
+pub mod anatomy;
 pub mod anatomy_phenotype;
+pub mod fixtures;
 pub mod authored_groom;
 pub mod authored_groom_attachment;
 pub mod body_controls;
 pub mod body_controls_base;
+pub mod base_body;
 pub mod body_mhr;
 pub mod custom_mesh_conform;
+pub mod detail_mesh;
 pub mod dna_codec;
 pub mod dna_interchange;
 pub mod dna_v28;
@@ -24,6 +28,9 @@ pub mod dna_v28_ecs;
 pub mod dna_v28_eval;
 pub mod dna_v28_runtime;
 pub mod dna_v28_skin;
+pub mod face_detail;
+pub mod face_sculpt;
+pub mod face_space;
 pub mod ecs_components;
 pub mod face_library;
 pub mod garment_cloth;
@@ -43,6 +50,8 @@ pub mod mhpkg_material;
 pub mod mhpkg_plan;
 pub mod mhr_skeleton_limits;
 pub mod mhr_static;
+pub mod gpu_shaders;
+pub mod mouth;
 pub mod neptune_cloth_bridge;
 pub mod provider_jobs;
 pub mod rea_ingest;
@@ -53,8 +62,13 @@ pub mod skin_microdetail;
 pub mod skin_optics;
 pub mod skin_synthesis;
 pub mod skin_synthesis_matsynth;
+pub mod shape_layers;
+pub mod shape_space;
+pub mod scalp_hair;
+pub mod skin_shading;
 
 pub use anatomy_phenotype::{
+    SoftTissueModel,
     ANATOMICAL_LANDMARK_COUNT, AgeLifecycleStage, AnatomicalBodySegmentDeformer,
     AnatomicalLandmark, AnatomicalLandmarkSet, AnatomicalPhenotypeParams, BodyBoneSegment,
     BoneSegmentSpec, SOMA_SHAPE_WEIGHT_COUNT, SomaUnifiedBodyAdapter, StarSparseCorrectiveRule,
@@ -66,6 +80,18 @@ pub use body_controls::{
     BodyControlSide, BodyControlSpec, BodyControlState, BodyControlSymmetry, BodyControlUnit,
     BodyMeasurementId, BodyMeasurementRegistry, BodyMeasurementSpec, BodyMeasurementValues,
     evaluate_body_controls,
+};
+pub use base_body::{BaseBodyOptions, BaseBodySex, PersonaBaseBody};
+pub use detail_mesh::PersonaDetailMesh;
+pub use shape_layers::{age_weight, apply_age_posture, BodyRecipe, MIN_AGE_YEARS};
+pub use shape_space::{
+    build_axis_value, preset_coefficients, PersonaShapeSpace, ShapeBlockKind, ShapeSpaceError,
+    ShapeSpaceMesh, ShapeTargets, SparseShapeBlock, TapeMeasurements, PRESET_COMPONENTS,
+};
+pub use face_sculpt::{FaceSculpt, SCULPT_CONTROLS};
+pub use scalp_hair::{GrownStrand, HairOpacityMap, HairParams, HairStyle, ScalpHair};
+pub use face_space::{
+    face_preset, EyeGlobe, FACE_PRESETS, FaceParams, FaceRegions, FaceRig, FaceRigError, HairStrand as FaceHairStrand, IrisColour,
 };
 pub use body_mhr::{
     BodyMeasurements, ExtremityProfile, PersonaBodyParams, PersonaBodyPreset, PersonaBodySolver,
@@ -118,7 +144,8 @@ pub use hair_groom::{
     ANY_HAIR_ABI_VERSION, DirichletDeflationResult, DirichletDermalReconstructor,
     FueShinglingPlant, GroomModifierKind, GroomNode, GroomNodeGraph, HairCardAtlas, HairCardQuad,
     HairCardTextureAtlas, HairCurveXpbdAttrs, HairGuideTube, HairLockCluster, HairOpticsSheen,
-    HairStrand, HairVolumeVoxelGrid, StrandToCardBaker, evaluate_hair_aging_tint,
+    HairStrand, HairVolumeVoxelGrid, StrandToCardBaker, densify_hero_strands,
+    evaluate_hair_aging_tint,
     octahedral_decode_dir, octahedral_encode_dir,
 };
 pub use humanoit_macro::{

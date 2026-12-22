@@ -519,7 +519,7 @@ fn assert_dna(
 #[test]
 fn mc_tina_reference_gate() {
     let Some(package_path) = reference_package() else {
-        eprintln!("skipping MC Tina reference gate: local mc_tina.mhpkg is not present");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping MC Tina reference gate: local mc_tina.mhpkg is not present"));
         return;
     };
     let mut reader = BufReader::new(File::open(&package_path).expect("open MC Tina package"));

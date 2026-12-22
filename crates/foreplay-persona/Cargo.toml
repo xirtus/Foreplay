@@ -21,6 +21,9 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-
 
 [dev-dependencies]
 proptest = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [lints]
 workspace = true

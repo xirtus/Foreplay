@@ -1,0 +1,95 @@
+{
+  "schema": "foreplay.persona.g7-2-tolerance-contract/2",
+  "id": "G7-2-contract-v2",
+  "status": "DRAFT - awaiting Andreas's approval. Nothing may be captured against it before approval, and nothing in it may change after the first capture.",
+  "written": "2026-12-22, before any capture against it",
+  "why": "The round-59 G7-2 PASS used a harness-only ladder 68,005/67,005/66,005/65,005 (1.5% per tier), chosen after two failures. The shipping Player never ran it (its default ladder is full, 1/2, 1/4, 0). That PASS is retracted.",
+  "cost_rule": {
+    "cost": "rendered strands x segments per strand (the groom ladder is the only real LOD delta; body, skin and cloth draws are shared and must be shown invariant)",
+    "max_cost_vs_hero": {
+      "HeroLod0": 1.0,
+      "NearLod1": 0.5,
+      "CrowdLod2": 0.25,
+      "ImpostorLod3": 0.0625
+    },
+    "source": "Near/Crowd = the shipping default in foreplay-player portable_persona/groom.rs strand_budget_for_lod (full, full/2, full/4). Impostor 1/16 is NEW and needs approval: the shipping default 0 strands leaves the character bald at >=45 m (round-54 hair IoU 0).",
+    "rule": "A tier may cost less than this, never more. The harness may not override the ladder."
+  },
+  "unchanged_from_round57": [
+    "shipping_viewport",
+    "capture_target",
+    "distances_m",
+    "tier_rule",
+    "comparison_rule",
+    "metric_definitions",
+    "thresholds"
+  ],
+  "shipping_viewport": {
+    "width": 1280,
+    "height": 720,
+    "source": "foreplay-player/src/main.rs: PlayerApp::resumed default window 1280x720; PlayerRuntime::unified_scene_input fallback fov=60 deg",
+    "vertical_fov_deg": 60.0,
+    "character_world_height_m": 1.6902512304950505,
+    "character_bounds_source": "Character.glb POSITION accessor min/max Y -0.002841..1.687410"
+  },
+  "capture_target": {
+    "kind": "actual Player 1280x720 FOV60 path: PlayerRuntime::unified_scene_input -> render_offscreen_unified_hdr; scene Camera3D after look_at(target, Vec3::Y)",
+    "width": 1280,
+    "height": 720,
+    "vertical_fov_deg": 60.0,
+    "camera": "scene Camera3D target = instance placement origin; position = origin + (0,0,d); same formula as round58",
+    "scene": "port_mounts/persona-tina-g1-runtime/Scene.fscn -> Tina.persona.json revision 0 via generic PortablePersonaScene::load",
+    "pose": "neutral/rev0 as loaded; frame_index 0; no seed",
+    "note": "The round57 capture_target (Studio 512 scaled approximation) is NOT used in round59; round58 established this actual Player target."
+  },
+  "distances_m": [
+    5.9,
+    6.0,
+    6.1,
+    17.9,
+    18.0,
+    18.1,
+    44.9,
+    45.0,
+    45.1,
+    3.0,
+    12.0,
+    30.0,
+    60.0
+  ],
+  "tier_rule": {
+    "HeroLod0": "d < 6",
+    "NearLod1": "6 <= d < 18",
+    "CrowdLod2": "18 <= d < 45",
+    "ImpostorLod3": "d >= 45"
+  },
+  "comparison_rule": "at each boundary, adjacent tiers compared at the same d and same projected size: lower-distance tier (previous/higher quality) vs upper-distance tier (new); compare full-character silhouette IoU and metrics; also compare vs hero at same size optionally",
+  "metric_definitions": {
+    "full_character_silhouette": "non-background mask (per-channel difference from corner background > 2/255)",
+    "hair_mask": "pixels where tier capture differs from same-pose groomless baseline > 2/255",
+    "uncovered_gap": "connected components of (higher-tier character mask minus new-tier character mask) inside intended silhouette, excluding a 1-px anti-alias band; interior hole = non-character pixels enclosed by character mask",
+    "boundary_pop": "connected components of the changed-pixel mask between the two adjacent-tier frames at the boundary; cluster size=bbox width x height (or connected area)"
+  },
+  "thresholds": {
+    "adjacent_full_character_silhouette_iou_min": 0.99,
+    "uncovered_gap_max_connected_bbox_px": [
+      2,
+      2
+    ],
+    "uncovered_hole_area_max_pct_character_mask": 0.05,
+    "outside_hair_lod_region_max_channel_delta_255": 8,
+    "boundary_pop_cluster_max_bbox_px": [
+      2,
+      2
+    ],
+    "anti_alias_band_px": 1
+  },
+  "held_out": {
+    "poses": [
+      "neutral rev0",
+      "pose9",
+      "neck turn"
+    ],
+    "note": "Every pose is captured; a pass on one pose does not count for another."
+  }
+}

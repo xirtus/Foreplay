@@ -94,7 +94,7 @@ pub(super) struct PortableGroom {
     /// Current LOD tier (drives the budget below).
     lod_tier: PersonaLodTier,
     /// Per-tier curve budgets `[Hero, Near, Crowd, Impostor]`. Defaults to
-    /// `[full, full/2, full/4, 0]`; the G7-2 capture harness can set the
+    /// `[full, full/2, full/4, full/16]`; the G7-2 capture harness can set the
     /// predeclared conservative ladder through `set_lod_budget_ladder`.
     lod_budgets: [usize; 4],
     /// Persisted G5-4 contact-correction receipt (from the document's
@@ -137,7 +137,7 @@ impl PortableGroom {
             strand_budget,
             strand_budget / 2,
             strand_budget / 4,
-            0,
+            strand_budget / 16,
         ];
         Ok(Self {
             source,
@@ -153,6 +153,18 @@ impl PortableGroom {
             look,
             self_shadow: player_authored_groom_self_shadow(),
         })
+    }
+
+    pub(super) fn scalp(&self) -> Scalp {
+        self.scalp
+    }
+
+    /// Paint the hair-coloured scalp underlay into the head draw's albedo.
+    pub(super) fn paint_scalp_underlay(
+        &self,
+        head: &mut super::PersonaDraw,
+    ) -> Option<super::scalp_underlay::UnderlayReport> {
+        super::scalp_underlay::apply(head, self.scalp, &self.source, &self.look)
     }
 
     /// Attach a persisted G5-4 contact-correction receipt to the authored-groom
@@ -218,8 +230,8 @@ impl PortableGroom {
     /// Lower the authored-groom draw budget for a Persona LOD tier.
     ///
     /// HeroLod0 keeps the configured full budget; NearLod1 uses half,
-    /// CrowdLod2 a quarter, and ImpostorLod3 sends zero strands to the
-    /// hero-strand pass. `strands_at_pose` samples the stored curve order
+    /// CrowdLod2 a quarter, and ImpostorLod3 a sixteenth (G7-2 contract v2);
+    /// kept strands are widened by `lod_coverage_width_scale`. `strands_at_pose` samples the stored curve order
     /// evenly across the full packet, keeping scalp distribution. The cached
     /// posed draw is invalidated so the next draw uses the new budget.
     pub(super) fn set_lod_tier(&mut self, tier: PersonaLodTier) {
@@ -282,6 +294,13 @@ impl PortableGroom {
         let world = |point: Vec3| {
             transform.transform_point3((point - self.scalp.center) / self.scalp.height)
         };
+        // FOREPLAY_PERSONA_HAIR_WIDTH_COMP=0 turns the LOD width compensation
+        // off (only for before/after comparisons).
+        let coverage_scale = if std::env::var("FOREPLAY_PERSONA_HAIR_WIDTH_COMP").as_deref() == Ok("0") {
+            1.0
+        } else {
+            lod_coverage_width_scale(self.full_strand_budget, self.strand_budget)
+        };
         for strand in &mut strands {
             strand.root_pos = world(strand.root_pos);
             strand.root_normal = transform
@@ -291,13 +310,15 @@ impl PortableGroom {
                 *point = world(*point);
             }
             for radius in &mut strand.widths {
-                *radius *= radial_scale;
+                *radius *= radial_scale * coverage_scale;
             }
         }
         self.look.tint_strands(&mut strands);
+        // The radius clamp scales too, or widened LOD strands would be cut
+        // back to the Hero maximum radius.
         let mut draw = UnifiedAuthoredGroomDraw::from_world_strands_with_look(
             &strands,
-            radial_scale,
+            radial_scale * coverage_scale,
             self.look,
         );
         if self.self_shadow {
@@ -344,7 +365,22 @@ pub(super) fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) ->
         PersonaLodTier::HeroLod0 => full_budget,
         PersonaLodTier::NearLod1 => full_budget / 2,
         PersonaLodTier::CrowdLod2 => full_budget / 4,
-        PersonaLodTier::ImpostorLod3 => 0,
+        // G7-2 contract v2: hair stays on at >= 45 m (0 strands left the
+        // character bald) at 1/16 of the Hero cost.
+        PersonaLodTier::ImpostorLod3 => full_budget / 16,
+    }
+}
+
+/// Strand width multiplier that keeps hair coverage when an LOD tier draws
+/// fewer strands. The ladder keeps every `k`-th curve (nested subsets of the
+/// Hero set), so each kept strand stands in for `full / rendered` strands;
+/// widening it by that ratio keeps the projected hair area, instead of the
+/// hair thinning and opening gaps. Hero (and any budget >= full) gets 1.0.
+pub(super) fn lod_coverage_width_scale(full_budget: usize, rendered_budget: usize) -> f32 {
+    if rendered_budget == 0 || rendered_budget >= full_budget {
+        1.0
+    } else {
+        full_budget as f32 / rendered_budget as f32
     }
 }
 
@@ -406,5 +442,35 @@ mod tests {
         assert_eq!(look, AuthoredGroomLook::PLAYER_LEGACY);
         assert!((look.roughness_longitudinal - 0.18).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.24).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod lod_coverage_tests {
+    use super::*;
+
+    #[test]
+    fn lod_ladder_is_contract_v2_and_width_keeps_coverage() {
+        let full = 68_005;
+        let ladder = [
+            PersonaLodTier::HeroLod0,
+            PersonaLodTier::NearLod1,
+            PersonaLodTier::CrowdLod2,
+            PersonaLodTier::ImpostorLod3,
+        ]
+        .map(|tier| strand_budget_for_lod(full, tier));
+        assert_eq!(ladder, [68_005, 34_002, 17_001, 4_250]);
+        // Contract v2 cost caps (strands; segments per strand are unchanged).
+        for (budget, cap) in ladder.iter().zip([1.0, 0.5, 0.25, 0.0625]) {
+            assert!(*budget as f64 <= full as f64 * cap + 1e-9, "{budget} > {cap}");
+        }
+        // Total strand width (projected hair area for thin strands) stays
+        // within 0.1% of Hero at every tier.
+        for budget in ladder {
+            let area = budget as f32 * lod_coverage_width_scale(full, budget);
+            assert!((area / full as f32 - 1.0).abs() < 1e-3, "{budget}: {area}");
+        }
+        assert_eq!(lod_coverage_width_scale(full, 0), 1.0);
+        assert_eq!(lod_coverage_width_scale(full, full), 1.0);
     }
 }

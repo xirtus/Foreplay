@@ -618,7 +618,7 @@ mod tests {
                 assert_eq!(rgba.len(), 384 * 384 * 4);
                 assert!(rgba.iter().any(|&byte| byte != 0));
             }
-            Err(error) => eprintln!("skipping DnaV28 wgpu render assertion: {error}"),
+            Err(error) => foreplay_persona::fixtures::skip_or_fail(&format!("skipping DnaV28 wgpu render assertion: {error}")),
         }
         let _ = fixture;
     }

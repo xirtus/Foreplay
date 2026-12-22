@@ -170,7 +170,7 @@ fn local_metahuman_packages_match_the_recorded_suite() {
     for expected in &PACKAGES {
         let path = dir.join(expected.file);
         if !path.is_file() {
-            eprintln!("skipping {}: package is absent", path.display());
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping {}: package is absent", path.display()));
             continue;
         }
         inspected += 1;
@@ -317,7 +317,7 @@ fn local_metahuman_packages_match_the_recorded_suite() {
         }
     }
     if inspected == 0 {
-        eprintln!("skipping local MetaHuman package suite: no expected packages are present");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping local MetaHuman package suite: no expected packages are present"));
     }
 }
 
@@ -445,7 +445,7 @@ fn persona_study_character_documents_and_scenes_resolve() {
     let documents = files_with_suffix(&root, ".persona.json");
     let scenes = files_with_suffix(&root, ".fscn");
     if documents.is_empty() {
-        eprintln!("skipping Persona study suite: no .persona.json documents");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping Persona study suite: no .persona.json documents"));
         return;
     }
 
@@ -591,7 +591,7 @@ fn persona_study_character_documents_and_scenes_resolve() {
 #[test]
 fn persona_study_receipts_and_authored_outputs_match_the_suite() {
     let Some(root) = persona_studies_dir() else {
-        eprintln!("skipping Persona study receipt suite: local studies absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping Persona study receipt suite: local studies absent"));
         return;
     };
 

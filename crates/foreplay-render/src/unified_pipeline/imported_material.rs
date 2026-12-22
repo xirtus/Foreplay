@@ -8,7 +8,7 @@ use crate::gpu_scratch::{
     bgl_buffer, bgl_sampler, bgl_texture, create_texture_2d, write_texture_2d,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ImportedAnisotropy {
     strength: f32,
     rotation: [f32; 2],
@@ -16,7 +16,7 @@ struct ImportedAnisotropy {
 }
 
 /// An immutable and tightly packed RGBA8 texture.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ImportedImage {
     width: u32,
     height: u32,
@@ -73,6 +73,14 @@ impl ImportedImage {
     }
 
     /// Read glTF roughness from G and metalness from B with linear sampling.
+    /// Width, height and the base level's RGBA8 bytes, for an in-place edit
+    /// such as a baked overlay. Any stored mip chain is dropped because it
+    /// would no longer match the edited base level.
+    pub fn edit_base_level(&mut self) -> (u32, u32, &mut [u8]) {
+        self.mip_levels.clear();
+        (self.width, self.height, &mut self.rgba)
+    }
+
     pub fn with_packed_metallic_roughness(mut self) -> Self {
         self.packed_metallic_roughness = true;
         self
@@ -86,7 +94,7 @@ impl ImportedImage {
 }
 
 /// Optional glTF material maps sampled using a draw's primary UV coordinates.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ImportedPbrTextures {
     /// sRGB color and linear alpha.
     pub albedo: Option<ImportedImage>,

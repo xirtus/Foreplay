@@ -1261,17 +1261,21 @@
     "id": "persona",
     "name": "Persona digital humans",
     "category": "character",
-    "summary": "Our MetaHuman alternative: parametric body (MHR), DNA rig codec, rig evaluation, strand hair with card baking, separable SSS skin and eye optics, 2D-pattern garments draped on the body, GPU skinning and crowd animation, Persona Studio in the editor.",
+    "summary": "Our MetaHuman alternative. Two lines in one crate: Super Persona (authored Tina groom with LOD and scalp underlay, DNA v2.8 rig, Player portable_persona, Persona Studio) and procedural Persona (MHR learned body shape space, faces with sculpt sliders, eyes, teeth and mouth, scalp hair, 4K skin bakes, foot and hand anatomy under the skin).",
     "status": "experimental",
     "crate": "foreplay-persona",
     "paths": [
       "crates/foreplay-persona",
       "crates/foreplay-render/src/persona_gpu.rs",
+      "crates/foreplay-render/src/persona_hair_gpu.rs",
+      "crates/foreplay-player/src/portable_persona.rs",
       "crates/foreplay-editor/src/persona_studio.rs"
     ],
     "entry": [
       "PersonaBodySolver",
-      "PersonaBodyParams",
+      "PersonaShapeSpace",
+      "FaceRig",
+      "ScalpHair",
       "DnaReader",
       "GarmentDrapeSolver"
     ],
@@ -1283,9 +1287,11 @@
       "character"
     ],
     "license": "MPL-2.0",
-    "docs": [],
-    "repo": "",
-    "notes": "Gemini work on the Mac, not committed yet. Next: drive the sandbox hero and NPCs with Persona bodies."
+    "docs": [
+      "docs/persona/super-persona-status.md"
+    ],
+    "repo": "xirtus/Foreplay",
+    "notes": "Committed on the super-persona-wip trunk (Claude owns it since 2026-12-22). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
     "id": "play-runtime",

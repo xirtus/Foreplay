@@ -176,7 +176,7 @@ mod tests {
         let lod0_path = root.join("port_mounts/persona-mc-tina-hair-round24/verify-default.png");
         let lod1_path = root.join("port_mounts/persona-mc-tina-hair-round24/lod-subdiv1.png");
         if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
-            eprintln!("skipping hair LOD silhouette continuity: pinned PNGs are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping hair LOD silhouette continuity: pinned PNGs are absent"));
             return;
         }
         let (baseline, bw, bh) = load_rgba(&baseline_path).unwrap();
@@ -215,7 +215,7 @@ mod tests {
         let lod0_path = dir.join("lod0-subdiv2-pose9.png");
         let lod1_path = dir.join("lod1-subdiv1-pose9.png");
         if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
-            eprintln!("skipping head-turn hair LOD silhouette continuity: round43 PNGs are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping head-turn hair LOD silhouette continuity: round43 PNGs are absent"));
             return;
         }
         let (baseline, bw, bh) = load_rgba(&baseline_path).unwrap();
@@ -269,7 +269,7 @@ mod tests {
         let lod0_path = dir.join("lod0-subdiv2-pose27.png");
         let lod1_path = dir.join("lod1-subdiv1-pose27.png");
         if !baseline_path.is_file() || !lod0_path.is_file() || !lod1_path.is_file() {
-            eprintln!("skipping head-turn frame27 hair LOD continuity: round43 PNGs are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping head-turn frame27 hair LOD continuity: round43 PNGs are absent"));
             return;
         }
         let (baseline, bw, bh) = load_rgba(&baseline_path).unwrap();

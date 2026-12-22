@@ -2263,7 +2263,25 @@ pub struct PersonaHeroStrandPass {
     density_view: wgpu::TextureView,
     density_dims: [u32; 3],
     bind_group: wgpu::BindGroup,
+    /// Segments past the first storage binding: devices cap one storage
+    /// binding (128 MiB on many drivers), and a 68k-strand hero groom is
+    /// ~585 MB, so the rest goes in extra buffers drawn after the first.
+    overflow_chunks: Vec<HeroStrandSegmentChunk>,
     cached_uniforms: HeroStrandUniformsGpu,
+}
+
+#[derive(Debug)]
+struct HeroStrandSegmentChunk {
+    buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    segment_count: u32,
+}
+
+/// Most hero segments one storage binding / buffer may hold on `device`.
+fn max_segments_per_binding(device: &wgpu::Device) -> usize {
+    let limits = device.limits();
+    let bytes = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size);
+    (bytes as usize / std::mem::size_of::<HeroStrandSegmentGpu>()).max(1)
 }
 
 impl PersonaHeroStrandPass {
@@ -2483,6 +2501,7 @@ impl PersonaHeroStrandPass {
             density_view,
             density_dims: [1, 1, 1],
             bind_group,
+            overflow_chunks: Vec::new(),
             cached_uniforms,
         })
     }
@@ -2675,18 +2694,44 @@ impl PersonaHeroStrandPass {
         queue: &wgpu::Queue,
         segments: &[HeroStrandSegmentGpu],
     ) {
+        self.overflow_chunks.clear();
         if segments.is_empty() {
             self.segment_count = 0;
             return;
         }
-        self.reserve_segments(device, segments.len());
-        queue.write_buffer(&self.segment_buffer, 0, bytemuck::cast_slice(segments));
+        let per_binding = max_segments_per_binding(device);
+        let (first, rest) = segments.split_at(segments.len().min(per_binding));
+        self.reserve_segments(device, first.len());
+        queue.write_buffer(&self.segment_buffer, 0, bytemuck::cast_slice(first));
+        for chunk in rest.chunks(per_binding) {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("persona_hero_strand_segments_overflow"),
+                contents: bytemuck::cast_slice(chunk),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let bind_group = create_hero_strand_bind_group(
+                device,
+                &self.bind_group_layout,
+                &self.uniform_buffer,
+                &buffer,
+                &self.density_view,
+                &self.density_sampler,
+            );
+            self.overflow_chunks.push(HeroStrandSegmentChunk {
+                buffer,
+                bind_group,
+                segment_count: chunk.len() as u32,
+            });
+        }
     }
 
     fn reserve_segments(&mut self, device: &wgpu::Device, segment_count: usize) {
         self.segment_count = segment_count as u32;
         if segment_count > self.segment_capacity {
-            let new_cap = segment_count.next_power_of_two().max(16);
+            let new_cap = segment_count
+                .next_power_of_two()
+                .max(16)
+                .min(max_segments_per_binding(device).max(segment_count));
             let byte_size = (new_cap * std::mem::size_of::<HeroStrandSegmentGpu>()) as u64;
             self.segment_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("persona_hero_strand_segments"),
@@ -2833,6 +2878,16 @@ impl PersonaHeroStrandPass {
                 &self.density_view,
                 &self.density_sampler,
             );
+            for chunk in &mut self.overflow_chunks {
+                chunk.bind_group = create_hero_strand_bind_group(
+                    device,
+                    &self.bind_group_layout,
+                    &self.uniform_buffer,
+                    &chunk.buffer,
+                    &self.density_view,
+                    &self.density_sampler,
+                );
+            }
         }
 
         let norm_density = voxel_grid
@@ -2931,12 +2986,22 @@ impl PersonaHeroStrandPass {
         if self.segment_count == 0 {
             return;
         }
-        let vertex_count = self.segment_count.saturating_mul(6);
-        pass.set_bind_group(0, &self.bind_group, &[]);
+        let chunks = std::iter::once((&self.bind_group, self.segment_count)).chain(
+            self.overflow_chunks
+                .iter()
+                .map(|chunk| (&chunk.bind_group, chunk.segment_count)),
+        );
+        // Depth prepass over every chunk first, then shading, as one draw did.
         pass.set_pipeline(&self.depth_pipeline);
-        pass.draw(0..vertex_count, 0..1);
+        for (bind_group, count) in chunks.clone() {
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..count.saturating_mul(6), 0..1);
+        }
         pass.set_pipeline(&self.shade_pipeline);
-        pass.draw(0..vertex_count, 0..1);
+        for (bind_group, count) in chunks {
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..count.saturating_mul(6), 0..1);
+        }
     }
 
     /// Opens a render pass targeting `(color_view, depth_view)` and renders all uploaded 3D strands.

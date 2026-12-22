@@ -679,7 +679,7 @@ fn round48_export_material_digest_and_cooked_fppers01_fresh_load() {
     let (Ok(inspection_text), Ok(look_text), Ok(face_bytes), Ok(body_bytes)) =
         (inspection_text, look_text, face_bytes, body_bytes)
     else {
-        eprintln!("skipping round48 export provenance test: local MC Tina fixtures are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping round48 export provenance test: local MC Tina fixtures are absent"));
         return;
     };
     let inspection: MhpkgInspection = serde_json::from_str(&inspection_text).unwrap();

@@ -1,0 +1,4 @@
+# Built by scripts/persona/fetch_mhr.sh from Meta's MHR release; not committed.
+*.pssp
+*.psrig
+*.psdm

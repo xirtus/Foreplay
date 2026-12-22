@@ -1947,7 +1947,7 @@ mod tests {
         for (file_stem, asset_name, items, log_missing) in examples {
             let path = root.join(format!("port_mounts/persona-{file_stem}-look.json"));
             let Ok(text) = std::fs::read_to_string(&path) else {
-                eprintln!("skipping {}: look file is absent", path.display());
+                crate::fixtures::skip_or_fail(&format!("skipping {}: look file is absent", path.display()));
                 continue;
             };
             let spec = MhpkgLookSpec::from_json_str(&text)
