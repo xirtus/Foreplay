@@ -3,6 +3,7 @@
 
 use bevy_math::{Quat, Vec3};
 
+use crate::face::Broken;
 use crate::grid::Grid;
 use crate::noise::{Rng, cell, fbm, noise, smooth};
 
@@ -487,6 +488,25 @@ pub fn cook(spec: &StoneSpec) -> Result<Volume, String> {
     let bites = (spec.chips as f32 * 2.5 * (1.0 - river) * (1.2 - spec.wear)) as u32;
     strike(&mut g, &mut fresh, bites, l * 0.32, amp, &mut r);
 
+    // Shells and thin beds, in the shape itself: a river has rolled most of them away.
+    let broken = Broken::new(
+        spec.lithology,
+        l,
+        h,
+        spec.relief.min(1.5) * (1.0 - 0.75 * river),
+        beds.up,
+        r.offset(),
+        r.next_u64() as u32,
+    );
+    let old = g.clone();
+    g.update(|p, i, d| {
+        if d > 0.004 * l + h * 3.0 || d < -(0.05 * l + h * 6.0) {
+            return d;
+        }
+        let n = old.slope(i);
+        d + broken.cut(p - n * d - mid, n)
+    });
+
     crack(&mut g, &mut fresh, spec, &faces, mid, l, &mut r);
 
     // Grain: pits where a crystal or a shell fell out, coarser on old skin.
@@ -633,8 +653,12 @@ fn crack(
         let n = (f.n + r.dir() * 0.18).normalize();
         let d = f.d * r.range(-0.55, 0.65);
         let off = r.offset();
+        let h = g.h;
         let open = (l * r.range(0.003, 0.007)).max(g.h * 1.1);
         let depth = l * r.range(0.06, 0.20);
+        // A joint opens from an edge and dies out inside the rock, or runs right through.
+        let along = n.cross(r.dir()).normalize_or(n.any_orthonormal_vector());
+        let end = l * r.range(-0.12, 0.55);
         let old = g.v.clone();
         let old = &old;
         g.update(|p, i, v| {
@@ -644,14 +668,18 @@ fn crack(
             if e > open * 4.0 {
                 return v;
             }
-            // runs in from the surface, and only along part of its length
-            let run = smooth(-0.12, 0.35, noise(q * (2.1 / l) + off + Vec3::splat(31.0)));
+            let run = smooth(end, end - 0.45 * l, along.dot(q));
             // It ends by getting shallow, not thin: a slit thinner than a cell would break up
             // into a row of holes.
-            let deep = depth * run - open * 0.4;
-            let w = open * (1.0 + 0.25 * noise(q * (9.0 / l) + off));
+            let deep = depth * run * (1.0 + 0.35 * noise(q * (5.0 / l) + off)) - open * 0.4;
+            // narrow at its end, and wider in some stretches than in others
+            let wide = (0.55 + 0.75 * run) * (1.0 + 0.55 * noise(q * (6.0 / l) + off));
             let narrow = (1.0 + 0.5 * old[i] / depth).clamp(0.4, 1.0);
-            v.max((w * narrow - e).min(old[i] + deep))
+            let w = (open * wide * narrow).max(h * 0.8);
+            // chips gone from its lips
+            let lip = smooth(-3.5 * open, 0.0, old[i])
+                * smooth(0.05, 0.45, noise(q * (17.0 / l) + off + Vec3::splat(31.0)));
+            v.max((w + 2.2 * open * lip * run - e).min(old[i] + deep))
         });
         for (f, (a, b)) in fresh.iter_mut().zip(g.v.iter().zip(old)) {
             if a > b {

@@ -3,7 +3,8 @@
 //!
 //! The simulations (soil, rain, feet) write it. The renderers (Matsynth's materials, Tessera's
 //! ground cover, Iguazu's particles) read it. A cell says how the ground differs from its
-//! untouched self, so an untouched map changes nothing.
+//! untouched self, so an untouched map changes nothing. The water fields are the exception: they
+//! are amounts, and zero is dry.
 //!
 //! Every write stamps the tiles it changed. A reader remembers one number and asks for what is
 //! newer, so any number of readers can follow the same map at their own pace.
@@ -30,7 +31,7 @@ pub const TILE: usize = 32;
 /// Reads the map in a shader: `ground_at(xz, frame, n)`.
 pub const GROUND_WGSL: &str = include_str!("../shaders/ground.wgsl");
 
-/// The state of one cell, 24 bytes, the shader's `GroundCell`. All zero is untouched, dry, bare.
+/// The state of one cell, 24 bytes, the shader's `GroundCell`. All zero is untouched and dry.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Cell {
@@ -44,7 +45,7 @@ pub struct Cell {
     pub film: f32,
     /// 0 untouched .. 1 dug or trodden bare.
     pub wear: f32,
-    /// Living cover, 0..1.
+    /// Change of the living cover: 0 as it grew, -1 all gone, +1 covered where nothing grew.
     pub growth: f32,
 }
 
@@ -97,6 +98,21 @@ impl GroundMap {
     pub fn frame(&self) -> [f32; 3] {
         [self.corner[0], self.corner[1], self.cell]
     }
+    /// The map at world (x, z), exactly as the shader's `ground_at` reads it: smooth between cell
+    /// centres, and the border goes on outside.
+    #[must_use]
+    pub fn at(&self, x: f32, z: f32) -> Cell {
+        let near = |v: f32, corner: f32, n: usize| {
+            let q = ((v - corner) / self.cell - 0.5).clamp(0.0, (n - 1) as f32);
+            (q as usize, (q as usize + 1).min(n - 1), q.fract())
+        };
+        let (i0, i1, tx) = near(x, self.corner[0], self.n[0]);
+        let (j0, j1, tz) = near(z, self.corner[1], self.n[1]);
+        let cell = |i: usize, j: usize| -> [f32; 6] { bytemuck::cast(self.cells[j * self.n[0] + i]) };
+        let mix = |a: [f32; 6], b: [f32; 6], t: f32| -> [f32; 6] { std::array::from_fn(|k| a[k] * (1.0 - t) + b[k] * t) };
+        bytemuck::cast(mix(mix(cell(i0, j0), cell(i1, j0), tx), mix(cell(i0, j1), cell(i1, j1), tx), tz))
+    }
+
     /// Counts the updates that changed something.
     #[must_use]
     pub fn version(&self) -> u64 {
@@ -131,6 +147,10 @@ impl GroundMap {
         .collect()
     }
 
+    /// A tile marks what changed and no more. A reader that keeps tiles apart needs one more cell
+    /// all round to blend across their edges, and light or anything else that reaches further must
+    /// widen the area itself.
+    ///
     /// The rows of a tile, each with the index of its first cell: ready for `write_buffer`.
     pub fn rows(&self, t: Tile) -> impl Iterator<Item = (usize, &[Cell])> {
         (t.at[1]..t.at[1] + t.size[1]).map(move |z| {
