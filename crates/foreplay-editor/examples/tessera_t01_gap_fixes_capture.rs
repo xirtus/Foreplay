@@ -555,7 +555,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let node_1m = tessera_gpu_driven_1m_scene_node(node_1m_id);
     let node_1m_params = tessera_gpu_driven_sphere_params_from_node(&node_1m)
         .ok_or("1M scene node does not carry the displaced-sphere primitive")?;
-    app.execute_command(EditorCommand::InsertNode { node: node_1m });
+    app.execute_command(EditorCommand::InsertNode {
+        node: node_1m.clone(),
+    });
     if app
         .session
         .tree
@@ -869,7 +871,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     // Presentation-copy variant: exactly what the editor viewport calls (`render_frame`).
-    let presentation_frames = args.timing_frames.min(16);
+    let presentation_frames = args.timing_frames;
     for _ in 0..2 {
         with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| -> Result<(), String> {
             let device = app.render_device.as_ref().ok_or("no render device")?;
@@ -897,8 +899,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     // Legacy "current path" total frame at the same camera / 512×300 target: the editor's
     // UnifiedSceneRenderer control entry (same config/ray tier as the legacy UI frame above,
     // blocking capture so each sample is a complete frame including the readback).
-    let mut legacy_timing_ms = Vec::with_capacity(args.legacy_timing_frames as usize);
     let mut legacy_timing_used_hardware_gpu = legacy_used_hardware_gpu;
+    // One untimed warm-up so the first 512x300 legacy sample does not carry one-time setup.
+    let legacy_warmup_started = Instant::now();
+    let legacy_warmup = with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| {
+        state.render_legacy_control_frame(&app, &cam_512, gpu_width, gpu_height)
+    });
+    let legacy_warmup_ms = legacy_warmup_started.elapsed().as_secs_f64() * 1000.0;
+    match legacy_warmup {
+        Some(frame) => legacy_timing_used_hardware_gpu &= frame.used_hardware_gpu,
+        None => return Err("legacy UnifiedSceneRenderer warm-up returned None".into()),
+    }
+    let mut legacy_timing_ms = Vec::with_capacity(args.legacy_timing_frames as usize);
     for _ in 0..args.legacy_timing_frames {
         let started = Instant::now();
         let control = with_viewport_resident_state(&ctx, app.render_device.as_ref(), |state| {
@@ -920,7 +932,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     // ---- 3. authored GLB through the persistent node path -----------------------------------
     let (_hero_mesh, hero_stats) = tessera_authored_glb_tri_mesh(GLB_REL_PATH)
         .map_err(|e| format!("authored GLB beech-2 load failed: {e}"))?;
-    app.execute_command(EditorCommand::RemoveNode { node: node_1m_id });
+    app.execute_command(EditorCommand::RemoveNode { node: node_1m });
     if app
         .session
         .tree
@@ -1098,6 +1110,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "equal": deterministic_frames,
         },
         "legacy_timing_used_hardware_gpu": legacy_timing_used_hardware_gpu,
+        "legacy_unified_warmup_ms": legacy_warmup_ms,
         "legacy_ui_before_frame_ms": legacy_ui_frame_ms,
         "gpu_driven_ui_frame_1_ms_including_one_time_build": gpu_ui_frame_1_ms,
         "gpu_driven_ui_frame_2_ms": gpu_ui_frame_2_ms,
@@ -1350,7 +1363,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             "scope": "single static authored GLB merged into one TriangulatedMesh (all triangle primitives); single shared DAG geometry; material boundaries kept as material_slots but the viewport draw item still uses one albedo colour; 5,708 triangles is not a 1M-class hero mesh",
         },
         "validation": {
-            "whole_capture_wgpu_validation_scope_error": loop_validation_error,
+            "whole_capture_wgpu_validation_scope_error": loop_validation_error
+                .as_ref()
+                .map(|error| error.to_string()),
             "per_frame_validation_scopes": validation_render_scopes,
             "scope_mode": "capture-only wgpu Validation scopes; default editor is not instrumented",
         },

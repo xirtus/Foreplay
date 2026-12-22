@@ -217,6 +217,7 @@ pub fn tessera_authored_glb_tri_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foreplay_ir::IrScene;
 
     fn beech_2_path() -> String {
         format!(

@@ -241,7 +241,7 @@ pub struct ContinuumProducerStats {
 ///
 /// Toggling the effect off is a **pause**: the runner keeps its seeded GPU buffers and counters,
 /// so toggling it back on continues from the same resident state (no re-seed, no re-upload).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ContinuumParticleProducer {
     recipe: ContinuumRecipe,
     recipe_sha256: String,
@@ -250,6 +250,31 @@ pub struct ContinuumParticleProducer {
     enabled: bool,
     debug_readback: bool,
     stats: ContinuumProducerStats,
+    /// Whether the seed payload (`particles` + `trail_ring`) has already been emitted since this
+    /// producer was created, cloned, or its resident layout last changed. After the seed frame
+    /// the resident runner owns the seeded GPU state and ignores the seed payload; later
+    /// `frame_input` calls send only the small per-frame header (`resident_capacity` keeps the
+    /// layout key identical) instead of cloning the 19.2 MB seed every frame.
+    seed_payload_emitted: bool,
+}
+
+impl Clone for ContinuumParticleProducer {
+    fn clone(&self) -> Self {
+        // A clone is a fresh emission owner: it may be attached to a new runtime / renderer
+        // whose cached runner has not been seeded yet, so it must be able to emit the authored
+        // seed payload again. A runner that is already seeded with the same layout ignores the
+        // seed payload (`seed == false`), so re-sending it is harmless.
+        Self {
+            recipe: self.recipe.clone(),
+            recipe_sha256: self.recipe_sha256.clone(),
+            seed: self.seed.clone(),
+            seed_sha256: self.seed_sha256.clone(),
+            enabled: self.enabled,
+            debug_readback: self.debug_readback,
+            stats: self.stats,
+            seed_payload_emitted: false,
+        }
+    }
 }
 
 impl ContinuumParticleProducer {
@@ -325,6 +350,7 @@ impl ContinuumParticleProducer {
             enabled: false,
             debug_readback: false,
             stats: ContinuumProducerStats::default(),
+            seed_payload_emitted: false,
         })
     }
 
@@ -461,6 +487,9 @@ impl ContinuumParticleProducer {
     ) -> Result<(), String> {
         let Some(sub) = sub_emitter else {
             self.seed.sub_emitter = None;
+            // A sub-emitter change may alter the resident layout key (`resident_capacity`);
+            // make the next frame carry the full seed payload so a changed layout can re-seed.
+            self.seed_payload_emitted = false;
             return Ok(());
         };
         if sub.child_pool_len == 0 {
@@ -481,16 +510,25 @@ impl ContinuumParticleProducer {
         let required = (pool_end as u32).max(self.seed.particles.len() as u32);
         self.seed.resident_capacity = self.seed.resident_capacity.max(required);
         self.seed.sub_emitter = Some(sub);
+        // Layout-affecting mutation: the next emitted frame must carry the full seed payload.
+        self.seed_payload_emitted = false;
         Ok(())
     }
 
     /// The input the runtime builder puts into `UnifiedRenderFrameInput.particles` for this
     /// frame, or `None` while the effect is disabled.
     ///
-    /// This is a clone of the **authored seed** with only the per-frame camera position and
-    /// frame index refreshed. The live particle state is not here: for `resident_state == true`
-    /// the cached runner ignores the seed after the first call and steps its GPU buffers in
-    /// place (only the small uniform block is uploaded per step).
+    /// The **first** emitted frame (after construction, a clone, or an `set_sub_emitter` mutation)
+    /// is a clone of the authored seed with the per-frame camera position and frame index
+    /// refreshed. The live particle state is not here: for `resident_state == true` the cached
+    /// runner ignores the seed after the first call and steps its GPU buffers in place (only the
+    /// small uniform block is uploaded per step).
+    ///
+    /// Later frames carry only the small header: the same uniforms and the same layout key
+    /// (`resident_capacity` = the seeded slot capacity) but empty `particles` / `trail_ring`
+    /// payloads. The runner has already copied the seed to the GPU and never reads the seed
+    /// payload again, so omitting it removes a 19.2 MB CPU clone per frame without changing any
+    /// simulation state, GPU upload or output.
     pub fn frame_input(
         &mut self,
         camera_pos: Vec3,
@@ -499,7 +537,12 @@ impl ContinuumParticleProducer {
         if !self.enabled {
             return None;
         }
-        let mut sim = self.seed.clone();
+        let mut sim = if self.seed_payload_emitted {
+            self.frame_header_input()
+        } else {
+            self.seed_payload_emitted = true;
+            self.seed.clone()
+        };
         sim.camera_pos = camera_pos;
         sim.frame_index = frame_index;
         sim.resident_state = true;
@@ -507,6 +550,32 @@ impl ContinuumParticleProducer {
         self.stats.frames_emitted += 1;
         self.stats.last_frame_index = frame_index;
         Some(sim)
+    }
+
+    /// Small per-frame header for an already-seeded resident runner: all uniforms and the
+    /// layout key are kept, the 19.2 MB authored seed payload is not cloned.
+    fn frame_header_input(&self) -> AdvancedParticleSimInput {
+        AdvancedParticleSimInput {
+            dt: self.seed.dt,
+            gravity: self.seed.gravity,
+            damping: self.seed.damping,
+            camera_pos: self.seed.camera_pos,
+            trail_capacity: self.seed.trail_capacity,
+            ribbon_mesh: self.seed.ribbon_mesh.clone(),
+            particles: Vec::new(),
+            trail_ring: Vec::new(),
+            attractors: self.seed.attractors.clone(),
+            colliders: self.seed.colliders.clone(),
+            sub_emitter: self.seed.sub_emitter,
+            child_cursor: self.seed.child_cursor,
+            frame_index: self.seed.frame_index,
+            debug_readback: self.seed.debug_readback,
+            resident_state: self.seed.resident_state,
+            render_radius_scale: self.seed.render_radius_scale,
+            resident_capacity: self.resident_capacity(),
+            resident_spawns: self.seed.resident_spawns.clone(),
+            resident_bursts: self.seed.resident_bursts.clone(),
+        }
     }
 }
 

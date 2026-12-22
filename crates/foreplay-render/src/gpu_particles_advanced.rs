@@ -2531,6 +2531,15 @@ impl AdvancedParticlesGpuRunner {
                 "step_resident: resident_spawns/resident_bursts cannot be combined with the seeding call; seed the resident state first, then submit spawns on a later call".into(),
             ));
         }
+        if seed && input.particles.is_empty() {
+            // Fail closed: a seedless per-frame input (empty `particles` / `trail_ring`, sent by
+            // `ContinuumParticleProducer::frame_input` after its seed frame) is only valid for an
+            // already-seeded runner with the same `(capacity, cap, sections)` layout. Seeding
+            // from an omitted payload would silently seed a dead/empty particle array.
+            return Err(RenderHardwareError::Execution(format!(
+                "step_resident: seeding resident layout {layout:?} needs the authored particle seed; input.particles is empty"
+            )));
+        }
         if seed {
             self.resident_layout = Some(layout);
             self.residency.resident_seeds += 1;
@@ -2657,16 +2666,10 @@ impl AdvancedParticlesGpuRunner {
         let p_count = capacity_count.max(1);
 
         let cap = u.trail_and_sub[0];
-        let ring_len = p_count * (cap as usize);
-        self.trail_ring_scratch.clear();
-        self.trail_ring_scratch.resize(ring_len, [0.0_f32; 4]);
-        let copy_tr = ring_len.min(input.trail_ring.len());
-        self.trail_ring_scratch[..copy_tr].copy_from_slice(&input.trail_ring[..copy_tr]);
-
+        // The trail-ring / event scratch copies are only read by the seed (upload_state) upload
+        // below. A resident non-seed step uploads no state, so it must not copy the 12.8 MB
+        // trail ring (100k * 8 * 16 B) or clear the event buffer every frame.
         let max_events = p_count.max(16);
-        self.empty_events_scratch.clear();
-        self.empty_events_scratch
-            .resize(max_events, GpuSpawnEvent::default());
 
         let sections = u.trail_and_sub[1];
         let ribbon_vert_count = p_count * (sections as usize) * 6;
@@ -2700,6 +2703,11 @@ impl AdvancedParticlesGpuRunner {
                 &self.seed_particles_scratch,
                 rw_src,
             );
+            let ring_len = p_count * (cap as usize);
+            self.trail_ring_scratch.clear();
+            self.trail_ring_scratch.resize(ring_len, [0.0_f32; 4]);
+            let copy_tr = ring_len.min(input.trail_ring.len());
+            self.trail_ring_scratch[..copy_tr].copy_from_slice(&input.trail_ring[..copy_tr]);
             self.residency.particle_state_uploads += 1;
             self.residency.particle_state_bytes_uploaded +=
                 (p_count * std::mem::size_of::<AdvancedGpuParticle>()) as u64;
@@ -2736,6 +2744,9 @@ impl AdvancedParticlesGpuRunner {
             wgpu::BufferUsages::STORAGE,
         );
         if upload_state {
+            self.empty_events_scratch.clear();
+            self.empty_events_scratch
+                .resize(max_events, GpuSpawnEvent::default());
             self.pool.write_slice(
                 device,
                 queue,

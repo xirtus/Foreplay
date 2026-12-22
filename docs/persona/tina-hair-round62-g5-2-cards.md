@@ -400,3 +400,34 @@ largest 1,189; incl. new 846 hole @391,303) → not "front not worse", profile
 area 1.9× strand and largest 4.2× strand → **not comparable; no candidate
 shipped**. Reverted doc/geometry to the 5 mm non-cross chosen state
 (f2f5b33f…). XPBD re-inject still not done.
+
+---
+
+## Round 73 — smaller cross widths (rejected) + full XPBD state persisted & re-injected
+
+Cross-card width sweep (same atlas r20, red 1.0, mel 0.55, each rotated 90°):
+
+| cross width | front mask | front holes/px/largest | profile holes/px/largest | hairline | spec | L* | a* | chroma |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 3.5 mm | 32,398 | 13 / 2,361 / 1,365 | 48 / 6,290 / 2,770 | 85 | 6.36 | 22.31 | 9.46 | 23.24 |
+| 4.0 mm | 33,353 | 14 / 3,124 / 1,308 | 30 / 5,350 / 2,807 | 85 | 6.18 | 21.90 | 9.30 | 22.97 |
+| 4.5 mm | 34,220 | 14 / 3,532 / 1,242 | 27 / 4,780 / 2,707 | 87 | 6.16 | 21.53 | 9.10 | 22.65 |
+| 5 mm non-cross (chosen) | 29,004 | 11 / 689 / 238 | 36 / 6,145 / 2,959 | 47 | 6.74 | 21.93 | 8.90 | 22.78 |
+| strand target | 35,459 | 3 / 75 / 31 | 22 / 2,272 / 623 | 63 | 7.58 | 23.42 | 13.81 | 23.69 |
+
+Every cross width makes front holes worse (13–14 holes / 2,361–3,532 px vs
+689; largest 1.24–1.37 k vs 238) → all rejected; reverted to 5 mm non-cross
+(geometry f2f5b33f…).
+
+**Full XPBD state + re-injection (physics gap closed in evidence terms):**
+`persona_g5_card_xpbd_state.rs` now writes the full particle state of the
+16-guide-strand XPBD run: `Tina.g5-cards.xpbd-state.bin` next to the document,
+13,824 B = 288 HairParticleGpu × 48 B (pos_inv_mass, prev_pos_rest_len,
+rest_dir_u). Receipt `physics_state.state_file` binds it; state_sha256
+b8f02459… equals sha256(bytes). Reopen path (`G5_XPBD_REOPEN=1`) reads the doc,
+verifies the file sha, rebuilds a fresh upload, re-injects the 288 particles
+(hash equals state_sha256), runs one more real GPU FTL-XPBD step →
+**852cae03…** (changed=true; `g5_card_xpbd_reopen.json`).
+Schema adds `state_file` + `reopened_step_sha256` (persisted in doc); tests 4
+pass. This is a real persistence/re-injection round-trip for the 16 guide
+strands; consumer is still only the example (not the Studio render path).

@@ -102,6 +102,12 @@ pub struct GroomCardsPhysicsState {
     pub finite: bool,
     #[serde(default)]
     pub state_changed: bool,
+    /// Round-73: doc-relative file of the full particle state (12 f32 per particle).
+    #[serde(default)]
+    pub state_file: String,
+    /// Round-73: sha after re-injecting the persisted state and taking one more step.
+    #[serde(default)]
+    pub reopened_step_sha256: String,
 }
 
 /// Round-62 G5-2: persisted derived card receipt (NOT source card data).

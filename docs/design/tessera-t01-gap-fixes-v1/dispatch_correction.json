@@ -1,0 +1,37 @@
+{
+  "schema": "foreplay.tessera_t01_dispatch_correction.v1",
+  "date": "2026-12-22",
+  "board_item": "Wave N G3z",
+  "what": "Correction of the Wave M G3u/G3w per-frame compute dispatch total: the old count of 10 omitted the three single-workgroup cs_hierarchy_prepare_dispatch passes.",
+  "old_g3w_receipt": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+  "old_g3w_receipt_sha256": "c79645e1cbbddf54a0ee1085bb3fb60537cf877e927d1aab1f938d5c008cbb0c",
+  "old_g3u_receipt": "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json",
+  "old_g3u_receipt_sha256": "cedac828401f09e3aaa122b4209b0b4ed8ff157b437160fbe784e8c355d38bdb",
+  "old_receipt_total": 10,
+  "old_count_formula": "cull dispatches + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1",
+  "cull_dispatches": 4,
+  "prepare_dispatches": 3,
+  "other_compute_passes": 6,
+  "corrected_total": 13,
+  "arithmetic": "4 cull + 3 prepare + 6 other compute = 13 compute dispatches/frame (+1 composite graphics pass)",
+  "prepare_evidence": "NaniteClusterHierarchyCullerGpu::prepare_dispatch_count() = 3 for the 4-level DAG schedule (one cs_hierarchy_prepare_dispatch after each non-bottom non-empty LOD level). TesseraGpuDrivenViewState now exposes prepare_dispatch_count() and its total_compute_dispatches() = cull_dispatch_count() + prepare_dispatch_count() + 6.",
+  "old_evidence_untouched": true,
+  "code_fix": {
+    "file": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+    "anchors": [
+      "pub fn prepare_dispatch_count(&self) -> u32",
+      "self.cull_dispatch_count() + self.prepare_dispatch_count() + 6"
+    ],
+    "capture_examples_updated": [
+      "crates/foreplay-editor/examples/tessera_gpu_driven_view_capture.rs",
+      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_capture.rs",
+      "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs"
+    ]
+  },
+  "new_receipt": "docs/design/tessera-t01-gap-fixes-v1/receipt.json",
+  "new_receipt_sha256": "25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903",
+  "new_receipt_total": 13,
+  "new_receipt_prepare_dispatches": 3,
+  "new_receipt_cull_dispatches": 4,
+  "note": "Wave M receipts and READMEs stay frozen as historical evidence and still report 10. The corrected code makes any re-run report 13. Capture examples now also emit a prepare block and an updated count_formula."
+}

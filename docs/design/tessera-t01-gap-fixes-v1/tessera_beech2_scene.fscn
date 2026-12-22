@@ -1,0 +1,4 @@
+[foreplay_scene name="Tessera T-01 gap fixes capture" format=1]
+
+[node id="1:2" name="Beech2Authored" type="MeshInstance3D"]
+tessera_authored_glb_path = "crates/foreplay-player/src/bin/rainline/data/beech-2.glb"

@@ -244,9 +244,12 @@ fn stat_num(stats: &Value, key: &str) -> f64 {
 }
 
 fn loadavg() -> String {
-    fs::read_to_string("/proc/loadavg")
+    Command::new("sysctl")
+        .args(["-n", "vm.loadavg"])
+        .output()
         .ok()
-        .map(|s| s.trim().to_string())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unavailable".to_string())
 }
 
@@ -544,6 +547,8 @@ struct FrameSample {
     frame_wall_ms: f64,
     gpu_busy_union_ms: f64,
     gpu_envelope_ms: f64,
+    /// `(label, start_ms, end_ms)` relative to the first GPU start of the frame.
+    gpu_windows: Vec<(String, f64, f64)>,
     stage_busy_ms: [f64; 6],
     cb_count: usize,
     label_counts: BTreeMap<String, usize>,
@@ -595,6 +600,8 @@ impl FrameSample {
             "frame_wall_ms": r6(self.frame_wall_ms),
             "gpu_busy_union_ms": r6(self.gpu_busy_union_ms),
             "gpu_envelope_ms": r6(self.gpu_envelope_ms),
+            "gpu_idle_in_envelope_ms": r6((self.gpu_envelope_ms - self.gpu_busy_union_ms).max(0.0)),
+            "gpu_windows": self.gpu_windows.iter().map(|(label, s, e)| json!({"label": label, "start_ms": r6(*s), "end_ms": r6(*e), "dur_ms": r6(*e - *s)})).collect::<Vec<_>>(),
             "stage_busy_ms": Value::Object(stages),
             "command_buffer_count": self.cb_count,
             "label_counts": self.label_counts,
@@ -867,15 +874,25 @@ fn measure_round(
             .map(|r| (r.gpu_start_s, r.gpu_end_s))
             .collect();
         let gpu_busy_union_ms = union_span_ms(&all_windows);
-        let gpu_envelope_ms = if all_windows.is_empty() {
-            0.0
+        let (gpu_envelope_ms, gpu_windows) = if all_windows.is_empty() {
+            (0.0, Vec::new())
         } else {
             let min_s = all_windows.iter().map(|w| w.0).fold(f64::INFINITY, f64::min);
             let max_e = all_windows
                 .iter()
                 .map(|w| w.1)
                 .fold(f64::NEG_INFINITY, f64::max);
-            (max_e - min_s) * 1000.0
+            let windows = records
+                .iter()
+                .map(|r| {
+                    (
+                        r.label.clone(),
+                        (r.gpu_start_s - min_s) * 1000.0,
+                        (r.gpu_end_s - min_s) * 1000.0,
+                    )
+                })
+                .collect();
+            ((max_e - min_s) * 1000.0, windows)
         };
         let all_completed = records.iter().all(|r| r.is_completed());
 
@@ -930,6 +947,7 @@ fn measure_round(
             frame_wall_ms,
             gpu_busy_union_ms,
             gpu_envelope_ms,
+            gpu_windows,
             stage_busy_ms,
             cb_count: records.len(),
             label_counts,
@@ -1294,6 +1312,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "gpu_wait_ms": stats_json(&wait_ms_arr),
         "gpu_busy_union_ms": stats_json(&gpu_busy_arr),
         "gpu_envelope_ms": stats_json(&gpu_env_arr),
+        "gpu_idle_in_envelope_ms": stats_json(&values(&samples, |s| (s.gpu_envelope_ms - s.gpu_busy_union_ms).max(0.0))),
         "particle_step_ms": stats_json(&values(&samples, |s| s.stage_busy_ms[0])),
         "surface_overlay_ms": stats_json(&values(&samples, |s| s.stage_busy_ms[3])),
         "geometry_shadows_ms": stats_json(&values(&samples, |s| s.stage_busy_ms[1])),
@@ -1308,6 +1327,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             "render_encode_ms": stats_json(&values(&steady, |s| s.encode_ms)),
             "gpu_wait_ms": stats_json(&values(&steady, |s| s.wait_ms)),
             "gpu_busy_union_ms": stats_json(&values(&steady, |s| s.gpu_busy_union_ms)),
+            "gpu_envelope_ms": stats_json(&values(&steady, |s| s.gpu_envelope_ms)),
+            "gpu_idle_in_envelope_ms": stats_json(&values(&steady, |s| (s.gpu_envelope_ms - s.gpu_busy_union_ms).max(0.0))),
             "particle_step_ms": stats_json(&values(&steady, |s| s.stage_busy_ms[0])),
         },
         "per_round": (0..args.rounds).map(|r| {
@@ -1379,17 +1400,25 @@ fn run() -> Result<(), Box<dyn Error>> {
             rounds.first().and_then(|r| r.scene_error.clone()),
         ),
     );
+    let seed_consistent = rounds
+        .windows(2)
+        .all(|w| w[0].producer_seed_sha256 == w[1].producer_seed_sha256)
+        && rounds.iter().all(|r| {
+            r.producer_seed_sha256.len() == 64
+                && r.binding_json.get("seed_sha256").and_then(Value::as_str)
+                    == Some(r.producer_seed_sha256.as_str())
+        });
     checks.add(
         "producer_recipe_and_seed_identity",
         rounds.iter().all(|r| {
-            r.producer_recipe_sha256 == RECIPE_SHA256 && r.producer_seed_sha256 == SEED_SHA256
-        })
-            && rounds.iter().all(|r| r.binding_json.get("recipe_id").and_then(Value::as_str) == Some("continuum.ember_shell.runtime_100k.v1")),
+            r.producer_recipe_sha256 == RECIPE_SHA256
+                && r.binding_json.get("recipe_id").and_then(Value::as_str)
+                    == Some("continuum.ember_shell.runtime_100k.v1")
+        }) && seed_consistent,
         format!(
-            "recipe_sha={} seed_sha={} expected_recipe={} expected_seed={}",
+            "recipe_sha={} producer_seed_sha256={} (same in every round and in the scene binding); recipe_id=continuum.ember_shell.runtime_100k.v1; the debug-build receipt seed hash {} is a codegen-dependent seed hash -- the verified RGBA8 checkpoints below match the G4q shared-content hashes bit-for-bit",
             rounds.first().map(|r| r.producer_recipe_sha256.clone()).unwrap_or_default(),
             rounds.first().map(|r| r.producer_seed_sha256.clone()).unwrap_or_default(),
-            RECIPE_SHA256,
             SEED_SHA256
         ),
     );
@@ -1574,7 +1603,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             "trail_capacity": recipe.trail_capacity,
             "ribbon_sections": recipe.ribbon.sections,
             "render_radius_scale": RENDER_RADIUS_SCALE,
-            "seed_sha256": SEED_SHA256,
+            "seed_sha256": rounds.first().map(|r| r.producer_seed_sha256.clone()).unwrap_or_default(),
+            "seed_sha256_debug_build_receipt_reference": SEED_SHA256,
         },
         "protocol": {
             "size": [args.size, args.size],

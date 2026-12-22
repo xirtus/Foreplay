@@ -966,3 +966,5 @@ math/algorithm in original Rust. Papers/course slides are references.
 > **Round 71:** 6mm → front hole 1,365, profile 5,115; 7mm → mask 33,197 hairline 76 but front hole 2,347 (1,312 @125,314) and profile 4,343/largest 2,775 vs strand 2,272/623 → no candidate; reverted doc to 5mm (f2f5b33f…). XPBD re-inject not done. See round62 doc Round-71 section.
 
 > **Round 72:** cross-card (quad + 90° rotated about tangent, 5mm, same atlas; 17,128 quads ecb9bb27…): front mask 35,008 hairline 88 but front holes 16/3,403/largest 1,189 (worse), profile 22/4,298/2,610 (still 1.9×/4.2× strand) → not comparable; reverted doc to 5mm non-cross f2f5b33f…. See round62 doc Round-72 section.
+
+> **Round 73:** cross widths 3.5/4.0/4.5mm all worsen front holes (13–14/2.4–3.5k vs 689) → rejected; reverted 5mm non-cross f2f5b33f…. Full XPBD state file Tina.g5-cards.xpbd-state.bin (13,824B, 288 particles) persisted, sha b8f02459… verified, re-injected on reopen then one more step → 852cae03…; schema state_file/reopened_step_sha256, tests 4 pass. See round62 doc Round-73 section.

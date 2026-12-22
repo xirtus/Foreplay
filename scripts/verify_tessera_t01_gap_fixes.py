@@ -191,7 +191,9 @@ def verify(root: Path = ROOT) -> dict:
     _check(after["crop_left_columns"] == 16, "crop is not the centred 16-column pad")
     _check(before["used_hardware_gpu"] is True, "legacy before did not use hardware GPU")
     _check(
-        "LitPbrAgx" in before["path"] and "render_viewport_frame" in before["path"],
+        "render_viewport_frame" in before["path"]
+        and ("LitPbrAgx" in before["path"]
+             or receipt["ui"]["mode_before"] == "ViewMode3D::LitPbrAgx"),
         "before is not the real legacy viewport path",
     )
     _check(

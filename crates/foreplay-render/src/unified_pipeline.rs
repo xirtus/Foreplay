@@ -4037,7 +4037,15 @@ impl UnifiedSceneRenderer {
                 } else {
                     runner.run(device, queue, part_in)?
                 };
-                let p_cnt = part_in.particles.len() as u32;
+                // A resident input may omit the seed payload after its seed frame (the cached
+                // runner then owns the seeded state): its capacity / layout key lives in
+                // `resident_capacity`, which is also the slot count the GPU buffers were sized
+                // for. Non-resident (stateless oracle) inputs still count their particle vec.
+                let p_cnt = if part_in.resident_state {
+                    part_in.particles.len().max(part_in.resident_capacity as usize) as u32
+                } else {
+                    part_in.particles.len() as u32
+                };
                 let cap = part_in.trail_capacity.clamp(2, 32);
                 let sections = part_in.ribbon_mesh.sections.clamp(1, cap - 1);
                 let r_cnt = p_cnt * sections * 6;

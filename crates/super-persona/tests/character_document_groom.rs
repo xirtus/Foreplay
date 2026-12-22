@@ -597,6 +597,7 @@ fn round62_cards_receipt_and_physics_defaults_survive_reopen() {
             solver: "persona_hair_ftl_xpbd_gpu".into(), steps: 2, dt_seconds: 1.0 / 60.0,
             strand_count: 16, particle_count: 288, state_sha256: "c".repeat(64),
             initial_state_sha256: "d".repeat(64), finite: true, state_changed: true,
+            state_file: "Tina.g5-cards.xpbd-state.bin".into(), reopened_step_sha256: String::new(),
         }),
     };
     let receipt = receipt.with_cards(Some(cards.clone())).unwrap();
