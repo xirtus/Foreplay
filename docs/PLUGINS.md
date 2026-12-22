@@ -112,8 +112,8 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Shared ground map** `ground` | experimental (254 lines) | One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded. | `crates/foreplay-ground` | `GroundMap`, `Cell`, `GROUND_WGSL` |
-| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (4291 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `SunShadow`, `select_cpu` |
+| **Shared ground map** `ground` | experimental (375 lines) | One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded. | `crates/foreplay-ground` | `GroundMap`, `Cell`, `GROUND_WGSL` |
+| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (4327 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `SunShadow`, `select_cpu` |
 | **Tessera virtual geometry** `tessera` | experimental (18822 lines) | Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates. | `crates/foreplay-render/src/tessera.rs`<br>`crates/foreplay-render/src/tessera`<br>`crates/foreplay-render/src/nanite_cluster_gpu.rs`<br>`crates/foreplay-render/src/nanite_compressed_visbuf.rs` | `DgfBlockPool`, `HardwareCompressedVisBufRenderer` |
 
 ## tools
@@ -134,7 +134,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora forests** `flora` | experimental (6430 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
+| **Flora forests** `flora` | experimental (6448 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
 
 ## vfx
 
@@ -462,13 +462,13 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/fernbank_vfx_pass.rs` (980 lines)
 - `crates/foreplay-player/src/trim_mip_tail_materials.rs` (980 lines)
 - `crates/foreplay-player/src/bin/continuum_scene_node_proof.rs` (973 lines)
+- `crates/foreplay-flora/src/shaders` (958 lines)
 - `crates/foreplay-player/src/fluid_flux_mannequin.rs` (958 lines)
 - `crates/foreplay-flora/src/grass.rs` (957 lines)
 - `crates/foreplay-player/src/bin/tessera_gpu_first_slice.rs` (947 lines)
 - `crates/foreplay-player/src/voyager_audio.rs` (945 lines)
 - `crates/foreplay-flora/src/flowers_wave_a.rs` (939 lines)
 - `crates/foreplay-player/src/bin/interchange_drive` (937 lines)
-- `crates/foreplay-flora/src/shaders` (934 lines)
 - `crates/foreplay-player/src/hyper_flora.rs` (923 lines)
 - `crates/foreplay-render/src/destructible_meshlet.rs` (923 lines)
 - `crates/foreplay-flora/src/wave_woody.rs` (904 lines)
