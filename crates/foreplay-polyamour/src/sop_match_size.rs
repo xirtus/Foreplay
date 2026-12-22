@@ -8,7 +8,7 @@
 //! Licensed under `MPL-2.0`.
 
 use crate::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, GeoDetail, GroupDomain, PagedColumn,
+    AttrColumn, AttrDomain, AttrInterpRule, GeoDetail, GroupDomain, PackedGeoPayload, PagedColumn,
 };
 use crate::instance_attrs::{payload_matrix, transform_geo};
 use crate::sop_kit::{OpError, Surface, attr, bad_param, finite, group, positions};
@@ -301,14 +301,14 @@ pub fn exact_bounds(geo: &GeoDetail) -> Option<Bounds> {
             });
         }
     }
-    let of = |pay: &crate::geo_detail::PackedGeoPayload| {
+    let of = |pay: &PackedGeoPayload| {
         pay.geo
             .as_ref()
             .map(|g| &shared[&(Arc::as_ptr(g) as usize)])
     };
     // The transformed local box contains the content, so only items whose box reaches past
     // what is already known need their points.
-    let loose = |pay: &crate::geo_detail::PackedGeoPayload, s: &Span| -> Span {
+    let loose = |pay: &PackedGeoPayload, s: &Span| -> Span {
         let m = payload_matrix(pay);
         let (c, h) = ((s.0 + s.1) * 0.5, (s.1 - s.0) * 0.5);
         let c = m.transform_point3(c);
@@ -323,36 +323,58 @@ pub fn exact_bounds(geo: &GeoDetail) -> Option<Bounds> {
         .par_chunks(4096)
         .map(|items| {
             let mut b = EMPTY;
-            // The outermost boxes first: they make most of the others pass the test.
-            let mut todo: Vec<(&crate::geo_detail::PackedGeoPayload, &Shared, Span)> = items
-                .iter()
-                .filter_map(|p| {
-                    let s = of(p)?;
-                    finite_span(s.1)?;
-                    Some((p, s, finite_span(loose(p, &s.1))?))
-                })
-                .collect();
-            for k in 0..3 {
-                let far = |s: &Span, hi: bool| if hi { s.1[k] } else { -s.0[k] };
-                for hi in [false, true] {
-                    if let Some(i) = (0..todo.len())
-                        .max_by(|&a, &b| far(&todo[a].2, hi).total_cmp(&far(&todo[b].2, hi)))
-                    {
-                        let (p, s, _) = todo.swap_remove(i);
-                        let m = payload_matrix(p);
-                        for q in s.0.iter().filter(|q| q.is_finite()) {
-                            b = grow(b, m.transform_point3(q.as_dvec3()));
+            let add = |b: Span, p: &PackedGeoPayload, s: &Shared| {
+                let m = payload_matrix(p);
+                s.0.iter()
+                    .filter(|q| q.is_finite())
+                    .fold(b, |b, q| grow(b, m.transform_point3(q.as_dvec3())))
+            };
+            // A ball round every item needs no matrix. The outermost balls first: they make
+            // most of the others pass the test.
+            let mut last: Option<(*const GeoDetail, Option<(&Shared, f64)>)> = None;
+            let mut todo: Vec<(&PackedGeoPayload, &Shared, DVec3, f64)> =
+                Vec::with_capacity(items.len());
+            for p in items {
+                let Some(g) = &p.geo else { continue };
+                let at = Arc::as_ptr(g);
+                let known = match last {
+                    Some((old, known)) if old == at => known,
+                    _ => of(p).filter(|s| finite_span(s.1).is_some()).map(|s| {
+                        let far = s.1.0.abs().max(s.1.1.abs()).length();
+                        (s, far * (1.0 + 1e-6))
+                    }),
+                };
+                last = Some((at, known));
+                let Some((s, far)) = known else { continue };
+                let size = f64::from(Vec3::from_array(p.scale).abs().max_element());
+                let c = Vec3::from_array(p.position).as_dvec3();
+                todo.push((p, s, c, far * size));
+            }
+            let mut first = [(f64::NEG_INFINITY, usize::MAX); 6];
+            for (i, (_, _, c, r)) in todo.iter().enumerate() {
+                for k in 0..3 {
+                    for (f, v) in [(2 * k, r - c[k]), (2 * k + 1, r + c[k])] {
+                        if v > first[f].0 && v.is_finite() {
+                            first[f] = (v, i);
                         }
                     }
                 }
             }
-            for (p, s, l) in todo {
-                if l.0.cmpge(b.0).all() && l.1.cmple(b.1).all() {
+            let fits = |p: &PackedGeoPayload, s: &Shared| finite_span(loose(p, &s.1));
+            for (_, i) in first {
+                if let Some((p, s, ..)) = todo.get(i)
+                    && fits(p, s).is_some()
+                {
+                    b = add(b, p, s);
+                }
+            }
+            for (p, s, c, r) in todo {
+                if (c - r).cmpge(b.0).all() && (c + r).cmple(b.1).all() {
                     continue;
                 }
-                let m = payload_matrix(p);
-                for q in s.0.iter().filter(|q| q.is_finite()) {
-                    b = grow(b, m.transform_point3(q.as_dvec3()));
+                match fits(p, s) {
+                    Some(l) if !(l.0.cmpge(b.0).all() && l.1.cmple(b.1).all()) => b = add(b, p, s),
+                    _ => {}
                 }
             }
             b
@@ -614,7 +636,9 @@ pub fn fit_align(
         }
         None => Some(box_of(r)),
     };
+    let mut clock = crate::phase_clock::Phases::start("fit");
     let from = measured(geo, params.source_group.as_deref(), 0)?;
+    clock.lap("measure");
     let mut m = DMat4::IDENTITY;
     match (from, to) {
         (None, _) => report
@@ -694,6 +718,7 @@ pub fn fit_align(
         }
     }
     let sheared = transform_geo(geo, m, &params.vector_attrs);
+    clock.lap("transform");
     if sheared > 0 {
         report.warnings.push(format!(
             "{sheared} rotated packed items cannot take a per-axis scale exactly; \
@@ -712,6 +737,7 @@ pub fn fit_align(
     }
     report.matrix = m.to_cols_array().to_vec();
     report.result = exact_bounds(geo).unwrap_or_default();
+    clock.lap("measure result");
     if params.scale == FitScale::Off
         && let Some(hint) = unit_hint(&report.source)
     {
@@ -769,13 +795,49 @@ pub fn restore_fit(geo: &mut GeoDetail, params: &RestoreFitParams) -> Result<(),
     Ok(())
 }
 
+/// Random spheres that share their content.
+#[cfg(test)]
+pub(crate) fn packed_items(n: u64) -> GeoDetail {
+    use crate::geo_detail::{PackedGeoKind, PagedColumn};
+    use crate::sop_kit::{hash2, unit};
+    use bevy_math::Quat;
+    let shared = Arc::new(GeoDetail::from_polymesh(&crate::primitives::primitive_uv_sphere(0.5, 8, 6)));
+    let mut pays = Vec::new();
+    let mut g = GeoDetail::new();
+    for i in 0..n {
+        let u = |k| unit(hash2(k, i)) as f32 - 0.5;
+        let at = Vec3::new(u(1), u(2), u(3)) * 100.0;
+        pays.push(PackedGeoPayload {
+            kind: PackedGeoKind::Geometry,
+            label: String::new(),
+            disk_path: None,
+            fragment_id: i as i32,
+            position: at.to_array(),
+            orient: Quat::from_xyzw(u(4), u(5), u(6), 1.0)
+                .normalize()
+                .to_array(),
+            scale: [1.0 + u(7), 1.0 + u(8), 1.0],
+            geo: Some(shared.clone()),
+        });
+    }
+    let pos: Vec<[f32; 3]> = pays.iter().map(|p| p.position).collect();
+    g.point_count = pos.len();
+    g.point_attrs.insert(
+        "P".into(),
+        AttrColumn::Vec3(PagedColumn::from_vec(pos, [0.0; 3])),
+    );
+    for p in pays {
+        g.push_packed_primitive(p);
+    }
+    g
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geo_detail::{PackedGeoKind, PackedGeoPayload};
     use crate::primitives::*;
     use crate::sop_kit::{hash2, unit};
-    use bevy_math::{DMat3, Quat};
+    use bevy_math::DMat3;
 
     fn boxed(min: Vec3, size: Vec3) -> GeoDetail {
         let mut m = primitive_cube(1.0);
@@ -1077,41 +1139,9 @@ mod tests {
         assert!(low.abs() < 1e-6, "{low}");
     }
 
-    fn packed_cloud(n: u64) -> GeoDetail {
-        let shared = Arc::new(GeoDetail::from_polymesh(&primitive_uv_sphere(0.5, 8, 6)));
-        let mut pays = Vec::new();
-        let mut g = GeoDetail::new();
-        for i in 0..n {
-            let u = |k| unit(hash2(k, i)) as f32 - 0.5;
-            let at = Vec3::new(u(1), u(2), u(3)) * 100.0;
-            pays.push(PackedGeoPayload {
-                kind: PackedGeoKind::Geometry,
-                label: String::new(),
-                disk_path: None,
-                fragment_id: i as i32,
-                position: at.to_array(),
-                orient: Quat::from_xyzw(u(4), u(5), u(6), 1.0)
-                    .normalize()
-                    .to_array(),
-                scale: [1.0 + u(7), 1.0 + u(8), 1.0],
-                geo: Some(shared.clone()),
-            });
-        }
-        let pos: Vec<[f32; 3]> = pays.iter().map(|p| p.position).collect();
-        g.point_count = pos.len();
-        g.point_attrs.insert(
-            "P".into(),
-            AttrColumn::Vec3(PagedColumn::from_vec(pos, [0.0; 3])),
-        );
-        for p in pays {
-            g.push_packed_primitive(p);
-        }
-        g
-    }
-
     #[test]
     fn packed_items_use_true_bounds_and_stay_packed() {
-        let mut g = packed_cloud(5000);
+        let mut g = packed_items(5000);
         let brute = |g: &GeoDetail| {
             let mut b = EMPTY;
             for pay in &g.packed_payloads {
@@ -1158,7 +1188,7 @@ mod tests {
     #[test]
     #[ignore = "timing"]
     fn timing_100k_packed() {
-        let mut g = packed_cloud(100_000);
+        let mut g = packed_items(100_000);
         for _ in 0..3 {
             let t = std::time::Instant::now();
             let b = exact_bounds(&g);

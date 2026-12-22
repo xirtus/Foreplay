@@ -37,6 +37,8 @@ pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
 pub mod persona_bridge;
+mod nearest_tree;
+mod phase_clock;
 pub mod polyops;
 pub mod pose_corrective;
 pub mod primitives;
