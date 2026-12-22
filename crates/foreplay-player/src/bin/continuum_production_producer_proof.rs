@@ -706,34 +706,38 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     fs::create_dir_all(&out_dir)?;
 
-    // ---- authored effect document ----
-    let (recipe_text, recipe_sha, recipe_source) = match &recipe_arg {
+    // ---- data-only authoring IR recipe (foreplay_ir::ContinuumRecipe v1) ----
+    let (producer_seed, recipe_sha, recipe_source) = match &recipe_arg {
         Some(path) => {
             let bytes =
                 fs::read(path).map_err(|e| format!("read recipe {}: {e}", path.display()))?;
-            let text = String::from_utf8(bytes.clone())
+            let text = String::from_utf8(bytes)
                 .map_err(|e| format!("recipe {} is not UTF-8: {e}", path.display()))?;
-            (text, sha256_hex(&bytes), path.display().to_string())
+            let sha = sha256_hex(text.as_bytes());
+            let producer = ContinuumParticleProducer::from_json_str(&text)?;
+            (producer, sha, path.display().to_string())
         }
-        None => (
-            AUTHORED_EFFECT_JSON.to_string(),
-            sha256_hex(AUTHORED_EFFECT_JSON.as_bytes()),
-            "embedded: docs/design/continuum-persistent-runtime-v1/authored_effect.json"
-                .to_string(),
-        ),
+        None => {
+            let producer = ContinuumParticleProducer::from_embedded_recipe()?;
+            (
+                producer,
+                sha256_hex(CONTINUUM_IR_RECIPE_JSON.as_bytes()),
+                format!("embedded: {CONTINUUM_IR_RECIPE_PATH}"),
+            )
+        }
     };
-    let producer_seed = ContinuumParticleProducer::from_json_str(&recipe_text)?;
     println!(
-        "recipe: {} seed={} count={} sha={}",
+        "recipe: {} schema={} format={} seed={} count={} ir_sha={}",
         producer_seed.recipe_id(),
+        CONTINUUM_RECIPE_SCHEMA,
+        producer_seed.recipe().format_version,
         producer_seed.recipe().seed,
         producer_seed.particle_count(),
         &recipe_sha[..12]
     );
 
-    let authored_on_disk =
-        repo_root.join("docs/design/continuum-persistent-runtime-v1/authored_effect.json");
-    let authored_doc_matches_on_disk = fs::read(&authored_on_disk)
+    let ir_recipe_on_disk = repo_root.join(CONTINUUM_IR_RECIPE_PATH);
+    let ir_recipe_matches_on_disk = fs::read(&ir_recipe_on_disk)
         .ok()
         .map(|b| sha256_hex(&b) == recipe_sha)
         .unwrap_or(false);
