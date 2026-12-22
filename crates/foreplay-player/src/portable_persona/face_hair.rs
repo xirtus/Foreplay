@@ -336,11 +336,13 @@ fn brow_hair(head: &[Vec3], root: &BrowRoot, index: u32) -> Option<HairStrand> {
     // The inner head points up and a little out; body and tail lie lateral
     // and down.
     let t = root.along;
-    let up = (1.0 - smoothstep(0.05, 0.25, t)) * 0.7 + 0.2 - smoothstep(0.6, 1.0, t) * 0.5;
+    let up = (1.0 - smoothstep(0.05, 0.3, t)) * 0.45 + 0.15 - smoothstep(0.6, 1.0, t) * 0.45;
     let jitter = (rand01(0x51, index) - 0.5) * 0.5;
     let wanted = Vec3::new(root.side * (1.0 - up.abs() * 0.6), up + jitter * 0.4, 0.0);
     let tangent = wanted.reject_from(n).normalize_or(Vec3::X * root.side);
-    let mut direction = (tangent + n * 0.12).normalize_or(tangent);
+    // Lift less at the inner head, where upward hairs read as spikes.
+    let lift = 0.04 + 0.06 * smoothstep(0.0, 0.3, t);
+    let mut direction = (tangent + n * lift).normalize_or(tangent);
     let mut point = p + n * 0.00005;
     let mut control_points = Vec::with_capacity(4);
     for _ in 0..4 {
