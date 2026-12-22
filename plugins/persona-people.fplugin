@@ -1,0 +1,43 @@
+{
+  "id": "persona-people",
+  "name": "Persona people (realistic crowds and heroes)",
+  "category": "character",
+  "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the passers-by become Persona people.",
+  "status": "experimental",
+  "crate": "foreplay-people",
+  "paths": [
+    "crates/foreplay-people",
+    "crates/foreplay-showcase/src/play/crowd.rs"
+  ],
+  "entry": [
+    "Person::random",
+    "Person::crowd",
+    "Person::new",
+    "PersonRecipe",
+    "Person::animate",
+    "Person::mesh",
+    "FaceMuscles",
+    "Expression",
+    "Motion",
+    "Outfit"
+  ],
+  "used_by": [
+    "foreplay-showcase"
+  ],
+  "controls": {},
+  "depends": [
+    "genny"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "persona",
+    "people"
+  ],
+  "license": "MPL-2.0 AND Apache-2.0",
+  "docs": [
+    "docs/people/README.md"
+  ],
+  "repo": "https://github.com/xirtus/genny",
+  "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+}

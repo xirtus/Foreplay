@@ -1,0 +1,58 @@
+# foreplay-people: realistic people in one call
+
+Any game gets varied, realistic, rigged adults with faces in a few lines:
+
+```rust
+use foreplay_people::{Expression, Motion, Person, PersonRecipe};
+
+let crowd = Person::crowd(12, 7)?;                       // 12 different everyday adults
+let mut hero = Person::new(&PersonRecipe::woman(42, 1.68, 61.0))?;
+hero.set_face(&Expression::Smile.muscles());             // or any FaceMuscles mix
+let skin = hero.animate(Motion::Walk, t)?;               // Idle / Walk / Run / any PoseSpec
+let mesh = hero.mesh(&skin);                             // positions, normals, uvs, indices
+```
+
+Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -- OUT_DIR 10 7`
+(CPU only: a crowd idle and walking, and two faces through all expressions).
+
+## How it works
+- **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
+  Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
+  (overall mass) is bisected to hit the requested mass at a Siri density for the body fat. The other
+  components are random within the population spread, so every seed is a different person.
+- **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
+  starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
+  wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
+  MHR head components then vary it per person.
+- **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
+  sliders (straighter, finer noses; softer jaws and fuller lips for women, firmer jaws and brows for
+  men); `shapely_person(recipe, 1.0)` also slims a wider waist toward the CC0 sculpts' waist-to-hip
+  ratio (women 0.67, men 0.82; our population average is about 0.77 and 0.97) at the same height and
+  mass; `people_face` gives Persona eyeballs, lashes and brows on posed skin.
+- **Skeleton**: Genny (`foreplay-anatomy`). `fit_dna` fits Genny's skeleton to the body's joints and
+  `GennyBody::from_rigged` rigs the skin to Genny bones, so `Person::anatomy` can drive
+  `foreplay_render::anatomy::GennyCharacter` for muscle and fat motion.
+- **Face**: `FaceMuscles` names the facial muscles (FACS action units: frontalis, corrugator,
+  orbicularis oculi/oris, zygomaticus major, levator labii, depressor anguli oris, risorius, mentalis,
+  jaw). Each drives MHR's learned expression shapes. The muscle→shape table was read off the shapes
+  (where they move, which way); smile is capped at 0.6 of MHR's shape, which reads as a grimace at 1.
+- **Motion**: idle/walk curves written from gait references (hand-tuned, not capture); run is Genny's
+  protocol run cycle.
+
+## Costs (this container, one CPU core, release)
+- Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
+- `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
+- Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
+
+## Known gaps
+- Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
+  them yet. No teeth or tongue.
+- No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
+- Hands are MHR's smooth glove; fingers follow one Genny carpal bone.
+- Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+
+## In games
+- `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
+  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`). Without a plugin
+  list the showcase keeps its imported townsfolk models.
+- Standalone copy (GPL-3, with the GPU tissue solver as `genny-tissue`): github.com/xirtus/genny.
