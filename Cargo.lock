@@ -2261,6 +2261,7 @@ dependencies = [
  "foreplay-anatomy",
  "foreplay-lattice",
  "foreplay-people",
+ "foreplay-wetness",
  "glam 0.33.12",
  "image",
  "libm",
