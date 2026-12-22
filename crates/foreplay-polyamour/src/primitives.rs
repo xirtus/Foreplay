@@ -61,7 +61,8 @@ pub fn primitive_plane(size: f32) -> PolyMesh {
     mesh
 }
 
-/// Creates a subdivided grid in the XZ plane.
+/// Creates a subdivided grid in the XZ plane, facing +Y with the UV layout of
+/// [`primitive_plane`].
 pub fn primitive_grid(
     size_x: f32,
     size_z: f32,
@@ -99,11 +100,11 @@ pub fn primitive_grid(
 
             let u0 = c as f32 / sub_x as f32;
             let u1 = (c + 1) as f32 / sub_x as f32;
-            let v0 = r as f32 / sub_z as f32;
-            let v1 = (r + 1) as f32 / sub_z as f32;
+            let v0 = 1.0 - r as f32 / sub_z as f32;
+            let v1 = 1.0 - (r + 1) as f32 / sub_z as f32;
 
-            let uvs = vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-            mesh.add_face(vec![i00, i10, i11, i01], uvs, false, 0);
+            let uvs = vec![[u0, v0], [u0, v1], [u1, v1], [u1, v0]];
+            mesh.add_face(vec![i00, i01, i11, i10], uvs, false, 0);
         }
     }
 

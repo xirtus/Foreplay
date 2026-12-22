@@ -17,6 +17,8 @@
 
 use std::collections::VecDeque;
 
+use rayon::prelude::*;
+
 type V2 = [f64; 2];
 
 /// A chart with cut vertices: `tris` index `vertex_count` UV vertices.
@@ -277,21 +279,18 @@ fn tutte(c: &IsoChart, rests: &[Rest], twins: &[usize]) -> Option<Vec<V2>> {
     let deg: Vec<f64> = (0..c.vertex_count)
         .map(|v| (g.start[v + 1] - g.start[v]) as f64)
         .collect();
-    let apply = |x: &[V2], out: &mut [V2]| {
-        for v in 0..x.len() {
-            out[v] = if fixed[v] {
-                [0.0; 2]
-            } else {
-                let mut s = [deg[v] * x[v][0], deg[v] * x[v][1]];
-                for &n in &g.nbr[g.start[v]..g.start[v + 1]] {
-                    if !fixed[n as usize] {
-                        s[0] -= x[n as usize][0];
-                        s[1] -= x[n as usize][1];
-                    }
-                }
-                s
-            };
+    let row = |v: usize, x: &[V2]| {
+        if fixed[v] {
+            return [0.0; 2];
         }
+        let mut s = [deg[v] * x[v][0], deg[v] * x[v][1]];
+        for &n in &g.nbr[g.start[v]..g.start[v + 1]] {
+            if !fixed[n as usize] {
+                s[0] -= x[n as usize][0];
+                s[1] -= x[n as usize][1];
+            }
+        }
+        s
     };
     let rhs: Vec<V2> = (0..c.vertex_count)
         .map(|v| {
@@ -309,7 +308,7 @@ fn tutte(c: &IsoChart, rests: &[Rest], twins: &[usize]) -> Option<Vec<V2>> {
         .collect();
     let mut x = vec![[0.0; 2]; c.vertex_count];
     let pre = |v: usize, r: V2| [r[0] / deg[v].max(1.0), r[1] / deg[v].max(1.0)];
-    conjugate_gradient(apply, pre, &rhs, &mut x, 1e-10, 4 * c.vertex_count + 50);
+    conjugate_gradient(row, pre, &rhs, &mut x, 1e-10, 4 * c.vertex_count + 50);
     for v in 0..c.vertex_count {
         if !fixed[v] {
             uv[v] = x[v];
@@ -329,27 +328,38 @@ struct Graph {
 
 impl Graph {
     fn new(c: &IsoChart) -> Self {
-        let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(c.tris.len() * 6);
+        let n = c.vertex_count;
+        let mut fill = vec![0usize; n + 1];
+        for v in c.tris.iter().flatten() {
+            fill[v + 1] += 2;
+        }
+        for v in 0..n {
+            fill[v + 1] += fill[v];
+        }
+        let mut at = fill.clone();
+        let mut all = vec![0u32; fill[n]];
         for t in c.tris {
             for k in 0..3 {
-                let (a, b) = (t[k] as u32, t[(k + 1) % 3] as u32);
-                pairs.push((a, b));
-                pairs.push((b, a));
+                for o in [t[(k + 1) % 3], t[(k + 2) % 3]] {
+                    all[at[t[k]]] = o as u32;
+                    at[t[k]] += 1;
+                }
             }
         }
-        pairs.sort_unstable();
-        pairs.dedup();
-        let mut start = vec![0; c.vertex_count + 1];
-        for p in &pairs {
-            start[p.0 as usize + 1] += 1;
+        let mut start = Vec::with_capacity(n + 1);
+        let mut nbr: Vec<u32> = Vec::with_capacity(all.len() / 2 + n);
+        for v in 0..n {
+            start.push(nbr.len());
+            let row = &mut all[fill[v]..fill[v + 1]];
+            row.sort_unstable();
+            for k in 0..row.len() {
+                if k == 0 || row[k] != row[k - 1] {
+                    nbr.push(row[k]);
+                }
+            }
         }
-        for v in 0..c.vertex_count {
-            start[v + 1] += start[v];
-        }
-        Self {
-            start,
-            nbr: pairs.into_iter().map(|p| p.1).collect(),
-        }
+        start.push(nbr.len());
+        Self { start, nbr }
     }
     fn slot(&self, a: usize, b: usize) -> usize {
         let row = &self.nbr[self.start[a]..self.start[a + 1]];
@@ -357,8 +367,25 @@ impl Graph {
     }
 }
 
+/// Charts with fewer vertices or triangles than two blocks run on one thread.
+const BLOCK: usize = 4096;
+
+/// `f(i)` for every `i`, in parallel when it pays.
+fn table<T: Send + Clone + Default>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if n < 2 * BLOCK {
+        return (0..n).map(f).collect();
+    }
+    (0..n)
+        .into_par_iter()
+        .with_min_len(BLOCK / 2)
+        .map(&f)
+        .collect()
+}
+
+/// Solves `A x = rhs`. `row(v, x)` is row `v` of `A x`. Sums always run in index order on one
+/// thread, so the result does not depend on the thread count.
 fn conjugate_gradient(
-    apply: impl Fn(&[V2], &mut [V2]),
+    row: impl Fn(usize, &[V2]) -> V2 + Sync,
     pre: impl Fn(usize, V2) -> V2,
     rhs: &[V2],
     x: &mut [V2],
@@ -372,6 +399,23 @@ fn conjugate_gradient(
             .map(|(p, q)| p[0] * q[0] + p[1] * q[1])
             .sum()
     };
+    // `out = A x`, returns `x . out`
+    let apply = |x: &[V2], out: &mut [V2]| -> f64 {
+        if n < 2 * BLOCK {
+            let mut sum = 0.0;
+            for (v, o) in out.iter_mut().enumerate() {
+                *o = row(v, x);
+                sum += x[v][0] * o[0] + x[v][1] * o[1];
+            }
+            return sum;
+        }
+        out.par_chunks_mut(BLOCK).enumerate().for_each(|(k, part)| {
+            for (i, o) in part.iter_mut().enumerate() {
+                *o = row(k * BLOCK + i, x);
+            }
+        });
+        dot(x, out)
+    };
     let mut ax = vec![[0.0; 2]; n];
     apply(x, &mut ax);
     let mut r: Vec<V2> = (0..n)
@@ -380,31 +424,37 @@ fn conjugate_gradient(
     let mut z: Vec<V2> = (0..n).map(|i| pre(i, r[i])).collect();
     let mut p = z.clone();
     let mut rz = dot(&r, &z);
+    let mut rr = dot(&r, &r);
     let stop = tol * tol * dot(rhs, rhs).max(1e-300);
     for _ in 0..max_iter {
-        if dot(&r, &r) <= stop {
+        if rr <= stop {
             break;
         }
-        apply(&p, &mut ax);
-        let pap = dot(&p, &ax);
+        let pap = apply(&p, &mut ax);
         if !(pap > 0.0) {
             break;
         }
         let a = rz / pap;
-        for i in 0..n {
+        let mut next = 0.0;
+        rr = 0.0;
+        for (i, ((x, r), (z, (p, ax)))) in x
+            .iter_mut()
+            .zip(&mut r)
+            .zip(z.iter_mut().zip(p.iter().zip(&ax)))
+            .enumerate()
+        {
             for k in 0..2 {
-                x[i][k] += a * p[i][k];
-                r[i][k] -= a * ax[i][k];
+                x[k] += a * p[k];
+                r[k] -= a * ax[k];
             }
-            z[i] = pre(i, r[i]);
+            *z = pre(i, *r);
+            rr += r[0] * r[0] + r[1] * r[1];
+            next += r[0] * z[0] + r[1] * z[1];
         }
-        let next = dot(&r, &z);
         let b = next / rz;
         rz = next;
-        for i in 0..n {
-            for k in 0..2 {
-                p[i][k] = z[i][k] + b * p[i][k];
-            }
+        for (p, z) in p.iter_mut().zip(&z) {
+            *p = [z[0] + b * p[0], z[1] + b * p[1]];
         }
     }
 }
@@ -423,15 +473,29 @@ fn jacobian(uv: &[V2], t: &[usize; 3], r: &Rest) -> [f64; 4] {
 }
 
 fn energy(c: &IsoChart, rests: &[Rest], uv: &[V2]) -> f64 {
-    let mut e = 0.0;
-    for (t, r) in c.tris.iter().zip(rests) {
-        let j = jacobian(uv, t, r);
+    let term = |i: usize| {
+        let r = &rests[i];
+        let j = jacobian(uv, &c.tris[i], r);
         let det = j[0] * j[3] - j[1] * j[2];
         if !(det > 0.0) {
             return f64::INFINITY;
         }
         let f = j.iter().map(|x| x * x).sum::<f64>();
-        e += r.area * f * (1.0 + 1.0 / (det * det));
+        r.area * f * (1.0 + 1.0 / (det * det))
+    };
+    let mut e = 0.0;
+    if rests.len() < 2 * BLOCK {
+        for i in 0..rests.len() {
+            let t = term(i);
+            if t == f64::INFINITY {
+                return t;
+            }
+            e += t;
+        }
+        return e;
+    }
+    for t in table(rests.len(), term) {
+        e += t;
     }
     e
 }
@@ -486,8 +550,10 @@ fn descend(c: &IsoChart, rests: &[Rest], uv: &mut Vec<V2>, iterations: u32) {
         let mut off = vec![[0.0f64; 3]; g.nbr.len()];
         let mut diag = vec![[0.0f64; 3]; n];
         let mut rhs = vec![[0.0f64; 2]; n];
-        for ((t, r), s) in c.tris.iter().zip(rests).zip(&slots) {
-            let j = jacobian(uv, t, r);
+        // Weight matrix and rotation of every triangle.
+        let local = table(rests.len(), |i| {
+            let r = &rests[i];
+            let j = jacobian(uv, &c.tris[i], r);
             // Closest rotation and left singular frame of a 2x2 with det > 0.
             let (cx, cy) = (j[0] + j[3], j[2] - j[1]);
             let h = cx.hypot(cy);
@@ -515,6 +581,9 @@ fn descend(c: &IsoChart, rests: &[Rest], uv: &mut Vec<V2>, iterations: u32) {
                 uc * us * (w1 - w2),
                 us * us * w1 + uc * uc * w2,
             ];
+            (m, cs, sn)
+        });
+        for (((t, r), s), &(m, cs, sn)) in c.tris.iter().zip(rests).zip(&slots).zip(&local) {
             for i in 0..3 {
                 let gi = r.g[i];
                 let rg = [cs * gi[0] - sn * gi[1], sn * gi[0] + cs * gi[1]];
@@ -548,28 +617,25 @@ fn descend(c: &IsoChart, rests: &[Rest], uv: &mut Vec<V2>, iterations: u32) {
             })
             .collect();
         let sym = |m: &[f64; 3], x: V2| [m[0] * x[0] + m[1] * x[1], m[1] * x[0] + m[2] * x[1]];
-        let apply = |x: &[V2], out: &mut [V2]| {
-            for v in 0..n {
-                let mut s = sym(&diag[v], x[v]);
-                for i in g.start[v]..g.start[v + 1] {
-                    let y = sym(&off[i], x[g.nbr[i] as usize]);
-                    s[0] += y[0];
-                    s[1] += y[1];
-                }
-                out[v] = s;
+        let links: Vec<([f64; 3], u32)> = off.iter().copied().zip(g.nbr.iter().copied()).collect();
+        let row = |v: usize, x: &[V2]| {
+            let mut s = sym(&diag[v], x[v]);
+            for (m, n) in &links[g.start[v]..g.start[v + 1]] {
+                let y = sym(m, x[*n as usize]);
+                s[0] += y[0];
+                s[1] += y[1];
             }
+            s
         };
         let mut target = uv.clone();
-        conjugate_gradient(apply, |v, r| sym(&inv[v], r), &rhs, &mut target, 1e-4, 400);
+        conjugate_gradient(row, |v, r| sym(&inv[v], r), &rhs, &mut target, 1e-4, 400);
         let step: Vec<V2> = target
             .iter()
             .zip(uv.iter())
             .map(|(a, b)| [a[0] - b[0], a[1] - b[1]])
             .collect();
-        let limit = c
-            .tris
-            .iter()
-            .map(|t| flip_step(uv, &step, t))
+        let limit = table(c.tris.len(), |i| flip_step(uv, &step, &c.tris[i]))
+            .into_iter()
             .fold(f64::INFINITY, f64::min);
         let mut a = (0.9 * limit).min(1.0);
         let mut moved = None;

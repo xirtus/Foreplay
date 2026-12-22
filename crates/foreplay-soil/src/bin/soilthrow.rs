@@ -70,6 +70,7 @@ fn main() {
 
     let steps = (seconds / DT).round() as u32;
     let mut landed = 0;
+    let mut settling = Vec::new();
     for step in 0..=steps {
         if step % RHYTHM == 0 && step / RHYTHM < SPADEFULS {
             let n = step / RHYTHM;
@@ -93,11 +94,18 @@ fn main() {
         }
         let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         throw.step(&queue, &mut enc, DT);
+        if step % 2 == 1 {
+            throw.collect(&dev, &mut enc);
+        }
         queue.submit([enc.finish()]);
-        if step % 4 == 3 {
+        if step % 2 == 1 {
+            let t = Instant::now();
             landed += throw.settle(&dev, &queue, &mut soil).expect("settle");
+            settling.push(t.elapsed().as_secs_f32() * 1000.0);
         }
     }
+    settling.sort_by(f32::total_cmp);
+    println!("turning crumbs into ground: {:.2} ms a frame on the CPU at the median, {:.2} ms at worst", settling[settling.len() / 2], settling[settling.len() - 1]);
     books(&before, &soil, &throw.in_flight(), &throw.outside(), landed);
 }
 
