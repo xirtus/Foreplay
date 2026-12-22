@@ -818,8 +818,8 @@ pub fn shade_eye_grown(
                 let wy = w.cross(wx);
                 if dir.dot(*w) > 0.0 {
                     let (x, y) = (dir.dot(wx).abs(), dir.dot(wy).abs());
-                    let k = smoothstep01((0.16 - x) / 0.03) * smoothstep01((0.11 - y) / 0.03);
-                    c += *col * (14.0 * k);
+                    let k = smoothstep01((0.3 - x) / 0.06) * smoothstep01((0.2 - y) / 0.05);
+                    c += *col * (9.0 * k);
                 }
             }
             c
@@ -827,14 +827,14 @@ pub fn shade_eye_grown(
         fn visibility(&self, _p: Vec3, dir: Vec3) -> f32 {
             for (ld, vis) in &self.lights {
                 if ld.dot(dir) > 0.97 {
-                    return vis * (0.35 + 0.65 * self.lid);
+                    return vis * (0.15 + 0.85 * self.lid);
                 }
             }
             // Reflections: the face hides most of the sky around the eye.
             0.55 * self.lid
         }
         fn irradiance(&self, _p: Vec3, n: Vec3) -> Vec3 {
-            (self.sky)((self.to_world)(n)) * 1.2 * self.lid
+            (self.sky)((self.to_world)(n)) * 0.95 * self.lid
         }
     }
     let local_lights: Vec<foreplay_eyes::EyeLight> = lights
