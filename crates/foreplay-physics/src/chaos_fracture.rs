@@ -1703,7 +1703,9 @@ impl BlastSupportHierarchy {
                     .get(&b.chunk_b)
                     .map_or(Vec3::ZERO, |n| n.centroid);
                 let len = (cb - ca).length().max(0.1);
-                (b.area / len).max(1.0)
+                // No larger floor: a sliver face as stiff as a real one would carry the same
+                // force on a fraction of the area and break under plain weight.
+                (b.area / len).max(1e-5)
             })
             .collect();
 

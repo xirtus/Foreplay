@@ -1332,6 +1332,38 @@ pub fn audit_fracture_set(set: &FractureSet) -> Vec<Result<ProxyReport, ConvexEr
         .collect()
 }
 
+/// Give every piece that one hull does not fit within the limit a compound proxy
+/// ([`crate::fracture_asset::FracturePiece::compound`]). Returns how many pieces got one.
+///
+/// # Errors
+/// Bad `params`. A piece without volume keeps its single proxy; [`audit_fracture_set`] names it.
+pub fn fit_compounds(set: &mut FractureSet, params: &DecomposeParams) -> Result<u32, ConvexError> {
+    params.check()?;
+    Ok(set
+        .pieces
+        .par_iter_mut()
+        .map(|p| {
+            let mut points = Vec::new();
+            let mut tris = Vec::new();
+            for q in &p.polygons {
+                let base = points.len() as u32;
+                let corners: Vec<DVec3> = q.verts.iter().map(|v| v.as_dvec3()).collect();
+                points.extend_from_slice(&q.verts);
+                tris.extend(
+                    triangulate_poly(&corners)
+                        .into_iter()
+                        .map(|t| t.map(|i| i + base)),
+                );
+            }
+            p.compound = match convex_decompose(&points, &tris, params) {
+                Ok((parts, _)) if parts.len() > 1 => parts,
+                _ => Vec::new(),
+            };
+            u32::from(!p.compound.is_empty())
+        })
+        .sum())
+}
+
 // ------------------------------------------------------------------------------------------
 // Proxy choice
 // ------------------------------------------------------------------------------------------
@@ -1955,6 +1987,30 @@ mod tests {
         let (c, _) = convex_decompose_geo(&geo, &params(0.05, 24)).unwrap();
         assert_eq!(a, c);
         assert!(convex_decompose_geo(&GeoDetail::new(), &params(0.05, 2)).is_err());
+    }
+
+    #[test]
+    fn concave_pieces_get_a_compound_and_convex_ones_do_not() {
+        let geo = lattice_union(&[b([0.0; 3], [2.0, 1.0, 1.0]), b([0.0; 3], [1.0, 2.0, 1.0])]);
+        let recipe = FractureRecipe::new(1, FractureMaterial::concrete(), 1);
+        // One piece keeps the inner corner, the other is the plain end of an arm.
+        let sites = [Vec3::new(0.5, 0.5, 0.5), Vec3::new(2.5, 0.5, 0.5)];
+        let mut set = FractureSet::build_with_sites(&geo, &recipe, &sites);
+        assert_eq!(set.pieces.len(), 2);
+        let gap = |s: &FractureSet| {
+            audit_fracture_set(s)
+                .into_iter()
+                .map(|r| r.unwrap().max_empty_gap)
+                .fold(0.0, f32::max)
+        };
+        assert!(gap(&set) > 0.2);
+        assert_eq!(fit_compounds(&mut set, &params(0.02, 8)).unwrap(), 1);
+        assert!(gap(&set) < 0.021, "{}", gap(&set));
+        assert!(
+            audit_fracture_set(&set)
+                .iter()
+                .all(|r| !r.as_ref().unwrap().is_fault(0.01))
+        );
     }
 
     /// `cargo test --release -- --ignored --nocapture chair_timing`
