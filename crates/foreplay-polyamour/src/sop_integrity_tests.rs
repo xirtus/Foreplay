@@ -684,6 +684,29 @@ fn closed_primitives_are_wound_outward_everywhere() {
     }
 }
 
+#[test]
+fn flat_primitives_face_up_with_unmirrored_uvs() {
+    for (name, m) in [
+        ("plane", primitive_plane(2.0)),
+        ("grid", primitive_grid(2.0, 3.0, 4, 5)),
+    ] {
+        for f in &m.faces {
+            assert!(m.compute_face_normal(f).y > 0.999, "{name} faces down");
+            let turn: f32 = (0..4)
+                .map(|k| (f.uvs[k], f.uvs[(k + 1) % 4]))
+                .map(|(a, b)| a[0] * b[1] - a[1] * b[0])
+                .sum();
+            assert!(turn > 0.0, "{name}: uv is mirrored");
+            for (&v, uv) in f.verts.iter().zip(&f.uvs) {
+                let p = m.positions[v as usize];
+                assert!((uv[0] - (p.x / 2.0 + 0.5)).abs() < 1e-6);
+                let depth = if name == "grid" { 3.0 } else { 2.0 };
+                assert!((uv[1] - (0.5 - p.z / depth)).abs() < 1e-6);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------
 // Every operator against its manifest
 // ------------------------------------------------------------------------------------------

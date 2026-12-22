@@ -235,6 +235,65 @@ fn hash_vdb(h: &mut Hasher, v: &GeoVdbAttachment) {
     }
 }
 
+/// Below this many elements a geometry is hashed on the calling thread.
+const SMALL: usize = 4096;
+
+/// Fingerprint of one piece of a loop. `schema` stands for all that the pieces share: names,
+/// rules, detail values, and whether they have an edge table (which follows from the rest).
+pub(crate) fn piece_hash(geo: &GeoDetail, schema: MerkleHash) -> MerkleHash {
+    let GeoDetail {
+        point_count,
+        vertex_count,
+        prim_count,
+        detail_count: _,
+        point_attrs,
+        vertex_attrs,
+        prim_attrs,
+        detail_attrs: _,
+        attr_interp_rules: _,
+        primitives,
+        loose_edges,
+        point_groups,
+        edge_table: _,
+        edge_index_map: _,
+        edge_groups,
+        prim_groups,
+        packed_payloads,
+        vdb_volumes,
+        interner,
+    } = geo;
+    let mut h = Hasher::new(23);
+    h.hash(schema);
+    for n in [point_count, vertex_count, prim_count] {
+        h.len(*n);
+    }
+    for col in [point_attrs, vertex_attrs, prim_attrs]
+        .into_iter()
+        .flat_map(BTreeMap::values)
+    {
+        h.hash(hash_column(col));
+    }
+    h.hash(hash_primitives(primitives));
+    h.slice(loose_edges);
+    for groups in [point_groups, edge_groups, prim_groups] {
+        hash_groups(&mut h, groups);
+    }
+    h.len(packed_payloads.len());
+    for p in packed_payloads {
+        hash_packed(&mut h, p);
+    }
+    h.len(vdb_volumes.len());
+    for v in vdb_volumes {
+        hash_vdb(&mut h, v);
+    }
+    let strings = interner.parts().0;
+    h.len(strings.len());
+    for s in strings {
+        h.str(s);
+    }
+    h.finish()
+}
+
 /// Fingerprint of everything stored in `geo`. Equal hashes mean equal contents (up to a 256-bit
 /// collision); a constant and an expanded page with the same values may hash differently, which
 /// costs at most a cook.
@@ -264,15 +323,23 @@ pub(crate) fn content_hash(geo: &GeoDetail) -> MerkleHash {
 
     let domains = [point_attrs, vertex_attrs, prim_attrs, detail_attrs];
     let columns: Vec<&AttrColumn> = domains.iter().flat_map(|m| m.values()).collect();
-    let (column_hashes, (prims, edges)) = rayon::join(
-        || {
-            columns
-                .par_iter()
-                .map(|c| hash_column(c))
-                .collect::<Vec<_>>()
-        },
-        || rayon::join(|| hash_primitives(primitives), || hash_edges(geo)),
-    );
+    let small = point_count + vertex_count + prim_count + primitives.len() < SMALL;
+    let (column_hashes, (prims, edges)) = if small {
+        (
+            columns.iter().map(|c| hash_column(c)).collect::<Vec<_>>(),
+            (hash_primitives(primitives), hash_edges(geo)),
+        )
+    } else {
+        rayon::join(
+            || {
+                columns
+                    .par_iter()
+                    .map(|c| hash_column(c))
+                    .collect::<Vec<_>>()
+            },
+            || rayon::join(|| hash_primitives(primitives), || hash_edges(geo)),
+        )
+    };
 
     let mut h = Hasher::new(22);
     for n in [point_count, vertex_count, prim_count, detail_count] {
@@ -339,6 +406,12 @@ impl GeoHashMemo {
         let hash = content_hash(geo);
         self.known.insert(address, (Arc::downgrade(geo), hash));
         hash
+    }
+
+    /// Uses `hash`, which must identify the contents within this memo's cache, for `geo`.
+    pub(crate) fn remember(&mut self, geo: &Arc<GeoDetail>, hash: MerkleHash) {
+        self.known
+            .insert(Arc::as_ptr(geo) as usize, (Arc::downgrade(geo), hash));
     }
 
     pub(crate) fn clear(&mut self) {
