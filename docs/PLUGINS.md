@@ -36,7 +36,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Engine core (IR, core, platform, assets)** `engine-core` | shipping (53765 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
+| **Engine core (IR, core, platform, assets)** `engine-core` | shipping (53766 lines) | Scene IR, ECS core types and transforms, platform layer (Linux, macOS, Windows, WebGPU, SexOS), asset loading (glTF, BVH, mannequins). | `crates/foreplay-ir`<br>`crates/foreplay-core/src/lib.rs`<br>`crates/foreplay-platform`<br>`crates/foreplay-assets` | `ForeplayTransform3D`, `HostTarget` |
 | **Play runtime (window, input, HUD, game loop)** `play-runtime` | shipping (3645 lines) | The game loop every sandbox game runs on: winit window, keyboard/mouse/pad mapping, fixed 120 Hz ticks, dynamic resolution, scripted headless runs with screenshots, HUD, the island game state machine that owns every activity, and the project launcher. | `crates/foreplay-showcase/src/play/app.rs`<br>`crates/foreplay-showcase/src/play/game.rs`<br>`crates/foreplay-showcase/src/play/hud.rs`<br>`crates/foreplay-showcase/src/play/mod.rs`<br>`crates/foreplay-showcase/src/launch.rs` | `Game`, `PlayInput`, `PlayFrame`, `IslandGame`, `run_project`, `PluginGate` |
 
 ## gameplay
@@ -113,20 +113,20 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Shared ground map** `ground` | experimental (375 lines) | One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded. | `crates/foreplay-ground` | `GroundMap`, `Cell`, `GROUND_WGSL` |
-| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (4327 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `SunShadow`, `select_cpu` |
+| **Tessera scatter (dense ground cover)** `tessera-scatter` | experimental (5690 lines) | Hundreds of thousands of instances of many small prototype meshes (moss tufts, leaves, twigs, stones, clods): GPU frustum culling and a per-instance LOD pick by projected size in one compute pass, then one indexed indirect draw per prototype LOD; two-sided leaves and blades with light through them; soft sun shadows from the same geometry; the surface material is a WGSL function you supply. | `crates/foreplay-tessera-scatter` | `ScatterRenderer`, `ScatterPrototype`, `ScatterInstance`, `SunShadow`, `select_cpu` |
 | **Tessera virtual geometry** `tessera` | experimental (18822 lines) | Nanite-style virtual geometry: meshes split into compressed clusters with a LOD DAG, GPU-driven hierarchy culling with Hi-Z, page streaming and a compressed visibility-buffer renderer, for film-density meshes at game frame rates. | `crates/foreplay-render/src/tessera.rs`<br>`crates/foreplay-render/src/tessera`<br>`crates/foreplay-render/src/nanite_cluster_gpu.rs`<br>`crates/foreplay-render/src/nanite_compressed_visbuf.rs` | `DgfBlockPool`, `HardwareCompressedVisBufRenderer` |
 
 ## tools
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Atlas (semantic task graph)** `atlas` | shipping (15579 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
+| **Atlas (semantic task graph)** `atlas` | shipping (15581 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
 | **Foreplay editor** `editor` | shipping (113707 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (21421 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
 | **fpkit (plugins and templates)** `fpkit` | shipping (1033 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
 | **Godot bridge** `godot-bridge` | shipping (41852 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
 | **Harness (MCP / JSON-RPC)** `harness-mcp` | shipping (28664 lines) | Agent API: drive the engine over JSON-RPC / MCP (scenes, captures, Hyper tools). | `crates/foreplay-harness` | `HarnessSession` |
-| **Polymour procedural modelling** `polyamour` | shipping (109873 lines) | Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite. | `crates/foreplay-polyamour` | `SopDag`, `SopOp`, `GeoDetail`, `SopOpManifest`, `FractureSet`, `ConstraintGraph`, `FhdaInterface`, `RemeshSpec` |
+| **Polymour procedural modelling** `polyamour` | shipping (115384 lines) | Houdini-class procedural geometry in our own Rust: a cached SOP graph (SopDag) with typed attributes, operator manifests, CookTrace and node info, bevel/extrude/bridge/fill/subdivide, remesh and quad remesh, SDF/VDB morphology and adaptive meshing, Voronoi and material fracture with constraint graphs, Vellum-style cloth/hair authoring, typed .fhda recipe interfaces, UV seams and UDIM layout. Half-edge mesh core shared with the Polymour 3D suite. | `crates/foreplay-polyamour` | `SopDag`, `SopOp`, `GeoDetail`, `SopOpManifest`, `FractureSet`, `ConstraintGraph`, `FhdaInterface`, `RemeshSpec` |
 | **Three.js import (3JSE)** `threejs` | shipping (10155 lines) | Three.js scene compiler and importer. | `crates/foreplay-threejs` |  |
 | **Verifier** `verifier` | shipping (55138 lines) | Adversarial proptest state machines and fuzz suites over the engine. | `crates/foreplay-verifier` |  |
 
@@ -154,8 +154,8 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Raindrops** `raindrops` | experimental (4769 lines) | Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline. Close up, beads on rock are ray-marched domes that bend the rock and focus the sun; LensPass adds a macro lens with shallow focus to any level. | `crates/foreplay-raindrops/src/lib.rs`<br>`crates/foreplay-raindrops/src/physics.rs`<br>`crates/foreplay-raindrops/src/scene.rs`<br>`crates/foreplay-raindrops/src/world.rs`<br>`crates/foreplay-raindrops/src/gpu.rs`<br>`crates/foreplay-raindrops/src/lens.rs`<br>`crates/foreplay-raindrops/shaders/lens.wgsl`<br>`crates/foreplay-raindrops/shaders/raindrops.wgsl`<br>`crates/foreplay-raindrops/shaders/rain_world.wgsl` | `Impact`, `Schedule`, `Timeline`, `Renderer`, `RainWorldPass`, `LensPass` |
-| **Wetness** `wetness` | experimental (1637 lines) | One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, moss, stone, pavement, leaves and bark. Runoff at laminar-film and Manning speed fills puddles by volume, a canopy that goes on dripping after the rain, and BeadSheet: single drops on rock that grow, merge, cling by contact angle, let go, slide and leave streaks. With the matching WGSL look. | `crates/foreplay-wetness/src/lib.rs`<br>`crates/foreplay-wetness/src/map.rs`<br>`crates/foreplay-wetness/src/beads.rs`<br>`crates/foreplay-wetness/shaders/wet_look.wgsl` | `Wet`, `Material`, `WetMap`, `Canopy`, `BeadSheet`, `retention`, `WET_LOOK_WGSL` |
+| **Raindrops** `raindrops` | experimental (4774 lines) | Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline. Close up, beads on rock are ray-marched domes that bend the rock and focus the sun; LensPass adds a macro lens with shallow focus to any level. | `crates/foreplay-raindrops/src/lib.rs`<br>`crates/foreplay-raindrops/src/physics.rs`<br>`crates/foreplay-raindrops/src/scene.rs`<br>`crates/foreplay-raindrops/src/world.rs`<br>`crates/foreplay-raindrops/src/gpu.rs`<br>`crates/foreplay-raindrops/src/lens.rs`<br>`crates/foreplay-raindrops/shaders/lens.wgsl`<br>`crates/foreplay-raindrops/shaders/raindrops.wgsl`<br>`crates/foreplay-raindrops/shaders/rain_world.wgsl` | `Impact`, `Schedule`, `Timeline`, `Renderer`, `RainWorldPass`, `LensPass` |
+| **Wetness** `wetness` | experimental (1644 lines) | One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, moss, stone, pavement, leaves and bark. Runoff at laminar-film and Manning speed fills puddles by volume, a canopy that goes on dripping after the rain, and BeadSheet: single drops on rock that grow, merge, cling by contact angle, let go, slide and leave streaks. With the matching WGSL look. | `crates/foreplay-wetness/src/lib.rs`<br>`crates/foreplay-wetness/src/map.rs`<br>`crates/foreplay-wetness/src/beads.rs`<br>`crates/foreplay-wetness/shaders/wet_look.wgsl` | `Wet`, `Material`, `WetMap`, `Canopy`, `BeadSheet`, `retention`, `WET_LOOK_WGSL` |
 
 ## world
 
@@ -347,6 +347,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/unified_godot_runtime.rs` (2266 lines)
 - `crates/foreplay-physics/src/parkour_climb.rs` (2230 lines)
 - `crates/foreplay-player/src/arbor_showcase.rs` (2230 lines)
+- `crates/foreplay-core/src/arrangement.rs` (2209 lines)
 - `crates/foreplay-core/src/pcg_graph.rs` (2190 lines)
 - `crates/foreplay-render/src/nanite_cluster_codec.rs` (2183 lines)
 - `crates/foreplay-core/src/seed_tree_pcg.rs` (2178 lines)
@@ -400,13 +401,13 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-core/src/msdf_text.rs` (1535 lines)
 - `crates/foreplay-core/src/sdf_caves.rs` (1533 lines)
 - `crates/foreplay-core/src/rock_forge.rs` (1508 lines)
+- `crates/foreplay-core/src/csg.rs` (1500 lines)
 - `crates/foreplay-render/src/persona_frame_graph.rs` (1492 lines)
 - `crates/foreplay-physics/src/expedition.rs` (1458 lines)
 - `crates/super-persona/src/program.rs` (1458 lines)
 - `crates/foreplay-player/src/fernbank_raingame.rs` (1442 lines)
 - `crates/foreplay-core/src/rea_living_ecosystems.rs` (1419 lines)
 - `crates/foreplay-player/src/bin/continuum_indirect_scale_proof.rs` (1412 lines)
-- `crates/foreplay-core/src/csg.rs` (1390 lines)
 - `crates/foreplay-player/src/bin/matsynth_trim_builder.rs` (1387 lines)
 - `crates/foreplay-player/src/fernbank_enemies.rs` (1378 lines)
 - `crates/foreplay-core/src/radial_menu.rs` (1367 lines)
@@ -518,6 +519,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/bin/matsynth_trim_engine_proof.rs` (634 lines)
 - `crates/foreplay-player/src/hyper_inspect.rs` (630 lines)
 - `crates/foreplay-player/src/bin/continuum_c02_contract.rs` (616 lines)
+- `crates/foreplay-core/src/arrangement_tests.rs` (615 lines)
 - `crates/foreplay-player/src/showcase_beacons.rs` (611 lines)
 - `crates/foreplay-core/src/city_lanes.rs` (604 lines)
 - `crates/foreplay-core/src/control_points.rs` (600 lines)
