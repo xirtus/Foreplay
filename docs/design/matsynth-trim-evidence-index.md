@@ -33,6 +33,12 @@
 | Continuum/Tessera IR recipes (P-01) | [continuum-tessera-ir-recipes-v1](continuum-tessera-ir-recipes-v1/README.md) | data-only recipes, 5 effects + Tessera budget, 61+4 ir tests pass |
 | REA ledger refresh | [REA ledger](../ports/convergence/rea/README.md) | 49 claims / 118 sources / 15 unknowns / 9 gates, 3 proof-scoped verified |
 | Trim mip-tail route (G2b) | [matsynth-trim-mip-tail-route-v1](matsynth-trim-mip-tail-route-v1/README.md) | reusable loader+cached materials; 12-quad frame 1024×512; 3+2 tests |
+| Tessera T-A gate capture (G3c) | [tessera-gate-t-v1](tessera-gate-t-v1/README.md) | IoU 0.999004, p95 1.27e-5, clean wgpu scopes, same-device zero-copy gate host; T-01 open |
+| Tessera DAG first slice (G3d) | [tessera-dag-first-slice-v1](tessera-dag-first-slice-v1/README.md) | 1,006,560-tri DAG → 11,111 clusters, 50-view cull, 186,706 selected, 3.84× compressed; not hierarchical traversal |
+| Continuum indirect scale (G4c) | [continuum-indirect-scale-v1](continuum-indirect-scale-v1/README.md) | 100k particles, alive compaction+indirect, 22/22, p95 ~0.73 ms; strict p95<2 not robust |
+| Continuum IR recipe consumer (G1c) | [continuum-ir-recipe-consumer-v1](continuum-ir-recipe-consumer-v1/README.md) | player producer now consumes foreplay-ir recipe; 13/13 proof; 5+7 tests |
+| T3 dense truth (G7b) | [matsynth-trim-dense-truth-t3-v1](matsynth-trim-dense-truth-t3-v1/README.md) | displaced-block T3, silhouette p95 passes sampled grids, strict depth max fails all |
+| Cargo CI gates (G6b) | [continuum-ci-cargo-gates-v1](continuum-ci-cargo-gates-v1/README.md) | workflow cargo job + local gate wrapper exit 0; Actions unrun |
 
 ## Verify all evidence manifests
 

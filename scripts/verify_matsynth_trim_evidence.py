@@ -162,6 +162,17 @@ def main() -> int:
                 "continuum-tessera-ir-recipes-v1/README.md"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-D document: {rel}")
+    for rel in ("tessera-gate-t-v1/receipt.json",
+                "tessera-gate-t-v1/manifest.json",
+                "tessera-dag-first-slice-v1/receipt.json",
+                "continuum-indirect-scale-v1/receipt.json",
+                "continuum-ir-recipe-consumer-v1/receipt.json",
+                "matsynth-trim-dense-truth-t3-v1/dense_truth_t3_report_v1.json",
+                "continuum-ci-cargo-gates-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-E document: {rel}")
+    if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
+        problems.append("missing scripts/run_convergence_ci.sh")
 
     if problems:
         print("MatSynth trim evidence: FAILED", file=sys.stderr)

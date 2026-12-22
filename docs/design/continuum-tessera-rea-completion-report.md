@@ -613,3 +613,14 @@ Six Wave-D agents advanced the remaining integration and authoring gaps; details
 - **G2b trim route:** reusable cached material loader + 12-quad hardware route frame 1024×512; 3+2 tests pass. Still proof-only, no live runtime/cook, zero-gutter atlas unchanged.
 
 Lead verification: foreplay-ir tests 61+4 pass; REA validator OK + 16 self-tests OK; agents' recorded latest tests for Tessera 10, Continuum 3+4, trim route 3+2 and parity cleanup 4 pass. Remaining blockers are listed at the end of the closure board; the goal is still active.
+
+## Post-closure remediation — Wave E
+
+- **Tessera T-A gate capture:** fixed visbuf/legacy aspect mismatch (padded width vs camera), IoU 0.931394→0.999004, depth p95 9.081e-4→1.270e-5, wgpu scopes clean; same-device egui_wgpu zero-copy gate host (5 zero-copy frames), desktop eframe still CPU present. `ta_closed=true`, `t01_closed=false`.
+- **Tessera DAG first slice:** 1,006,560-tri sphere→11,111 clusters/4 levels; 50-view GPU cull, primary 186,706 selected tris, 3.84× compressed, 67.62% coverage; flat readback cut, not hierarchical traversal, no legacy control, 373 hole px.
+- **Continuum indirect/scale:** deterministic 3-pass compaction + indirect billboard/ribbon draw; 100k particles; alive 90000→68845→45066→21484→0; 119 zero-upload/allocation steady steps; p95 ~0.73 ms while strict p95<2 not robust (0.80/2.26/0.73 across runs); 60Hz budget passes; encoder-level timing NOT_MEASURED.
+- **ContinuumRecipe consumer:** `ContinuumParticleProducer` uses foreplay-ir recipe, proof 13/13; 5 producer + 7 IR recipe tests pass; no editor/cook/scene node.
+- **T3 dense truth:** own displaced-block reference, two views; silhouette p95 passes sampled ≥8tex grids, flat quad fails; strict depth max fails all candidates; border subset half-tex passes; AO/T2/T4 absent.
+- **Cargo CI gates:** `cargo-foreplay-ir-tests` + GPU skipped guard in workflow; local wrapper exit 0 (61+4 IR tests; receipt `cargo_checks_executed=true`, `gpu_checks_executed=false`); no Actions run.
+
+Lead verification was recorded through the six agents (Tessera gate 10 tests, DAG 27, Continuum indirect 5+1+1, IR consumer 5+7, CI wrapper exit 0, T3 script). Details and blockers are on the [closure board](continuum-tessera-closure-board.md); goal remains active.
