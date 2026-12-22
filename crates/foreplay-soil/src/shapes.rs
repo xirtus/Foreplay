@@ -279,7 +279,9 @@ fn field_stone(k: u32, seed: u32) -> (Prototype, Seat) {
         3 => (Lithology::Granite, [40.0, 33.0, 34.0], 0.78),
         _ => (Lithology::Limestone, [40.0, 25.0, 32.0], 0.55),
     };
-    rock(kind, seed, cm, wear, 112)
+    // the round ones are the largest and seen closest
+    let cells = if ROUND.contains(&(k % 5)) { 128 } else { 112 };
+    rock(kind, seed, cm, wear, cells)
 }
 
 /// A small stone, turned over many times: any side may be up, so its origin is its middle.

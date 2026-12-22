@@ -136,7 +136,7 @@ fn kind(l: Lithology) -> Kind {
             jut: 0.000,
             ledge: 0.0,
             bed: 0.4,
-            pit: 0.0042,
+            pit: 0.0060,
         },
         Lithology::Sandstone => Kind {
             skew: 0.36,
