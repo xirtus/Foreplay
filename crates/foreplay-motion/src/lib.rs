@@ -32,6 +32,7 @@ pub mod grow;
 pub mod ik;
 pub mod inertia;
 pub mod metrics;
+pub mod own;
 pub mod runtime;
 pub mod skeleton;
 

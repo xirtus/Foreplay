@@ -93,8 +93,8 @@ fn spring_prediction_heads_for_the_wish() {
 
 #[test]
 fn matcher_walks_when_asked_and_stands_when_not() {
-    let db = db();
-    let mut m = Matcher::new(&db, "idle", Vec3::ZERO, 0.0);
+    let db = std::sync::Arc::new(db());
+    let mut m = Matcher::new(db, "idle", Vec3::ZERO, 0.0);
     let mut o = Output::default();
     let walk = Wish { velocity: Vec3::new(0.0, 0.0, 1.3), facing: None };
     for _ in 0..90 {
