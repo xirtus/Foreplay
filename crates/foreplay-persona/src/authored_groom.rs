@@ -96,6 +96,17 @@ impl AuthoredGroomLook {
         tint_rgb: [1.0, 0.85, 0.72],
         dual_scatter_scale: 2.25,
     };
+    /// Thick-hair look (2026-12-22, chosen from side-by-side close-ups): the
+    /// Round-15 look with a narrower, weaker primary sheen (longitudinal
+    /// roughness 0.55 -> 0.25, specular 1.15 -> 0.45) and less multiple
+    /// scattering (2.25 -> 1.4). The wide sheen read as a pale grey film over
+    /// the whole groom; this reads as solid hair with self-shadowing on.
+    pub const THICK: Self = Self {
+        roughness_longitudinal: 0.25,
+        specular_scale: 0.45,
+        dual_scatter_scale: 1.4,
+        ..Self::ROUND15
+    };
     /// Round-14 hue calibration: the Round-12 look with redness 0.24 -> 0.60
     /// and tint 1 / 0.85 / 0.72. Measured at 68,005: mean a* 8.50 -> 10.36,
     /// chroma +10.0 %, spec p95/p50 8.439 -> 8.380, hairline 63/97 unchanged.
