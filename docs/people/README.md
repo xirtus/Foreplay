@@ -32,6 +32,9 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   deep tones come with a clear share of the group they are common in, other mixes run fair to tan.
   `SCAN_CAST` holds named people we want to keep (Paloma, Freya, Marisol, Imani, Mina, Yuna, Kenji, Ren), built with
   `scan_person("Mina")`. `ScanFaces::leaning` makes a face for one group: averages look mild, so go 1.5 to 2 times as far.
+  `ScanFaces::shape(&mut face, &[(ScanFeature::JawWidth, -2.0)])` changes one of 16 measurements (face, jaw, chin, eyes,
+  nose, mouth, brow), counted in standard deviations among real people. The other measurements stay put and the rest
+  of the face follows as it does in real people. `people_bridge::scan_person_params` gives the named people their age, brows, lips and hair.
   `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
 - **Scanned expressions**: `Person::set_scan_expression(ScanExpression::Smile, 0.9)`. 20 averages from the same
   scans plus a closed-lip smile. Brows, eyes, cheeks and mouth move together, so they look calmer than a muscle mix.

@@ -1546,6 +1546,8 @@
       "Motion",
       "Outfit",
       "ScanFaces",
+      "ScanFeature",
+      "SCAN_CAST",
       "ScanExpression"
     ],
     "used_by": [
