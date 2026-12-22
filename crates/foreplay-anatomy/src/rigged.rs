@@ -334,8 +334,6 @@ impl GennyBody {
         let g_l = genny_landmarks(asset)?;
         let b_l = mhr_landmarks(m)?;
         let k_h = g_l.stature / b_l.stature;
-        let floor_b = m.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-        let floor_g = asset.rest_positions().iter().map(|p| p[1]).fold(f32::MAX, f32::min);
         // Torso: uniform scale about the floor centre, lined up at the hips.
         let hip_b = scale(add(m.joint_pos("l_upleg")?, m.joint_pos("r_upleg")?), 0.5);
         let (hip_gl, _) = bone_head_tail(asset, "femur.L")?;
@@ -343,7 +341,6 @@ impl GennyBody {
         let hip_g = scale(add(hip_gl, hip_gr), 0.5);
         let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let torso = SegMap { a: hip_b, big_a: hip_g, axis: [0.0, 1.0, 0.0], rot: ident, k_axial: k_h, k_radial: k_h };
-        let _ = (floor_b, floor_g);
         let seg = |from: [f32; 3], to: [f32; 3], g_from: [f32; 3], g_to: [f32; 3]| {
             let u = norm(sub(to, from));
             let v = norm(sub(g_to, g_from));
@@ -409,7 +406,6 @@ impl GennyBody {
             if wsum <= 1e-6 {
                 q = torso.apply(*p);
                 per_bone = vec![(bone_index(asset, "sacrum").unwrap_or(0) as u32, 1.0)];
-                wsum = 1.0;
             } else {
                 q = scale(q, 1.0 / wsum);
             }

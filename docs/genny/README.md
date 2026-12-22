@@ -77,6 +77,16 @@ CPU Vulkan driver. Receipt: [`receipts/genny_pose_suite.json`](receipts/genny_po
 
 Genny's own skin is a proxy mannequin; real bodies come next.
 
+### Same poses for the Houdini reference
+
+[`genny_pose_targets.json`](genny_pose_targets.json) holds every sampled
+frame of the protocol (T-pose, curl ramp + hold, squat, 8 run phases) as joint
+rotations plus muscle activation, written by
+`cargo run -p foreplay-anatomy --example genny_pose_targets -- OUT.json`.
+A Houdini session on the Mac (Apprentice, reference only) poses Otto's rig
+from it so both sides are driven by the same numbers. That capture is not run
+yet: it needs Houdini open on the Mac.
+
 ### Genny on a real body (Persona / MHR)
 
 `foreplay_anatomy::rigged` puts any skinned body on Genny's anatomy:
