@@ -24,6 +24,7 @@ pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
 pub mod sop_dag;
+pub mod sop_modeling;
 pub mod sparse_sdf;
 pub mod terrain_pick;
 pub mod uv_atlas;
