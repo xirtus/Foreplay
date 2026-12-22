@@ -661,14 +661,16 @@
       "Mulch",
       "PieceRenderer",
       "LiveFloor",
-      "Throw"
+      "Throw",
+      "SoilMap"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
       "wetness",
       "tessera-scatter",
-      "iguazu"
+      "iguazu",
+      "ground"
     ],
     "tags": [
       "sandbox",
@@ -833,6 +835,34 @@
     "docs": [],
     "repo": "",
     "notes": ""
+  },
+  {
+    "id": "ground",
+    "name": "Shared ground map",
+    "category": "rendering",
+    "summary": "One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground"
+    ],
+    "entry": [
+      "GroundMap",
+      "Cell",
+      "GROUND_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "terrain",
+      "rendering",
+      "soil"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "foreplay_soil::map::SoilMap writes it from a Soil. The contract with Matsynth: a material is evaluated from its footprint and this state. Tests: cargo test -p foreplay-ground."
   },
   {
     "id": "harness-mcp",
