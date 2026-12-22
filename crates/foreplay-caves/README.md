@@ -1,0 +1,58 @@
+# foreplay-caves (CaveForge)
+
+Caves, caverns and tunnels cooked as a volume. You give the routes, rooms and shafts. The rock
+does the rest: beds dissolve at their own speed, blocks over the hollow fall out along the joints,
+water runs down the ceiling and grows dripstone where it lets go, pools step down over rimstone.
+No scans, no textures.
+
+```rust
+let mut spec = CaveSpec::new(CaveKind::Karst, 7);
+spec.routes.push(vec![
+    Stop::new(Vec3::new(0.0, 0.0, -8.0), 1.6, 3.0),
+    Stop::new(Vec3::new(1.0, 0.0, 0.0), 2.5, 4.5),
+    Stop::new(Vec3::new(0.0, -0.5, 9.0), 1.6, 3.0),
+]);
+let cave = carve(&spec, None)?;
+assert!(cave.walk.ok(&spec.walker));
+```
+
+From a saved recipe: `foreplay_core::rock_forge::cook_cave_volume(&recipe, ground)`.
+
+| Kind | What you get |
+|---|---|
+| `Karst` | domed rooms, ledges and notches, broken ceilings, dripstone, flowstone, pools |
+| `LavaTube` | an arch with a cracked lining, lines where the lava stood, blocky falls |
+| `Slot` | a sandstone slot, thin beds standing out, usually open to the sky |
+| `Hewn` | a tunnel cut by hand: flat broken faces, pick marks, rust along the seams |
+
+| `Cave` field | What it is |
+|---|---|
+| `tiles` | walls and floor in pieces with levels of detail. Edges are held, so any two levels meet without a crack |
+| `dripstone` | stalactites, stalagmites, columns, straws and curtains, each with levels of detail |
+| `formations` | where each one is, how thick, and its tip: use the tips for drips and sound |
+| `water` | the pools' surface |
+| `kit`, `stones` | a few cooked stones and where they lie. Draw them as instances |
+| `hole` | cut the terrain where `hole.at(x, z)` is negative. The mouth already meets the ground |
+| `walk` | narrowest, lowest and steepest place on the routes, measured in the finished cave |
+| `grid` | signed distance, positive in the air: collision, sound, light probes |
+
+A vertex is 48 bytes: position, normal, bed hardness, freshness of the break, openness, calcite,
+wetness, dirt.
+
+**Openings.** Pass the height of the land and any route or shaft that comes out of it is cut open.
+
+**Look.** `CAVE_LOOK_WGSL` has `cave_look(CaveAt) -> CaveSkin`. Paste
+`foreplay_quarry::ROCK_LOOK_WGSL` before it. Every name starts with `cave_` and it binds nothing.
+
+**Pictures.** A small path tracer, on any GPU or lavapipe. Scenes: `cavern`, `crystal`, `lava`,
+`slot`, `tunnel`, `mouth`.
+
+```
+cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png
+```
+
+**Cost.** 5 to 12 s for a room or 30 m of cave at a 0.10 m cell on 4 cores, about 25 s for a hero
+room at 0.05. Cook at load or bake; it is not a per-frame job. `cell` sets both cost and detail.
+
+**Not here yet.** Digging while the game runs, and the editor's terrain-bound cave: that still
+uses `foreplay-terrain`'s `RockCaveField`.

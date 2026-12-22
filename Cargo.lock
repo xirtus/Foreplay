@@ -1852,6 +1852,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-caves"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-quarry",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-core"
 version = "1.1.0"
 dependencies = [
@@ -1860,6 +1874,7 @@ dependencies = [
  "bevy_reflect",
  "bytemuck",
  "cosmic-text",
+ "foreplay-caves",
  "foreplay-ir",
  "foreplay-quarry",
  "libm",

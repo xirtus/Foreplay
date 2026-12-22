@@ -1669,13 +1669,14 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
       "crates/foreplay-ir/src/rock_recipe.rs",
       "crates/foreplay-core/src/rock_forge",
       "crates/foreplay-quarry",
+      "crates/foreplay-caves",
       "crates/foreplay-terrain/src/rockforge.rs",
       "crates/foreplay-export/src/rockforge.rs"
     ],
@@ -1684,6 +1685,9 @@
       "cook_rock_recipe",
       "cook_rock_volume",
       "quarry",
+      "carve",
+      "CaveSpec",
+      "cook_cave_volume",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"
@@ -1702,10 +1706,11 @@
     "license": "MPL-2.0",
     "docs": [
       "crates/foreplay-quarry/README.md",
+      "crates/foreplay-caves/README.md",
       "docs/ai/README.md"
     ],
     "repo": "https://github.com/xirtus/rockforge",
-    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Caves and tunnels: cook_cave_volume from a recipe or foreplay_caves::carve from a CaveSpec, drawn with CAVE_LOOK_WGSL; pictures with cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
   },
   {
     "id": "rpg-core",
