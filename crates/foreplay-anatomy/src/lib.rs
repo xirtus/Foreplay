@@ -63,6 +63,7 @@ use core::fmt;
 pub mod dna;
 pub mod kinematics;
 pub mod landmarks;
+pub mod pose;
 pub mod soa;
 mod skeleton;
 mod skin;

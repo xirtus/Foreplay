@@ -23,6 +23,62 @@ canonical crate is `foreplay-anatomy`; the renderer consumer is
 `foreplay-render::anatomy`. It has one owner per quantity: the canonical blob
 owns authored anatomy; the solver owns deformation state.
 
+## Using Genny in a game (2026-12-22)
+
+One object does it: `foreplay_render::anatomy::GennyCharacter`.
+
+```rust
+use foreplay_anatomy::AnatomyDna;
+use foreplay_anatomy::pose::{PoseSpec, ProtocolPose};
+use foreplay_render::anatomy::GennyCharacter;
+
+let mut genny = GennyCharacter::new(&device, &queue, &AnatomyDna::default())?;
+genny.settle(&device, &queue, 1.0)?;                      // at spawn: settle gravity sag
+// each frame: bones + muscle activation (one value per TISSUE_GROUP_NAMES entry)
+genny.step(&device, &queue, &pose, &activation, dt)?;
+// or a reference pose with matching activation:
+genny.step_protocol(&device, &queue, ProtocolPose::BicepCurl { frame: 36.0 }, 1.0, dt)?;
+let skin = genny.read_skin(&device, &queue)?;             // skinning + tissue correction
+// another mesh (e.g. a Persona body in Genny's rest space):
+let emb = genny.embed_mesh(&persona_rest_positions, 0.03);
+let corr = genny.correction_for(&genny.cage_correction(&genny.read_cage(&device, &queue)?), &emb);
+```
+
+* Posing lives in `foreplay_anatomy::pose`: `PoseSpec` (root translation +
+  joint rotations in rest-world axes about each bone's rest head),
+  `skinning_matrices`, `lbs_skin`, the protocol pose suite
+  (`protocol_pose`, `protocol_activation`) and `PoseSpec::to_json` so other
+  tools (the Houdini reference script) use the same joint numbers.
+* Every tissue-cage vertex is tethered to its own blended skinning transform
+  ("skinned anchors", one extra bone slot per cage vertex). With the old
+  single-nearest-bone pins the cage tore at the hips and shoulders in a
+  squat; see the renders.
+* `settle` records the gravity sag at rest, so a body at rest equals its
+  authored shape and only the change the tissue makes in a pose shows.
+
+### Pose suite renders
+
+```sh
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+cargo run --release -p foreplay-render --example genny_pose_suite -- --out /tmp/genny_suite
+```
+
+Same five orthographic cameras as the Houdini/Otis captures. Each contact
+sheet has three rows: plain skinning, the raw solved cage, and Genny's
+result (skinning + tissue correction). Runs in under a second per shot on a
+CPU Vulkan driver. Receipt: [`receipts/genny_pose_suite.json`](receipts/genny_pose_suite.json).
+
+| shot | sheet |
+|---|---|
+| T-pose | ![](renders/tpose.jpg) |
+| biceps curl hold | ![](renders/bicep_curl_hold.jpg) |
+| squat hold | ![](renders/squat_hold.jpg) |
+| run, phase 4 | ![](renders/run_cycle_phase04.jpg) |
+
+Honest state: Genny's own skin is still a proxy mannequin. The tissue result
+is meant to be carried onto Persona bodies (`embed_mesh` /
+`correction_for`); that wiring is the next step.
+
 ## Locked ABI and runtime contract
 
 * **ABI v1 (`foreplay-anatomy::AnatomyAsset`, exported also as
