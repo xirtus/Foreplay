@@ -75,7 +75,7 @@ impl Default for EyeSurface {
     fn default() -> Self {
         Self {
             cornea_roughness: 0.035,
-            sclera_roughness: 0.14,
+            sclera_roughness: 0.07,
             f0: 0.024,
             sclera_wrap: Vec3::new(0.45, 0.25, 0.18),
             rim_haze: 0.45,

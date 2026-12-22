@@ -818,8 +818,8 @@ pub fn shade_eye_grown(
                 let wy = w.cross(wx);
                 if dir.dot(*w) > 0.0 {
                     let (x, y) = (dir.dot(wx).abs(), dir.dot(wy).abs());
-                    let k = smoothstep01((0.16 - x) / 0.03) * smoothstep01((0.11 - y) / 0.03);
-                    c += *col * (14.0 * k);
+                    let k = smoothstep01((0.3 - x) / 0.06) * smoothstep01((0.2 - y) / 0.05);
+                    c += *col * (9.0 * k);
                 }
             }
             c

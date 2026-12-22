@@ -33,7 +33,7 @@ pub struct ScleraRecipe {
 
 impl Default for ScleraRecipe {
     fn default() -> Self {
-        Self { age: 30.0, redness: 0.45, vessels: 120, seed: 1 }
+        Self { age: 30.0, redness: 0.6, vessels: 140, seed: 1 }
     }
 }
 
@@ -152,7 +152,7 @@ impl ScleraMaps {
 
         let blue = smoothstep(40.0, 15.0, r.age) * 0.5;
         let yellow = smoothstep(35.0, 75.0, r.age);
-        let base = Vec3::new(0.56, 0.45, 0.41)
+        let base = Vec3::new(0.56, 0.43, 0.40)
             .lerp(Vec3::new(0.66, 0.67, 0.68), blue)
             .lerp(Vec3::new(0.68, 0.60, 0.47), yellow * 0.55);
         let blood = Vec3::new(0.52, 0.10, 0.09);
