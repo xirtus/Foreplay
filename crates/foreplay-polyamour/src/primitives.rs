@@ -143,10 +143,10 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let v2 = 1 + next_s;
         let uvs = vec![
             [0.5, 1.0],
-            [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
             [next_s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
+            [s as f32 / segs as f32, 1.0 - 1.0 / num_rings as f32],
         ];
-        mesh.add_face(vec![north_idx, v1, v2], uvs, true, 0);
+        mesh.add_face(vec![north_idx, v2, v1], uvs, true, 0);
     }
 
     // Intermediate quad rings
@@ -182,10 +182,10 @@ pub fn primitive_uv_sphere(radius: f32, segments: u32, rings: u32) -> PolyMesh {
         let v2 = last_ring + s;
         let uvs = vec![
             [0.5, 0.0],
-            [next_s as f32 / segs as f32, 1.0 / num_rings as f32],
             [s as f32 / segs as f32, 1.0 / num_rings as f32],
+            [next_s as f32 / segs as f32, 1.0 / num_rings as f32],
         ];
-        mesh.add_face(vec![south_idx, v1, v2], uvs, true, 0);
+        mesh.add_face(vec![south_idx, v2, v1], uvs, true, 0);
     }
 
     mesh
@@ -425,8 +425,8 @@ pub fn primitive_torus(
             let v1 = (j + 1) as f32 / n_segs as f32;
 
             mesh.add_face(
-                vec![v00, v10, v11, v01],
-                vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                vec![v00, v01, v11, v10],
+                vec![[u0, v0], [u0, v1], [u1, v1], [u1, v0]],
                 true,
                 0,
             );
