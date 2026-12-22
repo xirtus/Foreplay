@@ -308,7 +308,13 @@ fn boolean_carries_attributes_and_groups_exactly_and_interpolates_cuts() {
         BooleanOp::Intersect,
     ] {
         let out = run(SopOp::BooleanCsg { op }, &[a.clone(), b.clone()]).unwrap();
-        assert!(out.prim_count > 6);
+        // Whole polygons: three plain and three L-shaped faces per cube outside the overlap.
+        let faces = match op {
+            BooleanOp::Union => 12,
+            BooleanOp::Difference => 9,
+            BooleanOp::Intersect => 6,
+        };
+        assert_eq!(out.prim_count, faces);
         assert_eq!(f32_at(&out, Detail, "info_a", 0), 16_777_216.0);
         assert_eq!(f32_at(&out, Detail, "info_b", 0), 500.0);
         for p in 0..out.point_count {
@@ -318,7 +324,7 @@ fn boolean_carries_attributes_and_groups_exactly_and_interpolates_cuts() {
         let (ga, gb) = (&out.prim_groups["boolean_a"], &out.prim_groups["boolean_b"]);
         let cut = &out.prim_groups["boolean_cut"];
         assert!(ga.count_ones() > 0 && gb.count_ones() > 0);
-        assert!(cut.count_ones() > 0 && cut.count_ones() < out.prim_count);
+        assert_eq!(cut.count_ones(), 6, "the plain faces do not touch the cut");
         let mut uncut_corners = 0;
         for prim in 0..out.prim_count {
             assert_ne!(ga.contains(prim), gb.contains(prim));

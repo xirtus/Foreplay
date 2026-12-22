@@ -385,7 +385,7 @@ pub enum SopOp {
         rotate_deg: [f32; 3],
         scale: [f32; 3],
     },
-    /// 4. Exact BSP boolean CSG via `foreplay_core::csg`.
+    /// 4. Exact solid boolean ([`crate::ops::boolean_csg_geo`]).
     BooleanCsg { op: BooleanOp },
     /// 5. Stratified/Poisson surface scatter with optional viability mask attribute.
     Scatter {
@@ -569,6 +569,9 @@ pub enum SopOp {
     /// Footprint polygons to whole buildings: walls with cut openings, floors, trims and roof
     /// ([`crate::building_shell`]).
     BuildingShell(Box<crate::building_shell::BuildingShellParams>),
+    /// Exact solid boolean with shatter, contact graph and a choice of solver
+    /// ([`crate::solid_boolean`]).
+    SolidBoolean(crate::solid_boolean::SolidBooleanParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1409,7 +1412,10 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            Ok(boolean_csg_geo(a, b, *op))
+            boolean_csg_geo(a, b, *op).map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: format!("BooleanCsg: {e}"),
+            })
         }
         SopOp::Scatter {
             count,
@@ -1900,6 +1906,18 @@ fn eval_sop_op(
             })?;
             *topo_delta = delta;
             Ok(geo)
+        }
+        SopOp::SolidBoolean(p) => {
+            let port = |port: usize| {
+                let node = node_id;
+                inputs.get(port).ok_or(SopError::MissingInput { node, port })
+            };
+            crate::solid_boolean::solid_boolean(port(0)?, port(1)?, p).map_err(|e| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("SolidBoolean: {e}"),
+                }
+            })
         }
         SopOp::BuildingShell(p) => {
             let src = inputs.first().ok_or(SopError::MissingInput {

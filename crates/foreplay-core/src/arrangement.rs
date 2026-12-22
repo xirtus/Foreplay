@@ -1144,6 +1144,52 @@ pub struct Arrangement {
     corners: Vec<DVec3>,
 }
 
+/// Corners, source triangle, and if the face is turned over.
+type Kept = ([u32; 3], u32, bool);
+type Outline = (Vec<u32>, u32, bool);
+
+/// Says if the caller can use a merged polygon with these corners and this normal.
+pub type PolygonTest<'a> = dyn Fn(&[DVec3], DVec3) -> bool + Sync + 'a;
+
+/// Longest outline that merging makes. Source polygons that were not cut keep any length.
+const MAX_CORNERS: usize = 64;
+
+/// Result of [`Arrangement::shatter`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shattered {
+    pub parts: Vec<SolidMesh>,
+    pub contacts: Vec<Contact>,
+}
+
+/// Two parts that share a wall, and the area of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contact {
+    pub parts: [u32; 2],
+    pub area: f64,
+}
+
+struct Shell {
+    pieces: Vec<(u32, bool)>,
+    volume: f64,
+    lo: DVec3,
+    hi: DVec3,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            pieces: Vec::new(),
+            volume: 0.0,
+            lo: DVec3::INFINITY,
+            hi: DVec3::NEG_INFINITY,
+        }
+    }
+}
+
+fn turned(v: [u32; 3], flip: bool) -> [u32; 3] {
+    if flip { [v[0], v[2], v[1]] } else { v }
+}
+
 fn find(parent: &mut [u32], mut i: u32) -> u32 {
     while parent[i as usize] != i {
         parent[i as usize] = parent[parent[i as usize] as usize];
@@ -1468,7 +1514,7 @@ impl Arrangement {
     pub fn extract(
         &self,
         rule: impl Fn(&[bool]) -> bool,
-        polygon_ok: Option<&(dyn Fn(&[DVec3], DVec3) -> bool + Sync)>,
+        polygon_ok: Option<&PolygonTest<'_>>,
     ) -> Result<SolidMesh, ArrangementError> {
         let verdict: Vec<Option<bool>> = self
             .sides
@@ -1479,19 +1525,155 @@ impl Arrangement {
                 _ => None,
             })
             .collect();
-        let mut kept: Vec<([u32; 3], u32, bool)> = Vec::new();
-        for p in &self.pieces {
-            if let Some(flip) = verdict[p.patch as usize] {
-                let v = if flip { [p.v[0], p.v[2], p.v[1]] } else { p.v };
-                kept.push((v, p.tri, flip));
+        let all = 0..self.pieces.len() as u32;
+        self.surface(all, |p| verdict[p as usize], polygon_ok)
+    }
+
+    /// Closed surface of the pieces for which `verdict` of their patch says if they turn over.
+    fn surface(
+        &self,
+        pieces: impl Iterator<Item = u32>,
+        verdict: impl Fn(u32) -> Option<bool>,
+        polygon_ok: Option<&PolygonTest<'_>>,
+    ) -> Result<SolidMesh, ArrangementError> {
+        let mut kept: Vec<Kept> = Vec::new();
+        for i in pieces {
+            let p = &self.pieces[i as usize];
+            if let Some(flip) = verdict(p.patch) {
+                kept.push((turned(p.v, flip), p.tri, flip));
             }
         }
         self.drop_straight_points(&mut kept);
-        let faces: Vec<(Vec<u32>, u32, bool)> = match polygon_ok {
+        self.finish(match polygon_ok {
             Some(ok) => self.merge(&kept, ok),
             None => kept.iter().map(|k| (k.0.to_vec(), k.1, k.2)).collect(),
-        };
-        self.finish(faces)
+        })
+    }
+
+    /// Every connected region that the inputs cut space into and that `rule` keeps, as closed
+    /// solids, and which of them share a wall. The two faces of a wall come from the same cut,
+    /// so finding contacts needs no search and no tolerance.
+    pub fn shatter(
+        &self,
+        rule: impl Fn(&[bool]) -> bool,
+        polygon_ok: Option<&PolygonTest<'_>>,
+    ) -> Result<Shattered, ArrangementError> {
+        // Regions with the same membership first, then their connected parts.
+        let mut class_of: HashMap<&[bool], u32> = HashMap::new();
+        let mut patch_class: Vec<[u32; 2]> = Vec::with_capacity(self.sides.len());
+        for s in &self.sides {
+            patch_class.push([&s.front, &s.back].map(|m| {
+                if !s.owner || !rule(m) {
+                    return NONE;
+                }
+                let next = class_of.len() as u32;
+                *class_of.entry(m).or_insert(next)
+            }));
+        }
+        let mut of_class: Vec<Vec<(u32, bool)>> = vec![Vec::new(); class_of.len()];
+        for (i, p) in self.pieces.iter().enumerate() {
+            let [front, back] = patch_class[p.patch as usize];
+            for (c, flip) in [(back, false), (front, true)] {
+                if c != NONE && front != back {
+                    of_class[c as usize].push((i as u32, flip));
+                }
+            }
+        }
+        let mut out = Shattered::default();
+        // Part on the front and back of each patch.
+        let mut part_of = vec![[NONE; 2]; self.sides.len()];
+        for list in &of_class {
+            let faces: Vec<Outline> = list
+                .iter()
+                .map(|&(i, flip)| {
+                    let p = &self.pieces[i as usize];
+                    (turned(p.v, flip).to_vec(), p.tri, flip)
+                })
+                .collect();
+            let mesh = self.finish(faces)?;
+            let mut parent: Vec<u32> = (0..mesh.positions.len() as u32).collect();
+            for f in &mesh.faces {
+                for &q in &f.points[1..] {
+                    unite(&mut parent, f.points[0], q);
+                }
+            }
+            let mut shells: Vec<Shell> = Vec::new();
+            let mut shell_at = vec![NONE; parent.len()];
+            for (f, &(i, flip)) in mesh.faces.iter().zip(list) {
+                let root = find(&mut parent, f.points[0]) as usize;
+                if shell_at[root] == NONE {
+                    shell_at[root] = shells.len() as u32;
+                    shells.push(Shell::default());
+                }
+                let shell = &mut shells[shell_at[root] as usize];
+                shell.pieces.push((i, flip));
+                let p: Vec<DVec3> = f
+                    .points
+                    .iter()
+                    .map(|&q| mesh.positions[q as usize])
+                    .collect();
+                for w in p[1..].windows(2) {
+                    shell.volume += p[0].dot(w[0].cross(w[1])) / 6.0;
+                }
+                for q in p {
+                    shell.lo = shell.lo.min(q);
+                    shell.hi = shell.hi.max(q);
+                }
+            }
+            // A shell with negative volume is the wall of a hollow in the smallest part round it.
+            let mut hollow = Vec::new();
+            let mut parts: Vec<Shell> = Vec::new();
+            for s in shells {
+                if s.volume < 0.0 {
+                    hollow.push(s)
+                } else {
+                    parts.push(s)
+                }
+            }
+            for h in hollow {
+                let round = parts
+                    .iter_mut()
+                    .filter(|p| p.lo.cmple(h.lo).all() && p.hi.cmpge(h.hi).all())
+                    .min_by(|a, b| a.volume.total_cmp(&b.volume));
+                match round {
+                    Some(p) => p.pieces.extend(h.pieces),
+                    None => parts.push(h),
+                }
+            }
+            for mut part in parts {
+                part.pieces.sort_unstable();
+                let number = out.parts.len() as u32;
+                for &(i, flip) in &part.pieces {
+                    let patch = self.pieces[i as usize].patch as usize;
+                    part_of[patch][usize::from(!flip)] = number;
+                }
+                let mine = |p: u32| {
+                    let [front, back] = part_of[p as usize];
+                    match (front == number, back == number) {
+                        (false, true) => Some(false),
+                        (true, false) => Some(true),
+                        _ => None,
+                    }
+                };
+                let pieces = part.pieces.iter().map(|p| p.0);
+                out.parts.push(self.surface(pieces, mine, polygon_ok)?);
+            }
+        }
+        let mut area: HashMap<[u32; 2], f64> = HashMap::new();
+        for p in &self.pieces {
+            let [a, b] = part_of[p.patch as usize];
+            if a != NONE && b != NONE && a != b {
+                let [x, y, z] = p.v.map(|i| self.place(i));
+                *area.entry([a.min(b), a.max(b)]).or_default() +=
+                    (y - x).cross(z - x).length() / 2.0;
+            }
+        }
+        out.contacts = area
+            .into_iter()
+            .map(|(parts, area)| Contact { parts, area })
+            .collect();
+        out.contacts.sort_unstable_by_key(|c| c.parts);
+        Ok(out)
     }
 
     fn place(&self, p: u32) -> DVec3 {
@@ -1503,7 +1685,7 @@ impl Arrangement {
 
     /// Cut points in the middle of a straight border between two source polygons. They can go if
     /// no inner edge of a merged polygon ends on them.
-    fn straight_points(&self, kept: &[([u32; 3], u32, bool)]) -> HashSet<u32> {
+    fn straight_points(&self, kept: &[Kept]) -> HashSet<u32> {
         let given = self.corners.len() as u32;
         let mut sides: Vec<(u64, u32, u32, bool, u32)> = Vec::new();
         for (v, t, flip) in kept {
@@ -1544,17 +1726,13 @@ impl Arrangement {
     }
 
     /// Joins the pieces of each source polygon to as few simple outlines as a greedy walk gives.
-    fn merge(
-        &self,
-        kept: &[([u32; 3], u32, bool)],
-        ok: &(dyn Fn(&[DVec3], DVec3) -> bool + Sync),
-    ) -> Vec<(Vec<u32>, u32, bool)> {
+    fn merge(&self, kept: &[Kept], ok: &PolygonTest<'_>) -> Vec<Outline> {
         let source = |t: u32| (self.tris[t as usize].input, self.tris[t as usize].polygon);
         // `kept` is in source order, so each polygon is one run.
-        let runs: Vec<&[([u32; 3], u32, bool)]> = kept
+        let runs: Vec<&[Kept]> = kept
             .chunk_by(|a, b| source(a.1) == source(b.1) && a.2 == b.2)
             .collect();
-        let parts: Vec<Vec<(Vec<u32>, u32, bool)>> = runs
+        let parts: Vec<Vec<Outline>> = runs
             .par_iter()
             .with_min_len(64)
             .map(|run| {
@@ -1568,6 +1746,9 @@ impl Arrangement {
                         edges.insert((r.0[k], r.0[(k + 1) % 3]), i as u32);
                     }
                 }
+                let given = self.corners.len() as u32;
+                let cut = run.iter().any(|r| r.0.iter().any(|&p| p >= given));
+                let cap = if cut { MAX_CORNERS } else { usize::MAX };
                 let mut used = vec![false; run.len()];
                 let mut out = Vec::new();
                 for start in 0..run.len() {
@@ -1607,7 +1788,7 @@ impl Arrangement {
                             next.insert(x, v);
                             next.remove(&u);
                             todo.push_back((x, v));
-                        } else if next.contains_key(&x) {
+                        } else if next.contains_key(&x) || next.len() >= cap {
                             continue;
                         } else {
                             next.insert(u, x);
@@ -1632,8 +1813,17 @@ impl Arrangement {
                         points.push(p);
                     }
                     if members.len() > 1 {
-                        let at: Vec<DVec3> = points.iter().map(|&p| self.place(p)).collect();
-                        if points.len() != next.len() || !ok(&at, if flip { -n0 } else { n0 }) {
+                        let fits = |points: &[u32]| {
+                            let at: Vec<DVec3> = points.iter().map(|&p| self.place(p)).collect();
+                            ok(&at, if flip { -n0 } else { n0 })
+                        };
+                        // The other diagonal of a quad may work where the first does not.
+                        let good = fits(&points)
+                            || points.len() == 4 && {
+                                points.rotate_left(1);
+                                fits(&points)
+                            };
+                        if points.len() != next.len() || !good {
                             for m in members {
                                 out.push((run[m].0.to_vec(), run[m].1, flip));
                             }
@@ -1649,7 +1839,7 @@ impl Arrangement {
     }
 
     /// Takes out cut points in the middle of straight borders and refills the faces round them.
-    fn drop_straight_points(&self, kept: &mut Vec<([u32; 3], u32, bool)>) {
+    fn drop_straight_points(&self, kept: &mut Vec<Kept>) {
         let straight = self.straight_points(kept);
         if straight.is_empty() {
             return;
@@ -1663,7 +1853,7 @@ impl Arrangement {
         let mut order: Vec<u32> = straight.iter().copied().collect();
         order.sort_unstable();
         let mut gone = vec![false; kept.len()];
-        let source = |&(_, t, flip): &([u32; 3], u32, bool)| {
+        let source = |&(_, t, flip): &Kept| {
             let t = &self.tris[t as usize];
             (t.input, t.polygon, flip)
         };
@@ -1704,7 +1894,7 @@ impl Arrangement {
     }
 
     /// Triangles for the place of the half fan round `p`, without `p`.
-    fn refill(&self, p: u32, fan: &[u32], kept: &[([u32; 3], u32, bool)]) -> Option<Vec<[u32; 3]>> {
+    fn refill(&self, p: u32, fan: &[u32], kept: &[Kept]) -> Option<Vec<[u32; 3]>> {
         let mut next: HashMap<u32, u32> = HashMap::new();
         for &i in fan {
             let v = kept[i as usize].0;
@@ -1748,7 +1938,7 @@ impl Arrangement {
     }
 
     /// Pairs the faces at every edge and gives each fan of faces its own point.
-    fn finish(&self, faces: Vec<(Vec<u32>, u32, bool)>) -> Result<SolidMesh, ArrangementError> {
+    fn finish(&self, faces: Vec<Outline>) -> Result<SolidMesh, ArrangementError> {
         let mut start = Vec::with_capacity(faces.len());
         let mut face_of = Vec::new();
         let mut at = Vec::new();

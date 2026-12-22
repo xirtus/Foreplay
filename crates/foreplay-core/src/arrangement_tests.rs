@@ -441,6 +441,50 @@ fn spheres_that_nearly_coincide_and_many_cutters() {
 }
 
 #[test]
+fn shatter_by_three_half_spaces_gives_eight_cubes() {
+    // Big boxes whose near wall is the cutting plane.
+    let mut inputs = vec![cube([0.0; 3], 1.0)];
+    for k in 0..3 {
+        let mut at = [0.0; 3];
+        at[k] = 2.0;
+        inputs.push(cube(at, 4.0));
+    }
+    let arranged = Arrangement::new(&inputs).unwrap();
+    let s = arranged.shatter(|i| i[0], Some(&|_, _| true)).unwrap();
+    assert_eq!((s.parts.len(), s.contacts.len()), (8, 12));
+    let mut inside = 0.0;
+    for p in &s.parts {
+        assert_manifold(p);
+        assert!((measure(p).0 - 0.125).abs() < 1e-12);
+        assert_eq!(p.faces.len(), 6);
+        for f in p.faces.iter().filter(|f| f.input > 0) {
+            assert_eq!(f.points.len(), 4);
+            inside += 0.25;
+        }
+    }
+    assert!((inside - 6.0f64).abs() < 1e-12);
+    assert!(s.contacts.iter().all(|c| (c.area - 0.25).abs() < 1e-12));
+}
+
+#[test]
+fn shatter_keeps_hollows_and_separate_parts() {
+    // A ball inside a box: a hollow box and the ball.
+    let ball = sphere(DVec3::ZERO, 0.3, 16, 8);
+    let v = input_volume(&ball);
+    let arranged = Arrangement::new(&[cube([0.0; 3], 1.0), ball]).unwrap();
+    let s = arranged.shatter(|i| i[0], None).unwrap();
+    assert_eq!((s.parts.len(), s.contacts.len()), (2, 1));
+    let mut got: Vec<f64> = s.parts.iter().map(|p| measure(p).0).collect();
+    got.sort_by(f64::total_cmp);
+    assert!((got[0] - v).abs() < 1e-9 && (got[1] - 1.0 + v).abs() < 1e-9);
+    // A wall through the middle leaves two parts of the same input that do not touch.
+    let wall = boxed(DVec3::ZERO, DVec3::new(0.1, 2.0, 2.0), DMat3::IDENTITY);
+    let arranged = Arrangement::new(&[cube([0.0; 3], 1.0), wall]).unwrap();
+    let s = arranged.shatter(|i| i[0], None).unwrap();
+    assert_eq!((s.parts.len(), s.contacts.len()), (3, 2));
+}
+
+#[test]
 fn repeat_runs_are_equal() {
     let mut r = Rng(9);
     let a = boxed(r.vec(), DVec3::splat(0.8), r.turn());

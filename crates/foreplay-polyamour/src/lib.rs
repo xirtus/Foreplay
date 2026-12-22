@@ -61,6 +61,7 @@ pub mod sop_foreach;
 mod sop_foreach_tests;
 #[cfg(test)]
 mod sop_integrity_tests;
+pub mod solid_boolean;
 pub mod sop_instance_copy;
 pub mod sop_kit;
 pub mod sop_layout_ops;
