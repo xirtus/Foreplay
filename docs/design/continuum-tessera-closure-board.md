@@ -224,3 +224,11 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G4j Five canonical effects | Render all 5 `ContinuumRecipe` canonical effects (rain/splash/ember/waterfall/pollen) through one runtime path; distinct images/hashes, data-only difference. | new proof/docs; reuse current producer/runtime | 5 distinct pixel receipts, no code changes needed for effect; gaps recorded |
 | P-08 Scorecard rows | Add verifier scorecard rows for Tessera/Continuum/MatSynth claims with receipt/verdict/limits fields; run tests. | `foreplay-verifier` scorecard + new tests/docs | actual scorecard rows persisted/checked, no vacuous pass |
 | P-03 Cook artifact seed | Immutable cooked artifact manifest for Continuum/Tessera recipes: format version, source digest, compiler version, settings hash, payload hash; content address. | `foreplay-export`/new module + CLI/docs | reproducible cooked artifact/cache test; old revision retained on failure if feasible |
+
+---
+
+## Wave I outcome — G4j five canonical effects — 2026-12-22
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| G4j Five canonical effects | **Delivered: all five canonical `ContinuumRecipe` effects rendered through the production runtime path** | New `continuum_five_effects_proof` only (no runtime/producer/renderer edit): rain/splash/ember/waterfall/pollen at authored 4096/512/160/2048/1024 particles, 192×192, 12×1/60 s resident steps. Each effect: distinct seed uploads once → 11 steady frames zero state upload / zero GPU alloc / zero counter reset; strict byte-identical replay; aligned off→on changed px rain 6,170, splash 36,864, ember 34,995, waterfall 36,295, pollen 11,801 of 36,864. Five distinct framed on HDR/RGBA8 hashes and five distinct shared-camera on hashes; shared camera off frames identical. Two generic data edits (color ×2.5, seed+1) change pixels for all five. 70/70 checks; 4 binary tests; producer 6; IR 7. Limits: billboard radius floor 0.18 makes splash/waterfall saturate; curl/bounce/water/SDF forces unconsumed; proof-local framing; 12-step window; no 100k/timing. [README](continuum-five-effects-v1/README.md), [receipt](continuum-five-effects-v1/receipt.json) |

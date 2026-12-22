@@ -10,6 +10,10 @@ pass. This is **not** a runtime, editor, cook, or closure claim.
 > [continuum-ir-recipe-consumer-v1](../continuum-ir-recipe-consumer-v1/README.md). The "no runtime
 > consumer" statements below describe the Wave D state and are superseded for the player producer;
 > editor/catalog/cook and Tessera consumer remain open.
+>
+> **Five-effect render (Wave I G4j):** all five canonical recipes (rain, splash, ember, waterfall,
+> pollen) are rendered through that same player producer/runtime path with distinct per-effect pixel
+> receipts in [continuum-five-effects-v1](../continuum-five-effects-v1/README.md).
 
 Authorities: [closure board](../continuum-tessera-closure-board.md) ·
 [completion report §2.3 P-01](../continuum-tessera-rea-completion-report.md) ·

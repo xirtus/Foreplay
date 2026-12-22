@@ -740,8 +740,16 @@ impl WindowProbeApp {
         let snapshot = snapshot_window_host_state(ctx, &self.inner);
         let elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.0;
         if self.verbose && (self.ui_passes <= 20 || self.ui_passes % 100 == 0) {
+            let viewport_visible = ctx.input(|input| input.viewport().visible());
+            let viewport_occluded = ctx.input(|input| input.viewport().occluded);
+            let window_visible = self
+                .window_info
+                .as_ref()
+                .and_then(|info| info.get("is_visible"))
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             eprintln!(
-                "[tessera-window] after_ui pass={} elapsed_ms={:.0} zero_copy={} readbacks={} native={} finished={} close_sent={} requested={}",
+                "[tessera-window] after_ui pass={} elapsed_ms={:.0} zero_copy={} readbacks={} native={} finished={} close_sent={} requested={} viewport_visible={viewport_visible:?} occluded={viewport_occluded:?} window_visible={window_visible}",
                 self.ui_passes,
                 elapsed_ms,
                 snapshot.zero_copy_present_frames,

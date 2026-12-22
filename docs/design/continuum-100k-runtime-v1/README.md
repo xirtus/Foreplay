@@ -159,6 +159,17 @@ The proof refuses `status: pass` if any check fails or the adapter is not hardwa
 (exit 1). It defaults to `--steps 24 --size 192 --capture-step <last>`; `--capture-step n` lets a
 longer run keep the aligned on capture at a still-alive frame.
 
+Recorded results of these commands (same isolated target):
+
+* 100k proof → **PASS, 19/19 checks**, receipt `status: "pass"`.
+* `cargo test -p foreplay-player --lib continuum_producer` → **6 passed, 0 failed** (472
+  filtered out) — the 5 existing tests plus
+  `hundred_k_ir_recipe_builds_a_100k_resident_seed_without_schema_fork`.
+* Regression: the earlier 160-particle binary
+  (`cargo run -p foreplay-player --bin continuum_production_producer_proof -- --out /tmp/continuum-100k-producer-regression --steps 12`)
+  → **13/13 checks pass**, same hashes and 12,399/25,600 px diff as its Wave E receipt; the
+  additive `render_radius_scale` default (1.0) does not change the old path.
+
 ## Checks in `receipt.json` (all 19 pass)
 
 `hardware_adapter` · `recipe_is_validated_100k_ir_recipe` · `off_frame_has_no_particle_runner` ·

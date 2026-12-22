@@ -81,6 +81,14 @@ pub(super) const BACKGROUND_EROSION_SCALE: f32 = 0.05;
 /// the reference erosion budget for flow washout.
 const FOOTPRINT_CUT_EROSION_THRESHOLD_M: f32 = 0.0025;
 
+/// Sand hand-tool bounds: every brush is validated before it can mutate.
+const TOOL_RADIUS_MIN_M: f32 = 0.05;
+const TOOL_RADIUS_MAX_M: f32 = 2.5;
+const TOOL_MAX_DIG_DEPTH_M: f32 = 0.20;
+const TOOL_MAX_POUR_PEAK_M: f32 = 0.12;
+const TOOL_MAX_WALL_HEIGHT_M: f32 = 0.10;
+const TOOL_MAX_RADIUS_M: f32 = 2.5;
+
 // Angle-of-repose relaxation: tan(31 deg) dry sand, a quarter of the excess
 // height transfers per neighbour pair each tick. Conservation is pairwise.
 const AVALANCHE_TAN: f32 = 0.60;
@@ -106,14 +114,71 @@ pub(super) struct BedLedger {
     pub rock_scour_eroded_m3: f64,
     pub stamp_count: u32,
     pub flow_ticks: u32,
+    // --- T6 sand hand tools (all handled by ShoreBed) ----------------------
+    /// Sand removed by `dig` (positive magnitude, m³).
+    pub tool_dig_m3: f64,
+    /// Sand placed by `pour_heap` / `wall_line` from a counted source budget.
+    pub tool_place_m3: f64,
+    /// Sand cut by `rill` (positive magnitude, m³).
+    pub tool_rill_m3: f64,
+    /// Gross sand moved by `smooth` (informational; net is zero).
+    pub tool_smooth_moved_m3: f64,
+    /// Total source budget actually spent by bucket-fed tools.
+    pub tool_source_spent_m3: f64,
+    pub tool_operations: u32,
 }
 
 impl BedLedger {
-    /// Net bed volume implied by the ledger: fill minus cut. Avalanche moves
-    /// material without net gain and therefore is not part of this sum.
+    /// Net bed volume implied by the ledger: fill minus cut. Avalanche and
+    /// smoothing move material without net gain and are not part of this sum.
     pub(super) fn net_volume_m3(&self) -> f64 {
-        self.stamp_fill_m3 + self.flow_deposited_m3 - self.stamp_cut_m3 - self.flow_eroded_m3
+        self.stamp_fill_m3 + self.flow_deposited_m3 + self.tool_place_m3
+            - self.stamp_cut_m3
+            - self.flow_eroded_m3
+            - self.tool_dig_m3
+            - self.tool_rill_m3
     }
+}
+
+/// The five hand tools operate on the dense ShoreBed field only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SandToolKind {
+    Dig,
+    Pour,
+    Flatten,
+    Wall,
+    Rill,
+}
+
+impl SandToolKind {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            SandToolKind::Dig => "dig",
+            SandToolKind::Pour => "pour_heap",
+            SandToolKind::Flatten => "smooth",
+            SandToolKind::Wall => "wall_line",
+            SandToolKind::Rill => "rill",
+        }
+    }
+}
+
+/// One applied (or refused) sand-tool event. A refused receipt has
+/// `applied = false` and the field is bit-identical before/after.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct SandToolReceipt {
+    pub applied: bool,
+    pub kind: Option<SandToolKind>,
+    /// Actual volume this call authored (removed / placed / redistributed), m³.
+    pub volume_m3: f64,
+    /// Source budget the caller supplied for bucket-fed tools.
+    pub source_budget_m3: f64,
+    /// Unused source budget that remains in the caller's bucket.
+    pub returned_m3: f64,
+    pub cells: u32,
+    /// Largest height change applied by this call, metres.
+    pub peak_change_m: f32,
+    pub closure_error_m3: f64,
+    pub revision: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -159,6 +224,7 @@ pub(super) struct ShoreBed {
     ledger: BedLedger,
     last_foot: FootStampStats,
     footprint_count: u32,
+    last_tool: SandToolReceipt,
     max_cut_depth_m: f32,
     max_rim_height_m: f32,
     // --- Neptune binding (set by `bind_grid`) -----------------------------
@@ -224,6 +290,7 @@ impl ShoreBed {
             ledger: BedLedger::default(),
             last_foot: FootStampStats::default(),
             footprint_count: 0,
+            last_tool: SandToolReceipt::default(),
             max_cut_depth_m: 0.0,
             max_rim_height_m: 0.0,
             bound: false,
@@ -274,6 +341,9 @@ impl ShoreBed {
     }
     pub(super) fn last_foot(&self) -> FootStampStats {
         self.last_foot
+    }
+    pub(super) fn last_tool(&self) -> SandToolReceipt {
+        self.last_tool
     }
     pub(super) fn footprint_count(&self) -> u32 {
         self.footprint_count
@@ -370,6 +440,15 @@ impl ShoreBed {
         (dx, dz)
     }
 
+    /// Gradient of the full bed surface (base + height delta); used to pick
+    /// the downhill direction of a rill stroke.
+    pub(super) fn surface_gradient(&self, x: f32, z: f32) -> (f32, f32) {
+        let h = self.cell;
+        let dx = (self.sample_surface(x + h, z) - self.sample_surface(x - h, z)) / (2.0 * h);
+        let dz = (self.sample_surface(x, z + h) - self.sample_surface(x, z - h)) / (2.0 * h);
+        (dx, dz)
+    }
+
     /// Total height-delta volume currently stored in the field.
     pub(super) fn integrated_volume_m3(&self) -> f64 {
         self.delta.iter().map(|&d| f64::from(d)).sum::<f64>() * f64::from(self.cell).powi(2)
@@ -449,9 +528,15 @@ impl ShoreBed {
             self.ledger.flow_deposited_m3,
             self.ledger.avalanche_moved_m3,
             self.ledger.rock_scour_eroded_m3,
+            self.ledger.tool_dig_m3,
+            self.ledger.tool_place_m3,
+            self.ledger.tool_rill_m3,
+            self.ledger.tool_smooth_moved_m3,
+            self.ledger.tool_source_spent_m3,
         ] {
             eat(&v.to_bits().to_le_bytes());
         }
+        eat(&self.ledger.tool_operations.to_le_bytes());
         hash
     }
 
@@ -768,6 +853,503 @@ impl ShoreBed {
             rim_cells,
         };
         self.last_foot
+    }
+
+    // -----------------------------------------------------------------------
+    // T6 hand tools. All are deterministic, bounded, volume-ledgered edits of
+    // the dense ShoreBed field. `dig`/`rill` remove sand; `pour_heap`/
+    // `wall_line` place sand from an explicit caller-supplied source budget;
+    // `smooth` redistributes locally with zero net volume.
+    // -----------------------------------------------------------------------
+
+    #[inline]
+    fn area_m2(&self) -> f64 {
+        f64::from(self.cell).powi(2)
+    }
+
+    fn center_in_bounds(&self, p: Vec2) -> bool {
+        p.is_finite()
+            && p.x >= self.origin.x
+            && p.y >= self.origin.y
+            && p.x <= self.origin.x + self.width as f32 * self.cell
+            && p.y <= self.origin.y + self.height as f32 * self.cell
+    }
+
+    fn brush_span(&self, center: Vec2, radius: f32) -> (usize, usize, usize, usize) {
+        let last_x = self.width as i32 - 1;
+        let last_z = self.height as i32 - 1;
+        let x0 = (((center.x - radius - self.origin.x) / self.cell).floor() as i32)
+            .clamp(0, last_x) as usize;
+        let x1 = (((center.x + radius - self.origin.x) / self.cell).ceil() as i32)
+            .clamp(0, last_x) as usize;
+        let z0 = (((center.y - radius - self.origin.y) / self.cell).floor() as i32)
+            .clamp(0, last_z) as usize;
+        let z1 = (((center.y + radius - self.origin.y) / self.cell).ceil() as i32)
+            .clamp(0, last_z) as usize;
+        (x0, x1, z0, z1)
+    }
+
+    fn cell_center_x(&self, column: usize) -> f32 {
+        self.origin.x + (column as f32 + 0.5) * self.cell
+    }
+
+    fn cell_center_z(&self, row: usize) -> f32 {
+        self.origin.y + (row as f32 + 0.5) * self.cell
+    }
+
+    fn reject_tool(&self, kind: SandToolKind) -> SandToolReceipt {
+        SandToolReceipt {
+            applied: false,
+            kind: Some(kind),
+            closure_error_m3: self.closure_error_m3(),
+            revision: self.revision,
+            ..Default::default()
+        }
+    }
+
+    fn reject_budget_tool(&self, kind: SandToolKind, budget_m3: f64) -> SandToolReceipt {
+        let safe = if budget_m3.is_finite() && budget_m3 > 0.0 {
+            budget_m3
+        } else {
+            0.0
+        };
+        SandToolReceipt {
+            applied: false,
+            kind: Some(kind),
+            source_budget_m3: safe,
+            returned_m3: safe,
+            closure_error_m3: self.closure_error_m3(),
+            revision: self.revision,
+            ..Default::default()
+        }
+    }
+
+    fn finish_tool(
+        &mut self,
+        kind: SandToolKind,
+        volume_m3: f64,
+        source_budget_m3: f64,
+        returned_m3: f64,
+        cells: u32,
+        peak_change_m: f32,
+    ) -> SandToolReceipt {
+        self.ledger.tool_operations = self.ledger.tool_operations.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
+        let receipt = SandToolReceipt {
+            applied: true,
+            kind: Some(kind),
+            volume_m3,
+            source_budget_m3,
+            returned_m3,
+            cells,
+            peak_change_m,
+            closure_error_m3: self.closure_error_m3(),
+            revision: self.revision,
+        };
+        self.last_tool = receipt;
+        receipt
+    }
+
+    /// Dig a circular brush hole. Removes up to `depth_m` at the centre with a
+    /// quartic bowl profile, clipped so no cell goes below `-MAX_CUT_M`. The
+    /// removed volume is returned in the receipt as a loose pile for a caller's
+    /// counted bucket; `tool_dig_m3` records it in the ledger.
+    pub(super) fn dig(&mut self, center: Vec2, radius_m: f32, depth_m: f32) -> SandToolReceipt {
+        if !self.center_in_bounds(center)
+            || !(radius_m.is_finite()
+                && (TOOL_RADIUS_MIN_M..=TOOL_RADIUS_MAX_M).contains(&radius_m))
+            || !(depth_m.is_finite() && depth_m > 0.0 && depth_m <= TOOL_MAX_DIG_DEPTH_M)
+        {
+            return self.reject_tool(SandToolKind::Dig);
+        }
+        let area = self.area_m2();
+        let (x0, x1, z0, z1) = self.brush_span(center, radius_m);
+        let mut removed = 0.0_f64;
+        let mut cells = 0_u32;
+        let mut peak = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let wx = self.cell_center_x(column);
+                let dx = wx - center.x;
+                let dz = wz - center.y;
+                let r2 = (dx * dx + dz * dz) / (radius_m * radius_m);
+                if r2 >= 1.0 {
+                    continue;
+                }
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let profile = (1.0 - r2).powi(2);
+                let drop = (depth_m * profile).min(self.delta[index] + MAX_CUT_M);
+                if drop > 0.0 {
+                    self.delta[index] -= drop;
+                    removed += f64::from(drop) * area;
+                    cells += 1;
+                    peak = peak.max(drop);
+                    self.packing[index] *= 1.0 - 0.5 * profile;
+                }
+            }
+        }
+        if removed <= 0.0 {
+            return self.reject_tool(SandToolKind::Dig);
+        }
+        self.ledger.tool_dig_m3 += removed;
+        self.finish_tool(SandToolKind::Dig, removed, 0.0, 0.0, cells, peak)
+    }
+
+    /// Add a smooth mound from a counted source budget. `budget_m3` is the
+    /// maximum volume this call may take from the caller's bucket; the unused
+    /// remainder is returned in `returned_m3`. Never unbounded.
+    pub(super) fn pour_heap(
+        &mut self,
+        center: Vec2,
+        radius_m: f32,
+        peak_m: f32,
+        budget_m3: f64,
+    ) -> SandToolReceipt {
+        if !self.center_in_bounds(center)
+            || !(radius_m.is_finite()
+                && (TOOL_RADIUS_MIN_M..=TOOL_RADIUS_MAX_M).contains(&radius_m))
+            || !(peak_m.is_finite() && peak_m > 0.0 && peak_m <= TOOL_MAX_POUR_PEAK_M)
+            || !(budget_m3.is_finite() && budget_m3 > 0.0)
+        {
+            return self.reject_budget_tool(SandToolKind::Pour, budget_m3);
+        }
+        let area = self.area_m2();
+        let (x0, x1, z0, z1) = self.brush_span(center, radius_m);
+        let mut sum_w = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let wx = self.cell_center_x(column);
+                let dx = wx - center.x;
+                let dz = wz - center.y;
+                let r2 = (dx * dx + dz * dz) / (radius_m * radius_m);
+                if r2 < 1.0 {
+                    sum_w += (1.0 - r2).powi(2);
+                }
+            }
+        }
+        if sum_w <= 0.0 {
+            return self.reject_budget_tool(SandToolKind::Pour, budget_m3);
+        }
+        let nominal = f64::from(peak_m) * f64::from(sum_w) * area;
+        let scale = if nominal > budget_m3 {
+            (budget_m3 / nominal) as f32
+        } else {
+            1.0
+        };
+        let mut placed = 0.0_f64;
+        let mut cells = 0_u32;
+        let mut peak = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let wx = self.cell_center_x(column);
+                let dx = wx - center.x;
+                let dz = wz - center.y;
+                let r2 = (dx * dx + dz * dz) / (radius_m * radius_m);
+                if r2 >= 1.0 {
+                    continue;
+                }
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let add = peak_m * (1.0 - r2).powi(2) * scale;
+                let take = add.min((MAX_FILL_M - self.delta[index]).max(0.0));
+                if take > 0.0 {
+                    self.delta[index] += take;
+                    placed += f64::from(take) * area;
+                    cells += 1;
+                    peak = peak.max(take);
+                }
+            }
+        }
+        if placed <= 0.0 {
+            return self.reject_budget_tool(SandToolKind::Pour, budget_m3);
+        }
+        let returned = (budget_m3 - placed).max(0.0);
+        self.ledger.tool_place_m3 += placed;
+        self.ledger.tool_source_spent_m3 += placed;
+        self.finish_tool(SandToolKind::Pour, placed, budget_m3, returned, cells, peak)
+    }
+
+    /// Locally flatten/smooth the bed toward the brush-weighted mean. Volume is
+    /// conserved (the weighted mean is preserved); the tiny f32 residual is
+    /// absorbed by the heaviest cell so the ledger net stays exact.
+    pub(super) fn smooth(
+        &mut self,
+        center: Vec2,
+        radius_m: f32,
+        strength: f32,
+    ) -> SandToolReceipt {
+        if !self.center_in_bounds(center)
+            || !(radius_m.is_finite()
+                && (TOOL_RADIUS_MIN_M..=TOOL_RADIUS_MAX_M).contains(&radius_m))
+            || !(strength.is_finite() && strength > 0.0 && strength <= 1.0)
+        {
+            return self.reject_tool(SandToolKind::Flatten);
+        }
+        let area = self.area_m2();
+        let (x0, x1, z0, z1) = self.brush_span(center, radius_m);
+        let mut cells: Vec<(usize, f32)> = Vec::new();
+        let mut total_w = 0.0_f32;
+        let mut weighted = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let wx = self.cell_center_x(column);
+                let dx = wx - center.x;
+                let dz = wz - center.y;
+                let r2 = (dx * dx + dz * dz) / (radius_m * radius_m);
+                if r2 >= 1.0 {
+                    continue;
+                }
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let w = (1.0 - r2).powi(2);
+                cells.push((index, w));
+                total_w += w;
+                weighted += w * self.delta[index];
+            }
+        }
+        if cells.is_empty() || total_w <= 0.0 {
+            return self.reject_tool(SandToolKind::Flatten);
+        }
+        let mean = weighted / total_w;
+        let mut net = 0.0_f64;
+        let mut moved = 0.0_f64;
+        let mut peak = 0.0_f32;
+        let mut best = (cells[0].0, cells[0].1);
+        for &(index, w) in &cells {
+            if w > best.1 {
+                best = (index, w);
+            }
+            let old = self.delta[index];
+            let change = strength * w * (mean - old);
+            if change == 0.0 {
+                continue;
+            }
+            let new = old + change;
+            self.delta[index] = new;
+            let dv = f64::from(new - old) * area;
+            net += dv;
+            if dv > 0.0 {
+                moved += dv;
+            }
+            peak = peak.max(change.abs());
+        }
+        // Absorb f32 rounding so the smooth keeps the ledger net unchanged.
+        if net != 0.0 {
+            let adjust = (net / area) as f32;
+            self.delta[best.0] -= adjust;
+        }
+        self.ledger.tool_smooth_moved_m3 += moved;
+        self.finish_tool(SandToolKind::Flatten, moved, 0.0, 0.0, cells.len() as u32, peak)
+    }
+
+    /// Raise a cohesive small sand wall along a segment from wet sand, using a
+    /// counted source budget. The cross-section is rounded; every cell is
+    /// clipped to `MAX_FILL_M` and the unused budget is returned.
+    pub(super) fn wall_line(
+        &mut self,
+        from: Vec2,
+        to: Vec2,
+        width_m: f32,
+        height_m: f32,
+        wetness: f32,
+        budget_m3: f64,
+    ) -> SandToolReceipt {
+        let clean = self.center_in_bounds(from)
+            && self.center_in_bounds(to)
+            && width_m.is_finite()
+            && (0.04..=0.80).contains(&width_m)
+            && height_m.is_finite()
+            && height_m > 0.0
+            && height_m <= TOOL_MAX_WALL_HEIGHT_M
+            && wetness.is_finite()
+            && (0.0..=1.0).contains(&wetness)
+            && budget_m3.is_finite()
+            && budget_m3 > 0.0;
+        if !clean {
+            return self.reject_budget_tool(SandToolKind::Wall, budget_m3);
+        }
+        let segment = to - from;
+        let length = segment.length();
+        if !(length.is_finite() && length >= 0.10 && length <= 3.0) {
+            return self.reject_budget_tool(SandToolKind::Wall, budget_m3);
+        }
+        let dir = segment / length;
+        let half_w = width_m * 0.5;
+        let area = self.area_m2();
+        let center = from.lerp(to, 0.5);
+        let (x0, x1, z0, z1) = self.brush_span(center, length * 0.5 + half_w);
+        let mut sum_w = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let wx = self.cell_center_x(column);
+                let wxz = Vec2::new(wx - from.x, wz - from.y);
+                let along = wxz.dot(dir);
+                let across = wxz.x * dir.y - wxz.y * dir.x;
+                if along < 0.0 || along > length || across.abs() >= half_w {
+                    continue;
+                }
+                let v = across / half_w;
+                sum_w += (1.0 - v * v).powi(2);
+            }
+        }
+        if sum_w <= 0.0 {
+            return self.reject_budget_tool(SandToolKind::Wall, budget_m3);
+        }
+        let nominal = f64::from(height_m) * f64::from(sum_w) * area;
+        let scale = if nominal > budget_m3 {
+            (budget_m3 / nominal) as f32
+        } else {
+            1.0
+        };
+        let mut placed = 0.0_f64;
+        let mut cells = 0_u32;
+        let mut peak = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let wx = self.cell_center_x(column);
+                let wxz = Vec2::new(wx - from.x, wz - from.y);
+                let along = wxz.dot(dir);
+                let across = wxz.x * dir.y - wxz.y * dir.x;
+                if along < 0.0 || along > length || across.abs() >= half_w {
+                    continue;
+                }
+                let v = across / half_w;
+                let add = height_m * (1.0 - v * v).powi(2) * scale;
+                let take = add.min((MAX_FILL_M - self.delta[index]).max(0.0));
+                if take > 0.0 {
+                    self.delta[index] += take;
+                    self.packing[index] = self
+                        .packing[index]
+                        .max((0.25 + 0.45 * wetness).clamp(0.0, 1.0));
+                    placed += f64::from(take) * area;
+                    cells += 1;
+                    peak = peak.max(take);
+                }
+            }
+        }
+        if placed <= 0.0 {
+            return self.reject_budget_tool(SandToolKind::Wall, budget_m3);
+        }
+        self.packing_max = self.packing.iter().copied().fold(0.0_f32, f32::max);
+        let returned = (budget_m3 - placed).max(0.0);
+        self.ledger.tool_place_m3 += placed;
+        self.ledger.tool_source_spent_m3 += placed;
+        self.finish_tool(SandToolKind::Wall, placed, budget_m3, returned, cells, peak)
+    }
+
+    /// Brush-cut a narrow rill groove along a short segment. With
+    /// `direction = None` the groove runs downhill from the full-surface
+    /// gradient at `start`; otherwise the caller's direction is used. The cut
+    /// volume is ledgered exactly like flow erosion (`tool_rill_m3`).
+    pub(super) fn rill(
+        &mut self,
+        start: Vec2,
+        direction: Option<Vec2>,
+        length_m: f32,
+        width_m: f32,
+        depth_m: f32,
+    ) -> SandToolReceipt {
+        let shape_ok = self.center_in_bounds(start)
+            && length_m.is_finite()
+            && (0.10..=2.0).contains(&length_m)
+            && width_m.is_finite()
+            && (0.04..=0.60).contains(&width_m)
+            && depth_m.is_finite()
+            && depth_m > 0.0
+            && depth_m <= 0.05;
+        if !shape_ok {
+            return self.reject_tool(SandToolKind::Rill);
+        }
+        let dir = match direction {
+            Some(d) => {
+                if !d.is_finite() || d.length() <= 1e-6 {
+                    return self.reject_tool(SandToolKind::Rill);
+                }
+                d / d.length()
+            }
+            None => {
+                let (gx, gz) = self.surface_gradient(start.x, start.y);
+                let magnitude = (gx * gx + gz * gz).sqrt();
+                if magnitude.is_finite() && magnitude > 1e-6 {
+                    Vec2::new(-gx / magnitude, -gz / magnitude)
+                } else {
+                    Vec2::new(0.0, 1.0)
+                }
+            }
+        };
+        let end = start + dir * length_m;
+        if !self.center_in_bounds(end) {
+            return self.reject_tool(SandToolKind::Rill);
+        }
+        let half_w = width_m * 0.5;
+        let area = self.area_m2();
+        let center = start.lerp(end, 0.5);
+        let (x0, x1, z0, z1) = self.brush_span(center, length_m * 0.5 + half_w);
+        let mut removed = 0.0_f64;
+        let mut cells = 0_u32;
+        let mut peak = 0.0_f32;
+        for row in z0..=z1 {
+            let wz = self.cell_center_z(row);
+            for column in x0..=x1 {
+                let wx = self.cell_center_x(column);
+                let rx = wx - start.x;
+                let rz = wz - start.y;
+                let along = rx * dir.x + rz * dir.y;
+                if along < 0.0 || along > length_m {
+                    continue;
+                }
+                let across = rx * dir.y - rz * dir.x;
+                let v = across / half_w;
+                if v.abs() >= 1.0 {
+                    continue;
+                }
+                let index = self.index(column, row);
+                if self.solid[index] {
+                    continue;
+                }
+                let u = along / length_m;
+                let ends = smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.88, 1.0, u));
+                let core = (1.0 - v * v).powi(2);
+                let cut = depth_m * core * ends;
+                let take = cut.min(self.delta[index] + MAX_CUT_M);
+                if take > 0.0 {
+                    self.delta[index] -= take;
+                    removed += f64::from(take) * area;
+                    cells += 1;
+                    peak = peak.max(take);
+                }
+            }
+        }
+        if removed <= 0.0 {
+            return self.reject_tool(SandToolKind::Rill);
+        }
+        self.ledger.tool_rill_m3 += removed;
+        self.finish_tool(SandToolKind::Rill, removed, 0.0, 0.0, cells, peak)
     }
 
     /// Advance water-driven erosion/deposition, the angle-of-repose sweep and
@@ -1639,5 +2221,195 @@ mod tests {
                 < 1e-6
         );
         assert!(expected < 0.0, "grid bed should see the cut");
+    }
+
+    #[test]
+    fn dig_cuts_a_bounded_bowl_and_ledger_closes() {
+        let mut bed = bed();
+        let center = Vec2::new(-2.0, 2.0);
+        let before = bed.integrated_volume_m3();
+        let r = bed.dig(center, 0.35, 0.03);
+        assert!(r.applied);
+        assert_eq!(r.kind, Some(SandToolKind::Dig));
+        assert!(r.volume_m3 > 0.0);
+        assert!(r.peak_change_m <= 0.03 + 1e-6);
+        assert!(r.peak_change_m >= 0.02);
+        assert!(bed.sample_delta(center.x, center.y) < -0.02);
+        assert!(bed.integrated_volume_m3() < before);
+        assert!((before - bed.integrated_volume_m3() - r.volume_m3).abs() < 1e-8);
+        let ledger = bed.ledger();
+        assert!((ledger.tool_dig_m3 - r.volume_m3).abs() < 1e-9);
+        assert_eq!(ledger.tool_operations, 1);
+        assert!(bed.closure_error_m3().abs() < 1e-7);
+        assert!(bed.validate().is_ok());
+
+        // Repeated digging can never cross the bed floor.
+        for _ in 0..20 {
+            let _ = bed.dig(center, 0.35, 0.03);
+        }
+        let (lo, _) = bed.delta_min_max();
+        assert!(lo >= -MAX_CUT_M - 1e-5);
+        assert!(bed.validate().is_ok());
+        assert!(bed.closure_error_m3().abs() < 1e-6);
+    }
+
+    #[test]
+    fn pour_heap_never_exceeds_its_counted_source_budget() {
+        let mut bed = bed();
+        let center = Vec2::new(-2.0, 2.0);
+        let budget = 0.0008_f64;
+        let r = bed.pour_heap(center, 0.40, 0.05, budget);
+        assert!(r.applied);
+        assert_eq!(r.kind, Some(SandToolKind::Pour));
+        assert!(r.volume_m3 > 0.0 && r.volume_m3 <= budget + 1e-12);
+        assert!((r.source_budget_m3 - budget).abs() < 1e-12);
+        assert!((r.returned_m3 - (budget - r.volume_m3)).abs() < 1e-12);
+        assert!((r.source_budget_m3 - r.volume_m3 - r.returned_m3).abs() < 1e-12);
+        assert!(bed.sample_delta(center.x, center.y) > 0.0);
+        assert!(bed.closure_error_m3().abs() < 1e-7);
+        let l = bed.ledger();
+        assert!((l.tool_place_m3 - r.volume_m3).abs() < 1e-9);
+        assert!((l.tool_source_spent_m3 - r.volume_m3).abs() < 1e-9);
+        assert!(bed.validate().is_ok());
+
+        // A budget smaller than the nominal mound still bounds the deposit.
+        let mut bed2 = ShoreBed::new_for_shore(super::super::rocky_shore_sim::bed_height)
+            .expect("second pour fixture");
+        let r2 = bed2.pour_heap(center, 0.40, 0.05, 0.0002);
+        assert!(r2.applied && r2.volume_m3 <= 0.0002 + 1e-12);
+        assert!(r2.returned_m3 >= 0.0);
+        assert!(bed2.validate().is_ok());
+    }
+
+    #[test]
+    fn smooth_conserves_volume_and_reduces_the_peak() {
+        let mut bed = bed();
+        let center = Vec2::new(-2.0, 2.0);
+        let _ = bed.pour_heap(center, 0.35, 0.05, 0.0012);
+        let before = bed.integrated_volume_m3();
+        let (_, peak_before) = bed.delta_min_max();
+        let r = bed.smooth(center, 0.35, 0.8);
+        assert!(r.applied);
+        assert_eq!(r.kind, Some(SandToolKind::Flatten));
+        assert!(r.volume_m3 > 0.0);
+        let after = bed.integrated_volume_m3();
+        assert!((after - before).abs() < 1e-8, "smooth net {after} vs {before}");
+        let (_, peak_after) = bed.delta_min_max();
+        assert!(peak_after < peak_before);
+        assert!(bed.ledger().tool_smooth_moved_m3 > 0.0);
+        assert!(bed.closure_error_m3().abs() < 1e-7);
+        assert!(bed.validate().is_ok());
+    }
+
+    #[test]
+    fn wall_line_is_bounded_and_closed_against_its_source_budget() {
+        let mut bed = bed();
+        let budget = 0.0012_f64;
+        let from = Vec2::new(-2.4, 2.0);
+        let to = Vec2::new(-1.2, 2.2);
+        let r = bed.wall_line(from, to, 0.16, 0.05, 0.8, budget);
+        assert!(r.applied);
+        assert_eq!(r.kind, Some(SandToolKind::Wall));
+        assert!(r.volume_m3 > 0.0 && r.volume_m3 <= budget + 1e-12);
+        assert!((r.source_budget_m3 - r.volume_m3 - r.returned_m3).abs() < 1e-12);
+        assert!(r.peak_change_m <= 0.05 + 1e-5);
+        let (_, hi) = bed.delta_min_max();
+        assert!(hi <= MAX_FILL_M + 1e-6 && hi > 0.01);
+        assert!(bed.closure_error_m3().abs() < 1e-7);
+        assert!(bed.validate().is_ok());
+        assert!(bed.packing_max() > 0.0);
+
+        let snap = bed.snapshot();
+        let bad = bed.wall_line(from, to, 0.0, 0.05, 0.8, budget);
+        assert!(!bad.applied);
+        assert_eq!(bed.snapshot(), snap);
+    }
+
+    #[test]
+    fn rill_runs_downhill_and_ledgers_its_cut_volume() {
+        let mut bed = bed();
+        let start = Vec2::new(0.5, 2.6);
+        let (gx, gz) = bed.surface_gradient(start.x, start.y);
+        let gradient = (gx * gx + gz * gz).sqrt();
+        assert!(gradient > 1e-4);
+        let downhill = Vec2::new(-gx / gradient, -gz / gradient);
+        assert!(downhill.y < -0.5, "expected a seaward downhill: {downhill:?}");
+        let before = bed.integrated_volume_m3();
+        let r = bed.rill(start, None, 0.6, 0.14, 0.02);
+        assert!(r.applied);
+        assert_eq!(r.kind, Some(SandToolKind::Rill));
+        assert!(r.volume_m3 > 0.0);
+        assert!((bed.integrated_volume_m3() - before + r.volume_m3).abs() < 1e-8);
+        assert!((bed.ledger().tool_rill_m3 - r.volume_m3).abs() < 1e-9);
+        assert!(bed.closure_error_m3().abs() < 1e-7);
+        let probe = start + downhill * 0.30;
+        assert!(bed.sample_delta(probe.x, probe.y) < -0.001);
+        let uphill = start - downhill * 0.30;
+        assert!(bed.sample_delta(uphill.x, uphill.y) > -0.001);
+        bed.validate().expect("rill bed is valid");
+
+        // An explicit direction is honoured.
+        let mut bed2 = ShoreBed::new_for_shore(super::super::rocky_shore_sim::bed_height)
+            .expect("second rill fixture");
+        let r2 = bed2.rill(Vec2::new(-2.0, 2.0), Some(Vec2::new(1.0, 0.0)), 0.5, 0.12, 0.015);
+        assert!(r2.applied);
+        assert!(bed2.sample_delta(-1.7, 2.0) < -0.001);
+    }
+
+    #[test]
+    fn invalid_tool_arguments_are_rejected_without_mutation() {
+        let mut bed = bed();
+        let snap = bed.snapshot();
+        let cases = [
+            bed.dig(Vec2::new(f32::NAN, 0.0), 0.3, 0.02),
+            bed.dig(Vec2::new(99.0, 0.0), 0.3, 0.02),
+            bed.dig(Vec2::new(0.0, 0.0), -1.0, 0.02),
+            bed.dig(Vec2::new(0.0, 0.0), 0.3, f32::NAN),
+            bed.pour_heap(Vec2::new(0.0, 0.0), 0.3, 0.02, f64::NAN),
+            bed.pour_heap(Vec2::new(0.0, 0.0), 0.3, 0.02, -1.0),
+            bed.wall_line(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0, 0.03, 0.5, 0.001),
+            bed.rill(Vec2::new(0.0, 0.0), Some(Vec2::ZERO), 0.5, 0.1, 0.02),
+            bed.rill(Vec2::new(0.0, 0.0), None, 100.0, 0.1, 0.02),
+        ];
+        for r in cases {
+            assert!(!r.applied);
+        }
+        assert_eq!(bed.snapshot(), snap);
+        assert_eq!(bed.ledger().tool_operations, 0);
+        assert_eq!(bed.last_tool(), SandToolReceipt::default());
+    }
+
+    #[test]
+    fn sand_tools_are_deterministic_and_snapshot_round_trips() {
+        fn run() -> ShoreBed {
+            let mut b = bed();
+            let c = Vec2::new(-2.0, 2.0);
+            let dig = b.dig(c, 0.3, 0.02);
+            let _ = b.pour_heap(c, 0.3, 0.04, dig.volume_m3);
+            let _ = b.smooth(c, 0.35, 0.5);
+            let _ = b.wall_line(
+                Vec2::new(-2.4, 2.0),
+                Vec2::new(-1.2, 2.2),
+                0.14,
+                0.04,
+                0.6,
+                0.001,
+            );
+            let _ = b.rill(Vec2::new(0.4, 2.2), None, 0.5, 0.12, 0.02);
+            b
+        }
+        let a = run();
+        let b = run();
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.snapshot(), b.snapshot());
+        assert_eq!(a.ledger().tool_operations, 5);
+        assert!(a.closure_error_m3().abs() < 1e-6);
+        assert!(a.validate().is_ok());
+
+        let snapshot = a.snapshot();
+        let mut restored = ShoreBed::new_for_shore(super::super::rocky_shore_sim::bed_height)
+            .expect("restore fixture");
+        restored.restore(snapshot).expect("tool snapshot restores");
+        assert_eq!(restored.state_hash(), a.state_hash());
     }
 }

@@ -932,6 +932,15 @@ or character_document is already embedded in the project.
   separately (UDP 17470 with target/revision-token commands); this harness
   `super_persona_*` surface does not implement a new OSC endpoint and does
   not share its selected-person token state with the selection tools above.
+
+- Round 53 Studio-visible undo proof: an MCP edit made on the persisted
+  selection (path omitted) is observed by an already-open Studio session as a
+  stale revision; `PersonaStudioPanel::reload_super_persona_project()` (the
+  **Reload from disk** button) reopens the file and rebuilds the undo stack
+  from the ledger, and `undo_super_persona()` commits the revert as a new
+  revision and auto-saves. See
+  [g7-3-studio-undo-round53.md](g7-3-studio-undo-round53.md). This does not add
+  the SuperPersona OSC bridge.
 - The legacy `persona_inspect` / `persona_command` semantics and session state
   are intentionally unchanged; they do not observe or mutate
   `SuperPersonaProgram` projects.
@@ -997,6 +1006,13 @@ or character_document is already embedded in the project.
   command tools, sets/validates/clears an animation clip, rejects invalid
   topology, sets an identity sculpt, submits a provider job via MCP
   `tools/call`, and verifies saved/undo state at revisions 5 and 6.
+- `crates/foreplay-editor/tests/g2_cross_surface_probe.rs`
+  `mcp_selected_default_edit_is_visible_and_undoable_in_studio_session`:
+  applies an MCP title edit through the selected default target (rev2), opens
+  a fresh `SuperPersonaSession` on the same saved project, proves Studio undo
+  rev3 restores the pre-edit title, redo rev4 restores the MCP edit, and MCP
+  `show` sees rev4 while stale expected_revision 1 is rejected. Test run:
+  **2 passed**.
 - `crates/foreplay-harness/src/super_persona_mcp.rs`
   `selection_default_target_and_export_revision_package_roundtrip`: selects a
   character, then exercises show/title/rights/status calls with omitted `path`;

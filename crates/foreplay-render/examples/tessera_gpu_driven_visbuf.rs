@@ -45,8 +45,8 @@ use foreplay_render::nanite_cluster_codec::{
 };
 use foreplay_render::nanite_cluster_gpu::{
     ClusterBuildConfig, ClusterDagBuildDiagnostics, ClusterDagBuilder, ClusteredMesh,
-    GpuClusterInstance, GpuHierarchyCullReadback, NaniteClusterHierarchyCullerGpu, NaniteCullParams,
-    hierarchical_cull_clusters_top_down,
+    GpuClusterInstance, GpuHierarchyCullReadback, NaniteClusterHierarchyCullerGpu,
+    NaniteCullParams, hierarchical_cull_clusters_top_down,
 };
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCityLight,
@@ -107,8 +107,7 @@ impl Args {
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut next = || -> Result<String, String> {
-                args.next()
-                    .ok_or_else(|| format!("{arg} needs a value"))
+                args.next().ok_or_else(|| format!("{arg} needs a value"))
             };
             match arg.as_str() {
                 "--help" | "-h" => {
@@ -116,18 +115,32 @@ impl Args {
                     std::process::exit(0);
                 }
                 "--out" => out = Some(PathBuf::from(next()?)),
-                "--stacks" => stacks = next()?.parse().map_err(|_| "--stacks must be an integer")?,
-                "--slices" => slices = next()?.parse().map_err(|_| "--slices must be an integer")?,
+                "--stacks" => {
+                    stacks = next()?.parse().map_err(|_| "--stacks must be an integer")?
+                }
+                "--slices" => {
+                    slices = next()?.parse().map_err(|_| "--slices must be an integer")?
+                }
                 "--width" => width = next()?.parse().map_err(|_| "--width must be an integer")?,
-                "--height" => height = next()?.parse().map_err(|_| "--height must be an integer")?,
+                "--height" => {
+                    height = next()?.parse().map_err(|_| "--height must be an integer")?
+                }
                 "--sweep-width" => {
-                    sweep_width = next()?.parse().map_err(|_| "--sweep-width must be an integer")?
+                    sweep_width = next()?
+                        .parse()
+                        .map_err(|_| "--sweep-width must be an integer")?
                 }
                 "--sweep-height" => {
-                    sweep_height = next()?.parse().map_err(|_| "--sweep-height must be an integer")?
+                    sweep_height = next()?
+                        .parse()
+                        .map_err(|_| "--sweep-height must be an integer")?
                 }
-                "--warmup" => warmup = next()?.parse().map_err(|_| "--warmup must be an integer")?,
-                "--steady" => steady = next()?.parse().map_err(|_| "--steady must be an integer")?,
+                "--warmup" => {
+                    warmup = next()?.parse().map_err(|_| "--warmup must be an integer")?
+                }
+                "--steady" => {
+                    steady = next()?.parse().map_err(|_| "--steady must be an integer")?
+                }
                 other => return Err(format!("unknown argument: {other}\n{USAGE}")),
             }
         }
@@ -552,7 +565,10 @@ fn resolve_identities(
         })?;
         let cluster = match source_cluster_of_pool {
             Some(map) => *map.get(item.cluster_id as usize).ok_or_else(|| {
-                format!("pixel {px}: cluster_id {} outside oracle map", item.cluster_id)
+                format!(
+                    "pixel {px}: cluster_id {} outside oracle map",
+                    item.cluster_id
+                )
             })?,
             None => item.cluster_id,
         };
@@ -969,7 +985,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             .iter()
             .all(|w| *w == GpuCompressedClusterWorkItem::default());
     if !initial_work_items_zero {
-        return Err("GPU-driven work-item buffer was not zero at construction (CPU selection upload?)".into());
+        return Err(
+            "GPU-driven work-item buffer was not zero at construction (CPU selection upload?)"
+                .into(),
+        );
     }
 
     // ---- 4. Primary view (G3l view 18): GPU-driven frame + CPU-bridge oracle. ----
@@ -1011,7 +1030,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     validate_production(&primary_cull, &primary_produced, &header_triangles)
         .map_err(|e| format!("primary view: {e}"))?;
 
-    let cpu_cut = hierarchical_cull_clusters_top_down(&mesh, &culler_instances, &primary_view.params)?;
+    let cpu_cut =
+        hierarchical_cull_clusters_top_down(&mesh, &culler_instances, &primary_view.params)?;
     let mut cpu_selection_keys: Vec<(u32, u32)> = cpu_cut
         .selected
         .iter()
@@ -1023,7 +1043,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         && cpu_cut.selected_triangles == primary_cull.selected_triangles()
         && cpu_cut.nodes_visited == primary_cull.nodes_visited();
     if !selection_matches_cpu_oracle {
-        return Err("GPU hierarchy selection differs from the CPU hierarchy oracle on the primary view".into());
+        return Err(
+            "GPU hierarchy selection differs from the CPU hierarchy oracle on the primary view"
+                .into(),
+        );
     }
 
     let oracle_pipeline = HardwareCompressedVisBufPipeline::new(device);
@@ -1078,10 +1101,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let t_sweep = Instant::now();
     let sweep_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut sweep_rows: Vec<SweepRow> = Vec::with_capacity(specs.len());
-    let mut sweep_words: Vec<u32> = Vec::new();
     let mut sweep_ok_views = 0usize;
     for (si, &spec) in specs.iter().enumerate() {
-        let view = make_view(spec, radius, sweep_aspect, args.sweep_width, args.sweep_height);
+        // Cull at the G3l viewport (1024x576 projection scale) so the selection is the same
+        // canonical 50-view cut; rasterize at the smaller sweep viewport for speed.
+        let view = make_view(spec, radius, sweep_aspect, args.width, args.height);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("tessera_g3n_sweep_encoder"),
         });
@@ -1104,7 +1128,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             .map(|w| (w.instance_id, w.cluster_id))
             .collect();
         keys.sort_unstable();
-        sweep_words.extend(keys.iter().flat_map(|&(instance, cluster)| [instance, cluster]));
         sweep_rows.push(SweepRow {
             index: si,
             dist: view.dist,
@@ -1124,19 +1147,33 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err(format!("wgpu validation error during 50-view sweep: {err}").into());
     }
     let sweep_wall_ms = t_sweep.elapsed().as_secs_f64() * 1000.0;
-    let sweep_hash = fnv1a64_words(&sweep_words);
+    let mut sweep_hash_words: Vec<u32> = Vec::with_capacity(sweep_rows.len() * 2);
+    for row in &sweep_rows {
+        sweep_hash_words.push(row.work_item_hash as u32);
+        sweep_hash_words.push((row.work_item_hash >> 32) as u32);
+    }
+    let sweep_hash = fnv1a64_words(&sweep_hash_words);
+    let sweep_hash_matches_g3l = sweep_hash == 0x0d3d_3ad6_61c1_ec44;
     let sweep_selected_total: u64 = sweep_rows.iter().map(|r| r.selected_count as u64).sum();
     let sweep_triangles_total: u64 = sweep_rows.iter().map(|r| r.selected_triangles).sum();
-    let sweep_min_selected = sweep_rows.iter().map(|r| r.selected_count).min().unwrap_or(0);
-    let sweep_max_selected = sweep_rows.iter().map(|r| r.selected_count).max().unwrap_or(0);
+    let sweep_min_selected = sweep_rows
+        .iter()
+        .map(|r| r.selected_count)
+        .min()
+        .unwrap_or(0);
+    let sweep_max_selected = sweep_rows
+        .iter()
+        .map(|r| r.selected_count)
+        .max()
+        .unwrap_or(0);
     println!(
-        "50-view sweep: {sweep_ok_views}/50 produced work items == visible records, total {sweep_selected_total} clusters / {sweep_triangles_total} tris, min {sweep_min_selected}, max {sweep_max_selected}, sweep hash 0x{sweep_hash:016x}, wall {sweep_wall_ms:.1} ms (includes verification readbacks)"
+        "50-view sweep: {sweep_ok_views}/50 produced work items == visible records, total {sweep_selected_total} clusters / {sweep_triangles_total} tris, min {sweep_min_selected}, max {sweep_max_selected}, sweep hash 0x{sweep_hash:016x} (G3l match {sweep_hash_matches_g3l}), wall {sweep_wall_ms:.1} ms (includes verification readbacks)"
     );
 
     // ---- 6. Extra small-view CPU-bridge oracle comparisons at sweep resolution. ----
     let mut oracle_rows: Vec<(usize, FrameCompare)> = Vec::new();
     for &vi in &ORACLE_SWEEP_VIEWS {
-        let view = make_view(specs[vi], radius, sweep_aspect, args.sweep_width, args.sweep_height);
+        let view = make_view(specs[vi], radius, sweep_aspect, args.width, args.height);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("tessera_g3n_oracle_view_encoder"),
         });
@@ -1238,7 +1275,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let hal_after = snapshot_hal(device);
     let hal_delta = hal_after.delta(hal_before);
     if hal_delta.resource_delta_sum() != 0 {
-        return Err(format!("steady-state GPU-driven frames allocated GPU resources: {hal_delta:?}").into());
+        return Err(format!(
+            "steady-state GPU-driven frames allocated GPU resources: {hal_delta:?}"
+        )
+        .into());
     }
     let mut cpu_sorted = cpu_submit_ms.clone();
     cpu_sorted.sort_by(|a, b| a.total_cmp(b));
@@ -1260,8 +1300,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     // Post-steady verification readback: exactly the same frame as the oracle.
     let steady_produced = primary_renderer.read_back_gpu_driven_work_items(device, queue)?;
     let steady_frame = primary_renderer.read_back_frame(device, queue)?;
-    validate_production(&primary_cull, &steady_produced, &header_triangles)
+    let steady_cull = culler.readback(device, queue)?;
+    validate_production(&steady_cull, &steady_produced, &header_triangles)
         .map_err(|e| format!("post-steady readback: {e}"))?;
+    if steady_cull.sorted_selection_keys() != primary_gpu_keys {
+        return Err(
+            "post-steady GPU selection set differs from the primary view selection set".into(),
+        );
+    }
     let steady_compare = compare_frames(
         &steady_frame,
         &steady_produced.work_items,
@@ -1271,7 +1317,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     )
     .map_err(std::io::Error::other)?;
     if !steady_compare.all_equal() {
-        return Err("post-steady GPU-driven frame differs from the primary CPU-bridge oracle".into());
+        return Err(
+            "post-steady GPU-driven frame differs from the primary CPU-bridge oracle".into(),
+        );
     }
 
     // ---- 8. Receipt. ----
@@ -1279,13 +1327,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let capacity_u64 = capacity as u64;
     let work_item_bytes = capacity_u64 * std::mem::size_of::<GpuCompressedClusterWorkItem>() as u64;
     let routing_bytes = 48 + capacity_u64 * 4;
-    let host_write_bytes_per_frame = 112u64
-        + (2 + culler.lod_count() * 9) as u64 * 4
-        + 48
-        + 32
-        + 128
-        + 224
-        + 2048;
+    let host_write_bytes_per_frame =
+        112u64 + (2 + culler.lod_count() * 9) as u64 * 4 + 48 + 32 + 128 + 224 + 2048;
     let primary_renderer_bytes = primary_renderer.vram_stats().compressed_geometry_bytes as u64
         + (visbuf_instances.len() * std::mem::size_of::<GpuVisBufInstance>()) as u64
         + pixel_bytes * 4
@@ -1313,7 +1356,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(
         r,
         "  \"command\": \"CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpudriven-target cargo run --release -p foreplay-render --example tessera_gpu_driven_visbuf -- --out <dir> --stacks {} --slices {} --width {} --height {} --sweep-width {} --sweep-height {} --warmup {} --steady {}\",",
-        args.stacks, args.slices, args.width, args.height, args.sweep_width, args.sweep_height, args.warmup, args.steady
+        args.stacks,
+        args.slices,
+        args.width,
+        args.height,
+        args.sweep_width,
+        args.sweep_height,
+        args.warmup,
+        args.steady
     );
     let _ = writeln!(r, "  \"adapter\": {{");
     let _ = writeln!(r, "    \"name\": \"{}\",", json_escape(&adapter_name));
@@ -1328,75 +1378,203 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"mesh\": {{");
-    let _ = writeln!(r, "    \"stacks\": {}, \"slices\": {},", args.stacks, args.slices);
-    let _ = writeln!(r, "    \"triangles\": {triangle_count}, \"vertices\": {vertex_count},");
+    let _ = writeln!(
+        r,
+        "    \"stacks\": {}, \"slices\": {},",
+        args.stacks, args.slices
+    );
+    let _ = writeln!(
+        r,
+        "    \"triangles\": {triangle_count}, \"vertices\": {vertex_count},"
+    );
     let _ = writeln!(r, "    \"builder_ms\": {builder_ms:.3},");
     let _ = writeln!(r, "    \"lod_count\": {},", mesh.lod_count);
-    let _ = writeln!(r, "    \"lod_cluster_counts\": {},", u32_array(&mesh.lod_cluster_counts));
-    let _ = writeln!(r, "    \"lod_triangle_counts\": {},", u32_array(&mesh.lod_triangle_counts));
+    let _ = writeln!(
+        r,
+        "    \"lod_cluster_counts\": {},",
+        u32_array(&mesh.lod_cluster_counts)
+    );
+    let _ = writeln!(
+        r,
+        "    \"lod_triangle_counts\": {},",
+        u32_array(&mesh.lod_triangle_counts)
+    );
     let _ = writeln!(r, "    \"total_clusters\": {},", mesh.total_clusters());
     let _ = writeln!(
         r,
         "    \"build_diagnostics\": {{\"groups_attempted\": {}, \"groups_simplified\": {}, \"pass_through_parents\": {}, \"parent_links\": {}}},",
-        dag_diag.groups_attempted, dag_diag.groups_simplified, dag_diag.pass_through_parents, dag_diag.parent_links
+        dag_diag.groups_attempted,
+        dag_diag.groups_simplified,
+        dag_diag.pass_through_parents,
+        dag_diag.parent_links
     );
     let _ = writeln!(r, "    \"dag_valid\": true,");
-    let _ = writeln!(r, "    \"cluster_count\": {}, \"edge_count\": {}, \"root_count\": {}, \"leaf_count\": {},",
-        dag_stats.cluster_count, dag_stats.edge_count, dag_stats.root_count, dag_stats.leaf_count);
-    let _ = writeln!(r, "    \"nodes_by_lod\": {}", u32_array(&dag_stats.nodes_by_lod));
+    let _ = writeln!(
+        r,
+        "    \"cluster_count\": {}, \"edge_count\": {}, \"root_count\": {}, \"leaf_count\": {},",
+        dag_stats.cluster_count, dag_stats.edge_count, dag_stats.root_count, dag_stats.leaf_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"nodes_by_lod\": {}",
+        u32_array(&dag_stats.nodes_by_lod)
+    );
     let _ = writeln!(r, "  }},");
 
     let _ = writeln!(r, "  \"identity_pool\": {{");
-    let _ = writeln!(r, "    \"purpose\": \"static geometry asset indexed by DAG cluster id; NOT a view selection\",");
-    let _ = writeln!(r, "    \"encode_profile\": \"HighPrecision16B + GlobalGridSnap 2^{} m\",", grid_snap_exponent);
+    let _ = writeln!(
+        r,
+        "    \"purpose\": \"static geometry asset indexed by DAG cluster id; NOT a view selection\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"encode_profile\": \"HighPrecision16B + GlobalGridSnap 2^{} m\",",
+        grid_snap_exponent
+    );
     let _ = writeln!(r, "    \"grid_step_m\": {grid_step_m:.9},");
     let _ = writeln!(r, "    \"max_axis_span_m\": {max_axis_span_m:.4},");
     let _ = writeln!(r, "    \"headers\": {identity_headers},");
     let _ = writeln!(r, "    \"vertex_words\": {identity_vertex_words},");
     let _ = writeln!(r, "    \"index_words\": {identity_index_words},");
     let _ = writeln!(r, "    \"index_count\": {identity_index_count},");
-    let _ = writeln!(r, "    \"bridge_work_items_ignored\": {identity_work_items},");
+    let _ = writeln!(
+        r,
+        "    \"bridge_work_items_ignored\": {identity_work_items},"
+    );
     let _ = writeln!(r, "    \"build_ms\": {identity_pool_ms:.3},");
-    let _ = writeln!(r, "    \"compressed_geometry_bytes\": {},", primary_renderer.vram_stats().compressed_geometry_bytes);
-    let _ = writeln!(r, "    \"equivalent_uncompressed_bytes\": {},", primary_renderer.vram_stats().equivalent_uncompressed_bytes);
-    let _ = writeln!(r, "    \"compression_ratio\": {:.4}", primary_renderer.vram_stats().compression_ratio);
+    let _ = writeln!(
+        r,
+        "    \"compressed_geometry_bytes\": {},",
+        primary_renderer.vram_stats().compressed_geometry_bytes
+    );
+    let _ = writeln!(
+        r,
+        "    \"equivalent_uncompressed_bytes\": {},",
+        primary_renderer.vram_stats().equivalent_uncompressed_bytes
+    );
+    let _ = writeln!(
+        r,
+        "    \"compression_ratio\": {:.4}",
+        primary_renderer.vram_stats().compression_ratio
+    );
     let _ = writeln!(r, "  }},");
 
     let _ = writeln!(r, "  \"gpu_hierarchy\": {{");
     let _ = writeln!(r, "    \"culler\": \"NaniteClusterHierarchyCullerGpu\",");
-    let _ = writeln!(r, "    \"dispatches_per_cull\": {},", culler.dispatch_count());
-    let _ = writeln!(r, "    \"workgroups_per_cull\": {},", culler.total_workgroups_per_cull());
+    let _ = writeln!(
+        r,
+        "    \"dispatches_per_cull\": {},",
+        culler.dispatch_count()
+    );
+    let _ = writeln!(
+        r,
+        "    \"workgroups_per_cull\": {},",
+        culler.total_workgroups_per_cull()
+    );
     let _ = writeln!(r, "    \"buffer_count\": {},", culler.buffer_count());
-    let _ = writeln!(r, "    \"buffer_bytes\": {},", culler.buffer_usage().total_bytes());
-    let _ = writeln!(r, "    \"visible_draws_bytes\": {},", culler.buffer_usage().visible_draws_bytes);
-    let _ = writeln!(r, "    \"state_bytes\": {},", culler.buffer_usage().state_bytes);
+    let _ = writeln!(
+        r,
+        "    \"buffer_bytes\": {},",
+        culler.buffer_usage().total_bytes()
+    );
+    let _ = writeln!(
+        r,
+        "    \"visible_draws_bytes\": {},",
+        culler.buffer_usage().visible_draws_bytes
+    );
+    let _ = writeln!(
+        r,
+        "    \"state_bytes\": {},",
+        culler.buffer_usage().state_bytes
+    );
     let _ = writeln!(r, "    \"max_selected_draws\": {capacity},");
     let _ = writeln!(r, "    \"lod_count\": {}", culler.lod_count());
     let _ = writeln!(r, "  }},");
 
     let _ = writeln!(r, "  \"gpu_driven_visbuf\": {{");
-    let _ = writeln!(r, "    \"constructor\": \"HardwareCompressedVisBufRenderer::new_gpu_driven\",");
-    let _ = writeln!(r, "    \"produce_kernel\": \"cs_hierarchy_selection_to_visbuf_work_items\",");
+    let _ = writeln!(
+        r,
+        "    \"constructor\": \"HardwareCompressedVisBufRenderer::new_gpu_driven\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"produce_kernel\": \"cs_hierarchy_selection_to_visbuf_work_items\","
+    );
     let _ = writeln!(r, "    \"produce_workgroup_size\": 64,");
-    let _ = writeln!(r, "    \"produce_workgroups_per_frame\": {},", capacity.div_ceil(64));
-    let _ = writeln!(r, "    \"work_item_capacity\": {},", primary_renderer.work_item_count());
+    let _ = writeln!(
+        r,
+        "    \"produce_workgroups_per_frame\": {},",
+        capacity.div_ceil(64)
+    );
+    let _ = writeln!(
+        r,
+        "    \"work_item_capacity\": {},",
+        primary_renderer.work_item_count()
+    );
     let _ = writeln!(r, "    \"work_item_bytes\": {work_item_bytes},");
     let _ = writeln!(r, "    \"produce_dispatch_bytes\": 24,");
     let _ = writeln!(r, "    \"produce_uniform_bytes\": 16,");
-    let _ = writeln!(r, "    \"initial_work_item_buffer_zero\": {initial_work_items_zero},");
+    let _ = writeln!(
+        r,
+        "    \"initial_work_item_buffer_zero\": {initial_work_items_zero},"
+    );
     let _ = writeln!(r, "    \"initial_work_item_slots_all_zero\": true,");
     let _ = writeln!(r, "    \"uploaded_cpu_selection_work_items\": 0,");
-    let _ = writeln!(r, "    \"raster_dispatch\": \"dispatch_workgroups_indirect from produce_dispatch_buffer[0..3] (GPU-selected count)\",");
-    let _ = writeln!(r, "    \"raster_indirect\": {},", dispatch_counts.raster_indirect);
-    let _ = writeln!(r, "    \"raster_capacity_grid\": [{}, {}, {}],", dispatch_counts.raster_workgroups[0], dispatch_counts.raster_workgroups[1], dispatch_counts.raster_workgroups[2]);
-    let _ = writeln!(r, "    \"clear_workgroups\": [{}, {}, {}],", dispatch_counts.clear_workgroups[0], dispatch_counts.clear_workgroups[1], dispatch_counts.clear_workgroups[2]);
-    let _ = writeln!(r, "    \"finalize_workgroups\": [{}, {}, {}],", dispatch_counts.finalize_workgroups[0], dispatch_counts.finalize_workgroups[1], dispatch_counts.finalize_workgroups[2]);
-    let _ = writeln!(r, "    \"shade_workgroups\": [{}, {}, {}],", dispatch_counts.shade_workgroups[0], dispatch_counts.shade_workgroups[1], dispatch_counts.shade_workgroups[2]);
-    let _ = writeln!(r, "    \"hw_fallback_indirect\": {},", dispatch_counts.hw_fallback_indirect);
+    let _ = writeln!(
+        r,
+        "    \"raster_dispatch\": \"dispatch_workgroups_indirect from produce_dispatch_buffer[0..3] (GPU-selected count)\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"raster_indirect\": {},",
+        dispatch_counts.raster_indirect
+    );
+    let _ = writeln!(
+        r,
+        "    \"raster_capacity_grid\": [{}, {}, {}],",
+        dispatch_counts.raster_workgroups[0],
+        dispatch_counts.raster_workgroups[1],
+        dispatch_counts.raster_workgroups[2]
+    );
+    let _ = writeln!(
+        r,
+        "    \"clear_workgroups\": [{}, {}, {}],",
+        dispatch_counts.clear_workgroups[0],
+        dispatch_counts.clear_workgroups[1],
+        dispatch_counts.clear_workgroups[2]
+    );
+    let _ = writeln!(
+        r,
+        "    \"finalize_workgroups\": [{}, {}, {}],",
+        dispatch_counts.finalize_workgroups[0],
+        dispatch_counts.finalize_workgroups[1],
+        dispatch_counts.finalize_workgroups[2]
+    );
+    let _ = writeln!(
+        r,
+        "    \"shade_workgroups\": [{}, {}, {}],",
+        dispatch_counts.shade_workgroups[0],
+        dispatch_counts.shade_workgroups[1],
+        dispatch_counts.shade_workgroups[2]
+    );
+    let _ = writeln!(
+        r,
+        "    \"hw_fallback_indirect\": {},",
+        dispatch_counts.hw_fallback_indirect
+    );
     let _ = writeln!(r, "    \"compute_dispatches_per_gpu_driven_frame\": 10,");
-    let _ = writeln!(r, "    \"compute_dispatches_breakdown\": \"4 hierarchy cull (LOD3..0) + 1 produce + 1 clear + 1 indirect raster + 1 finalize + 1 indirect HW fallback + 1 shade\",");
-    let _ = writeln!(r, "    \"host_write_bytes_per_frame\": {host_write_bytes_per_frame},");
-    let _ = writeln!(r, "    \"primary_renderer_persistent_bytes_derived\": {primary_renderer_bytes}");
+    let _ = writeln!(
+        r,
+        "    \"compute_dispatches_breakdown\": \"4 hierarchy cull (LOD3..0) + 1 produce + 1 clear + 1 indirect raster + 1 finalize + 1 indirect HW fallback + 1 shade\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"host_write_bytes_per_frame\": {host_write_bytes_per_frame},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"primary_renderer_persistent_bytes_derived\": {primary_renderer_bytes}"
+    );
     let _ = writeln!(r, "  }},");
 
     let hal_cull = hal_after_cull.delta(hal_after_device);
@@ -1404,32 +1582,73 @@ fn run() -> Result<(), Box<dyn Error>> {
     let hal_sweep = hal_after_sweep.delta(hal_after_primary);
     let _ = writeln!(r, "  \"creation_hal_deltas\": {{");
     let _ = writeln!(r, "    \"after_culler\": {},", hal_cull.as_json("    "));
-    let _ = writeln!(r, "    \"primary_renderer\": {},", hal_primary.as_json("    "));
+    let _ = writeln!(
+        r,
+        "    \"primary_renderer\": {},",
+        hal_primary.as_json("    ")
+    );
     let _ = writeln!(r, "    \"sweep_renderer\": {},", hal_sweep.as_json("    "));
-    let _ = writeln!(r, "    \"total_buffers_after_all_creation\": {}", hal_after_sweep.buffers);
+    let _ = writeln!(
+        r,
+        "    \"total_buffers_after_all_creation\": {}",
+        hal_after_sweep.buffers
+    );
     let _ = writeln!(r, "  }},");
 
     let _ = writeln!(r, "  \"sweep\": {{");
-    let _ = writeln!(r, "    \"viewport\": [{}, {}],", args.sweep_width, args.sweep_height);
+    let _ = writeln!(
+        r,
+        "    \"raster_viewport\": [{}, {}],",
+        args.sweep_width, args.sweep_height
+    );
+    let _ = writeln!(
+        r,
+        "    \"cull_viewport\": [{}, {}],",
+        args.width, args.height
+    );
     let _ = writeln!(r, "    \"views\": {},", sweep_rows.len());
-    let _ = writeln!(r, "    \"views_produced_equal_selected_slot_for_slot\": {sweep_ok_views},");
+    let _ = writeln!(
+        r,
+        "    \"views_produced_equal_selected_slot_for_slot\": {sweep_ok_views},"
+    );
     let _ = writeln!(r, "    \"selection_mismatches_total\": 0,");
     let _ = writeln!(r, "    \"zero_overflow_views\": {sweep_ok_views},");
     let _ = writeln!(r, "    \"sweep_work_item_hash\": \"0x{sweep_hash:016x}\",");
+    let _ = writeln!(
+        r,
+        "    \"sweep_hash_definition\": \"FNV-1a-64 over the 50 per-view sorted selection hashes (same definition as G3l)\","
+    );
+    let _ = writeln!(r, "    \"g3l_sweep_hash_match\": {sweep_hash_matches_g3l},");
     let _ = writeln!(r, "    \"selected_total\": {sweep_selected_total},");
-    let _ = writeln!(r, "    \"selected_triangles_total\": {sweep_triangles_total},");
+    let _ = writeln!(
+        r,
+        "    \"selected_triangles_total\": {sweep_triangles_total},"
+    );
     let _ = writeln!(r, "    \"selected_count_min\": {sweep_min_selected},");
     let _ = writeln!(r, "    \"selected_count_max\": {sweep_max_selected},");
-    let _ = writeln!(r, "    \"wall_ms_includes_verification_readbacks\": {sweep_wall_ms:.3},");
+    let _ = writeln!(
+        r,
+        "    \"wall_ms_includes_verification_readbacks\": {sweep_wall_ms:.3},"
+    );
     let _ = writeln!(r, "    \"per_view\": [");
     for (i, row) in sweep_rows.iter().enumerate() {
         let comma = if i + 1 == sweep_rows.len() { "" } else { "," };
         let _ = writeln!(
             r,
             "      {{\"view\": {}, \"dist\": {:.3}, \"fov\": {:.2}, \"offset\": {:.2}, \"err_px\": {:.2}, \"selected\": {}, \"selected_triangles\": {}, \"visited\": {}, \"selected_by_lod\": {}, \"raster_dispatch\": [{}, {}, {}], \"work_item_hash\": \"0x{:016x}\"}}{comma}",
-            row.index, row.dist, row.fov, row.offset, row.err_px, row.selected_count,
-            row.selected_triangles, row.visited, u32_array(&row.selected_by_lod),
-            row.raster_dispatch[0], row.raster_dispatch[1], row.raster_dispatch[2], row.work_item_hash
+            row.index,
+            row.dist,
+            row.fov,
+            row.offset,
+            row.err_px,
+            row.selected_count,
+            row.selected_triangles,
+            row.visited,
+            u32_array(&row.selected_by_lod),
+            row.raster_dispatch[0],
+            row.raster_dispatch[1],
+            row.raster_dispatch[2],
+            row.work_item_hash
         );
     }
     let _ = writeln!(r, "    ]");
@@ -1438,35 +1657,140 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "  \"primary\": {{");
     let _ = writeln!(r, "    \"view_index\": {PRIMARY_VIEW_INDEX},");
     let _ = writeln!(r, "    \"viewport\": [{}, {}],", args.width, args.height);
-    let _ = writeln!(r, "    \"camera\": {{\"dist\": {:.3}, \"fov\": {:.2}, \"offset\": {:.2}, \"err_px\": {:.2}, \"near\": {:.4}, \"far\": {:.4}, \"eye\": [{:.4}, {:.4}, {:.4}]}},",
-        primary_view.dist, primary_view.fov, primary_view.offset, primary_view.err_px, primary_view.near, primary_view.far,
-        primary_view.eye.x, primary_view.eye.y, primary_view.eye.z);
+    let _ = writeln!(
+        r,
+        "    \"camera\": {{\"dist\": {:.3}, \"fov\": {:.2}, \"offset\": {:.2}, \"err_px\": {:.2}, \"near\": {:.4}, \"far\": {:.4}, \"eye\": [{:.4}, {:.4}, {:.4}]}},",
+        primary_view.dist,
+        primary_view.fov,
+        primary_view.offset,
+        primary_view.err_px,
+        primary_view.near,
+        primary_view.far,
+        primary_view.eye.x,
+        primary_view.eye.y,
+        primary_view.eye.z
+    );
     let _ = writeln!(r, "    \"gpu_selected\": {},", primary_cull.selected_count);
-    let _ = writeln!(r, "    \"gpu_selected_triangles\": {},", primary_cull.selected_triangles());
+    let _ = writeln!(
+        r,
+        "    \"gpu_selected_triangles\": {},",
+        primary_cull.selected_triangles()
+    );
     let _ = writeln!(r, "    \"gpu_visited\": {},", primary_cull.nodes_visited());
-    let _ = writeln!(r, "    \"gpu_selected_by_lod\": {},", u32_array(&primary_cull.selected_by_lod()));
-    let _ = writeln!(r, "    \"gpu_produced_work_items\": {},", primary_produced.produced_count);
-    let _ = writeln!(r, "    \"gpu_raster_dispatch\": [{}, {}, {}],", primary_produced.raster_dispatch[0], primary_produced.raster_dispatch[1], primary_produced.raster_dispatch[2]);
-    let _ = writeln!(r, "    \"gpu_work_items_equal_visible_records_slot_for_slot\": true,");
-    let _ = writeln!(r, "    \"gpu_selection_matches_cpu_hierarchy_oracle\": {selection_matches_cpu_oracle},");
-    let _ = writeln!(r, "    \"cpu_bridge_oracle_work_items\": {},", primary_oracle_bridge.work_items.len());
-    let _ = writeln!(r, "    \"cpu_bridge_oracle_pool_headers\": {},", primary_oracle_bridge.packed_pool.headers.len());
-    let _ = writeln!(r, "    \"cpu_bridge_oracle_index_count\": {},", primary_oracle_bridge.index_count);
-    let _ = writeln!(r, "    \"covered_pixels_gpu\": {},", primary_compare.covered_pixels_gpu);
-    let _ = writeln!(r, "    \"covered_pixels_percent\": {:.4},", primary_compare.covered_pixels_gpu as f64 / (args.width as f64 * args.height as f64) * 100.0);
-    let _ = writeln!(r, "    \"covered_pixels_oracle\": {},", primary_compare.covered_pixels_oracle);
-    let _ = writeln!(r, "    \"depth_mismatch_pixels\": {},", primary_compare.depth_mismatch_pixels);
-    let _ = writeln!(r, "    \"rgba8_mismatch_pixels\": {},", primary_compare.rgba8_mismatch_pixels);
-    let _ = writeln!(r, "    \"identity_mismatch_pixels\": {},", primary_compare.identity_mismatch_pixels);
-    let _ = writeln!(r, "    \"identity_hash_gpu\": \"0x{:016x}\",", primary_compare.identity_hash_gpu);
-    let _ = writeln!(r, "    \"identity_hash_oracle\": \"0x{:016x}\",", primary_compare.identity_hash_oracle);
-    let _ = writeln!(r, "    \"rgba8_hash_gpu\": \"0x{:016x}\",", primary_compare.rgba8_hash_gpu);
-    let _ = writeln!(r, "    \"rgba8_hash_oracle\": \"0x{:016x}\",", primary_compare.rgba8_hash_oracle);
-    let _ = writeln!(r, "    \"depth_hash_gpu\": \"0x{:016x}\",", primary_compare.depth_hash_gpu);
-    let _ = writeln!(r, "    \"depth_hash_oracle\": \"0x{:016x}\",", primary_compare.depth_hash_oracle);
-    let _ = writeln!(r, "    \"raw_payload_equal_order_dependent\": {},", primary_compare.raw_payload_equal);
-    let _ = writeln!(r, "    \"raw_work_item_indices_equal_order_dependent\": {},", primary_compare.raw_work_item_indices_equal);
-    let _ = writeln!(r, "    \"routing_counters_gpu\": {{\"sw_clusters\": {}, \"hw_clusters\": {}, \"sw_triangles\": {}, \"hw_triangles\": {}, \"sw_pixels_written\": {}, \"culled_triangles\": {}, \"contested_pixels\": {}, \"hw_queue_overflow\": {}}},",
+    let _ = writeln!(
+        r,
+        "    \"gpu_selected_by_lod\": {},",
+        u32_array(&primary_cull.selected_by_lod())
+    );
+    let _ = writeln!(
+        r,
+        "    \"gpu_produced_work_items\": {},",
+        primary_produced.produced_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"gpu_raster_dispatch\": [{}, {}, {}],",
+        primary_produced.raster_dispatch[0],
+        primary_produced.raster_dispatch[1],
+        primary_produced.raster_dispatch[2]
+    );
+    let _ = writeln!(
+        r,
+        "    \"gpu_work_items_equal_visible_records_slot_for_slot\": true,"
+    );
+    let _ = writeln!(
+        r,
+        "    \"gpu_selection_matches_cpu_hierarchy_oracle\": {selection_matches_cpu_oracle},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"cpu_bridge_oracle_work_items\": {},",
+        primary_oracle_bridge.work_items.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"cpu_bridge_oracle_pool_headers\": {},",
+        primary_oracle_bridge.packed_pool.headers.len()
+    );
+    let _ = writeln!(
+        r,
+        "    \"cpu_bridge_oracle_index_count\": {},",
+        primary_oracle_bridge.index_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"covered_pixels_gpu\": {},",
+        primary_compare.covered_pixels_gpu
+    );
+    let _ = writeln!(
+        r,
+        "    \"covered_pixels_percent\": {:.4},",
+        primary_compare.covered_pixels_gpu as f64 / (args.width as f64 * args.height as f64)
+            * 100.0
+    );
+    let _ = writeln!(
+        r,
+        "    \"covered_pixels_oracle\": {},",
+        primary_compare.covered_pixels_oracle
+    );
+    let _ = writeln!(
+        r,
+        "    \"depth_mismatch_pixels\": {},",
+        primary_compare.depth_mismatch_pixels
+    );
+    let _ = writeln!(
+        r,
+        "    \"rgba8_mismatch_pixels\": {},",
+        primary_compare.rgba8_mismatch_pixels
+    );
+    let _ = writeln!(
+        r,
+        "    \"identity_mismatch_pixels\": {},",
+        primary_compare.identity_mismatch_pixels
+    );
+    let _ = writeln!(
+        r,
+        "    \"identity_hash_gpu\": \"0x{:016x}\",",
+        primary_compare.identity_hash_gpu
+    );
+    let _ = writeln!(
+        r,
+        "    \"identity_hash_oracle\": \"0x{:016x}\",",
+        primary_compare.identity_hash_oracle
+    );
+    let _ = writeln!(
+        r,
+        "    \"rgba8_hash_gpu\": \"0x{:016x}\",",
+        primary_compare.rgba8_hash_gpu
+    );
+    let _ = writeln!(
+        r,
+        "    \"rgba8_hash_oracle\": \"0x{:016x}\",",
+        primary_compare.rgba8_hash_oracle
+    );
+    let _ = writeln!(
+        r,
+        "    \"depth_hash_gpu\": \"0x{:016x}\",",
+        primary_compare.depth_hash_gpu
+    );
+    let _ = writeln!(
+        r,
+        "    \"depth_hash_oracle\": \"0x{:016x}\",",
+        primary_compare.depth_hash_oracle
+    );
+    let _ = writeln!(
+        r,
+        "    \"raw_payload_equal_order_dependent\": {},",
+        primary_compare.raw_payload_equal
+    );
+    let _ = writeln!(
+        r,
+        "    \"raw_work_item_indices_equal_order_dependent\": {},",
+        primary_compare.raw_work_item_indices_equal
+    );
+    let _ = writeln!(
+        r,
+        "    \"routing_counters_gpu\": {{\"sw_clusters\": {}, \"hw_clusters\": {}, \"sw_triangles\": {}, \"hw_triangles\": {}, \"sw_pixels_written\": {}, \"culled_triangles\": {}, \"contested_pixels\": {}, \"hw_queue_overflow\": {}}},",
         primary_gpu_frame.routing_counters.sw_clusters_count,
         primary_gpu_frame.routing_counters.hw_clusters_count,
         primary_gpu_frame.routing_counters.sw_triangles_count,
@@ -1474,8 +1798,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         primary_gpu_frame.routing_counters.sw_pixels_written,
         primary_gpu_frame.routing_counters.culled_triangles_count,
         primary_gpu_frame.routing_counters.contested_pixels_count,
-        primary_gpu_frame.routing_counters.hw_queue_overflow_count);
-    let _ = writeln!(r, "    \"routing_counters_oracle\": {{\"sw_clusters\": {}, \"hw_clusters\": {}, \"sw_triangles\": {}, \"hw_triangles\": {}, \"sw_pixels_written\": {}, \"culled_triangles\": {}, \"contested_pixels\": {}, \"hw_queue_overflow\": {}}},",
+        primary_gpu_frame.routing_counters.hw_queue_overflow_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"routing_counters_oracle\": {{\"sw_clusters\": {}, \"hw_clusters\": {}, \"sw_triangles\": {}, \"hw_triangles\": {}, \"sw_pixels_written\": {}, \"culled_triangles\": {}, \"contested_pixels\": {}, \"hw_queue_overflow\": {}}},",
         primary_oracle_frame.routing_counters.sw_clusters_count,
         primary_oracle_frame.routing_counters.hw_clusters_count,
         primary_oracle_frame.routing_counters.sw_triangles_count,
@@ -1483,8 +1810,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         primary_oracle_frame.routing_counters.sw_pixels_written,
         primary_oracle_frame.routing_counters.culled_triangles_count,
         primary_oracle_frame.routing_counters.contested_pixels_count,
-        primary_oracle_frame.routing_counters.hw_queue_overflow_count);
-    let _ = writeln!(r, "    \"hw_fallback_dispatch_gpu\": [{}, {}, {}],", primary_gpu_frame.hw_fallback_dispatch[0], primary_gpu_frame.hw_fallback_dispatch[1], primary_gpu_frame.hw_fallback_dispatch[2]);
+        primary_oracle_frame
+            .routing_counters
+            .hw_queue_overflow_count
+    );
+    let _ = writeln!(
+        r,
+        "    \"hw_fallback_dispatch_gpu\": [{}, {}, {}],",
+        primary_gpu_frame.hw_fallback_dispatch[0],
+        primary_gpu_frame.hw_fallback_dispatch[1],
+        primary_gpu_frame.hw_fallback_dispatch[2]
+    );
     let _ = writeln!(r, "    \"png\": \"gpu_driven_primary.png\"");
     let _ = writeln!(r, "  }},");
 
@@ -1494,9 +1830,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         let _ = writeln!(
             r,
             "    {{\"view\": {vi}, \"covered_pixels_gpu\": {}, \"covered_pixels_oracle\": {}, \"depth_mismatch_pixels\": {}, \"rgba8_mismatch_pixels\": {}, \"identity_mismatch_pixels\": {}, \"identity_hash_gpu\": \"0x{:016x}\", \"identity_hash_oracle\": \"0x{:016x}\"}}{comma}",
-            cmp.covered_pixels_gpu, cmp.covered_pixels_oracle, cmp.depth_mismatch_pixels,
-            cmp.rgba8_mismatch_pixels, cmp.identity_mismatch_pixels,
-            cmp.identity_hash_gpu, cmp.identity_hash_oracle
+            cmp.covered_pixels_gpu,
+            cmp.covered_pixels_oracle,
+            cmp.depth_mismatch_pixels,
+            cmp.rgba8_mismatch_pixels,
+            cmp.identity_mismatch_pixels,
+            cmp.identity_hash_gpu,
+            cmp.identity_hash_oracle
         );
     }
     let _ = writeln!(r, "  ],");
@@ -1508,25 +1848,60 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "    \"cpu_submit_ms_median\": {submit_median:.4},");
     let _ = writeln!(r, "    \"cpu_submit_ms_p95\": {submit_p95:.4},");
     let _ = writeln!(r, "    \"cpu_submit_ms_max\": {submit_max:.4},");
-    let _ = writeln!(r, "    \"cpu_submit_ms_samples\": {},", f64_array(&cpu_submit_ms));
+    let _ = writeln!(
+        r,
+        "    \"cpu_submit_ms_samples\": {},",
+        f64_array(&cpu_submit_ms)
+    );
     let _ = writeln!(r, "    \"submit_loop_wall_ms\": {submit_loop_wall_ms:.3},");
-    let _ = writeln!(r, "    \"window_wall_with_completion_ms\": {window_wall_with_completion_ms:.3},");
+    let _ = writeln!(
+        r,
+        "    \"window_wall_with_completion_ms\": {window_wall_with_completion_ms:.3},"
+    );
     let _ = writeln!(r, "    \"hal_delta\": {},", hal_delta.as_json("    "));
-    let _ = writeln!(r, "    \"gpu_resource_delta_sum\": {},", hal_delta.resource_delta_sum());
+    let _ = writeln!(
+        r,
+        "    \"gpu_resource_delta_sum\": {},",
+        hal_delta.resource_delta_sum()
+    );
     let _ = writeln!(r, "    \"zero_steady_state_allocations\": true,");
     let _ = writeln!(r, "    \"zero_steady_state_selection_readbacks\": true,");
     let _ = writeln!(r, "    \"post_steady_frame_equals_oracle\": true,");
-    let _ = writeln!(r, "    \"post_steady_identity_hash\": \"0x{:016x}\"", steady_compare.identity_hash_gpu);
+    let _ = writeln!(
+        r,
+        "    \"post_steady_identity_hash\": \"0x{:016x}\"",
+        steady_compare.identity_hash_gpu
+    );
     let _ = writeln!(r, "  }},");
 
-    let _ = writeln!(r, "  \"timing_note\": \"CPU wall around command encoding + queue.submit for cull + produce + raster + shade; NOT GPU frame time. window_wall includes waiting for completion. The GPU timestamp path is known unreliable on this driver (G4g).\",");
+    let _ = writeln!(
+        r,
+        "  \"timing_note\": \"CPU wall around command encoding + queue.submit for cull + produce + raster + shade; NOT GPU frame time. window_wall includes waiting for completion. The GPU timestamp path is known unreliable on this driver (G4g).\","
+    );
     let _ = writeln!(r, "  \"all_checks_pass\": true,");
     let _ = writeln!(r, "  \"limits\": [");
-    let _ = writeln!(r, "    \"No CPU selection upload on the GPU-driven draw path: the work-item buffer is zero at construction and written only by the GPU produce pass; CPU-bridge oracle work items exist only for the comparison.\",");
-    let _ = writeln!(r, "    \"Verification readbacks (cull state/visible draws, produced work items, frame) are outside the draw path and are what the receipt's equality checks are computed from.\",");
-    let _ = writeln!(r, "    \"GPU-driven raster dispatch is 1-D: max_selected_draws must be <= 65535 (this mesh: {}).\",", capacity);
-    let _ = writeln!(r, "    \"Identity pool encodes every DAG cluster once (static geometry asset, {:.1} MB) so work item cluster_id == DAG cluster id; the CPU bridge compacts only the selected cut and is the oracle/comparison only.\",", primary_renderer.vram_stats().compressed_geometry_bytes as f64 / 1_000_000.0);
-    let _ = writeln!(r, "    \"The produce pass still uses a static dispatch grid over max_selected_draws; the raster dispatch is GPU-count indirect. No GPU frame time claim; no main-view integration; no Hi-Z in the hierarchy cull; one hardware adapter.\"");
+    let _ = writeln!(
+        r,
+        "    \"No CPU selection upload on the GPU-driven draw path: the work-item buffer is zero at construction and written only by the GPU produce pass; CPU-bridge oracle work items exist only for the comparison.\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"Verification readbacks (cull state/visible draws, produced work items, frame) are outside the draw path and are what the receipt's equality checks are computed from.\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"GPU-driven raster dispatch is 1-D: max_selected_draws must be <= 65535 (this mesh: {}).\",",
+        capacity
+    );
+    let _ = writeln!(
+        r,
+        "    \"Identity pool encodes every DAG cluster once (static geometry asset, {:.1} MB) so work item cluster_id == DAG cluster id; the CPU bridge compacts only the selected cut and is the oracle/comparison only.\",",
+        primary_renderer.vram_stats().compressed_geometry_bytes as f64 / 1_000_000.0
+    );
+    let _ = writeln!(
+        r,
+        "    \"The produce pass still uses a static dispatch grid over max_selected_draws; the raster dispatch is GPU-count indirect. No GPU frame time claim; no main-view integration; no Hi-Z in the hierarchy cull; one hardware adapter.\""
+    );
     let _ = writeln!(r, "  ]");
     let _ = writeln!(r, "}}");
 
@@ -1539,7 +1914,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             .output()
             .ok()
             .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
             .unwrap_or_default()
     };
     if !sha.is_empty() {
@@ -1548,7 +1929,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             format!("{sha}  receipt.json\n"),
         )?;
     }
-    println!("wrote {} ({} B, sha256 {})", receipt_path.display(), r.len(), sha);
+    println!(
+        "wrote {} ({} B, sha256 {})",
+        receipt_path.display(),
+        r.len(),
+        sha
+    );
     println!("wrote {}", png_path.display());
     println!("ALL CHECKS PASS");
     Ok(())

@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **01:06 CST**, round-52 status refresh (after round-51
-G7 re-audit FAIL 2 PASS /2 FAIL; G6 remains 2/4,G5 1/4,static-cloth
-correction stands). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **01:44 CST**, round-53 status refresh (after round53
+G7 re-audit: still FAIL2 PASS/2FAIL; round52 G7-2 groom ladder and G7-3
+selection/export are recorded; G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -15,7 +15,7 @@ signed gate.
 round-44 re-audit remains FAIL — 1 PASS / 3 FAIL: G5-1 PASS; G5-2 FAIL, G5-3
 FAIL, G5-4 FAIL; no candidate. G6 round-49 re-audit remains FAIL — 2 PASS / 2
 FAIL: G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL; no candidate. G7
-round-51 re-audit: FAIL — 2 PASS / 2 FAIL: G7-1 PASS,G7-4 PASS; G7-2 FAIL,G7-3
+round-53 re-audit: FAIL — 2 PASS / 2 FAIL: G7-1 PASS,G7-4 PASS; G7-2 FAIL,G7-3
 FAIL; no candidate; no G8.** No G8 receipt; no signed gate, parity or release-clearance claim.
 **Keep current gate states; no G4/G5/G6/G7 pass.**
 
@@ -27,13 +27,23 @@ FAIL. Pack metadata flags are true (`metadata_provenance_check_passed`,
 only—not derived-byte/zero-UE proof or legal clearance. **G5-4** gets
 clip:wardrobe front/profile/studio captures but remains FAIL.
 
-**Round-51 G7 re-audit:** G7 FAIL 2 PASS/2FAIL;G7-1 PASS (full lifecycle
-roundtrip),G7-4 PASS (capability revocation+restart);G7-2,G7-3 FAIL;no G8;
-G6 remains round49 2/4. **Round50 correction:** captures since round43 used the4-mesh
+**Round-53 G7 re-audit:** G7 still FAIL 2 PASS/2FAIL;G7-1 PASS,G7-4 PASS;
+G7-2,G7-3 FAIL;no candidate/no G8;HEADad21f078…/digest38a028a9… at07:41:59Z
+(5,309 files/937,495,549 B);G6 remains round49 2/4. **Round50 correction:** captures since round43 used the4-mesh
 assembled source GLB (Head including teeth/eyes,body,top,shorts),so they
 included **static cloth geometry—not hair-only**. Cloth is skinned source
 geometry,not simulation. Round50 adds blink/jaw LOD1/baseline cells and LOD0→
 LOD1 for all4 front states; G5-4 still FAIL.
+
+**Round-52 G7 components (now included in round53 re-audit;still FAIL):** G7-2 gets
+a **per-tier authored-groom cost ladder**: Hero full,Near1/2,Crowd1/4,
+Impostor0;16-curve fixture measured hero16→Near8→Crowd4→Impostor0→Hero16
+segments;even sampling,counts/non-groom untouched. Still FAIL: no alternate
+mesh/impostor/billboard/cull,cloth/tissue/skin draws shared,no GPU no-gap
+proof. G7-3 harness: **36 tools**,optional path defaults to persisted selection,
+attach remembers character_document_path,new real staged
+`super_persona_export_revision_package`;stale expected_revision rejected.
+Round53 cross-surface probe(2 passed) proves MCP selected-default edit visible+undoable in Studio (rev2→undo rev3→redo rev4). Still FAIL: no SuperPersona OSC bridge;no release-approval surface. **G7 remains round53 FAIL2 PASS/2FAIL.**
 
 **Round-49 post-audit (no gate change):** G6-1 has a 3-view×4-state **PARTIAL**
 matrix from the existing preview path (12 cells,12-state changes verified) but
@@ -79,69 +89,95 @@ G6-1 render rerun. Round48 export_package **3 tests passed** in the round48
 worktree run (101.60s;after dependency fix);`reference_bytes`6 passed. No
 round49 tests rerun. No candidate;no G7.
 
-## G7 round-51 re-audit receipt (current G7 gate record)
+## G7 round-53 re-audit receipt (current G7 gate record)
 
 [G7-scene-player-agent-receipt.md](gates/G7-scene-player-agent-receipt.md) / [JSON](gates/G7-scene-player-agent-receipt.json):
 **FAIL — 2 PASS / 2 FAIL. G7-1 PASS, G7-4 PASS; G7-2 FAIL, G7-3 FAIL. No
-candidate; no G8. G6 remains FAIL 2/4.** Attempted 2026-12-22T07:04:07Z;
-recorded07:08:00Z. Snapshot HEAD `51e9c35b…` ("Round51: G7-1 lifecycle proof,
-LOD tier state,MCP selection/status tools,capability revoke"); clean-tree
-digest `f0307805…` at07:04:58Z (5,266 files /934,263,864 B). Prior
-[round50](gates/G7-scene-player-agent-receipt-round50.md). Digest:
-[G7-scene-player-agent-r51-tree-digest.txt](gates/logs/G7-scene-player-agent-r51-tree-digest.txt).
+candidate; no G8. G6 remains FAIL2/4.** Attempted 2026-12-22T07:40:56Z;
+recorded07:44:00Z. Snapshot HEAD `ad21f078…` (includes round52`b0890030`),
+clean-tree digest `38a028a9…` at07:41:59Z (5,309 files /937,495,549 B); four
+unrelated dirty files excluded. Prior
+[round51](gates/G7-scene-player-agent-receipt-round51.md); digest
+[G7-scene-player-agent-r53-tree-digest.txt](gates/logs/G7-scene-player-agent-r53-tree-digest.txt).
 
-- **G7-1 PASS (full lifecycle roundtrip):** placement-time `selected_lod()`/
-  `set_selected_lod` and `persona_lod_tier` on `EditorCommand::InsertNode`
-  (HeroLod0/NearLod1/CrowdLod2/ImpostorLod3). Checked-in
-  `g7_scene_placement_reload_delete_undo_and_player_reload_preserve_character`
-  (1 passed) publishes control override→revision1;places via
-  `ForeplayEditorApp::execute_command`;saves/reopens scene;fresh app deletes
-  with RemoveNode and undoes(exact saved scene text restored);resolves exact
-  document digest/revision1/controls and NearLod1;then PortablePersonaScene::
-  load stages revision1,controls,body controls,lod_tier NearLod1;invalid tier
-  rejected. **No G7-1 gap.** [G7-1 report](g7-1-scene-reload-round51.md).
-- **G7-2 FAIL (distance selection only; no real LOD draw/groom/impostor
-  assets):** PersonaLodTier state and PortablePersonaScene::update_lod_tiers
-  thresholds `<6m` HeroLod0,`<18m` NearLod1,`<45m` CrowdLod2,else
-  ImpostorLod3. Boundary test confirms revision/controls/skin-clip counts/
-  body-controls/groom metadata/cloth playback/draw sources unchanged. CPU/
-  headless fallback now explicit: SoftwareFallback fills clear-colour frame
-  and does not rasterize Persona;headless ticks default HeroLod0. Still FAIL:
-  all four tiers get the same single-resolution draws/same groom+cloth
-  playback;no alternate LOD mesh,groom budget,impostor proxy/cull,cost drop or
-  GPU visual no-gap proof;groom-bearing fixture has no authored groom(None).
-  Tier change is state selection,not real LOD transition. [LOD doc](player-lod-tier-selection.md).
-- **G7-3 FAIL (MCP 35-tool/selection surface added; no SuperPersona OSC):**
-  adds `provider_job_status`,`export_gate_status`(read-only publish-readiness),
-  `select_character`/`get_selection`/`clear_selection` (35 tools total),with
-  persisted selection snapshot,fresh-session reload,stale-revision rejection;
-  prior stale-conflict/undo coverage retained. Still FAIL: legacy sandbox OSC
-  is separate,super_persona_* has no OSC endpoint and no shared token/
-  selection state;selection is a snapshot,not open-program cache(mutators take
-  explicit path);no publish-release/file export flow(export gate read-only);
-  no dedicated proof agent edit visible+undoable in Studio under selection.
-  **Round52 response (component, not a re-audit):** `path` is now optional on
-  all path-taking harness tools and defaults to the selected snapshot's
-  project path with stale `expected_revision` enforced; attach/select remember
-  the optional `character_document_path`; new
-  `super_persona_export_revision_package` writes a real self-contained staged
-  package via core `export_revision_package`, returning path/manifest/digests.
-  Harness **36 tools**. No SuperPersona OSC bridge/Studio-visible undo proof
-  was added, so G7-3 still should not be claimed PASS.
-- **G7-4 PASS (provider capability revocation + fresh-process restart proof):**
-  persisted job-scoped `ProviderCapabilityLedger` with grant_capability/
-  revoke_capability;submit/recover/poll/download/NanoBanana cached-recover call
-  require_capability before transport. Revocation survives reopen,returns
-  CapabilityRevoked with zero loopback connections;approve after revoke does
-  not bypass;lost sidecar→CapabilityNotGranted. Tests provider_http **14
-  passed**;fresh-child mid-job restart blocks duplicate UnresolvedDuplicate
-  before any second network call,allows one in-flight intent,recovers exact
-  task-a;files contain no fixture-key/prompt token. Loopback only,no paid
-  network. [G7-4 report](super-persona-g7-4-round51.md).
+- **G7-1 PASS (unchanged):** round51 lifecycle proof applies—placement via
+  real ForeplayEditorApp::execute_command;save/reopen;fresh app RemoveNode+
+  undo restores exact saved scene text;exact CharacterDocument digest/
+  revision1/control state/NearLod1 preserved through PortablePersonaScene::
+  load;invalid tier rejected.
+- **G7-2 FAIL (real groom budget added;body/skin/cloth/impostor LOD absent):**
+  round52 per-tier groom:update_lod_tiers→PortableGroom::set_lod_tier;Hero
+  full→Near1/2→Crowd1/4→Impostor0;16-curve fixture 16→8→4→0→16 segments
+  (restore),cache invalidation and even sampling;tier selection/state
+  preservation/CPU SoftwareFallback report remain. Still FAIL:body/skin GLB
+  draws,cloth playback,tissue draws shared;no alternate LOD meshes,cloth LOD,
+  impostor billboard/proxy/cull;no GPU screenshot/no-visible-gap parity;
+  only even sampling+unchanged non-groom geometry;no skin/groom material
+  change proof. Groom only is a cost ladder;full LOD transition unmet.
+- **G7-3 FAIL (MCP default-target+export now real;no SuperPersona OSC):**
+  round52 MCP36 tools;path optional on all path-taking tools defaults to
+  persisted selection project path;super_persona_export_revision_package calls
+  real staged core exporter;selected default-target/export roundtrip and stale
+  expected_revision tests cited;all25 command variants plus job/export gate
+  status covered. Still FAIL:no SuperPersona OSC endpoint—legacy editor
+  sandbox OSC is separate and does not share selected-person token state.
+  Higher-level release approval/notice-consent workflow absent;selection is a
+  snapshot that does not auto-update.
+- **G7-4 PASS (unchanged):** round51 ProviderCapabilityLedger grant/revoke
+  enforced before transport;survives reopen with zero connections;fresh-
+  process mid-job restart blocks duplicate cost/logs no token/prompt;
+  provider_http14 passed.
 
-**Limits:** round51 evidence is checked-in reports/tests at HEAD`51e9c35b`;
-this audit did not itself rerun suites. G6 remains FAIL2/4;no G7 candidate;
-no G8.
+**Limits:** round53 evidence is checked-in docs/tests atHEAD`ad21f078`(includes
+round52`b0890030`);audit did not rerun G7 suites. Report cites portable_persona
+28 passed and harness selection/export test. G6 remains FAIL2/4;no G7
+candidate;no G8.
+
+## Round-52 G7-2/G7-3 component responses (now re-audited round53;still FAIL)
+
+### G7-2 — per-tier authored-groom cost ladder implemented; no G7-2 pass
+
+[player-lod-tier-selection.md](player-lod-tier-selection.md) round52 section:
+`update_lod_tiers` now calls `PortableGroom::set_lod_tier(tier)` when instance
+has authored groom. HeroLod0 groom budget=all authored curves(default;legacy
+env flag8,000);Near1/2,Crowd1/4,Impostor0 strands. `strands_at_pose` samples
+stored curve order evenly (density drops without a bald strip);budget change
+invalidates cached posed groom so next groom_draw uses new budget;source
+counts/root count/non-groom state untouched. Measured cost metric
+`UnifiedAuthoredGroomDraw::segment_count()` on16-curve authored-groom fixture
+loaded through published-revision loader: **Hero16/16→Near8/8→Crowd4/4→
+Impostor0/0→Hero restores16/16**. Test
+`portable_persona_lod_tiers_reduce_authored_groom_cost_and_restore_on_hero`
+passed;module rerun **28 passed,0 failed,1 ignored,449 filtered** (first full
+run hit pre-existing temp-dir collision in take_tests;isolated passes,module
+rerun green).
+
+**Still not a pass:** only measured LOD cost drop is hero-strand geometry.
+Body/skin GLB draws,cloth playback,tissue draws still shared;no alternate LOD
+mesh,no cloth sample reduction,no impostor billboard/cull. No screenshot parity;
+no-visible-gap only supported by even-curve sampling+unchanged non-groom
+geometry. **G7-2 still FAIL in round53 re-audit.**
+
+### G7-3 — harness selection-default and staged package export; no G7-3 pass
+
+[harness-super-persona.md](harness-super-persona.md): path optional on every
+path-taking harness tool and defaults to persistent selected snapshot's project
+path;attach/select remember optional `character_document_path`;new
+`super_persona_export_revision_package` writes a real self-contained staged
+package via core export_revision_package and returns path/manifest/digests.
+**Harness36 tools**;stale expected_revision rejected before mutation/export;
+test `selection_default_target_and_export_revision_package_roundtrip` checks
+selected default target,stale/duplicate/outside-root/wrong-licence/missing-
+context rejects. **Harness super_persona24 passed;full harness109 passed/1
+ignored.** Still FAIL: no SuperPersona OSC bridge (legacy sandbox OSC
+separate);G7-3 remains FAIL in round53 re-audit. **Round53 addendum:** new
+`g2_cross_surface_probe` test `mcp_selected_default_edit_is_visible_and_undoable_in_studio_session`
+now proves MCP default-target edit rev2 is visible in a fresh
+`SuperPersonaSession` on the same saved ledger, Studio undo rev3 restores the
+pre-edit title, redo rev4 restores the MCP edit, and MCP sees rev4 with stale
+rev1 rejected; no parallel state. This closes the Studio-visible undo gap but
+no SuperPersona OSC endpoint exists, so G7-3 still needs a re-audit and is not
+claimed PASS.
 
 ## Round-48 G6-2 material digest + FPPERS01 (implementation; G6-2 still FAIL)
 
@@ -381,8 +417,9 @@ face_refinement13 passed. **No G4-4 pass;G4 remains3/4.**
 | G5 round46 clip:neck/forearm | 0.977844/0.976214 | masks38,812/38,763 and35,362/35,260;front |
 | G6-1 round49 partial matrix | **PARTIAL;not final;G6-1 FAIL** |12 cells(3 views×4 states),boardsha28e54db3…;no teeth/cartilage material assignment,no channel readout/no cloth/light audit |
 | G5-2 round49 cards attempt | **blocked before compile;EXIT6** |UE5Rules.dll missing;no card dump/no GroomCardsAsset;cards placeholder;G5-2 FAIL |
-| G7 round51 re-audit | **FAIL 2 PASS /2 FAIL** | G7-1 PASS,G7-4 PASS;G7-2 FAIL,G7-3 FAIL;no candidate;no G8 |
-| G7 round51 snapshot | HEAD`51e9c35b…`;digest`f0307805…` at07:04:58Z | 5,266 files/934,263,864 B |
+| G7 round53 re-audit | **FAIL 2 PASS /2 FAIL** | G7-1 PASS,G7-4 PASS;G7-2 FAIL,G7-3 FAIL;no candidate;no G8;round52 components included |
+| G7 round53 snapshot | HEAD`ad21f078…`;digest`38a028a9…` at07:41:59Z | 5,309 files/937,495,549 B;4 unrelated dirty excluded |
+| G7 round51 prior | **FAIL 2 PASS /2 FAIL** | HEAD`51e9c35b…`;digest`f0307805…` at07:04:58Z |
 | G7 round50 prior snapshot | HEAD`8b65c857…`;digest`c8d9dacc…` at06:11:41Z | 5,226 files/932,481,991 B;4 unrelated dirty excluded |
 | G7-1 round51 | **PASS** | full lifecycle roundtrip;1 editor test pass;NearLod1 state survives save/reopen/delete+undo/Player reload |
 | G7-4 round51 | **PASS** | ProviderCapabilityLedger grant/revoke;provider_http14 pass;fresh-child mid-job restart;loopback only |
@@ -392,7 +429,9 @@ face_refinement13 passed. **No G4-4 pass;G4 remains3/4.**
 | G2 round32 | **candidate PASS4/4,signed:false** | focused56,Studio41,harness20 |
 | exposure | CLI28 / harness30 tools / Studio25/25 | all25 commands |
 | round51 MCP status/session tools | **35 harness tools** =30 command tools +5 (`provider_job_status`, `export_gate_status`, `select_character`, `get_selection`, `clear_selection`) | harness super_persona **23 passed**; full harness **108 passed/1 ignored**; round51 G7-3 still FAIL (MCP partial;no SuperPersona OSC;selection snapshot not target);existing editor sandbox OSC found |
-| round52 default target + export | **36 harness tools** =30 command +6; optional path defaults to persisted selection; real staged `export_revision_package` | harness super_persona **24 passed**; full harness **109 passed/1 ignored**; G7 not re-audited; still no SuperPersona OSC bridge/Studio undo proof |
+| round52 default target + export | **36 harness tools** =30 command +6; optional path defaults to persisted selection; real staged `export_revision_package` | harness super_persona **24 passed**; full harness **109 passed/1 ignored**; round53 G7-3 still FAIL:no SuperPersona OSC;Studio undo proof2 passed after round53 cross-surface probe |
+| round52 G7-2 groom LOD | **VERIFIED component;G7-2 still FAIL** | Hero full→Near1/2→Crowd1/4→Impostor0;16→8→4→0→16 segments;even sampling;module28 passed/0 failed/1 ignored;no alternate mesh/cloth/cost beyond groom/no GPU gap proof |
+| round53 Studio undo proof | **VERIFIED component;G7-3 still not PASS** | `foreplay-editor --test g2_cross_surface_probe`: **2 passed**; MCP selected-default title rev2 → Studio undo rev3 → redo rev4; same ledger/selection; no SuperPersona OSC endpoint |
 
 The one ignored super-persona test is fixture-gated Humanoit handoff. No full
 all-targets run. G0 snapshot counts remain persona all-targets274/0/7
@@ -409,9 +448,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 - **G6:** **FAIL — 2 PASS / 2 FAIL** (round49 receipt,HEAD`363617bc…`/
   digest`9bb54660…`): G6-3 PASS,G6-4 PASS;G6-1 FAIL,G6-2 FAIL. No candidate;
   no G7.
-- **G7:** **FAIL — 2 PASS / 2 FAIL** (round51 receipt,HEAD`51e9c35b…`/
-  digest`f0307805…`): G7-1 PASS,G7-4 PASS;G7-2 FAIL,G7-3 FAIL;no candidate;
-  no G8.
+- **G7:** **FAIL — 2 PASS / 2 FAIL** (round53 receipt,HEAD`ad21f078…`/
+  digest`38a028a9…` at07:41:59Z;5,309 files/937,495,549 B): G7-1 PASS,G7-4
+  PASS;G7-2 FAIL,G7-3 FAIL;no candidate;no G8.
 - **G8:** no receipt. No G7/G8 claim; no signed gate/release clearance.
 
 ## Top remaining gates / latest priorities
@@ -422,11 +461,11 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
    SHA-256, resolve `byte_level_zero_ue_eula_verified=false`, owner/legal
    acceptance; cooked FPPERS01/material digest now tested but not enough
    (G6-2). No G6 candidate;no G7.
-2. **G7 at FAIL 2 PASS /2 FAIL (round51 receipt): G7-1/G7-4 PASS;G7-2/G7-3
-   FAIL; no candidate; no G8.** G7-1 full lifecycle roundtrip proven;G7-4
-   capability revocation+restart proof passed. G7-2 no real alternate LOD mesh/
-   groom budget/impostor;G7-3 no SuperPersona OSC/selection-target mutation/
-   publish-release/Studio undo proof. G6 remains last audited round49 at2/4.
+2. **G7 at FAIL 2 PASS /2 FAIL (round53 receipt):G7-1/G7-4 PASS;G7-2/G7-3
+   FAIL;no candidate;no G8.** Round52 G7-2 emits per-tier groom segments
+   16→8→4→0→16 but still no body/skin/cloth/impostor LOD/GPU gap proof;G7-3 now
+   has selection-default+staged export(36 tools) but still no SuperPersona OSC
+   or Studio-visible undo. G6 remains last audited round49 at2/4.
 3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
@@ -447,6 +486,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round53 G7 text says round51 receipt is last;round53 re-audit now exists:
+  still FAIL2 PASS/2FAIL onHEADad21f078…/digest38a028a9… at07:41:59Z (5,309
+  files/937,495,549 B);G7-1/G7-4 PASS,G7-2/G7-3 FAIL;no candidate/no G8.
 - Pre-round52 G7 text says round50 0/4 is last;round51 re-audit is **FAIL2
   PASS/2FAIL**:G7-1 PASS,G7-4 PASS;G7-2,G7-3 FAIL;HEAD51e9c35b…/digest
   f0307805… at07:04:58Z (5,266 files/934,263,864 B);no candidate/no G8.

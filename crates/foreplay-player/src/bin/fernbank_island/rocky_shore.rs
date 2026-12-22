@@ -1012,6 +1012,16 @@ impl Study {
         let ledger = bed.ledger();
         let (lo, hi) = bed.delta_min_max();
         let last = bed.last_foot();
+        let last_tool = bed.last_tool();
+        let last_tool_json = serde_json::json!({
+            "applied": last_tool.applied,
+            "kind": last_tool.kind.map(|kind| kind.label()),
+            "volume_m3": last_tool.volume_m3,
+            "source_budget_m3": last_tool.source_budget_m3,
+            "returned_m3": last_tool.returned_m3,
+            "cells": last_tool.cells,
+            "peak_change_m": last_tool.peak_change_m,
+        });
         serde_json::json!({
             "resolution_m": bed.cell_size(),
             "width": bed.width(),
@@ -1051,6 +1061,13 @@ impl Study {
             "max_shear_excess": bed.max_shear_excess(),
             "rock_moat_cells": bed.rock_moat_cells(),
             "background_erosion_scale": shore_bed::BACKGROUND_EROSION_SCALE,
+            "tool_dig_m3": ledger.tool_dig_m3,
+            "tool_place_m3": ledger.tool_place_m3,
+            "tool_rill_m3": ledger.tool_rill_m3,
+            "tool_smooth_moved_m3": ledger.tool_smooth_moved_m3,
+            "tool_source_spent_m3": ledger.tool_source_spent_m3,
+            "tool_operations": ledger.tool_operations,
+            "last_tool": last_tool_json,
             "water_volume_residual_m3": self.sim.total_volume_error_m3(),
             "coarse_volume_residual_m3": self.sim.volume_error_m3(),
         })
@@ -1501,7 +1518,13 @@ fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
     bed.validate()
         .map_err(|reason| format!("{label}: {reason}"))?;
     let ledger = bed.ledger();
-    let moved = ledger.stamp_cut_m3 + ledger.flow_eroded_m3 + ledger.avalanche_moved_m3;
+    let moved = ledger.stamp_cut_m3
+        + ledger.flow_eroded_m3
+        + ledger.avalanche_moved_m3
+        + ledger.tool_dig_m3
+        + ledger.tool_place_m3
+        + ledger.tool_rill_m3
+        + ledger.tool_smooth_moved_m3;
     let closure = bed.closure_error_m3().abs();
     if !closure.is_finite() || closure > 1e-6 + 0.005 * moved {
         return Err(format!(
@@ -1597,6 +1620,105 @@ fn footprint_fixture(study: &mut Study) -> Result<serde_json::Value, String> {
         "cut_cells": stats.cut_cells,
         "rim_cells": stats.rim_cells,
         "closure_error_m3": study.bed.closure_error_m3(),
+        "state_hash": study.bed.state_hash_hex(),
+    }))
+}
+
+/// Deterministic sand hand-tool fixture at tick 1200: dig + pour from the
+/// counted bucket, wall, rill, smooth. Reports every receipt and the closure.
+fn sand_tools_fixture(study: &mut Study) -> Result<serde_json::Value, String> {
+    let tick = study.sim.tick;
+    let center = Vec2::new(0.95, 2.2);
+    let mut bucket = 0.0012_f64;
+    let mut receipts: Vec<serde_json::Value> = Vec::new();
+    let dig = study.bed.dig(center, 0.30, 0.026);
+    if !dig.applied {
+        return Err("sand tools fixture: dig did not apply".into());
+    }
+    bucket += dig.volume_m3;
+    receipts.push(serde_json::json!({
+        "kind": "dig", "applied": dig.applied, "volume_m3": dig.volume_m3,
+        "cells": dig.cells, "peak_change_m": dig.peak_change_m,
+    }));
+    let pour = study.bed.pour_heap(center + Vec2::new(0.72, 0.12), 0.30, 0.04, bucket);
+    if !pour.applied {
+        return Err("sand tools fixture: pour_heap did not apply".into());
+    }
+    if pour.volume_m3 > bucket + 1e-12
+        || (pour.source_budget_m3 - pour.volume_m3 - pour.returned_m3).abs() > 1e-12
+    {
+        return Err("sand tools fixture: pour source budget did not close".into());
+    }
+    bucket -= pour.volume_m3;
+    receipts.push(serde_json::json!({
+        "kind": "pour_heap", "applied": pour.applied, "volume_m3": pour.volume_m3,
+        "source_budget_m3": pour.source_budget_m3, "returned_m3": pour.returned_m3,
+        "cells": pour.cells, "peak_change_m": pour.peak_change_m,
+    }));
+    let wall = study.bed.wall_line(
+        center + Vec2::new(-0.35, 0.5),
+        center + Vec2::new(0.6, 0.72),
+        0.15,
+        0.04,
+        0.6,
+        0.0007,
+    );
+    if !wall.applied {
+        return Err("sand tools fixture: wall_line did not apply".into());
+    }
+    receipts.push(serde_json::json!({
+        "kind": "wall_line", "applied": wall.applied, "volume_m3": wall.volume_m3,
+        "source_budget_m3": wall.source_budget_m3, "returned_m3": wall.returned_m3,
+        "cells": wall.cells, "peak_change_m": wall.peak_change_m,
+    }));
+    let rill = study.bed.rill(
+        center + Vec2::new(-0.55, 0.95),
+        None,
+        0.55,
+        0.12,
+        0.018,
+    );
+    if !rill.applied {
+        return Err("sand tools fixture: rill did not apply".into());
+    }
+    receipts.push(serde_json::json!({
+        "kind": "rill", "applied": rill.applied, "volume_m3": rill.volume_m3,
+        "cells": rill.cells, "peak_change_m": rill.peak_change_m,
+    }));
+    let smooth = study.bed.smooth(center, 0.26, 0.5);
+    if !smooth.applied {
+        return Err("sand tools fixture: smooth did not apply".into());
+    }
+    receipts.push(serde_json::json!({
+        "kind": "smooth", "applied": smooth.applied, "volume_m3": smooth.volume_m3,
+        "cells": smooth.cells, "peak_change_m": smooth.peak_change_m,
+    }));
+    study.bed.validate().map_err(|reason| format!("sand tools: {reason}"))?;
+    let ledger = study.bed.ledger();
+    let closure = study.bed.closure_error_m3().abs();
+    let moved = ledger.tool_dig_m3
+        + ledger.tool_place_m3
+        + ledger.tool_rill_m3
+        + ledger.tool_smooth_moved_m3;
+    if closure > 1e-6 + 0.005 * moved {
+        return Err(format!("sand tools fixture ledger closure {closure:.6e} m³"));
+    }
+    let (lo, hi) = study.bed.delta_min_max();
+    Ok(serde_json::json!({
+        "tick": tick,
+        "operations": ledger.tool_operations,
+        "bucket_start_m3": 0.0012,
+        "bucket_end_m3": bucket,
+        "closed_source_budget": true,
+        "receipts": receipts,
+        "tool_dig_m3": ledger.tool_dig_m3,
+        "tool_place_m3": ledger.tool_place_m3,
+        "tool_rill_m3": ledger.tool_rill_m3,
+        "tool_smooth_moved_m3": ledger.tool_smooth_moved_m3,
+        "tool_source_spent_m3": ledger.tool_source_spent_m3,
+        "closure_error_m3": study.bed.closure_error_m3(),
+        "delta_min_m": lo,
+        "delta_max_m": hi,
         "state_hash": study.bed.state_hash_hex(),
     }))
 }
@@ -1764,6 +1886,8 @@ pub(super) fn verify() -> Result<(), String> {
     bed_gate(&study, "live 1200-tick sweep")?;
     receipt["footprint_fixture"] = footprint_fixture(&mut study)?;
     bed_gate(&study, "after deterministic footprint fixture")?;
+    receipt["sand_tools_fixture"] = sand_tools_fixture(&mut study)?;
+    bed_gate(&study, "after deterministic sand-tools fixture")?;
     let windbreak = CAMP_ANCHORS[1];
     let tidewatch = CAMP_ANCHORS[2];
     if study.weather.rain < 0.7
@@ -1825,6 +1949,138 @@ fn clear_grass_near_line(
         q.distance_squared(closest) > radius_sq
     });
     renderer.upload_grass_instances(&study.grass);
+}
+
+/// JSON view of one sand-tool receipt.
+fn sand_tool_json(receipt: &shore_bed::SandToolReceipt) -> serde_json::Value {
+    serde_json::json!({
+        "kind": receipt.kind.map(|kind| kind.label()),
+        "applied": receipt.applied,
+        "volume_m3": receipt.volume_m3,
+        "source_budget_m3": receipt.source_budget_m3,
+        "returned_m3": receipt.returned_m3,
+        "cells": receipt.cells,
+        "peak_change_m": receipt.peak_change_m,
+        "closure_error_m3": receipt.closure_error_m3,
+    })
+}
+
+/// Deterministic T6 sand-tools proof at tick 1220: 8 counted hand-tool
+/// operations (2 dig, 3 pour_heap, wall_line, rill, smooth) staged just
+/// landward of the footprint line, in the same fixed camera. Volume comes from
+/// one counted bucket: digs add loose volume, pour/wall decrement it by their
+/// `volume_m3` and the unused budget is the receipt `returned_m3`.
+fn stage_sand_tools_proof(
+    study: &mut Study,
+    line_from: Vec2,
+    line_to: Vec2,
+) -> Result<serde_json::Value, String> {
+    let tick = study.sim.tick;
+    let center = line_from.lerp(line_to, 0.5);
+    let heading = (line_to - line_from).normalize_or_zero();
+    let right = Vec2::new(heading.y, -heading.x);
+    let land = Vec2::new(-right.x, -right.y);
+    let bucket_start = 0.0036_f64;
+    let mut bucket = bucket_start;
+    let mut receipts: Vec<serde_json::Value> = Vec::new();
+    let mut fail = |what: &str, receipt: &shore_bed::SandToolReceipt| -> String {
+        format!(
+            "sand-tools capture: {what} refused (kind {:?}, budget {})",
+            receipt.kind, receipt.source_budget_m3
+        )
+    };
+
+    let dig_a_at = center + land * 0.30 + heading * 0.95;
+    let dig_a = study.bed.dig(dig_a_at, 0.26, 0.028);
+    if !dig_a.applied {
+        return Err(fail("dig A", &dig_a));
+    }
+    bucket += dig_a.volume_m3;
+    receipts.push(sand_tool_json(&dig_a));
+
+    for (index, offset) in [0.42_f32, 0.0, -0.58].into_iter().enumerate() {
+        let at = center + land * (0.30 + 0.02 * index as f32) + heading * offset;
+        let budget = bucket.min(0.0010);
+        let receipt = study.bed.pour_heap(at, 0.25, 0.04, budget);
+        if !receipt.applied {
+            return Err(fail("pour_heap", &receipt));
+        }
+        if receipt.volume_m3 > budget + 1e-12
+            || (receipt.source_budget_m3 - receipt.volume_m3 - receipt.returned_m3).abs() > 1e-12
+        {
+            return Err("sand-tools capture: pour source budget did not close".into());
+        }
+        bucket -= receipt.volume_m3;
+        receipts.push(sand_tool_json(&receipt));
+    }
+
+    let wall_from = center + land * 0.62 - heading * 0.66;
+    let wall_to = center + land * 0.62 + heading * 0.66;
+    let wall_budget = bucket.min(0.0016);
+    let wall = study.bed.wall_line(wall_from, wall_to, 0.16, 0.045, 0.8, wall_budget);
+    if !wall.applied {
+        return Err(fail("wall_line", &wall));
+    }
+    if wall.volume_m3 > wall_budget + 1e-12 {
+        return Err("sand-tools capture: wall exceeded its source budget".into());
+    }
+    bucket -= wall.volume_m3;
+    receipts.push(sand_tool_json(&wall));
+
+    let rill_start = center + land * 0.72 - heading * 0.45;
+    let rill = study.bed.rill(rill_start, None, 0.65, 0.13, 0.022);
+    if !rill.applied {
+        return Err(fail("rill", &rill));
+    }
+    receipts.push(sand_tool_json(&rill));
+
+    let dig_b_at = center + land * 0.26 - heading * 0.98;
+    let dig_b = study.bed.dig(dig_b_at, 0.24, 0.026);
+    if !dig_b.applied {
+        return Err(fail("dig B", &dig_b));
+    }
+    bucket += dig_b.volume_m3;
+    receipts.push(sand_tool_json(&dig_b));
+
+    let smooth = study.bed.smooth(center + land * 0.32, 0.26, 0.5);
+    if !smooth.applied {
+        return Err(fail("smooth", &smooth));
+    }
+    receipts.push(sand_tool_json(&smooth));
+
+    study
+        .bed
+        .validate()
+        .map_err(|reason| format!("sand-tools capture: {reason}"))?;
+    let ledger = study.bed.ledger();
+    let closure = study.bed.closure_error_m3().abs();
+    let moved = ledger.tool_dig_m3
+        + ledger.tool_place_m3
+        + ledger.tool_rill_m3
+        + ledger.tool_smooth_moved_m3;
+    if closure > 1e-6 + 0.005 * moved {
+        return Err(format!("sand-tools capture ledger closure {closure:.6e} m³"));
+    }
+    let (lo, hi) = study.bed.delta_min_max();
+    Ok(serde_json::json!({
+        "tick": tick,
+        "operations": ledger.tool_operations,
+        "bucket_start_m3": bucket_start,
+        "bucket_end_m3": bucket,
+        "bucket_balance_error_m3": (bucket_start + ledger.tool_dig_m3
+            - ledger.tool_place_m3 - bucket).abs(),
+        "receipts": receipts,
+        "tool_dig_m3": ledger.tool_dig_m3,
+        "tool_place_m3": ledger.tool_place_m3,
+        "tool_rill_m3": ledger.tool_rill_m3,
+        "tool_smooth_moved_m3": ledger.tool_smooth_moved_m3,
+        "tool_source_spent_m3": ledger.tool_source_spent_m3,
+        "tool_operations": ledger.tool_operations,
+        "closure_error_m3": study.bed.closure_error_m3(),
+        "delta_min_m": lo,
+        "delta_max_m": hi,
+        "state_hash": study.bed.state_hash_hex(),
+    }))
 }
 
 /// Same fixed study camera without dynamic actors. The dragon's live flight
@@ -2116,6 +2372,20 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     receipt["footprint_staging"]["footprints_after_wash"] = study.bed.footprint_count().into();
     receipt["footprint_staging"]["eroded_volume_after_wash"] =
         study.bed.ledger().flow_eroded_m3.into();
+
+    // ---- T6 sand hand-tools proof (same camera, tick 1220) ----------------
+    let sand_tools = stage_sand_tools_proof(&mut study, line_from, line_to)?;
+    capture_bed_frame(
+        out,
+        "12-sand-tools.png",
+        &mut study,
+        &mut renderer,
+        footprint_view,
+        weather,
+    )?;
+    receipt["sand_tools"] = sand_tools;
+    receipt["shore_bed_after_tools"] = study.bed_receipt();
+
     receipt["capture"] = serde_json::json!({
         "backend": format!("{:?}", renderer.adapter_info().backend),
         "adapter": renderer.adapter_info().name,
@@ -2129,6 +2399,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         "hearth_tick": 840,
         "footprint_tick": 840,
         "footprint_erosion_tick": 1220,
+        "sand_tools_tick": 1220,
         "fuel_cut_tick": 960,
         "smolder_tick": 1004,
         "squall_tick": 1200,
@@ -2155,6 +2426,7 @@ pub(super) fn windowed(smoke: bool) -> Result<(), String> {
         camp_index: 0,
         walk: Vec2::ZERO,
         walking: [false; 4],
+        sand_bucket_m3: 0.0015,
         smoke_left: smoke.then_some(5),
         result: Ok(()),
     };
@@ -2174,6 +2446,8 @@ struct ShoreApp {
     camp_index: usize,
     walk: Vec2,
     walking: [bool; 4],
+    /// Counted loose-sand bucket for the Z/X/B/V/N hand-tool lane (m³).
+    sand_bucket_m3: f32,
     smoke_left: Option<u32>,
     result: Result<(), String>,
 }
@@ -2204,6 +2478,55 @@ impl ShoreApp {
         tracks.step(p, tick, wetness, |foot| {
             bed.stamp_foot(&foot);
         });
+    }
+
+    /// Centre-screen ray to the bed: march from the camera eye through its
+    /// target and bisect the first ground crossing, then clamp into the local
+    /// Surf Cove bed so a tool cannot target outside the study.
+    fn aim_on_bed(&self) -> Vec2 {
+        let camera = self.view_camera();
+        let direction = (camera.target - camera.eye).normalize_or_zero();
+        let origin = camera.eye - SURF_COVE_POS;
+        if direction.length_squared() < 1e-8 {
+            return Vec2::ZERO;
+        }
+        let mut previous = 0.0_f32;
+        let mut t = 0.0_f32;
+        let mut hit = None;
+        while t <= 160.0 {
+            let p = origin + direction * t;
+            let ground = terrain_height(p.x, p.z) + self.study.bed.sample_delta(p.x, p.z);
+            if p.y <= ground {
+                let mut lo = previous;
+                let mut hi = t;
+                for _ in 0..24 {
+                    let mid = 0.5 * (lo + hi);
+                    let q = origin + direction * mid;
+                    let g = terrain_height(q.x, q.z) + self.study.bed.sample_delta(q.x, q.z);
+                    if q.y > g {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                hit = Some(0.5 * (lo + hi));
+                break;
+            }
+            previous = t;
+            t += 0.25;
+        }
+        let point = origin + direction * hit.unwrap_or(8.0);
+        Vec2::new(point.x.clamp(-23.6, 23.6), point.z.clamp(-23.6, 7.6))
+    }
+
+    fn tool_title(&self, message: &str) {
+        if let Some(window) = &self.window {
+            window.set_title(&format!(
+                "{} · bucket {:.2} L — {SHORE_TITLE}",
+                message,
+                self.sand_bucket_m3 * 1000.0
+            ));
+        }
     }
 
     fn view_camera(&self) -> CameraFrame {
@@ -2298,7 +2621,7 @@ impl ShoreApp {
     }
 }
 
-const SHORE_TITLE: &str = "Fernbank · 1 Beach (WASD) · 2 Breakers · 3 Camp (Tab to cycle) · 4 Dragons · 5 Shallows · C Safe camp · E Save · L Restore · F Fuel · R Replay";
+const SHORE_TITLE: &str = "Fernbank · 1 Beach (WASD) · 2 Breakers · 3 Camp (Tab to cycle) · 4 Dragons · 5 Shallows · C Safe camp · E Save · L Restore · F Fuel · R Replay · Z Dig · X Pour · V Smooth · B Wall · N Rill";
 
 impl ApplicationHandler for ShoreApp {
     fn resumed(&mut self, active: &ActiveEventLoop) {
@@ -2399,6 +2722,75 @@ impl ApplicationHandler for ShoreApp {
                     PhysicalKey::Code(KeyCode::KeyF) if self.restore.is_none() => {
                         self.study.toggle_fuel()
                     }
+                    PhysicalKey::Code(KeyCode::KeyZ) if self.restore.is_none() => {
+                        let point = self.aim_on_bed();
+                        let receipt = self.study.bed.dig(point, 0.30, 0.026);
+                        if receipt.applied {
+                            self.sand_bucket_m3 =
+                                (self.sand_bucket_m3 + receipt.volume_m3 as f32).min(0.06);
+                        }
+                        self.tool_title(&format!(
+                            "Dig {:.1} L loose",
+                            receipt.volume_m3 * 1000.0
+                        ));
+                    }
+                    PhysicalKey::Code(KeyCode::KeyX) if self.restore.is_none() => {
+                        let point = self.aim_on_bed();
+                        let budget = f64::from(self.sand_bucket_m3);
+                        let receipt = self.study.bed.pour_heap(point, 0.30, 0.035, budget);
+                        if receipt.applied {
+                            self.sand_bucket_m3 = (self.sand_bucket_m3
+                                - receipt.volume_m3 as f32)
+                                .max(0.0);
+                        }
+                        self.tool_title(&format!(
+                            "Pour {:.1} L from {:.1} L (returned {:.1} L)",
+                            receipt.volume_m3 * 1000.0,
+                            receipt.source_budget_m3 * 1000.0,
+                            receipt.returned_m3 * 1000.0
+                        ));
+                    }
+                    PhysicalKey::Code(KeyCode::KeyV) if self.restore.is_none() => {
+                        let point = self.aim_on_bed();
+                        let receipt = self.study.bed.smooth(point, 0.36, 0.55);
+                        self.tool_title(&format!(
+                            "Smooth {:.1} L moved",
+                            receipt.volume_m3 * 1000.0
+                        ));
+                    }
+                    PhysicalKey::Code(KeyCode::KeyB) if self.restore.is_none() => {
+                        let point = self.aim_on_bed();
+                        let camera = self.view_camera();
+                        let forward = camera.target - camera.eye;
+                        let dir = Vec2::new(forward.x, forward.z).normalize_or_zero();
+                        let side = Vec2::new(-dir.y, dir.x);
+                        let from = point - side * 0.45;
+                        let to = point + side * 0.45;
+                        let wetness = self.study.sim.wetness_at(point.x, point.y);
+                        let budget = f64::from(self.sand_bucket_m3);
+                        let receipt =
+                            self.study
+                                .bed
+                                .wall_line(from, to, 0.14, 0.04, wetness, budget);
+                        if receipt.applied {
+                            self.sand_bucket_m3 = (self.sand_bucket_m3
+                                - receipt.volume_m3 as f32)
+                                .max(0.0);
+                        }
+                        self.tool_title(&format!(
+                            "Wall {:.1} L (wetness {:.2})",
+                            receipt.volume_m3 * 1000.0,
+                            wetness
+                        ));
+                    }
+                    PhysicalKey::Code(KeyCode::KeyN) if self.restore.is_none() => {
+                        let point = self.aim_on_bed();
+                        let receipt = self.study.bed.rill(point, None, 0.8, 0.14, 0.022);
+                        self.tool_title(&format!(
+                            "Rill {:.1} L cut downhill",
+                            receipt.volume_m3 * 1000.0
+                        ));
+                    }
                     PhysicalKey::Code(KeyCode::KeyE)
                         if self.view == 2 && self.restore.is_none() =>
                     {
@@ -2425,6 +2817,7 @@ impl ApplicationHandler for ShoreApp {
                             self.restore = None;
                             self.accumulator = 0.0;
                             self.walk = Vec2::ZERO;
+                            self.sand_bucket_m3 = 0.0015;
                             self.study = study;
                             if let Some(r) = &mut self.renderer {
                                 self.study.upload(r);

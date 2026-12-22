@@ -210,5 +210,7 @@ The G4c files were not edited by this slice.
   persistent sub-emitters, lifecycle expressions or emitter collections. Existing `step_resident`
   constraints apply.
 * **Canonical recipes are authoring examples.** Only ember's values were originally proof-derived;
-  rain/splash/waterfall/pollen are validated/converted but not proof-rendered.
+  rain/splash/waterfall/pollen are validated/converted here and now proof-rendered through the
+  same producer/runtime path in [continuum-five-effects-v1](../continuum-five-effects-v1/README.md)
+  (Wave I G4j).
 * **No Tessera recipe consumer.** `TesseraGeometryRecipe` remains data-only in this slice.

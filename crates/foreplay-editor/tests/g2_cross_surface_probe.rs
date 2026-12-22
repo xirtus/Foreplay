@@ -110,3 +110,130 @@ fn cli_harness_mcp_and_open_studio_session_rejects_stale_studio_writer() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_selected_default_edit_is_visible_and_undoable_in_studio_session() {
+    fn glb(json: &[u8]) -> Vec<u8> {
+        let json_len = json.len().next_multiple_of(4);
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((20 + json_len as u32).to_le_bytes());
+        bytes.extend((json_len as u32).to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.resize(20 + json_len, b' ');
+        bytes
+    }
+
+    let dir = temp_dir();
+    let project_dir = dir.join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let project_path = SuperPersonaProgram::new_project("Studio selection undo")
+        .unwrap()
+        .save(&project_dir)
+        .unwrap();
+    let source = dir.join("Assets/Hero GLB.glb");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        &source,
+        glb(br#"{"asset":{"version":"2.0"},"extras":{"tone":"a"}}"#),
+    )
+    .unwrap();
+    let document_path = dir.join("Hero.persona.json");
+    super_persona::CharacterDocument::create(
+        &document_path,
+        &source,
+        super_persona::CharacterSourceProvenance {
+            origin: super_persona::CharacterSourceOrigin::Humanoit,
+            label: "MCP default-target Studio undo fixture".into(),
+        },
+    )
+    .unwrap();
+    let path_text = project_path.display().to_string();
+    let mut mcp = SuperPersonaMcp::with_allowed_roots(vec![dir.clone()]);
+    mcp.set_selection_state_file(dir.join("selection.json"))
+        .unwrap();
+    let attached = dispatch(
+        &mcp,
+        "super_persona_attach_character_document",
+        &json!({
+            "path": path_text,
+            "expected_revision": 0,
+            "character_document_path": document_path.display().to_string()
+        }),
+    )
+    .unwrap();
+    assert_eq!(attached["receipt"]["new_revision"], 1);
+    let selected = dispatch(
+        &mcp,
+        "super_persona_select_character",
+        &json!({"path": path_text, "expected_revision": 1}),
+    )
+    .unwrap();
+    assert_eq!(selected["selection"]["project_revision"], 1);
+    assert!(selected["selection"]["character_document_path"].is_string());
+
+    // MCP edit uses the selected default target (no explicit path).
+    let edited = dispatch(
+        &mcp,
+        "super_persona_set_title",
+        &json!({"expected_revision": 1, "title": "MCP selected default edit"}),
+    )
+    .unwrap();
+    assert_eq!(edited["receipt"]["new_revision"], 2);
+    assert_eq!(edited["program"]["title"], "MCP selected default edit");
+
+    // Studio opens the same saved facade/ledger, not a parallel state.
+    let mut studio = SuperPersonaSession::open(&project_path).unwrap();
+    assert_eq!(studio.revision(), Some(2));
+    assert_eq!(studio.title(), Some("MCP selected default edit"));
+    assert!(studio.can_undo());
+    let undo = studio.undo().unwrap();
+    assert_eq!(undo.new_revision, 3);
+    assert_eq!(undo.actor, "undo");
+    assert_eq!(undo.changed_components, vec!["title".to_string()]);
+    assert_eq!(studio.revision(), Some(3));
+    assert_eq!(studio.title(), Some("Studio selection undo"));
+    let after_undo = SuperPersonaProgram::open(&project_path).unwrap();
+    assert_eq!(after_undo.revision(), 3);
+    assert_eq!(after_undo.title(), "Studio selection undo");
+    assert_eq!(after_undo.history().len(), 3);
+    assert!(matches!(
+        after_undo.history().last().unwrap().change,
+        super_persona::SuperPersonaChange::Undo { undone_revision: 2 }
+    ));
+
+    // The MCP default target sees the Studio undo revision immediately.
+    let mcp_after_undo = dispatch(&mcp, "super_persona_show", &json!({})).unwrap();
+    assert_eq!(mcp_after_undo["program"]["revision"], 3);
+    assert_eq!(mcp_after_undo["program"]["title"], "Studio selection undo");
+    let stale = dispatch(
+        &mcp,
+        "super_persona_set_title",
+        &json!({"expected_revision": 1, "title": "stale selected write"}),
+    )
+    .unwrap_err();
+    assert!(stale.contains("stale revision: expected 1, actual 3"), "{stale}");
+
+    // Studio redo restores the MCP edit on the same append-only ledger.
+    let redo = studio.redo().unwrap();
+    assert_eq!(redo.new_revision, 4);
+    assert_eq!(studio.title(), Some("MCP selected default edit"));
+    let after_redo = SuperPersonaProgram::open(&project_path).unwrap();
+    assert_eq!(after_redo.revision(), 4);
+    assert_eq!(after_redo.title(), "MCP selected default edit");
+    assert_eq!(after_redo.history().len(), 4);
+
+    let mcp_after_redo = dispatch(&mcp, "super_persona_show", &json!({})).unwrap();
+    assert_eq!(mcp_after_redo["program"]["revision"], 4);
+    assert_eq!(mcp_after_redo["program"]["title"], "MCP selected default edit");
+    let reselected = dispatch(
+        &mcp,
+        "super_persona_select_character",
+        &json!({"expected_revision": 4}),
+    )
+    .unwrap();
+    assert_eq!(reselected["selection"]["project_revision"], 4);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

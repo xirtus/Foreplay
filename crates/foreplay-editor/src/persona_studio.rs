@@ -1614,6 +1614,30 @@ impl PersonaStudioPanel {
         }
     }
 
+    /// Reopens this panel's Super Persona project from disk after another
+    /// surface (MCP/CLI) committed a newer revision.
+    ///
+    /// Discards the stale in-memory `SuperPersonaProgram` and rebuilds the
+    /// session's whole-state undo/redo stacks from the file's revision ledger
+    /// (via [`SuperPersonaSession::open`]). The external revision therefore
+    /// becomes visible here and can be undone with
+    /// [`PersonaStudioPanel::undo_super_persona`], which commits a new revision
+    /// and auto-saves. The previously open project is kept on failure.
+    pub fn reload_super_persona_project(&mut self) -> Result<(), String> {
+        let Some(path) = self.super_persona.path().map(Path::to_path_buf) else {
+            let message = "no Super Persona project is open to reload".to_string();
+            self.last_status = Some(format!("Error: {message}"));
+            return Err(message);
+        };
+        let previous_revision = self.super_persona.revision().unwrap_or_default();
+        self.open_super_persona_project(&path)?;
+        let revision = self.super_persona.revision().unwrap_or_default();
+        self.last_status = Some(format!(
+            "Reloaded Super Persona project from disk (revision {previous_revision} -> {revision}); undo history rebuilt from the revision ledger"
+        ));
+        Ok(())
+    }
+
     /// Authors one body control through `SuperPersonaProgram::apply`
     /// (`SuperPersonaCommand::SetBodyControls`) and saves the project. Returns
     /// the receipt revision the program reported.
@@ -2937,6 +2961,18 @@ impl PersonaStudioPanel {
                 } else {
                     let _ = self.open_super_persona_project(path);
                 }
+            }
+            if ui
+                .add_enabled(
+                    self.super_persona.path().is_some(),
+                    egui::Button::new("Reload from disk"),
+                )
+                .on_hover_text(
+                    "Discard this stale in-memory Super Persona program and reopen the project file; undo history is rebuilt from the ledger so an external MCP/CLI edit becomes Studio-undoable",
+                )
+                .clicked()
+            {
+                let _ = self.reload_super_persona_project();
             }
         });
 

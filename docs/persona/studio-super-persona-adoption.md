@@ -908,3 +908,17 @@ save → reopen → delete → undo → character-digest/LOD/state verification 
 Player reload. See [g7-1-scene-reload-round51.md](g7-1-scene-reload-round51.md).
 G7 gate state is unchanged (round-50 receipt FAIL 0/4); this is G7-1 component
 evidence only.
+
+
+## Round 53 — G7-3 Studio-visible undo after an agent/MCP edit
+
+After an MCP edit made on the persisted selection (`super_persona_set_title`
+with `path` omitted), an already-open Studio session sees `stale revision` and
+keeps its old state. The new **Reload from disk** button
+(`PersonaStudioPanel::reload_super_persona_project()`) reopens the project from
+disk, rebuilds the whole-state undo stack from the revision ledger and shows
+the agent revision; `Undo (Super Persona)` then commits the revert as a new
+revision and auto-saves. Checked-in test:
+`crates/foreplay-editor/tests/g7_3_studio_undo_agent_edit.rs`. See
+[g7-3-studio-undo-round53.md](g7-3-studio-undo-round53.md). G7-3 still needs
+the SuperPersona OSC bridge for a gate pass.
