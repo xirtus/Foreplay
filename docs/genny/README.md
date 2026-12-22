@@ -75,9 +75,51 @@ CPU Vulkan driver. Receipt: [`receipts/genny_pose_suite.json`](receipts/genny_po
 | squat hold | ![](renders/squat_hold.jpg) |
 | run, phase 4 | ![](renders/run_cycle_phase04.jpg) |
 
-Honest state: Genny's own skin is still a proxy mannequin. The tissue result
-is meant to be carried onto Persona bodies (`embed_mesh` /
-`correction_for`); that wiring is the next step.
+Genny's own skin is a proxy mannequin; real bodies come next.
+
+### Genny on a real body (Persona / MHR)
+
+`foreplay_anatomy::rigged` puts any skinned body on Genny's anatomy:
+
+1. `RiggedMesh::from_grig_bytes` reads a `.grig` file. Make one from Meta's
+   MHR (Apache-2.0) with
+   `python3 -I scripts/genny/mhr_to_grig.py rig.npz lod1.npz body.grig`
+   (the npz files come from the two MHR release zips whose sha256 values are
+   pinned in Persona's `fetch_mhr.sh`; never commit them or the `.grig`).
+2. `fit_dna(&mhr_landmarks(&mesh)?, &AnatomyDna::default())` fits stature,
+   leg length, shoulder/pelvis width and arm length (6 regenerate-and-measure
+   rounds).
+3. `GennyBody::from_rigged(asset, &mesh)` maps the body segment by segment
+   onto Genny's skeleton (thigh onto femur, upper arm onto humerus, ...),
+   which also lifts MHR's A-pose to Genny's T-pose, and converts its skin
+   weights onto Genny bones. Named guesses: hands and feet keep their shape
+   (uniform scale), torso/neck/head use a uniform stature scale.
+4. Per frame: `body.skin(genny.bone_matrices())` plus
+   `genny.correction_for(&genny.cage_correction(&cage), &embedding)`,
+   smoothed over the body mesh with `MeshSmoother` (30 passes; without it
+   the coarse cage leaves spikes at the hips in a squat).
+
+```sh
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+cargo run --release -p foreplay-render --example genny_pose_suite -- \
+  --body body.grig --out /tmp/genny_persona
+```
+
+Rows: skinning only, tissue correction exaggerated x4 (to see where it
+acts), final. Receipt: [`receipts/genny_pose_suite_persona_mhr.json`](receipts/genny_pose_suite_persona_mhr.json)
+(MHR mean body, 18,439 vertices; under 1 s per shot on a CPU Vulkan driver).
+
+| shot | sheet |
+|---|---|
+| T-pose | ![](renders/persona_tpose.jpg) |
+| biceps curl hold | ![](renders/persona_bicep_curl_hold.jpg) |
+| squat hold | ![](renders/persona_squat_hold.jpg) |
+| run, phase 4 | ![](renders/persona_run_cycle_phase04.jpg) |
+
+Known gaps: the tissue cage is coarse (599 vertices, 1,096 tets), so the
+correction is broad (thigh and buttock fullness, biceps thickening), not
+fine muscle striation; the hands and feet are not simulated; poses are
+retargeted by Genny's skeleton, not MHR's own rig.
 
 ## Locked ABI and runtime contract
 

@@ -25,10 +25,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use foreplay_anatomy::pose::{ProtocolPose, embed_skin, protocol_pose};
+use foreplay_anatomy::rigged::{GennyBody, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna};
-use foreplay_render::anatomy::GennyCharacter;
+use foreplay_render::anatomy::{GennyCharacter, MeshSmoother};
 
 const FPS: f32 = 24.0;
+/// Smoothing passes over the tissue correction carried onto a body mesh.
+const SMOOTH_ITERATIONS: u32 = 30;
 /// Solver steps per 24 fps source frame (each runs the HERO substeps).
 const STEPS_PER_FRAME: u32 = 3;
 
@@ -237,15 +240,17 @@ struct Args {
     out: PathBuf,
     width: usize,
     shots: Vec<String>,
+    body: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { out: PathBuf::from("target/genny_pose_suite"), width: 960, shots: vec![] };
+    let mut a = Args { out: PathBuf::from("target/genny_pose_suite"), width: 960, shots: vec![], body: None };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
             "--out" => a.out = PathBuf::from(it.next().expect("--out DIR")),
             "--width" => a.width = it.next().and_then(|v| v.parse().ok()).expect("--width N"),
+            "--body" => a.body = Some(PathBuf::from(it.next().expect("--body FILE.grig"))),
             "--shots" => a.shots = it.next().expect("--shots a,b").split(',').map(str::to_string).collect(),
             other => panic!("unknown argument {other}"),
         }
@@ -265,23 +270,47 @@ fn run() -> Result<(), String> {
     fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
     let t_all = Instant::now();
     let (device, queue, adapter) = create_device()?;
-    let mut genny = GennyCharacter::new(&device, &queue, &AnatomyDna::default()).map_err(|e| e.to_string())?;
+    // Optional real body (Persona / MHR .grig): fit Genny's DNA to it and map
+    // it onto Genny's skeleton; its skin then gets Genny's tissue correction.
+    let rigged = match &args.body {
+        Some(p) => Some(RiggedMesh::from_grig_bytes(&fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let dna = match &rigged {
+        Some(m) => fit_dna(&mhr_landmarks(m).map_err(|e| e.to_string())?, &AnatomyDna::default()).map_err(|e| e.to_string())?,
+        None => AnatomyDna::default(),
+    };
+    let mut genny = GennyCharacter::new(&device, &queue, &dna).map_err(|e| e.to_string())?;
+    let body = match &rigged {
+        Some(m) => Some(GennyBody::from_rigged(genny.asset(), m).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let body_emb = body.as_ref().map(|b| genny.embed_mesh(&b.rest_positions, 0.04));
+    let smoother = body.as_ref().map(|b| MeshSmoother::new(b.rest_positions.len(), &b.triangles));
     genny.steps_per_frame = STEPS_PER_FRAME;
     let t_settle = Instant::now();
     genny.settle(&device, &queue, 1.0).map_err(|e| e.to_string())?;
     let settle_s = t_settle.elapsed().as_secs_f32();
     let asset: &AnatomyAsset = genny.asset();
-    let tris: Vec<[u32; 3]> = asset.skin_triangles().to_vec();
-    let h_rest = asset.rest_positions().iter().map(|p| p[1]).fold(f32::MIN, f32::max);
-    let skin_n = asset.rest_positions().len();
+    let tris: Vec<[u32; 3]> = match &body {
+        Some(b) => b.triangles.clone(),
+        None => asset.skin_triangles().to_vec(),
+    };
+    let h_rest = match &body {
+        Some(b) => b.rest_positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max),
+        None => asset.rest_positions().iter().map(|p| p[1]).fold(f32::MIN, f32::max),
+    };
+    let skin_n = body.as_ref().map_or(asset.rest_positions().len(), |b| b.rest_positions.len());
     let cage_n = asset.tet_positions().len();
     let tet_n = asset.tetrahedra().len();
     let target = [0.0, 0.5 * h_rest, 0.0];
     let ortho_w = 1.25 * h_rest * 16.0 / 9.0;
     let (w, h) = (args.width, args.width * 9 / 16);
 
+    let body_name = args.body.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_else(|| "genny proxy skin".into());
+    let middle_row = if body.is_some() { "tissue correction exaggerated x4" } else { "solved cage (raw, with gravity sag)" };
     let mut receipt = String::new();
-    let _ = writeln!(receipt, "{{\n  \"adapter\": \"{adapter}\",\n  \"h_rest_m\": {h_rest:.6},\n  \"skin_vertices\": {skin_n},\n  \"cage_vertices\": {cage_n},\n  \"tets\": {tet_n},\n  \"settle_seconds\": {settle_s:.3},\n  \"rows\": [\"lbs (skinning only)\", \"solved cage (raw, with gravity sag)\", \"genny (skinning + tissue correction)\"],\n  \"shots\": [");
+    let _ = writeln!(receipt, "{{\n  \"adapter\": \"{adapter}\",\n  \"h_rest_m\": {h_rest:.6},\n  \"skin_vertices\": {skin_n},\n  \"cage_vertices\": {cage_n},\n  \"tets\": {tet_n},\n  \"settle_seconds\": {settle_s:.3},\n  \"body\": \"{}\",\n  \"rows\": [\"lbs (skinning only)\", \"{}\", \"genny (skinning + tissue correction)\"],\n  \"shots\": [", body_name, middle_row);
     let shot_list = shots(&args.shots);
     for (si, shot) in shot_list.iter().enumerate() {
         let t0 = Instant::now();
@@ -297,9 +326,20 @@ fn run() -> Result<(), String> {
         }
         let cage = genny.read_cage(&device, &queue).map_err(|e| e.to_string())?;
         let finite = cage.iter().all(|p| p.iter().all(|v| v.is_finite()));
-        let lbs = genny.lbs_skin();
-        let embedded = embed_skin(genny.asset(), &cage);
-        let skin = genny.read_skin(&device, &queue).map_err(|e| e.to_string())?;
+        let (lbs, embedded, skin) = match (&body, &body_emb) {
+            (Some(b), Some(emb)) => {
+                let lbs = b.skin(genny.bone_matrices());
+                let mut corr = genny.correction_for(&genny.cage_correction(&cage), emb);
+                if let Some(sm) = &smoother {
+                    sm.smooth(&mut corr, SMOOTH_ITERATIONS);
+                }
+                // Middle row for a body: the correction alone, exaggerated x4.
+                let exaggerated: Vec<[f32; 3]> = lbs.iter().zip(&corr).map(|(p, c)| [p[0] + 4.0 * c[0], p[1] + 4.0 * c[1], p[2] + 4.0 * c[2]]).collect();
+                let skin: Vec<[f32; 3]> = lbs.iter().zip(&corr).map(|(p, c)| [p[0] + c[0], p[1] + c[1], p[2] + c[2]]).collect();
+                (lbs, exaggerated, skin)
+            }
+            _ => (genny.lbs_skin(), embed_skin(genny.asset(), &cage), genny.read_skin(&device, &queue).map_err(|e| e.to_string())?),
+        };
         let (mut maxd, mut sumd) = (0.0f32, 0.0f64);
         for (a, b) in skin.iter().zip(&lbs) {
             let d = dot(sub(*a, *b), sub(*a, *b)).sqrt();

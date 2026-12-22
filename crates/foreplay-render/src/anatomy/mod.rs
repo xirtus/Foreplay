@@ -64,7 +64,7 @@ pub use asset_bridge::{
     BRIDGE_DEFAULT_LAMBDA_PA, BRIDGE_DEFAULT_MU_PA, BRIDGE_DEFAULT_PASSIVE_FIBER_PA,
     BRIDGE_DEFAULT_PIN_SNAP_M, BRIDGE_DEFAULT_SIGMA_MAX_PA, build_anatomy_bridge,
 };
-pub use character::{GennyCharacter, GennyConfig, SkinEmbedding};
+pub use character::{GennyCharacter, GennyConfig, MeshSmoother, SkinEmbedding};
 pub use color::{
     AnatomyLod, AnatomySchedule, ColorPlan, greedy_color_vertices, pack_index_words,
     validate_coloring, vertex_tet_csr,

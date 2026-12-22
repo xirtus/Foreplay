@@ -261,6 +261,67 @@ impl GennyCharacter {
     }
 }
 
+/// Smooths a per-vertex field (e.g. the tissue correction carried onto a
+/// body) over a mesh's edges, like a delta-mush pass on the correction
+/// only. The coarse tissue cage gives neighbouring body vertices slightly
+/// different tets; smoothing removes the resulting seams and spikes.
+#[derive(Clone, Debug, Default)]
+pub struct MeshSmoother {
+    offsets: Vec<u32>,
+    neighbors: Vec<u32>,
+}
+
+impl MeshSmoother {
+    pub fn new(vertex_count: usize, triangles: &[[u32; 3]]) -> Self {
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); vertex_count];
+        for t in triangles {
+            for k in 0..3 {
+                let (a, b) = (t[k] as usize, t[(k + 1) % 3]);
+                if a < vertex_count && (b as usize) < vertex_count {
+                    adj[a].push(b);
+                    adj[b as usize].push(a as u32);
+                }
+            }
+        }
+        let mut offsets = Vec::with_capacity(vertex_count + 1);
+        let mut neighbors = Vec::new();
+        offsets.push(0);
+        for mut n in adj {
+            n.sort_unstable();
+            n.dedup();
+            neighbors.extend(n);
+            offsets.push(neighbors.len() as u32);
+        }
+        Self { offsets, neighbors }
+    }
+
+    /// `iterations` Jacobi steps of `x <- (1-a) x + a * mean(neighbours)`, a = 0.5.
+    pub fn smooth(&self, field: &mut [[f32; 3]], iterations: u32) {
+        let n = self.offsets.len().saturating_sub(1).min(field.len());
+        let mut tmp = field.to_vec();
+        for _ in 0..iterations {
+            for i in 0..n {
+                let (s, e) = (self.offsets[i] as usize, self.offsets[i + 1] as usize);
+                if s == e {
+                    tmp[i] = field[i];
+                    continue;
+                }
+                let mut m = [0.0f32; 3];
+                for &j in &self.neighbors[s..e] {
+                    for a in 0..3 {
+                        m[a] += field[j as usize][a];
+                    }
+                }
+                let inv = 1.0 / (e - s) as f32;
+                for a in 0..3 {
+                    tmp[i][a] = 0.5 * field[i][a] + 0.5 * m[a] * inv;
+                }
+            }
+            field[..n].copy_from_slice(&tmp[..n]);
+        }
+    }
+}
+
 /// Tuning for [`GennyCharacter`].
 #[derive(Clone, Copy, Debug)]
 pub struct GennyConfig {
@@ -483,6 +544,19 @@ fn barycentric(v: &[[f32; 3]], p: [f32; 3]) -> Option<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoother_flattens_a_spike_and_keeps_constants() {
+        let tris = [[0u32, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]];
+        let sm = MeshSmoother::new(5, &tris);
+        let mut f = vec![[1.0f32, 2.0, 3.0]; 5];
+        sm.smooth(&mut f, 10);
+        assert!(f.iter().all(|v| (v[0] - 1.0).abs() < 1e-6 && (v[2] - 3.0).abs() < 1e-6));
+        let mut g = vec![[0.0f32; 3]; 5];
+        g[0] = [1.0, 0.0, 0.0];
+        sm.smooth(&mut g, 4);
+        assert!(g[0][0] < 0.5);
+    }
 
     #[test]
     fn barycentric_reproduces_point() {
