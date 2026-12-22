@@ -211,3 +211,16 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G3m perf comparison | **Benchmark-level timing table delivered; load-contended** | 1024×576 same camera, 7,923 items/1,006,560 tris. CPU encode+submit median/p95: visbuf .688/21.708 ms vs legacy 50.715/209.147 ms (73.7×); sync frame wall 7.518/59.260 vs 82.283/218.470 ms (10.9×); pipelined 15.647 vs 89.529 ms/frame (5.72×). GPU timestamp probe (validation qualified) visbuf .669/6.035 ms vs legacy 61.903/122.321; host load 100–122, tails contaminated; no app presentation/editor view. Parity exact as G3i. [README](tessera-perf-comparison-v1/README.md) |
 
 **Lead verification:** artifact dirs present. Then run targeted tests for new code below. Wave H leaves: hardware RenderPass/vertex pulling (compute fallback only), GPU page-fault feedback/async streaming, GPU hierarchy indirect dispatch/main-view integration, Metal timestamp driver problem, cascade pixel integration. Goal not complete.
+
+---
+
+## Wave I — connect the pieces, evidence and artifacts
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3n GPU-driven selection → visbuf | Consume GPU hierarchy cull's visible selection directly to produce visbuf work items (no CPU selection readback for the cut); proof 50-view sweep/1M view. | `nanite_cluster_gpu.rs`, `nanite_compressed_visbuf.rs`, new example/docs | actual GPU selected→visbuf path with zero CPU selection; compare to CPU oracle; or exact blocker |
+| G3o Actual eframe window capture | Try launching the real editor window with same-device host and capture zero-copy presented view; if headless env blocks, prove exact. | editor main/example/docs only | real window screenshot/receipt or honest environmental blocker |
+| G4i Continuum 100k production runtime | Scale `PlayerRuntime` `ContinuumParticleProducer` path to 100k capacity; capture; measure state/alloc/perf honestly. | `continuum_producer.rs`/runtime/new proof/docs | 100k runtime proof with per-step no upload; p95 timing caveat; no full C-02 unless all gates |
+| G4j Five canonical effects | Render all 5 `ContinuumRecipe` canonical effects (rain/splash/ember/waterfall/pollen) through one runtime path; distinct images/hashes, data-only difference. | new proof/docs; reuse current producer/runtime | 5 distinct pixel receipts, no code changes needed for effect; gaps recorded |
+| P-08 Scorecard rows | Add verifier scorecard rows for Tessera/Continuum/MatSynth claims with receipt/verdict/limits fields; run tests. | `foreplay-verifier` scorecard + new tests/docs | actual scorecard rows persisted/checked, no vacuous pass |
+| P-03 Cook artifact seed | Immutable cooked artifact manifest for Continuum/Tessera recipes: format version, source digest, compiler version, settings hash, payload hash; content address. | `foreplay-export`/new module + CLI/docs | reproducible cooked artifact/cache test; old revision retained on failure if feasible |
