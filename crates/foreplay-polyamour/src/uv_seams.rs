@@ -460,13 +460,13 @@ fn assign_ids(
             taken_prev.insert(*pid);
         }
     }
-    for ci in 0..components.len() {
-        if ids[ci] != u32::MAX {
+    for (ci, slot) in ids.iter_mut().enumerate() {
+        if *slot != u32::MAX {
             continue;
         }
         let id = next_id;
         next_id += 1;
-        ids[ci] = id;
+        *slot = id;
         // Largest previous source of this component's faces, if any.
         let source = pairs.iter().find(|((c, _), _)| *c == ci).map(|((_, pid), _)| *pid);
         events.push(match source {
@@ -955,7 +955,7 @@ pub(crate) mod tests {
         vertical_seam(&mut g2, 4, 3);
         let split = flatten_seam_graph(&mesh, &g2, Some(&first.charts), &opts()).unwrap();
         assert_eq!(split.charts.charts.len(), 3);
-        assert_eq!(split.face_chart[2 * 1], right, "two-column part keeps the id");
+        assert_eq!(split.face_chart[2], right, "two-column part keeps the id");
         let new_id = split.face_chart[2 * 3];
         assert!(split.events.contains(&ChartEvent::Split { from: right, into: new_id }));
         assert_eq!(split.reused, vec![first.face_chart[0]]);
