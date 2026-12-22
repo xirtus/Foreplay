@@ -99,7 +99,7 @@ target/debug/fernbank_island --rocky-shore-capture /tmp/shore_handoff_check
 ```
 
 - `--rocky-shore-verify` currently **PASS** with the stable band-off path. It includes exact checkpoint replay, 226 visible 30 Hz crest frames, crest travel 0.215 m, S0 fixture, bed/contact fixtures, residue counts and the 5-op sand-tool fixture.
-- The full `shore` test count after the tools/residue increment is captured in [`shore-tests.log`](neptune-shoreline-implementation-proof/shore-tests.log) and the handoff PR; focused `shore_bed` run is 18/18.
+- The complete `shore` suite on the handoff HEAD is **65 passed, 0 failed** in [`shore-tests.log`](neptune-shoreline-implementation-proof/shore-tests.log); the focused `shore_bed` tool filter is 18/18.
 - `--rocky-shore-capture` writes 17 files. `07-clear-shallows.png` is the key band frame; `03-wet-rock-after-backwash.png` is the residue proof; `12-sand-tools.png` is the tool proof.
 - The default build currently has **no env switch** for the band. Reproduce a band-on frame only via a temporary Study/constructor change (or a test harness); do not add a permanent flag until 07 passes.
 - The verified stable source state is present at branch base; if an experiment fails, revert to that commit or your branch base.
