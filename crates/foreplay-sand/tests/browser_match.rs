@@ -2,6 +2,12 @@
 //! The same beach, bit for bit, as the browser version: every number of ground, sea, loose sand, flowing
 //! sand, walls and lump in hand, after waves, steps, a scoop, building, dripping, digging and a tide.
 //! `browser_match.txt` was recorded from the page's own WebAssembly by `browser_match.mjs`.
+//!
+//! Walls and the lump in hand use the lumps and balls shared with the snow (foreplay-lattice), which
+//! are faster and round differently in the last bits. For those, and for anything walls fall onto
+//! later, the check is that every amount (cells inside, volume, mass) stays within 0.1 % of the
+//! browser's at every stage: `browser_amounts.txt`, taken from the native port while it still
+//! matched the page bit for bit.
 use foreplay_sand::{Shore, v3};
 
 struct Hash(u32);
@@ -20,7 +26,30 @@ fn part(f: impl FnOnce(&mut Hash)) -> String {
     f(&mut h);
     format!("{:08x}", h.0)
 }
+/// Cells inside, volume and mass of what is built and what is in hand, and the ground's mass.
+fn amounts(s: &mut Shore) -> Vec<f64> {
+    let inside = |w: &foreplay_sand::volume::World| {
+        w.bricks
+            .iter()
+            .map(|b| b.phi.iter().filter(|p| **p < 0.0).count())
+            .sum::<usize>() as f64
+    };
+    let ball = &s.balls[0];
+    vec![
+        inside(&s.w),
+        inside(&s.dw),
+        s.w.volume() as f64,
+        s.dw.volume() as f64,
+        ball.phi.iter().filter(|p| **p < 0.0).count() as f64,
+        ball.volume() as f64,
+        ball.mass as f64,
+        // ground taken away or added since the start, not the whole beach
+        s.f.mass() - FRESH.with(|f| *f.get_or_init(|| s.f.mass())),
+        s.total() - FRESH_TOTAL.with(|f| *f.get_or_init(|| s.total())),
+    ]
+}
 fn say(s: &mut Shore, out: &mut Vec<String>, name: &str) {
+    AMOUNTS.with(|a| a.borrow_mut().push((name.to_string(), amounts(s))));
     let mut l = vec![name.to_string()];
     l.push(part(|h| (0..4096).for_each(|t| h.f(s.pack_tile(t)))));
     s.sea_export();
@@ -57,6 +86,11 @@ fn say(s: &mut Shore, out: &mut Vec<String>, name: &str) {
         h.bits(s.balls[0].mesh.i.iter().copied());
     }));
     out.push(l.join(" "));
+}
+thread_local! {
+    static FRESH: std::cell::OnceCell<f64> = const { std::cell::OnceCell::new() };
+    static FRESH_TOTAL: std::cell::OnceCell<f64> = const { std::cell::OnceCell::new() };
+    static AMOUNTS: std::cell::RefCell<Vec<(String, Vec<f64>)>> = const { std::cell::RefCell::new(vec![]) };
 }
 fn go(s: &mut Shore, n: usize) {
     for _ in 0..n {
@@ -200,5 +234,69 @@ fn same_beach_as_the_browser() {
     for (a, b) in o.iter().zip(&want) {
         println!("rust {a}\npage {b}");
     }
-    assert_eq!(o, want);
+    // bit for bit: ground, sea, loose and flowing sand, until fallen walls reach them
+    let cols = |l: &str, n: usize| l.split(' ').take(n).collect::<Vec<_>>().join(" ");
+    for (a, b) in o.iter().zip(&want) {
+        let n = if a.starts_with("ruin") { 1 } else { 5 };
+        assert_eq!(cols(a, n), cols(b, n));
+    }
+    assert_eq!(o.len(), want.len());
+    // within 0.1 %: walls, the lump in hand, and everything at the end
+    let got = AMOUNTS.with(|a| a.borrow().clone());
+    if std::env::var("SAND_WRITE_AMOUNTS").is_ok() {
+        let t: String = got
+            .iter()
+            .map(|(n, v)| {
+                format!(
+                    "{n} {}\n",
+                    v.iter()
+                        .map(|x| format!("{x:.9e}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            })
+            .collect();
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/browser_amounts.txt"),
+            t,
+        )
+        .unwrap();
+        return;
+    }
+    let want: Vec<(&str, Vec<f64>)> = include_str!("browser_amounts.txt")
+        .lines()
+        .map(|l| {
+            let mut w = l.split(' ');
+            (w.next().unwrap(), w.map(|x| x.parse().unwrap()).collect())
+        })
+        .collect();
+    let names = [
+        "walls in",
+        "drips in",
+        "walls m3",
+        "drips m3",
+        "hand in",
+        "hand m3",
+        "hand kg",
+        "ground moved kg",
+        "books kg",
+    ];
+    for ((stage, a), (s2, b)) in got.iter().zip(&want) {
+        assert_eq!(stage, s2);
+        for i in 0..names.len() {
+            // 0.1 %, and a gram where the browser's own number is near nothing
+            let tol = 1e-3 * b[i].abs() + if i >= 6 { 1e-3 } else { 1e-12 };
+            println!(
+                "{stage:6} {:9} native {:.6e} browser {:.6e}",
+                names[i], a[i], b[i]
+            );
+            assert!(
+                (a[i] - b[i]).abs() <= tol,
+                "{stage} {}: native {} browser {}",
+                names[i],
+                a[i],
+                b[i]
+            );
+        }
+    }
 }
