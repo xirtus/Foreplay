@@ -69,6 +69,7 @@ pub struct Properties {
 impl Material {
     pub const COUNT: usize = 31;
 
+    /// Catches fire next to a flame.
     #[must_use]
     pub fn burns(self) -> bool {
         self.properties().ignition.is_finite()
