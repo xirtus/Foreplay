@@ -132,6 +132,25 @@ const CUES: &[Cue] = &[
     (600, |p, _| p.pitch = -0.45),
     (605, |_, i| i.fire = true),
     (640, |_, i| i.fire = false),
+    // past the timed scene (`--until 1060`): roll a big ball and leave it
+    (700, |p, i| {
+        // towards the middle of the clearing, where nothing is in the way
+        let b = p.body.pos;
+        (p.yaw, p.pitch) = (b.x.atan2(b.y), -0.8);
+        i.roll = true
+    }),
+    (701, |_, i| {
+        i.roll = false;
+        i.walk.x = 1.0
+    }),
+    (1000, |_, i| i.walk.x = 0.0),
+    (1015, |_, i| i.roll = true),
+    (1016, |_, i| i.roll = false),
+    (1017, |_, i| i.walk.x = -1.0),
+    (1050, |p, i| {
+        i.walk.x = 0.0;
+        p.pitch = -0.55
+    }),
 ];
 const SHOTS: &[(u32, &str)] = &[
     (30, "arena"),
@@ -145,6 +164,8 @@ const SHOTS: &[(u32, &str)] = &[
     (460, "prints"),
     (658, "splash"),
     (690, "crater"),
+    (980, "rolling"),
+    (1060, "rolled"),
 ];
 
 fn scene(o: &Options) -> Result<(), Failure> {
@@ -189,6 +210,13 @@ fn scene(o: &Options) -> Result<(), Failure> {
                     .as_ref()
                     .is_none_or(|k| k.split(',').any(|k| k == s.1))
         });
+        if shot.is_some() && o.shots.is_some() && !o.bench {
+            // the window meshes changed built snow a few bricks a frame; a picture taken after many
+            // frames without drawing catches up first, as the window would have
+            for _ in 0..64 {
+                p.frame(&mut r);
+            }
+        }
         if o.bench || (shot.is_some() && o.shots.is_some()) {
             let t0 = Instant::now();
             let f = p.frame(&mut r);
@@ -204,12 +232,17 @@ fn scene(o: &Options) -> Result<(), Failure> {
                 .save(format!("{dir}/{name}.png"))?;
             let e = p.eye().p;
             println!(
-                "{name} {n}: eye {:.3} {:.3} {:.3}, ball {:.1} cm {:.0} g, flowing {}, grains {}, lumps {}, drift {:.3} kg",
+                "{name} {n}: eye {:.3} {:.3} {:.3}, ball {:.1} cm {:.0} g, rolled {:.0} cm {:.1} kg at {:.2} {:.2} {:.2}, flowing {}, grains {}, lumps {}, drift {:.3} kg",
                 e.x,
                 e.y,
                 e.z,
                 p.arms.r * 200.0,
                 p.arms.kg * 1e3,
+                p.roller.r * 200.0,
+                p.roller.kg,
+                p.roller.p.x,
+                p.roller.p.y,
+                p.roller.p.z,
                 p.snow.flowing(),
                 p.snow.d.g.len(),
                 p.snow.d.l.len(),
@@ -330,7 +363,12 @@ impl App {
         self.input.walk = Vec2::new(k(0, 1), k(3, 2));
         run.p
             .update(dt * if self.slow { 0.25 } else { 1.0 }, &self.input);
-        (self.input.jump, self.input.pack, self.input.put) = (false, false, false);
+        (
+            self.input.jump,
+            self.input.pack,
+            self.input.put,
+            self.input.roll,
+        ) = (false, false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
         use wgpu::CurrentSurfaceTexture as C;
         let out = match run.surface.get_current_texture() {
@@ -394,6 +432,7 @@ impl App {
             KeyCode::Space => i.jump = true,
             KeyCode::KeyF => i.pack = true,
             KeyCode::KeyN => i.put = true,
+            KeyCode::KeyB => i.roll = true,
             KeyCode::KeyT => self.slow = !self.slow,
             KeyCode::Escape => self.hold(false),
             KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 => {
