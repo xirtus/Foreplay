@@ -2205,6 +2205,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-quarry"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [

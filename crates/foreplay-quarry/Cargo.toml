@@ -1,0 +1,31 @@
+[package]
+name = "foreplay-quarry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "RockForge's volume cook: a rock is split out of its bed along joints, then weathered, chipped and cracked in a distance grid, and meshed with levels of detail, surface channels and a ground footprint for scatter"
+
+[features]
+default = []
+# Path-traced pictures with wgpu: the `rockshot` program.
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image"]
+
+[[bin]]
+name = "rockshot"
+path = "src/bin/rockshot.rs"
+required-features = ["render"]
+
+[dependencies]
+bevy_math = { workspace = true }
+libm = "0.2.16"
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }
+
+[lints]
+workspace = true
