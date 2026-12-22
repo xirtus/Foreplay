@@ -72,6 +72,8 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "CurveAnimate",
     "BlendShapes",
     "SequenceBlend",
+    "Bevel",
+    "Extrude",
 ];
 
 /// One input or output port.
@@ -415,6 +417,8 @@ impl SopOp {
             SopOp::CurveAnimate(_) => "CurveAnimate",
             SopOp::BlendShapes(_) => "BlendShapes",
             SopOp::SequenceBlend(_) => "SequenceBlend",
+            SopOp::Bevel(_) => "Bevel",
+            SopOp::Extrude(_) => "Extrude",
         }
     }
 
@@ -486,7 +490,9 @@ impl SopOp {
             | SopOp::Remesh { .. }
             | SopOp::SdfMorph { .. }
             | SopOp::LoopCut(_)
-            | SopOp::Knife(_) => vec![all()],
+            | SopOp::Knife(_)
+            | SopOp::Bevel(_)
+            | SopOp::Extrude(_) => vec![all()],
             // Input 1 only supplies the listed attributes, sites or blend values.
             SopOp::AttrTransfer { .. }
             | SopOp::VoronoiFracture { .. }
@@ -1209,6 +1215,56 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::Bevel(p) => {
+                    let extra: Vec<AttrAccess> =
+                        p.width_attr.iter().map(|a| n(Point, a)).collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "N"),
+                            n(Detail, "bevel_safe_width"),
+                            n(Detail, "bevel_skipped"),
+                        ],
+                        T::Rewires,
+                        true,
+                        // The default width and the stop rules look at the whole object.
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
+                SopOp::Extrude(p) => {
+                    let extra: Vec<AttrAccess> = [
+                        &p.distance_attr,
+                        &p.inset_attr,
+                        &p.twist_attr,
+                        &p.scale_attr,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|a| n(Prim, a))
+                    .collect();
+                    (
+                        geo_in(),
+                        modeling_reads(&extra),
+                        vec![
+                            n(Point, "P"),
+                            n(Vertex, "N"),
+                            n(Vertex, "uv0"),
+                            n(Detail, "extrude_safe_inset"),
+                            n(Detail, "extrude_skipped"),
+                        ],
+                        T::Rewires,
+                        true,
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::NLogN,
+                    )
+                }
                 SopOp::SequenceBlend(p) => {
                     let mut reads = vec![n(Point, "P"), n(Vertex, "point_ref")];
                     let mut writes = vec![n(Point, "P"), n(Detail, "blend_delta_bytes")];
@@ -1425,6 +1481,11 @@ pub(crate) mod tests {
                 blend: 0.5,
                 ..Default::default()
             }),
+            SopOp::Bevel(crate::bevel::BevelParams {
+                width_attr: Some("pscale".into()),
+                ..Default::default()
+            }),
+            SopOp::Extrude(crate::extrude::ExtrudeParams::default()),
         ]
     }
 
@@ -1528,6 +1589,8 @@ pub(crate) mod tests {
                     | "Subdivide"
                     | "LoopCut"
                     | "Knife"
+                    | "Bevel"
+                    | "Extrude"
             );
             assert_eq!(m.emits_topo_delta, modelling, "{kind}");
         }

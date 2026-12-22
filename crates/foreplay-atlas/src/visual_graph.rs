@@ -1833,6 +1833,8 @@ fn sop_op_label(op: &SopOp) -> &'static str {
         SopOp::RbdMaterialFracture { .. } => "RbdMaterialFracture",
         SopOp::BlendShapes(_) => "BlendShapes",
         SopOp::SequenceBlend(_) => "SequenceBlend",
+        SopOp::Bevel(_) => "Bevel",
+        SopOp::Extrude(_) => "Extrude",
         SopOp::Connectivity { .. } => "Connectivity",
         SopOp::FindShortestPath { .. } => "FindShortestPath",
         SopOp::Remesh { .. } => "Remesh",

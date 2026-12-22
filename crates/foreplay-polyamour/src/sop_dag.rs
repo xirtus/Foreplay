@@ -468,6 +468,10 @@ pub enum SopOp {
     /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
     /// positions reproduce an input exactly (see [`crate::sop_blend`]).
     SequenceBlend(crate::sop_blend::SequenceBlendParams),
+    /// Edge bevel with quad corner grids, collision stops and hardened normals ([`crate::bevel`]).
+    Bevel(crate::bevel::BevelParams),
+    /// Face or open-edge extrude with a safe or merging inset, and roofs ([`crate::extrude`]).
+    Extrude(crate::extrude::ExtrudeParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1657,6 +1661,24 @@ fn eval_sop_op(
                 node: node_id,
                 msg: format!("SequenceBlend: {msg}"),
             })
+        }
+        SopOp::Bevel(_) | SopOp::Extrude(_) => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let err = |msg| SopError::Modeling { node: node_id, msg };
+            let (geo, delta) = match op {
+                SopOp::Bevel(p) => crate::bevel::bevel(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Bevel: {e}")))?,
+                SopOp::Extrude(p) => crate::extrude::extrude(src, p)
+                    .map(|r| (r.0, r.1))
+                    .map_err(|e| err(format!("Extrude: {e}")))?,
+                _ => unreachable!(),
+            };
+            *topo_delta = Some(delta);
+            Ok(geo)
         }
     }
 }
