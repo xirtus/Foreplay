@@ -22,6 +22,9 @@ surface follows from how the road was built and what it went through.
 5. **Rain.** `Road::rain` fills the low places of the real heights; `Road::contact` tells a tyre
    height, slope, water depth, looseness and grip.
 
+`lie::Lie` then lays the road into rolling land: climbs, dips, banked bends and hillsides. Nothing
+is ever flat; a test holds it to that.
+
 `road_skin(p, px)` in `shaders/road_surface.wgsl` turns that field into millimetres: four sizes of
 crushed stone, each with its own outline, sink, tilt, mineral and wear, bitumen between them, worn
 paint that runs over the stones, sealed cracks, broomed concrete with joints, crust, lichen and
@@ -61,11 +64,12 @@ cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DI
 
 - Not measured on a real graphics card: this renderer is for stills (about a minute for a full HD
   picture on a processor), not a game frame.
-- The road here is a straight stretch in its own frame, gently bent for pictures. It will follow
-  the routes that TerrainForge fits into the land (`RoadSpec` in, route stations out).
+- `lie::Lie` rolls the test strip through hills and bends. TerrainForge's routes
+  (`foreplay_terrain::landform::carve_with_routes`) take over next, with their own water and washouts.
+- Rainline draws the asphalt and gravel, but not yet the cracks, potholes and loose stones.
 - Cobbles, bridges, junctions.
 
 ## Pictures
 
-In `docs/design/causeway-road-surfaces/`. The `-before-after` sheets put Causeway's older pictures
-next to the new ones; the place and the camera are not the same.
+In `docs/design/causeway-road-surfaces/`. `forest-*-before-after` is Rainline, the drivable forest,
+from one camera. In `pavement-before-after` the place and the camera differ.

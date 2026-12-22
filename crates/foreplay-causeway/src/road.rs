@@ -560,7 +560,10 @@ impl Road {
         let nx = self.nx;
         let mut damp = vec![0.0f32; self.cells.len()];
         for (k, d) in damp.iter_mut().enumerate() {
-            *d = smooth(0.0, 0.012, pond[k] - self.cells[k].h);
+            // the shore of a drying puddle is ragged: roots, crumbs and old prints
+            let (x, z) = (((k % nx) as f32 + 0.5) * CELL - REACH, ((k / nx) as f32 + 0.5) * CELL);
+            let shore = 0.0045 + 0.0085 * rough(x, z, 0.16, 3, b.seed + 97);
+            *d = smooth(0.0, 0.016, pond[k] - self.cells[k].h - shore.max(0.0));
         }
         let mud = Net { from: [-1.3, 0.0], size: [2.6, LENGTH], pitch: 0.017, reach: 0.034, seed: b.seed + 4, steps: 7, shortest: 6 }
             .fracture(|x, z| {

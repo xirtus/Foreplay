@@ -14,6 +14,7 @@
 //! Without features nothing here knows about a graphics card.
 
 pub mod fracture;
+pub mod lie;
 #[cfg(feature = "render")]
 pub mod pieces;
 #[cfg(feature = "render")]
@@ -23,6 +24,7 @@ pub mod road;
 pub mod wheel;
 
 pub use fracture::{Broken, Crack, Layer, Net};
+pub use lie::Lie;
 pub use road::{Build, Cell, Class, Contact, Loose, Road};
 
 /// WGSL: the dry surface (`road_skin`) from the field: height, colour, roughness. Goes after

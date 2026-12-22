@@ -24,11 +24,13 @@ foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }
+foreplay-causeway = { path = "../foreplay-causeway" }
 foreplay-flora = { path = "../foreplay-flora" }
 foreplay-matsynth = { workspace = true }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
 foreplay-raindrops = { path = "../foreplay-raindrops" }
+foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-terrain = { path = "../foreplay-terrain" }
 neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }

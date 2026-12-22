@@ -198,3 +198,21 @@ fn mean(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     assert!(worst < 0.07, "colour is off by {:.0} % at some distance", worst * 100.0);
 }
+
+/// Climbs, dips, hillsides and bends everywhere, but none a car could not take.
+#[test]
+fn nothing_is_ever_flat_and_nothing_is_a_cliff() {
+    let lie = crate::Lie { hills: 1.0, bends: 5.0, ..crate::Lie::FLAT };
+    let (mut low, mut high, mut steepest, mut level) = (f32::MAX, f32::MIN, 0.0f32, 0);
+    for k in 0..1000 {
+        let z = k as f32 * 0.2;
+        let climb = (lie.height(0.0, z + 0.1) - lie.height(0.0, z - 0.1)) / 0.2;
+        (low, high) = (low.min(lie.height(0.0, z)), high.max(lie.height(0.0, z)));
+        steepest = steepest.max(climb.abs());
+        level = if climb.abs() < 0.01 { level + 1 } else { 0 };
+        assert!(level < 15, "3 m of flat road at {z}");
+        assert!((lie.middle(z + 0.1).0 - lie.middle(z - 0.1).0).abs() / 0.2 < 0.9);
+    }
+    assert!(high - low > 2.0 && steepest < 0.25, "{low}..{high} m, {steepest}");
+    assert_eq!(crate::Lie::FLAT.place(1.5, 40.0), [1.5, 0.0, 40.0]);
+}

@@ -57,8 +57,12 @@ fn road_cell(p: vec2<f32>) -> Cell {
 }
 
 // far off, grass is only its colour
+const PAVED = 2.6;          // width of a street's pavement (m), as in src/pieces.rs
 fn meadow(p: vec2<f32>) -> vec3<f32> {
-    return vec3<f32>(0.098, 0.106, 0.040) * (1.0 + 0.6 * fb(vec3<f32>(p * vec2<f32>(0.9, 0.35), 2.0)));
+    // green to straw in patches, tufts and their shade: what the real grass averages to
+    let straw = clamp(0.42 + 0.9 * fb(vec3<f32>(p * 0.6, 5.0)), 0.0, 1.0);
+    let c = mix(vec3<f32>(0.066, 0.080, 0.024), vec3<f32>(0.190, 0.158, 0.066), straw);
+    return c * (0.92 + 0.5 * fb(vec3<f32>(p * 1.7, 2.0)) + 0.55 * fb(vec3<f32>(p * 7.0, 3.0)));
 }
 
 // Concrete for walking on: broomed across, tooled joints, worn to its sand.
@@ -200,18 +204,27 @@ fn road_skin(p: vec2<f32>, px: f32) -> Skin {
 
     // ---- what lies under and beside the asphalt
     let kerb_x = half + 0.30;            // gutter, then the kerb's face
+    if (class_ > 0.5 && p.x > half + 0.30 + PAVED) {
+        // a lawn behind the pavement
+        let soil = vec3<f32>(0.090, 0.066, 0.042) * (1.0 + 0.5 * fb(vec3<f32>(p * 60.0, 4.0)));
+        o.h = -0.022 * half + 0.150 + 0.012 * PAVED + 0.012 * fb(vec3<f32>(p * 14.0, 6.0));
+        o.c = mix(soil, meadow(p), ss(half + 0.30 + PAVED, half + 3.0 + PAVED, p.x));
+        o.rough = 0.9;
+        o.kind = 3.0;
+        return o;
+    }
     if (class_ > 0.5 && p.x > half + 0.02) {
         let b = concrete(p, px);
         let face = ss(-0.012, 0.010, p.x - kerb_x - 0.0030 * vn(vec3<f32>(p * 30.0, 3.0)));
         let nose = ss(0.020, 0.0, p.x - kerb_x - 0.010);
-        let gutter = cell.h * 0.0 - 0.022 * half - 0.030 * ss(half, kerb_x, p.x) * 0.6;
-        o.h = mix(gutter, -0.022 * half + 0.125 - 0.006 * nose * nose + 0.012 * (p.x - kerb_x), face) + b.h;
+        let gutter = -0.022 * half - 0.030 * ss(half, kerb_x, p.x) * 0.6;
+        o.h = mix(gutter, -0.022 * half + 0.150 - 0.006 * nose * nose + 0.012 * (p.x - kerb_x), face) + b.h;
         o.c = b.c;
         // dirt gathers in the gutter and at the foot of the kerb
         let foot = (1.0 - face) * ss(half + 0.02, kerb_x, p.x);
-        let muck = clamp(0.75 * foot * foot + 0.35 * foot + 0.3 * foot * fb(vec3<f32>(p * vec2<f32>(20.0, 6.0), 3.0)), 0.0, 0.95);
+        let muck = clamp(1.25 * ss(0.25, 0.95, foot + 0.55 * fb(vec3<f32>(p * vec2<f32>(9.0, 2.2), 3.0))) + 0.25 * foot, 0.0, 0.96);
         o.c = mix(o.c, vec3<f32>(0.075, 0.060, 0.044) * (1.0 + 0.5 * vn(vec3<f32>(p * 500.0, 1.0)) * keep(0.002, px)), muck);
-        o.h += 0.0015 * muck * vn(vec3<f32>(p * 300.0, 6.0));
+        o.h += muck * (0.009 * foot + 0.004 * fb(vec3<f32>(p * vec2<f32>(26.0, 11.0), 8.0)) + 0.0015 * vn(vec3<f32>(p * 300.0, 6.0)));
         if (face > 0.02 && face < 0.98) { o.c *= vec3<f32>(0.80, 0.79, 0.76); }
         // between kerb and slabs, and between the 1 m kerb stones
         let seam = min(1.0, select(1.0, abs(fract(p.y / 1.0) - 0.5), p.x > half + 0.02 && p.x < half + 0.60));

@@ -5,6 +5,7 @@
 //! Pictures of a [`Road`], headless: the surface is worked out on eight nested squares of ground
 //! (the finest under the lens), Tessera scatter draws the loose stones, grass and leaves, and a
 //! compute pass lights all of it together (shaders/road_light.wgsl).
+use crate::lie::Lie;
 use crate::pieces::Things;
 use crate::road::{Buckets, LENGTH, REACH, Road};
 use bytemuck::{Pod, Zeroable};
@@ -19,9 +20,9 @@ const LEVELS: usize = 8;
 /// Square size for looking cracks up (m), and how far off a crack still matters.
 const CRACK_SQUARE: f32 = 0.05;
 const CRACK_MARGIN: f32 = 0.05;
-/// The maps from above look down from 1 m to 2 m below (TOP, DEEP in road_light.wgsl).
-const TOP: f32 = 1.0;
-const DEEP: f32 = 2.0;
+/// The maps from above look down from 7 m to 7 m below (TOP, DEEP in road_light.wgsl).
+const TOP: f32 = 7.0;
+const DEEP: f32 = 7.0;
 const THIN_MAP: u32 = 8192;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const LIT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -54,8 +55,9 @@ pub struct View {
     /// How deep the shade of roadside trees is, 0..1.
     pub tree_shade: f32,
     pub wet: bool,
-    /// How the road bends: x moves by `bend * z * z`.
-    pub bend: f32,
+    /// How the road lies in the land. `eye`, `target`, pieces and dust are given in the road's
+    /// own frame, heights above the road; [`Renderer::draw`] puts them in place.
+    pub lie: Lie,
     /// Texels a side of each square of ground.
     pub ground: u32,
     /// Finest texel (m).
@@ -84,7 +86,7 @@ impl Default for View {
             focus: 0.0,
             tree_shade: 0.0,
             wet: false,
-            bend: 0.0,
+            lie: Lie::FLAT,
             ground: 2048,
             texel: 0.0005,
             tallest: 0.42,
@@ -105,6 +107,7 @@ struct GpuView {
     size: [f32; 4],
     lens: [f32; 4],
     opts: [f32; 4],
+    lie: [f32; 4],
     thin_clip: [[f32; 4]; 4],
     level: [[f32; 4]; LEVELS],
 }
@@ -171,7 +174,10 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
     if (s.material == 20u) {
         // a stone out of the road: its own mineral, dust in its hollows and on its shoulders
         let p = s.local_pos * s.scale;
-        let q = p.xz + p.y * vec2f(0.61, 0.37);
+        // flat pictures of the grain, laid on each face from its own side
+        let a = abs(cross(dpdx(s.local_pos), dpdy(s.local_pos)));
+        var q = p.xz;
+        if (a.x > a.y && a.x > a.z) { q = p.yz; } else if (a.z > a.y) { q = p.xy; }
         var c = stone_colour(s.seed, q, px) * 1.12;
         let dust = clamp(s.a * (0.35 + 0.5 * max(n.y, 0.0)) + 0.22 * vn(p * 700.0) * keep(0.0015, px), 0.0, 0.8);
         c = mix(c, vec3f(0.262, 0.214, 0.155), dust);
@@ -199,9 +205,9 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
     if (s.material == 22u) {
         let p = s.local_pos * s.scale;
         if (s.uv.x > 0.5) {
-            o.albedo = vec4f(vec3f(0.36, 0.36, 0.37) * (1.0 + 0.1 * vn(p * 60.0)), 0.0);
+            o.albedo = vec4f(mix(vec3f(0.115, 0.115, 0.120), vec3f(0.215, 0.172, 0.122), clamp(0.42 + 0.5 * fb(p * 14.0) + 0.25 * fb(p * 70.0), 0.0, 0.85)), 0.0);
             o.normal = vec4f(n, 0.0);
-            o.mat = vec4f(0.34, 0.0, 0.0, 1.0);
+            o.mat = vec4f(0.78, 0.0, 0.0, 1.0);
             return o;
         }
         let r = s.uv.y;
@@ -214,7 +220,7 @@ fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
         m = bump(m, p, 900.0, 0.15 * keep(0.001, px));
         o.albedo = vec4f(c, 0.0);
         o.normal = vec4f(normalize(m), s.sat);
-        o.mat = vec4f(mix(0.55, 0.9, dust), 0.0, 0.0, 1.0);
+        o.mat = vec4f(mix(0.80, 0.95, dust), 0.0, 0.0, 1.0);
         return o;
     }
     let up = select(-n, n, s.front_facing || protos[s.proto].flags == 0u);
@@ -415,6 +421,22 @@ impl Renderer {
     pub fn draw(&mut self, road: &Loaded, solid: &[ScatterInstance], thin: &[ScatterInstance], dust: &[Dust], v: &View) -> Result<Vec<u8>, Failure> {
         use wgpu::BindingResource::TextureView as Tex;
         let fail = |e: foreplay_tessera_scatter::ScatterError| Failure(e.to_string());
+        let put = |p: [f32; 3]| {
+            let q = v.lie.place(p[0], p[2]);
+            [q[0], q[1] + p[1], q[2]]
+        };
+        let settle = |all: &[ScatterInstance]| -> Vec<ScatterInstance> {
+            let mut all = all.to_vec();
+            for i in &mut all {
+                let q = put([i.m[0][3], i.m[1][3], i.m[2][3]]);
+                (i.m[0][3], i.m[1][3], i.m[2][3]) = (q[0], q[1], q[2]);
+            }
+            all
+        };
+        let (solid, thin) = (&settle(solid), &settle(thin));
+        let dust = &dust.iter().map(|d| Dust { at: put(d.at), ..*d }).collect::<Vec<_>>();
+        let above = v.eye[1];
+        let v = &View { eye: put(v.eye), target: put(v.target), ..*v };
         self.solid.set_instances(&self.dev, solid).map_err(fail)?;
         self.thin.set_instances(&self.dev, thin).map_err(fail)?;
         let n = v.ground;
@@ -431,7 +453,7 @@ impl Renderer {
         let flat = unit([fwd[0], 0.0, fwd[2]]);
         // where the lowest ray meets the ground
         let steep = (-fwd[1]).asin() + v.fov.to_radians() * 0.5;
-        let first = if steep > 0.05 { v.eye[1] / steep.tan().abs().max(0.05) * f32::from(u8::from(steep < 1.5)) } else { v.eye[1] * 4.0 };
+        let first = if steep > 0.05 { above / steep.tan().abs().max(0.05) * f32::from(u8::from(steep < 1.5)) } else { above * 4.0 };
         let mut level = [[0.0f32; 4]; LEVELS];
         for (i, l) in level.iter_mut().enumerate() {
             let t = v.texel * (1u32 << i) as f32;
@@ -443,7 +465,7 @@ impl Renderer {
         let sun = unit(v.sun);
         // grass and leaves shade within this ball
         let shadow = SunShadow {
-            center: [v.eye[0] + flat[0] * 6.5, 0.0, v.eye[2] + flat[2] * 6.5],
+            center: [v.eye[0] + flat[0] * 6.5, v.eye[1] - above, v.eye[2] + flat[2] * 6.5],
             radius: 8.0,
             reach: 14.0,
             softness: 0.0,
@@ -452,7 +474,7 @@ impl Renderer {
         let g = GpuView {
             eye: [v.eye[0], v.eye[1], v.eye[2], (v.fov.to_radians() * 0.5).tan()],
             fwd: [fwd[0], fwd[1], fwd[2], w as f32 / h as f32],
-            right: [right[0], right[1], right[2], v.bend],
+            right: [right[0], right[1], right[2], 0.0],
             up: [up[0], up[1], up[2], near],
             sun: [sun[0], sun[1], sun[2], v.sun_strength],
             sun_c: [v.sun_colour[0], v.sun_colour[1], v.sun_colour[2], far],
@@ -460,6 +482,7 @@ impl Renderer {
             size: [w as f32, h as f32, samples as f32, n as f32],
             lens: [v.blur * h as f32, if v.focus > 0.0 { v.focus } else { gap }, v.exposure, v.haze],
             opts: [v.tree_shade, f32::from(u8::from(v.wet)), dust.len() as f32, v.tallest],
+            lie: [v.lie.hills, v.lie.bends, v.lie.from, v.lie.verge],
             thin_clip,
             level,
         };

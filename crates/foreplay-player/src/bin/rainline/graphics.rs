@@ -94,6 +94,8 @@ fn plunge_pool_emitters(lips: &[neptune::GpuLipSegment], pool: f32) -> Vec<Fluid
 
 fn environment_shader() -> String {
     let mut source = foreplay_flora::hornbeam::hornbeam_chart_wgsl();
+    source.push_str(foreplay_soil::PIECE_LOOK_WGSL);
+    source.push_str(foreplay_causeway::ROAD_STONE_WGSL);
     source.push_str(include_str!("environment.wgsl"));
     source
 }

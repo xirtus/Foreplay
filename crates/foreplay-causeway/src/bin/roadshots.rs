@@ -6,7 +6,7 @@
 //! [--ground 2048]`. Works without a window.
 use foreplay_causeway::pieces::{Litter, Things, scatter};
 use foreplay_causeway::render::{Renderer, View};
-use foreplay_causeway::{Build, Road};
+use foreplay_causeway::{Build, Lie, Road};
 use std::error::Error;
 use std::time::Instant;
 
@@ -29,7 +29,7 @@ fn spin(
     road: &mut Road,
     end: [f32; 2],
     s: &Shot,
-) -> Result<(Vec<foreplay_tessera_scatter::ScatterInstance>, Vec<foreplay_causeway::render::Dust>), Box<dyn Error>> {
+) -> Result<(Vec<foreplay_tessera_scatter::ScatterInstance>, foreplay_tessera_scatter::ScatterInstance, Vec<foreplay_causeway::render::Dust>), Box<dyn Error>> {
     use foreplay_causeway::pieces::{stone_in_air, tyre_at};
     use foreplay_causeway::render::Dust;
     use foreplay_causeway::wheel::{Spray, Wheel};
@@ -46,14 +46,18 @@ fn spin(
     println!("wheel: {had} stones before, {} dug up, {} on the road, {air} in the air, {gone} gone", spray.freed(), road.loose.len());
     let (mut solid, _) = scatter(road, things, &Litter { grass: 0.0, leaves: 0.0, ..s.litter });
     solid.extend(spray.flying(&card.dev, &card.queue).iter().map(|f| stone_in_air(things, f.at, f.r, f.age, f.slot)));
-    solid.push(tyre_at(things, [w.x, road.height(w.x, w.z) + w.radius * 0.975, w.z], w.radius, w.z / w.radius * 2.5));
+    // the map of heights that shades the ground knows no overhangs, so the tyre is shaded by the
+    // map seen from the sun, like the grass
+    let tyre = tyre_at(things, [w.x, road.height(w.x, w.z) + w.radius * 0.975, w.z], w.radius, w.z / w.radius * 2.5);
     let clouds: Vec<_> = spray.puffs(&card.dev, &card.queue).iter().map(|p| (p.at, p.r, p.thick)).collect();
-    Ok((solid, Dust::lit(&clouds, s.view.sun)))
+    Ok((solid, tyre, Dust::lit(&clouds, s.view.sun)))
 }
 
 fn shots() -> Vec<Shot> {
-    let litter = Litter { span: [-3.0, 70.0], leaves: 0.6, grass: 1.0, tall: 0.42, bend: 0.0, seed: 3 };
-    let v = View::default();
+    let litter = Litter { span: [-3.0, 100.0], leaves: 0.6, grass: 1.0, tall: 0.42, seed: 3 };
+    // from a rise down into a dip and up the next one
+    let v = View { lie: Lie { hills: 1.0, bends: 6.0, from: 11.0, ..Lie::FLAT }, ..View::default() };
+    let street = Lie { hills: 0.8, verge: 6.6, ..v.lie };
     let wet = View {
         wet: true,
         clouds: 0.55,
@@ -65,16 +69,16 @@ fn shots() -> Vec<Shot> {
         ..v
     };
     vec![
-        Shot { name: "asphalt-low", road: "country", rain: 0.0, litter, view: View { eye: [-0.9, 0.55, 1.0], target: [0.35, 0.0, 5.2], fov: 38.0, bend: 0.004, blur: 0.010, focus: 2.6, ..v }, wheel: None },
+        Shot { name: "asphalt-low", road: "country", rain: 0.0, litter, view: View { eye: [-0.9, 0.55, 1.0], target: [0.35, 0.0, 5.2], fov: 38.0, blur: 0.010, focus: 2.6, ..v }, wheel: None },
         Shot { name: "asphalt-close", road: "country", rain: 0.0, litter, view: View { eye: [2.05, 0.42, 6.2], target: [2.45, 0.0, 6.85], fov: 36.0, texel: 0.000_15, blur: 0.006, ..v }, wheel: None },
         Shot { name: "asphalt-edge", road: "country", rain: 0.0, litter, view: View { eye: [2.2, 0.75, 9.0], target: [3.35, 0.0, 10.8], fov: 42.0, texel: 0.000_35, blur: 0.006, ..v }, wheel: None },
-        Shot { name: "asphalt-wet", road: "country", rain: 0.012, litter, view: View { eye: [-0.9, 0.70, 1.0], target: [0.35, 0.0, 5.6], fov: 40.0, bend: 0.004, blur: 0.006, focus: 3.0, ..wet }, wheel: None },
-        Shot { name: "pavement", road: "street", rain: 0.0, litter: Litter { leaves: 9.0, grass: 0.5, ..litter }, view: View { eye: [5.0, 1.10, 2.0], target: [3.9, 0.05, 4.9], fov: 44.0, texel: 0.000_4, tree_shade: 0.9, blur: 0.005, ..v }, wheel: None },
-        Shot { name: "pavement-close", road: "street", rain: 0.0, litter: Litter { leaves: 9.0, grass: 0.5, ..litter }, view: View { eye: [4.35, 0.62, 5.0], target: [3.85, 0.05, 5.85], fov: 38.0, texel: 0.000_2, blur: 0.006, ..v }, wheel: None },
-        Shot { name: "dirt", road: "dirt", rain: 0.0, litter: Litter { tall: 0.5, ..litter }, view: View { eye: [0.25, 0.85, 1.0], target: [-0.25, 0.0, 5.4], fov: 42.0, bend: 0.005, blur: 0.008, focus: 3.2, ..v }, wheel: None },
+        Shot { name: "asphalt-wet", road: "country", rain: 0.012, litter, view: View { eye: [-0.9, 0.70, 1.0], target: [0.35, 0.0, 5.6], fov: 40.0, blur: 0.006, focus: 3.0, ..wet }, wheel: None },
+        Shot { name: "pavement", road: "street", rain: 0.0, litter: Litter { leaves: 9.0, grass: 0.5, ..litter }, view: View { lie: street, eye: [2.35, 0.62, 1.7], target: [4.05, 0.04, 4.6], fov: 44.0, texel: 0.000_4, tree_shade: 0.9, blur: 0.005, ..v }, wheel: None },
+        Shot { name: "pavement-close", road: "street", rain: 0.0, litter: Litter { leaves: 9.0, grass: 0.5, ..litter }, view: View { lie: street, eye: [4.35, 0.62, 5.0], target: [3.85, 0.05, 5.85], fov: 38.0, texel: 0.000_2, blur: 0.006, ..v }, wheel: None },
+        Shot { name: "dirt", road: "dirt", rain: 0.0, litter: Litter { tall: 0.5, ..litter }, view: View { eye: [0.25, 0.85, 1.0], target: [-0.25, 0.0, 5.4], fov: 42.0, blur: 0.008, focus: 3.2, ..v }, wheel: None },
         Shot { name: "dirt-close", road: "dirt", rain: 0.0, litter, view: View { eye: [-0.35, 0.42, 6.6], target: [-0.75, 0.0, 7.3], fov: 38.0, texel: 0.000_15, blur: 0.006, ..v }, wheel: None },
         Shot { name: "wheel", road: "dirt", rain: 0.0, litter: Litter { tall: 0.5, ..litter }, view: View { eye: [-1.62, 0.30, 5.05], target: [-0.86, 0.22, 6.45], fov: 40.0, texel: 0.000_25, blur: 0.010, focus: 1.55, sun: [0.75, 0.42, 0.50], tallest: 0.72, ..v }, wheel: Some([-0.78, 6.75]) },
-        Shot { name: "dirt-wet", road: "dirt", rain: 0.05, litter: Litter { tall: 0.5, ..litter }, view: View { eye: [0.25, 0.85, 1.0], target: [-0.25, 0.0, 5.4], fov: 42.0, bend: 0.005, blur: 0.005, focus: 3.2, ..wet }, wheel: None },
+        Shot { name: "dirt-wet", road: "dirt", rain: 0.05, litter: Litter { tall: 0.5, ..litter }, view: View { eye: [0.25, 0.85, 1.0], target: [-0.25, 0.0, 5.4], fov: 42.0, blur: 0.005, focus: 3.2, ..wet }, wheel: None },
     ]
 }
 
@@ -115,7 +119,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             s.view.texel *= s.view.ground as f32 / n as f32;
             s.view.ground = n;
         }
-        s.litter.bend = s.view.bend;
         let mut wet = road.clone();
         if s.rain > 0.0 {
             wet.rain(s.rain);
@@ -130,7 +133,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut dust = Vec::new();
         #[cfg(feature = "iguazu")]
         if let Some(w) = s.wheel {
-            (solid, dust) = spin(&card, &things, &mut wet, w, &s)?;
+            let tyre;
+            (solid, tyre, dust) = spin(&card, &things, &mut wet, w, &s)?;
+            thin.push(tyre);
         }
         let loaded = card.load(&wet);
         let t = Instant::now();

@@ -338,10 +338,11 @@ pub struct Litter {
     pub grass: f32,
     /// Height of the verge (m).
     pub tall: f32,
-    /// How the road bends: x moves by `bend * z * z`.
-    pub bend: f32,
     pub seed: u32,
 }
+
+/// Width of a street's pavement (m); a lawn follows.
+pub const PAVED: f32 = 2.6;
 
 /// Height of what one stands on, the kerb and pavement of a street included (as in
 /// shaders/road_surface.wgsl).
@@ -352,7 +353,7 @@ pub fn ground(road: &Road, x: f32, z: f32) -> f32 {
         return road.height(x, z);
     }
     let kerb = half + 0.30;
-    if x > kerb { -0.022 * half + 0.125 + 0.012 * (x - kerb) } else { -0.022 * half - 0.018 * smooth(half, kerb, x) }
+    if x > kerb { -0.022 * half + 0.150 + 0.012 * (x - kerb).min(PAVED) } else { -0.022 * half - 0.018 * smooth(half, kerb, x) }
 }
 
 /// Everything on the road: stones (they shade like the ground does) and thin things.
@@ -361,7 +362,6 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
     let b = &road.build;
     let mut g = Rng(l.seed.wrapping_mul(2_246_822_519) | 1);
     let pick = |r: &std::ops::Range<u32>, f: f32| r.start + ((f * (r.end - r.start) as f32) as u32).min(r.end - r.start - 1);
-    let bend = |z: f32| l.bend * z * z;
     let mut solid = Vec::new();
     // the worked-out stretch and its mirrored neighbours
     let first = (l.span[0] / LENGTH).floor() as i32;
@@ -377,7 +377,7 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
             let size = v3(s.r * (0.85 + 0.4 * r.f()), s.r, s.r * (0.85 + 0.4 * r.f()));
             // a little of it is in the dust
             let y = road.height(s.at[0], z) + s.r * lerp(0.18, 0.46, r.f());
-            let mut i = place(pick(&things.chips, r.f()), r.u(), v3(s.at[0] + bend(z), y, z), r.f() * TAU, r.f() * TAU, 0.35 * r.f(), size);
+            let mut i = place(pick(&things.chips, r.f()), r.u(), v3(s.at[0], y, z), r.f() * TAU, r.f() * TAU, 0.35 * r.f(), size);
             let earthy = if b.class == Class::Dirt { 0.35 } else { 0.0 };
             i.a = clamp(road.at(s.at[0], z).dust + 0.25 * r.s() + earthy, 0.0, 1.0);
             solid.push(i);
@@ -387,28 +387,26 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
     let long = l.span[1] - l.span[0];
     // grass: thick on the verge, single tufts where the shoulder begins
     let street = b.class == Class::Street;
-    let wide = 16.0;
+    let wide = 46.0;
     let tufts = (2.0 * long * 1500.0 * l.grass) as usize;
     for _ in 0..tufts {
         let side = if g.f() < 0.5 { -1.0 } else { 1.0 };
         // thick by the road, thinner and broader far off, where nobody can tell
-        let out = wide * g.f().powf(2.2);
+        let out = wide * g.f().powf(3.0);
         let z = l.span[0] + long * g.f().powf(1.6);
-        let x = side * (b.half + 0.05 + out);
-        if street && side > 0.0 {
-            continue;
-        }
-        let c = road.at(x.clamp(-REACH, REACH), z);
+        let lawn = street && side > 0.0;
+        let x = side * (b.half + 0.05 + out) + if lawn { 0.30 + PAVED } else { 0.0 };
+        let green = if lawn { 1.0 } else { road.at(x.clamp(-REACH, REACH), z).green };
         let clump = fbm2(x * 1.7 + 9.0, z * 1.7, 3) * 0.5 + 0.5;
         let far = smooth(0.5, 2.2, out);
-        let will = c.green * lerp(0.25 + 0.5 * clump, 1.0, far);
+        let will = green * lerp(0.25 + 0.5 * clump, 1.0, far);
         if g.f() > will * will {
             continue;
         }
-        let tall = l.tall * lerp(0.35, 1.0, far) * (0.45 + 0.75 * clump) * (0.6 + 0.6 * g.f());
-        let y = road.height(x.clamp(-REACH, REACH), z) - 0.01;
+        let tall = l.tall * if lawn { 0.22 } else { lerp(0.35, 1.0, far) } * (0.45 + 0.75 * clump) * (0.6 + 0.6 * g.f());
+        let y = if lawn { ground(road, x, z) } else { road.height(x.clamp(-REACH, REACH), z) } - 0.01;
         let w = tall.max(0.10) * (0.8 + 0.4 * g.f()) * (1.0 + 0.10 * out + 0.02 * z.max(0.0));
-        let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x + bend(z), y, z), g.f() * TAU, g.f() * TAU, 0.12 * g.f(), v3(w, tall, w));
+        let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x, y, z), g.f() * TAU, g.f() * TAU, 0.12 * g.f(), v3(w, tall, w));
         i.a = clamp(0.35 + 0.5 * fbm2(x * 0.6, z * 0.6 + 5.0, 3) + 0.2 * g.s(), 0.0, 1.0);
         thin.push(i);
     }
@@ -421,7 +419,7 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
                 continue;
             }
             let tall = l.tall * 0.42 * (0.4 + 0.8 * g.f());
-            let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x + bend(z), road.height(x, z) - 0.005, z), g.f() * TAU, g.f() * TAU, 0.3 * g.f(), v3(tall * 1.2, tall, tall * 1.2));
+            let mut i = place(pick(&things.grass, g.f()), g.u(), v3(x, road.height(x, z) - 0.005, z), g.f() * TAU, g.f() * TAU, 0.3 * g.f(), v3(tall * 1.2, tall, tall * 1.2));
             i.a = clamp(0.45 + 0.4 * g.s(), 0.0, 1.0);
             thin.push(i);
         }
@@ -437,7 +435,7 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
             for z in [z, 2.0 * LENGTH - z] {
                 if z > l.span[0] && z < l.span[1] {
                     let tall = 0.025 + 0.05 * r.f();
-                    let mut i = place(pick(&things.grass, r.f()), r.u(), v3(x + bend(z), road.height(x, z) - 0.008, z), r.f() * TAU, r.f() * TAU, 0.3 * r.f(), v3(tall * 1.1, tall, tall * 1.1));
+                    let mut i = place(pick(&things.grass, r.f()), r.u(), v3(x, road.height(x, z) - 0.008, z), r.f() * TAU, r.f() * TAU, 0.3 * r.f(), v3(tall * 1.1, tall, tall * 1.1));
                     i.a = 0.3;
                     thin.push(i);
                 }
@@ -458,7 +456,7 @@ pub fn scatter(road: &Road, things: &Things, l: &Litter) -> (Vec<ScatterInstance
         let y = 0.003 + ground(road, x, z);
         let range = if k % 11 == 0 { &things.twigs } else { &things.leaves };
         let len = if k % 11 == 0 { len * 1.7 } else { len };
-        let mut i = place(pick(range, g.f()), g.u(), v3(x + bend(z), y, z), g.f() * TAU, g.f() * TAU, 0.25 * g.f(), v3(len, len, len));
+        let mut i = place(pick(range, g.f()), g.u(), v3(x, y, z), g.f() * TAU, g.f() * TAU, 0.25 * g.f(), v3(len, len, len));
         i.a = 0.55 * g.f();
         thin.push(i);
     }
