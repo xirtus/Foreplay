@@ -1657,6 +1657,21 @@ mod tests {
             }
             eprintln!("seam residual scale {seam_scale}");
         }
+        if let Some(clamp_mm) = std::env::var("G13_SEAM_CLAMP_MM")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+        {
+            let max_m = clamp_mm / 1000.0;
+            let mut clamped = 0_usize;
+            for residual in &mut topology.seam_residuals {
+                let len = residual.length();
+                if len > max_m && len > 0.0 {
+                    *residual *= max_m / len;
+                    clamped += 1;
+                }
+            }
+            eprintln!("SEAM clamp {clamped} residuals to {clamp_mm:.3} mm");
+        }
         if std::env::var_os("G13_SEAM_DIAG").is_some() {
             let after = topology
                 .seam_residuals

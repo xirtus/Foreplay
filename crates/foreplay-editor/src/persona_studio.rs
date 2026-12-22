@@ -312,7 +312,7 @@ pub enum PersonaSourceAngle {
 }
 
 /// Source preview mode for the imported character.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum PersonaSourceHair {
     #[default]
     Cards,
@@ -329,6 +329,13 @@ pub enum PersonaSourceHair {
     /// Play the head turn with source gaze, blink, and a restrained smile.
     FacialPerformance {
         frame: u16,
+    },
+    /// Volumetric groom under an authored source-GLB animation clip sampled at
+    /// `time` (e.g. `Persona neck check` / `Persona forearm check`). Bounded
+    /// round-45 pose path; defaults never select this variant.
+    VolumetricGroomClip {
+        clip: &'static str,
+        time: f32,
     },
 }
 

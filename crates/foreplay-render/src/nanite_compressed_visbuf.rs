@@ -92,6 +92,21 @@ pub const MAX_COMPRESSED_WORK_ITEMS: usize = LEGACY_COMPRESSED_WORK_ITEMS_PER_PA
 pub const MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE: usize =
     (MAX_DISPATCH_DIM_X as usize) * (MAX_DISPATCH_DIM_X as usize);
 
+/// Largest work-item list this device can bind: the dispatch-grid capacity, further bounded by
+/// the 32 B `work_items` storage binding, the `4 B × items + 48 B` routing binding, and the
+/// device buffer-size limit.
+fn max_work_items_for_device(device: &wgpu::Device) -> usize {
+    let limits = device.limits();
+    let binding = limits.max_storage_buffer_binding_size as usize;
+    MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE
+        .min(binding / size_of::<GpuCompressedClusterWorkItem>())
+        .min(
+            binding.saturating_sub(size_of::<GpuSwRoutingHeader>())
+                / size_of::<u32>(),
+        )
+        .min(limits.max_buffer_size as usize / size_of::<GpuCompressedClusterWorkItem>())
+}
+
 /// Built-in default PBR material (uses `GpuVisBufInstance` albedo/roughness/emissive/metallic).
 pub const MAT_DEFAULT: u32 = 0;
 /// Skyscraper curtain-wall glass with lit interior dusk window grids.
@@ -1757,9 +1772,10 @@ impl HardwareCompressedVisBufPipeline {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
         }
-        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE {
+        let max_work_items = max_work_items_for_device(device);
+        if work_items.len() > max_work_items {
             return Err(RenderHardwareError::Execution(format!(
-                "work_items len {} exceeds the workgroup dispatch capacity ({MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE})",
+                "work_items len {} exceeds this adapter's compressed VisBuf capacity ({max_work_items}: 65535x65535 dispatch grid / 32 B work-item binding / routing binding / buffer size)",
                 work_items.len(),
             )));
         }
@@ -2347,9 +2363,10 @@ impl HardwareCompressedVisBufRenderer {
         if width == 0 || height == 0 {
             return Err(RenderHardwareError::InvalidDimensions(width, height));
         }
-        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE {
+        let max_work_items = max_work_items_for_device(device);
+        if work_items.len() > max_work_items {
             return Err(RenderHardwareError::Execution(format!(
-                "work_items len {} exceeds the workgroup dispatch capacity ({MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE})",
+                "work_items len {} exceeds this adapter's compressed VisBuf capacity ({max_work_items}: 65535x65535 dispatch grid / 32 B work-item binding / routing binding / buffer size)",
                 work_items.len(),
             )));
         }

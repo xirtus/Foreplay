@@ -270,7 +270,6 @@ impl OffscreenUi {
             .chunks_exact(row_bytes as usize)
             .flat_map(|row| row[..self.width as usize * 4].iter().copied())
             .collect();
-        drop(slice);
         readback.unmap();
         Ok(rgba)
     }

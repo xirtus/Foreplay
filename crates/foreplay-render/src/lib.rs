@@ -1,4 +1,5 @@
 pub mod arbor_nanite_gpu;
+pub mod anatomy;
 pub mod atmosphere;
 pub mod benchmark;
 pub mod bobbin_jit;

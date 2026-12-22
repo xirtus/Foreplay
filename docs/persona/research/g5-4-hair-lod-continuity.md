@@ -178,3 +178,34 @@ FAIL / not re-audited.
 retried after the pose27 test was added but still blocked on the shared cargo
 lock at wrap (`Blocking waiting for file lock on build directory`); not
 recorded as passing. Metrics computed from the PNGs via ffmpeg raw-RGBA.
+
+---
+
+## Round 45 — bounded GLB clip-pose evaluator (implementation added; build blocked)
+
+`crates/foreplay-editor/src/persona_studio.rs` adds
+`PersonaSourceHair::VolumetricGroomClip { clip: &'static str, time: f32 }`.
+`main.rs` exposes two bounded tokens for `--persona-source`:
+`clip:neck` → clip "Persona neck check" at time 0.6 s, and `clip:forearm` →
+"Persona forearm check" at 0.6 s (the authored rotation_clip is rest→bend→rest
+at [0, 0.6, 1.2]; forearm = lowerarm_l +35° about Z, neck = neck_01 +15° about X —
+`foreplay-persona/src/metahuman_dcc/skin.rs`).
+
+`source_intake.rs` adds `sample_glb_clip_world(asset, clip_name, time)`:
+matches the named authored GLB clip, samples its translation/rotation/scale
+tracks with linear/step interpolation and quaternion slerp (same rules as the
+Player portable-persona sampler), then computes posed node world matrices. The
+result is used as `posed_world` for the existing skinning path; `turn_frame`
+stays None for clip poses (TurnRig head-turn remains the only other pose path).
+Morph-weight tracks are rejected, not silently ignored.
+
+**NOT YET VERIFIED / NO CAPTURES THIS ROUND.** `cargo check -p
+foreplay-editor --lib` hit `Blocking waiting for file lock on build directory`
+(EXIT 124) and an unwrapped background `cargo build -p foreplay-editor --bin
+foreplay-editor` (`bash-39b209a054964e37`) was still waiting at wrap, with
+multiple other agents' cargo builds holding the lock. Therefore no
+`clip:neck` / `clip:forearm` hair LOD0/LOD1 silhouette (IoU/symdiff/bbox)
+has been produced yet; the verified sweep remains neutral + pose9 + pose27
+above. No three-quarter/profile LOD capture was produced this round either
+(the existing CLI `profile` angle is available for a future bounded run).
+G5-4 still FAIL / not re-audited.

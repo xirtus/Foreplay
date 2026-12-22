@@ -98,12 +98,19 @@ impl ForeplayEditorApp {
         &mut self,
         host: &egui_wgpu::RenderState,
     ) -> Result<(), String> {
-        let device = self
+        let editor = self
             .render_device
             .as_ref()
-            .and_then(|d| d.device())
+            .ok_or_else(|| "editor has no wgpu device".to_string())?;
+        let device = editor
+            .device()
             .ok_or_else(|| "editor has no live wgpu device".to_string())?;
-        if host.device != *device {
+        // `wgpu::Device`'s PartialEq compares the backend device id, which is only unique inside
+        // one `wgpu::Instance` (two separately created instances both number their first device
+        // `0`). Requiring the same Instance (Arc-address equality in wgpu) as well makes this a
+        // real same-device check. For the stock host both come from the editor's own
+        // `WgpuRenderDevice` via `WgpuSetup::Existing`.
+        if host.instance != *editor.instance() || host.device != *device {
             return Err(
                 "the egui-wgpu host renderer is not on the editor's wgpu device; the Tessera \
                  bridge texture cannot be shared across devices, CPU presentation stays active"
@@ -129,12 +136,17 @@ pub fn ensure_native_present_registration(
     host: &egui_wgpu::RenderState,
     render_device: Option<&WgpuRenderDevice>,
 ) -> bool {
-    let Some(editor_device) = render_device.and_then(|d| d.device()) else {
+    let Some(editor) = render_device else {
         state.tessera_native_present_error =
             Some("editor has no live wgpu device for the Tessera native texture registration".into());
         return false;
     };
-    if host.device != *editor_device {
+    let Some(editor_device) = editor.device() else {
+        state.tessera_native_present_error =
+            Some("editor has no live wgpu device for the Tessera native texture registration".into());
+        return false;
+    };
+    if host.instance != *editor.instance() || host.device != *editor_device {
         state.tessera_native_present_error = Some(
             "egui-wgpu host renderer is not on the editor's wgpu device; CPU presentation copy \
              remains active"
@@ -396,7 +408,6 @@ mod tests {
                 .chunks_exact(row_bytes as usize)
                 .flat_map(|row| row[..self.width as usize * 4].iter().copied())
                 .collect();
-            drop(slice);
             readback.unmap();
             Ok(rgba)
         }
@@ -427,21 +438,32 @@ mod tests {
         };
         app.view_mode_3d = ViewMode3D::TesseraVisBuf;
 
-        let host = same_device_render_state(editor_gpu);
-        assert_eq!(
-            host.device,
-            *editor_gpu.device().expect("editor device"),
-            "the host renderer must be built on the editor's own device"
-        );
+        let host = {
+            let editor_gpu = app.render_device.as_ref().expect("editor has wgpu device");
+            same_device_render_state(editor_gpu)
+        };
+        {
+            let editor_device = app
+                .render_device
+                .as_ref()
+                .and_then(|d| d.device())
+                .expect("editor device")
+                .clone();
+            assert_eq!(
+                host.device, editor_device,
+                "the host renderer must be built on the editor's own device"
+            );
+        }
         app.install_tessera_egui_wgpu_host(&host)
             .expect("same-device host installs");
         assert!(app.tessera_egui_wgpu_host.is_some());
 
-        // A different device must be rejected (and must not clear the working host).
+        // A renderer built on a different device (its own instance) must be rejected and must not
+        // clear the working host. (`wgpu::Device` PartialEq alone is not enough here: device ids
+        // are only unique within one instance, so the install checks the instance identity too.)
         let other_device = WgpuRenderDevice::new_or_fallback();
-        if let Some(other) = other_device.device() {
-            let mut wrong = host.clone();
-            wrong.device = other.clone();
+        if other_device.device().is_some() {
+            let wrong = same_device_render_state(&other_device);
             assert!(
                 app.install_tessera_egui_wgpu_host(&wrong).is_err(),
                 "a renderer on another wgpu device must be rejected"

@@ -38,6 +38,7 @@ use crate::types::{
 // shared crate-root module list; Study can use
 // `renderer::shore_lens::{LensFilm, LensState}` if it wants the drain model.
 #[path = "shore_lens.rs"]
+#[allow(dead_code)] // Study-facing drain API, also covered by unit tests.
 pub(crate) mod shore_lens;
 
 use self::shore_lens::LensState;
@@ -2521,7 +2522,10 @@ mod lens_post_tests {
         assert_eq!(dry_img.dimensions(), (w, h));
 
         let total = (w as f64) * (h as f64) * 4.0;
-        let mut sum = 0.0f64;
+        let pixels = (w as f64) * (h as f64);
+        let mut channel_sum = 0.0f64;
+        let mut pixel_sum = 0.0f64;
+        let mut pixel_sq_sum = 0.0f64;
         let mut max_delta = 0u8;
         let mut changed_pixels = 0usize;
         for (p, q) in dry_img
@@ -2529,22 +2533,24 @@ mod lens_post_tests {
             .chunks_exact(4)
             .zip(wet_img.as_raw().chunks_exact(4))
         {
-            let mut changed = false;
+            let mut pixel_delta = 0u8;
             for c in 0..4 {
                 let d = p[c].abs_diff(q[c]);
-                sum += f64::from(d);
+                channel_sum += f64::from(d);
                 max_delta = max_delta.max(d);
-                if d != 0 {
-                    changed = true;
-                }
+                pixel_delta = pixel_delta.max(d);
             }
-            if changed {
+            pixel_sum += f64::from(pixel_delta);
+            pixel_sq_sum += f64::from(pixel_delta) * f64::from(pixel_delta);
+            if pixel_delta != 0 {
                 changed_pixels += 1;
             }
         }
-        let mean = sum / total;
+        let mean = channel_sum / total;
+        let pixel_mean = pixel_sum / pixels;
+        let pixel_std = (pixel_sq_sum / pixels - pixel_mean * pixel_mean).max(0.0).sqrt();
         eprintln!(
-            "lens GPU smoke: mean|delta|={mean:.3}/255 max_delta={max_delta} changed_pixels={changed_pixels}/{}",
+            "lens GPU smoke: mean|delta|={mean:.3}/255 pixel_mean={pixel_mean:.3} pixel_std={pixel_std:.3} max_delta={max_delta} changed_pixels={changed_pixels}/{}",
             w * h
         );
         eprintln!("  dry: {}", dry.display());
@@ -2559,11 +2565,11 @@ mod lens_post_tests {
             max_delta > 4,
             "lens effect must be visibly present somewhere (max delta {max_delta})"
         );
-        // Not a uniform screen overlay: the per-pixel delta must vary a lot.
-        // (At least some pixels must be untouched by the local lens effects.)
+        // Not a uniform screen overlay: the per-pixel delta must vary across
+        // the frame (local lens highlights / streaks on top of the soft haze).
         assert!(
-            changed_pixels < (w * h) as usize,
-            "lens effect should be spatially local, not cover every pixel"
+            pixel_std > 0.25 * pixel_mean.max(0.01),
+            "lens effect must be spatially varied, not a flat overlay (std {pixel_std:.3} vs mean {pixel_mean:.3})"
         );
 
         // Resize while wet: the old intermediate is released and rebuilt at

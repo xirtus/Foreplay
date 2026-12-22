@@ -788,7 +788,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(r, "      \"max_items_by_buffer_size\": {},", max_items_by_buffer_size);
     let _ = writeln!(r, "      \"max_items_by_dispatch_grid\": {},", MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE);
     let _ = writeln!(r, "      \"effective_upper_bound_work_items\": {},", effective_max_work_items);
-    let _ = writeln!(r, "      \"note\": \"upper bound is the minimum of the 65535x65535 workgroup dispatch grid and the adapter's binding/buffer size limits for the 32 B work-item and 4 B/entry routing buffers; the renderer currently rejects above the dispatch grid guard before allocation\"");
+    let _ = writeln!(r, "      \"note\": \"upper bound is the minimum of the 65535x65535 workgroup dispatch grid and the adapter's binding/buffer size limits for the 32 B work-item and 4 B/entry routing buffers; max_work_items_for_device() in nanite_compressed_visbuf.rs enforces this same minimum before allocation\"");
     let _ = writeln!(r, "    }},");
     let _ = writeln!(r, "    \"dispatch\": {{");
     let _ = writeln!(r, "      \"clear\": {:?},", dispatch.clear_workgroups);

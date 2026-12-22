@@ -41,6 +41,22 @@ const BEACH_MATERIAL: u32 = 21;
 const CAMP_TIMBER: u32 = 24;
 const CHARCOAL: u32 = 25;
 const WATER: u32 = 5;
+/// Water vertex `kind` packs the material tag in the low byte and the optical
+/// state in the upper three bytes (no TranslucentVertex layout change):
+/// bits 8..16 stranded foam residue, 16..24 normalised residue age,
+/// 24..32 suspended sediment. Every non-water kind leaves those bytes zero.
+fn quantize_unit(value: f32) -> u32 {
+    if value.is_finite() {
+        (value.clamp(0.0, 1.0) * 255.0).round() as u32
+    } else {
+        0
+    }
+}
+fn packed_water_kind(residue: f32, residue_age: f32, sediment: f32) -> u32 {
+    WATER | (quantize_unit(residue) << 8)
+        | (quantize_unit(residue_age) << 16)
+        | (quantize_unit(sediment) << 24)
+}
 const SPRAY: u32 = 6;
 const MAX_SPRAY: usize = 1650;
 
@@ -574,7 +590,8 @@ impl Study {
             };
             let transition = (outside_x / 18.0).max(offshore / 4.0).clamp(0.0, 1.0);
             let weight = transition * transition * (3.0 - 2.0 * transition);
-            let (y, normal, mut foam, flow) = if p.z <= last.y + 0.001 && weight < 1.0 {
+            let inside_grid = p.z <= last.y + 0.001 && weight < 1.0;
+            let (y, normal, mut foam, flow) = if inside_grid {
                 // The T5 shoreline mesh is refined to 0.10 m, so sample the
                 // 0.40 m breaker reconstruction bilinearly at the actual vertex
                 // position. A nearest-cell lookup would turn the water sheet
@@ -634,6 +651,17 @@ impl Study {
             water.normal = normal.to_array();
             water.foam = foam;
             water.uv = [depth, flow];
+            // Pack the persistent residue (density + age) and the flow-sourced
+            // suspended sediment into the existing flat `kind` channel. With
+            // zero residue/sediment this is exactly `WATER`, so the previous
+            // shading is untouched.
+            let (residue, residue_age, sediment) = if inside_grid {
+                let (residue, age) = self.sim.stranded_foam_visual_at(local_x, local_z);
+                (residue, age, self.sim.sediment_at(local_x, local_z))
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            water.kind = packed_water_kind(residue, residue_age, sediment);
         }
 
         // T5: every beach vertex samples the same ShoreBed delta the water
@@ -794,6 +822,21 @@ impl Study {
         })
     }
 
+    fn sediment_receipt(&self) -> serde_json::Value {
+        let sediment = self.sim.sediment();
+        let max = sediment.iter().copied().fold(0.0_f32, f32::max);
+        let mean = sediment.iter().map(|&value| f64::from(value)).sum::<f64>()
+            / sediment.len().max(1) as f64;
+        let cells = sediment.iter().filter(|&&value| value > 0.10).count();
+        serde_json::json!({
+            "cells_above_0_10": cells,
+            "mean": mean,
+            "max": max,
+            "peak": self.sim.peak_sediment,
+            "source": "manning_boundary_shear",
+        })
+    }
+
     fn receipt(&self) -> serde_json::Value {
         serde_json::json!({
             "ticks": self.sim.tick,
@@ -809,6 +852,7 @@ impl Study {
             "rendered_crest_z_m": self.visible_crest,
             "dragon_state": self.dragon.phase().label(),
             "shore_contact": self.contact_receipt(),
+            "suspended_sediment": self.sediment_receipt(),
         })
     }
 }
@@ -1380,8 +1424,15 @@ pub(super) fn verify() -> Result<(), String> {
             .density()
             .iter()
             .all(|value| value.is_finite() && (0.0..=1.0).contains(value));
-    if !layers_finite || !layers_bounded {
-        return Err("shore contact state is not finite and bounded".into());
+    if !layers_finite
+        || !layers_bounded
+        || !study
+            .sim
+            .sediment()
+            .iter()
+            .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+    {
+        return Err("shore contact or suspended-sediment state is not finite and bounded".into());
     }
     if contact.revision() != study.sim.tick {
         return Err(format!(
@@ -1439,10 +1490,12 @@ pub(super) fn verify() -> Result<(), String> {
             != live.hearths[0].light(live.sim.tick as f32 * DT)
         || restored.sim.grid.foam != live.sim.grid.foam
         || restored.sim.grid.water_depth != live.sim.grid.water_depth
+        || restored.sim.sediment() != live.sim.sediment()
         || restored.sim.memory_snapshot() != saved_memory
     {
         return Err(
-            "checkpoint replay diverged from continuous fuel, foam, water or contact state".into(),
+            "checkpoint replay diverged from continuous fuel, foam, water, sediment or contact state"
+                .into(),
         );
     }
     // Restore the saved contact/foam memory exactly as the checkpoint path does,
@@ -1460,6 +1513,7 @@ pub(super) fn verify() -> Result<(), String> {
     }
     if live.sim.grid.foam != restored.sim.grid.foam
         || live.sim.grid.water_depth != restored.sim.grid.water_depth
+        || live.sim.sediment() != restored.sim.sediment()
         || live.sim.contact_field().state_hash() != restored.sim.contact_field().state_hash()
         || live.sim.memory_snapshot() != restored.sim.memory_snapshot()
     {
@@ -1472,6 +1526,7 @@ pub(super) fn verify() -> Result<(), String> {
         study.step();
     }
     receipt["shore_contact_at_tick_1200"] = study.contact_receipt();
+    receipt["suspended_sediment_at_tick_1200"] = study.sediment_receipt();
     receipt["shore_bed"] = study.bed_receipt();
     receipt["shore_bed_at_tick_1200"] = study.bed_receipt();
     bed_gate(&study, "live 1200-tick sweep")?;
@@ -2180,5 +2235,21 @@ impl ApplicationHandler for ShoreApp {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod optical_pack_tests {
+    use super::*;
+
+    #[test]
+    fn packed_water_kind_zero_is_plain_water_and_encodes_optical_channels() {
+        assert_eq!(packed_water_kind(0.0, 0.0, 0.0), WATER);
+        let packed = packed_water_kind(0.5, 0.25, 1.0);
+        assert_eq!(packed & 0xFF, WATER);
+        assert_eq!((packed >> 8) & 0xFF, 128);
+        assert_eq!((packed >> 16) & 0xFF, 64);
+        assert_eq!((packed >> 24) & 0xFF, 255);
+        assert_eq!(packed_water_kind(f32::NAN, 2.0, -1.0), WATER | (255 << 16));
     }
 }

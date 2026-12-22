@@ -32,6 +32,7 @@
 //! atlas gutter repair, sampler LOD instrumentation or a performance claim.
 
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 
 use std::error::Error;
 use std::fs;

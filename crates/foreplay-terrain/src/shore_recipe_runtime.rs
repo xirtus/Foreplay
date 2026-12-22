@@ -263,8 +263,9 @@ impl ShoreRuntimeRecipe {
             dry_decay_base_per_s: BASE_DRY_DECAY_BASE_PER_S * decay_multiplier,
             dry_decay_thickness_per_s: BASE_DRY_DECAY_THICKNESS_PER_S * decay_multiplier,
             wet_resuspend_per_s: BASE_WET_RESUSPEND_PER_S * (1.5 - recipe.foam.film_adhesion),
-            max_density: 0.75 + recipe.foam.density_bias,
-            max_age_s: (recipe.foam.aging_s * 40.0).clamp(1.0, 3600.0),
+            max_density: BASE_FOAM_MAX_DENSITY - 0.25 + recipe.foam.density_bias,
+            max_age_s: (recipe.foam.aging_s * (BASE_FOAM_MAX_AGE_S / NEUTRAL_FOAM_AGING_S))
+                .clamp(1.0, 3600.0),
         };
         foam.validate().map_err(ShoreRecipeRuntimeError::Contact)?;
 

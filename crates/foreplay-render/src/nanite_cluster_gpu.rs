@@ -1980,18 +1980,6 @@ fn simplify_cluster_group_qem(
     }
 
     if live_tris == 0 || live_tris > max_tris {
-        if std::env::var_os("TESSERA_DAG_DEBUG").is_some() {
-            eprintln!(
-                "QEM_FAIL post-loop group={} nt={} nv={} live_tris={} live_verts={} locked={} heap={}",
-                group.len(),
-                nt,
-                nv,
-                live_tris,
-                live_verts,
-                locked.iter().filter(|b| **b).count(),
-                heap.len()
-            );
-        }
         return None;
     }
 
@@ -2022,16 +2010,6 @@ fn simplify_cluster_group_qem(
     }
 
     if out_tris.is_empty() || out_tris.len() > max_tris || unique_count as usize > max_verts {
-        if std::env::var_os("TESSERA_DAG_DEBUG").is_some() {
-            eprintln!(
-                "QEM_FAIL out group={} out_tris={} unique={} max_tris={} max_verts={}",
-                group.len(),
-                out_tris.len(),
-                unique_count,
-                max_tris,
-                max_verts
-            );
-        }
         return None;
     }
 
@@ -2651,6 +2629,356 @@ impl NaniteCullParams {
             counts_flags: [total_draw_descs, max_indirect_draws, self.cull_flags, 0],
         }
     }
+}
+
+// ============================================================================
+// 4b. Top-down hierarchical cluster-DAG traversal (first hierarchical cull)
+// ============================================================================
+
+/// Per-LOD telemetry of a top-down hierarchical cluster traversal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HierarchicalCullLevelStats {
+    /// LOD level these counters belong to.
+    pub lod_level: u32,
+    /// Nodes of this level that were placed on the traversal frontier.
+    pub frontier_nodes: u32,
+    /// Frontier nodes actually tested (frustum + error).
+    pub visited: u32,
+    /// Nodes rejected by the frustum sphere test (their whole subtree is pruned).
+    pub frustum_culled: u32,
+    /// Nodes selected as the active representation at this level.
+    pub selected: u32,
+    /// Nodes that were the active cut node but rejected by backface normal-cone culling.
+    pub backface_culled: u32,
+    /// Nodes whose children were pushed onto the next (finer) frontier.
+    pub descended: u32,
+    /// Child links enqueued by the descended nodes.
+    pub children_enqueued: u32,
+}
+
+/// Result of the top-down hierarchical DAG traversal over one [`ClusteredMesh`].
+///
+/// This is a real top-down traversal: it starts at the roots (top LOD) and only descends into
+/// children when a node is not the active cut. The selection is the same LOD cut the flat
+/// over-all-clusters GPU cull computes, but the work is proportional to the number of *visited*
+/// nodes rather than to every cluster in the hierarchy.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HierarchicalClusterCut {
+    /// Selected clusters (one `GpuVisibleClusterDraw` per active node / instance).
+    pub selected: Vec<GpuVisibleClusterDraw>,
+    /// Matching indirect draw arguments.
+    pub draw_args: Vec<GpuDrawIndexedIndirectArgs>,
+    /// Per-LOD traversal telemetry (index = LOD level).
+    pub level_stats: Vec<HierarchicalCullLevelStats>,
+    /// Nodes tested by the traversal (sum of `level_stats[*].visited`).
+    pub nodes_visited: u64,
+    /// Flat baseline: every `(instance, cluster)` pair the flat culler tests.
+    pub flat_total_tested: u64,
+    /// Number of selected clusters (= `selected.len()`).
+    pub selected_clusters: u32,
+    /// Total triangles of the selected cut.
+    pub selected_triangles: u64,
+    /// Total indices of the selected cut.
+    pub selected_index_count: u64,
+    /// Total nodes in the hierarchy.
+    pub total_nodes: u32,
+    /// Instances traversed.
+    pub instances: u32,
+}
+
+impl HierarchicalClusterCut {
+    /// Deterministic ascending selected cluster indices (for set comparison with flat culls).
+    #[must_use]
+    pub fn sorted_cluster_indices(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.selected.iter().map(|d| d.cluster_index).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Selected clusters per LOD level (derived from the selected draw records).
+    #[must_use]
+    pub fn selected_by_lod(&self) -> Vec<u32> {
+        let mut v = vec![0u32; self.level_stats.len()];
+        for d in &self.selected {
+            if let Some(slot) = v.get_mut(d.lod_level as usize) {
+                *slot += 1;
+            }
+        }
+        v
+    }
+}
+
+/// Extract the six normalized frustum planes from `view_proj` exactly like `cs_cull_clusters`.
+fn frustum_planes_from_view_proj(view_proj: &Mat4) -> [[f32; 4]; 6] {
+    let m = view_proj.to_cols_array_2d();
+    let r0 = [m[0][0], m[1][0], m[2][0], m[3][0]];
+    let r1 = [m[0][1], m[1][1], m[2][1], m[3][1]];
+    let r2 = [m[0][2], m[1][2], m[2][2], m[3][2]];
+    let r3 = [m[0][3], m[1][3], m[2][3], m[3][3]];
+    let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+    let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+    let mut planes = [
+        add(r3, r0),
+        sub(r3, r0),
+        add(r3, r1),
+        sub(r3, r1),
+        r2,
+        sub(r3, r2),
+    ];
+    for p in &mut planes {
+        let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        if len > 1e-8 {
+            p[0] /= len;
+            p[1] /= len;
+            p[2] /= len;
+            p[3] /= len;
+        } else {
+            *p = [0.0, 1.0, 0.0, 0.0];
+        }
+    }
+    planes
+}
+
+#[inline]
+fn sphere_outside_frustum(planes: &[[f32; 4]; 6], center: Vec3, radius: f32) -> bool {
+    for p in planes {
+        if p[0] * center.x + p[1] * center.y + p[2] * center.z + p[3] < -radius {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn project_error_px_cpu(
+    center: Vec3,
+    radius: f32,
+    err_m: f32,
+    proj_scale: f32,
+    near: f32,
+    eye: Vec3,
+) -> f32 {
+    if err_m <= 0.0 {
+        return 0.0;
+    }
+    if err_m > 1.0e20 {
+        return 1.0e20;
+    }
+    let dist = ((eye - center).length() - radius).max(near);
+    (err_m * proj_scale) / dist
+}
+
+/// CPU mirror of the shader's local-space backface normal-cone test for one cluster.
+fn cluster_backface_culled(
+    cluster: &ClusterMeta,
+    inst: &GpuClusterInstance,
+    eye: Vec3,
+) -> bool {
+    let cutoff = cluster.cone_cutoff;
+    if cutoff >= 0.9995 {
+        return false;
+    }
+    let c0 = Vec3::new(inst.model[0][0], inst.model[0][1], inst.model[0][2]);
+    let c1 = Vec3::new(inst.model[1][0], inst.model[1][1], inst.model[1][2]);
+    let c2 = Vec3::new(inst.model[2][0], inst.model[2][1], inst.model[2][2]);
+    let row0 = c1.cross(c2);
+    let row1 = c2.cross(c0);
+    let row2 = c0.cross(c1);
+    let det = c0.dot(row0);
+    if det <= 1e-8 {
+        return false;
+    }
+    let rel_eye = eye
+        - Vec3::new(
+            inst.model[3][0],
+            inst.model[3][1],
+            inst.model[3][2],
+        );
+    let eye_local = Vec3::new(row0.dot(rel_eye), row1.dot(rel_eye), row2.dot(rel_eye)) / det;
+    let center_local = Vec3::from_array(cluster.bounds_center);
+    let to_cluster = center_local - eye_local;
+    let dist_local = to_cluster.length();
+    let local_radius = cluster.bounds_radius;
+    if dist_local > local_radius {
+        let dir_local = to_cluster / dist_local;
+        let axis = Vec3::from_array(cluster.cone_axis);
+        if dir_local.dot(axis) >= cutoff + (local_radius / dist_local) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Traverse one [`ClusteredMesh`] hierarchy **top-down** and select the active LOD cut.
+///
+/// Mirrors the flat `cs_cull_clusters` predicates (frustum sphere, local-space backface normal
+/// cone, screen-space error cut) but visits the DAG from its roots:
+///
+/// * a node outside the frustum is rejected and its whole subtree is pruned;
+/// * a node with `self_error_px < pixel_error_threshold` is the active cut node; it is kept unless
+///   its own normal cone culls it (a rejected active node ends its subtree, matching the flat cut);
+/// * otherwise the traversal descends to its children.
+///
+/// Every non-root cluster must have a parent and roots must be only at the top LOD level
+/// ([`ClusteredMesh::validate_cluster_dag`]); the function errors otherwise. Each instance is
+/// expected to address this single mesh (`mesh_info[0] == 0`, `mesh_info[1] >= mesh.clusters.len()`);
+/// `base_vertex` is emitted as `0` and `draw_flags` as the instance index (identical to
+/// [`pack_combined_cluster_scene`] for a single pure mesh placement).
+pub fn hierarchical_cull_clusters_top_down(
+    mesh: &ClusteredMesh,
+    instances: &[GpuClusterInstance],
+    params: &NaniteCullParams,
+) -> Result<HierarchicalClusterCut, NaniteClusterError> {
+    mesh.validate_cluster_dag()
+        .map_err(NaniteClusterError::InvalidInput)?;
+    let n = mesh.clusters.len();
+    if n == 0 || mesh.lod_count == 0 {
+        return Err(NaniteClusterError::InvalidInput(
+            "hierarchical traversal needs a non-empty DAG".into(),
+        ));
+    }
+    let top = (mesh.lod_count - 1) as usize;
+
+    let mut children: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut roots: Vec<u32> = Vec::new();
+    for (i, c) in mesh.clusters.iter().enumerate() {
+        match c.parent_cluster {
+            Some(p) => children[p as usize].push(i as u32),
+            None => roots.push(i as u32),
+        }
+    }
+    for (i, inst) in instances.iter().enumerate() {
+        if inst.mesh_info[0] != 0 || (inst.mesh_info[1] as usize) < n {
+            return Err(NaniteClusterError::InvalidInput(format!(
+                "instance {i} mesh_info {:?} does not address the single traversal mesh ({n} clusters)",
+                inst.mesh_info
+            )));
+        }
+    }
+
+    let planes = frustum_planes_from_view_proj(&params.view_proj);
+    let proj_m11 = params.projection.y_axis.y.abs().max(1e-4);
+    let proj_scale = 0.5 * params.viewport_height.max(1) as f32 * proj_m11;
+    let threshold = params.pixel_error_threshold.max(1e-4);
+    let near = params.near_plane.max(1e-4);
+    let eye = params.camera_pos;
+    let frustum_enabled = (params.cull_flags & CULL_FLAG_FRUSTUM) != 0;
+    let backface_enabled = (params.cull_flags & CULL_FLAG_BACKFACE) != 0;
+    let lod_enabled = (params.cull_flags & CULL_FLAG_LOD) != 0;
+    let zero_first_instance = (params.cull_flags & CULL_FLAG_ZERO_FIRST_INSTANCE) != 0;
+
+    let mut out = HierarchicalClusterCut {
+        level_stats: (0..mesh.lod_count)
+            .map(|l| HierarchicalCullLevelStats {
+                lod_level: l,
+                ..Default::default()
+            })
+            .collect(),
+        flat_total_tested: n as u64 * instances.len() as u64,
+        total_nodes: n as u32,
+        instances: instances.len() as u32,
+        ..Default::default()
+    };
+
+    for (inst_index, inst) in instances.iter().enumerate() {
+        let inst_flags = inst.mesh_info[3];
+        let force_lod0 = (inst_flags & INSTANCE_FLAG_FORCE_LOD0) != 0;
+        let disable_backface = (inst_flags & INSTANCE_FLAG_DISABLE_BACKFACE) != 0;
+        let use_lod = lod_enabled && !force_lod0;
+        let model = Mat4::from_cols_array_2d(&inst.model);
+        let col0 = Vec3::new(inst.model[0][0], inst.model[0][1], inst.model[0][2]);
+        let col1 = Vec3::new(inst.model[1][0], inst.model[1][1], inst.model[1][2]);
+        let col2 = Vec3::new(inst.model[2][0], inst.model[2][1], inst.model[2][2]);
+        let max_scale = col0
+            .length()
+            .max(col1.length())
+            .max(col2.length());
+
+        let mut frontier: Vec<u32> = roots.clone();
+        for lod in (0..=top).rev() {
+            if frontier.is_empty() {
+                break;
+            }
+            debug_assert!(
+                frontier
+                    .iter()
+                    .all(|&c| mesh.clusters[c as usize].lod_level as usize == lod),
+                "frontier must live on one LOD level"
+            );
+            let mut next_frontier: Vec<u32> = Vec::new();
+            for &cid in &frontier {
+                let c = &mesh.clusters[cid as usize];
+                let stats = &mut out.level_stats[lod];
+                stats.frontier_nodes += 1;
+                stats.visited += 1;
+                out.nodes_visited += 1;
+
+                let world_center = model.transform_point3(Vec3::from_array(c.bounds_center));
+                let world_radius = c.bounds_radius * max_scale;
+                if frustum_enabled && sphere_outside_frustum(&planes, world_center, world_radius) {
+                    stats.frustum_culled += 1;
+                    continue;
+                }
+
+                let active = if use_lod {
+                    let self_err_px = project_error_px_cpu(
+                        world_center,
+                        world_radius,
+                        c.self_error,
+                        proj_scale,
+                        near,
+                        eye,
+                    );
+                    self_err_px < threshold
+                } else {
+                    c.lod_level == 0
+                };
+
+                if active {
+                    if backface_enabled
+                        && !disable_backface
+                        && cluster_backface_culled(c, inst, eye)
+                    {
+                        stats.backface_culled += 1;
+                        continue;
+                    }
+                    stats.selected += 1;
+                    out.selected.push(GpuVisibleClusterDraw {
+                        instance_index: inst_index as u32,
+                        cluster_index: cid,
+                        lod_level: c.lod_level,
+                        first_index: c.first_index,
+                        index_count: c.index_count,
+                        base_vertex: 0,
+                        draw_flags: inst_index as u32,
+                        reserved: 0,
+                    });
+                    out.draw_args.push(GpuDrawIndexedIndirectArgs {
+                        index_count: c.index_count,
+                        instance_count: 1,
+                        first_index: c.first_index,
+                        base_vertex: 0,
+                        first_instance: if zero_first_instance {
+                            0
+                        } else {
+                            inst.mesh_info[2]
+                        },
+                    });
+                    out.selected_clusters += 1;
+                    out.selected_index_count += c.index_count as u64;
+                    out.selected_triangles += (c.index_count / 3) as u64;
+                } else {
+                    let kids = &children[cid as usize];
+                    stats.descended += 1;
+                    stats.children_enqueued += kids.len() as u32;
+                    next_frontier.extend_from_slice(kids);
+                }
+            }
+            frontier = next_frontier;
+        }
+    }
+
+    Ok(out)
 }
 
 /// Combined scene geometry & cluster buffers produced from multiple [`ClusteredMesh`] assets.
@@ -4186,6 +4514,97 @@ mod tests {
                 assert_eq!(c.lod_level as usize, top);
             } else {
                 assert_ne!(c.parent_error, ROOT_PARENT_ERROR);
+            }
+        }
+    }
+
+    #[test]
+    fn hierarchical_top_down_cut_matches_flat_gpu_cull() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            assert!(
+                !cfg!(target_os = "macos"),
+                "macOS Metal adapter must be available"
+            );
+            return;
+        };
+        let (pos, nrm, uv, idx) = make_rock_mesh_20k(5.0);
+        let mesh = ClusterDagBuilder::build(&pos, &nrm, &uv, &idx);
+        let dag_stats = mesh.validate_cluster_dag().expect("complete, monotone DAG");
+
+        let placements = [(
+            0usize,
+            Mat4::from_translation(Vec3::new(0.0, 0.0, -22.0)),
+            [1.0; 4],
+            0u32,
+        )];
+        let (culler, scene) =
+            NaniteClusterCullerGpu::from_clustered_meshes(&device, &[&mesh], &placements)
+                .expect("create NaniteClusterCullerGpu");
+
+        let eye = Vec3::ZERO;
+        let view = look_at_rh_view(eye, Vec3::new(0.0, 0.0, -22.0), Vec3::Y);
+        let proj = perspective_rh_01(60.0, 16.0 / 9.0, 0.2, 500.0);
+        let mut params = NaniteCullParams::new(proj * view, proj, eye, 0.2, 1280, 720);
+
+        for (label, flags) in [
+            ("watertight LOD cut", DEFAULT_CULL_FLAGS),
+            (
+                "flat LOD0 baseline",
+                CULL_FLAG_FRUSTUM | CULL_FLAG_BACKFACE,
+            ),
+        ] {
+            params.cull_flags = flags;
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hier_matches_flat_enc"),
+            });
+            culler.encode_cull(&queue, &mut enc, &params);
+            queue.submit(Some(enc.finish()));
+            let (stats, _draws, visibles) = culler
+                .readback_indirect_draws(&device, &queue)
+                .expect("flat GPU cull readback");
+            let hier = hierarchical_cull_clusters_top_down(&mesh, &scene.instances, &params)
+                .expect("hierarchical traversal");
+
+            let mut flat_indices: Vec<u32> = visibles.iter().map(|v| v.cluster_index).collect();
+            flat_indices.sort_unstable();
+            assert_eq!(
+                flat_indices,
+                hier.sorted_cluster_indices(),
+                "{label}: hierarchical traversal cut must equal the flat GPU cull set"
+            );
+            assert_eq!(hier.selected_clusters, stats.visible_draws, "{label}");
+            assert_eq!(hier.flat_total_tested, stats.total_tested as u64, "{label}");
+            assert_eq!(
+                hier.nodes_visited,
+                hier.level_stats
+                    .iter()
+                    .map(|s| s.visited as u64)
+                    .sum::<u64>(),
+                "{label}: visited telemetry sums to nodes_visited"
+            );
+            assert_eq!(
+                hier.flat_total_tested,
+                dag_stats.cluster_count as u64 * scene.instances.len() as u64,
+                "{label}"
+            );
+            assert!(hier.selected_clusters > 0, "{label}: cut is non-empty");
+            println!(
+                "{label}: selected={} tris={} visited={}/{} per_lod={:?} selected_by_lod={:?}",
+                hier.selected_clusters,
+                hier.selected_triangles,
+                hier.nodes_visited,
+                hier.flat_total_tested,
+                hier.level_stats
+                    .iter()
+                    .map(|s| (s.lod_level, s.visited, s.selected))
+                    .collect::<Vec<_>>(),
+                hier.selected_by_lod(),
+            );
+            if flags == DEFAULT_CULL_FLAGS {
+                assert!(
+                    hier.nodes_visited < hier.flat_total_tested,
+                    "top-down traversal must skip subtrees the flat cull tests"
+                );
             }
         }
     }

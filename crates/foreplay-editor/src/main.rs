@@ -384,7 +384,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             inspect_character_source_comparison_with_strand_budget,
         };
 
-        const USAGE: &str = "Usage: foreplay-editor --persona-source INPUT [NEW_PREVIEW.png [studio|front|profile [head [cards|cards:FRAME|legacy|strands|groom|groom:FRAME|perform:FRAME]]]] [--strand-budget N] [--hair-self-shadow] [--hair-vertex-colour FILE] [--hair-look k=v,...] [--hair-round12-look] [--hair-round14-look] [--hair-legacy-look]";
+        const USAGE: &str = "Usage: foreplay-editor --persona-source INPUT [NEW_PREVIEW.png [studio|front|profile [head [cards|cards:FRAME|legacy|strands|groom|groom:FRAME|perform:FRAME|clip:neck|clip:forearm]]]] [--strand-budget N] [--hair-self-shadow] [--hair-vertex-colour FILE] [--hair-look k=v,...] [--hair-round12-look] [--hair-round14-look] [--hair-legacy-look]";
         let [_, _, source, optional @ ..] = args.as_slice() else {
             return Err(USAGE.into());
         };
@@ -415,6 +415,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             Some(mode) if mode.starts_with("perform:") => PersonaSourceHair::FacialPerformance {
                 frame: mode[8..].parse().map_err(|_| USAGE)?,
+            },
+            Some("clip:neck") => PersonaSourceHair::VolumetricGroomClip {
+                clip: "Persona neck check",
+                time: 0.6,
+            },
+            Some("clip:forearm") => PersonaSourceHair::VolumetricGroomClip {
+                clip: "Persona forearm check",
+                time: 0.6,
             },
             _ => return Err(USAGE.into()),
         };

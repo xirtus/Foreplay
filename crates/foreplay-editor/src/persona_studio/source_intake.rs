@@ -9,8 +9,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use bevy_math::{Mat4, Vec3};
-use foreplay_assets::glb::{GlbAlphaMode, GlbPrimitiveMode, GlbSkin, load_glb_or_gltf_bytes};
+use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_assets::glb::{
+    GlbAlphaMode, GlbInterpolation, GlbPrimitiveMode, GlbSkin, GlbTrackValues, load_glb_or_gltf_bytes,
+};
 use foreplay_persona::{
     MhpkgCharacterPlan, MhpkgInspection, MhpkgTextureRole, SkinComplexionParams,
     authored_groom::AuthoredGroom,
@@ -1490,7 +1492,9 @@ fn inspect_glb_geometry(
     let groom_preview = authored_groom.is_none()
         && matches!(
             hair,
-            PersonaSourceHair::VolumetricGroom { .. } | PersonaSourceHair::FacialPerformance { .. }
+            PersonaSourceHair::VolumetricGroom { .. }
+                | PersonaSourceHair::FacialPerformance { .. }
+                | PersonaSourceHair::VolumetricGroomClip { .. }
         );
     let turn_frame = match hair {
         PersonaSourceHair::CardsTurn { frame } | PersonaSourceHair::FacialPerformance { frame } => {
@@ -1503,9 +1507,17 @@ fn inspect_glb_geometry(
     if turn_frame.is_some() && rig.is_none() {
         return Err("Head-turn preview needs a named Head joint in the source skeleton".into());
     }
-    let posed_world = turn_frame
-        .zip(rig.as_ref())
-        .map(|(frame, rig)| rig.skin_world(&asset.nodes, &world, frame));
+    let clip_pose_world = match hair {
+        PersonaSourceHair::VolumetricGroomClip { clip, time } => {
+            Some(sample_glb_clip_world(&asset, clip, time)?)
+        }
+        _ => None,
+    };
+    let posed_world = clip_pose_world.or_else(|| {
+        turn_frame
+            .zip(rig.as_ref())
+            .map(|(frame, rig)| rig.skin_world(&asset.nodes, &world, frame))
+    });
     let head_delta = turn_frame
         .zip(rig.as_ref())
         .map(|(frame, rig)| rig.head_delta(frame));
@@ -2577,6 +2589,90 @@ fn head_framing(
             ),
             |(min, max), &point| (min.min(point), max.max(point)),
         )
+}
+
+/// Round-45 bounded pose path: samples one authored source-GLB animation clip
+/// at `time` using linear/step keyframe interpolation (the same rules as the
+/// Player's portable-persona pose sampler) and returns posed node world
+/// matrices. Used only by `PersonaSourceHair::VolumetricGroomClip`.
+fn sample_glb_clip_world(
+    asset: &foreplay_assets::glb::LoadedGlbAsset,
+    clip_name: &str,
+    time: f32,
+) -> Result<Vec<Mat4>, String> {
+    let clip = asset
+        .animations
+        .iter()
+        .find(|clip| clip.name == clip_name)
+        .ok_or_else(|| format!("GLB has no clip named '{clip_name}'"))?;
+    if clip.duration <= 0.0 || !clip.duration.is_finite() {
+        return Err(format!("clip '{clip_name}' has no valid duration"));
+    }
+    let time = time.clamp(0.0, clip.duration);
+    let mut nodes = asset.nodes.clone();
+    for track in &clip.tracks {
+        let times = &track.timestamps;
+        if track.target_node >= nodes.len() || times.is_empty() {
+            return Err(format!("clip '{clip_name}' has unusable keyframes"));
+        }
+        let right = times.partition_point(|key| *key <= time);
+        let (left, right_index, fraction) = if right == 0 {
+            (0, 0, 0.0_f32)
+        } else {
+            let left = right - 1;
+            if right == times.len() || track.interpolation == GlbInterpolation::Step {
+                (left, left, 0.0_f32)
+            } else {
+                (
+                    left,
+                    right,
+                    (time - times[left]) / (times[right] - times[left]),
+                )
+            }
+        };
+        let node = &mut nodes[track.target_node];
+        match &track.values {
+            GlbTrackValues::Translations(values) => {
+                if right_index >= values.len() || left >= values.len() {
+                    return Err(format!("clip '{clip_name}' translation keyframes mismatch"));
+                }
+                let a = Vec3::from_array(values[left]);
+                let b = Vec3::from_array(values[right_index]);
+                node.translation = a.lerp(b, fraction).to_array();
+            }
+            GlbTrackValues::Scales(values) => {
+                if right_index >= values.len() || left >= values.len() {
+                    return Err(format!("clip '{clip_name}' scale keyframes mismatch"));
+                }
+                let a = Vec3::from_array(values[left]);
+                let b = Vec3::from_array(values[right_index]);
+                node.scale = a.lerp(b, fraction).to_array();
+            }
+            GlbTrackValues::Rotations(values) => {
+                if right_index >= values.len() || left >= values.len() {
+                    return Err(format!("clip '{clip_name}' rotation keyframes mismatch"));
+                }
+                let a = Quat::from_array(values[left]).normalize();
+                let b = Quat::from_array(values[right_index]).normalize();
+                node.rotation = a.slerp(b, fraction).to_array();
+            }
+            GlbTrackValues::MorphWeights(_) => {
+                return Err(format!(
+                    "clip '{clip_name}' animates morph weights; not used by the pose path"
+                ));
+            }
+        }
+    }
+    let posed = foreplay_assets::glb::LoadedGlbAsset {
+        nodes,
+        default_scene: None,
+        scenes: Vec::new(),
+        meshes: Vec::new(),
+        materials: Vec::new(),
+        skins: Vec::new(),
+        animations: Vec::new(),
+    };
+    Ok(posed.compute_node_world_matrices())
 }
 
 #[cfg(test)]

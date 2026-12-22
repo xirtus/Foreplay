@@ -34,6 +34,7 @@
 //!       --out docs/design/continuum-spawn-channel-v1
 
 #![forbid(unsafe_code)]
+#![recursion_limit = "512"]
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -164,7 +165,7 @@ fn build_scale_append_particles() -> Vec<AdvancedGpuParticle> {
         let x = lerp(-0.95, 0.95, unit(&mut state));
         let y = lerp(0.1, 1.25, unit(&mut state));
         let z = lerp(-0.35, 0.45, unit(&mut state));
-        let brightness = lerp(0.6, 1.2, unit(&mut state));
+        let brightness = lerp(0.22, 0.5, unit(&mut state));
         let color = [0.12 * brightness, 0.32 * brightness, 0.85 * brightness];
         out.push(AdvancedGpuParticle::new(
             Vec3::new(x, y, z),
@@ -559,6 +560,9 @@ fn build_unified_seed() -> AdvancedParticleSimInput {
     };
     sim.resident_state = true;
     sim.resident_capacity = UNIFIED_CAPACITY as u32;
+    // Smaller billboards than the historic clamp so the added particles read as distinct sprites
+    // in the 160x160 capture instead of a saturated blob (renderer-only knob).
+    sim.render_radius_scale = 0.5;
     sim
 }
 
@@ -569,7 +573,7 @@ fn build_unified_append_particles() -> Vec<AdvancedGpuParticle> {
         let x = lerp(-1.2, 1.2, unit(&mut state));
         let y = lerp(0.15, 1.0, unit(&mut state));
         let z = lerp(-0.3, 0.3, unit(&mut state));
-        let brightness = lerp(0.65, 1.2, unit(&mut state));
+        let brightness = lerp(0.35, 0.7, unit(&mut state));
         out.push(AdvancedGpuParticle::new(
             Vec3::new(x, y, z),
             Vec3::new(0.0, 0.35, 0.0),
@@ -591,7 +595,7 @@ fn build_unified_burst() -> ParticleBurst {
         UNIFIED_BURST_SLOTS as u32,
         8_888,
     )
-    .with_color([0.15, 0.95, 0.3], 0.07)
+    .with_color([0.12, 0.6, 0.2], 0.07)
     .with_spread(0.55, 0.35, 0.05)
     .with_emit_trail(true)
 }
@@ -805,13 +809,21 @@ fn save_png(path: &Path, width: u32, height: u32, rgba8: &[u8]) -> Result<(), St
 }
 
 fn save_diff_png(path: &Path, width: u32, height: u32, a: &[f32], b: &[f32]) -> Result<(), String> {
+    let mut max_peak = 0.0_f32;
+    for i in 0..(width * height) as usize {
+        for c in 0..3 {
+            max_peak = max_peak.max((b[i * 4 + c] - a[i * 4 + c]).abs());
+        }
+    }
+    let norm = if max_peak > 0.0 { 1.0 / max_peak } else { 1.0 };
     let mut bytes = vec![0u8; (width * height * 4) as usize];
     for i in 0..(width * height) as usize {
         let mut peak = 0.0_f32;
         for c in 0..3 {
             peak = peak.max((b[i * 4 + c] - a[i * 4 + c]).abs());
         }
-        let v = peak.sqrt().min(1.0);
+        // sqrt tonemap after normalising by the largest channel delta in the frame
+        let v = (peak * norm).sqrt().min(1.0);
         let byte = (v * 255.0).round() as u8;
         bytes[i * 4] = byte;
         bytes[i * 4 + 1] = byte;

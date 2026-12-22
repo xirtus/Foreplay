@@ -2069,7 +2069,7 @@ mod tests {
                 .unified_scene_input(256, 128)
                 .expect("trim input");
             assert_eq!(input.draw_items.len(), baseline_draws + 1);
-            assert_eq!(input.draw_extras.len(), input.draw_items.len());
+            assert_eq!(input.draw_item_extras.len(), input.draw_items.len());
             assert_eq!(input.imported_pbr_textures.len(), input.draw_items.len());
             let material = input
                 .imported_pbr_textures

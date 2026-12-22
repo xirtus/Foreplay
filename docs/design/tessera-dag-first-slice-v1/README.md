@@ -112,6 +112,12 @@ CARGO_TARGET_DIR=/tmp/foreplay-tessera-dag-target \
 
 ## 3. Honest blockers and limits
 
+> **Wave F G3f update (2026-12-21):** the 2,048 compressed-work-item cap described in this
+> Wave E document has been removed from `HardwareCompressedVisBufRenderer` /
+> `HardwareCompressedVisBufPipeline`; a 3,072-item cut now dispatches and renders. See
+> [`tessera-work-item-cap-v1`](../tessera-work-item-cap-v1/README.md). The numbers below remain
+> the Wave E state (including the flat in-cap sweep) and are kept as the historical record.
+
 1. **Not a hierarchical GPU traversal.** The "DAG cut" is the existing `cs_cull_clusters`
    one-dispatch test over all `(instance, cluster)` pairs: watertight screen-space error cut
    (`self_err_px < threshold && parent_err_px >= threshold`) plus frustum + backface normal-cone.

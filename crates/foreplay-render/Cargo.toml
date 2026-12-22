@@ -9,6 +9,7 @@ description = "Godot-style RenderingServer RIDs over hardware wgpu 30 (Clustered
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }
 bevy_math = { workspace = true }
