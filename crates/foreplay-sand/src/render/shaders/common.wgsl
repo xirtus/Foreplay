@@ -181,6 +181,15 @@ fn ground_ao(p: vec3f, jit: f32) -> f32 {
 // what the last wash wrote on the sand: branching runnels, low uneven swells and the ridge at each reach of the water
 fn reach_(x: vec2f, k: f32) -> f32 { let a = .5 + .5 * sin(x.x * (1.05 + .23 * k) + k * 2.1 + .9 * vn(x.xx * vec2f(.31, .17) + k * 5.)); return g.sea.x + .150 + .105 * k + .060 * sqrt(a) + .012 * vn(x * vec2f(2.1, 1.) + k * 9.); }
 fn warp_(x: vec2f) -> vec2f { return x + vec2f(.16 * vn(x * 1.9) + .05 * vn(x * 6.1), .20 * vn(x * 1.3 + 7.)); }
+// Wind ripples on dry sand: crests about 9 cm apart across the wind, a long gentle upwind slope and
+// a short steep lee, sinuous and forking. Height in metres per unit amplitude; .y is how near a crest.
+const WIND_RIP = vec2f(.876, .482);
+fn ripple_(x: vec2f) -> vec2f {
+    let a = dot(x, WIND_RIP) / .09 + 1.7 * vn(x * .85 + 3.) + .45 * vn(x * 3.7 + 11.) + .12 * vn(x * 11.);
+    let f = fract(a); let e = .72;
+    let h = select(ss(1., e, f), ss(0., e, f), f < e);
+    return vec2f(h - .5, ss(.16, .0, abs(f - e)));
+}
 fn lines_(x: vec2f, y: f32) -> f32 {
     var l = 0.; for (var i = 0; i < 3; i++) { let k = f32(i); let d = (y - reach_(x, k)) / .092; if (abs(d) < .09) { l = max(l, exp(-d * d * select(2600., 9000., d > 0.)) * (.45 + .55 * vn(x * vec2f(3.1, .7) + k * 7.))); } }
     return max(l, 0.);
