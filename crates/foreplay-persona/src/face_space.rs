@@ -92,7 +92,7 @@ pub enum IrisColour {
 /// The shape of one person's brows, in centimetres on the mean head.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BrowShape {
-    /// Height of the inner end above the lid opening (0.6 low .. 1.3 high).
+    /// Height of the inner end above the lid opening (0.8 low .. 1.7 high).
     pub height: f32,
     /// How far the arch rises above the inner end (0 level .. 0.6 arched).
     pub arch: f32,
@@ -168,6 +168,10 @@ pub struct FaceParams {
     pub brow_shape: Option<BrowShape>,
     /// Lashes in small converging clusters, as they grow, instead of even rows.
     pub natural_lashes: bool,
+    /// Shading of the thin skin around the eyes, 0 none .. 1 deep.
+    pub eye_shade: f32,
+    /// The eye opening's outline.
+    pub eye_shape: crate::lid_shape::EyeShape,
     /// Dark natural roots under dyed hair, 0 .. 1.
     pub dark_roots: f32,
 }
@@ -199,6 +203,8 @@ impl Default for FaceParams {
             lip_colour: 0.0,
             bare: 0.0,
             brow_shape: None,
+            eye_shade: 0.0,
+            eye_shape: crate::lid_shape::EyeShape::default(),
             natural_lashes: false,
             dark_roots: 0.0,
         }
@@ -879,6 +885,12 @@ impl FaceRig {
             *p += crate::face_sculpt::eye_corner_cm(*m) * k;
         }
         params.sculpt.apply(&mean_cm, &mut pos, height_m);
+        if params.eye_shape != crate::lid_shape::EyeShape::Round {
+            for (i, d) in crate::lid_shape::almond_offsets(params.eye_shape, &self.eyes, &pos, lids) {
+                pos[i] += d;
+            }
+            crate::lid_shape::smooth_lids(&self.eyes, &self.skin_faces, &mut pos);
+        }
         pos
     }
 
@@ -1012,9 +1024,9 @@ impl FaceRig {
         for (k, eye) in eyes.iter().enumerate() {
             for upper in [true, false] {
                 let (margin, ids, clusters, len) = if upper {
-                    (&eye.upper_margin, &self.eyes[k].upper, 34_u32, 0.0098)
+                    (&eye.upper_margin, &self.eyes[k].upper, 44_u32, 0.0092)
                 } else {
-                    (&eye.lower_margin, &self.eyes[k].lower, 22, 0.0052)
+                    (&eye.lower_margin, &self.eyes[k].lower, 34, 0.0052)
                 };
                 let len = len * (1.0 - 0.25 * sex.clamp(0.0, 1.0));
                 let cum = cumulative(margin);
@@ -1024,10 +1036,10 @@ impl FaceRig {
                 for c in 0..clusters {
                     let r = |s: u32| rand01(key ^ s, c);
                     let mid = 0.17 + 0.81 * (c as f32 + 0.5 + 0.7 * (r(1) - 0.5)) / clusters as f32;
-                    let grown = 0.45 + 0.55 * smoothstep(0.17, 0.6, mid) - 0.12 * smoothstep(0.9, 1.0, mid);
+                    let grown = 0.55 + 0.45 * smoothstep(0.17, 0.5, mid) - 0.2 * smoothstep(0.85, 1.0, mid);
                     // Fans out from the middle of the lid.
-                    let lateral = Vec3::X * eye.side * ((mid - 0.42) * 1.5 + 0.3 * (r(2) - 0.5));
-                    let hairs = 2 + (r(3) * 3.0) as u32;
+                    let lateral = Vec3::X * eye.side * ((mid - 0.42) * 1.1 + 0.55 * (r(2) - 0.5));
+                    let hairs = 1 + (r(3) * 3.5) as u32;
                     for h in 0..hairs {
                         let q = |s: u32| rand01(key ^ (s * 977), c * 8 + h);
                         let off = (h as f32 + 0.5) / hairs as f32 - 0.5 + 0.2 * (q(4) - 0.5);
@@ -1040,11 +1052,13 @@ impl FaceRig {
                         let l = len * grown * (0.7 + 0.4 * q(5));
                         // Lean toward the cluster's middle.
                         let lean = -Vec3::X * eye.side * off * 0.5;
-                        let mut d = (away * 0.8 + nrm * 0.25 - vert * 0.12 + lateral * 0.35 + lean)
+                        let droop = if upper { -0.12 } else { 0.4 };
+                        let mut d = (away * 0.8 + nrm * 0.25 + vert * droop + lateral * 0.35 + lean)
                             .normalize_or(Vec3::Z);
                         let curl = (vert + lateral * 0.25).normalize_or(vert)
                             * if upper { 0.2 + 0.08 * q(6) } else { 0.13 };
-                        let mut p = root - away * 0.0003;
+                        // They leave the skin side of the lid's edge, not the eyeball's.
+                        let mut p = root + vert * 0.0004 + away * 0.0001;
                         let mut points = Vec::with_capacity(9);
                         for s in 0..9 {
                             points.push(p);
@@ -1053,8 +1067,8 @@ impl FaceRig {
                         }
                         out.push(HairStrand {
                             points,
-                            root_width: 0.00011,
-                            tip_width: 0.00002,
+                            root_width: 0.00012,
+                            tip_width: 0.000015,
                         });
                     }
                 }
@@ -1163,7 +1177,9 @@ impl FaceRig {
                     // Upright at the head, then combed out: the lower hairs
                     // rise, the upper ones lie flat, and the tail points down.
                     let body = 0.75 - 0.8 * r.across;
-                    let angle = body + (1.35 - body) * (1.0 - smoothstep(0.02, 0.3, t))
+                    // Shaped brows start softer, so the inner end has no spikes.
+                    let head = if shaped.is_some() { 1.05 } else { 1.35 };
+                    let angle = body + (head - body) * (1.0 - smoothstep(0.02, 0.3, t))
                         - 0.55 * smoothstep(0.62, 1.0, t)
                         + 0.35 * jitter;
                     Vec3::new(side * angle.cos(), angle.sin(), 0.0)
@@ -1172,7 +1188,14 @@ impl FaceRig {
                 };
                 let tang = (dir_world - n * dir_world.dot(n)).normalize_or(Vec3::X * side);
                 let lift = 0.22;
-                let l = r.length * (0.85 + 0.3 * params.sex_spectrum);
+                let mut l = r.length * (0.85 + 0.3 * params.sex_spectrum);
+                if shaped.is_some() {
+                    // Short hairs at the inner end and in the tail, so the brow
+                    // ends where its shape does.
+                    l *= 0.8
+                        * (0.6 + 0.4 * smoothstep(0.0, 0.3, t))
+                        * (1.0 - 0.5 * smoothstep(0.5, 0.95, t));
+                }
                 let mut pts = Vec::with_capacity(5);
                 let mut q = p + n * 0.00005;
                 let mut d = (tang + n * lift).normalize_or(tang);
@@ -1231,6 +1254,7 @@ fn brow_roots(rest_cm: &[Vec3], faces: &[[u32; 3]], eye: &EyeOpening, seed: u32,
     let s = eye.side;
     let wide = band.is_none();
     let full = band.unwrap_or(true);
+    let inner_x = if wide { inner_x - 0.35 } else { inner_x };
     let band = BrowBand::new(inner_x, outer_x, top_y, full);
     let density = if full { 420.0 } else { 260.0 };
     let mut out = Vec::new();

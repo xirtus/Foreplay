@@ -11,6 +11,8 @@
 //! [`Person::skin`], so everything works on posed skin.
 
 use crate::face_form::FormMix;
+use crate::face_range::FaceRange;
+use crate::lid_shape::EyeShape;
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
 use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
 use crate::face_space::{BrowShape, EyeGlobe, FaceParams, FaceRig, FaceRigError, HairStrand, IrisColour, vertex_normals};
@@ -205,12 +207,8 @@ pub fn people_face(
         sex_spectrum: person.recipe.sex,
         ..FaceParams::default()
     };
-    let keep = lash_length(person.recipe.sex);
     let mut hairs: Vec<HairStrand> = rig
-        .lashes(&pos, &normals, &eyes, person.recipe.seed as u32)
-        .into_iter()
-        .map(|l| l.shortened(keep))
-        .collect();
+        .natural_lashes(&normals, &eyes, person.recipe.sex, person.recipe.seed as u32);
     let lash_count = hairs.len();
     hairs.extend(rig.brows(&pos, &normals, &params, &eyes));
     Ok(PeopleFace {
@@ -237,6 +235,22 @@ pub fn sculpt_face(person: &mut Person, sculpt: &FaceSculpt) {
             [o.x, o.y, o.z]
         })
         .collect();
+    person.add_rest_offsets(&d);
+}
+
+/// Gives a person's rest skin the eye opening of `shape`, as
+/// [`FaceRig::evaluate`] does. Call it once, after the face is set.
+pub fn shape_eyes(person: &mut Person, shape: EyeShape) {
+    let Ok(rig) = face_rig() else {
+        return;
+    };
+    let before: Vec<Vec3> = person.body.rest_positions.iter().map(|&p| v3(p)).collect();
+    let mut after = before.clone();
+    for (i, d) in crate::lid_shape::almond_offsets(shape, &rig.eyes, &before, 0.0) {
+        after[i] += d;
+    }
+    crate::lid_shape::smooth_lids(&rig.eyes, &rig.skin_faces, &mut after);
+    let d: Vec<[f32; 3]> = after.iter().zip(&before).map(|(a, b)| (*a - *b).to_array()).collect();
     person.add_rest_offsets(&d);
 }
 
@@ -398,36 +412,44 @@ pub const FACE_LOOKS: [FaceLook; 5] = [
     },
 ];
 
-/// Per-person variation on top of a form mix: `(control, standard deviation)`.
-const VARIATION: [(&str, f32); 20] = [
-    ("face_length", 0.25),
-    ("head_width", 0.2),
-    ("face_width", 0.3),
-    ("face_taper", 0.25),
-    ("feature_level", 0.2),
-    ("eye_open", 0.2),
-    ("eye_spacing", 0.3),
-    ("eye_tilt", 0.35),
-    ("eye_depth", 0.3),
-    ("brow_height", 0.25),
-    ("nose_width", 0.45),
-    ("nose_bridge", 0.35),
-    ("nose_tip_up", 0.3),
-    ("nose_length", 0.35),
-    ("mouth_width", 0.3),
-    ("lip_fullness", 0.4),
-    ("cheek_fullness", 0.3),
-    ("cheekbone_height", 0.3),
-    ("jaw_width", 0.3),
-    ("chin_length", 0.35),
+/// Finer variation on top of the range: `(control, standard deviation)`.
+const VARIATION: [(&str, f32); 14] = [
+    ("feature_level", 0.12),
+    ("eye_spacing", 0.2),
+    ("eye_tilt", 0.2),
+    ("brow_height", 0.2),
+    ("nose_width", 0.3),
+    ("nose_bridge", 0.25),
+    ("nose_hump", 0.25),
+    ("nose_tip_up", 0.25),
+    ("nose_length", 0.25),
+    ("mouth_width", 0.2),
+    ("lip_fullness", 0.35),
+    ("jaw_width", 0.2),
+    ("chin_length", 0.25),
+    ("ear_out", 0.3),
 ];
 
-/// The face for a recipe: its own mix of the true-to-life forms
-/// ([`crate::face_form`]) with per-seed variation.
+/// Age in years for a recipe: adults of every age, more of them young.
+#[must_use]
+pub fn natural_age(recipe: &PersonRecipe) -> f32 {
+    20.0 + 56.0 * Rng::new(recipe.seed ^ 0xA6E5_0F17).uniform().powf(1.6)
+}
+
+/// The face for a recipe: its own place in the range of real faces
+/// ([`crate::face_range`]), aged and filled out to match, with finer variation.
 #[must_use]
 pub fn natural_face(recipe: &PersonRecipe) -> FormMix {
     let mut r = Rng::new(recipe.seed ^ 0x100C_FACE);
-    let mut face = FormMix::real(recipe.sex >= 0.5, 1.4 * r.uniform() - 0.2);
+    let man = recipe.sex >= 0.5;
+    let typical_fat = if man { 0.18 } else { 0.27 };
+    let range = FaceRange {
+        sex: f32::from(u8::from(man)),
+        ways: std::array::from_fn(|_| 0.85 * r.normal().clamp(-1.8, 1.8) * recipe.face_variety),
+        age: ((natural_age(recipe) - 32.0) / 43.0).clamp(0.0, 1.0),
+        weight: ((recipe.body_fat - typical_fat) / 0.2).clamp(-0.6, 1.1),
+    };
+    let mut face = range.face();
     let mut r = Rng::new(recipe.seed ^ 0x5C0F_7ACE);
     for name in SCULPT_CONTROLS {
         let spread = VARIATION.iter().find(|v| v.0 == name).map_or(0.0, |v| v.1);
@@ -451,8 +473,8 @@ fn natural_brows(recipe: &PersonRecipe) -> BrowShape {
     let mut r = Rng::new(recipe.seed ^ 0xB120_5EED);
     let man = recipe.sex.clamp(0.0, 1.0);
     BrowShape {
-        height: 0.98 - 0.08 * man + 0.16 * (r.uniform() - 0.5),
-        arch: 0.4 - 0.18 * man + 0.24 * (r.uniform() - 0.5),
+        height: 1.42 - 0.35 * man + 0.16 * (r.uniform() - 0.5),
+        arch: 0.32 - 0.1 * man + 0.24 * (r.uniform() - 0.5),
         drop: 0.1 + 0.2 * r.uniform(),
         thickness: 0.72 + 0.12 * man + 0.25 * (r.uniform() - 0.5),
         density: 0.65 + 0.25 * r.uniform(),
@@ -521,6 +543,8 @@ pub fn shapely_person(
     }
     let mut p = Person::from_body_coefficients(recipe, body)?;
     face.apply(&mut p);
+    let man = recipe.sex > 0.5;
+    shape_eyes(&mut p, if man { EyeShape::Level } else { EyeShape::Almond });
     Ok(p)
 }
 
@@ -590,8 +614,10 @@ pub fn people_params(person: &Person) -> FaceParams {
         flush: if r.sex > 0.5 { 0.6 } else { 0.9 },
         lip_colour: if r.sex > 0.5 { 0.1 } else { 0.45 },
         lid_rest: 0.2,
+        age_years: natural_age(r),
         bare: if r.sex > 0.5 { 1.0 } else { 0.6 },
         brow_shape: Some(natural_brows(r)),
+        eye_shade: if r.sex > 0.5 { 0.4 } else { 0.7 },
         natural_lashes: true,
         hair: hair_style(person),
         hair_colour: v3(person.outfit.hair_color),

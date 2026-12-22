@@ -514,6 +514,8 @@ fn main() {
     let mut cast: Option<&CastMember> = None;
     let mut expression = Expression::Neutral;
     let mut yaw = 0.0_f32;
+    let mut pitch = 0.0_f32;
+    let mut camera_rise: Option<f32> = None;
     let (mut w, mut h) = (900usize, 1100usize);
     let mut view = "portrait";
     let mut over: Vec<(String, String)> = Vec::new();
@@ -548,6 +550,8 @@ fn main() {
                     .expect("expression name");
             }
             "--face" => face = v.parse().unwrap_or(0),
+            "--pitch" => pitch = v.parse().unwrap_or(0.0),
+            "--rise" => camera_rise = v.parse().ok(),
             "--yaw" => yaw = v.parse().unwrap_or(0.0),
             "--size" => {
                 w = v.parse().unwrap_or(900);
@@ -628,6 +632,9 @@ fn main() {
                     _ => foreplay_persona::IrisColour::Brown,
                 }
             }
+            "eyes" => {
+                params.eye_shape = foreplay_persona::lid_shape::EyeShape::parse(v).expect("almond, level or round");
+            }
             "age" => params.age_years = v.parse().unwrap_or(params.age_years),
             "smile" => params.smile = v.parse().unwrap_or(params.smile),
             "lids" => params.lid_rest = v.parse().unwrap_or(params.lid_rest),
@@ -638,9 +645,22 @@ fn main() {
             "squint" => params.squint = v.parse().unwrap_or(0.0),
             "freckles" => params.freckles = v.parse().unwrap_or(0.0),
             "brows" => params.brow_fullness = v.parse().unwrap_or(0.0),
+            "brow_shape" => {
+                let c: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                if let [height, arch, drop, thickness, density] = c[..] {
+                    params.brow_shape = Some(foreplay_persona::face_space::BrowShape {
+                        height,
+                        arch,
+                        drop,
+                        thickness,
+                        density,
+                    });
+                }
+            }
             "lashes" => params.lash_fullness = v.parse().unwrap_or(0.0),
             "flush" => params.flush = v.parse().unwrap_or(0.0),
             "lip_colour" => params.lip_colour = v.parse().unwrap_or(0.0),
+            "eye_shade" => params.eye_shade = v.parse().unwrap_or(0.0),
             "bare" => params.bare = v.parse().unwrap_or(0.0),
             "dark_roots" => params.dark_roots = v.parse().unwrap_or(0.0),
             "stubble" => params.stubble = v.parse().unwrap_or(0.0),
@@ -784,7 +804,7 @@ fn main() {
         Vec3::new(c.x, top - 0.115, c.z)
     };
     // Yaw the body about the head centre (camera stays put).
-    let rot = Mat3::from_rotation_y(yaw.to_radians());
+    let rot = Mat3::from_rotation_y(yaw.to_radians()) * Mat3::from_rotation_x(pitch.to_radians());
     for p in &mut scene.pos {
         *p = rot * (*p - head_c) + head_c;
     }
@@ -821,7 +841,7 @@ fn main() {
     };
     // The long lens looks down a little: a relaxed head sits a few degrees lower
     // than the rest pose.
-    let rise = if view == "long" { 0.075 } else { 0.01 };
+    let rise = camera_rise.unwrap_or(if view == "long" { 0.075 } else { 0.01 });
     let mut cam = Camera::look(target + Vec3::new(0.0, rise, dist), target, focal);
 
     if let Some(r) = &rig {
@@ -835,7 +855,7 @@ fn main() {
         let mut strands: Vec<(HairStrand, Vec3)> = Vec::new();
         if params.natural_lashes {
             for l in r.natural_lashes(&scene.nrm, &eyes, params.sex_spectrum, params.seed) {
-                strands.push((l, Vec3::new(0.02, 0.012, 0.009)));
+                strands.push((l, Vec3::new(0.032, 0.018, 0.012)));
             }
         }
         for l in r.lashes(&scene.pos, &scene.nrm, &eyes, params.seed) {
@@ -1018,6 +1038,7 @@ fn main() {
         flush: params.flush,
         lip_colour: params.lip_colour,
         bare: params.bare,
+        eye_shade: params.eye_shade,
         wrinkles: foreplay_persona::face_detail::Wrinkles {
             smile: params.smile,
             brow_raise: params.brow_raise,

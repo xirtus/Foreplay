@@ -360,7 +360,7 @@ pub fn shade_skin(
         // Warm glow just past the terminator, and through thin parts lit from behind.
         let nl = s.n.dot(l.dir);
         let term = (((nl + 0.3) / 1.3).max(0.0) - nl.max(0.0)).max(0.0) * sw;
-        diffuse += l.colour * Vec3::new(0.24, 0.08, 0.045) * term * if li == 0 { 1.0 } else { 0.5 };
+        diffuse += l.colour * Vec3::new(0.12, 0.05, 0.03) * term * if li == 0 { 1.0 } else { 0.5 };
         diffuse += l.colour * Vec3::new(0.45, 0.15, 0.08) * (-nl).max(0.0) * s.thin * sw;
         let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
             + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);

@@ -18,7 +18,8 @@
 use crate::face_form::{FormMix, average_head};
 use crate::face_sculpt::FaceSculpt;
 use crate::face_space::{BrowShape, FaceParams, IrisColour, face_preset};
-use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face};
+use crate::lid_shape::EyeShape;
+use crate::people_bridge::{FACE_LOOKS, FaceLook, sculpt_face, shape_eyes};
 use crate::scalp_hair::HairStyle;
 use bevy_math::Vec3;
 use foreplay_people::{Hair, Person, PersonError, PersonRecipe};
@@ -100,6 +101,10 @@ pub struct Groom {
     pub bare: f32,
     /// Their own brow shape and clustered lashes, or the shared ones.
     pub brow_shape: Option<BrowShape>,
+    /// Shading of the thin skin around the eyes, 0 .. 1.
+    pub eye_shade: f32,
+    /// The eye opening's outline.
+    pub eyes: EyeShape,
 }
 
 /// The "cavepeople" keep the plain finish.
@@ -114,6 +119,8 @@ const PLAIN: Groom = Groom {
     age: 28.0,
     bare: 0.0,
     brow_shape: None,
+    eye_shade: 0.0,
+    eyes: EyeShape::Round,
 };
 
 /// Women: slim nose, mouth, jaw and neck.
@@ -722,6 +729,8 @@ const BARE: Groom = Groom {
     lids: 0.2,
     age: 27.0,
     bare: 1.0,
+    eye_shade: 0.75,
+    eyes: EyeShape::Almond,
     ..PLAIN
 };
 
@@ -744,7 +753,7 @@ const fn brows(
 
 /// The "real" set: the second true-to-life generation, each with their own
 /// features, brows and make-up.
-pub const REAL: [CastMember; 8] = [
+pub const REAL: [CastMember; 9] = [
     CastMember {
         name: "Nova",
         man: false,
@@ -764,7 +773,7 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             lips: 0.55,
             bare: 0.35,
-            brow_shape: brows(0.9, 0.5, 0.12, 0.95, 0.85),
+            brow_shape: brows(1.40, 0.38, 0.12, 0.95, 0.85),
             ..BARE
         },
     },
@@ -795,7 +804,7 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.25,
             bare: 0.7,
             freckles: 0.9,
-            brow_shape: brows(1.0, 0.4, 0.2, 0.7, 0.6),
+            brow_shape: brows(1.50, 0.30, 0.2, 0.7, 0.6),
             ..BARE
         },
     },
@@ -831,7 +840,7 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.4,
             bare: 0.5,
             freckles: 0.1,
-            brow_shape: brows(0.95, 0.4, 0.35, 0.65, 0.9),
+            brow_shape: brows(1.45, 0.30, 0.35, 0.65, 0.9),
             ..BARE
         },
     },
@@ -868,7 +877,45 @@ pub const REAL: [CastMember; 8] = [
             lips: 0.35,
             bare: 0.6,
             freckles: 0.0,
-            brow_shape: brows(1.05, 0.2, 0.2, 0.6, 0.75),
+            brow_shape: brows(1.55, 0.15, 0.2, 0.6, 0.75),
+            ..BARE
+        },
+    },
+    // A soft, narrow chin under a full lower lip, and a slim jaw.
+    CastMember {
+        name: "Juno",
+        man: false,
+        base: 0,
+        shape: Shape::Real {
+            t: 0.4,
+            heritage: 0.0,
+        },
+        own: &[
+            ("chin_width", -0.25),
+            ("chin_crease", 0.2),
+            ("chin_under", -0.15),
+            ("jaw_width", -0.3),
+            ("jaw_corner", -0.25),
+            ("face_taper", 0.15),
+            ("cheek_fullness", 0.35),
+            ("cheekbone_width", -0.15),
+            ("nose_tip_up", 0.3),
+            ("nose_length", -0.25),
+            ("lip_fullness", 0.25),
+            ("neck_width", -0.3),
+        ],
+        sculpted_head: 1.0,
+        skin_tone: 0.28,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.9, 0.04, 0.35],
+        top: [0.05, 0.75, 0.95],
+        groom: Groom {
+            lips: 0.45,
+            freckles: 0.35,
+            bare: 0.6,
+            brow_shape: brows(1.45, 0.35, 0.15, 0.75, 0.8),
             ..BARE
         },
     },
@@ -889,7 +936,7 @@ pub const REAL: [CastMember; 8] = [
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.1, 0.02],
         groom: Groom {
-            brow_shape: brows(0.8, 0.2, 0.25, 0.85, 0.9),
+            brow_shape: brows(0.95, 0.20, 0.25, 0.85, 0.9),
             ..BARE
         },
     },
@@ -919,7 +966,7 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             freckles: 0.8,
             age: 26.0,
-            brow_shape: brows(0.9, 0.25, 0.3, 0.65, 0.65),
+            brow_shape: brows(1.05, 0.25, 0.3, 0.65, 0.65),
             ..BARE
         },
     },
@@ -952,7 +999,7 @@ pub const REAL: [CastMember; 8] = [
         top: [0.95, 0.75, 0.0],
         groom: Groom {
             freckles: 0.0,
-            brow_shape: brows(0.9, 0.2, 0.3, 0.75, 0.85),
+            brow_shape: brows(1.05, 0.20, 0.3, 0.75, 0.85),
             ..BARE
         },
     },
@@ -988,7 +1035,7 @@ pub const REAL: [CastMember; 8] = [
         groom: Groom {
             freckles: 0.0,
             age: 29.0,
-            brow_shape: brows(0.95, 0.12, 0.25, 0.75, 0.75),
+            brow_shape: brows(1.10, 0.12, 0.25, 0.75, 0.75),
             ..BARE
         },
     },
@@ -1073,6 +1120,8 @@ impl CastMember {
             lip_colour: self.groom.lips,
             bare: self.groom.bare,
             brow_shape: self.groom.brow_shape,
+            eye_shade: self.groom.eye_shade * if self.man { 0.6 } else { 1.0 },
+            eye_shape: self.groom.eyes,
             natural_lashes: self.groom.brow_shape.is_some(),
             freckles: self.groom.freckles,
             dark_roots: self.groom.dark_roots,
@@ -1103,6 +1152,9 @@ pub fn cast_person(c: &CastMember) -> Result<Person, PersonError> {
     match c.shape {
         Shape::Look(..) => sculpt_face(&mut p, &face.sculpt),
         Shape::Form { .. } | Shape::Real { .. } => face.apply(&mut p),
+    }
+    if c.groom.eyes != EyeShape::Round {
+        shape_eyes(&mut p, c.groom.eyes);
     }
     p.outfit.top = c.top;
     p.outfit.hair_color = c.hair_colour;

@@ -32,6 +32,8 @@ pub mod face_cast;
 pub mod face_form;
 pub mod face_detail;
 pub mod face_sculpt;
+pub mod face_range;
+pub mod lid_shape;
 pub mod face_space;
 pub mod ecs_components;
 pub mod face_library;
