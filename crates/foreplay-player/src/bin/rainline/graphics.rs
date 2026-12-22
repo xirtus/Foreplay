@@ -5240,7 +5240,7 @@ pub(super) fn capture_rain_cinema(mut world: World, out: &Path) -> Result<(), Bo
         // 180-degree shutter of the display frame, in level seconds.
         let shutter = 0.5 / fps / slowmo;
         graphics.set_precipitation_weather(PrecipitationWeather {
-            rain_intensity: 0.9,
+            rain_intensity: 0.5,
             shutter_s: shutter,
             ..Default::default()
         });
@@ -5323,15 +5323,26 @@ pub(super) fn capture_rain_wetting(mut world: World, out: &Path) -> Result<(), B
         }
         let raining = sim < rain_until;
         let s = u * u * (3.0 - 2.0 * u);
-        let camera = View { eye: a.eye.lerp(b.eye, s), target: a.target.lerp(b.target, s), fov: a.fov + (b.fov - a.fov) * s };
+        let mut camera = View { eye: a.eye.lerp(b.eye, s), target: a.target.lerp(b.target, s), fov: a.fov + (b.fov - a.fov) * s };
+        // RAIN_WET_LOOK=ex,ey,ez,tx,ty,tz,fov holds the camera (look checks).
+        if let Ok(v) = std::env::var("RAIN_WET_LOOK") {
+            let f: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if f.len() == 7 {
+                camera = View { eye: Vec3::new(f[0], f[1], f[2]), target: Vec3::new(f[3], f[4], f[5]), fov: f[6] };
+            }
+        }
         let shutter = 1.0 / 100.0;
         graphics.set_precipitation_weather(PrecipitationWeather {
-            rain_intensity: if raining { 0.9 } else { 0.0 },
+            rain_intensity: if raining { 0.45 } else { 0.0 },
             shutter_s: shutter,
             ..Default::default()
         });
+        // RAIN_WET_DEBUG: rain pass debug bits (16 = no wetness, 2|4|8 = no splashes/drops);
+        // RAIN_WET_OFF=1 turns the whole rain pass off (the level as it was).
+        let debug = std::env::var("RAIN_WET_DEBUG").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let off = std::env::var("RAIN_WET_OFF").is_ok_and(|v| v == "1");
         graphics.set_rain_world(
-            RainWorldSettings { rain_mm_h: if raining { 25.0 } else { 0.0 }, ..Default::default() },
+            RainWorldSettings { enabled: !off, rain_mm_h: if raining { 25.0 } else { 0.0 }, debug, ..Default::default() },
             1.0,
             shutter,
         );
@@ -5345,6 +5356,7 @@ pub(super) fn capture_rain_wetting(mut world: World, out: &Path) -> Result<(), B
             "damp_fraction": wet_cells, "puddle_fraction": puddle_cells,
             "leaf_film_mm": graphics.rain_wet.leaf.film * 1000.0, "bark_sat": graphics.rain_wet.bark.sat,
             "water_m3": m.water_m3(), "rain_in_m3": m.booked_in,
+            "deepest_puddle_near_path": deepest_puddle(m, a.eye),
         }));
         if frame % 24 == 0 {
             eprintln!("rain wetting {frame}/{frame_count} {:.0} min damp {:.2} puddles {:.3} {:.1}s", sim / 60.0, wet_cells, puddle_cells, started.elapsed().as_secs_f32());
@@ -5355,4 +5367,19 @@ pub(super) fn capture_rain_wetting(mut world: World, out: &Path) -> Result<(), B
         serde_json::to_string_pretty(&serde_json::json!({ "size": [w, h], "fps": fps, "frames": receipt }))?,
     )?;
     Ok(())
+}
+
+/// The deepest puddle within 15 m of `near`: [x, ground y, z, film mm].
+fn deepest_puddle(m: &foreplay_wetness::WetMap, near: Vec3) -> [f32; 4] {
+    let mut best = [0.0; 4];
+    for j in 0..m.nz {
+        for i in 0..m.nx {
+            let k = j * m.nx + i;
+            let (x, z) = m.centre(i, j);
+            if (Vec2::new(x, z) - near.xz()).length() < 15.0 && m.wet[k].film * 1000.0 > best[3] {
+                best = [x, m.ground[k], z, m.wet[k].film * 1000.0];
+            }
+        }
+    }
+    best
 }

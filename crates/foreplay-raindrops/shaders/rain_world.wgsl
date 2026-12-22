@@ -495,7 +495,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
         var found = false;
         for (var i = 0; i < 64; i = i + 1) {
             let s = pcg(u32(cell.x) * 92837111u ^ u32(cell.y) * 689287499u);
-            if (h1(s ^ 9u) < 0.55) {
+            if (h1(s ^ 9u) < 0.3) {
                 let d = mp_diameter(h1(s ^ 4u), rf.params.x) * 0.9;
                 let v = terminal_speed(d) * vfall / 7.5;
                 let spacing = 0.35 + 0.6 * h1(s ^ 6u);
@@ -722,10 +722,10 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     // ---- wet surfaces: the level's own colour, darkened, sheened and mirrored by the
     // shared wetness model (foreplay-wetness), behind everything drawn above.
     if (rf.wet_a.w > 0.5 && dz < 1.0 && !on_water && !water_done && (dbg & 16u) == 0u) {
-        let wet = wet_surface(P, n_s, rd, uv, t_scene);
-        if (wet.a > 0.0) {
-            over(&acc, wet.rgb, wet.a);
-        }
+        let wet = wet_surface(P, n_s, rd, uv, t_scene, pix);
+        // Already premultiplied: rgb is added light, a takes away (1 - darkening).
+        acc.c = acc.c + (1.0 - acc.a) * wet.rgb;
+        acc.a = acc.a + (1.0 - acc.a) * wet.a;
     }
     return vec4<f32>(acc.c, acc.a);
 }
@@ -779,7 +779,32 @@ fn ssr(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
 }
 
 // Returns the wet version of the level's pixel (display colour) and how much to cover it.
-fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dist: f32) -> vec4<f32> {
+// Ripples on a puddle from the same impacts the splash pass draws (gradient of height).
+fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
+    if (rf.params.x <= 0.0) { return vec2<f32>(0.0); }
+    let ic = vec2<i32>(floor(p.xz / CELL));
+    let k1 = i32(floor(rf.eye.w / SLOT));
+    var g = vec2<f32>(0.0);
+    for (var dzc = -1; dzc <= 1; dzc = dzc + 1) {
+        for (var dxc = -1; dxc <= 1; dxc = dxc + 1) {
+            for (var k = k1 - 8; k <= k1; k = k + 1) {
+                let n = cell_count(ic.x + dxc, ic.y + dzc, k);
+                for (var j = 0u; j < n; j = j + 1u) {
+                    let m = imp_at(ic.x + dxc, ic.y + dzc, k, j, p, vec3<f32>(0.0, 1.0, 0.0), true, p.y);
+                    if (m.tau <= 0.0) { continue; }
+                    let dxz = p.xz - m.p.xz;
+                    let rho = length(dxz);
+                    if (rho > 0.2) { continue; }
+                    let sv = surf_one(m, rho, true, foot);
+                    g = g + sv.y * dxz / max(rho, 1e-5);
+                }
+            }
+        }
+    }
+    return g;
+}
+
+fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dist: f32, pix: f32) -> vec4<f32> {
     let w = wet_at(p.xz);
     if (w.z < -1.0e8) { return vec4<f32>(0.0); }
     var n = n_geo;
@@ -793,48 +818,56 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dis
     let l = normalize(rf.sun.xyz);
     let sun_c = vec3<f32>(1.0, 0.97, 0.92) * rf.sun.w;
     let gh = pcg(u32(floor(p.x * 300.0)) * 73856093u ^ u32(floor(p.z * 300.0)) * 19349663u ^ u32(floor(p.y * 300.0)) * 83492791u);
-    if (above > 0.45) {
+    // The pass MODIFIES the finished frame, it never redraws it: each surface keeps its own
+    // colour, texture, fog and mist. Wetness is a darkening factor `k` on what is there
+    // plus light the water adds (sheen, film and puddle reflections).
+    var k = 1.0;
+    var add = vec3<f32>(0.0);
+    let lum_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let base_l = max(dot(base, lum_w), 1e-4);
+    // Rock walls and boulders stand above the ground cells they cover: still stone.
+    if (above > 0.45 && mat_id != 1u) {
         let leafy = base.g > base.r * 1.05 && base.g > base.b * 1.1;
         if (leafy) {
-            // Waxy leaves: no pores. A film of beads deepens and saturates the colour a
-            // little and throws tiny separate highlights; it is never a sheet mirror.
+            // Waxy leaves: no pores, so they barely darken; beads throw tiny separate
+            // highlights. Never a sheet mirror.
             let cover = wet_film_cover(rf.wet_b.x * 2.0);
             if (cover < 0.01) { return vec4<f32>(0.0); }
-            let lum = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
-            var c = mix(vec3<f32>(lum), base, 1.0 + 0.25 * cover) * (1.0 - 0.18 * cover);
+            k = 1.0 - 0.08 * cover;
             let bead = h1(pcg(u32(floor(p.x * 140.0)) * 2654435761u ^ u32(floor(p.y * 140.0)) * 40503u ^ u32(floor(p.z * 140.0)) * 9176u));
-            if (bead < 0.07 * cover) {
+            if (bead < 0.05 * cover && dist < 12.0) {
                 let bn = normalize(n + vec3<f32>(h1(gh) - 0.5, h1(gh ^ 3u) - 0.5, h1(gh ^ 7u) - 0.5) * 1.6);
-                let spark = pow(max(dot(reflect(rd, bn), l), 0.0), 80.0) * 1.5 + 0.04 * pow(1.0 - max(dot(bn, v), 0.0), 4.0);
-                c = c + (sun_c + to_linear(rf.sky_z.rgb) * 0.25) * spark;
+                add = sun_c * pow(max(dot(reflect(rd, bn), l), 0.0), 80.0) * 1.2;
             }
-            return vec4<f32>(to_display(c), 1.0);
+            return wet_out(base_d, base, k, add);
         }
-        // Bark soaks and darkens, with a thin sheen.
+        // Bark soaks and darkens, with a faint sheen.
         let sat = rf.wet_b.y;
         if (sat < 0.01) { return vec4<f32>(0.0); }
-        var c = wet_albedo(base, sat, 14.0, 0.6);
-        let facet = normalize(n + vec3<f32>(h1(gh) - 0.5, 0.0, h1(gh ^ 5u) - 0.5) * 0.9);
-        c = c + wet_sheen(n, facet, v, l, sat, 0.0, 14.0, 0.4, sun_c, to_linear(sky(reflect(rd, facet))) * 0.5);
-        return vec4<f32>(to_display(c), 1.0);
+        k = dot(wet_albedo(base, sat, 14.0, 0.6), lum_w) / base_l;
+        add = wet_sheen(n, n, v, l, sat, 0.0, 14.0, 0.25, sun_c, to_linear(sky(reflect(rd, n))) * 0.4);
+        return wet_out(base_d, base, k, add);
     }
     let m = rf.mats[min(mat_id, 7u)];
     let sat = w.x;
     let film = w.y;
     if (sat < 0.01 && film < 0.00002) { return vec4<f32>(0.0); }
-    var c = wet_albedo(base, sat, m.x, m.y);
+    k = dot(wet_albedo(base, sat, m.x, m.y), lum_w) / base_l;
     // What a wet surface reflects: the sky where it is open, the dark wood under a canopy.
-    let wood = base * 0.35;
-    let jit = vec3<f32>(h1(gh) - 0.5, 0.0, h1(gh ^ 5u) - 0.5) * 0.9;
-    let facet = normalize(n + jit);
-    let r_f = reflect(rd, facet);
-    let sky_r = mix(wood, to_linear(sky(r_f)), open);
-    let cover = wet_film_cover(film);
-    c = c + wet_sheen(n, facet, v, l, sat, cover, m.x, m.z, sun_c, sky_r);
-    if (film > 0.00002) {
+    let wood = vec3<f32>(0.018, 0.022, 0.016);
+    let sky_r = mix(wood, to_linear(sky(reflect(rd, n))), open);
+    // Film runs off steep faces at once: only faces that look up hold a sheet.
+    let holds = smoothstep(0.35, 0.8, n.y);
+    let cover = wet_film_cover(film) * holds;
+    add = wet_sheen(n, n, v, l, sat, cover, m.x, m.z * 0.5, sun_c, sky_r * 0.5) * mix(0.3, 1.0, holds);
+    if (film > 0.00002 && holds > 0.0) {
         let pools = m.w > 0.5;
         let puddle = select(0.0, smoothstep(0.0008, 0.004, film), pools);
-        let fn_ = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), max(puddle, 0.5)));
+        var fn_ = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), max(puddle, 0.5)));
+        if (puddle > 0.05 && dist < rf.sky_z.w && (rf.params.w < 0.5 || (u32(rf.params.w) & 1u) == 0u)) {
+            let g = puddle_ripples(p, pix * dist);
+            fn_ = normalize(fn_ + vec3<f32>(-g.x, 0.0, -g.y) * puddle);
+        }
         let nv = max(dot(fn_, v), 0.2);
         let fres = 0.025 + 0.975 * pow(1.0 - nv, 5.0);
         // A thin sheet is broken up by litter, grains and texture (only smooth surfaces
@@ -846,9 +879,21 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dis
             let s = ssr(p, r);
             refl = mix(refl, to_linear(s.rgb), s.a);
         }
-        c = mix(c, c * 0.6, puddle);
-        c = c * (1.0 - fw) + refl * fw;
-        c = c + sun_c * open * wet_ggx(max(dot(fn_, normalize(v + l)), 0.0), 0.15) * 0.05 * cover;
+        k = k * mix(1.0, 0.6, puddle) * (1.0 - fw);
+        add = add * (1.0 - fw) + refl * fw + sun_c * open * wet_ggx(max(dot(fn_, normalize(v + l)), 0.0), 0.15) * 0.05 * cover;
     }
-    return vec4<f32>(to_display(c), 1.0);
+    return wet_out(base_d, base, k, add);
+}
+
+// Premultiplied output that turns the frame's pixel `dst` into dst * k' + add', where k'
+// and add' are the display-space versions of the linear darkening `k` and added light.
+fn wet_out(base_d: vec3<f32>, base: vec3<f32>, k: f32, add: vec3<f32>) -> vec4<f32> {
+    // The copy of the frame this pass can read is an earlier stage (no moss, mist or
+    // fog), so it only decides *how much*: never what colour comes out. The added light
+    // is mapped to display space around a mid-dark surface.
+    let kc = clamp(k, 0.0, 1.0);
+    let kd = pow(kc, 1.0 / 2.2);
+    let g = vec3<f32>(0.06) * kc;
+    let add_d = max(to_display(g + add) - to_display(g), vec3<f32>(0.0));
+    return vec4<f32>(add_d, 1.0 - kd);
 }
