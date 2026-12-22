@@ -9,6 +9,8 @@
 //!   functions and the one place where work is shared out over cores.
 //! - [`mat3`]: 3x3 matrices with SVD and polar rotation, the MLS-MPM B-spline weights and the
 //!   Coulomb contact that both materials use on the grid.
+//! - [`volume`]: meshes from signed distance by surface nets, and the brick key hash.
+//! - [`mpm`]: the MLS-MPM bubble, with what it is made of as a [`mpm::Material`].
 #![allow(
     clippy::needless_range_loop,
     clippy::many_single_char_names,
@@ -16,7 +18,9 @@
 )]
 
 pub mod mat3;
+pub mod mpm;
 pub mod util;
+pub mod volume;
 
 pub use util::{V3, v3};
 

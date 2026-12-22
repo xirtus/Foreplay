@@ -41,6 +41,9 @@ pub struct PersonRecipe {
     /// How far the face moves toward the artist-sculpted CC0 heads
     /// (Blender Studio Human Base Meshes): 0 = the scan average, 1 = full.
     pub sculpted_head: f32,
+    /// Head size against the body: 1 is a real adult's (about 7.6 heads
+    /// tall), 0 the small-headed scan mean, more is stylised.
+    pub head_size: f32,
 }
 
 impl Default for PersonRecipe {
@@ -56,6 +59,7 @@ impl Default for PersonRecipe {
             face_variety: 0.8,
             skin_tone: 0.35,
             sculpted_head: 1.0,
+            head_size: 1.0,
         }
     }
 }
@@ -117,6 +121,7 @@ impl PersonRecipe {
             face_variety: 0.85,
             skin_tone: r.uniform(),
             sculpted_head: 1.0,
+            head_size: 1.0,
         }
     }
 
@@ -336,6 +341,15 @@ impl Person {
                     recipe.sculpted_head,
                 );
             }
+            if recipe.head_size != 0.0 {
+                let means = basis.base.iter().chain(&basis.joint_rest);
+                for (p, m) in v.iter_mut().chain(j.iter_mut()).zip(means) {
+                    let d = crate::basis::head_size_offset(*m, recipe.sex);
+                    for a in 0..3 {
+                        p[a] += d[a] * recipe.head_size;
+                    }
+                }
+            }
             let (lo, hi) = y_range(&v);
             let s = recipe.height_m / (hi - lo).max(1e-3);
             for p in v.iter_mut().chain(j.iter_mut()) {
@@ -401,7 +415,7 @@ impl Person {
             mass_kg: vol * recipe.density(),
             height_m: recipe.height_m,
             head_scale,
-            face: [0.0; MHR_EXPRESSIONS],
+            face: FaceMuscles::default().mhr_weights(),
             seam: seam_split(basis),
         })
     }

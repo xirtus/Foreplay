@@ -246,8 +246,13 @@ fn skin_height(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
         let w = worley(p / cell, look.seed ^ 0x9071u);
         let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
         let pit = smoothstep_r(rad, rad * 0.25, w.x);
-        h -= pit * 0.07 * pore_amt;
+        h -= pit * 0.1 * pore_amt;
         h += smoothstep_r(rad * 1.9, rad, w.x) * (1.0 - pit) * 0.006 * pore_amt;
+    }
+
+    if (face > 0.01) {
+        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids);
+        h += fbm(p * 4.2, 3u, look.seed ^ 0x6b1du) * 0.045 * soft * (1.0 + 0.6 * age);
     }
 
     let micro = face * (1.0 - 0.7 * r.lips);
@@ -343,7 +348,7 @@ fn skin_cavity(p: vec3<f32>, r: Region, look: SkinLook) -> f32 {
     let cell = 0.055 - 0.013 * r.nose;
     let w = worley(p / cell, look.seed ^ 0x9071u);
     let rad = 0.18 + 0.16 * w.y + 0.1 * r.nose;
-    return smoothstep_r(rad, rad * 0.25, w.x) * 0.12 * min(amt, 1.5);
+    return smoothstep_r(rad, rad * 0.25, w.x) * 0.2 * min(amt, 1.5);
 }
 
 fn skin_roughness(r: Region) -> f32 {
@@ -353,9 +358,12 @@ fn skin_roughness(r: Region) -> f32 {
 
 fn skin_albedo(p: vec3<f32>, r: Region, look: SkinLook) -> vec3<f32> {
     let m = clamp(look.melanin, 0.0, 1.0);
-    var mel = melanin_from_complexion(m) * (1.0 + 0.05 * fbm(p * 0.9, 3u, look.seed ^ 0x77u));
+    var mel = melanin_from_complexion(m) * (1.0
+        + (1.0 - 0.65 * m)
+            * (0.09 * fbm(p * 0.9, 3u, look.seed ^ 0x77u)
+                + 0.07 * fbm(p * 5.5, 2u, look.seed ^ 0x78u)));
     var blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
-    blood += 0.08 * fbm(p * 1.6 + vec3<f32>(3.0), 2u, look.seed ^ 0x79u);
+    blood += 0.13 * fbm(p * 1.6 + vec3<f32>(3.0), 2u, look.seed ^ 0x79u);
     mel += 0.04 * r.lids;
     blood += 0.1 * smoothstep_r(0.1, 0.6, fbm(p * 0.45 + vec3<f32>(9.0), 3u, look.seed ^ 0x7au))
         * (r.cheeks + r.nose + 0.4) * r.face;
