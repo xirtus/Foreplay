@@ -25,6 +25,18 @@ pub struct Crumb {
     pub slot: u32,
 }
 
+/// How a spadeful leaves the blade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Toss {
+    pub from: [f32; 3],
+    /// Speed of what leaves first (m/s).
+    pub velocity: [f32; 3],
+    /// Radius of the load on the blade (m).
+    pub spread: f32,
+    /// About how many crumbs it breaks into.
+    pub crumbs: u32,
+}
+
 /// Soil flying over a patch.
 #[derive(Debug)]
 pub struct Throw {
@@ -73,9 +85,9 @@ impl Throw {
         })
     }
 
-    /// Throws `spoil` as about `crumbs` crumbs from around `from` (a ball `spread` wide) at
-    /// `velocity`. Crumbs that had to make room for these land at once where they started.
-    pub fn fling(&mut self, queue: &wgpu::Queue, soil: &mut Soil, spoil: &Spoil, from: [f32; 3], velocity: [f32; 3], spread: f32, crumbs: u32) {
+    /// Throws `spoil`. Crumbs that had to make room for these land at once where they started.
+    pub fn fling(&mut self, queue: &wgpu::Queue, soil: &mut Soil, spoil: &Spoil, toss: Toss) {
+        let Toss { from, velocity, spread, crumbs } = toss;
         let total = spoil.total();
         if total <= 0.0 || crumbs == 0 {
             return;
@@ -228,7 +240,8 @@ mod tests {
         throw.particles.set_height_field(&dev, &queue, &ground(&soil)).expect("ground");
         assert!(spoil.total() > 1.0, "a real spadeful: {} kg", spoil.total());
         let y = soil.height(-0.35, 0.0) + 0.30;
-        throw.fling(&queue, &mut soil, &spoil, [-0.35, y, 0.0], [1.9, 1.7, 0.0], 0.06, 3000);
+        let toss = Toss { from: [-0.35, y, 0.0], velocity: [1.9, 1.7, 0.0], spread: 0.06, crumbs: 3000 };
+        throw.fling(&queue, &mut soil, &spoil, toss);
 
         let books = |soil: &Soil, throw: &Throw| {
             let (m, f, o) = (soil.mass(), throw.in_flight(), throw.outside());

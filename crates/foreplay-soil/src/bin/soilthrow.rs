@@ -8,7 +8,7 @@
 //! `--at` takes the seconds at which to draw a picture.
 use foreplay_soil::pieces::PieceRenderer;
 use foreplay_soil::render::Shot;
-use foreplay_soil::throw::{Crumb, Throw, ground};
+use foreplay_soil::throw::{Crumb, Throw, Toss, ground};
 use foreplay_soil::{ALL, Horizon, Piece, Shapes, Soil, Spoil, Window, scatter};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -76,8 +76,8 @@ fn main() {
             let (x, z) = (hole.0 + 0.06 * ((n % 3) as f32 - 1.0), hole.1 + 0.05 * ((n / 3) as f32 - 1.0));
             let spoil = soil.dig(x, z, 0.115, 0.075);
             throw.particles.set_height_field(&dev, &queue, &ground(&soil)).expect("ground");
-            let from = [x + 0.06, rim + 0.10, z];
-            throw.fling(&queue, &mut soil, &spoil, from, [1.75, 2.35, 0.10 * (n % 3) as f32 - 0.1], 0.08, 5000);
+            let toss = Toss { from: [x + 0.06, rim + 0.10, z], velocity: [1.75, 2.35, 0.10 * (n % 3) as f32 - 0.1], spread: 0.08, crumbs: 5000 };
+            throw.fling(&queue, &mut soil, &spoil, toss);
             println!("{:.2} s: {:.2} kg off the spade", step as f32 * DT, spoil.total());
         }
         for (k, _) in at.iter().enumerate().filter(|(_, t)| (*t / DT).round() as u32 == step) {

@@ -102,7 +102,7 @@ into the field with `spill`, so the heap grows out of the crumbs that made it.
 let mut throw = Throw::new(&dev, &queue, &soil, 1 << 16)?;
 let spoil = soil.dig(x, z, 0.12, 0.08);
 throw.particles.set_height_field(&dev, &queue, &ground(&soil))?;
-throw.fling(&queue, &mut soil, &spoil, from, velocity, 0.08, 5000);
+throw.fling(&queue, &mut soil, &spoil, Toss { from, velocity, spread: 0.08, crumbs: 5000 });
 // every frame
 throw.step(&queue, &mut encoder, dt);
 // after submitting; every few frames is enough
