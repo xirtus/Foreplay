@@ -1544,9 +1544,14 @@ impl foreplay_lattice::ground::Ground for Shore {
     ) -> f32 {
         self.carve_quad(x, z, yaw, hw, hl, ybot, wander)
     }
-    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32) {
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32, pack: f32) {
         let wet = self.f.wetness(x, z);
-        self.deposit(x, z, kg, sx, sz, 0.0, wet, 1.0, 0.5);
+        let (loose, lump) = if pack > 0.0 {
+            (1.0 - 0.2 * pack, 0.5 + 0.3 * pack)
+        } else {
+            (1.0, 0.5)
+        };
+        self.deposit(x, z, kg, sx, sz, 0.0, wet, loose, lump);
     }
     /// The snow's load in kPa, as how far toward packed the skin is pressed.
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {

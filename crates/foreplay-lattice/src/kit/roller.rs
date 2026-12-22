@@ -123,7 +123,7 @@ impl Roller {
             };
             let keep = got * clamp(coh * 1.1, 0.0, 1.0);
             if got - keep > 0.0 {
-                s.spill(self.p.x, self.p.z, got - keep, 0.1, 0.1);
+                s.spill(self.p.x, self.p.z, got - keep, 0.1, 0.1, 0.0);
             }
             let inv = self.q.inverse();
             if keep > 0.0 && self.r < 0.62 {

@@ -884,8 +884,13 @@ impl foreplay_lattice::ground::Ground for Snow {
     ) -> f32 {
         self.f.carve_quad(x, z, yaw, hw, hl, ybot, clear, wander)
     }
-    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32) {
-        self.f.deposit(x, z, kg, sx, sz, 0.0, 200.0, 1.0, 0.5);
+    fn spill(&mut self, x: f32, z: f32, kg: f32, sx: f32, sz: f32, pack: f32) {
+        let (rho, loose, lump) = if pack > 0.0 {
+            (200.0 + 100.0 * pack, 1.0 - 0.2 * pack, 0.5 + 0.3 * pack)
+        } else {
+            (200.0, 1.0, 0.5)
+        };
+        self.f.deposit(x, z, kg, sx, sz, 0.0, rho, loose, lump);
     }
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
         self.f.press(x, z, r, kpa, flat)

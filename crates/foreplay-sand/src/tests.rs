@@ -587,7 +587,18 @@ fn the_shared_shovel_digs_heaves_and_lays_sand() {
     let mut sounds = vec![];
     let dt = 1.0 / 60.0;
     let mut frame = |s: &mut Shore, sh: &mut Shovel, fire: bool, lay: bool, to: Vec3| {
-        sh.work(s, dt, fire, lay, eye, f, |_| Some((to, false)), f, Vec3::ZERO, &mut sounds);
+        sh.work(
+            s,
+            dt,
+            fire,
+            lay,
+            eye,
+            f,
+            |_| Some((to, false)),
+            f,
+            Vec3::ZERO,
+            &mut sounds,
+        );
     };
     // cut a load
     frame(&mut s, &mut sh, true, false, at);
@@ -624,4 +635,28 @@ fn the_shared_shovel_digs_heaves_and_lays_sand() {
     let drift = s.ledger().total - m0;
     println!("books drift {drift:.4} kg");
     assert!(drift.abs() < 0.05, "{drift}");
+}
+
+#[test]
+fn the_shared_igloo_rises_as_a_sand_fort() {
+    use bevy_math::Vec3;
+    use foreplay_lattice::kit::Igloo;
+    let mut s = fresh();
+    still(&mut s);
+    let (x, z) = (-6.0, 1.5);
+    let m0 = s.ledger().total;
+    let mut g = Igloo::new(&mut *s, x, z, 0.0);
+    let drift = s.ledger().total - m0;
+    println!("{} blocks, floor cleared, books drift {drift:.4} kg", g.blocks.len());
+    assert!(g.blocks.len() > 30, "a full dome is planned");
+    // grams of rounding on all that is moved: the same bound as the sand tour
+    assert!(drift.abs() < 0.12, "the floor is heaped round, not lost: {drift}");
+    let (eye, f) = (Vec3::new(x, g.c.y + 1.6, z - 3.0), Vec3::Z);
+    let mut frames = 0;
+    while !g.done() && frames < 20000 {
+        g.carry(1.0 / 60.0, frames % 2 == 0, eye, f);
+        frames += 1;
+    }
+    assert!(g.done(), "every block seated in {frames} frames");
+    assert!(!g.seated_mesh().i.is_empty());
 }

@@ -11,7 +11,7 @@
 //!   Coulomb contact that both materials use on the grid.
 //! - [`volume`]: meshes from signed distance by surface nets, and the brick key hash.
 //! - [`ground`]: what a tool needs of the ground it works on, so one tool serves snow and sand.
-//! - `kit` (feature): those tools: the big rolled ball and the shovel.
+//! - `kit` (feature): those tools: the big rolled ball, the shovel and the igloo.
 //! - [`mpm`]: the MLS-MPM bubble, with what it is made of as a [`mpm::Material`].
 #![allow(
     clippy::too_many_arguments,
