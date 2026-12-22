@@ -8,8 +8,10 @@
 //!    validated with `ClusteredMesh::validate_cluster_dag`. Wave F fixed the hierarchy so LOD0 is
 //!    exactly 7,923 clusters and no cluster is an orphan.
 //! 2. The **complete LOD0 leaf level** — all 7,923 LOD0 clusters, no frustum / backface / LOD
-//!    selection — encoded by `TesseraDagVisBufSelection::from_dag_selection` into 7,923 compressed
-//!    VisBuf work items whose `index_count` sums to 3,019,680 indices = 1,006,560 triangles.
+//!    selection — encoded by `TesseraDagVisBufSelection::from_dag_selection_with_options` with
+//!    `HighPrecision16B` + `GlobalGridSnap::power_of_two(-12)` (the G3h hole fix: one shared
+//!    world grid for every cluster) into 7,923 compressed VisBuf work items whose `index_count`
+//!    sums to 3,019,680 indices = 1,006,560 triangles.
 //! 3. One persistent `HardwareCompressedVisBufRenderer` over that work list: raster dispatch
 //!    `[7923, 1, 1]`, actual SW/HW routing counters, 1024×576 coverage, per-pixel work-item index
 //!    validity (including items >= 2,048, which the legacy 12-bit payload field cannot name),
@@ -42,6 +44,9 @@ use bevy_math::{Mat4, Vec3};
 use foreplay_render::gpu_visbuf_3dgs_sr::{
     GpuVisBufInstance, VISBUF_CLEAR_PAYLOAD, unpack_visbuf_payload,
 };
+use foreplay_render::nanite_cluster_codec::{
+    ClusterEncodeOptions, ClusterVertexProfile, GlobalGridSnap,
+};
 use foreplay_render::nanite_cluster_gpu::{ClusterBuildConfig, ClusterDagBuilder, ClusterDagStats};
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufShadeConfig, GpuCompressedClusterWorkItem, HardwareCompressedVisBufRenderer,
@@ -59,6 +64,8 @@ use foreplay_render::{
 const TARGET_LOD0_CLUSTERS: usize = 7_923;
 const TARGET_LOD0_TRIANGLES: usize = 1_006_560;
 const TARGET_LOD0_INDEX_COUNT: u64 = (TARGET_LOD0_TRIANGLES * 3) as u64;
+/// G3h global-grid-snap exponent: step = 2^-12 m = 0.000244140625 m, 16-16-16 profile.
+const GRID_SNAP_EXPONENT: i32 = -12;
 
 const USAGE: &str = "\
 tessera_million_draw_slice — Tessera G3i full LOD0 cut through the compressed VisBuf renderer
@@ -488,8 +495,52 @@ fn run() -> Result<(), Box<dyn Error>> {
         .map(|&(c, _)| mesh.clusters[c as usize].index_count as u64 / 3)
         .sum();
 
+    // G3h hole fix: encode every cluster on ONE shared world grid (HighPrecision16B 16-16-16
+    // positions, step 2^-12 m). A boundary vertex shared by two independently encoded clusters
+    // then quantizes to the same integer grid cell and decodes bit-identically.
+    let grid_step_m = 2.0_f32.powi(GRID_SNAP_EXPONENT);
+    let mut max_lod0_cluster_axis_span_m = 0.0_f32;
+    let mut max_lod0_cluster_axis_span_grid_cells = 0u64;
+    for &(c, _) in &selection {
+        let cluster = &mesh.clusters[c as usize];
+        let start = cluster.first_index as usize;
+        let end = start + cluster.index_count as usize;
+        let mut mn = [f32::INFINITY; 3];
+        let mut mx = [f32::NEG_INFINITY; 3];
+        for &vi in &mesh.indices[start..end] {
+            let p = mesh.vertices[vi as usize].pos;
+            for k in 0..3 {
+                mn[k] = mn[k].min(p[k]);
+                mx[k] = mx[k].max(p[k]);
+            }
+        }
+        for k in 0..3 {
+            max_lod0_cluster_axis_span_m = max_lod0_cluster_axis_span_m.max(mx[k] - mn[k]);
+            // Same rounding the codec applies: round(p / step) per vertex, then span in cells.
+            let gmin = (mn[k] / grid_step_m).round() as i64;
+            let gmax = (mx[k] / grid_step_m).round() as i64;
+            max_lod0_cluster_axis_span_grid_cells =
+                max_lod0_cluster_axis_span_grid_cells.max((gmax - gmin).max(0) as u64);
+        }
+    }
+    if max_lod0_cluster_axis_span_grid_cells > 65_535 {
+        return Err(format!(
+            "LOD0 cluster grid span {} cells exceeds the 16-16-16 limit 65535 at step {grid_step_m} m",
+            max_lod0_cluster_axis_span_grid_cells
+        )
+        .into());
+    }
+    let encode_options = ClusterEncodeOptions {
+        profile: ClusterVertexProfile::HighPrecision16B,
+        global_grid_snap: Some(GlobalGridSnap::power_of_two(GRID_SNAP_EXPONENT)),
+    };
+
     let t_bridge = Instant::now();
-    let bridge = TesseraDagVisBufSelection::from_dag_selection(&mesh, &selection)?;
+    let bridge = TesseraDagVisBufSelection::from_dag_selection_with_options(
+        &mesh,
+        &selection,
+        encode_options,
+    )?;
     let bridge_ms = t_bridge.elapsed().as_secs_f64() * 1000.0;
     if bridge.work_items.len() != TARGET_LOD0_CLUSTERS {
         return Err(format!(
@@ -1197,6 +1248,35 @@ fn run() -> Result<(), Box<dyn Error>> {
         "    \"encoded_vertex_words\": {}, \"encoded_index_words\": {}",
         bridge.packed_pool.vertex_words.len(),
         bridge.packed_pool.index_words.len()
+    );
+    let _ = writeln!(r, "  }},");
+    let _ = writeln!(r, "  \"encoding\": {{");
+    let _ = writeln!(
+        r,
+        "    \"api\": \"TesseraDagVisBufSelection::from_dag_selection_with_options\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"profile\": \"HighPrecision16B (16-16-16 position, 16 B/vertex)\","
+    );
+    let _ = writeln!(
+        r,
+        "    \"global_grid_snap_exponent\": {GRID_SNAP_EXPONENT},"
+    );
+    let _ = writeln!(r, "    \"global_grid_snap_step_m\": {grid_step_m:.12e},");
+    let _ = writeln!(r, "    \"all_clusters_use_the_same_world_grid\": true,");
+    let _ = writeln!(
+        r,
+        "    \"max_lod0_cluster_axis_span_m\": {max_lod0_cluster_axis_span_m:.6},"
+    );
+    let _ = writeln!(
+        r,
+        "    \"max_lod0_cluster_axis_span_grid_cells\": {max_lod0_cluster_axis_span_grid_cells},"
+    );
+    let _ = writeln!(r, "    \"grid_span_cell_limit_16_16_16\": 65535,");
+    let _ = writeln!(
+        r,
+        "    \"note\": \"G3h hole fix: shared world grid removes cluster-seam quantization cracks. Profile/step match the G3h 1,460-cluster fix (HighPrecision16B + 2^-12 m); the step is valid for every LOD0 cluster here (span <= 65535 cells; asserted)\""
     );
     let _ = writeln!(r, "  }},");
     let _ = writeln!(r, "  \"renderer\": {{");

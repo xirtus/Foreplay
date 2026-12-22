@@ -2,6 +2,9 @@
 
 #include "Modules/ModuleManager.h"
 #include "GroomAsset.h"
+#include "GroomAssetCards.h"
+#include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
 #include "GroomBuilder.h"
 #include "GroomBindingAsset.h"
 #include "GroomBindingBuilder.h"
@@ -230,6 +233,58 @@ int32 UGroomCppProbeCommandlet::Main(const FString& Params)
 			{
 				const FHairGroupLODInfo& Lod = Info.LODInfos[LodIndex];
 				Output += FString::Printf(TEXT("HLODINFO\t%d\t%d\t%d\t%d\n"), GroupIndex, LodIndex, Lod.NumCurves, Lod.NumPoints);
+			}
+		}
+
+		// ---- Round-49 G5-2 card source probe (no fake: reads UGroomAsset card source data) ----
+		{
+			const TArray<FHairGroupsCardsSourceDescription>& CardDescs = Groom->GetHairGroupsCards();
+			Output += FString::Printf(TEXT("CARDS_COUNT\t%d\n"), CardDescs.Num());
+			for (int32 CardIdx = 0; CardIdx < CardDescs.Num(); ++CardIdx)
+			{
+				const FHairGroupsCardsSourceDescription& Card = CardDescs[CardIdx];
+				UStaticMesh* CardMesh = Card.ImportedMesh;
+				Output += FString::Printf(TEXT("CARD_ENTRY\t%d\tgroup=%d\tlod=%d\tguideType=%d\tinvertUV=%d\tnumCards=%d\tnumCardVertices=%d\tmesh=%s\n"),
+					CardIdx, Card.GroupIndex, Card.LODIndex, static_cast<int32>(Card.GuideType), Card.bInvertUV ? 1 : 0,
+					Card.CardsInfo.NumCards, Card.CardsInfo.NumCardVertices,
+					CardMesh ? *CardMesh->GetPathName() : TEXT("null"));
+				Output += FString::Printf(TEXT("CARD_TEXTURES\t%d\tcount=%d\tlayout=%d\n"), CardIdx, Card.Textures.Textures.Num(), static_cast<int32>(Card.Textures.Layout));
+				for (int32 TexIdx = 0; TexIdx < Card.Textures.Textures.Num(); ++TexIdx)
+				{
+					const UTexture2D* Tex = Card.Textures.Textures[TexIdx];
+					Output += FString::Printf(TEXT("CARD_TEXTURE\t%d\t%d\t%s\t%d\t%d\n"), CardIdx, TexIdx,
+						Tex ? *Tex->GetPathName() : TEXT("null"), Tex ? Tex->GetSizeX() : 0, Tex ? Tex->GetSizeY() : 0);
+				}
+				if (CardMesh != nullptr)
+				{
+					const FStaticMeshRenderData* RenderData = CardMesh->GetRenderData();
+					Output += FString::Printf(TEXT("CARD_MESH\t%d\trenderData=%d\tlods=%d\n"), CardIdx, RenderData ? 1 : 0, RenderData ? RenderData->LODResources.Num() : 0);
+					if (RenderData != nullptr)
+					{
+						for (int32 LodIdx = 0; LodIdx < RenderData->LODResources.Num(); ++LodIdx)
+						{
+							const FStaticMeshLODResources& LR = RenderData->LODResources[LodIdx];
+							const FPositionVertexBuffer& PB = LR.VertexBuffers.PositionVertexBuffer;
+							const uint32 NumVerts = PB.GetNumVertices();
+							const FIndexArrayView Indices = LR.IndexBuffer.GetArrayView();
+							const int32 NumIndices = Indices.Num();
+							uint64 PosHash = 1469598103934665603ULL;
+							for (uint32 Vi = 0; Vi < NumVerts; ++Vi)
+							{
+								const FVector3f Pos = PB.VertexPosition(Vi);
+								PosHash = Fnv1aUpdate(PosHash, &Pos.X, sizeof(float) * 3);
+							}
+							uint64 IndexHash = 1469598103934665603ULL;
+							for (int32 Ii = 0; Ii < NumIndices; ++Ii)
+							{
+								const uint32 Idx = Indices[Ii];
+								IndexHash = Fnv1aUpdate(IndexHash, &Idx, sizeof(uint32));
+							}
+							Output += FString::Printf(TEXT("CARD_LOD\t%d\t%d\tverts=%u\tindices=%d\tsections=%d\tposHash=%s\tindexHash=%s\n"),
+								CardIdx, LodIdx, NumVerts, NumIndices, LR.Sections.Num(), *Hex64(PosHash), *Hex64(IndexHash));
+						}
+					}
+				}
 			}
 		}
 

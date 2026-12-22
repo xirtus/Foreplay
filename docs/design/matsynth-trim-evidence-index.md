@@ -45,6 +45,11 @@
 | Continuum spawn channel (G4d) | [continuum-spawn-channel-v1](continuum-spawn-channel-v1/README.md) | 100k capacity spawn/burst, 25/25 proof, 6 tests |
 | T3 AO dense truth (G7c) | [matsynth-trim-dense-truth-t3-ao-v1](matsynth-trim-dense-truth-t3-ao-v1/README.md) | AO MAE pass, p95/occlusion trade measured, own T3 only |
 | Trim runtime proof (G2c) | [matsynth-trim-mip-tail-runtime-proof-v1](matsynth-trim-mip-tail-runtime-proof-v1/README.md) | PlayerRuntime attach/select quad, 12/12, 72.79% px; 6 tests |
+| Tessera 1M draw slice (G3i) | [tessera-million-draw-slice-v1](tessera-million-draw-slice-v1/README.md) | 7,923 items / 1,006,560 tris, actual raster dispatch, 100% owned by ≥2048 items |
+| Tessera hole fix (G3h) | [tessera-holes-fix-v1](tessera-holes-fix-v1/README.md) | 373→0 holes with high-precision global grid snap; IoU .999980 |
+| Resident sub-emitters (G4e) | [continuum-resident-subemitter-v1](continuum-resident-subemitter-v1/README.md) | 120k child spawns / 40k ring, 17/17 proof |
+| Full-frame GPU timing (G4f) | [continuum-gpu-timing-v1](continuum-gpu-timing-v1/README.md) | marker fix; 64px control valid, 100k Metal timestamp NOT_MEASURED |
+| Gutter-safe atlas (G2d) | [matsynth-trim-gutter-repack-v1](matsynth-trim-gutter-repack-v1/README.md) | 128px halo, 451,920 footprints 0 violations |
 
 ## Verify all evidence manifests
 

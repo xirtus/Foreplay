@@ -633,3 +633,11 @@ Lead verification was recorded through the six agents (Tessera gate 10 tests, DA
 - **Continuum spawn/burst channel**: 100k capacity proof 25/25; seed → append 10k → GPU burst 20k; deterministic; post-burst 59 steps zero uploads/allocs; 6 gpu tests.
 - **T3 AO readout**: truth mean AO .9072; cheap H0 hemisphere MAE .0218/.0216 passes ≤.05, p95 .090/.094, occlusion fraction delta .012/.014; shipped AO passes MAE but under-calls occlusion.
 - **Trim runtime route**: PlayerRuntime attach/select cached material set, 12/12 proof, 72.79% changed pixels; 6 trim tests; still proof-level, no scene node/cook.
+
+## Post-closure remediation — Wave G
+
+- **373 holes fixed**: no-backface control (5,466 items /699,392 tris) proved backface cones were not the cause; holes are cluster-boundary quantization seams. `TesseraDagVisBufSelection::from_dag_selection_with_options` with HighPrecision16B + GlobalGridSnap 2^-12 produced 0 holes, IoU .999980, depth p95 1.54e-5; 3 targeted tests.
+- **1M draw slice**: 7,923 LOD0 work items / 1,006,560 tris through HardwareCompressedVisBufRenderer; raster [7923,1,1], 399,234/589,824 covered, 0 holes after G3h high-precision grid snap, IoU .999980, depth p95 1.54e-5, all covered pixels from items ≥2048, bit-identical readbacks, zero steady allocs; editor guard updated. Compressed 16,143,232 B (3.09x) vs 12,989,220 B before.
+- **Resident sub-emitters**: GPU deterministic 3-pass expansion; 100k proof 17/17, 120k children over 40k ring, 120 steps, no post-seed allocs; 6 gpu tests.
+- **Full-frame GPU timing**: fixed empty-marker Metal issue; 64px/1k control valid 11/11 but 100k/192px hits Metal timestamp bug and stays NOT_MEASURED. Partial.
+- **Gutter-safe atlas**: 4608×2304, 128 px halo, 768 px/m; 19/19 checks, 451,920 boundary footprints 0 violations, baseline negative control 64,560 violations; CPU only.

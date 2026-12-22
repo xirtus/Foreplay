@@ -1076,7 +1076,7 @@ impl UnifiedEncoderTimestamps {
         })
     }
 
-    fn write(&self, encoder: &mut wgpu::CommandEncoder, query: u32) {
+    fn write(&self, encoder: &mut wgpu::CommandEncoder, query: u32, is_end: bool) {
         if self.encoder_timestamps {
             encoder.write_timestamp(&self.queries, query);
         } else {
@@ -1085,8 +1085,8 @@ impl UnifiedEncoderTimestamps {
                 timestamp_writes: (!self.pass_internal_timestamps).then(|| {
                     wgpu::ComputePassTimestampWrites {
                         query_set: &self.queries,
-                        beginning_of_pass_write_index: Some(query),
-                        end_of_pass_write_index: None,
+                        beginning_of_pass_write_index: (!is_end).then_some(query),
+                        end_of_pass_write_index: is_end.then_some(query),
                     }
                 }),
             });
@@ -1122,12 +1122,15 @@ impl UnifiedEncoderTimestamps {
         }
         let first_query = self.names.len() as u32 * 2;
         self.names.push(name);
-        self.write(encoder, first_query);
+        self.write(encoder, first_query, false);
         Some(first_query)
     }
 
     fn end(&self, encoder: &mut wgpu::CommandEncoder, first_query: u32) {
-        self.write(encoder, first_query + 1);
+        // Sample the end marker with `end_of_pass_write_index` (end-of-stage boundary)
+        // rather than another beginning-of-encoder sample: on Apple Metal the pair
+        // beginning+end of the same marker pass is the documented stage-boundary use.
+        self.write(encoder, first_query + 1, true);
     }
 
     fn resolve(

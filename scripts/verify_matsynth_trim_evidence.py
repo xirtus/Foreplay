@@ -179,6 +179,13 @@ def main() -> int:
                 "matsynth-trim-mip-tail-runtime-proof-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-F document: {rel}")
+    for rel in ("tessera-holes-fix-v1/receipt.json",
+                "tessera-million-draw-slice-v1/receipt.json",
+                "continuum-resident-subemitter-v1/receipt.json",
+                "continuum-gpu-timing-v1/receipt.json",
+                "matsynth-trim-gutter-repack-v1/validation_report.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-G document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

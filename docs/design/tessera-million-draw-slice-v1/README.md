@@ -5,13 +5,16 @@
 **Board item:** Wave G **G3i** `tessera-million-draw-slice-v1`
 **Status:** **the complete 1,006,560-triangle LOD0 leaf level (7,923 clusters) is drawn in one frame
 through one persistent `HardwareCompressedVisBufRenderer` at 1024×576** — raster dispatch
-`[7923, 1, 1]`, 7,923 SW-routed clusters / 1,006,560 SW triangles, 398,823 covered pixels
-(67.62 %), **all 398,823 covered pixels owned by work items ≥ 2,048**. Not a main view, no GPU
-hierarchical traversal, no GPU frame time.
+`[7923, 1, 1]`, 7,923 SW-routed clusters / 1,006,560 SW triangles, 399,234 covered pixels
+(67.69 %), **0 interior holes** (G3h shared-grid encoding: `HighPrecision16B` + `GlobalGridSnap`
+step `2^-12 m`), **all 399,234 covered pixels owned by work items ≥ 2,048**. Not a main view,
+no GPU hierarchical traversal, no GPU frame time.
 
 Authoritative numbers are in [`receipt.json`](receipt.json). The proof is
-`examples/tessera_million_draw_slice.rs` (new); `tessera.rs`'s
-`TesseraDagVisBufSelection::from_dag_selection` bridge is reused unchanged.
+`examples/tessera_million_draw_slice.rs` (new); it calls the G3h
+`TesseraDagVisBufSelection::from_dag_selection_with_options` bridge with
+`ClusterVertexProfile::HighPrecision16B` and
+`global_grid_snap: Some(GlobalGridSnap::power_of_two(-12))`.
 
 ## 1. What landed
 
@@ -23,10 +26,12 @@ One release run:
    505,421 vertices) and the **complete** `ClusterDagBuilder` hierarchy (20,971 clusters),
    validated with `ClusteredMesh::validate_cluster_dag()`;
 2. selects **every LOD0 leaf cluster** — all 7,923, no frustum / backface / LOD selection — and
-   encodes them with `TesseraDagVisBufSelection::from_dag_selection` into 7,923 compressed VisBuf
-   work items (`index_count = 3,019,680` = 1,006,560 triangles); asserts the bridge's work-item
-   count, per-item pool header triangle count, per-LOD histogram, index total and no
-   ancestor-overlap;
+   encodes them with `TesseraDagVisBufSelection::from_dag_selection_with_options` using the G3h
+   hole-fix options (`HighPrecision16B`, shared `GlobalGridSnap::power_of_two(-12)`) into 7,923
+   compressed VisBuf work items (`index_count = 3,019,680` = 1,006,560 triangles); asserts the
+   bridge's work-item count, per-item pool header triangle count, per-LOD histogram, index total
+   and no ancestor-overlap, and asserts the max LOD0 cluster axis span fits 16-16-16
+   (36,355 ≤ 65,535 grid cells at step 2^-12 m);
 3. creates one persistent `HardwareCompressedVisBufRenderer` over that list, asserts the raster
    dispatch is `[7923, 1, 1]`, submits 3 warm-up + 16 measured GPU-only `render()` frames while
    reading the live wgpu-HAL counters before/after the measured window, then takes two
@@ -86,7 +91,7 @@ warm-up 3, steady 16).
 | LOD triangle counts | `[1006560, 585608, 537980, 518602]` |
 | DAG clusters / edges / roots / leaves | 20,971 / 16,846 / 4,125 / 7,923 |
 | roots_by_lod / leaves_by_lod | `[0,0,0,4125]` / `[7923,0,0,0]` |
-| builder / bridge / renderer build | 12,123.4 ms / 416.3 ms / 544.5 ms |
+| builder / bridge / renderer build | 6,457.1 ms / 158.7 ms / 403.2 ms |
 
 `validate_cluster_dag()` Ok; build diagnostics: pass-through parents 9,980 of 16,846 links
 (unchanged from G3e — this slice does not touch the hierarchy).
@@ -97,8 +102,12 @@ warm-up 3, steady 16).
   ancestor-overlap violations 0, parentless selected clusters 0).
 * **3,019,680 indices = 1,006,560 triangles** — equals the LOD0 triangle count and the sum of
   the 7,923 pool header triangle counts.
-* `clusters_per_lod = [7923, 0, 0, 0]`; 7,923 pool headers, 2,365,509 vertex words, 755,028
-  index words.
+* `clusters_per_lod = [7923, 0, 0, 0]`; 7,923 pool headers, **3,154,012 vertex words**
+  (4 words = 16 B per vertex under `HighPrecision16B`), 755,028 index words.
+* Encoding block: `profile = HighPrecision16B` (16-16-16 position), `global_grid_snap_exponent
+  = -12` (step 0.000244140625 m), one shared world grid for all 7,923 clusters; max LOD0 cluster
+  axis span **8.875626 m = 36,355 grid cells** ≤ the 16-16-16 limit 65,535 (so the exact same
+  G3h option applies unchanged to this full-level cut; asserted in the proof).
 * 3.87× above the legacy 2,048-item payload width (2,048 → 7,923).
 
 ### 2.3 Frame: dispatch, routing, coverage, per-pixel validation
@@ -121,30 +130,35 @@ warm-up 3, steady 16).
 | `hw_clusters_count` | **0** |
 | `sw_triangles_count` | **1,006,560** |
 | `hw_triangles_count` | 0 |
-| `sw_pixels_written` | 399,012 |
-| `culled_triangles_count` | 868,268 |
-| `contested_pixels_count` | 189 |
+| `sw_pixels_written` | 399,234 |
+| `culled_triangles_count` | 868,291 |
+| `contested_pixels_count` | 0 |
 | `hw_queue_overflow_count` | 0 |
 | `hw_cluster_queue_len` | 0 (HW indirect args `[384, 0, 0, 0]`) |
 
 **Frame 1024×576 = 589,824 px:**
 
-* covered **398,823 / 589,824 = 67.6173 %**, sky 191,001;
+* covered **399,234 / 589,824 = 67.6870 %**, sky 190,590, **interior holes 0**;
 * `work_item_indices`: invalid 0, covered-without-index 0, background-with-index 0,
-  **pixels from work items < 2,048 = 0**, **pixels from work items ≥ 2,048 = 398,823**;
-  1,218 distinct work items own covered pixels; max index seen 7,922;
+  **pixels from work items < 2,048 = 0**, **pixels from work items ≥ 2,048 = 399,234**;
+  1,219 distinct work items own covered pixels; max index seen 7,922;
 * payload: invalid payload pixels 0, legacy alias mismatches 0 (every covered pixel decodes to
   instance 0 and `meshlet_slot >> 1 == work_item_index & 0x7FF` — i.e. the old field aliases
   mod 2,048, the 32-bit index buffer is the authoritative index);
 * **two consecutive readbacks bit-identical** in `rgba8`, `depth_bits`, `payloads` and
   `work_item_indices`; FNV-1a 64:
-  `rgba8 0xb6c364af08c716fa`, `depth_bits 0xd57e1723a699bafd`,
-  `payloads 0xe220ca79f98e5716`, `work_item_indices 0x0225a6eab0771e61`;
-* the generated `visbuf_lod0_frame.png`, `legacy_control.png` and `coverage_diff.png` are
-  **byte-identical** (SHA-256) to the G3e hierarchy result's files: the complete LOD0 cut
-  reproduces the G3e mixed-LOD frame image exactly at this camera;
-* VRAM stats: compressed geometry 12,989,220 B vs equivalent uncompressed 49,926,864 B
-  (3.84×), `uncompressed_vertex_buffer_bytes = 0`.
+  `rgba8 0x521f2a4c3edf4edc`, `depth_bits 0x61fba3daa5ebb508`,
+  `payloads 0x1813630ecf12308a`, `work_item_indices 0x776a9f4fd94c68ae`;
+* the generated `visbuf_lod0_frame.png` and `coverage_diff.png` are **byte-identical** (SHA-256)
+  to the G3h fixed-grid-snap 1,460-cluster outputs
+  (`visbuf_fixed_grid_snap.png` = `7f94424f…`, `coverage_diff_fixed_grid_snap.png` =
+  `a4c2e1fa…`); `legacy_control.png` is unchanged (`1dceb608…`). The G3h grid-snap fix therefore
+  gives the same fixed image from the full 7,923-cluster LOD0 cut and from the 1,460-cluster
+  hierarchy cut;
+* VRAM stats: compressed geometry **16,143,232 B** vs equivalent uncompressed 49,926,864 B
+  (**3.0927×**), `uncompressed_vertex_buffer_bytes = 0`. (Before the G3h re-encode: 12,989,220 B
+  and 3.8437× with `Full12B` 3 words/vertex; the shared-grid 16-16-16 profile costs +3,154,012 B
+  of compressed geometry.)
 * Dynamic buffers: work items 253,536 B; work-item index 2,359,296 B (4 B/px); routing 31,740 B;
   depth / payload / rgba8 / output texture each 2,359,296 B.
 
@@ -160,37 +174,53 @@ warm-up 3, steady 16).
 | bind_group_layouts | 18 | 18 | 0 |
 | render_pipelines / compute_pipelines | 4 / 9 | 4 / 9 | 0 / 0 |
 | pipeline_layouts / shader_modules | 11 / 11 | 11 / 11 | 0 / 0 |
-| command_encoders | 7 | 21 | +14 (transient per-frame handles, reported separately) |
+| command_encoders | 7 | 19 | +12 (transient per-frame handles, reported separately) |
 | memory_allocations / buffer_memory / texture_memory | 0 | 0 | 0 (not reported by this Metal counter set) |
 
 Sum of steady-state GPU resource counters = **0 new allocations** (the proof errors out otherwise).
 
 CPU wall clock around `render()` (uniform writes + encode + submit; `device.poll` is outside the
-timer): **min 0.1747 ms, median 0.7616 ms, p95 1.0595 ms, max 1.2292 ms** (16 samples; warm-up
-median 3.0757 ms). These are **not** GPU frame-time measurements.
+timer): **min 0.2475 ms, median 0.6083 ms, p95 1.2960 ms, max 3.6277 ms** (16 samples; warm-up
+median 1.2009 ms). These are **not** GPU frame-time measurements.
 
-### 2.5 Legacy uncompressed control + hole finding
+### 2.5 Legacy uncompressed control, hole fix, and its cost
 
 Legacy `UnifiedSceneRenderer` full-LOD0 mesh, same camera/config (`used_hardware_gpu = true`):
 
-| | VisBuf LOD0 cut | legacy full LOD0 |
+| | VisBuf LOD0 cut (grid-snap) | legacy full LOD0 |
 |---|---:|---:|
-| covered pixels | 398,823 (67.617 %) | 399,228 (67.686 %) |
-| interior holes | 373 | 0 |
+| covered pixels | **399,234 (67.687 %)** | 399,228 (67.686 %) |
+| interior holes | **0** | 0 |
 
-* both 398,820; only-visbuf 3; only-legacy 408; **mask IoU 0.998971**;
-* depth over 398,820 both-covered pixels: mean abs 6.1e-6 NDC, p95 1.87e-5, max 6.176e-4,
-  exact (0.0) matches 1,523;
-* **interior holes = 373**, **all 373 legacy-covered**, 0 outside the legacy silhouette — the
-  same 373 count and same covered count as G3e.
+* both 399,227; only-visbuf 7; only-legacy 1; **mask IoU 0.999980**;
+* depth over 399,227 both-covered pixels: mean abs 6.2e-6 NDC, p95 1.54e-5, max 1.026e-3,
+  exact (0.0) matches 1,070.
 
-**New evidence about the holes:** this cut submits **all** 7,923 LOD0 clusters — none of the
-cluster-level frustum/backface-cone rejections G3e suspected are applied — and the same 373
-interior holes remain. So the G3e conjecture that the coarse-level backface normal-cone test
-caused the holes is **not supported** by this control. The holes are still not root-caused or
-fixed; the remaining candidate is the per-triangle software rasterizer (subpixel snapping /
-seam at shared edges), which this slice did not isolate. The legacy control has 0 interior
-holes.
+**G3h follow-up (same proof, same 7,923-item cut).** Re-encoding with the G3h shared-grid options
+(`HighPrecision16B`, `GlobalGridSnap::power_of_two(-12)`) takes the previous G3i numbers to:
+
+| metric | local tight-AABB quant (G3i v1) | G3h shared grid (this receipt) |
+|---|---:|---:|
+| covered pixels | 398,823 (67.617 %) | **399,234 (67.687 %)** |
+| interior holes | 373 | **0** |
+| both / only-visbuf / only-legacy | 398,820 / 3 / 408 | 399,227 / 7 / 1 |
+| mask IoU | 0.998971 | **0.999980** |
+| depth mean / p95 / max abs NDC | 6.1e-6 / 1.87e-5 / 6.176e-4 | 6.2e-6 / **1.54e-5** / 1.026e-3 |
+| depth exact matches | 1,523 | 1,070 |
+| compressed geometry bytes / ratio | 12,989,220 B / 3.8437× | **16,143,232 B / 3.0927×** |
+| vertex words | 2,365,509 | 3,154,012 |
+
+The 373 holes are gone at the full 7,923-cluster / 1,006,560-triangle scale as well. G3h's
+root cause — per-cluster tight-AABB quantization placing a shared boundary vertex at two
+different positions — is addressed by quantizing every LOD0 cluster on one absolute world grid;
+the chosen step (`2^-12 m`) is valid for the largest LOD0 cluster span here (8.875626 m = 36,355
+cells ≤ 65,535, asserted). The cost is the 16 B/vertex `HighPrecision16B` profile: compressed
+geometry grows 12,989,220 → 16,143,232 B (3.84× → 3.09× vs the 49,926,864 B uncompressed
+equivalent), and depth **max** gets slightly worse (6.176e-4 → 1.026e-3 NDC) because the shared
+world step is coarser than a tight per-cluster AABB step — reported honestly. The new
+`visbuf_lod0_frame.png` / `coverage_diff.png` are byte-identical to G3h's fixed 1,460-cluster
+images; the legacy control is unchanged. The old G3e backface-cone hypothesis is superseded by
+the G3h root cause (the 7,923-cluster all-LOD0 cut had already kept the same 373 holes).
 
 ## 3. Gate status / honest limits
 
@@ -207,7 +237,11 @@ Not done / not claimed:
   encoded once before the render loop. No mixed-LOD cut either — all 7,923 items are LOD0.
 * **No GPU frame time**; CPU submit numbers only (no timer queries, no frame-time parity).
 * **`hw_clusters_count = 0`** — no mode-2 HW rasterization, HW queue/indirect args unconsumed.
-* **373 interior holes remain** (not fixed; the G3e backface-cone explanation is not supported).
+* **Interior holes are 0 for this cut** with the G3h shared-grid encoding (were 373). Not a new
+  hole fix in this slice: it is the G3h `HighPrecision16B` + `GlobalGridSnap 2^-12 m` option
+  applied to the 7,923-cluster full-LOD0 cut. Cost: compressed geometry 12,989,220 →
+  16,143,232 B (ratio 3.84× → 3.09×) and depth max 6.176e-4 → 1.026e-3 NDC; depth p95 improves
+  1.87e-5 → 1.54e-5.
 * Single backend (Apple M5 / Metal), procedural mesh (not an authored asset), no streaming,
   no skinning, no authored material binding; legacy control is coverage/depth only, not payload
   equality.
@@ -224,13 +258,26 @@ New/changed tests in `crates/foreplay-editor/src/tessera_view.rs` were run with
 cargo test -p foreplay-editor --lib tessera_view::tests -- --test-threads=1
 ```
 
-(see the run log / result below). Proof run:
+Result: **5 passed, 0 failed** (250 filtered out, 8.42 s):
+
+* `draws_items_are_chunked_into_bounded_clusters_bound_to_instances` — ok
+* `empty_scenes_fail_closed_instead_of_dropping_geometry` — ok
+* `work_item_guard_accepts_more_than_the_legacy_2048_payload_width` — ok (2,056-item scene
+  accepted; explicit 2,048 limit still rejected)
+* `view_state_is_persistent_and_dispatches_the_compressed_visbuf_path` — ok
+* **`view_state_dispatches_more_than_2048_work_items` — ok** (hardware adapter; persistent editor
+  view state over 2,056 work items, raster dispatch `[2056, 1, 1]`, rendered frame)
+
+Proof run:
 
 ```sh
 CARGO_TARGET_DIR=/tmp/foreplay-tessera-million-target \
   cargo run --release -p foreplay-render --example tessera_million_draw_slice -- \
   --out docs/design/tessera-million-draw-slice-v1
 ```
+
+Also compiled the example via `cargo check --release -p foreplay-render --example
+tessera_million_draw_slice` (ok).
 
 ## 5. Files
 

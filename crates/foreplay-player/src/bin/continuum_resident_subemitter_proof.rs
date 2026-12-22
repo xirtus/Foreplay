@@ -335,7 +335,6 @@ fn run_scale_script(
         };
         if step == 1 {
             seed_residency = runner.residency_metrics();
-            seed_alloc = runner.metrics();
             initial_alive = out.particles.iter().filter(|p| p.is_alive()).count() as u32;
         }
         if !do_readback {
@@ -353,7 +352,7 @@ fn run_scale_script(
         let cursor = out.next_child_cursor;
         let ring_next_slot = CHILD_POOL_OFFSET as u32 + (cursor % CHILD_POOL_LEN as u32);
         let ring_newest_slot = CHILD_POOL_OFFSET as u32
-            + (cursor.wrapping_sub(1) % CHILD_POOL_LEN as u32);
+            + ((u64::from(cursor) + CHILD_POOL_LEN as u64 - 1) % CHILD_POOL_LEN as u64) as u32;
         checkpoints.push(Checkpoint {
             step,
             alive: rb.alive_count(),
@@ -385,6 +384,11 @@ fn run_scale_script(
             pool_last_probe: probe_slot(&out.particles, SCALE_CAPACITY - 1),
             parent_seeds_intact,
         });
+        if step == 1 {
+            // After the first checkpoint readback: the harness staging buffers (compaction
+            // list/args copies) exist from here on and must not be counted as per-step allocs.
+            seed_alloc = runner.metrics();
+        }
     }
 
     let end_residency = runner.residency_metrics();
@@ -710,15 +714,19 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     checks.check(
         "children_spawned_and_generation_1_ring_full_by_end",
-        c120.parent_alive == 0
+        script_a
+            .checkpoints
+            .iter()
+            .any(|c| c.queued_events > 0 && c.children_this_step > 0)
+            && c120.parent_alive == 0
             && c120.next_child_cursor == (SCALE_PARENTS as u32) * SPAWN_COUNT
             && c120.child_alive == CHILD_POOL_LEN as u32
             && c120.alive == CHILD_POOL_LEN as u32
-            && c120.queued_events > 0,
+            && c120.queued_events == 0,
         format!(
-            "step 120: gen0 alive={} gen1 alive={} cursor={} (={} children over run, {} pool slots), alive={}",
+            "step 120: gen0 alive={} gen1 alive={} cursor={} (={} children over run, {} pool slots), alive={}, final-step events={} (all parents already expired)",
             c120.parent_alive, c120.child_alive, c120.next_child_cursor,
-            SCALE_PARENTS as u32 * SPAWN_COUNT, CHILD_POOL_LEN, c120.alive
+            SCALE_PARENTS as u32 * SPAWN_COUNT, CHILD_POOL_LEN, c120.alive, c120.queued_events
         ),
     );
     let mid = [c20, c30, c45, c60, c90]

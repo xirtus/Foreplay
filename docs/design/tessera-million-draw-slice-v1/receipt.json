@@ -16,7 +16,7 @@
     "kind": "deterministic procedural displaced UV-sphere (closed; same generator as G3e, not an authored asset)",
     "stacks": 700, "slices": 720,
     "triangles": 1006560, "vertices": 505421,
-    "builder_ms": 12123.444,
+    "builder_ms": 6457.074,
     "lod_count": 4,
     "lod_cluster_counts": [7923, 4647, 4276, 4125],
     "lod_triangle_counts": [1006560, 585608, 537980, 518602],
@@ -50,13 +50,24 @@
     "work_item_count": 7923,
     "index_count": 3019680,
     "clusters_per_lod": [7923, 0, 0, 0],
-    "bridge_ms": 416.297,
+    "bridge_ms": 158.672,
     "encoded_pool_headers": 7923,
-    "encoded_vertex_words": 2365509, "encoded_index_words": 755028
+    "encoded_vertex_words": 3154012, "encoded_index_words": 755028
+  },
+  "encoding": {
+    "api": "TesseraDagVisBufSelection::from_dag_selection_with_options",
+    "profile": "HighPrecision16B (16-16-16 position, 16 B/vertex)",
+    "global_grid_snap_exponent": -12,
+    "global_grid_snap_step_m": 2.441406250000e-4,
+    "all_clusters_use_the_same_world_grid": true,
+    "max_lod0_cluster_axis_span_m": 8.875626,
+    "max_lod0_cluster_axis_span_grid_cells": 36355,
+    "grid_span_cell_limit_16_16_16": 65535,
+    "note": "G3h hole fix: shared world grid removes cluster-seam quantization cracks. Profile/step match the G3h 1,460-cluster fix (HighPrecision16B + 2^-12 m); the step is valid for every LOD0 cluster here (span <= 65535 cells; asserted)"
   },
   "renderer": {
     "work_item_count": 7923,
-    "build_ms": 544.539,
+    "build_ms": 403.165,
     "device_max_work_items": 33554432,
     "max_compressed_work_items_absolute": 4294836225,
     "device_limits": { "max_storage_buffer_binding_size": 1073741824, "max_buffer_size": 2147483648, "max_items_by_storage_binding": 33554432, "max_items_by_routing_binding": 268435444, "max_items_by_buffer_size": 67108864, "max_items_by_dispatch_grid": 4294836225, "effective_upper_bound_work_items": 33554432 },
@@ -65,7 +76,7 @@
     "routing_buffer_bytes": 31740,
     "frame_storage_buffers_bytes": { "depth": 2359296, "payload": 2359296, "rgba8": 2359296, "work_item_index": 2359296, "output_texture": 2359296 },
     "dispatch": { "clear": [9216, 1, 1], "raster": [7923, 1, 1], "finalize": [1, 1, 1], "shade": [128, 72, 1], "composite_vertices": 3, "composite_instances": 1 },
-    "vram_stats": { "uncompressed_vertex_buffer_bytes": 0, "compressed_geometry_bytes": 12989220, "equivalent_uncompressed_bytes": 49926864, "compression_ratio": 3.8437 }
+    "vram_stats": { "uncompressed_vertex_buffer_bytes": 0, "compressed_geometry_bytes": 16143232, "equivalent_uncompressed_bytes": 49926864, "compression_ratio": 3.0927 }
   },
   "steady_state": {
     "warmup_frames": 3, "measured_frames": 16,
@@ -97,7 +108,7 @@
       "compute_pipelines": 9,
       "pipeline_layouts": 11,
       "shader_modules": 11,
-      "command_encoders": 21,
+      "command_encoders": 19,
       "memory_allocations": 0,
       "buffer_memory": 0,
       "texture_memory": 0
@@ -112,32 +123,32 @@
       "compute_pipelines": 0,
       "pipeline_layouts": 0,
       "shader_modules": 0,
-      "command_encoders": 14,
+      "command_encoders": 12,
       "memory_allocations": 0,
       "buffer_memory": 0,
       "texture_memory": 0
     },
     "gpu_resource_allocations_in_steady_frames": 0,
-    "cpu_submit_ms": { "min": 0.1747, "median": 0.7616, "p95": 1.0595, "max": 1.2292 },
-    "cpu_submit_ms_samples": [0.52725, 0.17475, 1.027416, 0.715125, 0.377792, 0.761625, 0.741125, 0.968625, 1.0595, 1.229209, 0.194542, 0.87375, 0.598375, 0.770166, 0.501416, 0.804667],
-    "warmup_cpu_submit_ms_median": 3.0757,
+    "cpu_submit_ms": { "min": 0.2475, "median": 0.6083, "p95": 1.2960, "max": 3.6277 },
+    "cpu_submit_ms_samples": [0.385084, 0.327375, 0.2475, 0.636208, 0.624375, 0.608334, 1.296, 0.555875, 0.553334, 0.695625, 0.360709, 0.70825, 0.523917, 0.474917, 3.627667, 0.980833],
+    "warmup_cpu_submit_ms_median": 1.2009,
     "note": "cpu_submit_ms is CPU wall clock around render() (uniform writes + encode + submit), not GPU frame time; hal_delta is from live wgpu-HAL counters reported by device.get_internal_counters(); command_encoders are transient per-frame handles and are reported separately, not counted as steady-state resource growth"
   },
   "frame": {
     "width": 1024, "height": 576, "total_pixels": 589824,
-    "covered_pixels": 398823, "sky_pixels": 191001,
-    "covered_fraction": 0.676173,
-    "work_item_indices": { "pixels_lt_2048": 0, "pixels_ge_2048": 398823, "invalid_work_item_pixels": 0, "covered_without_index": 0, "background_with_index": 0, "distinct_items_covering_pixels": 1218, "max_work_item_index_seen": 7922 },
+    "covered_pixels": 399234, "sky_pixels": 190590,
+    "covered_fraction": 0.676870,
+    "work_item_indices": { "pixels_lt_2048": 0, "pixels_ge_2048": 399234, "invalid_work_item_pixels": 0, "covered_without_index": 0, "background_with_index": 0, "distinct_items_covering_pixels": 1219, "max_work_item_index_seen": 7922 },
     "payload": { "invalid_payload_pixels": 0, "alias_low_11_bit_mismatches": 0 },
-    "routing_counters": { "sw_clusters_count": 7923, "hw_clusters_count": 0, "sw_triangles_count": 1006560, "hw_triangles_count": 0, "sw_pixels_written": 399012, "culled_triangles_count": 868268, "contested_pixels_count": 189, "hw_queue_overflow_count": 0 },
+    "routing_counters": { "sw_clusters_count": 7923, "hw_clusters_count": 0, "sw_triangles_count": 1006560, "hw_triangles_count": 0, "sw_pixels_written": 399234, "culled_triangles_count": 868291, "contested_pixels_count": 0, "hw_queue_overflow_count": 0 },
     "hw_cluster_queue_len": 0, "hw_indirect_args": [384, 0, 0, 0],
     "used_hardware_gpu": true,
-    "interior_hole_pixels": 373,
-    "interior_hole_pixels_legacy_covered": 373,
+    "interior_hole_pixels": 0,
+    "interior_hole_pixels_legacy_covered": 0,
     "interior_hole_pixels_legacy_outside": 0,
-    "interior_hole_pixels_sample_xy": [[396, 1], [437, 1], [314, 5], [279, 6], [567, 7], [582, 10], [692, 10], [269, 12], [723, 12], [252, 13], [327, 15], [422, 18], [748, 18], [719, 19], [416, 20], [503, 22], [736, 25], [240, 27], [775, 39], [245, 40], [337, 40], [613, 41], [247, 43], [526, 44], [792, 45], [591, 46], [595, 46], [298, 48], [535, 48], [342, 51], [373, 51], [680, 51]],
+    "interior_hole_pixels_sample_xy": [],
     "two_consecutive_frames_bit_identical": true,
-    "hashes_fnv1a64": { "rgba8": "0xb6c364af08c716fa", "depth_bits": "0xd57e1723a699bafd", "payloads": "0xe220ca79f98e5716", "work_item_indices": "0x0225a6eab0771e61" },
+    "hashes_fnv1a64": { "rgba8": "0x521f2a4c3edf4edc", "depth_bits": "0x61fba3daa5ebb508", "payloads": "0x1813630ecf12308a", "work_item_indices": "0x776a9f4fd94c68ae" },
     "frame_png": "visbuf_lod0_frame.png"
   },
   "legacy_control": {
@@ -145,9 +156,9 @@
     "used_hardware_gpu": true,
     "covered_pixels": 399228, "covered_fraction": 0.676860,
     "interior_hole_pixels": 0,
-    "both_covered": 398820, "only_visbuf": 3, "only_legacy": 408, "mask_iou": 0.998971,
-    "depth_pairs_compared": 398820, "depth_exact_matches": 1523,
-    "depth_mean_abs_ndc": 0.0000061, "depth_p95_abs_ndc": 0.0000187, "depth_max_abs_ndc": 0.0006176,
+    "both_covered": 399227, "only_visbuf": 7, "only_legacy": 1, "mask_iou": 0.999980,
+    "depth_pairs_compared": 399227, "depth_exact_matches": 1070,
+    "depth_mean_abs_ndc": 0.0000062, "depth_p95_abs_ndc": 0.0000154, "depth_max_abs_ndc": 0.0010263,
     "control_png": "legacy_control.png", "coverage_diff_png": "coverage_diff.png"
   },
   "verification": {

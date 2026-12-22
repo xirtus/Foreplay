@@ -54,6 +54,15 @@ struct Droplet {
     opacity: f32,
 }
 
+/// Opt-in T1 nested swash band. Off unless the environment asks for it:
+/// `FOREPLAY_SHORE_MICRO=1` (also accepts `true` / `on`).
+fn micro_swash_requested() -> bool {
+    matches!(
+        std::env::var("FOREPLAY_SHORE_MICRO").ok().as_deref(),
+        Some("1") | Some("true") | Some("on")
+    )
+}
+
 struct Study {
     sim: ShoreSim,
     solid: Vec<IslandVertex>,
@@ -109,7 +118,11 @@ impl Study {
             Vec::new()
         };
         let stamps: Vec<_> = rocks.iter().map(Rock::stamp).collect();
-        let sim = ShoreSim::new(&stamps)?;
+        let sim = if micro_swash_requested() {
+            ShoreSim::new_with_micro_swash(&stamps)?
+        } else {
+            ShoreSim::new(&stamps)?
+        };
         let mut bed =
             ShoreBed::new_for_shore(bed_height).map_err(|err| format!("shore bed: {err}"))?;
         bed.bind_grid(&sim.grid)
@@ -275,7 +288,35 @@ impl Study {
                 water_indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
             }
         }
-        let water_index_count = water_indices.len();
+        let mut water_index_count = water_indices.len();
+        if let Some(rect) = sim.band_rect_xz() {
+            // T1 band-native render: the separate 0.15 m overlay water mesh
+            // covers the band rect. Drop coarse water triangles whose centroid
+            // is inside the rect; triangles straddling the edge stay, giving a
+            // small overlap seam instead of a hole.
+            let mut kept = Vec::with_capacity(water_indices.len());
+            for triangle in water_indices.chunks_exact(3) {
+                let mut cx = 0.0_f32;
+                let mut cz = 0.0_f32;
+                for &vertex in triangle {
+                    cx += water[vertex as usize].position[0] - SURF_COVE_POS.x;
+                    cz += water[vertex as usize].position[2] - SURF_COVE_POS.z;
+                }
+                cx /= 3.0;
+                cz /= 3.0;
+                let margin = 1.2_f32;
+                if cx >= rect[0] - margin
+                    && cx <= rect[2] + margin
+                    && cz >= rect[1] - margin
+                    && cz <= rect[3] + margin
+                {
+                    continue;
+                }
+                kept.extend_from_slice(triangle);
+            }
+            water_indices = kept;
+            water_index_count = water_indices.len();
+        }
         let beach_end = solid.len();
         let mut rock_ranges = Vec::new();
         for rock in rocks {
@@ -448,6 +489,7 @@ impl Study {
     fn observe(&mut self) {
         let g = &self.sim.grid;
         let x = g.width / 2;
+        let center_x = g.cell_world_center(x, 0).x;
         let mut edge = -8.0_f32;
         for z in 0..g.height {
             let i = z * g.width + x;
@@ -460,9 +502,34 @@ impl Study {
             }
             self.peak_foam = self.peak_foam.max(g.foam[i]);
         }
+        if let Some(band) = self.sim.micro_band() {
+            let rect = band.rect_xz();
+            if center_x >= rect[0] && center_x <= rect[2] {
+                for row in 0..band.height() {
+                    let z = rect[1] + (row as f32 + 0.5) * band.cell_size();
+                    let sample = band.sample_world(center_x, z);
+                    if !sample.valid {
+                        continue;
+                    }
+                    if sample.depth > 0.025 {
+                        edge = edge.max(z);
+                    }
+                    if z > -1.3 {
+                        let qz = sample.flow[1] * sample.depth;
+                        self.fastest_inflow = self.fastest_inflow.max(qz);
+                        self.fastest_return = self.fastest_return.min(qz);
+                    }
+                    self.peak_foam = self.peak_foam.max(sample.foam);
+                }
+            }
+        }
         self.furthest_wash = self.furthest_wash.max(edge);
         self.smallest_wash = self.smallest_wash.min(edge);
-        let stage = g.sample_world(-6.5, -7.4).map_or(0.0, |v| v.0);
+        let stage = self
+            .sim
+            .band_surface_at(-6.5, -7.4)
+            .or_else(|| g.sample_world(-6.5, -7.4).map(|v| v.0))
+            .unwrap_or(0.0);
         self.peak_damp_above_water = self
             .peak_damp_above_water
             .max(self.sim.rock_wet_height(1) - stage);
@@ -492,9 +559,9 @@ impl Study {
         let bed = bed_height(p.x, p.y);
         let stage = self
             .sim
-            .grid
-            .sample_world(p.x, p.y)
-            .map_or(bed, |(y, _, _)| y);
+            .band_surface_at(p.x, p.y)
+            .or_else(|| self.sim.grid.sample_world(p.x, p.y).map(|(y, _, _)| y))
+            .unwrap_or(bed);
         let normal = Vec3::new(
             terrain_height(p.x - 0.2, p.y) - terrain_height(p.x + 0.2, p.y),
             0.4,
@@ -567,8 +634,21 @@ impl Study {
         let last = grid.cell_world_center(grid.width - 1, grid.height - 1);
         self.water.truncate(self.water_count);
         self.water_indices.truncate(self.water_index_count);
-        self.breakers.update(grid, time);
-        self.visible_crest = self.breakers.crest_z();
+        let band_on = self.sim.band_enabled();
+        if band_on {
+            // T1: the 0.40 m ShoreBreakers curl/front reconstruction is NOT fed
+            // band data (that produced the triangular sheet artefacts). Keep
+            // its coarse-only surface buffer so outside-band seam vertices can
+            // still sample it, but drop /all/ curl geometry while the band is
+            // on: the band is rendered by its own 0.15 m overlay mesh.
+            self.breakers.update(grid, time);
+            self.breakers.vertices.clear();
+            self.breakers.indices.clear();
+            self.visible_crest = None;
+        } else {
+            self.breakers.update(grid, time);
+            self.visible_crest = self.breakers.crest_z();
+        }
 
         let downwash = self.dragon.downwash();
         for (i, water) in self.water.iter_mut().enumerate() {
@@ -598,7 +678,23 @@ impl Study {
             };
             let transition = (outside_x / 18.0).max(offshore / 4.0).clamp(0.0, 1.0);
             let weight = transition * transition * (3.0 - 2.0 * transition);
-            let (y, normal, mut foam, flow) = if p.z <= last.y + 0.001 && weight < 1.0 {
+            let band_sample = self.sim.band_sample_at(p.x, p.z);
+            let (y, normal, mut foam, flow) = if let Some(sample) = band_sample {
+                // T1 seam vertices (coarse water triangles straddling the band
+                // edge) take the fine surface so the seam is continuous. Foam
+                // is conservatively capped: no 1.15x blow-out.
+                let velocity = sample.flow[1];
+                let edge = (1.0 - sample.depth / 0.19).clamp(0.0, 1.0);
+                let rim = edge * (0.12 + 0.32 * (velocity * 0.66).clamp(0.0, 1.0));
+                let foam = (sample.foam * 0.72 + rim).min(0.62);
+                let flow = velocity.mul_add(0.22, 0.5).clamp(0.0, 1.0);
+                (
+                    sample.surface_height,
+                    Vec3::from_array(sample.normal),
+                    foam,
+                    flow,
+                )
+            } else if p.z <= last.y + 0.001 && weight < 1.0 {
                 // The T5 shoreline mesh is refined to 0.10 m, so sample the
                 // 0.40 m breaker reconstruction bilinearly at the actual vertex
                 // position. A nearest-cell lookup would turn the water sheet
@@ -647,7 +743,7 @@ impl Study {
             } else {
                 open_sea()
             };
-            let depth = y - p.y;
+            let depth = band_sample.map_or(y - p.y, |sample| sample.depth);
             if let Some((center, strength)) = downwash {
                 let spot = p + SURF_COVE_POS - center;
                 let range = Vec2::new(spot.x, spot.z).length();
@@ -658,6 +754,117 @@ impl Study {
             water.normal = normal.to_array();
             water.foam = foam;
             water.uv = [depth, flow];
+        }
+
+        // T1 band-native water render with a 1.2 m crossfade skirt. Inside
+        // the band rect the 0.15 m overlay is sampled directly from the band
+        // solve (surface, normal, depth, flow, foam) - never through the
+        // coarse ShoreBreakers filter. Outside the rect the overlay blends the
+        // clamped band boundary into the coarse breaker-filtered surface over
+        // 1.2 m and coarse water triangles are trimmed over that same area, so
+        // the two tessellations meet without a height cliff (the source of the
+        // earlier seam spikes).
+        if let Some(band) = self.sim.micro_band() {
+            let rect = band.rect_xz();
+            let cell = band.cell_size();
+            let margin = 1.2_f32;
+            let margin_cells = (margin / cell).round() as usize;
+            let ex0 = rect[0] - margin;
+            let ez0 = rect[1] - margin;
+            let nx = band.width() + 2 * margin_cells + 1;
+            let nz = band.height() + 2 * margin_cells + 1;
+            let grid = &self.sim.grid;
+            let surface = &self.breakers.surface;
+            let first = grid.cell_world_center(0, 0);
+            let pitch = grid.cell_size;
+            let coarse_eta = |x: f32, z: f32| -> f32 {
+                if surface.len() != grid.width * grid.height {
+                    return 0.0;
+                }
+                let fx = ((x - first.x) / pitch).clamp(0.0, (grid.width - 1) as f32);
+                let fz = ((z - first.y) / pitch).clamp(0.0, (grid.height - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let z0 = fz.floor() as usize;
+                let x1 = (x0 + 1).min(grid.width - 1);
+                let z1 = (z0 + 1).min(grid.height - 1);
+                let tx = fx - x0 as f32;
+                let tz = fz - z0 as f32;
+                let a = surface[z0 * grid.width + x0];
+                let b = surface[z0 * grid.width + x1];
+                let c = surface[z1 * grid.width + x0];
+                let d = surface[z1 * grid.width + x1];
+                (a + (b - a) * tx) * (1.0 - tz) + (c + (d - c) * tx) * tz
+            };
+            let weight_at = |x: f32, z: f32| -> f32 {
+                let dx = (x - rect[2]).max(0.0) + (rect[0] - x).max(0.0);
+                let dz = (z - rect[3]).max(0.0) + (rect[1] - z).max(0.0);
+                let t = (1.0 - (dx + dz) / margin).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            let band_sample_at = |x: f32, z: f32| {
+                band.sample_world(x.clamp(rect[0], rect[2]), z.clamp(rect[1], rect[3]))
+            };
+            let height_at = |x: f32, z: f32| -> f32 {
+                let sample = band_sample_at(x, z);
+                let band_y = if sample.valid { sample.surface_height } else { 0.0 };
+                let w = weight_at(x, z);
+                if w >= 1.0 {
+                    band_y
+                } else {
+                    band_y * w + coarse_eta(x, z) * (1.0 - w)
+                }
+            };
+            let base = self.water.len() as u32;
+            for iz in 0..nz {
+                let z = ez0 + iz as f32 * cell;
+                for ix in 0..nx {
+                    let x = ex0 + ix as f32 * cell;
+                    let sample = band_sample_at(x, z);
+                    let w = weight_at(x, z);
+                    let y = height_at(x, z);
+                    let eps = 0.06_f32;
+                    let dhdx = (height_at(x + eps, z) - height_at(x - eps, z)) / (2.0 * eps);
+                    let dhdz = (height_at(x, z + eps) - height_at(x, z - eps)) / (2.0 * eps);
+                    let normal = Vec3::new(-dhdx, 1.0, -dhdz).normalize_or_zero();
+                    let band_foam = if sample.valid {
+                        (sample.foam * 0.80).min(0.62)
+                    } else {
+                        0.0
+                    };
+                    let coarse_foam = grid.sample_world(x, z).map_or(0.0, |(_, _, foam)| foam);
+                    let foam = (band_foam * w + coarse_foam * (1.0 - w)).clamp(0.0, 0.62);
+                    let band_flow = if sample.valid {
+                        (sample.flow[1] * 0.22 + 0.5).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let flow = band_flow * w + 0.5 * (1.0 - w);
+                    let depth = if sample.valid {
+                        sample.depth.max(0.0) * w
+                    } else {
+                        0.0
+                    };
+                    self.water.push(TranslucentVertex {
+                        position: [
+                            x + SURF_COVE_POS.x,
+                            y + 0.003 + SURF_COVE_POS.y,
+                            z + SURF_COVE_POS.z,
+                        ],
+                        kind: WATER,
+                        normal: normal.to_array(),
+                        foam,
+                        uv: [depth, flow],
+                    });
+                }
+            }
+            self.water_indices.reserve((nx - 1) * (nz - 1) * 6);
+            for iz in 0..nz - 1 {
+                for ix in 0..nx - 1 {
+                    let a = base + (iz * nx + ix) as u32;
+                    let b = a + nx as u32;
+                    self.water_indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+                }
+            }
         }
 
         // T5: every beach vertex samples the same ShoreBed delta the water
@@ -700,17 +907,19 @@ impl Study {
             }
         }
         renderer.update_solid_vertices(0, &self.solid[..self.wet_mesh_end]);
-        let first = self.water.len() as u32;
-        self.water
-            .extend(self.breakers.vertices.iter().map(|v| TranslucentVertex {
-                position: (v.position + SURF_COVE_POS).to_array(),
-                normal: v.normal.to_array(),
-                foam: v.foam,
-                kind: 11,
-                uv: v.uv,
-            }));
-        self.water_indices
-            .extend(self.breakers.indices.iter().map(|i| first + i));
+        if !band_on {
+            let first = self.water.len() as u32;
+            self.water
+                .extend(self.breakers.vertices.iter().map(|v| TranslucentVertex {
+                    position: (v.position + SURF_COVE_POS).to_array(),
+                    normal: v.normal.to_array(),
+                    foam: v.foam,
+                    kind: 11,
+                    uv: v.uv,
+                }));
+            self.water_indices
+                .extend(self.breakers.indices.iter().map(|i| first + i));
+        }
         for p in &self.spray {
             let fade = (1.0 - p.age / p.life).max(0.0);
             let pos = p.pos + SURF_COVE_POS;
@@ -814,7 +1023,8 @@ impl Study {
             "max_shear_excess": bed.max_shear_excess(),
             "rock_moat_cells": bed.rock_moat_cells(),
             "background_erosion_scale": shore_bed::BACKGROUND_EROSION_SCALE,
-            "water_volume_residual_m3": self.sim.volume_error_m3(),
+            "water_volume_residual_m3": self.sim.total_volume_error_m3(),
+            "coarse_volume_residual_m3": self.sim.volume_error_m3(),
         })
     }
 
@@ -829,7 +1039,9 @@ impl Study {
             "shore_flux_range_m2s": [self.fastest_return, self.fastest_inflow],
             "centerline_peak_foam": self.peak_foam,
             "windward_damp_band_above_water_m": self.peak_damp_above_water,
-            "volume_residual_m3": self.sim.volume_error_m3(),
+            "volume_residual_m3": self.sim.total_volume_error_m3(),
+            "coarse_volume_residual_m3": self.sim.volume_error_m3(),
+            "micro_swash_enabled": self.sim.band_enabled(),
             "rendered_crest_z_m": self.visible_crest,
             "dragon_state": self.dragon.phase().label(),
             "shore_contact": self.contact_receipt(),
@@ -1225,7 +1437,7 @@ fn inspection(sim: &Study) -> Result<(), String> {
         || sim.furthest_wash - sim.smallest_wash < 0.65
         || sim.peak_damp_above_water < 0.2
         || sim.peak_foam < 0.2
-        || sim.sim.volume_error_m3().abs() > 0.2
+        || sim.sim.total_volume_error_m3().abs() > 0.2
     {
         return Err(format!("rocky shore acceptance failed: {}", sim.receipt()));
     }
@@ -1257,10 +1469,10 @@ fn bed_gate(study: &Study, label: &str) -> Result<(), String> {
     {
         return Err(format!("{label}: shore bed diagnostics are not finite"));
     }
-    if study.sim.volume_error_m3().abs() > 0.01 {
+    if study.sim.total_volume_error_m3().abs() > 0.01 {
         return Err(format!(
             "{label}: water volume residual {} left the accounting envelope",
-            study.sim.volume_error_m3()
+            study.sim.total_volume_error_m3()
         ));
     }
     // Calibrated after the root review found 22 m³ of gross erosion left
@@ -1429,7 +1641,7 @@ pub(super) fn verify() -> Result<(), String> {
         && feedback.sim.grid.flux_x == frozen.sim.grid.flux_x
         && feedback.sim.grid.flux_z == frozen.sim.grid.flux_z
         && feedback.sim.grid.foam == frozen.sim.grid.foam
-        && feedback.sim.volume_error_m3() == frozen.sim.volume_error_m3();
+        && feedback.sim.total_volume_error_m3() == frozen.sim.total_volume_error_m3();
     if !water_identical
         || feedback.sim.contact_field().state_hash() == frozen.sim.contact_field().state_hash()
     {

@@ -1,0 +1,160 @@
+{
+  "schema": "foreplay.persona.g6-1-partial-matrix/1",
+  "round": 49,
+  "status": "PARTIAL \u2014 not a G6-1 final board; not a G6 candidate; G6-1 remains FAIL",
+  "board": {
+    "path": "port_mounts/persona-g6-1-matrix-round49/g6-1-PARTIAL-matrix-board.png",
+    "sha256": "28e54db3b0f9cfa1324749bbeea365912ee3347a3f127e345dd61fb19783c6e9",
+    "width": 1536,
+    "height": 2048,
+    "layout": "rows neutral, blink, jaw, turn; columns front, studio(three-quarter 18\u00b0 yaw/4\u00b0 pitch), profile"
+  },
+  "source_glb": {
+    "path": "Character.glb (copied from local MC Tina fixture into the round49 out dir)",
+    "sha256": "c85bda24a7cb20e95e1c37b6238be4c23633492e8ec04c23a7357a7687ab403c",
+    "bytes": 82630828,
+    "meshes": 4,
+    "nodes": 1190,
+    "skins": 2,
+    "skin_joint_counts": [
+      870,
+      342
+    ],
+    "materials": 8,
+    "textures": 12,
+    "images": 12,
+    "images_embedded": 12,
+    "animations": [
+      "Persona forearm check",
+      "Persona neck check",
+      "Persona wardrobe fit check"
+    ]
+  },
+  "geometry": [
+    "Head: 7 primitives (head_lod0_mesh, teeth_lod0_mesh, eyeLeft_lod0_mesh, eyeRight_lod0_mesh, cartilage_lod0_mesh, eyeEdge_lod0_mesh, eyeshell_lod0_mesh)",
+    "body_lod0_mesh",
+    "Tina \u2022 vivi tt101 (ChaosClothAsset_0, top)",
+    "Tina \u2022 ARCJ Shorts Black Denim (ChaosClothAsset_1, shorts)"
+  ],
+  "groom": {
+    "curves": 68005,
+    "packed": 68005,
+    "pinned_roots": 68005,
+    "subdiv": 2,
+    "packed_segments": 6094372,
+    "segment_bytes": 585059712,
+    "capture_flag": "--strand-budget 68005"
+  },
+  "captures": {
+    "front-neutral": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/front-neutral.png",
+      "sha256": "d21635aad7a084a12ad2979f8205e03c2f7e4457514bfcb00e9016501a2a9923",
+      "bytes": 211264,
+      "changed_vs_neutral_px": 0
+    },
+    "front-blink": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/front-blink.png",
+      "sha256": "71c78b5e66da8019b2845028ce952a296c0821b20341d8f6f23449509f7cdde8",
+      "bytes": 209473,
+      "changed_vs_neutral_px": 66577
+    },
+    "front-jaw": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/front-jaw.png",
+      "sha256": "30121c36a4d4c5b06d52c2e26af2da258d49e1d416670867ebdc70a00345e066",
+      "bytes": 212738,
+      "changed_vs_neutral_px": 64964
+    },
+    "front-turn": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/front-turn.png",
+      "sha256": "3bb2899e4d73c3afa323e53e3e3e4f545b5e569fba13fc682b2f321516e3eb0c",
+      "bytes": 187997,
+      "changed_vs_neutral_px": 136692
+    },
+    "studio-neutral": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/studio-neutral.png",
+      "sha256": "1f0baa1532eaa702a2c18879d575ba56c60c64085ae130dbea3b0051f49da023",
+      "bytes": 182166,
+      "changed_vs_neutral_px": 0
+    },
+    "studio-blink": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/studio-blink.png",
+      "sha256": "38308c2c16ed6d70d62ece554721c370332465f877a2c79e8aa2c76d49293f54",
+      "bytes": 181681,
+      "changed_vs_neutral_px": 48376
+    },
+    "studio-jaw": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/studio-jaw.png",
+      "sha256": "012f6bac21d127d3c793c5c745ada6b42e1cf878af296a82675ed1c6f44d6131",
+      "bytes": 182846,
+      "changed_vs_neutral_px": 43979
+    },
+    "studio-turn": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/studio-turn.png",
+      "sha256": "e101a339fafe880d9a50f27792049eee24b55462d1500284679f0d764ca75893",
+      "bytes": 178670,
+      "changed_vs_neutral_px": 93956
+    },
+    "profile-neutral": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/profile-neutral.png",
+      "sha256": "2480ea7d03da11e2dd7fc9ec6ed55a2a3471e3c9f455c833641bc5e4158928d3",
+      "bytes": 235498,
+      "changed_vs_neutral_px": 0
+    },
+    "profile-blink": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/profile-blink.png",
+      "sha256": "7c248bf516b31131638e3a8b95c15e22bbf764c3210e647b4bee0f9d468ef6c6",
+      "bytes": 235691,
+      "changed_vs_neutral_px": 80321
+    },
+    "profile-jaw": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/profile-jaw.png",
+      "sha256": "2f44d2259da886677215c7e5e792b093171a8feacfcc6903b0c29552c9cdb862",
+      "bytes": 236979,
+      "changed_vs_neutral_px": 63560
+    },
+    "profile-turn": {
+      "path": "port_mounts/persona-g6-1-matrix-round49/profile-turn.png",
+      "sha256": "4131ad00027b3e249831284afe69c81dc78e541f1f0ab19ad278a8965a6f544c",
+      "bytes": 229862,
+      "changed_vs_neutral_px": 99609
+    }
+  },
+  "changed_vs_neutral_px": {
+    "neutral": {
+      "front": 0,
+      "studio": 0,
+      "profile": 0
+    },
+    "blink": {
+      "front": 66577,
+      "studio": 48376,
+      "profile": 80321
+    },
+    "jaw": {
+      "front": 64964,
+      "studio": 43979,
+      "profile": 63560
+    },
+    "turn": {
+      "front": 136692,
+      "studio": 93956,
+      "profile": 99609
+    }
+  },
+  "states": {
+    "neutral": "no pose arg",
+    "blink": "temporary persona JSON copy controls {\"face/blink_both\":1.0} (GLB morph target Blink both)",
+    "jaw": "temporary persona JSON copy controls {\"face/jaw_open\":0.8} (GLB morph target Jaw open)",
+    "turn": "groom:9 (TurnRig head frame 9 ~32.1 deg yaw + roll)"
+  },
+  "unresolved": [
+    "teeth_lod0_mesh and cartilage_lod0_mesh primitives have no material assignment in GLB \u2192 default/fallback preview material; no final material readout",
+    "G4-4 FAIL: skin/eye/teeth authored channels not complete; not a channel-complete final surface",
+    "G5 cloth: outfit geometry present (top+shorts) but no cloth simulation/stability/intersection receipt",
+    "G5-2/G5-3/G5-4 remain FAIL",
+    "no per-channel/texture completeness audit (8 materials/12 textures/12 embedded images listed; channels not resolved)",
+    "three-quarter is Studio 18\u00b0 yaw/4\u00b0 pitch (only available CLI angle; no 45\u00b0 three-quarter token)",
+    "uses existing preview light path; no independent fixed-rig light validation"
+  ],
+  "verdict": "PARTIAL only. Not a G6-1 final; no G6 candidate."
+}
