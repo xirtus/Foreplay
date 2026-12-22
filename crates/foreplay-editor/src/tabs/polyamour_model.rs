@@ -167,6 +167,11 @@ pub struct PolyamourMeshTelemetry {
     pub grind_splines_count: usize,
 }
 
+thread_local! {
+    /// Kept between frames so redrawing an unchanged recipe does not cook it again.
+    static MODEL_SOP_CACHE: std::cell::RefCell<SopCache> = std::cell::RefCell::new(SopCache::new());
+}
+
 /// Evaluates the active scene node's Polyamour geometry and telemetry.
 pub fn evaluate_active_polyamour_mesh(app: &ForeplayEditorApp) -> PolyamourMeshTelemetry {
     let mut sculpted_override: Option<PolyMesh> = None;
@@ -182,8 +187,8 @@ pub fn evaluate_active_polyamour_mesh(app: &ForeplayEditorApp) -> PolyamourMeshT
             }
             if let Some(IrValue::String(json)) = node.properties.get("sop_dag_json")
                 && let Ok(dag) = serde_json::from_str::<SopDag>(json)
-                && let Ok(geo_arc) =
-                    dag.cook(&mut SopCache::new(), &[], &WrangleEvalContext::default())
+                && let Ok(geo_arc) = MODEL_SOP_CACHE
+                    .with_borrow_mut(|cache| dag.cook(cache, &[], &WrangleEvalContext::default()))
             {
                 let geo = (*geo_arc).clone();
                 let poly = geo.to_polymesh();

@@ -12,6 +12,10 @@ use std::f32::consts::{PI, TAU};
 
 /// Where a palm rests: place, facing, fingers.
 pub type Palm = (Vec3, Vec3, Vec3);
+/// kg/m3 of the ice the blocks are cut from.
+pub const ICE: f32 = 900.0;
+/// Blocks melted back this far on every side no longer hold each other up.
+const THIN: f32 = 0.045;
 const RI: f32 = 1.30;
 const RO: f32 = 1.50;
 
@@ -22,6 +26,8 @@ pub struct Block {
     pub c: Vec3,
     pub q: Quat,
     pub hx: f32,
+    /// metres melted off every side
+    pub thin: f32,
 }
 #[derive(Debug, Default)]
 pub struct Igloo {
@@ -31,6 +37,8 @@ pub struct Igloo {
     pub placed: usize,
     /// bumped whenever a block is seated
     pub changes: u32,
+    /// metres melted that the blocks do not show yet
+    thaw: f32,
     /// how far the block in hand has come up (0..1), and whether it is on its way to its place
     lift: f32,
     going: bool,
@@ -127,13 +135,19 @@ fn finish(sh: Shell, c: Vec3, x: Vec3, z: Vec3, hx: f32) -> Block {
         m.v.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, *e, 0.0]);
     }
     m.i = ix;
-    Block { mesh: m, c, q, hx }
+    Block {
+        mesh: m,
+        c,
+        q,
+        hx,
+        thin: 0.0,
+    }
 }
 impl Igloo {
     /// Plan an igloo at (x, z) with its door facing `door` (radians round y), and clear its floor:
     /// what is dug out is heaped round the outside.
     pub fn new(s: &mut impl Ground, x: f32, z: f32, door: f32) -> Igloo {
-        let y0 = s.base(x, z) + 0.06;
+        let y0 = s.footing(x, z, RO) + 0.06;
         let mut g = Igloo {
             c: Vec3::new(x, y0, z),
             door,
@@ -294,6 +308,34 @@ impl Igloo {
     pub fn done(&self) -> bool {
         self.placed >= self.blocks.len()
     }
+    /// The seated blocks melt back by `d` metres. True once the dome can no longer stand.
+    pub fn melt(&mut self, d: f32) -> bool {
+        self.thaw += d;
+        if self.placed == 0 || self.thaw < 0.001 {
+            return false;
+        }
+        let d = std::mem::take(&mut self.thaw);
+        for b in &mut self.blocks[..self.placed] {
+            b.thin += d;
+        }
+        self.changes = self.changes.wrapping_add(1);
+        self.blocks[0].thin > THIN
+    }
+    /// The seated blocks broken up: centre, radius and kilograms of each piece.
+    pub fn rubble(&self) -> Vec<(Vec3, f32, f32)> {
+        let mut out = vec![];
+        for b in &self.blocks[..self.placed] {
+            let h = half(b) - b.thin;
+            let n = (h.x / 0.09).ceil().max(1.0);
+            let kg = 8.0 * h.x * h.y * h.z * ICE / n;
+            let r = (kg / ICE * 0.2387).cbrt();
+            for i in 0..n as i32 {
+                let x = ((i as f32 + 0.5) / n * 2.0 - 1.0) * h.x;
+                out.push((self.c + b.c + b.q * (Vec3::X * x), r, kg));
+            }
+        }
+        out
+    }
     /// Every seated block, in the world.
     pub fn seated_mesh(&self) -> Mesh {
         let mut m = Mesh::default();
@@ -301,6 +343,10 @@ impl Igloo {
             put(&mut m, b, self.c + b.c, b.q, 0.0);
         }
         m
+    }
+    /// The block in hand, about its own centre; it is at `held`.
+    pub fn held_mesh(&self) -> Option<&Mesh> {
+        self.held.and(self.blocks.get(self.placed)).map(|b| &b.mesh)
     }
     /// The block in hand and the outline of where it goes, in the world.
     pub fn moving_mesh(&self) -> Mesh {
@@ -356,11 +402,22 @@ impl Igloo {
         (self.held, self.going, self.lift) = (None, false, 0.0);
     }
 }
+/// Half the block's size along its own axes.
+fn half(b: &Block) -> Vec3 {
+    b.mesh.v.chunks_exact(8).fold(Vec3::splat(0.05), |h, v| {
+        h.max(Vec3::new(v[0], v[1], v[2]).abs())
+    })
+}
 fn put(m: &mut Mesh, b: &Block, p: Vec3, q: Quat, aux: f32) {
     let base = (m.v.len() / 8) as u32;
+    let s = if b.thin > 0.0 {
+        (1.0 - b.thin / half(b)).max(Vec3::splat(0.1))
+    } else {
+        Vec3::ONE
+    };
     for v in b.mesh.v.chunks_exact(8) {
         let (a, n) = (
-            p + q * Vec3::new(v[0], v[1], v[2]),
+            p + q * (s * Vec3::new(v[0], v[1], v[2])),
             q * Vec3::new(v[3], v[4], v[5]),
         );
         m.v.extend_from_slice(&[a.x, a.y, a.z, n.x, n.y, n.z, v[6], aux]);

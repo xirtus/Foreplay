@@ -25,6 +25,7 @@ pub mod stage;
 mod tests;
 pub mod tools;
 pub mod tour;
+pub mod works;
 
 pub use player::{Input, Tool};
 pub use show::ACTS;
@@ -63,6 +64,8 @@ pub struct Play {
     pub flag: tools::Flag,
     /// a big ball rolled over damp sand
     pub rolling: roll::Rolling,
+    pub digger: works::Digger,
+    pub fort: works::Fort,
     pub balls: balls::Balls,
     pub arms: arms::Arms,
     pub body: body::Body,
@@ -105,6 +108,8 @@ impl Play {
             bucket: tools::Bucket::new(&mut st),
             flag: tools::Flag::new(&mut st),
             rolling: roll::Rolling::new(&mut st),
+            digger: works::Digger::new(&mut st),
+            fort: works::Fort::new(&mut st),
             balls: Default::default(),
             arms: arms::Arms::new(&mut st, near),
             body: body::Body::new(&mut st, far),
@@ -167,6 +172,8 @@ impl Play {
         let st = &mut self.st;
         self.flag.hide(st);
         self.rolling.clear(st);
+        self.digger.stow(st);
+        self.fort.clear();
         self.spade.take(st);
         self.spade.show(st, false);
         self.bucket.take(st);
@@ -378,6 +385,8 @@ impl Play {
         let st = &mut self.st;
         self.castle.sync(st, 8);
         self.rolling.sync(st);
+        self.digger.sync(st);
+        self.fort.sync(st);
         for (i, n) in self.flowing.into_iter().enumerate() {
             let some = st.s.mpm_skin(i) > 0;
             let n = st.c.node(n);

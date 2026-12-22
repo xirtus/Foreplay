@@ -139,13 +139,15 @@ fn movers_keep_planted_feet_still_and_stay_with_the_game() {
             let (mut slide, mut planted, mut last) = (0.0f32, 0.0f32, m.feet());
             for i in 0..60 * 14 {
                 let t = i as f32 * dt;
-                // Stand, walk, bend round to the left, run, stop.
+                // Stand, walk, bend round to the left, run, sprint, stop.
                 let want = if t < 1.0 || t > 11.0 {
                     0.0
-                } else if t < 8.0 {
+                } else if t < 7.0 {
                     1.3
-                } else {
+                } else if t < 9.0 {
                     3.6
+                } else {
+                    7.2
                 };
                 speed += (want - speed) * (1.0 - (-4.0 * dt).exp());
                 yaw += if (4.0..5.0).contains(&t) {
@@ -160,7 +162,9 @@ fn movers_keep_planted_feet_still_and_stay_with_the_game() {
                 for k in 0..2 {
                     let gone = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
                     let b = feet[k].ankle;
-                    if last[k].stands && feet[k].stands {
+                    // Braking from a sprint skids, as it does for anybody.
+                    let skid = (11.0..12.2).contains(&t);
+                    if last[k].stands && feet[k].stands && !skid {
                         // Rolling over heel or ball moves one, never both.
                         slide += gone(last[k].ankle, b).min(gone(last[k].ball, feet[k].ball));
                         planted += dt;

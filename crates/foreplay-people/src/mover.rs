@@ -20,7 +20,7 @@ use foreplay_motion::skeleton::Globals;
 use std::sync::Arc;
 
 /// Faster than this (at 1.75 m) people run, m/s.
-const RUN_FROM: f32 = 2.2;
+const RUN_FROM: f32 = 1.95;
 
 /// Motion shared by many people of one style.
 #[derive(Clone)]

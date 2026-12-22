@@ -229,7 +229,9 @@ impl<'a> Gait<'a> {
                     _ => list.push(Stance { from: i, to: i }),
                 }
             }
-            list.retain(|s| s.to - s.from >= 2);
+            // A sprinter's foot stands for only two or three frames.
+            let least = if usual * clip.fps > 5.0 { 1 } else { 2 };
+            list.retain(|s| s.to - s.from >= least);
         }
         Some(Self { skel, rig, clip, stand, path, heading, globals, stances, steady })
     }

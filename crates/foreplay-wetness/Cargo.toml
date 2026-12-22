@@ -12,3 +12,11 @@ libm = "0.2"
 
 [dev-dependencies]
 naga = { version = "30.0.2", features = ["wgsl-in"] }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+bytemuck = { workspace = true }
+image = { workspace = true }
+
+[[example]]
+name = "wet_chart"
+path = "examples/wet_chart.rs"

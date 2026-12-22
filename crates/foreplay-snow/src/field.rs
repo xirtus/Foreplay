@@ -60,6 +60,17 @@ pub struct Field {
     pub passes: usize,
     pub parallel: bool,
     fresh: f32,
+    /// How fast the weather works on the snow; 0 leaves it as it lies (see [`crate::melt`]).
+    pub thaw: f32,
+    /// Share of each cell's mass that is water, and its crust of refrozen water. Empty until something melts.
+    pub liq: Vec<f32>,
+    pub ice: Vec<f32>,
+    /// kg of melt water that ran out of the snow
+    pub drained: f64,
+    /// Discs (x, z, radius) that keep the weather off the snow under them, such as an igloo.
+    pub shade: Vec<(f32, f32, f32)>,
+    pub(crate) dried: bool,
+    pub(crate) sweep: crate::melt::Sweep,
 }
 
 /// Snow properties at an air temperature in Celsius (see research.md for sources).
@@ -183,6 +194,13 @@ impl Field {
             passes: 3,
             parallel: false,
             fresh: 0.0,
+            thaw: 0.0,
+            liq: Vec::new(),
+            ice: Vec::new(),
+            drained: 0.0,
+            shade: Vec::new(),
+            dried: false,
+            sweep: Default::default(),
         }
     }
     /// Untouched ground and snow for one tile. The slow terms are worked out on a lattice of 4 cells.
@@ -224,6 +242,9 @@ impl Field {
     pub fn reset(&mut self, temp: f32) {
         self.temp = temp;
         self.lost = 0.0;
+        self.drained = 0.0;
+        (self.liq, self.ice, self.dried) = (Vec::new(), Vec::new(), false);
+        self.sweep = Default::default();
         let p = props(temp);
         let Grid { gn, nt, .. } = self.g;
         self.active.iter_mut().for_each(|d| *d = 0);
@@ -286,7 +307,7 @@ impl Field {
         self.used[t] |= (self.dirty[t] == 1) as u8;
         self.dirty[t] = 0;
     }
-    fn bil(&self, a: &[f32], x: f32, z: f32) -> f32 {
+    pub(crate) fn bil(&self, a: &[f32], x: f32, z: f32) -> f32 {
         let Grid { gn, cell, half, .. } = self.g;
         let fx = clamp((x + half) / cell, 0.0, (gn - 2) as f32);
         let fz = clamp((z + half) / cell, 0.0, (gn - 2) as f32);
@@ -437,11 +458,14 @@ impl Field {
             u: gu,
             ..
         } = self.g;
-        let p = props(self.temp);
+        let p = self.props_at(x, z);
         let depth = self.depth(x, z);
         let g = self.ground_h(x, z);
         let rho0 = self.density(x, z).max(30.0);
         let crust = crust_at(x, z) * (1.0 - self.looseness(x, z)) * smooth(-0.5, -4.0, self.temp);
+        // a night's frost on wet snow carries as well as wind crust does
+        let frost = self.glaze(x, z) * (1.0 - self.looseness(x, z)) * smooth(0.5, -1.0, self.temp);
+        let crust = crust.max(frost);
         let mut out = StampOut {
             depth,
             ..Default::default()
@@ -505,6 +529,9 @@ impl Field {
                     self.rho[k] = (m - mv) / h1;
                     self.h[k] = h1;
                     self.loose[k] *= 0.3;
+                    if out.broke > 0.0 && !self.ice.is_empty() {
+                        self.ice[k] = 0.0;
+                    }
                     // what cannot be compressed any further goes to the rim too
                     if self.rho[k] > 720.0 {
                         let extra = (self.rho[k] - 720.0) * h1;
@@ -818,11 +845,13 @@ impl Field {
                 }
             }
             for l in &list {
-                let r = gather(n > 8, l, |&t| {
+                let tans: Vec<f32> = l.iter().map(|&t| self.tile_tan(t, tan)).collect();
+                let l: Vec<(usize, f32)> = l.iter().copied().zip(tans).collect();
+                let r = gather(n > 8, &l, |&(t, tan)| {
                     // SAFETY: see above; tiles running together never touch the same cell.
                     unsafe { slump(g, c, t, tan, passes, &rn) }
                 });
-                for (&t, (big, wake)) in l.iter().zip(r) {
+                for (&(t, _), (big, wake)) in l.iter().zip(r) {
                     moving += self.stirred(t, big, &wake);
                 }
             }
@@ -837,6 +866,7 @@ impl Field {
                     continue;
                 }
                 done += 1;
+                let tan = self.tile_tan(t, tan);
                 // SAFETY: one tile at a time.
                 let (big, wake) = unsafe { slump(g, c, t, tan, passes, &rn) };
                 moving += self.stirred(t, big, &wake);
@@ -1000,7 +1030,7 @@ unsafe fn slump(
                             let r = *f.rho.add(hi);
                             let h0 = *f.h.add(lo);
                             *f.h.add(hi) -= mv;
-                            f.add_cell(lo, mv, r, (l + 0.25).min(1.0));
+                            f.add_cell(lo, hi, mv, r, (l + 0.25).min(1.0));
                             *f.loose.add(lo) = (*f.loose.add(lo)).max(l * 0.8);
                             sf[hq] -= mv;
                             sf[lq] += *f.h.add(lo) - h0;
@@ -1025,7 +1055,7 @@ unsafe fn slump(
                                 (k + gn, q + W),
                             ] {
                                 let h0 = *f.h.add(n);
-                                f.add_cell(n, mv, r, l);
+                                f.add_cell(n, k, mv, r, l);
                                 sf[m] += *f.h.add(n) - h0;
                             }
                             pb = pb.max(mv);
@@ -1045,32 +1075,49 @@ unsafe fn slump(
 
 /// Raw view of the field's columns, so that tiles that do not overlap can be worked on at once.
 #[derive(Clone, Copy)]
-struct Cells {
-    ground: *mut f32,
-    h: *mut f32,
-    rho: *mut f32,
-    loose: *mut f32,
+pub(crate) struct Cells {
+    pub ground: *mut f32,
+    pub h: *mut f32,
+    pub rho: *mut f32,
+    pub loose: *mut f32,
+    /// these two are null while nothing has melted
+    pub liq: *mut f32,
+    pub ice: *mut f32,
 }
 // SAFETY: a set of addresses. Every use says why no two workers reach the same cell.
 unsafe impl Send for Cells {}
 // SAFETY: as above.
 unsafe impl Sync for Cells {}
 impl Cells {
-    fn of(f: &mut Field) -> Cells {
+    pub fn of(f: &mut Field) -> Cells {
+        let wet = |a: &mut Vec<f32>| {
+            if a.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                a.as_mut_ptr()
+            }
+        };
         Cells {
             ground: f.ground.as_mut_ptr(),
             h: f.h.as_mut_ptr(),
             rho: f.rho.as_mut_ptr(),
             loose: f.loose.as_mut_ptr(),
+            liq: wet(&mut f.liq),
+            ice: wet(&mut f.ice),
         }
     }
     #[inline(always)]
-    unsafe fn add_cell(&self, k: usize, dh: f32, rho: f32, loose: f32) {
-        // SAFETY: the caller owns cell `k`.
+    unsafe fn add_cell(&self, k: usize, from: usize, dh: f32, rho: f32, loose: f32) {
+        // SAFETY: the caller owns cells `k` and `from`.
         unsafe {
             let h = *self.h.add(k);
             let nh = h + dh;
             if nh > 1e-6 {
+                if !self.liq.is_null() {
+                    // the water goes along
+                    let (a, b) = (h * *self.rho.add(k), dh * rho);
+                    *self.liq.add(k) = (a * *self.liq.add(k) + b * *self.liq.add(from)) / (a + b);
+                }
                 *self.rho.add(k) = (h * *self.rho.add(k) + dh * rho) / nh;
                 let w = clamp(dh / 0.004, 0.0, 1.0);
                 *self.loose.add(k) = (*self.loose.add(k)).max(loose * w).min(1.0);

@@ -25,6 +25,8 @@ pub struct Snow {
     pub scratch: Vec<u32>,
     pub start_mass: f64,
     snap: Vec<f32>,
+    /// bricks melted so far; every so often one is checked for snow left hanging
+    thinned: u32,
 }
 /// How finely the snow is resolved. The forms, masses and strengths are the same at every setting;
 /// only the size of the pieces that carry them changes.
@@ -108,6 +110,7 @@ impl Snow {
             scratch: vec![],
             start_mass: 0.0,
             snap: vec![],
+            thinned: 0,
         }
     }
     pub fn reset(&mut self, t: f32) {
@@ -132,6 +135,7 @@ impl Snow {
             + (self.w.volume() * self.w.rho) as f64
             + self.balls.iter().map(|b| b.mass as f64).sum::<f64>()
             + self.f.lost
+            + self.f.drained
     }
     pub(crate) fn snapshot(&mut self, x: f32, z: f32, r: f32) -> (usize, usize, usize, usize) {
         let Grid { gn, cell, half, .. } = self.f.g;
@@ -277,6 +281,7 @@ impl Snow {
                 self.b[bi].awake = false;
             }
         }
+        self.melt(dt);
         self.d.step(dt, &mut self.f, &self.w);
         self.f.relax(self.detail.tiles);
     }
@@ -302,6 +307,8 @@ pub struct Ledger {
     pub flowing: f64,
     pub built: f64,
     pub held: f64,
+    /// melt water that ran away
+    pub drained: f64,
 }
 
 impl Snow {
@@ -310,6 +317,22 @@ impl Snow {
         for b in self.b.iter_mut() {
             b.material(t);
         }
+    }
+    /// One step of the weather: the ground, then what is built. What has lost its footing falls.
+    pub fn melt(&mut self, dt: f32) {
+        self.f.melt(dt, &self.w);
+        self.w.melted += self.f.melt_depth(dt, self.w.rho);
+        for (c, kg) in self.w.melt(4) {
+            self.f.drained += kg as f64;
+            self.thinned += 1;
+            if self.thinned.is_multiple_of(12) {
+                self.world_fall(c, 0.9);
+            }
+        }
+    }
+    /// Water that ran off something melting outside the ground: a ball in the hand, one being rolled.
+    pub fn drip(&mut self, kg: f32) {
+        self.f.drained += kg as f64;
     }
     pub fn ledger(&self) -> Ledger {
         let total = self.total();
@@ -321,6 +344,7 @@ impl Snow {
             flowing: self.b.iter().map(|b| b.mass() as f64).sum(),
             built: (self.w.volume() * self.w.rho) as f64,
             held: self.balls.iter().map(|b| b.mass as f64).sum(),
+            drained: self.f.drained,
         }
     }
     /// Snow that enters from outside the books (off a tree, out of the sky).
@@ -353,6 +377,7 @@ impl Snow {
                 phi: phi.clone(),
                 dirty: true,
                 solid: 0,
+                melted: 0.0,
             });
         }
         self.start_mass += (self.w.volume() * self.w.rho) as f64;
@@ -369,7 +394,7 @@ impl Snow {
     ) -> StampOut {
         let r = self.f.stamp_foot(x, z, yaw, len, wid, kpa, seed);
         // powder kicked up at the collar; taken out of the ground so the books balance
-        let coh = props(self.f.temp).cohesion;
+        let coh = self.f.props_at(x, z).cohesion;
         let (sn, cs) = (yaw.dsin(), yaw.dcos());
         if r.sink > 0.03 {
             let kg = self.f.carve(
@@ -430,7 +455,7 @@ impl Snow {
         up: f32,
         dt: f32,
     ) -> f32 {
-        let coh = props(self.f.temp).cohesion;
+        let coh = self.f.props_at(bx, bz).cohesion;
         let (m, keep) = self.f.plough(ax, az, bx, bz, r, ybot, ahead, spray);
         if keep > 1e-5 {
             let v = v3((bx - ax) / dt, 0.0, (bz - az) / dt);
@@ -455,7 +480,7 @@ impl Snow {
 
     // ---- loose snow ----
     pub fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, rho: f32, n: V3) {
-        let coh = props(self.f.temp).cohesion;
+        let coh = self.f.props_at(p.x, p.z).cohesion;
         let left = self.d.burst(p, v, kg, r, spread, coh, rho, n);
         self.settle(p.x, p.z, left, r.max(0.05));
     }
@@ -508,7 +533,7 @@ impl Snow {
                     .deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, 200.0, 0.9, 0.3);
             }
         }
-        let t = self.f.temp;
+        let t = self.f.temp_at(c.x, c.z);
         self.b[i].material(t);
         self.b[i].wake(c, dx);
         i
@@ -837,8 +862,8 @@ impl foreplay_lattice::ground::Ground for Snow {
     fn base(&self, x: f32, z: f32) -> f32 {
         self.f.ground_h(x, z)
     }
-    fn packs(&self, _x: f32, _z: f32) -> f32 {
-        props(self.f.temp).cohesion
+    fn packs(&self, x: f32, z: f32) -> f32 {
+        self.f.props_at(x, z).cohesion
     }
     fn burst(&mut self, p: V3, v: V3, kg: f32, r: f32, spread: f32, rho: f32, n: V3) {
         Snow::burst(self, p, v, kg, r, spread, rho, n)

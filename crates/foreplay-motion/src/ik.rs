@@ -111,10 +111,20 @@ impl FootLocks {
             }
             if f.weight > 0.0 {
                 let w = f.weight * f.weight * (3.0 - 2.0 * f.weight);
-                let target = anim.lerp(f.target, w);
+                let mut target = anim.lerp(f.target, w);
+                if f.wait_lift {
+                    // The print is out of reach but the motion still stands:
+                    // take a quick step to the new one, never drag the foot.
+                    let far = Vec3::new(anim.x - f.target.x, 0.0, anim.z - f.target.z).length();
+                    target.y += (far * 0.35).min(0.08) * (std::f32::consts::PI * f.weight).sin();
+                }
                 two_bone(sk, rot, g, root, *leg, target);
             }
             f.shown = g.pos[leg.ankle];
+            if f.weight == 0.0 {
+                // The quick step has landed: plant again.
+                f.wait_lift = false;
+            }
         }
     }
 }
