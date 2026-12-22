@@ -729,3 +729,31 @@ fn timing_ten_step_loop_on_a_million_points() {
         eprintln!("{what}: compile {compile_ms:.1} ms, run {best:.1} ms");
     }
 }
+
+/// Our own corpus: one short wrangle per line, written to mimic how often each language feature
+/// is used in practice (strings, groups, matrices and growing arrays included, which the
+/// language does not have yet).
+#[test]
+fn corpus_compiles() {
+    let lines: Vec<&str> = include_str!("testdata/wrangle_corpus.txt")
+        .lines()
+        .collect();
+    let mut failed = Vec::new();
+    for l in &lines {
+        match compile(l) {
+            Ok(c) if c.runs_on_gpu() => check_wgsl(&c),
+            Ok(_) => {}
+            Err(e) => failed.push(format!("{l}\n    {e}")),
+        }
+    }
+    let share = 1.0 - failed.len() as f64 / lines.len() as f64;
+    eprintln!(
+        "{} of {} compile ({:.1} %)\n{}",
+        lines.len() - failed.len(),
+        lines.len(),
+        share * 100.0,
+        failed.join("\n")
+    );
+    assert_eq!(lines.len(), 200);
+    assert!(share >= 0.85, "{share}");
+}
