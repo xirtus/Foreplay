@@ -1,0 +1,54 @@
+Launching Foreplay Sandbox (macos/aarch64)...
+Tessera zero-copy present: stock eframe host shares the editor wgpu device
+[tessera-window] logic #1 elapsed_ms=10 ui_passes=0 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=1 elapsed_ms=636 zero_copy=0 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=false
+eframe surface acquire non-success status: Occluded (egui-wgpu default handling uses its SurfaceErrorAction)
+[tessera-window] logic #2 elapsed_ms=868 ui_passes=1 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=2 elapsed_ms=889 zero_copy=1 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #3 elapsed_ms=967 ui_passes=2 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=3 elapsed_ms=970 zero_copy=2 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #4 elapsed_ms=971 ui_passes=3 finished=false close_sent=false requested=false
+[tessera-window] after_ui pass=4 elapsed_ms=974 zero_copy=3 readbacks=1 native=true finished=false close_sent=false requested=false viewport_visible=None occluded=None window_visible=true
+Tessera eframe window capture: requested window screenshot at ui_pass=4 zero_copy_present_frames=3 presentation_readbacks=1 view=512x300
+[tessera-window] logic #5 elapsed_ms=975 ui_passes=4 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=5 elapsed_ms=978 zero_copy=4 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #6 elapsed_ms=980 ui_passes=5 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=6 elapsed_ms=983 zero_copy=5 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #7 elapsed_ms=984 ui_passes=6 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=7 elapsed_ms=988 zero_copy=6 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #8 elapsed_ms=989 ui_passes=7 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=8 elapsed_ms=993 zero_copy=7 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #9 elapsed_ms=994 ui_passes=8 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=9 elapsed_ms=997 zero_copy=8 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #10 elapsed_ms=998 ui_passes=9 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=10 elapsed_ms=1002 zero_copy=9 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #11 elapsed_ms=1003 ui_passes=10 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=11 elapsed_ms=1006 zero_copy=10 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #12 elapsed_ms=1007 ui_passes=11 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=12 elapsed_ms=1011 zero_copy=11 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #13 elapsed_ms=1012 ui_passes=12 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=13 elapsed_ms=1015 zero_copy=12 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #14 elapsed_ms=1017 ui_passes=13 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=14 elapsed_ms=1021 zero_copy=13 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #15 elapsed_ms=1022 ui_passes=14 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=15 elapsed_ms=1026 zero_copy=14 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #16 elapsed_ms=1027 ui_passes=15 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=16 elapsed_ms=1030 zero_copy=15 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #17 elapsed_ms=1032 ui_passes=16 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=17 elapsed_ms=1035 zero_copy=16 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #18 elapsed_ms=1038 ui_passes=17 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=18 elapsed_ms=1042 zero_copy=17 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #19 elapsed_ms=1043 ui_passes=18 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=19 elapsed_ms=1046 zero_copy=18 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #20 elapsed_ms=1048 ui_passes=19 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=20 elapsed_ms=1051 zero_copy=19 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #100 elapsed_ms=1442 ui_passes=99 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=100 elapsed_ms=1446 zero_copy=99 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #200 elapsed_ms=2025 ui_passes=199 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=200 elapsed_ms=2029 zero_copy=199 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #300 elapsed_ms=5495 ui_passes=299 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=300 elapsed_ms=5574 zero_copy=299 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+[tessera-window] logic #400 elapsed_ms=13613 ui_passes=399 finished=false close_sent=false requested=true
+[tessera-window] after_ui pass=400 elapsed_ms=13692 zero_copy=399 readbacks=1 native=true finished=false close_sent=false requested=true viewport_visible=None occluded=None window_visible=true
+Tessera eframe window capture: TIMEOUT after 20.0s (ui_passes=478, zero_copy=477, view_available=true)
+Error: Custom { kind: Other, error: "Tessera eframe window capture timed out after 20.0s (ui_passes=478, zero_copy=477)" }

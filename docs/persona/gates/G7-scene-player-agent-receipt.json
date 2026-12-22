@@ -1,22 +1,22 @@
 {
   "gate": "G7 \u2014 Scene / Player / Agent",
-  "round": 53,
-  "attempted_at_utc": "2026-12-22T07:40:56Z",
-  "recorded_at_utc": "2026-12-22T07:44:00Z",
+  "round": 54,
+  "attempted_at_utc": "2026-12-22T07:53:03Z",
+  "recorded_at_utc": "2026-12-22T07:56:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round53 G7 re-audit after round52: **G7 still FAIL \u2014 2 PASS / 2 FAIL** (G7-1 PASS, G7-4 PASS unchanged; G7-2 FAIL, G7-3 FAIL). Round52 adds real authored-groom per-tier budget (Hero16/Near8/Crowd4/Impostor0 for fixture) and an MCP 36-tool surface with path optional default-to-selected-snapshot and actual staged export_revision_package. G7-2 still lacks alternate body/skin LOD draws, cloth LOD, impostor proxy/cull, and GPU visual no-gap parity (screenshot not measured); only groom has cost ladder. G7-3 still has no SuperPersona OSC and docs explicitly state legacy sandbox OSC is separate. No G7 candidate; no G8.",
+  "summary": "Round54 G7 re-audit: **G7 still FAIL \u2014 3 PASS / 1 FAIL** (G7-1 PASS, G7-3 PASS, G7-4 PASS; G7-2 FAIL). Round54 adds SuperPersona UDP loopback OSC endpoint using shared selection token + same MCP facade/CAS: set_title and undo, stale rev and old token rejected, success rev1\u21922\u2192undo\u21923 and reopened title; Studio-visible undo round53 carries. G7-2 new 4-tier groom captures/measurements show groom budget ladder and mask changes but body/skin/cloth shared and no impostor proxy/alternate meshes/no-visible-gap acceptance remains fail. No G7 candidate; no G8.",
   "snapshot": {
-    "head": "ad21f078e0e450b6ce8acaae1780d3ab9c9a7dac",
-    "head_message": "Round 52: concurrent continuum effect captures",
-    "content_sha256": "38a028a9c41c34b0268aff6c79b60a8fe9bedf4c59c91ddebe4e4fb13731966c",
-    "computed_at_utc": "2026-12-22T07:41:59Z",
-    "files": 5309,
-    "total_bytes": 937495549,
+    "head": "ba41d4a705935ae52545fa5bd69e5771629fc665",
+    "head_message": "Round 54: SuperPersona OSC endpoint; G7-2 actual tier captures/cost and parity",
+    "content_sha256": "1931d606f2903d59027645c8d29a81b452b89ef72b6476cb45fbacb1b0e9d7e2",
+    "computed_at_utc": "2026-12-22T07:53:35Z",
+    "files": 5378,
+    "total_bytes": 939574099,
     "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r53-tree-digest.txt",
-    "worktree_note": "HEAD ad21f078 (includes round52 b0890030); 4 unrelated dirty files excluded."
+    "digest_log": "docs/persona/gates/logs/G7-scene-player-agent-r54-tree-digest.txt",
+    "worktree_note": "clean worktree at snapshot."
   },
   "bullets": [
     {
@@ -28,14 +28,14 @@
     {
       "id": "G7-2",
       "status": "fail",
-      "evidence": "Round51: tier distance selection (<6 Hero/<18 Near/<45 Crowd/else Impostor), state-preservation and explicit CPU/SoftwareFallback report. Round52: update_lod_tiers also calls PortableGroom::set_lod_tier; authored-groom budget Hero full/Near 1/2/Crowd 1/4/Impostor 0; 16-curve fixture measured segments 16\u21928\u21924\u21920\u219216 plus restoration. BUT still no alternate body/skin GLB draw sets, no cloth LOD sample reduction, no impostor billboard/proxy/cull; body/skin/cloth/tissue draws are shared across all tiers. No GPU screenshot/no-visible-gap parity was measured (only even-curve sampling + unchanged non-groom geometry). Thus G7-2 still FAIL (partial).",
-      "smallest_gap": "Add real body/skin/cloth LOD draw sets (or cull/impostor proxy) and measure GPU no-visible-gap parity across all four tiers; groom budget now real (16/8/4/0)."
+      "evidence": "Round51: distance tier selection, state preservation, explicit CPU/fallback report. Round52: real authored-groom budget Hero full\u2192Near1/2\u2192Crowd1/4\u2192Impostor0 (16-curve fixture16\u21928\u21924\u21920\u219216). Round54: Studio preview 4-tier captures at same revision0: budgets68005/34002/17001/0; segments6,094,372/3,047,218/1,523,620/0; bytes585,059,712/292,532,928/146,267,520/0; preview ms2724.8/2496.9/2153.0/667.7. Outside Hero hair mask pixels change max4 levels (>10=0) at Near/Crowd, max2 at Impostor. BUT hair mask IoU vs Hero 0.904/0.818/0 (hair silhouette changes; no perceptual threshold), all body/skin/cloth/tissue draw sets shared, no alternate LOD meshes/cloth LOD/impostor proxy/cull, no GPU no-visible-gap parity. G7-2 still FAIL.",
+      "smallest_gap": "Add alternate body/skin/cloth LOD draw sets or impostor proxy and establish GPU no-visible-gap acceptance/tolerance across all four tiers; groom-only LOD exists."
     },
     {
       "id": "G7-3",
-      "status": "fail",
-      "evidence": "Round52 MCP now 36 tools: path optional on every path-taking tool defaults to persisted selected snapshot project path (explicit path overrides), add super_persona_export_revision_package calling core staged exporter; selection default-target and export roundtrip tests cited. All25 commands covered; job/export-gate status and stale expected_revision present. Still FAIL: no SuperPersona OSC endpoint; docs state legacy editor sandbox OSC transport is separate and does not share selected-person token state. Also release approval/notice-consent higher-level workflow not present. Selection snapshot still not auto-updated. So G7-3 remains FAIL.",
-      "smallest_gap": "Add SuperPersona OSC targeting the shared selected character/revision (reusing default-target semantics) and verify stale conflict/undo; optionally add release approval/consent layer if part of claim."
+      "status": "pass",
+      "evidence": "Round54 adds super_persona_osc.rs: UDP loopback endpoint (bind_loopback, one typed OSC message/datagram, bundles rejected) using shared SuperPersonaMcp selection token (sp1-hash128) and same open/apply/save/CAS path. Routes /super_persona/<token>/set_title and /undo with typed expected_revision; wrong/old token and stale revision reject before dispatch with unchanged bytes; no selection error. Round54 UDP loopback test: select, real OSC set_title rev1\u21922, selected-default-target show rev2, stale rev1 rejected unchanged bytes, reselect rev2 new token rejects old, OSC undo rev2\u21923 restores title. Round53 Studio-visible undo test (MCP edit\u2192Studio stale\u2192reload\u2192undo rev3 visible) carries; MCP36 all25 command families+job/export status; default path selection target; export package. Gate wording does not require every command through OSC (two-route bounded bridge is explicit).",
+      "smallest_gap": "None for G7-3; limitation: OSC exposes only set_title/undo, release approval/notice-consent layer absent (not required by G7-3 wording)."
     },
     {
       "id": "G7-4",
@@ -44,14 +44,13 @@
       "smallest_gap": "None for G7-4; loopback only, no real provider cost spent (acceptable)."
     }
   ],
-  "pass_count": 2,
+  "pass_count": 3,
   "partial_count": 0,
-  "fail_count": 2,
+  "fail_count": 1,
   "gaps": [
-    "G7-2: only groom has real per-tier budget; no alternate body/skin/cloth LOD/impostor proxy and no GPU no-visible-gap proof.",
-    "G7-3: no SuperPersona OSC / shared selection target; MCP 36 tools incl default target+export now present."
+    "G7-2: only groom LOD is real; no alternate body/skin/cloth LOD draws or impostor proxy; hair silhouette changes (IoU .904/.818/0) and no GPU visible-gap acceptance."
   ],
   "verification_limits": [
-    "Round53 evidence is checked-in docs/tests at HEAD ad21f078 (includes round52 b0890030); no G7 suites rerun by this audit. Report cites portable_persona 28 passed and harness selection/export test. G6 remains FAIL2/4; no G7 candidate; no G8."
+    "Round54 evidence is checked-in docs/tests at HEAD ba41d4a7; no G7 suites rerun by this audit. Round54 report cites super_persona_osc UDP loopback test and captures. G6 remains FAIL2/4; no G7 candidate; no G8."
   ]
 }

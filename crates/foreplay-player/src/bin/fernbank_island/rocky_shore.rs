@@ -2293,6 +2293,19 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     receipt["shore_bed_at_footprint_tick"] = study.bed_receipt();
     receipt["footprint_staging"] = footprint_staging;
 
+    // ---- T6 sand hand-tools proof (same camera, tick 840): 8 counted ops ---
+    let sand_tools = stage_sand_tools_proof(&mut study, line_from, line_to)?;
+    capture_bed_frame(
+        out,
+        "12-sand-tools.png",
+        &mut study,
+        &mut renderer,
+        footprint_view,
+        weather,
+    )?;
+    receipt["sand_tools"] = sand_tools;
+    receipt["shore_bed_after_tools"] = study.bed_receipt();
+
     let mut flight = Study::new(true)?;
     flight.set_bed_feedback(false);
     for tick in 1..=568 {
@@ -2373,19 +2386,6 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
     receipt["footprint_staging"]["eroded_volume_after_wash"] =
         study.bed.ledger().flow_eroded_m3.into();
 
-    // ---- T6 sand hand-tools proof (same camera, tick 1220) ----------------
-    let sand_tools = stage_sand_tools_proof(&mut study, line_from, line_to)?;
-    capture_bed_frame(
-        out,
-        "12-sand-tools.png",
-        &mut study,
-        &mut renderer,
-        footprint_view,
-        weather,
-    )?;
-    receipt["sand_tools"] = sand_tools;
-    receipt["shore_bed_after_tools"] = study.bed_receipt();
-
     receipt["capture"] = serde_json::json!({
         "backend": format!("{:?}", renderer.adapter_info().backend),
         "adapter": renderer.adapter_info().name,
@@ -2399,7 +2399,7 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
         "hearth_tick": 840,
         "footprint_tick": 840,
         "footprint_erosion_tick": 1220,
-        "sand_tools_tick": 1220,
+        "sand_tools_tick": 840,
         "fuel_cut_tick": 960,
         "smolder_tick": 1004,
         "squall_tick": 1200,
