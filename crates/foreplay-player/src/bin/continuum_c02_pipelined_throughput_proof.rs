@@ -1991,7 +1991,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let _gate_rate_all = min_all_fps >= 60.0;
     let gate_encode_steady = encode_steady_p95 <= FRAME_BUDGET_MS;
     let gate_gpu_busy = gpu_busy_p95 <= FRAME_BUDGET_MS;
-    let gate_g3 = particle_step_p95 <= G3_LIMIT_MS;
     let gate_heavy_3_24 = heavy_3_24_p95 <= FRAME_BUDGET_MS;
     let gate_heavy_4_24 = heavy_4_24_p95 <= FRAME_BUDGET_MS;
     let gate_post_fill = post_fill_all_p95 <= FRAME_BUDGET_MS;
@@ -2036,6 +2035,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         ),
         "p95",
     );
+    let gate_g3 = serial_particle_step_p95 <= G3_LIMIT_MS;
+    let gate_g3_pipelined = particle_step_p95 <= G3_LIMIT_MS && heavy_window_ps_p95 <= G3_LIMIT_MS;
 
     // ---------------- checks ----------------------------------------------------------------
     checks.add(
@@ -2525,12 +2526,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "note": "the synchronous per-frame wait gate over the G4r-comparable 24-step window still FAILS; pipelining does not reduce a single frame's wait-inclusive latency",
             },
             "G3_particle_step_p95_lt_2ms": {
+                "definition": "G3 keeps its original serial awaited-frame definition: p95 of serial-control particle_step <= 2 ms. Pipelined per-frame windows are reported but are NOT an equivalent G3 measurement: adjacent in-flight frames' GPU command-buffer windows overlap/contend.",
                 "limit_ms": G3_LIMIT_MS,
-                "measured_p95_ms": particle_step_p95,
-                "measured_steps_4_to_24_p95_ms": heavy_window_ps_p95,
-                "serial_control_particle_step_p95_ms": serial_particle_step_p95,
+                "measured_p95_ms": serial_particle_step_p95,
                 "pass": gate_g3,
-                "note": "G3 was defined on synchronous frames. Under pipelining the per-command-buffer GPU windows of adjacent frames overlap/contend, so per-frame particle_step windows are longer (and noisier); do NOT treat this gate as passed in the pipelined schedule. Serial control in this run still shows the old value.",
+                "pipelined_120frame_p95_ms": particle_step_p95,
+                "pipelined_100k_heavy_steps_4_to_24_p95_ms": heavy_window_ps_p95,
+                "pipelined_windows_pass": gate_g3_pipelined,
+                "note": "do NOT cite the pipelined per-frame particle_step p95 as a G3 pass; use the serial-control value (same definition as G4o).",
             },
             "gpu_busy_union_within_budget": {
                 "budget_ms": FRAME_BUDGET_MS,

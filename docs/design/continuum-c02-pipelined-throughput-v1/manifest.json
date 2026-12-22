@@ -1,26 +1,61 @@
 {
   "evidence_files": [
     {
-      "bytes": 33613,
       "path": "receipt.json",
-      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838"
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b",
+      "bytes": 42220
     },
     {
-      "bytes": 3631070,
       "path": "series.json",
-      "sha256": "e1572198e61784c95ac986a6bc2378f9814a7cd65adb5b816f8be562e945ce2b"
+      "sha256": "32140c24420cc2d8cb9ac30b7911bf53401f5a8478593ca0bcb034d73aa60399",
+      "bytes": 3632160
+    },
+    {
+      "path": "receipt-repeat-a.json",
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838",
+      "bytes": 33613
+    },
+    {
+      "path": "series-repeat-a.json",
+      "sha256": "e1572198e61784c95ac986a6bc2378f9814a7cd65adb5b816f8be562e945ce2b",
+      "bytes": 3631070
+    },
+    {
+      "path": "receipt-repeat-b.json",
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3",
+      "bytes": 41777
+    },
+    {
+      "path": "series-repeat-b.json",
+      "sha256": "8d9143b68a691d10c123a665ed24543f4335c7f9c4b38bd92b398bafe652e7d3",
+      "bytes": 3634332
+    },
+    {
+      "path": "receipt-repeat-c.json",
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65",
+      "bytes": 41854
+    },
+    {
+      "path": "series-repeat-c.json",
+      "sha256": "aa6d53cab1e650fc698d0e45c1dec013b3652ce5a753bf80ab8a1872fc1e6414",
+      "bytes": 3634073
+    },
+    {
+      "path": "README.md",
+      "sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f",
+      "bytes": 16552
     }
   ],
   "generated_by": "continuum_c02_pipelined_throughput_proof",
-  "git_head": "beb80e59cb1f2a16fbf422f6a0eabd32badcd19e",
+  "git_head": "c0df942f29ec3d06a558962d3ef3fd538bb55939",
   "label": "pipelined",
-  "note": "receipt.json/series.json are the measured run written by the proof; README.md is written afterwards and is intentionally not listed",
+  "note": "receipt.json/series.json are the final repeat D measured run written by the proof; receipt-repeat-a/b/c.json + series-repeat-a/b/c.json are earlier identical repeats of the same binary/protocol (A passed, B/C failed); README.md documents the verdict; manifest hashes were refreshed after copying the repeats and writing README.",
   "schema": "continuum.c02-pipelined-throughput-manifest/v1",
   "source_files": [
     {
-      "bytes": 103611,
+      "bytes": 110038,
       "path": "crates/foreplay-player/src/bin/continuum_c02_pipelined_throughput_proof.rs",
-      "sha256": "4daa345725b2855a81e02c62fb375206fc2da4acc1beda720d47965899a239d6"
+      "sha256": "574c2f4dda8c81e4571b4a40475d7ad185f3349320ae41cc6db63374deedb9f1"
     },
     {
       "bytes": 19384,

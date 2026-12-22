@@ -1,22 +1,22 @@
 {
   "gate": "G5 \u2014 Groom / garment / cloth / material",
-  "round": 79,
-  "attempted_at_utc": "2026-12-22T12:26:07Z",
-  "recorded_at_utc": "2026-12-22T12:36:00Z",
+  "round": 80,
+  "attempted_at_utc": "2026-12-22T12:31:15Z",
+  "recorded_at_utc": "2026-12-22T12:38:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round79 G5 re-audit after rounds70\u201378: **G5 still FAIL \u2014 1 PASS / 3 FAIL.** G5-1 PASS. G5-2 still FAIL: connected-hole metric fails (front 11 holes/689px vs strand3/75; profile36/6,145 vs22/2,272; 5mm non-cross front/profile); XPBD full state now persisted/re-injected but example-only, not Studio/render path; a*8.90 vs13.81 etc residual. G5-3 unchanged FAIL. G5-4: rest-pose contact contract predeclared and in-memory correction fit passes rest thresholds (hair deep0, worst+.25mm, root.0001mm, cloth deep0, worst+.249mm) but it is 100-strand/4,515-point rest geometry proxy (normal-sign not parity) only, no authored asset change, no posed/LOD/combined-intersection recheck. G7-2 covers neutral-pose Player groom-budget LOD continuity only, not pose attachment or cloth LOD. G5-4 remains FAIL. No G5 candidate; no G6.",
+  "summary": "Round80 G5 re-audit after round79 posed contact correction: **G5 still FAIL \u2014 1 PASS / 3 FAIL** (G5-1 PASS; G5-2/G5-3/G5-4 FAIL). G5-4 rest+pose9+neck pass the same round77 thresholds after in-memory 0.25mm contact correction with GLB skinning: hair deep0/worst+.25mm, root.0001mm, cloth deep0/worst\u2264+.2487mm; hair_contact_probe3 passed. Still FAIL: correction is test-only/in-memory (authored assets unchanged), only100 of68,005 strands (contract list1000 but sampling reduced before results), normal-sign proxy excludes eyes/teeth/cartilage, no combined hair+cloth pair, no contact at any LOD, no posed LOD. G7-2 round59 covers neutral-pose hair-budget silhouette continuity only, no cloth LOD/contact. G5-2/G5-3 unchanged fail. No G5 candidate; no G6.",
   "snapshot": {
-    "head": "beb80e59cb1f2a16fbf422f6a0eabd32badcd19e",
-    "head_message": "Round 78: in-memory contact correction fit passes G5-4 rest contract",
-    "content_sha256": "7d41eedc96c972cf03d8749427e01e5a1567a3c5c79938834dd44685decff123",
-    "computed_at_utc": "2026-12-22T12:26:56Z",
-    "files": 5624,
-    "total_bytes": 966108237,
+    "head": "c0df942f29ec3d06a558962d3ef3fd538bb55939",
+    "head_message": "Round 79: posed contact correction passes same rest thresholds at pose9 and neck",
+    "content_sha256": "d9efc9d2ef1e31580816c9ebab9be60a3d5de1fdc9e5e9b2aa3982f0340333ce",
+    "computed_at_utc": "2026-12-22T12:32:09Z",
+    "files": 5629,
+    "total_bytes": 969795849,
     "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r79-tree-digest.txt",
-    "worktree_note": "HEAD beb80e59; 4 unrelated dirty files excluded."
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r80-tree-digest.txt",
+    "worktree_note": "HEAD c0df942f; clean worktree at snapshot."
   },
   "bullets": [
     {
@@ -40,8 +40,8 @@
     {
       "id": "G5-4",
       "status": "fail",
-      "evidence": "Round77 predeclared contract G5-4-tolerance-contract-round77.json (rest-pose geometry proxy): tolerance .5mm deep frac\u2264.5%, worst\u22641.0mm, root\u2264.05mm. Initial: hair5 behind/3 deep(.0664%), worst\u22121.0257mm; root.1801mm; cloth134 deep(1.195%), worst\u22121.7240mm\u2192fail. Round78 in-memory fit margin.25mm (100 sampled strands/4,515 control points of68,005; all11,216 top+shorts verts; head+body108,820 tris; normal-sign proxy not watertight): roots snap max .0001mm; hair deep0, worst+.25mm; cloth deep0,worst+.2488mm; all predeclared rest thresholds PASS; fit pushed10 hair points(max1.2757mm) and459 cloth verts(max1.974mm),100/100 roots. BUT corrections are in-memory only, authored asset/sidecar/GLB unchanged; rest-pose raw accessor positions only, no skinning/animation; excludes eyes/teeth/cartilage; no posed or LOD recheck; no combined hair+cloth pair intersection; no attachment stability across pose changes; sample100 strands not full68,005. G7-2 round59 adds neutral-rest Player1280\u00d7720 FOV60 four-tier groom-budget LOD silhouettes (no pop) but hair-only/one neutral pose, no cloth LOD and no contact or pose test. G5-4 remains FAIL.",
-      "smallest_gap": "Persist/apply the contact correction into actual authored asset+runtime; re-run contract at posed states (pose/clip) and combined hair+cloth-body intersection with a LOD recheck; cover more than100 sampled strands and show posed attachment stability. Rest-only pass does not satisfy G5-4."
+      "evidence": "Round79 posed contact (same round77 contract, in-memory .25mm correction, GLB skinning + TurnRig pose9 + neck clip0.6s, 100 strands/4515 control points, all11216 cloth verts,108820 tris): pose9 before hair deep3 worst\u22121.0262 root.1801 cloth deep134 worst\u22121.724; after hair deep0 worst+.2500 root.0001 cloth deep0 worst+.2487, max hair push1.2762mm. Neck before root.1760 cloth deep135; after hair deep0 worst+.2500 root.0001 cloth deep0 worst+.2469, max hair push1.2765mm. Rest already passes after correction (hair0/worst+.2500/root.0001/cloth0/+.2488). hair_contact_probe 3 passed/92.78s. Still FAIL: corrections remain test-only in-memory; authored groom/sidecar/GLB unchanged and no runtime application. Sampling reduced from contract declared 1000 strands to 100 (1.47% of all68005;4515 control points) after contract but before results; thresholds unchanged. Nearest-triangle normal-sign proxy not watertight parity; surface excludes eyes/teeth/cartilage. No combined hair+cloth pair intersection; no contact or attachment test at any LOD; only rest/pose9/neck states. G7-2 round59 Player1280x720 FOV60 four-tier groom-budget LOD confirms silhouette no-pop at neutral rest only, caps hair-only no cloth LOD; it does not supply LOD contact or posed-LOD evidence. G5-4 FAIL.",
+      "smallest_gap": "Persist/apply the contact correction in authored asset+runtime (not test-only), restore full predeclared strand sample (1000; currently100), and measure contact/LOD intersection at posed states incl combined hair+cloth body intersection; cover omitted eye/teeth/cartilage surface or agree scope. G7-2 silhouette LOD carries only for neutral groom-budget."
     }
   ],
   "pass_count": 1,
@@ -50,7 +50,7 @@
   "gaps": [
     "G5-2: hole metric fails (front11/689px vs3/75; profile36/6,145 vs22/2,272), a*/spec short; XPBD state persists example-only not Studio.",
     "G5-3: seam .36 area .771\u20131.199 fail .80 threshold; gravity-on partial114/121/13flips; second shoulder fail; unchanged.",
-    "G5-4: only rest-pose 100-strand in-memory contact fit passes predeclared proxy; no posed/LOD/combined-intersection; authored asset unchanged; G7-2 neutral groom-only LOD does not cover it."
+    "G5-4: rest/pose9/neck contact passes after in-memory correction but test-only/proxy; 100 of 68005 strands, excludes eyes/teeth/cartilage, no combined pair/LOD contact; G7-2 neutral groom LOD not substitute."
   ],
   "evidence_sources": [
     "docs/persona/mhpkg-groom-cpp-findings.md",
@@ -66,10 +66,12 @@
     "docs/persona/research/g5-4-geometry-proxy-round77.md",
     "docs/persona/research/g5-4-contact-correction-round78.md",
     "docs/persona/gates/G5-4-tolerance-contract-round77.json",
-    "docs/persona/tina-hair-round62-g5-2-cards.md"
+    "docs/persona/tina-hair-round62-g5-2-cards.md",
+    "docs/persona/research/g5-4-posed-contact-round79.md",
+    "docs/persona/research/g5-4-posed-contact-round79-probe.json"
   ],
   "verification_limits": [
-    "Round79 evidence is checked-in round70\u201378 docs/probes and code review; no G5 suites rerun by this audit. Round78 reports hair_contact_probe 2 passed. G7-2 round59 is separate Player LOD evidence (candidate PASS4/4); G6 remains2/4; no G5 candidate/no G6."
+    "Round80 evidence is checked-in round79 report/probe and code review; no G5 suites rerun by this audit. Round79 reports hair_contact_probe 3 passed. G7-2 round59 candidate PASS4/4 remains separate; G6 remains2/4; no G5 candidate/no G6."
   ],
-  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round70.md"
+  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round79.md"
 }

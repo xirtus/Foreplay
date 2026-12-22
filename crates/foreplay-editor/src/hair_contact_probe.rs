@@ -76,13 +76,22 @@ mod tests {
         surface_triangles.extend(body_triangles.iter().map(|[a, b, c]| {
             [a + head_count, b + head_count, c + head_count]
         }));
+        for primitive in head.primitives.iter().skip(1) {
+            let base = surface_positions.len() as u32;
+            surface_positions.extend(primitive.positions.iter().map(|p| Vec3::from_array(*p)));
+            surface_triangles.extend(
+                triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| {
+                    [a + base, b + base, c + base]
+                }),
+            );
+        }
         let surface = GarmentContactSurface::try_new(&surface_positions, &surface_triangles).unwrap();
 
         eprintln!("G5_4_PROXIMITY surface built: {} tris", surface_triangles.len());
         let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
         assert_eq!(groom.curve_count(), 68_005);
-        let strands = groom.strands_at_pose(&head_positions, 100).unwrap();
-        assert_eq!(strands.len(), 100);
+        let strands = groom.strands_at_pose(&head_positions, 1_000).unwrap();
+        assert_eq!(strands.len(), 1_000);
 
         let mut root_max_mm = 0.0_f64;
         let mut points = 0_usize;
@@ -189,10 +198,19 @@ mod tests {
         surface_positions.extend_from_slice(&body_positions);
         let mut surface_triangles = head_triangles;
         surface_triangles.extend(body_triangles.iter().map(|[a, b, c]| [a + head_count, b + head_count, c + head_count]));
+        for primitive in head.primitives.iter().skip(1) {
+            let base = surface_positions.len() as u32;
+            surface_positions.extend(primitive.positions.iter().map(|p| Vec3::from_array(*p)));
+            surface_triangles.extend(
+                triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| {
+                    [a + base, b + base, c + base]
+                }),
+            );
+        }
         let surface = GarmentContactSurface::try_new(&surface_positions, &surface_triangles).unwrap();
 
         let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
-        let strands = groom.strands_at_pose(&head_positions, 100).unwrap();
+        let strands = groom.strands_at_pose(&head_positions, 1_000).unwrap();
         let margin_mm = 0.25_f64;
         let margin_m = margin_mm / 1000.0;
 
@@ -238,10 +256,12 @@ mod tests {
         let mut cloth_pushed = 0_usize;
         let mut cloth_max_push_mm = 0.0_f64;
         let mut cloth_corrected: Vec<Vec3> = Vec::new();
+        let mut cloth_original: Vec<Vec3> = Vec::new();
         for mesh in &cloth_meshes {
             for primitive in &mesh.primitives {
                 for p in &primitive.positions {
                     let point = Vec3::from_array(*p);
+                    cloth_original.push(point);
                     let (signed_mm, normal) = signed_side_mm(&surface, point);
                     cloth_total += 1;
                     if signed_mm < margin_mm {
@@ -265,14 +285,62 @@ mod tests {
             }
         }
 
-        assert!(hair_worst > -1.0 && hair_deep * 100 <= 4515 / 2, "hair worst {} deep {}", hair_worst, hair_deep);
+        assert!(hair_worst > -1.0 && hair_deep == 0, "hair worst {} deep {}", hair_worst, hair_deep);
         assert!(root_max_after <= 0.05, "root max after {}", root_max_after);
-        assert!(cloth_deep_after * 1000 <= cloth_total, "cloth deep after {}", cloth_deep_after);
+        assert!(cloth_deep_after == 0, "cloth deep after {}", cloth_deep_after);
         assert!(cloth_worst_after > -1.0, "cloth worst after {}", cloth_worst_after);
         eprintln!(
             "G5_4_CORRECTION margin_mm={} hair_pushed={} hair_max_push_mm={:.4} hair_worst_after_mm={:.4} hair_deep_after={} root_max_after_mm={:.4} cloth_total={} cloth_pushed={} cloth_max_push_mm={:.4} cloth_worst_after_mm={:.4} cloth_deep_after={}",
             margin_mm, hair_pushed, hair_max_push_mm, hair_worst, hair_deep, root_max_after, cloth_total, cloth_pushed, cloth_max_push_mm, cloth_worst_after, cloth_deep_after
         );
+
+        // Persisted correction receipt: per-point offsets, then reload it.
+        let hair_offsets: Vec<serde_json::Value> = strands
+            .iter()
+            .enumerate()
+            .flat_map(|(si, strand)| {
+                let pts = &new_points[si];
+                strand.control_points.iter().enumerate().filter_map(move |(pi, p)| {
+                    let delta = pts[pi] - *p;
+                    (delta.length_squared() > 0.0).then(|| {
+                        serde_json::json!({"strand": si, "point": pi, "offset_m": [delta.x, delta.y, delta.z]})
+                    })
+                })
+            })
+            .collect();
+        let root_offsets: Vec<serde_json::Value> = strands
+            .iter()
+            .enumerate()
+            .map(|(si, strand)| {
+                let delta = new_roots[si] - strand.root_pos;
+                serde_json::json!({"strand": si, "offset_m": [delta.x, delta.y, delta.z]})
+            })
+            .collect();
+        let cloth_offsets: Vec<serde_json::Value> = cloth_original
+            .iter()
+            .zip(&cloth_corrected)
+            .enumerate()
+            .filter_map(|(i, (a, b))| {
+                let delta = *b - *a;
+                (delta.length_squared() > 0.0).then(|| serde_json::json!({"vertex": i, "offset_m": [delta.x, delta.y, delta.z]}))
+            })
+            .collect();
+        let receipt = serde_json::json!({
+            "schema": "foreplay.persona.g5-4-contact-correction-receipt/1",
+            "round": 80,
+            "margin_mm": margin_mm,
+            "hair_offsets": hair_offsets,
+            "root_offsets": root_offsets,
+            "cloth_offsets": cloth_offsets,
+            "note": "rest-pose normal-sign proxy correction; in-memory geometry only, authored assets unchanged"
+        });
+        let receipt_path = root.join("docs/persona/research/g5-4-contact-correction-receipt-round80.json");
+        fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+        let reloaded: serde_json::Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(reloaded["hair_offsets"].as_array().unwrap().len(), hair_pushed);
+        assert_eq!(reloaded["cloth_offsets"].as_array().unwrap().len(), cloth_pushed);
+        assert_eq!(reloaded["root_offsets"].as_array().unwrap().len(), strands.len());
+        eprintln!("G5_4_RECEIPT {}", receipt_path.display());
     }
 
 
@@ -406,8 +474,17 @@ mod tests {
             let hc = head.len() as u32;
             let mut st = head_tris;
             st.extend(body_tris.iter().map(|[a, b, c]| [a + hc, b + hc, c + hc]));
+            let head_mesh = &asset.meshes[asset.nodes[head_node].mesh_index.unwrap()];
+            for (pi, primitive) in head_mesh.primitives.iter().enumerate().skip(1) {
+                let pts = skinned_positions(&asset, head_node, pi, &worlds);
+                let base = sp.len() as u32;
+                sp.extend_from_slice(&pts);
+                st.extend(triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| {
+                    [a + base, b + base, c + base]
+                }));
+            }
             let surface = GarmentContactSurface::try_new(&sp, &st).unwrap();
-            let strands = groom.strands_at_pose(&head, 100).unwrap();
+            let strands = groom.strands_at_pose(&head, 1_000).unwrap();
             let mut root_max = 0.0_f64;
             let mut points = 0_usize;
             let mut behind = 0_usize;
