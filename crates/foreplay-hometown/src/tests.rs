@@ -162,6 +162,7 @@ mod falls {
             }
         }
         assert!(w.tally.standing_parts < all * 9 / 10, "nothing fell");
-        assert!(w.parts.iter().all(|p| p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0));
+        let lost: Vec<_> = w.parts.iter().filter(|p| !(p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0)).map(|p| (p.kind, p.center, p.half)).collect();
+        assert!(lost.is_empty(), "{} lost: {:?}", lost.len(), &lost[..lost.len().min(6)]);
     }
 }

@@ -19,16 +19,27 @@ use wgpu::util::DeviceExt;
 const PARTS_WGSL: &str = include_str!("../../shaders/parts.wgsl");
 const LIGHT_WGSL: &str = include_str!("../../shaders/light.wgsl");
 const TONE_WGSL: &str = include_str!("../../shaders/tone.wgsl");
+const SCENE_WGSL: &str = include_str!("../../shaders/scene.wgsl");
+/// What Tessera writes: which part, which shape and whether the face is a broken one.
+const IDS_WGSL: &str = r"
+struct GBufferOut { @location(0) id: vec2u, @location(1) normal: vec4f };
+fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut {
+    return GBufferOut(vec2u(s.seed + 1u, s.material | select(0u, 256u, s.aux > 0.5)), vec4f(n, s.a));
+}
+";
 const GLASS_WGSL: &str = r"
 struct GBufferOut { @location(0) normal: vec4f };
 fn scatter_gbuffer(s: ScatterSurface, n: vec3f) -> GBufferOut { return GBufferOut(vec4f(n, s.a)); }
 ";
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const IDS: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SUN_SIZE: u32 = 4096;
 const SKY_SIZE: u32 = 1024;
 /// Directions the sky is looked at from.
 const SKY_VIEWS: u32 = 16;
+/// Bytes of a [`Look`].
+const LOOK: u64 = 96;
 const MAX_ROOMS: usize = 512;
 
 /// Building space (Z up) to picture space (Y up).
@@ -48,6 +59,9 @@ struct Look {
     burn: f32,
     size: [f32; 3],
     wet: f32,
+    turn: [f32; 4],
+    center: [f32; 3],
+    pad: f32,
 }
 
 #[repr(C)]
@@ -82,6 +96,8 @@ pub struct State {
     pub wet: f32,
     pub selected: bool,
     pub hidden: bool,
+    /// Sides where it broke off, two bits per axis of the part: -X, +X, -Y, +Y, -Z, +Z.
+    pub broken: u8,
 }
 
 /// Where the eye is, in building space.
@@ -132,6 +148,9 @@ struct Targets {
     glass_depth: wgpu::TextureView,
     hdr: wgpu::TextureView,
     picture: wgpu::Texture,
+    ids: wgpu::TextureView,
+    face: wgpu::TextureView,
+    skin_bind: wgpu::BindGroup,
     light_bind: wgpu::BindGroup,
     tone_bind: wgpu::BindGroup,
 }
@@ -145,9 +164,8 @@ struct Lamps {
 pub struct Painter {
     solid: ScatterRenderer,
     glass: ScatterRenderer,
-    looks_layout: wgpu::BindGroupLayout,
     looks: wgpu::Buffer,
-    looks_bind: wgpu::BindGroup,
+    skin: wgpu::RenderPipeline,
     /// Part number to its place in the solid or glass list.
     place: Vec<(bool, u32)>,
     ground: usize,
@@ -176,20 +194,49 @@ impl std::fmt::Debug for Painter {
     }
 }
 
+/// Which broken shape stands in for a part, and how the shape is turned to fit it: the
+/// building-space axes of the part that the shape's X, Y and Z lie along.
+fn shape_of(p: &Part, s: &State) -> (u32, [Vec3; 3]) {
+    let plain = [Vec3::X, Vec3::Y, Vec3::Z];
+    if s.broken == 0 || !matches!(p.shape, crate::parts::Shape::Box) {
+        return (p.shape as u32, plain);
+    }
+    let pick = p.board.seed ^ (p.center.x * 64.0) as i32 as u32;
+    let h = p.half;
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&a, &b| h[b].total_cmp(&h[a]));
+    let [long, mid, thin] = order;
+    let at = |axis: usize, positive: usize| s.broken >> (2 * axis + positive) & 1 == 1;
+    if h[mid] > 3.0 * h[thin] {
+        // sides counted round the sheet; turn until they match one that was made
+        let sides = [(long, 1), (mid, 1), (long, 0), (mid, 0)];
+        let axis = |k: usize| plain[sides[k % 4].0] * if sides[k % 4].1 == 1 { 1.0 } else { -1.0 };
+        for turn in 0..4 {
+            let mask = (0..4).fold(0u32, |m, k| m | u32::from(at(sides[(k + turn) % 4].0, sides[(k + turn) % 4].1)) << k);
+            if let Some(n) = shapes::TORN.iter().position(|&t| t == mask) {
+                let (x, y) = (axis(turn), axis(turn + 1));
+                return (shapes::SHEET + 2 * n as u32 + pick % 2, [x, y, x.cross(y)]);
+            }
+        }
+        return (p.shape as u32, plain);
+    }
+    if h[long] > 1.6 * h[mid] && (at(long, 0) || at(long, 1)) {
+        let x = plain[long] * if at(long, 1) { 1.0 } else { -1.0 };
+        let both = u32::from(at(long, 0) && at(long, 1));
+        return (shapes::STICK + 2 * both + pick % 2, [x, plain[mid], x.cross(plain[mid])]);
+    }
+    (shapes::CHUNK + pick % 3, plain)
+}
+
 fn instance(p: &Part, seed: u32, s: &State) -> ScatterInstance {
     let r = Mat3::from_quat(p.rotation);
-    // a building axis e turns to `up(r * e)`
-    let c = [up(r.x_axis) * p.half.x, up(r.y_axis) * p.half.y, up(r.z_axis) * p.half.z];
-    let t = up(p.center);
+    let (proto, axes) = shape_of(p, s);
     let k = if s.hidden { 0.0 } else { 1.0 };
-    let row = |i: usize| [c[0][i] * k, c[1][i] * k, c[2][i] * k, t[i]];
-    ScatterInstance {
-        m: [row(0), row(1), row(2)],
-        proto: p.shape as u32,
-        seed,
-        a: s.glow,
-        sat: 0.0,
-    }
+    // a building axis e turns to `up(r * e)`
+    let c = axes.map(|a| up(r * a) * (p.half.dot(a.abs()) * k));
+    let t = up(p.center);
+    let row = |i: usize| [c[0][i], c[1][i], c[2][i], t[i]];
+    ScatterInstance { m: [row(0), row(1), row(2)], proto, seed, a: s.glow, sat: 0.0 }
 }
 
 fn look(p: &Part, s: &State) -> Look {
@@ -204,6 +251,9 @@ fn look(p: &Part, s: &State) -> Look {
         burn: s.burn,
         size: if p.board.size == Vec3::ZERO { p.half * 2.0 } else { p.board.size }.into(),
         wet: s.wet,
+        turn: p.rotation.into(),
+        center: p.center.into(),
+        pad: 0.0,
     }
 }
 
@@ -236,7 +286,7 @@ impl Painter {
     /// Device limits a site of `parts` parts needs.
     #[must_use]
     pub fn limits(parts: usize) -> wgpu::Limits {
-        let bytes = (parts as u64 * 64 * 2).max(128 << 20);
+        let bytes = (parts as u64 * LOOK * 2).max(128 << 20);
         wgpu::Limits {
             max_storage_buffer_binding_size: bytes,
             max_buffer_size: bytes.max(256 << 20),
@@ -247,36 +297,24 @@ impl Painter {
 
     pub fn new(dev: &wgpu::Device) -> Result<Self, ScatterError> {
         let protos = shapes::prototypes();
-        let looks_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("hometown looks"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
         let options = ScatterOptions {
-            output: ScatterOutput::GBuffer(&[HDR, HDR]),
+            output: ScatterOutput::GBuffer(&[IDS, HDR]),
             depth_format: DEPTH,
             depth_view_format: DEPTH,
             depth_views: 1 + SKY_VIEWS,
-            extra_layout: Some(&looks_layout),
+            extra_layout: None,
         };
-        let solid = ScatterRenderer::with_options(dev, &protos, PARTS_WGSL, &options)?;
+        let solid = ScatterRenderer::with_options(dev, &protos, IDS_WGSL, &options)?;
         let options = ScatterOptions {
             output: ScatterOutput::GBuffer(&[HDR]),
             depth_views: 0,
-            extra_layout: None,
             ..options
         };
         let glass = ScatterRenderer::with_options(dev, &protos, GLASS_WGSL, &options)?;
-        let light = full_screen(dev, "hometown light", LIGHT_WGSL, HDR);
-        let tone = full_screen(dev, "hometown tone", TONE_WGSL, wgpu::TextureFormat::Rgba8Unorm);
+        let light = full_screen(dev, "hometown light", &format!("{SCENE_WGSL}\n{LIGHT_WGSL}"), &[HDR]);
+        let skin = format!("{SCENE_WGSL}\n{}\n{PARTS_WGSL}", matsynth::solid::SOLID_WGSL);
+        let skin = full_screen(dev, "hometown materials", &skin, &[HDR, HDR]);
+        let tone = full_screen(dev, "hometown tone", TONE_WGSL, &[wgpu::TextureFormat::Rgba8Unorm]);
         let buffer = |label, size, usage| {
             dev.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -286,7 +324,7 @@ impl Painter {
             })
         };
         let (uniform, storage) = (wgpu::BufferUsages::UNIFORM, wgpu::BufferUsages::STORAGE);
-        let looks = buffer("hometown looks", 64, storage);
+        let looks = buffer("hometown looks", LOOK, storage);
         let map = |size, layers| {
             dev.create_texture(&wgpu::TextureDescriptor {
                 label: Some("hometown depth map"),
@@ -311,9 +349,8 @@ impl Painter {
             })
             .collect();
         Ok(Self {
-            looks_bind: bind(dev, &looks_layout, &[looks.as_entire_binding()]),
+            skin,
             looks,
-            looks_layout,
             place: Vec::new(),
             ground: 0,
             scene: buffer("hometown scene", size_of::<Scene>() as u64, uniform),
@@ -369,16 +406,19 @@ impl Painter {
         for (p, kind) in site(lo, hi) {
             solid.push(instance(&p, looks.len() as u32, &State::default()));
             let centre = Vec3::new(p.center.x, p.center.y, 0.0);
-            looks.push(Look { material: kind, offset: centre.into(), size: [600.0, 599.0, 2.0], ..look(&p, &State::default()) });
+            looks.push(Look { material: kind, offset: centre.into(), half: p.half.into(), size: [600.0, 599.0, 2.0], ..look(&p, &State::default()) });
         }
-        self.solid.set_instances(dev, &solid)?;
+        // any board may break into any broken shape
+        let mut room = vec![0; shapes::STICK as usize];
+        room.resize(shapes::CHUNK as usize + 3, solid.len() as u32);
+        self.solid.set_instances_with_room(dev, &solid, &room)?;
         self.glass.set_instances(dev, &glass)?;
         self.looks = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("hometown looks"),
             contents: bytemuck::cast_slice(&looks),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-        self.looks_bind = bind(dev, &self.looks_layout, &[self.looks.as_entire_binding()]);
+        self.targets = None;
         self.set_lamps(queue, b, |_, _| 1.0);
         self.stale = SKY_VIEWS;
         Ok(())
@@ -430,7 +470,7 @@ impl Painter {
                 from = at;
             }
             run.push(instance(p, i, &s));
-            queue.write_buffer(&self.looks, u64::from(i) * 64, bytemuck::bytes_of(&look(p, &s)));
+            queue.write_buffer(&self.looks, u64::from(i) * LOOK, bytemuck::bytes_of(&look(p, &s)));
         }
         self.renderer(from.0).move_instances(queue, from.1, &run)?;
         // a few directions of the sky each frame
@@ -483,7 +523,7 @@ impl Painter {
         let day_sum = day.sky * 0.7 + day.sun_colour * sun.y.max(0.0) * 0.55;
         let scene = Scene {
             inv_view_proj: inv.to_cols_array_2d(),
-            eye: at.extend(0.0).into(),
+            eye: at.extend(1.0 / cam.proj_scale).into(),
             sun_dir: sun.extend(shadow.softness / (2.0 * shadow.radius)).into(),
             sun: day.sun_colour.extend(2.0 * shadow.radius / SUN_SIZE as f32).into(),
             sky: day.sky.extend(e).into(),
@@ -524,11 +564,10 @@ impl Painter {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hometown parts"),
-                color_attachments: &[Some(clear(&t.albedo)), Some(clear(&t.normal))],
+                color_attachments: &[Some(clear(&t.ids)), Some(clear(&t.face))],
                 depth_stencil_attachment: Some(clear_depth(&t.depth)),
                 ..Default::default()
             });
-            pass.set_bind_group(3, &self.looks_bind, &[]);
             self.solid.draw(&mut pass);
         }
         {
@@ -540,10 +579,11 @@ impl Painter {
             });
             self.glass.draw(&mut pass);
         }
-        screen_pass(&mut enc, &t.hdr, &self.light, &t.light_bind);
+        screen_pass(&mut enc, &[&t.albedo, &t.normal], &self.skin, &t.skin_bind);
+        screen_pass(&mut enc, &[&t.hdr], &self.light, &t.light_bind);
         extra(&mut enc, &t.hdr, &t.depth, &cam);
         let out = t.picture.create_view(&Default::default());
-        screen_pass(&mut enc, &out, &self.tone, &t.tone_bind);
+        screen_pass(&mut enc, &[&out], &self.tone, &t.tone_bind);
         queue.submit([enc.finish()]);
         &t.picture
     }
@@ -564,8 +604,14 @@ impl Painter {
         let none = wgpu::TextureUsages::empty();
         let view = |format| texture(samples, format, none).create_view(&Default::default());
         let (albedo, normal, glass, hdr) = (view(HDR), view(HDR), view(HDR), view(HDR));
+        let (ids, face) = (view(IDS), view(HDR));
         let (depth, glass_depth) = (view(DEPTH), view(DEPTH));
         let tex = wgpu::BindingResource::TextureView;
+        let skin_bind = bind(
+            dev,
+            &self.skin.get_bind_group_layout(0),
+            &[self.scene.as_entire_binding(), self.looks.as_entire_binding(), tex(&ids), tex(&face), tex(&depth)],
+        );
         let light_bind = bind(
             dev,
             &self.light.get_bind_group_layout(0),
@@ -587,7 +633,7 @@ impl Painter {
         let tone_bind =
             bind(dev, &self.tone.get_bind_group_layout(0), &[tex(&hdr), self.tone_set.as_entire_binding()]);
         let picture = texture(1, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::COPY_SRC);
-        Targets { size, samples, albedo, normal, depth, glass, glass_depth, hdr, picture, light_bind, tone_bind }
+        Targets { size, samples, albedo, normal, depth, glass, glass_depth, hdr, picture, ids, face, skin_bind, light_bind, tone_bind }
     }
 
     /// Instances and memory, for tools.
@@ -604,7 +650,8 @@ fn bind(dev: &wgpu::Device, layout: &wgpu::BindGroupLayout, all: &[wgpu::Binding
     dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
 }
 
-fn full_screen(dev: &wgpu::Device, label: &str, wgsl: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn full_screen(dev: &wgpu::Device, label: &str, wgsl: &str, formats: &[wgpu::TextureFormat]) -> wgpu::RenderPipeline {
+    let targets: Vec<_> = formats.iter().map(|&f| Some(f.into())).collect();
     let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -625,7 +672,7 @@ fn full_screen(dev: &wgpu::Device, label: &str, wgsl: &str, format: wgpu::Textur
             module: &module,
             entry_point: Some("fs"),
             compilation_options: Default::default(),
-            targets: &[Some(format.into())],
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,
@@ -658,10 +705,10 @@ fn depth_pass(enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, f: impl 
     f(&mut pass);
 }
 
-fn screen_pass(enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, line: &wgpu::RenderPipeline, group: &wgpu::BindGroup) {
+fn screen_pass(enc: &mut wgpu::CommandEncoder, out: &[&wgpu::TextureView], line: &wgpu::RenderPipeline, group: &wgpu::BindGroup) {
     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("hometown screen"),
-        color_attachments: &[Some(clear(out))],
+        color_attachments: &out.iter().map(|v| Some(clear(v))).collect::<Vec<_>>(),
         ..Default::default()
     });
     pass.set_pipeline(line);

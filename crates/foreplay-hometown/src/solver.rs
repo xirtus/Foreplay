@@ -39,6 +39,10 @@ pub struct Spring {
     pub lever: f32,
     /// What is left of the strength, 1 to 0.
     pub left: f32,
+    /// How far it gives at full strength before it lets go, metres; 0 snaps.
+    pub ductile: f32,
+    /// How far it has given for good, as displacement and turn.
+    pub bent: Pair6,
     pub broken: bool,
 }
 
@@ -73,9 +77,11 @@ pub struct Solver {
     pub nodes: Vec<Node>,
     pub springs: Vec<Spring>,
     stiff: Vec<Stiff>,
-    /// Displacement and velocity.
+    /// Displacement and velocity, now and at the start of the step.
     pub u: Vec<Pair6>,
     pub v: Vec<Pair6>,
+    u0: Vec<Pair6>,
+    v0: Vec<Pair6>,
     pub dt: f32,
     // working space
     res: Vec<Pair6>,
@@ -124,6 +130,8 @@ impl Solver {
             stiff,
             u: zero.clone(),
             v: zero.clone(),
+            u0: zero.clone(),
+            v0: zero.clone(),
             dt,
             res: zero.clone(),
             dir: zero.clone(),
@@ -133,12 +141,18 @@ impl Solver {
         }
     }
 
+    /// Starts a time step: [`Self::solve`] may then run several times for the same moment.
+    pub fn begin(&mut self) {
+        self.u0.clone_from(&self.u);
+        self.v0.clone_from(&self.v);
+    }
+
     /// Force and moment a spring carries at displacement `x`: on `b`, pulling it back to `a`.
-    fn carried(k: &Stiff, x: &[Pair6]) -> (Vec3, Vec3) {
+    fn carried(k: &Stiff, x: &[Pair6], bent: Pair6) -> (Vec3, Vec3) {
         let a = x[k.a as usize];
         let (bt, br) = if k.b == GROUND { (Vec3::ZERO, Vec3::ZERO) } else { (x[k.b as usize].t, x[k.b as usize].r) };
-        let d = bt + br.cross(k.arm_b) - a.t - a.r.cross(k.arm_a);
-        (d * k.ks + k.n * (k.n.dot(d) * (k.kn - k.ks)), (br - a.r) * k.kr)
+        let d = bt + br.cross(k.arm_b) - a.t - a.r.cross(k.arm_a) - bent.t;
+        (d * k.ks + k.n * (k.n.dot(d) * (k.kn - k.ks)), (br - a.r - bent.r) * k.kr)
     }
 
     /// `out = (weight M/dt2 + K) x` over the named nodes and springs.
@@ -152,7 +166,7 @@ impl Solver {
         for &s in springs {
             let k = &self.stiff[s as usize];
             let left = self.springs[s as usize].left;
-            let (f, m) = Self::carried(k, x);
+            let (f, m) = Self::carried(k, x, Pair6::default());
             let (f, m) = (f * left, m * left);
             let a = &mut out[k.a as usize];
             a.t -= f;
@@ -175,8 +189,8 @@ impl Solver {
             let n = &self.nodes[i];
             let mut b = load[i];
             if history {
-                b.t += (self.u[i].t + self.v[i].t * self.dt) * (n.mass * w);
-                b.r += (self.u[i].r + self.v[i].r * self.dt) * (n.inertia * w);
+                b.t += (self.u0[i].t + self.v0[i].t * self.dt) * (n.mass * w);
+                b.r += (self.u0[i].r + self.v0[i].r * self.dt) * (n.inertia * w);
             } else {
                 self.v[i] = Pair6::default();
             }
@@ -187,6 +201,19 @@ impl Solver {
         for &s in springs {
             let k = &self.stiff[s as usize];
             let left = self.springs[s as usize].left;
+            let bent = self.springs[s as usize].bent;
+            if bent != Pair6::default() {
+                let f = (bent.t * k.ks + k.n * (k.n.dot(bent.t) * (k.kn - k.ks))) * left;
+                let m = bent.r * (k.kr * left);
+                let a = &mut self.rhs[k.a as usize];
+                a.t -= f;
+                a.r -= k.arm_a.cross(f) + m;
+                if k.b != GROUND {
+                    let b = &mut self.rhs[k.b as usize];
+                    b.t += f;
+                    b.r += k.arm_b.cross(f) + m;
+                }
+            }
             let t = Mat3::from_diagonal(Vec3::splat(k.ks * left)) + outer(k.n, (k.kn - k.ks) * left);
             for (i, arm) in [(k.a, k.arm_a), (k.b, k.arm_b)] {
                 if i == GROUND {
@@ -203,7 +230,6 @@ impl Solver {
         let (mut res, mut dir, mut adir) =
             (std::mem::take(&mut self.res), std::mem::take(&mut self.dir), std::mem::take(&mut self.adir));
         let mut u = std::mem::take(&mut self.u);
-        let before: Vec<Pair6> = if history { nodes.iter().map(|&i| u[i as usize]).collect() } else { Vec::new() };
         self.apply(nodes, springs, weight, &u, &mut res);
         let (mut size, mut rz) = (0.0f64, 0.0f64);
         for &i in nodes {
@@ -247,8 +273,9 @@ impl Solver {
             }
             rz = next;
         }
-        for (&i, b) in nodes.iter().zip(&before) {
+        for &i in nodes.iter().filter(|_| history) {
             let i = i as usize;
+            let b = self.u0[i];
             self.v[i] = Pair6 { t: (u[i].t - b.t) / self.dt, r: (u[i].r - b.r) / self.dt };
         }
         (self.res, self.dir, self.adir, self.u) = (res, dir, adir, u);
@@ -259,7 +286,7 @@ impl Solver {
     #[must_use]
     pub fn strain(&self, s: u32) -> f32 {
         let (k, j) = (&self.stiff[s as usize], &self.springs[s as usize]);
-        let (f, m) = Self::carried(k, &self.u);
+        let (f, m) = Self::carried(k, &self.u, j.bent);
         let (f, m) = (f * j.left, m * j.left);
         let pull = f.dot(k.n);
         let side = (f - k.n * pull).length();
@@ -269,5 +296,24 @@ impl Solver {
         let shear = side / (j.shear * j.left + 0.5 * press).max(1.0);
         let bend = m.length() / (j.moment * j.left + 0.8 * press * j.lever).max(0.1);
         (axial * axial + shear * shear + bend * bend).sqrt()
+    }
+
+    /// Lets an overloaded spring give until it carries no more than its strength. True when it
+    /// has given all it can and must break.
+    pub fn bend(&mut self, s: u32, strain: f32) -> bool {
+        let k = self.stiff[s as usize];
+        let j = self.springs[s as usize];
+        if j.ductile <= 0.0 {
+            return true;
+        }
+        let (f, m) = Self::carried(&k, &self.u, j.bent);
+        let too_much = 1.0 - 1.0 / strain.max(1.0);
+        let along = k.n * k.n.dot(f);
+        let j = &mut self.springs[s as usize];
+        // crushing does not open a joint
+        let along = if k.n.dot(f) < 0.0 && j.compression > 2.0 * j.tension { Vec3::ZERO } else { along };
+        j.bent.t += (along / k.kn + (f - k.n * k.n.dot(f)) / k.ks) * too_much;
+        j.bent.r += m / k.kr.max(1.0e-6) * too_much;
+        j.bent.t.length() > j.ductile || j.bent.r.length() > j.ductile * 14.0
     }
 }

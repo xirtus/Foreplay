@@ -11,7 +11,7 @@ default = []
 # Buildings that bend, break and fall: rapier3d moves the pieces.
 collapse = ["dep:rapier3d"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
-render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu"]
+render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
 # The window of the `hometown` program.
 app = ["render", "collapse", "dep:winit"]
 
@@ -30,6 +30,7 @@ pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 
 [lints]

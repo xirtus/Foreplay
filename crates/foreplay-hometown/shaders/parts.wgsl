@@ -1,15 +1,29 @@
 // SPDX-License-Identifier: MPL-2.0
-// Hometown parts: the solid material inside every board, worked out from the place in the board.
+// Hometown materials: once per pixel, after Tessera has written which part is there, the solid
+// material inside that part's board is worked out from the place in the board. Nothing hidden is
+// ever shaded. Comes after matsynth's solid.wgsl and scene.wgsl.
 
 struct PartLook {
     paint: vec3f, material: u32,        // low byte material, bits 8.. flags
     half: vec3f, seed: u32,
     offset: vec3f, burn: f32,
     size: vec3f, wet: f32,
+    turn: vec4f,                        // part to building space
+    center: vec3f, pad: f32,
 };
-@group(3) @binding(0) var<storage, read> looks: array<PartLook>;
+@group(0) @binding(0) var<uniform> sc: Scene;
+@group(0) @binding(1) var<storage, read> looks: array<PartLook>;
+@group(0) @binding(2) var t_id: texture_2d<u32>;
+@group(0) @binding(3) var t_normal: texture_2d<f32>;
+@group(0) @binding(4) var t_depth: texture_depth_2d;
 
-struct GBufferOut {
+struct Surface { seed: u32, material: u32, aux: f32, glow: f32, world_pos: vec3f, px: f32 };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+struct Out {
     @location(0) albedo: vec4f,         // rgb linear (above 1: glowing), a roughness
     @location(1) normal: vec4f,         // world normal, w metalness (2 + for foliage)
 };
@@ -214,89 +228,193 @@ fn skin_of(m: u32, q: vec3f, n: vec3f, size: vec3f, s: u32, painted: bool, paint
     return k;
 }
 
-fn part_skin(s: ScatterSurface, n: vec3f, l: PartLook, m: u32) -> Skin {
-    let p = s.local_pos * l.half;
-    let b = p + l.offset;
-    // order the axes: x longest, z thinnest
-    var q = b; var sz = l.size;
-    var ln = s.local_pos;
-    let a = abs(ln);
-    // object space face normal
-    var fnl = vec3f(0.0);
-    if (a.x >= a.y && a.x >= a.z) { fnl.x = sign(ln.x); } else if (a.y >= a.z) { fnl.y = sign(ln.y); } else { fnl.z = sign(ln.z); }
-    // a face that is not the board's own outer face is a break
-    let out_ = abs(b * fnl) - l.size * 0.5 * abs(fnl);
-    let broken = (out_.x + out_.y + out_.z) < -0.002 && (s.material == 0u || s.material == 5u);
-    if ((l.material & 0x800u) == 0u && m != 11u) {
-    if (sz.x < sz.y) { let t = q.x; q.x = q.y; q.y = t; let u = sz.x; sz.x = sz.y; sz.y = u; let v = fnl.x; fnl.x = fnl.y; fnl.y = v; }
-    if (sz.y < sz.z) { let t = q.y; q.y = q.z; q.z = t; let u = sz.y; sz.y = sz.z; sz.z = u; let v = fnl.y; fnl.y = fnl.z; fnl.z = v; }
-    if (sz.x < sz.y) { let t = q.x; q.x = q.y; q.y = t; let u = sz.x; sz.x = sz.y; sz.y = u; let v = fnl.x; fnl.x = fnl.y; fnl.y = v; }
+fn turned(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+fn y_up(v: vec3f) -> vec3f { return vec3f(v.x, v.z, -v.y); }
+fn z_up(v: vec3f) -> vec3f { return vec3f(v.x, -v.z, v.y); }
+
+/// Number of the solid material, or 99 for those worked out here.
+fn solid_of(m: u32, painted: bool, metal_paint: bool) -> u32 {
+    switch m {
+        case 0u: { return select(0u, 3u, painted); }
+        case 1u: { return 5u; }
+        case 2u: { return 6u; }
+        case 3u: { return 12u; }
+        case 4u: { return 24u; }
+        case 5u: { return 4u; }
+        case 6u: { return 10u; }
+        case 7u, 22u: { return 23u; }
+        case 8u: { return 9u; }
+        case 9u: { return select(22u, 99u, painted); }
+        case 11u: { return 7u; }
+        case 13u: { return select(21u, 99u, painted); }
+        case 18u: { return select(1u, 3u, painted); }
+        case 19u: { return 13u; }
+        case 20u: { return 11u; }
+        case 23u: { return 14u; }
+        case 24u: { return 18u; }
+        default: { return 99u; }
     }
-    if (m == 11u) {
-        // courses are laid along the wall, from the corner of the board
-        q = b.xzy + sz.xzy * 0.5;
-        fnl = fnl.xzy;
+}
+fn solid_tint(m: u32, s: u32) -> vec3f {
+    switch m {
+        case 2u: { return vec3f(0.72, 0.69, 0.63); }
+        case 3u: { return vec3f(0.80, 0.33, 0.40); }
+        case 4u: { return vec3f(0.80, 0.81, 0.82); }
+        case 5u: { return vec3f(0.42, 0.47, 0.50); }
+        case 6u: { return vec3f(0.095, 0.090, 0.088); }
+        case 11u: { return vec3f(0.29, 0.105, 0.062); }
+        case 19u: { return vec3f(0.20, 0.215, 0.24); }
+        case 20u: { return vec3f(0.66, 0.65, 0.62); }
+        case 23u: { return vec3f(0.5, 0.47, 0.42); }
+        case 24u: { return vec3f(0.80, 0.80, 0.78); }
+        default: { return vec3f(1.0); }
     }
-    let px = length(fwidth(p));
-    return skin_of(m, q, fnl, sz, l.seed, l.paint.x >= 0.0, l.paint, broken, px);
 }
 
-fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
-    let l = looks[s.seed];
-    let m = l.material & 0xffu;
-    var o: GBufferOut;
-    var k = part_skin(s, n0, l, m);
-    var n = normalize(n0 + k.bump * 0.35);
-    // worn arrises: the last 2 mm of a box edge turn towards the light
-    if (s.material == 0u && m < 100u) {
-        let d = (1.0 - abs(s.local_pos)) * l.half;
-        let w = min(0.004, min(l.half.x, min(l.half.y, l.half.z)) * 0.3);
-        let far = length(fwidth(s.local_pos * l.half));
-        let sheet = m == 2u || m == 18u || m == 19u || m == 20u || m == 17u || m == 11u || m == 8u || m == 4u || m == 6u;
-        let e = (vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(w), d)) * select(smoothstep(w * 1.4, w * 0.5, far), 0.0, sheet);
-        let i = instances_axis(s, e * sign(s.local_pos));
-        n = normalize(n + i * 0.7);
+struct Shown { k: Skin, n: vec3f, local: vec3f };
+
+fn part_skin(s: Surface, l: PartLook, m: u32, n0: vec3f) -> Shown {
+    let back = vec4f(-l.turn.xyz, l.turn.w);
+    let n = turned(back, z_up(n0));
+    let p = turned(back, z_up(s.world_pos) - l.center);
+    let b = p + l.offset;
+    // rows of the turn from the part's axes to: x longest, z thinnest
+    var order = vec3u(0u, 1u, 2u);
+    if ((l.material & 0x800u) == 0u) {
+        if (m == 11u) { order = vec3u(0u, 2u, 1u); }
+        else {
+            if (l.size[order.x] < l.size[order.y]) { order = order.yxz; }
+            if (l.size[order.y] < l.size[order.z]) { order = order.xzy; }
+            if (l.size[order.x] < l.size[order.y]) { order = order.yxz; }
+        }
     }
-    if (s.material == 4u) {
-        // leaves: cut the cards into blades
-        k.rough = 0.55;
-        k.albedo *= 0.7 + 0.6 * hash1(s.seed ^ u32(s.uv.x * 37.0));
+    var q = vec3f(b[order.x], b[order.y], b[order.z]);
+    var nq = vec3f(n[order.x], n[order.y], n[order.z]);
+    let sz = vec3f(l.size[order.x], l.size[order.y], l.size[order.z]);
+    // a face inside the board is a break, and so is what the broken shapes mark as one
+    let an = abs(nq);
+    let inside = dot(abs(q) - sz * 0.5, an) < -0.002 && max(an.x, max(an.y, an.z)) > 0.95;
+    let made = s.material == 0u || s.material == 5u || s.material >= 6u;
+    let broken = (made && inside && s.material != 5u) || (s.material >= 6u && s.aux < 0.5);
+    let painted = l.paint.x >= 0.0;
+    let px = s.px;
+    let id = solid_of(m, painted, false);
+    var o: Shown;
+    o.local = p / l.half;
+    if (id == 99u) {
+        o.k = skin_of(m, q, select(nq, vec3f(0.0), broken), sz, l.seed, painted, l.paint, broken, px);
+        o.n = normalize(n0 + o.k.bump * 0.35);
+        return o;
     }
-    // fire: brown, then black and cracked, glowing while hot
-    if (l.burn > 0.0) {
-        let c = fbm((s.local_pos * l.half + l.offset) * 14.0, l.seed);
-        let brown = smoothstep(0.02, 0.35, l.burn + (c - 0.5) * 0.25);
-        let black = smoothstep(0.25, 0.6, l.burn + (c - 0.5) * 0.5);
-        k.albedo = mix(k.albedo, k.albedo * vec3f(0.42, 0.28, 0.18), brown);
-        k.albedo = mix(k.albedo, vec3f(0.012, 0.011, 0.010) * (0.6 + c), black);
-        k.rough = mix(k.rough, 0.85, brown);
-        k.metal *= 1.0 - black;
+    var a: SolidAt;
+    a.p = q; a.n = nq; a.half_ = sz * 0.5;
+    a.tint = select(solid_tint(m, l.seed), l.paint, painted);
+    a.matter = id; a.seed = l.seed; a.face = select(0u, 2u, broken);
+    a.px = px; a.burn = l.burn; a.wet = l.wet;
+    var dim = 1.0;
+    // both sides of boards count as the good one
+    let flip = (m == 2u || m == 5u || m == 1u || m == 3u) && nq.z < 0.0;
+    if (flip) { a.p.z = -a.p.z; a.n.z = -a.n.z; }
+    let low = q + sz * 0.5;
+    if (m == 11u) {
+        let row = floor(low.y / 0.075);
+        let u = low.x / 0.225 + 0.5 * f32(i32(row) & 1);
+        let c = vec2f((fract(u) - 0.5) * 0.225, (fract(low.y / 0.075) - 0.5) * 0.075);
+        let d = vec2f(0.1075, 0.0325) - abs(c);
+        a.seed = l.seed ^ (u32(i32(floor(u)) + 77) * 7919u + u32(i32(row) + 33) * 104729u);
+        a.p = vec3f(c, q.z); a.half_ = vec3f(0.1075, 0.0325, sz.z * 0.5);
+        if (min(d.x, d.y) + (noise(q * 130.0, 3u) - 0.5) * 0.002 < 0.0) { a.matter = 8u; dim = 0.8; }
+        a.tint *= 0.75 + 0.5 * hash1(a.seed);
+    } else if (m == 6u && sz.y > 0.3) {
+        let row = floor(low.y / 0.14);
+        let u = low.x / 0.333 + fract(row * 0.5) + hash1(u32(i32(row) + 64)) * 0.3;
+        a.seed = l.seed ^ (u32(i32(floor(u)) + 77) * 7919u + u32(i32(row) + 33) * 104729u);
+        a.p = vec3f((fract(u) - 0.5) * 0.333, low.y - (row + 0.5) * 0.14, q.z);
+        a.half_ = vec3f(0.1665, 0.16, sz.z * 0.5);
+        let e = min(fract(u), 1.0 - fract(u)) * 0.333;
+        dim = (0.5 + 0.5 * smoothstep(0.001, 0.004 + px, e)) * (0.45 + 0.55 * smoothstep(0.0, 0.016 + px, fract(low.y / 0.14) * 0.14));
+        a.tint *= 0.6 + 0.9 * hash1(a.seed);
+    } else if (m == 18u && sz.y > 0.3 && sz.z < 0.03) {
+        let row = floor(low.y / 0.095);
+        let u = low.x / 1.45 + hash1(u32(i32(row) + 4096)) * 7.0;
+        a.seed = l.seed ^ (u32(i32(floor(u)) + 77) * 7919u + u32(i32(row) + 33) * 104729u);
+        a.p = vec3f((fract(u) - 0.5) * 1.45, (fract(low.y / 0.095) - 0.5) * 0.095, q.z);
+        a.half_ = vec3f(0.725, 0.0475, sz.z * 0.5);
+        let e = min(0.0475 - abs(a.p.y), 0.725 - abs(a.p.x));
+        dim = mix(1.0, 0.35 + 0.65 * smoothstep(0.0002, 0.0016, e), 1.0 - smoothstep(0.002, 0.008, px)) * (0.8 + 0.4 * hash1(a.seed + 77u));
+    } else if (m == 20u) {
+        let c = (fract(low.xy / 0.3) - 0.5) * 0.3;
+        let d = 0.1485 - max(abs(c.x), abs(c.y));
+        a.seed = l.seed ^ (u32(i32(floor(low.x / 0.3)) + 77) * 7919u + u32(i32(floor(low.y / 0.3)) + 33) * 104729u);
+        a.p = vec3f(c, q.z); a.half_ = vec3f(0.1485, 0.1485, sz.z * 0.5);
+        if (d < 0.0) { a.matter = 8u; dim = 0.75; }
     }
-    if (s.a > 0.0) {
-        let c = fbm((s.local_pos * l.half + l.offset) * 22.0 + vec3f(0.0, 0.0, s.sat), l.seed + 3u);
-        k.albedo += vec3f(5.0, 1.25, 0.14) * s.a * smoothstep(0.42, 0.75, c + 0.18 * s.a);
+    var look: SolidLook;
+    if (px < 0.006) { look = solid_look(a); }
+    else {
+        let r = solid_raw(a, a.p);
+        look = SolidLook(clamp(r.c, vec3f(0.003), vec3f(0.92)), a.n, clamp(r.r, 0.04, 1.0), r.h, solid_metalness(a));
     }
-    if ((l.material & 0x400u) != 0u) {
-        // selected
-        k.albedo = mix(k.albedo, vec3f(1.6, 0.10, 0.85), 0.28);
+    if (m == 5u && an.z > 0.7 && !broken) {
+        // lapped boards lean out at the foot and throw a line of shade
+        dim = 1.0 - 0.62 * (1.0 - smoothstep(0.007, 0.012 + px, low.y));
     }
-    k.albedo = mix(k.albedo, k.albedo * 0.55, l.wet);
-    k.rough = mix(k.rough, 0.15, l.wet * 0.8);
-    o.albedo = vec4f(k.albedo, k.rough);
-    o.normal = vec4f(n, k.metal);
+    o.k.albedo = look.albedo * dim; o.k.rough = look.rough; o.k.metal = look.metal;
+    var ln = look.normal;
+    if (flip) { ln.z = -ln.z; }
+    var np = vec3f(0.0);
+    np[order.x] = ln.x; np[order.y] = ln.y; np[order.z] = ln.z;
+    o.n = normalize(y_up(turned(l.turn, np)));
+    if (m == 5u && an.z > 0.7) { o.n = normalize(o.n + vec3f(0.0, 0.06, 0.0)); }
     return o;
 }
 
-/// Turns an object-space direction to world space with the axes the hardware derivatives know.
-fn instances_axis(s: ScatterSurface, v: vec3f) -> vec3f {
-    let dx = dpdx(s.world_pos); let dy = dpdy(s.world_pos);
-    let l = looks[s.seed].half;
-    let ax = dpdx(s.local_pos * l); let ay = dpdy(s.local_pos * l);
-    // least squares inside the face plane: express v by the two screen steps
-    let g11 = dot(ax, ax); let g12 = dot(ax, ay); let g22 = dot(ay, ay);
-    let det = g11 * g22 - g12 * g12;
-    if (abs(det) < 1e-20) { return vec3f(0.0); }
-    let b1 = dot(v, ax); let b2 = dot(v, ay);
-    let c1 = (g22 * b1 - g12 * b2) / det; let c2 = (g11 * b2 - g12 * b1) / det;
-    return dx * c1 + dy * c2;
+@fragment fn fs(@builtin(position) pos: vec4f) -> Out {
+    let at = vec2i(pos.xy);
+    let id = textureLoad(t_id, at, 0).xy;
+    var o: Out;
+    if (id.x == 0u) { return o; }
+    let g = textureLoad(t_normal, at, 0);
+    let n0 = normalize(g.xyz);
+    let ndc = vec4f(pos.xy / sc.size.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), textureLoad(t_depth, at, 0), 1.0);
+    let w4 = sc.inv_view_proj * ndc;
+    var s: Surface;
+    s.seed = id.x - 1u; s.material = id.y & 255u; s.aux = f32(id.y >> 8u & 1u); s.glow = g.w;
+    s.world_pos = w4.xyz / w4.w;
+    let ray = s.world_pos - sc.eye.xyz;
+    let dist = length(ray);
+    s.px = max(dist * sc.eye.w / max(abs(dot(ray / dist, n0)), 0.25), 0.0001);
+    let l = looks[s.seed];
+    let m = l.material & 0xffu;
+    let shown = part_skin(s, l, m, n0);
+    var k = shown.k;
+    var n = shown.n;
+    // worn arrises: the last millimetres of a box edge turn towards the light
+    if (s.material == 0u && m < 100u) {
+        let d = max(1.0 - abs(shown.local), vec3f(0.0)) * l.half;
+        let w = min(0.004, min(l.half.x, min(l.half.y, l.half.z)) * 0.3);
+        let far = s.px;
+        let sheet = m == 2u || m == 18u || m == 19u || m == 20u || m == 17u || m == 11u || m == 8u || m == 4u || m == 6u;
+        let e = (vec3f(1.0) - smoothstep(vec3f(0.0), vec3f(w), d)) * select(smoothstep(w * 1.4, w * 0.5, far), 0.0, sheet);
+        n = normalize(n + y_up(turned(l.turn, e * sign(shown.local))) * 0.7);
+    }
+    if (s.material == 4u) {
+        k.rough = 0.55;
+        k.albedo *= 0.75 + 0.5 * noise(s.world_pos * 23.0, 5u);
+    }
+    if (l.burn > 0.0 && solid_of(m, l.paint.x >= 0.0, false) == 99u) {
+        let c = fbm((shown.local * l.half + l.offset) * 14.0, l.seed);
+        let black = smoothstep(0.1, 0.6, l.burn + (c - 0.5) * 0.4);
+        k.albedo = mix(k.albedo, vec3f(0.014, 0.012, 0.011) * (0.6 + c), black);
+        k.rough = mix(k.rough, 0.85, black);
+        k.metal *= 1.0 - black;
+    }
+    if (s.glow > 0.0) {
+        let c = fbm((shown.local * l.half + l.offset) * 22.0 + vec3f(0.0), l.seed + 3u);
+        k.albedo += vec3f(5.0, 1.25, 0.14) * s.glow * smoothstep(0.42, 0.75, c + 0.18 * s.glow);
+    }
+    if ((l.material & 0x400u) != 0u) { k.albedo = mix(k.albedo, vec3f(1.6, 0.10, 0.85), 0.28); }
+    o.albedo = vec4f(k.albedo, k.rough);
+    o.normal = vec4f(n, k.metal);
+    return o;
 }

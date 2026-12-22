@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Hometown light: sun and sky through depth maps, lamps room by room, glass, haze, tone.
 
-struct Scene {
-    inv_view_proj: mat4x4f,
-    eye: vec4f,                 // w = time
-    sun_dir: vec4f,             // w = penumbra in map uv
-    sun: vec4f,                 // rgb, w = sun map texel in metres
-    sky: vec4f,                 // rgb zenith, w = exposure
-    horizon: vec4f,             // rgb, w = haze per metre
-    size: vec4f,                // target px, sky map count, room count
-    ball: vec4f,                // centre and radius of the lit world
-    fill: vec4f,                // rgb of light that bounced around, w unused
-};
 struct RoomLight {
     lo: vec4f, hi: vec4f,       // world box; lo.w lamp height, hi.w strength
     tint: vec4f,

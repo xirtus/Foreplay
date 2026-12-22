@@ -68,6 +68,8 @@ pub struct Wreck {
     /// Parts where they are now.
     pub parts: Vec<Part>,
     pub gone: Vec<bool>,
+    /// Sides where a part broke out of its board, two bits per axis: -X, +X, -Y, +Y, -Z, +Z.
+    pub broken: Vec<u8>,
     joints: Vec<Joint>,
     joint_dead: Vec<bool>,
     /// Joints of each part: `links[start[i]..start[i + 1]]`.
@@ -182,6 +184,7 @@ impl Wreck {
         let mut w = Self {
             rest: parts.clone(),
             gone: vec![false; n],
+            broken: vec![0; n],
             joint_dead: vec![false; joints.len()],
             host: vec![NONE; n],
             host_joint: vec![NONE; n],
@@ -303,6 +306,20 @@ impl Wreck {
                 moment: j.moment,
                 lever: j.patch[0].max(j.patch[1]),
                 left: 1.0,
+                ductile: match j.kind {
+                    JointKind::Nail => 0.016,
+                    JointKind::Strap | JointKind::Bolt => 0.022,
+                    JointKind::Rebar => 0.030,
+                    JointKind::Screw => 0.007,
+                    // green fibres hold on for a moment, steel for long
+                    JointKind::Grain => match self.rest[j.a as usize].material {
+                        Material::Steel => 0.035,
+                        m if m.properties().brittle => 0.0,
+                        _ => 0.006,
+                    },
+                    _ => 0.0,
+                },
+                bent: Pair6::default(),
                 broken: false,
             });
         }
@@ -333,6 +350,7 @@ impl Wreck {
         let mut done = vec![false; springs.len()];
         for step in 0..12 {
             if step > 0 {
+                self.solver.begin();
                 self.solver.solve(&nodes, &springs, &load, 1.0, true, 40, 1.0e-3);
             }
             for &s in &springs {
@@ -406,7 +424,18 @@ impl Wreck {
         let (q, t) = self.pose(from);
         let total: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
         let com = parts.iter().map(|&i| self.rest[i as usize].center * self.mass[i as usize]).sum::<Vec3>() / total;
-        let v = if from == 0 { Vec3::ZERO } else { self.velocity_at(from, q * com + t) };
+        let v = if from == 0 {
+            // it goes on the way the structure was moving
+            let (mut p, mut m) = (Vec3::ZERO, 1.0e-3);
+            for &i in &parts {
+                let n = self.node[self.root(i) as usize];
+                if n != NONE {
+                    p += self.solver.v[n as usize].t * self.mass[i as usize];
+                    m += self.mass[i as usize];
+                }
+            }
+            (p / m).clamp_length_max(6.0)
+        } else { self.velocity_at(from, q * com + t) };
         let w = match &self.bodies[from as usize] {
             Some(b) => self.world.bodies[b.handle].angvel(),
             None => Vec3::ZERO,
@@ -460,6 +489,14 @@ impl Wreck {
         let body = self.body_of[j.a as usize];
         let (q, t) = self.pose(body);
         let area = 4.0 * j.patch[0] * j.patch[1];
+        if j.kind == JointKind::Grain {
+            for (i, way) in [(j.a, j.normal), (j.b, -j.normal)] {
+                let d = self.rest[i as usize].rotation.inverse() * way;
+                let axis = (0..3).fold(0, |m, k| if d[k].abs() > d[m].abs() { k } else { m });
+                self.broken[i as usize] |= 1 << (2 * axis + usize::from(d[axis] > 0.0));
+                self.changed[i as usize] = true;
+            }
+        }
         if !matches!(j.kind, JointKind::Rest | JointKind::Staple) {
             // the more brittle side makes the dust
             let (a, b) = (self.rest[j.a as usize].material, self.rest.get(j.b as usize).map(|p| p.material));
@@ -687,6 +724,7 @@ impl Wreck {
         }
         self.structure(&load, shake);
         self.pieces_break(&load);
+        self.sag();
         self.tally.structure_ms = clock.elapsed().as_secs_f32() * 1000.0;
         let clock = std::time::Instant::now();
         self.world.gravity = Vec3::NEG_Z * G - shake;
@@ -703,6 +741,16 @@ impl Wreck {
                 continue;
             }
             self.tally.awake += 1;
+            if rb.center_of_mass().z < -1.0 {
+                // slipped through the lawn: put it back on top
+                let up = Vec3::Z * (0.3 - rb.center_of_mass().z);
+                let handle = b.handle;
+                let rb = &mut self.world.bodies[handle];
+                let p = *rb.position();
+                rb.set_position(r3d::Pose::from_parts(p.translation + up, p.rotation), true);
+                rb.set_linvel(Vec3::ZERO, true);
+                continue;
+            }
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
             for &i in &b.parts {
@@ -792,15 +840,12 @@ impl Wreck {
         if self.quiet > 40 || self.standing.0.is_empty() {
             return;
         }
+        self.solver.begin();
         for round in 0..3 {
+            // later rounds find the new balance after a break, still in the same moment
             let (nodes, springs) = std::mem::take(&mut self.standing);
-            // later rounds find the new balance after a break, not a new moment in time
-            let old = (round > 0).then(|| self.solver.v.clone());
             self.solver.solve(&nodes, &springs, &load, 1.0, true, if round == 0 { 24 } else { 12 }, 2.0e-3);
-            if let Some(v) = old {
-                self.solver.v = v;
-            }
-            let broke = self.break_springs(&springs, false);
+            let broke = self.break_springs(&springs, true);
             self.standing = (nodes, springs);
             if !broke {
                 break;
@@ -815,9 +860,33 @@ impl Wreck {
         }
     }
 
+    /// Moves what still stands to where the structure has bent to.
+    fn sag(&mut self) {
+        if self.quiet > 40 {
+            return;
+        }
+        for i in 0..self.rest.len() {
+            if self.body_of[i] != 0 || self.gone[i] {
+                continue;
+            }
+            let root = self.root(i as u32);
+            let n = self.node[root as usize];
+            if n == NONE {
+                continue;
+            }
+            let u = self.solver.u[n as usize];
+            let at = self.rest[i].center + u.t + u.r.cross(self.rest[i].center - self.rest[root as usize].center);
+            if at.distance_squared(self.parts[i].center) > 1.0e-6 {
+                self.parts[i].center = at;
+                self.parts[i].rotation = (Quat::from_scaled_axis(u.r) * self.rest[i].rotation).normalize();
+                self.changed[i] = true;
+            }
+        }
+    }
+
     /// Breaks the springs that are over their strength: the worst of each neighbourhood, or only
     /// the worst of all, so that a loose piece cracks in two instead of into dust.
-    fn break_springs(&mut self, springs: &[u32], one_crack: bool) -> bool {
+    fn break_springs(&mut self, springs: &[u32], standing: bool) -> bool {
         let over: Vec<(u32, f32)> = springs
             .iter()
             .filter_map(|&s| {
@@ -839,7 +908,15 @@ impl Wreck {
         for (s, r) in over {
             let j = &self.solver.springs[s as usize];
             let near = worst[&j.a].max(if j.b == GROUND { 0.0 } else { worst[&j.b] });
-            let top = if one_crack { most * 1.2 } else { near };
+            let top = if standing { near } else { most * 1.2 };
+            if standing && !self.solver.bend(s, r) {
+                self.quiet = 0;
+                continue;
+            }
+            // a loose piece has no time to sag; its joints soak up the blow instead
+            if !standing && r < 1.0 + self.solver.springs[s as usize].ductile * 120.0 {
+                continue;
+            }
             if r > 0.6 * top {
                 self.kill_joint(self.spring_joint[s as usize]);
                 any = true;
@@ -1015,7 +1092,7 @@ impl Wreck {
             }
             self.solver.solve(&nodes, &springs, &load, 1.0, false, 16, 1.0e-2);
             let strain = self.tally.strain;
-            if self.break_springs(&springs, true) {
+            if self.break_springs(&springs, false) {
                 self.split(body);
             } else if let Some(b) = &mut self.bodies[body as usize] {
                 b.proved = total;

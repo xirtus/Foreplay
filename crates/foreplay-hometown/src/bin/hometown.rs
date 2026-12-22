@@ -178,7 +178,7 @@ fn film(o: &Options, dev: &wgpu::Device, queue: &wgpu::Queue, painter: &mut Pain
         }
         println!("{i}: {:?}", w.tally);
         let changed = w.take_changed();
-        painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], ..Default::default() }).expect("parts");
+        painter.update(queue, &w.parts, changed, |i| State { hidden: w.gone[i], broken: w.broken[i], ..Default::default() }).expect("parts");
         let t = painter.draw(dev, queue, o.size, o.samples, &eye, &Daylight::default(), &mut |_, _, _, _| {}).clone();
         let px = read_back(dev, queue, &t);
         let img = image::RgbaImage::from_raw(o.size.0, o.size.1, px).expect("size");
