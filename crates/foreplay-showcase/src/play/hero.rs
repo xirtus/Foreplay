@@ -251,6 +251,7 @@ impl Hero {
             let dip = self.anim.landing_dip();
             b.proc_upper = upper;
             b.learned = self.anim.learned_on;
+            b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
         } else {
             Arc::make_mut(&mut self.body);
