@@ -53,8 +53,13 @@ impl Blocks {
             let low = *beds.last().expect("one");
             let own = r.f();
             // in the land's layers a bed keeps its layer's hardness and stops at its top
-            let next = spec.layers.partition_point(|l| l.base - mid.dot(up) <= low + 1.0e-3);
-            let end = spec.layers.get(next).map_or(f32::MAX, |l| l.base - mid.dot(up));
+            let next = spec
+                .layers
+                .partition_point(|l| l.base - mid.dot(up) <= low + 1.0e-3);
+            let end = spec
+                .layers
+                .get(next)
+                .map_or(f32::MAX, |l| l.base - mid.dot(up));
             beds.push((low + t).min(end));
             hard.push(next.checked_sub(1).map_or(own, |i| spec.layers[i].hard));
         }

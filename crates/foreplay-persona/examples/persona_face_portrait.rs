@@ -13,12 +13,18 @@
 //!
 //! `--detail` puts the face on the detail mesh's body (real toes and
 //! fingers) via [`foreplay_persona::face_space::attach_head`].
+//! `--scan SEED|FILE` shapes a lod0 face from Google GNM's head scans
+//! ([`foreplay_people::ScanFaces`]) instead of `--cast`'s or `--face`'s own;
+//! `--scan-cast NAME` draws one of [`foreplay_people::SCAN_CAST`],
+//! `--scan-expr Happy=0.8` adds a scanned expression, `--tone 0..1` sets the
+//! skin of a `--person`.
 //! `--before LOD1.pssp` renders the same framing the way Persona drew faces
 //! before the faces work (lod1 mesh, flat albedo, no eyes or detail).
 
 use std::io::Write as _;
 
 use bevy_math::{Mat3, Vec3};
+use foreplay_people::ScanExpression;
 use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
 use foreplay_persona::face_cast::{CastMember, cast_member};
@@ -500,6 +506,16 @@ fn knit(p: Vec3) -> f32 {
     if d < 0.0 { 0.0 } else { (d / 0.9).clamp(0.05, 1.0) }
 }
 
+/// A scanned face: a seed, or a file with its numbers.
+fn scan_numbers(s: &str, sex: f32) -> Vec<f32> {
+    if let Ok(seed) = s.parse() {
+        return foreplay_people::ScanFaces::builtin().random(seed, sex, 0.85);
+    }
+    let text = std::fs::read_to_string(s).expect("scan face file");
+    let numbers = text.split_whitespace().map(|x| x.parse().expect("a number"));
+    numbers.collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args[1].clone();
@@ -508,10 +524,14 @@ fn main() {
     let mut lod1: Option<PersonaShapeSpace> = None;
     let mut detail: Option<PersonaDetailMesh> = None;
     let mut face = 0usize;
-    // A generated game person (seed) instead of a hand-made face preset.
-    let mut person: Option<Person> = None;
     // Someone from the house cast, by name.
     let mut cast: Option<&CastMember> = None;
+    let mut recipe: Option<PersonRecipe> = None;
+    let mut scan: Option<String> = None;
+    let mut tone: Option<f32> = None;
+    // Someone from the named scanned people.
+    let mut named: Option<&foreplay_people::ScanPerson> = None;
+    let mut scan_expression: Option<(ScanExpression, f32)> = None;
     let mut expression = Expression::Neutral;
     let mut yaw = 0.0_f32;
     let (mut w, mut h) = (900usize, 1100usize);
@@ -536,8 +556,15 @@ fn main() {
             "--person" => {
                 let mut r = PersonRecipe::random(v.parse().unwrap_or(1));
                 r.variety = 0.4;
-                person = Some(persona_person(&r).expect("person"));
+                recipe = Some(r);
             }
+            "--scan" => {
+                scan = Some(v.clone());
+            }
+            "--scan-cast" => {
+                named = Some(foreplay_people::scan_person(&v).expect("scan cast name"));
+            }
+            "--tone" => tone = v.parse().ok(),
             "--cast" => {
                 cast = Some(cast_member(&v).expect("cast name"));
             }
@@ -546,6 +573,14 @@ fn main() {
                     .into_iter()
                     .find(|e| format!("{e:?}").eq_ignore_ascii_case(&v))
                     .expect("expression name");
+            }
+            "--scan-expr" => {
+                let (name, amount) = v.split_once('=').unwrap_or((v.as_str(), "1"));
+                let e = ScanExpression::ALL
+                    .into_iter()
+                    .find(|e| format!("{e:?}").eq_ignore_ascii_case(name))
+                    .expect("scanned expression name");
+                scan_expression = Some((e, amount.parse().expect("amount")));
             }
             "--face" => face = v.parse().unwrap_or(0),
             "--yaw" => yaw = v.parse().unwrap_or(0.0),
@@ -579,6 +614,27 @@ fn main() {
     let mut params = face_preset(face);
     if let Some(c) = cast {
         params = c.params();
+    }
+    // A generated game person (seed) instead of a hand-made face preset.
+    let mut person: Option<Person> = recipe.map(|mut r| {
+        let seed = scan.as_ref().and_then(|s| s.parse().ok());
+        if let Some(seed) = seed {
+            r = PersonRecipe::random_scanned(seed);
+            r.variety = 0.4;
+        }
+        r.skin_tone = tone.unwrap_or(r.skin_tone);
+        let made = match &scan {
+            Some(_) if seed.is_some() => Person::new(&r),
+            Some(s) => {
+                r.scan_face = 1.0;
+                Person::with_scan_face(&r, &scan_numbers(s, r.sex))
+            }
+            None => persona_person(&r),
+        };
+        made.expect("person")
+    });
+    if let Some(p) = named {
+        person = Some(p.person().expect("person"));
     }
     if let Some(p) = &person {
         params = people_params(p);
@@ -672,6 +728,14 @@ fn main() {
             _ => {}
         }
     }
+    if scan.is_some() || named.is_some() {
+        // The scanned face stands alone: no other head shape on top.
+        cc0 = 1.0;
+        params.head = Default::default();
+        if !over.iter().any(|(k, _)| k == "sculpt") {
+            params.sculpt = Default::default();
+        }
+    }
     let preset = if params.sex_spectrum < 0.5 {
         PersonaBodyPreset::FemaleAthleticToned
     } else {
@@ -715,14 +779,36 @@ fn main() {
         let mut head = r.evaluate(sp, &body, &params, height);
         if let Some(p) = &mut person {
             p.set_face(&expression.muscles());
+            if let Some((e, amount)) = scan_expression {
+                p.set_scan_expression(e, amount);
+            }
             let skin = p.animate(Motion::Idle, 0.0).expect("pose");
             head = skin.into_iter().map(Vec3::from).collect();
         } else {
             let k = height * 100.0 / foreplay_persona::face_sculpt::MEAN_HEIGHT_CM;
-            let off = foreplay_persona::people_bridge::cc0_head_offsets(&sp.mean, &sp.faces, params.sex_spectrum);
+            let off = match &scan {
+                Some(s) => foreplay_persona::people_bridge::scan_face_offsets(
+                    &sp.mean,
+                    &sp.faces,
+                    &scan_numbers(s, params.sex_spectrum),
+                ),
+                None => foreplay_persona::people_bridge::cc0_head_offsets(
+                    &sp.mean,
+                    &sp.faces,
+                    params.sex_spectrum,
+                ),
+            };
             for ((p, o), m) in head.iter_mut().zip(off).zip(&sp.mean) {
                 let size = head_size_offset(m.to_array(), params.sex_spectrum);
                 *p += (o * cc0 + Vec3::from(size)) * k;
+            }
+            if let Some((e, amount)) = scan_expression {
+                let moved = foreplay_persona::people_bridge::scan_expression_offsets(
+                    &sp.mean, &sp.faces, e,
+                );
+                for (p, o) in head.iter_mut().zip(moved) {
+                    *p += o * amount * k;
+                }
             }
         }
         let face_n = head.len();

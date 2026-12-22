@@ -6,7 +6,7 @@ use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, prototype_bounds, validate_prototypes, GroundResponse, ScatterCamera, ScatterError,
+    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, Wind, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -31,6 +31,7 @@ struct GpuProto {
     lod_count: u32,
     material: u32,
     flags: u32,
+    sway: [f32; 4],
 }
 
 #[repr(C)]
@@ -58,6 +59,7 @@ struct GpuFrame {
     ground_color: [f32; 4],
     counts: [u32; 4],
     ground: [f32; 4],
+    wind: [f32; 4],
     shadow_vp: [[f32; 4]; 4],
     shadow: [f32; 4],
 }
@@ -142,6 +144,8 @@ pub struct ScatterRenderer {
     buckets_cpu: Vec<GpuBucket>,
     two_sided: Vec<bool>,
     vertices: wgpu::Buffer,
+    /// Which part each vertex belongs to, see [`ground::parts`].
+    parts: wgpu::Buffer,
     indices: wgpu::Buffer,
     vertex_bytes: u64,
     index_bytes: u64,
@@ -161,6 +165,7 @@ pub struct ScatterRenderer {
     depth_two_sided: wgpu::RenderPipeline,
     sun_map: Option<SunMap>,
     ground: Ground,
+    wind: Wind,
     set: Option<InstanceSet>,
 }
 
@@ -290,6 +295,7 @@ impl ScatterRenderer {
     ) -> Result<Self, ScatterError> {
         validate_prototypes(protos)?;
         let mut verts: Vec<ScatterVertex> = Vec::new();
+        let mut parts: Vec<[i16; 4]> = Vec::new();
         let mut idx: Vec<u32> = Vec::new();
         let mut protos_cpu = Vec::new();
         let mut buckets_cpu = Vec::new();
@@ -302,6 +308,7 @@ impl ScatterRenderer {
                 lod_count: p.lods.len() as u32,
                 material: p.material,
                 flags: u32::from(p.two_sided),
+                sway: [0.0; 4],
             });
             for (li, l) in p.lods.iter().enumerate() {
                 buckets_cpu.push(GpuBucket {
@@ -316,12 +323,18 @@ impl ScatterRenderer {
                 });
                 two_sided.push(p.two_sided);
                 verts.extend_from_slice(&l.vertices);
+                parts.extend(ground::parts(l, c, r));
                 idx.extend_from_slice(&l.indices);
             }
         }
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_vertices"),
             contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let parts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("tessera_scatter_parts"),
+            contents: bytemuck::cast_slice(&parts),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -465,6 +478,11 @@ impl ScatterRenderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32],
         };
+        let parts_layout = wgpu::VertexBufferLayout {
+            array_stride: 8,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![4 => Snorm16x4],
+        };
         let make = |cull: Option<wgpu::Face>, shaded: bool, label: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -473,7 +491,7 @@ impl ScatterRenderer {
                     module: &module,
                     entry_point: Some(if shaded { "vs_main" } else { "vs_depth" }),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(vbl.clone())],
+                    buffers: &[Some(vbl.clone()), Some(parts_layout.clone())],
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -516,8 +534,9 @@ impl ScatterRenderer {
             buckets_cpu,
             two_sided,
             vertices,
+            parts: parts_buf,
             indices,
-            vertex_bytes: (verts.len() * std::mem::size_of::<ScatterVertex>()) as u64,
+            vertex_bytes: (verts.len() * (std::mem::size_of::<ScatterVertex>() + 8)) as u64,
             index_bytes: (idx.len() * 4) as u64,
             protos: protos_buf,
             frames,
@@ -543,6 +562,7 @@ impl ScatterRenderer {
                 frame: [0.0, 0.0, 1.0, 0.0],
                 seen: 0,
             },
+            wind: Wind::default(),
             set: None,
         })
     }
@@ -705,6 +725,26 @@ impl ScatterRenderer {
         Ok(())
     }
 
+    /// Says how each prototype moves in the wind, in prototype order. Until then nothing moves.
+    ///
+    /// # Errors
+    /// If `sway` is not as long as the prototype list.
+    pub fn set_sway(&mut self, queue: &wgpu::Queue, sway: &[Sway]) -> Result<(), ScatterError> {
+        if sway.len() != self.protos_cpu.len() {
+            return Err(ScatterError(format!("{} sways for {} prototypes", sway.len(), self.protos_cpu.len())));
+        }
+        for (p, s) in self.protos_cpu.iter_mut().zip(sway) {
+            p.sway = [s.bend.max(0.0), s.shake.max(0.0), 0.0, 0.0];
+        }
+        queue.write_buffer(&self.protos, 0, bytemuck::cast_slice(&self.protos_cpu));
+        Ok(())
+    }
+
+    /// The wind from the next [`Self::encode_cull`] on. Give it a new time each frame.
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.wind = wind;
+    }
+
     /// Sends the tiles of the map that changed since the last call, and returns their bytes. The
     /// map must be the one given to [`Self::set_ground`]; one of another size is ignored.
     pub fn update_ground(&mut self, queue: &wgpu::Queue, map: &GroundMap) -> u64 {
@@ -716,8 +756,7 @@ impl ScatterRenderer {
             for (first, cells) in map.rows(tile) {
                 queue.write_buffer(&self.ground.cells, (first * std::mem::size_of::<Cell>()) as u64, bytemuck::cast_slice(cells));
                 sent += std::mem::size_of_val(cells) as u64;
-                let most = cells.iter().fold(0.0f32, |m, c| m.max(c.height.abs()));
-                self.ground.frame[3] = self.ground.frame[3].max(most);
+                self.ground.frame[3] = self.ground.frame[3].max(ground::moved(cells));
             }
         }
         sent
@@ -822,6 +861,7 @@ impl ScatterRenderer {
             ground_color: [light.ground_color[0], light.ground_color[1], light.ground_color[2], 0.0],
             counts: [set.count, self.buckets_cpu.len() as u32, self.ground.n[0], self.ground.n[1]],
             ground: self.ground.frame,
+            wind: [self.wind.velocity[0], self.wind.velocity[1], self.wind.time, self.wind.gusts],
             shadow_vp: sun.map_or([[0.0; 4]; 4], |s| s.0),
             shadow: sun.map_or([0.0; 4], |s| s.1),
         };
@@ -869,6 +909,7 @@ impl ScatterRenderer {
         pass.set_bind_group(0, &view.frame_bind, &[]);
         pass.set_bind_group(1, &view.draw_bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.parts.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for two in [false, true] {
             pass.set_pipeline(if two { two_sided } else { one_sided });

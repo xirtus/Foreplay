@@ -32,7 +32,7 @@ use foreplay_quarry::mesh::{Soup, coarser_held, nets};
 use foreplay_quarry::noise::{Rng, fbm, noise, smooth};
 use foreplay_quarry::{Rock, StoneSpec, quarry};
 use space::{Space, join};
-pub use spec::{CaveKind, CaveSpec, Pool, Room, Shaft, Stop, Walker};
+pub use spec::{CaveKind, CaveSpec, Layer, Pool, Room, Shaft, Stop, Walker};
 
 /// The surface look, WGSL: `cave_look(...)`. Paste [`foreplay_quarry::ROCK_LOOK_WGSL`] before it.
 pub const CAVE_LOOK_WGSL: &str = include_str!("../shaders/cave_look.wgsl");

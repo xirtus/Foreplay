@@ -25,7 +25,9 @@
     "plan_rock_cluster",
     "export_rock_glb"
   ],
-  "used_by": [],
+  "used_by": [
+    "crates/foreplay-player/src/bin/rainline/ground.rs"
+  ],
   "controls": {},
   "depends": [
     "terrain"

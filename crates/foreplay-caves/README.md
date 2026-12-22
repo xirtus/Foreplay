@@ -41,8 +41,9 @@ wetness, dirt.
 
 **Openings.** Pass the height of the land and any route or shaft that comes out of it is cut open.
 
-**The land's own beds.** Put the terrain's layers in `spec.layers` (`foreplay_terrain::landform::
-Bedrock` has them) and the cave walls show the same hard and soft beds as the cliffs outside.
+**The land's own beds.** Set `spec.layers` and the cave shows the same hard and soft beds as the
+cliffs outside. From `foreplay_terrain::landform::Bedrock`, with `bed_up` straight up, one layer
+per bed: `Layer { base: bed.base_m + bedrock.shift(xz), hard: bed.hardness }`.
 
 **Look.** `CAVE_LOOK_WGSL` has `cave_look(CaveAt) -> CaveSkin`. Paste
 `foreplay_quarry::ROCK_LOOK_WGSL` before it. Every name starts with `cave_` and it binds nothing.

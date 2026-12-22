@@ -8,8 +8,8 @@ description = "Tessera scatter: hundreds of thousands of instances of many small
 
 [features]
 default = []
-# The forest: its rocks come from RockForge.
-demo = ["dep:image", "dep:foreplay-quarry"]
+# The forest: its rocks come from RockForge, its flying soil from Iguazu.
+demo = ["dep:image", "dep:foreplay-quarry", "dep:foreplay-iguazu"]
 
 [[bin]]
 name = "scatter_demo"
@@ -23,6 +23,7 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true, optional = true }
 foreplay-quarry = { path = "../foreplay-quarry", optional = true }
+foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 
 [dev-dependencies]
 foreplay-quarry = { path = "../foreplay-quarry" }

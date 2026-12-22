@@ -31,7 +31,7 @@ const BROW_DENSITY_PER_M2: f32 = 2.6e6;
 /// Relative tints (the groom look's colour multiplies these): brows a bit
 /// darker than the scalp hair, lashes much darker.
 const BROW_TINT: f32 = 0.38;
-const LASH_TINT: f32 = 0.16;
+const LASH_TINT: f32 = 0.05;
 
 pub(super) fn enabled() -> bool {
     std::env::var("FOREPLAY_PERSONA_FACE_HAIR").as_deref() != Ok("0")
@@ -232,7 +232,7 @@ fn lashes(head: &[Vec3], opening: &Opening, out: &mut Vec<HairStrand>) {
                 direction = (direction + curl * bend).normalize_or(direction);
             }
             let widths = (0..6)
-                .map(|k| 0.00008 * (1.0 - 0.75 * k as f32 / 6.0))
+                .map(|k| 0.00011 * (1.0 - 0.75 * k as f32 / 6.0))
                 .collect();
             out.push(HairStrand {
                 root_pos: root,

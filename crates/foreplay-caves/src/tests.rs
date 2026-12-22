@@ -183,3 +183,26 @@ fn look_compiles() {
     .validate(&m)
     .unwrap();
 }
+
+#[test]
+fn walls_show_the_layers_of_the_land() {
+    let mut s = hall(CaveKind::Karst, 4);
+    s.bed_up = Vec3::Y;
+    let layer = |base, hard| Layer { base, hard };
+    s.layers = vec![layer(-20.0, 0.0), layer(1.2, 1.0), layer(2.0, 0.0)];
+    let (lo, hi) = bounds(&s, None);
+    let space = Space::new(&s, Vec3::ZERO, lo, hi);
+    let b = rock::Blocks::new(&s, &space, lo, hi);
+    for (y, hard) in [
+        (-3.0, 0.0),
+        (1.1, 0.0),
+        (1.3, 1.0),
+        (1.9, 1.0),
+        (2.1, 0.0),
+        (6.0, 0.0),
+    ] {
+        assert_eq!(b.bed(Vec3::new(0.3, y, 0.2)).0, hard, "at {y}");
+    }
+    s.layers[2].base = 1.0;
+    assert!(s.check().is_err());
+}
