@@ -81,7 +81,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Destruction and crush** `destruction` | shipping (7073 lines) | Fracture with structural stress, collapse, strain-based destruction with cloth tearing, vehicle demolition. | `crates/foreplay-physics/src/chaos_fracture.rs`<br>`crates/foreplay-physics/src/crush_collapse.rs`<br>`crates/foreplay-physics/src/vehicle_demolition.rs` | `StructuralStressGraph`, `StrainDestructionGraph` |
-| **Snow you can dig, pack, throw and build with** `foreplay-snow` | experimental (15405 lines) | Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. | `crates/foreplay-snow`<br>`scripts/snow` | `Snow`, `Detail`, `Play` |
+| **Snow you can dig, pack, throw and build with** `foreplay-snow` | experimental (16384 lines) | Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. | `crates/foreplay-snow`<br>`scripts/snow` | `Snow`, `Detail`, `Play` |
 | **Cloth (Persona garments, B-spline cloth)** `persona-cloth` | experimental (1903 lines) | Garment cloth on Persona bodies (body capsules), smooth B-spline cloth patches with micro-wrinkles, Neptune cloth bridge for wet cloth. | `crates/foreplay-physics/src/persona_cloth.rs`<br>`crates/foreplay-physics/src/bspline_cloth.rs` | `PersonaClothRig`, `BSplineClothPatch` |
 | **Active ragdoll** `ragdoll` | shipping (4218 lines) | Euphoria-style active ragdoll with PD muscles and balance, ragdoll locomotion for hits, falls and bails. | `crates/foreplay-physics/src/euphoria_ragdoll.rs`<br>`crates/foreplay-physics/src/active_ragdoll_locomotion.rs` | `PdMuscleConfig`, `BalanceState` |
 | **Rigid bodies (Rapier)** `rapier-physics` | shipping (7971 lines) | Rapier 2D/3D rigid bodies, joints and motors, character controller, trimesh/convex colliders. | `crates/foreplay-physics/src/rapier_backend.rs`<br>`crates/foreplay-physics/src/character_controller.rs`<br>`crates/foreplay-physics/src/trimesh_convex.rs` | `JointConfig3D`, `ShapeConfig3D` |
@@ -113,7 +113,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **Atlas (semantic task graph)** `atlas` | shipping (15545 lines) | Semantic graph of the project for agents, feel-spec validation, diegetic MCP director. | `crates/foreplay-atlas` | `AtlasGraph`, `FeelSpecValidator` |
-| **Foreplay editor** `editor` | shipping (113270 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
+| **Foreplay editor** `editor` | shipping (113272 lines) | egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand. | `crates/foreplay-editor` | `ForeplayEditorApp` |
 | **Export and packaging** `export` | shipping (21416 lines) | Game packaging and export targets. | `crates/foreplay-export` |  |
 | **fpkit (plugins and templates)** `fpkit` | shipping (1008 lines) | This catalog: plugin manifests, scan for new or stale systems, project templates and `fpkit new`. | `crates/foreplay-kit`<br>`plugins` | `Catalog`, `scan`, `new_game` |
 | **Godot bridge** `godot-bridge` | shipping (41852 lines) | GDScript parser, GDExtension, .tscn/.tres codecs and port host for Godot projects. | `crates/foreplay-gdscript`<br>`crates/foreplay-gdext`<br>`crates/foreplay-porthost`<br>`crates/foreplay-script` | `GdExportVar` |
@@ -132,14 +132,14 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Continuum GPU particles** `continuum` | experimental (10638 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. | `crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs` | `ContinuumRecipe`, `ContinuumParticleProducer` |
+| **Continuum GPU particles** `continuum` | experimental (10659 lines) | GPU particle effects authored as JSON recipes (embers, sparks, smoke, ribbons) and placed in a scene as a ContinuumEffect3D node; 100k+ particles simulated and drawn on the GPU without readback. | `crates/foreplay-ir/src/continuum_recipe.rs`<br>`crates/foreplay-player/src/continuum_producer.rs`<br>`crates/foreplay-player/src/continuum_scene.rs`<br>`crates/foreplay-render/src/gpu_particles_advanced.rs` | `ContinuumRecipe`, `ContinuumParticleProducer` |
 
 ## water
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **FluidFlux lab app** `fluid-lab` | experimental (11186 lines) | The fluid_flux_v2 lab: presets, captures and side-by-side compares for water work. | `crates/foreplay-player/src/bin/fluid_flux_v2.rs` |  |
-| **Neptune water (engine wiring)** `neptune-water` | shipping (3682 lines) | Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off). | `crates/foreplay-showcase/src/ocean.rs`<br>`crates/foreplay-showcase/src/falls_fx.rs`<br>`crates/foreplay-render/src/ifft_ocean_cpu.rs`<br>`crates/foreplay-render/src/neptune_plugin.rs`<br>`crates/foreplay-render/src/lib.rs`<br>`crates/foreplay-showcase/src/water_rt.rs`<br>`crates/foreplay-player/src/ocean_rt.rs` | `SeaOcean`, `FallsFx`, `IfftOceanCpuField`, `WaterRt`, `MstOceanRt` |
+| **Neptune water (engine wiring)** `neptune-water` | shipping (3683 lines) | Our real-time water: IFFT ocean with sea shading, waterfalls with nappe sheets, streaks, spray and mist volume, lake and river surfaces, FLIP/SSFR liquid, caustics, hardware ray-traced reflections and sun shadows on the water (wgpu ray query, FP_RT=0 off). | `crates/foreplay-showcase/src/ocean.rs`<br>`crates/foreplay-showcase/src/falls_fx.rs`<br>`crates/foreplay-render/src/ifft_ocean_cpu.rs`<br>`crates/foreplay-render/src/neptune_plugin.rs`<br>`crates/foreplay-render/src/lib.rs`<br>`crates/foreplay-showcase/src/water_rt.rs`<br>`crates/foreplay-player/src/ocean_rt.rs` | `SeaOcean`, `FallsFx`, `IfftOceanCpuField`, `WaterRt`, `MstOceanRt` |
 | **Neptune (standalone crate)** `neptune` | external | Standalone wgpu water engine: infinite CDLOD hex ocean, shallow water, multiphase waterfalls, ballistic particles and mist optics, APIC/FLIP with SSFR, water acoustics, NeptuneWorld presets. | https://github.com/xirtus/neptune | `NeptuneWater`, `UnifiedFluidWorld`, `OceanCascade6` |
 
 ## world
@@ -281,8 +281,8 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/super-persona/src/character.rs` (2681 lines)
 - `crates/foreplay-render/src/nanite_cluster_pages.rs` (2678 lines)
 - `crates/foreplay-render/src/nanite_sw_raster.rs` (2676 lines)
+- `crates/foreplay-player/src/bin/continuum_c02_pipelined_throughput_proof` (2660 lines)
 - `crates/foreplay-core/src/experience.rs` (2654 lines)
-- `crates/foreplay-player/src/bin/continuum_c02_pipelined_throughput_proof.rs` (2632 lines)
 - `crates/foreplay-render/src/fluid_houdini_upgrade.rs` (2631 lines)
 - `crates/foreplay-render/src/temple_gpu.rs` (2630 lines)
 - `crates/foreplay-player/src/bin/tide_mill` (2586 lines)
@@ -311,7 +311,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-render/src/cwbvh_batch_ray.rs` (1967 lines)
 - `crates/foreplay-render/src/nanite_breakthroughs.rs` (1962 lines)
 - `crates/foreplay-player/src/bin/continuum_five_effects_proof.rs` (1932 lines)
-- `crates/foreplay-player/src/bin/continuum_c02_exact_timing_proof.rs` (1913 lines)
+- `crates/foreplay-player/src/bin/continuum_c02_exact_timing_proof` (1922 lines)
 - `crates/foreplay-core/src/tween_theme.rs` (1909 lines)
 - `crates/foreplay-player/src/bin/continuum_c02_readback_free_proof.rs` (1907 lines)
 - `crates/foreplay-player/src/fernbank_hud.rs` (1902 lines)
@@ -325,13 +325,13 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-physics/src/grab_and_time.rs` (1803 lines)
 - `crates/foreplay-render/src/fabric_optics.rs` (1803 lines)
 - `crates/foreplay-render/src/volumetric_fog.rs` (1794 lines)
+- `crates/foreplay-player/src/bin/continuum_c02_release_60hz_proof` (1787 lines)
 - `crates/foreplay-player/src/bin/continuum_cascade_unified_pixels_proof.rs` (1779 lines)
 - `crates/foreplay-player/src/fernbank_micro_realism.rs` (1769 lines)
 - `crates/foreplay-render/src/neural_wavelet_gi.rs` (1760 lines)
 - `crates/foreplay-core/src/nav_crowd.rs` (1757 lines)
+- `crates/foreplay-player/src/bin/continuum_gpu_timing_native_proof` (1752 lines)
 - `crates/foreplay-player/src/bin/cliff_courier` (1741 lines)
-- `crates/foreplay-player/src/bin/continuum_c02_release_60hz_proof.rs` (1736 lines)
-- `crates/foreplay-player/src/bin/continuum_gpu_timing_native_proof.rs` (1705 lines)
 - `crates/foreplay-player/src/showcase_models.rs` (1696 lines)
 - `crates/foreplay-player/src/voyager_motion.rs` (1695 lines)
 - `crates/foreplay-render/src/clustered_decals.rs` (1693 lines)
@@ -495,6 +495,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/fernbank_brand.rs` (483 lines)
 - `crates/foreplay-player/src/bin/persona_tissue_benchmark.rs` (473 lines)
 - `crates/foreplay-gameplay/src/camp_road.rs` (457 lines)
+- `crates/foreplay-player/src/bin/continuum_c02_sim_native_subpass_proof` (457 lines)
 - `crates/foreplay-player/src/showcase_waypoints.rs` (456 lines)
 - `crates/super-persona/src/bin/super-persona.rs` (453 lines)
 - `crates/foreplay-core/src/facade_grammar.rs` (445 lines)
@@ -503,7 +504,6 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/hyper_voices.rs` (438 lines)
 - `crates/foreplay-player/src/continuum_metal_timing.rs` (437 lines)
 - `crates/foreplay-player/src/hyper_groundcover.rs` (437 lines)
-- `crates/foreplay-player/src/bin/continuum_c02_sim_native_subpass_proof.rs` (431 lines)
 - `crates/foreplay-player/src/hyper_light.rs` (428 lines)
 - `crates/foreplay-player/src/temple_sound.rs` (426 lines)
 - `crates/foreplay-player/src/showcase_district.rs` (424 lines)

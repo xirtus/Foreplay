@@ -321,10 +321,11 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/design/continuum-100k-runtime-v1"
+      "docs/design/continuum-100k-runtime-v1",
+      "docs/design/continuum-c02-contract-v1"
     ],
     "repo": "",
-    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof."
+    "notes": "Like Niagara, our own. Put a ContinuumEffect3D node in the scene with a recipe (ContinuumRecipe::ember() and siblings, or a JSON recipe); the player builds a ContinuumParticleProducer for it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: ContinuumParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract."
   },
   {
     "id": "destruction",

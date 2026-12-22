@@ -38,8 +38,6 @@
 //!   cargo run -p foreplay-player --bin continuum_gpu_timing_native_proof -- \
 //!       --out docs/design/continuum-gpu-timing-native-v1
 
-#![cfg(target_os = "macos")]
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write as _;
@@ -57,7 +55,7 @@ use foreplay_render::{
     ClusteredLight3D, HardwareDrawItem3D, PerspectiveCamera3D, UnifiedPipelineConfig,
     UnifiedRenderFrameInput, UnifiedSceneRenderer, WgpuRenderDevice,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const RECEIPT_SCHEMA: &str = "continuum.gpu-timing-native-receipt/v1";
@@ -342,7 +340,7 @@ fn union_span_ms(windows: &[(f64, f64)]) -> f64 {
 struct FrameSample {
     round: usize,
     kind: &'static str, // "off" | "on"
-    frame_index: usize,  // index within the round (includes warmup)
+    frame_index: usize, // index within the round (includes warmup)
     measured: bool,
     alive: Option<u32>,
     wall_ms: f64,
@@ -406,10 +404,7 @@ impl FrameSample {
                 }
             }
             if !windows.is_empty() {
-                let min_s = windows
-                    .iter()
-                    .map(|w| w.0)
-                    .fold(f64::INFINITY, f64::min);
+                let min_s = windows.iter().map(|w| w.0).fold(f64::INFINITY, f64::min);
                 let max_e = windows
                     .iter()
                     .map(|w| w.1)
@@ -827,7 +822,7 @@ fn alternate_backend_probe(gpu: &WgpuRenderDevice) -> Value {
 // Main run
 // ------------------------------------------------------------------------------------------
 
-fn main() {
+pub fn main() {
     if let Err(err) = run() {
         eprintln!("continuum_gpu_timing_native_proof failed: {err}");
         std::process::exit(1);
@@ -1060,7 +1055,15 @@ fn run() -> Result<(), Box<dyn Error>> {
                     return Err(format!("scale ladder cap {cap} frame {i}: wait timeout").into());
                 }
                 let records = mt::take_since(boundary);
-                let sample = FrameSample::from_records(0, "on", i, i >= WARMUP_FRAMES, Some(0), wall_ms, &records);
+                let sample = FrameSample::from_records(
+                    0,
+                    "on",
+                    i,
+                    i >= WARMUP_FRAMES,
+                    Some(0),
+                    wall_ms,
+                    &records,
+                );
                 if i >= WARMUP_FRAMES {
                     overlay_series.push(sample.stage(Stage::Overlay));
                     step_series.push(sample.stage(Stage::ParticleStep));
@@ -1119,7 +1122,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         let on_vals: Vec<f64> = all_on_samples.iter().map(|s| s.stage(stage)).collect();
         // A stage that no frame of a series contains is omitted (e.g. the off series has no
         // particle_step / surface_overlay submit at all) rather than reported as zeros.
-        if !off_vals.is_empty() && all_off_samples.iter().any(|s| s.stage_record_count[idx] > 0) {
+        if !off_vals.is_empty()
+            && all_off_samples
+                .iter()
+                .any(|s| s.stage_record_count[idx] > 0)
+        {
             agg_off_stage.insert(stage.name().to_string(), stats_json(&off_vals));
         }
         if !on_vals.is_empty() && all_on_samples.iter().any(|s| s.stage_record_count[idx] > 0) {
@@ -1144,9 +1151,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         agg_overlay_pass_for_corr.push(s.overlay_pass_only_ms);
     }
 
-    let all_samples: Vec<&FrameSample> = all_off_samples.iter().chain(all_on_samples.iter()).collect();
+    let all_samples: Vec<&FrameSample> = all_off_samples
+        .iter()
+        .chain(all_on_samples.iter())
+        .collect();
     let all_completed = all_samples.iter().all(|s| s.all_completed);
-    let all_gpu_times = all_samples.iter().all(|s| s.all_gpu_times_fresh_and_ordered);
+    let all_gpu_times = all_samples
+        .iter()
+        .all(|s| s.all_gpu_times_fresh_and_ordered);
     let all_creation_zero = all_samples.iter().all(|s| s.creation_times_all_zero);
     let all_union_le_sum = all_samples.iter().all(|s| s.stage_union_le_sum);
     let all_env_ge_union = all_samples.iter().all(|s| s.stage_envelope_ge_union);
@@ -1177,7 +1189,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     // Pearson correlations: alive vs surface_overlay stage busy union.
     let corr_overlay = pearson(&agg_alive, &agg_overlay_for_corr).map(r6);
     let corr_overlay_pass = pearson(&agg_alive, &agg_overlay_pass_for_corr).map(r6);
-    let corr_overlay_gate = corr_overlay.map(|r| r >= CORRELATION_GATE_R).unwrap_or(false);
+    let corr_overlay_gate = corr_overlay
+        .map(|r| r >= CORRELATION_GATE_R)
+        .unwrap_or(false);
 
     let round_overlay_p50: Vec<f64> = round_rows
         .iter()
@@ -1447,7 +1461,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         "off": all_off_samples.iter().map(sample_json).collect::<Vec<_>>(),
         "note": "stage_busy_union_ms is the union of the [GPUStartTime,GPUEndTime] windows of that stage's command buffers; overlay_pass_only_ms is the unified_gdshader_particle_pass command buffer alone; total_envelope_ms includes GPU-idle gaps",
     });
-    fs::write(out_dir.join("series.json"), serde_json::to_vec(&series_json)?)?;
+    fs::write(
+        out_dir.join("series.json"),
+        serde_json::to_vec(&series_json)?,
+    )?;
 
     write_manifest(&out_dir, &args.repo_root)?;
 
@@ -1660,7 +1677,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             queue.submit(Some(enc.finish()));
             let settled = mt::wait_complete_since(device, boundary, COMPLETION_WAIT);
             if !settled {
-                return Err(format!("synthetic compute ladder iters {iters}: completion timeout").into());
+                return Err(
+                    format!("synthetic compute ladder iters {iters}: completion timeout").into(),
+                );
             }
             let records = mt::take_since(boundary);
             // the labelled pass CB (wgpu relabels the last CB of a submit to Signal, so the
@@ -1669,9 +1688,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 .iter()
                 .filter(|r| !r.label.starts_with("(wgpu internal)"))
                 .collect();
-            let control = records.iter().find(|r| r.label == "continuum_native_timing_control_pass")
+            let control = records
+                .iter()
+                .find(|r| r.label == "continuum_native_timing_control_pass")
                 .or_else(|| live.first().copied())
-                .or_else(|| records.iter().max_by(|a, b| a.gpu_duration_ms().partial_cmp(&b.gpu_duration_ms()).unwrap()));
+                .or_else(|| {
+                    records.iter().max_by(|a, b| {
+                        a.gpu_duration_ms()
+                            .partial_cmp(&b.gpu_duration_ms())
+                            .unwrap()
+                    })
+                });
             if let Some(control) = control {
                 durations.push(control.gpu_duration_ms());
             }
