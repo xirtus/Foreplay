@@ -2,6 +2,7 @@
 //! modifier stack, `.blend`/glTF/OBJ/STL/PLY I/O, `polyops 1` scripting, and SAH BVH AgX path tracer.
 
 pub mod arbor_geometry;
+pub mod fhda_interface;
 pub mod geo_detail;
 pub mod io;
 pub mod kinefx;
