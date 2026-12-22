@@ -23,6 +23,8 @@ members = [
     "crates/foreplay-lattice",
     "crates/foreplay-tessera-scatter",
     "crates/foreplay-caves",
+    "crates/foreplay-iguazu",
+    "crates/foreplay-ground",
     "crates/foreplay-quarry",
     "crates/foreplay-snow",
     "crates/foreplay-sand",

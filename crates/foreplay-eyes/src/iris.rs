@@ -343,7 +343,7 @@ impl IrisMaps {
             p.eumelanin *= mel[k];
             let f = (0.35 + fibre[k]).min(1.5);
             // Between trabeculae the stroma is thin and reads darker.
-            let base = stroma_albedo(p, f) * (0.38 + 0.26 * f.min(1.2));
+            let base = stroma_albedo(p, f) * (0.5 + 0.34 * f.min(1.2));
             albedo[k] = base.lerp(POSTERIOR_EPITHELIUM, posterior[k].clamp(0.0, 1.0));
         }
         Self { n_theta, n_rho, height, albedo, cavity, shade }

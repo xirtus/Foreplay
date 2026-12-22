@@ -36,7 +36,16 @@ fn moss_colour(tone: f32, tip: f32, r: f32) -> vec3f {
     return mix(deep, bright, tip * tip) * (0.75 + 0.5 * r);
 }
 
+// Trodden plants and leaves: mud and water pressed into them.
 fn scatter_material(s: ScatterSurface) -> vec4f {
+    let c = forest_material(s);
+    let soft = s.material == 1u || s.material == 2u || (s.material >= 5u && s.material <= 8u);
+    if (!soft || VIEW != 0u) { return c; }
+    let trod = smoothstep(0.35, 0.9, scatter_ground(s.world_pos.xz).wear);
+    return vec4f(mix(c.rgb, c.rgb * 0.30 + vec3f(0.006, 0.004, 0.002), trod), mix(c.a, 0.6 * c.a, trod));
+}
+
+fn forest_material(s: ScatterSurface) -> vec4f {
     if (VIEW == 1u) { return vec4f(lod_colour(s.lod) * (0.75 + 0.25 * h1(s.seed)), 0.9); }
     if (VIEW == 2u) {
         let r = h1(s.seed);
@@ -51,8 +60,17 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
             var c = mix(vec3f(0.020, 0.012, 0.007), vec3f(0.095, 0.058, 0.032), grain);
             c = mix(c, vec3f(0.13, 0.085, 0.045), smoothstep(0.62, 0.75, vnoise(w * vec3f(160.0, 20.0, 60.0))) * 0.6);
             let far = smoothstep(1.5, 4.5, distance(w, frame.cam_pos_proj_scale.xyz));
-            c = mix(c, moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise(w * 90.0)), 0.5), s.aux * 0.95);
-            return vec4f(c, mix(0.45, 0.8, far));
+            // dug or heaped: black humus first, then brown topsoil, pale subsoil at the bottom
+            let g = scatter_ground(w.xz);
+            let deep = -g.height + (vnoise(w * 38.0) - 0.5) * 0.030;
+            var soil = mix(vec3f(0.022, 0.014, 0.009), vec3f(0.088, 0.050, 0.026), smoothstep(0.025, 0.060, deep));
+            soil = mix(soil, vec3f(0.200, 0.128, 0.068), smoothstep(0.095, 0.135, deep));
+            soil = mix(soil, mix(vec3f(0.050, 0.029, 0.016), vec3f(0.165, 0.100, 0.052), vnoise(w * 48.0)), smoothstep(1.0, 8.0, g.loose));
+            soil *= 0.45 + 1.1 * grain;
+            c = mix(c, soil, max(smoothstep(0.3, 0.9, g.wear), smoothstep(1.0, 8.0, g.loose)));
+            let moss = clamp(s.aux + g.growth, 0.0, 1.0) * (1.0 - 0.8 * smoothstep(0.4, 1.0, g.wear));
+            c = mix(c, moss_colour(area, mix(0.42, 0.75, far) * (0.6 + 0.8 * vnoise(w * 90.0)), 0.5), moss * 0.95);
+            return vec4f(c, mix(0.45, 0.8, far) * mix(1.0, 0.45, smoothstep(0.01, 0.14, -g.height)));
         }
         case 1u: { return vec4f(moss_colour(clamp(area * 1.3 - 0.1 + (r - 0.5) * 0.35, 0.0, 1.0), s.aux, r), 0.12 + 0.88 * s.aux * s.aux); }
         case 2u: {                                             // fallen leaves, russet to straw
@@ -66,20 +84,12 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
             c = c * (1.0 - ribs) * (1.0 - 0.55 * spots) + mid * vec3f(0.10, 0.06, 0.02);
             return vec4f(c * (0.8 + 0.4 * vnoise(s.local_pos * 90.0)), 0.75);
         }
-        case 3u: {                                             // granite with lichen and moss stain
-            let p = s.local_pos;
-            let big = fbm3(p * 5.0);
-            let grain = vnoise(p * 150.0);
-            var c = mix(vec3f(0.105, 0.100, 0.092), vec3f(0.235, 0.225, 0.205), big);
-            c = c * (0.62 + 0.76 * grain);
-            c = mix(c, vec3f(0.040, 0.038, 0.035), smoothstep(0.73, 0.80, vnoise(p * 210.0 + 9.0)));
-            let l = fbm3(p * 9.0 + 20.0);
-            let ring = smoothstep(0.55, 0.60, l) * (0.55 + 0.45 * vnoise(p * 60.0));
-            c = mix(c, vec3f(0.34, 0.37, 0.27), ring * 0.75);
-            c = mix(c, vec3f(0.50, 0.30, 0.035), smoothstep(0.64, 0.67, fbm3(p * 13.0 + 40.0)) * 0.8);
-            let green = smoothstep(0.42, 0.60, fbm3(w * 3.2 + 1.0)) * 0.55;
-            c = mix(c, vec3f(0.040, 0.062, 0.014), green * smoothstep(0.7, 0.2, grain * big * 2.0));
-            return vec4f(c * s.aux, 0.9 * s.aux);
+        case 3u: {                                             // RockForge granite, long in the damp wood
+            let cam = frame.cam_pos_proj_scale;
+            let k = rock_look(RockAt(w, s.normal, vec3f(0.0, 1.0, 0.0), s.local_pos.y * s.scale, s.uv.x, s.uv.y, s.aux, 0u,
+                s.seed & 1023u, distance(w, cam.xyz) / cam.w, 0.55, 0.40, vec3f(0.050, 0.032, 0.018)));
+            scatter_normal = k.normal;
+            return vec4f(k.albedo * mix(0.45, 0.85, s.aux), 0.95 * s.aux * s.aux);
         }
         case 4u: {                                             // pebbles
             let c = mix(vec3f(0.19, 0.175, 0.155), vec3f(0.27, 0.20, 0.145), r) * (0.55 + 0.7 * h1(s.seed + 7u));

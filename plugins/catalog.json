@@ -660,13 +660,17 @@
       "scatter",
       "Mulch",
       "PieceRenderer",
-      "LiveFloor"
+      "LiveFloor",
+      "Throw",
+      "SoilMap"
     ],
     "used_by": [],
     "controls": {},
     "depends": [
       "wetness",
-      "tessera-scatter"
+      "tessera-scatter",
+      "iguazu",
+      "ground"
     ],
     "tags": [
       "sandbox",
@@ -679,7 +683,7 @@
       "crates/foreplay-soil/README.md"
     ],
     "repo": "",
-    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
   },
   {
     "id": "fp-parkour",
@@ -833,6 +837,34 @@
     "notes": ""
   },
   {
+    "id": "ground",
+    "name": "Shared ground map",
+    "category": "rendering",
+    "summary": "One map of what has happened to the ground: height change, loose soil, water in and on it, wear and living cover per cell. Simulations write it; materials, ground cover and particles read it, on the CPU or in WGSL. Each reader asks for the 32 x 32 tiles that changed since it last looked, so only news is uploaded.",
+    "status": "experimental",
+    "crate": "foreplay-ground",
+    "paths": [
+      "crates/foreplay-ground"
+    ],
+    "entry": [
+      "GroundMap",
+      "Cell",
+      "GROUND_WGSL"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "terrain",
+      "rendering",
+      "soil"
+    ],
+    "license": "MPL-2.0",
+    "docs": [],
+    "repo": "",
+    "notes": "foreplay_soil::map::SoilMap writes it from a Soil. The contract with Matsynth: a material is evaluated from its footprint and this state. Tests: cargo test -p foreplay-ground."
+  },
+  {
     "id": "harness-mcp",
     "name": "Harness (MCP / JSON-RPC)",
     "category": "tools",
@@ -959,12 +991,14 @@
       "crates/foreplay-ir/src/continuum_recipe.rs",
       "crates/foreplay-player/src/continuum_producer.rs",
       "crates/foreplay-player/src/continuum_scene.rs",
-      "crates/foreplay-render/src/gpu_particles_advanced.rs"
+      "crates/foreplay-render/src/gpu_particles_advanced.rs",
+      "crates/foreplay-iguazu"
     ],
     "entry": [
       "is_iguazu_effect_class",
       "ContinuumRecipe",
-      "ContinuumParticleProducer"
+      "ContinuumParticleProducer",
+      "IguazuSystem"
     ],
     "used_by": [],
     "controls": {},
@@ -980,7 +1014,7 @@
       "docs/design/continuum-c02-contract-v1"
     ],
     "repo": "",
-    "notes": "Renamed from Continuum. New code uses foreplay_ir::iguazu, foreplay_render::iguazu and foreplay_player::iguazu (IguazuRecipe, IguazuParticleProducer, ...); the Continuum* names, the ContinuumEffect3D node and saved recipes keep working. Put an IguazuEffect3D node in the scene with a recipe (IguazuRecipe::ember() and siblings, or a JSON recipe); the player builds an IguazuParticleProducer for it. Standalone public version: https://github.com/xirtus/iguazu. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: IguazuParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract.",
+    "notes": "Renamed from Continuum. New code uses foreplay_ir::iguazu, foreplay_render::iguazu and foreplay_player::iguazu (IguazuRecipe, IguazuParticleProducer, ...); the Continuum* names, the ContinuumEffect3D node and saved recipes keep working. Put an IguazuEffect3D node in the scene with a recipe (IguazuRecipe::ember() and siblings, or a JSON recipe); the player builds an IguazuParticleProducer for it. crates/foreplay-iguazu (lib `iguazu`) is the standalone system, the same files as the public https://github.com/xirtus/iguazu: particles that hit a height field, come to rest, and hand back what they carried (IguazuSystem, HeightField, Cargo); change both together. foreplay-soil's `iguazu` feature throws dug soil with it. Proof bins: cargo run -p foreplay-player --bin continuum_scene_node_proof. Steady streams: IguazuParticleProducer::enable_sustained_emission(target_alive) keeps a live count with recycling bursts. The seed is bit-identical on every platform. C-02 timing: cargo run --release -p foreplay-player --bin continuum_c02_contract.",
     "formerly": [
       "continuum"
     ]
@@ -2109,7 +2143,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
   },
   {
     "id": "tessera",
@@ -2368,18 +2402,21 @@
     "id": "wetness",
     "name": "Wetness",
     "category": "weather",
-    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, stone, pavement, leaves and bark, runoff into puddles, canopy shelter, and the matching WGSL look.",
+    "summary": "One wetness model for every surface, lifted from the wet sand: pore saturation (darkens early, grainy damp sheen) and a surface film (a real mirror that drains in seconds), per-material soak, drainage and drying for sand, soil, moss, stone, pavement, leaves and bark. Runoff at laminar-film and Manning speed fills puddles by volume, a canopy that goes on dripping after the rain, and BeadSheet: single drops on rock that grow, merge, cling by contact angle, let go, slide and leave streaks. With the matching WGSL look.",
     "status": "experimental",
     "crate": "foreplay-wetness",
     "paths": [
       "crates/foreplay-wetness/src/lib.rs",
       "crates/foreplay-wetness/src/map.rs",
+      "crates/foreplay-wetness/src/beads.rs",
       "crates/foreplay-wetness/shaders/wet_look.wgsl"
     ],
     "entry": [
       "Wet",
       "Material",
       "WetMap",
+      "Canopy",
+      "BeadSheet",
       "retention",
       "WET_LOOK_WGSL"
     ],
@@ -2397,7 +2434,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse). foreplay-sand moves onto it next."
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
   },
   {
     "id": "wingsuit",

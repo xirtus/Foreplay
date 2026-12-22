@@ -203,8 +203,9 @@ fn lashes(head: &[Vec3], opening: &Opening, out: &mut Vec<HairStrand>) {
         for j in 0..count {
             let r = rand01(0x1a5_4e5 ^ salt, j as u32);
             let t = ((j as f32 + 0.5 + (r - 0.5) * 0.8) / count as f32).clamp(0.0, 1.0);
-            // None over the inner sixth (tear duct); longest middle-outer.
-            if t < 0.16 {
+            // None over the tear duct (the inner sixth above, quarter below);
+            // longest middle-outer.
+            if t < if upper { 0.16 } else { 0.26 } {
                 continue;
             }
             let root = sample(&points, &cumulative, t * total);

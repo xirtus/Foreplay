@@ -90,6 +90,7 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "InstanceCopy",
     "ScatterAlign",
     "ForEach",
+    "BuildingShell",
 ];
 
 /// One input or output port.
@@ -479,6 +480,7 @@ impl SopOp {
             SopOp::InstanceCopy(_) => "InstanceCopy",
             SopOp::ScatterAlign(_) => "ScatterAlign",
             SopOp::ForEach(_) => "ForEach",
+            SopOp::BuildingShell(_) => "BuildingShell",
         }
     }
 
@@ -602,6 +604,9 @@ impl SopOp {
             | SopOp::InstanceCopy(_)
             | SopOp::ScatterAlign(_) => crate::sop_layout_ops::carries(self),
             SopOp::ForEach(p) => p.carries(),
+            SopOp::BuildingShell(_) => {
+                vec![vec![Attrs(Prim), Attrs(Detail), Groups(GroupDomain::Prim)]]
+            }
         }
     }
 
@@ -1465,6 +1470,35 @@ impl SopOp {
                 | SopOp::RestoreFit(_)
                 | SopOp::InstanceCopy(_)
                 | SopOp::ScatterAlign(_) => crate::sop_layout_ops::manifest_parts(self),
+                SopOp::BuildingShell(p) => {
+                    let mut reads = vec![
+                        n(Point, "P"),
+                        n(Vertex, "point_ref"),
+                        AttrAccess::any(Prim),
+                    ];
+                    if p.read_attributes {
+                        reads.extend([n(Prim, "style"), n(Prim, "storeys")]);
+                    }
+                    (
+                        geo_in(),
+                        reads,
+                        with_canonical(&[
+                            n(Prim, "part"),
+                            n(Prim, "wall_id"),
+                            n(Prim, "storey"),
+                            n(Prim, "opening_id"),
+                            n(Prim, "building_id"),
+                            n(Detail, crate::sop_kit::REPORT_ATTR),
+                        ]),
+                        T::Generates,
+                        false,
+                        // Courtyards are found among all polygons.
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::Linear,
+                    )
+                }
                 SopOp::ForEach(p) => {
                     if p.uses_wrangle() {
                         extra.push(CacheKeyInput::WrangleContext);
@@ -1707,6 +1741,7 @@ pub(crate) mod tests {
                 AttrDomain::Primitive,
                 "fracture_piece_id",
             ))),
+            SopOp::BuildingShell(Box::default()),
         ]
     }
 

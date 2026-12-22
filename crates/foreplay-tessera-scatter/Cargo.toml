@@ -8,7 +8,8 @@ description = "Tessera scatter: hundreds of thousands of instances of many small
 
 [features]
 default = []
-demo = ["dep:image"]
+# The forest: its rocks come from RockForge.
+demo = ["dep:image", "dep:foreplay-quarry"]
 
 [[bin]]
 name = "scatter_demo"
@@ -16,10 +17,15 @@ path = "src/bin/scatter_demo.rs"
 required-features = ["demo"]
 
 [dependencies]
+foreplay-ground = { path = "../foreplay-ground" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true, optional = true }
+foreplay-quarry = { path = "../foreplay-quarry", optional = true }
+
+[dev-dependencies]
+foreplay-quarry = { path = "../foreplay-quarry" }
 
 [lints]
 workspace = true

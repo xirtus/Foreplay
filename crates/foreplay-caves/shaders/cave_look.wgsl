@@ -86,9 +86,9 @@ fn cave_look(a: CaveAt) -> CaveSkin {
         let seam = rock_fbm(vec3f(p.x * 1.1, p.y * 0.35, p.z * 1.1) + 33.0, 4);
         // crystals: pale feldspar, grey quartz, black mica, down to a few millimetres
         if (a.rock == 0u || a.rock == 5u) {
-            let big = rock_grains(p * 85.0);
-            let small = rock_grains(p * 210.0 + 4.0);
-            let pale = step(0.62, big.y) * k15;
+            let big = rock_grains(p * 150.0);
+            let small = rock_grains(p * 330.0 + 4.0);
+            let pale = step(0.62, big.y) * rock_keep(0.007, a.px);
             let dark = step(0.80, small.y) * rock_ss(0.0, 0.2, small.x) * k4;
             c *= 1.0 + 0.55 * pale + 0.35 * (small.z - 0.5) * k4;
             c *= 1.0 - 0.72 * dark;

@@ -976,27 +976,21 @@ pub fn surface_transfer(
             dst.ensure_attr(domain, name, col.kind(), rule);
             let interner = &dst.interner;
             let old = &dst.domain_attrs(domain)[name];
-            let vals: Vec<Option<AttrValue>> = samples
-                .par_iter()
-                .with_min_len(2048)
-                .enumerate()
-                .map(|(i, s)| {
-                    let (idx, w, k) = (*s)?;
-                    let v = if w[0] == 1.0 {
-                        col.get_value(idx[0], interner)?
-                    } else {
-                        col.interpolate_barycentric(idx, w, rule, interner)?
-                    };
-                    Some(fade_value(old.get_value(i, interner), v, k))
-                })
-                .collect();
-            if let Some(out) = dst.domain_attrs_mut(domain).get_mut(name) {
-                for (i, v) in vals.into_iter().enumerate() {
-                    if let Some(v) = v {
-                        out.set_value(i, v);
-                    }
+            let value = |i: usize| {
+                let (idx, w, k) = samples[i]?;
+                let v = if w[0] == 1.0 {
+                    col.get_value(idx[0], interner)?
+                } else {
+                    col.interpolate_barycentric(idx, w, rule, interner)?
+                };
+                if k >= 1.0 {
+                    return Some(v);
                 }
-            }
+                Some(fade_value(old.get_value(i, interner), v, k))
+            };
+            let mut new = old.clone();
+            new.fill_values(samples.len(), value);
+            dst.domain_attrs_mut(domain).insert(name.clone(), new);
             report.written.push(format!("{domain:?}.{name}"));
         }
     };

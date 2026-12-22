@@ -2015,6 +2015,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-ground"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+]
+
+[[package]]
 name = "foreplay-harness"
 version = "1.1.0"
 dependencies = [
@@ -2041,6 +2049,15 @@ dependencies = [
  "serde_json",
  "super-persona",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-iguazu"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2396,6 +2413,8 @@ name = "foreplay-soil"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-ground",
+ "foreplay-iguazu",
  "foreplay-lattice",
  "foreplay-quarry",
  "foreplay-tessera-scatter",
@@ -2431,6 +2450,8 @@ name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-ground",
+ "foreplay-quarry",
  "image",
  "pollster",
  "wgpu",

@@ -4,7 +4,7 @@
 @fragment
 fn fs_main(i: VsOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let m = scatter_material(surface_of(i, ff));   // rgb albedo (linear), a = ambient occlusion
-    let n = facing_normal(i, ff);
+    let n = scatter_normal;
     let two_sided = (protos[i.seed_proto.y].flags & 1u) != 0u;
     let l = normalize(frame.sun_dir.xyz);
     let ndl = dot(n, l);

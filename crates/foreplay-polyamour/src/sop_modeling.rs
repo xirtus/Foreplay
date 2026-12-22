@@ -26,12 +26,14 @@
 //!   primitive's `smooth` flag); untouched primitives keep their authored normals.
 
 use crate::geo_detail::{
-    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoGroup, GeoPrimKind, GroupDomain,
+    AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, GeoGroup, GeoPrimKind,
+    GroupDomain, PagedColumn,
 };
 use crate::topo_delta::{TopoDelta, TopoDomain};
 use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
 // Delta + diagnostics
@@ -259,7 +261,9 @@ impl Poly {
 }
 
 pub(crate) fn collect_polys(geo: &GeoDetail) -> Vec<Poly> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(geo.primitives.len());
+    let refs = geo.point_refs();
+    let point_ref = |v: usize| refs.get(v).copied().unwrap_or(0);
     for (prim, kind) in geo.primitives.iter().enumerate() {
         if let GeoPrimKind::Polygon {
             vert_start,
@@ -267,7 +271,7 @@ pub(crate) fn collect_polys(geo: &GeoDetail) -> Vec<Poly> {
         } = *kind
         {
             let pts = (0..vert_count as usize)
-                .map(|k| geo.vertex_point_ref(vert_start as usize + k))
+                .map(|k| point_ref(vert_start as usize + k))
                 .collect();
             out.push(Poly {
                 prim: prim as u32,
@@ -301,19 +305,116 @@ pub(crate) fn newell_pos(pos: &[Vec3]) -> Vec3 {
     nrm
 }
 
-/// Directed half-edge `(from, to)` -> list of `(poly index, corner index of from)`.
-pub(crate) type HalfEdges = BTreeMap<(u32, u32), Vec<(usize, usize)>>;
+/// Directed half-edge `(from, to)` -> list of `(poly index, corner index of from)`, sorted by
+/// edge. One row per `from` point.
+#[derive(Clone, Debug)]
+pub(crate) struct HalfEdges {
+    start: Vec<u32>,
+    to: Vec<u32>,
+    uses: Vec<(usize, usize)>,
+    edges: usize,
+}
+
+impl HalfEdges {
+    /// Range of the uses of `(a, b)`.
+    fn span(&self, a: u32, b: u32) -> Option<std::ops::Range<usize>> {
+        let s = *self.start.get(a as usize)? as usize;
+        let e = *self.start.get(a as usize + 1)? as usize;
+        let row = &self.to[s..e];
+        let i = if row.len() > 16 {
+            row.partition_point(|&t| t < b)
+        } else {
+            row.iter().position(|&t| t >= b)?
+        };
+        if row.get(i) != Some(&b) {
+            return None;
+        }
+        let n = row[i..].iter().take_while(|&&t| t == b).count();
+        Some(s + i..s + i + n)
+    }
+
+    pub(crate) fn get(&self, e: &(u32, u32)) -> Option<&[(usize, usize)]> {
+        self.span(e.0, e.1).map(|r| &self.uses[r])
+    }
+
+    pub(crate) fn contains_key(&self, e: &(u32, u32)) -> bool {
+        self.span(e.0, e.1).is_some()
+    }
+
+    /// Number of the first use of `(a, b)`, below [`Self::slots`]. A dense key for tables.
+    pub(crate) fn slot(&self, a: u32, b: u32) -> Option<usize> {
+        self.span(a, b).map(|r| r.start)
+    }
+
+    pub(crate) fn slots(&self) -> usize {
+        self.uses.len()
+    }
+
+    /// Number of different half-edges.
+    pub(crate) fn len(&self) -> usize {
+        self.edges
+    }
+
+    /// Edges with their uses, rising.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = ((u32, u32), &[(usize, usize)])> + '_ {
+        let mut a = 0;
+        let mut i = 0;
+        std::iter::from_fn(move || {
+            let &b = self.to.get(i)?;
+            while self.start[a + 1] as usize <= i {
+                a += 1;
+            }
+            let end = self.start[a + 1] as usize;
+            let from = i;
+            while i < end && self.to[i] == b {
+                i += 1;
+            }
+            Some(((a as u32, b), &self.uses[from..i]))
+        })
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.iter().map(|e| e.0)
+    }
+}
 
 pub(crate) fn half_edges(polys: &[Poly]) -> HalfEdges {
-    let mut he: HalfEdges = BTreeMap::new();
+    let points = polys
+        .iter()
+        .flat_map(|p| &p.pts)
+        .max()
+        .map_or(0, |m| *m as usize + 1);
+    let corners: usize = polys.iter().map(|p| p.pts.len()).sum();
+    let mut start = vec![0u32; points + 1];
+    for &p in polys.iter().flat_map(|p| &p.pts) {
+        start[p as usize + 1] += 1;
+    }
+    for i in 0..points {
+        start[i + 1] += start[i];
+    }
+    let mut at = start.clone();
+    let mut all = vec![(0u32, (0usize, 0usize)); corners];
     for (pi, poly) in polys.iter().enumerate() {
         for c in 0..poly.pts.len() {
-            he.entry((poly.pts[c], poly.pts[poly.next(c)]))
-                .or_default()
-                .push((pi, c));
+            let k = &mut at[poly.pts[c] as usize];
+            all[*k as usize] = (poly.pts[poly.next(c)], (pi, c));
+            *k += 1;
         }
     }
-    he
+    let mut edges = 0;
+    for w in start.windows(2) {
+        // `(poly, corner)` rises already, so a plain sort keeps the order of the uses
+        let row = &mut all[w[0] as usize..w[1] as usize];
+        row.sort_unstable();
+        edges += row.chunk_by(|x, y| x.0 == y.0).count();
+    }
+    let (to, uses) = all.into_iter().unzip();
+    HalfEdges {
+        start,
+        to,
+        uses,
+        edges,
+    }
 }
 
 pub(crate) fn single(he: &HalfEdges, a: u32, b: u32) -> Option<(usize, usize)> {
@@ -376,7 +477,7 @@ fn closed_fan(
 /// loops in deterministic order. Each loop lists points in the order the faces use them.
 fn boundary_loops(polys: &[Poly], he: &HalfEdges) -> Vec<Vec<(u32, usize, usize)>> {
     let mut next_of: BTreeMap<u32, Vec<(u32, usize, usize)>> = BTreeMap::new();
-    for (&(a, b), uses) in he {
+    for ((a, b), uses) in he.iter() {
         if uses.len() == 1 && !he.contains_key(&(b, a)) {
             next_of
                 .entry(a)
@@ -453,18 +554,66 @@ pub(crate) fn point_f32(geo: &GeoDetail, name: &str, pt: u32) -> Option<f32> {
 // Output builder
 // ---------------------------------------------------------------------------------------------
 
+/// Weights of a [`Blend`]. Up to four stay in place, so most blends need no allocation.
+#[derive(Clone)]
+pub(crate) enum Weights {
+    Few([(u32, f32); 4], u8),
+    Many(Vec<(u32, f32)>),
+}
+
+impl std::ops::Deref for Weights {
+    type Target = [(u32, f32)];
+    fn deref(&self) -> &[(u32, f32)] {
+        match self {
+            Self::Few(w, n) => &w[..*n as usize],
+            Self::Many(w) => w,
+        }
+    }
+}
+
+impl std::fmt::Debug for Weights {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+impl PartialEq for Weights {
+    fn eq(&self, o: &Self) -> bool {
+        **self == **o
+    }
+}
+
+impl FromIterator<(u32, f32)> for Weights {
+    fn from_iter<I: IntoIterator<Item = (u32, f32)>>(it: I) -> Self {
+        let mut few = [(0, 0.0); 4];
+        let mut it = it.into_iter();
+        let mut n = 0;
+        while let Some(x) = it.next() {
+            if n == few.len() {
+                let mut many = few.to_vec();
+                many.push(x);
+                many.extend(it);
+                return Self::Many(many);
+            }
+            few[n] = x;
+            n += 1;
+        }
+        Self::Few(few, n as u8)
+    }
+}
+
 /// Weighted combination of source elements with an explicit dominant parent.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Blend {
     pub(crate) dom: u32,
-    pub(crate) w: Vec<(u32, f32)>,
+    pub(crate) w: Weights,
 }
 
 impl Blend {
     pub(crate) fn one(i: u32) -> Self {
         Self {
             dom: i,
-            w: vec![(i, 1.0)],
+            w: Weights::Few([(i, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)], 1),
         }
     }
 
@@ -485,39 +634,54 @@ impl Blend {
     fn from_sorted(dom: u32, w: &[(u32, f64)]) -> Self {
         let total: f64 = w.iter().map(|x| x.1).sum();
         let norm = if total.abs() > 1e-12 { total } else { 1.0 };
-        let mut out = Vec::with_capacity(w.len());
-        out.extend(
-            w.iter()
+        Self {
+            dom,
+            w: w.iter()
                 .filter(|(_, w)| w.abs() > 1e-12)
-                .map(|&(i, w)| (i, (w / norm) as f32)),
-        );
-        Self { dom, w: out }
-    }
-
-    fn accumulate(acc: &mut Vec<(u32, f64)>, i: u32, w: f64) {
-        match acc.binary_search_by_key(&i, |x| x.0) {
-            Ok(k) => acc[k].1 += w,
-            Err(k) => acc.insert(k, (i, w)),
+                .map(|&(i, w)| (i, (w / norm) as f32))
+                .collect(),
         }
     }
 
     pub(crate) fn weighted(dom: u32, items: &[(u32, f32)]) -> Self {
-        let mut acc = Vec::with_capacity(items.len());
-        for &(i, w) in items {
-            Self::accumulate(&mut acc, i, w as f64);
+        Self::sum(dom, items.iter().copied())
+    }
+
+    /// Adds up the weights per source element and scales them to one.
+    pub(crate) fn sum(dom: u32, items: impl Iterator<Item = (u32, f32)>) -> Self {
+        let mut few = [(0u32, 0.0f64); 16];
+        let mut many: Vec<(u32, f64)> = Vec::new();
+        let mut n = 0;
+        for (i, w) in items {
+            if many.is_empty() {
+                let k = few[..n].partition_point(|x| x.0 < i);
+                if k < n && few[k].0 == i {
+                    few[k].1 += w as f64;
+                    continue;
+                }
+                if n < few.len() {
+                    few.copy_within(k..n, k + 1);
+                    few[k] = (i, w as f64);
+                    n += 1;
+                    continue;
+                }
+                many = few.to_vec();
+            }
+            match many.binary_search_by_key(&i, |x| x.0) {
+                Ok(k) => many[k].1 += w as f64,
+                Err(k) => many.insert(k, (i, w as f64)),
+            }
         }
-        Self::from_sorted(dom, &acc)
+        Self::from_sorted(dom, if many.is_empty() { &few[..n] } else { &many })
     }
 
     pub(crate) fn lerp(a: &Blend, b: &Blend, t: f32) -> Blend {
-        let mut acc = Vec::with_capacity(a.w.len() + b.w.len());
-        for &(i, w) in &a.w {
-            Self::accumulate(&mut acc, i, (w * (1.0 - t)) as f64);
-        }
-        for &(i, w) in &b.w {
-            Self::accumulate(&mut acc, i, (w * t) as f64);
-        }
-        Self::from_sorted(if t < 0.5 { a.dom } else { b.dom }, &acc)
+        Self::sum(
+            if t < 0.5 { a.dom } else { b.dom },
+            a.w.iter()
+                .map(|&(i, w)| (i, w * (1.0 - t)))
+                .chain(b.w.iter().map(|&(i, w)| (i, w * t))),
+        )
     }
 }
 
@@ -549,7 +713,7 @@ pub(crate) struct NewPoly {
     pub(crate) touched: bool,
     /// Primitive keeps the id of `src_prim` (as opposed to being a new primitive).
     pub(crate) keeps_id: bool,
-    pub(crate) tags: Vec<String>,
+    pub(crate) tags: Vec<Arc<str>>,
 }
 
 pub(crate) struct Build<'a> {
@@ -557,7 +721,9 @@ pub(crate) struct Build<'a> {
     pub(crate) pts: Vec<NewPt>,
     pub(crate) polys: Vec<NewPoly>,
     /// Named output edge groups as point pairs in builder point ids.
-    pub(crate) edge_tags: Vec<(String, u32, u32)>,
+    pub(crate) edge_tags: Vec<(Arc<str>, u32, u32)>,
+    /// Group names seen so far; all users of one name share it.
+    names: Vec<Arc<str>>,
 }
 
 impl<'a> Build<'a> {
@@ -571,6 +737,7 @@ impl<'a> Build<'a> {
                 original: true,
             })
             .collect();
+        let refs = src.point_refs();
         let mut polys = Vec::with_capacity(src.prim_count);
         for (prim, kind) in src.primitives.iter().enumerate() {
             let pts = if let GeoPrimKind::Polygon {
@@ -580,7 +747,7 @@ impl<'a> Build<'a> {
             {
                 Some(
                     (0..vert_count as usize)
-                        .map(|k| src.vertex_point_ref(vert_start as usize + k))
+                        .map(|k| refs.get(vert_start as usize + k).copied().unwrap_or(0))
                         .collect::<Vec<_>>(),
                 )
             } else {
@@ -611,6 +778,7 @@ impl<'a> Build<'a> {
             pts,
             polys,
             edge_tags: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -622,6 +790,15 @@ impl<'a> Build<'a> {
             original: false,
         });
         (self.pts.len() - 1) as u32
+    }
+
+    /// Shared copy of a group name.
+    pub(crate) fn name(&mut self, name: &str) -> Arc<str> {
+        if let Some(n) = self.names.iter().find(|n| ***n == *name) {
+            return n.clone();
+        }
+        self.names.push(name.into());
+        self.names[self.names.len() - 1].clone()
     }
 
     pub(crate) fn pos(&self, pt: u32) -> Vec3 {
@@ -637,6 +814,7 @@ impl<'a> Build<'a> {
         src_prim: u32,
         tag: Option<&str>,
     ) -> usize {
+        let tags = tag.map(|t| vec![self.name(t)]).unwrap_or_default();
         self.polys.push(NewPoly {
             pts: Some(pts),
             vtx,
@@ -645,37 +823,53 @@ impl<'a> Build<'a> {
             inherit_groups: false,
             touched: true,
             keeps_id: false,
-            tags: tag.map(|t| vec![t.to_string()]).unwrap_or_default(),
+            tags,
         });
         self.polys.len() - 1
     }
 
     /// Tags every edge of a polygon carrying `tag` that is shared with a polygon that does not.
     pub(crate) fn tag_border_edges(&mut self, poly_tags: &[&str], edge_tag: &str) {
-        // (edge, tagged) in polygon order; after the stable sort the last user of an edge wins
-        let mut owner: Vec<((u32, u32), bool)> = Vec::new();
+        // (start point -> end point, tagged) in polygon order; the last user of an edge wins
+        let points = self.pts.len();
+        let mut start = vec![0u32; points + 1];
+        for &p in self.polys.iter().filter_map(|p| p.pts.as_ref()).flatten() {
+            start[p as usize + 1] += 1;
+        }
+        for i in 0..points {
+            start[i + 1] += start[i];
+        }
+        let mut fill = start.clone();
+        let mut row = vec![(0u32, false); start[points] as usize];
         for poly in &self.polys {
             let Some(pts) = &poly.pts else { continue };
-            let tagged = poly.tags.iter().any(|t| poly_tags.contains(&t.as_str()));
+            let tagged = poly.tags.iter().any(|t| poly_tags.contains(&&**t));
             let n = pts.len();
             for i in 0..n {
-                owner.push(((pts[i], pts[(i + 1) % n]), tagged));
+                let k = &mut fill[pts[i] as usize];
+                row[*k as usize] = (pts[(i + 1) % n], tagged);
+                *k += 1;
             }
         }
-        owner.sort_by_key(|o| o.0);
-        owner.reverse();
-        owner.dedup_by_key(|o| o.0);
-        owner.reverse();
-        let mut out = Vec::new();
-        for &((a, b), tagged) in &owner {
-            if tagged
-                && let Ok(k) = owner.binary_search_by_key(&(b, a), |o| o.0)
-                && !owner[k].1
-            {
-                out.push((edge_tag.to_string(), a.min(b), a.max(b)));
+        let of = |p: u32| start[p as usize] as usize..start[p as usize + 1] as usize;
+        let last = |a: u32, b: u32| row[of(a)].iter().rev().find(|r| r.0 == b).map(|r| r.1);
+        let tag = self.name(edge_tag);
+        let mut out: Vec<(Arc<str>, u32, u32)> = Vec::new();
+        let mut ends: Vec<u32> = Vec::new();
+        for a in 0..points as u32 {
+            ends.clear();
+            ends.extend(row[of(a)].iter().map(|r| r.0));
+            ends.sort_unstable();
+            ends.dedup();
+            for &b in &ends {
+                if last(a, b) == Some(true) && last(b, a) == Some(false) {
+                    let (x, y) = (a.min(b), a.max(b));
+                    if out.last().is_none_or(|o| (o.1, o.2) != (x, y)) {
+                        out.push((tag.clone(), x, y));
+                    }
+                }
             }
         }
-        out.dedup();
         self.edge_tags.extend(out);
     }
 }
@@ -686,50 +880,56 @@ fn blend_pos(src: &GeoDetail, b: &Blend) -> Vec3 {
         .sum()
 }
 
-/// Writes the blend of `src[b]` into `dst[dst_idx]` honouring the attribute's interp rule.
-fn blend_into(
+/// Writes the blend `get(i)` of `src` into `dst[i]` for every element, honouring the
+/// attribute's interp rule.
+fn blend_column<'b>(
     dst: &mut AttrColumn,
-    dst_idx: usize,
     src: &AttrColumn,
-    b: &Blend,
     rule: AttrInterpRule,
+    get: impl Fn(usize) -> Option<&'b Blend> + Sync,
 ) {
     let linear = !matches!(rule, AttrInterpRule::CopyParent);
     macro_rules! float_blend {
         ($d:expr, $s:expr, $zero:expr, $n:expr, $post:expr) => {{
-            let mut acc = $zero;
-            let mut any = false;
-            for &(i, w) in &b.w {
-                if let Some(v) = $s.get(i as usize) {
-                    any = true;
-                    for k in 0..$n {
-                        acc[k] += v[k] * w;
+            let post: fn(&mut _) = $post;
+            $d.set_each(|i| {
+                let mut acc = $zero;
+                let mut any = false;
+                for &(i, w) in get(i)?.w.iter() {
+                    if let Some(v) = $s.get(i as usize) {
+                        any = true;
+                        for k in 0..$n {
+                            acc[k] += v[k] * w;
+                        }
                     }
                 }
-            }
-            if any {
-                let post: fn(&mut _) = $post;
-                post(&mut acc);
-                $d.set(dst_idx, acc);
-            }
+                any.then(|| {
+                    post(&mut acc);
+                    acc
+                })
+            });
         }};
     }
     match (dst, src) {
         (AttrColumn::F32(d), AttrColumn::F32(s)) if linear => {
             if matches!(rule, AttrInterpRule::Max) {
-                let v =
-                    b.w.iter()
+                d.set_each(|i| {
+                    let v = get(i)?
+                        .w
+                        .iter()
                         .filter_map(|&(i, _)| s.get(i as usize))
                         .fold(f32::NEG_INFINITY, f32::max);
-                if v.is_finite() {
-                    d.set(dst_idx, v);
-                }
+                    v.is_finite().then_some(v)
+                });
             } else {
-                let v: f32 =
-                    b.w.iter()
-                        .map(|&(i, w)| s.get_or_default(i as usize) * w)
-                        .sum();
-                d.set(dst_idx, v);
+                d.set_each(|i| {
+                    let b = get(i)?;
+                    Some(
+                        b.w.iter()
+                            .map(|&(i, w)| s.get_or_default(i as usize) * w)
+                            .sum(),
+                    )
+                });
             }
         }
         (AttrColumn::Vec2(d), AttrColumn::Vec2(s)) if linear => {
@@ -757,27 +957,48 @@ fn blend_into(
         (AttrColumn::I32(d), AttrColumn::I32(s))
             if matches!(rule, AttrInterpRule::OrBitmask | AttrInterpRule::Max) =>
         {
-            let vals = b.w.iter().filter_map(|&(i, _)| s.get(i as usize));
-            let v = if matches!(rule, AttrInterpRule::OrBitmask) {
-                vals.fold(0, |a, x| a | x)
-            } else {
-                vals.fold(i32::MIN, i32::max)
-            };
-            d.set(dst_idx, v);
+            d.set_each(|i| {
+                let vals = get(i)?.w.iter().filter_map(|&(i, _)| s.get(i as usize));
+                Some(if matches!(rule, AttrInterpRule::OrBitmask) {
+                    vals.fold(0, |a, x| a | x)
+                } else {
+                    vals.fold(i32::MIN, i32::max)
+                })
+            });
         }
         (AttrColumn::U32(d), AttrColumn::U32(s))
             if matches!(rule, AttrInterpRule::OrBitmask | AttrInterpRule::Max) =>
         {
-            let vals = b.w.iter().filter_map(|&(i, _)| s.get(i as usize));
-            let v = if matches!(rule, AttrInterpRule::OrBitmask) {
-                vals.fold(0, |a, x| a | x)
-            } else {
-                vals.fold(0, u32::max)
-            };
-            d.set(dst_idx, v);
+            d.set_each(|i| {
+                let vals = get(i)?.w.iter().filter_map(|&(i, _)| s.get(i as usize));
+                Some(if matches!(rule, AttrInterpRule::OrBitmask) {
+                    vals.fold(0, |a, x| a | x)
+                } else {
+                    vals.fold(0, u32::max)
+                })
+            });
         }
-        (d, s) => d.copy_from(dst_idx, s, b.dom as usize),
+        (d, s) => copy_column(d, s, |i| get(i).map(|b| b.dom as usize)),
     }
+}
+
+/// `dst[i] = src[from(i)]` for every element that has a source.
+fn copy_column(
+    dst: &mut AttrColumn,
+    src: &AttrColumn,
+    from: impl Fn(usize) -> Option<usize> + Sync,
+) {
+    macro_rules! copy {
+        ($($kind:ident),*) => {
+            match (dst, src) {
+                $((AttrColumn::$kind(d), AttrColumn::$kind(s)) => {
+                    d.set_each(|i| s.get(from(i)?));
+                })*
+                _ => {}
+            }
+        };
+    }
+    copy!(F32, I32, U32, Vec2, Vec3, Vec4, Quat, Mat4, InternedStr);
 }
 
 fn mark(group: &mut GeoGroup, idx: usize) {
@@ -786,12 +1007,112 @@ fn mark(group: &mut GeoGroup, idx: usize) {
 
 /// [`emit`] plus conversion of its bookkeeping to a [`TopoDelta`].
 pub(crate) fn emit_topo(build: Build<'_>) -> (GeoDetail, TopoDelta) {
+    let (geo, delta) = emit(&build);
+    (geo, delta.into_topo_delta())
+}
+
+/// Output of a build, kept so that a later build of the same source with the same topology only
+/// has to write its point and vertex values. The result is the same bit for bit.
+#[derive(Clone, Debug)]
+pub(crate) struct Emitted {
+    pts: Vec<NewPt>,
+    polys: Vec<NewPoly>,
+    edge_tags: Vec<(Arc<str>, u32, u32)>,
+    geo: GeoDetail,
+    delta: TopoDelta,
+}
+
+impl Emitted {
+    pub(crate) fn new(build: Build<'_>) -> Self {
+        let (geo, delta) = emit_topo_ref(&build);
+        Self {
+            pts: build.pts,
+            polys: build.polys,
+            edge_tags: build.edge_tags,
+            geo,
+            delta,
+        }
+    }
+
+    pub(crate) fn output(&self) -> (GeoDetail, TopoDelta) {
+        (self.geo.clone(), self.delta.clone())
+    }
+
+    /// Whether groups, edges and numbering of `build` would come out the same.
+    fn fits(&self, build: &Build<'_>) -> bool {
+        self.pts.len() == build.pts.len()
+            && self.polys.len() == build.polys.len()
+            && self.edge_tags == build.edge_tags
+            && self.pts.iter().zip(&build.pts).all(|(a, b)| {
+                a.blend.dom == b.blend.dom
+                    && a.carrier == b.carrier
+                    && a.original == b.original
+                    && !(a.original && (a.pos != b.pos || a.blend != b.blend))
+            })
+            && self.polys.iter().zip(&build.polys).all(|(a, b)| {
+                a.pts == b.pts
+                    && a.src_prim == b.src_prim
+                    && a.inherit_groups == b.inherit_groups
+                    && a.touched == b.touched
+                    && a.keeps_id == b.keeps_id
+                    && a.tags == b.tags
+            })
+            // curves and packed parts take the long way
+            && self.polys.iter().all(|p| p.pts.is_some())
+    }
+
+    /// Output of `build`, or `None` when its topology differs.
+    pub(crate) fn again(&self, build: &Build<'_>) -> Option<(GeoDetail, TopoDelta)> {
+        if !self.fits(build) {
+            return None;
+        }
+        let (_, kept) = live_points(build);
+        let mut out = self.geo.clone();
+        for col in out.point_attrs.values_mut() {
+            reset_column(col);
+        }
+        for (name, col) in out.vertex_attrs.iter_mut() {
+            if name != "point_ref" {
+                reset_column(col);
+            }
+        }
+        start_vertices(&mut out);
+        write_points(&mut out, build, &kept);
+        let mut corners = Vec::with_capacity(build.polys.len());
+        let mut touched = Vec::new();
+        for (prim, poly) in build.polys.iter().enumerate() {
+            if let GeoPrimKind::Polygon { vert_start, .. } = out.primitives[prim] {
+                corners.push((vert_start as usize, poly));
+            }
+            if poly.touched {
+                touched.push(prim);
+            }
+        }
+        write_vertices(&mut out, build.src, &corners);
+        recompute_normals(&mut out, &touched);
+        Some((out, self.delta.clone()))
+    }
+}
+
+pub(crate) fn emit_topo_ref(build: &Build<'_>) -> (GeoDetail, TopoDelta) {
     let (geo, delta) = emit(build);
     (geo, delta.into_topo_delta())
 }
 
+/// Every value back to the default of the column.
+fn reset_column(col: &mut AttrColumn) {
+    macro_rules! reset {
+        ($($kind:ident),*) => {
+            match col {
+                $(AttrColumn::$kind(c) => *c = PagedColumn::new(c.len, c.default_value),)*
+            }
+        };
+    }
+    reset!(F32, I32, U32, Vec2, Vec3, Vec4, Quat, Mat4, InternedStr);
+}
+
 /// Materialises a [`Build`] into a new [`GeoDetail`] plus its [`EmitDelta`].
-fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
+fn emit(build: &Build<'_>) -> (GeoDetail, EmitDelta) {
     let src = build.src;
     let mut out = GeoDetail::new();
     out.interner = src.interner.clone();
@@ -813,88 +1134,9 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
         }
     }
 
-    // ---- point liveness: drop source points that lost every reference ----
-    let mut src_used = vec![false; src.point_count];
-    for prim in &src.primitives {
-        match *prim {
-            GeoPrimKind::Polygon {
-                vert_start,
-                vert_count,
-            }
-            | GeoPrimKind::Polyline {
-                vert_start,
-                vert_count,
-            } => {
-                for k in 0..vert_count as usize {
-                    let p = src.vertex_point_ref(vert_start as usize + k) as usize;
-                    if p < src_used.len() {
-                        src_used[p] = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out_used = vec![false; build.pts.len()];
-    for poly in &build.polys {
-        if let Some(pts) = &poly.pts {
-            for &p in pts {
-                out_used[p as usize] = true;
-            }
-        }
-    }
-    // polylines keep their points
-    for poly in &build.polys {
-        if poly.pts.is_none()
-            && let Some(GeoPrimKind::Polyline {
-                vert_start,
-                vert_count,
-            }) = src.primitives.get(poly.src_prim as usize).copied()
-        {
-            for k in 0..vert_count as usize {
-                out_used[src.vertex_point_ref(vert_start as usize + k) as usize] = true;
-            }
-        }
-    }
-    let mut remap: Vec<Option<u32>> = vec![None; build.pts.len()];
-    let mut kept: Vec<usize> = Vec::new();
-    for (i, pt) in build.pts.iter().enumerate() {
-        let keep = if pt.original && i < src.point_count {
-            out_used[i] || !src_used[i]
-        } else {
-            out_used[i]
-        };
-        if keep {
-            remap[i] = Some(kept.len() as u32);
-            kept.push(i);
-        }
-    }
+    let (remap, kept) = live_points(build);
 
-    // ---- points ----
-    let point_attr_names: Vec<String> = out.point_attrs.keys().cloned().collect();
-    for _ in &kept {
-        out.add_point(Vec3::ZERO);
-    }
-    for name in &point_attr_names {
-        let (Some(scol), Some(dcol)) = (src.point_attrs.get(name), out.point_attrs.get_mut(name))
-        else {
-            continue;
-        };
-        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
-        let rule = if name == "P" {
-            AttrInterpRule::Lerp
-        } else {
-            rule
-        };
-        for (idx, &bi) in kept.iter().enumerate() {
-            blend_into(dcol, idx, scol, &build.pts[bi].blend, rule);
-        }
-    }
-    for (idx, &bi) in kept.iter().enumerate() {
-        if let Some(p) = build.pts[bi].pos {
-            out.set_point_position(idx, p);
-        }
-    }
+    write_points(&mut out, build, &kept);
 
     // ---- primitives ----
     let vertex_attr_names: Vec<String> = out
@@ -905,8 +1147,20 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
         .collect();
     let mut touched_prims = Vec::new();
     // vertex weights are written per column after the topology exists
-    let mut corners: Vec<(usize, &NewPoly)> = Vec::new();
-    for poly in &build.polys {
+    let mut corners: Vec<(usize, &NewPoly)> = Vec::with_capacity(build.polys.len());
+    let plain = build.polys.iter().all(|p| p.pts.is_some());
+    if plain {
+        add_polygons(&mut out, &build.polys, &remap);
+        for (prim, poly) in build.polys.iter().enumerate() {
+            if let GeoPrimKind::Polygon { vert_start, .. } = out.primitives[prim] {
+                corners.push((vert_start as usize, poly));
+            }
+            if poly.touched {
+                touched_prims.push(prim);
+            }
+        }
+    }
+    for poly in build.polys.iter().filter(|_| !plain) {
         match &poly.pts {
             Some(pts) => {
                 let mapped: Vec<u32> = pts
@@ -964,31 +1218,13 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
             },
         }
     }
-    for name in &vertex_attr_names {
-        let (Some(scol), Some(dcol)) = (src.vertex_attrs.get(name), out.vertex_attrs.get_mut(name))
-        else {
-            continue;
-        };
-        let rule = src.get_attr_interp_rule(AttrDomain::Vertex, name);
-        for (vstart, poly) in &corners {
-            for (k, vb) in poly.vtx.iter().enumerate() {
-                blend_into(dcol, vstart + k, scol, vb, rule);
-            }
-        }
-    }
-    if let Some(AttrColumn::Vec2(c)) = out.vertex_attrs.get_mut("uv0") {
-        for (vstart, poly) in &corners {
-            for (k, uv) in poly.uv_override.iter().flatten().enumerate() {
-                c.set(vstart + k, *uv);
-            }
-        }
-    }
+    write_vertices(&mut out, src, &corners);
     // every entry of `build.polys` makes one primitive, in order
     for (name, scol) in &src.prim_attrs {
         if let Some(dcol) = out.prim_attrs.get_mut(name) {
-            for (prim, poly) in build.polys.iter().enumerate() {
-                dcol.copy_from(prim, scol, poly.src_prim as usize);
-            }
+            copy_column(dcol, scol, |i| {
+                build.polys.get(i).map(|p| p.src_prim as usize)
+            });
         }
     }
     out.loose_edges = src
@@ -1023,17 +1259,23 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
         }
         out.prim_groups.insert(name.clone(), ng);
     }
-    for (oi, poly) in build.polys.iter().enumerate() {
-        for tag in &poly.tags {
-            out.set_group_member(GroupDomain::Prim, tag, oi, true);
-        }
-    }
+    let tagged = build
+        .polys
+        .iter()
+        .enumerate()
+        .flat_map(|(oi, p)| p.tags.iter().map(move |t| (t, oi)));
+    fill_groups(
+        &mut out.prim_groups,
+        GroupDomain::Prim,
+        out.prim_count,
+        tagged,
+    );
     for g in out.prim_groups.values_mut() {
         g.resize(out.prim_count);
     }
 
     out.edge_groups.clear();
-    out.rebuild_edge_table();
+    let rows = out.rebuild_edge_rows();
     let src_edge_sets: BTreeMap<&String, BTreeSet<[u32; 2]>> = src
         .edge_groups
         .iter()
@@ -1061,12 +1303,19 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
             out.edge_groups.insert((*name).clone(), ng);
         }
     }
+    let mut tagged: Vec<(&Arc<str>, usize)> = Vec::with_capacity(build.edge_tags.len());
     for (name, a, b) in &build.edge_tags {
         if let (Some(a), Some(b)) = (remap[*a as usize], remap[*b as usize]) {
-            let idx = out.intern_edge(a, b);
-            out.set_group_member(GroupDomain::Edge, name, idx, true);
+            let idx = rows.find(a, b).unwrap_or_else(|| out.intern_edge(a, b));
+            tagged.push((name, idx));
         }
     }
+    fill_groups(
+        &mut out.edge_groups,
+        GroupDomain::Edge,
+        out.edge_table.len(),
+        tagged.into_iter(),
+    );
     let edge_len = out.edge_table.len();
     for g in out.edge_groups.values_mut() {
         g.resize(edge_len);
@@ -1103,6 +1352,196 @@ fn emit(build: Build<'_>) -> (GeoDetail, EmitDelta) {
     (out, delta)
 }
 
+/// New number of every point and the list of points that stay. Source points that lost every
+/// reference go.
+fn live_points(build: &Build<'_>) -> (Vec<Option<u32>>, Vec<usize>) {
+    let src = build.src;
+    let mut src_used = vec![false; src.point_count];
+    for prim in &src.primitives {
+        match *prim {
+            GeoPrimKind::Polygon {
+                vert_start,
+                vert_count,
+            }
+            | GeoPrimKind::Polyline {
+                vert_start,
+                vert_count,
+            } => {
+                for k in 0..vert_count as usize {
+                    let p = src.vertex_point_ref(vert_start as usize + k) as usize;
+                    if p < src_used.len() {
+                        src_used[p] = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out_used = vec![false; build.pts.len()];
+    for poly in &build.polys {
+        if let Some(pts) = &poly.pts {
+            for &p in pts {
+                out_used[p as usize] = true;
+            }
+        }
+    }
+    // polylines keep their points
+    for poly in &build.polys {
+        if poly.pts.is_none()
+            && let Some(GeoPrimKind::Polyline {
+                vert_start,
+                vert_count,
+            }) = src.primitives.get(poly.src_prim as usize).copied()
+        {
+            for k in 0..vert_count as usize {
+                out_used[src.vertex_point_ref(vert_start as usize + k) as usize] = true;
+            }
+        }
+    }
+    let mut remap: Vec<Option<u32>> = vec![None; build.pts.len()];
+    let mut kept: Vec<usize> = Vec::new();
+    for (i, pt) in build.pts.iter().enumerate() {
+        let keep = if pt.original && i < src.point_count {
+            out_used[i] || !src_used[i]
+        } else {
+            out_used[i]
+        };
+        if keep {
+            remap[i] = Some(kept.len() as u32);
+            kept.push(i);
+        }
+    }
+    (remap, kept)
+}
+
+fn write_points(out: &mut GeoDetail, build: &Build<'_>, kept: &[usize]) {
+    let src = build.src;
+    let point_attr_names: Vec<String> = out.point_attrs.keys().cloned().collect();
+    out.point_count = kept.len();
+    for col in out.point_attrs.values_mut() {
+        col.resize(kept.len());
+    }
+    for name in &point_attr_names {
+        let (Some(scol), Some(dcol)) = (src.point_attrs.get(name), out.point_attrs.get_mut(name))
+        else {
+            continue;
+        };
+        let rule = src.get_attr_interp_rule(AttrDomain::Point, name);
+        let rule = if name == "P" {
+            AttrInterpRule::Lerp
+        } else {
+            rule
+        };
+        blend_column(dcol, scol, rule, |i| Some(&build.pts[kept[i]].blend));
+    }
+    if let Some(AttrColumn::Vec3(c)) = out.point_attrs.get_mut("P") {
+        c.set_each(|i| build.pts[kept[i]].pos.map(|p| p.to_array()));
+    }
+}
+
+fn write_vertices(out: &mut GeoDetail, src: &GeoDetail, corners: &[(usize, &NewPoly)]) {
+    let vertex_attr_names: Vec<String> = out
+        .vertex_attrs
+        .keys()
+        .filter(|n| n.as_str() != "point_ref")
+        .cloned()
+        .collect();
+    let mut vertex_blend: Vec<Option<&Blend>> = vec![None; out.vertex_count];
+    for (vstart, poly) in corners {
+        for (slot, b) in vertex_blend[*vstart..].iter_mut().zip(&poly.vtx) {
+            *slot = Some(b);
+        }
+    }
+    for name in &vertex_attr_names {
+        let (Some(scol), Some(dcol)) = (src.vertex_attrs.get(name), out.vertex_attrs.get_mut(name))
+        else {
+            continue;
+        };
+        let rule = src.get_attr_interp_rule(AttrDomain::Vertex, name);
+        blend_column(dcol, scol, rule, |i| vertex_blend[i]);
+    }
+    if let Some(AttrColumn::Vec2(c)) = out.vertex_attrs.get_mut("uv0") {
+        for (vstart, poly) in corners {
+            for (k, uv) in poly.uv_override.iter().flatten().enumerate() {
+                c.set(vstart + k, *uv);
+            }
+        }
+    }
+}
+
+/// Values of vertices that no blend writes.
+fn start_vertices(out: &mut GeoDetail) {
+    if let Some(AttrColumn::Vec2(c)) = out.vertex_attrs.get_mut("uv0") {
+        c.set_each(|_| Some([0.0; 2]));
+    }
+    if let Some(AttrColumn::Vec3(c)) = out.vertex_attrs.get_mut("N") {
+        c.set_each(|_| Some(Vec3::Y.to_array()));
+    }
+}
+
+/// Appends all polygons of a build at once.
+fn add_polygons(out: &mut GeoDetail, polys: &[NewPoly], remap: &[Option<u32>]) {
+    let mut refs: Vec<u32> = Vec::new();
+    for poly in polys {
+        let pts = poly.pts.as_deref().unwrap_or(&[]);
+        out.primitives.push(GeoPrimKind::Polygon {
+            vert_start: refs.len() as u32,
+            vert_count: pts.len() as u32,
+        });
+        refs.extend(
+            pts.iter()
+                .map(|&p| remap[p as usize].expect("referenced point kept")),
+        );
+    }
+    out.vertex_count = refs.len();
+    out.prim_count = polys.len();
+    for col in out.vertex_attrs.values_mut() {
+        col.resize(refs.len());
+    }
+    for col in out.prim_attrs.values_mut() {
+        col.resize(polys.len());
+    }
+    if let Some(AttrColumn::U32(c)) = out.vertex_attrs.get_mut("point_ref") {
+        c.set_each(|i| Some(refs[i]));
+    }
+    start_vertices(out);
+    for name in ["material_id", "smooth"] {
+        if let Some(AttrColumn::U32(c)) = out.prim_attrs.get_mut(name) {
+            c.set_each(|_| Some(0));
+        }
+    }
+    if let Some(AttrColumn::I32(c)) = out.prim_attrs.get_mut("fracture_piece_id") {
+        c.set_each(|_| Some(-1));
+    }
+}
+
+/// Adds elements to groups by name, making the groups that are missing.
+fn fill_groups<'t>(
+    groups: &mut BTreeMap<String, GeoGroup>,
+    domain: GroupDomain,
+    len: usize,
+    members: impl Iterator<Item = (&'t Arc<str>, usize)>,
+) {
+    // a handful of names, each shared by many members
+    let mut open: Vec<(&Arc<str>, GeoGroup)> = Vec::new();
+    for (name, idx) in members {
+        let k = open
+            .iter()
+            .position(|o| Arc::ptr_eq(o.0, name) || o.0 == name)
+            .unwrap_or_else(|| {
+                open.push((name, GeoGroup::new(domain, len)));
+                open.len() - 1
+            });
+        open[k].1.set(idx, true);
+    }
+    for (name, g) in open {
+        groups
+            .entry(name.to_string())
+            .or_insert_with(|| GeoGroup::new(domain, len))
+            .union_with(&g);
+    }
+}
+
 fn source_edge(a: Carrier, b: Carrier) -> Option<[u32; 2]> {
     let canon = |x: u32, y: u32| [x.min(y), x.max(y)];
     match (a, b) {
@@ -1125,44 +1564,86 @@ pub fn recompute_normals(geo: &mut GeoDetail, prims: &[usize]) {
     if prims.is_empty() {
         return;
     }
-    let polys = collect_polys(geo);
-    let smooth_of = |prim: usize| match geo.prim_attrs.get("smooth") {
-        Some(AttrColumn::U32(c)) => c.get_or_default(prim) != 0,
-        _ => false,
+    let refs = geo.point_refs();
+    let pos: Vec<[f32; 3]> = match geo.point_attrs.get("P") {
+        Some(AttrColumn::Vec3(c)) => c.to_vec(),
+        _ => Vec::new(),
     };
-    let mut face_n: BTreeMap<u32, Vec3> = BTreeMap::new();
-    let mut point_n = vec![Vec3::ZERO; geo.point_count];
-    for poly in &polys {
-        let n = newell(geo, &poly.pts);
-        face_n.insert(poly.prim, n.normalize_or(Vec3::Y));
-        if smooth_of(poly.prim as usize) {
-            for &p in &poly.pts {
-                point_n[p as usize] += n;
+    let smooth: Option<Vec<u32>> = match geo.prim_attrs.get("smooth") {
+        Some(AttrColumn::U32(c)) if !(c.is_all_constant() && c.get_or_default(0) == 0) => {
+            Some(c.to_vec())
+        }
+        _ => None,
+    };
+    let smooth_of = |prim: usize| {
+        smooth
+            .as_ref()
+            .is_some_and(|c| c.get(prim).copied().unwrap_or(0) != 0)
+    };
+    let at = |p: u32| Vec3::from_array(pos.get(p as usize).copied().unwrap_or([0.0; 3]));
+    let newell_of = |first: usize, n: usize| {
+        let mut nrm = Vec3::ZERO;
+        for i in 0..n {
+            let a = at(refs[first + i]);
+            let b = at(refs[first + (i + 1) % n]);
+            nrm.x += (a.y - b.y) * (a.z + b.z);
+            nrm.y += (a.z - b.z) * (a.x + b.x);
+            nrm.z += (a.x - b.x) * (a.y + b.y);
+        }
+        nrm
+    };
+    let mut point_n = Vec::new();
+    if smooth.is_some() {
+        point_n = vec![Vec3::ZERO; geo.point_count];
+        for (prim, kind) in geo.primitives.iter().enumerate() {
+            if let GeoPrimKind::Polygon {
+                vert_start,
+                vert_count,
+            } = *kind
+                && smooth_of(prim)
+            {
+                let (first, n) = (vert_start as usize, vert_count as usize);
+                let nrm = newell_of(first, n);
+                for &p in &refs[first..first + n] {
+                    point_n[p as usize] += nrm;
+                }
             }
         }
     }
-    let want: BTreeSet<usize> = prims.iter().copied().collect();
-    let mut writes = Vec::new();
-    for poly in &polys {
-        if !want.contains(&(poly.prim as usize)) {
+    let mut want = vec![false; geo.primitives.len()];
+    for &p in prims {
+        if let Some(w) = want.get_mut(p) {
+            *w = true;
+        }
+    }
+    let Some(AttrColumn::Vec3(c)) = geo.vertex_attrs.get_mut("N") else {
+        return;
+    };
+    let mut new_n: Vec<Option<[f32; 3]>> = vec![None; refs.len()];
+    for (prim, kind) in geo.primitives.iter().enumerate() {
+        let GeoPrimKind::Polygon {
+            vert_start,
+            vert_count,
+        } = *kind
+        else {
+            continue;
+        };
+        if !want[prim] {
             continue;
         }
-        let smooth = smooth_of(poly.prim as usize);
-        let fnrm = face_n[&poly.prim];
-        for (k, &p) in poly.pts.iter().enumerate() {
+        let (first, n) = (vert_start as usize, vert_count as usize);
+        let fnrm = newell_of(first, n).normalize_or(Vec3::Y);
+        let smooth = smooth_of(prim);
+        for v in first..first + n {
             let n = if smooth {
-                point_n[p as usize].normalize_or(fnrm)
+                point_n[refs[v] as usize].normalize_or(fnrm)
             } else {
                 fnrm
             };
-            writes.push((poly.vtx(k) as usize, n));
+            new_n[v] = Some(n.to_array());
         }
     }
-    if let Some(AttrColumn::Vec3(c)) = geo.vertex_attrs.get_mut("N") {
-        for (v, n) in writes {
-            c.set(v, n.to_array());
-        }
-    }
+    c.set_each(|i| new_n[i]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1275,7 +1756,7 @@ pub fn poly_bevel(
                 None => he
                     .keys()
                     .filter(|(a, b)| a < b)
-                    .map(|&(a, b)| [a, b])
+                    .map(|(a, b)| [a, b])
                     .collect(),
             };
             for [a, b] in candidates {
@@ -1582,7 +2063,7 @@ pub fn poly_bevel(
                 }
             }
         }
-        let name = params.boundary_edge_group.clone();
+        let name = build.name(&params.boundary_edge_group);
         let extra: Vec<_> = owner
             .iter()
             .filter(|(a, b)| {
@@ -1597,6 +2078,9 @@ pub fn poly_bevel(
 }
 
 pub(crate) fn dedup_cyclic(pts: &mut Vec<u32>, vtx: &mut Vec<Blend>) {
+    if pts.len() < 2 || (0..pts.len()).all(|i| pts[i] != pts[(i + 1) % pts.len()]) {
+        return;
+    }
     let mut i = 0;
     while pts.len() > 1 && i < pts.len() {
         let j = (i + 1) % pts.len();
@@ -1832,7 +2316,7 @@ pub fn poly_extrude(
             let slot = &mut build.polys[poly.prim as usize];
             slot.pts = Some(poly.pts.iter().map(|&p| r(p, rows)).collect());
             slot.touched = true;
-            slot.tags.push(params.front_group.clone());
+            slot.tags.push(params.front_group.as_str().into());
         }
         // side walls
         for &(a, b, pi, c) in &border {
@@ -1926,7 +2410,9 @@ pub fn poly_fill(
                 let n = pts.len();
                 let idx = build.add_poly(pts, vtx, src_prim, Some(params.cap_group.as_str()));
                 if n > 4 {
-                    build.polys[idx].tags.push(params.ngon_group.clone());
+                    build.polys[idx]
+                        .tags
+                        .push(params.ngon_group.as_str().into());
                 }
             }
             FillMode::TriangleFan => {
@@ -2365,7 +2851,7 @@ fn subdivide_once(
         }
     }
     let had_crease = !sharp.is_empty() || src.vertex_attrs.contains_key(&params.crease_attr);
-    let (mut out, delta) = emit(build);
+    let (mut out, delta) = emit(&build);
     if had_crease {
         out.ensure_attr(
             AttrDomain::Vertex,
@@ -2729,7 +3215,7 @@ mod tests {
         let side_count = polys.iter().filter(|p| p.pts.len() == 4).count();
         b.polys
             .retain(|p| p.pts.as_ref().is_some_and(|q| q.len() == 4));
-        let (tube, _) = emit(b);
+        let (tube, _) = emit(&b);
         assert_eq!(tube.prim_count, side_count);
         assert_eq!(manifold_report(&tube).boundary_edges, 16);
         for mode in [FillMode::Ngon, FillMode::TriangleFan] {
