@@ -106,3 +106,16 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G6b Cargo CI gates | **Cargo job + local wrapper delivered; Actions unrun** | Workflow adds changes path filter, `cargo-foreplay-ir-tests` (cargo test -p foreplay-ir --locked), `gpu-gate-guard` explicitly skipped-unavailable; existing ledger job intact. `scripts/run_convergence_ci.sh --output .../receipt.json` exits 0: ledger OK, 16 tests, wrapper, 61 unit + 4 integration IR tests, `cargo_checks_executed=true`, `gpu_checks_executed=false`; receipt deterministic. No GitHub Actions run, no branch protection; megawave excluded. [README](continuum-ci-cargo-gates-v1/README.md) |
 
 **Lead verification:** recorded agent runs: Tessera gate 10 tests, DAG 27 tests, Continuum indirect 5+1+1 tests, IR consumer 5+7 tests, T3 script run, CI local wrapper exit 0. Remaining gaps: desktop eframe zero-copy host, T-01 closure (DAG traversal, streaming, 1M drawn, materials, second backend, frame time), DAG hierarchy roots/incomplete mixing/holes/no legacy control, p95<2 ms repeatability and encoder-level timings, no spawn channel, no cook/editor consumers, T3 AO and T2/T4, actual CI. Goal not complete.
+
+---
+
+## Wave F — remaining hard gates
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3e DAG hierarchy | Fix ClusterDagBuilder root/parent failure, implement hierarchical traversal and mixed-LOD cull; add legacy control; diagnose 373 hole pixels. | `nanite_cluster_gpu.rs`, `tessera.rs`, DAG proof/docs | hierarchy valid per-node; first hierarchical traversal receipt; holes/control addressed; no fake 1M |
+| G3f Work-item cap | Remove/chunk the fixed 2048-work-item cap for compressed visbuf (dynamic buffers/work list), prove >2048 in-cap cut renders. | `nanite_compressed_visbuf.rs`, new proof/docs | >2048 items actual dispatch & pixel receipt, existing tests pass; qualifiers honest |
+| G3g Desktop same-device host | Enable zero-copy present for stock eframe host via same-device `WgpuRenderDevice` construction; test path and capture. | `foreplay-platform`/`foreplay-render` wgpu device constructor, editor host, proof/docs | same-device host valid, zero-copy present frames count; or exact blocker |
+| G4d Continuum spawn channel | Add GPU spawn/burst input + alive list update to resident runner without per-step full-state upload; measure (maybe sub-emitter). | `gpu_particles_advanced.rs`, new proof/docs; no Tessera/editor | spawn changes live count, 100k style stable, tests; honest limits |
+| G7c T3 AO | Compute a CPU/ray AO reference for displaced block (hemisphere sampling) and measure AO error/occlusion vs candidate; AO gate if feasible. | scripts/dense-truth-t3 docs only | AO measured with named truth and limit; no AAA claim |
+| G2c Trim runtime route | Integrate `TrimMipTailMaterialSet` into a live player runtime/offscreen path or cook manifest loader; avoid proof-only route. | player runtime/new proof, docs; no IR/Tessera | runtime consumes cached materials + mip chains, capture; remaining live gaps stated |

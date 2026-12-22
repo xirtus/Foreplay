@@ -22,6 +22,10 @@ use crate::polyamour_runtime::{
     LivePolyamourNodeState, LivePolyamourStats, PolyamourRuntimeError, hot_rebuild_node_collider,
     pack_node_id, parse_parametric_modifiers, unpack_node_id,
 };
+use crate::trim_mip_tail_materials::{
+    TrimMipTailMaterialSet, TrimMipTailQuadPlacement, TrimMipTailRuntimeAttachment,
+    TrimMipTailRuntimeStats,
+};
 use bevy_math::{Mat4, Vec3};
 use foreplay_audio::{AudioRingBuffer, CpalAudioDriver};
 use foreplay_core::SceneTree;
@@ -107,6 +111,10 @@ pub struct PlayerRuntime {
     /// `unified_scene_input` sets `UnifiedRenderFrameInput.particles = Some(seed_state)` every
     /// frame; the cached unified runner seeds once and then steps its GPU-resident buffers.
     continuum_particles: Option<crate::continuum_producer::ContinuumParticleProducer>,
+    /// Persistent owner of a loaded MatSynth trim-sheet material set. When attached with a
+    /// selected region and enabled, `unified_scene_input` appends one quad bound to the set's
+    /// cached `Arc<ImportedPbrTextures>` (no loader call, hash, decode or rebuild per frame).
+    trim_mip_tail_materials: Option<TrimMipTailRuntimeAttachment>,
     roads: road_surface::RoadScene,
     rocks: rock_scene::RockScene,
     flora: flora_scene::FloraScene,
@@ -318,6 +326,7 @@ impl PlayerRuntime {
             live_polyamour_meshes: BTreeMap::new(),
             ray_config: UnifiedRayConfig::default(),
             continuum_particles: None,
+            trim_mip_tail_materials: None,
             roads,
             rocks,
             flora: flora_scene::FloraScene::default(),
@@ -839,6 +848,126 @@ impl PlayerRuntime {
         }
     }
 
+    /// Attach a validated MatSynth trim-sheet material set to the runtime.
+    ///
+    /// The set (and its cached `Arc<ImportedPbrTextures>` per region) stays owned by the
+    /// runtime across frames. The attachment starts **disabled** with **no region selected**,
+    /// so attaching alone does not change a frame. Select a region with
+    /// [`Self::select_trim_mip_tail_region`], then enable with
+    /// [`Self::set_trim_mip_tail_materials_enabled`]. While enabled,
+    /// [`Self::render_offscreen_unified_hdr`] (and the other `unified_scene_input` consumers)
+    /// appends one opaque two-triangle quad at `placement`, bound to the selected region's
+    /// cached material. Per frame the builder only clones that `Arc` and builds four vertices:
+    /// no manifest parse, artifact hash, PNG decode or `ImportedPbrTextures` rebuild.
+    pub fn attach_trim_mip_tail_materials(
+        &mut self,
+        materials: TrimMipTailMaterialSet,
+        placement: TrimMipTailQuadPlacement,
+    ) {
+        self.trim_mip_tail_materials = Some(TrimMipTailRuntimeAttachment::new(materials, placement));
+    }
+
+    /// Detach and return the runtime-owned trim attachment (`None` if not attached).
+    pub fn detach_trim_mip_tail_materials(&mut self) -> Option<TrimMipTailRuntimeAttachment> {
+        self.trim_mip_tail_materials.take()
+    }
+
+    /// Borrow the attached trim material attachment (selection, placement, stats, set).
+    #[must_use]
+    pub fn trim_mip_tail_attachment(&self) -> Option<&TrimMipTailRuntimeAttachment> {
+        self.trim_mip_tail_materials.as_ref()
+    }
+
+    /// Mutably borrow the attached trim material attachment.
+    pub fn trim_mip_tail_attachment_mut(
+        &mut self,
+    ) -> Option<&mut TrimMipTailRuntimeAttachment> {
+        self.trim_mip_tail_materials.as_mut()
+    }
+
+    /// Borrow the runtime-owned loaded material set (`None` if not attached).
+    #[must_use]
+    pub fn trim_mip_tail_materials(&self) -> Option<&TrimMipTailMaterialSet> {
+        self.trim_mip_tail_materials
+            .as_ref()
+            .map(TrimMipTailRuntimeAttachment::materials)
+    }
+
+    /// Select the trim region drawn from the attached set.
+    ///
+    /// Returns `false` when no set is attached or the region is not in the loaded set; a
+    /// failed selection leaves any previous selection unchanged.
+    pub fn select_trim_mip_tail_region(&mut self, region_id: &str) -> bool {
+        match self.trim_mip_tail_materials.as_mut() {
+            Some(attachment) => attachment.select_region(region_id),
+            None => false,
+        }
+    }
+
+    /// Clear the selected trim region (if a set is attached). Returns whether a set is attached.
+    pub fn clear_trim_mip_tail_region(&mut self) -> bool {
+        match self.trim_mip_tail_materials.as_mut() {
+            Some(attachment) => {
+                attachment.clear_region_selection();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The selected trim region, if a set is attached and a region was selected.
+    #[must_use]
+    pub fn trim_mip_tail_region(&self) -> Option<&str> {
+        self.trim_mip_tail_materials
+            .as_ref()
+            .and_then(TrimMipTailRuntimeAttachment::selected_region)
+    }
+
+    /// Enable or disable the runtime's trim quad.
+    ///
+    /// Returns `false` when no set is attached, or when enabling without a selected region.
+    /// Disabling keeps the set and selection alive: re-enabling reuses the same cached
+    /// `Arc`s, so nothing is reloaded, hashed, decoded or uploaded anew.
+    pub fn set_trim_mip_tail_materials_enabled(&mut self, enabled: bool) -> bool {
+        match self.trim_mip_tail_materials.as_mut() {
+            Some(attachment) => {
+                if enabled && attachment.selected_region().is_none() {
+                    return false;
+                }
+                attachment.set_enabled(enabled);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether the attached trim quad is currently enabled (`false` when none attached).
+    #[must_use]
+    pub fn trim_mip_tail_materials_enabled(&self) -> bool {
+        self.trim_mip_tail_materials
+            .as_ref()
+            .is_some_and(TrimMipTailRuntimeAttachment::is_enabled)
+    }
+
+    /// Replace the world placement of the runtime-owned trim quad (if attached).
+    pub fn set_trim_mip_tail_placement(&mut self, placement: TrimMipTailQuadPlacement) -> bool {
+        match self.trim_mip_tail_materials.as_mut() {
+            Some(attachment) => {
+                attachment.set_placement(placement);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Counters from the runtime's trim frame-input builder (`None` when not attached).
+    #[must_use]
+    pub fn trim_mip_tail_runtime_stats(&self) -> Option<TrimMipTailRuntimeStats> {
+        self.trim_mip_tail_materials
+            .as_ref()
+            .map(TrimMipTailRuntimeAttachment::stats)
+    }
+
     /// Diagnostics from loading committed terrain, road and cave support.
     #[must_use]
     pub fn authored_terrain_diagnostics(&self) -> &[String] {
@@ -1109,6 +1238,26 @@ impl PlayerRuntime {
         // state in place (only the small uniform block is uploaded per later frame).
         if let Some(producer) = self.continuum_particles.as_mut() {
             input.particles = producer.frame_input(camera_position, self.tick_count as u32);
+        }
+
+        // Production MatSynth trim material: the runtime owns the loaded, cached set and asks
+        // it for this frame's one trim quad. `frame_draw` only clones the cached
+        // `Arc<ImportedPbrTextures>` and builds four vertices -- no manifest parse, PNG hash,
+        // decode or material rebuild happens here. The imported texture list is parallel to the
+        // draw list: pad any existing slots with `None` (the renderer's "no imported maps"
+        // meaning) so the appended quad's material lands at its own draw index.
+        if let Some(trim) = self.trim_mip_tail_materials.as_mut() {
+            if let Some(draw) = trim.frame_draw() {
+                if draw_extras.len() < draw_items.len() {
+                    draw_extras.resize(draw_items.len(), UnifiedDrawExtras::default());
+                }
+                if imported_pbr_textures.len() < draw_items.len() {
+                    imported_pbr_textures.resize(draw_items.len(), None);
+                }
+                draw_items.push(draw.draw_item);
+                draw_extras.push(UnifiedDrawExtras::default());
+                imported_pbr_textures.push(Some(draw.material));
+            }
         }
 
         Ok(input)
@@ -1826,5 +1975,141 @@ mod tests {
                 assert!(out.rt_vram_bytes > 0);
             }
         }
+    }
+
+    /// Additive runtime trim-material path: the real `unified_scene_input` builder appends
+    /// one quad bound to the `TrimMipTailMaterialSet`'s cached `Arc` without re-running the
+    /// loader. No GPU draw is required to assert the frame-input wiring (the proof binary
+    /// captures the GPU frame).
+    #[test]
+    fn trim_mip_tail_attachment_appends_cached_material_quad_to_unified_scene_input() {
+        use crate::trim_mip_tail_materials::{TrimMipTailMaterialSet, TrimMipTailQuadPlacement};
+        use foreplay_ir::trim_sheet::TrimSheetSpec;
+        use std::sync::Arc;
+
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture_dir = repo.join("docs/design/matsynth-trim-baseline-fixture");
+        let manifest_path =
+            repo.join("docs/design/matsynth-trim-mip-tail-contract-v1/mip_tail_manifest.json");
+        let spec: TrimSheetSpec = serde_json::from_slice(
+            &std::fs::read(fixture_dir.join("trim_sheet_spec.json")).expect("read fixture spec"),
+        )
+        .expect("parse fixture spec");
+        let set = TrimMipTailMaterialSet::load(&manifest_path, Some(&spec))
+            .expect("load trim material set");
+        let region = "trim_top_red_plaster_weathered";
+        let initial_verification = set.verification();
+        let initial_ptr = Arc::as_ptr(&set.material(region).expect("region cached")) as usize;
+        assert_eq!(set.len(), 12);
+
+        let mut scene = IrScene::new("TrimRuntimeWiringTest");
+        let mut cam = create_ir_node(
+            NodeId {
+                generation: NonZeroU32::new(1).unwrap(),
+                index: 0,
+            },
+            "TrimCamera",
+            "Camera3D",
+        );
+        cam.properties
+            .insert("position".into(), IrValue::Vec3([0.0, 0.0, 5.2]));
+        cam.properties
+            .insert("target".into(), IrValue::Vec3([0.0, 0.0, 0.0]));
+        cam.properties.insert("fov".into(), IrValue::F64(30.0));
+        scene.nodes.insert(cam.id, cam);
+        let mut sun = create_ir_node(
+            NodeId {
+                generation: NonZeroU32::new(1).unwrap(),
+                index: 1,
+            },
+            "TrimKey",
+            "DirectionalLight3D",
+        );
+        sun.properties
+            .insert("direction".into(), IrValue::Vec3([0.58, -0.48, -0.66]));
+        sun.properties
+            .insert("light_energy".into(), IrValue::F64(3.4));
+        scene.nodes.insert(sun.id, sun);
+
+        let mut runtime = PlayerRuntime::new(scene);
+        let baseline = runtime
+            .unified_scene_input(256, 128)
+            .expect("baseline input");
+        let baseline_draws = baseline.draw_items.len();
+        assert!(runtime.trim_mip_tail_materials().is_none());
+        assert!(!runtime.select_trim_mip_tail_region(region));
+        assert!(!runtime.set_trim_mip_tail_materials_enabled(true));
+
+        let placement = TrimMipTailQuadPlacement {
+            center: [0.0, 0.0, 0.0],
+            width_m: 4.0,
+            height_m: 1.0,
+            yaw_radians: 0.0,
+        };
+        runtime.attach_trim_mip_tail_materials(set, placement);
+        assert!(
+            !runtime.trim_mip_tail_materials_enabled(),
+            "attachment starts disabled"
+        );
+        assert_eq!(runtime.trim_mip_tail_region(), None);
+        assert!(
+            !runtime.set_trim_mip_tail_materials_enabled(true),
+            "enable without a selected region must fail"
+        );
+        assert!(!runtime.select_trim_mip_tail_region("unknown_region"));
+        assert!(runtime.select_trim_mip_tail_region(region));
+        assert!(runtime.set_trim_mip_tail_materials_enabled(true));
+
+        for _ in 0..3 {
+            let input = runtime
+                .unified_scene_input(256, 128)
+                .expect("trim input");
+            assert_eq!(input.draw_items.len(), baseline_draws + 1);
+            assert_eq!(input.draw_extras.len(), input.draw_items.len());
+            assert_eq!(input.imported_pbr_textures.len(), input.draw_items.len());
+            let material = input
+                .imported_pbr_textures
+                .last()
+                .expect("trim slot")
+                .as_ref()
+                .expect("trim material");
+            assert_eq!(
+                Arc::as_ptr(material) as usize,
+                initial_ptr,
+                "same cached Arc handed to the frame input on every frame"
+            );
+            let quad = input.draw_items.last().expect("trim quad");
+            assert_eq!(quad.vertices.len(), 4);
+            assert_eq!(quad.indices, vec![0, 1, 2, 0, 2, 3]);
+            let set = runtime.trim_mip_tail_materials().expect("set still owned");
+            assert_eq!(
+                set.verification(),
+                initial_verification,
+                "loader counters unchanged: no reload happened"
+            );
+            assert_eq!(
+                set.material(region).map(|m| Arc::as_ptr(&m) as usize),
+                Some(initial_ptr)
+            );
+        }
+        let stats = runtime.trim_mip_tail_runtime_stats().expect("stats");
+        assert_eq!(stats.frames_considered, 3);
+        assert_eq!(stats.frames_emitted, 3);
+        assert_eq!(stats.material_arc_binds, 3);
+
+        assert!(runtime.set_trim_mip_tail_materials_enabled(false));
+        let off = runtime.unified_scene_input(256, 128).expect("off input");
+        assert_eq!(off.draw_items.len(), baseline_draws);
+        let stats = runtime.trim_mip_tail_runtime_stats().expect("stats");
+        assert_eq!(stats.frames_considered, 4);
+        assert_eq!(stats.frames_emitted, 3);
+        assert_eq!(runtime.trim_mip_tail_region(), Some(region));
+        assert!(runtime.clear_trim_mip_tail_region());
+        assert_eq!(runtime.trim_mip_tail_region(), None);
+        let detached = runtime
+            .detach_trim_mip_tail_materials()
+            .expect("detach returns attachment");
+        assert!(runtime.trim_mip_tail_materials().is_none());
+        assert_eq!(detached.materials().len(), 12);
     }
 }

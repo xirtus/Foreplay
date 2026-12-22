@@ -486,6 +486,79 @@ impl Default for SubEmitterConfig {
     }
 }
 
+/// One deterministic **GPU-expanded particle burst** for the resident runner.
+///
+/// A burst is a single descriptor. [`AdvancedParticlesGpuRunner::burst_resident`] uploads it in
+/// one small uniform block and dispatches `cs_expand_particle_burst`, which writes `count`
+/// consecutive resident slots `[active..active+count)` — position, velocity, lifetime, colour,
+/// flags, per-particle seed and the initial trail-ring rows — on the GPU from `seed`. The host
+/// never builds or uploads the per-particle records.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleBurst {
+    pub origin: Vec3,
+    pub velocity: Vec3,
+    pub color: [f32; 3],
+    pub radius: f32,
+    pub lifetime: f32,
+    /// Number of consecutive resident slots to fill.
+    pub count: u32,
+    /// Base hash seed; slot `k` uses `seed + k * 977`.
+    pub seed: u32,
+    /// Per-particle radial offset scatter (m) around `origin`.
+    pub position_spread: f32,
+    /// Per-particle speed jitter (m/s) along the hash direction.
+    pub speed_spread: f32,
+    /// Fractional lifetime variation (`lifetime * (1 + jitter * signed hash)`).
+    pub lifetime_jitter: f32,
+    pub emit_trail: bool,
+}
+
+impl ParticleBurst {
+    /// Create a burst with no spread: every slot gets `origin`, `velocity` and `lifetime`.
+    #[must_use]
+    pub const fn new(origin: Vec3, velocity: Vec3, lifetime: f32, count: u32, seed: u32) -> Self {
+        Self {
+            origin,
+            velocity,
+            color: [1.0, 0.9, 0.7],
+            radius: 0.05,
+            lifetime,
+            count,
+            seed,
+            position_spread: 0.0,
+            speed_spread: 0.0,
+            lifetime_jitter: 0.0,
+            emit_trail: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn with_color(mut self, color: [f32; 3], radius: f32) -> Self {
+        self.color = color;
+        self.radius = radius;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_spread(
+        mut self,
+        position_spread: f32,
+        speed_spread: f32,
+        lifetime_jitter: f32,
+    ) -> Self {
+        self.position_spread = position_spread;
+        self.speed_spread = speed_spread;
+        self.lifetime_jitter = lifetime_jitter;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_emit_trail(mut self, emit_trail: bool) -> Self {
+        self.emit_trail = emit_trail;
+        self
+    }
+}
+
 /// Simulation parameters for [`step_advanced_particles_cpu`] / [`step_advanced_particles_gpu`].
 #[derive(Clone, Debug)]
 pub struct AdvancedParticleSimInput {
@@ -515,6 +588,25 @@ pub struct AdvancedParticleSimInput {
     /// `1.0` preserves the historic radius clamp exactly). It is a per-effect visual knob, not
     /// simulation state: it is never uploaded into `pt_p` and does not change particle digests.
     pub render_radius_scale: f32,
+    /// Spare resident slot capacity reserved at the seed **in addition to** `particles.len()`
+    /// when `resident_state` is true (default `0` = no headroom = the spawn channel rejects).
+    ///
+    /// The resident runner seeds buffers for `max(particles.len(), resident_capacity)` slots
+    /// once; the unused tail is then filled incrementally by
+    /// [`AdvancedParticlesGpuRunner::append_resident_particles`] /
+    /// [`AdvancedParticlesGpuRunner::burst_resident`] (or by the one-shot
+    /// [`Self::resident_spawns`] / [`Self::resident_bursts`] fields) without rewriting the
+    /// seeded particle array. Keep this value stable in every per-step input: a changed
+    /// capacity is a new layout and re-seeds.
+    pub resident_capacity: u32,
+    /// One-shot host-authored particle records appended to the resident tail **before** this
+    /// step (ignored by the stateless oracle). Submitted once per call: resubmitting the same
+    /// input appends the batch again, subject to the reserved capacity. Cannot be combined with
+    /// the seeding call (seed first, then submit spawns on a later call).
+    pub resident_spawns: Vec<AdvancedGpuParticle>,
+    /// One-shot GPU-expanded burst descriptors appended before this step (see
+    /// [`ParticleBurst`] and [`Self::resident_spawns`] for the submission semantics).
+    pub resident_bursts: Vec<ParticleBurst>,
 }
 
 impl AdvancedParticleSimInput {
@@ -546,6 +638,9 @@ impl AdvancedParticleSimInput {
             debug_readback: false,
             resident_state: false,
             render_radius_scale: 1.0,
+            resident_capacity: 0,
+            resident_spawns: Vec::new(),
+            resident_bursts: Vec::new(),
         }
     }
 
@@ -572,6 +667,28 @@ impl AdvancedParticleSimInput {
     #[must_use]
     pub const fn with_render_radius_scale(mut self, scale: f32) -> Self {
         self.render_radius_scale = scale;
+        self
+    }
+
+    /// Reserve `capacity` resident particle slots (must be at least `particles.len()` to add
+    /// headroom) for incremental spawns after the seed.
+    #[must_use]
+    pub const fn with_resident_capacity(mut self, capacity: u32) -> Self {
+        self.resident_capacity = capacity;
+        self
+    }
+
+    /// Attach the one-shot batch of host-authored particle records to append before this step.
+    #[must_use]
+    pub fn with_resident_spawns(mut self, spawns: Vec<AdvancedGpuParticle>) -> Self {
+        self.resident_spawns = spawns;
+        self
+    }
+
+    /// Attach the one-shot list of GPU-expanded bursts to append before this step.
+    #[must_use]
+    pub fn with_resident_bursts(mut self, bursts: Vec<ParticleBurst>) -> Self {
+        self.resident_bursts = bursts;
         self
     }
 }
@@ -657,6 +774,21 @@ struct SimCounters {
     parent_collisions: u32,
     parent_deaths: u32,
 }
+
+/// Uniform block for `cs_expand_particle_burst` (five `vec4`s = 80 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+struct ParticleBurstUniforms {
+    origin_lifetime: [f32; 4],
+    velocity_spread: [f32; 4],
+    color_radius: [f32; 4],
+    /// `[slot_offset, count, base_seed, emit_trail]`
+    params: [u32; 4],
+    /// `[position_spread, lifetime_jitter, trail_capacity, 0]`
+    params2: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ParticleBurstUniforms>() == 80);
 
 fn pack_attractors_and_colliders(
     attractors: &[ParticleAttractor3D],
@@ -1619,6 +1751,58 @@ impl ParticleCompactionReadback {
                     0,
                 ]
     }
+}
+
+/// Cumulative instrumentation of the resident **spawn / burst channel** (additive to
+/// [`ParticleResidencyMetrics`], whose `particle_state_uploads` counts only whole-array
+/// uploads). Direct slot appends and GPU burst expansions are counted separately so a proof can
+/// show that appending slots never rewrites the seeded particle array.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticleSpawnMetrics {
+    /// Successful spawn/burst calls.
+    pub spawn_requests: u64,
+    /// Particle slots appended to the resident tail.
+    pub spawn_slots_appended: u64,
+    /// Incremental `pt_p` slice uploads from
+    /// [`AdvancedParticlesGpuRunner::append_resident_particles`].
+    pub append_state_uploads: u64,
+    /// Bytes written by those partial `pt_p` uploads.
+    pub append_state_bytes_uploaded: u64,
+    /// Incremental `pt_tr` slice uploads that initialise the new slots' trail rows.
+    pub append_trail_uploads: u64,
+    /// Bytes written by those partial `pt_tr` uploads.
+    pub append_trail_bytes_uploaded: u64,
+    /// Burst descriptor uniform uploads (`pt_burst_u`).
+    pub burst_descriptor_uploads: u64,
+    /// Bytes of those burst descriptors.
+    pub burst_descriptor_bytes_uploaded: u64,
+    /// `cs_expand_particle_burst` compute dispatches.
+    pub burst_dispatches: u64,
+    /// Rejected spawn/burst requests (not seeded, empty batch, overflow, non-finite input).
+    pub spawn_rejections: u64,
+}
+
+/// Receipt returned by one resident spawn / burst call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticleSpawnReceipt {
+    /// First resident storage slot written by the call.
+    pub slot_offset: u32,
+    /// Number of slots appended.
+    pub slot_count: u32,
+    /// Resident active slot count after the call (the range the next step compacts).
+    pub active_count: u32,
+    /// Slot capacity reserved by the resident seed (`resident_capacity`).
+    pub capacity: u32,
+    /// Bytes uploaded to particle storage by this call (`64 * slot_count` for a direct append,
+    /// `0` for a GPU burst).
+    pub particle_state_bytes_uploaded: u64,
+    /// Bytes uploaded to the trail ring for the new slots (0 for a GPU burst, which writes its
+    /// own trail rows on the device).
+    pub trail_ring_bytes_uploaded: u64,
+    /// Bytes of the burst descriptor uniform (0 for a direct append).
+    pub burst_descriptor_bytes_uploaded: u64,
+    /// True when the slots were expanded by the GPU burst compute pipeline.
+    pub gpu_burst: bool,
 }
 
 /// Per-step GPU timestamps around the four particle compute stages.

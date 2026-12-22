@@ -39,12 +39,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bevy_math::{Mat4, Vec3};
 use foreplay_ir::trim_mip_tail::{
     TrimMipTailArtifact, TrimMipTailError, TrimMipTailLevel, TrimMipTailManifest,
     TrimMipTailRegion, TrimMipTailValidationReport,
 };
 use foreplay_ir::trim_sheet::TrimSheetSpec;
-use foreplay_render::{ImportedImage, ImportedPbrTextures};
+use foreplay_render::{
+    HardwareDrawItem3D, HardwareVertex3D, ImportedImage, ImportedPbrTextures,
+};
 use image::GenericImageView;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -573,6 +576,233 @@ impl TrimMipTailMaterialSet {
     }
 }
 
+/// World placement of the single textured quad [`TrimMipTailRuntimeAttachment`]
+/// contributes to a runtime frame.
+///
+/// The quad is authored in the local XY plane facing +Z with top-left texture
+/// coordinate `(0, 0)` at the top-left vertex (`+Y`), is `width_m` by
+/// `height_m`, is rotated about Y by `yaw_radians`, and is translated to
+/// `center` (metres). It is an opaque two-triangle quad with white albedo; the
+/// selected region's cached `ImportedPbrTextures` supply albedo, normal,
+/// roughness and AO. `yaw_radians == 0.0` faces the default proof camera.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrimMipTailQuadPlacement {
+    /// World-space quad centre in metres.
+    pub center: [f32; 3],
+    /// Quad width along local X in metres.
+    pub width_m: f32,
+    /// Quad height along local Y in metres.
+    pub height_m: f32,
+    /// Rotation about world Y in radians (0 faces +Z; positive turns toward -X
+    /// with `Mat4::from_rotation_y`).
+    pub yaw_radians: f32,
+}
+
+impl Default for TrimMipTailQuadPlacement {
+    fn default() -> Self {
+        Self {
+            center: [0.0, 0.0, 0.0],
+            width_m: 4.0,
+            height_m: 2.0,
+            yaw_radians: 0.0,
+        }
+    }
+}
+
+impl TrimMipTailQuadPlacement {
+    /// Build the runtime's two-triangle draw item for this placement.
+    ///
+    /// Four vertices, indices `[0, 1, 2, 0, 2, 3]`, CCW when viewed from +Z,
+    /// UV origin top-left. This is pure arithmetic: no texture or loader work.
+    #[must_use]
+    pub fn draw_item(&self) -> HardwareDrawItem3D {
+        let half_width = self.width_m * 0.5;
+        let half_height = self.height_m * 0.5;
+        let vertices = vec![
+            HardwareVertex3D {
+                position: [-half_width, -half_height, 0.0],
+                uv: [0.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+                ..Default::default()
+            },
+            HardwareVertex3D {
+                position: [half_width, -half_height, 0.0],
+                uv: [1.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+                ..Default::default()
+            },
+            HardwareVertex3D {
+                position: [half_width, half_height, 0.0],
+                uv: [1.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                ..Default::default()
+            },
+            HardwareVertex3D {
+                position: [-half_width, half_height, 0.0],
+                uv: [0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                ..Default::default()
+            },
+        ];
+        HardwareDrawItem3D {
+            vertices,
+            indices: vec![0, 1, 2, 0, 2, 3],
+            model_matrix: Mat4::from_translation(Vec3::from_array(self.center))
+                * Mat4::from_rotation_y(self.yaw_radians),
+            albedo_color: [1.0, 1.0, 1.0, 1.0],
+            roughness: 1.0,
+            metallic: 0.0,
+            emission: [0.0, 0.0, 0.0],
+            skin_palette_index: None,
+            cast_shadows: false,
+        }
+    }
+}
+
+/// Per-attachment counters kept by the runtime's frame-input builder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrimMipTailRuntimeStats {
+    /// Frames for which the runtime builder asked the attachment for a draw,
+    /// including frames where the attachment was attached but disabled.
+    pub frames_considered: u64,
+    /// Frames that actually contributed one trim quad to the frame input.
+    pub frames_emitted: u64,
+    /// Cached `Arc<ImportedPbrTextures>` clones handed to the frame input.
+    /// Equal to `frames_emitted`; no loader/hash/decode work is counted here
+    /// because none happens on this path.
+    pub material_arc_binds: u64,
+}
+
+/// One frame's trim contribution: the quad plus a clone of the *same*
+/// `Arc<ImportedPbrTextures>` the [`TrimMipTailMaterialSet`] caches.
+#[derive(Debug)]
+pub struct TrimMipTailRuntimeDraw {
+    /// Region selected when the frame was built.
+    pub region_id: String,
+    /// Runtime-submitted textured two-triangle quad.
+    pub draw_item: HardwareDrawItem3D,
+    /// Cached material identity (pointer-keyed by the unified imported-material
+    /// cache); cloning it does not rebuild or upload anything.
+    pub material: Arc<ImportedPbrTextures>,
+}
+
+/// Runtime-owned attachment of a loaded [`TrimMipTailMaterialSet`].
+///
+/// `PlayerRuntime` stores this value across frames. It is disabled and has no
+/// selected region on construction, so attaching is inert until the caller
+/// selects a region and enables it. [`Self::frame_draw`] does no I/O, hashing,
+/// decoding or material rebuild: it selects the already-cached `Arc` and
+/// builds four vertices from the placement.
+#[derive(Debug)]
+pub struct TrimMipTailRuntimeAttachment {
+    materials: TrimMipTailMaterialSet,
+    selected_region: Option<String>,
+    placement: TrimMipTailQuadPlacement,
+    enabled: bool,
+    stats: TrimMipTailRuntimeStats,
+}
+
+impl TrimMipTailRuntimeAttachment {
+    /// Attach a loaded set with a world placement. Starts disabled with no
+    /// region selected.
+    #[must_use]
+    pub fn new(materials: TrimMipTailMaterialSet, placement: TrimMipTailQuadPlacement) -> Self {
+        Self {
+            materials,
+            selected_region: None,
+            placement,
+            enabled: false,
+            stats: TrimMipTailRuntimeStats::default(),
+        }
+    }
+
+    /// Borrow the persistent material set (loader verification stats live here).
+    #[must_use]
+    pub fn materials(&self) -> &TrimMipTailMaterialSet {
+        &self.materials
+    }
+
+    /// Consume the attachment and return the original material set.
+    #[must_use]
+    pub fn into_materials(self) -> TrimMipTailMaterialSet {
+        self.materials
+    }
+
+    /// Select a region from the loaded set. Returns `false` (leaving any
+    /// existing selection unchanged) when the region is not in the set.
+    pub fn select_region(&mut self, region_id: &str) -> bool {
+        if self.materials.region(region_id).is_some() {
+            self.selected_region = Some(region_id.to_owned());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear the selected region (the attachment stays attached).
+    pub fn clear_region_selection(&mut self) {
+        self.selected_region = None;
+    }
+
+    /// Currently selected region id, if any.
+    #[must_use]
+    pub fn selected_region(&self) -> Option<&str> {
+        self.selected_region.as_deref()
+    }
+
+    /// Current world placement of the runtime-owned quad.
+    #[must_use]
+    pub fn placement(&self) -> TrimMipTailQuadPlacement {
+        self.placement
+    }
+
+    /// Replace the world placement.
+    pub fn set_placement(&mut self, placement: TrimMipTailQuadPlacement) {
+        self.placement = placement;
+    }
+
+    /// Whether the attachment is enabled to emit a draw.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Enable or disable emitting the trim quad. Disabling is reversible and
+    /// keeps the set and selection alive; nothing is reloaded on re-enable.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    /// Counters from frames this attachment has been asked to build.
+    #[must_use]
+    pub fn stats(&self) -> TrimMipTailRuntimeStats {
+        self.stats
+    }
+
+    /// Ask the attachment for this frame's draw. Returns `None` while
+    /// disabled, with no selected region, or for a stale selection.
+    ///
+    /// This clones the set's cached `Arc` (pointer identity preserved, so the
+    /// unified renderer's imported-material cache reuses its uploaded textures
+    /// and bind group) and calls [`TrimMipTailQuadPlacement::draw_item`]. It
+    /// never reads files, hashes artifacts, decodes pixels or rebuilds images.
+    pub fn frame_draw(&mut self) -> Option<TrimMipTailRuntimeDraw> {
+        self.stats.frames_considered = self.stats.frames_considered.saturating_add(1);
+        if !self.enabled {
+            return None;
+        }
+        let region_id = self.selected_region.clone()?;
+        let material = self.materials.material(&region_id)?;
+        self.stats.frames_emitted = self.stats.frames_emitted.saturating_add(1);
+        self.stats.material_arc_binds = self.stats.material_arc_binds.saturating_add(1);
+        Some(TrimMipTailRuntimeDraw {
+            region_id,
+            draw_item: self.placement.draw_item(),
+            material,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +908,70 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("sha256 mismatch"), "{message}");
         assert!(message.contains("mip_0_albedo.png"), "{message}");
+    }
+
+    #[test]
+    fn quad_placement_builds_top_left_uv_two_triangle_quad() {
+        let placement = TrimMipTailQuadPlacement {
+            center: [1.0, 2.0, -3.0],
+            width_m: 4.0,
+            height_m: 1.0,
+            yaw_radians: 0.0,
+        };
+        let item = placement.draw_item();
+        assert_eq!(item.vertices.len(), 4);
+        assert_eq!(item.indices, vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(item.vertices[0].uv, [0.0, 1.0]);
+        assert_eq!(item.vertices[1].uv, [1.0, 1.0]);
+        assert_eq!(item.vertices[2].uv, [1.0, 0.0]);
+        assert_eq!(item.vertices[3].uv, [0.0, 0.0]);
+        let translated = item.model_matrix.transform_point3(Vec3::ZERO);
+        assert_eq!(translated, Vec3::new(1.0, 2.0, -3.0));
+        let corner = item
+            .model_matrix
+            .transform_point3(Vec3::from_array(item.vertices[2].position));
+        assert_eq!(corner, Vec3::new(3.0, 2.5, -3.0));
+        assert_eq!(item.albedo_color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(item.metallic, 0.0);
+    }
+
+    #[test]
+    fn attachment_is_disabled_and_region_selection_is_checked() {
+        let manifest_path = committed_manifest_path();
+        let spec = committed_spec();
+        let set = TrimMipTailMaterialSet::load(&manifest_path, Some(&spec)).expect("loads");
+        let manifest_regions: Vec<String> = set
+            .regions()
+            .iter()
+            .map(|region| region.region_id.clone())
+            .collect();
+        let mut attachment = TrimMipTailRuntimeAttachment::new(set, TrimMipTailQuadPlacement::default());
+        assert!(!attachment.is_enabled());
+        assert_eq!(attachment.selected_region(), None);
+        assert!(attachment.frame_draw().is_none());
+        assert!(!attachment.select_region("not-a-loaded-region"));
+        assert_eq!(attachment.selected_region(), None);
+
+        let selected = manifest_regions[0].clone();
+        assert!(attachment.select_region(&selected));
+        assert!(!attachment.is_enabled());
+        assert!(attachment.frame_draw().is_none());
+        attachment.set_enabled(true);
+        let draw = attachment.frame_draw().expect("enabled + selected emits");
+        assert_eq!(draw.region_id, selected);
+        assert!(
+            Arc::ptr_eq(&draw.material, &attachment.materials().region(&selected).unwrap().material),
+            "frame draw must bind the set's cached Arc"
+        );
+        let stats = attachment.stats();
+        assert_eq!(stats.frames_considered, 3);
+        assert_eq!(stats.frames_emitted, 1);
+        assert_eq!(stats.material_arc_binds, 1);
+
+        attachment.set_enabled(false);
+        assert!(attachment.frame_draw().is_none());
+        assert_eq!(attachment.selected_region(), Some(selected.as_str()));
+        attachment.clear_region_selection();
+        assert_eq!(attachment.selected_region(), None);
     }
 }
