@@ -11,6 +11,7 @@ use bevy_math::Vec2;
 use foreplay_snow::Detail;
 use foreplay_snow::play::fight::Level;
 use foreplay_snow::play::foley::{self, Foley};
+use foreplay_snow::play::show::{ACTS, Show, Sky};
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
 use std::sync::Mutex;
@@ -36,6 +37,14 @@ struct Options {
     watch: Option<(f32, f32)>,
     sound: Option<String>,
     fight: Option<Level>,
+    show: Option<usize>,
+}
+fn light(s: Sky) -> Light {
+    match s {
+        Sky::Golden => Light::golden(),
+        Sky::Noon => Light::noon(),
+        Sky::Blue => Light::blue(),
+    }
 }
 fn options() -> Result<Options, Failure> {
     let mut o = Options {
@@ -51,6 +60,7 @@ fn options() -> Result<Options, Failure> {
         watch: None,
         sound: None,
         fight: None,
+        show: None,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -66,6 +76,7 @@ fn options() -> Result<Options, Failure> {
                 o.watch = Some((d.parse()?, t.parse::<f32>()?.to_radians()));
             }
             "--sound" => o.sound = Some(value()?),
+            "--show" => o.show = Some(value()?.parse::<usize>()?.saturating_sub(1)),
             "--fight" => {
                 o.fight = Some(Level::parse(&value()?).ok_or("--fight takes easy, normal or hard")?)
             }
@@ -296,11 +307,21 @@ fn scene(o: &Options) -> Result<(), Failure> {
     });
     let view = t.create_view(&Default::default());
     let mut i = Input::default();
+    let mut show = Show::default();
+    if let Some(n) = o.show {
+        show.go(&mut p, n);
+    }
     let (mut sim, mut hand, mut draw) = (vec![], vec![], vec![]);
     let (mut heard, mut tape) = (Foley::new(48000.0), vec![]);
     for n in 0..=o.until {
-        for (_, f) in CUES.iter().filter(|c| c.0 == n) {
-            f(&mut p, &mut i);
+        let snap = show.snap(1.0 / 60.0);
+        if show.on {
+            i = show.step(&mut p, 1.0 / 60.0);
+            r.light = light(show.sky());
+        } else {
+            for (_, f) in CUES.iter().filter(|c| c.0 == n) {
+                f(&mut p, &mut i);
+            }
         }
         let t0 = Instant::now();
         p.update(1.0 / 60.0, &i);
@@ -313,12 +334,19 @@ fn scene(o: &Options) -> Result<(), Failure> {
             tape.resize(at + 1600, 0.0);
             heard.mix(&mut tape[at..]);
         }
-        let shot = SHOTS.iter().find(|s| {
-            s.0 == n
-                && o.only
-                    .as_ref()
-                    .is_none_or(|k| k.split(',').any(|k| k == s.1))
-        });
+        let wanted = |name: &str| {
+            o.only
+                .as_ref()
+                .is_none_or(|k| k.split(',').any(|k| name.starts_with(k)))
+        };
+        let shot: Option<(u32, String)> = if o.show.is_some() {
+            snap.filter(|s| wanted(s)).map(|s| (n, s))
+        } else {
+            SHOTS
+                .iter()
+                .find(|s| s.0 == n && wanted(s.1))
+                .map(|s| (s.0, s.1.to_string()))
+        };
         if shot.is_some() && o.shots.is_some() && !o.bench {
             // the window meshes changed built snow a few bricks a frame; a picture taken after many
             // frames without drawing catches up first, as the window would have
@@ -400,6 +428,10 @@ struct Run {
     /// sounds are started here and played by the audio thread's own mixer
     foley: Foley,
     ears: Option<(Arc<Mutex<Foley>>, cpal::Stream)>,
+    /// the showcase, when it is running, plays instead of the keys
+    show: Show,
+    /// the light chosen with 1 2 3, to go back to after the showcase
+    light: Light,
 }
 struct App {
     o: Options,
@@ -440,8 +472,12 @@ impl App {
         p.set_fight(self.o.fight);
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
+        let mut show = Show::default();
+        if let Some(n) = self.o.show {
+            show.go(&mut p, n);
+        }
         println!(
-            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block), C drives the snowcat (Q lifts the blade), P starts or ends a snowball fight against three rivals. T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall, B rolls a big ball, V takes the shovel (left cuts and heaves, right lays a block), I builds an igloo (left sets each block), C drives the snowcat (Q lifts the blade), P starts or ends a snowball fight against three rivals, H plays the showcase (Space for the next scene). T slow motion, M sound, 1 2 3 light, Esc lets go of the mouse.",
             adapter.get_info().name
         );
         Ok(Run {
@@ -457,6 +493,8 @@ impl App {
             sim: 0.0,
             foley: Foley::new(48000.0),
             ears: ears(),
+            show,
+            light: self.o.light,
         })
     }
     fn hold(&mut self, on: bool) {
@@ -480,8 +518,14 @@ impl App {
         run.last = Instant::now();
         let k = |a: usize, b: usize| self.keys[a] as i32 as f32 - self.keys[b] as i32 as f32;
         self.input.walk = Vec2::new(k(0, 1), k(3, 2));
-        run.p
-            .update(dt * if self.slow { 0.25 } else { 1.0 }, &self.input);
+        let dt = dt * if self.slow { 0.25 } else { 1.0 };
+        if run.show.on {
+            let i = run.show.step(&mut run.p, dt.min(1.0 / 24.0));
+            run.r.light = light(run.show.sky());
+            run.p.update(dt, &i);
+        } else {
+            run.p.update(dt, &self.input);
+        }
         (
             self.input.jump,
             self.input.pack,
@@ -547,6 +591,17 @@ impl App {
             } else {
                 String::new()
             };
+            let fight = if run.show.on {
+                format!(
+                    " | Showcase {}/{}: {} — {}",
+                    run.show.act + 1,
+                    ACTS.len(),
+                    ACTS[run.show.act].name,
+                    run.show.note
+                )
+            } else {
+                fight
+            };
             run.window.set_title(&format!(
                 "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}{fight}",
                 1e3 / mean,
@@ -567,7 +622,13 @@ impl App {
             KeyCode::KeyE => i.fire = down,
             KeyCode::KeyG => i.smooth = down,
             _ if !down || repeat => {}
-            KeyCode::Space => i.jump = true,
+            KeyCode::Space => match &mut self.run {
+                Some(run) if run.show.on => {
+                    let next = run.show.act + 1;
+                    run.show.go(&mut run.p, next);
+                }
+                _ => i.jump = true,
+            },
             KeyCode::KeyF => i.pack = true,
             KeyCode::KeyN => i.put = true,
             KeyCode::KeyB => i.roll = true,
@@ -575,6 +636,17 @@ impl App {
             KeyCode::KeyI => i.igloo = true,
             KeyCode::KeyC => i.cat = true,
             KeyCode::KeyP => i.fight = true,
+            KeyCode::KeyH => {
+                if let Some(run) = &mut self.run {
+                    if run.show.on {
+                        run.show.stop(&mut run.p);
+                        run.r.light = run.light;
+                        run.p.reset(self.o.temp);
+                    } else {
+                        run.show.go(&mut run.p, 0);
+                    }
+                }
+            }
             KeyCode::KeyT => self.slow = !self.slow,
             KeyCode::KeyM => {
                 if let Some(run) = &mut self.run {
@@ -588,7 +660,8 @@ impl App {
                         KeyCode::Digit1 => Light::golden(),
                         KeyCode::Digit2 => Light::noon(),
                         _ => Light::blue(),
-                    }
+                    };
+                    r.light = r.r.light;
                 }
             }
             _ => {}

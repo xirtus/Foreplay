@@ -138,6 +138,8 @@ pub struct Fighter {
     pub armed: bool,
     pub kg: f32,
     tg: Option<usize>,
+    /// where the one aimed at stands
+    aim: Option<Vec2>,
     push: Vec3,
     stag: f32,
     lean: f32,
@@ -162,6 +164,7 @@ impl Fighter {
             armed: false,
             kg: 0.0,
             tg: None,
+            aim: None,
             push: Vec3::ZERO,
             stag: 0.0,
             lean: 0.0,
@@ -180,6 +183,10 @@ impl Fighter {
         (self.warm, self.alive) = (100.0, true);
         (self.push, self.stag) = (Vec3::ZERO, 0.0);
         self.go(St::Scoop);
+    }
+    /// Where the one this rival aims at stands.
+    pub fn target_pos(&self) -> Option<Vec2> {
+        self.aim
     }
     /// Where the ball in the right hand is.
     pub fn ball_at(&self) -> Vec3 {
@@ -253,6 +260,7 @@ impl Fighter {
             self.tg = self.target(me, marks, rng);
         }
         let tp = self.tg.map_or(Vec2::ZERO, |j| marks[j].pos);
+        self.aim = self.tg.map(|j| marks[j].pos);
         let face = (tp.x - b.pos.x).atan2(tp.y - b.pos.y);
         let f = Vec3::new(b.yaw.sin(), 0.0, b.yaw.cos());
         let rt = Vec3::new(-f.z, 0.0, f.x);
@@ -442,6 +450,8 @@ const COVERS: [&[(f32, f32)]; 3] = [
 #[derive(Debug)]
 pub struct Fight {
     pub on: bool,
+    /// the rivals fight each other only (the showcase)
+    pub demo: bool,
     pub level: Level,
     /// knock-downs that win
     pub goal: u32,
@@ -488,6 +498,7 @@ impl Fight {
         .collect();
         Fight {
             on: false,
+            demo: false,
             level: Level::Normal,
             goal: 8,
             rivals,
