@@ -1397,7 +1397,7 @@ impl CornerCtx<'_, '_> {
             corner.push(a);
             all.push(filler);
         }
-        self.grid(&all, &corner, prim, &own);
+        self.grid(&all, &corner, prim, seam, &own);
     }
 
     /// Direction across a straight patch side, inside the face and away from the patch.
@@ -1425,6 +1425,7 @@ impl CornerCtx<'_, '_> {
         sides: &[Side],
         corner: &[Placed],
         prim: u32,
+        seam: bool,
         own: &dyn Fn(&Self, u32, Blend) -> Blend,
     ) {
         let (ns, n) = (sides.len(), self.n);
@@ -1505,7 +1506,12 @@ impl CornerCtx<'_, '_> {
             wt[k] += 0.5 * b;
             wt[j] += 0.5 * c;
             let items: Vec<(f64, &Blend)> = wt.iter().copied().zip(&vtx).collect();
-            let blend = this.mix_vtx(&items);
+            // along a seam the owner face decides, so the mix would be thrown away
+            let blend = if seam {
+                vtx[i].clone()
+            } else {
+                this.mix_vtx(&items)
+            };
             let lo = slerp(corner[i].normal, corner[k].normal, u * 0.5);
             let le = slerp(corner[j].normal, corner[i].normal, 1.0 - w * 0.5);
             let hi = nrm_mid[j].lerp(nrm_c, u);
