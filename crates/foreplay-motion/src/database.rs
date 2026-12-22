@@ -70,7 +70,7 @@ pub struct Database {
 }
 
 /// Gaussian-smoothed per-frame ground point and heading.
-fn ground_track(sk: &Skeleton, clip: &Clip, sigma_frames: f32) -> (Vec<Vec3>, Vec<f32>) {
+pub(crate) fn ground_track(sk: &Skeleton, clip: &Clip, sigma_frames: f32) -> (Vec<Vec3>, Vec<f32>) {
     let n = clip.len();
     let raw_p: Vec<Vec3> = clip.root.iter().map(|p| Vec3::new(p.x, 0.0, p.z)).collect();
     let raw_d: Vec<Vec3> = clip.rot.iter().map(|r| r[0] * Vec3::Z).map(|f| Vec3::new(f.x, 0.0, f.z).normalize_or_zero()).collect();
