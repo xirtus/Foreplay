@@ -1646,6 +1646,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.06),
             ("ear_back", -0.08),
             ("ear_free", 1.00),
+            ("ear_folds", 1.00),
         ],
     },
     // Elowen
@@ -1768,6 +1769,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.14),
             ("ear_back", 0.06),
             ("ear_free", 1.00),
+            ("ear_folds", 0.90),
         ],
     },
     // Leila
@@ -1897,6 +1899,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.12),
             ("ear_back", -0.10),
             ("ear_free", 1.00),
+            ("ear_folds", 1.05),
         ],
     },
     // Fern
@@ -2021,6 +2024,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.14),
             ("ear_back", -0.12),
             ("ear_free", 1.00),
+            ("ear_folds", 0.85),
         ],
     },
     // Maeve
@@ -2147,6 +2151,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_size", 0.29),
             ("ear_back", 0.08),
             ("ear_free", 1.00),
+            ("ear_folds", 1.00),
         ],
     },
     // Astrid
@@ -2271,6 +2276,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.26),
             ("ear_back", 0.62),
             ("ear_free", 1.00),
+            ("ear_folds", 0.95),
         ],
     },
     // Greta
@@ -2390,6 +2396,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.46),
             ("ear_back", 0.31),
             ("ear_free", 1.00),
+            ("ear_folds", 1.10),
         ],
     },
     // Hazel
@@ -2514,6 +2521,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.44),
             ("ear_back", 0.63),
             ("ear_free", 1.00),
+            ("ear_folds", 0.90),
         ],
     },
     // Celeste
@@ -2636,6 +2644,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.21),
             ("ear_back", 0.26),
             ("ear_free", 1.00),
+            ("ear_folds", 1.00),
         ],
     },
     // Edith
@@ -2764,6 +2773,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", 0.15),
             ("ear_back", 0.36),
             ("ear_free", 1.00),
+            ("ear_folds", 1.05),
         ],
     },
     // Otto
@@ -2893,6 +2903,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.27),
             ("ear_back", 0.11),
             ("ear_free", 1.00),
+            ("ear_folds", 0.90),
         ],
     },
     // Oscar
@@ -3013,6 +3024,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.07),
             ("ear_back", 0.41),
             ("ear_free", 1.00),
+            ("ear_folds", 1.00),
         ],
     },
     // Diego
@@ -3129,6 +3141,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.53),
             ("ear_back", -0.40),
             ("ear_free", 1.00),
+            ("ear_folds", 0.85),
         ],
     },
     // Stefan
@@ -3246,6 +3259,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.16),
             ("ear_back", -0.32),
             ("ear_free", 1.00),
+            ("ear_folds", 1.10),
         ],
     },
     // Walter
@@ -3360,6 +3374,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.46),
             ("ear_back", -0.30),
             ("ear_free", 1.00),
+            ("ear_folds", 0.95),
         ],
     },
     // Gordon
@@ -3477,6 +3492,7 @@ static SCANNED: [ScanForm; 16] = [
             ("ear_out", -0.48),
             ("ear_back", -0.30),
             ("ear_free", 1.00),
+            ("ear_folds", 1.00),
         ],
     },
 ];
