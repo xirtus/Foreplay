@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The house cast: ready people with fixed faces, hair and colours, in named
-//! sets ([`CAST_SETS`]). The first set is "cavepeople".
+//! sets ([`CAST_SETS`]): "cavepeople" (soft, light-hearted) and "neighbours"
+//! (true to life).
 //!
 //! Each [`CastMember`] is a set of [`FaceSculpt`] sliders over the shared base
 //! head, so a game can ask for "Rosa" by name and always get the same face:
@@ -50,7 +51,42 @@ pub struct CastMember {
     pub hair_colour: [f32; 3],
     /// Linear top colour.
     pub top: [f32; 3],
+    /// Brows, lashes, colour in the skin.
+    pub groom: Groom,
 }
+
+/// The small things that make a face read as real.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Groom {
+    /// Fuller, darker brows, 0 .. 1.
+    pub brows: f32,
+    /// Denser lashes, 0 .. 1.
+    pub lashes: f32,
+    /// Redness of nose, cheeks and lids, 0 .. 1.
+    pub flush: f32,
+    /// Lip colour, 0 bare .. 1 deep red.
+    pub lips: f32,
+    /// Freckle density, 0 .. 1.
+    pub freckles: f32,
+    /// Dark roots under dyed hair, 0 .. 1.
+    pub dark_roots: f32,
+    /// Upper lid rest, 0 wide open .. 1 closed.
+    pub lids: f32,
+    /// Age in years.
+    pub age: f32,
+}
+
+/// The "cavepeople" keep the plain finish.
+const PLAIN: Groom = Groom {
+    brows: 0.0,
+    lashes: 0.0,
+    flush: 0.0,
+    lips: 0.0,
+    freckles: 0.0,
+    dark_roots: 0.0,
+    lids: 0.2,
+    age: 28.0,
+};
 
 /// Women: slim nose, mouth, jaw and neck.
 const GENTLE: FaceLook = FaceLook {
@@ -147,6 +183,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Bob,
         hair_colour: [0.9, 0.02, 0.35],
         top: [0.02, 0.7, 0.75],
+        groom: PLAIN,
     },
     CastMember {
         name: "Marina",
@@ -162,6 +199,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Coily,
         hair_colour: [0.02, 0.75, 0.8],
         top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
     },
     CastMember {
         name: "Violet",
@@ -181,6 +219,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::LongWavy,
         hair_colour: [0.3, 0.05, 0.9],
         top: [0.6, 0.9, 0.02],
+        groom: PLAIN,
     },
     CastMember {
         name: "Basil",
@@ -196,6 +235,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Short,
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.1, 0.02],
+        groom: PLAIN,
     },
     CastMember {
         name: "Sol",
@@ -211,6 +251,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Short,
         hair_colour: [0.95, 0.4, 0.01],
         top: [0.25, 0.03, 0.9],
+        groom: PLAIN,
     },
     CastMember {
         name: "Cobalt",
@@ -226,6 +267,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Short,
         hair_colour: [0.02, 0.25, 0.95],
         top: [0.95, 0.75, 0.0],
+        groom: PLAIN,
     },
     CastMember {
         name: "Lime",
@@ -241,6 +283,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Long,
         hair_colour: [0.45, 0.9, 0.02],
         top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
     },
     CastMember {
         name: "Peony",
@@ -256,6 +299,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Bob,
         hair_colour: [0.95, 0.05, 0.6],
         top: [0.02, 0.7, 0.75],
+        groom: PLAIN,
     },
     CastMember {
         name: "Azure",
@@ -271,6 +315,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Long,
         hair_colour: [0.02, 0.25, 0.95],
         top: [0.95, 0.15, 0.02],
+        groom: PLAIN,
     },
     CastMember {
         name: "Jade",
@@ -286,6 +331,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::LongWavy,
         hair_colour: [0.02, 0.8, 0.2],
         top: [0.6, 0.05, 0.9],
+        groom: PLAIN,
     },
     CastMember {
         name: "Clover",
@@ -301,6 +347,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Short,
         hair_colour: [0.05, 0.8, 0.12],
         top: [0.95, 0.05, 0.4],
+        groom: PLAIN,
     },
     CastMember {
         name: "Amber",
@@ -316,6 +363,7 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Buzz,
         hair_colour: [0.95, 0.6, 0.01],
         top: [0.25, 0.03, 0.9],
+        groom: PLAIN,
     },
     CastMember {
         name: "Ember",
@@ -331,11 +379,290 @@ pub const CAVEPEOPLE: [CastMember; 13] = [
         hair: HairStyle::Short,
         hair_colour: [0.9, 0.12, 0.01],
         top: [0.6, 0.9, 0.02],
+        groom: PLAIN,
+    },
+];
+
+/// Women true to life: relaxed lids, level brows, a straight slim nose and an oval jaw.
+const OVAL: FaceLook = FaceLook {
+    name: "oval",
+    sculpted_head: 0.6,
+    sliders: &[
+        ("head_width", -0.7),
+        ("face_taper", 0.45),
+        ("neck_width", -0.7),
+        ("eye_open", -0.1),
+        ("eye_size", 0.35),
+        ("eye_depth", 0.35),
+        ("brow_height", -0.9),
+        ("brow_ridge", -0.1),
+        ("nose_classic", 0.5),
+        ("nose_width", -0.7),
+        ("nostril_flare", -0.3),
+        ("nose_bridge_width", -0.35),
+        ("nose_tip_width", -0.8),
+        ("nose_bridge", 0.25),
+        ("mouth_width", -0.5),
+        ("lip_fullness", -0.1),
+        ("cheekbone_width", 0.2),
+        ("jaw_width", -0.35),
+        ("chin_width", -0.35),
+        ("nose_tip_up", -0.35),
+        ("nose_length", 0.35),
+        ("upper_lip_ratio", -0.6),
+        ("nose_projection", -0.1),
+        ("chin_length", -0.25),
+    ],
+};
+
+/// Men true to life: low level brows, deep eyes, a straight nose, a square jaw.
+const SQUARE: FaceLook = FaceLook {
+    name: "square",
+    sculpted_head: 0.9,
+    sliders: &[
+        ("face_length", -0.5),
+        ("head_width", -0.7),
+        ("face_width", -0.4),
+        ("face_taper", 0.2),
+        ("neck_width", -0.7),
+        ("eye_open", -0.25),
+        ("eye_size", 0.2),
+        ("eye_depth", 0.7),
+        ("brow_height", -1.0),
+        ("brow_ridge", 0.6),
+        ("nose_classic", 0.6),
+        ("nose_bridge", 0.35),
+        ("nose_width", -0.6),
+        ("nose_bridge_width", -0.2),
+        ("nose_tip_width", -0.4),
+        ("mouth_width", -0.15),
+        ("lip_fullness", -0.3),
+        ("cheek_fullness", -0.7),
+        ("cheekbone_width", 0.25),
+        ("jaw_angle", 0.4),
+        ("chin_projection", 0.3),
+        ("nose_tip_up", -0.6),
+        ("nose_length", 0.3),
+        ("upper_lip_ratio", -0.7),
+    ],
+};
+
+/// Women's finish.
+const HERS: Groom = Groom {
+    brows: 0.75,
+    lashes: 0.8,
+    flush: 0.8,
+    lips: 0.55,
+    freckles: 0.3,
+    dark_roots: 0.9,
+    lids: 0.22,
+    age: 27.0,
+};
+
+/// Men's finish.
+const HIS: Groom = Groom {
+    brows: 0.8,
+    lashes: 0.3,
+    flush: 0.7,
+    lips: 0.12,
+    freckles: 0.2,
+    dark_roots: 0.9,
+    lids: 0.28,
+    age: 34.0,
+};
+
+/// The "neighbours" set: faces true to life under the same neon hair.
+pub const NEIGHBOURS: [CastMember; 8] = [
+    CastMember {
+        name: "Iris",
+        man: false,
+        base: 0,
+        look: &OVAL,
+        keep_base: true,
+        own: &[
+            ("jaw_width", -0.1),
+            ("chin_projection", 0.2),
+            ("nose_hump", 0.25),
+        ],
+        sculpted_head: 0.6,
+        skin_tone: 0.28,
+        stubble: 0.0,
+        iris: IrisColour::Green,
+        hair: HairStyle::Bob,
+        hair_colour: [0.9, 0.02, 0.35],
+        top: [0.02, 0.7, 0.75],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Freya",
+        man: false,
+        base: 6,
+        look: &OVAL,
+        keep_base: true,
+        own: &[
+            ("face_taper", 0.8),
+            ("cheekbone_height", 0.6),
+            ("cheekbone_width", 0.6),
+            ("cheek_fullness", -0.6),
+            ("nose_length", 0.5),
+            ("eye_spacing", 0.3),
+            ("lip_fullness", -0.2),
+        ],
+        sculpted_head: 0.6,
+        skin_tone: 0.2,
+        stubble: 0.0,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Long,
+        hair_colour: [0.02, 0.45, 0.95],
+        top: [0.95, 0.15, 0.02],
+        groom: Groom {
+            freckles: 0.9,
+            lips: 0.4,
+            ..HERS
+        },
+    },
+    CastMember {
+        name: "Naomi",
+        man: false,
+        base: 2,
+        look: &OVAL,
+        keep_base: true,
+        own: &[
+            ("nose_width", 0.1),
+            ("nostril_flare", 0.1),
+            ("nose_bridge", -0.2),
+            ("nose_classic", 0.0),
+            ("lip_fullness", 0.4),
+            ("upper_lip_ratio", -0.3),
+            ("jaw_angle", 0.3),
+            ("cheekbone_height", 0.4),
+        ],
+        sculpted_head: 0.6,
+        skin_tone: 0.82,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Coily,
+        hair_colour: [0.3, 0.05, 0.9],
+        top: [0.6, 0.9, 0.02],
+        groom: Groom { lips: 0.7, ..HERS },
+    },
+    CastMember {
+        name: "Mei",
+        man: false,
+        base: 10,
+        look: &OVAL,
+        keep_base: true,
+        own: &[
+            ("eye_tilt", 0.5),
+            ("nose_bridge", -0.3),
+            ("nose_classic", 0.1),
+            ("eye_depth", -0.2),
+            ("face_width", 0.2),
+            ("cheek_fullness", 0.3),
+            ("chin_length", -0.2),
+        ],
+        sculpted_head: 0.6,
+        skin_tone: 0.24,
+        stubble: 0.0,
+        iris: IrisColour::Brown,
+        hair: HairStyle::LongWavy,
+        hair_colour: [0.95, 0.05, 0.6],
+        top: [0.02, 0.8, 0.2],
+        groom: HERS,
+    },
+    CastMember {
+        name: "Marco",
+        man: true,
+        base: 1,
+        look: &SQUARE,
+        keep_base: true,
+        own: &[("nose_hump", 0.4), ("jaw_width", 0.1)],
+        sculpted_head: 0.9,
+        skin_tone: 0.32,
+        stubble: 0.6,
+        iris: IrisColour::Hazel,
+        hair: HairStyle::Short,
+        hair_colour: [0.05, 0.8, 0.12],
+        top: [0.95, 0.1, 0.02],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Theo",
+        man: true,
+        base: 7,
+        look: &SQUARE,
+        keep_base: true,
+        own: &[
+            ("face_taper", 0.7),
+            ("jaw_angle", 0.0),
+            ("cheek_fullness", -1.0),
+            ("eye_spacing", 0.2),
+            ("brow_ridge", 0.3),
+        ],
+        sculpted_head: 0.9,
+        skin_tone: 0.2,
+        stubble: 0.25,
+        iris: IrisColour::Blue,
+        hair: HairStyle::Short,
+        hair_colour: [0.02, 0.25, 0.95],
+        top: [0.95, 0.75, 0.0],
+        groom: Groom {
+            freckles: 0.7,
+            age: 26.0,
+            ..HIS
+        },
+    },
+    CastMember {
+        name: "Kofi",
+        man: true,
+        base: 9,
+        look: &SQUARE,
+        keep_base: true,
+        own: &[
+            ("nose_width", 0.2),
+            ("nostril_flare", 0.1),
+            ("nose_classic", 0.1),
+            ("lip_fullness", 0.4),
+            ("upper_lip_ratio", -0.2),
+            ("jaw_width", 0.2),
+        ],
+        sculpted_head: 0.9,
+        skin_tone: 0.9,
+        stubble: 0.5,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.95, 0.4, 0.01],
+        top: [0.25, 0.03, 0.9],
+        groom: HIS,
+    },
+    CastMember {
+        name: "Jun",
+        man: true,
+        base: 11,
+        look: &SQUARE,
+        keep_base: true,
+        own: &[
+            ("nose_bridge", -0.1),
+            ("eye_depth", 0.2),
+            ("cheekbone_width", 0.6),
+            ("eye_tilt", 0.3),
+            ("brow_ridge", 0.1),
+            ("nose_width", -0.3),
+        ],
+        sculpted_head: 0.9,
+        skin_tone: 0.28,
+        stubble: 0.15,
+        iris: IrisColour::Brown,
+        hair: HairStyle::Short,
+        hair_colour: [0.6, 0.05, 0.9],
+        top: [0.02, 0.7, 0.75],
+        groom: Groom { age: 29.0, ..HIS },
     },
 ];
 
 /// The named sets of ready people.
-pub const CAST_SETS: [(&str, &[CastMember]); 1] = [("cavepeople", &CAVEPEOPLE)];
+pub const CAST_SETS: [(&str, &[CastMember]); 2] =
+    [("cavepeople", &CAVEPEOPLE), ("neighbours", &NEIGHBOURS)];
 
 /// Everyone in every set.
 pub fn all_cast() -> impl Iterator<Item = &'static CastMember> {
@@ -374,6 +701,14 @@ impl CastMember {
             hair: self.hair,
             hair_colour: Vec3::from(self.hair_colour),
             smile: 0.0,
+            brow_fullness: self.groom.brows,
+            lash_fullness: self.groom.lashes,
+            flush: self.groom.flush,
+            lip_colour: self.groom.lips,
+            freckles: self.groom.freckles,
+            dark_roots: self.groom.dark_roots,
+            lid_rest: self.groom.lids,
+            age_years: self.groom.age,
             ..face_preset(self.base)
         }
     }

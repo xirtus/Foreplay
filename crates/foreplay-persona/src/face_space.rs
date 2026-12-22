@@ -32,6 +32,7 @@ use std::collections::HashMap;
 
 use bevy_math::Vec3;
 
+use crate::face_detail::value_noise;
 use crate::shape_space::{PersonaShapeSpace, ShapeBlockKind};
 
 /// Number of learned head identity components.
@@ -127,6 +128,16 @@ pub struct FaceParams {
     pub jaw_open: f32,
     /// Lips parted (upper lip up, lower lip down), 0 .. 1; shows the teeth.
     pub lips_part: f32,
+    /// Fuller, darker brows, 0 as grown .. 1 strong.
+    pub brow_fullness: f32,
+    /// Thicker lashes, 0 as grown .. 1 dense.
+    pub lash_fullness: f32,
+    /// Extra redness of the nose, cheeks and lids, 0 .. 1.
+    pub flush: f32,
+    /// Lip colour, 0 bare .. 1 deep red.
+    pub lip_colour: f32,
+    /// Dark natural roots under dyed hair, 0 .. 1.
+    pub dark_roots: f32,
 }
 
 impl Default for FaceParams {
@@ -150,6 +161,11 @@ impl Default for FaceParams {
             stubble: 0.0,
             jaw_open: 0.0,
             lips_part: 0.0,
+            brow_fullness: 0.0,
+            lash_fullness: 0.0,
+            flush: 0.0,
+            lip_colour: 0.0,
+            dark_roots: 0.0,
         }
     }
 }
@@ -225,6 +241,13 @@ pub struct HairStrand {
 }
 
 impl HairStrand {
+    /// The same hair, `by` times as thick at the root.
+    #[must_use]
+    pub fn thickened(mut self, by: f32) -> Self {
+        self.root_width *= by;
+        self
+    }
+
     /// The same hair cut to `keep` of its length (0 .. 1), from the root.
     #[must_use]
     pub fn shortened(mut self, keep: f32) -> Self {
@@ -575,7 +598,10 @@ fn regions_for(rest_cm: &[Vec3], eyes: &[EyeOpening; 2]) -> FaceRegions {
             * smoothstep(170.0, 168.0, p.y)
             * smoothstep(6.5, 4.5, ax)
             * smoothstep(7.0, 10.0, p.z);
-        let lower_face = smoothstep(157.3, 156.6, p.y) * smoothstep(148.0, 150.0, p.y);
+        // The cheek line climbs from the mouth corner to the sideburn.
+        let line = 157.0 - 2.4 * smoothstep(2.0, 3.4, ax) + 4.6 * smoothstep(3.0, 6.8, ax);
+        let line = line + 0.5 * value_noise(p * 1.3, 0xBEA4);
+        let lower_face = smoothstep(line + 0.9, line - 0.9, p.y) * smoothstep(148.0, 150.0, p.y);
         r.beard[i] =
             (lower_face * smoothstep(5.5, 3.0, p.z.min(14.0) - 8.0 + (6.0 - ax).max(0.0)) * front)
                 .max(lower_face * smoothstep(7.0, 5.0, ax) * front)
@@ -948,6 +974,7 @@ impl FaceRig {
     ) -> Vec<HairStrand> {
         let mut out = Vec::new();
         let weight = 0.8 + 0.4 * params.sex_spectrum;
+        let full = params.brow_fullness.clamp(0.0, 1.0);
         for (k, roots) in self.brow_roots.iter().enumerate() {
             let side = eyes[k].side;
             for (j, r) in roots.iter().enumerate() {
@@ -963,13 +990,17 @@ impl FaceRig {
                     .normalize_or(Vec3::Z);
                 // Inner head hairs point up and a little out; the body and tail lie lateral and down.
                 let t = r.along;
+                // Full brows also sit lower and flatter.
+                let peak = (std::f32::consts::PI * (t / 0.66).min(1.0) * 0.5).sin();
+                let drop = Vec3::Y * (-full * (0.0022 + 0.0018 * peak));
+                let p = p + (drop - n * drop.dot(n));
                 let up = (1.0 - smoothstep(0.04, 0.35, t)) * 0.5 + 0.3
                     - smoothstep(0.6, 1.0, t) * 0.55;
                 let jitter = (rand01(params.seed ^ 0x51, j as u32 + 9000 * k as u32) - 0.5) * 0.5;
                 let dir_world = Vec3::new(side * (1.0 - up.abs() * 0.6), up + jitter * 0.4, 0.0);
                 let tang = (dir_world - n * dir_world.dot(n)).normalize_or(Vec3::X * side);
                 let lift = 0.22;
-                let l = r.length * (0.85 + 0.3 * params.sex_spectrum);
+                let l = r.length * (0.85 + 0.3 * params.sex_spectrum) * (1.0 + 0.15 * full);
                 let mut pts = Vec::with_capacity(5);
                 let mut q = p + n * 0.00005;
                 let mut d = (tang + n * lift).normalize_or(tang);
@@ -981,9 +1012,19 @@ impl FaceRig {
                         d = (d - n * 0.16).normalize_or(d);
                     }
                 }
+                // Full brows: a second hair beside this one.
+                if rand01(params.seed ^ 0x52, j as u32 + 9000 * k as u32) < full * smoothstep(0.02, 0.3, t) {
+                    let down = -Vec3::Y + n * n.y;
+                    let beside = down * 0.0008 + tang * 0.0004;
+                    out.push(HairStrand {
+                        points: pts.iter().map(|&p| p + beside).collect(),
+                        root_width: 0.00011,
+                        tip_width: 0.00002,
+                    });
+                }
                 out.push(HairStrand {
                     points: pts,
-                    root_width: 0.00007 * (0.9 + 0.3 * params.sex_spectrum),
+                    root_width: 0.00007 * (0.9 + 0.3 * params.sex_spectrum) * (1.0 + 0.7 * full * smoothstep(0.0, 0.25, t)),
                     tip_width: 0.00002,
                 });
             }
