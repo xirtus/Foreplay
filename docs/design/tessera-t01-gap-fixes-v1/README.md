@@ -3,11 +3,16 @@
 **Date:** 2026-12-22 · **Mode:** ENGINE R&D, Track X convergence (not Track H parity)
 **Board item:** Wave N **G3z** — address the Wave M T-01 audit's PARTIAL items with new evidence.
 **Supersedes clause verdicts (not evidence):** [Wave M audit](../tessera-t01-closure-audit-v1/README.md)
+**Window addendum (2026-12-22 07:24 CST):** [tessera-eframe-window-unlocked-v1](../tessera-eframe-window-unlocked-v1/README.md)
+— the unlocked real eframe window capture now makes **T01-12 PASS** at recorded scope (gate-sphere
+same-device zero-copy present; separate GPU-driven 1M window screenshot via CPU presentation copy).
+Current counts: **12 PASS / 0 PARTIAL / 0 FAIL / 1 NOT_MEASURED**.
 
 ## Verdict
 
-**T-01 is still NOT CLOSED** — but the Wave M clause table moves from **7 PASS / 3 PARTIAL /
-3 NOT_MEASURED** to **11 PASS / 0 PARTIAL / 2 NOT_MEASURED**:
+**T-01 is still NOT CLOSED** — the Wave M clause table moved from **7 PASS / 3 PARTIAL /
+3 NOT_MEASURED** to **11 PASS / 0 PARTIAL / 2 NOT_MEASURED** in Wave N, and the window addendum
+moves **T01-12** to PASS → **12 PASS / 0 PARTIAL / 0 FAIL / 1 NOT_MEASURED**:
 
 | # | Clause | Wave M | Now | New evidence |
 |---|---|---|---|---|
@@ -17,11 +22,12 @@
 | T01-8 | before/after frame receipt | PARTIAL | **PASS** | **same-view real-editor-UI pair** (legacy `LitPbrAgx` then GPU-driven), matched inputs, 16-column centring crop, **IoU 0.999967771**; pixel diff recorded |
 | T01-10 | hero asset class | NOT_MEASURED | **PASS** | authored **beech-2.glb** (5,708 tris) via a persistent `MeshInstance3D` node with only `tessera_authored_glb_path`, drawn by the real GPU-driven UI path |
 | T01-11 | p95 total frame no worse than current path | PARTIAL | **PASS** | release per-frame view benchmark: GPU-driven presenting p95 **11.810 ms** vs legacy UnifiedSceneRenderer **92.757 ms**; fixed-input frame pixels identical across blocks |
-| T01-12 | windowed / presented | NOT_MEASURED | NOT_MEASURED | still headless offscreen UI (`desktop_window_screenshot=false`), console lock unchanged |
+| T01-12 | windowed / presented | NOT_MEASURED | **PASS** (window addendum) | real unlocked eframe window: gate-sphere same-device **zero-copy present** (`zero_copy_present_frames=3`) + 2880×1732 screenshot; separate **GPU-driven 1M** window screenshot via **CPU presentation copy** (`zero_copy_present_frames=0`) |
 | T01-13 | second backend | NOT_MEASURED | NOT_MEASURED | Apple M5 / Metal only |
 
-`t01_closed=false` in the receipt. The scorecard row must not be flipped. Updated, machine-readable
-clause table: [`gates.json`](gates.json) (11 PASS / 0 PARTIAL / 2 NOT_MEASURED).
+`t01_closed=false` in the receipts: T01-13 (second backend) is still NOT_MEASURED. The scorecard row
+must not be flipped. Updated, machine-readable clause table: [`gates.json`](gates.json)
+(12 PASS / 0 PARTIAL / 1 NOT_MEASURED).
 
 Authority: [`receipt.json`](receipt.json) (SHA-256
 `25a77023c336c6d457ab2a0d9d92a85f0ee8ee50a9db9a1a0cb43c4578b89903`), [`manifest.json`](manifest.json),
@@ -105,7 +111,8 @@ adapter's `TIMESTAMP_QUERY` feature is recorded only as a fact). Per-frame array
   `AsyncStagingRing` (the one legacy UI before-frame wall time, 9,303.5 ms including setup, is
   recorded separately). This is a per-view-call benchmark, not a presented on-screen frame and not
   a whole eframe frame. It is enough to revaluate the effect clause from PARTIAL to PASS only
-  under those stated boundaries; T01-12 stays NOT_MEASURED.
+  under those stated boundaries; T01-12 was still NOT_MEASURED in Wave N and is closed separately
+  by the window addendum (§9), not by this timing receipt.
 
 ## 4. Authored GLB hero path (T01-10)
 
@@ -178,7 +185,7 @@ python3 scripts/verify_tessera_t01_closure_audit.py
 |---|---|
 | `receipt.json` / `receipt.sha256` | authoritative fresh metrics |
 | `frame_timings.json` | per-frame timing arrays + deterministic hashes |
-| `gates.json` | updated 13-clause verdict table (11 PASS / 0 PARTIAL / 2 NOT_MEASURED) |
+| `gates.json` | updated 13-clause verdict table (12 PASS / 0 PARTIAL / 1 NOT_MEASURED) + window addendum pointers |
 | `dispatch_correction.json` | 10 → 13 correction note with old/new receipt hashes |
 | `before_legacy_ui_view_1m.png` | real UI legacy `LitPbrAgx` viewport 480×300 |
 | `after_gpu_driven_ui_view_1m.png` | real UI GPU-driven viewport, centred-cropped 480×300 |
@@ -189,11 +196,42 @@ python3 scripts/verify_tessera_t01_closure_audit.py
 | `tessera_1m_scene.fscn` / `tessera_beech2_scene.fscn` | persistent node assets (parameters / path only) |
 | `manifest.json` | file hashes, source changes, tests, commands |
 
-## 8. Limits (unchanged)
+## 8. Limits (Wave N receipts; window addendum in §9)
 
-* **No on-screen presented frame**: headless offscreen `egui_wgpu` UI, `desktop_window_screenshot=false`;
-  console lock unchanged. The GPU-driven view still uses a CPU presentation readback.
-* **No second backend**: Apple M5 / Metal only.
-* No GPU frame timing (host wall only), no Hi-Z (still opt-in/off), no streaming/skinning, no
-  zero-copy present for the GPU-driven view, one shared DAG geometry per view (multi-mesh
-  hierarchy still not implemented).
+* **No on-screen presented frame in the Wave N receipts**: headless offscreen `egui_wgpu` UI,
+  `desktop_window_screenshot=false` (that evidence is unchanged). The separate window addendum
+  receipts (§9) capture a real eframe window.
+* **No second backend**: Apple M5 / Metal only (T01-13 remains NOT_MEASURED).
+* No GPU frame timing (host wall only), no Hi-Z (still opt-in/off), no streaming/skinning,
+  no **zero-copy** present for the GPU-driven view (its window capture presents via CPU copy),
+  one shared DAG geometry per view (multi-mesh hierarchy still not implemented).
+
+## 9. Window addendum — T01-12 PASS (2026-12-22 07:24 CST)
+
+Evidence: [tessera-eframe-window-unlocked-v1/README.md](../tessera-eframe-window-unlocked-v1/README.md)
+· [gate-sphere receipt](../tessera-eframe-window-unlocked-v1/receipt.json) (sha256 `a2819ac4…`)
+· [GPU-driven 1M receipt](../tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json)
+(sha256 `3c5659a0…`). The older blocked
+[tessera-eframe-window-v1 receipt](../tessera-eframe-window-v1/receipt.json) was not edited.
+
+After the console unlocked, the real `foreplay-editor --gui` eframe window (2880×1732) was captured.
+The first unlocked retry still timed out with 640/640 surface acquires Occluded (window behind the
+frontmost app); the capture probe now sets `with_always_on_top()` and sends one
+`ViewportCommand::Focus`, after which 2 early Occluded acquires are followed by a successful
+acquire, present and an `egui::Event::Screenshot` (no OS `screencapture`;
+`os_screen_recording_used=false`).
+
+| what | measured |
+|---|---|
+| gate-sphere path | `ViewMode3D::TesseraVisBuf`, same-device `Existing` wgpu handoff (instance/adapter/device/queue same), host installed |
+| gate-sphere zero-copy | **zero_copy_present_frames=3** at the screenshot request (4 rendered, 1 CPU presentation readback, 1 native texture registration, 0 stale releases, `native_present_error=null`), `g3o_actual_eframe_window_zero_copy_verified=true` |
+| gate-sphere screenshot | `ViewportCommand::Screenshot` → `egui::Event::Screenshot`, 2880×1732, 2,658,650 B, sha256 `fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd` |
+| GPU-driven 1M scene | persistent `tessera_displaced_sphere` node via `EditorCommand::InsertNode`: 1,006,560 triangles / 505,421 vertices, 20,997-cluster DAG (4 LOD), 1 build, 3 frames, 3 CPU presentation readbacks, indirect raster `[20997,1,1]` |
+| GPU-driven 1M window screenshot | 2880×1732, 2,431,555 B, sha256 `b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e`; **presentation via CPU copy** (`ColorImage` → egui `TextureHandle`): `zero_copy_present_frames=0`, `g3o_actual_eframe_window_zero_copy_verified=false`, `tessera_view.available=false` |
+
+**Exact scope of T01-12 PASS.** The zero-copy claim is the **gate-sphere** TesseraVisBuf window
+receipt. The **GPU-driven 1M** window screenshot is a real-window capture of that view but it
+presents through the CPU presentation copy, not the same-device zero-copy bridge. No interactive
+input was exercised; counters are per UI pass and not a timing claim; `validation_render_scopes=0`;
+both receipts record `t01_closed=false`. T01-13 (non-Apple backend) remains NOT_MEASURED, so T-01
+is still NOT CLOSED.

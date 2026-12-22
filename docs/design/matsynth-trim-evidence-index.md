@@ -83,6 +83,9 @@
 | T-01 gap fixes (G3z) | [tessera-t01-gap-fixes-v1](tessera-t01-gap-fixes-v1/README.md) | 11 PASS/0 PARTIAL/2 NM; dispatch corrected13; real GLB hero; present p95 11.81 vs92.76 legacy |
 | C-02 pipelined throughput (G4s) | [continuum-c02-pipelined-throughput-v1](continuum-c02-pipelined-throughput-v1/README.md) | depth2 pipelining; 1/4 repeats pass p95 12.3; G2 not closed (host CPU noise) |
 | Second backend probe (G3aa) | [tessera-second-backend-probe-v1](tessera-second-backend-probe-v1/README.md) | Metal only; MoltenVK fails on compute shader MSL; ANGLE ES3 no compute |
+| C-02 closure dossier v2 (G4t) | [continuum-c02-closure-v2](continuum-c02-closure-v2/README.md) | NOT CLOSED 5P/1Pa/1F; G2 fail 67ms, G3 1.596 pass |
+| Final closure verdict (G3ab) | [continuum-tessera-final-closure-verdict-v1](continuum-tessera-final-closure-verdict-v1/README.md) | goal_achieved=false; original board G1–G8 not all measured |
+| Unlocked real window (T01-12) | [tessera-eframe-window-unlocked-v1](tessera-eframe-window-unlocked-v1/README.md) | real 2880×1732 eframe screenshot; gate sphere zero-copy3; 1M GPU-driven window CPU-copy |
 | Cascade unified pixels (G4l) | [continuum-cascade-unified-pixels-v1](continuum-cascade-unified-pixels-v1/README.md) | gen2 visibly 481 px at step10, 1,426 px at step23; 19/19 |
 
 ## Verify all evidence manifests

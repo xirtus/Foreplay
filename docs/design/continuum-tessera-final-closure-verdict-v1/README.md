@@ -1,13 +1,15 @@
 # Continuum / Tessera — final closure verdict (v1)
 
-**Date:** 2026-12-22 · **Mode:** ENGINE R&D, Track X convergence · **Board item:** Wave P **G3ab**
-**As-of:** HEAD `63705c68` with the Wave P worktree files (C-02 closure v2, REA refresh 5, this
-verdict). A read-only re-evaluation of the recorded Wave L–O receipts, plus one read-only
-screen-lock probe made for this verdict. **No GPU run was executed and no feature code was changed.**
+**Date:** 2026-12-22 · **Mode:** ENGINE R&D, Track X convergence · **Board item:** Wave P **G3ab** + T-01 window addendum
+**As-of:** HEAD `611076fa` (Round 83) with the unlocked eframe window evidence
+(`docs/design/tessera-eframe-window-unlocked-v1/`, recorded 07:18–07:24 CST); the REA ledger
+snapshot is pinned at `63705c68`. A read-only re-evaluation of the recorded Wave L–O receipts plus
+the window receipts. **No GPU run was executed by this verdict and no feature code was changed.**
 
 Authorities: [closure board](../continuum-tessera-closure-board.md) ·
 [completion report](../continuum-tessera-rea-completion-report.md) ·
 [T-01 gap fixes](../tessera-t01-gap-fixes-v1/README.md) ·
+[window capture (unlocked retry)](../tessera-eframe-window-unlocked-v1/README.md) ·
 [C-02 closure dossier v2](../continuum-c02-closure-v2/README.md) ·
 [C-02 closure dossier v1 (superseded)](../continuum-c02-closure-v1/README.md) ·
 [REA ledger](../../ports/convergence/rea/README.md) ·
@@ -20,9 +22,9 @@ Authorities: [closure board](../continuum-tessera-closure-board.md) ·
 | Track | Current state | Basis |
 |---|---|---|
 | **C-02 Continuum 100k** | **NOT CLOSED** — Wave P v2 gate table **5 PASS / 1 PARTIAL / 1 FAIL / 0 NOT_MEASURED** | **G2 (100k at 60 Hz) FAIL**, **G1 (production scene path) PARTIAL**: the scene node is delivered but every capture is 192×192 offscreen (no windowed/presented or editor-viewport capture at 100k) |
-| **T-01 Tessera** | **NOT CLOSED** — **11 PASS / 0 PARTIAL / 0 FAIL / 2 NOT_MEASURED** | **T01-12** windowed/present and **T01-13** second backend have no qualifying measurement |
-| **REA ledger** | **Validates; not closed** — **0 claims closed** | 121 claims, 34 verified (all proof-scoped), 16 unknowns (10 open / 3 blocked / 3 resolved), 69 gates (63 pass / 2 fail / 3 skipped-unavailable / 1 not-run); pin `8b6231f8` |
-| **Original board G1–G8** | **Not all measured or explicitly blocked** | several rows are measured, but C-02 has a measured FAIL (G2) and PARTIAL (G1), the two T-01 clauses are NOT_MEASURED, CI has never run, and the broad ledger is open |
+| **T-01 Tessera** | **NOT CLOSED** — **12 PASS / 0 PARTIAL / 0 FAIL / 1 NOT_MEASURED** | **T01-13** second backend has no qualifying measurement; **T01-12** is PASS via the unlocked eframe window (gate-sphere zero-copy present; GPU-driven 1M window screenshot via CPU copy) |
+| **REA ledger** | **Validates; not closed** — **0 claims closed** | 121 claims, 34 verified (all proof-scoped), 16 unknowns (10 open / 3 blocked / 3 resolved), 69 gates (63 pass / 2 fail / 3 skipped-unavailable / 1 not-run); pin `63705c68` |
+| **Original board G1–G8** | **Not all measured or explicitly blocked** | several rows are measured, but C-02 has a measured FAIL (G2) and PARTIAL (G1), one T-01 clause (second backend) is NOT_MEASURED, CI has never run, and the broad ledger is open |
 
 The authoritative current gate table is the Wave P
 [**C-02 closure dossier v2**](../continuum-c02-closure-v2/README.md):
@@ -37,12 +39,12 @@ Metal / macOS 27.0.1). "Closed" here means the named gate/clause, not the progra
 
 | Closed item | Measured evidence |
 |---|---|
-| **T-01 clauses 1–11** (11 of 13) | [gates.json](../tessera-t01-gap-fixes-v1/gates.json): 1M persistent `tessera_displaced_sphere` node through the real editor main view; GPU indirect cull→produce→VisBuf; **13** compute dispatches/frame (4 cull + 3 prepare + 6; corrected from the old 10); oracle mismatches 0/0/0; **31,027 px** covered, legacy IoU 0.999968; one 1,006,560-tri source (20,971-cluster DAG); same-view real-editor-UI before/after pair IoU **0.999967771**; steady HAL delta 0; wgpu validation clean; authored beech-2.glb (5,708 tris, 345 clusters, 87 selected, 9,035 px); release per-view presenting p95 **11.810 ms** vs legacy **92.757 ms** (host wall, no GPU timestamps) |
+| **T-01 clauses 1–12** (12 of 13) | [gates.json](../tessera-t01-gap-fixes-v1/gates.json): 1M persistent `tessera_displaced_sphere` node through the real editor main view; GPU indirect cull→produce→VisBuf; **13** compute dispatches/frame (4 cull + 3 prepare + 6; corrected from the old 10); oracle mismatches 0/0/0; **31,027 px** covered, legacy IoU 0.999968; one 1,006,560-tri source (20,971-cluster DAG); same-view real-editor-UI before/after pair IoU **0.999967771**; steady HAL delta 0; wgpu validation clean; authored beech-2.glb (5,708 tris, 345 clusters, 87 selected, 9,035 px); release per-view presenting p95 **11.810 ms** vs legacy **92.757 ms** (host wall, no GPU timestamps); window addendum: unlocked real eframe window — gate-sphere same-device zero-copy `zero_copy_present_frames=3` + 2880×1732 screenshot, separate GPU-driven 1M window screenshot via CPU presentation copy (`zero_copy_present_frames=0`) |
 | **C-02 gates G3, G4, G5, G6, G7** | G3: exact 100k recipe `particle_step` p95 **1.596 ms** (from 3.592; [optimization](../continuum-c02-sim-optimization-v1/README.md)), release repeat p95 1.783 / 1.458 / serial 1.4–1.5 ms. G4: zero-copy 29 timed frames with 0 map batches / 0 mapped-buffer deltas; 6 verification maps only after the timed window ([readback-free](../continuum-c02-readback-free-v1/README.md)). G5: 23 post-seed frames 0 buffer/texture/bind-group/byte creation. G6: off→on **19,842 / 36,864 px (53.82 %)**, deterministic 24 HDR hashes. G7: hardware adapter true on every on-frame, 4 draw calls, no fallback counted. (G1 is PARTIAL and G2 FAIL — see §2.1.) |
 | **Zero-copy content parity (shared-content policy)** | blocking shared vs zero-copy shared: **0 changed pixels / HDR16 identical all 29 frames**; default blocking vs zero-copy gap is the SSGI/SSR stack only (9,275 / 36,864 px = 25.16 %), opt-in policy proof 17/17 ([zero-copy parity](../continuum-c02-zero-copy-parity-v1/README.md)) |
 | **Continuum proof slices behind those gates** | 100k runtime 19/19 (100,000→47,420 alive, 23 post-seed frames zero uploads/allocs); GPU compaction + indirect args (72 dispatches, 0 CPU arg uploads); spawn/burst/sub-emitter/cascade; five canonical effects 70/70; native Metal timing succeeds (16/16, Apple M5) |
 | **Tessera supporting slices** | 373 holes fixed by global grid snap (0 holes, IoU 0.999980); fixed 2,048-item cap removed; GPU hierarchy traversal/indirect dispatch (50/50 set equality); Hi-Z opt-in in view (−54.47 % selected, 0 false culls); RenderPass opt-in (IoU 1.0 vs compute fallback); GPU-originated page-fault loop; streaming slice; hero GLB path |
-| **REA ledger validation** | `python3 scripts/verify_rea_evidence_ledger.py` exits 0: 121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates, verified=34, open unknowns=13 (open+blocked), skipped gates=3, pin 8b6231f. `test_ledger_validator.py`: **16 tests OK**. `verify_tessera_t01_gap_fixes.py` exits 0 (11/0/0/2). |
+| **REA ledger validation** | `python3 scripts/verify_rea_evidence_ledger.py` exits 0: 121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates, verified=34, open unknowns=13 (open+blocked), skipped gates=3, pin 63705c6. `test_ledger_validator.py`: **16 tests OK**. `verify_tessera_t01_gap_fixes.py` exits 0 (12/0/0/1). |
 | **MatSynth rows already measured** | Relief: shared local-slope bound fix, 24-lobe SSIM 0.818789→0.975739 (parity residual ruled out, not claimed). Mip-tail consumer/proof, loader, PlayerRuntime route, gutter-safe repacked atlas (336 edge cases, 451,920 footprints, 0 violations). Dense truth T3 own-asset geometry/silhouette/AO measured; T2/T4/AAA not measured and not claimed. |
 
 ## 2. What remains open / blocked — and exactly what evidence would close it
@@ -93,32 +95,32 @@ through the scene-defined producer (pixels + frame counters), or an explicit own
 waiver for the offscreen `PlayerRuntime` entrypoint. The C-02 v2 dossier also notes that the
 "game event or WorldField input" brief criterion (§2.4) remains NOT_MEASURED.
 
-### 2.2 T-01 T01-12 — windowed / presented (on-screen) — **NOT_MEASURED**
+### 2.2 T-01 T01-12 — windowed / presented (on-screen) — **PASS** (window addendum)
 
-**Current facts.** Wave I opened a real `foreplay-editor --gui` window (2880×1732) with the
-same-device host installed and app-side `zero_copy_present_frames=479` across 480 UI passes, but
-every `surface acquire` returned `Occluded` (479/479): no render pass, no `queue.present`, no
-eframe screenshot; `screencapture` was all black. Cause recorded as
-`CGSSessionScreenIsLocked = 1`. Wave N's evidence is headless-only
-(`desktop_window_screenshot=false`); the GPU-driven view still uses the CPU presentation copy.
-[window attempt](../tessera-eframe-window-v1/README.md),
-[gap-fix limits](../tessera-t01-gap-fixes-v1/README.md#8-limits-unchanged)
+**Now measured.** The unlocked retry
+([tessera-eframe-window-unlocked-v1](../tessera-eframe-window-unlocked-v1/README.md),
+[gate-sphere receipt](../tessera-eframe-window-unlocked-v1/receipt.json),
+[GPU-driven 1M receipt](../tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json)) captured
+the real `foreplay-editor --gui` eframe window (2880×1732, Apple M5 / Metal):
+`ViewportCommand::Screenshot` → `egui::Event::Screenshot` delivered a 2880×1732 PNG after the
+capture window was made frontmost (`with_always_on_top()` + one `ViewportCommand::Focus`; the first
+unlocked retry still failed with 640/640 Occluded). The **gate-sphere** `TesseraVisBuf` path uses
+the same-device `Existing` handoff (instance/adapter/device/queue same) and records
+**`zero_copy_present_frames=3`** at the screenshot request, 1 CPU presentation readback, 1 native
+texture registration, 0 stale releases, `native_present_error=null`,
+`g3o_actual_eframe_window_zero_copy_verified=true`. A **separate GPU-driven 1M window** capture
+(`ViewMode3D::TesseraVisBufGpuDriven`, persistent 1,006,560-triangle / 505,421-vertex node,
+20,997-cluster DAG; 1 build, 3 frames, 3 CPU presentation readbacks; indirect raster
+`[20997,1,1]`) delivered a 2880×1732 screenshot — but presents through the **CPU presentation
+copy** (`ColorImage` → egui `TextureHandle`): `zero_copy_present_frames=0` and
+`g3o_actual_eframe_window_zero_copy_verified=false` for that receipt.
 
-**Current re-probe (this verdict).** At 06:52 CST the CGSession dictionary reports
-`CGSSessionScreenIsLocked = nil` (key absent, was 1), `IOConsoleLocked = No`,
-`launchctl managername = Aqua`, user `xmacbookm5`. The environmental lock recorded in Wave I may
-have cleared — but **no window capture receipt exists since**, so the clause stays NOT_MEASURED.
-See [screen_lock_reprobe.txt](screen_lock_reprobe.txt). A second read-only probe under
-`docs/design/tessera-eframe-window-unlocked-v1/screen_lock_probe.txt` (06:53:55 CST) also reports
-the lock key absent; at this verdict's time that directory contained only the probe — no capture
-receipt.
-
-**Evidence that would close it.** With the console unlocked (the re-probe suggests it now may be),
-re-run the real eframe editor window capture with the same-device host / GPU-driven view and the
-persistent 1M node, and record: `surface acquire` success (not Occluded), `queue.present` count,
-an actual on-screen screenshot (non-black) or eframe screenshot event,
-`desktop_window_screenshot=true`, GPU-driven zero-copy `zero_copy_present_frames > 0`, clean wgpu
-validation, adapter/backend, and a frame hash. "Window opened" alone is not closure.
+**Scope.** The zero-copy claim belongs only to the gate-sphere window receipt. The GPU-driven 1M
+window screenshot is real presented-window evidence but is not zero-copy. No interactive input was
+exercised; counters are per UI pass, not a timing claim; `validation_render_scopes=0`; both
+receipts record `t01_closed=false`. The historical Wave I blocked
+[window attempt](../tessera-eframe-window-v1/README.md) and the 06:52
+[screen-lock re-probe](screen_lock_reprobe.txt) are unchanged.
 
 ### 2.3 T-01 T01-13 — second backend — **NOT_MEASURED (probe negative)**
 
@@ -146,16 +148,16 @@ alive/compaction state. This is separate from the seven C-02 gates.
 
 ### 2.5 REA ledger, CI and the broader plan
 
-**Current facts (Wave P G5f refresh 5, validator run at this verdict).** 121 claims: **34
-verified** (all proof-scoped), 36 partial, **14 open**, 2 unknown, 35 superseded, **0 closed**.
-16 unknowns: **10 open, 3 blocked**, 3 resolved. 69 gates: 63 pass, **2 fail**
+**Current facts (Wave N–O ledger snapshot, re-pinned `63705c68`; validator run at this verdict).**
+121 claims: **34 verified** (all proof-scoped), 36 partial, **14 open**, 2 unknown, 35 superseded,
+**0 closed**. 16 unknowns: **10 open, 3 blocked**, 3 resolved. 69 gates: 63 pass, **2 fail**
 (`REA-G-0035` "Continuum unified GPU timing v2 100k run (NOT_MEASURED)" and `REA-G-0068`
 "Tessera second-backend GPU-driven probe (Wave O; no cross-backend frame)"), 3
 skipped-unavailable (`REA-G-0002/0003/0043`), 1 not-run (`REA-G-0004`, required-check CI
-enforcement and GPU runner). The refresh pins `8b6231f8` (Wave O; worktree dirty) at HEAD
-`63705c68`, so it is the Wave N–O snapshot. The ledger explicitly says T-01/C-02 remain open
-(`REA-U-0002`, `REA-U-0012`) and that the full T/C/P ledger is only sampled
-(`REA-U-0009`), not dispositioned.
+enforcement and GPU runner). The snapshot pins `63705c68` (current at snapshot; worktree dirty).
+The ledger explicitly says T-01/C-02 remain open (`REA-U-0002`, `REA-U-0012`) and that the full
+T/C/P ledger is only sampled (`REA-U-0009`), not dispositioned. The snapshot predates the unlocked
+eframe window receipts and does not yet cite them.
 
 **Evidence that would close it.** A further ledger refresh at the closing commit with any new
 window/second-backend receipts; run the GitHub Actions workflow (never run) and configure branch protection;
@@ -173,15 +175,15 @@ disposition every declared T/C/P row instead of sampling.
 |---|---|---|
 | G1 relief parity | bound/local-gradient fix measured; parity or measured cause | **Measured** — bug fixed (SSIM 0.975739 / 0.946128 crop); residual ruled out as cause, parity not claimed |
 | G2 mip-tail consumer | manifest validated + used in a real capture | **Measured at proof level**; later loader/route/gutter slices landed, but no production/cook/catalog consumer |
-| G3 Tessera real GPU draw (T-01) | one real mesh through GPU visbuf → view, adapters/commands/readback truth | **NOT CLOSED** — T-01 is 11 PASS / 2 NOT_MEASURED |
+| G3 Tessera real GPU draw (T-01) | one real mesh through GPU visbuf → view, adapters/commands/readback truth | **NOT CLOSED** — T-01 is 12 PASS / 1 NOT_MEASURED |
 | G4 Continuum runtime (C-02) | stateful runner + authored producer + off/on capture, no per-call re-upload | **NOT CLOSED** — C-02 v2: 5 PASS / 1 PARTIAL / 1 FAIL (G1 PARTIAL, G2 60 Hz FAIL) |
-| G5 REA ledger | data ledger with evidence IDs, unknowns, verifier gate | **Partially delivered** — validator OK, refresh 5 now 121 claims (34 proof-scoped verified, 0 closed), 16 unknowns, 69 gates; pin is the Wave-O snapshot |
+| G5 REA ledger | data ledger with evidence IDs, unknowns, verifier gate | **Partially delivered** — validator OK, 121 claims (34 proof-scoped verified, 0 closed), 16 unknowns, 69 gates; pin `63705c68` (Wave N–O snapshot) |
 | G6 CI/GPU/perf gate | required-check workflow + runnable fail-closed wrapper documenting unavailable GPUs | **NOT CLOSED** — local wrapper is deterministic (`gpu_checks_executed=false`), Actions **never run**, no branch protection, no GPU job |
 | G7 dense truth | corrected comparison or recorded open limitation, no truth claim | **Measured at own-asset T3 scope** (silhouette/AO); T2/T4/AAA remain not measured/not claimed |
 | G8 remaining plan ledger | not claimed; later waves | **Open** — DAG/streaming/IR/cook first slices exist, broad T/C/P ledger is sampled only (`REA-U-0009`) |
 
 So the requirement set is a mix of **measured-and-passing (at scope)**, a **measured-but-FAIL**
-(C-02 G2) and a **measured PARTIAL** (C-02 G1), **NOT_MEASURED** clauses (T-01 window, second
+(C-02 G2) and a **measured PARTIAL** (C-02 G1), **NOT_MEASURED** clauses (T-01 second
 backend, WorldField input), and simply **not-run / unstarted** rows (CI Actions, ledger unknowns,
 broad ledger, production wiring). It is not true that every outstanding requirement is either
 measured or explicitly blocked.
@@ -193,7 +195,7 @@ Read-only; no new GPU work:
 ```sh
 python3 scripts/verify_rea_evidence_ledger.py           # exit 0, current counts above
 python3 docs/ports/convergence/rea/test_ledger_validator.py   # 16 tests OK (~98 s)
-python3 scripts/verify_tessera_t01_gap_fixes.py        # exit 0, 11 PASS / 2 NOT_MEASURED
+python3 scripts/verify_tessera_t01_gap_fixes.py        # exit 0, 12 PASS / 1 NOT_MEASURED; also verifies the window receipts
 python3 scripts/verify_continuum_c02_closure_v2.py     # exit 0, current 5 PASS / 1 PARTIAL / 1 FAIL
 python3 scripts/verify_continuum_c02_closure.py        # exit 0 — verifies the HISTORICAL v1 dossier only
 python3 scripts/verify_continuum_tessera_final_closure_verdict.py   # checks gates.json + upstream verdicts

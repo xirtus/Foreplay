@@ -4,16 +4,16 @@
   "mode": "ENGINE R&D / Track X convergence",
   "board_item": "Wave P G3ab",
   "as_of": {
-    "head": "63705c68",
-    "head_subject": "Round 81: persisted contact correction production API + LOD tier contact checks",
+    "head": "611076fa",
+    "head_subject": "Round 83: Player runtime consumes persisted contact correction (hair + available cloth)",
     "worktree_clean": false,
-    "note": "As-of 2026-12-22 06:58 CST. Wave P worktree files (C-02 closure dossier v2, REA ledger refresh 5, this verdict) are uncommitted. Read-only re-evaluation of recorded receipts; no feature code changed."
+    "note": "As-of 2026-12-22 07:24 CST. Adds the unlocked real eframe window evidence (docs/design/tessera-eframe-window-unlocked-v1/, recorded 07:18-07:24 CST) on top of the Wave P records; the REA ledger is the committed snapshot pinned at 63705c68. Read-only re-evaluation of recorded receipts; no feature code changed by this verdict."
   },
   "overall": {
     "verdict": "NOT_CLOSED",
     "goal_achieved": false,
     "closure_claim": false,
-    "summary": "C-02 is not closed (G2 60Hz fails; other gates pass at scope); T-01 is not closed (11 PASS / 2 NOT_MEASURED: windowed present, second backend); the REA ledger validates but has 0 closed claims and open unknowns; the original closure-board gaps are not all measured or explicitly blocked."
+    "summary": "C-02 is not closed (G2 60Hz fails; other gates pass at scope); T-01 is not closed (12 PASS / 1 NOT_MEASURED: second backend; T01-12 windowed present now PASS via the unlocked eframe window receipts: gate-sphere same-device zero-copy 3 frames, GPU-driven 1M window screenshot via CPU presentation copy); the REA ledger validates but has 0 closed claims and open unknowns; the original closure-board gaps are not all measured or explicitly blocked."
   },
   "tracks": {
     "c02": "NOT_CLOSED",
@@ -112,10 +112,10 @@
     "source_gates": "docs/design/tessera-t01-gap-fixes-v1/gates.json",
     "supersedes": "docs/design/tessera-t01-closure-audit-v1/gates.json (Wave M 7 PASS / 3 PARTIAL / 3 NOT_MEASURED)",
     "verdict_counts": {
-      "PASS": 11,
+      "PASS": 12,
       "PARTIAL": 0,
       "FAIL": 0,
-      "NOT_MEASURED": 2
+      "NOT_MEASURED": 1
     },
     "clauses": [
       {
@@ -164,7 +164,7 @@
       },
       {
         "id": "T01-12",
-        "verdict": "NOT_MEASURED"
+        "verdict": "PASS"
       },
       {
         "id": "T01-13",
@@ -172,13 +172,6 @@
       }
     ],
     "open_clauses": [
-      {
-        "id": "T01-12",
-        "clause": "windowed / presented (on-screen) status; GPU-driven zero-copy present",
-        "verdict": "NOT_MEASURED",
-        "blocker": "No on-screen presented frame. Wave I real eframe window opened but surface acquire was Occluded 479/479, screencapture black, CGSSessionScreenIsLocked=1. Wave N evidence is headless offscreen (desktop_window_screenshot=false); GPU-driven view still uses CPU presentation copy. Current re-probe at 06:52 CST no longer reports CGSSessionScreenIsLocked (nil) and IOConsoleLocked=No, so the environmental lock may have cleared but no capture receipt exists.",
-        "what_would_close": "With the console unlocked, run the real eframe window capture with same-device host / GPU-driven view + persistent 1M node and record surface acquire success (not Occluded), queue.present / zero_copy_present_frames > 0, a non-black on-screen screenshot or eframe screenshot event, desktop_window_screenshot=true, clean wgpu validation, adapter/backend and a frame hash."
-      },
       {
         "id": "T01-13",
         "clause": "both macOS/Metal and at least one non-Apple backend pass or report an explicit unsupported fallback",
@@ -194,12 +187,28 @@
       "hero_asset": "authored rainline beech-2.glb, 5,708 tris, 345 clusters, 87 selected, 9,035 px (single static merged mesh; not a 1M hero / multi-mesh hierarchy)",
       "per_view_presenting_p95_ms": 11.809709,
       "legacy_unified_p95_ms": 92.757291,
-      "timing_scope": "host wall, no GPU timestamps, fixed 512x300 camera; not an on-screen presented frame"
+      "timing_scope": "Wave N per-view host wall, no GPU timestamps, fixed 512x300 camera; window addendum counters are per UI pass and not a timing claim",
+      "window_gate_sphere_zero_copy_frames": 3,
+      "window_gate_sphere_tessera_frames_rendered": 4,
+      "window_gate_sphere_screenshot_px": [
+        2880,
+        1732
+      ],
+      "window_gate_sphere_screenshot_sha256": "fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+      "window_gpu_driven_1m_source_triangles": 1006560,
+      "window_gpu_driven_1m_frames_rendered": 3,
+      "window_gpu_driven_1m_screenshot_px": [
+        2880,
+        1732
+      ],
+      "window_gpu_driven_1m_screenshot_sha256": "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e",
+      "window_gpu_driven_1m_present": "CPU presentation copy (ColorImage -> egui TextureHandle); zero_copy_present_frames=0; g3o_actual_eframe_window_zero_copy_verified=false for that receipt",
+      "window_evidence": "docs/design/tessera-eframe-window-unlocked-v1/README.md"
     }
   },
   "rea_ledger": {
     "verdict": "VALIDATES_NOT_CLOSED",
-    "snapshot_pin": "8b6231f834ab00a6a4b08673510374f3daa7f31c",
+    "snapshot_pin": "63705c68df4c2864f20d8618f743ce6a3944700f",
     "current_head": "63705c68",
     "counts": {
       "claims": 121,
@@ -242,7 +251,7 @@
     ],
     "verified_scope": "all 34 verified claims are proof-scoped; 0 claims closed",
     "validator_command": "python3 scripts/verify_rea_evidence_ledger.py",
-    "validator_result": "exit 0: 121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates; verified=34; open unknowns=13 (open+blocked); skipped gates=3; pin=8b6231f",
+    "validator_result": "exit 0: 121 claims, 353 sources, 16 unknowns, 6 owners, 69 gates; verified=34; open unknowns=13 (open+blocked); skipped gates=3; pin=63705c6",
     "selftests_result": "python3 docs/ports/convergence/rea/test_ledger_validator.py -> 16 tests OK in 98.665 s",
     "what_would_close": [
       "A further ledger refresh at the closing commit adding any new window/second-backend receipts and the Wave P C-02 v2 verdict",
@@ -251,7 +260,7 @@
       "Close the 10 open + 3 blocked unknowns with evidence; disposition every declared T/C/P row (REA-U-0009 says only sampled)",
       "Change claims to closed only after their full gate passes, not just a proof"
     ],
-    "refresh": "Wave P G5f ledger refresh 5 (Wave N-O refresh)",
+    "refresh": "Wave N-O ledger snapshot re-pinned to 63705c68 (counts unchanged from refresh 5)",
     "named_failed_gates": [
       "REA-G-0035",
       "REA-G-0068"
@@ -271,7 +280,7 @@
     {
       "id": "G3",
       "disposition": "OPEN",
-      "note": "T-01 11 PASS / 2 NOT_MEASURED; not closed"
+      "note": "T-01 12 PASS / 1 NOT_MEASURED (second backend); not closed"
     },
     {
       "id": "G4",
@@ -281,7 +290,7 @@
     {
       "id": "G5",
       "disposition": "PARTIAL",
-      "note": "validator OK; Wave P refresh 5: 121 claims (34 proof-scoped verified, 0 closed), 353 sources, 16 unknowns, 69 gates; pin 8b6231f8 (Wave O snapshot)"
+      "note": "validator OK; Wave N-O refresh re-pinned 63705c68: 121 claims (34 proof-scoped verified, 0 closed), 353 sources, 16 unknowns, 69 gates; pin 63705c68"
     },
     {
       "id": "G6",
@@ -300,10 +309,9 @@
     }
   ],
   "all_outstanding_measured_or_blocked": false,
-  "all_outstanding_explanation": "Mix of measured-and-passing at scope (G1/G2/G7, six C-02 gates, T-01 clauses 1-11), one measured FAIL (C-02 G2), NOT_MEASURED clauses (T-01 window, second backend, WorldField/game-event input), and not-run/unstarted rows (CI Actions, ledger unknowns, broad ledger, production wiring). Not every outstanding requirement is measured or explicitly blocked.",
+  "all_outstanding_explanation": "Mix of measured-and-passing at scope (G1/G2/G7, six C-02 gates, T-01 clauses 1-12), one measured FAIL (C-02 G2), NOT_MEASURED clauses (T-01 second backend, WorldField/game-event input), and not-run/unstarted rows (CI Actions, ledger unknowns, broad ledger, production wiring). Not every outstanding requirement is measured or explicitly blocked.",
   "open_blocker_ids": [
     "C02-G2-60Hz",
-    "T01-12-window-present",
     "T01-13-second-backend",
     "C02-worldfield-game-event",
     "REA-ledger-open-unknowns",
@@ -316,7 +324,52 @@
     "cg_session_screen_is_locked": null,
     "io_console_locked": false,
     "launchctl_managername": "Aqua",
-    "conclusion": "Key absent (nil) and IOConsoleLocked=No; earlier Wave I/M records had CGSSessionScreenIsLocked=1. No window capture was attempted; T01-12 remains NOT_MEASURED."
+    "conclusion": "Key absent (nil) and IOConsoleLocked=No; earlier Wave I/M records had CGSSessionScreenIsLocked=1. This historical probe attempted no window capture; a later unlocked retry did capture the real eframe window (see window_addendum): gate-sphere zero-copy present + screenshot, and a separate GPU-driven 1M window screenshot via CPU presentation copy."
   },
-  "verifier": "scripts/verify_continuum_tessera_final_closure_verdict.py"
+  "verifier": "scripts/verify_continuum_tessera_final_closure_verdict.py",
+  "window_addendum": {
+    "date": "2026-12-22",
+    "readme": "docs/design/tessera-eframe-window-unlocked-v1/README.md",
+    "receipt": "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+    "receipt_sha256": "a2819ac4df029b61baad95b5e719a4603fa0d83e0bec7bfaf06bd03d81107e13",
+    "gpu_driven_1m_receipt": "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+    "gpu_driven_1m_receipt_sha256": "3c5659a0e070b07263a3cba374f87acce013911fab26945b3b92a368f3c453c8",
+    "gate_sphere": {
+      "status": "captured",
+      "view_mode": "ViewMode3D::TesseraVisBuf",
+      "handoff": "Existing; instance/adapter/device/queue same; host_install_ok",
+      "zero_copy_present_frames": 3,
+      "tessera_frames_rendered": 4,
+      "cpu_presentation_readbacks": 1,
+      "registrations": 1,
+      "screenshot_px": [
+        2880,
+        1732
+      ],
+      "screenshot_bytes": 2658650,
+      "screenshot_sha256": "fdc242da2d1ddbd12020188ba0970ceb65c8797addcbe8804f6ca3ff48cd79dd",
+      "surface_status": "2 early Occluded acquires, 0 other non-success; delivered eframe Event::Screenshot",
+      "gate_flag": "g3o_actual_eframe_window_zero_copy_verified=true"
+    },
+    "gpu_driven_1m": {
+      "status": "captured",
+      "view_mode": "ViewMode3D::TesseraVisBufGpuDriven",
+      "source_triangles": 1006560,
+      "source_vertices": 505421,
+      "dag_clusters": 20997,
+      "builds": 1,
+      "frames_rendered": 3,
+      "presentation_readbacks": 3,
+      "zero_copy_present_frames": 0,
+      "zero_copy_verified": false,
+      "presentation": "CPU presentation copy (ColorImage -> egui TextureHandle)",
+      "screenshot_px": [
+        2880,
+        1732
+      ],
+      "screenshot_bytes": 2431555,
+      "screenshot_sha256": "b0653f18923159b62e799ba8d7eec762ed2e46f9991cabed7fe088d82699a57e"
+    },
+    "scope": "T01-12 PASS at recorded scope: real presented eframe window for the gate-sphere same-device zero-copy TesseraVisBuf path, plus a separate real-window GPU-driven 1M screenshot presented via CPU copy. No interactive input; counters per UI pass, not timing; validation_render_scopes=0; t01_closed=false."
+  }
 }

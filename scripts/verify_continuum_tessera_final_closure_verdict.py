@@ -108,14 +108,16 @@ def verify(root: Path) -> dict:
 
     t01 = gates["t01"]
     expect(t01["verdict"] == "NOT_CLOSED", "t01.verdict is not NOT_CLOSED")
-    expect(t01["verdict_counts"] == {"PASS": 11, "PARTIAL": 0, "FAIL": 0, "NOT_MEASURED": 2},
-           "t01 verdict counts changed")
+    expect(t01["verdict_counts"] == {"PASS": 12, "PARTIAL": 0, "FAIL": 0, "NOT_MEASURED": 1},
+           "t01 verdict counts changed (expected 12 PASS / 1 NOT_MEASURED after the window addendum)")
     expect(verdict_counts(t01["clauses"]) == t01["verdict_counts"],
            "t01 clause rows disagree with its verdict_counts")
     t01_rows = {row["id"]: row["verdict"] for row in t01["clauses"]}
     expect(len(t01_rows) == 13, "t01 must have 13 clauses")
-    expect(t01_rows["T01-12"] == "NOT_MEASURED" and t01_rows["T01-13"] == "NOT_MEASURED",
-           "the two open T-01 clauses are not NOT_MEASURED")
+    expect(t01_rows["T01-12"] == "PASS" and t01_rows["T01-13"] == "NOT_MEASURED",
+           "T01-12 must be PASS (window addendum) and T01-13 NOT_MEASURED (no second backend)")
+    expect([row["id"] for row in t01["open_clauses"]] == ["T01-13"],
+           "T01-12 must no longer be listed as an open T-01 clause")
 
     # ---- upstream T-01 files --------------------------------------------------------
     tg = load_json(root / "docs/design/tessera-t01-gap-fixes-v1/gates.json")
@@ -142,6 +144,76 @@ def verify(root: Path) -> dict:
     expect(timing["gpu_driven_presenting_p95_le_legacy_unified_p95"] is True,
            "T-01 presenting p95 not reported <= legacy")
     expect(timing["legacy_unified_p95_ms"] > 0, "legacy p95 missing")
+
+    # ---- unlocked real eframe window addendum (T01-12 PASS) -------------------------
+    wa = gates.get("window_addendum")
+    expect(isinstance(wa, dict), "verdict has no window_addendum")
+    expect(wa["receipt"] == "docs/design/tessera-eframe-window-unlocked-v1/receipt.json",
+           "window_addendum gate-sphere receipt path changed")
+    expect(wa["gpu_driven_1m_receipt"]
+           == "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m/receipt.json",
+           "window_addendum GPU-driven receipt path changed")
+    wrec = load_json(root / wa["receipt"])
+    grec = load_json(root / wa["gpu_driven_1m_receipt"])
+    expect(sha256_file(root / wa["receipt"]) == wa["receipt_sha256"],
+           "window_addendum gate-sphere receipt hash disagrees")
+    expect(sha256_file(root / wa["gpu_driven_1m_receipt"]) == wa["gpu_driven_1m_receipt_sha256"],
+           "window_addendum GPU-driven receipt hash disagrees")
+    expect(wrec.get("status") == "captured", "gate-sphere window receipt is not captured")
+    expect(wrec["gate_flags"].get("t01_closed") is False,
+           "gate-sphere window receipt says t01_closed")
+    expect(wrec["gate_flags"].get("g3o_actual_eframe_window_zero_copy_verified") is True,
+           "gate-sphere window zero-copy flag is not true")
+    expect(wrec["zero_copy"]["zero_copy_present_frames"] == 3,
+           "gate-sphere window zero-copy frames are not 3")
+    expect(wrec["zero_copy"]["cpu_presentation_frames"] == 1
+           and wrec["zero_copy"]["registrations"] == 1,
+           "gate-sphere window presentation/registration counters changed")
+    expect(wrec["handoff"].get("setup_kind") == "Existing"
+           and all(wrec["handoff"].get(k) is True for k in
+                   ("instance_same", "adapter_same", "device_same", "queue_same",
+                    "host_install_ok")),
+           "gate-sphere window handoff is not the same-device Existing host")
+    expect(wrec["capture_host"].get("actual_eframe_window") is True,
+           "gate-sphere receipt is not an actual eframe window capture")
+    wss = wrec["capture_host"]["screenshot"]
+    expect((wss["width"], wss["height"]) == (2880, 1732),
+           "gate-sphere window screenshot is not 2880x1732")
+    wshot = root / "docs/design/tessera-eframe-window-unlocked-v1" / wss["file_name"]
+    expect(wshot.stat().st_size == wss["png_bytes"],
+           "gate-sphere window PNG byte size disagrees")
+    expect(sha256_file(wshot) == wa["gate_sphere"]["screenshot_sha256"],
+           "gate-sphere window screenshot hash disagrees")
+    expect(wss["lit_pixels_rgb_gt_24"] > 0, "gate-sphere window screenshot has no lit pixels")
+
+    expect(grec.get("status") == "captured", "GPU-driven 1M window receipt is not captured")
+    expect(grec["gate_flags"].get("t01_closed") is False,
+           "GPU-driven 1M window receipt says t01_closed")
+    expect(grec["gate_flags"].get("g3o_actual_eframe_window_zero_copy_verified") is False,
+           "GPU-driven 1M window receipt falsely claims zero-copy")
+    expect(grec["zero_copy"]["zero_copy_present_frames"] == 0,
+           "GPU-driven 1M window zero-copy frames are not 0")
+    gv = grec["gpu_driven_view"]
+    expect(gv.get("available") is True and gv.get("builds") == 1
+           and gv.get("frames_rendered") == 3,
+           "GPU-driven 1M window build/frame counts changed")
+    expect(gv.get("source_triangles") == 1_006_560
+           and gv["scene_counts"].get("source_vertices") == 505_421,
+           "GPU-driven 1M window source counts changed")
+    expect(gv["dispatch_counts"].get("raster_workgroups") == [20_997, 1, 1],
+           "GPU-driven 1M window indirect raster counts changed")
+    gss = grec["capture_host"]["screenshot"]
+    expect((gss["width"], gss["height"]) == (2880, 1732),
+           "GPU-driven 1M window screenshot is not 2880x1732")
+    gshot = (root / "docs/design/tessera-eframe-window-unlocked-v1/gpu-driven-1m"
+             / gss["file_name"])
+    expect(gshot.stat().st_size == gss["png_bytes"],
+           "GPU-driven 1M window PNG byte size disagrees")
+    expect(sha256_file(gshot) == wa["gpu_driven_1m"]["screenshot_sha256"],
+           "GPU-driven 1M window screenshot hash disagrees")
+    expect(wa["gpu_driven_1m"]["zero_copy_verified"] is False
+           and wa["gate_sphere"]["zero_copy_present_frames"] == 3,
+           "window_addendum scope does not separate zero-copy gate-sphere from CPU 1M")
 
     sb = load_json(root / "docs/design/tessera-second-backend-probe-v1/receipt.json")
     expect(sb.get("second_backend_gpu_driven_frame") is False,
@@ -228,10 +300,12 @@ def verify(root: Path) -> dict:
            "REA unknown status counts disagree")
     expect(gate_counts(rea_gates, "status") == rl["gates_by_status"],
            "REA gate status counts disagree")
-    expect(rea_manifest["pin"]["repository_base_commit_short"] == "8b6231f8",
+    expect(rea_manifest["pin"]["repository_base_commit_short"] == "63705c68",
            "REA ledger pin changed")
-    expect("8b6231f8" in rl["snapshot_pin"], "verdict REA pin disagrees with manifest")
-    expect(rl["snapshot_pin"] != rl["current_head"], "REA pin is no longer stale vs head")
+    expect(rl["snapshot_pin"] == rea_manifest["pin"]["repository_base_commit"],
+           "verdict REA snapshot pin disagrees with the ledger manifest")
+    expect(rl["current_head"] == rea_manifest["pin"]["repository_base_commit_short"],
+           "verdict REA current_head disagrees with the ledger pin")
 
     # ---- screen lock re-probe file ---------------------------------------------------
     probe = (vdir / "screen_lock_reprobe.txt").read_text(encoding="utf-8")

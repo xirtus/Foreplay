@@ -13,7 +13,7 @@
     "NOT_MEASURED": 0
   },
   "gate_table": "docs/design/continuum-c02-closure-v2/gates.json",
-  "gate_table_sha256": "946f1071d37380c28e17ac892b0bf6d476eff2fbfc8fea7ce93d6ee806d23d97",
+  "gate_table_sha256": "8c991806db323ac827974ee6e2ff7f01dfe751a6cf2f3568127449cf6fc28420",
   "files": [
     {
       "path": "docs/design/continuum-c02-closure-v2/README.md",
@@ -23,7 +23,7 @@
     {
       "path": "docs/design/continuum-c02-closure-v2/gates.json",
       "bytes": 41287,
-      "sha256": "946f1071d37380c28e17ac892b0bf6d476eff2fbfc8fea7ce93d6ee806d23d97"
+      "sha256": "8c991806db323ac827974ee6e2ff7f01dfe751a6cf2f3568127449cf6fc28420"
     },
     {
       "path": "scripts/verify_continuum_c02_closure_v2.py",
@@ -40,7 +40,7 @@
     {
       "path": "docs/design/continuum-c02-closure-v1/gates.json",
       "bytes": 23076,
-      "sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde"
+      "sha256": "46854dbd914ca570e4006009dabd2d8c790c8632b348b793f3049134b679a1b3"
     },
     {
       "path": "docs/design/continuum-c02-closure-v1/README.md",
