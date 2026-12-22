@@ -98,6 +98,21 @@ impl GroundMap {
     pub fn frame(&self) -> [f32; 3] {
         [self.corner[0], self.corner[1], self.cell]
     }
+    /// The map at world (x, z), exactly as the shader's `ground_at` reads it: smooth between cell
+    /// centres, and the border goes on outside.
+    #[must_use]
+    pub fn at(&self, x: f32, z: f32) -> Cell {
+        let near = |v: f32, corner: f32, n: usize| {
+            let q = ((v - corner) / self.cell - 0.5).clamp(0.0, (n - 1) as f32);
+            (q as usize, (q as usize + 1).min(n - 1), q.fract())
+        };
+        let (i0, i1, tx) = near(x, self.corner[0], self.n[0]);
+        let (j0, j1, tz) = near(z, self.corner[1], self.n[1]);
+        let cell = |i: usize, j: usize| -> [f32; 6] { bytemuck::cast(self.cells[j * self.n[0] + i]) };
+        let mix = |a: [f32; 6], b: [f32; 6], t: f32| -> [f32; 6] { std::array::from_fn(|k| a[k] * (1.0 - t) + b[k] * t) };
+        bytemuck::cast(mix(mix(cell(i0, j0), cell(i1, j0), tx), mix(cell(i0, j1), cell(i1, j1), tx), tz))
+    }
+
     /// Counts the updates that changed something.
     #[must_use]
     pub fn version(&self) -> u64 {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::{camera, demo_scene, select_cpu, validate_prototypes, ScatterInstance, ScatterLod, ScatterPrototype};
+use crate::{
+    camera, demo_scene, respond, select_cpu_on_ground, select_cpu, validate_prototypes, GroundMap, GroundResponse, ScatterInstance, ScatterLod,
+    ScatterPrototype,
+};
 
 /// The forest's meshes, grown once for all tests: the rocks take a while.
 fn prototypes() -> Vec<ScatterPrototype> {
@@ -126,6 +129,67 @@ fn no_plant_grows_through_a_rock() {
     assert!(checked > 500 && near > 20, "only {checked} plants, {near} of them near rocks");
 }
 
+/// 64 x 64 pixels of `sc` on black, 256 bytes a row, after `cull` has recorded the choice.
+fn picture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    sc: &crate::ScatterRenderer,
+    cull: impl FnOnce(&mut wgpu::CommandEncoder),
+) -> Vec<u8> {
+    let (cf, df) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
+    let tex = |format| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    };
+    let (color, depth) = (tex(cf), tex(df));
+    let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+    let rb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 64 * 256,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    cull(&mut enc);
+    {
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &cv,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &dv,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        sc.draw(&mut pass);
+    }
+    enc.copy_texture_to_buffer(
+        color.as_image_copy(),
+        wgpu::TexelCopyBufferInfo { buffer: &rb, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) } },
+        wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+    );
+    queue.submit([enc.finish()]);
+    rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    rb.slice(..).get_mapped_range().expect("map").to_vec()
+}
+
 #[test]
 fn sun_shadows_darken_the_ground_under_a_roof() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -171,61 +235,11 @@ fn sun_shadows_darken_the_ground_under_a_roof() {
         ground_color: [0.2; 3],
         translucency: 0.0,
     };
-    let tex = |format| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        })
-    };
-    let (color, depth) = (tex(cf), tex(df));
-    let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
     let shoot = |shadow: Option<&crate::SunShadow>| {
-        let rb = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: 64 * 256,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let d = picture(&device, &queue, &sc, |enc| match shadow {
+            Some(s) => sc.encode_cull_with_sun(&queue, enc, &cam, &light, s),
+            None => sc.encode_cull(&queue, enc, &cam, &light),
         });
-        let mut enc = device.create_command_encoder(&Default::default());
-        match shadow {
-            Some(s) => sc.encode_cull_with_sun(&queue, &mut enc, &cam, &light, s),
-            None => sc.encode_cull(&queue, &mut enc, &cam, &light),
-        }
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &cv,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &dv,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            sc.draw(&mut pass);
-        }
-        enc.copy_texture_to_buffer(
-            color.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &rb, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) } },
-            wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
-        );
-        queue.submit([enc.finish()]);
-        rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-        let d = rb.slice(..).get_mapped_range().expect("map").to_vec();
         // The middle of the floor, and a floor point nearer the camera, clear of the roof.
         (d[32 * 256 + 32 * 4], d[52 * 256 + 32 * 4])
     };
@@ -400,4 +414,114 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
     assert!(red > 2_000, "the caller's bind group colours the pieces: {red} pixels");
     let cast = words(&depth_out).iter().filter(|&&d| f32::from_bits(d) < 1.0).count();
     assert!(cast > 2_000, "the depth view holds the pieces: {cast} texels");
+}
+
+/// Digs, tramples and heaps, then holds the GPU's choices against `respond` on the CPU.
+#[test]
+fn plants_and_litter_answer_the_ground_map() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        eprintln!("no adapter: skipping GPU check");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let protos = prototypes();
+    let insts = demo_scene::forest(&protos, 60_000, 3).instances;
+    let how = demo_scene::responses();
+    let formats = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
+    let mut sc = crate::ScatterRenderer::new(&device, &protos, crate::DEFAULT_MATERIAL_WGSL, formats.0, formats.1).expect("renderer");
+    sc.set_instances(&device, &insts).expect("instances");
+    let mut map = GroundMap::new([256, 256], 0.02, [-2.56, -2.56]);
+    assert!(sc.set_ground(&device, &queue, &map, &how[1..]).is_err());
+    sc.set_ground(&device, &queue, &map, &how).expect("ground");
+    let cam = camera::look_at([0.3, 0.9, 2.2], [0.0, 0.1, 0.0], 50f32.to_radians(), 640, 360, 0.01, 50.0);
+    let mut count = |map: &GroundMap| {
+        let sent = sc.update_ground(&queue, map);
+        let mut enc = device.create_command_encoder(&Default::default());
+        sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
+        queue.submit([enc.finish()]);
+        (sent, sc.read_lod_counts(&device, &queue))
+    };
+    let reference = |map: &GroundMap| {
+        let mut cpu: Vec<Vec<u32>> = protos.iter().map(|p| vec![0; p.lods.len()]).collect();
+        for (i, s) in select_cpu_on_ground(&protos, &insts, &cam, map, &how).iter().enumerate() {
+            if let Some(l) = s {
+                cpu[insts[i].proto as usize][*l as usize] += 1;
+            }
+        }
+        cpu
+    };
+    let (sent, untouched) = count(&map);
+    assert_eq!((sent, &untouched), (0, &reference(&map)), "an untouched map changes nothing");
+
+    map.update(|k, c| {
+        let (x, z) = ((k % 256) as f32 * 0.02 - 2.55, (k / 256) as f32 * 0.02 - 2.55);
+        let near = |cx: f32, cz: f32, r: f32| (1.0 - ((x - cx).powi(2) + (z - cz).powi(2)).sqrt() / r).max(0.0);
+        let (hole, path, heap) = (near(0.3, 0.6, 0.35), near(-0.5, 0.4, 0.5), near(0.9, 0.1, 0.3));
+        c.height = 0.12 * heap - 0.25 * hole - 0.02 * path;
+        c.wear = (hole * 3.0 + path * 2.0).min(1.0);
+        c.growth = -(hole * 3.0 + path * 0.4).min(1.0);
+    });
+    let (sent, gpu) = count(&map);
+    assert!(sent > 0 && sent < 256 * 256 * 24 / 2, "only the changed tiles: {sent} bytes");
+    let standing: Vec<ScatterInstance> = insts.iter().filter_map(|i| respond(i, how[i.proto as usize], &map)).collect();
+    let cpu = reference(&map);
+    // The map's smooth steps round differently on some GPUs: allow one plant in a thousand.
+    let off: u32 = gpu.iter().flatten().zip(cpu.iter().flatten()).map(|(a, b)| a.abs_diff(*b)).sum();
+    let all: u32 = cpu.iter().flatten().sum();
+    assert!(off * 1000 <= all, "{off} of {all} differ");
+    assert!(insts.len() > standing.len() && untouched != gpu);
+    let in_hole = |i: &&ScatterInstance| (i.m[0][3] - 0.3).hypot(i.m[2][3] - 0.6) < 0.2;
+    let there = insts.iter().filter(in_hole).count();
+    assert!(there >= 20, "only {there} things where the hole is");
+    assert_eq!(standing.iter().filter(in_hole).filter(|i| how[i.proto as usize] != GroundResponse::Ignore).count(), 0);
+}
+
+#[test]
+fn a_trodden_fence_lies_flat_only_where_the_boot_was() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        assert!(std::env::var_os("TESSERA_REQUIRE_GPU").is_none(), "no graphics adapter found");
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    // A strip of upright boards, 2 m wide and 1 m tall, seen from the front.
+    let n = 32u32;
+    let fence = ScatterPrototype {
+        lods: vec![ScatterLod {
+            vertices: (0..=n)
+                .flat_map(|i| [0.0, 1.0].map(|y| [i as f32 / n as f32 * 2.0 - 1.0, y, 0.0]))
+                .map(|pos| crate::ScatterVertex { pos, normal: [0.0, 0.0, 1.0], uv: [0.0; 2], aux: 1.0 })
+                .collect(),
+            indices: (0..n).flat_map(|i| [0, 2, 1, 1, 2, 3].map(|k| i * 2 + k)).collect(),
+            min_px: 0.0,
+        }],
+        material: 0,
+        two_sided: true,
+    };
+    let white = "fn scatter_material(s: ScatterSurface) -> vec4f { return vec4f(1.0); }";
+    let formats = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Depth32Float);
+    let mut sc = crate::ScatterRenderer::new(&device, &[fence], white, formats.0, formats.1).expect("renderer");
+    let upright = ScatterInstance { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], ..Default::default() };
+    sc.set_instances(&device, &[upright]).expect("instances");
+    let mut map = GroundMap::new([64, 8], 0.05, [-1.6, -0.2]);
+    let cam = camera::look_at([0.0, 0.5, 3.0], [0.0, 0.5, 0.0], 50f32.to_radians(), 64, 64, 0.1, 20.0);
+    // Is the fence there at (x, y) metres?
+    let mut stands = |map: &GroundMap, how: GroundResponse| {
+        sc.set_ground(&device, &queue, map, &[how]).expect("ground");
+        let d = picture(&device, &queue, &sc, |enc| sc.encode_cull(&queue, enc, &cam, &crate::ScatterLight::default()));
+        move |x: f32, y: f32| {
+            let px = |v: f32| (32.0 + v * cam.proj_scale / 3.0) as usize;
+            d[px(0.5 - y) * 256 + px(x) * 4] > 0
+        }
+    };
+    let new = stands(&map, GroundResponse::Living);
+    assert!(new(-0.5, 0.6) && new(0.5, 0.6) && new(-0.5, 0.05));
+    map.update(|k, c| if k % 64 < 32 { c.wear = 1.0 });
+    let trodden = stands(&map, GroundResponse::Living);
+    assert!(!trodden(-0.5, 0.6) && trodden(-0.5, 0.05), "flat on the left");
+    assert!(trodden(0.5, 0.6), "upright on the right");
+    let rock = stands(&map, GroundResponse::Ignore);
+    assert!(rock(-0.5, 0.6), "what ignores the ground stays");
 }
