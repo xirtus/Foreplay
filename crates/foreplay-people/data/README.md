@@ -37,3 +37,29 @@ Format `FPHD0001`: u32 count, u32 vertex indices, then female and male f32 xyz o
 blender -b human_base_meshes_bundle.blend --python scripts/people/export_blender_base_meshes.py -- OUT
 python3 -I scripts/people/fit_cc0_heads.py lod1.npz rig.npz OUT crates/foreplay-people/data/cc0_heads.bin
 ```
+
+# Scanned faces (`gnm_face.fpgf`)
+
+Cooked from Google's [GNM Head v4](https://github.com/google/GNM) (weights:
+[huggingface.co/google/gnm-head-v4](https://huggingface.co/google/gnm-head-v4)), Copyright Google LLC, Apache
+License 2.0 ([LICENSE-GNM.txt](LICENSE-GNM.txt)), a head model Google learned from 3D scans.
+
+Foreplay's changes: GNM is fitted to the MHR mean head (0.24 mm rms over the face) and its first 170 identity
+shapes are read off at the MHR head vertices, smoothed where the two meshes have no matching point (eyeball
+cover, ear folds) and faded out down the neck. The averages of its sampler's 20 expressions are carried over the
+same way, plus a closed-lip version of "happy". GNM's teeth, eyes, tongue, skeleton and pose shapes are left out.
+Format `FPGF0001`: u32 vertex, identity, average-face and expression counts, u32 vertex indices, f32 `origin`
+(the mean head's own coefficients), f32 average faces (female then male; Middle Eastern, Asian, white, black, as
+GNM labels them), f32 spread, then f32 scales and int16 shapes (metres) for identity and expressions.
+
+| Input | SHA-256 |
+| --- | --- |
+| `gnm_head.npz` | `89bfb586614cf9baf7afbbe552877d6e96ea9d1877117fb8d01ebca0b0a2fc44` |
+| `identity_decoder_model.npz` | `8fea40438bcf168a4e921964900576f45b480fad5bb7bd73601aab6f7b2ea309` |
+| `expression_decoder_model.npz` | `c49f8c409bb179ead7765aaea1606eaf3b7d2220064f8bdfe3db4a1b833eec4a` |
+| Cooked `gnm_face.fpgf` | `c67bdcd2a53400c99823ac4a40ae1bc8c7c38d468b549556a4f90fe4bec21397` |
+
+```sh
+python3 -I scripts/people/cook_gnm_face.py gnm_head.npz GNM/gnm/shape/data \
+    crates/foreplay-people/data/mhr_people.fpb crates/foreplay-people/data/gnm_face.fpgf
+```
