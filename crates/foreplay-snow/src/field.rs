@@ -67,6 +67,8 @@ pub struct Field {
     pub ice: Vec<f32>,
     /// kg of melt water that ran out of the snow
     pub drained: f64,
+    /// Discs (x, z, radius) that keep the weather off the snow under them, such as an igloo.
+    pub shade: Vec<(f32, f32, f32)>,
     pub(crate) dried: bool,
     pub(crate) sweep: crate::melt::Sweep,
 }
@@ -196,6 +198,7 @@ impl Field {
             liq: Vec::new(),
             ice: Vec::new(),
             drained: 0.0,
+            shade: Vec::new(),
             dried: false,
             sweep: Default::default(),
         }
@@ -1072,30 +1075,35 @@ unsafe fn slump(
 
 /// Raw view of the field's columns, so that tiles that do not overlap can be worked on at once.
 #[derive(Clone, Copy)]
-struct Cells {
-    ground: *mut f32,
-    h: *mut f32,
-    rho: *mut f32,
-    loose: *mut f32,
-    /// null while nothing has melted
-    liq: *mut f32,
+pub(crate) struct Cells {
+    pub ground: *mut f32,
+    pub h: *mut f32,
+    pub rho: *mut f32,
+    pub loose: *mut f32,
+    /// these two are null while nothing has melted
+    pub liq: *mut f32,
+    pub ice: *mut f32,
 }
 // SAFETY: a set of addresses. Every use says why no two workers reach the same cell.
 unsafe impl Send for Cells {}
 // SAFETY: as above.
 unsafe impl Sync for Cells {}
 impl Cells {
-    fn of(f: &mut Field) -> Cells {
+    pub fn of(f: &mut Field) -> Cells {
+        let wet = |a: &mut Vec<f32>| {
+            if a.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                a.as_mut_ptr()
+            }
+        };
         Cells {
             ground: f.ground.as_mut_ptr(),
             h: f.h.as_mut_ptr(),
             rho: f.rho.as_mut_ptr(),
             loose: f.loose.as_mut_ptr(),
-            liq: if f.liq.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                f.liq.as_mut_ptr()
-            },
+            liq: wet(&mut f.liq),
+            ice: wet(&mut f.ice),
         }
     }
     #[inline(always)]

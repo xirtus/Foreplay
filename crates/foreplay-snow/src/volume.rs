@@ -13,6 +13,8 @@ pub struct Brick {
     pub phi: Vec<f32>,
     pub dirty: bool,
     pub solid: u32,
+    /// metres its faces have melted back, on the scale of [`World::melted`]
+    pub melted: f32,
 }
 #[derive(Debug)]
 /// Forts, walls, snowmen: sparse 0.48 m bricks of 3 cm voxels.
@@ -24,6 +26,9 @@ pub struct World {
     pub mesh: Mesh,
     pub mesh_id: i32,
     pub rho: f32,
+    /// metres every face should have melted back by now; bricks catch up a few at a time
+    pub melted: f32,
+    cursor: usize,
 }
 impl Default for World {
     fn default() -> World {
@@ -40,6 +45,8 @@ impl World {
             mesh: Mesh::default(),
             mesh_id: -1,
             rho: 320.0,
+            melted: 0.0,
+            cursor: 0,
         }
     }
     #[inline(always)]
@@ -143,6 +150,7 @@ impl World {
                                 phi: vec![FAR; B3],
                                 dirty: true,
                                 solid: 0,
+                                melted: self.melted,
                             });
                             self.map.insert(key, self.bricks.len() - 1);
                             self.bricks.len() - 1
@@ -495,6 +503,88 @@ impl World {
                 br.dirty = true;
             }
         }
+    }
+    /// Melt up to `share` bricks back to [`World::melted`]. Returns the kilograms gone and where, one entry a brick.
+    pub fn melt(&mut self, share: usize) -> Vec<(V3, f32)> {
+        /// Bricks wait until this much is due: a hair's breadth is not worth a new mesh.
+        const STEP: f32 = 0.0008;
+        const D: usize = B + 2;
+        let mut out = vec![];
+        let n = self.bricks.len();
+        let b = B as i32;
+        for _ in 0..n {
+            if out.len() >= share {
+                break;
+            }
+            self.cursor = (self.cursor + 1) % n;
+            let id = self.cursor;
+            let due = self.melted - self.bricks[id].melted;
+            if due < STEP {
+                continue;
+            }
+            let due = due.min(VOX * 0.5);
+            self.bricks[id].melted += due;
+            if self.bricks[id].phi.iter().all(|&p| p >= FAR) {
+                continue;
+            }
+            let (bx, by, bz) = self.bricks[id].key;
+            let mut a = vec![FAR; D * D * D];
+            for z in 0..D {
+                for y in 0..D {
+                    let inner = z > 0 && z <= B && y > 0 && y <= B;
+                    let row = (z * D + y) * D;
+                    if inner {
+                        let from = ((z - 1) * B + y - 1) * B;
+                        a[row + 1..=row + B].copy_from_slice(&self.bricks[id].phi[from..from + B]);
+                    }
+                    for x in 0..D {
+                        if inner && x > 0 && x <= B {
+                            continue;
+                        }
+                        a[row + x] = self.get(
+                            bx * b + x as i32 - 1,
+                            by * b + y as i32 - 1,
+                            bz * b + z as i32 - 1,
+                        );
+                    }
+                }
+            }
+            // the distance field is carried inwards along its own slope, read from the air side
+            let mut dv = 0.0;
+            for k in 0..B {
+                for j in 0..B {
+                    for i in 0..B {
+                        let q = ((k + 1) * D + j + 1) * D + i + 1;
+                        let o = a[q];
+                        let g = |s: usize| (a[q - s].max(a[q + s]) - o).max(0.0);
+                        let (gx, gy, gz) = (g(1), g(D), g(D * D));
+                        let g2 = gx * gx + gy * gy + gz * gz;
+                        if g2 <= 0.0 {
+                            continue;
+                        }
+                        let p = v3(
+                            (bx * b + i as i32) as f32,
+                            (by * b + j as i32) as f32,
+                            (bz * b + k as i32) as f32,
+                        ) * VOX;
+                        let cup = 1.0 + 0.4 * vn3(p * 6.0);
+                        let v = (o + due * cup * g2.sqrt() / VOX).min(FAR);
+                        dv += clamp(0.5 - o / VOX, 0.0, 1.0) - clamp(0.5 - v / VOX, 0.0, 1.0);
+                        self.bricks[id].phi[(k * B + j) * B + i] = v;
+                    }
+                }
+            }
+            for q in 0..27 {
+                let key = (bx + q % 3 - 1, by + (q / 3) % 3 - 1, bz + q / 9 - 1);
+                if let Some(&q) = self.map.get(&key) {
+                    self.bricks[q].dirty = true;
+                }
+            }
+            let half = B as f32 * VOX * 0.5;
+            let mid = v3(bx as f32, by as f32, bz as f32) * (B as f32 * VOX);
+            out.push((mid + v3(half, half, half), dv * VOX.powi(3) * self.rho));
+        }
+        out
     }
     pub fn volume(&self) -> f32 {
         self.bricks

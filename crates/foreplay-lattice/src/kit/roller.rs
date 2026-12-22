@@ -23,6 +23,8 @@ pub struct Roller {
     pub kg: f32,
     /// ground covered since the last strip was taken
     acc: f32,
+    /// metres melted that the mesh does not show yet
+    thaw: f32,
     /// bumped whenever the mesh changes
     pub changes: u32,
 }
@@ -43,6 +45,7 @@ impl Roller {
             r: 0.0,
             kg: 0.0,
             acc: 0.0,
+            thaw: 0.0,
             changes: 0,
         }
     }
@@ -179,6 +182,23 @@ impl Roller {
         }
         let ty = s.surf(self.p.x, self.p.z) + self.r * 0.955;
         self.p.y += (ty - self.p.y) * (dt * 14.0).min(1.0);
+    }
+    /// The ball melts back by `d` metres, down to a head's size. Returns the kilograms that ran off.
+    pub fn melt(&mut self, s: &mut impl Ground, d: f32) -> f32 {
+        self.thaw += d;
+        if !self.on || self.thaw < 0.001 || self.r - self.thaw < 0.08 {
+            self.thaw = self.thaw.min(0.001);
+            return 0.0;
+        }
+        let k = 1.0 - std::mem::take(&mut self.thaw) / self.r;
+        let b = s.ball_mut(ROLL);
+        b.scale(k);
+        let kg = b.mass * (1.0 - k * k * k);
+        b.mass -= kg;
+        self.info(s);
+        self.p.y = s.surf(self.p.x, self.p.z) + self.r * 0.955;
+        self.mesh(s);
+        kg
     }
     /// Pat the ball from world direction `n`.
     pub fn pat(&mut self, s: &mut impl Ground, n: Vec3, amount: f32) {
