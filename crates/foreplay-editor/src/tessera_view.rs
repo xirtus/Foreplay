@@ -35,6 +35,14 @@
 //! `HardwareCompressedVisBufRenderer::read_back_frame` is **verification-only** and is exposed as
 //! [`TesseraVisBufViewState::verification_snapshot`] for the receipt binary; it is never called
 //! from the view-mode draw path.
+//!
+//! Wave K G3v: the mode-2 `hw_cluster_queue` consumer (clusters crossing the near plane or
+//! exceeding `TESSERA_VISBUF_MAX_SW_RASTER_EXTENT_PX`) defaults to the G3j
+//! `HwQueueConsumerMode::ComputeFallback`, exactly as before. Call
+//! [`TesseraVisBufViewState::enable_hw_render_pass`] /
+//! [`TesseraVisBufViewState::set_hw_queue_consumer`] to opt in to the G3p real graphics
+//! `RenderPass` consumer for this persistent view. The draw path is unchanged: the RenderPass
+//! consumer is chosen inside `HardwareCompressedVisBufRenderer::render_and_composite`.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -49,7 +57,8 @@ use foreplay_render::nanite_cluster_codec::{
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCompressedClusterWorkItem,
     HardwareCompressedVisBufDispatchCounts, HardwareCompressedVisBufRenderer, MAT_DEFAULT,
-    MAX_COMPRESSED_WORK_ITEMS, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE, max_work_items_for_device,
+    HwQueueConsumerMode, MAX_COMPRESSED_WORK_ITEMS, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE,
+    max_work_items_for_device,
 };
 use foreplay_render::nanite_sw_raster::SwRasterConfig;
 use foreplay_render::{
@@ -424,6 +433,78 @@ impl TesseraVisBufViewState {
     #[must_use]
     pub fn dispatch_counts(&self) -> HardwareCompressedVisBufDispatchCounts {
         self.renderer.dispatch_counts()
+    }
+
+    /// Wave K G3v: the mode-2 `hw_cluster_queue` consumer this view is currently configured with.
+    /// `ComputeFallback` (the default) leaves all existing view behavior unchanged; `RenderPass`
+    /// is the opt-in real graphics consumer.
+    #[must_use]
+    pub fn hw_queue_consumer(&self) -> HwQueueConsumerMode {
+        self.renderer.hw_queue_consumer()
+    }
+
+    /// Wave K G3v: opt in to the G3p real graphics `RenderPass` consumer for mode-2 clusters
+    /// (near-plane crossing / screen extent over the SW limit). Equivalent to
+    /// [`Self::set_hw_queue_consumer`] with `HwQueueConsumerMode::RenderPass`.
+    pub fn enable_hw_render_pass(&mut self, device: &WgpuRenderDevice) -> Result<(), String> {
+        self.set_hw_queue_consumer(device, HwQueueConsumerMode::RenderPass)
+    }
+
+    /// Wave K G3v: switch back to the default G3j `ComputeFallback` consumer (the mode-2 oracle).
+    pub fn disable_hw_render_pass(&mut self) {
+        self.renderer.disable_hw_render_pass();
+        self.last_dispatch = self.renderer.dispatch_counts();
+    }
+
+    /// Wave K G3v: select the mode-2 `hw_cluster_queue` consumer for this persistent view.
+    ///
+    /// The default constructor leaves the renderer on `ComputeFallback`, so existing view
+    /// behavior and pixels are unchanged. Selecting `RenderPass` builds the graphics RenderPass
+    /// pipeline, its merge pipeline and their attachments **once**; steady-state frames after
+    /// that perform no allocation (the same `render_and_composite` / `render_frame_gpu_only`
+    /// draw path is used). The one-time build is wrapped in a wgpu `Validation` error scope.
+    pub fn set_hw_queue_consumer(
+        &mut self,
+        device: &WgpuRenderDevice,
+        mode: HwQueueConsumerMode,
+    ) -> Result<(), String> {
+        match mode {
+            HwQueueConsumerMode::ComputeFallback => {
+                self.renderer.disable_hw_render_pass();
+            }
+            HwQueueConsumerMode::RenderPass => {
+                let Some(wgpu_device) = device.device() else {
+                    return Err("Tessera VisBuf view: no live wgpu device".into());
+                };
+                let scope = wgpu_device.push_error_scope(wgpu::ErrorFilter::Validation);
+                self.renderer.enable_hw_render_pass(wgpu_device);
+                if let Some(error) = pollster::block_on(scope.pop()) {
+                    self.renderer.disable_hw_render_pass();
+                    self.last_dispatch = self.renderer.dispatch_counts();
+                    return Err(format!(
+                        "Tessera VisBuf view: wgpu validation error enabling the RenderPass \
+                         consumer: {error}"
+                    ));
+                }
+            }
+        }
+        self.last_dispatch = self.renderer.dispatch_counts();
+        Ok(())
+    }
+
+    /// [`Self::new`] followed by selecting the mode-2 hardware-queue consumer
+    /// (opt-in; see [`Self::set_hw_queue_consumer`]).
+    pub fn new_with_hw_consumer(
+        device: &WgpuRenderDevice,
+        scene: &TesseraVisBufScene,
+        width: u32,
+        height: u32,
+        scene_digest: u64,
+        hw_consumer: HwQueueConsumerMode,
+    ) -> Result<Self, String> {
+        let mut state = Self::new(device, scene, width, height, scene_digest)?;
+        state.set_hw_queue_consumer(device, hw_consumer)?;
+        Ok(state)
     }
 
     /// Compressed-vs-uncompressed geometry accounting of the scene uploaded at construction.

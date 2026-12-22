@@ -11,7 +11,7 @@ import sys
 
 W, H = 1280, 720
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "port_mounts/persona-g7-2-player-round58"
-CONTRACT = "docs/persona/gates/G7-2-tolerance-contract-round57.json"
+CONTRACT = sys.argv[2] if len(sys.argv) > 2 else "docs/persona/gates/G7-2-tolerance-contract-round57.json"
 BOUNDARIES = [
     ("6m", 6.0, "main_d6.0", "prev_d6.0", "nohair_d6.0", "HeroLod0", "NearLod1"),
     ("18m", 18.0, "main_d18.0", "prev_d18.0", "nohair_d18.0", "NearLod1", "CrowdLod2"),

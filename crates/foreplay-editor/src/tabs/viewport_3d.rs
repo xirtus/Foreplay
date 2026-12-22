@@ -19,6 +19,7 @@ use crate::theme::{
 use bevy_math::Vec3;
 use egui::{Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use foreplay_ir::{EditorCommand, IrValue, NodeId};
+use foreplay_render::nanite_compressed_visbuf::HwQueueConsumerMode;
 use foreplay_render::rays_house::RayBackendKind;
 use foreplay_render::unified_pipeline::{
     UnifiedPipelineConfig, UnifiedRayConfig, UnifiedReadbackMode, UnifiedRenderFrameInput,
@@ -51,6 +52,24 @@ pub enum ViewMode3D {
     Collision,
     FoliageLods,
     WindVectors,
+}
+
+/// Wave K G3v: opt-in flag for the real editor `TesseraVisBuf` view's mode-2 hardware consumer.
+///
+/// Set `FOREPLAY_TESSERA_HW_RENDER_PASS=1` (also `true`/`on`/`yes`/`renderpass`) to start
+/// [`Viewport3dResidentState::tessera_hw_consumer`] as `HwQueueConsumerMode::RenderPass`.
+/// Unset (the default) or any other value keeps the G3j `ComputeFallback` consumer, so a plain
+/// editor launch is unchanged. A caller can also set the public field directly.
+pub fn tessera_hw_consumer_from_env() -> HwQueueConsumerMode {
+    match std::env::var("FOREPLAY_TESSERA_HW_RENDER_PASS") {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" | "renderpass" | "render-pass" | "render_pass" => {
+                HwQueueConsumerMode::RenderPass
+            }
+            _ => HwQueueConsumerMode::ComputeFallback,
+        },
+        Err(_) => HwQueueConsumerMode::ComputeFallback,
+    }
 }
 
 /// Interactive Rays House rendering tier selector for the 3D Editor viewport.
@@ -158,6 +177,13 @@ pub struct Viewport3dResidentState {
     /// Wave D G3b: persistent editor Tessera VisBuf renderer for the current scene/size
     /// (rebuilt only when the draw-item digest or the viewport size changes).
     pub tessera_view: Option<crate::tessera_view::TesseraVisBufViewState>,
+    /// Wave K G3v: opt-in mode-2 `hw_cluster_queue` consumer for the `TesseraVisBuf` view.
+    /// Default `HwQueueConsumerMode::ComputeFallback`; `RenderPass` selects the G3p real graphics
+    /// `RenderPass` consumer for clusters crossing the near plane / over the SW screen-extent
+    /// limit. The choice is applied on the next `render_tessera_visbuf_frame*` call and survives
+    /// view rebuilds (the persistent view keeps its own mode inside its renderer).
+    /// `Viewport3dResidentState::new` initialises it from `FOREPLAY_TESSERA_HW_RENDER_PASS=1`.
+    pub tessera_hw_consumer: HwQueueConsumerMode,
     /// egui texture showing the Tessera visbuf composite frame.
     pub tessera_view_tex: Option<egui::TextureHandle>,
     /// Wave E G3c: optional same-device zero-copy present. When a host has registered the
@@ -251,6 +277,7 @@ impl Viewport3dResidentState {
             total_frame_ms: 0.0,
             used_hardware_gpu: render_device.is_some_and(|d| d.is_hardware_accelerated()),
             tessera_view: None,
+            tessera_hw_consumer: tessera_hw_consumer_from_env(),
             tessera_view_tex: None,
             tessera_native_present_tex: None,
             tessera_native_present_stale: None,
@@ -679,6 +706,21 @@ impl Viewport3dResidentState {
         self.tessera_last_camera = Some(cam.clone());
         let view_proj = cam.view_projection_matrix();
         let time_sec = (app.session.tree.tick_count as f32) / 60.0;
+        // Wave K G3v: keep the persistent view's mode-2 hardware-queue consumer in sync with this
+        // state's opt-in configuration. The first frame after a change builds (RenderPass) or
+        // drops (ComputeFallback) the consumer resources; later frames reuse them.
+        let desired_consumer = self.tessera_hw_consumer;
+        let consumer_switch = match self.tessera_view.as_mut() {
+            Some(view) if view.hw_queue_consumer() != desired_consumer => {
+                view.set_hw_queue_consumer(device, desired_consumer).err()
+            }
+            Some(_) => None,
+            None => return false,
+        };
+        if let Some(error) = consumer_switch {
+            self.tessera_view_error = Some(error);
+            return false;
+        }
         let Some(view) = self.tessera_view.as_mut() else {
             return false;
         };

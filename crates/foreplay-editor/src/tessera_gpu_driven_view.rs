@@ -330,6 +330,104 @@ fn choose_encode_options(mesh: &ClusteredMesh) -> Result<(ClusterEncodeOptions, 
     ))
 }
 
+/// Wave K G3u 1M-triangle editor scene: latitude segments of the deterministic displaced
+/// UV-sphere (`700 x 720` => 1,006,560 triangles / 505,421 vertices, the same geometry as the
+/// Wave I `tessera_gpu_driven_visbuf` proof).
+pub const TESSERA_GPU_DRIVEN_1M_STACKS: usize = 700;
+/// Longitude segments of the Wave K G3u 1M-triangle editor scene.
+pub const TESSERA_GPU_DRIVEN_1M_SLICES: usize = 720;
+/// Base radius (metres) of the Wave K G3u 1M-triangle displaced sphere.
+pub const TESSERA_GPU_DRIVEN_1M_RADIUS: f32 = 5.0;
+
+/// Build the deterministic displaced UV-sphere as a real editor `HardwareDrawItem3D`.
+///
+/// This is the Wave K G3u 1M scene geometry: the same deterministically displaced sphere used
+/// by the Wave I GPU-driven proof (`stacks = 700`, `slices = 720`, `radius = 5.0`), packed into
+/// the same `HardwareVertex3D` / `u32` index form the editor viewport's draw-item list uses.
+/// `stacks x slices` grid with the degenerate pole caps skipped: produced triangles are
+/// `(stacks - 1) * 2 * slices` = 1,006,560 for the default arguments.
+///
+/// The returned item is a plain geometry carrier (identity model matrix, no scene-node state);
+/// the capture example injects it into `Viewport3dResidentState::frame_input.draw_items` so the
+/// real editor viewport path (`tabs::viewport_3d::show` →
+/// `draw_tessera_gpu_driven_viewport` → `render_tessera_gpu_driven_frame`) builds the DAG and
+/// runs the GPU hierarchy cull on it.
+pub fn tessera_gpu_driven_displaced_sphere_draw_item(
+    stacks: usize,
+    slices: usize,
+    radius: f32,
+) -> HardwareDrawItem3D {
+    assert!(
+        stacks >= 2 && slices >= 3,
+        "displaced sphere needs stacks >= 2 and slices >= 3"
+    );
+    let vertex_count = (stacks + 1) * (slices + 1);
+    let mut vertices = Vec::with_capacity(vertex_count);
+    let mut indices = Vec::with_capacity(stacks * slices * 6);
+    let rock_radius = |dir: Vec3| -> f32 {
+        let n1 = (dir.x * 3.1 + dir.y * 2.3).sin() * (dir.z * 2.7).cos();
+        let n2 = (dir.y * 6.7 - dir.z * 5.3).sin() * 0.35;
+        radius * (1.0 + 0.14 * n1 + 0.05 * n2)
+    };
+    for iy in 0..=stacks {
+        let v = iy as f32 / stacks as f32;
+        let theta = v * std::f32::consts::PI;
+        let (sin_t, cos_t) = (theta.sin(), theta.cos());
+        for ix in 0..=slices {
+            let u = ix as f32 / slices as f32;
+            let phi = if ix == slices {
+                0.0
+            } else {
+                u * std::f32::consts::TAU
+            };
+            let dir = Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin()).normalize();
+            let p = dir * rock_radius(dir);
+            vertices.push(foreplay_render::HardwareVertex3D {
+                position: p.to_array(),
+                normal: dir.to_array(),
+                uv: [u, v],
+                ..Default::default()
+            });
+        }
+    }
+    let stride = slices + 1;
+    for iy in 0..stacks {
+        for ix in 0..slices {
+            let a = (iy * stride + ix) as u32;
+            let b = (iy * stride + ix + 1) as u32;
+            let c = ((iy + 1) * stride + ix) as u32;
+            let d = ((iy + 1) * stride + ix + 1) as u32;
+            if iy != 0 {
+                indices.extend_from_slice(&[a, b, c]);
+            }
+            if iy != stacks - 1 {
+                indices.extend_from_slice(&[b, d, c]);
+            }
+        }
+    }
+    HardwareDrawItem3D {
+        vertices,
+        indices,
+        model_matrix: bevy_math::Mat4::IDENTITY,
+        albedo_color: [0.37, 0.51, 1.0, 1.0],
+        roughness: 0.35,
+        metallic: 0.0,
+        emission: [0.0; 3],
+        skin_palette_index: None,
+        cast_shadows: true,
+    }
+}
+
+/// The default Wave K G3u 1M-triangle editor scene (`700 x 720`, radius 5.0 m).
+#[must_use]
+pub fn tessera_gpu_driven_1m_scene_draw_item() -> HardwareDrawItem3D {
+    tessera_gpu_driven_displaced_sphere_draw_item(
+        TESSERA_GPU_DRIVEN_1M_STACKS,
+        TESSERA_GPU_DRIVEN_1M_SLICES,
+        TESSERA_GPU_DRIVEN_1M_RADIUS,
+    )
+}
+
 /// Digest of the draw-item list + viewport size, identical inputs to `tessera_view::scene_digest`.
 /// Used to decide when the persistent GPU-driven view must be rebuilt.
 pub fn gpu_driven_scene_digest(draw_items: &[HardwareDrawItem3D], width: u32, height: u32) -> u64 {
@@ -837,6 +935,125 @@ mod tests {
             return None;
         }
         Some(device)
+    }
+
+    /// Wave K G3u: the procedural editor scene really is 1,006,560 triangles. Cheap (no GPU, no
+    /// DAG build) so it runs in the normal `--lib tessera_gpu_driven` test filter.
+    #[test]
+    fn gpu_driven_1m_procedural_item_is_exactly_one_million_triangles() {
+        let item = tessera_gpu_driven_1m_scene_draw_item();
+        assert_eq!(TESSERA_GPU_DRIVEN_1M_STACKS, 700);
+        assert_eq!(TESSERA_GPU_DRIVEN_1M_SLICES, 720);
+        assert_eq!(item.vertices.len(), 505_421);
+        assert_eq!(item.indices.len() / 3, 1_006_560);
+        assert_eq!(item.indices.len(), 3_019_680);
+        assert!(item
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < item.vertices.len()));
+        assert!(item.indices.len().is_multiple_of(3));
+        assert!(item
+            .vertices
+            .iter()
+            .all(|v| v.position.iter().all(|c| c.is_finite())));
+    }
+
+    /// Wave K G3u: the full 1M-triangle DAG scene through the editor GPU-driven view state.
+    /// Ignored by default because the DAG build is ~10 s in release (and the identity pool
+    /// another ~0.5 s); run with
+    /// `cargo test --release -p foreplay-editor --lib gpu_driven_1m_editor_view -- --ignored`.
+    #[test]
+    #[ignore = "1M DAG build: run with --release --ignored"]
+    fn gpu_driven_1m_editor_view_culls_and_produces_on_gpu() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let item = tessera_gpu_driven_1m_scene_draw_item();
+        let scene = TesseraGpuDrivenScene::from_draw_items(std::slice::from_ref(&item))
+            .expect("1M DAG scene builds");
+        assert_eq!(scene.counts.source_triangles, 1_006_560);
+        assert_eq!(scene.counts.source_vertices, 505_421);
+        assert_eq!(scene.counts.dag_clusters, 20_971);
+        assert_eq!(scene.counts.dag_lod_count, 4);
+        assert_eq!(scene.counts.dag_clusters_per_lod, vec![7923, 4647, 4276, 4125]);
+        assert_eq!(
+            scene.counts.dag_triangles_per_lod,
+            vec![1_006_560, 585_608, 537_980, 518_602]
+        );
+        assert_eq!(scene.counts.dag_edges, 16_846);
+        assert_eq!(scene.counts.dag_roots, 4_125);
+        assert_eq!(scene.counts.dag_leaves, 7_923);
+        assert_eq!(scene.identity_pool.headers.len(), 20_971);
+        assert_eq!(
+            scene
+                .header_triangles
+                .iter()
+                .map(|&t| u64::from(t))
+                .sum::<u64>(),
+            scene.counts.dag_total_cluster_triangles
+        );
+        assert!(scene.identity_pool.headers.len() <= 65_535);
+
+        let width = 256u32;
+        let height = 192u32;
+        let digest = gpu_driven_scene_digest(std::slice::from_ref(&item), width, height);
+        let mut state =
+            TesseraGpuDrivenViewState::new(&device, scene, width, height, digest).unwrap();
+        assert!(state.is_gpu_driven());
+        assert!(state.dispatch_counts().raster_indirect);
+        assert_eq!(state.work_item_capacity(), 20_971);
+        assert_eq!(state.total_compute_dispatches(), 4 + 6);
+
+        // Same primary-view camera as the Wave I 1M proof (view 18): eye (0,0,58.041), fov 15°.
+        let mut cam = PerspectiveCamera3D::new(
+            Vec3::new(0.0, 0.0, 58.041),
+            15.0f32.to_radians(),
+            width as f32 / height as f32,
+        );
+        cam.near = 50.4954;
+        cam.far = 72.5508;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        state.render_frame(&device, &cam, 0.0, &[]).unwrap();
+        assert_eq!(state.frames_rendered, 1);
+        assert_eq!(state.last_frame_rgba.len(), (width * height * 4) as usize);
+        assert!(state.last_frame_rgba.chunks_exact(4).any(|px| px[0] != 0));
+
+        let cull = state.verification_cull_readback(&device).unwrap();
+        let produced = state.verification_work_items(&device).unwrap();
+        assert_eq!(cull.overflow, 0);
+        assert_eq!(produced.overflow, 0);
+        assert!(cull.selected_count > 0);
+        assert_eq!(produced.selected_count, cull.selected_count);
+        assert_eq!(produced.produced_count, cull.selected_count);
+        assert_eq!(produced.raster_dispatch, [cull.selected_count, 1, 1]);
+        assert_eq!(
+            produced.raster_dispatch[0] as usize,
+            cull.selected.len()
+        );
+        // GPU-produced work items equal the culler's visible records slot-for-slot.
+        for i in 0..cull.selected_count as usize {
+            let draw = &cull.selected[i];
+            let work = &produced.work_items[i];
+            assert_eq!(work.instance_id, draw.instance_index);
+            assert_eq!(work.cluster_id, draw.cluster_index);
+            assert_eq!(work.const_attr_mask, 0);
+            assert_eq!(work.const_normal_oct, 0);
+            assert_eq!(work.const_material_id, 0);
+            assert_eq!(
+                state.scene.header_triangles[work.cluster_id as usize],
+                draw.index_count / 3
+            );
+        }
+        let snapshot = state.verification_snapshot(&device).unwrap();
+        assert!(snapshot.covered_pixel_count() > 0);
+        assert_eq!(
+            snapshot.routing_counters.sw_clusters_count,
+            cull.selected_count
+        );
+        assert_eq!(
+            snapshot.routing_counters.sw_triangles_count as u64,
+            cull.selected_triangles()
+        );
     }
 
     #[test]

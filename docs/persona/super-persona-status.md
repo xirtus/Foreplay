@@ -1,8 +1,8 @@
 # Super Persona status
 
-**Snapshot:** 2026-12-22 **02:35 CST**, round-58 status refresh (round57 G7
-criterion/source clarification and failed contract/ladder attempt; gate
-unchanged FAIL3 PASS/1FAIL;G4 round55 eye maps still3/4;G6 2/4,G5 1/4). [super-persona.md](super-persona.md) is the target specification;
+**Snapshot:** 2026-12-22 **02:54 CST**, round-59 status refresh (round58 actual
+Player1280×720/FOV60 GPU captures:4 of5 contract checks pass,G7-2 fails only
+boundary pop;no new gate receipt;G7 unchanged FAIL3 PASS/1FAIL;G4 3/4,G5 1/4,G6 2/4). [super-persona.md](super-persona.md) is the target specification;
 [super-persona-gap-audit.md](super-persona-gap-audit.md) is the gap register.
 Counts are reported evidence; this docs-only refresh did not re-run suites.
 Gate receipts were not modified. “Verified” is component evidence, not a
@@ -72,6 +72,38 @@ outside-hair δ≤8,pop≤2×2),then conservative ladder captured via Studio512�
 FAIL18m(6px1.1719%);boundary pop FAIL6m(8×6),18m(3×3),pass45m(2×1);
 outside-hair FAIL all3(max12/14/15,counts1/3/5). Still not actual Player
 1280×720/FOV60;even approximation fails contract. **G7-2 FAIL,no candidate.**
+
+**Round-58 actual Player capture (post-audit;no new gate receipt):** [report](research/g7-2-player-round58.md)/probe.
+Harness `foreplay-player/examples/g7_2_player_lod_capture.rs`;19 GPU captures
+(13 main/3 prev/3 groomless baselines) 1280×720 PNG+RGBA8 under
+`port_mounts/persona-g7-2-player-round58/`;receipt+metrics JSON,metrics script.
+Scene `Scene.fscn`→Tina.persona.json rev0 via generic PortablePersonaScene::
+load;actual scene Camera3D fov60,target origin,distances measured exact3..60m;
+**hardware GPU Apple M5 Metal all19 used_hardware_gpu=true**,no fallback.
+Budget ladder Hero68,005/Near60,000/Crowd50,000/Impostor40,000;tier
+boundaries both directions at 6/18/45m;triangles12,328,232/10,893,520/
+9,101,164/7,308,924;same revision/skins/clips/controls/groom counts;draw
+calls12 groom tiers/10 groomless;no cloth playback state.
+At same-distance 6m Hero→Near masks4336/4331 IoU.998386 symdiff7 hair291 gap0
+hole1px.0231%,1×1;pop76px/37comps/largest5×3area9;outside-hair maxδ1,0>8.
+18m Near→Crowd:496/495 IoU.997984 symdiff1 hair50 gap0 hole0;pop25/14
+largest3×3area6;outside1. 45m Crowd→Impostor:82/82 IoU1 symdiff0 hair12
+gap0 hole0;pop10/1 largest4×4area10;outside0.**4/5 checks PASS all:**
+silhouette≥.99,gap≤2×2=0,hole≤.05%,outside-hair δ≤8(max1). **Boundary-pop
+cluster ≤2×2 FAIL all3**(5×3,3×3,4×4). Actual 0.1m crossing frames worse:
+5.9→6.0 3237px/103comp/largest96×170area2773;17.9→18.0 261px/36comp/10×23;
+44.9→45.0 28px/10comp/4×3. **G7-2 FAIL only boundary-pop;gate unchanged,
+no new receipt/no G7 candidate/no G8.**
+
+**Round59 predeclared tolerance contract (no new receipt;not a capture result):**
+[G7-2-tolerance-contract-round59.json](gates/G7-2-tolerance-contract-round59.json)
+declared before round59 captures;thresholds/metrics byte-identical to round57
+(IoU≥.99,gap≤2×2,hole≤.05%,outside-hairδ≤8,pop≤2×2),unchanged. Supersedes
+only the round57 budget ladder,chosen after round58 boundary-pop failure.
+Candidates:L1 68,005/66,005/64,005/62,005;L2 68,005/67,005/66,005/65,005;
+L3 68,005/67,505/67,005/66,505;run L1 then L2 if fail then L3 if fail,report
+first passing all3;thresholds never change. No round59 capture result yet;
+G7 gate remains round57 FAIL3 PASS/1FAIL;no candidate/no G8.
 
 **Round-55 G4 re-audit:** FAIL — 3 PASS /1 FAIL;G4-1/G4-2/G4-3 PASS,G4-4 FAIL;
 attempted08:08:57Z,recorded08:15:00Z;HEAD`a869d58b…`/digest`562d1f74…` at
@@ -166,6 +198,25 @@ Studio512²/FOV35 (not Player):budgets68,005/60,000/50,000/40,000;segments
 pass45m(2×1);outside-hair FAIL all3(maxδ12/14/15,counts1/3/5). Still not
 actual Player1280×720/FOV60;even approximation fails contract;some few-px
 signals may be AA but cannot tune post hoc. **No G7-2 pass.**
+
+## Round-58 G7-2 actual Player capture (post-audit;no new gate receipt;gate unchanged)
+
+[g7-2-player-round58.md](research/g7-2-player-round58.md) +
+[probe](research/g7-2-player-round58-probe.json):harness
+`foreplay-player/examples/g7_2_player_lod_capture.rs`;19 GPU captures at1280×720
+FOV60 under `port_mounts/persona-g7-2-player-round58/` (PNG+raw RGBA8,receipt,
+metrics);generic PortablePersonaScene::load,Tina rev0,scene Camera3D fov60,
+distances3..60m;Apple M5 Metal/hardware all19 used_hardware_gpu=true,no
+SoftwareFallback. Tiers ascend/descend across6/18/45;budgets68,005/60,000/
+50,000/40,000;triangles12,328,232/10,893,520/9,101,164/7,308,924;same rev/
+skins/clips/controls/groom counts;draw calls12/10 groomless;no cloth playback.
+Round57 contract unchanged(IoU≥.99,gap≤2×2,hole≤.05%,outside-hairδ≤8,pop
+≤2×2).At6m Hero→Near masks4,336/4,331,IoU.998386,hole1px.0231%,pop76px/37
+comps/largest5×3;18m Near→Crowd 496/495,IoU.997984,hole0,pop25/14/3×3;
+45m Crowd→Impostor82/82,IoU1.0,hole0,pop10/1/4×4;gap0 all,outside-hair maxδ
+1/1/0.**4/5 checks PASS all;boundary-pop≤2×2 FAIL all3.**0.1m crossing
+frames:3,237px/103/largest96×170;261/36/10×23;28/10/4×3. **G7-2 FAIL only
+boundary-pop;no gate change,no candidate/no G8.**
 
 ## G7 round-56 criterion-clarification receipt (prior G7 record)
 
@@ -584,6 +635,8 @@ rerun;before final tiny strength revert reports13 passed;not a gate rerun.
 | G7 round57 receipt | **FAIL 3 PASS /1 FAIL (gate unchanged)** | G7-1/G7-3/G7-4 PASS;G7-2 FAIL;HEAD`e0fb57b2…`/digest`2f0008ce…` at08:22:57Z;5,395 files/941,463,964 B |
 | G7 round57 contract/ladder | **FAIL attempt;G7-2 FAIL** | predeclared IoU≥.99/gap2×2/hole.05%/δ8/pop2×2;Studio512²/FOV35 not Player:budgets68005/60000/50000/40000,segments6,094,372/5,377,016/4,480,838/3,584,718;IoU1.0 all,hole18m1.1719% fail,pop6m8×6 fail,outside δ12/14/15 fail |
 | G7 round57 shipping source | **authoritative clarification** | Player default1280×720,fov60°;scene Camera3D authoritative;Studio512²/FOV35 not authoritative;round56 hair IoU≥.98+symdiff1% not qualifying |
+| Round58 actual Player capture | **4/5 PASS;G7-2 FAIL only boundary-pop** | 1280×720 FOV60 hardware Metal19 captures;Hero/Near/Crowd/Impostor budgets68,005/60,000/50,000/40,000;IoU.998386/.997984/1;hole PASS;outside-hair max1;pop FAIL5×3/3×3/4×4;0.1m crosses worse;no new receipt |
+| Round59 predeclared contract | **contract only;no new receipt** | thresholds/metrics identical to round57;supersedes only budget ladder after round58 pop failure;L1 68005/66005/64005/62005,L2 68005/67005/66005/65005,L3 68005/67505/67005/66505;no round59 capture result yet |
 | G7 round56 clarification | **FAIL 3 PASS /1 FAIL (gate unchanged)** | G7-1 PASS,G7-3 PASS,G7-4 PASS;G7-2 FAIL;no candidate;no G8;criterion clarified |
 | G7 round56 snapshot | HEAD`1aedb582…`;digest`ca13976c…` at08:12:52Z | 5,392 files/941,235,697 B;6 unrelated dirty excluded |
 | G7 round56 G7-2 criteria | **clarified;G7-2 FAIL** | [G7-2-acceptance-criteria.md](gates/G7-2-acceptance-criteria.md):distance-scaled tolerance may suffice;shared non-groom draws allowed;alt mesh not required;needs predeclared contract+actual-distance GPU receipts;current close-view insufficient |
@@ -640,12 +693,10 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
    acceptance; cooked FPPERS01/material digest now tested but not enough
    (G6-2). No G6 candidate;no G7.
 2. **G7 at FAIL 3 PASS /1 FAIL (round57 receipt;gate unchanged):G7-1/G7-3/
-   G7-4 PASS;G7-2 FAIL;no candidate;no G8.** Round54 OSC makes G7-3 PASS.
-   Round57 predeclared contract+distance-scaled ladder attempt on Studio512²/
-   FOV35 (not Player):budgets68005/60000/50000/40000;IoU1.0 all;hole FAIL18m
-   (1.1719%);pop FAIL6m(8×6)/18m(3×3);outside-hair δ12/14/15 fail. Need actual
-   Player1280×720/FOV60 scene-camera capture;Studio preview not authoritative.
-   G6 remains round49 2/4.
+   G7-4 PASS;G7-2 FAIL;no candidate;no G8.** Round58 actual Player1280×720/FOV60
+   hardware captures pass4 of5 contract checks;IoU.998/.998/1,gap0,hole pass,
+   outside-hair max1;only boundary-pop≤2×2 fails at all3(5×3/3×3/4×4;0.1m
+   crossing larger). G7-2 remains FAIL;next fix boundary pop. G6 round49 2/4.
 3. **G5-1 PASS;G5-2/G5-3/G5-4 remain FAIL.** Round46 persisted LOD verified,
    5 poses×2LOD×3views where available;round48 clip:wardrobe adds front/profile/
    studio,front hair unchanged;captures include static cloth geometry;still no
@@ -667,6 +718,9 @@ all-targets run. G0 snapshot counts remain persona all-targets274/0/7
 
 ## Stale claims still in other docs (not rewritten here)
 
+- Pre-round59 G7 text says round57 actual-distance capture still missing;
+  round58 delivers actual Player1280×720/FOV60 Metal hardware19 captures,4/5
+  checks pass,only boundary-pop fails all3;gate unchanged3/4,no new receipt.
 - Pre-round58 G7 text says round56 criteria/current contract pending;round57
   produced a predeclared contract and a Studio512²/FOV35 conservative ladder
   attempt,still NOT actual Player capture;G7-2 FAIL,gate unchanged3/4;

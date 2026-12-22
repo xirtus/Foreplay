@@ -275,3 +275,15 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G5d Ledger refresh 3 | **Refreshed to pin 4f881f9a (Wave-I snapshot)** | 93 claims (14 open/30 partial/2 unknown/28 superseded/19 verified/0 closed), 252 sources, 16 unknowns (10 open/3 blocked/3 resolved), 6 owners, 44 gates (39 pass/1 fail/3 skipped-unavailable/1 not-run). Validator OK +16 self-tests; gate wrapper pass `gpu_checks_executed=false`, 27 GPU-pass records, 19 verified; no claim closed. [README](../ports/convergence/rea/README.md) |
 
 **Lead verification:** artifacts present; rerun selected tests below. Remaining after J: locked-console actual window present; Hi-Z, offline main-view presentation, multi-mesh DAG, GPU page allocator, 60Hz full-frame gate, cascade in unified pixel capture, broader T/C/P rows and actual CI. Goal active.
+
+---
+
+## Wave K — final gate closures (Hi-Z, 1M view, C-02)
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3t Hi-Z occlusion | Add conservative Hi-Z/depth-pyramid rejection to hierarchy culler with oracle and measured work reduction; don't break selection. | `nanite_cluster_gpu.rs`, new proof/docs | Hi-Z accepted flag & measured rejection/correctness, or honest no-go |
+| G3u 1M GPU-driven view | Extend GPU-driven editor view or a real editor-level capture to a 1M-triangle DAG scene: same GPU cull→produce→visbuf path, capture & oracle. | editor GPU-driven view + example/docs; avoid other's files | 1M frame in view path with metrics; or exact blocker |
+| G3v RenderPass in editor view | Enable opt-in hardware RenderPass consumer in the real TesseraVisBuf editor view path (default optional) and verify screenshots/tests. | editor tessera_view/viewport + proof/docs | RenderPass mode used by view and passes oracle; steady allocs |
+| G4k C-02 closure dossier | Evaluate all C-02 gates against existing 100k runtime + native timing + no-alloc evidence; run any missing check; mark closed only if all pass. | new verifier/docs/script, small additive if needed | verdict with evidence per gate; no overclaim |
+| G4l Cascade unified pixels | Show cascade-generated gen2 particles in a unified renderer capture with off/on and pixel diff; no invisible-only proof. | new proof/docs; minimal runtime if needed | pixel receipt proves gen2 visible, tags & counts |

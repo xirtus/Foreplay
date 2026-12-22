@@ -21,7 +21,16 @@ use foreplay_player::runtime::{PlayerRuntime, create_ir_node};
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FOV_Y_DEG: f64 = 60.0;
-const LADDER: [usize; 4] = [68_005, 60_000, 50_000, 40_000];
+const DEFAULT_LADDER: [usize; 4] = [68_005, 66_005, 64_005, 62_005];
+
+fn parse_ladder(spec: &str) -> [usize; 4] {
+    let values: Vec<usize> = spec
+        .split(',')
+        .map(|value| value.trim().parse::<usize>().expect("ladder values must be integers"))
+        .collect();
+    assert_eq!(values.len(), 4, "FOREPLAY_G7_2_LADDER needs four comma-separated values");
+    [values[0], values[1], values[2], values[3]]
+}
 const DISTANCES: [f32; 13] = [
     5.9, 6.0, 6.1, 17.9, 18.0, 18.1, 44.9, 45.0, 45.1, 3.0, 12.0, 30.0, 60.0,
 ];
@@ -140,6 +149,10 @@ fn capture(
 }
 
 fn main() {
+    let ladder = match std::env::var("FOREPLAY_G7_2_LADDER") {
+        Ok(spec) => parse_ladder(&spec),
+        Err(_) => DEFAULT_LADDER,
+    };
     let out = PathBuf::from(
         std::env::var("FOREPLAY_G7_2_OUT")
             .unwrap_or_else(|_| "port_mounts/persona-g7-2-player-round58".to_string()),
@@ -182,7 +195,7 @@ fn main() {
         .authored_groom_rendered_curves()
         .expect("Tina scene must have authored groom");
     assert_eq!(
-        initial_budget, LADDER[0],
+        initial_budget, ladder[0],
         "round-57 ladder expects Hero budget 68005, got {initial_budget}"
     );
 
@@ -211,7 +224,7 @@ fn main() {
     // actual frame path through each boundary in the ascending direction.
     runtime
         .portable_personas_mut()
-        .set_authored_groom_lod_budget_ladder(LADDER)
+        .set_authored_groom_lod_budget_ladder(ladder)
         .expect("round-57 ladder must fit the 68005-curve Tina groom");
     for distance in DISTANCES {
         let name = format!("main_d{distance:.1}");
@@ -234,11 +247,11 @@ fn main() {
     // boundary distances, with the same camera and same character revision.
     for distance in BOUNDARY_DISTANCES {
         let label = format!("{distance:.1}");
-        let mut prev_ladder = LADDER;
+        let mut prev_ladder = ladder;
         match label.as_str() {
-            "6.0" => prev_ladder[1] = LADDER[0],
-            "18.0" => prev_ladder[2] = LADDER[1],
-            "45.0" => prev_ladder[3] = LADDER[2],
+            "6.0" => prev_ladder[1] = ladder[0],
+            "18.0" => prev_ladder[2] = ladder[1],
+            "45.0" => prev_ladder[3] = ladder[2],
             _ => unreachable!(),
         }
         runtime
@@ -265,7 +278,7 @@ fn main() {
     // frame path calls.
     runtime
         .portable_personas_mut()
-        .set_authored_groom_lod_budget_ladder(LADDER)
+        .set_authored_groom_lod_budget_ladder(ladder)
         .unwrap();
     let mut descending = Vec::new();
     for distance in DISTANCES.into_iter().rev() {
@@ -286,7 +299,7 @@ fn main() {
         "revision": 0,
         "runner": "cargo run -p foreplay-player --example g7_2_player_lod_capture",
         "contract": "docs/persona/gates/G7-2-tolerance-contract-round57.json",
-        "budget_ladder": {"HeroLod0": LADDER[0], "NearLod1": LADDER[1], "CrowdLod2": LADDER[2], "ImpostorLod3": LADDER[3]},
+        "budget_ladder": {"HeroLod0": ladder[0], "NearLod1": ladder[1], "CrowdLod2": ladder[2], "ImpostorLod3": ladder[3]},
         "viewport": {"width": WIDTH, "height": HEIGHT, "vertical_fov_deg": FOV_Y_DEG},
         "camera": camera_meta,
         "persona_origin": origin,
