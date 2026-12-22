@@ -59,6 +59,10 @@ Without features nothing here knows about an engine or a graphics card.
   tide against numbers recorded from the browser version's own WebAssembly, bit for bit
   (`browser_match.mjs` records them). `Field::as_in_browser` keeps its one known flaw
   for this: square edges in the pale ring round a foot.
+  Walls and the lump in hand use the lumps and balls shared with the snow
+  (`foreplay-lattice`), which round differently in the last bits: for them, and for the
+  ground after walls fall, every stage's cells, volume and mass stay within 0.1 % of the
+  browser's (`browser_amounts.txt`).
 - Unit tests: mass books, angle of repose, cohesion, prints, holes that fill, notches and
   falls, spires, and columns of dry, damp and drowned sand.
 - Every scene to its end, every tool, and the game, without a picture. In play no sand
