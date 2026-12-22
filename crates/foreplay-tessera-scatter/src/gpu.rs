@@ -6,7 +6,7 @@ use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, ScatterCamera, ScatterError,
+    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, Wind, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -31,6 +31,7 @@ struct GpuProto {
     lod_count: u32,
     material: u32,
     flags: u32,
+    sway: [f32; 4],
 }
 
 #[repr(C)]
@@ -58,6 +59,7 @@ struct GpuFrame {
     ground_color: [f32; 4],
     counts: [u32; 4],
     ground: [f32; 4],
+    wind: [f32; 4],
     shadow_vp: [[f32; 4]; 4],
     shadow: [f32; 4],
 }
@@ -163,6 +165,7 @@ pub struct ScatterRenderer {
     depth_two_sided: wgpu::RenderPipeline,
     sun_map: Option<SunMap>,
     ground: Ground,
+    wind: Wind,
     set: Option<InstanceSet>,
 }
 
@@ -305,6 +308,7 @@ impl ScatterRenderer {
                 lod_count: p.lods.len() as u32,
                 material: p.material,
                 flags: u32::from(p.two_sided),
+                sway: [0.0; 4],
             });
             for (li, l) in p.lods.iter().enumerate() {
                 buckets_cpu.push(GpuBucket {
@@ -558,6 +562,7 @@ impl ScatterRenderer {
                 frame: [0.0, 0.0, 1.0, 0.0],
                 seen: 0,
             },
+            wind: Wind::default(),
             set: None,
         })
     }
@@ -720,6 +725,26 @@ impl ScatterRenderer {
         Ok(())
     }
 
+    /// Says how each prototype moves in the wind, in prototype order. Until then nothing moves.
+    ///
+    /// # Errors
+    /// If `sway` is not as long as the prototype list.
+    pub fn set_sway(&mut self, queue: &wgpu::Queue, sway: &[Sway]) -> Result<(), ScatterError> {
+        if sway.len() != self.protos_cpu.len() {
+            return Err(ScatterError(format!("{} sways for {} prototypes", sway.len(), self.protos_cpu.len())));
+        }
+        for (p, s) in self.protos_cpu.iter_mut().zip(sway) {
+            p.sway = [s.bend.max(0.0), s.shake.max(0.0), 0.0, 0.0];
+        }
+        queue.write_buffer(&self.protos, 0, bytemuck::cast_slice(&self.protos_cpu));
+        Ok(())
+    }
+
+    /// The wind from the next [`Self::encode_cull`] on. Give it a new time each frame.
+    pub fn set_wind(&mut self, wind: Wind) {
+        self.wind = wind;
+    }
+
     /// Sends the tiles of the map that changed since the last call, and returns their bytes. The
     /// map must be the one given to [`Self::set_ground`]; one of another size is ignored.
     pub fn update_ground(&mut self, queue: &wgpu::Queue, map: &GroundMap) -> u64 {
@@ -836,6 +861,7 @@ impl ScatterRenderer {
             ground_color: [light.ground_color[0], light.ground_color[1], light.ground_color[2], 0.0],
             counts: [set.count, self.buckets_cpu.len() as u32, self.ground.n[0], self.ground.n[1]],
             ground: self.ground.frame,
+            wind: [self.wind.velocity[0], self.wind.velocity[1], self.wind.time, self.wind.gusts],
             shadow_vp: sun.map_or([[0.0; 4]; 4], |s| s.0),
             shadow: sun.map_or([0.0; 4], |s| s.1),
         };
