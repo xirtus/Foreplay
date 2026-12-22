@@ -964,3 +964,5 @@ math/algorithm in original Rust. Papers/course slides are references.
 > **Round 70:** connected-hole metric front+profile: front cards 11 holes/689px vs strands 3/75; profile cards 36/6,145 (largest 2,959) vs strands 22/2,272 (623) → hole proof FAILS. Real GPU FTL-XPBD on 16 guide strands: 288 particles, 2 steps, finite, sha 119e9d11…→b8f02459…; persisted GroomCardsReceipt.physics_state (summary only), tests 4 pass. G5-2 still not closed. See round62 doc Round-70 section.
 
 > **Round 71:** 6mm → front hole 1,365, profile 5,115; 7mm → mask 33,197 hairline 76 but front hole 2,347 (1,312 @125,314) and profile 4,343/largest 2,775 vs strand 2,272/623 → no candidate; reverted doc to 5mm (f2f5b33f…). XPBD re-inject not done. See round62 doc Round-71 section.
+
+> **Round 72:** cross-card (quad + 90° rotated about tangent, 5mm, same atlas; 17,128 quads ecb9bb27…): front mask 35,008 hairline 88 but front holes 16/3,403/largest 1,189 (worse), profile 22/4,298/2,610 (still 1.9×/4.2× strand) → not comparable; reverted doc to 5mm non-cross f2f5b33f…. See round62 doc Round-72 section.

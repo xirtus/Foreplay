@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path};
 use bevy_math::Vec3;
-use foreplay_persona::{HairCardTextureAtlas, HairLockCluster, HairStrand, StrandToCardBaker};
+use foreplay_persona::{HairCardQuad, HairCardTextureAtlas, HairLockCluster, HairStrand, StrandToCardBaker};
 use sha2::{Digest, Sha256};
 
 const OUT: &str = "port_mounts/persona-tina-g5-2-cards/studio-seat";
@@ -106,6 +106,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut fs = factors.clone(); fs.sort_by(|a,b| a.partial_cmp(b).unwrap());
     println!("narrow width factors: min {:.3} p50 {:.3} max {:.3} (target = 0.25*spread, 0.2..2 mm)", fs[0], fs[fs.len()/2], fs[fs.len()-1]);
+    if std::env::var("G5_STUDIO_CROSS").is_ok() {
+        // Round-72: one perpendicular cross-card per baked 5 mm quad, rotated 90°
+        // about its own tangent (Rodrigues cos=0: v' = t×v + t(t·v)). Same UVs/atlas.
+        let base = atlas.quads.clone();
+        for q in &base {
+            let c0 = (q.positions[0] + q.positions[1]) * 0.5;
+            let c1 = (q.positions[2] + q.positions[3]) * 0.5;
+            let t = q.tangent.normalize_or(Vec3::Y);
+            let rot = |v: Vec3| t.cross(v) + t * t.dot(v);
+            atlas.quads.push(HairCardQuad {
+                positions: [c0 + rot(q.positions[0]-c0), c0 + rot(q.positions[1]-c0),
+                            c1 + rot(q.positions[2]-c1), c1 + rot(q.positions[3]-c1)],
+                uvs: q.uvs, tangent: q.tangent, lock_id: q.lock_id,
+            });
+        }
+        println!("cross cards: added {} perpendicular quads (total {})", base.len(), atlas.quads.len());
+    }
     let quad_count = atlas.quads.len();
     assert!(quad_count > 0);
     let mut finite = true;

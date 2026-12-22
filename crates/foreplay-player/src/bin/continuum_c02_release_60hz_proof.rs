@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use bevy_math::Vec3;
 use foreplay_ir::{
     ContinuumEffectNode, ContinuumEffectRecipeSource, ContinuumRecipe, IrScene, IrValue, NodeId,
 };
@@ -66,7 +67,7 @@ use foreplay_render::gpu_particles_advanced::{
 use foreplay_render::gpu_scratch::{
     blocking_readback_map_batches, blocking_readback_mapped_buffers,
 };
-use foreplay_render::{GpuAllocMetrics, UnifiedRenderFrameOutput, ZeroCopyViewportBridge};
+use foreplay_render::{GpuAllocMetrics, ZeroCopyViewportBridge};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -721,7 +722,7 @@ fn measure_round(
     }
     let _ = mt::take_since(0);
 
-    let (producer_recipe_sha256, producer_seed_sha256, producer_particle_count) = {
+    let (producer_recipe_sha256, producer_seed_sha256, _producer_particle_count) = {
         let producer = rt
             .continuum_particle_effect()
             .ok_or("scene node did not resolve a ContinuumParticleProducer")?;
@@ -1382,7 +1383,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         "producer_recipe_and_seed_identity",
         rounds.iter().all(|r| {
             r.producer_recipe_sha256 == RECIPE_SHA256 && r.producer_seed_sha256 == SEED_SHA256
-        }),
+        })
+            && rounds.iter().all(|r| r.binding_json.get("recipe_id").and_then(Value::as_str) == Some("continuum.ember_shell.runtime_100k.v1")),
         format!(
             "recipe_sha={} seed_sha={} expected_recipe={} expected_seed={}",
             rounds.first().map(|r| r.producer_recipe_sha256.clone()).unwrap_or_default(),

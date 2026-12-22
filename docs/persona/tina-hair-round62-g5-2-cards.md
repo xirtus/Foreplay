@@ -378,3 +378,25 @@ and largest are not comparable → **no candidate shipped**. Reverted document t
 the 5 mm chosen state (geometry f2f5b33f…, card_width_mm 5.0).
 XPBD re-injectable/positions **not done** (still summary hash only) — out of
 time this round.
+
+---
+
+## Round 72 — cross-card variant (one bounded try)
+
+5 mm, strand atlas r20, redness 1.0, melanin 0.55 geometry duplicated: every
+quad + the same quad rotated 90° about its own tangent (Rodrigues v' =
+t×v + t(t·v)), same UVs/atlas/lock (`G5_STUDIO_CROSS=1`). 17,128 quads
+(8564×2), geometry sha ecb9bb27….
+
+| | front mask | front holes/px/largest | profile holes/px/largest | hairline | spec | L* | a* | chroma |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 5 mm non-cross (chosen) | 29,004* | 11 / 689 / 238 | 36 / 6,145 / 2,959 | 47* | 6.74* | 21.93 | 8.90 | 22.78 |
+| **5 mm cross** | **35,008** | **16 / 3,403 / 1,189** (124,318) | **22 / 4,298 / 2,610** | **88** | 6.03 | 21.25 | 8.97 | 22.42 |
+| strand target | 35,459 | 3 / 75 / 31 | 22 / 2,272 / 623 | 63 | 7.58 | 23.42 | 13.81 | 23.69 |
+
+Cross-cards hit the mask and hairline targets (35,008 / 88) and reduce profile
+hole AREA slightly, but front holes got much worse (16 holes, 3,403 px,
+largest 1,189; incl. new 846 hole @391,303) → not "front not worse", profile
+area 1.9× strand and largest 4.2× strand → **not comparable; no candidate
+shipped**. Reverted doc/geometry to the 5 mm non-cross chosen state
+(f2f5b33f…). XPBD re-inject still not done.
