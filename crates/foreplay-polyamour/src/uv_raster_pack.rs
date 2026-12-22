@@ -402,11 +402,32 @@ fn best_turn(tris: &[[[f64; 2]; 3]]) -> f64 {
     best.1
 }
 
-fn place(
+/// Masks of every chart in every orientation at one density.
+fn draw_all(
     charts: &[PackChart],
     turns: &[f64],
-    order: &[usize],
     scale: f64,
+    r: &PackRequest,
+    g: &Grid,
+) -> Vec<Vec<Mask>> {
+    let n = r.rotations.max(1);
+    charts
+        .par_iter()
+        .zip(turns)
+        .map(|(c, turn)| {
+            (0..n)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * f64::from(k) / f64::from(n);
+                    draw(&c.tris, turn + a, scale, g)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn place(
+    drawn: &[Vec<Mask>],
+    order: &[usize],
     r: &PackRequest,
     g: &Grid,
     need_all: bool,
@@ -416,7 +437,7 @@ fn place(
         free: vec![g.side as u32; g.side],
     };
     let mut pages = vec![empty()];
-    let mut spots = vec![None; charts.len()];
+    let mut spots = vec![None; drawn.len()];
     let border = f64::from(r.border_px);
     let mut s = Scratch {
         blocked: vec![0; g.words],
@@ -424,12 +445,7 @@ fn place(
         copy: vec![0; g.words],
     };
     for &i in order {
-        let masks: Vec<Mask> = (0..r.rotations.max(1))
-            .map(|k| {
-                let a = std::f64::consts::TAU * f64::from(k) / f64::from(r.rotations.max(1));
-                draw(&charts[i].tris, turns[i] + a, scale, g)
-            })
-            .collect();
+        let masks = &drawn[i];
         let mut page = 0;
         while spots[i].is_none() && page < r.pages as usize {
             if page == pages.len() {
@@ -513,7 +529,13 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
         })
         .collect();
     if let Some(scale) = r.px_per_m {
-        let spots = place(charts, &turns, &orders[0], scale, r, &g, false)?;
+        let spots = place(
+            &draw_all(charts, &turns, scale, r, &g),
+            &orders[0],
+            r,
+            &g,
+            false,
+        )?;
         return Some(Packing {
             px_per_m: scale,
             spots,
@@ -529,14 +551,16 @@ pub(crate) fn pack(charts: &[PackChart], r: &PackRequest) -> Option<Packing> {
     // The best of several densities at a time, then a finer look above it.
     let mut good: Option<(f64, Vec<Option<Spot>>)> = None;
     let mut scan = |list: &[f64]| -> Option<usize> {
+        let drawn: Vec<_> = list
+            .iter()
+            .map(|s| draw_all(charts, &turns, *s, r, &g))
+            .collect();
         let jobs: Vec<(usize, usize)> = (0..list.len())
             .flat_map(|i| (0..orders.len()).map(move |o| (i, o)))
             .collect();
         let found = jobs
             .into_par_iter()
-            .filter_map(|(i, o)| {
-                place(charts, &turns, &orders[o], list[i], r, &g, true).map(|s| (i, o, s))
-            })
+            .filter_map(|(i, o)| place(&drawn[i], &orders[o], r, &g, true).map(|s| (i, o, s)))
             .min_by_key(|f| (f.0, f.1))?;
         good = Some((list[found.0], found.2));
         Some(found.0)

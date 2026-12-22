@@ -583,7 +583,8 @@ fn uv_chain_speed_100k_triangles() {
         ("grid cube", cube(Vec3::ONE, 91)),
         (
             "rock",
-            moved(poly(&primitive_ico_sphere(1.0, 7)), |p| {
+            moved(cube(Vec3::ONE, 91), |p| {
+                let p = p.normalize();
                 p * (1.0 + 0.1 * (3.0 * p.x).sin() * (2.5 * p.y + p.z).cos())
             }),
         ),
