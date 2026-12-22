@@ -92,11 +92,15 @@ pub enum PieceError {
     BadSize(&'static str),
     #[error("{0} has a point that is not a number; clean the input points first")]
     NotFinite(&'static str),
-    #[error("the wall frame is mirrored; swap the direction of `along` so that `inward` is to its left")]
+    #[error(
+        "the wall frame is mirrored; swap the direction of `along` so that `inward` is to its left"
+    )]
     MirroredFrame,
     #[error("the wall outline needs at least 3 points counter-clockwise seen from outside")]
     BadOutline,
-    #[error("about {0} pieces asked for, over the limit of {1}; use larger pieces or a smaller area")]
+    #[error(
+        "about {0} pieces asked for, over the limit of {1}; use larger pieces or a smaller area"
+    )]
     TooMany(usize, usize),
 }
 
@@ -425,14 +429,22 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
         let (a, b, c) = (poly[i], poly[(i + 1) % n], poly[(i + 2) % n]);
         (b - a).normalize_or_zero().dot((c - b).normalize_or_zero()) > -0.12
     });
-    let level = if level == 0 && !(blunt && is_convex(poly)) { 1 } else { level };
+    let level = if level == 0 && !(blunt && is_convex(poly)) {
+        1
+    } else {
+        level
+    };
     let mut r = Rng::new(seed);
     // outline, with the outward normal and the piece corner each point belongs to
     let mut pts: Vec<(DVec2, DVec2)> = Vec::new();
     // narrow offcuts get less wear, so that opposite edges never meet
     let round: f64 = (0..n).map(|i| poly[i].distance(poly[(i + 1) % n])).sum();
     let room = 2.0 * area(poly).abs() / round.max(1e-9);
-    let w = &Wear { rough: w.rough.min(room * 0.12), chip_size: w.chip_size.min(room * 0.6), ..*w };
+    let w = &Wear {
+        rough: w.rough.min(room * 0.12),
+        chip_size: w.chip_size.min(room * 0.6),
+        ..*w
+    };
     let bevel = w.bevel.min(room * 0.14).min(thick * 0.6);
     for i in 0..n {
         let (h, a, b) = (poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]);
@@ -515,7 +527,12 @@ fn slab(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, level: u32) -> PieceMes
         } else {
             let front: Vec<DVec2> = rows[2]
                 .iter()
-                .map(|&i| DVec2::new(f64::from(m.vertices[i as usize].pos[0]), f64::from(m.vertices[i as usize].pos[1])))
+                .map(|&i| {
+                    DVec2::new(
+                        f64::from(m.vertices[i as usize].pos[0]),
+                        f64::from(m.vertices[i as usize].pos[1]),
+                    )
+                })
                 .collect();
             for &i in &rows[2] {
                 m.vertices[i as usize].edge = 0.4;
@@ -561,7 +578,14 @@ fn is_convex(p: &[DVec2]) -> bool {
     })
 }
 
-fn slab_shape(poly: &[DVec2], thick: f64, w: &Wear, seed: u64, px: [f32; 2], tag: PieceTag) -> PieceShape {
+fn slab_shape(
+    poly: &[DVec2],
+    thick: f64,
+    w: &Wear,
+    seed: u64,
+    px: [f32; 2],
+    tag: PieceTag,
+) -> PieceShape {
     let lods = (0..3)
         .map(|l| PieceLod {
             mesh: slab(poly, thick, w, seed, l),
@@ -589,7 +613,11 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
             p.push((DVec2::Y * thick * 1.6 + o * roll, o));
         }
         let half: Vec<_> = p[..4].to_vec();
-        p.extend(half.iter().rev().map(|(q, n)| (DVec2::new(-q.x, q.y), DVec2::new(-n.x, n.y))));
+        p.extend(
+            half.iter()
+                .rev()
+                .map(|(q, n)| (DVec2::new(-q.x, q.y), DVec2::new(-n.x, n.y))),
+        );
         p
     };
     let mesh = |steps: usize| {
@@ -613,16 +641,29 @@ fn cap_shape(wing: f64, drop: f64, thick: f64, length: f64, tag: PieceTag) -> Pi
             }
         }
         // close the lower end
-        let c = m.vert(DVec3::new(0.0, 0.0, -wing * drop.sin() * 0.5), -DVec3::Y, 0.2);
-        let end: Vec<u32> = p.iter().map(|(q, _)| m.vert(DVec3::new(q.x * 0.96, 0.0, q.y * 0.96), -DVec3::Y, 0.8)).collect();
+        let c = m.vert(
+            DVec3::new(0.0, 0.0, -wing * drop.sin() * 0.5),
+            -DVec3::Y,
+            0.2,
+        );
+        let end: Vec<u32> = p
+            .iter()
+            .map(|(q, _)| m.vert(DVec3::new(q.x * 0.96, 0.0, q.y * 0.96), -DVec3::Y, 0.8))
+            .collect();
         for i in 0..end.len() - 1 {
             m.indices.extend([end[i], end[i + 1], c]);
         }
         m
     };
     let lods = vec![
-        PieceLod { mesh: mesh(12), min_px: 30.0 },
-        PieceLod { mesh: mesh(5), min_px: 0.0 },
+        PieceLod {
+            mesh: mesh(12),
+            min_px: 30.0,
+        },
+        PieceLod {
+            mesh: mesh(5),
+            min_px: 0.0,
+        },
     ];
     PieceShape { lods, tag }
 }
@@ -647,7 +688,14 @@ impl Layer {
         (self.set.shapes.len() - 1) as u32
     }
     /// Shape for a cut outline; the same cut (to half a millimetre) is made once.
-    fn cut_shape(&mut self, poly: &[DVec2], thick: f64, w: &Wear, px: [f32; 2], tag: PieceTag) -> u32 {
+    fn cut_shape(
+        &mut self,
+        poly: &[DVec2],
+        thick: f64,
+        w: &Wear,
+        px: [f32; 2],
+        tag: PieceTag,
+    ) -> u32 {
         // corners a few millimetres apart are one corner
         let mut clean: Vec<DVec2> = Vec::with_capacity(poly.len());
         for p in poly {
@@ -715,7 +763,11 @@ impl PieceSet {
 }
 
 fn check(name: &'static str, v: f64) -> Result<(), PieceError> {
-    if v.is_finite() && v > 1e-4 { Ok(()) } else { Err(PieceError::BadSize(name)) }
+    if v.is_finite() && v > 1e-4 {
+        Ok(())
+    } else {
+        Err(PieceError::BadSize(name))
+    }
 }
 
 fn tail_outline(w: f64, l: f64, tail: TailShape) -> Vec<DVec2> {
@@ -736,7 +788,11 @@ fn tail_outline(w: f64, l: f64, tail: TailShape) -> Vec<DVec2> {
 }
 
 /// Lays courses on every roof face steeper than `min_slope_deg` and caps ridges, hips and breaks.
-pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result<PieceSet, PieceError> {
+pub fn cover_roof(
+    roof: &RoofSurface,
+    spec: &RoofCoverSpec,
+    seed: u64,
+) -> Result<PieceSet, PieceError> {
     for (n, v) in [
         ("width", spec.width),
         ("length", spec.length),
@@ -769,15 +825,33 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
     let (tag, wear) = match spec.kind {
         RoofCoverKind::Slate => (
             PieceTag::Slate,
-            Wear { bevel: 0.0025, segment: 0.022, rough: 0.005, chips: 2, chip_size: 0.016 },
+            Wear {
+                bevel: 0.0025,
+                segment: 0.022,
+                rough: 0.005,
+                chips: 2,
+                chip_size: 0.016,
+            },
         ),
         RoofCoverKind::PlainTile => (
             PieceTag::PlainTile,
-            Wear { bevel: 0.003, segment: 0.03, rough: 0.0015, chips: 1, chip_size: 0.009 },
+            Wear {
+                bevel: 0.003,
+                segment: 0.03,
+                rough: 0.0015,
+                chips: 1,
+                chip_size: 0.009,
+            },
         ),
         RoofCoverKind::AsphaltShingle => (
             PieceTag::Shingle,
-            Wear { bevel: 0.0015, segment: 0.05, rough: 0.0015, chips: 0, chip_size: 0.0 },
+            Wear {
+                bevel: 0.0015,
+                segment: 0.05,
+                rough: 0.0015,
+                chips: 0,
+                chip_size: 0.0,
+            },
         ),
     };
     let px = [70.0, 20.0];
@@ -795,10 +869,24 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
             .map(|i| {
                 let mut p = poly.clone();
                 if i == 6 && tail == TailShape::Square && spec.kind == RoofCoverKind::Slate {
-                    p = clip_left(&p, DVec2::new(-w * 0.5, w * 0.16), DVec2::new(-w * 0.27, 0.0));
+                    p = clip_left(
+                        &p,
+                        DVec2::new(-w * 0.5, w * 0.16),
+                        DVec2::new(-w * 0.27, 0.0),
+                    );
                 }
                 let s = l.rng.next();
-                let shape = slab_shape(&p, t, &Wear { chips: if i % 2 == 0 { wear.chips } else { 0 }, ..wear }, s, px, tag);
+                let shape = slab_shape(
+                    &p,
+                    t,
+                    &Wear {
+                        chips: if i % 2 == 0 { wear.chips } else { 0 },
+                        ..wear
+                    },
+                    s,
+                    px,
+                    tag,
+                );
                 l.shape(shape)
             })
             .collect();
@@ -836,7 +924,11 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
                 p
             })
             .collect();
-        let ring: Vec<DVec2> = face.ring.iter().map(|&i| flat(roof.points[i as usize])).collect();
+        let ring: Vec<DVec2> = face
+            .ring
+            .iter()
+            .map(|&i| flat(roof.points[i as usize]))
+            .collect();
         let mut parts = vec![ring.clone()];
         for h in &holes {
             parts = parts.iter().flat_map(|p| subtract_convex(p, h)).collect();
@@ -844,7 +936,9 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
         for p in parts.iter().filter(|p| p.len() >= 3) {
             let base = l.set.backing.vertices.len() as u32;
             for q in p {
-                l.set.backing.vert(o + side * q.x + up * q.y - n * 0.004, n, 0.0);
+                l.set
+                    .backing
+                    .vert(o + side * q.x + up * q.y - n * 0.004, n, 0.0);
             }
             for t in triangulate_region(std::slice::from_ref(p)) {
                 l.set.backing.indices.extend(t.map(|i| base + i));
@@ -882,17 +976,28 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
                 .iter()
                 .find(|b| c >= i64::from(b.0) && c < i64::from(b.1))
                 .map_or(TailShape::Square, |b| b.2);
-            let ids = variants.iter().find(|v| v.0 == tail).map_or_else(Vec::new, |v| v.1.clone());
-            let shift = if c.rem_euclid(2) == 1 { spec.stagger * w } else { 0.0 } - phase;
+            let ids = variants
+                .iter()
+                .find(|v| v.0 == tail)
+                .map_or_else(Vec::new, |v| v.1.clone());
+            let shift = if c.rem_euclid(2) == 1 {
+                spec.stagger * w
+            } else {
+                0.0
+            } - phase;
             let first = ((lo.x - shift) / w).floor() as i64;
             let last = ((hi.x - shift) / w).ceil() as i64;
             for i in first..last {
                 let xc = shift + (i as f64 + 0.5) * w;
                 let here = DVec2::new(xc, y0);
-                let whole: Vec<DVec2> = tail_outline(w - spec.gap, plen, if c < 0 { TailShape::Square } else { tail })
-                    .iter()
-                    .map(|p| *p + here)
-                    .collect();
+                let whole: Vec<DVec2> = tail_outline(
+                    w - spec.gap,
+                    plen,
+                    if c < 0 { TailShape::Square } else { tail },
+                )
+                .iter()
+                .map(|p| *p + here)
+                .collect();
                 let mut parts = vec![clip_convex(&ring, &whole)];
                 for h in &holes {
                     parts = parts.iter().flat_map(|p| subtract_convex(p, h)).collect();
@@ -931,7 +1036,11 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
                     let y = (y - n * lean).normalize_or_zero();
                     let z = x.cross(y).normalize_or_zero();
                     let x = y.cross(z);
-                    let h = if c < 0 { lift - t * 1.1 } else { lift + l.rng.f() * 0.0008 };
+                    let h = if c < 0 {
+                        lift - t * 1.1
+                    } else {
+                        lift + l.rng.f() * 0.0008
+                    };
                     let at = o + side * xc + up * (y0 + slide) + n * h;
                     l.place(shape, at, x * sx, y, z, tag);
                 }
@@ -978,17 +1087,29 @@ pub fn cover_roof(roof: &RoofSurface, spec: &RoofCoverSpec, seed: u64) -> Result
 /// Part of a convex outline between two heights: its width, and whether it is a plain box there.
 fn slab_span(p: &[DVec2], z0: f64, z1: f64) -> Option<(f64, f64, bool)> {
     let q = clip_left(p, DVec2::new(0.0, z0), DVec2::new(1.0, z0));
-    let q = if q.is_empty() { q } else { clip_left(&q, DVec2::new(1.0, z1), DVec2::new(0.0, z1)) };
+    let q = if q.is_empty() {
+        q
+    } else {
+        clip_left(&q, DVec2::new(1.0, z1), DVec2::new(0.0, z1))
+    };
     let a = area(&q);
     if q.is_empty() || a < 1e-7 {
         return None;
     }
-    let (lo, hi) = q.iter().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.x), m.1.max(p.x)));
+    let (lo, hi) = q
+        .iter()
+        .fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.x), m.1.max(p.x)));
     Some((lo, hi, a > (hi - lo) * (z1 - z0) - 1e-6))
 }
 
 /// Wedge or upright bricks over an opening and the outline they fill, joints included.
-fn head_bricks(o: &[DVec2], head: HeadCourse, length: f64, height: f64, joint: f64) -> Option<(Vec<Vec<DVec2>>, Vec<DVec2>)> {
+fn head_bricks(
+    o: &[DVec2],
+    head: HeadCourse,
+    length: f64,
+    height: f64,
+    joint: f64,
+) -> Option<(Vec<Vec<DVec2>>, Vec<DVec2>)> {
     if head == HeadCourse::None || o.len() < 4 {
         return None;
     }
@@ -1006,7 +1127,11 @@ fn head_bricks(o: &[DVec2], head: HeadCourse, length: f64, height: f64, joint: f
     if total < height {
         return None;
     }
-    let splay = if head == HeadCourse::FlatArch { length * 0.36 } else { 0.0 };
+    let splay = if head == HeadCourse::FlatArch {
+        length * 0.36
+    } else {
+        0.0
+    };
     let at = |s: f64| -> (DVec2, DVec2) {
         let i = run.partition_point(|r| *r < s).clamp(1, run.len() - 1);
         let k = ((s - run[i - 1]) / (run[i] - run[i - 1]).max(1e-12)).clamp(0.0, 1.0);
@@ -1017,9 +1142,19 @@ fn head_bricks(o: &[DVec2], head: HeadCourse, length: f64, height: f64, joint: f
         }
         // outward direction, blended between corner directions
         let nor = |j: usize| {
-            let a = if j == 0 { bottom[1] - bottom[0] } else { bottom[j] - bottom[j - 1] };
-            let b = if j + 1 == bottom.len() { bottom[j] - bottom[j - 1] } else { bottom[j + 1] - bottom[j] };
-            -(a.normalize_or_zero() + b.normalize_or_zero()).perp().normalize_or_zero()
+            let a = if j == 0 {
+                bottom[1] - bottom[0]
+            } else {
+                bottom[j] - bottom[j - 1]
+            };
+            let b = if j + 1 == bottom.len() {
+                bottom[j] - bottom[j - 1]
+            } else {
+                bottom[j + 1] - bottom[j]
+            };
+            -(a.normalize_or_zero() + b.normalize_or_zero())
+                .perp()
+                .normalize_or_zero()
         };
         (p, nor(i - 1).lerp(nor(i), k).normalize_or_zero() * length)
     };
@@ -1027,7 +1162,10 @@ fn head_bricks(o: &[DVec2], head: HeadCourse, length: f64, height: f64, joint: f
     let half = joint * 0.5;
     let bricks = (0..n)
         .map(|i| {
-            let (s0, s1) = (total * i as f64 / n as f64, total * (i + 1) as f64 / n as f64);
+            let (s0, s1) = (
+                total * i as f64 / n as f64,
+                total * (i + 1) as f64 / n as f64,
+            );
             let ((p0, d0), (p1, d1)) = (at(s0), at(s1));
             let e0 = (p1 - p0).normalize_or_zero() * half;
             let e1 = (p1 + d1 - p0 - d0).normalize_or_zero() * half;
@@ -1041,13 +1179,29 @@ fn head_bricks(o: &[DVec2], head: HeadCourse, length: f64, height: f64, joint: f
         fill.push(p + d + d.normalize_or_zero() * joint);
     }
     // side joints
-    let d: Vec<f64> = (0..fill.len()).map(|i| if i == 1 || i == fill.len() - 1 { joint } else { 0.0 }).collect();
+    let d: Vec<f64> = (0..fill.len())
+        .map(|i| {
+            if i == 1 || i == fill.len() - 1 {
+                joint
+            } else {
+                0.0
+            }
+        })
+        .collect();
     Some((bricks, move_edges(&fill, &d)))
 }
 
 /// Brick run of one course from the left end: (length kind, start). `own` courses start with a
 /// whole brick, the others with the end of a brick from round the corner and a closer.
-fn bond_course(bond: BrickBond, own: bool, x0: f64, x1: f64, length: f64, half: f64, joint: f64) -> Vec<(f64, f64)> {
+fn bond_course(
+    bond: BrickBond,
+    own: bool,
+    x0: f64,
+    x1: f64,
+    length: f64,
+    half: f64,
+    joint: f64,
+) -> Vec<(f64, f64)> {
     let closer = (length - half - joint - joint) * 0.5;
     let mut out = Vec::new();
     let mut x = x0;
@@ -1106,14 +1260,25 @@ pub fn lay_wall(
     let mut l = Layer::new(seed);
     let wob = spec.wobble;
     let (step, piece_h) = match spec.cover {
-        WallCover::Brick { length, height, depth, joint, .. } => {
+        WallCover::Brick {
+            length,
+            height,
+            depth,
+            joint,
+            ..
+        } => {
             check("brick length", length)?;
             check("brick height", height)?;
             check("brick depth", depth)?;
             check("joint", joint)?;
             (height + joint, height)
         }
-        WallCover::LapSiding { exposure, lap, thickness, max_length } => {
+        WallCover::LapSiding {
+            exposure,
+            lap,
+            thickness,
+            max_length,
+        } => {
             check("exposure", exposure)?;
             check("thickness", thickness)?;
             check("max_length", max_length)?;
@@ -1133,14 +1298,33 @@ pub fn lay_wall(
     let mut stock: Vec<(f64, Vec<u32>)> = Vec::new();
     let wear;
     match spec.cover {
-        WallCover::Brick { length, height, depth, joint, .. } => {
-            wear = Wear { bevel: (height * 0.05).min(0.006), segment: height * 0.36, rough: height * 0.026, chips: 2, chip_size: height * 0.2 };
+        WallCover::Brick {
+            length,
+            height,
+            depth,
+            joint,
+            ..
+        } => {
+            wear = Wear {
+                bevel: (height * 0.05).min(0.006),
+                segment: height * 0.36,
+                rough: height * 0.026,
+                chips: 2,
+                chip_size: height * 0.2,
+            };
             let half = (length - joint) * 0.5;
-            for (len, n) in [(length, 10u32), (half, 6), ((length - half - 2.0 * joint) * 0.5, 4)] {
+            for (len, n) in [
+                (length, 10u32),
+                (half, 6),
+                ((length - half - 2.0 * joint) * 0.5, 4),
+            ] {
                 let ids = (0..n)
                     .map(|i| {
                         let s = l.rng.next();
-                        let wear = Wear { chips: i % 4, ..wear };
+                        let wear = Wear {
+                            chips: i % 4,
+                            ..wear
+                        };
                         let poly = rect(-len * 0.5, len * 0.5, -height * 0.5, height * 0.5);
                         l.shape(slab_shape(&poly, depth, &wear, s, px, PieceTag::Brick))
                     })
@@ -1155,7 +1339,17 @@ pub fn lay_wall(
                         if area(&p) < 0.0 {
                             p.reverse();
                         }
-                        let shape = l.cut_shape(&p, depth, &Wear { chips: 0, rough: wear.rough * 0.4, ..wear }, px, PieceTag::Voussoir);
+                        let shape = l.cut_shape(
+                            &p,
+                            depth,
+                            &Wear {
+                                chips: 0,
+                                rough: wear.rough * 0.4,
+                                ..wear
+                            },
+                            px,
+                            PieceTag::Voussoir,
+                        );
                         let at = frame.at(c.x, c.y, depth - 0.002 + l.rng.s() * 0.0008 * wob);
                         l.place(shape, at, along, DVec3::Z, out, PieceTag::Voussoir);
                     }
@@ -1163,8 +1357,18 @@ pub fn lay_wall(
                 }
             }
         }
-        WallCover::LapSiding { thickness, max_length, .. } => {
-            wear = Wear { bevel: 0.003, segment: max_length / 12.0, rough: 0.001, chips: 0, chip_size: 0.0 };
+        WallCover::LapSiding {
+            thickness,
+            max_length,
+            ..
+        } => {
+            wear = Wear {
+                bevel: 0.003,
+                segment: max_length / 12.0,
+                rough: 0.001,
+                chips: 0,
+                chip_size: 0.0,
+            };
             let ids = (0..6)
                 .map(|_| {
                     let s = l.rng.next();
@@ -1179,22 +1383,34 @@ pub fn lay_wall(
     let k1 = ((hi.y - spec.course_origin) / step).ceil() as i64;
     for k in k0..k1 {
         let z0 = spec.course_origin + k as f64 * step;
-        let z1 = z0 + if matches!(spec.cover, WallCover::Brick { .. }) { piece_h } else { step };
+        let z1 = z0
+            + if matches!(spec.cover, WallCover::Brick { .. }) {
+                piece_h
+            } else {
+                step
+            };
         let (mut a, mut b, mut whole_height) = (lo.x, hi.x, false);
         if convex_wall {
-            let Some((sa, sb, boxy)) = slab_span(outline, z0, z1) else { continue };
+            let Some((sa, sb, boxy)) = slab_span(outline, z0, z1) else {
+                continue;
+            };
             (a, b, whole_height) = (sa, sb, boxy);
         }
         // free runs, and the holes that need a real cut
         let mut runs = vec![(a, b, false, false)];
         let mut cuts: Vec<&Vec<DVec2>> = Vec::new();
         for h in &holes {
-            let Some((ha, hb, boxy)) = slab_span(h, z0, z0 + piece_h) else { continue };
+            let Some((ha, hb, boxy)) = slab_span(h, z0, z0 + piece_h) else {
+                continue;
+            };
             if boxy {
                 runs = runs
                     .iter()
                     .flat_map(|&(x, y, l, r)| {
-                        [(x, y.min(ha), l, r || ha < y), (x.max(hb), y, l || hb > x, r)]
+                        [
+                            (x, y.min(ha), l, r || ha < y),
+                            (x.max(hb), y, l || hb > x, r),
+                        ]
                     })
                     .filter(|r| r.1 - r.0 > 0.004)
                     .collect();
@@ -1205,7 +1421,13 @@ pub fn lay_wall(
         let even = k.rem_euclid(2) == 0;
         let mut pieces: Vec<(f64, f64)> = Vec::new();
         match spec.cover {
-            WallCover::Brick { bond, length, depth, joint, .. } => {
+            WallCover::Brick {
+                bond,
+                length,
+                depth,
+                joint,
+                ..
+            } => {
                 let owns = |e: WallEnd| match e {
                     WallEnd::Stop => even,
                     WallEnd::Corner { own_even } => even == own_even,
@@ -1213,7 +1435,13 @@ pub fn lay_wall(
                 let half = (length - joint) * 0.5;
                 let course = bond_course(bond, owns(spec.ends[0]), lo.x, hi.x, length, half, joint);
                 // the neighbour's brick stands at a corner this wall does not own
-                let room = |e: WallEnd| if matches!(e, WallEnd::Corner { .. }) && !owns(e) { depth + joint } else { 0.0 };
+                let room = |e: WallEnd| {
+                    if matches!(e, WallEnd::Corner { .. }) && !owns(e) {
+                        depth + joint
+                    } else {
+                        0.0
+                    }
+                };
                 let (ca, cb) = (lo.x + room(spec.ends[0]), hi.x - room(spec.ends[1]));
                 let least = 0.2 * length;
                 for &(ra, rb, _, _) in &runs {
@@ -1258,10 +1486,19 @@ pub fn lay_wall(
                     let mut x = ra;
                     let mut first = true;
                     while x < rb - 1e-6 {
-                        let mut len = max_length * if first { 0.3 + 0.7 * l.rng.f() } else { 0.75 + 0.25 * l.rng.f() };
+                        let mut len = max_length
+                            * if first {
+                                0.3 + 0.7 * l.rng.f()
+                            } else {
+                                0.75 + 0.25 * l.rng.f()
+                            };
                         first = false;
                         if rb - x - len < max_length * 0.12 {
-                            len = if rb - x <= max_length { rb - x } else { (rb - x) * 0.5 };
+                            len = if rb - x <= max_length {
+                                rb - x
+                            } else {
+                                (rb - x) * 0.5
+                            };
                         }
                         pieces.push((x, (x + len).min(rb)));
                         x += len + 0.0015;
@@ -1280,17 +1517,29 @@ pub fn lay_wall(
                 parts = vec![clip_convex(outline, &box_)];
             }
             for h in cuts.iter().filter(|_| cut) {
-                parts = parts.iter().filter(|p| p.len() >= 3).flat_map(|p| subtract_convex(p, h)).collect();
+                parts = parts
+                    .iter()
+                    .filter(|p| p.len() >= 3)
+                    .flat_map(|p| subtract_convex(p, h))
+                    .collect();
             }
             let full = area(&box_);
             for p in parts {
                 let a = area(&p);
-                if p.len() < 3 || a < full * 0.03 {
+                // a mason fills splinters with mortar
+                let round: f64 = (0..p.len())
+                    .map(|i| p[i].distance(p[(i + 1) % p.len()]))
+                    .sum();
+                if p.len() < 3 || a < full * 0.03 || 2.0 * a / round.max(1e-9) < piece_h * 0.13 {
                     continue;
                 }
                 let is_box = a > full * 0.9995;
                 let r = &mut l.rng;
-                let (e, f, g) = (r.s() * 0.007 * wob, r.s() * 0.009 * wob, r.s() * 0.004 * wob);
+                let (e, f, g) = (
+                    r.s() * 0.007 * wob,
+                    r.s() * 0.009 * wob,
+                    r.s() * 0.004 * wob,
+                );
                 let len = x1 - x0;
                 match spec.cover {
                     WallCover::Brick { height, depth, .. } => {
@@ -1304,7 +1553,9 @@ pub fn lay_wall(
                         if is_box {
                             let best = stock
                                 .iter()
-                                .min_by(|a, b| (a.0 / len).ln().abs().total_cmp(&(b.0 / len).ln().abs()))
+                                .min_by(|a, b| {
+                                    (a.0 / len).ln().abs().total_cmp(&(b.0 / len).ln().abs())
+                                })
                                 .map(|s| (s.0, s.1[(r.next() % s.1.len() as u64) as usize]));
                             let Some((base, shape)) = best else { continue };
                             let sx = (len + r.s() * 0.002 * wob) / base;
@@ -1314,7 +1565,13 @@ pub fn lay_wall(
                             l.place(shape, at, x * sx * flip, y * sy * flip, z, PieceTag::Brick);
                         } else {
                             let local: Vec<DVec2> = p.iter().map(|q| *q - c).collect();
-                            let shape = l.cut_shape(&local, depth, &Wear { chips: 0, ..wear }, px, PieceTag::Brick);
+                            let shape = l.cut_shape(
+                                &local,
+                                depth,
+                                &Wear { chips: 0, ..wear },
+                                px,
+                                PieceTag::Brick,
+                            );
                             l.place(shape, at, x, y, z, PieceTag::Brick);
                         }
                     }
@@ -1322,7 +1579,8 @@ pub fn lay_wall(
                         let lift = thickness * piece_h / step * 1.05;
                         let c = DVec2::new((x0 + x1) * 0.5, z0);
                         let at = frame.at(c.x, c.y, -lift - r.f() * 0.001 * wob);
-                        let y = (DVec3::Z - out * (lift / piece_h + e * 0.15) + along * g * 0.04).normalize_or_zero();
+                        let y = (DVec3::Z - out * (lift / piece_h + e * 0.15) + along * g * 0.04)
+                            .normalize_or_zero();
                         let z = (out - y * out.dot(y)).normalize_or_zero();
                         let x = y.cross(z);
                         if is_box {
@@ -1348,18 +1606,29 @@ pub fn lay_wall(
 }
 
 /// Wall behind the pieces, cut for the openings, with a strip into each opening.
-fn backing(frame: &WallFrame, outline: &[DVec2], openings: &[Vec<DVec2>], back: f64, deep: f64, out: DVec3) -> PieceMesh {
+fn backing(
+    frame: &WallFrame,
+    outline: &[DVec2],
+    openings: &[Vec<DVec2>],
+    back: f64,
+    deep: f64,
+    out: DVec3,
+) -> PieceMesh {
     let mut m = PieceMesh::default();
     // doors reach the edge of the wall, so holes are cut out rather than triangulated round
     let mut parts = vec![outline.to_vec()];
     for o in openings.iter().filter(|o| o.len() >= 3) {
         let grown = move_edges(o, &vec![back; o.len()]);
-        parts = parts.iter().flat_map(|p| subtract_convex(p, &grown)).collect();
+        parts = parts
+            .iter()
+            .flat_map(|p| subtract_convex(p, &grown))
+            .collect();
         for i in 0..grown.len() {
             let (a, b) = (grown[i], grown[(i + 1) % grown.len()]);
             let inn = (b - a).normalize_or_zero().perp();
             let n = frame.along.extend(0.0) * inn.x + DVec3::Z * inn.y;
-            let q = [(a, back), (b, back), (b, deep), (a, deep)].map(|(p, d)| m.vert(frame.at(p.x, p.y, d), n, 0.0));
+            let q = [(a, back), (b, back), (b, deep), (a, deep)]
+                .map(|(p, d)| m.vert(frame.at(p.x, p.y, d), n, 0.0));
             // seen from inside the opening
             m.quad(q[0], q[1], q[2], q[3]);
         }
@@ -1383,12 +1652,20 @@ mod tests {
     use crate::building_roof::sweep_roof;
 
     fn wall() -> WallFrame {
-        WallFrame { origin: DVec2::ZERO, along: DVec2::X, inward: DVec2::Y }
+        WallFrame {
+            origin: DVec2::ZERO,
+            along: DVec2::X,
+            inward: DVec2::Y,
+        }
     }
 
     fn mansard() -> RoofSurface {
         let p = rect(0.0, 7.0, 0.0, 8.0);
-        sweep_roof(&[p], &[(vec![vec![70.0; 4]], 2.5), (vec![vec![22.0; 4]], 20.0)]).unwrap()
+        sweep_roof(
+            &[p],
+            &[(vec![vec![70.0; 4]], 2.5), (vec![vec![22.0; 4]], 20.0)],
+        )
+        .unwrap()
     }
 
     fn sound(s: &PieceSet) {
@@ -1404,8 +1681,11 @@ mod tests {
                 // faces agree with their normals; a worn corner may fold by a few square millimetres
                 let (mut all, mut folded) = (0.0, 0.0);
                 for t in l.mesh.indices.chunks_exact(3) {
-                    let p = [0, 1, 2].map(|i| DVec3::from(l.mesh.vertices[t[i] as usize].pos.map(f64::from)));
-                    let n = [0, 1, 2].iter().fold(DVec3::ZERO, |s, &i| s + DVec3::from(l.mesh.vertices[t[i] as usize].normal.map(f64::from)));
+                    let p = [0, 1, 2]
+                        .map(|i| DVec3::from(l.mesh.vertices[t[i] as usize].pos.map(f64::from)));
+                    let n = [0, 1, 2].iter().fold(DVec3::ZERO, |s, &i| {
+                        s + DVec3::from(l.mesh.vertices[t[i] as usize].normal.map(f64::from))
+                    });
                     let c = (p[1] - p[0]).cross(p[2] - p[0]);
                     let turned = c.dot(n);
                     all += turned.abs();
@@ -1432,11 +1712,17 @@ mod tests {
                     .chunks_exact(3)
                     .filter(|t| m.vertices[t[0] as usize].normal[2] > 0.9)
                     .map(|t| {
-                        let p = [0, 1, 2].map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)));
+                        let p = [0, 1, 2]
+                            .map(|k| DVec3::from(m.vertices[t[k] as usize].pos.map(f64::from)));
                         (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
                     })
                     .sum();
-                let col = |c: usize| (0..3).map(|r| f64::from(i.m[r][c]).powi(2)).sum::<f64>().sqrt();
+                let col = |c: usize| {
+                    (0..3)
+                        .map(|r| f64::from(i.m[r][c]).powi(2))
+                        .sum::<f64>()
+                        .sqrt()
+                };
                 a * col(0) * col(1)
             })
             .sum()
@@ -1447,7 +1733,11 @@ mod tests {
         // whole bricks of 215 x 65 in a 225 x 75 grid cover 82.8 % of a running bond
         let w = 0.225 * 20.0 - 0.01;
         let out = rect(0.0, w, 0.0, 3.0);
-        for (bond, share) in [(BrickBond::Running, 0.828), (BrickBond::Flemish, 0.81), (BrickBond::English, 0.80)] {
+        for (bond, share) in [
+            (BrickBond::Running, 0.828),
+            (BrickBond::Flemish, 0.81),
+            (BrickBond::English, 0.80),
+        ] {
             let s = lay_wall(&wall(), &out, &[], &WallCoverSpec::brick(bond), 3).unwrap();
             sound(&s);
             let got = face_area(&s, PieceTag::Brick) / (w * 3.0);
@@ -1460,7 +1750,11 @@ mod tests {
         for bond in [BrickBond::Running, BrickBond::Flemish, BrickBond::English] {
             let a = bond_course(bond, true, 0.0, 5.0, 0.215, 0.1025, 0.01);
             let b = bond_course(bond, false, 0.0, 5.0, 0.215, 0.1025, 0.01);
-            let least = a.iter().skip(1).flat_map(|x| b.iter().skip(1).map(move |y| (x.0 - y.0).abs())).fold(f64::MAX, f64::min);
+            let least = a
+                .iter()
+                .skip(1)
+                .flat_map(|x| b.iter().skip(1).map(move |y| (x.0 - y.0).abs()))
+                .fold(f64::MAX, f64::min);
             assert!(least > 0.045, "{bond:?} {least}");
         }
     }
@@ -1475,16 +1769,34 @@ mod tests {
             (OpeningHead::Round, HeadCourse::FlatArch),
         ] {
             let hole = opening_outline(2.03, 0.75, 1.1, 2.1, head, 16);
-            let spec = WallCoverSpec { heads: course, ..WallCoverSpec::brick(BrickBond::Flemish) };
+            let spec = WallCoverSpec {
+                heads: course,
+                ..WallCoverSpec::brick(BrickBond::Flemish)
+            };
             let s = lay_wall(&wall(), &out, std::slice::from_ref(&hole), &spec, 5).unwrap();
             sound(&s);
-            assert!(s.instances.iter().filter(|i| i.tag == PieceTag::Voussoir).count() >= 13);
+            assert!(
+                s.instances
+                    .iter()
+                    .filter(|i| i.tag == PieceTag::Voussoir)
+                    .count()
+                    >= 13
+            );
             let small = move_edges(&hole, &vec![-0.008; hole.len()]);
             for i in &s.instances {
                 for v in &s.shapes[i.shape as usize].lods[1].mesh.vertices {
-                    let p = [0, 1, 2].map(|r| f64::from(i.m[r][0] * v.pos[0] + i.m[r][1] * v.pos[1] + i.m[r][2] * v.pos[2] + i.m[r][3]));
+                    let p = [0, 1, 2].map(|r| {
+                        f64::from(
+                            i.m[r][0] * v.pos[0]
+                                + i.m[r][1] * v.pos[1]
+                                + i.m[r][2] * v.pos[2]
+                                + i.m[r][3],
+                        )
+                    });
                     let q = DVec2::new(p[0], p[2]);
-                    let inside = (0..small.len()).all(|k| (small[(k + 1) % small.len()] - small[k]).perp_dot(q - small[k]) > 0.0);
+                    let inside = (0..small.len()).all(|k| {
+                        (small[(k + 1) % small.len()] - small[k]).perp_dot(q - small[k]) > 0.0
+                    });
                     assert!(!inside, "{head:?} {course:?} at {q}");
                 }
             }
@@ -1496,9 +1808,17 @@ mod tests {
         // two walls round a corner: no two bricks share space near it
         let w = 0.3375 * 6.0 + 0.215;
         let out = rect(0.0, w, 0.0, 1.5);
-        let mk = |own| WallCoverSpec { ends: [WallEnd::Corner { own_even: own }; 2], wobble: 0.0, ..WallCoverSpec::brick(BrickBond::Flemish) };
+        let mk = |own| WallCoverSpec {
+            ends: [WallEnd::Corner { own_even: own }; 2],
+            wobble: 0.0,
+            ..WallCoverSpec::brick(BrickBond::Flemish)
+        };
         let a = lay_wall(&wall(), &out, &[], &mk(true), 1).unwrap();
-        let side = WallFrame { origin: DVec2::new(w, 0.0), along: DVec2::Y, inward: -DVec2::X };
+        let side = WallFrame {
+            origin: DVec2::new(w, 0.0),
+            along: DVec2::Y,
+            inward: -DVec2::X,
+        };
         let b = lay_wall(&side, &out, &[], &mk(false), 2).unwrap();
         let boxes = |s: &PieceSet| -> Vec<(DVec3, DVec3)> {
             s.instances
@@ -1506,7 +1826,14 @@ mod tests {
                 .map(|i| {
                     let (mut lo, mut hi) = (DVec3::MAX, DVec3::MIN);
                     for v in &s.shapes[i.shape as usize].lods[2].mesh.vertices {
-                        let p = DVec3::from([0, 1, 2].map(|r| f64::from(i.m[r][0] * v.pos[0] + i.m[r][1] * v.pos[1] + i.m[r][2] * v.pos[2] + i.m[r][3])));
+                        let p = DVec3::from([0, 1, 2].map(|r| {
+                            f64::from(
+                                i.m[r][0] * v.pos[0]
+                                    + i.m[r][1] * v.pos[1]
+                                    + i.m[r][2] * v.pos[2]
+                                    + i.m[r][3],
+                            )
+                        }));
                         (lo, hi) = (lo.min(p), hi.max(p));
                     }
                     (lo, hi)
@@ -1523,14 +1850,24 @@ mod tests {
         // the corner column itself is filled in every course
         for k in 0..20 {
             let c = DVec3::new(w - 0.05, 0.05, f64::from(k) * 0.075 + 0.03);
-            let hit = ba.iter().chain(&bb).filter(|b| c.cmpge(b.0).all() && c.cmple(b.1).all()).count();
+            let hit = ba
+                .iter()
+                .chain(&bb)
+                .filter(|b| c.cmpge(b.0).all() && c.cmple(b.1).all())
+                .count();
             assert_eq!(hit, 1, "course {k}");
         }
     }
 
     #[test]
     fn pieces_siding_and_gable_outline() {
-        let out = vec![DVec2::new(0.0, 0.0), DVec2::new(5.0, 0.0), DVec2::new(5.0, 2.5), DVec2::new(2.5, 4.5), DVec2::new(0.0, 2.5)];
+        let out = vec![
+            DVec2::new(0.0, 0.0),
+            DVec2::new(5.0, 0.0),
+            DVec2::new(5.0, 2.5),
+            DVec2::new(2.5, 4.5),
+            DVec2::new(0.0, 2.5),
+        ];
         let hole = rect(1.0, 2.0, 0.9, 2.2);
         let s = lay_wall(&wall(), &out, &[hole], &WallCoverSpec::lap_siding(), 9).unwrap();
         sound(&s);
@@ -1543,45 +1880,88 @@ mod tests {
     #[test]
     fn pieces_roof_courses_cover_every_point_twice() {
         let r = mansard();
-        for kind in [RoofCoverKind::Slate, RoofCoverKind::PlainTile, RoofCoverKind::AsphaltShingle] {
-            let spec = RoofCoverSpec { slipped: 0.0, ..RoofCoverSpec::new(kind) };
+        for kind in [
+            RoofCoverKind::Slate,
+            RoofCoverKind::PlainTile,
+            RoofCoverKind::AsphaltShingle,
+        ] {
+            let spec = RoofCoverSpec {
+                slipped: 0.0,
+                ..RoofCoverSpec::new(kind)
+            };
             let s = cover_roof(&r, &spec, 11).unwrap();
             sound(&s);
             assert!(s.bare_faces.is_empty());
             assert!(s.instances.iter().any(|i| i.tag == PieceTag::HipCap));
             // laid area over roof area is length over gauge, less gaps and ends
-            let laid = face_area(&s, match kind {
-                RoofCoverKind::Slate => PieceTag::Slate,
-                RoofCoverKind::PlainTile => PieceTag::PlainTile,
-                RoofCoverKind::AsphaltShingle => PieceTag::Shingle,
-            });
+            let laid = face_area(
+                &s,
+                match kind {
+                    RoofCoverKind::Slate => PieceTag::Slate,
+                    RoofCoverKind::PlainTile => PieceTag::PlainTile,
+                    RoofCoverKind::AsphaltShingle => PieceTag::Shingle,
+                },
+            );
             let area: f64 = (0..r.faces.len())
                 .map(|f| {
-                    let ring: Vec<DVec3> = r.faces[f].ring.iter().map(|&i| r.points[i as usize]).collect();
-                    ring[1..].windows(2).map(|w| (w[0] - ring[0]).cross(w[1] - ring[0])).fold(DVec3::ZERO, |a, b| a + b).length() * 0.5
+                    let ring: Vec<DVec3> = r.faces[f]
+                        .ring
+                        .iter()
+                        .map(|&i| r.points[i as usize])
+                        .collect();
+                    ring[1..]
+                        .windows(2)
+                        .map(|w| (w[0] - ring[0]).cross(w[1] - ring[0]))
+                        .fold(DVec3::ZERO, |a, b| a + b)
+                        .length()
+                        * 0.5
                 })
                 .sum();
             let want = spec.length / spec.gauge;
-            assert!((laid / area / want - 1.0).abs() < 0.12, "{kind:?} {} {want}", laid / area);
+            assert!(
+                (laid / area / want - 1.0).abs() < 0.12,
+                "{kind:?} {} {want}",
+                laid / area
+            );
         }
     }
 
     #[test]
     fn pieces_roof_holes_and_bands() {
         let r = mansard();
-        let f = (0..r.faces.len()).find(|&f| r.faces[f].slope_deg > 60.0 && r.normal(f).y < -0.5).unwrap();
+        let f = (0..r.faces.len())
+            .find(|&f| r.faces[f].slope_deg > 60.0 && r.normal(f).y < -0.5)
+            .unwrap();
         let on = |x: f64, z: f64| {
             let (n, o) = (r.normal(f), r.points[r.faces[f].ring[0] as usize]);
             DVec3::new(x, o.y - (n.z * (z - o.z)) / n.y, z)
         };
         let hole = vec![on(2.0, 0.4), on(3.2, 0.4), on(3.2, 1.9), on(2.0, 1.9)];
-        let spec = RoofCoverSpec { holes: vec![(f, hole)], bands: vec![(4, 8, TailShape::Round)], ..RoofCoverSpec::new(RoofCoverKind::Slate) };
+        let spec = RoofCoverSpec {
+            holes: vec![(f, hole)],
+            bands: vec![(4, 8, TailShape::Round)],
+            ..RoofCoverSpec::new(RoofCoverKind::Slate)
+        };
         let s = cover_roof(&r, &spec, 2).unwrap();
         sound(&s);
-        for i in s.instances.iter().filter(|i| i.tag == PieceTag::Slate && i.m[1][3] < 1.2) {
+        for i in s
+            .instances
+            .iter()
+            .filter(|i| i.tag == PieceTag::Slate && i.m[1][3] < 1.2)
+        {
             for v in &s.shapes[i.shape as usize].lods[2].mesh.vertices {
-                let p = [0, 1, 2].map(|r| f64::from(i.m[r][0] * v.pos[0] + i.m[r][1] * v.pos[1] + i.m[r][2] * v.pos[2] + i.m[r][3]));
-                assert!(!(p[0] > 2.03 && p[0] < 3.17 && p[2] > 0.45 && p[2] < 1.85), "{p:?}");
+                let p = [0, 1, 2].map(|r| {
+                    f64::from(
+                        i.m[r][0] * v.pos[0]
+                            + i.m[r][1] * v.pos[1]
+                            + i.m[r][2] * v.pos[2]
+                            + i.m[r][3],
+                    )
+                });
+                assert!(
+                    !(p[0] > 2.03 && p[0] < 3.17 && p[2] > 0.45 && p[2] < 1.85),
+                    "{p:?}"
+                );
             }
         }
         assert_eq!(s, cover_roof(&r, &spec, 2).unwrap());
@@ -1591,13 +1971,43 @@ mod tests {
     fn pieces_bad_input_is_an_error() {
         let out = rect(0.0, 1.0, 0.0, 1.0);
         let spec = WallCoverSpec::brick(BrickBond::Running);
-        assert_eq!(lay_wall(&wall(), &out[..2], &[], &spec, 0), Err(PieceError::BadOutline));
-        assert_eq!(lay_wall(&wall(), &[DVec2::NAN; 4], &[], &spec, 0), Err(PieceError::BadOutline));
-        let flipped = WallFrame { inward: -DVec2::Y, ..wall() };
-        assert_eq!(lay_wall(&flipped, &out, &[], &spec, 0), Err(PieceError::MirroredFrame));
-        assert!(matches!(lay_wall(&wall(), &rect(0.0, 1e5, 0.0, 1e5), &[], &spec, 0), Err(PieceError::TooMany(..))));
-        let zero = RoofCoverSpec { gauge: 0.0, ..RoofCoverSpec::new(RoofCoverKind::Slate) };
-        assert_eq!(cover_roof(&mansard(), &zero, 0), Err(PieceError::BadSize("gauge")));
-        assert!(cover_roof(&RoofSurface::default(), &RoofCoverSpec::new(RoofCoverKind::Slate), 0).unwrap().instances.is_empty());
+        assert_eq!(
+            lay_wall(&wall(), &out[..2], &[], &spec, 0),
+            Err(PieceError::BadOutline)
+        );
+        assert_eq!(
+            lay_wall(&wall(), &[DVec2::NAN; 4], &[], &spec, 0),
+            Err(PieceError::BadOutline)
+        );
+        let flipped = WallFrame {
+            inward: -DVec2::Y,
+            ..wall()
+        };
+        assert_eq!(
+            lay_wall(&flipped, &out, &[], &spec, 0),
+            Err(PieceError::MirroredFrame)
+        );
+        assert!(matches!(
+            lay_wall(&wall(), &rect(0.0, 1e5, 0.0, 1e5), &[], &spec, 0),
+            Err(PieceError::TooMany(..))
+        ));
+        let zero = RoofCoverSpec {
+            gauge: 0.0,
+            ..RoofCoverSpec::new(RoofCoverKind::Slate)
+        };
+        assert_eq!(
+            cover_roof(&mansard(), &zero, 0),
+            Err(PieceError::BadSize("gauge"))
+        );
+        assert!(
+            cover_roof(
+                &RoofSurface::default(),
+                &RoofCoverSpec::new(RoofCoverKind::Slate),
+                0
+            )
+            .unwrap()
+            .instances
+            .is_empty()
+        );
     }
 }

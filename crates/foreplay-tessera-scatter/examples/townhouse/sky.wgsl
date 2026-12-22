@@ -2,8 +2,8 @@
 // Low evening sun, a sky with thin cloud, and the row of houses across the street that glass
 // and wet stone reflect.
 
-const SUN = vec3f(-0.560, 0.470, 0.682);
-const SUN_COL = vec3f(5.3, 4.0, 2.75);
+const SUN = vec3f(-0.690, 0.485, 0.537);
+const SUN_COL = vec3f(6.0, 4.5, 3.05);
 
 fn h3(p: vec3i) -> f32 {
     var h = bitcast<u32>(p.x) * 0x8da6b343u ^ bitcast<u32>(p.y) * 0xd8163841u ^ bitcast<u32>(p.z) * 0xcb1ab31fu;

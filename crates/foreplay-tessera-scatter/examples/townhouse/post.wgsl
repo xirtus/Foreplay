@@ -94,11 +94,12 @@ fn fs_final(@builtin(position) pos: vec4f) -> @location(0) vec4f {
                 t = t * 1.075 + 0.02;
             }
         }
-        c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * 0.0035));
+        c = mix(c, vec3f(0.95, 0.80, 0.66), 1.0 - exp(-max(dist - 6.0, 0.0) * 0.0018));
     }
     let e = uv - 0.5;
     c *= (1.0 - 0.45 * dot(e, e)) * post.size.w;
     c = film(c);
-    c = mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, 1.06);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.45);
+    c = mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, 0.93);
     return vec4f(pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)) + (grain(pos.xy + 40.0) - 0.5) / 255.0, 1.0);
 }

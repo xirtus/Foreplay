@@ -231,6 +231,7 @@ fn stack(s: &mut Scene, sh: &Shared, x: f64, z: f64, y0: f64, courses: u32, tint
             (v2(x, yb), DVec2::X, DVec2::Y, w, true),
             (v2(x + w, yb), DVec2::Y, -DVec2::X, d, false),
             (v2(x, yb + d), -DVec2::Y, DVec2::X, d, false),
+            (v2(x + w, yb + d), -DVec2::X, -DVec2::Y, w, true),
         ]
         .into_iter()
         .enumerate()
@@ -488,12 +489,12 @@ pub fn build(s: &mut Scene, sh: &Shared, c: &House) -> Result<(), Box<dyn std::e
         let trim = [v2(0.0, 0.0), v2(0.02, 0.0), v2(0.03, 0.02), v2(0.06, 0.03), v2(0.062, 0.05), v2(0.085, 0.075), v2(0.085, 0.085), v2(0.0, 0.09)];
         s.once(&sweep(&trim, &[v3(-0.565, 0.0, -0.3), v3(-0.565, 0.0, 0.0), v3(0.565, 0.0, 0.0), v3(0.565, 0.0, -0.3)], DVec3::Y, false), mat::JOINERY, o + v3(0.0, 1.37, 0.0), t);
         let gable = [v2(-0.60, 0.0), v2(0.60, 0.0), v2(0.0, 0.27)];
-        s.once(&plate(&gable, -0.3, 0.0, 0.002), mat::JOINERY, o + v3(0.0, 1.455, 0.0), t);
+        s.once(&plate(&gable, -0.3, 0.012, 0.002), mat::JOINERY, o + v3(0.0, 1.455, 0.0), t);
         // raking cornice and the lead roof
         let raking: Vec<DVec2> = trim.iter().rev().map(|p| v2(p.y, p.x)).collect();
         s.once(&sweep(&raking, &[v3(0.67, 1.43, 0.0), v3(0.0, 1.735, 0.0), v3(-0.67, 1.43, 0.0)], DVec3::Z, false), mat::JOINERY, o, t);
         let hood = [v2(-0.70, 0.0), v2(-0.67, 0.0), v2(0.0, 0.305), v2(0.67, 0.0), v2(0.70, 0.0), v2(0.70, 0.022), v2(0.0, 0.342), v2(-0.70, 0.022)];
-        s.once(&plate(&hood, -1.0, 0.095, 0.004), mat::LEAD, o + v3(0.0, 1.515, 0.0), t);
+        s.once(&plate(&hood, -1.0, 0.095, 0.004), mat::LEAD, o + v3(0.0, 1.521, 0.0), t);
         s.once(&tube(&[v3(0.0, 1.862, -0.95), v3(0.0, 1.862, 0.10)], 0.022, 10), mat::LEAD, o, t);
     }
 
@@ -553,7 +554,7 @@ pub fn ground(s: &mut Scene, gaps: &[(f64, f64)], from: f64, to: f64) -> Result<
     }
     s.block(v3(from, -0.4, 4.4), v3(to, -0.155, 30.0), 0.001, mat::MORTAR, 9.0);
     // a dark hedge at the back closes the view between the houses
-    s.block(v3(from, -0.2, -14.0), v3(to, 5.2, -12.5), 0.2, mat::TIMBER, 0.0);
+    s.block(v3(from, -0.2, -14.0), v3(to, 5.2, -12.5), 0.2, mat::DARK, 0.0);
     for &(a, b) in gaps {
         // a boarded gate between brick piers, set back
         let f = WallFrame { origin: v2(a, 1.6), along: DVec2::X, inward: DVec2::Y };

@@ -24,7 +24,7 @@ const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SKY_VIEWS: u32 = 24;
 const SKY_SIZE: u32 = 2048;
 const SUN_SIZE: u32 = 8192;
-const SUN_DIR: [f32; 3] = [-0.560, 0.470, 0.682];
+const SUN_DIR: [f32; 3] = [-0.690, 0.485, 0.537];
 
 fn invert(m: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     bevy_math::DMat4::from_cols_array_2d(&m.map(|c| c.map(f64::from))).inverse().as_mat4().to_cols_array_2d()
