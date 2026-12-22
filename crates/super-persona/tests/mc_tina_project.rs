@@ -238,7 +238,7 @@ fn mc_tina_inspection_look_project_round_trip() {
 #[test]
 fn package_path_builds_project_if_reference_package_present() {
     let Some(package_path) = reference_package() else {
-        eprintln!("skipping super-persona package-path test: local mc_tina.mhpkg is absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping super-persona package-path test: local mc_tina.mhpkg is absent"));
         return;
     };
     let look_path = repo_root().join("port_mounts/persona-mc-tina-look.json");

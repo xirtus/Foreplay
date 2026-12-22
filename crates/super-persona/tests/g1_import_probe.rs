@@ -53,7 +53,7 @@ fn unsupported_dna_version_is_typed_error_through_from_inspection() {
         std::fs::read_to_string(&inspection_path),
         std::fs::read(&face_path),
     ) else {
-        eprintln!("skipping G1 DNA negative probe: local MC Tina DNA/inspection inputs are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G1 DNA negative probe: local MC Tina DNA/inspection inputs are absent"));
         return;
     };
     let inspection: MhpkgInspection =
@@ -90,7 +90,7 @@ fn missing_look_texture_override_is_reported_unresolved_and_report_is_explicit()
         std::fs::read_to_string(&inspection_path),
         std::fs::read_to_string(&look_path),
     ) else {
-        eprintln!("skipping G1 look-warning probe: local fixtures are absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G1 look-warning probe: local fixtures are absent"));
         return;
     };
     let inspection: MhpkgInspection = serde_json::from_str(&inspection_json).unwrap();
@@ -149,12 +149,12 @@ fn save_reopen_in_fresh_process_preserves_project_bytes() {
 
     let root = repo_root();
     let Some(package) = reference_package() else {
-        eprintln!("skipping G1 reopen probe: mc_tina.mhpkg is absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G1 reopen probe: mc_tina.mhpkg is absent"));
         return;
     };
     let look = root.join("port_mounts/persona-mc-tina-look.json");
     if !look.is_file() {
-        eprintln!("skipping G1 reopen probe: MC Tina look JSON is absent");
+        foreplay_persona::fixtures::skip_or_fail(&format!("skipping G1 reopen probe: MC Tina look JSON is absent"));
         return;
     }
     let project = SuperPersonaProject::from_package_path(&package, Some(&look))

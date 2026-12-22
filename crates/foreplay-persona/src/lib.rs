@@ -11,6 +11,7 @@
 //!   ingestion and symbolic/packed GPU-first efficiency.
 
 pub mod anatomy_phenotype;
+pub mod fixtures;
 pub mod authored_groom;
 pub mod authored_groom_attachment;
 pub mod body_controls;

@@ -1968,7 +1968,7 @@ mod tests {
             .join("../../port_mounts/persona-tina-g1-runtime");
         let g1_document_path = g1_dir.join("Tina.persona.json");
         if !g1_document_path.is_file() || !g1_dir.join("g1_cloth_playback.fpcloth").is_file() {
-            eprintln!("skipping G5-4 Player cloth playback test: Tina g1 cloth-fixture absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping G5-4 Player cloth playback test: Tina g1 cloth-fixture absent"));
             return;
         }
         // Persist the contact correction into a fresh revision of the Tina

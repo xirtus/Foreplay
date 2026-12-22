@@ -33,7 +33,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round77 hair/cloth proximity probe: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round77 hair/cloth proximity probe: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
@@ -177,7 +177,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round78 contact-correction probe: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round78 contact-correction probe: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
@@ -470,7 +470,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round79 posed contact probe: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round79 posed contact probe: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
@@ -588,7 +588,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round81 LOD contact probe: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round81 LOD contact probe: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
@@ -703,7 +703,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round84 actual-budget contact probe: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round84 actual-budget contact probe: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
@@ -789,7 +789,7 @@ mod tests {
         let binding_path = dir.join("groom/Roots.pgbind");
         let curves_path = dir.join("groom/Curves.pgdraw");
         if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
-            eprintln!("skipping round84 hair-cloth pair proxy: source/groom copies are absent");
+            foreplay_persona::fixtures::skip_or_fail(&format!("skipping round84 hair-cloth pair proxy: source/groom copies are absent"));
             return;
         }
         let bytes = fs::read(&glb_path).unwrap();
