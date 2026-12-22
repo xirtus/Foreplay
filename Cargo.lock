@@ -2016,6 +2016,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-gnm"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
 name = "foreplay-ground"
 version = "1.1.0"
 dependencies = [
@@ -2195,6 +2203,7 @@ dependencies = [
  "foreplay-physics",
  "foreplay-platform",
  "foreplay-polyamour",
+ "foreplay-quarry",
  "foreplay-raindrops",
  "foreplay-render",
  "foreplay-rpg",
@@ -2441,6 +2450,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-ir",
  "foreplay-render",
+ "image",
  "libm",
  "serde",
  "serde_json",

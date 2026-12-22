@@ -19,7 +19,7 @@ use super::rpg::npc::Places;
 use super::{DynDraw, TexturedDraw};
 use crate::layout::Layout;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_people::{MotionLibrary, Mover, Person, Style};
+use foreplay_people::{MotionLibrary, Mover, Person, PersonRecipe, Style};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::{mpsc, Arc};
 
@@ -95,6 +95,11 @@ fn wrap_pi(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
+/// Someone who is not one of the named townsfolk, with a face from real scans.
+fn stranger(seed: u64) -> Option<Person> {
+    Person::new(&PersonRecipe { scan_face: 1.0, ..PersonRecipe::random(seed) }).ok()
+}
+
 impl Crowd {
     /// `with_bodies = false` simulates only (tests).
     pub fn new(lay: &Layout, world: &dyn WorldQuery, with_bodies: bool) -> Self {
@@ -166,7 +171,7 @@ impl Crowd {
                 for i in 0..n {
                     let body = match TOWN.get(i) {
                         Some(name) => GamePerson::named(name, FAR_HAIR),
-                        None => Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).ok().and_then(|p| GamePerson::new(p, FAR_HAIR)),
+                        None => stranger(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)).and_then(|p| GamePerson::new(p, FAR_HAIR)),
                     };
                     let Some(body) = body else { continue };
                     let Some(mover) = Mover::new(&styles[i % styles.len()], &body.person, [0.0; 3], 0.0) else { continue };
