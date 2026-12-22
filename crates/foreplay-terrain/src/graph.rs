@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::field::TerrainChunkOutput;
 use crate::gpu_pool::TerrainComputeBackend;
+use crate::landform::{CarveConfig, DistortConfig, FeatureMaskConfig, GroundConfig, TerraceConfig};
 use crate::noise::{NoiseBasis, NoiseConfig, NoiseMode};
 use crate::{Result, TerrainError};
 
@@ -587,6 +588,16 @@ pub enum TerrainNodeKind {
     Colorize(ColorizeConfig),
     Combine(CombineConfig),
     Output(OutputConfig),
+    /// Valleys and cliffs that follow tilted beds ([`crate::landform::carve_bedrock`]).
+    CarveBedrock(CarveConfig),
+    /// Benches cut into a slope ([`crate::landform::terrace`]).
+    Terrace(TerraceConfig),
+    /// Fold-free sideways bending of ground and masks ([`crate::landform::distort_field`]).
+    Distort(DistortConfig),
+    /// Named mask from slope, height, facing, openness and hollows.
+    FeatureMask(FeatureMaskConfig),
+    /// Ground colour and plant cover from the layers below.
+    PaintGround(GroundConfig),
 }
 
 impl TerrainNodeKind {
@@ -628,6 +639,11 @@ impl TerrainNodeKind {
             Self::Colorize(_) => 13,
             Self::Combine(_) => 14,
             Self::Output(_) => 15,
+            Self::CarveBedrock(_) => 17,
+            Self::Terrace(_) => 18,
+            Self::Distort(_) => 19,
+            Self::FeatureMask(_) => 20,
+            Self::PaintGround(_) => 21,
         }
     }
 
@@ -783,7 +799,58 @@ impl TerrainNodeKind {
                 h.write_bool(c.emit_scatter);
                 h.write_f32(c.scatter_spacing_m);
             }
+            Self::CarveBedrock(c) => hash_config(h, c),
+            Self::Terrace(c) => hash_config(h, c),
+            Self::Distort(c) => hash_config(h, c),
+            Self::FeatureMask(c) => hash_config(h, c),
+            Self::PaintGround(c) => hash_config(h, c),
         }
+    }
+}
+
+/// Hash every field of a configuration, including fields added later.
+fn hash_config(h: &mut MerkleHasher, config: &impl Serialize) {
+    // These configurations hold only numbers, strings and options, which always serialize.
+    h.write_bytes(&serde_json::to_vec(config).unwrap_or_default());
+}
+
+/// Limits the effect of any node to part of the map.
+///
+/// The mask is looked up by name in the node's first input. Where it is zero
+/// the ground passes through bit for bit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeBlend {
+    pub mask: String,
+    pub strength: f32,
+    #[serde(default)]
+    pub invert: bool,
+}
+
+impl NodeBlend {
+    fn apply(&self, before: &TerrainChunkOutput, after: &mut TerrainChunkOutput) -> Result<()> {
+        let size = after.heightfield.width;
+        let before = before.resample_to(size)?;
+        let mask = before.masks.get(&self.mask).ok_or_else(|| {
+            TerrainError::InvalidParameter(format!(
+                "node blend needs a mask named `{}` on its first input",
+                self.mask
+            ))
+        })?;
+        for (i, new) in after.heightfield.data.iter_mut().enumerate() {
+            let cell = i as u32;
+            let mut t = mask.get_f32(cell % size, cell / size).clamp(0.0, 1.0);
+            if self.invert {
+                t = 1.0 - t;
+            }
+            t = (t * self.strength).clamp(0.0, 1.0);
+            let old = before.heightfield.data[i];
+            if t <= 0.0 {
+                *new = old;
+            } else if t < 1.0 {
+                *new = old + (*new - old) * t;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -795,6 +862,9 @@ pub struct TerrainNode {
     pub kind: TerrainNodeKind,
     pub resolution: ResolutionTier,
     pub inputs: Vec<Option<NodeId>>,
+    /// Where this node acts. `None` means everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<NodeBlend>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -881,6 +951,7 @@ impl TerrainGraph {
                 kind,
                 resolution,
                 inputs,
+                blend: None,
             });
             id
         } else {
@@ -895,6 +966,7 @@ impl TerrainGraph {
                     kind,
                     resolution,
                     inputs,
+                    blend: None,
                 }),
             });
             id
@@ -960,6 +1032,12 @@ impl TerrainGraph {
         let node = self.get_node_mut(id)?;
         node.kind = kind;
         node.inputs.resize(max_ports, None);
+        Ok(())
+    }
+
+    /// Limit a node to part of the map, or pass `None` to let it act everywhere.
+    pub fn set_node_blend(&mut self, id: NodeId, blend: Option<NodeBlend>) -> Result<()> {
+        self.get_node_mut(id)?.blend = blend;
         Ok(())
     }
 
@@ -1130,6 +1208,9 @@ impl TerrainGraph {
 
             let mut chunk =
                 backend.eval_node(node, &input_refs, res, self.bounds_min, self.world_size_m)?;
+            if let (Some(blend), Some(before)) = (&node.blend, input_refs.first()) {
+                blend.apply(before, &mut chunk)?;
+            }
             chunk.content_hash = Some(hash);
             let arc_out = Arc::new(chunk);
             cache.entries.insert(
@@ -1247,6 +1328,9 @@ impl TerrainGraph {
         h.write_u32(eff_res);
         h.write_u8(node.resolution.tag_u8());
         node.kind.hash_params(&mut h);
+        if let Some(blend) = &node.blend {
+            hash_config(&mut h, blend);
+        }
         h.write_u64(upstream_hashes.len() as u64);
         for (port, up_hash) in upstream_hashes.into_iter().enumerate() {
             h.write_u32(port as u32);
@@ -1700,5 +1784,104 @@ mod tests {
         let rep2 = graph.evaluate(&mut cache, &backend).unwrap();
         assert_eq!(rep2.cached_nodes, vec![a, b]);
         assert_eq!(rep2.evaluated_nodes, vec![comb, out]);
+    }
+
+    fn landform_graph() -> (TerrainGraph, [NodeId; 7]) {
+        let mut graph = TerrainGraph::new(Vec2::ZERO, 1200.0, ResolutionTier::Res256);
+        let kinds = [
+            TerrainNodeKind::NoiseFbm(NoiseFbmConfig {
+                noise: NoiseConfig {
+                    amplitude: 90.0,
+                    frequency: 1.0 / 700.0,
+                    ..Default::default()
+                },
+                base_height_m: 300.0,
+            }),
+            TerrainNodeKind::CarveBedrock(CarveConfig::default()),
+            TerrainNodeKind::Distort(DistortConfig::default()),
+            TerrainNodeKind::FeatureMask(FeatureMaskConfig {
+                name: "gentle".into(),
+                slope_deg: Some([-10.0, 12.0]),
+                ..Default::default()
+            }),
+            TerrainNodeKind::Terrace(TerraceConfig {
+                step_m: 6.0,
+                ..Default::default()
+            }),
+            TerrainNodeKind::PaintGround(GroundConfig::default()),
+            TerrainNodeKind::Output(OutputConfig::default()),
+        ];
+        let ids = kinds.map(|kind| graph.add_node(kind));
+        for pair in ids.windows(2) {
+            graph.connect(pair[0], pair[1], 0).unwrap();
+        }
+        (graph, ids)
+    }
+
+    #[test]
+    fn landform_nodes_run_in_one_graph_and_keep_their_layers() {
+        let (graph, _) = landform_graph();
+        let backend = CpuParallelBackend::default();
+        let out = graph
+            .evaluate(&mut GraphCache::new(), &backend)
+            .unwrap()
+            .output;
+        for name in [
+            "hardness",
+            "bed_tone",
+            "scree_m",
+            "channel",
+            "gentle",
+            "bench",
+            "openness",
+            "ground_grass",
+            "ground_trees",
+            "ground_r",
+        ] {
+            assert!(out.masks.contains_key(name), "{name}");
+        }
+        assert!(out.heightfield.data.iter().all(|h| h.is_finite()));
+        let json = serde_json::to_string(&graph).unwrap();
+        assert_eq!(serde_json::from_str::<TerrainGraph>(&json).unwrap(), graph);
+    }
+
+    #[test]
+    fn a_blend_limits_any_node_and_changes_its_hash() {
+        let (mut graph, ids) = landform_graph();
+        let backend = CpuParallelBackend::default();
+        let mut cache = GraphCache::new();
+        let before = graph
+            .evaluate_node(ids[3], &mut cache, &backend)
+            .unwrap()
+            .output;
+        let everywhere = graph.evaluate_node(ids[4], &mut cache, &backend).unwrap();
+        let mut blend = NodeBlend {
+            mask: "gentle".into(),
+            strength: 1.0,
+            invert: false,
+        };
+        graph.set_node_blend(ids[4], Some(blend.clone())).unwrap();
+        let limited = graph.evaluate_node(ids[4], &mut cache, &backend).unwrap();
+        assert_ne!(everywhere.target_hash, limited.target_hash);
+        let (mut kept, mut changed) = (0, 0);
+        for i in 0..256 * 256_u32 {
+            let at = i as usize;
+            let m = before.masks["gentle"].get_f32(i % 256, i / 256);
+            let (old, new) = (
+                before.heightfield.data[at],
+                limited.output.heightfield.data[at],
+            );
+            if m == 0.0 {
+                assert_eq!(old.to_bits(), new.to_bits());
+                kept += 1;
+            } else if m == 1.0 {
+                assert_eq!(new, everywhere.output.heightfield.data[at]);
+                changed += 1;
+            }
+        }
+        assert!(kept > 500 && changed > 500, "{kept} {changed}");
+        blend.mask = "missing".into();
+        graph.set_node_blend(ids[4], Some(blend)).unwrap();
+        assert!(graph.evaluate_node(ids[4], &mut cache, &backend).is_err());
     }
 }

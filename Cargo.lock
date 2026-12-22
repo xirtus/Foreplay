@@ -2404,6 +2404,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-ir",
  "foreplay-render",
+ "image",
  "libm",
  "serde",
  "serde_json",
