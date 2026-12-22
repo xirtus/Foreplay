@@ -17,11 +17,11 @@
 //! [`SdfMorphSpec::reference_radius_m`].
 
 use crate::geo_detail::GeoPrimKind;
-use crate::remesh::TriQuery;
+use crate::remesh::{FxMap, TriQuery};
 use crate::sparse_sdf::{BRICK_DIM, GpuSparseSdfTree, convert_vdb};
 use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// A morphology operator on a narrow-band SDF.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -298,7 +298,10 @@ fn redistance(
                     } else {
                         src.sample_trilinear(p)
                     };
-                    let new = if far {
+                    let new = if same_grid && old.abs() < hw * 0.98 && (old - shift).abs() < hw {
+                        // inside the stored band the distance is already known
+                        old - shift
+                    } else if far {
                         if old < 0.0 { -hw } else { hw }
                     } else {
                         zs.signed(src, p, hw + shift.abs() + out_voxel) - shift
@@ -336,6 +339,9 @@ fn zs_tris(zs: &ZeroSet) -> Vec<[Vec3; 3]> {
 }
 
 /// Box filter with half-width `k`, `iters` passes, on a widened float copy of the band.
+///
+/// The field is held per brick (`[f32; 512]`), covering the touched bricks plus a one-brick
+/// apron; the filter reach `k × iters` is clamped to one brick width.
 fn smooth(
     src: &GpuSparseSdfTree,
     k: u32,
@@ -344,11 +350,15 @@ fn smooth(
     zs: &ZeroSet,
     report: &mut SdfOpReport,
 ) -> GpuSparseSdfTree {
+    const N: usize = BRICK_DIM;
+    const NV: usize = N * N * N;
     let vs = src.voxel_size;
+    let k = k.min(N as u32);
+    let iters = iters.max(1).min((N as u32 / k.max(1)).max(1));
     let widen = (k * iters) as f32 * vs + vs;
     let hw = src.narrow_band_half_width;
     let hw_w = hw + widen;
-    // widened float field over the needed bricks
+    let n = N as i32;
     let mut needed: BTreeSet<[i32; 3]> = src.brick_coords.iter().copied().collect();
     for t in &zs_tris(zs) {
         let mn = t[0].min(t[1]).min(t[2]) - Vec3::splat(hw + vs);
@@ -362,59 +372,104 @@ fn smooth(
             }
         }
     }
-    let touched: Vec<[i32; 3]> = needed
+    let touched: BTreeSet<[i32; 3]> = needed
         .iter()
         .copied()
         .filter(|&bc| brick_touched(spec, src, bc))
         .collect();
-    // field domain: touched bricks dilated by the filter reach (in voxels)
-    let r = (k * iters) as i32;
-    let mut field: BTreeMap<[i32; 3], f32> = BTreeMap::new();
-    let n = BRICK_DIM as i32;
     let mut domain: BTreeSet<[i32; 3]> = BTreeSet::new();
     for bc in &touched {
-        for z in -r..n + r {
-            for y in -r..n + r {
-                for x in -r..n + r {
-                    domain.insert([bc[0] * n + x, bc[1] * n + y, bc[2] * n + z]);
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    domain.insert([bc[0] + dx, bc[1] + dy, bc[2] + dz]);
                 }
             }
         }
     }
-    for &v in &domain {
-        let p = src.voxel_to_world(v);
-        let d0 = src.sample_voxel(v);
-        let val = if d0.abs() < hw * 0.999 {
-            zs.signed(src, p, hw_w)
-        } else {
-            // outside the stored band: exact distance only where the filter can reach the surface
-            let d = zs.tq.closest(p).map_or(hw_w, |(_, _, _, d)| d).min(hw_w);
-            if d0 < 0.0 { -d } else { d }
-        };
-        field.insert(v, val);
+    let half_diag = 0.5 * N as f32 * vs * 3f32.sqrt();
+    let mut field: FxMap<[i32; 3], Box<[f32; NV]>> = FxMap::default();
+    for &bc in &domain {
+        let (bmn, bmx) = brick_world_box(src, bc);
+        let dc = zs
+            .tq
+            .closest((bmn + bmx) * 0.5)
+            .map_or(f32::INFINITY, |(_, _, _, d)| d);
+        let far = dc - half_diag > hw_w;
+        let mut vals = Box::new([0.0f32; NV]);
+        for z in 0..N {
+            for y in 0..N {
+                for x in 0..N {
+                    let v = [
+                        bc[0] * n + x as i32,
+                        bc[1] * n + y as i32,
+                        bc[2] * n + z as i32,
+                    ];
+                    let d0 = src.sample_voxel(v);
+                    vals[x + y * N + z * N * N] = if d0.abs() < hw * 0.98 {
+                        d0
+                    } else if far {
+                        if d0 < 0.0 { -hw_w } else { hw_w }
+                    } else {
+                        let d = zs
+                            .tq
+                            .closest(src.voxel_to_world(v))
+                            .map_or(hw_w, |(_, _, _, d)| d)
+                            .min(hw_w);
+                        if d0 < 0.0 { -d } else { d }
+                    };
+                }
+            }
+        }
+        field.insert(bc, vals);
     }
-    let get = |f: &BTreeMap<[i32; 3], f32>, v: [i32; 3], fallback: f32| -> f32 {
-        f.get(&v).copied().unwrap_or(fallback)
+    let read = |f: &FxMap<[i32; 3], Box<[f32; NV]>>, v: [i32; 3], fallback: f32| -> f32 {
+        let b = [v[0].div_euclid(n), v[1].div_euclid(n), v[2].div_euclid(n)];
+        match f.get(&b) {
+            Some(arr) => {
+                let l = [
+                    v[0].rem_euclid(n) as usize,
+                    v[1].rem_euclid(n) as usize,
+                    v[2].rem_euclid(n) as usize,
+                ];
+                arr[l[0] + l[1] * N + l[2] * N * N]
+            }
+            None => fallback,
+        }
     };
+    let keys: Vec<[i32; 3]> = domain.iter().copied().collect();
     for _ in 0..iters {
         for axis in 0..3 {
             let prev = field.clone();
-            for (v, val) in field.iter_mut() {
-                let mut s = 0.0;
-                for o in -(k as i32)..=(k as i32) {
-                    let mut q = *v;
-                    q[axis] += o;
-                    s += get(&prev, q, prev[v]);
+            for bc in &keys {
+                let arr = field.get_mut(bc).expect("domain brick");
+                let pa = &prev[bc];
+                for z in 0..N {
+                    for y in 0..N {
+                        for x in 0..N {
+                            let li = x + y * N + z * N * N;
+                            let v = [
+                                bc[0] * n + x as i32,
+                                bc[1] * n + y as i32,
+                                bc[2] * n + z as i32,
+                            ];
+                            let mut s = 0.0;
+                            for o in -(k as i32)..=(k as i32) {
+                                let mut q = v;
+                                q[axis] += o;
+                                s += read(&prev, q, pa[li]);
+                            }
+                            arr[li] = s / (2 * k + 1) as f32;
+                        }
+                    }
                 }
-                *val = s / (2 * k + 1) as f32;
             }
         }
     }
     let mut out = GpuSparseSdfTree::new(vs, hw / vs);
-    let touched_set: BTreeSet<[i32; 3]> = touched.iter().copied().collect();
     for bc in needed {
         let src_idx = src.brick_lookup.get(&bc).copied();
-        if !touched_set.contains(&bc) {
+        if !touched.contains(&bc) {
             if let Some(i) = src_idx {
                 let b = out.get_or_insert_brick(bc);
                 out.leaf_bricks[b as usize] = src.leaf_bricks[i as usize];
@@ -422,10 +477,11 @@ fn smooth(
             }
             continue;
         }
+        let arr = &field[&bc];
         let b = out.get_or_insert_brick(bc) as usize;
-        for z in 0..BRICK_DIM {
-            for y in 0..BRICK_DIM {
-                for x in 0..BRICK_DIM {
+        for z in 0..N {
+            for y in 0..N {
+                for x in 0..N {
                     let v = [
                         bc[0] * n + x as i32,
                         bc[1] * n + y as i32,
@@ -433,7 +489,7 @@ fn smooth(
                     ];
                     let p = out.voxel_to_world(v);
                     let old = src.sample_voxel(v);
-                    let new = get(&field, v, old);
+                    let new = arr[x + y * N + z * N * N];
                     let w = mask_weight(spec, p);
                     let val = old + (new - old) * w;
                     let q = out.quantize(val);
@@ -776,7 +832,10 @@ mod tests {
         let src = sphere_tree(0.6, 0.02, 3.0, 0.8);
         for op in [
             SdfOp::Offset { distance_m: 0.05 },
-            SdfOp::Smooth { radius_voxels: 1, iterations: 1 },
+            SdfOp::Smooth {
+                radius_voxels: 1,
+                iterations: 1,
+            },
             SdfOp::Resample { voxel_size_m: 0.03 },
         ] {
             let t0 = std::time::Instant::now();

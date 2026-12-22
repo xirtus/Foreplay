@@ -34,7 +34,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Default, Clone, Copy)]
-struct FxHasher {
+pub(crate) struct FxHasher {
     h: u64,
 }
 
@@ -65,8 +65,8 @@ impl Hasher for FxHasher {
     }
 }
 
-type FxBuild = BuildHasherDefault<FxHasher>;
-type FxMap<K, V> = HashMap<K, V, FxBuild>;
+pub(crate) type FxBuild = BuildHasherDefault<FxHasher>;
+pub(crate) type FxMap<K, V> = HashMap<K, V, FxBuild>;
 type FxSet<K> = HashSet<K, FxBuild>;
 
 #[inline]
@@ -133,6 +133,11 @@ pub struct RemeshSpec {
     /// (the `sharp_crease` group is always honoured).
     #[serde(default)]
     pub hard_edge_group: Option<String>,
+    /// Optional chordal error bound (metres). When set, sizing is fully curvature-adaptive
+    /// with `L = sqrt(6·ε·r − 3·ε²)` clamped to `[0.25, 4] × target_edge_m`, so the
+    /// sagitta of every edge stays ≤ ¾ε on smooth regions.
+    #[serde(default)]
+    pub error_bound_m: Option<f32>,
 }
 
 fn default_iterations() -> u32 {
@@ -149,6 +154,7 @@ impl Default for RemeshSpec {
             topology: RemeshTopology::Triangles,
             iterations: default_iterations(),
             hard_edge_group: None,
+            error_bound_m: None,
         }
     }
 }
@@ -615,7 +621,11 @@ fn vertex_normals(pos: &[Vec3], tris: &[[u32; 3]], alive: Option<&[bool]>) -> Ve
 /// Per-vertex target edge length from curvature (`adaptive > 0`) or uniform.
 fn size_field(pos: &[Vec3], tris: &[[u32; 3]], feat: &FxSet<u64>, spec: &RemeshSpec) -> Vec<f32> {
     let t = spec.target_edge_m.max(1e-6);
-    let a = spec.adaptive.clamp(0.0, 1.0);
+    let a = if spec.error_bound_m.is_some() {
+        1.0
+    } else {
+        spec.adaptive.clamp(0.0, 1.0)
+    };
     if a <= 0.0 {
         return vec![t; pos.len()];
     }
@@ -633,7 +643,7 @@ fn size_field(pos: &[Vec3], tris: &[[u32; 3]], feat: &FxSet<u64>, spec: &RemeshS
             kappa[j] = kappa[j].max((2.0 * normals[j].dot(-d) / l2).abs());
         }
     }
-    let eps = 0.02 * t;
+    let eps = spec.error_bound_m.map_or(0.02 * t, |e| e.max(1e-7));
     let lmin = t * (1.0 - 0.75 * a);
     let lmax = t * (1.0 + 3.0 * a);
     let mut size: Vec<f32> = kappa
@@ -1673,7 +1683,6 @@ pub fn remesh_triangles(
         feat_out.len(),
         input_feat.boundary_edges == 0,
         &reference,
-        &m,
     );
     RemeshMesh {
         positions: out_pos,
@@ -1694,7 +1703,6 @@ fn measure(
     output_feature_edges: usize,
     closed_input: bool,
     reference: &Reference,
-    m: &Wm,
 ) -> RemeshReport {
     let mut rep = RemeshReport {
         input_triangles: in_tris.len(),
@@ -1745,7 +1753,7 @@ fn measure(
         let (pa, pb) = (out_pos[a as usize], out_pos[b as usize]);
         let l = pa.distance(pb);
         lens.push(l);
-        let local = if spec.adaptive > 0.0 {
+        let local = if spec.adaptive > 0.0 || spec.error_bound_m.is_some() {
             0.5 * (reference.project(pa, false).1 + reference.project(pb, false).1)
         } else {
             spec.target_edge_m

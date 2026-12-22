@@ -277,6 +277,9 @@ pub enum SopOp {
     /// Sparse SDF morphology (offset / dilate / erode / open / close / smooth / resample) on
     /// every VDB primitive of input 0 (see [`crate::sdf_morph`]).
     SdfMorph { spec: crate::sdf_morph::SdfMorphSpec },
+    /// Error-bounded adaptive SDF → polygon conversion of the first VDB of input 0
+    /// (see [`crate::vdb_mesh`]).
+    ConvertVdbAdaptive { policy: crate::vdb_mesh::MeshingPolicy },
 }
 
 /// Node record inside [`SopDag`].
@@ -1084,6 +1087,16 @@ fn eval_sop_op(
                 vol.tree = tree;
             }
             Ok(out)
+        }
+        SopOp::ConvertVdbAdaptive { policy } => {
+            let a = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            match a.vdb_volumes.first() {
+                Some(vol) => Ok(crate::vdb_mesh::convert_vdb_adaptive(&vol.tree, policy).0),
+                None => Ok((**a).clone()),
+            }
         }
     }
 }
