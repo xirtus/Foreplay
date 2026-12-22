@@ -96,8 +96,6 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
 
-- Scanned expressions that part the lips a little (`Happy`, `SmileWide`) leave a ragged edge where Persona cuts
-  the welded lip seam; use `Smile`, or open the mouth further.
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
