@@ -1,0 +1,139 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Renders game people in fitted sportswear, one picture per person and view.
+//!
+//! `cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR JOB...`
+//!
+//! A JOB is `NAME:key=value,key=value`. Keys: `sex` (0 woman .. 1 man),
+//! `h` (metres), `kg`, `fat`, `muscle`, `seed`, `variety`, and every body
+//! slider by name, such as `waist=-1.5` (`foreplay_people::BodyArea`). `build=Statue` starts
+//! from a named build (`foreplay_people::BODY_TYPES`).
+//! `motion=walk` or `run` with `t` (seconds) shows the person moving.
+//! Views: front, three-quarter, side and back. Writes PPM images.
+
+#[path = "common/closeup_raster.rs"]
+mod raster;
+
+use bevy_math::{Quat, Vec3};
+use foreplay_people::{BodyArea, Motion, Person, PersonRecipe, body_type};
+use foreplay_persona::people_bridge::persona_person;
+use raster::{Camera, Frame, Look, Mesh, write_ppm};
+
+const W: usize = 560;
+const H: usize = 1200;
+
+/// Above 0 where fitted sportswear covers the rest skin: shorts for all, a
+/// sports top for women.
+fn sportswear(p: &Person) -> Vec<f32> {
+    let k = p.rest_height() / 1.7;
+    let woman = p.recipe.sex < 0.5;
+    p.body
+        .rest_positions
+        .iter()
+        .map(|q| {
+            let (x, y) = (q[0].abs() / k, q[1] / k);
+            let shorts = (y - 0.70).min(1.0 - y).min(0.30 - x);
+            // A tank top: scooped neckline, straps over the shoulders.
+            let neck = 1.335 + 0.1 * (x / 0.08).powi(4);
+            let armhole = 0.135 + 1.6 * (1.345 - y).max(0.0);
+            let top = (y - 1.085).min(neck - y).min(armhole - x);
+            if woman { shorts.max(top) } else { shorts }
+        })
+        .collect()
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let out = std::path::Path::new(&a[1]);
+    std::fs::create_dir_all(out).expect("out dir");
+    let next = std::sync::atomic::AtomicUsize::new(2);
+    let (a, next) = (&a, &next);
+    std::thread::scope(|sc| {
+        for _ in 0..4 {
+            sc.spawn(move || {
+                while let Some(job) = a.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let (name, keys) = job.split_once(':').expect("NAME:key=value");
+                    let mut r = PersonRecipe {
+                        variety: 0.0,
+                        face_variety: 0.4,
+                        ..PersonRecipe::default()
+                    };
+                    let (mut motion, mut time) = (Motion::Idle, 0.0);
+                    for kv in keys.split(',').filter(|s| !s.is_empty()) {
+                        let (k, v) = kv.split_once('=').expect("key=value");
+                        if k == "build" {
+                            r = r
+                                .with_build(body_type(v).unwrap_or_else(|| panic!("no build {v}")));
+                            continue;
+                        }
+                        if k == "motion" {
+                            motion = match v {
+                                "walk" => Motion::Walk,
+                                "run" => Motion::Run,
+                                _ => Motion::Idle,
+                            };
+                            continue;
+                        }
+                        let v: f32 = v.parse().expect("number");
+                        match k {
+                            "t" => time = v,
+                            "sex" => r.sex = v,
+                            "h" => r.height_m = v,
+                            "kg" => r.mass_kg = Some(v),
+                            "fat" => r.body_fat = v,
+                            "muscle" => r.muscle = v,
+                            "seed" => r.seed = v as u64,
+                            "variety" => r.variety = v,
+                            _ => r.body.set(
+                                BodyArea::from_name(k).unwrap_or_else(|| panic!("unknown key {k}")),
+                                v,
+                            ),
+                        }
+                    }
+                    let t0 = std::time::Instant::now();
+                    let person = persona_person(&r).expect("person");
+                    println!(
+                        "{name}: {:.2} m, {:.0} kg, waist {:.0}, hips {:.0}, ribs {:.0} cm, {} ms",
+                        person.height_m,
+                        person.mass_kg,
+                        person.tape.cm(BodyArea::Waist),
+                        person.tape.cm(BodyArea::Hips),
+                        person.tape.cm(BodyArea::Ribcage),
+                        t0.elapsed().as_millis()
+                    );
+                    let skin = person.animate(motion, time).expect("pose");
+                    let cover = sportswear(&person);
+                    let idx: Vec<u32> = person.triangles().iter().flatten().copied().collect();
+                    let c = Vec3::new(0.0, 0.92, 0.0);
+                    for (view, deg) in [
+                        ("front", 0.0_f32),
+                        ("three", 40.0),
+                        ("side", 90.0),
+                        ("back", 180.0),
+                    ] {
+                        // The person turns, so every side gets the same light.
+                        let turn = Quat::from_rotation_y(-deg.to_radians());
+                        let pos: Vec<Vec3> = skin.iter().map(|&p| turn * Vec3::from(p)).collect();
+                        let eye = c + Vec3::new(0.0, 0.1, 6.0);
+                        let mut f = Frame::new(W, H, Camera::look(eye, c, 20.0), c, 1.1);
+                        f.exposure = 0.55;
+                        f.add(&Mesh {
+                            pos: &pos,
+                            idx: &idx,
+                            look: Look::Sportswear(&cover, Vec3::new(0.05, 0.07, 0.10)),
+                        });
+                        write_ppm(
+                            &out.join(format!("{name}_{view}.ppm")).to_string_lossy(),
+                            W,
+                            H,
+                            &f.resolve(),
+                        );
+                    }
+                }
+            });
+        }
+    });
+}
