@@ -27,7 +27,8 @@ fn mt(a: &M3) -> M3 {
 }
 #[inline(always)]
 pub fn det(a: &M3) -> f32 {
-    a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6])
+    a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6])
+        + a[2] * (a[3] * a[7] - a[4] * a[6])
 }
 /// F = U diag(s) V^T by Jacobi sweeps on F^T F. U is rebuilt so that both are rotations when det F > 0.
 pub fn svd(f: &M3) -> (M3, [f32; 3], M3) {
@@ -60,7 +61,11 @@ pub fn svd(f: &M3) -> (M3, [f32; 3], M3) {
             }
         }
     }
-    let sg = [s[0].max(1e-12).sqrt(), s[4].max(1e-12).sqrt(), s[8].max(1e-12).sqrt()];
+    let sg = [
+        s[0].max(1e-12).sqrt(),
+        s[4].max(1e-12).sqrt(),
+        s[8].max(1e-12).sqrt(),
+    ];
     let fv = mm(f, &v);
     let mut u = [0.0; 9];
     for c in 0..3 {
@@ -111,7 +116,7 @@ pub struct Bubble {
     order: Vec<u32>, // particles sorted by column
     start: Vec<u32>,
     cols: Vec<(f32, V3)>, // terrain height and normal per grid column
-    sol: Vec<f32>,        // distance to built snow per node, looked up once per frame (NaN: not yet)
+    sol: Vec<f32>, // distance to built snow per node, looked up once per frame (NaN: not yet)
     pub theta_c: f32,
     pub theta_s: f32,
     pub xi: f32,
@@ -162,7 +167,11 @@ impl Bubble {
     pub fn wake(&mut self, c: V3, dx: f32) {
         let [gx, gy, gz] = self.n;
         self.dx = dx;
-        self.org = v3(c.x - gx as f32 * dx * 0.5, c.y - gy as f32 * dx * 0.38, c.z - gz as f32 * dx * 0.5);
+        self.org = v3(
+            c.x - gx as f32 * dx * 0.5,
+            c.y - gy as f32 * dx * 0.38,
+            c.z - gz as f32 * dx * 0.5,
+        );
         self.sound = 95.0 * dx / self.flow; // softer at glove scale, so the step stays the same
         self.awake = true;
         self.age = 0.0;
@@ -171,7 +180,12 @@ impl Bubble {
         let [gx, gy, gz] = self.n;
         let g = (p - self.org) * (1.0 / self.dx);
         let m = 4.0;
-        g.x > m && g.y > m && g.z > m && g.x < gx as f32 - m && g.y < gy as f32 - m && g.z < gz as f32 - m
+        g.x > m
+            && g.y > m
+            && g.z > m
+            && g.x < gx as f32 - m
+            && g.y < gy as f32 - m
+            && g.z < gz as f32 - m
     }
     pub fn add(&mut self, x: V3, v: V3, kg: f32, rho: f32, jp: f32) -> bool {
         if self.p.len() >= self.max || !self.holds(x) {
@@ -180,7 +194,18 @@ impl Bubble {
         let s = 0.9 / (self.dx * 3.2);
         let n = vn3(x * s) * 0.7 + vn3(x * (s * 2.3) + v3(5.0, 1.0, 2.0)) * 0.5;
         self.awake = true;
-        self.p.push(Particle { x, v, c: [0.0; 9], f: I3, jp, kg, vol: kg / rho, weak: clamp(1.0 + 0.85 * n, 0.12, 1.9), dens: 1.0, still: 0.0 });
+        self.p.push(Particle {
+            x,
+            v,
+            c: [0.0; 9],
+            f: I3,
+            jp,
+            kg,
+            vol: kg / rho,
+            weak: clamp(1.0 + 0.85 * n, 0.12, 1.9),
+            dens: 1.0,
+            still: 0.0,
+        });
         true
     }
     /// Forget last frame's distances to built snow.
@@ -209,7 +234,10 @@ impl Bubble {
         let (l, h) = ((lo - self.org) * i, (hi - self.org) * i);
         let a = |q: f32| (q - 4.0).max(0.0) as usize;
         let b = |q: f32, n: usize| ((q + 5.0).max(0.0) as usize).min(n);
-        ([a(l.x), a(l.y), a(l.z)], [b(h.x, gx), b(h.y, gy), b(h.z, gz)])
+        (
+            [a(l.x), a(l.y), a(l.z)],
+            [b(h.x, gx), b(h.y, gy), b(h.z, gz)],
+        )
     }
     /// Refresh terrain columns once per frame.
     #[inline(never)]
@@ -219,13 +247,23 @@ impl Bubble {
         let (lo, hi) = self.reach();
         for k in lo[2]..hi[2] {
             for i in lo[0]..hi[0] {
-                self.cols[k * gx + i] = f(self.org.x + i as f32 * self.dx, self.org.z + k as f32 * self.dx);
+                self.cols[k * gx + i] = f(
+                    self.org.x + i as f32 * self.dx,
+                    self.org.z + k as f32 * self.dx,
+                );
             }
         }
     }
     /// One explicit step: particles to grid, forces and contact on the grid, grid to particles.
     #[inline(never)]
-    pub fn step<S: Fn(V3) -> f32 + Sync, G: Fn(V3) -> V3 + Sync>(&mut self, dt: f32, caps: &[Capsule], solid: S, grad: G, has_solid: bool) {
+    pub fn step<S: Fn(V3) -> f32 + Sync, G: Fn(V3) -> V3 + Sync>(
+        &mut self,
+        dt: f32,
+        caps: &[Capsule],
+        solid: S,
+        grad: G,
+        has_solid: bool,
+    ) {
         let [gx, gy, gz] = self.n;
         let (dx, inv) = (self.dx, 1.0 / self.dx);
         // clear and visit only the box that holds particles
@@ -238,9 +276,25 @@ impl Bubble {
         let mut nb = [gx, 0, gy, 0, gz, 0];
         for p in &self.p {
             let [bx, by, bz] = base(p.x, self.org, inv);
-            nb = [nb[0].min(bx), nb[1].max(bx + 3), nb[2].min(by), nb[3].max(by + 3), nb[4].min(bz), nb[5].max(bz + 3)];
+            nb = [
+                nb[0].min(bx),
+                nb[1].max(bx + 3),
+                nb[2].min(by),
+                nb[3].max(by + 3),
+                nb[4].min(bz),
+                nb[5].max(bz + 3),
+            ];
         }
-        let sim = Scatter { dt, dx, inv, org: self.org, xi: self.xi, sound: self.sound, sy: gx, sz: gx * gy };
+        let sim = Scatter {
+            dt,
+            dx,
+            inv,
+            org: self.org,
+            xi: self.xi,
+            sound: self.sound,
+            sy: gx,
+            sz: gx * gy,
+        };
         let gv = Nodes(self.gv.as_mut_ptr());
         if self.parallel {
             // Counting sort into columns; a column writes two nodes past its edge, so columns of one
@@ -267,7 +321,11 @@ impl Bubble {
             }
             let (p, order, start) = (&self.p, &self.order, &self.start);
             for colour in 0..4 {
-                let list: Vec<usize> = (0..cx * cz).filter(|c| ((c / cx) & 1) * 2 + ((c % cx) & 1) == colour && start[*c] < start[*c + 1]).collect();
+                let list: Vec<usize> = (0..cx * cz)
+                    .filter(|c| {
+                        ((c / cx) & 1) * 2 + ((c % cx) & 1) == colour && start[*c] < start[*c + 1]
+                    })
+                    .collect();
                 each(p.len() > 600, &list, |&c| {
                     for &i in &order[start[c] as usize..start[c + 1] as usize] {
                         // SAFETY: columns running together are B >= 3 cells apart, so their nodes differ.
@@ -339,7 +397,12 @@ impl Bubble {
                     if k < 3 || k > gz - 4 {
                         v.z = 0.0;
                     }
-                    *node = [clamp(v.x, -lim, lim), clamp(v.y, -lim, lim), clamp(v.z, -lim, lim), m];
+                    *node = [
+                        clamp(v.x, -lim, lim),
+                        clamp(v.y, -lim, lim),
+                        clamp(v.z, -lim, lim),
+                        m,
+                    ];
                 }
             }
         });
@@ -378,7 +441,11 @@ unsafe impl Sync for Dist {}
 #[inline(always)]
 fn base(x: V3, org: V3, inv: f32) -> [usize; 3] {
     let g = (x - org) * inv;
-    [(g.x - 0.5) as usize, (g.y - 0.5) as usize, (g.z - 0.5) as usize]
+    [
+        (g.x - 0.5) as usize,
+        (g.y - 0.5) as usize,
+        (g.z - 0.5) as usize,
+    ]
 }
 #[derive(Clone, Copy)]
 struct Scatter {
@@ -400,57 +467,77 @@ impl Scatter {
     unsafe fn put(&self, p: &Particle, gv: Nodes) {
         // SAFETY: the caller's promise; particles are kept three cells inside the grid.
         unsafe {
-        let g = (p.x - self.org) * self.inv;
-        let [bx, by, bz] = base(p.x, self.org, self.inv);
-        let fx = v3(g.x - bx as f32, g.y - by as f32, g.z - bz as f32);
-        let w = weights(fx);
-        // stress
-        let rho = p.kg / p.vol;
-        let hard = (self.xi * (1.0 - p.jp)).min(1.0).dexp() * (0.55 + 0.45 * p.weak);
-        let e = rho * self.sound * self.sound * hard;
-        let nu = 0.2;
-        let (mu, la) = (e / (2.0 * (1.0 + nu)), e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)));
-        // F is stored as R S after the plastic step, so the rotation is cheap: one polar step
-        let j = det(&p.f);
-        let r = polar(&p.f);
-        let mut st = [0.0; 9];
-        let df = [p.f[0] - r[0], p.f[1] - r[1], p.f[2] - r[2], p.f[3] - r[3], p.f[4] - r[4], p.f[5] - r[5], p.f[6] - r[6], p.f[7] - r[7], p.f[8] - r[8]];
-        let pf = mm(&df, &mt(&p.f));
-        for i in 0..9 {
-            st[i] = 2.0 * mu * pf[i];
-        }
-        let pj = la * (j - 1.0) * j;
-        st[0] += pj;
-        st[4] += pj;
-        st[8] += pj;
-        let k = -self.dt * p.vol * (4.0 * self.inv * self.inv);
-        let mut a = [0.0; 9];
-        for i in 0..9 {
-            a[i] = k * st[i] + p.kg * p.c[i];
-        }
-        let mv = p.v * p.kg;
-        for z in 0..3 {
-            for y in 0..3 {
-                let wyz = w[y].y * w[z].z;
-                let row = (bz + z) * self.sz + (by + y) * self.sy + bx;
-                let (dy, dz) = ((y as f32 - fx.y) * self.dx, (z as f32 - fx.z) * self.dx);
-                for x in 0..3 {
-                    let ww = w[x].x * wyz;
-                    let ddx = (x as f32 - fx.x) * self.dx;
-                    let n = &mut *gv.0.add(row + x);
-                    n[0] += ww * (mv.x + a[0] * ddx + a[1] * dy + a[2] * dz);
-                    n[1] += ww * (mv.y + a[3] * ddx + a[4] * dy + a[5] * dz);
-                    n[2] += ww * (mv.z + a[6] * ddx + a[7] * dy + a[8] * dz);
-                    n[3] += ww * p.kg;
+            let g = (p.x - self.org) * self.inv;
+            let [bx, by, bz] = base(p.x, self.org, self.inv);
+            let fx = v3(g.x - bx as f32, g.y - by as f32, g.z - bz as f32);
+            let w = weights(fx);
+            // stress
+            let rho = p.kg / p.vol;
+            let hard = (self.xi * (1.0 - p.jp)).min(1.0).dexp() * (0.55 + 0.45 * p.weak);
+            let e = rho * self.sound * self.sound * hard;
+            let nu = 0.2;
+            let (mu, la) = (
+                e / (2.0 * (1.0 + nu)),
+                e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)),
+            );
+            // F is stored as R S after the plastic step, so the rotation is cheap: one polar step
+            let j = det(&p.f);
+            let r = polar(&p.f);
+            let mut st = [0.0; 9];
+            let df = [
+                p.f[0] - r[0],
+                p.f[1] - r[1],
+                p.f[2] - r[2],
+                p.f[3] - r[3],
+                p.f[4] - r[4],
+                p.f[5] - r[5],
+                p.f[6] - r[6],
+                p.f[7] - r[7],
+                p.f[8] - r[8],
+            ];
+            let pf = mm(&df, &mt(&p.f));
+            for i in 0..9 {
+                st[i] = 2.0 * mu * pf[i];
+            }
+            let pj = la * (j - 1.0) * j;
+            st[0] += pj;
+            st[4] += pj;
+            st[8] += pj;
+            let k = -self.dt * p.vol * (4.0 * self.inv * self.inv);
+            let mut a = [0.0; 9];
+            for i in 0..9 {
+                a[i] = k * st[i] + p.kg * p.c[i];
+            }
+            let mv = p.v * p.kg;
+            for z in 0..3 {
+                for y in 0..3 {
+                    let wyz = w[y].y * w[z].z;
+                    let row = (bz + z) * self.sz + (by + y) * self.sy + bx;
+                    let (dy, dz) = ((y as f32 - fx.y) * self.dx, (z as f32 - fx.z) * self.dx);
+                    for x in 0..3 {
+                        let ww = w[x].x * wyz;
+                        let ddx = (x as f32 - fx.x) * self.dx;
+                        let n = &mut *gv.0.add(row + x);
+                        n[0] += ww * (mv.x + a[0] * ddx + a[1] * dy + a[2] * dz);
+                        n[1] += ww * (mv.y + a[3] * ddx + a[4] * dy + a[5] * dz);
+                        n[2] += ww * (mv.z + a[6] * ddx + a[7] * dy + a[8] * dz);
+                        n[3] += ww * p.kg;
+                    }
                 }
             }
-        }
         }
     }
 }
 /// Take velocity and its gradient back from the grid, move, then let the snow yield.
 #[inline(always)]
-fn gather_one(p: &mut Particle, grid: &[[f32; 4]], k: &Scatter, n: [usize; 3], mid: V3, (tc, ts): (f32, f32)) {
+fn gather_one(
+    p: &mut Particle,
+    grid: &[[f32; 4]],
+    k: &Scatter,
+    n: [usize; 3],
+    mid: V3,
+    (tc, ts): (f32, f32),
+) {
     let g = (p.x - k.org) * k.inv;
     let [bx, by, bz] = base(p.x, k.org, k.inv);
     let fx = v3(g.x - bx as f32, g.y - by as f32, g.z - bz as f32);
@@ -490,21 +577,54 @@ fn gather_one(p: &mut Particle, grid: &[[f32; 4]], k: &Scatter, n: [usize; 3], m
     p.c = c;
     p.dens = md / (k.dx * k.dx * k.dx) * p.vol / p.kg;
     p.x += v * k.dt;
-    let (m, gx, gy, gz) = (3.0 * k.dx, n[0] as f32 * k.dx, n[1] as f32 * k.dx, n[2] as f32 * k.dx);
-    p.x = v3(clamp(p.x.x, k.org.x + m, k.org.x + gx - m), clamp(p.x.y, k.org.y + m, k.org.y + gy - m), clamp(p.x.z, k.org.z + m, k.org.z + gz - m));
+    let (m, gx, gy, gz) = (
+        3.0 * k.dx,
+        n[0] as f32 * k.dx,
+        n[1] as f32 * k.dx,
+        n[2] as f32 * k.dx,
+    );
+    p.x = v3(
+        clamp(p.x.x, k.org.x + m, k.org.x + gx - m),
+        clamp(p.x.y, k.org.y + m, k.org.y + gy - m),
+        clamp(p.x.z, k.org.z + m, k.org.z + gz - m),
+    );
     // trial deformation, then clamp the singular values: this is where snow breaks or packs
-    let t = [1.0 + k.dt * c[0], k.dt * c[1], k.dt * c[2], k.dt * c[3], 1.0 + k.dt * c[4], k.dt * c[5], k.dt * c[6], k.dt * c[7], 1.0 + k.dt * c[8]];
+    let t = [
+        1.0 + k.dt * c[0],
+        k.dt * c[1],
+        k.dt * c[2],
+        k.dt * c[3],
+        1.0 + k.dt * c[4],
+        k.dt * c[5],
+        k.dt * c[6],
+        k.dt * c[7],
+        1.0 + k.dt * c[8],
+    ];
     let f = mm(&t, &p.f);
     let (u, s, vv) = svd(&f);
     let (lo, hi) = (1.0 - tc * (0.6 + 0.4 * p.weak), 1.0 + ts * p.weak);
-    let n = [clamp(s[0], lo, hi), clamp(s[1], lo, hi), clamp(s[2], lo, hi)];
+    let n = [
+        clamp(s[0], lo, hi),
+        clamp(s[1], lo, hi),
+        clamp(s[2], lo, hi),
+    ];
     let ratio = (s[0] * s[1] * s[2]) / (n[0] * n[1] * n[2]);
     p.jp = clamp(p.jp * ratio, 0.6, 1.6);
     // snow that has come apart holds no tension at all
     if p.jp > 1.12 {
         p.f = I3;
     } else {
-        let us = [u[0] * n[0], u[1] * n[1], u[2] * n[2], u[3] * n[0], u[4] * n[1], u[5] * n[2], u[6] * n[0], u[7] * n[1], u[8] * n[2]];
+        let us = [
+            u[0] * n[0],
+            u[1] * n[1],
+            u[2] * n[2],
+            u[3] * n[0],
+            u[4] * n[1],
+            u[5] * n[2],
+            u[6] * n[0],
+            u[7] * n[1],
+            u[8] * n[2],
+        ];
         p.f = mm(&us, &mt(&vv));
     }
     if !(p.x.x.is_finite() && p.f[0].is_finite() && p.v.y.is_finite()) {
@@ -521,7 +641,11 @@ fn weights(f: V3) -> [V3; 3] {
     let a = |t: f32| 0.5 * (1.5 - t) * (1.5 - t);
     let b = |t: f32| 0.75 - (t - 1.0) * (t - 1.0);
     let c = |t: f32| 0.5 * (t - 0.5) * (t - 0.5);
-    [v3(a(f.x), a(f.y), a(f.z)), v3(b(f.x), b(f.y), b(f.z)), v3(c(f.x), c(f.y), c(f.z))]
+    [
+        v3(a(f.x), a(f.y), a(f.z)),
+        v3(b(f.x), b(f.y), b(f.z)),
+        v3(c(f.x), c(f.y), c(f.z)),
+    ]
 }
 /// Rotation of a matrix that is already near one (strain is a few percent): two Newton steps.
 #[inline(always)]

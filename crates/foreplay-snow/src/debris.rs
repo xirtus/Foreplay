@@ -89,30 +89,72 @@ impl Debris {
         }
         let rg = &mut self.rng;
         let q = qnorm([rg.s(), rg.s(), rg.s(), rg.s()]);
-        let q = if plate < 0.8 { qnorm([rg.s() * 0.3, rg.s(), rg.s() * 0.3, 1.0]) } else { q };
+        let q = if plate < 0.8 {
+            qnorm([rg.s() * 0.3, rg.s(), rg.s() * 0.3, 1.0])
+        } else {
+            q
+        };
         let sp = v.len() * 1.2 + 1.0;
         let w = rg.dir() * (sp * rg.f() * (0.12 / (r + 0.03)).min(4.0));
         let shape = (rg.u() % SHAPES as u32) as u8;
         let tone = rg.f();
-        self.l.push(Lump { x, v, q, w, r, kg, shape, tone, hard, rest: 0.0, age: 0.0, plate });
+        self.l.push(Lump {
+            x,
+            v,
+            q,
+            w,
+            r,
+            kg,
+            shape,
+            tone,
+            hard,
+            rest: 0.0,
+            age: 0.0,
+            plate,
+        });
         true
     }
     pub fn grain(&mut self, x: V3, v: V3, r: f32, kg: f32, life: f32, mist: bool) -> bool {
         if self.g.len() >= self.max_g {
             return false;
         }
-        self.g.push(Grain { x, v, r, kg, life, life0: life, mist });
+        self.g.push(Grain {
+            x,
+            v,
+            r,
+            kg,
+            life,
+            life0: life,
+            mist,
+        });
         true
     }
     /// Shatter `kg` of snow at x: sizes follow a power law, the rest becomes grains and powder.
+    /// With finer grains the biggest piece is smaller too, so finer never reads as chunkier.
     /// Cohesive snow gives few big pieces, dry snow mostly powder. Unspawned mass is returned.
-    pub fn burst(&mut self, x: V3, v: V3, kg: f32, r: f32, spread: f32, coh: f32, rho: f32, n: V3) -> f32 {
-        let fine = if self.split > 1 { (self.split as f32).dcbrt().recip() } else { 1.0 };
+    pub fn burst(
+        &mut self,
+        x: V3,
+        v: V3,
+        kg: f32,
+        r: f32,
+        spread: f32,
+        coh: f32,
+        rho: f32,
+        n: V3,
+    ) -> f32 {
+        let fine = if self.split > 1 {
+            (self.split as f32).dcbrt().recip()
+        } else {
+            1.0
+        };
         let mut left = kg;
         let lumps = kg * lerp(0.18, 0.74, coh);
         let mut used = 0.0;
         let vol = lumps / rho;
-        let rmax = (vol * 0.2387).dcbrt() * lerp(0.42, 0.78, coh);
+        let rmax = (vol * 0.2387).dcbrt()
+            * lerp(0.42, 0.78, coh)
+            * if self.split > 1 { 0.72 } else { 1.0 };
         for _ in 0..160 * self.split.min(3) {
             if used >= lumps || rmax < self.crumb * 0.857_142_9 {
                 break;
@@ -123,7 +165,11 @@ impl Debris {
             let rr = (a + (b - a) * u).dpowf(-1.0 / 1.35);
             let m = (4.18879 * rr * rr * rr * rho).min(lumps - used + 1e-6);
             let d = self.rng.dir();
-            let d = if d.dot(n) < 0.0 { d - n * (d.dot(n) * 1.7) } else { d };
+            let d = if d.dot(n) < 0.0 {
+                d - n * (d.dot(n) * 1.7)
+            } else {
+                d
+            };
             let p = x + d * (r * self.rng.f().sqrt());
             let sp = spread * (0.25 + 0.9 * self.rng.f()) * (0.03 / (rr + 0.012)).min(1.5).sqrt();
             let hard = lerp(0.4, 1.0, coh) * (0.6 + 0.8 * self.rng.f());
@@ -134,13 +180,19 @@ impl Debris {
             used += m;
         }
         left -= used;
-        let ng = ((left / kg.max(1e-6)) * lerp(420.0, 200.0, coh) * (kg / 0.25).clamp(0.12, 2.5)) as i32 * self.split as i32;
+        let ng = ((left / kg.max(1e-6)) * lerp(420.0, 200.0, coh) * (kg / 0.25).clamp(0.12, 2.5))
+            as i32
+            * self.split as i32;
         if ng > 0 {
             let m = left / ng as f32;
             let mut ok = 0;
             for _ in 0..ng {
                 let d = self.rng.dir();
-                let d = if d.dot(n) < 0.0 { d - n * (d.dot(n) * 1.8) } else { d };
+                let d = if d.dot(n) < 0.0 {
+                    d - n * (d.dot(n) * 1.8)
+                } else {
+                    d
+                };
                 let sp = spread * (0.3 + 1.5 * self.rng.f() * self.rng.f());
                 let p = x + d * (r * self.rng.f());
                 let rr = (0.0016 + 0.0045 * self.rng.f() * self.rng.f()) * fine;
@@ -151,7 +203,11 @@ impl Debris {
             }
             left -= m * ok as f32;
         }
-        let nm = if self.puffs > 3500 { 0 } else { (lerp(20.0, 6.0, coh) * (kg / 0.25).clamp(0.12, 2.0)) as i32 };
+        let nm = if self.puffs > 3500 {
+            0
+        } else {
+            (lerp(20.0, 6.0, coh) * (kg / 0.25).clamp(0.12, 2.0)) as i32
+        };
         for _ in 0..nm {
             let d = self.rng.dir();
             let p = x + d * (r * self.rng.f());
@@ -179,7 +235,8 @@ impl Debris {
                 p.rest += dt;
                 // the ground may have been dug away, or a boot may arrive
                 let s = field.surf(p.x.x, p.x.z);
-                let mut wake = s < p.x.y - p.r * 1.6 - 0.02 && !(has && world.sample(p.x) < p.r * 1.5);
+                let mut wake =
+                    s < p.x.y - p.r * 1.6 - 0.02 && !(has && world.sample(p.x) < p.r * 1.5);
                 for s in &spheres {
                     if (p.x - s.c).len() < s.r + p.r * 0.7 && s.v.dot(s.v) > 0.05 {
                         wake = true;
@@ -194,7 +251,17 @@ impl Debris {
                 }
                 if p.rest > if crowded { 1.5 } else { 45.0 } || !field.g.inside(p.x.x, p.x.z) {
                     let rho = p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9);
-                    field.deposit(p.x.x, p.x.z, p.kg, p.r * 0.55, p.r * 0.55, 0.0, clamp(rho, 80.0, 500.0), 0.85, 0.0);
+                    field.deposit(
+                        p.x.x,
+                        p.x.z,
+                        p.kg,
+                        p.r * 0.55,
+                        p.r * 0.55,
+                        0.0,
+                        clamp(rho, 80.0, 500.0),
+                        0.85,
+                        0.0,
+                    );
                     self.l.swap_remove(i);
                     continue;
                 }
@@ -286,7 +353,16 @@ impl Debris {
         }
         for (x, v, kg, r, rho, n) in born {
             let sp = 0.35 + 0.35 * v.len();
-            let left = self.burst(x, v * 0.6, kg, r * 0.8, sp, coh * 0.92, clamp(rho, 80.0, 600.0), n);
+            let left = self.burst(
+                x,
+                v * 0.6,
+                kg,
+                r * 0.8,
+                sp,
+                coh * 0.92,
+                clamp(rho, 80.0, 600.0),
+                n,
+            );
             if left > 0.0 {
                 field.deposit(x.x, x.z, left, r, r, 0.0, 200.0, 1.0, 0.5);
             }
@@ -311,7 +387,11 @@ impl Debris {
             };
             let air = wind + tw;
             let e = 1.0 / (1.0 + k * dt);
-            g.v = v3((g.v.x + k * dt * air.x) * e, (g.v.y - 9.81 * dt + k * dt * air.y) * e, (g.v.z + k * dt * air.z) * e);
+            g.v = v3(
+                (g.v.x + k * dt * air.x) * e,
+                (g.v.y - 9.81 * dt + k * dt * air.y) * e,
+                (g.v.z + k * dt * air.z) * e,
+            );
             g.x += g.v * dt;
             let s = field.surf(g.x.x, g.x.z);
             if g.mist {
@@ -339,7 +419,11 @@ impl Debris {
         }
         let mut i = 0;
         while i < self.g.len() {
-            let dead = if many { self.g[i].life == f32::NEG_INFINITY } else { fly(&mut self.g[i], field) };
+            let dead = if many {
+                self.g[i].life == f32::NEG_INFINITY
+            } else {
+                fly(&mut self.g[i], field)
+            };
             if !dead {
                 i += 1;
                 continue;

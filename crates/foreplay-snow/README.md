@@ -1,0 +1,82 @@
+# foreplay-snow
+
+Snow you can dig, pack, throw and build with. One mass ledger covers the ground,
+flowing snow, broken pieces, grains, snowballs and built walls.
+
+```sh
+cargo run --release -p foreplay-snow --features app --bin snowfield
+```
+
+| Key | Does |
+| --- | --- |
+| WASD, Shift, Space, Q | walk, run, jump, crouch |
+| Right mouse or R | dig a handful; keep holding for a bigger ball |
+| F | pack the ball harder |
+| Left mouse or E | hold to wind up, let go to throw |
+| N / G | set the ball down as part of a wall / smooth the wall |
+| T, 1 2 3 | slow motion, evening / noon / blue light |
+| Esc | let go of the mouse |
+
+The window title shows frames a second, the slowest recent frame and the time the
+snow takes. More options:
+
+```sh
+snowfield --bench                # times a fixed scene: snow, hand-over, finished picture
+snowfield --shots out            # saves pictures of the same scene
+snowfield --size 1280x720        # in real pixels; also sizes the window
+snowfield --browser              # as coarse as the browser version, to compare
+```
+
+## Layers
+
+| Feature | Adds | Needs |
+| --- | --- | --- |
+| none | `Field`, `Bubble` (MLS-MPM), `Debris`, `World` (built snow), `Snow` over all of them | `libm` |
+| `parallel` (default) | all cores; the result does not depend on their number | rayon |
+| `render` | `Renderer`: snow, needles, ice, powder, light, finishing | wgpu |
+| `play` | gloves, balls, a walker on `foreplay-gameplay::Avatar`, the forest clearing | foreplay-gameplay |
+| `app` | the `snowfield` window | winit |
+
+Without features nothing here knows about an engine or a graphics card, so another
+loose material, such as wet sand, can use `mpm`, `field` and `debris` as they are.
+
+## Detail
+
+`Detail::BROWSER` computes what the browser version computes, bit for bit.
+`Detail::FINE`, the default, is finer everywhere and never chunkier:
+
+| | Browser | Fine |
+| --- | --- | --- |
+| Ground cells | 2 cm | 1 cm |
+| Spacing of flowing snow | 1 | 0.7 |
+| Grains for the same snow, and their mean radius | 1, 2.7 mm | 5, 1.6 mm |
+| Largest piece of a burst at -3 C, mean of 300 | 31.8 mm | 24.5 mm |
+| Half of all pieces are below | 10.9 mm | 7.1 mm |
+
+## Checked
+
+- `tests/browser_match.rs`: walking, digging, packing, throwing and settling against
+  numbers recorded from the page's own WebAssembly (`browser_match.mjs` records them).
+- Unit tests: mass books, angle of repose, stability, one core against four, piece
+  sizes, hands digging, packing, throwing and setting down.
+- Every shader translates to Apple's shading language.
+- [Pictures beside the browser version](../../docs/design/foreplay-snow-evidence/browser-vs-native.jpg),
+  from a software renderer.
+
+Snow per frame over the 691 frames of the fixed scene, four cloud cores, December 22,
+2026, middle of four runs taken in turn:
+
+| | Median | 99th percentile | Slowest |
+| --- | --- | --- | --- |
+| Browser version in Node | 1.9 ms | 7.5 ms | 15 ms |
+| Native, same detail | 1.5 ms | 6.7 ms | 7.5 ms |
+| Native, fine | 5.2 ms | 14.8 ms | 21 ms |
+
+**Not measured:** any real graphics card, any Mac, and so the frame rate. Run
+`--bench` there before calling it fast.
+
+## Not here
+
+The browser page's rivals, shovel, big rolled balls, igloo, snowcat, showcase and
+sound. No other Foreplay scene uses this crate yet; one that does must hand over its
+depth to `Field` rather than keep a second pack beside it.

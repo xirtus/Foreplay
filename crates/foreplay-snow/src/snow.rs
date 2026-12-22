@@ -50,9 +50,37 @@ pub struct Detail {
 }
 impl Detail {
     /// Number for number what the browser version computes, on one core.
-    pub const BROWSER: Detail = Detail { cells: 2048, cell: 0.02, grid: [48, 40, 48], particles: 9000, flow: 1.0, substeps: 4, lumps: 3600, grains: 26000, split: 1, crumb: 0.007, passes: 3, tiles: 64, parallel: false };
+    pub const BROWSER: Detail = Detail {
+        cells: 2048,
+        cell: 0.02,
+        grid: [48, 40, 48],
+        particles: 9000,
+        flow: 1.0,
+        substeps: 4,
+        lumps: 3600,
+        grains: 26000,
+        split: 1,
+        crumb: 0.007,
+        passes: 3,
+        tiles: 64,
+        parallel: false,
+    };
     /// Half the cell size, five grains for one, and every core.
-    pub const FINE: Detail = Detail { cells: 4096, cell: 0.01, grid: [70, 58, 70], particles: 26000, flow: 0.7, substeps: 6, lumps: 9000, grains: 160_000, split: 5, crumb: 0.0045, passes: 6, tiles: 1024, parallel: true };
+    pub const FINE: Detail = Detail {
+        cells: 4096,
+        cell: 0.01,
+        grid: [70, 58, 70],
+        particles: 26000,
+        flow: 0.7,
+        substeps: 6,
+        lumps: 9000,
+        grains: 160_000,
+        split: 5,
+        crumb: 0.0045,
+        passes: 6,
+        tiles: 1024,
+        parallel: true,
+    };
 }
 impl Snow {
     pub fn new(q: Detail) -> Snow {
@@ -91,7 +119,12 @@ impl Snow {
         self.start_mass = self.f.mass();
     }
     pub fn total(&self) -> f64 {
-        self.f.mass() + self.d.mass() as f64 + self.b.iter().map(|b| b.mass() as f64).sum::<f64>() + (self.w.volume() * self.w.rho) as f64 + self.balls.iter().map(|b| b.mass as f64).sum::<f64>() + self.f.lost
+        self.f.mass()
+            + self.d.mass() as f64
+            + self.b.iter().map(|b| b.mass() as f64).sum::<f64>()
+            + (self.w.volume() * self.w.rho) as f64
+            + self.balls.iter().map(|b| b.mass as f64).sum::<f64>()
+            + self.f.lost
     }
     pub(crate) fn snapshot(&mut self, x: f32, z: f32, r: f32) -> (usize, usize, usize, usize) {
         let Grid { gn, cell, half, .. } = self.f.g;
@@ -106,7 +139,14 @@ impl Snow {
         (i0, i1, j0, j1)
     }
     /// Fill what a carve just removed with MPM particles of the same total mass.
-    pub(crate) fn wake_diff(&mut self, bi: usize, bb: (usize, usize, usize, usize), kg: f32, v: V3, jit: f32) -> f32 {
+    pub(crate) fn wake_diff(
+        &mut self,
+        bi: usize,
+        bb: (usize, usize, usize, usize),
+        kg: f32,
+        v: V3,
+        jit: f32,
+    ) -> f32 {
         let Grid { gn, cell, half, .. } = self.f.g;
         let (i0, i1, j0, j1) = bb;
         let dx = self.b[bi].dx;
@@ -122,7 +162,10 @@ impl Snow {
                 let i = (((x + half) / cell).round() as usize).clamp(i0, i1);
                 let j = (((z + half) / cell).round() as usize).clamp(j0, j1);
                 let k = j * gn + i;
-                let (lo, hi) = (self.f.ground[k] + self.f.h[k], self.f.ground[k] + self.snap[(j - j0) * wn + (i - i0)]);
+                let (lo, hi) = (
+                    self.f.ground[k] + self.f.h[k],
+                    self.f.ground[k] + self.snap[(j - j0) * wn + (i - i0)],
+                );
                 let mut y = lo + s * 0.5;
                 while y < hi {
                     pts.push(v3(x, y, z));
@@ -187,17 +230,35 @@ impl Snow {
             }
             // sleep: hand settled snow back to the ground, a share per frame so nothing pops
             let calm = b.p.iter().filter(|p| p.still > 0.15).count() * 10 > b.p.len() * 8;
-            let bake = if b.age > 5.0 { 0.12 } else if b.age > 0.6 && calm { 0.06 } else { 0.0 };
+            let bake = if b.age > 5.0 {
+                0.12
+            } else if b.age > 0.6 && calm {
+                0.06
+            } else {
+                0.0
+            };
             let mut i = 0;
             let dx = b.dx;
             while i < self.b[bi].p.len() {
                 let p = self.b[bi].p[i];
                 let near = p.x.y < self.f.surf(p.x.x, p.x.z) + dx * 3.0;
-                if (p.still > 0.35 && near && self.d.rng.f() < 0.05) || (bake > 0.0 && self.d.rng.f() < bake) {
+                if (p.still > 0.35 && near && self.d.rng.f() < 0.05)
+                    || (bake > 0.0 && self.d.rng.f() < bake)
+                {
                     self.b[bi].p.swap_remove(i);
                     if near {
                         let r = (dx * 0.62).max(self.f.g.cell * 0.9);
-                        self.f.deposit(p.x.x, p.x.z, p.kg, r, r, 0.0, (p.kg / p.vol * 1.1).clamp(90.0, 450.0), 0.8, 0.4);
+                        self.f.deposit(
+                            p.x.x,
+                            p.x.z,
+                            p.kg,
+                            r,
+                            r,
+                            0.0,
+                            (p.kg / p.vol * 1.1).clamp(90.0, 450.0),
+                            0.8,
+                            0.4,
+                        );
                     } else if !self.d.grain(p.x, p.v, 0.005, p.kg, 6.0, false) {
                         self.settle(p.x.x, p.x.z, p.kg, 0.05);
                     }
@@ -269,25 +330,66 @@ impl Snow {
         while self.saved.len() <= k {
             self.saved.push(vec![]);
         }
-        self.saved[k] = self.w.bricks.iter().map(|b| (b.key, b.phi.clone())).collect();
+        self.saved[k] = self
+            .w
+            .bricks
+            .iter()
+            .map(|b| (b.key, b.phi.clone()))
+            .collect();
     }
     pub fn world_load(&mut self, k: usize) {
         self.w = World::new();
         for (key, phi) in &self.saved[k] {
             self.w.map.insert(*key, self.w.bricks.len());
-            self.w.bricks.push(Brick { key: *key, phi: phi.clone(), dirty: true, solid: 0 });
+            self.w.bricks.push(Brick {
+                key: *key,
+                phi: phi.clone(),
+                dirty: true,
+                solid: 0,
+            });
         }
         self.start_mass += (self.w.volume() * self.w.rho) as f64;
     }
-    pub fn stamp_foot(&mut self, x: f32, z: f32, yaw: f32, len: f32, wid: f32, kpa: f32, seed: u32) -> StampOut {
+    pub fn stamp_foot(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        len: f32,
+        wid: f32,
+        kpa: f32,
+        seed: u32,
+    ) -> StampOut {
         let r = self.f.stamp_foot(x, z, yaw, len, wid, kpa, seed);
         // powder kicked up at the collar; taken out of the ground so the books balance
         let coh = props(self.f.temp).cohesion;
         let (sn, cs) = (yaw.dsin(), yaw.dcos());
         if r.sink > 0.03 {
-            let kg = self.f.carve(x + sn * len * 0.55, self.f.surf(x + sn * len * 0.55, z + cs * len * 0.55) + 0.02, z + cs * len * 0.55, 0.05, 0.035, 0.04, yaw, 1.0);
-            let p = v3(x + sn * len * 0.5, self.f.surf(x, z) + r.sink * 0.8, z + cs * len * 0.5);
-            let left = self.d.burst(p, v3(sn * 0.7, 0.9, cs * 0.7), kg, 0.05, 0.5, coh * 0.7, 200.0, v3(0.0, 1.0, 0.0));
+            let kg = self.f.carve(
+                x + sn * len * 0.55,
+                self.f.surf(x + sn * len * 0.55, z + cs * len * 0.55) + 0.02,
+                z + cs * len * 0.55,
+                0.05,
+                0.035,
+                0.04,
+                yaw,
+                1.0,
+            );
+            let p = v3(
+                x + sn * len * 0.5,
+                self.f.surf(x, z) + r.sink * 0.8,
+                z + cs * len * 0.5,
+            );
+            let left = self.d.burst(
+                p,
+                v3(sn * 0.7, 0.9, cs * 0.7),
+                kg,
+                0.05,
+                0.5,
+                coh * 0.7,
+                200.0,
+                v3(0.0, 1.0, 0.0),
+            );
             self.settle(x, z, left, 0.06);
         }
         if r.broke > 0.0 {
@@ -298,7 +400,9 @@ impl Snow {
                 let (px, pz) = (x + a.dcos() * q, z + a.dsin() * q);
                 let rr = 0.022 + 0.035 * self.d.rng.f();
                 let y = self.f.surf(px, pz);
-                let kg = self.f.carve(px, y + 0.012, pz, rr * 1.1, 0.034, rr * 1.1, a, 0.8);
+                let kg = self
+                    .f
+                    .carve(px, y + 0.012, pz, rr * 1.1, 0.034, rr * 1.1, a, 0.8);
                 let v = v3(a.dcos() * 0.5, 1.0 + 0.9 * self.d.rng.f(), a.dsin() * 0.5);
                 if kg > 0.0 && !self.d.lump(v3(px, y + 0.03, pz), v, rr, kg, 1.3, 0.3) {
                     self.settle(px, pz, kg, 0.05);
@@ -308,7 +412,17 @@ impl Snow {
         r
     }
     /// Push a round body through the snow and throw a share of it as chunks and powder.
-    pub fn plough(&mut self, (ax, az): (f32, f32), (bx, bz): (f32, f32), r: f32, ybot: f32, ahead: f32, spray: f32, up: f32, dt: f32) -> f32 {
+    pub fn plough(
+        &mut self,
+        (ax, az): (f32, f32),
+        (bx, bz): (f32, f32),
+        r: f32,
+        ybot: f32,
+        ahead: f32,
+        spray: f32,
+        up: f32,
+        dt: f32,
+    ) -> f32 {
         let coh = props(self.f.temp).cohesion;
         let (m, keep) = self.f.plough(ax, az, bx, bz, r, ybot, ahead, spray);
         if keep > 1e-5 {
@@ -317,7 +431,16 @@ impl Snow {
             let sp = v.len();
             let y = self.f.surf(bx, bz) + r * 0.35;
             let c = v3(bx + u.x * r, y, bz + u.z * r);
-            let left = self.d.burst(c, u * (sp * 1.05) + v3(0.0, up, 0.0), keep, r * 0.8, 0.3 + sp * 0.35, coh * 0.9, 190.0, v3(0.0, 1.0, 0.0));
+            let left = self.d.burst(
+                c,
+                u * (sp * 1.05) + v3(0.0, up, 0.0),
+                keep,
+                r * 0.8,
+                0.3 + sp * 0.35,
+                coh * 0.9,
+                190.0,
+                v3(0.0, 1.0, 0.0),
+            );
             self.settle(c.x, c.z, left, r * 0.6);
         }
         m
@@ -353,18 +476,29 @@ impl Snow {
         for b in &mut self.b {
             if b.awake && (b.dx - dx).abs() < 1e-4 {
                 let [gx, gy, gz] = b.n;
-                let q = b.org + v3(gx as f32 * dx * 0.5, gy as f32 * dx * 0.38, gz as f32 * dx * 0.5) - c;
-                if q.x.abs().max(q.z.abs()) < gx as f32 * dx * 0.16 && q.y.abs() < gy as f32 * dx * 0.2 {
+                let q = b.org
+                    + v3(
+                        gx as f32 * dx * 0.5,
+                        gy as f32 * dx * 0.38,
+                        gz as f32 * dx * 0.5,
+                    )
+                    - c;
+                if q.x.abs().max(q.z.abs()) < gx as f32 * dx * 0.16
+                    && q.y.abs() < gy as f32 * dx * 0.2
+                {
                     b.age = b.age.min(0.3);
                     return if std::ptr::eq(b, &self.b[0]) { 0 } else { 1 };
                 }
             }
         }
-        let i = (0..NB).find(|&i| !self.b[i].awake).unwrap_or(if self.b[0].age > self.b[1].age { 0 } else { 1 });
+        let i = (0..NB)
+            .find(|&i| !self.b[i].awake)
+            .unwrap_or(if self.b[0].age > self.b[1].age { 0 } else { 1 });
         let ps = std::mem::take(&mut self.b[i].p);
         for p in &ps {
             if !self.d.grain(p.x, p.v, 0.006, p.kg, 6.0, false) {
-                self.f.deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, 200.0, 0.9, 0.3);
+                self.f
+                    .deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, 200.0, 0.9, 0.3);
             }
         }
         let t = self.f.temp;
@@ -383,7 +517,10 @@ impl Snow {
     /// Drop a packed ball of snow into the bubble as particles.
     pub fn mpm_ball(&mut self, b: usize, c: V3, r: f32, kg: f32, v: V3, pack: f32) {
         let fine = self.detail.flow;
-        let sp = (r * r * r * 4.18879 / 900.0).dcbrt().max(self.b[b].dx / fine * 0.3) * fine;
+        let sp = (r * r * r * 4.18879 / 900.0)
+            .dcbrt()
+            .max(self.b[b].dx / fine * 0.3)
+            * fine;
         let n = (r / sp).ceil() as i32;
         let mut pts = vec![];
         for k in -n..=n {
@@ -433,7 +570,16 @@ impl Snow {
     }
     /// Ball `j` pressed into ball `i`, placed at `c`, turned by `q` and squashed by `sq` across and along
     /// its z. Without `kg` it is only meshed that way; with it, it becomes part of `i`.
-    pub fn ball_join(&mut self, i: usize, j: usize, c: V3, q: Q, sq: (f32, f32), k: f32, kg: Option<f32>) {
+    pub fn ball_join(
+        &mut self,
+        i: usize,
+        j: usize,
+        c: V3,
+        q: Q,
+        sq: (f32, f32),
+        k: f32,
+        kg: Option<f32>,
+    ) {
         let o = std::mem::replace(&mut self.balls[j], Ball::empty());
         self.balls[i].join(&o, c, q, sq, k);
         self.balls[j] = o;
@@ -482,12 +628,33 @@ impl Snow {
     /// Blast a hole: the removed snow leaves as chunks, then anything unsupported falls.
     pub fn world_blast(&mut self, p: V3, r: f32, v: V3, n: V3) -> f32 {
         let seed = self.d.rng.f() * 100.0;
-        let q = qnorm([self.d.rng.s(), self.d.rng.s(), self.d.rng.s(), self.d.rng.s()]);
-        let b = Blob { c: p, r: v3(r, r * 0.8, r), q, rough: 0.7, facets: 0.4, seed };
+        let q = qnorm([
+            self.d.rng.s(),
+            self.d.rng.s(),
+            self.d.rng.s(),
+            self.d.rng.s(),
+        ]);
+        let b = Blob {
+            c: p,
+            r: v3(r, r * 0.8, r),
+            q,
+            rough: 0.7,
+            facets: 0.4,
+            seed,
+        };
         let kg = self.w.sub(&b, VOX * 0.7);
         if kg > 0.0 {
             let coh = props(self.f.temp).cohesion.max(0.6);
-            let left = self.d.burst(p + n * (r * 0.6), v * 0.12 + n * 1.2, kg, r, 1.6, coh, 330.0, n);
+            let left = self.d.burst(
+                p + n * (r * 0.6),
+                v * 0.12 + n * 1.2,
+                kg,
+                r,
+                1.6,
+                coh,
+                330.0,
+                n,
+            );
             self.settle(p.x + n.x * r, p.z + n.z * r, left, r);
             self.world_fall(p, 2.0);
         }
@@ -517,7 +684,16 @@ impl Snow {
             let b = if has { self.w.sample(p) } else { 1.0 };
             if a < 0.003 || b < 0.003 {
                 let built = a >= 0.003;
-                return Some(Hit { t, p, n: if built { self.w.grad(p) } else { self.f.normal(p.x, p.z, 0.04) }, built });
+                return Some(Hit {
+                    t,
+                    p,
+                    n: if built {
+                        self.w.grad(p)
+                    } else {
+                        self.f.normal(p.x, p.z, 0.04)
+                    },
+                    built,
+                });
             }
             t += (a * 0.45).min(b * 0.9).clamp(0.004, 0.4);
         }
@@ -526,34 +702,72 @@ impl Snow {
 
     // ---- generic mesher, used at start-up for gloves, bodies, lumps and splats ----
     /// Mesh any distance function between two corners.
-    pub fn mesh_sdf<F: Fn(V3) -> f32 + Sync + Send>(&mut self, lo: V3, hi: V3, vox: f32, f: F) -> Mesh {
+    pub fn mesh_sdf<F: Fn(V3) -> f32 + Sync + Send>(
+        &mut self,
+        lo: V3,
+        hi: V3,
+        vox: f32,
+        f: F,
+    ) -> Mesh {
         let n = |a: f32, b: f32| ((b - a) / vox).ceil() as usize + 3;
         let d = [n(lo.x, hi.x), n(lo.y, hi.y), n(lo.z, hi.z)];
         self.grid.clear();
         self.grid.resize(d[0] * d[1] * d[2], 1.0);
         slices(true, &mut self.grid, d[0] * d[1], |k, a| {
             for (q, o) in a.iter_mut().enumerate() {
-                *o = f(lo + v3((q % d[0]) as f32 - 1.0, (q / d[0]) as f32 - 1.0, k as f32 - 1.0) * vox);
+                *o = f(lo
+                    + v3(
+                        (q % d[0]) as f32 - 1.0,
+                        (q / d[0]) as f32 - 1.0,
+                        k as f32 - 1.0,
+                    ) * vox);
             }
         });
         let mut m = Mesh::default();
-        surface_nets(&self.grid, d, vox, lo - v3(vox, vox, vox), [1; 3], [d[0] - 2, d[1] - 2, d[2] - 2], &mut self.scratch, &mut m);
+        surface_nets(
+            &self.grid,
+            d,
+            vox,
+            lo - v3(vox, vox, vox),
+            [1; 3],
+            [d[0] - 2, d[1] - 2, d[2] - 2],
+            &mut self.scratch,
+            &mut m,
+        );
         m
     }
     /// Unit lump with its own facets and roughness, meshed at n^3.
     pub fn lump_mesh(&mut self, n: usize, seed: f32, facets: f32, rough: f32, r: V3) -> Mesh {
         let vox = 3.0 / (n as f32 - 1.0);
-        let b = Blob { c: v3(0.0, 0.0, 0.0), r, q: [0.0, 0.0, 0.0, 1.0], rough, facets, seed }.shape();
+        let b = Blob {
+            c: v3(0.0, 0.0, 0.0),
+            r,
+            q: [0.0, 0.0, 0.0, 1.0],
+            rough,
+            facets,
+            seed,
+        }
+        .shape();
         self.grid.clear();
         for k in 0..n {
             for j in 0..n {
                 for i in 0..n {
-                    self.grid.push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(1.5, 1.5, 1.5)));
+                    self.grid
+                        .push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(1.5, 1.5, 1.5)));
                 }
             }
         }
         let mut m = Mesh::default();
-        surface_nets(&self.grid, [n; 3], vox, v3(-1.5, -1.5, -1.5), [1; 3], [n - 2; 3], &mut self.scratch, &mut m);
+        surface_nets(
+            &self.grid,
+            [n; 3],
+            vox,
+            v3(-1.5, -1.5, -1.5),
+            [1; 3],
+            [n - 2; 3],
+            &mut self.scratch,
+            &mut m,
+        );
         m
     }
     /// Impact splat: a mound, radial fingers and satellite blobs on the plane y = 0.
@@ -591,7 +805,16 @@ impl Snow {
             }
         }
         let mut m = Mesh::default();
-        surface_nets(&self.grid, [n, ny, n], vox, v3(-1.6, -3.0 * vox, -1.6), [1; 3], [n - 2, ny - 2, n - 2], &mut self.scratch, &mut m);
+        surface_nets(
+            &self.grid,
+            [n, ny, n],
+            vox,
+            v3(-1.6, -3.0 * vox, -1.6),
+            [1; 3],
+            [n - 2, ny - 2, n - 2],
+            &mut self.scratch,
+            &mut m,
+        );
         m
     }
 }

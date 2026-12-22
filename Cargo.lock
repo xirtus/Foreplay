@@ -2224,6 +2224,7 @@ dependencies = [
  "glam 0.33.12",
  "image",
  "libm",
+ "naga",
  "pollster",
  "rayon",
  "wgpu",

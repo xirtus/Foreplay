@@ -3,7 +3,12 @@
 //!
 //! The physics (this file's modules down to [`snow`]) depends on no engine, window or graphics card, and
 //! gives the same result on every machine. `render` draws it, `play` puts hands on it.
-#![allow(clippy::too_many_arguments, clippy::needless_range_loop, clippy::many_single_char_names)]
+#![allow(
+    clippy::too_many_arguments,
+    clippy::needless_range_loop,
+    clippy::many_single_char_names,
+    clippy::approx_constant // 6.283 and the like are the browser version's own numbers, checked bit for bit
+)]
 
 pub mod debris;
 pub mod field;

@@ -6,7 +6,7 @@ struct GrainV { @builtin(position) pos: vec4f, @location(0) u: vec2f, @location(
 fn grain(q: vec3f, r0: f32, id: f32, vel0: vec3f, u: vec2f, streak: f32) -> GrainV {
     var r = r0; var v = g.view * vec4f(q, 1.); let px = g.tex.z * r / max(-v.z, .05); r *= max(1., .55 / max(px, 1e-3)); // never thinner than half a pixel
     let s = (g.view * vec4f(vel0, 0.)).xy; let l = length(s); var d = vec2f(1., 0.); if (l > 1e-3) { d = s / l; }
-    let st = 1. + clamp(l * .0075 / max(r, .002), 0., 2.4) * streak; let o = (d * u.x * st + vec2f(-d.y, d.x) * u.y) * r; v = vec4f(v.xy + o, v.zw);
+    let st = 1. + clamp(l * .0075 / max(r, .002), 0., 2.4 / sqrt(g.ground.w)) * streak; let o = (d * u.x * st + vec2f(-d.y, d.x) * u.y) * r; v = vec4f(v.xy + o, v.zw);
     var sh = sun_shadow(q, g.sun.xyz, vec2f(3., 7.)); if (on_square(q, .08)) { sh *= ss(-.02, .03, q.y + g.sun.y * .10 - height(q.xz + g.sun.xz * .10)); }
     let amb = mix(g.hor_c.rgb, g.sky_c.rgb, .5); let c = vec3f(.93, .95, .97) * (g.sun_c.rgb * sh * .27 + amb * .75 + lamps(q, vec3f(0., 1., 0.), 1.) / PI) * (.88 + .2 * h11(id));
     return GrainV(g.proj * v, u, c, q, r);

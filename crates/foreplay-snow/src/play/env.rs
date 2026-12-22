@@ -19,9 +19,23 @@ pub struct Tree {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Solid {
-    Block { lo: Vec3, hi: Vec3 },
-    Post { x: f32, z: f32, r: f32, y0: f32, y1: f32, tree: Option<usize> },
-    Board { c: Vec3, n: Vec3, r: f32 },
+    Block {
+        lo: Vec3,
+        hi: Vec3,
+    },
+    Post {
+        x: f32,
+        z: f32,
+        r: f32,
+        y0: f32,
+        y1: f32,
+        tree: Option<usize>,
+    },
+    Board {
+        c: Vec3,
+        n: Vec3,
+        r: f32,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Surface {
@@ -82,7 +96,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 fn inst(p: Vec3, r: f32, q: Quat, s: [f32; 3], tone: f32) -> Inst {
-    Inst { pr: [p.x, p.y, p.z, r], q: q.to_array(), s: [s[0], s[1], s[2], tone] }
+    Inst {
+        pr: [p.x, p.y, p.z, r],
+        q: q.to_array(),
+        s: [s[0], s[1], s[2], tone],
+    }
 }
 
 impl Env {
@@ -118,7 +136,14 @@ impl Env {
         [0, 1, 2].map(|k| self.stands[k].0.len())
     }
     fn tree(&mut self, r: &mut Dice, x: f32, z: f32, h: f32, near: bool, y: f32) -> Tree {
-        let mut t = Tree { x, z, h, r: h * 0.235, y, pillows: vec![] };
+        let mut t = Tree {
+            x,
+            z,
+            h,
+            r: h * 0.235,
+            y,
+            pillows: vec![],
+        };
         let base = if near { [999.0, 0.0] } else { [x, z] };
         let mut put = |k: usize, i: Inst| {
             let s = &mut self.stands[k];
@@ -127,7 +152,16 @@ impl Env {
             s.0.len() - 1
         };
         let w = h * 0.024 + 0.03;
-        put(1, inst(Vec3::new(x, y - 0.3, z), 1.0, Quat::IDENTITY, [w, h + 0.3, w], r.r()));
+        put(
+            1,
+            inst(
+                Vec3::new(x, y - 0.3, z),
+                1.0,
+                Quat::IDENTITY,
+                [w, h + 0.3, w],
+                r.r(),
+            ),
+        );
         let whorls = (h * if near { 2.9 } else { 1.5 }).round() as i32;
         let mut ga = r.r() * 6.0;
         for w in 0..whorls {
@@ -139,17 +173,30 @@ impl Env {
                 let droop = lerp(0.62, -0.50, f) + r.r() * 0.15;
                 let dir = Vec2::new(ga.cos(), ga.sin());
                 let heading = dir.x.atan2(dir.y);
-                let at = |u: f32, up: f32| Vec3::new(x + dir.x * l * u, y + f * h - droop * l * u * u + 0.10 * l * u + up, z + dir.y * l * u);
-                let sg = ((l / if near { 0.24 } else { 0.5 }).round() as i32).max(if near { 3 } else { 2 });
+                let at = |u: f32, up: f32| {
+                    Vec3::new(
+                        x + dir.x * l * u,
+                        y + f * h - droop * l * u * u + 0.10 * l * u + up,
+                        z + dir.y * l * u,
+                    )
+                };
+                let sg = ((l / if near { 0.24 } else { 0.5 }).round() as i32).max(if near {
+                    3
+                } else {
+                    2
+                });
                 for s in 0..sg {
                     let u = (s as f32 + 0.55) / sg as f32;
-                    let size = if near { 0.34 } else { 0.6 } * lerp(0.75, 1.15, 1.0 - (u - 0.5).abs()) * (0.6 + 0.5 * l / t.r);
+                    let size = if near { 0.34 } else { 0.6 }
+                        * lerp(0.75, 1.15, 1.0 - (u - 0.5).abs())
+                        * (0.6 + 0.5 * l / t.r);
                     for q in -1..=1 {
                         if q == 0 && s < sg - 1 && (!near || s % 2 == 1) {
                             continue;
                         }
                         let yaw = heading + q as f32 * (0.95 + 0.25 * r.r());
-                        let pitch = std::f32::consts::FRAC_PI_2 + droop * u * 1.1 + 0.18 + 0.2 * r.r();
+                        let pitch =
+                            std::f32::consts::FRAC_PI_2 + droop * u * 1.1 + 0.18 + 0.2 * r.r();
                         let turn = Quat::from_euler(EulerRot::YXZ, yaw, pitch, (r.r() - 0.5) * 0.5);
                         put(0, inst(at(u, 0.0), size, turn, [0.52, 1.0, 1.0], r.r()));
                     }
@@ -159,7 +206,8 @@ impl Env {
                     let q = Quat::from_euler(EulerRot::YXZ, heading, droop * u * 1.3, 0.0);
                     let size = l * (0.20 + 0.10 * r.r());
                     let s = [0.50 + 0.25 * r.r(), 0.20 + 0.10 * r.r(), 1.5];
-                    t.pillows.push(put(2, inst(at(u, 0.035), size, q, s, r.r())));
+                    t.pillows
+                        .push(put(2, inst(at(u, 0.035), size, q, s, r.r())));
                     if near && l > 0.6 {
                         let u = 0.34 + 0.12 * r.r();
                         let size = l * (0.15 + 0.07 * r.r());
@@ -171,7 +219,16 @@ impl Env {
         }
         for k in 0..6 {
             let q = Quat::from_euler(EulerRot::YXZ, k as f32 * 1.05, -0.12 - 0.25 * r.r(), 0.0);
-            put(0, inst(Vec3::new(x, y + h * 0.93, z), if near { 0.42 } else { 0.7 }, q, [0.34, 1.0, 1.0], r.r()));
+            put(
+                0,
+                inst(
+                    Vec3::new(x, y + h * 0.93, z),
+                    if near { 0.42 } else { 0.7 },
+                    q,
+                    [0.34, 1.0, 1.0],
+                    r.r(),
+                ),
+            );
         }
         t
     }
@@ -179,7 +236,10 @@ impl Env {
         let mut r = Dice(4242);
         let free = |x: f32, z: f32| {
             let d = x.hypot(z);
-            d > 9.5 && !(x > -13.0 && x < -2.0 && z < -8.0) && (x + 5.0).abs() + (z + 5.0).abs() * 0.3 > 3.2 && !(x < -5.0 && z > -2.0 && (x * -0.88 + z * 0.47) > 8.0 && d < 19.0)
+            d > 9.5
+                && !(x > -13.0 && x < -2.0 && z < -8.0)
+                && (x + 5.0).abs() + (z + 5.0).abs() * 0.3 > 3.2
+                && !(x < -5.0 && z > -2.0 && (x * -0.88 + z * 0.47) > 8.0 && d < 19.0)
         };
         let span = |a: [usize; 3], b: [usize; 3]| [a[0]..b[0], a[1]..b[1], a[2]..b[2]];
         for _ in 0..900 {
@@ -196,7 +256,14 @@ impl Env {
             let n = self.counts();
             let t = self.tree(&mut r, x, z, h, true, s.f.ground_h(x, z));
             self.near_spans.push(span(n, self.counts()));
-            self.solids.push(Solid::Post { x, z, r: h * 0.02 + 0.04, y0: -9.0, y1: t.y + h, tree: Some(self.trees.len()) });
+            self.solids.push(Solid::Post {
+                x,
+                z,
+                r: h * 0.02 + 0.04,
+                y0: -9.0,
+                y1: t.y + h,
+                tree: Some(self.trees.len()),
+            });
             self.trees.push(t);
         }
         self.near_len = self.counts();
@@ -234,16 +301,37 @@ impl Env {
             let mut segs = vec![[-w / 2.0 - e(), w / 2.0 + e()]];
             for o in [door, wins[0], wins[1]] {
                 if y - y0 > o[2] - 0.02 && y - y0 < o[3] + 0.06 {
-                    segs = segs.into_iter().flat_map(|[a, b]| if o[0] < b && o[1] > a { vec![[a, o[0]], [o[1], b]] } else { vec![[a, b]] }).collect();
+                    segs = segs
+                        .into_iter()
+                        .flat_map(|[a, b]| {
+                            if o[0] < b && o[1] > a {
+                                vec![[a, o[0]], [o[1], b]]
+                            } else {
+                                vec![[a, b]]
+                            }
+                        })
+                        .collect();
                 }
             }
             for [a, b] in segs {
                 if b - a > 0.05 {
-                    p.log(v(cx + a, y, cz + d / 2.0), v(cx + b, y, cz + d / 2.0), r * (0.94 + 0.1 * rn.r()), 8.0, 0.9);
+                    p.log(
+                        v(cx + a, y, cz + d / 2.0),
+                        v(cx + b, y, cz + d / 2.0),
+                        r * (0.94 + 0.1 * rn.r()),
+                        8.0,
+                        0.9,
+                    );
                 }
             }
             let mut e = || 0.22 + 0.1 * rn.r();
-            p.log(v(cx - w / 2.0 - e(), y, cz - d / 2.0), v(cx + w / 2.0 + e(), y, cz - d / 2.0), r, 8.0, 0.9);
+            p.log(
+                v(cx - w / 2.0 - e(), y, cz - d / 2.0),
+                v(cx + w / 2.0 + e(), y, cz - d / 2.0),
+                r,
+                8.0,
+                0.9,
+            );
             for s in [-1.0, 1.0] {
                 let mut e = || 0.22 + 0.1 * rn.r();
                 let (x, y) = (cx + s * w / 2.0, y + r * 0.9);
@@ -265,48 +353,130 @@ impl Env {
         let l = rise.hypot(w / 2.0) + ov;
         let (sn, cs) = sl.sin_cos();
         for s in [-1.0, 1.0] {
-            p.cuboid(v(cx + s * l / 2.0 * cs, top + rise + 0.16 - l / 2.0 * sn, cz), v(l, 0.07, d + 2.0 * ov), Quat::from_rotation_z(-s * sl), 8.0, 0.8);
+            p.cuboid(
+                v(cx + s * l / 2.0 * cs, top + rise + 0.16 - l / 2.0 * sn, cz),
+                v(l, 0.07, d + 2.0 * ov),
+                Quat::from_rotation_z(-s * sl),
+                8.0,
+                0.8,
+            );
             for i in 0..6 {
                 let z = cz - d / 2.0 - ov * 0.8 + i as f32 * (d + 1.6 * ov) / 5.0;
-                p.log(v(cx, top + rise + 0.06, z), v(cx + s * l * cs, top + rise + 0.06 - l * sn, z), 0.055, 8.0, 0.6);
+                p.log(
+                    v(cx, top + rise + 0.06, z),
+                    v(cx + s * l * cs, top + rise + 0.06 - l * sn, z),
+                    0.055,
+                    8.0,
+                    0.6,
+                );
             }
         }
-        p.log(v(cx, top + rise, cz - d / 2.0 - ov), v(cx, top + rise, cz + d / 2.0 + ov), 0.11, 8.0, 0.8);
+        p.log(
+            v(cx, top + rise, cz - d / 2.0 - ov),
+            v(cx, top + rise, cz + d / 2.0 + ov),
+            0.11,
+            8.0,
+            0.8,
+        );
         // door, frames, muntins; the panes sit well back in the wall
         let f = cz + d / 2.0;
         p.cuboid(v(cx, y0 + 1.0, f - 0.02), v(0.86, 2.0, 0.06), no, 8.0, 0.8);
         for i in -2..=2 {
-            p.cuboid(v(cx + i as f32 * 0.17, y0 + 1.0, f + 0.02), v(0.155, 1.96, 0.03), no, 8.0, 1.0);
+            p.cuboid(
+                v(cx + i as f32 * 0.17, y0 + 1.0, f + 0.02),
+                v(0.155, 1.96, 0.03),
+                no,
+                8.0,
+                1.0,
+            );
         }
         for y in [0.35, 1.6] {
             p.cuboid(v(cx, y0 + y, f + 0.045), v(0.8, 0.12, 0.03), no, 8.0, 1.0);
         }
-        p.log(v(cx + 0.33, y0 + 1.0, f + 0.05), v(cx + 0.33, y0 + 1.16, f + 0.10), 0.014, 13.0, 0.3);
+        p.log(
+            v(cx + 0.33, y0 + 1.0, f + 0.05),
+            v(cx + 0.33, y0 + 1.16, f + 0.10),
+            0.014,
+            13.0,
+            0.3,
+        );
         for [a, b, c, e] in [door, wins[0], wins[1]] {
             let (m, h) = ((a + b) / 2.0, (c + e) / 2.0);
             for x in [a - 0.05, b + 0.05] {
-                p.cuboid(v(cx + x, y0 + h, f + 0.06), v(0.11, e - c + 0.2, 0.26), no, 8.0, 1.0);
+                p.cuboid(
+                    v(cx + x, y0 + h, f + 0.06),
+                    v(0.11, e - c + 0.2, 0.26),
+                    no,
+                    8.0,
+                    1.0,
+                );
             }
-            p.cuboid(v(cx + m, y0 + e + 0.05, f + 0.06), v(b - a + 0.24, 0.12, 0.28), no, 8.0, 1.0);
+            p.cuboid(
+                v(cx + m, y0 + e + 0.05, f + 0.06),
+                v(b - a + 0.24, 0.12, 0.28),
+                no,
+                8.0,
+                1.0,
+            );
             if c > 0.0 {
-                p.cuboid(v(cx + m, y0 + c - 0.05, f + 0.10), v(b - a + 0.32, 0.08, 0.36), no, 8.0, 1.0);
-                self.panes.cuboid(v(cx + m, y0 + h, f - 0.07), v(b - a, e - c, 0.02), no, 12.0, 1.0);
+                p.cuboid(
+                    v(cx + m, y0 + c - 0.05, f + 0.10),
+                    v(b - a + 0.32, 0.08, 0.36),
+                    no,
+                    8.0,
+                    1.0,
+                );
+                self.panes.cuboid(
+                    v(cx + m, y0 + h, f - 0.07),
+                    v(b - a, e - c, 0.02),
+                    no,
+                    12.0,
+                    1.0,
+                );
                 for k in [1.0, 2.0] {
-                    p.cuboid(v(cx + lerp(a, b, k / 3.0), y0 + h, f - 0.035), v(0.035, e - c, 0.05), no, 8.0, 0.8);
+                    p.cuboid(
+                        v(cx + lerp(a, b, k / 3.0), y0 + h, f - 0.035),
+                        v(0.035, e - c, 0.05),
+                        no,
+                        8.0,
+                        0.8,
+                    );
                 }
-                p.cuboid(v(cx + m, y0 + h, f - 0.035), v(b - a, 0.035, 0.05), no, 8.0, 0.8);
+                p.cuboid(
+                    v(cx + m, y0 + h, f - 0.035),
+                    v(b - a, 0.035, 0.05),
+                    no,
+                    8.0,
+                    0.8,
+                );
             }
         }
         let flue = top + 0.55 + 9.0 * 0.24;
         for i in 0..9 {
             for k in 0..4 {
                 let a = (k as f32 + (i & 1) as f32 * 0.5) * std::f32::consts::FRAC_PI_2;
-                let c = v(cx + 1.75 + a.cos() * 0.27, top + 0.55 + i as f32 * 0.24, cz - 0.3 + a.sin() * 0.27);
+                let c = v(
+                    cx + 1.75 + a.cos() * 0.27,
+                    top + 0.55 + i as f32 * 0.24,
+                    cz - 0.3 + a.sin() * 0.27,
+                );
                 let size = v(0.34 + 0.1 * rn.r(), 0.225, 0.34 + 0.1 * rn.r());
-                b.cuboid(c, size, Quat::from_rotation_y(-a + (rn.r() - 0.5) * 0.2), 9.0, 0.8);
+                b.cuboid(
+                    c,
+                    size,
+                    Quat::from_rotation_y(-a + (rn.r() - 0.5) * 0.2),
+                    9.0,
+                    0.8,
+                );
             }
         }
-        b.cuboid(v(cx + 1.75, flue, cz - 0.3), v(0.98, 0.10, 0.98), no, 9.0, 1.0);
+        b.cuboid(
+            v(cx + 1.75, flue, cz - 0.3),
+            v(0.98, 0.10, 0.98),
+            no,
+            9.0,
+            1.0,
+        );
         b.cuboid(v(cx, y0 - 0.10, f + 0.55), v(1.7, 0.22, 0.9), no, 9.0, 1.0);
         // snow on the roof: a thick slab, rounded at the eaves, uneven with drift
         let ry = top + rise + 0.20;
@@ -314,15 +484,29 @@ impl Env {
             let (x, y, z) = (q.x, q.y, q.z);
             let (ax, az) = ((x - cx).abs(), (z - cz).abs());
             let (out, up) = (ax * cs - (y - ry) * sn - l, ax * sn + (y - ry) * cs);
-            let th = 0.30 + 0.07 * (x * 1.7 + 1.0).sin() * (z * 1.3).cos() + 0.05 * (z * 3.1 + x).sin();
+            let th =
+                0.30 + 0.07 * (x * 1.7 + 1.0).sin() * (z * 1.3).cos() + 0.05 * (z * 3.1 + x).sin();
             let wave = 0.05 * (z * 2.3).sin();
-            let e = (up - th + 0.12).max(-up + 0.12).max(out + 0.02 - wave).max(az - d / 2.0 - ov + 0.06);
-            let k = v((up - th + 0.12).max(-up + 0.06).max(0.0), (out + 0.04 - wave).max(0.0), (az - d / 2.0 - ov + 0.08).max(0.0));
+            let e = (up - th + 0.12)
+                .max(-up + 0.12)
+                .max(out + 0.02 - wave)
+                .max(az - d / 2.0 - ov + 0.06);
+            let k = v(
+                (up - th + 0.12).max(-up + 0.06).max(0.0),
+                (out + 0.04 - wave).max(0.0),
+                (az - d / 2.0 - ov + 0.08).max(0.0),
+            );
             let slab = k.length() + e.min(0.0) - 0.12;
-            let pot = (v(x - cx - 1.75, (y - flue - 0.05) * 1.6, z - cz + 0.3).length() - 0.46).max(flue + 0.05 - y);
+            let pot = (v(x - cx - 1.75, (y - flue - 0.05) * 1.6, z - cz + 0.3).length() - 0.46)
+                .max(flue + 0.05 - y);
             crate::util::smin(slab, pot, 0.02)
         };
-        self.roof = s.mesh_sdf(crate::v3(cx - w / 2.0 - 1.1, top - 0.5, cz - d / 2.0 - 1.0), crate::v3(cx + w / 2.0 + 1.1, top + 3.3, cz + d / 2.0 + 1.0), 0.075, caps);
+        self.roof = s.mesh_sdf(
+            crate::v3(cx - w / 2.0 - 1.1, top - 0.5, cz - d / 2.0 - 1.0),
+            crate::v3(cx + w / 2.0 + 1.1, top + 3.3, cz + d / 2.0 + 1.0),
+            0.075,
+            caps,
+        );
         // icicles, in clusters along the eaves and the gable
         let mut hang = |p: Vec3, l: f32, w: f32, tone: f32| {
             ice.round(p - UP * l, p, (w * 0.07, w), 8, 7, (0.0, tone), |t, q| {
@@ -336,7 +520,11 @@ impl Env {
             for i in 0..46 {
                 let c = 0.5 + 0.5 * (i as f32 * 0.9 + s).sin();
                 let l2 = (0.08 + 0.42 * rn.r() * rn.r()) * (0.35 + c);
-                let p = v(cx + s * (l * cs - 0.02), top + rise + 0.16 - l * sn, cz - d / 2.0 - ov + (i as f32 + rn.r() * 0.7) * (d + 2.0 * ov) / 46.0);
+                let p = v(
+                    cx + s * (l * cs - 0.02),
+                    top + rise + 0.16 - l * sn,
+                    cz - d / 2.0 - ov + (i as f32 + rn.r() * 0.7) * (d + 2.0 * ov) / 46.0,
+                );
                 hang(p, l2, 0.010 + 0.035 * l2, rn.r());
             }
         }
@@ -344,28 +532,67 @@ impl Env {
             for i in 1..26 {
                 let u = i as f32 / 26.0 + rn.r() * 0.02;
                 let l2 = 0.05 + 0.32 * rn.r() * rn.r();
-                hang(v(cx + s * l * u * cs, top + rise + 0.14 - l * u * sn, cz + d / 2.0 + ov - 0.03), l2, 0.008 + 0.035 * l2, rn.r());
+                hang(
+                    v(
+                        cx + s * l * u * cs,
+                        top + rise + 0.14 - l * u * sn,
+                        cz + d / 2.0 + ov - 0.03,
+                    ),
+                    l2,
+                    0.008 + 0.035 * l2,
+                    rn.r(),
+                );
             }
         }
-        self.solids.push(Solid::Block { lo: v(cx - w / 2.0 - 0.13, y0 - 1.0, cz - d / 2.0 - 0.13), hi: v(cx + w / 2.0 + 0.13, top + 0.2, cz + d / 2.0 + 0.13) });
+        self.solids.push(Solid::Block {
+            lo: v(cx - w / 2.0 - 0.13, y0 - 1.0, cz - d / 2.0 - 0.13),
+            hi: v(cx + w / 2.0 + 0.13, top + 0.2, cz + d / 2.0 + 0.13),
+        });
         self.lamp = v(cx + 0.2, y0 + 1.5, f + 0.9);
         self.smoke = v(cx + 1.75, flue + 0.15, cz - 0.3);
     }
     /// Painted boards on posts for throwing at.
     fn targets(&mut self, s: &Snow) {
-        for (x, z, a) in [(6.5f32, 3.4f32, -2.2f32), (7.8, 7.2, -2.6), (2.2, 10.8, 2.9)] {
+        for (x, z, a) in [
+            (6.5f32, 3.4f32, -2.2f32),
+            (7.8, 7.2, -2.6),
+            (2.2, 10.8, 2.9),
+        ] {
             let y = s.f.ground_h(x, z);
             let n = Quat::from_rotation_y(a) * Vec3::Z;
             let c = Vec3::new(x, y + 1.55, z);
             let foot = Vec3::new(x, y - 0.2, z) - n * 0.07;
             self.posts.log(foot, foot + UP * 2.3, 0.055, 10.0, 1.0);
-            self.boards.round(c - n * 0.035, c + n * 0.035, (0.44, 0.44), 40, 1, (13.0, 1.0), |_, p| p);
+            self.boards.round(
+                c - n * 0.035,
+                c + n * 0.035,
+                (0.44, 0.44),
+                40,
+                1,
+                (13.0, 1.0),
+                |_, p| p,
+            );
             for (r, kind) in [(0.36, 11.0), (0.24, 13.0), (0.12, 11.0)] {
                 let c = c + n * (0.036 + (0.36 - r) * 0.02);
-                self.boards.round(c - n * 0.004, c + n * 0.004, (r, r), 40, 1, (kind, 1.0), |_, p| p);
+                self.boards.round(
+                    c - n * 0.004,
+                    c + n * 0.004,
+                    (r, r),
+                    40,
+                    1,
+                    (kind, 1.0),
+                    |_, p| p,
+                );
             }
             self.solids.push(Solid::Board { c, n, r: 0.46 });
-            self.solids.push(Solid::Post { x: foot.x, z: foot.z, r: 0.06, y0: -9.0, y1: y + 2.1, tree: None });
+            self.solids.push(Solid::Post {
+                x: foot.x,
+                z: foot.z,
+                r: 0.06,
+                y0: -9.0,
+                y1: y + 2.1,
+                tree: None,
+            });
         }
     }
 
@@ -389,7 +616,15 @@ impl Env {
                 continue;
             }
             s.source(m);
-            s.burst(c3(c), crate::v3((c.x - t.x) * 0.25, -0.3, (c.z - t.z) * 0.25), m, r * 0.7, 0.35 * power, 170.0, crate::v3(0.0, -1.0, 0.0));
+            s.burst(
+                c3(c),
+                crate::v3((c.x - t.x) * 0.25, -0.3, (c.z - t.z) * 0.25),
+                m,
+                r * 0.7,
+                0.35 * power,
+                170.0,
+                crate::v3(0.0, -1.0, 0.0),
+            );
             a.pr[3] = 0.0;
             self.fell.push(i);
             kg += m;
@@ -402,11 +637,30 @@ impl Env {
         let list = &mut self.splats[k];
         if list.len() == SPLATS {
             let o = list.remove(0);
-            s.burst(crate::v3(o.i.pr[0], o.i.pr[1], o.i.pr[2]), crate::v3(0.0, 0.0, 0.0), o.kg, o.r * 0.5, 0.2, 250.0, c3(o.n));
+            s.burst(
+                crate::v3(o.i.pr[0], o.i.pr[1], o.i.pr[2]),
+                crate::v3(0.0, 0.0, 0.0),
+                o.kg,
+                o.r * 0.5,
+                0.2,
+                250.0,
+                c3(o.n),
+            );
         }
         let q = Quat::from_rotation_arc(UP, n) * Quat::from_rotation_y(rng.f() * 6.28);
-        let slide = if n.y < 0.6 { 0.002 + 0.006 * rng.f() } else { 0.0 };
-        list.push(Splat { age: 0.0, r, n, kg, slide, i: inst(p, r * 0.37, q, [1.0, 0.75, 1.0], rng.f()) });
+        let slide = if n.y < 0.6 {
+            0.002 + 0.006 * rng.f()
+        } else {
+            0.0
+        };
+        list.push(Splat {
+            age: 0.0,
+            r,
+            n,
+            kg,
+            slide,
+            i: inst(p, r * 0.37, q, [1.0, 0.75, 1.0], rng.f()),
+        });
     }
     pub fn update(&mut self, s: &mut Snow, rng: &mut Rng, eye: Vec3, dt: f32) {
         for l in self.splats.iter_mut().flatten() {
@@ -418,7 +672,18 @@ impl Env {
             }
         }
         if rng.f() < dt * 9.0 && eye.distance(self.smoke) < 60.0 {
-            s.grain(crate::v3(self.smoke.x + (rng.f() - 0.5) * 0.2, self.smoke.y, self.smoke.z), crate::v3(0.1, 1.7, 0.0), 0.16, 0.0, 3.2, true);
+            s.grain(
+                crate::v3(
+                    self.smoke.x + (rng.f() - 0.5) * 0.2,
+                    self.smoke.y,
+                    self.smoke.z,
+                ),
+                crate::v3(0.1, 1.7, 0.0),
+                0.16,
+                0.0,
+                3.2,
+                true,
+            );
         }
         // now and then a loaded bough lets go by itself
         if rng.f() < dt * 0.06 {
@@ -436,7 +701,12 @@ impl Env {
         let mut best: Option<Touch> = None;
         let mut take = |t: f32, n: Vec3, what| {
             if (0.0..=1.0).contains(&t) && best.is_none_or(|b| t < b.t) {
-                best = Some(Touch { t, n, what, p: a + d * t });
+                best = Some(Touch {
+                    t,
+                    n,
+                    what,
+                    p: a + d * t,
+                });
             }
         };
         for s in &self.solids {
@@ -462,7 +732,14 @@ impl Env {
                         take(t0, n, Surface::Wood);
                     }
                 }
-                Solid::Post { x, z, r: pr, y0, y1, tree } => {
+                Solid::Post {
+                    x,
+                    z,
+                    r: pr,
+                    y0,
+                    y1,
+                    tree,
+                } => {
                     let (o, e) = (Vec2::new(a.x - x, a.z - z), Vec2::new(d.x, d.z));
                     let (qa, qb, qc) = (e.dot(e), o.dot(e), o.dot(o) - (pr + r).powi(2));
                     let q = qb * qb - qa * qc;
@@ -471,14 +748,22 @@ impl Env {
                         let y = a.y + d.y * t;
                         if y > y0 && y < y1 {
                             let n = o + e * t;
-                            take(t, Vec3::new(n.x, 0.0, n.y).normalize_or(UP), Surface::Trunk(tree));
+                            take(
+                                t,
+                                Vec3::new(n.x, 0.0, n.y).normalize_or(UP),
+                                Surface::Trunk(tree),
+                            );
                         }
                     }
                     // boughs: a ball in the crown is caught after a while
                     if let Some(k) = tree {
                         let t = &self.trees[k];
                         let f = (b.y - t.y) / t.h;
-                        if f > 0.1 && f < 1.0 && (b.x - x).hypot(b.z - z) < t.r * (1.0 - f).powf(0.82) * 0.95 && rng.f() < d.length() * 1.5 {
+                        if f > 0.1
+                            && f < 1.0
+                            && (b.x - x).hypot(b.z - z) < t.r * (1.0 - f).powf(0.82) * 0.95
+                            && rng.f() < d.length() * 1.5
+                        {
                             take(1.0, (-d).normalize_or(UP), Surface::Bough(k));
                         }
                     }
@@ -516,10 +801,20 @@ impl Env {
         }
         for s in &self.solids {
             if let Solid::Block { lo, hi } = *s {
-                let e = [q.x - lo.x + r, hi.x + r - q.x, q.y - lo.z + r, hi.z + r - q.y];
+                let e = [
+                    q.x - lo.x + r,
+                    hi.x + r - q.x,
+                    q.y - lo.z + r,
+                    hi.z + r - q.y,
+                ];
                 if e.iter().all(|e| *e > 0.0) {
                     let i = (0..4).min_by(|a, b| e[*a].total_cmp(&e[*b])).unwrap_or(0);
-                    q += [Vec2::new(-e[0], 0.0), Vec2::new(e[1], 0.0), Vec2::new(0.0, -e[2]), Vec2::new(0.0, e[3])][i];
+                    q += [
+                        Vec2::new(-e[0], 0.0),
+                        Vec2::new(e[1], 0.0),
+                        Vec2::new(0.0, -e[2]),
+                        Vec2::new(0.0, e[3]),
+                    ][i];
                 }
             }
         }
@@ -535,14 +830,33 @@ impl Env {
         let meshes = [
             [r.mesh(&spray(4)), r.mesh(&spray(2))],
             [bark, bark],
-            [r.mesh(&s.lump_mesh(11, 5.3, 0.0, 0.42, one)), r.mesh(&s.lump_mesh(8, 5.3, 0.0, 0.30, one))],
+            [
+                r.mesh(&s.lump_mesh(11, 5.3, 0.0, 0.42, one)),
+                r.mesh(&s.lump_mesh(8, 5.3, 0.0, 0.30, one)),
+            ],
         ];
-        let mut mats = [Mat::stuff(0.0, Vec3::new(0.022, 0.060, 0.034), Vec3::ZERO), Mat::stuff(10.0, Vec3::new(0.1, 0.08, 0.06), Vec3::ZERO), Mat::snow(0.2, 0.2, 0.4, 0.0)];
+        let mut mats = [
+            Mat::stuff(0.0, Vec3::new(0.022, 0.060, 0.034), Vec3::ZERO),
+            Mat::stuff(10.0, Vec3::new(0.1, 0.08, 0.06), Vec3::ZERO),
+            Mat::snow(0.2, 0.2, 0.4, 0.0),
+        ];
         let mut pillows = 0;
         for k in 0..3 {
             mats[k].tint.w = 1.0; // sway
             let (all, base) = &self.stands[k];
-            let mut d = StandDesc { mesh: meshes[k], kind: k, inst: all[..self.near_len[k]].to_vec(), base: base[..self.near_len[k]].to_vec(), spans: self.near_spans.iter().map(|s| s[k].start as u32..s[k].end as u32).collect(), far: self.near_spans.len(), mat: mats[k] };
+            let mut d = StandDesc {
+                mesh: meshes[k],
+                kind: k,
+                inst: all[..self.near_len[k]].to_vec(),
+                base: base[..self.near_len[k]].to_vec(),
+                spans: self
+                    .near_spans
+                    .iter()
+                    .map(|s| s[k].start as u32..s[k].end as u32)
+                    .collect(),
+                far: self.near_spans.len(),
+                mat: mats[k],
+            };
             for sector in self.far_spans.chunks(self.far_spans.len().div_ceil(14)) {
                 let o = d.inst.len() as u32;
                 for (_, s) in sector {
@@ -553,21 +867,61 @@ impl Env {
             }
             pillows = r.stand(d);
         }
-        let mut add = |m: &crate::volume::Mesh, paint, mat, cast| crate::render::Draw { mesh: r.mesh(m), paint, mat, cast };
+        let mut add = |m: &crate::volume::Mesh, paint, mat, cast| crate::render::Draw {
+            mesh: r.mesh(m),
+            paint,
+            mat,
+            cast,
+            show: true,
+        };
         use crate::render::Paint::{Snow as White, Stuff};
         let v = Vec3::new;
         let draws = vec![
-            add(&self.wood.m, Stuff, Mat::stuff(-1.0, v(0.13, 0.075, 0.040), v(0.27, 0.165, 0.095)), true),
-            add(&self.stone.m, Stuff, Mat::stuff(9.0, v(0.20, 0.20, 0.21), Vec3::ZERO), true),
-            add(&self.panes.m, Stuff, Mat::stuff(12.0, v(5.2, 2.5, 0.75), Vec3::ZERO), false),
-            add(&self.posts.m, Stuff, Mat::stuff(10.0, v(0.1, 0.08, 0.06), Vec3::ZERO), true),
-            add(&self.boards.m, Stuff, Mat::stuff(-1.0, v(0.50, 0.045, 0.035), v(0.62, 0.58, 0.50)), true),
+            add(
+                &self.wood.m,
+                Stuff,
+                Mat::stuff(-1.0, v(0.13, 0.075, 0.040), v(0.27, 0.165, 0.095)),
+                true,
+            ),
+            add(
+                &self.stone.m,
+                Stuff,
+                Mat::stuff(9.0, v(0.20, 0.20, 0.21), Vec3::ZERO),
+                true,
+            ),
+            add(
+                &self.panes.m,
+                Stuff,
+                Mat::stuff(12.0, v(5.2, 2.5, 0.75), Vec3::ZERO),
+                false,
+            ),
+            add(
+                &self.posts.m,
+                Stuff,
+                Mat::stuff(10.0, v(0.1, 0.08, 0.06), Vec3::ZERO),
+                true,
+            ),
+            add(
+                &self.boards.m,
+                Stuff,
+                Mat::stuff(-1.0, v(0.50, 0.045, 0.035), v(0.62, 0.58, 0.50)),
+                true,
+            ),
             add(&self.roof, White, Mat::snow(0.28, 0.1, 1.0, 0.0), true),
         ];
         let ice = r.mesh(&self.ice.m);
         r.hang_ice(ice);
-        let splats = (0..5).map(|k| s.splat_mesh(44, k as f32 * 4.1 + 2.0)).collect::<Vec<_>>().iter().map(|m| r.mesh(m)).collect();
-        Shown { pillows, draws, splats }
+        let splats = (0..5)
+            .map(|k| s.splat_mesh(44, k as f32 * 4.1 + 2.0))
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|m| r.mesh(m))
+            .collect();
+        Shown {
+            pillows,
+            draws,
+            splats,
+        }
     }
     pub fn draw(&mut self, r: &mut Renderer, s: &mut Snow, f: &mut crate::render::Frame) {
         let shown = match self.shown.take() {

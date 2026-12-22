@@ -34,5 +34,8 @@ winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
+
 [lints]
 workspace = true

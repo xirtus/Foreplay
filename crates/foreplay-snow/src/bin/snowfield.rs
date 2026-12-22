@@ -3,12 +3,13 @@
 //! - no arguments: a window to play in
 //! - `--shots DIR`: play a fixed scene without a window and save its pictures there
 //! - `--bench`: time that scene, simulation and drawing apart
+//! - `--until 200`: stop that scene after so many frames
 //! - `--browser`: resolve everything as coarsely as the browser version does
-//! - `--size 1920x1080`, `--temp -3`, `--light golden|noon|blue`
+//! - `--size 1920x1080` in real pixels, `--temp -3`, `--light golden|noon|blue`
+use bevy_math::Vec2;
+use foreplay_snow::Detail;
 use foreplay_snow::play::{Input, Play};
 use foreplay_snow::render::{Light, Look, Renderer};
-use foreplay_snow::Detail;
-use bevy_math::Vec2;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
@@ -21,15 +22,26 @@ type Failure = Box<dyn std::error::Error>;
 struct Options {
     detail: Detail,
     look: Look,
-    size: (u32, u32),
+    size: Option<(u32, u32)>,
     temp: f32,
     light: Light,
     shots: Option<String>,
     only: Option<String>,
     bench: bool,
+    until: u32,
 }
 fn options() -> Result<Options, Failure> {
-    let mut o = Options { detail: Detail::FINE, look: Look::FINE, size: (1920, 1080), temp: -3.0, light: Light::golden(), shots: None, only: None, bench: false };
+    let mut o = Options {
+        detail: Detail::FINE,
+        look: Look::FINE,
+        size: None,
+        temp: -3.0,
+        light: Light::golden(),
+        shots: None,
+        only: None,
+        bench: false,
+        until: 690,
+    };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
         let mut value = || a.next().ok_or_else(|| format!("{k} needs a value"));
@@ -38,11 +50,12 @@ fn options() -> Result<Options, Failure> {
             "--bench" => o.bench = true,
             "--shots" => o.shots = Some(value()?),
             "--only" => o.only = Some(value()?),
+            "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once('x').ok_or("--size takes WIDTHxHEIGHT")?;
-                o.size = (w.parse()?, h.parse()?);
+                o.size = Some((w.parse()?, h.parse()?));
             }
             "--light" => {
                 o.light = match value()?.as_str() {
@@ -62,12 +75,27 @@ fn main() -> Result<(), Failure> {
         return scene(&o);
     }
     let el = EventLoop::new()?;
-    let mut app = App { o, run: None, input: Input::default(), keys: Default::default(), held: false, slow: false, failed: None };
+    let mut app = App {
+        o,
+        run: None,
+        input: Input::default(),
+        keys: Default::default(),
+        held: false,
+        slow: false,
+        failed: None,
+    };
     el.run_app(&mut app)?;
     app.failed.map_or(Ok(()), Err)
 }
-fn device(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), Failure> {
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() }))?;
+fn device(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), Failure> {
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: surface,
+        ..Default::default()
+    }))?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("snowfield"),
         required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
@@ -82,55 +110,130 @@ fn device(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Res
 type Cue = (u32, fn(&mut Play, &mut Input));
 const CUES: &[Cue] = &[
     (0, |p, _| p.pitch = -0.06),
-    (31, |p, i| { (p.yaw, p.pitch) = (-1.6, -0.75); i.scoop = true }),
+    (31, |p, i| {
+        (p.yaw, p.pitch) = (-1.6, -0.75);
+        i.scoop = true
+    }),
     (150, |_, i| i.scoop = false),
-    (200, |p, _| (p.yaw, p.pitch) = (0.0, -0.12)),
+    (200, |p, _| (p.yaw, p.pitch) = (0.0, -0.5)),
     (215, |_, i| i.fire = true),
     (255, |_, i| i.fire = false),
-    (290, |p, i| { (p.yaw, p.pitch) = (1.2, -0.2); i.walk.x = 1.0 }),
+    (290, |p, i| {
+        (p.yaw, p.pitch) = (1.2, -0.2);
+        i.walk.x = 1.0
+    }),
     (400, |_, i| i.walk.x = 0.0),
     (410, |p, _| (p.yaw, p.pitch) = (4.0, -0.55)),
+    (470, |p, i| {
+        (p.yaw, p.pitch) = (4.6, -0.7);
+        i.scoop = true
+    }),
+    (540, |_, i| i.scoop = false),
+    (600, |p, _| p.pitch = -0.45),
+    (605, |_, i| i.fire = true),
+    (640, |_, i| i.fire = false),
 ];
-const SHOTS: &[(u32, &str)] = &[(30, "arena"), (43, "scoop"), (52, "lift"), (195, "ball"), (250, "windup"), (264, "throw"), (275, "impact"), (360, "walk"), (460, "prints")];
+const SHOTS: &[(u32, &str)] = &[
+    (30, "arena"),
+    (43, "scoop"),
+    (52, "lift"),
+    (195, "ball"),
+    (250, "windup"),
+    (264, "burst"),
+    (275, "fall"),
+    (360, "walk"),
+    (460, "prints"),
+    (658, "splash"),
+    (690, "crater"),
+];
 
 fn scene(o: &Options) -> Result<(), Failure> {
     let (adapter, dev, queue) = device(&wgpu::Instance::default(), None)?;
-    println!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
+    println!(
+        "{} ({:?})",
+        adapter.get_info().name,
+        adapter.get_info().backend
+    );
     let mut p = Play::new(o.detail, o.temp);
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut r = Renderer::new(dev, queue, format, o.look, &mut p.snow);
     r.light = o.light;
-    let (w, h) = o.size;
-    let t = r.dev.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+    let (w, h) = o.size.unwrap_or((1920, 1080));
+    let t = r.dev.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
     let view = t.create_view(&Default::default());
     let mut i = Input::default();
-    let (mut sim, mut draw) = (vec![], vec![]);
-    for n in 0..=460u32 {
+    let (mut sim, mut hand, mut draw) = (vec![], vec![], vec![]);
+    for n in 0..=o.until {
         for (_, f) in CUES.iter().filter(|c| c.0 == n) {
             f(&mut p, &mut i);
         }
         let t0 = Instant::now();
         p.update(1.0 / 60.0, &i);
         sim.push(t0.elapsed().as_secs_f32() * 1e3);
-        let shot = SHOTS.iter().find(|s| s.0 == n && o.only.as_ref().is_none_or(|k| k.split(',').any(|k| k == s.1)));
+        let shot = SHOTS.iter().find(|s| {
+            s.0 == n
+                && o.only
+                    .as_ref()
+                    .is_none_or(|k| k.split(',').any(|k| k == s.1))
+        });
         if o.bench || (shot.is_some() && o.shots.is_some()) {
             let t0 = Instant::now();
             let f = p.frame(&mut r);
             r.render(&mut p.snow, &f, &view, w, h);
+            hand.push(t0.elapsed().as_secs_f32() * 1e3);
             r.wait();
             draw.push(t0.elapsed().as_secs_f32() * 1e3);
         }
         if let (Some((_, name)), Some(dir)) = (shot, &o.shots) {
             std::fs::create_dir_all(dir)?;
-            image::RgbaImage::from_raw(w, h, r.read(&t)).ok_or("the picture came back incomplete")?.save(format!("{dir}/{name}.png"))?;
+            image::RgbaImage::from_raw(w, h, r.read(&t))
+                .ok_or("the picture came back incomplete")?
+                .save(format!("{dir}/{name}.png"))?;
             let e = p.eye().p;
-            println!("{name} {n}: eye {:.3} {:.3} {:.3}, ball {:.1} cm {:.0} g, flowing {}, grains {}, lumps {}, drift {:.3} kg", e.x, e.y, e.z, p.arms.r * 200.0, p.arms.kg * 1e3, p.snow.flowing(), p.snow.d.g.len(), p.snow.d.l.len(), p.snow.ledger().drift);
+            println!(
+                "{name} {n}: eye {:.3} {:.3} {:.3}, ball {:.1} cm {:.0} g, flowing {}, grains {}, lumps {}, drift {:.3} kg",
+                e.x,
+                e.y,
+                e.z,
+                p.arms.r * 200.0,
+                p.arms.kg * 1e3,
+                p.snow.flowing(),
+                p.snow.d.g.len(),
+                p.snow.d.l.len(),
+                p.drift()
+            );
         }
     }
-    for (name, mut v) in [("simulation", sim), ("drawing", draw)] {
+    if o.bench {
+        println!("setting up the picture: {:.0} ms, once", hand.remove(0));
+        draw.remove(0);
+    }
+    for (name, mut v) in [
+        ("snow", sim),
+        ("handing it to the graphics card", hand),
+        ("until the picture is done", draw),
+    ] {
         v.sort_by(f32::total_cmp);
         if let Some(max) = v.last() {
-            println!("{name}: median {:.2} ms, 99th percentile {:.2} ms, slowest {max:.2} ms over {} frames", v[v.len() / 2], v[v.len() * 99 / 100], v.len());
+            println!(
+                "{name}: median {:.2} ms, 99th percentile {:.2} ms, slowest {max:.2} ms over {} frames",
+                v[v.len() / 2],
+                v[v.len() * 99 / 100],
+                v.len()
+            );
         }
     }
     Ok(())
@@ -161,13 +264,24 @@ struct App {
 }
 impl App {
     fn start(&self, el: &ActiveEventLoop) -> Result<Run, Failure> {
-        let size = winit::dpi::LogicalSize::new(1280, 720);
-        let window = Arc::new(el.create_window(Window::default_attributes().with_title("Snowfield").with_inner_size(size))?);
+        let size: winit::dpi::Size = match self.o.size {
+            Some(s) => winit::dpi::PhysicalSize::<u32>::from(s).into(),
+            None => winit::dpi::LogicalSize::new(1280, 720).into(),
+        };
+        let window = Arc::new(
+            el.create_window(
+                Window::default_attributes()
+                    .with_title("Snowfield")
+                    .with_inner_size(size),
+            )?,
+        );
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone())?;
         let (adapter, dev, queue) = device(&instance, Some(&surface))?;
         let size = window.inner_size();
-        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).ok_or("this display cannot show the picture")?;
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("this display cannot show the picture")?;
         // the picture is finished with its own curve, so it goes out as it is
         let view_format = config.format.remove_srgb_suffix();
         config.view_formats = vec![view_format];
@@ -176,14 +290,33 @@ impl App {
         let mut p = Play::new(self.o.detail, self.o.temp);
         let mut r = Renderer::new(dev, queue, view_format, self.o.look, &mut p.snow);
         r.light = self.o.light;
-        println!("{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall. T slow motion, 1 2 3 light, Esc lets go of the mouse.", adapter.get_info().name);
-        Ok(Run { window, surface, config, view_format, r, p, last: Instant::now(), times: VecDeque::new(), titled: Instant::now(), sim: 0.0 })
+        println!(
+            "{}: WASD walk, Shift run, Space jump, Q crouch. Right mouse or R scoops, left mouse or E winds up and throws, F packs, N sets the ball down, G smooths a wall. T slow motion, 1 2 3 light, Esc lets go of the mouse.",
+            adapter.get_info().name
+        );
+        Ok(Run {
+            window,
+            surface,
+            config,
+            view_format,
+            r,
+            p,
+            last: Instant::now(),
+            times: VecDeque::new(),
+            titled: Instant::now(),
+            sim: 0.0,
+        })
     }
     fn hold(&mut self, on: bool) {
         let Some(run) = &self.run else { return };
         self.held = on;
         let w = &run.window;
-        let _ = if on { w.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined)) } else { w.set_cursor_grab(CursorGrabMode::None) };
+        let _ = if on {
+            w.set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| w.set_cursor_grab(CursorGrabMode::Confined))
+        } else {
+            w.set_cursor_grab(CursorGrabMode::None)
+        };
         w.set_cursor_visible(!on);
         if !on {
             (self.input, self.keys) = Default::default();
@@ -195,7 +328,8 @@ impl App {
         run.last = Instant::now();
         let k = |a: usize, b: usize| self.keys[a] as i32 as f32 - self.keys[b] as i32 as f32;
         self.input.walk = Vec2::new(k(0, 1), k(3, 2));
-        run.p.update(dt * if self.slow { 0.25 } else { 1.0 }, &self.input);
+        run.p
+            .update(dt * if self.slow { 0.25 } else { 1.0 }, &self.input);
         (self.input.jump, self.input.pack, self.input.put) = (false, false, false);
         run.sim += (run.last.elapsed().as_secs_f32() * 1e3 - run.sim) * 0.1;
         use wgpu::CurrentSurfaceTexture as C;
@@ -207,9 +341,18 @@ impl App {
             }
             _ => return,
         };
-        let view = out.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(run.view_format), ..Default::default() });
+        let view = out.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(run.view_format),
+            ..Default::default()
+        });
         let f = run.p.frame(&mut run.r);
-        run.r.render(&mut run.p.snow, &f, &view, run.config.width, run.config.height);
+        run.r.render(
+            &mut run.p.snow,
+            &f,
+            &view,
+            run.config.width,
+            run.config.height,
+        );
         run.r.queue.present(out);
         run.times.push_back(dt * 1e3);
         if run.times.len() > 240 {
@@ -218,10 +361,21 @@ impl App {
         if run.titled.elapsed().as_secs_f32() > 0.5 {
             run.titled = Instant::now();
             let n = run.times.len() as f32;
-            let (mean, worst) = (run.times.iter().sum::<f32>() / n, run.times.iter().copied().fold(0.0, f32::max));
+            let (mean, worst) = (
+                run.times.iter().sum::<f32>() / n,
+                run.times.iter().copied().fold(0.0, f32::max),
+            );
             let a = &run.p.arms;
-            let ball = if a.has() { format!("{:.0} g ball, {:.1} cm", a.kg * 1e3, a.r * 200.0) } else { "empty hands".into() };
-            run.window.set_title(&format!("Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}", 1e3 / mean, run.sim));
+            let ball = if a.has() {
+                format!("{:.0} g ball, {:.1} cm", a.kg * 1e3, a.r * 200.0)
+            } else {
+                "empty hands".into()
+            };
+            run.window.set_title(&format!(
+                "Snowfield: {:.0} frames a second, slowest {worst:.0} ms, snow {:.1} ms, {ball}",
+                1e3 / mean,
+                run.sim
+            ));
         }
     }
     fn key(&mut self, k: KeyCode, down: bool, repeat: bool) {
@@ -297,7 +451,9 @@ impl ApplicationHandler for App {
         }
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, e: DeviceEvent) {
-        if let (DeviceEvent::MouseMotion { delta: (x, y) }, true, Some(r)) = (e, self.held, &mut self.run) {
+        if let (DeviceEvent::MouseMotion { delta: (x, y) }, true, Some(r)) =
+            (e, self.held, &mut self.run)
+        {
             r.p.yaw -= x as f32 * 0.0021;
             r.p.pitch = (r.p.pitch - y as f32 * 0.0021).clamp(-1.45, 1.35);
         }

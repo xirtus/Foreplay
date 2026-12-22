@@ -18,7 +18,14 @@ pub struct Grid {
 }
 impl Grid {
     pub fn new(gn: usize, cell: f32) -> Grid {
-        Grid { gn, cell, half: gn as f32 * cell * 0.5, nt: gn / TILE, area: cell * cell, u: cell / 0.02 }
+        Grid {
+            gn,
+            cell,
+            half: gn as f32 * cell * 0.5,
+            nt: gn / TILE,
+            area: cell * cell,
+            u: cell / 0.02,
+        }
     }
     pub fn inside(&self, x: f32, z: f32) -> bool {
         x.abs() < self.half - 0.1 && z.abs() < self.half - 0.1
@@ -67,10 +74,22 @@ pub fn props(t: f32) -> Props {
     // Repose fit for ice grains: 27.84 + 0.92e23 exp(-1.15 eV / kT) degrees, capped at 50.
     let k = 8.617e-5_f64 * (t.min(-1.0) as f64 + 273.15);
     let deg = (27.84 + 0.92e23 * libm::exp(-1.15 / k)).min(50.0) as f32; // aged grains hold steeper in a small funnel; big fresh piles do not
-    let deg = if t > 0.0 { lerp(deg, 40.0, clamp(t / 2.0, 0.0, 1.0)) } else { deg };
-    let coh = if t <= -2.0 { smooth(-19.0, -2.0, t) } else { lerp(1.0, 0.72, clamp((t + 2.0) / 4.0, 0.0, 1.0)) };
+    let deg = if t > 0.0 {
+        lerp(deg, 40.0, clamp(t / 2.0, 0.0, 1.0))
+    } else {
+        deg
+    };
+    let coh = if t <= -2.0 {
+        smooth(-19.0, -2.0, t)
+    } else {
+        lerp(1.0, 0.72, clamp((t + 2.0) / 4.0, 0.0, 1.0))
+    };
     Props {
-        fresh_rho: if t < -2.0 { lerp(70.0, 160.0, clamp((t + 18.0) / 16.0, 0.0, 1.0)) } else { lerp(160.0, 380.0, clamp((t + 2.0) / 4.0, 0.0, 1.0)) },
+        fresh_rho: if t < -2.0 {
+            lerp(70.0, 160.0, clamp((t + 18.0) / 16.0, 0.0, 1.0))
+        } else {
+            lerp(160.0, 380.0, clamp((t + 2.0) / 4.0, 0.0, 1.0))
+        },
         cohesion: coh,
         repose_tan: deg.to_radians().dtan(),
         wet: clamp((t + 1.0) / 3.0, 0.0, 1.0),
@@ -120,7 +139,9 @@ pub fn depth_at(x: f32, z: f32) -> f32 {
     let base = 0.40 + 0.10 * fbm2(x * 0.16, z * 0.16, 3);
     let powder = smooth(3.0, 9.0, -x * 0.35 + z * 0.9) * 0.26; // deep meadow to the south
     let drift = 0.16 * smooth(0.1, 0.7, fbm2(x * 0.33 + 4.0, z * 0.13, 3) + 0.25);
-    let ripple = 0.010 * vn2(x * 1.1 + 0.6 * vn2(z, x), z * 5.0 + vn2(x * 1.3, z) * 1.4) * smooth(-2.0, 8.0, x);
+    let ripple = 0.010
+        * vn2(x * 1.1 + 0.6 * vn2(z, x), z * 5.0 + vn2(x * 1.3, z) * 1.4)
+        * smooth(-2.0, 8.0, x);
     let w = walkway(x, z);
     let d = base + powder + drift + ripple + 0.006 * vn2(x * 3.0, z * 3.0);
     lerp(d, 0.34 + 0.03 * vn2(x * 0.8, z * 0.8), smooth(0.8, -0.2, w)).max(0.12) - stone(x, z)
@@ -166,7 +187,9 @@ impl Field {
     }
     /// Untouched ground and snow for one tile. The slow terms are worked out on a lattice of 4 cells.
     fn fresh_tile(g: Grid, t: usize, o: &mut [[f32; TILE * TILE]; 3]) {
-        let Grid { gn, cell, half, nt, .. } = g;
+        let Grid {
+            gn, cell, half, nt, ..
+        } = g;
         const L: usize = TILE / 4 + 1;
         let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
         let at = |i: usize| i as f32 * cell - half;
@@ -212,6 +235,7 @@ impl Field {
         let todo: Vec<usize> = (0..nt * nt).filter(|&t| was(self, t) || !same).collect();
         let (g, c) = (self.g, Cells::of(self));
         each(self.parallel && todo.len() > 32, &todo, |&t| {
+            #[allow(clippy::redundant_locals)]
             let c = c; // take the whole struct: it is what may cross threads, not its bare pointers
             let mut o = [[0.0f32; TILE * TILE]; 3];
             Field::fresh_tile(g, t, &mut o);
@@ -230,7 +254,11 @@ impl Field {
             }
         });
         for t in todo {
-            self.dirty[t] = if was(self, t) || self.dirty[t] == 3 { 3 } else { 2 };
+            self.dirty[t] = if was(self, t) || self.dirty[t] == 3 {
+                3
+            } else {
+                2
+            };
             self.used[t] = 0;
         }
         self.ready = true;
@@ -265,7 +293,11 @@ impl Field {
         let (i, j) = (fx as usize, fz as usize);
         let (u, v) = (fx - i as f32, fz - j as f32);
         let k = j * gn + i;
-        lerp(lerp(a[k], a[k + 1], u), lerp(a[k + gn], a[k + gn + 1], u), v)
+        lerp(
+            lerp(a[k], a[k + 1], u),
+            lerp(a[k + gn], a[k + gn + 1], u),
+            v,
+        )
     }
     pub fn ground_h(&self, x: f32, z: f32) -> f32 {
         self.bil(&self.ground, x, z)
@@ -283,7 +315,12 @@ impl Field {
         self.bil(&self.loose, x, z)
     }
     pub fn normal(&self, x: f32, z: f32, e: f32) -> V3 {
-        v3(self.surf(x - e, z) - self.surf(x + e, z), 2.0 * e, self.surf(x, z - e) - self.surf(x, z + e)).norm()
+        v3(
+            self.surf(x - e, z) - self.surf(x + e, z),
+            2.0 * e,
+            self.surf(x, z - e) - self.surf(x, z + e),
+        )
+        .norm()
     }
     pub fn mass(&self) -> f64 {
         let mut s = 0.0f64;
@@ -305,8 +342,26 @@ impl Field {
     }
 
     /// Spread `mass` kg as an oriented, lumpy Gaussian. Returns false if it fell off the map.
-    pub fn deposit(&mut self, x: f32, z: f32, mass: f32, sx: f32, sz: f32, yaw: f32, rho: f32, loose: f32, lump: f32) -> bool {
-        let Grid { gn, cell, half, area, u: gu, .. } = self.g;
+    pub fn deposit(
+        &mut self,
+        x: f32,
+        z: f32,
+        mass: f32,
+        sx: f32,
+        sz: f32,
+        yaw: f32,
+        rho: f32,
+        loose: f32,
+        lump: f32,
+    ) -> bool {
+        let Grid {
+            gn,
+            cell,
+            half,
+            area,
+            u: gu,
+            ..
+        } = self.g;
         if mass <= 0.0 {
             return true;
         }
@@ -328,7 +383,15 @@ impl Field {
             if q > 5.6 {
                 0.0
             } else {
-                (-0.5 * q).dexp() * (1.0 + lump * (h3(i as i32 / 2, j as i32 / 2, sq) * 1.2 - 0.6 + vn2(i as f32 * gu * 0.23 + sq as f32 * 3.7, j as f32 * gu * 0.23))).max(0.03)
+                (-0.5 * q).dexp()
+                    * (1.0
+                        + lump
+                            * (h3(i as i32 / 2, j as i32 / 2, sq) * 1.2 - 0.6
+                                + vn2(
+                                    i as f32 * gu * 0.23 + sq as f32 * 3.7,
+                                    j as f32 * gu * 0.23,
+                                )))
+                    .max(0.03)
             }
         };
         let mut tot = 0.0;
@@ -356,16 +419,41 @@ impl Field {
 
     /// One boot print. Compacts the column under the sole to the density that carries the load,
     /// shoves a share sideways into a broken rim and keeps the tread. Mass conserving.
-    pub fn stamp_foot(&mut self, x: f32, z: f32, yaw: f32, len: f32, wid: f32, kpa: f32, seed: u32) -> StampOut {
-        let Grid { gn, cell, half, area, u: gu, .. } = self.g;
+    pub fn stamp_foot(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        len: f32,
+        wid: f32,
+        kpa: f32,
+        seed: u32,
+    ) -> StampOut {
+        let Grid {
+            gn,
+            cell,
+            half,
+            area,
+            u: gu,
+            ..
+        } = self.g;
         let p = props(self.temp);
         let depth = self.depth(x, z);
         let g = self.ground_h(x, z);
         let rho0 = self.density(x, z).max(30.0);
         let crust = crust_at(x, z) * (1.0 - self.looseness(x, z)) * smooth(-0.5, -4.0, self.temp);
-        let mut out = StampOut { depth, ..Default::default() };
+        let mut out = StampOut {
+            depth,
+            ..Default::default()
+        };
         let hold = crust * 70.0 > kpa; // the crust carries a soft step
-        let rho_f = if hold { rho0 * 1.06 } else { rho_for_pressure(kpa * 1.35) }.max(rho0 * 1.02).min(640.0);
+        let rho_f = if hold {
+            rho0 * 1.06
+        } else {
+            rho_for_pressure(kpa * 1.35)
+        }
+        .max(rho0 * 1.02)
+        .min(640.0);
         out.broke = if crust > 0.25 && !hold { crust } else { 0.0 };
         let hc = depth * rho0 / rho_f;
         let sole = g + hc;
@@ -399,7 +487,11 @@ impl Field {
                 }
                 let k = j * gn + i;
                 // lugs: chevrons on the ball, bars on the heel
-                let lug = if a < -len * 0.18 { ((a * 95.0).dsin() > 0.1) as i32 as f32 } else { (((a - b.abs() * 0.7) * 95.0).dsin() > 0.0) as i32 as f32 };
+                let lug = if a < -len * 0.18 {
+                    ((a * 95.0).dsin() > 0.1) as i32 as f32
+                } else {
+                    (((a - b.abs() * 0.7) * 95.0).dsin() > 0.0) as i32 as f32
+                };
                 let tilt = 0.012 * (a / len);
                 let want = (sole + lug * 0.010 - tilt).max(self.ground[k] + 0.004);
                 let cur = self.ground[k] + self.h[k];
@@ -433,7 +525,9 @@ impl Field {
                 return 0.0;
             }
             let q = (d - rimw * 0.55) / (rimw * 0.5);
-            let n = 0.6 + 0.55 * h3(i as i32 / 2, j as i32 / 2, sdn) + 0.75 * vn2(i as f32 * gu * 0.31 + seed as f32, j as f32 * gu * 0.31);
+            let n = 0.6
+                + 0.55 * h3(i as i32 / 2, j as i32 / 2, sdn)
+                + 0.75 * vn2(i as f32 * gu * 0.31 + seed as f32, j as f32 * gu * 0.31);
             (-q * q).dexp() * n.max(0.02) * (1.0 + 0.5 * a / len)
         };
         let mut tot = 0.0;
@@ -459,8 +553,25 @@ impl Field {
     }
 
     /// Cut everything above an ellipsoidal bowl (a hand, a shovel tip, a blast). Returns kg removed.
-    pub fn carve(&mut self, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32, yaw: f32, rough: f32) -> f32 {
-        let Grid { gn, cell, half, area, u: gu, .. } = self.g;
+    pub fn carve(
+        &mut self,
+        x: f32,
+        y: f32,
+        z: f32,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        yaw: f32,
+        rough: f32,
+    ) -> f32 {
+        let Grid {
+            gn,
+            cell,
+            half,
+            area,
+            u: gu,
+            ..
+        } = self.g;
         let r = rx.max(rz) + cell;
         let (i0, i1) = self.g.range(x, r);
         let (j0, j1) = self.g.range(z, r);
@@ -470,7 +581,10 @@ impl Field {
             for i in i0..=i1 {
                 let (dx, dz) = (i as f32 * cell - half - x, j as f32 * cell - half - z);
                 let (a, b) = ((dx * c - dz * s) / rx, (dx * s + dz * c) / rz);
-                let n = 1.0 + rough * (0.35 * vn2(i as f32 * gu * 0.35, j as f32 * gu * 0.35 + y * 9.0) + 0.3 * (h2(i as i32, j as i32) - 0.5));
+                let n = 1.0
+                    + rough
+                        * (0.35 * vn2(i as f32 * gu * 0.35, j as f32 * gu * 0.35 + y * 9.0)
+                            + 0.3 * (h2(i as i32, j as i32) - 0.5));
                 let q = (a * a + b * b) * n;
                 if q >= 1.0 {
                     continue;
@@ -491,8 +605,24 @@ impl Field {
     }
     /// Cut a rectangle down to `ybot` (or to the ground plus `clear` when `ybot` is below it),
     /// with edges that wander. Used by the shovel and by plough blades. Returns kg removed.
-    pub fn carve_quad(&mut self, x: f32, z: f32, yaw: f32, hw: f32, hl: f32, ybot: f32, clear: f32, wander: f32) -> f32 {
-        let Grid { gn, cell, half, area, .. } = self.g;
+    pub fn carve_quad(
+        &mut self,
+        x: f32,
+        z: f32,
+        yaw: f32,
+        hw: f32,
+        hl: f32,
+        ybot: f32,
+        clear: f32,
+        wander: f32,
+    ) -> f32 {
+        let Grid {
+            gn,
+            cell,
+            half,
+            area,
+            ..
+        } = self.g;
         let r = hw + hl + 0.08;
         let (i0, i1) = self.g.range(x, r);
         let (j0, j1) = self.g.range(z, r);
@@ -503,14 +633,16 @@ impl Field {
                 let (wx, wz) = (i as f32 * cell - half, j as f32 * cell - half);
                 let (dx, dz) = (wx - x, wz - z);
                 let a = dx * s + dz * c;
-                let b = dx * c - dz * s + wander * (vn2(wx * 5.0, wz * 5.0) + 0.5 * vn2(wx * 14.0, wz * 14.0));
+                let b = dx * c - dz * s
+                    + wander * (vn2(wx * 5.0, wz * 5.0) + 0.5 * vn2(wx * 14.0, wz * 14.0));
                 let d = (a.abs() - hl).max(b.abs() - hw);
                 let cov = clamp(0.5 - d / cell, 0.0, 1.0);
                 if cov <= 0.0 {
                     continue;
                 }
                 let k = j * gn + i;
-                let bot = ybot.max(self.ground[k] + clear * (0.6 + 0.8 * h2(i as i32 / 2, j as i32 / 2)));
+                let bot =
+                    ybot.max(self.ground[k] + clear * (0.6 + 0.8 * h2(i as i32 / 2, j as i32 / 2)));
                 let cur = self.ground[k] + self.h[k];
                 if cur > bot {
                     let dh = (cur - bot) * cov;
@@ -553,8 +685,25 @@ impl Field {
     /// Drag a round body (a shin, a rolling ball) from a to b with its underside at `ybot`.
     /// The snow in its way goes ahead and to both sides. Returns kg displaced; `spray` of it is
     /// kept back for the caller to throw as chunks and powder.
-    pub fn plough(&mut self, ax: f32, az: f32, bx: f32, bz: f32, r: f32, ybot: f32, ahead: f32, spray: f32) -> (f32, f32) {
-        let Grid { gn, cell, half, area, u: gu, .. } = self.g;
+    pub fn plough(
+        &mut self,
+        ax: f32,
+        az: f32,
+        bx: f32,
+        bz: f32,
+        r: f32,
+        ybot: f32,
+        ahead: f32,
+        spray: f32,
+    ) -> (f32, f32) {
+        let Grid {
+            gn,
+            cell,
+            half,
+            area,
+            u: gu,
+            ..
+        } = self.g;
         let (dx, dz) = (bx - ax, bz - az);
         let l = (dx * dx + dz * dz).sqrt();
         if l < 1e-5 {
@@ -562,15 +711,22 @@ impl Field {
         }
         let (ux, uz) = (dx / l, dz / l);
         let rr = r + cell;
-        let (i0, i1) = (self.g.range(ax.min(bx), rr).0, self.g.range(ax.max(bx), rr).1);
-        let (j0, j1) = (self.g.range(az.min(bz), rr).0, self.g.range(az.max(bz), rr).1);
+        let (i0, i1) = (
+            self.g.range(ax.min(bx), rr).0,
+            self.g.range(ax.max(bx), rr).1,
+        );
+        let (j0, j1) = (
+            self.g.range(az.min(bz), rr).0,
+            self.g.range(az.max(bz), rr).1,
+        );
         let mut m = 0.0;
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let (px, pz) = (i as f32 * cell - half - ax, j as f32 * cell - half - az);
                 let t = clamp(px * ux + pz * uz, 0.0, l);
                 let (ex, ez) = (px - ux * t, pz - uz * t);
-                let q = (ex * ex + ez * ez).sqrt() / (r * (1.0 + 0.22 * vn2(i as f32 * gu * 0.2, j as f32 * gu * 0.2)));
+                let q = (ex * ex + ez * ez).sqrt()
+                    / (r * (1.0 + 0.22 * vn2(i as f32 * gu * 0.2, j as f32 * gu * 0.2)));
                 if q >= 1.0 {
                     continue;
                 }
@@ -595,10 +751,30 @@ impl Field {
         let rho = props(self.temp).fresh_rho * 1.5;
         let yaw = uz.datan2(ux);
         let front = rest * ahead;
-        self.deposit(bx + ux * r * 1.35, bz + uz * r * 1.35, front, r * 0.35, r * 0.6, yaw, rho, 1.0, 0.9);
+        self.deposit(
+            bx + ux * r * 1.35,
+            bz + uz * r * 1.35,
+            front,
+            r * 0.35,
+            r * 0.6,
+            yaw,
+            rho,
+            1.0,
+            0.9,
+        );
         let sd = (rest - front) * 0.5;
         for sgn in [-1.0f32, 1.0] {
-            self.deposit(bx - uz * sgn * r * 1.4 + ux * r * 0.3, bz + ux * sgn * r * 1.4 + uz * r * 0.3, sd, r * 0.5, r * 0.28, yaw, rho, 0.9, 0.9);
+            self.deposit(
+                bx - uz * sgn * r * 1.4 + ux * r * 0.3,
+                bz + ux * sgn * r * 1.4 + uz * r * 0.3,
+                sd,
+                r * 0.5,
+                r * 0.28,
+                yaw,
+                rho,
+                0.9,
+                0.9,
+            );
         }
         (m, keep)
     }
@@ -609,10 +785,21 @@ impl Field {
     pub fn relax(&mut self, max_tiles: usize) -> usize {
         let nt = self.g.nt;
         if self.rough.is_empty() {
-            self.rough = (0..128 * 128).map(|q| 1.0 + 0.10 * (vn2((q % 128) as f32 * 0.125, (q / 128) as f32 * 0.125) * 0.7 + vn2(40.0 + (q % 128) as f32 * 0.31, (q / 128) as f32 * 0.31) * 0.3)).collect();
+            self.rough = (0..128 * 128)
+                .map(|q| {
+                    1.0 + 0.10
+                        * (vn2((q % 128) as f32 * 0.125, (q / 128) as f32 * 0.125) * 0.7
+                            + vn2(40.0 + (q % 128) as f32 * 0.31, (q / 128) as f32 * 0.31) * 0.3)
+                })
+                .collect();
         }
         let rn = std::mem::take(&mut self.rough);
-        let (g, tan, passes, c) = (self.g, props(self.temp).repose_tan.min(0.84), self.passes, Cells::of(self)); // 40 degrees: what fresh debris piles settle to
+        let (g, tan, passes, c) = (
+            self.g,
+            props(self.temp).repose_tan.min(0.84),
+            self.passes,
+            Cells::of(self),
+        ); // 40 degrees: what fresh debris piles settle to
         let mut moving = 0;
         if self.parallel {
             // A tile writes one cell past its own border. Tiles of one colour of a 2 x 2 pattern lie a whole
@@ -715,8 +902,14 @@ fn stir<const W: usize>(sf: &[f32], q: usize, steep: f32, lone: f32, hot: &mut [
     let mut any = 0u32;
     for i in 0..n {
         let c = s[i];
-        let a = ((c - r[i]).abs() >= steep) as u32 | ((c - d[i]).abs() >= steep) as u32 | ((c - dr[i]).abs() >= diag) as u32 | ((c - dl[i]).abs() >= diag) as u32;
-        let b = (c - l[i] > lone) as u32 & (c - r[i] > lone) as u32 & (c - u[i] > lone) as u32 & (c - d[i] > lone) as u32;
+        let a = ((c - r[i]).abs() >= steep) as u32
+            | ((c - d[i]).abs() >= steep) as u32
+            | ((c - dr[i]).abs() >= diag) as u32
+            | ((c - dl[i]).abs() >= diag) as u32;
+        let b = (c - l[i] > lone) as u32
+            & (c - r[i] > lone) as u32
+            & (c - u[i] > lone) as u32
+            & (c - d[i] > lone) as u32;
         hot[i] = a | b;
         any |= a | b;
     }
@@ -728,95 +921,123 @@ fn stir<const W: usize>(sf: &[f32], q: usize, steep: f32, lone: f32, hot: &mut [
 /// # Safety
 /// Writes cells of tile `t` and one cell around it: nobody else may touch those meanwhile.
 #[inline(never)]
-unsafe fn slump(g: Grid, f: Cells, t: usize, loose_tan: f32, passes: usize, rn: &[f32]) -> (f32, [f32; 9]) {
+unsafe fn slump(
+    g: Grid,
+    f: Cells,
+    t: usize,
+    loose_tan: f32,
+    passes: usize,
+    rn: &[f32],
+) -> (f32, [f32; 9]) {
     let Grid { gn, cell, nt, .. } = g;
     let bond = 5.5f32;
     let min_tan = loose_tan * 0.98;
     // SAFETY: the caller keeps others away; every index is inside the field because the outer ring of cells is left out.
     unsafe {
-    let (ti, tj) = (t % nt, t / nt);
-    let mut big = 0.0f32;
-    let mut wake = [0.0f32; 9]; // how much crossed each border
-    let (i0, j0) = ((ti * TILE).max(1), (tj * TILE).max(1));
-    let (i1, j1) = (((ti + 1) * TILE).min(gn - 2), ((tj + 1) * TILE).min(gn - 2));
-    // work on a local copy of the surface: most cells are rejected by four compares
-    const W: usize = TILE + 2;
-    let mut sf = [0.0f32; W * W];
-    let (oi, oj) = (i0 - 1, j0 - 1);
-    for j in 0..(j1 - oj + 1).min(W) {
-        let k = (oj + j) * gn + oi;
-        for i in 0..(i1 - oi + 1).min(W) {
-            sf[j * W + i] = *f.ground.add(k + i) + *f.h.add(k + i);
-        }
-    }
-    for pass in 0..passes {
-        let mut pb = 0.0f32;
-        for j in j0..j1 {
-            // most cells are at rest: a vector pass over the row marks those that could move
-            let mut hot = [0u32; TILE];
-            if !stir::<W>(&sf, (j - oj) * W + 1, cell * min_tan, cell * 0.22, &mut hot[..i1 - i0]) {
-                continue;
+        let (ti, tj) = (t % nt, t / nt);
+        let mut big = 0.0f32;
+        let mut wake = [0.0f32; 9]; // how much crossed each border
+        let (i0, j0) = ((ti * TILE).max(1), (tj * TILE).max(1));
+        let (i1, j1) = (((ti + 1) * TILE).min(gn - 2), ((tj + 1) * TILE).min(gn - 2));
+        // work on a local copy of the surface: most cells are rejected by four compares
+        const W: usize = TILE + 2;
+        let mut sf = [0.0f32; W * W];
+        let (oi, oj) = (i0 - 1, j0 - 1);
+        for j in 0..(j1 - oj + 1).min(W) {
+            let k = (oj + j) * gn + oi;
+            for i in 0..(i1 - oi + 1).min(W) {
+                sf[j * W + i] = *f.ground.add(k + i) + *f.h.add(k + i);
             }
-            let mut near = 0; // cells just after one that moved are looked at too
-            for i in i0..i1 {
-                if hot[i - i0] == 0 && near == 0 {
+        }
+        for pass in 0..passes {
+            let mut pb = 0.0f32;
+            for j in j0..j1 {
+                // most cells are at rest: a vector pass over the row marks those that could move
+                let mut hot = [0u32; TILE];
+                if !stir::<W>(
+                    &sf,
+                    (j - oj) * W + 1,
+                    cell * min_tan,
+                    cell * 0.22,
+                    &mut hot[..i1 - i0],
+                ) {
                     continue;
                 }
-                near = if near > 0 { near - 1 } else { 0 };
-                let k = j * gn + i;
-                let q = (j - oj) * W + i - oi;
-                // four axes, so piles come out round instead of as pyramids
-                for (nk, nq, ds) in [(k + 1, q + 1, 1.0f32), (k + gn, q + W, 1.0), (k + gn + 1, q + W + 1, 1.414), (k + gn - 1, q + W - 1, 1.414)] {
-                    let d = sf[q] - sf[nq];
-                    if d.abs() < cell * ds * min_tan {
+                let mut near = 0; // cells just after one that moved are looked at too
+                for i in i0..i1 {
+                    if hot[i - i0] == 0 && near == 0 {
                         continue;
                     }
-                    let (hi, lo, hq, lq, d) = if d > 0.0 { (k, nk, q, nq, d) } else { (nk, k, nq, q, -d) };
-                    let l = *f.loose.add(hi);
-                    let flat = cell * ds * lerp(bond, loose_tan, smooth(0.1, 0.7, l));
-                    if d < flat * 0.98 {
-                        continue;
-                    }
-                    let lim = flat * rn[((hi / gn) & 127) * 128 + (hi & 127)];
-                    if d > lim * 1.10 && *f.h.add(hi) > 1e-4 {
-                        // aim a little below the limit: slopes stop instead of creeping for minutes
-                        let mv = ((d - lim * 0.90) * if ds > 1.0 { 0.30 } else { 0.45 }).min(*f.h.add(hi));
-                        let r = *f.rho.add(hi);
-                        let h0 = *f.h.add(lo);
-                        *f.h.add(hi) -= mv;
-                        f.add_cell(lo, mv, r, (l + 0.25).min(1.0));
-                        *f.loose.add(lo) = (*f.loose.add(lo)).max(l * 0.8);
-                        sf[hq] -= mv;
-                        sf[lq] += *f.h.add(lo) - h0;
-                        pb = pb.max(mv);
-                        near = 2;
-                        let (a, b) = ((nk % gn) / TILE + 1 - ti, (nk / gn) / TILE + 1 - tj);
-                        wake[b * 3 + a] = wake[b * 3 + a].max(mv);
-                    }
-                }
-                // a lone loose cell standing over all its neighbours topples at once
-                let (s, a, b, c, e) = (sf[q], sf[q - 1], sf[q + 1], sf[q - W], sf[q + W]);
-                if s - a.max(b).max(c).max(e) > cell * 0.22 && *f.loose.add(k) > 0.4 {
-                    let mv = ((s - (a + b + c + e) * 0.25) * 0.16).min(*f.h.add(k) * 0.25);
-                    if mv > 1e-5 {
-                        let (r, l) = (*f.rho.add(k), *f.loose.add(k));
-                        *f.h.add(k) -= mv * 4.0;
-                        sf[q] -= mv * 4.0;
-                        for (n, m) in [(k - 1, q - 1), (k + 1, q + 1), (k - gn, q - W), (k + gn, q + W)] {
-                            let h0 = *f.h.add(n);
-                            f.add_cell(n, mv, r, l);
-                            sf[m] += *f.h.add(n) - h0;
+                    near = if near > 0 { near - 1 } else { 0 };
+                    let k = j * gn + i;
+                    let q = (j - oj) * W + i - oi;
+                    // four axes, so piles come out round instead of as pyramids
+                    for (nk, nq, ds) in [
+                        (k + 1, q + 1, 1.0f32),
+                        (k + gn, q + W, 1.0),
+                        (k + gn + 1, q + W + 1, 1.414),
+                        (k + gn - 1, q + W - 1, 1.414),
+                    ] {
+                        let d = sf[q] - sf[nq];
+                        if d.abs() < cell * ds * min_tan {
+                            continue;
                         }
-                        pb = pb.max(mv);
+                        let (hi, lo, hq, lq, d) = if d > 0.0 {
+                            (k, nk, q, nq, d)
+                        } else {
+                            (nk, k, nq, q, -d)
+                        };
+                        let l = *f.loose.add(hi);
+                        let flat = cell * ds * lerp(bond, loose_tan, smooth(0.1, 0.7, l));
+                        if d < flat * 0.98 {
+                            continue;
+                        }
+                        let lim = flat * rn[((hi / gn) & 127) * 128 + (hi & 127)];
+                        if d > lim * 1.10 && *f.h.add(hi) > 1e-4 {
+                            // aim a little below the limit: slopes stop instead of creeping for minutes
+                            let mv = ((d - lim * 0.90) * if ds > 1.0 { 0.30 } else { 0.45 })
+                                .min(*f.h.add(hi));
+                            let r = *f.rho.add(hi);
+                            let h0 = *f.h.add(lo);
+                            *f.h.add(hi) -= mv;
+                            f.add_cell(lo, mv, r, (l + 0.25).min(1.0));
+                            *f.loose.add(lo) = (*f.loose.add(lo)).max(l * 0.8);
+                            sf[hq] -= mv;
+                            sf[lq] += *f.h.add(lo) - h0;
+                            pb = pb.max(mv);
+                            near = 2;
+                            let (a, b) = ((nk % gn) / TILE + 1 - ti, (nk / gn) / TILE + 1 - tj);
+                            wake[b * 3 + a] = wake[b * 3 + a].max(mv);
+                        }
+                    }
+                    // a lone loose cell standing over all its neighbours topples at once
+                    let (s, a, b, c, e) = (sf[q], sf[q - 1], sf[q + 1], sf[q - W], sf[q + W]);
+                    if s - a.max(b).max(c).max(e) > cell * 0.22 && *f.loose.add(k) > 0.4 {
+                        let mv = ((s - (a + b + c + e) * 0.25) * 0.16).min(*f.h.add(k) * 0.25);
+                        if mv > 1e-5 {
+                            let (r, l) = (*f.rho.add(k), *f.loose.add(k));
+                            *f.h.add(k) -= mv * 4.0;
+                            sf[q] -= mv * 4.0;
+                            for (n, m) in [
+                                (k - 1, q - 1),
+                                (k + 1, q + 1),
+                                (k - gn, q - W),
+                                (k + gn, q + W),
+                            ] {
+                                let h0 = *f.h.add(n);
+                                f.add_cell(n, mv, r, l);
+                                sf[m] += *f.h.add(n) - h0;
+                            }
+                            pb = pb.max(mv);
+                        }
                     }
                 }
             }
+            big = big.max(pb);
+            if pb < 4e-3 || pass + 1 == passes {
+                break;
+            }
         }
-        big = big.max(pb);
-        if pb < 4e-3 || pass + 1 == passes {
-            break;
-        }
-    }
 
         (big, wake)
     }
@@ -836,7 +1057,12 @@ unsafe impl Send for Cells {}
 unsafe impl Sync for Cells {}
 impl Cells {
     fn of(f: &mut Field) -> Cells {
-        Cells { ground: f.ground.as_mut_ptr(), h: f.h.as_mut_ptr(), rho: f.rho.as_mut_ptr(), loose: f.loose.as_mut_ptr() }
+        Cells {
+            ground: f.ground.as_mut_ptr(),
+            h: f.h.as_mut_ptr(),
+            rho: f.rho.as_mut_ptr(),
+            loose: f.loose.as_mut_ptr(),
+        }
     }
     #[inline(always)]
     unsafe fn add_cell(&self, k: usize, dh: f32, rho: f32, loose: f32) {

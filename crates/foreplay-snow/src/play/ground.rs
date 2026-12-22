@@ -24,7 +24,17 @@ impl<'a> SnowGround<'a> {
     /// Height of the walker's soles, evened out over a stride so that its own prints do not trip it.
     pub fn stand(&self, x: f32, z: f32) -> f32 {
         let mut y = 0.0;
-        for (a, b) in [(0.0, 0.0), (0.3, 0.0), (-0.3, 0.0), (0.0, 0.3), (0.0, -0.3), (0.21, 0.21), (-0.21, 0.21), (0.21, -0.21), (-0.21, -0.21)] {
+        for (a, b) in [
+            (0.0, 0.0),
+            (0.3, 0.0),
+            (-0.3, 0.0),
+            (0.0, 0.3),
+            (0.0, -0.3),
+            (0.21, 0.21),
+            (-0.21, 0.21),
+            (0.21, -0.21),
+            (-0.21, -0.21),
+        ] {
             y += self.snow.f.surf(x + a, z + b) - self.sink(x + a, z + b);
         }
         y / 9.0
@@ -32,8 +42,14 @@ impl<'a> SnowGround<'a> {
     /// Share of full speed left when walking towards `dir`. A trodden trail gives most of it back.
     pub fn slowing(&self, x: f32, z: f32, dir: Vec2) -> f32 {
         let f = &self.snow.f;
-        let drag = 0.6 * smooth(0.03, 0.16, f.depth(x, z)) * (0.35 + 1.5 * self.sink(x, z)) * (1.0 + 0.6 * self.snow.props().wet);
-        let slope = Vec2::new(self.stand(x + 0.3, z) - self.stand(x - 0.3, z), self.stand(x, z + 0.3) - self.stand(x, z - 0.3)) / 0.6;
+        let drag = 0.6
+            * smooth(0.03, 0.16, f.depth(x, z))
+            * (0.35 + 1.5 * self.sink(x, z))
+            * (1.0 + 0.6 * self.snow.props().wet);
+        let slope = Vec2::new(
+            self.stand(x + 0.3, z) - self.stand(x - 0.3, z),
+            self.stand(x, z + 0.3) - self.stand(x, z - 0.3),
+        ) / 0.6;
         clamp(1.0 - slope.dot(dir) * 0.55, 0.55, 1.15) / (1.0 + 1.15 * drag)
     }
     /// How far built snow pushes a body of radius `r` aside.

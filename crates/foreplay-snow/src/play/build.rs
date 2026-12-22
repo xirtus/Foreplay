@@ -22,7 +22,9 @@ pub struct Build {
 }
 impl Build {
     fn vert(&mut self, p: Vec3, n: Vec3, kind: f32, ao: f32) -> u32 {
-        self.m.v.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, kind, ao]);
+        self.m
+            .v
+            .extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, kind, ao]);
         self.m.v.len() as u32 / 8 - 1
     }
     pub fn cuboid(&mut self, c: Vec3, size: Vec3, q: Quat, kind: f32, ao: f32) {
@@ -38,7 +40,16 @@ impl Build {
         }
     }
     /// A tapered round from `a` to `b` with closed ends; `shape` may move each point (metres along, position).
-    pub fn round(&mut self, a: Vec3, b: Vec3, (ra, rb): (f32, f32), seg: usize, rows: usize, (kind, ao): (f32, f32), shape: impl Fn(f32, Vec3) -> Vec3) {
+    pub fn round(
+        &mut self,
+        a: Vec3,
+        b: Vec3,
+        (ra, rb): (f32, f32),
+        seg: usize,
+        rows: usize,
+        (kind, ao): (f32, f32),
+        shape: impl Fn(f32, Vec3) -> Vec3,
+    ) {
         let (axis, len) = ((b - a).normalize_or(Vec3::Y), a.distance(b));
         let q = Quat::from_rotation_arc(Vec3::Y, axis);
         let slope = (ra - rb) / len;
@@ -68,7 +79,11 @@ impl Build {
                 let (s, c) = (i as f32 / seg as f32 * TAU).sin_cos();
                 let k = self.vert(end + q * Vec3::new(s * r, 0.0, c * r), q * n, kind, ao);
                 if i > 0 {
-                    self.m.i.extend(if n.y > 0.0 { [mid, k - 1, k] } else { [mid, k, k - 1] });
+                    self.m.i.extend(if n.y > 0.0 {
+                        [mid, k - 1, k]
+                    } else {
+                        [mid, k, k - 1]
+                    });
                 }
             }
         }
@@ -83,7 +98,16 @@ pub fn spray(n: usize) -> Mesh {
     for j in 0..=n {
         for i in -1..=1 {
             let (v, x) = (j as f32 / n as f32, i as f32);
-            m.v.extend_from_slice(&[x, v, -0.16 * v * v - 0.13 * x.abs() * (0.4 + v), 0.0, 0.0, 1.0, 0.0, 0.0]);
+            m.v.extend_from_slice(&[
+                x,
+                v,
+                -0.16 * v * v - 0.13 * x.abs() * (0.4 + v),
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+            ]);
         }
     }
     for j in 0..n as u32 {

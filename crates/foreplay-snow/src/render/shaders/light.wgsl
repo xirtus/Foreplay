@@ -4,18 +4,18 @@
 @group(1) @binding(3) var scene_t: texture_2d<f32>;
 @group(1) @binding(4) var depth_t: texture_2d<f32>; // distance along the view axis, metres
 
-// x: light, y: how far inside this map the point lies
-fn shadow_map(t: texture_depth_2d, mt: mat4x4f, p: vec3f, texel: f32, rad: f32, rot: f32, bias: f32) -> vec2f {
+// x: light, y: how far inside this map the point lies. rad: softness as a share of the map
+fn shadow_map(t: texture_depth_2d, mt: mat4x4f, p: vec3f, rad: f32, rot: f32, bias: f32) -> vec2f {
     let q = mt * vec4f(p, 1.); let c = vec2f(q.x * .5 + .5, .5 - q.y * .5); let e = min(c, 1. - c);
     let inside = ss(0., .05, min(e.x, e.y)) * step(q.z, 1.); if (inside <= 0.) { return vec2f(1., 0.); }
     var s = 0.; var a = rot * 6.2831; let n = i32(g.tex.w);
-    for (var i = 0; i < n; i++) { let r = sqrt((f32(i) + .5) / f32(n)) * rad; a += 2.39996; s += textureSampleCompareLevel(t, cmp_s, c + vec2f(cos(a), sin(a)) * r * texel, q.z - bias); }
+    for (var i = 0; i < n; i++) { let r = sqrt((f32(i) + .5) / f32(n)) * rad; a += 2.39996; s += textureSampleCompareLevel(t, cmp_s, c + vec2f(cos(a), sin(a)) * r, q.z - bias); }
     return vec2f(s / f32(n), inside);
 }
 fn sun_shadow(p: vec3f, n: vec3f, frag: vec2f) -> f32 {
     let rot = h21(frag); let off = .6 + 1.8 * (1. - max(dot(n, g.sun.xyz), 0.));
-    let a = shadow_map(sh_near, g.sh_n, p + n * .0035 * off, g.tex.x, 2.4, rot, .0009); if (a.y >= 1.) { return a.x; }
-    return mix(shadow_map(sh_far, g.sh_f, p + n * .02 * off, g.tex.y, 2.2, rot, .0006).x, a.x, a.y);
+    let a = shadow_map(sh_near, g.sh_n, p + n * .0035 * off, 2.4 / 2048., rot, .0009); if (a.y >= 1.) { return a.x; }
+    return mix(shadow_map(sh_far, g.sh_f, p + n * .02 * off, 2.2 / 3072., rot, .0006).x, a.x, a.y);
 }
 fn ggx(nh: f32, r: f32) -> f32 { let a = r * r * r * r; let d = nh * nh * (a - 1.) + 1.; return a / (PI * d * d + 1e-6); }
 

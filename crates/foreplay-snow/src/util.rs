@@ -45,7 +45,11 @@ impl V3 {
     }
     #[inline(always)]
     pub fn cross(self, o: V3) -> V3 {
-        v3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
+        v3(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
     }
     #[inline(always)]
     pub fn len(self) -> f32 {
@@ -72,7 +76,9 @@ pub fn qmul(a: Q, b: Q) -> Q {
     ]
 }
 pub fn qnorm(q: Q) -> Q {
-    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-9);
+    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+        .sqrt()
+        .max(1e-9);
     [q[0] / l, q[1] / l, q[2] / l, q[3] / l]
 }
 pub fn qrot(q: Q, v: V3) -> V3 {
@@ -148,13 +154,18 @@ impl Rng {
 
 #[inline(always)]
 pub fn h2(x: i32, y: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(374761393).wrapping_add((y as u32).wrapping_mul(668265263));
+    let mut h = (x as u32)
+        .wrapping_mul(374761393)
+        .wrapping_add((y as u32).wrapping_mul(668265263));
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     ((h ^ (h >> 16)) >> 8) as f32 / 16777216.0
 }
 #[inline(always)]
 pub fn h3(x: i32, y: i32, z: i32) -> f32 {
-    h2(x.wrapping_add(z.wrapping_mul(7919)), y.wrapping_sub(z.wrapping_mul(6271)))
+    h2(
+        x.wrapping_add(z.wrapping_mul(7919)),
+        y.wrapping_sub(z.wrapping_mul(6271)),
+    )
 }
 pub fn vn2(x: f32, y: f32) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
@@ -175,11 +186,21 @@ pub fn vn3(p: V3) -> f32 {
     const KX: u32 = 374761393;
     const KY: u32 = 668265263;
     let (ix, iy, iz) = (fx as i32 as u32, fy as i32 as u32, fz as i32 as u32);
-    let b = ix.wrapping_add(iz.wrapping_mul(7919)).wrapping_mul(KX).wrapping_add(iy.wrapping_sub(iz.wrapping_mul(6271)).wrapping_mul(KY));
-    const DZ: u32 = 7919u32.wrapping_mul(KX).wrapping_sub(6271u32.wrapping_mul(KY));
+    let b = ix
+        .wrapping_add(iz.wrapping_mul(7919))
+        .wrapping_mul(KX)
+        .wrapping_add(iy.wrapping_sub(iz.wrapping_mul(6271)).wrapping_mul(KY));
+    const DZ: u32 = 7919u32
+        .wrapping_mul(KX)
+        .wrapping_sub(6271u32.wrapping_mul(KY));
     #[inline(always)]
     fn four(b: u32) -> [f32; 4] {
-        let mut h = [b, b.wrapping_add(KX), b.wrapping_add(KY), b.wrapping_add(KX.wrapping_add(KY))];
+        let mut h = [
+            b,
+            b.wrapping_add(KX),
+            b.wrapping_add(KY),
+            b.wrapping_add(KX.wrapping_add(KY)),
+        ];
         let mut o = [0.0f32; 4];
         for i in 0..4 {
             h[i] = (h[i] ^ (h[i] >> 13)).wrapping_mul(1274126177);
@@ -266,7 +287,11 @@ pub fn each<T: Sync, F: Fn(&T) + Sync + Send>(par: bool, items: &[T], f: F) {
     items.iter().for_each(f);
 }
 /// Like [`each`], keeping the answers in the order of the items.
-pub fn gather<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(par: bool, items: &[T], f: F) -> Vec<R> {
+pub fn gather<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(
+    par: bool,
+    items: &[T],
+    f: F,
+) -> Vec<R> {
     #[cfg(feature = "parallel")]
     if par {
         use rayon::prelude::*;
@@ -276,7 +301,12 @@ pub fn gather<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(par: bool, items: 
     items.iter().map(f).collect()
 }
 /// Run `f(index, slice)` for every `n` items of `a`, over all cores when `par` says it is worth it.
-pub fn slices<T: Send, F: Fn(usize, &mut [T]) + Sync + Send>(par: bool, a: &mut [T], n: usize, f: F) {
+pub fn slices<T: Send, F: Fn(usize, &mut [T]) + Sync + Send>(
+    par: bool,
+    a: &mut [T],
+    n: usize,
+    f: F,
+) {
     #[cfg(feature = "parallel")]
     if par {
         use rayon::prelude::*;
