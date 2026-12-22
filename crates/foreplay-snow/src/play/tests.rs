@@ -338,3 +338,44 @@ fn an_igloo_goes_up_block_by_block() {
     wait(&mut p, 1, tap(|i| i.igloo = true));
     assert!(p.icing && p.igloo.as_ref().unwrap().placed == 3);
 }
+
+#[test]
+fn the_snowcat_ploughs_and_lets_you_out() {
+    let mut p = Play::new(Detail::BROWSER, -4.0);
+    p.yaw = 2.4;
+    let mut i = Input {
+        cat: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, i);
+    assert!(p.cat.on, "climbed into the cab");
+    let (start, field) = (p.cat.p, p.snow.f.mass());
+    i.cat = false;
+    i.walk.x = 1.0;
+    wait(&mut p, 150, i);
+    let gone = Vec2::new(p.cat.p.x - start.x, p.cat.p.z - start.z).length();
+    let moved = field - p.snow.f.mass();
+    println!(
+        "drove {gone:.1} m, {moved:.1} kg off the field, pile {:.1}, drift {:.4} kg",
+        p.cat.pile,
+        p.drift()
+    );
+    assert!(gone > 3.0, "it drives: {gone} m");
+    assert!(
+        p.cat.pile > 1.0 || moved.abs() > 1.0,
+        "the blade moves snow"
+    );
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    wait(&mut p, 60, Input::default());
+    wait(
+        &mut p,
+        1,
+        Input {
+            cat: true,
+            ..Default::default()
+        },
+    );
+    assert!(!p.cat.on, "climbed out");
+    let off = Vec2::new(p.cat.p.x, p.cat.p.z).distance(p.body.pos);
+    assert!(off > 0.8 && off < 2.0, "beside the cab: {off} m");
+}
