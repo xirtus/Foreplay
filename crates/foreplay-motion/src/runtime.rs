@@ -119,6 +119,20 @@ impl Matcher {
         }
     }
 
+    /// Go into the current clip where leg `foot` (0 = left) comes down, as
+    /// after a jump. A clip that never lifts it stays as it is.
+    pub fn start_on(&mut self, foot: usize) {
+        let clip = self.db.frames[self.cur].clip;
+        let end = self.db.clip_start.get(clip + 1).copied().unwrap_or(self.db.frames.len());
+        // Not in the first steps, whose speeds are smoothed from one side.
+        let from = self.cur + self.db.fps as usize / 2;
+        let down = |i: &usize| self.db.frames[*i].contact[foot] && !self.db.frames[*i - 1].contact[foot];
+        if let Some(i) = (from..end).find(down) {
+            self.cur = i;
+            self.shown = pose_vel(&self.db, i);
+        }
+    }
+
     fn query(&self, wish: &Wish) -> [f32; DIMS] {
         let mut raw = self.db.frames[self.cur].raw;
         let inv = yaw_quat(self.yaw).inverse();
@@ -159,15 +173,20 @@ impl Matcher {
             self.sideways += 1;
         }
         self.sim.acc = Vec3::ZERO;
-        self.sim.yaw_vel = 0.0;
+        let rate = wrap_pi(yaw - self.sim.yaw) * self.db.fps;
+        self.sim.yaw_vel += (rate - self.sim.yaw_vel) * 0.4;
         (self.sim.pos, self.sim.yaw, self.sim.vel) = (pos, yaw, velocity);
-        self.advance(
-            &Wish {
-                velocity,
-                facing: (self.sideways >= 2).then_some(yaw),
-            },
-            out,
-        );
+        let facing = if moving {
+            self.sim.yaw_vel = 0.0;
+            (self.sideways >= 2).then_some(yaw)
+        } else if self.sim.yaw_vel.abs() > 0.3 {
+            // Turning on the spot: it goes on a little.
+            Some(yaw + (self.sim.yaw_vel * 0.3).clamp(-1.0, 1.0))
+        } else {
+            self.sim.yaw_vel = 0.0;
+            Some(yaw)
+        };
+        self.advance(&Wish { velocity, facing }, out);
     }
 
     fn advance(&mut self, wish: &Wish, out: &mut Output) {
@@ -191,7 +210,7 @@ impl Matcher {
             self.since_search = 0;
             let q = self.query(wish);
             let t0 = std::time::Instant::now();
-            let (best, cost) = db.search(&q, &self.allowed, wish.facing.is_some() || db.is_sideways(db.frames[self.cur].clip));
+            let (best, cost) = db.search(&q, &self.allowed, (wish.facing.is_some() && wish.velocity.length() > 0.3) || db.is_sideways(db.frames[self.cur].clip));
             self.last_search_us = t0.elapsed().as_secs_f64() * 1e6;
             let cur_cost = if forced { f32::INFINITY } else { db.cost(self.cur, &q) };
             let near = db.frames[best].clip == db.frames[self.cur].clip && db.frames[best].index.abs_diff(db.frames[self.cur].index) <= 3;

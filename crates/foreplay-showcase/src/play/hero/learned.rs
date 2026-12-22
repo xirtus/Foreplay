@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 /// The last part of a leg's reach that is eased into.
-const EASE: f32 = 0.03;
+const EASE: f32 = 0.015;
 /// Faster than this (for a 1.75 m body) is a run, m/s.
 const RUN_FROM: f32 = 1.95;
 
@@ -41,6 +41,7 @@ const NAMES: BodyNames<'static> = BodyNames {
         ("ToeBase", "ToeBase", ""),
     ],
     leg: ["UpLeg", "Leg", "Foot", "ToeBase", "Heel"],
+    arm: ["Arm", "ForeArm", "", "Hand"],
     sides: [".L", ".R"],
 };
 
@@ -90,6 +91,8 @@ pub struct Learned {
     idle: f32,
     /// Off its feet (or in another mode) last frame: start afresh.
     away: bool,
+    /// Coming down on this foot (0 = left) from a jump.
+    pub lead: Option<usize>,
 }
 
 impl std::fmt::Debug for Learned {
@@ -128,6 +131,7 @@ impl Learned {
             scale,
             idle: 0.0,
             away: true,
+            lead: None,
         })
     }
 
@@ -157,6 +161,9 @@ impl Learned {
                 _ => "stand",
             };
             self.matcher = Matcher::new(self.db.clone(), start, pos / self.scale, a.yaw);
+            if let Some(k) = self.lead.take() {
+                self.matcher.start_on(k);
+            }
             self.clock = 0.0;
             self.advance(pos, a.yaw, vel);
             self.advance(pos, a.yaw, vel);
@@ -170,7 +177,7 @@ impl Learned {
         let mut pose = self.to_rig(sk, a, self.clock / frame, base);
         // Standing: the character's own idle takes the upper body (glances,
         // fidgets), over the feet where they stopped.
-        let want = if vel.length() < 0.1 { 1.0 } else { 0.0 };
+        let want = if vel.length() < 0.1 && self.out.clip.starts_with("stand") { 1.0 } else { 0.0 };
         self.idle += (want - self.idle) * (1.0 - (-dt / 0.3).exp());
         if self.idle > 0.01 {
             for j in (rig::SPINE..rig::L_THIGH).filter(|j| *j != rig::JAW) {

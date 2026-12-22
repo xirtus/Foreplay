@@ -64,7 +64,8 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
-  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`). Without a plugin
+  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`) and the player into
+  one of the cast (`play/people.rs`: `PLAYER`, `TOWN`). Without a plugin
   list the showcase keeps its imported townsfolk models.
 - Standalone copy (GPL-3, with the GPU tissue solver as `genny-tissue`): github.com/xirtus/genny.
 

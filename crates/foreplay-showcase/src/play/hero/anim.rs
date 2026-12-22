@@ -1130,6 +1130,9 @@ pub struct Animator {
     pub flat_feet: bool,
     /// The learned motion drove the last frame.
     pub learned_on: bool,
+    /// The jump under way and the last landing, with the learned motion.
+    jump: super::jump::Jump,
+    landing: Option<super::jump::Landing>,
     started: bool,
 }
 
@@ -1158,6 +1161,8 @@ impl Animator {
             learned: None,
             flat_feet: false,
             learned_on: false,
+            jump: Default::default(),
+            landing: None,
             started: false,
         }
     }
@@ -1211,9 +1216,19 @@ impl Animator {
         if self.mode == AvatarMode::Air && a.mode != AvatarMode::Air {
             self.since_land = 0.0;
             self.land_impact = smooth((-self.min_vy - 2.0) / 8.0);
+            if let Some(l) = self.learned.as_mut() {
+                l.lead = Some(self.jump.right_leads as usize);
+                self.landing = Some(super::jump::Landing::new(-self.min_vy, v));
+            }
             self.min_vy = 0.0;
         } else {
             self.since_land += dt;
+        }
+        if let Some(l) = self.learned.as_ref().filter(|_| a.mode == AvatarMode::Air) {
+            if self.mode != AvatarMode::Air {
+                self.jump = super::jump::Jump::start(a, l.stands());
+            }
+            self.jump.time += dt;
         }
         // ---- smoothing
         let k = 1.0 - (-dt * 10.0).exp();
@@ -1250,7 +1265,7 @@ impl Animator {
             land_impact: self.land_impact,
             idle: self.idle,
         };
-        let mut pose = mode_pose(&c, a.mode);
+        let mut pose = if a.mode == AvatarMode::Air && self.learned.is_some() { self.jump.pose(&c) } else { mode_pose(&c, a.mode) };
         let learned = self.learned.as_mut().and_then(|l| l.pose(sk, a, dt, &pose));
         if learned.is_some() != self.learned_on {
             self.learned_on = learned.is_some();
@@ -1265,7 +1280,13 @@ impl Animator {
             }
         }
         if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch) {
-            land_layer(&c, &mut pose);
+            match self.landing.as_mut().filter(|_| self.learned_on) {
+                Some(l) => {
+                    l.time += dt;
+                    l.apply(sk, &mut pose);
+                }
+                None => land_layer(&c, &mut pose),
+            }
         }
         if matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide) {
             upper_layer(&c, &mut pose);
@@ -1288,7 +1309,8 @@ impl Animator {
 
     /// Landing dip 0..1 (knees absorbing a touchdown).
     pub fn landing_dip(&self) -> f32 {
-        if self.since_land > 0.5 {
+        // With the learned motion the pose has it already.
+        if self.since_land > 0.5 || self.learned_on {
             return 0.0;
         }
         let k = self.since_land / 0.5;
