@@ -9,6 +9,7 @@ The first release target is a **live Rainline reach edit**. Move an authored roc
 | Geometry, Sculta, standalone Polymour, authoring | [Geometry research](geometry-research.md) |
 | Flora, Neptune, Causeway, RockForge | [World systems research](world-research.md) |
 | MatSynth, Rays House, rigs, Continuum, Tessera | [Rendering and simulation research](render-research.md) |
+| SideFX procedural tools we don't have yet (sortable gap register + REA plan) | [HTML portfolio](sidefx-procedural-tools-portfolio.html) · [Markdown](sidefx-procedural-tools-portfolio.md) · [JSON](sidefx-procedural-tools-portfolio.json) |
 
 This plan builds on the [previous procedural studio RFC](../POLYAMOUR_HOUDINI_SUPERIOR_PLAN.md) and the [existing convergence track](../../ports/convergence/README.md). The research notes use the working checkout for the current implementation inventory.
 
