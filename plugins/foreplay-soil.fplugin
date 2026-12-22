@@ -2,7 +2,7 @@
   "id": "foreplay-soil",
   "name": "Mossy forest-floor dirt you can dig and walk on",
   "category": "physics",
-  "summary": "The third sibling of snow and sand: every column holds moss, leaf litter, humus, topsoil and subsoil. Digging takes them off top down and the walls of a pit show them as bands; dug soil heaps and slumps by its moisture; steps crush the moss, squeeze its water out and it springs back; rain soaks each surface by the shared foreplay-wetness numbers, soaks down at the soil's own rate and stands on trodden paths, prints and pit floors. One mass ledger. soil_look.wgsl gives the dry look (moss cushions, leaves one by one, clods) with or without a field.",
+  "summary": "The third sibling of snow and sand: every column holds moss, leaf litter, humus, topsoil and subsoil. Digging takes them off top down and the walls of a pit show them as bands; dug soil heaps and slumps by its moisture; steps crush the moss, squeeze its water out and it springs back; rain soaks each surface by the shared foreplay-wetness numbers, soaks down at the soil's own rate and stands on trodden paths, prints and pit floors. One mass ledger. soil_look.wgsl gives the dry look (moss cushions, leaves one by one, clods) with or without a field. scatter() dresses a patch with real pieces (moss shoots, leaves, clods, stones, twigs, roots) as plain meshes and 64-byte instances, and Mulch is a pack of rotting leaves you can pull apart.",
   "status": "experimental",
   "crate": "foreplay-soil",
   "paths": [
@@ -11,7 +11,11 @@
   "entry": [
     "Soil",
     "Horizon",
-    "SOIL_LOOK_WGSL"
+    "SOIL_LOOK_WGSL",
+    "Shapes",
+    "scatter",
+    "Mulch",
+    "PieceRenderer"
   ],
   "used_by": [],
   "controls": {},
@@ -29,5 +33,5 @@
     "crates/foreplay-soil/README.md"
   ],
   "repo": "",
-  "notes": "Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
+  "notes": "Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil."
 }

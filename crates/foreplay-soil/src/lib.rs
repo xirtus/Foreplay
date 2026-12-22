@@ -23,6 +23,7 @@
 
 pub mod field;
 pub mod horizon;
+pub mod mulch;
 #[cfg(feature = "render")]
 pub mod pieces;
 #[cfg(feature = "render")]
@@ -32,6 +33,7 @@ pub mod shapes;
 
 pub use field::{BULK, Soil, Spoil, Stone};
 pub use horizon::{ALL, Horizon, LAYERS, Stuff};
+pub use mulch::{Handful, Mulch};
 pub use scatter::{Floor, Piece, Window, scatter};
 pub use shapes::Shapes;
 

@@ -6,7 +6,7 @@
 //! `forestfloor --shots DIR [--size WxH] [--samples N] [--sky N] [--only NAME]`.
 use foreplay_soil::pieces::PieceRenderer;
 use foreplay_soil::render::Shot;
-use foreplay_soil::{Shapes, Soil, Spoil, Window, scatter};
+use foreplay_soil::{Mulch, Piece, Shapes, Soil, Spoil, Window, scatter};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -63,12 +63,13 @@ fn main() {
         canopy: 0.42,
         ..Default::default()
     };
-    let shoot = |soil: &Soil, w: Window, shots: &[(&str, Shot)]| {
+    let shoot = |soil: &Soil, w: Window, extra: &[Piece], shots: &[(&str, Shot)]| {
         if !shots.iter().any(|(n, _)| want(n)) {
             return;
         }
         let t = Instant::now();
-        let floor = scatter(soil, &shapes, w, 7);
+        let mut floor = scatter(soil, &shapes, w, 7);
+        floor.pieces.extend_from_slice(extra);
         let l = r.load(&floor, &shapes);
         println!(
             "{} pieces, {:.1} M triangles if all drawn at their finest, {:.1} s",
@@ -118,8 +119,42 @@ fn main() {
             z: z - 0.1,
             half: 1.1,
         },
+        &[],
         &[("1-knee", knee), ("2-close", close)],
     );
+
+    // a bed of leaf mulch, and a wet handful pulled out of it
+    if want("7-mulch") {
+        let (x, z) = (0.3, 0.05);
+        let y = soil.height(x, z);
+        let mut m = Mulch::lay(&shapes, (x, z), 0.34, 0.13, 0.8, 3, |x, z| {
+            soil.height(x, z)
+        });
+        m.cut(x, z + 0.04, (0.08, 0.997));
+        let before = m.kg();
+        let h = m.pull(x + 0.02, z - 0.05, 0.05, 40);
+        println!(
+            "mulch: {} leaves, {:.0} g dry; a handful of {} leaves, {:.0} g, {} torn, {:.1} N",
+            m.sheets.len(),
+            before * 1000.0,
+            h.sheets.len(),
+            h.kg() * 1000.0,
+            h.torn,
+            h.force
+        );
+        let mut p = m.pieces(&shapes);
+        p.extend(h.raised(x + 0.02, z - 0.05, 0.085));
+        let shot = Shot {
+            eye: [x + 0.07, y + 0.33, z + 0.47],
+            target: [x + 0.01, y + 0.085, z],
+            fov: 38.0,
+            sun: [-0.45, 0.70, 0.42],
+            canopy: 0.72,
+            sun_strength: 3.6,
+            ..base
+        };
+        shoot(&soil, Window { x, z, half: 0.75 }, &p, &[("7-mulch", shot)]);
+    }
 
     // a hole cut with a spade, the soil heaped beside it
     let (px, pz) = (0.55, -0.55);
@@ -174,6 +209,7 @@ fn main() {
             z: pz + 0.4,
             half: 1.45,
         },
+        &[],
         &[
             ("3-cut", pit),
             ("4-heap", heap),

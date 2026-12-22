@@ -148,7 +148,10 @@ fn pieces_lie_on_the_ground_and_repeat() {
         for m in &p.lods {
             assert!(m.i.iter().all(|&k| (k as usize) < m.v.len()));
             assert!(m.v.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
-            assert!(m.triangles() < last, "each level is lighter than the one before");
+            assert!(
+                m.triangles() < last,
+                "each level is lighter than the one before"
+            );
             last = m.triangles();
         }
     }
@@ -191,4 +194,43 @@ fn piece_shader_is_valid_wgsl() {
     )
     .validate(&m)
     .expect("valid");
+}
+
+#[test]
+fn mulch_comes_apart_and_keeps_its_books() {
+    use crate::{Mulch, Shapes};
+    let shapes = Shapes::grow(5);
+    let bed = |wet: f32| Mulch::lay(&shapes, (0.0, 0.0), 0.16, 0.05, wet, 3, |_, _| 0.0);
+    let grab = |wet: f32| {
+        let mut m = bed(wet);
+        let before = m.kg();
+        let h = m.pull(0.0, 0.0, 0.04, 6);
+        assert!(
+            (m.kg() + h.kg() - before).abs() < 1e-5 * before.max(1.0),
+            "bed {} + hand {} != {before}",
+            m.kg(),
+            h.kg()
+        );
+        assert!(!h.sheets.is_empty());
+        h
+    };
+    let (dry, wet) = (grab(0.05), grab(0.8));
+    println!(
+        "dry: {} leaves, {:.2} N; wet: {} leaves, {} torn, {:.2} N",
+        dry.sheets.len(),
+        dry.force,
+        wet.sheets.len(),
+        wet.torn,
+        wet.force
+    );
+    assert!(
+        wet.sheets.len() > dry.sheets.len(),
+        "wet mulch lifts in mats"
+    );
+    assert!(wet.force > dry.force);
+    // the pack gets older downward
+    let m = bed(0.5);
+    let n = m.sheets.len();
+    let mean = |s: &[crate::mulch::Sheet]| s.iter().map(|q| q.decay).sum::<f32>() / s.len() as f32;
+    assert!(mean(&m.sheets[..n / 4]) > mean(&m.sheets[3 * n / 4..]) + 0.3);
 }

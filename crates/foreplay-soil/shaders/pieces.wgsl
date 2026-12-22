@@ -165,7 +165,7 @@ fn leaf_surf(v: VOut, n0: vec3<f32>, upper: bool, px: f32) -> Surf {
     let blot = fb(q * 1.4) + 0.4 * fb(q * 5.0);
     let rot = vec3<f32>(0.066, 0.043, 0.027) * (0.7 + 0.7 * hs(id, 4u));
     c = mix(c, rot, clamp(ss(0.55, 0.0, blot + 0.9 - 1.25 * decay) * 0.85 + ss(0.55, 0.95, decay) * 0.6, 0.0, 0.95));
-    c *= 1.0 + 0.35 * fb(q * 3.0 + 4.0);
+    c *= 1.0 + 0.20 * fb(q * 3.0 + 4.0);
     let fleck = fb(v.local * 900.0 + hs(id, 6u) * 50.0) * keep(0.002, px);
     c *= 1.0 + 0.45 * fleck;
     c = mix(c, rot, ss(0.30, 0.42, fleck + 0.12 * decay) * 0.6);
@@ -183,7 +183,7 @@ fn leaf_surf(v: VOut, n0: vec3<f32>, upper: bool, px: f32) -> Surf {
     if (v.aux > 0.5) { c = vec3<f32>(0.15, 0.075, 0.035); }
     s.c = c;
     let bend = (side - 0.5) * 0.16 * keep(v.scale * 0.1, px);
-    s.n = normalize(bump(n0 + vec3<f32>(bend, 0.0, bend * 0.6), v.local, 260.0, 0.22 * keep(0.004, px)));
+    s.n = normalize(bump(n0 + vec3<f32>(bend, 0.0, bend * 0.6), v.local, 260.0, 0.07 * keep(0.004, px)));
     s.rough = mix(0.50, 0.85, decay);
     s.trans = 0.38 * (1.0 - 0.8 * decay);
     return s;
@@ -421,7 +421,13 @@ fn tone(c0: vec3<f32>) -> vec3<f32> {
 
 fn light(p: vec2<i32>) -> vec3<f32> {
     let d = textureLoad(g_depth, p, 0);
-    if (d >= 1.0) { return vec3<f32>(0.012, 0.012, 0.010); }
+    if (d >= 1.0) {
+        // beyond the patch: the wood behind it, far out of focus
+        let r = normalize(world_at(p, 0.5) - F.eye.xyz);
+        let trunks = vn(vec3<f32>(atan2(r.x, r.z) * 7.0, r.y * 1.2, 3.0));
+        let glow = ss(-0.45, 0.25, r.y + 0.10 * fb(r * 4.0));
+        return mix(vec3<f32>(0.020, 0.024, 0.012), vec3<f32>(0.110, 0.135, 0.070), glow) * (1.0 + 0.55 * trunks);
+    }
     let q = world_at(p, d);
     let ga = textureLoad(g_albedo, p, 0);
     let gn = textureLoad(g_normal, p, 0);
