@@ -360,10 +360,10 @@ pub fn shade_skin(
         // Warm glow just past the terminator, and through thin parts lit from behind.
         let nl = s.n.dot(l.dir);
         let term = (((nl + 0.3) / 1.3).max(0.0) - nl.max(0.0)).max(0.0) * sw;
-        diffuse += l.colour * Vec3::new(0.24, 0.08, 0.045) * term * if li == 0 { 1.0 } else { 0.5 };
+        diffuse += l.colour * Vec3::new(0.12, 0.05, 0.03) * term * if li == 0 { 1.0 } else { 0.5 };
         diffuse += l.colour * Vec3::new(0.45, 0.15, 0.08) * (-nl).max(0.0) * s.thin * sw;
-        let lobe = 0.85 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
-            + 0.15 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
+        let lobe = 0.8 * ggx(s.nd, v, l.dir, s.roughness, 0.028)
+            + 0.35 * ggx(s.nd, v, l.dir, s.roughness * 0.55, 0.028);
         spec_col += l.colour * lobe * sn;
     }
     let a = s.ao;
@@ -860,6 +860,8 @@ pub fn shade_eye_grown(
             None => local_lights.push(foreplay_eyes::EyeLight { dir, colour: l.colour, size: 0.05 }),
         }
     }
+    // Softboxes sampled as many small lights count as the one they are.
+    let brightest = local_lights.iter().map(|l| l.colour.max_element()).fold(0.0, f32::max);
     let around = Around {
         sky: &sky,
         to_world: &to_world,
@@ -870,7 +872,11 @@ pub fn shade_eye_grown(
                 (to_local(l.dir), sn * 0.6 + sw * 0.4)
             })
             .collect(),
-        windows: lights.iter().filter(|l| l.colour.max_element() > 1.0).map(|l| (to_local(l.dir), l.colour)).collect(),
+        windows: local_lights
+            .iter()
+            .filter(|l| l.colour.max_element() > 0.6 * brightest)
+            .map(|l| (l.dir, l.colour))
+            .collect(),
         lid,
     };
     let s = 1000.0;
@@ -894,11 +900,20 @@ pub fn shade_eye_grown(
     else {
         return shade_eye_with(eye, p, v, lids, lights, sky, iris, seed);
     };
-    let mut c = hit.radiance;
+    // Under the lids and in the corners, what little light arrives has already
+    // bounced off skin, so the shade there is red-brown and deep.
+    let open = smoothstep01((du / 0.0045).min(0.45 + dl / 0.003))
+        * (0.3 + 0.7 * (outer.min(inner) / 0.009).clamp(0.0, 1.0));
+    let white = smoothstep01((phi - limbus_phi + 0.05) / 0.06);
+    // Lids and lashes shade the iris most of all, so it reads deep, not lit.
+    let deep = Vec3::new(0.95, 0.8, 0.86) * (0.75 + 0.25 * smoothstep01(du / 0.006));
+    let mut c = hit.radiance
+        * Vec3::new(0.42, 0.24, 0.19).lerp(Vec3::ONE, open)
+        * deep.lerp(Vec3::new(0.86, 0.73, 0.69), white);
     // Inner corner caruncle (pink, wet) as in the classic shader.
     // From the corner tip, the plica and caruncle: pink, moist tissue that
     // fills the inner corner, with a soft wet sheen.
-    let k = smoothstep01(1.0 - inner / 0.0028);
+    let k = smoothstep01(1.25 - inner / 0.0034);
     if k > 0.0 {
         let mut lit = Vec3::ZERO;
         let mut wet = Vec3::ZERO;
@@ -907,7 +922,7 @@ pub fn shade_eye_grown(
             lit += l.colour * ((d.dot(l.dir) + 0.4) / 1.4).max(0.0);
             wet += l.colour * ggx(nc, v, l.dir, 0.18, 0.025) * 0.5;
         }
-        let tissue = Vec3::new(0.48, 0.17, 0.16) * (lit * 0.45 + sky(d) * 0.45) + wet * 0.6;
+        let tissue = Vec3::new(0.40, 0.14, 0.13) * (lit * 0.36 + sky(d) * 0.45) + wet * 0.6;
         c = c.lerp(tissue, k);
     }
     // Tear meniscus along the lower lid: a thin continuous wet bead. Its
@@ -916,7 +931,7 @@ pub fn shade_eye_grown(
     if dl < 0.001 {
         let w = smoothstep01(1.0 - dl / 0.001);
         let nm = (d * 0.5 + Vec3::Y * 0.8 + v * 0.3).normalize();
-        let mut m = sky(nm) * 0.3 * w;
+        let mut m = sky(nm) * Vec3::new(0.3, 0.19, 0.17) * w;
         for l in lights {
             m += l.colour * ggx(nm, v, l.dir, 0.2, 0.06) * w * 0.25;
         }

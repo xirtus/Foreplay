@@ -18,7 +18,6 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 ## Body builds
 `cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR a:build=Statue b:sex=0,waist=-2,hips=1`
 
-![Before and after](bodies-before-after.jpg)
 ![Women](bodies-builds-women.jpg)
 ![Men](bodies-builds-men.jpg)
 
@@ -37,7 +36,7 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   Everyman, Swimmer, Statue, Titan, Stocky, Dad, Giant (men). `body_type("Statue").unwrap().recipe(seed)` makes a
   new person with that build, `recipe.with_build(b)` puts it on someone you have.
   Bodies are adults only and smooth at the groin, as if under underwear.
-- **Muscle definition**: `people_bridge::defined_person(&recipe)` adds Persona's surface muscles from the
+- **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
@@ -120,12 +119,19 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
 Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
 Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
-The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) is the newest: wider eyes with a low
-inner corner, clustered lashes, and each person's own brows, features and make-up (their `Groom`).
+The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) has wider eyes with a low inner corner,
+clustered lashes, and each person's own brows, features and make-up (their `Groom`). The "eighth wave" set
+(`EIGHTH_WAVE`: Carmen, Isolde, Priya, Lark, Saffron, Tamsin, Petra, Linnea, Odette, Agnes, Bruno, Milo, Rafael,
+Viktor, Edmund) sets our own controls finely over the learned head. The newest and most lifelike set is "lifelike"
+(`LIFELIKE`: Lucia, Elowen, Leila, Fern, Maeve, Astrid, Greta, Hazel, Celeste, Edith, Otto, Oscar, Diego, Stefan,
+Walter, Gordon): the same controls over scanned head shapes, from the twenties to the seventies, lean to heavy.
+Start there. Older sets stay as they are, so a game keeps its faces.
 
-`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each person mixes the two
-`face_form::REAL_FORMS` of their sex and adds their own variation and brows. The forms are weights of our own
-learned head plus `FaceSculpt` slider values; no outside mesh, texture or morph data is in them.
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
+between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
+the skin tone is common in, and most people run fair to tan. All 115 `FaceSculpt` controls plus `ear_free` work on
+top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
+or morph data beyond the notices in `crates/foreplay-people` is in them.
 
 See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
 

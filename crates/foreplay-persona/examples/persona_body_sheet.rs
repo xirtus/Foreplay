@@ -96,12 +96,15 @@ fn main() {
                     let t0 = std::time::Instant::now();
                     let person = persona_person(&r).expect("person");
                     println!(
-                        "{name}: {:.2} m, {:.0} kg, waist {:.0}, hips {:.0}, ribs {:.0} cm, {} ms",
+                        "{name}: {:.2} m, {:.0} kg, waist {:.0}, hips {:.0}, ribs {:.0}, thigh {:.0}, calf {:.0}, upper arm {:.0} cm, {} ms",
                         person.height_m,
                         person.mass_kg,
                         person.tape.cm(BodyArea::Waist),
                         person.tape.cm(BodyArea::Hips),
                         person.tape.cm(BodyArea::Ribcage),
+                        person.tape.cm(BodyArea::Thighs),
+                        person.tape.cm(BodyArea::Calves),
+                        person.tape.cm(BodyArea::UpperArms),
                         t0.elapsed().as_millis()
                     );
                     let skin = person.animate(motion, time).expect("pose");

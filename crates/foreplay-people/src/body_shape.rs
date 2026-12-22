@@ -699,8 +699,13 @@ impl Guide {
             // Torso.
             put(
                 A::Ribcage,
-                plateau(1.05, 1.19, 1.29, 1.42, y) * body,
-                [p[0], 0.0, 0.85 * (p[2] - rib_z)],
+                plateau(1.04, 1.19, 1.31, 1.44, y) * body,
+                // Mostly wider; the front stays flat under the chest.
+                [
+                    p[0],
+                    0.0,
+                    0.85 * (p[2] - rib_z).min(0.0) + 0.35 * (p[2] - rib_z).max(0.0),
+                ],
             );
             put(
                 A::Waist,
