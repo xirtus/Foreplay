@@ -3010,10 +3010,31 @@ impl Lowerer {
                     .cloned()
                     .collect();
                 for k in all_attr_keys {
-                    let tv = then_attrs.get(&k);
-                    let ev = else_attrs.get(&k);
-                    if let (Some(t), Some(e)) = (tv, ev)
+                    // An attribute first touched in only one branch merges against its
+                    // input value on the other side (otherwise the write would leak out of
+                    // the branch unconditionally).
+                    let input_of = |eg: &mut EGraph, v: &LowerVal| LowerVal {
+                        ty: v.ty,
+                        lanes: (0..v.lanes.len())
+                            .map(|l| {
+                                eg.add(ENode::InputAttr {
+                                    name: k.clone(),
+                                    lane: l as u8,
+                                })
+                            })
+                            .collect(),
+                    };
+                    let tv = match then_attrs.get(&k) {
+                        Some(t) => Some(t.clone()),
+                        None => else_attrs.get(&k).map(|e| input_of(&mut self.eg, e)),
+                    };
+                    let ev = match else_attrs.get(&k) {
+                        Some(e) => Some(e.clone()),
+                        None => then_attrs.get(&k).map(|t| input_of(&mut self.eg, t)),
+                    };
+                    if let (Some(t), Some(e)) = (tv.as_ref(), ev.as_ref())
                         && t.lanes != e.lanes
+                        && t.lanes.len() == e.lanes.len()
                     {
                         let mut merged = Vec::with_capacity(t.lanes.len());
                         for (tl, el) in t.lanes.iter().zip(e.lanes.iter()) {
@@ -4545,6 +4566,12 @@ mod tests {
         let mut g = line_geo(3);
         c.execute(&mut g, &ctx).expect("run");
         assert_eq!(f32_attr(&g, AttrDomain::Point, "s", 2), 10.0);
+        // A write in one branch only stays inside that branch.
+        let c = compile("if (@P.x > 0.5) { @flag = 7.0; }").expect("compile");
+        let mut g = line_geo(3);
+        c.execute(&mut g, &ctx).expect("run");
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "flag", 0), 0.0);
+        assert_eq!(f32_attr(&g, AttrDomain::Point, "flag", 1), 7.0);
     }
 
     #[test]
