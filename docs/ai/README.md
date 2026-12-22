@@ -6,7 +6,7 @@ map from a game feature to the code that already owns it.
 
 Last audited against the working tree on **2026-12-21** (HEAD `91bbef3` plus
 uncommitted work); fpkit section, lookup rows and pins updated 2026-12-22 after
-the island trunk merge. Source and `Cargo.lock` win when this guide is stale; record
+the island trunk merge (that line is `master` since 2026-12-22; open engine PRs against `master`). Source and `Cargo.lock` win when this guide is stale; record
 the mismatch and fix this guide instead of guessing.
 
 ## Read before coding
