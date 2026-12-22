@@ -140,7 +140,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
-| **Flora forests** `flora` | experimental (6448 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
+| **Flora forests** `flora` | experimental (6693 lines) | Half a million grown trees with real individual leaves: space-colonised broadleaves, whorled conifers, ferns and shrubs; GPU-driven culling with stochastic leaf LOD (no popping) and octahedral impostors; seasons, weather, wet leaves, puddles, snow, and a living forest where trees die, fall and regrow. | `crates/foreplay-flora/src/lib.rs`<br>`crates/foreplay-flora/src/grow.rs`<br>`crates/foreplay-flora/src/world.rs`<br>`crates/foreplay-flora/src/env.rs`<br>`crates/foreplay-flora/src/render.rs`<br>`crates/foreplay-flora/src/shaders/cull.wgsl`<br>`crates/foreplay-flora/src/shaders/draw.wgsl` | `FloraRenderer`, `Forest`, `trees_in`, `Env`, `grow_all` |
 
 ## vfx
 
@@ -454,6 +454,7 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/super-persona/src/landmark_fit.rs` (1118 lines)
 - `crates/foreplay-player/src/bin/continuum_persistent_runtime_proof.rs` (1112 lines)
 - `crates/foreplay-player/src/bin/matsynth_trim_engine_mesh_proof.rs` (1092 lines)
+- `crates/foreplay-flora/src/shaders` (1087 lines)
 - `crates/foreplay-core/src/navigation.rs` (1081 lines)
 - `crates/foreplay-player/src/bin/continuum_subemitter_cascade_proof.rs` (1078 lines)
 - `crates/foreplay-player/src/hyper_walk_menu.rs` (1057 lines)
@@ -473,7 +474,6 @@ Modules of 400+ lines and crates that no plugin covers. Each is either a system 
 - `crates/foreplay-player/src/fernbank_vfx_pass.rs` (980 lines)
 - `crates/foreplay-player/src/trim_mip_tail_materials.rs` (980 lines)
 - `crates/foreplay-player/src/bin/continuum_scene_node_proof.rs` (973 lines)
-- `crates/foreplay-flora/src/shaders` (958 lines)
 - `crates/foreplay-player/src/fluid_flux_mannequin.rs` (958 lines)
 - `crates/foreplay-flora/src/grass.rs` (957 lines)
 - `crates/foreplay-player/src/bin/tessera_gpu_first_slice.rs` (947 lines)

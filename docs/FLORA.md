@@ -42,7 +42,9 @@ Press H in the window for the controls (WASD/gamepad flight, F to walk,
    them, wet specular and drop glints, ACES tone map.
 7. **Weather and seasons** (`env.rs`). Leaf share, autumn colour, leaf fall,
    litter, snow cover, wetness that builds in rain and dries in sun, puddles
-   in hollows with ripples and screen-space reflections, wind gusts.
+   in hollows with ripples and screen-space reflections, wind gusts. Haze hangs between the trees
+   (`Env::haze`, 0 to 1): it takes the colour of the season's leaves, thins with height, and shows
+   the sun's shafts from the shadow maps.
 8. **Living forest** (`world.rs`). Trees grow, age, die from age and shade,
    fall (3 s in real time), lie as logs for ~22 years, then vanish; seedlings
    of nearby species take the gaps.
