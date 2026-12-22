@@ -11,7 +11,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 12,
       "line_end": 19,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "7dc2a7338ed6cfb76ff7423a5a0c7c8aed814e95bc4a9951ec45a818ea75ac37",
       "note": "Opened gaps at the start of the Wave C goal; closure conditions and write scopes."
     },
@@ -24,7 +24,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 147,
       "line_end": 156,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "8af5457be5a1cc666b4bdc52c93a9b7337b55fa0ab5684cacb2a8e648e4dc34f",
       "note": "Records that prior Nanite/Niagara evidence had no ev_ ids, exported bundle, or machine-readable claim ledger."
     },
@@ -37,7 +37,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 5,
       "line_end": 6,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "66635849f3147f7a3e6cf6d0886c3e00350db03dd825cda6ec13bb1c7adff760",
       "note": "Audited checkout and UE 5.9.0 CL 61469031 provenance."
     },
@@ -50,7 +50,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 158,
       "line_end": 167,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "cf052d8a129c720d26d01889039a46a7ac9fb24df4fa96cb1c7c8fc426ccb24e",
       "note": "Boundary scale counts; surface counts are not semantic coverage."
     },
@@ -63,7 +63,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 489,
       "line_end": 489,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "6936be6fc05efc2d9e6083d47ecbc83a0dc41b1b8bfeeeb8b91ad5cd5731c451",
       "note": "Records release.yml as the only CI workflow and that it ran no tests at audit time."
     },
@@ -102,7 +102,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 87,
       "line_end": 87,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "60052f6a8b69d4459517696e6091405ab150e5644eed43c66da6562319c13f59",
       "note": "Tessera live draw gap row and closure gate."
     },
@@ -193,7 +193,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 89,
       "line_end": 89,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "de734bcefa5687cdaa4799e0fd5aafc9238fe292b976064d91172f474b8d0dfa",
       "note": "General codec with attributes and bounded worst-case gap row."
     },
@@ -232,7 +232,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 433,
       "line_end": 433,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "08a0327e0d30e0d810f4eadf78bba05c4ae6c45b114b3d39279d904afeb8fa81",
       "note": "Records fixed -10 at 5.000 B/tri and adaptive -7 at 3.000 B/tri on the 8x8 grid."
     },
@@ -258,7 +258,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 88,
       "line_end": 88,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "c04ccd4fc594a2868a17bf83677ab4f30caaf9ab24d5ea185e5450e99ae1fd71",
       "note": "Persistent GPU resources and capability adapter gap row."
     },
@@ -269,10 +269,10 @@
       "title": "Compressed visibility CPU readback",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 2017,
-      "line_end": 2125,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
-      "excerpt_sha256": "5f83526b79b4310974427f939f3e10214fd978bab5ab1a294a582e4564d94939",
+      "line_start": 2616,
+      "line_end": 2790,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
+      "excerpt_sha256": "19faab1d878a3153d7db4c5029c2726bfee7183589806f9671bfe9f583f93319",
       "note": "Copies RGBA8/depth/payload/routing to staging then reads all back to CPU vectors."
     },
     {
@@ -282,9 +282,9 @@
       "title": "execute_on_device constructs Self::new per call",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 2155,
-      "line_end": 2188,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+      "line_start": 2789,
+      "line_end": 2822,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
       "excerpt_sha256": "18e56f974ae4be705f5a8a45fce1ce2e2daf964b81ae63446b0d32e594b12071",
       "note": "Per-call pipeline construction and device guard."
     },
@@ -297,7 +297,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 48,
       "line_end": 48,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "13b204c3dc5610861be1203972587b8f7c635db12e87f1c96fadde07a0ce8d26",
       "note": "Records the real GPU compressed-visibility path is not wired to the player or Tessera encoder."
     },
@@ -310,7 +310,7 @@
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
       "line_start": 80,
       "line_end": 110,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
       "excerpt_sha256": "9ee7701ec802014dec828f7106fb6efa2dca1bc7fca7b207aecc461ce559b16a",
       "note": "The compressed visibility path work-item cap."
     },
@@ -388,7 +388,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 63,
       "line_end": 63,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "76307b1f7bad5b18147f14d6e3e03c5702ce2bdd3f748f3b553952ec44c20f5e",
       "note": "Records flip_gpu None, tier2 new_cpu, no FLIP/Vellum/Houdini/ML upres/NPS stepping."
     },
@@ -427,7 +427,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 111,
       "line_end": 111,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "ac1506ef3de5994cc07d66afa06329cc93dafb7c3bcde85757dc8b9842b8cc96",
       "note": "Persistent live Continuum runtime and renderer gap row."
     },
@@ -438,9 +438,9 @@
       "title": "AdvancedParticlesGpuRunner::dispatch_inner stateless upload branch",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 2496,
-      "line_end": 2565,
-      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
+      "line_start": 2642,
+      "line_end": 2711,
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
       "excerpt_sha256": "b267490cf052df764fdf6122a780071aa9ceff9abff99adbe56d982e37145500",
       "note": "Refreshed after Wave C: the stateless branch re-uploads pt_p/pt_tr and resets counters; the new resident non-seed branch sets upload_state=false."
     },
@@ -466,7 +466,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 852,
       "line_end": 880,
-      "sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396",
       "excerpt_sha256": "0bf4825786740ef7518b86e651368dba5d3dac5a110d42d22d393922f98fbbc8",
       "note": "Option<AdvancedParticleSimInput>; initialized None in UnifiedRenderFrameInput::new."
     },
@@ -505,7 +505,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 490,
       "line_end": 490,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "a3f751621e4b2369c2df50978477a5307847fa52687367aba621523252f8a146",
       "note": "used_gpu is not adapter identity or a hardware-timestamp measurement."
     },
@@ -531,7 +531,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 110,
       "line_end": 110,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "b86d2ab4033c90782e2db382563a65f5cccab452a4e82a3fccfa882f93b9b7aa",
       "note": "Continuum authored system/emitter/module asset gap row."
     },
@@ -557,7 +557,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 65,
       "line_end": 65,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "c91867f3a52a6b4dc3775586de97f3ac3c7cbe16879f0a8b3f9a933baab4002c",
       "note": "Records ContinuumStepOutput has no render path binding indirect_args."
     },
@@ -568,9 +568,9 @@
       "title": "VerificationReceipt",
       "pin": "commit",
       "path": "crates/foreplay-verifier/src/lib.rs",
-      "line_start": 238,
-      "line_end": 244,
-      "sha256": "75b85937305126ed7c3de7c9d8434f8040af4e2c735246b94a029a15a845d5bb",
+      "line_start": 242,
+      "line_end": 248,
+      "sha256": "48d9cad001669e1d6f202f76ddf4a41d976dd565851ebb76feb0b49b68bab992",
       "excerpt_sha256": "be6ee74522e52cece7ce357854b4b079cdad1c96b1b99d6d07b8628dab1b00a1",
       "note": "Exactly three fields: suite_name, cases_executed, invariants_held."
     },
@@ -583,7 +583,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 25,
       "line_end": 28,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "dd9b6eda5128bd7095255ec854a3f1414ad383f179374d0dd77ff8b590cb6769",
       "note": "Records test failure with 5.000 B/tri on the 8x8 grid and .fntc-v2 threshold failure."
     },
@@ -596,7 +596,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 434,
       "line_end": 434,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "0836aae9de7779f80304f8656ae4aae2c2c04d90c1306c88b5e4c3801bf8a4ca",
       "note": "Records fntc gate requalified at 512 and remaining TPS failure 7606.1."
     },
@@ -622,7 +622,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 138,
       "line_end": 138,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "90c33c349072d3cae24f212544d46343ba177909e12cc4d1abef8a39b7ed4c66",
       "note": "Records no enforced test/CI gate, GPU early returns and invariants_held true without adapter."
     },
@@ -635,7 +635,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 328,
       "line_end": 328,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "747385d4ce2052e790d90a26a6ca9eb89df6832ca7893db50fd4d91ff4830d2b",
       "note": "Roughness bound as height in the Fernbank causal-tile adapter; prior relief captures invalid."
     },
@@ -648,7 +648,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 423,
       "line_end": 423,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "105f826d04d04b5d4d4ae5a3e2b4da5527542f791ff88411524de0d985570a5f",
       "note": "Round 1 fix and recorded regression test result; earlier captures withdrawn."
     },
@@ -687,7 +687,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 326,
       "line_end": 326,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "18ae692869587457a75c7533a8a1be43721c314cf4a4e1ac3fa10071cd420022",
       "note": "120 presets, Material fields, height-first generator, bounded proofs."
     },
@@ -700,7 +700,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 330,
       "line_end": 330,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "3881c47b5a3128260b0db673ded1e1467bce053ac2413eda0506e9153f17971e",
       "note": "16x16 tiles at 6-14 m give 375-875 mm/texel; 112.5 mm/texel at 1.8 m vs 1-10 mm/texel."
     },
@@ -726,7 +726,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 425,
       "line_end": 425,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "c2f105e5f2751d2e5431d356bb397ce83c2e6f90619f90bd72bcf7f67d4aa580",
       "note": "Round 1 schema/validation/density contract, 12 tests, deliberate omissions."
     },
@@ -765,7 +765,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 428,
       "line_end": 428,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "f09a7a23f3470669c5cacb83b608fa7a844e41fb701ee0cc039eafe1a8f7e1b9",
       "note": "Recorded 7 builder tests and full baseline fixture hashes."
     },
@@ -778,7 +778,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 431,
       "line_end": 431,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "92dc921c8ed5ecb211fa15a5f627736dd33bfe97dd83347f0ad79f2284668b56",
       "note": "12/12 regions min border gap 0 px; per-region mip tails only."
     },
@@ -791,7 +791,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 20,
       "line_end": 20,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "52c04331832bf841f619b6c6582e074ad8e87312bc5c54a0a85eccaacd7d8e76",
       "note": "Dense-truth warning: height-regenerated normals fail 6 degree p95; T2/T3/T4 absent."
     },
@@ -804,7 +804,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 334,
       "line_end": 334,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "5a58e124d78e71150a398be4d97abd9874680c82f2bd7b5e1b87707a906047e7",
       "note": "MIT/forbid unsafe/70 tests; conditional GO; measured unwind/pack limits and density CV."
     },
@@ -817,7 +817,7 @@
       "path": "Cargo.lock",
       "line_start": 1704,
       "line_end": 1709,
-      "sha256": "e7745ecadae9fdddc9def3d55051c8c7dac74fb1b020494e95e8e60c738d9b37",
+      "sha256": "bc1d2070ffb2ddb9072dfeb54a05d8221256f417c87368609750351476e9672a",
       "excerpt_sha256": "394110c1e1c97577311613d62a8173e77027c7e7f64a73297a8e1fe6f1902598",
       "note": "foil-core 0.2.0 git rev 3a525785a23092b85a918e7f5a3b9a31217c319a."
     },
@@ -843,7 +843,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 427,
       "line_end": 427,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "fe903a872ad592ae1ced8259ff5d1f9c478a61db4d2c5c4e0fce933f90f6cdfa",
       "note": "Round 2 adapter, 15 tests, not wired to IR/EditorCommand/cook/bake."
     },
@@ -856,7 +856,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 419,
       "line_end": 419,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "cb825a463250eeb90d1f67acf21e480a0dfce225dc9b7875e37597b7ad4516ab",
       "note": "MatSynth MPL-2.0; foil-core MIT; Blender add-on GPL-3.0-or-later excluded."
     },
@@ -869,7 +869,7 @@
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
       "line_start": 198,
       "line_end": 198,
-      "sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+      "sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
       "excerpt_sha256": "9803785b6dc50f435b4f8fc73c503bdc0b3c2a1eb3bd609e260b2275dd59c0b3",
       "note": "Cites Epic docs that practical Nanite limits depend on scene conditions."
     },
@@ -903,7 +903,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 39,
       "line_end": 50,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "50bb0a601b364d73e6a2416b74581a73059b5802c5c07513b2332f2fae3664f4"
     },
     {
@@ -1226,10 +1226,10 @@
       "note": "GPU-resident renderer owns textures/buffers/pipelines/bind groups; output texture Rgba8Unorm; width multiple of 64.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 2290,
-      "line_end": 2345,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
-      "excerpt_sha256": "dc0665abee1672bd1d869dff19ecee5a30af6da6052f118f1f632445c493c0dc"
+      "line_start": 2956,
+      "line_end": 3063,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
+      "excerpt_sha256": "7e8cd0ed4345bb8171b7ef3cf17ef1eb3f465ae1269b5183a377bc547f03e227"
     },
     {
       "source_id": "REA-S-0096",
@@ -1239,10 +1239,10 @@
       "note": "render() writes uniforms and resets routing header then dispatches/copies/submits; render_and_composite adds fullscreen composite; read_back_frame is verification-only.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 2940,
-      "line_end": 3040,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
-      "excerpt_sha256": "4cf54a9b74196dd8888809d132305f05c4b5b57991db9b8bafd31fa7120b35a9"
+      "line_start": 3934,
+      "line_end": 4045,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
+      "excerpt_sha256": "4d4f52b0b9749504e7610b17c9257f5f7b78a3da175a82e658b8a2226b1f060c"
     },
     {
       "source_id": "REA-S-0097",
@@ -1252,9 +1252,9 @@
       "note": "Test entry compressed_visbuf_gpu_resident_texture_output_matches_execute_and_composites skips only when no GPU adapter; asserts bit-identical outputs.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 3661,
-      "line_end": 3674,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+      "line_start": 4774,
+      "line_end": 4787,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
       "excerpt_sha256": "6d77b5278013a924282b444c7c5f0d527517c57462c161935b9309da52d3528a"
     },
     {
@@ -1330,10 +1330,10 @@
       "note": "step_resident/step_resident_inner seed by layout; dispatch_inner upload_state=false on resident non-seed; metrics count uploads and resets.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 2255,
-      "line_end": 2325,
-      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
-      "excerpt_sha256": "ef84cf74859db8f0121fe15c71a4e6a47117e2dfdaaa316005f5dca924b32a0f"
+      "line_start": 2367,
+      "line_end": 2398,
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
+      "excerpt_sha256": "313bab39e6cbf82526b6b8530b0210fedff0c0e7a6d5c65f38d2490a224dbde0"
     },
     {
       "source_id": "REA-S-0104",
@@ -1343,9 +1343,9 @@
       "note": "gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic: 8 resident steps, CPU parity, two fresh runners match, legacy re-uploads twice.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 4731,
-      "line_end": 4815,
-      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
+      "line_start": 5017,
+      "line_end": 5101,
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
       "excerpt_sha256": "101f2fc8b1fd94c83c59da518015076e1a863e03b9911a352be24363ff10a8b3"
     },
     {
@@ -1356,9 +1356,9 @@
       "note": "resident_state == true calls runner.step_resident; default false calls the stateless run oracle.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
-      "line_start": 3737,
-      "line_end": 3754,
-      "sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
+      "line_start": 3856,
+      "line_end": 3873,
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396",
       "excerpt_sha256": "1e839a02b18081fa17deba242a5c29050245e43546b7588797d2e7828088ac05"
     },
     {
@@ -1495,14 +1495,14 @@
       "source_id": "REA-S-0116",
       "kind": "repo_file",
       "disposition": "read",
-      "title": "Player runtime unified_scene_input (pin b59fcc9)",
-      "note": "At the pin, input is built via UnifiedRenderFrameInput::new and particles is never assigned; no production producer.",
+      "title": "PlayerRuntime::unified_scene_input production producer wiring",
+      "note": "At the Wave H/I pin unified_scene_input assigns input.particles from the persistent ContinuumParticleProducer; the wave-C wording in the older claim is superseded.",
       "pin": "commit",
       "path": "crates/foreplay-player/src/runtime.rs",
-      "line_start": 1039,
-      "line_end": 1125,
-      "sha256": "e5a74fe4a14c36cb23bb2b7f9df1f2d15b4fbfb718d2dcfe0ea53a60db659138",
-      "excerpt_sha256": "a62231524d5fa571b49a8c962515ba85c12e64422cafdfda378b84bfadc57916"
+      "line_start": 1230,
+      "line_end": 1258,
+      "sha256": "e1bbf1ab2536553381b378a81e5d197ca38043fcbf6b760a29028fb78fff2738",
+      "excerpt_sha256": "d2ced43d5d2fe4c5d8c5e2f60c9c8d5306a7d2d125641dd5a613670b7627fb64"
     },
     {
       "source_id": "REA-S-0117",
@@ -1514,7 +1514,7 @@
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
       "line_start": 876,
       "line_end": 886,
-      "sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396",
       "excerpt_sha256": "3f3035bb8aa095b8f6e6fa0562696bd4b3d1e3aabd5b436c1179262e279c7941"
     },
     {
@@ -1540,7 +1540,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 67,
       "line_end": 76,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "d8414d4997e44c9a8dc24517aaba81abf7ef2106af3f0d20174481ba09ef1fb4"
     },
     {
@@ -1553,7 +1553,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 97,
       "line_end": 106,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "005cabd938cb98a7f192d74d4fa9a27779fbfe643dfc93f6628ece49c5615a5e"
     },
     {
@@ -1566,7 +1566,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 125,
       "line_end": 134,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "e09bdd9b3748515027ded58b363ac32a11f5e22e982edde309b70057ced0ab96"
     },
     {
@@ -1579,7 +1579,7 @@
       "path": "docs/design/continuum-tessera-closure-board.md",
       "line_start": 150,
       "line_end": 170,
-      "sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+      "sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
       "excerpt_sha256": "5b7ef5ffc9188dc4afda5512f09256733f8540152cfa03a29aee2d5b0813ce71"
     },
     {
@@ -1626,13 +1626,13 @@
       "kind": "repo_file",
       "disposition": "read",
       "title": "Continuum/Tessera IR recipes README (Wave D P-01)",
-      "note": "Data-only ContinuumRecipe and TesseraGeometryRecipe in foreplay-ir; tests; no runtime at that slice.",
+      "note": "Data-only ContinuumRecipe and TesseraGeometryRecipe in foreplay-ir; Wave E consumer and Wave I five-effect-reader notes included.",
       "pin": "commit",
       "path": "docs/design/continuum-tessera-ir-recipes-v1/README.md",
       "line_start": 1,
-      "line_end": 14,
-      "sha256": "7ba332e0c28750caae888da23e124e3bbf2eb5e32e1321f6c2bffbc8360141ba",
-      "excerpt_sha256": "8d21263de4db9558724ba7bacb5599ebd1ea57aeebf42a9e447c8b068e233abb"
+      "line_end": 22,
+      "sha256": "b300d9acd995a4f6ed9677970d79194af5a769fe84c9e91eeacd74280df5c274",
+      "excerpt_sha256": "b5a3aa069d1ad807be37ccf1a22b50eccf3dc794427d804915462e4bddd0703d"
     },
     {
       "source_id": "REA-S-0127",
@@ -1696,7 +1696,7 @@
       "path": "docs/design/continuum-ir-recipe-consumer-v1/README.md",
       "line_start": 1,
       "line_end": 15,
-      "sha256": "4286c9d21ffae9399f1253edd0cc76cf65c188443a05f903b22c97b380c5d77d",
+      "sha256": "f847737e65c26df3b4f3cbf9eda137c59e94b024f1d55f70e20efda076862163",
       "excerpt_sha256": "c0772f26106c5f63977c9be623e8f7c5dcd8e88b858eed2a8d110c53587aa02a"
     },
     {
@@ -1878,7 +1878,7 @@
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
       "line_start": 80,
       "line_end": 110,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
       "excerpt_sha256": "9ee7701ec802014dec828f7106fb6efa2dca1bc7fca7b207aecc461ce559b16a"
     },
     {
@@ -1889,10 +1889,10 @@
       "note": "Persistent renderer owns the work_item_idx_buf (u32) added by the cap removal.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "line_start": 2290,
-      "line_end": 2345,
-      "sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
-      "excerpt_sha256": "dc0665abee1672bd1d869dff19ecee5a30af6da6052f118f1f632445c493c0dc"
+      "line_start": 2956,
+      "line_end": 2998,
+      "sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
+      "excerpt_sha256": "2ba2e0f87d720908c206da4abf18c084afa2e583197b2a5ff318775cc0a99e7a"
     },
     {
       "source_id": "REA-S-0147",
@@ -1902,9 +1902,9 @@
       "note": "Validates parent = lod+1, sphere enclosure, monotone error, top-level roots only.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
-      "line_start": 656,
-      "line_end": 700,
-      "sha256": "29415319c213c4df020bcbed1501e4aeb0ccdf00c9e7371cf65574e3d610ee13",
+      "line_start": 768,
+      "line_end": 812,
+      "sha256": "21e8adf85a91cecc1bc84878a223f0933a92d01c6fcc4671f2c8cac8daa8dd8b",
       "excerpt_sha256": "33a482f1190f22aa34cfa07cceea6aab76d6d2ccea61162aa581e7c83ac37d10"
     },
     {
@@ -1928,9 +1928,9 @@
       "note": "Writes only new 64-byte records at offset, no whole-state upload.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 2999,
-      "line_end": 3020,
-      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
+      "line_start": 3162,
+      "line_end": 3183,
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
       "excerpt_sha256": "8eed32d4eb1bacd7c2b29271236c8904388457107c10aa7c457fdb94a29cfa3f"
     },
     {
@@ -1941,10 +1941,10 @@
       "note": "Deterministic resident sub-emitter expansion shader.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "line_start": 4002,
-      "line_end": 4025,
-      "sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
-      "excerpt_sha256": "b36b7729cef59c5a306f0ac7b9d804c807ce489b9d0c192d13296526105b7971"
+      "line_start": 4230,
+      "line_end": 4300,
+      "sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
+      "excerpt_sha256": "a41f63c5db6c600a58ba0625493bdbcf93669b1cadb8b0821be7293c2ad22bf6"
     },
     {
       "source_id": "REA-S-0151",
@@ -1967,10 +1967,10 @@
       "note": "Marker pipeline, query capacity, timestamp mode fields.",
       "pin": "commit",
       "path": "crates/foreplay-render/src/unified_pipeline.rs",
-      "line_start": 1002,
-      "line_end": 1045,
-      "sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
-      "excerpt_sha256": "12fd5676b72b78ae90e78fdb829c3d819999129481be700103c315e99fba46b3"
+      "line_start": 1025,
+      "line_end": 1100,
+      "sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396",
+      "excerpt_sha256": "c9e7c0641ecdb5e4c7e46c35931a4f8cc8ced9e98abc205e894639c91a5efdeb"
     },
     {
       "source_id": "REA-S-0153",
@@ -2045,9 +2045,9 @@
       "note": "unified_scene_input consumes the Continuum producer and optional trim material quad.",
       "pin": "commit",
       "path": "crates/foreplay-player/src/runtime.rs",
-      "line_start": 1235,
-      "line_end": 1270,
-      "sha256": "e5a74fe4a14c36cb23bb2b7f9df1f2d15b4fbfb718d2dcfe0ea53a60db659138",
+      "line_start": 1237,
+      "line_end": 1272,
+      "sha256": "e1bbf1ab2536553381b378a81e5d197ca38043fcbf6b760a29028fb78fff2738",
       "excerpt_sha256": "371a7496ee5dbe88ffb8dd255adb027d848c132c1b619c6e1470b9ddfcf7e02c"
     }
   ]

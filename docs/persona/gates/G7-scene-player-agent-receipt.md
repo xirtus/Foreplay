@@ -1,71 +1,60 @@
-# G7 — Scene / Player / Agent — round 54 re-audit receipt
+# G7 — Scene / Player / Agent — round 56 criterion-clarification receipt
 
 - **Spec:** [super-persona.md §5 G7](../super-persona.md#g7--scene--player--agent).
-- **Attempted:** 2026-12-22T07:53:03Z; recorded 07:56:00Z.
-- **Result:** **G7 still FAIL — 3 PASS / 1 FAIL.** G7-1 PASS, G7-3 PASS, G7-4 PASS; G7-2 FAIL. No candidate; no G8. G6 remains FAIL 2/4.
-- **Snapshot:** HEAD `ba41d4a705935ae52545fa5bd69e5771629fc665`
-  ("Round 54: SuperPersona OSC endpoint; G7-2 actual tier captures/cost and parity"),
-  clean-tree digest
-  `1931d606f2903d59027645c8d29a81b452b89ef72b6476cb45fbacb1b0e9d7e2`
-  at 07:53:35Z (5,378 files / 939,574,099 B). Prior: [round 53](G7-scene-player-agent-receipt-round53.md).
+- **Attempted:** 2026-12-22T08:12:21Z; recorded 08:18:00Z.
+- **Result:** **G7 still FAIL — 3 PASS / 1 FAIL** (gate unchanged). G7-1 PASS, G7-3 PASS, G7-4 PASS; G7-2 FAIL. No candidate; no G8. G6 remains FAIL 2/4.
+- **Snapshot:** HEAD `1aedb582e24f1346a5d8605da147e1e6a0f750a4`, clean-tree digest `ca13976cd89b38235b79ea31cf9e54ff9129cf6a025fb897119c10fd20875021` at 08:12:52Z (5,392 files / 941,235,697 B). Six unrelated dirty files excluded. Prior: [round 54](G7-scene-player-agent-receipt-round54.md).
+- **G7-2 criteria:** [G7-2-acceptance-criteria.md](G7-2-acceptance-criteria.md).
 
-## G7-1 — PASS (unchanged)
+## G7-1 / G7-3 / G7-4 — PASS (retained)
 
-Round51 lifecycle proof: placement via real `ForeplayEditorApp::execute_command`,
-scene save/reopen, RemoveNode+undo exact restore, exact document digest/
-revision 1/control state, NearLod1 preserved through Player load.
+- G7-1: full Studio placement→save/reopen→delete+undo→Player reload lifecycle proof.
+- G7-3: UDP loopback SuperPersona OSC using shared selection token and same
+  CAS/facade; stale/wrong-token rejects; Studio-visible undo proof.
+- G7-4: provider capability grant/revoke before transport + fresh-process
+  mid-job restart reconciliation/no duplicate cost/no token logging.
 
-## G7-2 — FAIL (groom-only LOD; silhouette gap + no body/skin/cloth/impostor LOD)
+## G7-2 — FAIL (criterion clarified; actual-distance evidence still absent)
 
-Round52 groom budget ladder: Hero full → Near 1/2 → Crowd 1/4 → Impostor 0.
-Round54 actual Studio-preview captures (same revision0): budgets
-68,005 / 34,002 / 17,001 / 0; segments
-6,094,372 / 3,047,218 / 1,523,620 / 0; bytes
-585,059,712 / 292,532,928 / 146,267,520 / 0. Outside Hero hair mask pixels
-change at most 4 levels (Near/Crowd) and 2 at Impostor (>10 = 0).
+**Ruling:** a predeclared, distance-scaled no-visible-gap comparison **can
+suffice**, and **shared non-groom draws are allowed**. G7-2 says transitions
+must *preserve* identity, skin, groom and cloth with no visible gap; it does
+**not** require a separate alternate body/cloth mesh or impostor billboard.
+At least one genuine tier-differentiated delta must exist — the measured
+authored-groom budget ladder (68,005→34,002→17,001→0 curves; segments
+6,094,372→3,047,218→1,523,620→0) satisfies that. Shared body/skin/cloth/tissue
+draws must be reported as invariant, not counted as LOD reduction.
 
-**Still FAIL:** hair mask IoU vs Hero is **0.904 / 0.818 / 0** — Near/Crowd
-lose 3,396 / 6,443 hair px, Impostor loses all hair; no predeclared no-visible-
-gap tolerance or perceptual acceptance. Body/skin/cloth/tissue draw sets
-remain shared across all four tiers; no alternate LOD meshes, cloth LOD,
-impostor billboard/proxy/cull. No GPU no-visible-gap parity for a full LOD
-transition.
+**Required evidence (full contract in [G7-2-acceptance-criteria.md](G7-2-acceptance-criteria.md)):**
 
-**Smallest gap:** add real alternate body/skin/cloth LOD draw sets or an
-impostor proxy and establish GPU no-visible-gap acceptance/tolerance across all
-four tiers.
+1. generic published-revision Player path and actual distance thresholds
+   (`<6 / <18 / <45 / ≥45 m`), tier assignment at both sides of boundaries;
+2. per-tier actual delta (groom budget/segments/bytes) plus invariant proof
+   for shared body/skin/cloth/tissue draws and revision/controls/cloth state;
+3. a **machine-readable tolerance contract committed before capture**: actual
+   shipping resolution/FOV/camera, same-frame adjacent-tier comparisons at
+   actual tier distances and boundary distances, numeric per-tier thresholds
+   for full-character silhouette IoU/symmetric difference, uncovered gap/hole
+   pixels, non-LOD color delta and boundary-crossing pop;
+4. **GPU** no-visible-gap receipts (CPU SoftwareFallback fills clear colour and
+   does not rasterize Persona; headless defaults HeroLod0 — report only);
+5. not acceptable: current fixed 512² close-view only, hair-mask IoU
+   .904/.818/0 vs hero with **no declared tolerance**, no actual-distance
+   comparison, no boundary-pop test.
 
-## G7-3 — PASS (OSC endpoint + shared selection/CAS; Studio-visible undo carries)
+Suggested contract defaults (proposal, not a spec number): silhouette IoU ≥.99
+vs previous tier at nearest utility distance; no connected uncovered hole
+>2×2 px at shipping viewport and total hole area ≤.05% character mask; no
+>8/255 channel change outside hair/LOD region; no boundary-crossing
+cluster >2×2 px. Thresholds must be predeclared and applied symmetrically.
 
-Round54 `super_persona_osc.rs`: UDP **loopback** endpoint (one typed OSC
-message/datagram, bundles rejected) bound to the shared `SuperPersonaMcp`
-selection token (`sp1-<hash128>`) and same open/apply/save CAS path. Routes
-`/super_persona/<token>/set_title` and `/undo` with typed expected_revision;
-wrong/old token and stale revision reject before dispatch with bytes unchanged;
-no selection is a clear error. UDP loopback test: select rev1 → real OSC
-set_title rev1→2 → selected default-target show rev2 → stale rev0 rejected
-unchanged → reselect rev2 new token rejects old → OSC undo rev2→3 restores
-title.
-
-Round53 Studio-visible undo proof: MCP edit via persisted selection →
-Studio stale, Reload from disk rebuilds ledger → undo commits rev3 and
-restores title; fresh open sees rev3. MCP 36 tools cover all 25 command
-families, selection default target, provider-job/export-gate status and real
-staged export package. Gate wording does not require every command through OSC;
-this two-route OSC bridge explicitly targets the selected character/revision.
-Limitations: OSC exposes only set_title/undo; no release approval/notice
-consent layer (not required by G7-3).
-
-## G7-4 — PASS (unchanged)
-
-Round51 provider capability grant/revoke enforced before transport, persisted
-across reopen with zero connections; fresh-process mid-job restart blocks
-duplicate pending cost, logs no token/prompt; 14 provider_http tests reported
-passed.
+**Smallest remaining:** produce the predeclared actual-distance GPU capture
+and metric receipt above; do not block on body/cloth alternate meshes or an
+impostor proxy unless the distance evidence shows a visible hole that requires
+one.
 
 ## Limits
 
-Round54 evidence is checked-in docs/tests at HEAD `ba41d4a7`; this audit did
-not rerun suites. Report cites the UDP loopback OSC test and four-tier
-captures. G6 remains FAIL 2/4; no G7 candidate; no G8.
-Digest: [G7-scene-player-agent-r54-tree-digest.txt](logs/G7-scene-player-agent-r54-tree-digest.txt).
+Round56 is criterion clarification only: no new captures, no suite rerun.
+Current statuses remain from the round54 evidence review. No G7 candidate; no G8.
+Digest: [G7-scene-player-agent-r56-tree-digest.txt](logs/G7-scene-player-agent-r56-tree-digest.txt).

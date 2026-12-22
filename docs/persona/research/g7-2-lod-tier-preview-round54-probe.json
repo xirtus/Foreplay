@@ -65,5 +65,56 @@
     "no alternate body/skin/cloth LOD or impostor proxy/cull",
     "hair silhouette changes: Near IoU .904, Crowd .818, Impostor no hair; no no-visible-gap acceptance",
     "no predeclared tolerance; no repeated benchmark; no identity metric"
-  ]
+  ],
+  "round56_distance_scaled": {
+    "normalization": "512\u00b2 capture = 6 m boundary; screen px scales 1/d: 6m=512\u00b2, 18m=171\u00b2, 45m=68\u00b2 (512*6/d); area downscale; no captured camera projection metadata",
+    "proposed_tolerance_not_owner_accepted": "hair-mask IoU >= 0.98 AND symdiff <= 1% of mask union at boundary screen size (implies hair cannot vanish at crowd->impostor)",
+    "boundaries": {
+      "hero_to_near_6m": {
+        "size": 512,
+        "iou": 0.9040189927081567,
+        "symdiff_px": 3396,
+        "symdiff_pct_union": 9.6,
+        "pass": false
+      },
+      "near_to_crowd_18m": {
+        "size": 171,
+        "iou": 0.912888156086837,
+        "symdiff_px": 317,
+        "symdiff_pct_union": 8.71,
+        "pass": false
+      },
+      "crowd_to_impostor_45m": {
+        "size": 68,
+        "iou": 0.0,
+        "symdiff_px": 539,
+        "symdiff_pct_union": 100.0,
+        "pass": false
+      }
+    },
+    "cumulative_vs_hero": {
+      "18m": {
+        "hero_vs_near": {
+          "iou": 0.900198,
+          "symdiff": 403
+        },
+        "hero_vs_crowd": {
+          "iou": 0.822684,
+          "symdiff": 716
+        }
+      },
+      "45m": {
+        "hero_vs_crowd": {
+          "iou": 0.821646,
+          "symdiff": 117
+        },
+        "hero_vs_impostor": {
+          "iou": 0.0,
+          "symdiff": 656
+        }
+      }
+    },
+    "shared_body_skin_cloth": "yes, shared draws by construction; only strand_budget_for_lod changes; outside-hero-hair px max diff 4 levels; no skin/body/cloth gap",
+    "verdict": "G7-2 still FAIL; proposed tolerance failed at every boundary; no-visible-gap not justified; no G7 candidate"
+  }
 }

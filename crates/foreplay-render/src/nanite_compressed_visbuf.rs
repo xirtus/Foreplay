@@ -4471,15 +4471,21 @@ impl HardwareCompressedVisBufRenderer {
             pass.set_bind_group(0, &self.raster_bg, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&self.hw_dispatch_args_buf, 0, &self.hw_dispatch_indirect_buf, 0, 16);
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("nanite_compressed_gpu_hw_queue_fallback_pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline.hw_queue_fallback_pipeline);
-            pass.set_bind_group(0, &self.raster_bg, &[]);
-            pass.dispatch_workgroups_indirect(&self.hw_dispatch_indirect_buf, 0);
+        if let Some(hw_render_pass) = &self.hw_render_pass {
+            // G3p: graphics RenderPass, draw_indirect from the GPU-built hw_indirect_args, then
+            // the merge compute pass into the shared VisBuffer storage buffers.
+            hw_render_pass.encode(encoder, &self.raster_bg, &self.routing_buf);
+        } else {
+            encoder.copy_buffer_to_buffer(&self.hw_dispatch_args_buf, 0, &self.hw_dispatch_indirect_buf, 0, 16);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("nanite_compressed_gpu_hw_queue_fallback_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline.hw_queue_fallback_pipeline);
+                pass.set_bind_group(0, &self.raster_bg, &[]);
+                pass.dispatch_workgroups_indirect(&self.hw_dispatch_indirect_buf, 0);
+            }
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -4796,6 +4802,7 @@ impl HardwareCompressedVisBufRenderer {
             hw_indirect_args: header.hw_indirect_args,
             hw_queue_counters,
             hw_fallback_dispatch,
+            hw_consumer: self.hw_queue_consumer(),
             vram_stats: self.vram_stats,
             used_hardware_gpu: true,
         })

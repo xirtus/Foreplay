@@ -57,3 +57,47 @@ acceptance; these IoU values are measurements, not a predeclared threshold.
 - No identity metric beyond pixel parity; no controlled repeated cost
   benchmark; no GPU screenshot parity harness beyond these staged captures.
 - No predeclared tolerance exists for silhouette change.
+
+---
+
+## Round 56 — distance-aware screen-space check
+
+Normalization: the 512² studio capture is the frame at the Hero boundary
+(6 m). A pinhole screen footprint shrinks ~1/distance, so the same view is
+171² at 18 m (512×6/18) and 68² at 45 m (512×6/45); full frames and baseline
+were area-downscaled before masking (>2/255 diff, same rule). No camera
+projection metadata was captured; this is a relative normalization. At 1080p
+all pixel counts would scale by (1080/512)²; percentages below are unchanged.
+
+**Proposed tolerance (predeclared for this evaluation only, NOT owner
+accepted):** accept a tier switch only if hair-mask IoU ≥ 0.98 **and**
+symmetric difference ≤ 1 % of the mask union at the boundary's screen size.
+At Crowd→Impostor the same rule means: the hair mask must stay within that
+band (i.e. hair cannot vanish). The silhouette-pop threshold was not fixed by
+any authority before this measurement.
+
+Boundary comparisons after distance scaling (adjacent tiers at the switch):
+
+| boundary (screen) | IoU | symdiff px | symdiff % union | proposed ≤1 %/IoU .98 |
+| --- | ---: | ---: | ---: | --- |
+| Hero→Near @6 m (512²) | 0.904019 | 3,396 | 9.60 % | FAIL |
+| Near→Crowd @18 m (171²) | 0.912888 | 317 | 8.71 % | FAIL |
+| Crowd→Impostor @45 m (68²) | 0.0 | 539 | 100 % | FAIL |
+
+Cumulative vs Hero at each scaled size: at 18 m hero↔near IoU 0.9002
+(symdiff 403), hero↔crowd 0.8227 (716); at 45 m hero↔crowd 0.8216 (117),
+hero↔impostor 0 (656). Scaling reduces absolute pixel count but **not the
+relative silhouette change** (~9–10 %, and 100 % at Impostor).
+
+**Does shared body/skin/cloth draw make no-gap by construction?** For the
+non-hair surfaces yes: all tiers share the same body/skin/cloth/tissue draw
+sets and only `strand_budget_for_lod` changes. Round-54 pixel check: outside
+the Hero hair mask differences are max 4/255 (only 5 px >2, 0 >10) — no
+skin/body/cloth gap. But the **hair silhouette** is the LOD change itself:
+it fails the proposed tolerance at every boundary, so G7-2's
+"no visible gap" cannot be justified by construction or by this measurement.
+
+**Verdict: G7-2 still FAIL / not justified as pass.** These are proposed
+tolerances and measurements; no accepted perceptual threshold exists. Full
+tier LOD assets (body/skin/cloth/intermediate meshes, impostor proxy) are
+still absent.

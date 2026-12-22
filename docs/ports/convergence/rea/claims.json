@@ -30,7 +30,7 @@
       "closure_gate": "A validator passes on real repository citations and the convergence-gates job is enabled as a required check; GPU and performance gates remain separate.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+        "file_sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
         "crate": null,
         "symbol": "G5/G6 rows",
         "test_names": [],
@@ -63,7 +63,7 @@
       "closure_gate": "Adopt the ledger-local namespace explicitly; export a real REA bundle separately only if its evidence ids come from that bundle.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S3.1 evidence is prose",
         "test_names": [],
@@ -98,7 +98,7 @@
       "closure_gate": "Enumerate the authorized UE 5.9.0 boundary at CL 61469031 with path, line count, sha256 and disposition for every file; do not commit UE source.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S3.2 source surface",
         "test_names": [],
@@ -403,12 +403,12 @@
       "closure_gate": "Legacy execute() still reads back to CPU; close T-01/T-A only after an app main-view present receipt with the composite output and the formal T-A gate (REA-G-0002 is still skipped-unavailable).",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+        "file_sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
         "crate": "foreplay-render",
         "symbol": "CompressedVisBufFrameOutput",
         "test_names": [],
-        "line_start": 2017,
-        "line_end": 2125
+        "line_start": 2616,
+        "line_end": 2790
       },
       "superseded_by": null,
       "note": "Wave C adds the GPU-resident HardwareCompressedVisBufRenderer and a headless proof (REA-E-0039/0040); the legacy execute() path described here is unchanged and the main-view/T-A gap remains."
@@ -440,7 +440,7 @@
       "closure_gate": "Remove or justify the cap and measure a real >=1M-triangle mesh through GPU cull, raster, resolve and present.",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+        "file_sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
         "crate": "foreplay-render",
         "symbol": "MAX_COMPRESSED_WORK_ITEMS",
         "test_names": [],
@@ -554,12 +554,12 @@
       "closure_gate": "Add a stateful resident step entry point and prove no whole-particle upload or counter reset in steady state, with multi-step parity and visible pixels.",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
+        "file_sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::run_inner",
         "test_names": [],
-        "line_start": 2380,
-        "line_end": 2388
+        "line_start": 2522,
+        "line_end": 2530
       },
       "superseded_by": "REA-E-0042",
       "note": "Superseded by REA-E-0042: at pin b59fcc9 run_inner delegates to dispatch_inner; the stateless resident=None branch still re-uploads state, while step_resident(Some(seed)) is the new stateful path."
@@ -594,7 +594,7 @@
       "closure_gate": "At pin b59fcc9 the unified resident branch exists (REA-S-0105) but no production runtime caller sets particles=Some; the proof binary is not a production producer. Produce one authored effect via runtime.rs (not a proof binary) and capture off/on.",
       "target": {
         "repo_path": "crates/foreplay-render/src/unified_pipeline.rs",
-        "file_sha256": "b2aa1825acfa8fc9c968780f12582cd4b0a04270f0270370c23d97b74072e6da",
+        "file_sha256": "7893ef066d7166eefb882a6852bee8d5f18331080457f28480b92228d1b3a396",
         "crate": "foreplay-render",
         "symbol": "UnifiedRenderFrameInput::particles",
         "test_names": [],
@@ -742,12 +742,12 @@
       "closure_gate": "Extend the receipt with required check status, skip reason, adapter/device type, build, command, timestamp and event hash; make a missing required adapter fail.",
       "target": {
         "repo_path": "crates/foreplay-verifier/src/lib.rs",
-        "file_sha256": "75b85937305126ed7c3de7c9d8434f8040af4e2c735246b94a029a15a845d5bb",
+        "file_sha256": "48d9cad001669e1d6f202f76ddf4a41d976dd565851ebb76feb0b49b68bab992",
         "crate": "foreplay-verifier",
         "symbol": "VerificationReceipt",
         "test_names": [],
-        "line_start": 240,
-        "line_end": 244
+        "line_start": 244,
+        "line_end": 248
       },
       "superseded_by": null
     },
@@ -776,7 +776,7 @@
       "closure_gate": "Re-run the current suite and record the result; this row is historical and must not be read as current.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "megawave all-nine initial failure",
         "test_names": [],
@@ -852,7 +852,7 @@
       "closure_gate": "Add a required GPU runner job that fails on absent adapter, and a receipt distinguishing PASS, FAIL and SKIPPED_UNAVAILABLE.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "P-05 test/CI gate row",
         "test_names": [],
@@ -1000,7 +1000,7 @@
       "closure_gate": "Retain this as a generator-strength finding, not a trim-sheet, texel-density or AAA-quality closure.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S6.1 what is real",
         "test_names": [],
@@ -1034,7 +1034,7 @@
       "closure_gate": "Compute per-triangle px/m from real UVs and world areas; target >=95% of triangles within +-5% of a chosen density and report exceptions.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S6.1 actual density",
         "test_names": [],
@@ -1139,7 +1139,7 @@
       "closure_gate": "Repack with the required gutter or wire per-region mip tails into the real sampler, then validate cross-chart bleed with a capture.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S6.8 round 8 gutter audit",
         "test_names": [],
@@ -1174,7 +1174,7 @@
       "closure_gate": "Run a corrected or final-filter comparison, or record the limitation in the proof and plan without a truth claim.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+        "file_sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
         "crate": null,
         "symbol": "G7 dense-truth warning",
         "test_names": [],
@@ -1208,7 +1208,7 @@
       "closure_gate": "Adopt foil-core behind the engine adapter, add the MIT notice and keep the GPL Blender add-on outside runtime crates.",
       "target": {
         "repo_path": "Cargo.lock",
-        "file_sha256": "e7745ecadae9fdddc9def3d55051c8c7dac74fb1b020494e95e8e60c738d9b37",
+        "file_sha256": "bc1d2070ffb2ddb9072dfeb54a05d8221256f417c87368609750351476e9672a",
         "crate": null,
         "symbol": "foil-core 0.2.0",
         "test_names": [],
@@ -1240,7 +1240,7 @@
       "closure_gate": "Use unwrap then Pack only when every chart is pre-cut to one tile; keep typed failure states and do not claim trim-band layout or uniform density.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "foil conditional GO and measured limits",
         "test_names": [],
@@ -1305,7 +1305,7 @@
       "closure_gate": "Keep the licence notice and pins in provenance records; review any external asset capture before it enters the repository.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "S6.7 Licence and provenance",
         "test_names": [],
@@ -1341,7 +1341,7 @@
       "closure_gate": "Fetch and archive a dated, licence-reviewed snapshot with response hash before treating the URL text as verified evidence; otherwise keep it an external reference.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-rea-completion-report.md",
-        "file_sha256": "9d3714f75f682526b8e8f38800d29629185ebbce4517006b7c767792cc5a6185",
+        "file_sha256": "b964d7fc4c230053418e107904a4ec9f7db5076cbbafcad7b393e76e1f5628c7",
         "crate": null,
         "symbol": "Epic Nanite/Niagara references",
         "test_names": [],
@@ -1379,7 +1379,7 @@
       "closure_gate": "A green GitHub Actions run of convergence-gates.yml, branch protection marking rea-evidence-ledger required, and a GPU CI runner; local proof gates do not replace those, and other ledger rows remain uncovered (REA-U-0009).",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+        "file_sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
         "crate": null,
         "symbol": "Wave C outcome and still-open list",
         "test_names": [],
@@ -1421,14 +1421,14 @@
       "closure_gate": "Wire render_and_composite into one app main view and capture the presented frame with adapter/dispatch/readback; then satisfy the T-A tolerance gate and address DAG/streaming, the 2048 cap, HW-routed triangles and material binding.",
       "target": {
         "repo_path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-        "file_sha256": "eb05618e35095a24ba7cd5cd9de60e63f8405f396bd5b1d09c6550f18ce7e293",
+        "file_sha256": "4f723c89b828ba18e8fa6f02c23f46b4f293916becb1aa2a84db4a3948a49b64",
         "crate": "foreplay-render",
         "symbol": "HardwareCompressedVisBufRenderer",
         "test_names": [
           "compressed_visbuf_gpu_resident_texture_output_matches_execute_and_composites"
         ],
-        "line_start": 2290,
-        "line_end": 2345
+        "line_start": 2956,
+        "line_end": 3063
       },
       "superseded_by": null
     },
@@ -1547,14 +1547,14 @@
       "closure_gate": "Close production C-02: production runtime producer, 100k/60Hz GPU timing, alive compaction/indirect draw, persistent spawn/sub-emitter, IR recipe and main-view capture (REA-U-0012).",
       "target": {
         "repo_path": "crates/foreplay-render/src/gpu_particles_advanced.rs",
-        "file_sha256": "c4a6443cb4dabfa483c01e7e00b41d8332bfba1995a6c53847996a8b021f7c93",
+        "file_sha256": "03a7535f19ce24e373212c7d5d404717c1c103d40e437b6bf8faab4cab337f55",
         "crate": "foreplay-render",
         "symbol": "AdvancedParticlesGpuRunner::step_resident",
         "test_names": [
           "gpu_runner_step_resident_keeps_state_on_gpu_and_is_deterministic"
         ],
-        "line_start": 2255,
-        "line_end": 2325
+        "line_start": 2367,
+        "line_end": 2398
       },
       "superseded_by": null
     },
@@ -1866,7 +1866,7 @@
       "closure_gate": "A later refresh with a clean committed pin, and a GitHub Actions run plus branch protection proving the required-check workflow (REA-U-0011).",
       "target": {
         "repo_path": "docs/design/continuum-tessera-closure-board.md",
-        "file_sha256": "b2a7086dea0ee291f1e187e06e6e956946b099dce94b2c4198d45f01e581ee09",
+        "file_sha256": "350a06536960c0335087387243145225130ca10cee315a11d8a83aec217df5c2",
         "crate": null,
         "symbol": "Wave G outcome rows / ledger refresh",
         "test_names": [],
@@ -2017,12 +2017,12 @@
       "closure_gate": "A runtime/editor/cook consumer for the remaining recipes; Tessera geometry consumer still absent.",
       "target": {
         "repo_path": "docs/design/continuum-tessera-ir-recipes-v1/README.md",
-        "file_sha256": "7ba332e0c28750caae888da23e124e3bbf2eb5e32e1321f6c2bffbc8360141ba",
+        "file_sha256": "b300d9acd995a4f6ed9677970d79194af5a769fe84c9e91eeacd74280df5c274",
         "crate": null,
         "symbol": "Wave D P-01 IR recipes",
         "test_names": [],
         "line_start": 1,
-        "line_end": 14
+        "line_end": 22
       },
       "superseded_by": null
     },
@@ -2201,7 +2201,7 @@
       "closure_gate": "Editor/catalog/cook/scene-node consumption and broader canonical effects remain open (REA-U-0012).",
       "target": {
         "repo_path": "docs/design/continuum-ir-recipe-consumer-v1/README.md",
-        "file_sha256": "4286c9d21ffae9399f1253edd0cc76cf65c188443a05f903b22c97b380c5d77d",
+        "file_sha256": "f847737e65c26df3b4f3cbf9eda137c59e94b024f1d55f70e20efda076862163",
         "crate": null,
         "symbol": "Wave E G1c Continuum IR recipe consumer",
         "test_names": [],

@@ -3,6 +3,8 @@
 pub mod arbor_showcase;
 pub mod asset_profile;
 pub mod character_motion;
+#[cfg(target_os = "macos")]
+pub mod continuum_metal_timing;
 pub mod continuum_producer;
 pub mod debug_ipc;
 pub mod embedded_pack;
