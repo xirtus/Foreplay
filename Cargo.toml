@@ -16,6 +16,7 @@ members = [
     "crates/foreplay-platform",
     "crates/foreplay-render",
     "crates/foreplay-anatomy",
+    "crates/foreplay-people",
     "crates/foreplay-terrain",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
