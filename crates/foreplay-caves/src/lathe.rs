@@ -93,10 +93,12 @@ fn stem(kind: Growth, at: Vec3, len: f32, radius: f32, seed: u64, detail: f32) -
                 let x = 1.0 - t;
                 (libm::powf(x, 0.75) + 0.35 * libm::expf(-t * 16.0) + 0.03) * (1.0 + plate)
             }
-            // splashing drops leave a blunt top
+            // splashing drops leave a flat top, wider than the neck under it
             Growth::Stalagmite => {
-                let top = (1.0 - libm::powf(t, 5.0)).max(0.0).sqrt();
-                (1.0 - taper * t + 0.5 * libm::expf(-t * 9.0)) * top * (1.0 + stack * plate)
+                let top = (1.0 - libm::powf(t, 22.0)).max(0.0).sqrt();
+                (1.0 - (taper + 0.18) * t + 0.5 * libm::expf(-t * 9.0))
+                    * top
+                    * (1.0 + stack * plate)
             }
             Growth::Column | Growth::Curtain => {
                 let x = (2.0 * t - 1.0).abs();

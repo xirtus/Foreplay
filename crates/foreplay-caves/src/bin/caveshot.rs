@@ -170,8 +170,8 @@ fn scene(name: &str) -> Scene {
                 }),
             });
             Scene {
-                eye: v(-0.7, 1.65, -4.7),
-                target: v(0.5, 1.6, 1.5),
+                eye: v(-1.5, 1.75, -4.4),
+                target: v(1.0, 1.55, 1.5),
                 fov: 74.0,
                 mist: 0.004,
                 lamps: vec![
