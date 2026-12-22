@@ -113,6 +113,19 @@ impl Style {
     }
 }
 
+impl Style {
+    /// The same person walking `k` times as fast: longer and quicker steps.
+    fn paced(self, k: f32) -> Self {
+        Self {
+            walk_speed: self.walk_speed * k,
+            stride_s: self.stride_s / k.sqrt(),
+            arm_swing: self.arm_swing * k,
+            lean: self.lean + 3.0 * (k - 1.0),
+            ..self
+        }
+    }
+}
+
 /// The 1.75 m skeleton these motions are written on (T-pose, facing +Z).
 pub fn skeleton() -> Skeleton {
     let mut s = Skeleton {
@@ -376,15 +389,18 @@ pub fn walk(style: &Style) -> Clip {
     gait(&steps, 9.0, style.foot_out, hips, &up)
 }
 
-/// A steady run at about 3.7 m/s.
-pub fn run(style: &Style) -> Clip {
+/// A steady run: 3.7 m/s is a jog, 7.4 a sprint.
+pub fn run(style: &Style, speed: f32) -> Clip {
+    // 0 = jog, 1 = sprint.
+    let f = ((speed - 3.7) / 3.7).clamp(-0.3, 1.1);
+    let mix = |jog: f32, sprint: f32| jog.lerp(sprint, f);
     let steps = Steps {
-        speed: 3.7,
-        stride_s: 0.70,
-        duty: 0.27,
-        strike: 4.0,
+        speed,
+        stride_s: mix(0.70, 0.588),
+        duty: mix(0.27, 0.19),
+        strike: mix(4.0, 0.0),
         push: 50.0,
-        lift: 0.20,
+        lift: mix(0.20, 0.36),
         lift_early: 0.75,
         trail: 0.05,
     };
@@ -393,18 +409,18 @@ pub fn run(style: &Style) -> Clip {
     let hips = move |w: f32| {
         Vec3::new(
             0.012 * (w - 0.5).sin(),
-            0.90 - 0.032 * (2.0 * w - mid).cos(),
+            mix(0.90, 0.885) - mix(0.032, 0.026) * (2.0 * w - mid).cos(),
             0.0,
         )
     };
     let up = Upper {
-        lean: 9.0 + style.lean,
+        lean: mix(9.0, 14.0) + style.lean,
         head_down: style.head_down,
-        arm_swing: 26.0 + style.arm_swing * 0.4,
-        arm_back: 14.0,
+        arm_swing: mix(26.0, 42.0) + style.arm_swing * 0.4,
+        arm_back: mix(14.0, 8.0),
         elbow: 88.0,
-        elbow_swing: 12.0,
-        hip_turn: style.hip_turn + 3.0,
+        elbow_swing: mix(12.0, 18.0),
+        hip_turn: style.hip_turn + mix(3.0, 6.0),
         hip_drop: style.hip_drop * 0.8,
         arm_down: 74.0,
     };
@@ -472,13 +488,23 @@ pub fn stand(style: &Style) -> Clip {
 /// Running clips are named `run*`.
 pub fn database(style: &Style) -> Database {
     let sk = skeleton();
-    let (stand, walk, run) = (stand(style), walk(style), run(style));
+    let (stand, walk) = (stand(style), walk(style));
+    let (jog, sprint) = (run(style, 3.7), run(style, 7.0));
     let mut clips = vec![
         ("stand".to_string(), stand.clone()),
         ("walk".into(), walk.clone()),
-        ("run".into(), run.clone()),
+        ("run".into(), jog.clone()),
+        ("run_sprint".into(), sprint.clone()),
     ];
-    for (name, c) in [("walk", &walk), ("run", &run)] {
+    // Every pace in between, so nobody at an odd speed borrows a clip that
+    // is about to brake.
+    for speed in [2.5f32, 3.1, 4.4, 5.2, 6.1, 7.8] {
+        clips.push((format!("run_{speed}"), run(style, speed)));
+    }
+    for k in [0.75f32, 1.2, 1.45] {
+        clips.push((format!("walk_{k}"), self::walk(&style.paced(k))));
+    }
+    for (name, c) in [("walk", &walk), ("run", &jog), ("run_sprint", &sprint)] {
         if let Some(g) = Gait::new(&sk, c, &stand) {
             clips.extend(g.grow_set(name));
         }
