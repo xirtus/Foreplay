@@ -27,3 +27,23 @@ backends only on the same machine (the x17 run does that: NVK, ANV and lavapipe 
 DAG).
 
 Receipt: `lavapipe-1m-receipt.json`; image: `lavapipe-1m.png`.
+
+## Update 12-22: the mismatch was the test mesh, not the DAG builder
+
+The displaced sphere used `f32::sin`/`cos`, which glibc and Apple libm round differently,
+so the two machines built the DAG from slightly different vertices. Both generators (editor
+and probe) now use `foreplay_render::det_math::det_sin_cos` (plain f64 arithmetic, same bits
+everywhere). Rerun on lavapipe with the same settings:
+
+| | Metal, M5 (Wave O, libm mesh) | lavapipe, deterministic mesh |
+|---|---|---|
+| 1M DAG: clusters | 20,971 | **20,971** (nodes by LOD 7,923 / 4,647 / 4,276 / 4,125) |
+| selected clusters / triangles | 4,096 / 519,658 | **4,096 / 519,658** |
+| covered pixels | 114,396 | 114,396 |
+| GPU selection == CPU oracle | true | true |
+
+Linux now builds the same DAG and selects the same clusters as the Mac did, so the DAG
+builder itself is platform-independent. The Metal rerun with the deterministic mesh (in
+`scripts/probe/mac_bench/run_all.sh`) will confirm hashes bit for bit. New Linux hashes:
+rgba8 `0xad53fa2f179db293`, identity `0xfc8e96e32c8e10a4`, depth `0xfbb1082f939ca8ff`.
+Receipt: `lavapipe-1m-det-mesh-receipt.json`; image: `lavapipe-1m-det-mesh.png`.
