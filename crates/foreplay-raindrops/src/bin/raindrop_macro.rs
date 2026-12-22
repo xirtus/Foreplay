@@ -212,6 +212,9 @@ fn capture(o: &Opts) {
     let n = if o.bench > 0 { o.bench } else { o.frames };
     let mut timings: Vec<[f32; 3]> = Vec::new();
     let mut frames_json = Vec::new();
+    // Submit-to-idle wall time per frame: a fallback when the adapter has no
+    // timestamp queries (e.g. Apple Paravirtual on CI runners).
+    let mut wall_ms: Vec<f32> = Vec::new();
     let t_start = Instant::now();
     for f in 0..n {
         let wall = o.start_wall + f as f32 / o.fps;
@@ -231,7 +234,12 @@ fn capture(o: &Opts) {
                 wgpu::Extent3d { width: rw, height: rh, depth_or_array_layers: 1 },
             );
         }
+        let t_sub = Instant::now();
         queue.submit(Some(enc.finish()));
+        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        if f >= 3 {
+            wall_ms.push(t_sub.elapsed().as_secs_f32() * 1000.0);
+        }
         if let Some(t) = renderer.read_timings(&device) {
             timings.push(t);
         } else {
@@ -281,10 +289,12 @@ fn capture(o: &Opts) {
         rh,
         info.name
     );
+    let (w50, w95) = percentiles(wall_ms.clone());
+    println!("wall ms/frame submit->idle p50/p95 {w50:.3}/{w95:.3}  ({} frames)", wall_ms.len());
     if let Some(d) = &dir {
         let cam = show.camera;
         let receipt = format!(
-            "{{\n \"set\":\"{}\",\n \"adapter\":\"{}\",\n \"backend\":\"{:?}\",\n \"size\":[{w},{h}],\n \"internal\":[{rw},{rh}],\n \"fps\":{},\n \"lens\":{{\"focal_mm\":{:.1},\"f_number\":{:.1},\"focus_m\":{:.4},\"magnification\":{:.3},\"fov_y_deg\":{:.3}}},\n \"gpu_ms\":{{\"timestamp_queries\":{},\"height_p50\":{h50:.3},\"height_p95\":{h95:.3},\"trace_p50\":{t50:.3},\"trace_p95\":{t95:.3},\"post_p50\":{p50:.3},\"post_p95\":{p95:.3},\"total_p50\":{g50:.3},\"total_p95\":{g95:.3}}},\n \"wall_seconds_incl_readback\":{wall_total:.2},\n \"frames\":[\n  {}\n ]\n}}\n",
+            "{{\n \"set\":\"{}\",\n \"adapter\":\"{}\",\n \"backend\":\"{:?}\",\n \"size\":[{w},{h}],\n \"internal\":[{rw},{rh}],\n \"fps\":{},\n \"lens\":{{\"focal_mm\":{:.1},\"f_number\":{:.1},\"focus_m\":{:.4},\"magnification\":{:.3},\"fov_y_deg\":{:.3}}},\n \"gpu_ms\":{{\"timestamp_queries\":{},\"height_p50\":{h50:.3},\"height_p95\":{h95:.3},\"trace_p50\":{t50:.3},\"trace_p95\":{t95:.3},\"post_p50\":{p50:.3},\"post_p95\":{p95:.3},\"total_p50\":{g50:.3},\"total_p95\":{g95:.3},\"wall_p50\":{w50:.3},\"wall_p95\":{w95:.3}}},\n \"wall_seconds_incl_readback\":{wall_total:.2},\n \"frames\":[\n  {}\n ]\n}}\n",
             show.set.name(),
             info.name,
             info.backend,

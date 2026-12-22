@@ -118,7 +118,7 @@ fn crown(e: Event, tau: f32) -> Crown {
     let fall = clamp((tau - tp) / (1.7 * tp), 0.0, 1.0);
     c.h = hmax * pow(sin(0.5 * PI * rise), 0.8) * (1.0 - fall * fall * (3.0 - 2.0 * fall));
     // The sheet leans out early and straightens / tulips as it rises.
-    c.flare = 0.42 - 0.22 * rise + 0.30 * fall + select(0.0, 0.28, frame.scene.x > 0.5);
+    c.flare = 0.62 - 0.12 * rise + 0.30 * fall + select(0.0, 0.10, frame.scene.x > 0.5);
     c.th = d * (0.035 + 0.05 * fall + 0.03 * (1.0 - rise));
     c.rim = d * (0.07 + 0.06 * rise + 0.04 * fall);
     return c;
@@ -167,7 +167,7 @@ fn surface_one(e: Event, p: vec2<f32>, t: f32) -> f32 {
     let tm = e.d.y;
     let ts = tau - 0.5 * tm;
     if (ts > 0.0) {
-        let a0 = e.e.z * exp(-ts / 0.22);
+        let a0 = 0.6 * e.e.z * exp(-ts / 0.13);
         let c0 = 0.24;                       // m/s, near the minimum phase speed
         let lam = 0.0045 + 0.6 * e.d.x;      // m, scales with the cavity
         let front = 1.1 * cr.x + 0.9 * d + c0 * ts;
@@ -279,6 +279,21 @@ fn trace_surface(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> f32 {
     } else if (ro.y > top || ro.y < bot) {
         return BIG;
     }
+    if (set_id() == 0) {
+        // Finite studio dish: clip the ray analytically to the dish cylinder
+        // so the far edge is a clean curve, not a stepping artefact.
+        let R = 0.075;
+        let a2 = dot(rd.xz, rd.xz);
+        if (a2 > 1e-10) {
+            let b2 = dot(ro.xz, rd.xz);
+            let c2 = dot(ro.xz, ro.xz) - R * R;
+            let disc = b2 * b2 - a2 * c2;
+            if (disc <= 0.0) { return BIG; }
+            let sq = sqrt(disc);
+            t0 = max(t0, (-b2 - sq) / a2);
+            t1 = min(t1, (-b2 + sq) / a2);
+        }
+    }
     if (t1 <= t0) { return BIG; }
     // Outside the height field the surface is flat.
     let lip = 2.5;  // Lipschitz bound on slope for safe stepping
@@ -329,15 +344,15 @@ fn finger_params(e: Event, k: u32, tau: f32) -> vec4<f32> {
     let s = ev_seed(e) ^ (k * 2654435761u);
     let d = e.a.w;
     let tp = e.d.w;
-    let grow = smoothstep(0.25, 1.1, tau / tp);
+    let grow = smoothstep(0.15, 0.9, tau / tp);
     let pinch = tp * (0.75 + 0.9 * hf1(s ^ 11u));
     let lr = hf1(s ^ 7u);
-    var len = d * (0.15 + 1.25 * lr * lr) * grow;
+    var len = d * (0.25 + 1.6 * lr * lr) * grow;
     // After pinch-off the finger retracts into the rim.
     let after = clamp((tau - pinch) / (0.8 * tp), 0.0, 1.0);
     len = len * (1.0 - 0.75 * after);
-    let r = d * (0.024 + 0.012 * hf1(s ^ 5u));
-    let tip = select(d * (0.045 + 0.035 * hf1(s ^ 3u)), r * 1.1, tau > pinch);
+    let r = d * (0.034 + 0.016 * hf1(s ^ 5u));
+    let tip = select(d * (0.06 + 0.04 * hf1(s ^ 3u)), r * 1.1, tau > pinch);
     return vec4<f32>(len, r, tip, pinch);
 }
 
@@ -353,9 +368,16 @@ fn sd_event(e: Event, p: vec3<f32>, t: f32) -> vec2<f32> {
     let cw = crown(e, tau);
     if (cw.h > 0.02 * d) {
         // Sheet: a leaning segment from the root on the lip to the rim.
+        // Tulip profile: near vertical at the root, opening outwards at the
+        // top (two segments approximate the curved generatrix).
         let root = vec2<f32>(cw.rb, -0.15 * d);
+        let midp = vec2<f32>(cw.rb + 0.22 * cw.flare * cw.h, 0.55 * cw.h);
         let rimc = vec2<f32>(cw.rb + cw.flare * cw.h, cw.h);
-        let sg = sd_segment2(vec2<f32>(rho, q.y), root, rimc);
+        let pr = vec2<f32>(rho, q.y);
+        let sa = sd_segment2(pr, root, midp);
+        let sb = sd_segment2(pr, midp, rimc);
+        var sg = vec2<f32>(sa.x, 0.55 * sa.y);
+        if (sb.x < sa.x) { sg = vec2<f32>(sb.x, 0.55 + 0.45 * sb.y); }
         // Thicker at the root, thin near the rim.
         let th = cw.th * (1.6 - 0.9 * sg.y);
         var dsheet = sg.x - 0.5 * th;
@@ -774,18 +796,21 @@ fn set_id() -> i32 { return i32(frame.scene.x + 0.5); }
 // the camera and a cool rim strip behind (seen only in reflections).
 fn env_studio(d: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.004, 0.004, 0.006);
-    // Warm column on the backdrop (behind the splash, -z from the camera).
+    // Warm spotlight column on the backdrop card behind the dish (-z from
+    // the camera), brightest at the top of the frame, black at the sides.
     let back = smoothstep(0.0, 0.6, -d.z);
-    let col = exp(-pow(d.x / 0.16, 2.0)) * smoothstep(-0.12, 0.35, d.y);
-    c = c + vec3<f32>(1.0, 0.52, 0.16) * 0.85 * col * back;
-    let broad = exp(-pow(d.x / 0.6, 2.0)) * smoothstep(-0.25, 0.25, d.y) * back;
-    c = c + vec3<f32>(0.35, 0.16, 0.08) * 0.25 * broad;
+    let col = exp(-pow(d.x / 0.042, 2.0)) * pow(smoothstep(-0.24, 0.02, d.y), 1.6);
+    c = c + vec3<f32>(1.0, 0.46, 0.10) * 0.55 * col * back;
+    let halo = exp(-pow(d.x / 0.12, 2.0)) * smoothstep(-0.25, 0.10, d.y) * back;
+    c = c + vec3<f32>(0.40, 0.17, 0.04) * 0.06 * halo;
     // Soft key light above and in front (large softbox).
-    let key = smoothstep(0.55, 0.8, d.y) * smoothstep(-0.3, 0.4, d.z);
-    c = c + vec3<f32>(1.0, 0.97, 0.92) * 5.0 * key;
+    let key = smoothstep(0.80, 0.92, d.y) * smoothstep(-0.1, 0.4, d.z);
+    c = c + vec3<f32>(1.0, 0.97, 0.92) * 3.0 * key;
     // Small hard light for crisp glints.
     let sun = normalize(vec3<f32>(0.35, 0.8, 0.45));
-    c = c + vec3<f32>(1.0, 0.95, 0.85) * 120.0 * pow(max(dot(d, sun), 0.0), 2200.0);
+    c = c + vec3<f32>(1.0, 0.95, 0.85) * 40.0 * pow(max(dot(d, sun), 0.0), 500.0);
+    let sun2 = normalize(vec3<f32>(-0.5, 0.7, 0.5));
+    c = c + vec3<f32>(1.0, 0.97, 0.9) * 25.0 * pow(max(dot(d, sun2), 0.0), 700.0);
     // Cool rim strip behind, high.
     let rim = smoothstep(0.35, 0.6, d.y) * smoothstep(0.5, 0.85, -d.z) * exp(-pow(d.x / 0.5, 2.0));
     c = c + vec3<f32>(0.55, 0.75, 1.0) * 2.2 * rim;
@@ -848,7 +873,7 @@ fn fresnel(cosi: f32, eta: f32) -> f32 {
 
 // Studio pool: milky pink liquid. Garden: puddle over wet asphalt.
 const MILK: vec3<f32> = vec3<f32>(0.92, 0.50, 0.58);
-const DYE_ABS: vec3<f32> = vec3<f32>(2600.0, 1100.0, 60.0);  // 1/m: deep blue dye
+const DYE_ABS: vec3<f32> = vec3<f32>(12000.0, 5200.0, 260.0);  // 1/m: deep blue dye
 const WATER_ABS: vec3<f32> = vec3<f32>(2.2, 0.9, 0.6);       // 1/m
 
 fn asphalt(p: vec2<f32>) -> vec3<f32> {
@@ -901,6 +926,21 @@ fn shade_far(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
 }
 
 // Exact refraction through an (oblate) drop: in, out, then see the world.
+fn drop_sparkle(rd: vec3<f32>, h: DropHit, pix: f32) -> vec3<f32> {
+    // A sphere smaller than a few pixels still shows the lights as point
+    // glints; integrated over the pixel they are what makes spray sparkle.
+    let rpx = h.r / max(pix * h.t, 1e-9);
+    let small = clamp((3.0 - rpx) / 2.5, 0.0, 1.0);
+    if (small <= 0.0) { return vec3<f32>(0.0); }
+    var lights = vec3<f32>(0.0);
+    if (set_id() == 0) {
+        lights = vec3<f32>(1.0, 0.95, 0.85) * 2.2;
+    } else {
+        lights = vec3<f32>(0.9, 1.0, 0.92) * 1.1;
+    }
+    return lights * small * (0.6 + 0.4 * h.cover);
+}
+
 fn shade_drop(ro: vec3<f32>, rd: vec3<f32>, h: DropHit) -> vec3<f32> {
     let p = ro + rd * h.t;
     let n = h.n;
@@ -977,6 +1017,8 @@ fn shade_surface(ro: vec3<f32>, rd: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32
         // Ambient occlusion inside the crater.
         let occl = clamp(1.0 + p.y * 120.0, 0.35, 1.0);
         body = body * occl;
+        // Milk has a slightly hazy surface: keep its body visible at grazing.
+        return mix(body, refl, f * 0.5);
     } else {
         let rt = refract(rd, n, 1.0 / IOR);
         let depth = frame.scene.y;
@@ -1003,35 +1045,44 @@ fn shade_sdf(ro: vec3<f32>, rd: vec3<f32>, p: vec3<f32>, mat: f32, t: f32) -> ve
         let c = mix(MILK, vec3<f32>(0.08, 0.35, 0.45), headdye * 0.6) * lambert_light(n);
         return mix(c, refl, f);
     }
-    // Transparent liquid sheet: march through to the exit, refract out.
-    let s = exit_sdf(p, tr, t);
-    let p2 = p + tr * s;
-    let n2 = sd_normal(p2, t, 1.5e-5);
-    var out = refract(tr, -n2, IOR);
-    if (dot(out, out) < 1e-6) { out = reflect(tr, -n2); }
+    // Thin dyed sheet. A sheet a fraction of a millimetre thick shifts the
+    // view ray but barely bends it, so transmission goes straight through:
+    // that keeps the crown clear (no refracted stripes of the far wall).
     let dye = select(0.0, 1.0, set_id() == 0);
-    let absorb = exp(-(WATER_ABS + DYE_ABS * dye) * s);
-    // The sheet transmits what is behind it; a crown has a far wall too:
-    // find it, add its reflection and pass straight through (thin sheet).
+    let kab = WATER_ABS + DYE_ABS * dye;
+    let s1 = min(exit_sdf(p, rd, t), 6.0 * cw_th_guess());
+    var tsum = s1;
     var behind: vec3<f32>;
-    let ro3 = p2 + out * 3e-5;
-    let far = trace_sdf(ro3, out, t, 0.03, 0.001);
+    let ro3 = p + rd * (s1 + 3e-5);
+    let far = trace_sdf(ro3, rd, t, 0.03, 0.001);
+    var refl2 = vec3<f32>(0.0);
     if (far.x < BIG * 0.5) {
-        let p3 = ro3 + out * far.x;
+        // The far wall of the crown: its own Fresnel reflection, then through.
+        let p3 = ro3 + rd * far.x;
         let n3 = sd_normal(p3, t, 1.5e-5);
-        let f3 = fresnel(abs(dot(out, n3)), 1.0 / IOR);
-        let thru = shade_far(p3 + out * 2e-4, out) * exp(-(WATER_ABS + DYE_ABS * dye) * 2.0 * cw_th_guess());
-        behind = mix(thru, env(reflect(out, n3)), f3);
+        let f3 = fresnel(abs(dot(rd, n3)), 1.0 / IOR);
+        let s2 = min(exit_sdf(p3, rd, t), 6.0 * cw_th_guess());
+        tsum = tsum + s2;
+        refl2 = env(reflect(rd, n3)) * f3 * exp(-kab * s1);
+        behind = shade_far(p3 + rd * (s2 + 3e-5), rd) * (1.0 - f3);
     } else {
-        behind = shade_far(p2 + out * 1e-5, out);
+        behind = shade_far(p + rd * (s1 + 1e-5), rd);
     }
-    // Thin bright rim: light piping along the sheet edge.
-    let edge = pow(1.0 - abs(cosi), 3.0);
-    var c = behind * absorb + vec3<f32>(0.6, 0.7, 1.0) * edge * 0.05 * select(1.0, 0.3, set_id() == 0);
+    var c = behind * exp(-kab * tsum) + refl2;
     if (set_id() == 0) {
-        // Dyed liquid scatters a little light (makes the crown read blue even
-        // against black).
-        c = c + vec3<f32>(0.01, 0.05, 0.55) * lambert_light(n) * (1.0 - exp(-900.0 * s)) * 2.4;
+        // The dyed liquid scatters a little of the key light forward and
+        // back: enough to read deep blue against the black card.
+        let sc = 1.0 - exp(-3000.0 * tsum);
+        c = c + vec3<f32>(0.02, 0.10, 0.75) * (lambert_light(n) + vec3<f32>(0.08)) * sc * 0.9;
+    }
+    // Light piping along the thick rim and finger tips.
+    let edge = pow(1.0 - abs(cosi), 4.0);
+    c = c + vec3<f32>(0.5, 0.65, 1.0) * edge * 0.08;
+    if (set_id() == 0) {
+        // Softbox highlight: the glossy streaks that model the sheet's curve.
+        let key = normalize(vec3<f32>(0.1, 0.85, 0.5));
+        let sp = pow(max(dot(reflect(rd, n), key), 0.0), 60.0);
+        c = c + vec3<f32>(1.0, 0.97, 0.92) * sp * 1.6;
     }
     return mix(c, refl, f);
 }
@@ -1087,7 +1138,7 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (best.cover > 0.0) {
         var dc = vec3<f32>(1.0, 0.0, 0.0);
-        if ((u32(frame.opts.z) & 64u) == 0u) { dc = shade_drop(ro, rd, best); }
+        if ((u32(frame.opts.z) & 64u) == 0u) { dc = shade_drop(ro, rd, best) + drop_sparkle(rd, best, pix); }
         col = mix(col, dc, best.cover);
         if (best.cover > 0.5) { depth = best.t * dot(rd, frame.cam_fwd.xyz); }
     }
@@ -1155,6 +1206,8 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
     // reaches this pixel contributes; foreground blur spills over background.
     var acc = vec3<f32>(0.0);
     var wsum = 0.0;
+    var glow = vec3<f32>(0.0);
+    var gsum = 0.0;
     let maxr = frame.scene.w;
     let taps = 96;
     let ga = 2.39996323;
@@ -1178,12 +1231,16 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
         w = w / max(reach * reach, 1.0);
         acc = acc + s.rgb * w;
         wsum = wsum + w;
+        // Bloom: bright highlights glow (lens veiling glare), Gaussian.
+        let gw = exp(-r * r / (2.0 * 0.16 * maxr * maxr));
+        glow = glow + max(s.rgb - vec3<f32>(1.2), vec3<f32>(0.0)) * gw;
+        gsum = gsum + gw;
     }
     // Always include the centre.
     let wc = 1.0 / max(cr * cr, 1.0);
     acc = acc + centre.rgb * wc;
     wsum = wsum + wc;
-    var c = acc / max(wsum, 1e-6);
+    var c = acc / max(wsum, 1e-6) + 0.35 * glow / max(gsum, 1e-6);
     // Vignette (macro lenses vignette a little at close focus).
     let q = in.uv - 0.5;
     c = c * (1.0 - 0.35 * dot(q, q) * 2.0);

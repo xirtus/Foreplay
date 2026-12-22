@@ -173,7 +173,7 @@ impl Impact {
             // Below onset the "crown" is a low rounded rim with no fingers.
             0.35 * (k / SPLASH_K_ONSET).clamp(0.0, 1.0)
         };
-        let mut crown_height = 0.46 * d * we.powf(0.25) * crown_scale;
+        let mut crown_height = 0.58 * d * we.powf(0.25) * crown_scale;
         let crown_time = 0.36 * crater_time;
         let fingers = if splashing {
             (0.5 * we.sqrt()).round().clamp(10.0, 24.0) as u32

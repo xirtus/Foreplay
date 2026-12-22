@@ -1855,6 +1855,7 @@ version = "1.1.0"
 dependencies = [
  "bytemuck",
  "image",
+ "naga",
  "pollster",
  "wgpu",
  "winit",
