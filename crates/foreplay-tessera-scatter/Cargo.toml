@@ -17,6 +17,7 @@ path = "src/bin/scatter_demo.rs"
 required-features = ["demo"]
 
 [dependencies]
+foreplay-ground = { path = "../foreplay-ground" }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }

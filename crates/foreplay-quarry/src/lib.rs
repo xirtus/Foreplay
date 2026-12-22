@@ -18,6 +18,7 @@
 //! assert!(rock.footprint.at(1.0, 0.0) > 0.0); // clear of it
 //! ```
 
+mod face;
 pub mod grid;
 pub mod mesh;
 pub mod noise;
