@@ -33,11 +33,11 @@ pub mod live_link;
 pub mod mesh;
 pub mod mesh_slicer;
 pub mod modifiers;
+mod nearest_tree;
 pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
 pub mod persona_bridge;
-mod nearest_tree;
 mod phase_clock;
 pub mod polyops;
 pub mod pose_corrective;
@@ -55,6 +55,7 @@ pub mod section_loom;
 pub mod selection_raycast;
 pub mod selectors;
 pub mod semantic_tags;
+pub mod solid_boolean;
 pub mod sop_attr_ops;
 pub mod sop_blend;
 pub mod sop_cleanup;
@@ -63,10 +64,9 @@ pub mod sop_dag;
 pub mod sop_foreach;
 #[cfg(test)]
 mod sop_foreach_tests;
+pub mod sop_instance_copy;
 #[cfg(test)]
 mod sop_integrity_tests;
-pub mod solid_boolean;
-pub mod sop_instance_copy;
 pub mod sop_kit;
 pub mod sop_layout_ops;
 pub mod sop_manifest;
@@ -76,11 +76,11 @@ pub mod sop_normals;
 pub mod sop_topology_ops;
 pub mod sop_trace;
 pub mod sparse_sdf;
+#[cfg(test)]
+mod speed_tests;
 pub mod surface_walk;
 pub mod terrain_pick;
 pub mod topo_delta;
-#[cfg(test)]
-mod speed_tests;
 pub mod uv_atlas;
 pub mod uv_autoseam;
 pub mod uv_chain;

@@ -814,7 +814,11 @@ impl Job<'_> {
             .map(|&f| area[f])
             .sum::<DVec3>()
             .normalize_or(DVec3::Y);
-        let mut pts: Vec<u32> = faces.iter().flat_map(|&f| &w.polys[f].pts).copied().collect();
+        let mut pts: Vec<u32> = faces
+            .iter()
+            .flat_map(|&f| &w.polys[f].pts)
+            .copied()
+            .collect();
         pts.sort_unstable();
         pts.dedup();
         let center = pts.iter().map(|&p| w.pos[p as usize]).sum::<DVec3>() / pts.len() as f64;

@@ -752,9 +752,11 @@ impl PointCloud {
     }
 
     pub(crate) fn closest(&self, p: Vec3) -> Option<(u32, f32)> {
-        let f = self.tree.closest(p, Found::nothing(f32::INFINITY), |slot, _| {
-            self.sorted[slot as usize].distance_squared(p)
-        })?;
+        let f = self
+            .tree
+            .closest(p, Found::nothing(f32::INFINITY), |slot, _| {
+                self.sorted[slot as usize].distance_squared(p)
+            })?;
         Some((self.ids[f.id as usize], f.d2))
     }
 

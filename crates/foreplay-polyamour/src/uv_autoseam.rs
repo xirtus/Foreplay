@@ -20,8 +20,8 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
-use std::hash::BuildHasherDefault;
 use std::f64::consts::{PI, TAU};
+use std::hash::BuildHasherDefault;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -570,7 +570,9 @@ impl Gluer<'_> {
         let mut best: Option<(Vec<u32>, f64, f64, f64)> = None;
         // Open runs start at an end; what is left are closed loops, which are
         // opened at the edge that is best kept as a seam.
-        let mut starts: Vec<usize> = (0..s.edges.len()).filter(|i| links[*i].of().len() < 2).collect();
+        let mut starts: Vec<usize> = (0..s.edges.len())
+            .filter(|i| links[*i].of().len() < 2)
+            .collect();
         let open = starts.len();
         let mut rest: Vec<usize> = (0..s.edges.len())
             .filter(|i| links[*i].of().len() == 2)

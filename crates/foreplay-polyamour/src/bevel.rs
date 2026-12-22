@@ -27,8 +27,8 @@ use crate::sop_modeling::{
 };
 use crate::topo_delta::TopoDelta;
 use bevy_math::{DVec3, Vec3};
-use serde::{Deserialize, Serialize};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
@@ -1106,11 +1106,7 @@ impl BevelPlan {
             }
             (poly.prim as usize, pts, vtx, nrm)
         };
-        let faces: Vec<_> = touched
-            .par_iter()
-            .with_min_len(FEW)
-            .map(rewrite)
-            .collect();
+        let faces: Vec<_> = touched.par_iter().with_min_len(FEW).map(rewrite).collect();
         for (prim, pts, vtx, nrm) in faces {
             let slot = &mut build.polys[prim];
             slot.pts = Some(pts);
@@ -1574,10 +1570,7 @@ impl CornerCtx<'_> {
                 continue;
             }
             let t = k as f64 / self.n as f64;
-            let (ba, bb) = (
-                self.pt(a.pt).blend.clone(),
-                self.pt(b.pt).blend.clone(),
-            );
+            let (ba, bb) = (self.pt(a.pt).blend.clone(), self.pt(b.pt).blend.clone());
             let blend = self.mix(&[(1.0 - t, &ba), (t, &bb)]);
             let at = curve.eval(t, self.shape).as_vec3();
             pts.push(self.add_pt(blend, at));
@@ -1930,10 +1923,8 @@ impl CornerCtx<'_> {
                     } else {
                         let (u, w) = (s as f64 / half, t as f64 / half);
                         let at = place(i, u, w).as_vec3();
-                        let blends: Vec<Blend> = corner
-                            .iter()
-                            .map(|c| self.pt(c.pt).blend.clone())
-                            .collect();
+                        let blends: Vec<Blend> =
+                            corner.iter().map(|c| self.pt(c.pt).blend.clone()).collect();
                         let k = (i + 1) % ns;
                         let mut wt = vec![u * w / ns as f64; ns];
                         wt[i] += (1.0 - u) * (1.0 - w) + 0.5 * (u * (1.0 - w) + (1.0 - u) * w);

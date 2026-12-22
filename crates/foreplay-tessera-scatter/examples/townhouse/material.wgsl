@@ -103,13 +103,13 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let area = fbm3(w * 0.55 + 7.0);
     switch s.material {
         case 0u, 16u: {                                             // brick
-            var a = vec3f(0.168, 0.050, 0.035); var b = vec3f(0.262, 0.087, 0.053); var k = vec3f(0.062, 0.031, 0.031);
+            var a = vec3f(0.128, 0.050, 0.038); var b = vec3f(0.208, 0.090, 0.063); var k = vec3f(0.058, 0.034, 0.033);
             if (house == 1.0) { a = vec3f(0.270, 0.205, 0.125); b = vec3f(0.360, 0.285, 0.180); k = vec3f(0.130, 0.095, 0.066); }
             if (house == 2.0) { a = vec3f(0.150, 0.058, 0.045); b = vec3f(0.215, 0.092, 0.066); k = vec3f(0.070, 0.038, 0.036); }
             var c = mix(a, b, smoothstep(0.1, 0.95, r));
             c = mix(c, k, smoothstep(0.80, 0.97, r2) * 0.85);
             c = mix(c, b * vec3f(1.12, 1.22, 1.25), smoothstep(0.90, 1.0, r3) * 0.6);
-            if (s.material == 16u) { c = mix(a, b, 0.35 + 0.4 * r) * vec3f(1.12, 0.94, 0.88); }
+            if (s.material == 16u) { c = mix(a, b, 0.35 + 0.4 * r) * vec3f(1.08, 0.96, 0.92); }
             let q = s.local_pos + r * 31.0;
             // clouding from the kiln, sand creases, pits
             c *= 0.80 + 0.42 * fbm3(q * vec3f(17.0, 34.0, 17.0));

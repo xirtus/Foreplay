@@ -1569,8 +1569,8 @@ fn sample_surface(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geo_detail::AttrValue;
     use crate::geo_detail::AttrType;
+    use crate::geo_detail::AttrValue;
     use crate::primitives::*;
 
     fn plane(size: f32, cells: u32) -> GeoDetail {

@@ -382,9 +382,17 @@ fn speed_transfer() {
         ),
         ("300k to 90k wave", wave(300), cloud(300_000, 0.3), false),
         ("4k faces to rock", wave(64), rock(9), true),
-        ("cloud to cloud", cloud(50_000, 1.0), cloud(50_000, 0.9), false),
+        (
+            "cloud to cloud",
+            cloud(50_000, 1.0),
+            cloud(50_000, 0.9),
+            false,
+        ),
     ] {
-        let f: Vec<f32> = crate::sop_kit::positions(&src).iter().map(|p| p.x).collect();
+        let f: Vec<f32> = crate::sop_kit::positions(&src)
+            .iter()
+            .map(|p| p.x)
+            .collect();
         src.point_attrs
             .insert("f".into(), AttrColumn::F32(PagedColumn::from_vec(f, 0.0)));
         let mut p = SurfaceTransferParams {
@@ -428,9 +436,14 @@ fn speed_scatter() {
             };
             let (out, r) = scatter_align(&src, None, &p).unwrap();
             let h = digest(&(content_hash(&out), r));
-            report(&format!("scatter 100k {name} stable {stable}"), h, 2, || {
-                scatter_align(&src, None, &p).unwrap();
-            });
+            report(
+                &format!("scatter 100k {name} stable {stable}"),
+                h,
+                2,
+                || {
+                    scatter_align(&src, None, &p).unwrap();
+                },
+            );
         }
     }
 }

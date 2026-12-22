@@ -801,7 +801,9 @@ pub(crate) fn packed_items(n: u64) -> GeoDetail {
     use crate::geo_detail::{PackedGeoKind, PagedColumn};
     use crate::sop_kit::{hash2, unit};
     use bevy_math::Quat;
-    let shared = Arc::new(GeoDetail::from_polymesh(&crate::primitives::primitive_uv_sphere(0.5, 8, 6)));
+    let shared = Arc::new(GeoDetail::from_polymesh(
+        &crate::primitives::primitive_uv_sphere(0.5, 8, 6),
+    ));
     let mut pays = Vec::new();
     let mut g = GeoDetail::new();
     for i in 0..n {

@@ -879,8 +879,11 @@ impl<'a> Extractor<'a> {
                     let local = |p: u32| (first + own.binary_search(&p).unwrap_or(0)) as u32;
                     r.refs
                         .extend(r.verts[vert..].iter().map(|&v| local(point_of(v as usize))));
-                    r.loose
-                        .extend(loose.iter().map(|&e| geo.loose_edges[e as usize].map(local)));
+                    r.loose.extend(
+                        loose
+                            .iter()
+                            .map(|&e| geo.loose_edges[e as usize].map(local)),
+                    );
                     r.sizes.push([end - first, prims.len()]);
                 }
                 r
@@ -892,7 +895,8 @@ impl<'a> Extractor<'a> {
             all.pts.extend(r.pts);
             all.verts.extend(r.verts);
             all.refs.extend(r.refs.iter().map(|p| p + base));
-            all.loose.extend(r.loose.iter().map(|e| e.map(|p| p + base)));
+            all.loose
+                .extend(r.loose.iter().map(|e| e.map(|p| p + base)));
             all.sizes.extend(r.sizes);
         }
         let prims = &s.prims.items;

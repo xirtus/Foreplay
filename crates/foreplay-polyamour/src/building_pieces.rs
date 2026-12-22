@@ -364,6 +364,70 @@ fn subtract_convex(p: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
     out
 }
 
+/// `p` without the convex outline `hole`, keeping each remaining side in one part, as a mason cuts
+/// a brick. Falls back to [`subtract_convex`] when `p` is not convex or the hole lies inside it.
+fn notch(p: &[DVec2], hole: &[DVec2]) -> Vec<Vec<DVec2>> {
+    let common = clip_convex(p, hole);
+    if area(&common) < 1e-8 {
+        return vec![p.to_vec()];
+    }
+    if !is_convex(p) || !is_convex(hole) {
+        return subtract_convex(p, hole);
+    }
+    // walk round `p`; every stretch outside the hole closes along the edge of the hole
+    let n = common.len();
+    let on = |q: DVec2, c: &[DVec2]| {
+        (0..c.len()).any(|i| {
+            let (a, b) = (c[i], c[(i + 1) % c.len()]);
+            let d = b - a;
+            let t = ((q - a).dot(d) / d.length_squared().max(1e-18)).clamp(0.0, 1.0);
+            q.distance(a + d * t) < 1e-7
+        })
+    };
+    // edges of the common part that run inside `p` are the cut
+    let cut: Vec<bool> = (0..n)
+        .map(|i| !on((common[i] + common[(i + 1) % n]) * 0.5, p))
+        .collect();
+    if cut.iter().all(|c| *c) {
+        return subtract_convex(p, hole);
+    }
+    let place = |q: DVec2| {
+        (0..p.len())
+            .map(|i| {
+                let d = p[(i + 1) % p.len()] - p[i];
+                let t = ((q - p[i]).dot(d) / d.length_squared().max(1e-18)).clamp(0.0, 1.0);
+                (q.distance(p[i] + d * t), i as f64 + t)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(0.0, |x| x.1)
+    };
+    let mut out = Vec::new();
+    for i in (0..n).filter(|&i| cut[i] && !cut[(i + n - 1) % n]) {
+        let mut chain = vec![common[i]];
+        let mut j = i;
+        while cut[j] {
+            j = (j + 1) % n;
+            chain.push(common[j]);
+        }
+        // the cut runs from `chain[0]` to its end with the hole on its left
+        let (from, to) = (place(chain[0]), place(chain[chain.len() - 1]));
+        let len = p.len() as f64;
+        let span = (to - from).rem_euclid(len);
+        let mut part: Vec<DVec2> = chain.iter().rev().copied().collect();
+        let mut k = from.floor() + 1.0;
+        while k - from < span - 1e-9 {
+            if k - from > 1e-9 {
+                part.push(p[(k as usize) % p.len()]);
+            }
+            k += 1.0;
+        }
+        if area(&part) > 1e-6 {
+            out.push(part);
+        }
+    }
+    out
+}
+
 /// Moves edge `i` (from point `i`) outwards by `d[i]`.
 fn move_edges(p: &[DVec2], d: &[f64]) -> Vec<DVec2> {
     let n = p.len();
@@ -733,7 +797,54 @@ impl Layer {
     }
 }
 
+/// The oriented box round one placed piece, for physics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PieceBox {
+    pub center: DVec3,
+    /// Unit axes: along the course, up the piece and out of the wall or roof; right-handed.
+    pub axes: [DVec3; 3],
+    pub half: DVec3,
+    pub tag: PieceTag,
+    /// Index into [`PieceSet::instances`].
+    pub instance: u32,
+}
+
 impl PieceSet {
+    /// One oriented box per placed piece, in the order of the placements. The box of a cut piece
+    /// is the box round its outline.
+    pub fn boxes(&self) -> Vec<PieceBox> {
+        let bounds: Vec<(DVec3, DVec3)> = self
+            .shapes
+            .iter()
+            .map(|s| {
+                let points = s.lods.first().map_or(&[][..], |l| &l.mesh.vertices);
+                points.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), v| {
+                    let p = DVec3::from(v.pos.map(f64::from));
+                    (lo.min(p), hi.max(p))
+                })
+            })
+            .collect();
+        self.instances
+            .iter()
+            .enumerate()
+            .map(|(k, i)| {
+                let col = |c: usize| DVec3::from([0, 1, 2].map(|r| f64::from(i.m[r][c])));
+                let (lo, hi) = bounds[i.shape as usize];
+                let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+                let (x, y, z) = (col(0), col(1), col(2));
+                let ux = x.normalize_or_zero();
+                let uz = (z - ux * z.dot(ux)).normalize_or_zero();
+                PieceBox {
+                    center: col(3) + x * mid.x + y * mid.y + z * mid.z,
+                    axes: [ux, uz.cross(ux), uz],
+                    half: half * DVec3::new(x.length(), y.length(), z.length()),
+                    tag: i.tag,
+                    instance: k as u32,
+                }
+            })
+            .collect()
+    }
+
     /// Triangles of all placed pieces at one detail level (or the last one a shape has).
     pub fn triangles(&self, level: usize) -> usize {
         self.instances
@@ -1520,7 +1631,7 @@ pub fn lay_wall(
                 parts = parts
                     .iter()
                     .filter(|p| p.len() >= 3)
-                    .flat_map(|p| subtract_convex(p, h))
+                    .flat_map(|p| notch(p, h))
                     .collect();
             }
             let full = area(&box_);
@@ -1798,6 +1909,60 @@ mod tests {
                         (small[(k + 1) % small.len()] - small[k]).perp_dot(q - small[k]) > 0.0
                     });
                     assert!(!inside, "{head:?} {course:?} at {q}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_notch_keeps_a_brick_whole_and_loses_no_area() {
+        let brick = rect(0.0, 0.215, 0.0, 0.065);
+        let circle = |c: DVec2, r: f64| -> Vec<DVec2> {
+            (0..48)
+                .map(|i| c + DVec2::from_angle(std::f64::consts::TAU * f64::from(i) / 48.0) * r)
+                .collect()
+        };
+        let mut rng = Rng::new(5);
+        for _ in 0..2000 {
+            let c = DVec2::new(rng.f() * 1.4 - 0.6, rng.f() * 1.2 - 0.6);
+            let h = circle(c, 0.05 + 0.6 * rng.f());
+            let parts = notch(&brick, &h);
+            let left: f64 = parts.iter().map(|p| area(p)).sum();
+            let want = area(&brick) - area(&clip_convex(&brick, &h));
+            assert!((left - want).abs() < 5e-6, "{left} {want}");
+        }
+        // an arch taking one corner leaves one piece, not a fan of wedges
+        assert_eq!(notch(&brick, &circle(DVec2::new(0.3, -0.1), 0.2)).len(), 1);
+        // a narrow hole through the middle leaves two
+        assert_eq!(notch(&brick, &rect(0.1, 0.12, -1.0, 1.0)).len(), 2);
+    }
+
+    #[test]
+    fn pieces_boxes_hold_their_meshes() {
+        let door = opening_outline(2.0, 0.0, 1.0, 2.0, OpeningHead::Round, 16);
+        let s = lay_wall(
+            &wall(),
+            &rect(0.0, 4.0, 0.0, 3.0),
+            &[door],
+            &WallCoverSpec::brick(BrickBond::Flemish),
+            3,
+        )
+        .unwrap();
+        let boxes = s.boxes();
+        assert_eq!(boxes.len(), s.instances.len());
+        for b in &boxes {
+            assert!((b.axes[0].cross(b.axes[1]) - b.axes[2]).length() < 1e-6);
+            let i = &s.instances[b.instance as usize];
+            for v in &s.shapes[i.shape as usize].lods[0].mesh.vertices {
+                let p = DVec3::from([0, 1, 2].map(|r| {
+                    let m = i.m[r].map(f64::from);
+                    m[0] * f64::from(v.pos[0])
+                        + m[1] * f64::from(v.pos[1])
+                        + m[2] * f64::from(v.pos[2])
+                        + m[3]
+                })) - b.center;
+                for k in 0..3 {
+                    assert!(p.dot(b.axes[k]).abs() < b.half[k] + 1e-3);
                 }
             }
         }

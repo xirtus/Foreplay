@@ -1404,8 +1404,7 @@ impl SopOp {
                     C::Superlinear,
                 ),
                 SopOp::Bevel(p) => {
-                    let extra: Vec<AttrAccess> =
-                        p.width_attr.iter().map(|a| n(Point, a)).collect();
+                    let extra: Vec<AttrAccess> = p.width_attr.iter().map(|a| n(Point, a)).collect();
                     (
                         geo_in(),
                         modeling_reads(&extra),
@@ -1501,11 +1500,8 @@ impl SopOp {
                 | SopOp::InstanceCopy(_)
                 | SopOp::ScatterAlign(_) => crate::sop_layout_ops::manifest_parts(self),
                 SopOp::BuildingShell(p) => {
-                    let mut reads = vec![
-                        n(Point, "P"),
-                        n(Vertex, "point_ref"),
-                        AttrAccess::any(Prim),
-                    ];
+                    let mut reads =
+                        vec![n(Point, "P"), n(Vertex, "point_ref"), AttrAccess::any(Prim)];
                     if p.read_attributes {
                         reads.extend([n(Prim, "style"), n(Prim, "storeys")]);
                     }
