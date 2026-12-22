@@ -19,7 +19,7 @@ use winit::{
 
 use super::{
     pcg_flora::GrassInstance,
-    renderer::IslandRenderer,
+    renderer::{IslandRenderer, shore_lens::LensFilm},
     rocky_shore_sim::{DT, ShoreSim, bed_height, offshore_wave},
     shore_bed::{self, ShoreBed},
     shore_breakers::ShoreBreakers,
@@ -97,6 +97,8 @@ struct Study {
     fastest_return: f32,
     peak_foam: f32,
     peak_damp_above_water: f32,
+    /// Water on the camera glass after a near-field wave splash (~2 s drain).
+    lens_film: LensFilm,
 }
 
 impl Study {
@@ -332,11 +334,32 @@ impl Study {
             fastest_return: 0.0,
             peak_foam: 0.0,
             peak_damp_above_water: 0.0,
+            lens_film: LensFilm::dry(),
         })
     }
 
     fn step(&mut self) {
         self.sim.step();
+        // Lens film: a close wave impact throws water onto the camera glass;
+        // the film tears and drains in about two deterministic seconds. This
+        // is the same splash stream that feeds the spray/scene contacts.
+        self.lens_film.advance(DT);
+        // Only a spray burst near the default first-person eye wets the glass.
+        // Distant rock strikes stay a shoreline event, not a full-screen blue.
+        let eye = camera(0).eye;
+        let splash = self
+            .sim
+            .impacts
+            .iter()
+            .filter(|impact| {
+                (impact.position - eye).length_squared() < 36.0 && impact.strength > 0.75
+            })
+            .map(|impact| impact.strength)
+            .fold(0.0_f32, f32::max);
+        if splash > 0.75 {
+            self.lens_film
+                .splash((0.20 + 0.45 * (splash - 0.75)).clamp(0.0, 0.9));
+        }
         // T5 feedback: after Neptune solves one tick, shear-driven bedload,
         // angle-of-repose relaxation and the refreshed bed reach the water on
         // the next solve. The water depth ledger itself is untouched.
@@ -539,6 +562,7 @@ impl Study {
         let (light_position, intensity) = hearth.light(time);
         renderer.set_shore_hearth(light_position, intensity);
         renderer.set_shore_weather(self.weather.rain, self.weather.flash);
+        renderer.set_lens_wetness(self.lens_film.wetness());
         let first = grid.cell_world_center(0, 0);
         let last = grid.cell_world_center(grid.width - 1, grid.height - 1);
         self.water.truncate(self.water_count);
@@ -1627,6 +1651,22 @@ pub(super) fn capture(out: &Path, movie: bool) -> Result<(), String> {
                 tick as f32 * DT,
                 &[],
             )?;
+            if !movie {
+                // Deterministic lens-wet proof at the same impact tick: inject
+                // one close splash into the same LensFilm state used by live
+                // impacts, render, then clear before the dry control shots.
+                study.lens_film.splash(0.85);
+                study.sync(&mut renderer, &cam);
+                renderer.render_to_png(
+                    &out.join("02c-lens-wet.png"),
+                    &cam,
+                    weather,
+                    tick as f32 * DT,
+                    &[],
+                )?;
+                study.lens_film.clear();
+                study.sync(&mut renderer, &cam);
+            }
             if !movie {
                 // Separate the receiver, primary sheet and spray at the
                 // same simulation tick so lighting seams can be isolated.

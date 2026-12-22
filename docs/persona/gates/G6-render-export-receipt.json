@@ -1,22 +1,21 @@
 {
   "gate": "G6 \u2014 Render / export",
-  "round": 46,
-  "attempted_at_utc": "2026-12-22T04:31:50Z",
-  "recorded_at_utc": "2026-12-22T04:40:00Z",
+  "round": 47,
+  "attempted_at_utc": "2026-12-22T05:07:24Z",
+  "recorded_at_utc": "2026-12-22T05:15:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round46 G6-4 re-audit: G6-4 PASS (all 15 not-matched claims classified: 4 CLOSED, 11 explicit ACCEPTED LIMITATION in G6-not-matched-reaudit.md). G6 remains FAIL \u2014 1 PASS / 3 FAIL: G6-1 (no complete fixed-rig 3-view\u00d74-state board/readout), G6-2 (no self-contained export fresh-process), G6-3 (no export\u2192fresh-import eval parity) unchanged. G5 remains 1/3, no G5 receipt change.",
+  "summary": "Round47 G6 re-audit: **G6-3 now PASS; G6-2 remains FAIL; G6 remains FAIL \u2014 2 PASS / 2 FAIL** (G6-1 FAIL, G6-2 FAIL, G6-3 PASS, G6-4 PASS). New self-contained export directory package + fresh-process loader pass 2 tests: source tree deleted, child loads package only; equal evaluation digest/counts/capabilities, rights re-gate, tamper/path-escape/missing-sidecar rejection. G6-2 still needs PersonaCookedPack provenance/zero-UE-EULA byte audit and material digest (JSON+GLB package is not FPPERS01). G6-4 PASS retained. No G6 candidate; no G7.",
   "snapshot": {
-    "head": "9881e8d3f6371ff88b81dd490902a03c5d8b0847",
-    "head_message": "Round 45: G6 audit 0/4; hair geometry coverage and clip-pose evaluator",
-    "content_sha256": "a50458d11726af5cb9c918a7a6cce463a52a21835070b78baa6bd8a9544d13b2",
-    "computed_at_utc": "2026-12-22T04:35:52Z",
-    "files": 5137,
-    "total_bytes": 902715046,
-    "method": "git archive HEAD tree; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G6-render-export-r46-tree-digest.txt",
-    "worktree_note": "HEAD 9881e8d3; 2 untracked unrelated files at snapshot (anatomy asset_bridge, continuum spawn docs)."
+    "head": "9b986d02043257709e65ce00a84692617a9b29ed",
+    "content_sha256": "1cec84a55b1a0f8af73a340e938414a042a2bd91017642dc01490f9bb9cf7d1f",
+    "computed_at_utc": "2026-12-22T05:09:01Z",
+    "files": 5169,
+    "total_bytes": 905198125,
+    "method": "git archive HEAD; docs/persona/gates excluded",
+    "digest_log": "docs/persona/gates/logs/G6-render-export-r47-tree-digest.txt",
+    "worktree_note": "HEAD 9b986d02; 7 unrelated dirty files at snapshot."
   },
   "bullets": [
     {
@@ -28,14 +27,14 @@
     {
       "id": "G6-2",
       "status": "fail",
-      "evidence": "crates/super-persona/src/program.rs export_character_document returns SuperPersonaExportReceipt {revision, canonical_digest, asset_ids} only after rights gate; tests (character_document_rights.rs) assert pure receipt/no bytes. No exporter materializes a package; g1_import_probe fresh process test only reopens saved project JSON and reserializes it; it is not a source-tree-free exported package. PersonaCookedPack::verify_zero_ue_eula_provenance is metadata/token validation (clean_room_verified, zero_ue_eula flags, license strings, digest format, forbidden-name scan), not a byte-level proof of zero UE-EULA/reference bytes in a distributable pack.",
-      "smallest_gap": "Implement a real export from a saved revision to a self-contained package; reopen in a new empty process with the original source tree unavailable and check geometry/evaluation/material digests; add byte-level reference-content audit and pack provenance."
+      "evidence": "Partial moved: new export_revision_package writes self-contained directory package (manifest, saved project, CharacterDocument, source GLB, groom/garment sidecars), loader re-reads only package after fixture source tree removed; test deleted original tree and fresh child loaded (2 tests pass). But this is not PersonaCookedPack/FPPERS01 (no native cooked pack, no zero-UE-EULA/reference-byte audit); no material digest exists in manifest/package (only evaluation summary and geometry digest). The report explicitly lists these limits. Therefore G6-2 remains FAIL.",
+      "smallest_gap": "Add PersonaCookedPack provenance (or produce a real FPPERS01 native pack from saved revision) with byte-level zero-UE-EULA/reference audit, plus material digest compare; current JSON+GLB package does not satisfy this clause."
     },
     {
       "id": "G6-3",
-      "status": "fail",
-      "evidence": "No export\u2192fresh-import test compares evaluated hash, counts and capability report. Existing relocation tests (CharacterDocument::copy_history_to, resolve_scene_reference/read_scene_source) prove local document sidecars are hash-pinned/rejected on missing/tamper, but are document-folder relocations, not a complete export package roundtrip, and do not compare evaluated hash/count/capability. No full external-reference embedding/rejection proof for a distributable package.",
-      "smallest_gap": "Add export\u2192fresh-import roundtrip asserting equal evaluated hash, counts and capability report, and that all required external references are embedded or rejected."
+      "status": "pass",
+      "evidence": "Round46 export_package implementation+tests (crates/super-persona/tests/export_package.rs, 2 passed). Export from saved revision; source fixture tree deleted; fresh child process load_revision_package with only package path; receipt equals expected revision, canonical_digest, editable_digest, evaluated_digest, exact evaluation counts/capabilities, cleared asset ids and file roles. Loader re-verifies manifest/file hashes, evaluation summary, rights gate, package-local GLB/groom/garment refs; tampered source byte, evaluation digest, rights policy, path escape \"../escape\", and missing groom sidecar all rejected. All references package-local; no original path passed/read.",
+      "smallest_gap": "None for G6-3. Caveat: evaluated_digest is digest of stored evaluation summary (counts/fingerprints/capabilities), not a new DnaV28Evaluator run."
     },
     {
       "id": "G6-4",
@@ -44,18 +43,18 @@
       "smallest_gap": "None for G6-4 (re-audit/classification complete). Do not use accepted-limitation labels to claim a final G6 board while G6-1/G4-4/G5 remain FAIL."
     }
   ],
-  "pass_count": 1,
+  "pass_count": 2,
   "partial_count": 0,
-  "fail_count": 3,
+  "fail_count": 2,
   "gaps": [
-    "G6-1: no complete fixed-rig 3-view\u00d74-state board matrix/truthful readout.",
-    "G6-2: no self-contained export + fresh-process proof / metadata-only provenance.",
-    "G6-3: no export\u2192fresh-import evaluated parity roundtrip."
+    "G6-1: no complete fixed-rig 3-view \u00d7 4-state board matrix + truthful resolved/unresolved surface readout.",
+    "G6-2: package not PersonaCookedPack; no zero-UE-EULA/reference-byte audit; no material digest/compare."
   ],
   "verification_limits": [
     "Focused export test attempt was blocked by shared cargo lock >5 min and cancelled; no test result from this audit for export.",
     "Evidence is checked-in code/docs/tests review; no heavy render/export suite was rerun. Snapshot HEAD 1237d72e clean tree; 20 unrelated dirty files excluded.",
-    "Round46 G6-4 only: docs/code review and classification; no new renders/tests; G5 monitor: round45 clip-pose evaluator not compiled, LOD Studio capture unverified, G5 still 1/3."
+    "Round46 G6-4 only: docs/code review and classification; no new renders/tests; G5 monitor: round45 clip-pose evaluator not compiled, LOD Studio capture unverified, G5 still 1/3.",
+    "Round47 export_package tests run successfully 2 passed. G6-1 not re-rendered; evidence from round46. G6-2 limit is structural (not a cooked native pack)."
   ],
   "not_matched_reaudit": {
     "file": "docs/persona/gates/G6-not-matched-reaudit.md",
@@ -65,5 +64,14 @@
     "unclassified": 0,
     "old_list_commit": "1ef2b16ea",
     "status": "G6-4 PASS (classification only; no G6 final claim)"
-  }
+  },
+  "verification_runs": [
+    {
+      "run": "G6-render-export-r47-export-package-test-20261222T0512Z",
+      "command": "cargo test --offline --locked -q -p super-persona --test export_package",
+      "result": "2 passed; 0 failed",
+      "log": "docs/persona/gates/logs/G6-render-export-r47-export-package-test-20261222T0512Z.log"
+    }
+  ],
+  "prior_receipt": "docs/persona/gates/G6-render-export-receipt-round46.md"
 }

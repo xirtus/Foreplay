@@ -1742,8 +1742,9 @@ impl TesseraWorkGraphStage {
 /// and the cluster must fit the codec limits ([`crate::nanite_cluster_codec::MAX_CODEC_CLUSTER_TRIS`]
 /// triangles, [`crate::nanite_cluster_codec::MAX_CODEC_CLUSTER_VERTS`] vertices — always true
 /// for `ClusterDagBuilder` output). Emitted work-item count is reported so the caller can check
-/// `MAX_COMPRESSED_WORK_ITEMS` (the flat visbuf cap) before building a renderer; this bridge
-/// does **not** silently clip a selection.
+/// the adapter capacity ([`crate::nanite_compressed_visbuf::max_work_items_for_device`]) before
+/// building a renderer; this bridge does **not** silently clip a selection. (`MAX_COMPRESSED_WORK_ITEMS`
+/// is only the legacy 12-bit payload width, no longer a renderer work-item limit.)
 #[derive(Clone, Debug, Default)]
 pub struct TesseraDagVisBufSelection {
     /// One encoded cluster per selected DAG cluster, in selection order. The pool header index

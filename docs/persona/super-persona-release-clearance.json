@@ -12,7 +12,7 @@
     "Round 10 added the top-level LICENSE scope map, NOTICE, full license texts, an initial asset allowlist and a read-only repository/bundle gate plus packager embedded-starter gate; release is still blocked on untracked crates/docs, full dependency notice/SBOM, conditional asset records, clean-bundle evidence and owner/legal decisions.",
     "Use the MHR v1.2.2 Apache-2.0 full-body starter as the native base. Matsynth (MPL-2.0; original audit at c78940f, current manifest pin daf0bd...) is not skin-ready: it has bark/ground/rock/masonry engines and albedo/normal/roughness/height, but no skin, pore, SSS, flow/anisotropy or SRMF-style channels.",
     "Expanded 2026-12-20 study inventory: just the Persona-Native-Starter/MHR starters and MHR Motion Study are reusable native fixtures (with MHR notices, shorts ownership and motion authorship records); Andreas Native Head Study, Persona-Blink-Study, Persona-Recipe-Study, Persona Rigged Cast Scene, all MC Tina - Persona studies and the Humanoit/Tripo sub-studies are reference-derived and must not ship or become fixtures. mhr-muscular-study is held because its fit morphs come from a user-supplied Tripo model. Preview apps often set LSEnvironment to Persona-Tripo-Cast/Humanoit paths; the two DMGs embed only MHR starters and no reference-library env.",
-    "Round 10b: generated reproducible dependency license audit and CycloneDX 1.5 SBOM from the locked workspace all-features metadata: 620 packages (30 workspace, 590 third-party), 0 missing/unparseable/unknown license fields, 0 GPL workspace crates reachable from MPL runtime roots. Review flags: self_cell (Apache-2.0 OR GPL-2.0-only; choose Apache-2.0), r-efi 5.3.0 and 6.0.0 (LGPL alternative; choose MIT/Apache), epaint_default_fonts (OFL-1.1 + Ubuntu-font-1.0 font review). See docs/persona/super-persona-release-dependency-licenses.md."
+    "Round 10b: generated reproducible dependency license audit and CycloneDX 1.5 SBOM from the locked workspace all-features metadata: 626 packages (31 workspace, 595 third-party), 0 missing/unparseable/unknown license fields, 0 GPL workspace crates reachable from MPL runtime roots. Review flags: self_cell (Apache-2.0 OR GPL-2.0-only; choose Apache-2.0), r-efi 5.3.0 and 6.0.0 (LGPL alternative; choose MIT/Apache), epaint_default_fonts (OFL-1.1 + Ubuntu-font-1.0 font review). See docs/persona/super-persona-release-dependency-licenses.md."
   ],
   "verified": {
     "git_status_persona_paths": {
@@ -912,7 +912,7 @@
   },
   "round_10b_dependency_audit": {
     "status": "completed_engineering_record_not_legal_clearance",
-    "date": "2026-12-20",
+    "date": "2026-12-20 (refreshed 2026-12-21)",
     "artifacts": [
       "docs/persona/super-persona-release-dependency-licenses.md",
       "docs/persona/super-persona-release-dependency-audit.json",
@@ -921,12 +921,11 @@
     "generator": "scripts/audit_super_persona_dependency_licenses.py",
     "tests": "scripts/test_audit_super_persona_dependency_licenses.py (10 tests passed; --check up to date for 3 files)",
     "inputs": {
-      "cargo_lock_package_count": 620,
-      "cargo_lock_sha256": "c2c52be1d036a55c542192fbe24f0827703dae10de5f9ca59f907b9ebbec2b61",
-      "metadata_bytes_sha256": "834d3057c1b36c236cf63c17be85a5dbaa6528805edf5dcb138fee3d129867c5",
+      "cargo_lock_package_count": 626,
+      "cargo_lock_sha256": "87c7fc71924bc7b74df21eb3b356e1429d0df7fb6267b650178f292c7991c922",
       "metadata_command": "cargo metadata --locked --offline --all-features --format-version 1",
-      "metadata_package_count": 620,
-      "workspace_member_count": 30,
+      "metadata_package_count": 626,
+      "workspace_member_count": 31,
       "workspace_version": "1.1.0"
     },
     "result_summary": {
@@ -940,9 +939,9 @@
       },
       "scopes": {
         "foreplay-editor": {
-          "packages": 618,
-          "third_party": 589,
-          "workspace_members": 29
+          "packages": 624,
+          "third_party": 594,
+          "workspace_members": 30
         },
         "foreplay-persona": {
           "packages": 212,
@@ -950,9 +949,9 @@
           "workspace_members": 3
         },
         "foreplay-player": {
-          "packages": 513,
-          "third_party": 490,
-          "workspace_members": 23
+          "packages": 519,
+          "third_party": 495,
+          "workspace_members": 24
         },
         "super-persona": {
           "packages": 250,
@@ -960,17 +959,17 @@
           "workspace_members": 4
         },
         "workspace": {
-          "packages": 620,
-          "third_party": 590,
-          "workspace_members": 30
+          "packages": 626,
+          "third_party": 595,
+          "workspace_members": 31
         }
       },
       "sbom": {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "components": 620,
-        "dependencies": 620,
-        "hashes": 586
+        "components": 626,
+        "dependencies": 626,
+        "hashes": 590
       },
       "legacy_slash_packages": 31,
       "unique_license_expressions": 38,
@@ -1027,12 +1026,13 @@
       "exit_code": 0,
       "required_files_checked": 13,
       "allowlist_entries_checked": 2,
-      "workspace_crates_license_fields_checked": 30,
+      "workspace_crates_license_fields_checked": 31,
       "asset_like_files_in_scope_scanned": 2,
-      "candidate_files_listed": 3857,
-      "warnings": 2
+      "candidate_files_listed": 5398,
+      "warnings": 2,
+      "warning_detail": "conditional surface-reference + developer home path marker in 6 files"
     },
-    "notice_updated": "NOTICE now points to generated dependency audit/SBOM; allowlist required_files NOTICE digest updated.",
+    "notice_updated": "NOTICE now points to generated dependency audit/SBOM; allowlist required_files NOTICE digest refreshed to current 306bb8f5… after the later foil-core notice commit.",
     "still_owner_legal": [
       "confirm preferred permissive licence branches and final notice choices",
       "GPL/MPL Larger Work wording and product licence decision",
@@ -1063,5 +1063,65 @@
         "reason": "Info.plist LSEnvironment FOREPLAY_PERSONA_CHARACTER points at Humanoit Petite study and LIBRARY at Persona-Tripo-Cast"
       }
     }
+  },
+  "round_47_g6_2_reference_byte_gate": {
+    "status": "implemented_bounded_exact-match-gate_not_a_G6_pass",
+    "date": "2026-12-21",
+    "audit": "docs/persona/super-persona-g6-2-byte-provenance-round47.md",
+    "files": [
+      "crates/super-persona/src/reference_bytes.rs",
+      "crates/super-persona/src/export_package.rs",
+      "crates/super-persona/src/lib.rs",
+      "crates/super-persona/data/reference-byte-ledger.json",
+      "scripts/build_persona_reference_byte_ledger.py",
+      "crates/super-persona/tests/export_package.rs"
+    ],
+    "ledger": {
+      "schema": "foreplay.super-persona.reference-byte-ledger/1",
+      "json_sha256": "0dda6770ee4e23ab835aa46c4387c7bb1ec6111150b184975a091450e4d03d15",
+      "entries": 2009,
+      "bytes": 370787,
+      "source_paths": 2522,
+      "source_bytes": 12909853122,
+      "allowlist_collisions": 0
+    },
+    "gate": {
+      "api": "audit_export_package_reference_bytes / enforce_export_package_reference_bytes",
+      "called_from": [
+        "export_revision_package staging before rename",
+        "load_revision_package after manifest file hashes"
+      ],
+      "failure_variant": "SuperPersonaError::RightsViolation",
+      "manifest_field": "reference_byte_ledger_sha256 (optional; validated when present)"
+    },
+    "tests": {
+      "lib_reference_bytes": "6 passed (includes opt-in local reference probe)",
+      "export_package": "2 passed",
+      "ledger_check": "up to date (2009 digests)"
+    },
+    "rights_sbom_refresh": {
+      "lock_sha256": "87c7fc71924bc7b74df21eb3b356e1429d0df7fb6267b650178f292c7991c922",
+      "packages": 626,
+      "workspace_members": 31,
+      "third_party": 595,
+      "hard_issues": 0,
+      "legacy_slash_packages": 31,
+      "review_flags_unchanged": true,
+      "notice_allowlist_digest_updated": true,
+      "asset_gate_exit": 0,
+      "candidate_files_listed": 5398,
+      "developer_path_files": 6
+    },
+    "limitations": [
+      "whole-file SHA-256+byte-size equality only; detects byte-identical known reference files",
+      "does not detect derived/re-encoded/cropped/subset/embedded reference content, new unlisted references, file-level licence compatibility or legal status",
+      "ledger snapshot is built from mutable local reference trees; regenerate and review when reference evidence changes",
+      "not a G6 pass and not legal advice"
+    ],
+    "owner_legal": [
+      "apply legal judgement to source/derived provenance beyond exact hash matches",
+      "confirm whether expanded/chunk-level ledger is required",
+      "complete G6-2 evaluator/material parity audit and receipt"
+    ]
   }
 }

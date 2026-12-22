@@ -34,6 +34,7 @@ pub mod program_cli;
 mod project;
 #[cfg(all(feature = "provider-http", not(target_arch = "wasm32")))]
 pub mod provider_http;
+pub mod reference_bytes;
 pub mod rights;
 pub mod wizard;
 
@@ -41,8 +42,8 @@ pub use character::{
     CHARACTER_DOCUMENT_SCHEMA, CharacterAnimationClip, CharacterDocument, CharacterDocumentError,
     CharacterFacePose, CharacterGarmentAttachment, CharacterGroomReceipt, CharacterSource,
     CharacterSourceOrigin, CharacterSourceProvenance, GroomRenderConfig,
-    MAX_CHARACTER_ANIMATION_CLIPS,
-    MAX_CHARACTER_GARMENT_ATTACHMENTS, MAX_CHARACTER_GARMENT_GLB_BYTES,
+    MAX_CHARACTER_ANIMATION_CLIPS, MAX_CHARACTER_GARMENT_ATTACHMENTS,
+    MAX_CHARACTER_GARMENT_GLB_BYTES,
 };
 pub use control_take::ControlTake;
 pub use controls::{CharacterControl, authored_morph_control};
@@ -70,6 +71,11 @@ pub use project::{
     SuperPersonaCapabilities, SuperPersonaControlLayout, SuperPersonaDnaLayerSummary,
     SuperPersonaDnaLodSummary, SuperPersonaDnaRole, SuperPersonaDnaSummary, SuperPersonaError,
     SuperPersonaProject, SuperPersonaSource, default_project_title, deterministic_project_id,
+};
+pub use reference_bytes::{
+    REFERENCE_BYTE_LEDGER_SCHEMA, ReferenceByteAudit, ReferenceByteLedger,
+    ReferenceByteLedgerEntry, ReferenceByteMatch, audit_export_package_reference_bytes,
+    builtin_reference_byte_ledger, enforce_export_package_reference_bytes,
 };
 pub use rights::{
     RedistributableExport, RedistributionClass, RightsLedger, RightsLedgerError, RightsPolicy,

@@ -49,7 +49,7 @@ use foreplay_render::nanite_cluster_codec::{
 use foreplay_render::nanite_compressed_visbuf::{
     CompressedVisBufFrameOutput, CompressedVisBufShadeConfig, GpuCompressedClusterWorkItem,
     HardwareCompressedVisBufDispatchCounts, HardwareCompressedVisBufRenderer, MAT_DEFAULT,
-    MAX_COMPRESSED_WORK_ITEMS,
+    MAX_COMPRESSED_WORK_ITEMS, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE, max_work_items_for_device,
 };
 use foreplay_render::nanite_sw_raster::SwRasterConfig;
 use foreplay_render::{
@@ -95,9 +95,27 @@ impl TesseraVisBufScene {
     /// This mirrors the Wave C proof chunker (`ClusterVertexProfile::Full12B`, constant
     /// `MAT_DEFAULT` override, ≤128 triangles and ≤256 unique vertices per cluster, one instance
     /// per draw item carrying that item's `model_matrix`/albedo/roughness/metallic/emission).
-    /// It fails closed when there is nothing to draw or when the 2,048-work-item cap would be
-    /// exceeded — it never silently drops geometry.
+    /// It fails closed when there is nothing to draw — it never silently drops geometry.
+    ///
+    /// There is **no fixed 2,048-item cap**: the scene builder accepts any work list up to the
+    /// renderer's absolute dispatch capacity. The adapter-derived capacity
+    /// ([`max_work_items_for_device`]) is enforced when the persistent renderer is built by
+    /// [`TesseraVisBufViewState::new`]; callers that already hold a device can fail earlier with
+    /// [`Self::from_draw_items_with_work_item_limit`].
     pub fn from_draw_items(items: &[HardwareDrawItem3D]) -> Result<Self, String> {
+        Self::from_draw_items_with_work_item_limit(items, MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE)
+    }
+
+    /// [`Self::from_draw_items`] with an explicit caller-chosen work-item limit (for example
+    /// [`max_work_items_for_device`] for the wgpu device the renderer will be built on).
+    ///
+    /// Lists above `max_work_items` are rejected (never truncated); `max_work_items` is clamped to
+    /// [`MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE`].
+    pub fn from_draw_items_with_work_item_limit(
+        items: &[HardwareDrawItem3D],
+        max_work_items: usize,
+    ) -> Result<Self, String> {
+        let work_item_limit = max_work_items.min(MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE);
         let mut pool = PackedClusterPool::new();
         let mut work_items: Vec<GpuCompressedClusterWorkItem> = Vec::new();
         let mut instances: Vec<GpuVisBufInstance> = Vec::new();
@@ -228,9 +246,9 @@ impl TesseraVisBufScene {
         if work_items.is_empty() {
             return Err("Tessera VisBuf view: the viewport scene has no drawable geometry".into());
         }
-        if work_items.len() > MAX_COMPRESSED_WORK_ITEMS {
+        if work_items.len() > work_item_limit {
             return Err(format!(
-                "Tessera VisBuf view: {} compressed work items exceed MAX_COMPRESSED_WORK_ITEMS ({MAX_COMPRESSED_WORK_ITEMS})",
+                "Tessera VisBuf view: {} compressed work items exceed the work-item limit ({work_item_limit})",
                 work_items.len()
             ));
         }
@@ -675,28 +693,119 @@ mod tests {
         );
     }
 
+    /// `count` separate draw items that each become exactly one single-triangle cluster. Fanned
+    /// out over a small patch around the origin so a camera can see the whole list.
+    fn many_single_triangle_items(count: usize) -> Vec<HardwareDrawItem3D> {
+        let mut many = Vec::with_capacity(count);
+        for i in 0..count {
+            let x = ((i % 64) as f32 - 32.0) * 0.05;
+            let y = ((i / 64) as f32 - 16.0) * 0.05;
+            let mut item = cube_item(Vec3::new(x, y, 0.0));
+            // keep only one triangle per item so each becomes exactly one cluster
+            item.indices.truncate(3);
+            many.push(item);
+        }
+        many
+    }
+
     #[test]
-    fn empty_or_off_cap_scenes_fail_closed_instead_of_dropping_geometry() {
+    fn empty_scenes_fail_closed_instead_of_dropping_geometry() {
         let empty_draw_items: Vec<HardwareDrawItem3D> = Vec::new();
         assert!(TesseraVisBufScene::from_draw_items(&empty_draw_items).is_err());
 
         let mut zero_index_item = cube_item(Vec3::ZERO);
         zero_index_item.indices.clear();
         assert!(TesseraVisBufScene::from_draw_items(&[zero_index_item]).is_err());
+    }
 
-        // 2048 work items × one cube (12 tris) exceeds the cap only in aggregate; build enough
-        // separate items that the work-item count (not the triangle count) trips the cap.
-        let mut many = Vec::new();
-        for i in 0..(MAX_COMPRESSED_WORK_ITEMS + 8) {
-            let mut item = cube_item(Vec3::new(i as f32, 0.0, 0.0));
-            // keep only one triangle per item so each becomes exactly one cluster
-            item.indices.truncate(3);
-            many.push(item);
-        }
-        let err = TesseraVisBufScene::from_draw_items(&many)
-            .err()
-            .expect("over-cap scene must be rejected");
-        assert!(err.contains("MAX_COMPRESSED_WORK_ITEMS"), "{err}");
+    /// Wave G G3i: the editor scene guard no longer rejects at the legacy 2,048-item payload
+    /// width. It accepts a scene above 2,048 items (the renderer's caller-sized work list), and
+    /// only an explicitly requested limit (the adapter capacity at the viewport call site) can
+    /// reject — never silently truncate.
+    #[test]
+    fn work_item_guard_accepts_more_than_the_legacy_2048_payload_width() {
+        let count = MAX_COMPRESSED_WORK_ITEMS + 8; // 2,056 > 2,048
+        let many = many_single_triangle_items(count);
+
+        // An explicit limit is still enforced (and reported), so the old fail-closed contract is
+        // available to callers that pass the adapter-derived capacity.
+        let err = TesseraVisBufScene::from_draw_items_with_work_item_limit(
+            &many,
+            MAX_COMPRESSED_WORK_ITEMS,
+        )
+        .err()
+        .expect("an explicit 2,048-item limit must still reject 2,056 items");
+        assert!(err.contains("work-item limit (2048)"), "{err}");
+
+        // The default scene builder is no longer capped at 2,048.
+        let scene = TesseraVisBufScene::from_draw_items(&many)
+            .expect("2,056 work items accepted after the 2048 guard was lifted");
+        assert_eq!(scene.counts.clusters, count);
+        assert_eq!(scene.work_items.len(), count);
+        assert_eq!(scene.pool.headers.len(), count);
+        assert_eq!(scene.counts.triangles, count);
+        assert_eq!(scene.counts.draw_items, count);
+        assert!(scene.work_items.iter().all(|w| w.cluster_id < count as u32));
+        assert!(
+            scene
+                .work_items
+                .iter()
+                .all(|w| w.instance_id < scene.instances.len() as u32)
+        );
+    }
+
+    /// The editor's per-view guard now follows what the device can actually bind: on a hardware
+    /// adapter a 2,056-item scene builds and the persistent renderer dispatches 2,056 raster
+    /// workgroups (the legacy 2,048 ceiling is gone from the editor call site too).
+    #[test]
+    fn view_state_dispatches_more_than_2048_work_items() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let wgpu_device = device.device().expect("hardware device");
+        let adapter_limit = max_work_items_for_device(wgpu_device);
+        let count = MAX_COMPRESSED_WORK_ITEMS + 8;
+        assert!(
+            adapter_limit >= count,
+            "adapter work-item capacity {adapter_limit} < {count}"
+        );
+
+        let many = many_single_triangle_items(count);
+        let scene = TesseraVisBufScene::from_draw_items_with_work_item_limit(&many, adapter_limit)
+            .expect("adapter-capacity scene builds");
+        assert_eq!(scene.counts.clusters, count);
+        let digest = scene_digest(&many, 128, 128);
+        let mut state = TesseraVisBufViewState::new(&device, &scene, 128, 128, digest)
+            .expect("persistent >2048-work-item renderer builds");
+        assert_eq!(
+            state.dispatch_counts().raster_workgroups,
+            [count as u32, 1, 1]
+        );
+
+        let cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.6, 4.0), 55.0, 1.0);
+        let vp = cam.view_projection_matrix();
+        state
+            .render_frame(&device, vp, cam.position, 0.0, &[])
+            .expect(">2048-work-item editor frame renders");
+        let snapshot = state.verification_snapshot(&device).unwrap();
+        assert_eq!(snapshot.routing_counters.sw_clusters_count as usize, count);
+        assert_eq!(snapshot.work_item_indices.len(), 128 * 128);
+        assert!(snapshot.covered_pixel_count() > 0);
+        // The authoritative per-pixel work-item index is present for every covered pixel.
+        let covered = snapshot
+            .depth_bits
+            .iter()
+            .zip(snapshot.work_item_indices.iter())
+            .filter(|(&d, _)| d != 0)
+            .count();
+        assert_eq!(covered, snapshot.covered_pixel_count());
+        assert!(
+            snapshot
+                .depth_bits
+                .iter()
+                .zip(snapshot.work_item_indices.iter())
+                .all(|(&d, &wi)| (d == 0) == (wi == u32::MAX))
+        );
     }
 
     #[test]

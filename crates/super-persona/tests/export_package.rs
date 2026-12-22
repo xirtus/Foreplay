@@ -16,7 +16,8 @@ use super_persona::{
     RightsLedger, RightsPolicy, RightsRecord, SuperPersonaCapabilities, SuperPersonaCommand,
     SuperPersonaDnaRole, SuperPersonaDnaSummary, SuperPersonaError, SuperPersonaExportFile,
     SuperPersonaExportFileRole, SuperPersonaExportManifest, SuperPersonaProgram,
-    evaluation_summary, load_revision_package,
+    audit_export_package_reference_bytes, builtin_reference_byte_ledger, evaluation_summary,
+    load_revision_package,
 };
 
 const CHILD_PACKAGE: &str = "SP_EXPORT_CHILD_PACKAGE";
@@ -326,6 +327,17 @@ fn export_package_is_source_tree_free_and_roundtrips_evaluation_summary() {
     let manifest = program
         .export_revision_package(&policy, &fixture.document, &package_dir)
         .unwrap();
+    let byte_audit = audit_export_package_reference_bytes(&package_dir).unwrap();
+    assert!(byte_audit.passes());
+    assert!(byte_audit.files_checked >= manifest.files.len() + 1);
+    assert_eq!(
+        byte_audit.ledger_entries,
+        builtin_reference_byte_ledger().len()
+    );
+    assert_eq!(
+        manifest.reference_byte_ledger_sha256.as_deref(),
+        Some(builtin_reference_byte_ledger().json_sha256())
+    );
     assert_eq!(manifest.revision, program.revision());
     assert_eq!(
         manifest.canonical_digest,
@@ -560,6 +572,21 @@ fn export_precondition_and_load_tamper_checks_fail_closed() {
     let mut modified: SuperPersonaExportManifest =
         serde_json::from_slice(&original_manifest).unwrap();
     modified.evaluation.evaluated_digest = "0".repeat(64);
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&modified).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        load_revision_package(&package_dir),
+        Err(SuperPersonaError::Validation(_))
+    ));
+    fs::write(&manifest_path, &original_manifest).unwrap();
+
+    // A mismatched reference-byte ledger digest in the manifest is rejected.
+    let mut modified: SuperPersonaExportManifest =
+        serde_json::from_slice(&original_manifest).unwrap();
+    modified.reference_byte_ledger_sha256 = Some("0".repeat(64));
     fs::write(
         &manifest_path,
         serde_json::to_vec_pretty(&modified).unwrap(),

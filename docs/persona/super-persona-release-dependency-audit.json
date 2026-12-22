@@ -1215,12 +1215,11 @@
     }
   ],
   "inputs": {
-    "cargo_lock_package_count": 625,
-    "cargo_lock_sha256": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42",
-    "metadata_bytes_sha256": "a44f553f1ff00bb2eae303f9e02f042d2602f9e503e53d5a8b67dcb7f211321e",
+    "cargo_lock_package_count": 626,
+    "cargo_lock_sha256": "87c7fc71924bc7b74df21eb3b356e1429d0df7fb6267b650178f292c7991c922",
     "metadata_command": "cargo metadata --locked --offline --all-features --format-version 1",
-    "metadata_package_count": 625,
-    "workspace_member_count": 30,
+    "metadata_package_count": 626,
+    "workspace_member_count": 31,
     "workspace_version": "1.1.0"
   },
   "issues": {
@@ -1364,14 +1363,14 @@
         "causeway",
         "foreplay-abilities",
         "foreplay-ai",
+        "foreplay-anatomy",
         "foreplay-assets",
         "foreplay-audio",
         "foreplay-core",
-        "foreplay-flora",
-        "foreplay-fps"
+        "foreplay-flora"
       ],
       "expression": "MPL-2.0",
-      "packages": 37
+      "packages": 38
     },
     {
       "all_workspace_members": false,
@@ -2465,7 +2464,7 @@
     "LGPL-2.1-or-later": 2,
     "MIT": 514,
     "MIT-0": 3,
-    "MPL-2.0": 37,
+    "MPL-2.0": 38,
     "OFL-1.1": 1,
     "Ubuntu-font-1.0": 1,
     "Unicode-3.0": 19,
@@ -2599,7 +2598,7 @@
         }
       ],
       "gpl_workspace_crates": [],
-      "packages": 518,
+      "packages": 519,
       "third_party": 495
     },
     "super-persona": {
@@ -2663,16 +2662,16 @@
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
         "MIT/Apache-2.0": 22,
-        "MPL-2.0": 37,
+        "MPL-2.0": 38,
         "Unicode-3.0": 18,
         "Unlicense OR MIT": 5,
         "Unlicense/MIT": 2,
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 18
       },
-      "packages": 623,
+      "packages": 624,
       "third_party": 594,
-      "workspace_members": 29
+      "workspace_members": 30
     },
     "foreplay-persona": {
       "license_expressions": {
@@ -2733,15 +2732,15 @@
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
         "MIT/Apache-2.0": 21,
-        "MPL-2.0": 37,
+        "MPL-2.0": 38,
         "Unlicense OR MIT": 5,
         "Unlicense/MIT": 2,
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 16
       },
-      "packages": 518,
+      "packages": 519,
       "third_party": 495,
-      "workspace_members": 23
+      "workspace_members": 24
     },
     "super-persona": {
       "license_expressions": {
@@ -2812,16 +2811,16 @@
         "MIT OR Apache-2.0 OR Zlib": 6,
         "MIT OR Zlib OR Apache-2.0": 2,
         "MIT/Apache-2.0": 22,
-        "MPL-2.0": 37,
+        "MPL-2.0": 38,
         "Unicode-3.0": 18,
         "Unlicense OR MIT": 5,
         "Unlicense/MIT": 2,
         "Zlib": 3,
         "Zlib OR Apache-2.0 OR MIT": 18
       },
-      "packages": 625,
+      "packages": 626,
       "third_party": 595,
-      "workspace_members": 30
+      "workspace_members": 31
     }
   },
   "workspace_crate_licenses": {
@@ -2837,6 +2836,7 @@
     "MPL-2.0": [
       "foreplay-abilities@1.1.0",
       "foreplay-ai@1.1.0",
+      "foreplay-anatomy@1.1.0",
       "foreplay-assets@1.1.0",
       "foreplay-audio@1.1.0",
       "foreplay-core@1.1.0",

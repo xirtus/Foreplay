@@ -1,6 +1,6 @@
 {
   "schema": "foreplay.super-persona.release-asset-allowlist/1",
-  "updated": "2026-12-20",
+  "updated": "2026-12-21",
   "not_legal_clearance": true,
   "scope": "Engineering allowlist for Super Persona source-data assets and the embedded MHR starter family. It does not clear the whole product, third-party dependency licences, or any local reference study.",
   "status": "Working gate: only listed hashes may appear as asset-like files in the release scan. Rows with redistribution=conditional or bundle_assets conditional still need owner/legal records; they produce warnings.",
@@ -113,7 +113,7 @@
     },
     {
       "path": "NOTICE",
-      "sha256": "daf33038cf63c5eb03eae7ad8b3b37fa7f5e473d418cc74bcce52f807b031151"
+      "sha256": "306bb8f536a2b0db1ac8f2d2a083f40cee8116422c65ec9a4a0ba63b4cafc037"
     },
     {
       "path": "LICENSES/README.md",

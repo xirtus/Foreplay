@@ -289,5 +289,95 @@
       "no Player LOD continuity",
       "no temporal pop threshold"
     ]
+  },
+  "round47_views_clipneck": {
+    "pose": "clip:neck (Persona neck check at 0.6s)",
+    "views": {
+      "profile": {
+        "yaw_deg": 90,
+        "pitch_deg": 0,
+        "lod0_mask_px": 109426,
+        "lod1_mask_px": 109339,
+        "intersection_px": 109224,
+        "union_px": 109541,
+        "symmetric_difference_px": 317,
+        "iou": 0.9971061063893885,
+        "bbox": [
+          94,
+          69,
+          466,
+          511
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9992049421526876,
+        "sha256": {
+          "lod0": "8ae00c2682ea52ccbaaefc7bb72d659f508ea8da2c66409ad63200a0a0c0815c",
+          "lod1": "9889233f5f5ffc7e303e3d0966e2070c588344dd38ac5ba5068958142a539f1d",
+          "baseline": "dc90948efab38225cb8f41cb7cfa37b0aef0ad4315b22fdcf1b85264672b3b20"
+        }
+      },
+      "studio": {
+        "yaw_deg": 18,
+        "pitch_deg": 4,
+        "lod0_mask_px": 87017,
+        "lod1_mask_px": 86966,
+        "intersection_px": 86835,
+        "union_px": 87148,
+        "symmetric_difference_px": 313,
+        "iou": 0.9964084086840777,
+        "bbox": [
+          95,
+          100,
+          474,
+          511
+        ],
+        "bbox_shift": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "area_ratio": 0.9994139076272452,
+        "sha256": {
+          "lod0": "21826ec133b719676f2c9ecb8e0285faf7e9c390705be99077f6aba9df21b84c",
+          "lod1": "cc107f74a8e2ac166cec875d0e070284e12b720454bde2a64b1c33c1a09a1cc3",
+          "baseline": "48cd01cbac1114833357826d49fb7ff608c5a531bdeef8ef619b509db579e1c5"
+        }
+      }
+    },
+    "cross_view_changed_px": {
+      "profile_lod0_vs_front_lod0": 123092,
+      "studio_lod0_vs_front_lod0": 109721
+    },
+    "glb_clips": [
+      {
+        "name": "Persona forearm check",
+        "channels": [
+          "lowerarm_l rotation"
+        ]
+      },
+      {
+        "name": "Persona neck check",
+        "channels": [
+          "neck_01 rotation"
+        ]
+      },
+      {
+        "name": "Persona wardrobe fit check",
+        "channels": [
+          "clavicle_l rotation",
+          "thigh_l rotation"
+        ]
+      }
+    ],
+    "shoulder_clip": "absent: no explicit shoulder/upperarm clip; wardrobe fit check animates clavicle_l+thigh_l but no CLI token/not rendered",
+    "notes": [
+      "no three_quarter CLI token; studio=18deg yaw/4deg pitch is the three-quarter view"
+    ]
   }
 }

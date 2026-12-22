@@ -1,13 +1,9 @@
-# G6 — Render / export — round 46 audit receipt
+# G6 — Render / export — round 47 audit receipt
 
 - **Spec:** [super-persona.md §5 G6](../super-persona.md#g6--render--export).
-- **Attempted:** 2026-12-22T04:31:50Z; recorded 04:40:00Z.
-- **Result:** **G6 still FAIL — 1 PASS / 3 FAIL.** G6-4 PASS (line-by-line re-audit); G6-1, G6-2, G6-3 FAIL. No candidate; no G7.
-- **Snapshot:** HEAD `9881e8d3f6371ff88b81dd490902a03c5d8b0847`
-  ("Round 45: G6 audit 0/4; hair geometry coverage and clip-pose evaluator"),
-  clean-tree digest
-  `a50458d11726af5cb9c918a7a6cce463a52a21835070b78baa6bd8a9544d13b2`
-  at 04:35:52Z (5,137 files / 902,715,046 B). Receipt: [G6-render-export-receipt.json](G6-render-export-receipt.json).
+- **Attempted:** 2026-12-22T05:07:24Z; recorded 05:15:00Z.
+- **Result:** **G6 still FAIL — 2 PASS / 2 FAIL.** G6-3 PASS, G6-4 PASS; G6-1 FAIL, G6-2 FAIL. No candidate; no G7.
+- **Snapshot:** HEAD `9b986d02043257709e65ce00a84692617a9b29ed`, clean-tree digest `1cec84a55b1a0f8af73a340e938414a042a2bd91017642dc01490f9bb9cf7d1f` at 05:09:01Z (5,169 files / 905,198,125 B). Seven unrelated dirty files excluded. Receipt: [G6-render-export-receipt.json](G6-render-export-receipt.json).
 - **G6-4 source table:** [G6-not-matched-reaudit.md](G6-not-matched-reaudit.md)
 
 ## G6-1 — FAIL: no complete fixed-rig board matrix or truthful readout
@@ -27,36 +23,38 @@ documented but the required final readout/matrix is absent.
 assembled character with a per-channel/texture/groom/cloth readout; mark
 unresolved/partial and do not call it final until resolved.
 
-## G6-2 — FAIL: export is an in-memory receipt, not a self-contained package
+## G6-2 — FAIL (self-contained package load works; native provenance/material digest still missing)
 
-`crates/super-persona/src/program.rs` `export_character_document` returns only
-`SuperPersonaExportReceipt { revision, canonical_digest, asset_ids }` after
-the rights gate; tests assert pure/no-byte-side-effect. No exporter materializes
-a package. The `g1_import_probe` fresh-process test only reopens a saved
-project JSON and reserializes it; it is not a source-tree-free exported
-package. `PersonaCookedPack::verify_zero_ue_eula_provenance` validates
-metadata/tokens (clean_room_verified/zero_ue_eula flags, license strings,
-64-hex digest, forbidden names), not a byte-level zero-UE-EULA/reference-byte
-proof.
+Round-46 `export_revision_package` writes a self-contained directory package
+(manifest + saved project + CharacterDocument + source GLB + groom/garment
+sidecars) and a package-only loader. Partially moved: the tests delete the
+original fixture source tree and a fresh child process loads the package only.
+But this is **not a PersonaCookedPack/FPPERS01 native cook** (no cook from DNA,
+no FPPERS01 bytes) and there is **no zero-UE-EULA/reference-byte audit** and
+**no material digest** in the manifest/package (only the evaluation summary
+and geometry digest). The round-46 report itself lists these limits.
+`PersonaCookedPack` metadata provenance check remains separate/unproven for
+this export. G6-2 therefore remains FAIL.
 
-**Smallest gap:** implement a real export from a saved revision to a
-self-contained package; reopen in a new empty process with the source tree
-unavailable and compare geometry/evaluation/material digests; add byte-level
-reference-content audit and pack provenance.
+**Smallest gap:** add `PersonaCookedPack` provenance or produce a real FPPERS01
+pack from the saved revision with byte-level zero-UE-EULA/reference audit,
+plus a material digest comparison.
 
-## G6-3 — FAIL: no export→fresh-import evaluated parity roundtrip
+## G6-3 — PASS (export → fresh-import evaluated summary parity)
 
-No test compares export→fresh-import evaluated hash, counts and capability
-report. Existing `CharacterDocument::copy_history_to` /
-`resolve_scene_reference` relocation tests prove local document sidecars are
-hash-pinned and refuse missing/tampered files, but they are document-folder
-relocations, not a complete export package roundtrip, and they do not compare
-evaluated hash/count/capability. There is also no full external-reference
-embedding/rejection proof for a distributable package.
+New `crates/super-persona/src/export_package.rs` + `tests/export_package.rs`
+(**2 tests passed**, 05:08Z): export a saved revision; **delete the complete
+source fixture tree**; spawn a fresh child process with only the package path;
+`load_revision_package` returns the same revision, canonical_digest,
+editable_digest, `evaluated_digest`, exact evaluation counts/capabilities,
+cleared asset ids and file roles. Loader re-verifies manifest/file hashes,
+evaluation summary, rights gate and package-local source/groom/garment refs.
+Tampered source byte, evaluation digest, changed rights policy, `../escape`
+path entry and missing groom sidecar are all rejected. **Caveat:** the
+`evaluated_digest` is the digest of the stored evaluation summary
+(counts/geometry fingerprint/capabilities), not a new DnaV28Evaluator run.
 
-**Smallest gap:** add export→fresh-import roundtrip asserting equal evaluated
-hash, counts and capability report (and embedding/rejection of every external
-reference).
+**Smallest gap:** none for G6-3.
 
 ## G6-4 — PASS (line-by-line re-audit complete; no G6 final claim)
 
@@ -80,4 +78,4 @@ G5-2/G5-3/G5-4 remain FAIL, and G6-1/G6-2/G6-3 remain FAIL.** No final G6 claim.
 Focused export test was attempted but blocked behind a shared cargo build lock
 (>5 min) and cancelled; no round-45 test result from that attempt. Evidence is
 checked-in code/docs/tests review; no heavy render/export suite re-run.
-Digest: [G6-render-export-r46-tree-digest.txt](logs/G6-render-export-r46-tree-digest.txt).
+Digest: [G6-render-export-r47-tree-digest.txt](logs/G6-render-export-r47-tree-digest.txt).

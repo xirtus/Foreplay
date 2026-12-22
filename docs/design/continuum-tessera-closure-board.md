@@ -134,3 +134,15 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G2c Trim runtime route | **PlayerRuntime attach/select route proven** | `PlayerRuntime` optional cached `TrimMipTailMaterialSet` attachment; `unified_scene_input` emits one cached-Arc quad (pads extras/texture arrays). Proof 12/12: 512×256, 8 main/8 control frames, 6 trim tests pass; off→on 95,408/131,072 px changed (72.79%); same-tick control off equals off-after; stable Arc across 3 on frames, loader called once; steady on frames zero pooled allocs after first. Still explicit attach/select (no scene node/cook/catalog), one quad/region, eager ~96 MiB, imported uploads not pooled-metered, gutter 0. [README](matsynth-trim-mip-tail-runtime-proof-v1/README.md) |
 
 **Lead verification:** all Wave-F artifact dirs exist; I will rerun selected test commands in the same turn. Remaining open: 373 holes and 1M drawn; GPU hierarchical traversal/streaming; editor 2048 guard; actual eframe window; sub-emitter; GPU timing; T2/T4/RSE; cook/editor/catalog consumers; CI real Actions.
+
+---
+
+## Wave G — close the remaining visible blockers
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G3h 373 holes | Use new cap removal to run no-backface cut; root-cause/fix the 373 interior holes found in hierarchy render; add legacy control | `nanite_cluster_gpu.rs`, `tessera.rs`, hierarchy example, new docs | holes gone or exact mechanism proven; legacy control still passes |
+| G3i 1M drawn slice | With cap removed, render the modeled LOD0 7,923-cluster / 1,006,560-tri cut through GPU visbuf; report actual dispatch/coverage; update editor 2048 guard if possible | new example, optionally editor tessera_view guard, docs | actual >1M source drawn receipt, no fake arithmetic |
+| G4e Resident sub-emitters | Make resident step accept sub-emitters; GPU spawn events deterministic, no full state rewrite, alive list updates; no full-state upload | `gpu_particles_advanced.rs`, new proof/docs | proof alive/live counts/tests; no claim of full C-02 |
+| G4f Full-frame GPU timing | Fix `UnifiedEncoderTimestamps` Metal `Invalid GPU timestamps for geometry_shadows`, measure frame-level timings for particle path | `unified_pipeline.rs` timing code + new proof/docs | valid timestamp receipt; earlier encoder timing NOT_MEASURED resolved |
+| G2d Gutter-safe atlas | Actual gutter repack for the 12-region trim atlas: required padding per mip; generate new spec/layout/artifacts and validate coverage+density | trim builder/new module + docs | output atlas with measurable gutter & sampling proof; no silent atlas destruction |

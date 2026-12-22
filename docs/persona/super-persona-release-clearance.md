@@ -30,9 +30,9 @@ the separate branding workstream; this report only records the wording risk.
 > records, not a legal clearance. Exact files, commands and still-open P0 items
 > are in §7.1 below.
 
-> **Round 10b dependency audit (2026-12-20).** Added the reproducible
+> **Dependency audit (round 10b; SBOM refreshed 2026-12-21).** Added the reproducible
 > dependency-license audit and CycloneDX SBOM for the actual locked workspace
-> (620 packages at all features): see §7.2. It flags no missing/unparseable/unknown
+> (626 packages at all features): see §7.2. It flags no missing/unparseable/unknown
 > license fields; it records the `self_cell`, `r-efi` and `epaint_default_fonts`
 > review directions and leaves owner/legal decisions open.
 
@@ -157,7 +157,7 @@ tracked by Git. The README's licensing paragraph is not a substitute for the lic
 texts.
 
 *Original narrow snapshot; superseded for current counts by the all-features audit in
-§7.2 (620 packages; the `super-persona` closure is 250 packages and includes
+§7.2 (626 packages; the `super-persona` closure is 250 packages and includes
 `matsynth`, so its MPL-2.0 set is now five entries).* `cargo metadata --offline`
 (including target/dev resolution) returned 189 package
 records reachable from `super-persona` and 188 from `foreplay-persona`. In that snapshot
@@ -784,8 +784,8 @@ new verifier, its tests and `package-persona-preview.py`.
 - [`super-persona-release-dependency-audit.json`](super-persona-release-dependency-audit.json)
   — machine-readable scope/licence analysis, flagged packages and inputs.
 - [`super-persona-release-sbom.cdx.json`](super-persona-release-sbom.cdx.json) —
-  CycloneDX 1.5 SBOM: 620 components, 620 dependency entries, license expressions,
-  scope labels, 586 registry SHA-256 package checksums and deterministic serial.
+  CycloneDX 1.5 SBOM: 626 components, 626 dependency entries, license expressions,
+  scope labels, 590 registry SHA-256 package checksums and deterministic serial.
 - [`scripts/audit_super_persona_dependency_licenses.py`](../../scripts/audit_super_persona_dependency_licenses.py)
   and [`scripts/test_audit_super_persona_dependency_licenses.py`](../../scripts/test_audit_super_persona_dependency_licenses.py).
 - `NOTICE` now points to this audit instead of saying no dependency inventory exists;
@@ -801,8 +801,8 @@ python3 -B scripts/test_audit_super_persona_dependency_licenses.py
 ```
 
 The audit reads the actual `Cargo.lock` and resolved graph. At this snapshot the
-lock SHA-256 is `c2c52be1d036a55c542192fbe24f0827703dae10de5f9ca59f907b9ebbec2b61`;
-the lock and cargo-metadata name@version sets both contain 620 packages, with no
+lock SHA-256 is `87c7fc71924bc7b747df21eb3b356e1429d0df7fb6267b650178f292c7991c922`;
+the lock and cargo-metadata name@version sets both contain 626 packages, with no
 mismatch. The generation is deterministic; `--check` verifies the three generated
 files byte-for-byte against a fresh metadata run and reported
 `dependency audit/SBOM up to date (3 files)`.
@@ -811,11 +811,11 @@ files byte-for-byte against a fresh metadata run and reported
 
 | Scope | Packages | Workspace members | Third-party |
 | --- | ---: | ---: | ---: |
-| workspace (all resolved) | 620 | 30 | 590 |
+| workspace (all resolved) | 626 | 31 | 595 |
 | `super-persona` | 250 | 4 | 246 |
 | `foreplay-persona` | 212 | 3 | 209 |
-| `foreplay-player` | 513 | 23 | 490 |
-| `foreplay-editor` | 618 | 29 | 589 |
+| `foreplay-player` | 519 | 24 | 495 |
+| `foreplay-editor` | 624 | 30 | 594 |
 
 - **0** packages with missing license fields; **0** unparseable license expressions;
   **0** unknown license IDs/exceptions; **0** workspace crate license fields outside
@@ -842,8 +842,11 @@ files byte-for-byte against a fresh metadata run and reported
 - **Test/run results:** the new audit test file passed 10 tests; `--check` passed.
   The asset gate was rerun after these docs/NOTICE changes: **PASS**, exit 0,
   `required_files_checked=13`, `allowlist_entries_checked=2`,
-  `workspace_crates_license_fields_checked=30`, `asset_like_files_in_scope_scanned=2`,
-  `candidate_files_listed=3857`, with the same 2 warnings. The three conditional
+  `workspace_crates_license_fields_checked=31`, `asset_like_files_in_scope_scanned=2`,
+  `candidate_files_listed=5398`, with the same 2 warnings (the developer-path warning
+  now names 6 files after later commits: `garment_fit.rs`, `g5_3_second_shape.rs`,
+  `mhpkg_mc_tina_reference.rs`, `g1_import_probe.rs`, `mc_tina_project.rs` and
+  `metahuman_examples.rs`). The three conditional
   allowlist records remain conditional and warn when encountered:
   `persona-surface-reference` (repo entry), `MHR Full Body Starter - Studio Shorts.glb`
   and `MHR Starter - Planted Squat and Reach.glb` (bundle assets). A clean bundle
@@ -860,6 +863,37 @@ font-licence notice obligations; what to do about unusual IDs such as
 provenance decisions listed elsewhere. The audit is not a legal opinion and does not
 cover file-level copyright, bundled assets inside crates, vendored code or every
 crate's LICENSE text.
+
+### 7.3 Round 47 — G6-2 export reference-byte gate (2026-12-21)
+
+[`super-persona-g6-2-byte-provenance-round47.md`](super-persona-g6-2-byte-provenance-round47.md)
+records the bounded byte-level answer to the G6-2 gap. Added
+`crates/super-persona/src/reference_bytes.rs`, the built-in
+`crates/super-persona/data/reference-byte-ledger.json` (2,009 unique SHA-256
+digests from 2,522 reference files, 12.9 GB; ledger SHA-256 `0dda6770…`) and
+`scripts/build_persona_reference_byte_ledger.py`.
+
+- `export_revision_package` now audits the complete staging directory before the
+  rename; `load_revision_package` audits the complete package before acceptance.
+  A whole-file match returns `RightsViolation`; the export path removes staging
+  and leaves no destination. The manifest records the optional
+  `reference_byte_ledger_sha256` and rejects a present mismatch.
+- The check is exact SHA-256 + byte-size equality against a fixed snapshot of
+  known reference files. It detects byte-identical copies only. Re-encoded,
+  derived, cropped or embedded reference content, new unlisted references and
+  licence compatibility are **not** covered. A pass is not a legal conclusion,
+  not proof of "zero UE-EULA bytes", and round 47 does not claim a G6 pass.
+- Tests: `cargo test --locked -q -p super-persona --lib reference_bytes` — 6
+  passed, including an opt-in local reference probe against a known hashed file;
+  `cargo test --locked -q -p super-persona --test export_package` — 2 passed.
+  The ledger builder wrote 2,009 digests and its `--check` passed at the snapshot.
+- Rights/SBOM check: the dependency SBOM and audit were regenerated for the
+  current 626-package graph (31 workspace crates, 595 third-party; lock SHA-256
+  `87c7fc71…`; 590 registry hashes). All hard checks remain zero and the same
+  35 flagged packages/review directions remain. The allowlist `NOTICE` digest
+  was refreshed to include the foil-core notice added in a later commit that had
+  left the gate failing; the asset gate now passes with 13 required files,
+  31 license fields and 2 warnings (developer-path markers now in 6 files).
 
 ### P0 — must be true before a public GPL-3.0-only binary
 
@@ -885,8 +919,8 @@ crate's LICENSE text.
       equivalent) on all targets/features for the release lockfile; resolve dual
       license options (choose Apache-2.0 for `self_cell`, permissive for `r-efi`); fail
       on unknown or GPL-only external licenses in MPL crates.
-      **DONE (engineering record) — §7.2: 620-package all-features metadata audit + SBOM
-      (590 third-party), 0 missing/unparseable/unknown, 0 GPL workspace crates in MPL
+      **DONE (engineering record) — §7.2: 626-package all-features metadata audit + SBOM
+      (595 third-party), 0 missing/unparseable/unknown, 0 GPL workspace crates in MPL
       runtime roots; `self_cell`, `r-efi`, `epaint_default_fonts` flagged for review.
       This closes the mechanical audit, not the owner/legal decision on its flags.**
 - [ ] **Create the asset allowlist/manifest** with path, SHA-256, author, origin,
@@ -1043,10 +1077,15 @@ crate's LICENSE text.
 - [`docs/persona/super-persona-release-dependency-licenses.md`](super-persona-release-dependency-licenses.md),
   [`super-persona-release-dependency-audit.json`](super-persona-release-dependency-audit.json)
   and [`super-persona-release-sbom.cdx.json`](super-persona-release-sbom.cdx.json) —
-  generated dependency-license audit / CycloneDX 1.5 SBOM for the 620-package
+  generated dependency-license audit / CycloneDX 1.5 SBOM for the 626-package
   all-features locked graph; generator
   [`scripts/audit_super_persona_dependency_licenses.py`](../../scripts/audit_super_persona_dependency_licenses.py)
   and its 10-test suite.
+- [`super-persona-g6-2-byte-provenance-round47.md`](super-persona-g6-2-byte-provenance-round47.md),
+  [`crates/super-persona/data/reference-byte-ledger.json`](../../crates/super-persona/data/reference-byte-ledger.json),
+  [`crates/super-persona/src/reference_bytes.rs`](../../crates/super-persona/src/reference_bytes.rs)
+  and [`scripts/build_persona_reference_byte_ledger.py`](../../scripts/build_persona_reference_byte_ledger.py)
+  — exact-reference-byte deny ledger and export-package gate evidence (round 47).
 - [`Cargo.toml`](../../Cargo.toml) — workspace members and `matsynth` git pin.
 - [`crates/foreplay-persona/Cargo.toml`](../../crates/foreplay-persona/Cargo.toml),
   [`crates/super-persona/Cargo.toml`](../../crates/super-persona/Cargo.toml),

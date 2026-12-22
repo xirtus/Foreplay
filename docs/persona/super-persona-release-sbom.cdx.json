@@ -9978,6 +9978,52 @@
       "version": "1.1.0"
     },
     {
+      "bom-ref": "pkg:cargo/foreplay-anatomy@1.1.0",
+      "licenses": [
+        {
+          "expression": "MPL-2.0"
+        }
+      ],
+      "name": "foreplay-anatomy",
+      "properties": [
+        {
+          "name": "foreplay:workspace_member",
+          "value": "true"
+        },
+        {
+          "name": "foreplay:third_party",
+          "value": "false"
+        },
+        {
+          "name": "foreplay:license_source",
+          "value": "Cargo.toml package.license"
+        },
+        {
+          "name": "foreplay:preferred_license_choice",
+          "value": "MPL-2.0"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-editor"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "foreplay-player"
+        },
+        {
+          "name": "foreplay:scope",
+          "value": "workspace"
+        },
+        {
+          "name": "foreplay:preferred_license_options",
+          "value": "MPL-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/foreplay-anatomy@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
       "bom-ref": "pkg:cargo/foreplay-assets@1.1.0",
       "licenses": [
         {
@@ -37691,6 +37737,12 @@
     },
     {
       "dependsOn": [
+        "pkg:cargo/bytemuck@1.25.2"
+      ],
+      "ref": "pkg:cargo/foreplay-anatomy@1.1.0"
+    },
+    {
+      "dependsOn": [
         "pkg:cargo/bevy_math@0.20.1",
         "pkg:cargo/foreplay-ir@1.1.0",
         "pkg:cargo/foreplay-persona@1.1.0",
@@ -37769,8 +37821,10 @@
         "pkg:cargo/foreplay-threejs@1.1.0",
         "pkg:cargo/gltf@1.4.1",
         "pkg:cargo/image@0.25.10",
+        "pkg:cargo/pollster@1.0.1",
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.154",
+        "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/super-persona@1.1.0"
       ],
       "ref": "pkg:cargo/foreplay-editor@1.1.0"
@@ -38010,6 +38064,7 @@
         "pkg:cargo/bytemuck@1.25.2",
         "pkg:cargo/egui-wgpu@0.36.2",
         "pkg:cargo/egui@0.36.2",
+        "pkg:cargo/foreplay-anatomy@1.1.0",
         "pkg:cargo/foreplay-core@1.1.0",
         "pkg:cargo/foreplay-ir@1.1.0",
         "pkg:cargo/foreplay-persona@1.1.0",
@@ -41477,7 +41532,7 @@
       },
       {
         "name": "foreplay:cargo_lock_sha256",
-        "value": "760582cb31a02a78611265f23e5ca64e9f17af714d2edf77f44ae774d98a9d42"
+        "value": "87c7fc71924bc7b74df21eb3b356e1429d0df7fb6267b650178f292c7991c922"
       },
       {
         "name": "foreplay:not_legal_advice",
@@ -41485,11 +41540,11 @@
       },
       {
         "name": "foreplay:package_count",
-        "value": "625"
+        "value": "626"
       }
     ]
   },
-  "serialNumber": "urn:uuid:cc2080ce-ed5d-5e31-8595-dd106e68cf26",
+  "serialNumber": "urn:uuid:754ede24-4e1a-5ca4-afcd-55da619f207a",
   "specVersion": "1.5",
   "version": 1
 }

@@ -122,6 +122,10 @@ pub struct SuperPersonaExportManifest {
     pub files: Vec<SuperPersonaExportFile>,
     /// SHA-256 of the compact JSON of `files`.
     pub provenance_digest: String,
+    /// SHA-256 of the built-in reference-byte deny ledger that gated this
+    /// export. Absent in packages written before the byte ledger existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_byte_ledger_sha256: Option<String>,
 }
 
 /// A package loaded and validated by [`load_revision_package`].
@@ -380,6 +384,11 @@ pub fn export_revision_package(
         evaluation,
         files: file_entries,
         provenance_digest,
+        reference_byte_ledger_sha256: Some(
+            crate::reference_bytes::builtin_reference_byte_ledger()
+                .json_sha256()
+                .to_string(),
+        ),
     };
 
     // Stage every byte and only then rename the complete directory into place.
@@ -402,6 +411,10 @@ pub fn export_revision_package(
         NEXT_STAGING.fetch_add(1, Ordering::Relaxed)
     ));
     if let Err(error) = write_export_staging(&staging, &files, &manifest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if let Err(error) = crate::reference_bytes::enforce_export_package_reference_bytes(&staging) {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
@@ -463,6 +476,16 @@ pub fn load_revision_package(
             manifest.schema
         )));
     }
+    if let Some(recorded_ledger_sha256) = &manifest.reference_byte_ledger_sha256 {
+        let current_ledger_sha256 =
+            crate::reference_bytes::builtin_reference_byte_ledger().json_sha256();
+        if recorded_ledger_sha256 != current_ledger_sha256 {
+            return Err(SuperPersonaError::Validation(
+                "export manifest reference-byte ledger digest does not match the built-in ledger"
+                    .to_string(),
+            ));
+        }
+    }
     if provenance_digest(&manifest.files)? != manifest.provenance_digest {
         return Err(SuperPersonaError::Validation(
             "export manifest provenance digest does not match its file list".to_string(),
@@ -510,6 +533,7 @@ pub fn load_revision_package(
             )));
         }
     }
+    crate::reference_bytes::enforce_export_package_reference_bytes(&root)?;
 
     let project_file = file_entry(
         &manifest.files,

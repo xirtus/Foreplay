@@ -621,8 +621,16 @@ impl Viewport3dResidentState {
             // The old bridge texture (and any egui-wgpu native texture id that pointed at it) is
             // gone after a rebuild; retire the registration so a same-device host can free it.
             self.retire_tessera_native_present();
-            match crate::tessera_view::TesseraVisBufScene::from_draw_items(
+            // The scene builder used to reject anything above the legacy 2,048-item payload
+            // width. Gate on the actual adapter capacity instead (`max_work_items_for_device`
+            // is the same bound `HardwareCompressedVisBufRenderer::new` enforces).
+            let max_work_items = device
+                .device()
+                .map(foreplay_render::nanite_compressed_visbuf::max_work_items_for_device)
+                .unwrap_or(0);
+            match crate::tessera_view::TesseraVisBufScene::from_draw_items_with_work_item_limit(
                 &self.frame_input.draw_items,
+                max_work_items,
             ) {
                 Ok(scene) => match crate::tessera_view::TesseraVisBufViewState::new(
                     device, &scene, width, height, digest,

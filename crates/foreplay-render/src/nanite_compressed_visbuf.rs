@@ -95,15 +95,19 @@ pub const MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE: usize =
 /// Largest work-item list this device can bind: the dispatch-grid capacity, further bounded by
 /// the 32 B `work_items` storage binding, the `4 B × items + 48 B` routing binding, and the
 /// device buffer-size limit.
-fn max_work_items_for_device(device: &wgpu::Device) -> usize {
+///
+/// This is the same bound [`HardwareCompressedVisBufRenderer::new`] and
+/// [`HardwareCompressedVisBufPipeline::execute`] enforce (they reject a longer list, never
+/// truncate it). Callers that build their own work-item list before they have a renderer — for
+/// example an editor scene builder — can call this to fail closed at the adapter capacity instead
+/// of a fixed legacy constant. On a device with a 1 GiB storage-binding limit this is 33,554,432
+/// items, far above the 2,048-item width of the packed payload field.
+pub fn max_work_items_for_device(device: &wgpu::Device) -> usize {
     let limits = device.limits();
     let binding = limits.max_storage_buffer_binding_size as usize;
     MAX_COMPRESSED_WORK_ITEMS_ABSOLUTE
         .min(binding / size_of::<GpuCompressedClusterWorkItem>())
-        .min(
-            binding.saturating_sub(size_of::<GpuSwRoutingHeader>())
-                / size_of::<u32>(),
-        )
+        .min(binding.saturating_sub(size_of::<GpuSwRoutingHeader>()) / size_of::<u32>())
         .min(limits.max_buffer_size as usize / size_of::<GpuCompressedClusterWorkItem>())
 }
 

@@ -250,7 +250,7 @@ def purl(name: str, version: str) -> str:
 
 
 def build_data(root: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
-    metadata, metadata_bytes = load_metadata(root)
+    metadata, _metadata_bytes = load_metadata(root)
     lock, lock_bytes = read_lock(root)
     lock_sha = sha256_bytes(lock_bytes)
     packages = sorted(metadata["packages"], key=lambda p: (p["name"].lower(), p["version"], p["id"]))
@@ -392,7 +392,6 @@ def build_data(root: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
             "cargo_lock_package_count": len(lock.get("package", [])),
             "metadata_command": " ".join(METADATA_COMMAND),
             "metadata_package_count": len(packages),
-            "metadata_bytes_sha256": sha256_bytes(metadata_bytes),
             "workspace_member_count": len(workspace_members),
             "workspace_version": next((p["version"] for p in packages if p["id"] in workspace_members and p["name"] == "foreplay-ir"), None),
         },

@@ -244,3 +244,36 @@ for LOD, under `port_mounts/persona-mc-tina-hair-round46/`.
 clip:neck, clip:forearm. Still no shoulder pose, no combined hair+cloth,
 no intersections/tolerance, no profile/three-quarter LOD capture yet, no Player
 LOD continuity, no temporal threshold. G5-4 remains FAIL / not re-audited.
+
+---
+
+## Round 47 — profile and three-quarter (Studio) views, clip:neck
+
+CLI angle support exists: `front` [0,0], `profile` [90,0], `studio` [18,4]
+(the only three-quarter-like option; `three_quarter` token does not exist).
+`clip:neck` pose, 512², 68,005 curves, `--hair-look subdiv=2|1`, baseline
+`--strand-budget 0`; all exit 0 under
+`port_mounts/persona-mc-tina-hair-round47/`.
+
+| view | LOD0 mask | LOD1 mask | inter | union | symdiff | IoU | bbox (both) | area ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| profile (90° yaw) | 109,426 | 109,339 | 109,224 | 109,541 | **317** | **0.997106** | [94,69,466,511] | 0.999205 |
+| studio (18° yaw, 4° pitch) | 87,017 | 86,966 | 86,835 | 87,148 | **313** | **0.996408** | [95,100,474,511] | 0.999414 |
+
+bbox shift [0,0,0,0] both views. Hash: profile lod0 `8ae00c26…`, lod1
+`9889233f…`, baseline `dc90948e…`; studio lod0 `21826ec1…`, lod1 `cc107f74…`,
+baseline `48cd01cb…`. Cross-view: profile LOD0 vs front LOD0 123,092 changed
+px; studio LOD0 vs front LOD0 109,721 changed px (different views).
+
+**Clip inventory (GLB JSON chunks):** exactly 3 clips — "Persona forearm
+check" (lowerarm_l rotation), "Persona neck check" (neck_01 rotation),
+"Persona wardrobe fit check" (clavicle_l rotation + thigh_l rotation). There
+is **no explicit shoulder / upperarm clip**; the wardrobe fit check arguably
+moves the shoulder girdle (clavicle_l) but has no CLI token yet and was not
+rendered this round.
+
+**Verified sweep now 5 poses × 2 LOD × 3 views** where available: neutral,
+pose9, pose27, clip:neck, clip:forearm (front); clip:neck profile + studio.
+Still missing: shoulder-girdle (wardrobe fit check) capture, combined
+hair+cloth, intersections/tolerance, Player LOD continuity, temporal pop
+threshold. G5-4 remains FAIL / not re-audited.
