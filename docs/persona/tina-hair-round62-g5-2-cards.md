@@ -214,3 +214,44 @@ melanin override on the procedural atlas. A strand-derived atlas is still
 unbuilt. (During this round `cargo` started failing in foreplay-ir from a
 concurrent edit: `validated_radius_scale` E0308; used the already-built
 editor and metrics binaries directly.)
+
+---
+
+## Round 67 — strand-derived atlas built; persisted shading config
+
+**Persisted shading (not env).** `GroomCardsReceipt` gained
+`card_melanin: Option<f32>` and `atlas_provenance: String`; validation
+0..=1. Studio now sets `hair_look.melanin = cards.card_melanin` when no CLI
+override (log: `G5 card shading · card_melanin 0.55 (persisted
+GroomCardsReceipt)`). Doc receipt carries card_melanin 0.55,
+atlas_provenance `strand_derived_follower_spread_v1`, atlas_sha `1fbdc27e…`
+(undilated strand atlas), geometry e11a5c37…. Tests 4 passed (round-trip now
+covers card_melanin + atlas_provenance). `GroomCardsReceipt` dropped Eq.
+
+**Strand-derived atlas** (example `persona_g5_card_bake_studio.rs`,
+`G5_STUDIO_STRAND_ATLAS=1`): for each of 16 cells (guide cluster c, uv cell =
+cluster_idx%16) sample the real follower strands of that lock: lateral offset
+to the guide in its root-normal frame / 2 mm card width → u, point index
+fraction → v. R coverage = 3×3 splat of those real points, G = strand-id
+hash, B = v, A = guide tangent x. Raw alpha coverage 1.4 % → too sparse
+(mask 2,389); applied max-dilation of the strand atlas (still strand-derived)
+to raise coverage. 1024² 4×4, no broad strips in any variant.
+
+| atlas | alpha>128 | mask | hairline | spec | L* | a* | chroma |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| strand raw | 1.4 % | 2,389 | 0/97 | 2.12 | 40.47 | 13.28 | 28.83 |
+| strand dil 5×5 (r2) | 6.8 % | 8,578 | 8/97 | 2.32 | 37.63 | 11.99 | 28.10 |
+| strand dil 7×7 (r3) | 10.7 % | 11,060 | 14/97 | 6.52 | 34.79 | 11.18 | 26.66 |
+| strand dil r5 | 18.4 % | 15,078 | 29/97 | 8.90 | 31.22 | 10.41 | 25.16 |
+| strand dil r8 | 29.0 % | 18,393 | 35/97 | 9.68 | 27.77 | 9.57 | **23.69** |
+| strand dil r12 | 40.2 % | 21,116 | 36/97 | 9.56 | 25.71 | 9.05 | 22.87 |
+| procedure + melanin 0.55 (R66) | — | 25,591 | 40/97 | 7.64 | 23.42 | 7.61 | 21.14 |
+| **strand target** | — | **35,459** | **63/97** | **7.58** | **23.42** | **13.81** | **23.69** |
+
+Best strand-derived (r12, image sha 3a37217b…): chroma 22.87 ≈ target 23.69,
+a* 9.05 (better than procedural 7.61), no visible strips — but mask 21,116
+(60 %), hairline 36/97 (57 %) and L*/spec somewhat off. The strand atlas did
+not beat the procedural+mel0.55 variant on coverage. **Bounded stop: not a
+pass**; candidate look remains R66's 25,591-mask variant with a persistence
+gap (R66 melanin env is now expressible in receipt). Dilated atlases were
+env-supplied (not persisted in the receipt). No fake.

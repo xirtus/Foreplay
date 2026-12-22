@@ -1,0 +1,364 @@
+{
+  "adapter": "Apple M5 (Metal) - Driver:  [IntegratedGpu]",
+  "asset_root": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine",
+  "captures": {
+    "scene_off_png": "docs/design/continuum-scene-node-v1/capture-scene-off.png",
+    "scene_on_minus_off_png": "docs/design/continuum-scene-node-v1/capture-scene-on-minus-off.png",
+    "scene_on_png": "docs/design/continuum-scene-node-v1/capture-scene-on.png",
+    "scene_step01_png": "docs/design/continuum-scene-node-v1/capture-scene-step01.png"
+  },
+  "checks": [
+    {
+      "detail": "continuum.ember_shell.scene_100k.fscn: class=ContinuumEffect3D continuum_recipe=ResourcePath(\"res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json\") continuum_enabled=true continuum_render_radius_scale=0.16, 851 bytes",
+      "name": "scene_file_persists_effect_node_property",
+      "pass": true
+    },
+    {
+      "detail": "PlayerRuntime::new -> binding node=4 name=EmberShell enabled=true radius=0.16 resolved=/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "name": "scene_node_resolved_at_runtime_new_without_attach_call",
+      "pass": true
+    },
+    {
+      "detail": "recipe_id=continuum.ember_shell.runtime_100k.v1 sha=8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e seed=05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5 particles=100000 trail=8 sections=6",
+      "name": "scene_recipe_is_the_validated_100k_ir_document",
+      "pass": true
+    },
+    {
+      "detail": "binding.enabled=Some(false) producer.enabled=false particles_output=false draw_calls=2",
+      "name": "disabled_scene_node_keeps_producer_but_emits_no_particles",
+      "pass": true
+    },
+    {
+      "detail": "alive step1=Some(100000) alive step24=Some(47420) expected_from_seed_lifetimes=Some(47420) draw_calls=4 particles_output=true",
+      "name": "scene_defined_effect_is_active_for_all_steps_in_the_runtime_path",
+      "pass": true
+    },
+    {
+      "detail": "Apple M5 (Metal) - Driver:  [IntegratedGpu]; hardware_accelerated=true",
+      "name": "hardware_adapter",
+      "pass": true
+    },
+    {
+      "detail": "19847/36864 px changed (53.84%), mean abs delta 0.869887, max 13.32875; on peak 13.3438 vs off 1.0000",
+      "name": "scene_defined_effect_changes_pixels_against_aligned_off_control",
+      "pass": true
+    },
+    {
+      "detail": "24 recorded step hdr hashes vs 24 scene-defined hashes: match=true final_rgba=65608ef8a6696794866fb6c9b62a8872a76cd99fb7cfcf37ea36f2acf622bd68 warmup_particles_none=true",
+      "name": "scene_defined_producer_reproduces_100k_attach_receipt_step_hashes",
+      "pass": true
+    },
+    {
+      "detail": "24 step HDR + RGBA8 digests equal; first 2d2bd4a278f20830968f9db62b72ad6017cb3241063b64788d87e5aa8f1d29a1 last 936b2b626dc2982f8fabfec848fec3087dac518dffd1b6b292f8cbefe07661ec",
+      "name": "scene_defined_run_equals_explicit_attach_twin_every_step",
+      "pass": true
+    },
+    {
+      "detail": "24 HDR + 24 RGBA8 digests identical on a fresh runtime",
+      "name": "scene_enabled_run_replays_deterministically",
+      "pass": true
+    },
+    {
+      "detail": "{\"counter_resets\":1,\"particle_state_bytes_uploaded\":6400000,\"particle_state_uploads\":1,\"resident_seeds\":1,\"resident_steps\":24,\"trail_ring_uploads\":1,\"uniform_uploads\":24}",
+      "name": "scene_defined_run_seeds_once_and_steps_resident_state",
+      "pass": true
+    }
+  ],
+  "checks_failed": 0,
+  "checks_passed": 11,
+  "checks_total": 11,
+  "deterministic_replay": {
+    "fresh_scene_enabled_runtime_matches": true,
+    "hdr_sha256_series": [
+      "2d2bd4a278f20830968f9db62b72ad6017cb3241063b64788d87e5aa8f1d29a1",
+      "30a549734b52b2a7fc694416f870b535f9ac9e15e12cfcd3200db2bcb33e121a",
+      "d3b7c975c6257eb8125c3bb2b19ce59991b19aef5b955276d78ebdaedc6c86e8",
+      "38a1d3ba177f290e8e218b8d2ffc704bdf1af8df976f3ae70febe3defd1aa8fc",
+      "9e440d3f83cc6a32d9b5f8d891e23cbc7cd5ae5d39fdfd80bbf2ed3ea34938f9",
+      "bf2aae7ef718f10ef89e03ca030e3e1f7f602e6a952d7ede5aed2497eb767b42",
+      "ccbbdb18ecc5c58be45b91eb536266e70ac938edeece76e058946635baf3c3e4",
+      "c4fd61ffa3e887c5b3e8ae52fcd2ab84fc1c94196ea3c07a38e243663fc378dd",
+      "bb345f63e9a87e5ec2acba48040adcfeb665e7a1b8d166603b40a9090f9f04fe",
+      "3d72bb734ae30700ab513916a799e4bddd81a4bb8d04a3364c00e921bdf23457",
+      "142a79cdee0f20863847132a86202939bbae8d1438ab453e57048ae20c777d8d",
+      "0e6448866eecbcc0ff96643df847a8af0c36b05fe85ebc94dabb222ea5931264",
+      "f5e0ffc81aecc90918282a0031ebe5a269d0c817c0ab0435f74921709e3799f1",
+      "7611779fb4853bef30aed8e7474de1cb35a7c6dc37091c4cbd03df285ea2a327",
+      "9639b4f9934f56877192fe065e57900df7c332c2ba58bd19c5e40272fc964f4f",
+      "a1ca36b67656bf1bee491b6134c3b5c50b4dc6592f636d6b4739ba2300dc9105",
+      "d8ae99f51b66bf286ae01e4909196cc86e3a94a143199d692041a994def66dbf",
+      "1aea196444490c7f36c19ef7dfe06a976a41917b97adeb957fdb72d0a0d01ced",
+      "f30fd1d37b16c7412cf2729ec69b788d216335a945fe469dc4d8ae92b21e3a71",
+      "44b0365a9e523b7f6b1e904b757369a27d4ecd844da1f207868bc97c880e4812",
+      "b59edfe47269e8acac7e6dc8682c7c2142adef15cd7b0b246a1e0358509bfefb",
+      "9c45dcea3e25e115602b248f1b81d8e500f8334e7fe5d3925b7bf76d6528a588",
+      "13c3eb3dc6b1aa7000c8baaea319ef235df8ef1007f724c7509e1052827489bc",
+      "936b2b626dc2982f8fabfec848fec3087dac518dffd1b6b292f8cbefe07661ec"
+    ]
+  },
+  "hardware_accelerated": true,
+  "not_claimed": [
+    "GPU timing / 60 Hz presentation",
+    "windowed or editor-viewport capture",
+    "zero-copy or readback-free frame path",
+    "C-02 closure",
+    "the editor UI renders a dedicated Continuum inspector (only the shared EditorCommand/property path is wired)"
+  ],
+  "off_control_scene_disabled": {
+    "binding_enabled": false,
+    "description": "same persisted scene, continuum_enabled=false, same 24 ticks",
+    "draw_calls": 2,
+    "hdr_sha256": "b94437339b4c6a3e30f18a86807c578d8c5888bbb29a6f9cf32bc8d6ece72317",
+    "particles_output_present": false,
+    "producer": {
+      "enabled": false,
+      "particle_count": 100000,
+      "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+      "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "render_radius_scale": 0.16,
+      "resident_capacity": 100000,
+      "ribbon_sections": 6,
+      "seed_sha256": "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5",
+      "trail_capacity": 8
+    },
+    "rgba8_sha256": "3d37538c592181987cca3e8ed633a731e185b3dff42673a5931f4d5b50154a0b"
+  },
+  "parity_with_100k_attach_receipt": {
+    "final_rgba8_equal": true,
+    "hdr_series_equal": true,
+    "receipt": "docs/design/continuum-100k-runtime-v1/receipt.json",
+    "recorded_steps": 24,
+    "replay_hdr_sha256_series": [
+      "5d004dd2b1259a1680f7884c39ef11bd8d558a666b09c263a342d9100176ca52",
+      "a990b30e153afd1b0b906a6112c191a8ed909835870950e4c2bd315e3ff3726c",
+      "8a6ea05669fc63599ad299bc2d00fd247df4a97b9cdaae36e3d9cdb5966b3467",
+      "50a077c92d86e950f26edbd62758e342a1181237bae8dc88890f6e4711ecbdba",
+      "d20f4558f12a574c8c10b96a60565fbea3df473c75f94d300b531a01263efd25",
+      "d5dc4e039dc91a807bd646e647903ab0e0a56c22c7fbde52513c56e657ac79d0",
+      "5c78afdcf0e97a505a565776861f22b205c3d5da2efa8282ed4fb751305a1dc8",
+      "fe66e81662e5ad34a8c5e93e8a22ab1f48c0917572ba6b5e920d245ef50b7935",
+      "e501cbeeb32ad01795b1adcf554116009e98f5d8ce2d63328f4571f90579c0f1",
+      "d628e313aa4ff767805579cf6611812f5660e4c1a77e72d506ebb6e9bf722683",
+      "0fb9178d0a95feb5de20ec5dcefa78bd829f510e1164b34b0cbc3b1c54c3eb67",
+      "2f742a60d41338eb0e301bb28e3e3906bcd249092eb200b5cf39a7902167bc16",
+      "306cf904ca6c1119990ff13a2184d4b3807f087a772e3b03bbe2f3619a7a2830",
+      "c9e43bee2d108e6abe2d210028af1cd49712bfc9830be57c80b312a9105992d9",
+      "355199d6b11bed915d7ad86457a721f4699f4bbc8837d31eada538282f379120",
+      "3c7f487b21ca59442587fbe1681be1ccffb5dc511315b51b36498ee1e654ace2",
+      "860ec1fb124d8f9416524300088a73a0227561df49cba9c10b06b5389edf9e9f",
+      "afe5f4f9b5914004860d5f31a566d5e2136323d52a50e3fc6974402e734c8dc9",
+      "bd5c92a9c1e6dc99c7913e393fdd703c03aae54c25defacd8cfeaa4ac66346b1",
+      "e5e0f4a535dd4e37f9be709bfd49746b3ad67cec4732ed7532a3fb5b3d479f57",
+      "e5439f1ff4ea978b43e7c16f18739c0e89c4730f055bdb074b2192e820280f4b",
+      "6c912a23b14bf82681a1325d79a430b662959585269efc61924d2bbab692b3b6",
+      "295ba19ee2acbdde313fb77eb5826ece8042fcd51572ad2d428a3a308f8aa7ea",
+      "15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174"
+    ],
+    "scene_definition": "continuum_enabled=false node; 3 off warm-up frames; PlayerRuntime::set_continuum_particle_effect_enabled(true); 24 enabled steps (tick 4..27), same as the 100k runtime proof",
+    "warmup_hdr_sha256": [
+      "9c02d6b0bd6f54cc2cadaedb2fc6ca3e5e584a7c98f140978bbcf80600ae8f56",
+      "3bd8e141051b6226e766b4a1c0c4322f048d150d0fe13c741cb449877b7768d4",
+      "e7a40fa157e2dd92c5db8d207b2d1bdc7438b384e51dd227ec270400fd362eae"
+    ]
+  },
+  "parity_with_explicit_attach_twin": {
+    "description": "PlayerRuntime::new(base_scene 4 nodes) + attach_continuum_particle_effect(from_path, radius 0.16, enabled) + 24 enabled steps from tick 1",
+    "hdr_series_equal": true,
+    "rgba8_series_equal": true,
+    "twin_hdr_sha256_series": [
+      "2d2bd4a278f20830968f9db62b72ad6017cb3241063b64788d87e5aa8f1d29a1",
+      "30a549734b52b2a7fc694416f870b535f9ac9e15e12cfcd3200db2bcb33e121a",
+      "d3b7c975c6257eb8125c3bb2b19ce59991b19aef5b955276d78ebdaedc6c86e8",
+      "38a1d3ba177f290e8e218b8d2ffc704bdf1af8df976f3ae70febe3defd1aa8fc",
+      "9e440d3f83cc6a32d9b5f8d891e23cbc7cd5ae5d39fdfd80bbf2ed3ea34938f9",
+      "bf2aae7ef718f10ef89e03ca030e3e1f7f602e6a952d7ede5aed2497eb767b42",
+      "ccbbdb18ecc5c58be45b91eb536266e70ac938edeece76e058946635baf3c3e4",
+      "c4fd61ffa3e887c5b3e8ae52fcd2ab84fc1c94196ea3c07a38e243663fc378dd",
+      "bb345f63e9a87e5ec2acba48040adcfeb665e7a1b8d166603b40a9090f9f04fe",
+      "3d72bb734ae30700ab513916a799e4bddd81a4bb8d04a3364c00e921bdf23457",
+      "142a79cdee0f20863847132a86202939bbae8d1438ab453e57048ae20c777d8d",
+      "0e6448866eecbcc0ff96643df847a8af0c36b05fe85ebc94dabb222ea5931264",
+      "f5e0ffc81aecc90918282a0031ebe5a269d0c817c0ab0435f74921709e3799f1",
+      "7611779fb4853bef30aed8e7474de1cb35a7c6dc37091c4cbd03df285ea2a327",
+      "9639b4f9934f56877192fe065e57900df7c332c2ba58bd19c5e40272fc964f4f",
+      "a1ca36b67656bf1bee491b6134c3b5c50b4dc6592f636d6b4739ba2300dc9105",
+      "d8ae99f51b66bf286ae01e4909196cc86e3a94a143199d692041a994def66dbf",
+      "1aea196444490c7f36c19ef7dfe06a976a41917b97adeb957fdb72d0a0d01ced",
+      "f30fd1d37b16c7412cf2729ec69b788d216335a945fe469dc4d8ae92b21e3a71",
+      "44b0365a9e523b7f6b1e904b757369a27d4ecd844da1f207868bc97c880e4812",
+      "b59edfe47269e8acac7e6dc8682c7c2142adef15cd7b0b246a1e0358509bfefb",
+      "9c45dcea3e25e115602b248f1b81d8e500f8334e7fe5d3925b7bf76d6528a588",
+      "13c3eb3dc6b1aa7000c8baaea319ef235df8ef1007f724c7509e1052827489bc",
+      "936b2b626dc2982f8fabfec848fec3087dac518dffd1b6b292f8cbefe07661ec"
+    ]
+  },
+  "pixel_diff": {
+    "attribution": "aligned step 24 (tick 24): scene-enabled vs scene-disabled twin, both loaded from the same .fscn",
+    "changed_fraction": 0.5383843315972222,
+    "changed_pixels": 19847,
+    "max_abs_channel_delta": 13.32875,
+    "mean_abs_channel_delta": 0.8698866410439778,
+    "off_peak_channel": 1.0,
+    "on_peak_channel": 13.34375,
+    "total_pixels": 36864
+  },
+  "primary_scene_enabled_run": {
+    "alive_step01": 100000,
+    "alive_step_last": 47420,
+    "description": "continuum_enabled=true in the persisted scene; no API enable call; 24 frames from tick 1",
+    "final_draw_calls": 4,
+    "final_triangles_cpu_telemetry": 24,
+    "hdr_sha256_series": [
+      "2d2bd4a278f20830968f9db62b72ad6017cb3241063b64788d87e5aa8f1d29a1",
+      "30a549734b52b2a7fc694416f870b535f9ac9e15e12cfcd3200db2bcb33e121a",
+      "d3b7c975c6257eb8125c3bb2b19ce59991b19aef5b955276d78ebdaedc6c86e8",
+      "38a1d3ba177f290e8e218b8d2ffc704bdf1af8df976f3ae70febe3defd1aa8fc",
+      "9e440d3f83cc6a32d9b5f8d891e23cbc7cd5ae5d39fdfd80bbf2ed3ea34938f9",
+      "bf2aae7ef718f10ef89e03ca030e3e1f7f602e6a952d7ede5aed2497eb767b42",
+      "ccbbdb18ecc5c58be45b91eb536266e70ac938edeece76e058946635baf3c3e4",
+      "c4fd61ffa3e887c5b3e8ae52fcd2ab84fc1c94196ea3c07a38e243663fc378dd",
+      "bb345f63e9a87e5ec2acba48040adcfeb665e7a1b8d166603b40a9090f9f04fe",
+      "3d72bb734ae30700ab513916a799e4bddd81a4bb8d04a3364c00e921bdf23457",
+      "142a79cdee0f20863847132a86202939bbae8d1438ab453e57048ae20c777d8d",
+      "0e6448866eecbcc0ff96643df847a8af0c36b05fe85ebc94dabb222ea5931264",
+      "f5e0ffc81aecc90918282a0031ebe5a269d0c817c0ab0435f74921709e3799f1",
+      "7611779fb4853bef30aed8e7474de1cb35a7c6dc37091c4cbd03df285ea2a327",
+      "9639b4f9934f56877192fe065e57900df7c332c2ba58bd19c5e40272fc964f4f",
+      "a1ca36b67656bf1bee491b6134c3b5c50b4dc6592f636d6b4739ba2300dc9105",
+      "d8ae99f51b66bf286ae01e4909196cc86e3a94a143199d692041a994def66dbf",
+      "1aea196444490c7f36c19ef7dfe06a976a41917b97adeb957fdb72d0a0d01ced",
+      "f30fd1d37b16c7412cf2729ec69b788d216335a945fe469dc4d8ae92b21e3a71",
+      "44b0365a9e523b7f6b1e904b757369a27d4ecd844da1f207868bc97c880e4812",
+      "b59edfe47269e8acac7e6dc8682c7c2142adef15cd7b0b246a1e0358509bfefb",
+      "9c45dcea3e25e115602b248f1b81d8e500f8334e7fe5d3925b7bf76d6528a588",
+      "13c3eb3dc6b1aa7000c8baaea319ef235df8ef1007f724c7509e1052827489bc",
+      "936b2b626dc2982f8fabfec848fec3087dac518dffd1b6b292f8cbefe07661ec"
+    ],
+    "hdr_step01": "2d2bd4a278f20830968f9db62b72ad6017cb3241063b64788d87e5aa8f1d29a1",
+    "hdr_step_last": "936b2b626dc2982f8fabfec848fec3087dac518dffd1b6b292f8cbefe07661ec",
+    "particles_output_present": true,
+    "residency": {
+      "counter_resets": 1,
+      "particle_state_bytes_uploaded": 6400000,
+      "particle_state_uploads": 1,
+      "resident_seeds": 1,
+      "resident_steps": 24,
+      "trail_ring_uploads": 1,
+      "uniform_uploads": 24
+    },
+    "rgba8_sha256_series": [
+      "e4a686c2007c02d571d825a8c1adfe1260d0807fe38c96a7e57c33e7b80e1820",
+      "ff5d2ba1feb0cd486f8e2d0f4d8389870f55724658779fd2504eb650d688ef37",
+      "506f9f2900a1dac677383c4b726e6cb7d9f47c92553aaa5947329253c6ea2dfa",
+      "ee9c84b9a6b8457242a0e8f5c5ed11e2c17618e444651dbcffbdb1982f5ee89d",
+      "7ac70cd0ded8499aad8acaaaef0f43e88436bcf19e6af7e349977f9f585f7763",
+      "147b0b84c102d54bf5c4fdc6a581cc1d3cf04c3172ee784306be27be79f3607f",
+      "5ae1ce2f64e61d67bf5b1f6f3b125a5dc8480279e34bd50f8c0fdad0cd57693d",
+      "9e3f1639163c94e606101f1740c52bd17756cce2b3a7ea7c534af0e697c1735c",
+      "6ab67f174f83847dda692e0bfed333f2fc1686d1cb68f880594c195b4d7bb348",
+      "fa04b7a8d86110dee37c4a3b286f35a37b53faab706d285ec698c81e5193cf3b",
+      "aabbdeea3b04d3a34224ed83552092c769e76e0c7b0f2b3d1ed65153399bc68d",
+      "556c7b39660d12433ba1ffb0d36c1586df9312b30b9fb448b883bc5094f23ca9",
+      "2e0ac82f9786fdab16ef7ff158a693a5456ca7a7ee31ada2d6f159b9e9007d8b",
+      "a6cba1197ec2b8ff2a34afd6f8d3053c035c79f9dd3b295f579485673e334781",
+      "c0422a885d5a44fb5d26a3de635faf0bcc9b11512734fb5766bbed265a29aa48",
+      "d9d92eba0c5effdb094e272708c0da5dfb448246b5bf64f0c27bea22f0d2eff3",
+      "1539bd6d0138e3d1236693daf4c1745c924e8ca4c68e5cffa46e83e0e039a7c8",
+      "28850eccddbb08b2e7f8ddda2b27e6a2dcaf9530c7d46381b5cf79c5a3d731d2",
+      "5682b77f4edc496f6c352218aa1628acc1944c2050b978296badbfbc087b6e67",
+      "34ac16eecfdadcf8805acb3b1382c55e7a4adf84ec5028ffbf4da2f73ee77ec2",
+      "dadc24a227302f04dfdffbc5159f876cb5de9d1a0f8b7947776f71e69832be9b",
+      "7f11b03aa63be1a521555bc49f602d198f6b9a105aa8332a82f2ead3f0f4b3a0",
+      "628437412d12f08a472dae50f42ac9a5549e212a804f9a5ab34a4a84de53d668",
+      "baecced8896c32e57cd83d31359f4425d6378807e3228e396457e10a3f3f8937"
+    ],
+    "rgba8_step_last": "baecced8896c32e57cd83d31359f4425d6378807e3228e396457e10a3f3f8937",
+    "steps": 24
+  },
+  "scene": {
+    "bytes": 851,
+    "continuum_enabled_property": "continuum_enabled",
+    "continuum_recipe_property": "continuum_recipe",
+    "continuum_render_radius_scale_property": "continuum_render_radius_scale",
+    "file": "continuum.ember_shell.scene_100k.fscn",
+    "nodes": [
+      {
+        "class": "Node3D",
+        "index": 0,
+        "name": "EffectStage"
+      },
+      {
+        "class": "MeshInstance3D",
+        "index": 1,
+        "name": "FloorSlab"
+      },
+      {
+        "class": "DirectionalLight3D",
+        "index": 2,
+        "name": "Key"
+      },
+      {
+        "class": "Camera3D",
+        "index": 3,
+        "name": "ProofCamera"
+      },
+      {
+        "class": "ContinuumEffect3D",
+        "continuum_enabled": true,
+        "continuum_recipe": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+        "continuum_render_radius_scale": 0.16,
+        "index": 4,
+        "name": "EmberShell",
+        "parent": 0
+      }
+    ],
+    "property_roundtrip_equal": true,
+    "sha256": "f629d2aedf3baa01ca72567b92550bced48d0eb555fbd4b361646f985b8368a2"
+  },
+  "scene_sync": {
+    "binding": {
+      "enabled": true,
+      "node_id": "4:1",
+      "node_name": "EmberShell",
+      "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+      "recipe_reference": "res://docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "reference_kind": "AssetPath",
+      "render_radius_scale": 0.16,
+      "resolved_recipe_path": "/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json",
+      "seed_sha256": "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5"
+    },
+    "construction": "PlayerRuntime::new(IrScene::from_fscn_str(scene_file)) — no attach_continuum_particle_effect call in this binary",
+    "producer": {
+      "enabled": true,
+      "particle_count": 100000,
+      "recipe_id": "continuum.ember_shell.runtime_100k.v1",
+      "recipe_sha256": "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e",
+      "render_radius_scale": 0.16,
+      "resident_capacity": 100000,
+      "ribbon_sections": 6,
+      "seed_sha256": "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5",
+      "trail_capacity": 8
+    },
+    "scene_error": null
+  },
+  "schema": "continuum.scene-node-receipt/v1",
+  "slice": "Wave M G4p — persistent ContinuumEffect3D scene node -> PlayerRuntime producer",
+  "status": "pass",
+  "view": {
+    "camera_eye": [
+      0.0,
+      0.55,
+      3.6
+    ],
+    "camera_fov_deg": 45.0,
+    "camera_target": [
+      0.0,
+      0.2,
+      0.0
+    ],
+    "dt_seconds": 0.016666668,
+    "size": 192,
+    "steps": 24
+  }
+}

@@ -1,0 +1,727 @@
+{
+  "schema": "foreplay.tessera.t01-closure-audit.v1",
+  "date": "2026-12-22",
+  "board_item": "Wave M G3y",
+  "base_commit": "1894eb508f4281a952b45a034baf8665b506d145",
+  "mode": "ENGINE R&D, Track X convergence",
+  "gate_source": {
+    "primary_row": {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "line": 87,
+      "id": "T-01 P0",
+      "quote": "A real mesh is submitted to the main view through GPU indirect tessera dispatch; no CPU geometry readback in steady state; visible pixels; zero GPU validation errors; before/after frame receipt"
+    },
+    "wave_1_deliverable": {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "line": 229,
+      "quote": "First deliverable: upload one real authored mesh, build its DAG, GPU cull, raster, resolve, shade and present it into the main view with a legacy control."
+    },
+    "wave_1_gates": {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "line": 231,
+      "quote": "Closure gates: real mesh (start with 1M+ triangles, then a hero asset class); actual API draw/dispatch counts; zero GPU validation errors; no steady-state CPU geometry readback; depth/ID/payload agreement against a reference; visible frame captured; p95 total frame no worse than the current path; both macOS/Metal and at least one non-Apple backend either pass or report an explicit unsupported fallback. Do not count test-only renders, count fields or editor metadata as the gate."
+    },
+    "wave_1_exit": {
+      "path": "docs/design/continuum-tessera-rea-completion-report.md",
+      "line": 239,
+      "quote": "**Exit gate:** both slices have a receipt with the hardware, build, scene hash, frame and path. If either cannot produce a visible pixel without a CPU readback, stop adding features to that system and fix the path first."
+    }
+  },
+  "overall": {
+    "closed": false,
+    "verdict": "NOT_CLOSED",
+    "summary": "T-01 is NOT CLOSED. Of 13 audited clauses, 7 PASS, 3 PARTIAL (dispatch-count total omits 3 prepare dispatches; before/after is only a legacy control pair; main-view total-frame perf not measured), 3 NOT_MEASURED (hero asset class; on-screen presented frame; non-Apple backend), 0 FAIL. The real GPU-driven editor-view path, 1M-triangle source scene, indirect dispatch, zero validation errors (instrumented capture), visible pixels and canonical depth/identity agreement are established at the headless editor-UI level; there is still no on-screen presented frame (console locked; real eframe window acquire Occluded 479/479), no zero-copy present for the GPU-driven view, no main-view p95 total-frame comparison, and no second backend. Receipts themselves record t01_closed=false.",
+    "verdict_counts": {
+      "PASS": 7,
+      "PARTIAL": 3,
+      "FAIL": 0,
+      "NOT_MEASURED": 3
+    },
+    "closure_claim": false,
+    "no_claim": "No T-01 closure is claimed. Do not change the scorecard row tessera.t01_closure to PASS from this dossier; the existing row is stale (references tessera-eframe-host-v1) and remains NOT_MEASURED. Do not describe the headless 512x300 editor-UI capture as a presented desktop window."
+  },
+  "gates": [
+    {
+      "id": "T01-1",
+      "clause": "real mesh submitted to the real editor main view",
+      "requirement": "T-01: \"A real mesh is submitted to the main view through GPU indirect tessera dispatch\"; Wave 1: \"present it into the main view with a legacy control\".",
+      "verdict": "PASS",
+      "what_is_established": [
+        "Persistent IrScene MeshInstance3D node inserted through EditorCommand::InsertNode before UI frame 0. The .fscn is 309 B (SHA-256 353fb5c3...129956), carries only polyamour_primitive=\"tessera_displaced_sphere\" + stacks 700 / slices 720 / radius 5.0, stores zero mesh arrays and round-trips through IrScene::from_fscn_str.",
+        "At sync the node resolves to a generated 505,421-vertex / 1,006,560-triangle mesh (3,019,680 u32 indices). The DAG is 20,971 clusters / 4 LOD [7923, 4647, 4276, 4125]; draw_items = 1 on every synced frame.",
+        "The measured path is the real editor app UI: app.render_ui -> tabs::viewport_3d::show -> sync_scene_into_reusable_input -> draw_tessera_gpu_driven_viewport -> render_tessera_gpu_driven_frame -> TesseraGpuDrivenViewState::render_frame -> submit_draw -> one command encoder/queue.submit -> composite_into_view. app_view_receipt=true; view_mode=ViewMode3D::TesseraVisBufGpuDriven (opt-in).",
+        "7 headless UI frames at 1440x900 with a 512x300 view: 6 normal frames with 5 real SceneTree ticks before the extra frame, plus 1 forced-resync frame after wiping cached draw_items and selecting the node. view_builds=1 throughout, draw_items=1 every frame, UI frame 0 already draws the node (no draw-item injection), all 7 frames rendered; every tick changed the scene signature.",
+        "This is the editor app's own viewport path through production functions, not an isolated renderer test; the 1M scene capture has app_view_receipt=true and desktop_window_screenshot=false. It is headless, not an on-screen window (T01-12)."
+      ],
+      "gaps": [
+        "The mesh is procedural (tessera_displaced_sphere regenerated from node parameters on every scene sync), not an imported/authored mesh asset; no hero asset class (T01-10).",
+        "Only one shared DAG geometry per view; a second distinct mesh fails closed (multi-mesh hierarchy not implemented). The view mode is opt-in, not the editor default.",
+        "Per-frame CPU work: gpu_driven_scene_digest hashes 505,421 vertices + 3,019,680 indices (~20 MB) each rendered frame; a ticked scene sync regenerates the 1M TriangulatedMesh + draw item. First 1M UI frame 13,558.7 ms loaded / 5,821.7 ms fresh re-run; remaining UI frames median 83.75 ms loaded / 51.69 ms fresh (host wall, not GPU time).",
+        "Headless offscreen egui_wgpu UI capture; no desktop window screenshot (desktop_window_screenshot=false)."
+      ],
+      "remaining_evidence": [
+        "Hero-asset import path; on-screen window capture (T01-12); multi-mesh hierarchy if a general editor scene is claimed."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/README.md",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/tessera_1m_scene.fscn",
+        "crates/foreplay-editor/src/tabs/viewport_3d.rs"
+      ]
+    },
+    {
+      "id": "T01-2",
+      "clause": "GPU indirect tessera dispatch from DAG selection to VisBuf",
+      "requirement": "T-01: \"through GPU indirect tessera dispatch\"; Wave 1: build its DAG, GPU cull, raster, resolve, shade.",
+      "verdict": "PASS",
+      "what_is_established": [
+        "Hierarchy cull: 4 per-LOD indirect compute dispatches (dispatch_workgroups_indirect, nanite_cluster_gpu.rs:6000-6003) using GPU-written per-level args; actual GPU-read workgroups [68, 35, 33, 65] = 201 (static capacity 329). Three 1-workgroup prepare passes write the next level's args (GPU).",
+        "GPU selection -> GPU-produced work list: 1 produce dispatch (static capacity grid, 328 workgroups, GPU early-out beyond the selected count), produced_count=3787 == selected_count=3787, overflow 0, produced work items == readback visible records slot-for-slot; cpu_selected_ids_uploaded=0.",
+        "SW raster: one dispatch_workgroups_indirect with GPU-produced args [3787, 1, 1] (nanite_compressed_visbuf.rs:4626). Clear [2400,1,1], finalize [1,1,1], HW-queue fallback indirect [0,0,1], shade [64,38,1], composite 3 vertices / 1 instance; all encoded in one encoder and one queue.submit.",
+        "Selection: 3,787 clusters / 480,086 triangles by LOD [2197, 227, 77, 1286] out of 20,971 clusters / 4 LOD; nodes_visited=12760; frontier [4314, 2239, 2082, 4125]; cull_overflow=0.",
+        "Hardware adapter is Apple M5 / Metal / IntegratedGpu with is_hardware_accelerated_report=true (no software fallback)."
+      ],
+      "gaps": [
+        "Only the hierarchy cull, SW raster and HW-queue fallback are count-indirect. The produce, clear, finalize and shade grids are static (produce early-outs on GPU counters); only the SW raster grid is dispatched indirect from GPU selection.",
+        "The GPU-driven 1M view does not use the G3v real hardware RenderPass consumer: G3v is wired only into the flat ViewMode3D::TesseraVisBuf with small synthetic scenes. Here hw_fallback_args_readback=[0,0,1] (no mode-2 work).",
+        "No streaming or skinning; one shared DAG per view. Hi-Z is opt-in and off in this capture."
+      ],
+      "remaining_evidence": [
+        "None for the indirect GPU dispatch itself. A hardware RenderPass consumer in the GPU-driven 1M view is a separate capability, not required by this clause."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+        "crates/foreplay-render/src/nanite_compressed_visbuf.rs"
+      ]
+    },
+    {
+      "id": "T01-3",
+      "clause": "actual API draw/dispatch counts are recorded correctly",
+      "requirement": "Wave 1 gate: \"actual API draw/dispatch counts ... Do not count test-only renders, count fields or editor metadata as the gate.\"",
+      "verdict": "PARTIAL",
+      "what_is_established": [
+        "The receipt reports per-pass API-level values from the renderer (view.dispatch_counts()/dispatch_count()): cull 4 indirect dispatches, GPU-read actual workgroups [68,35,33,65]=201 vs static 329; produce [328,1,1]; clear [2400,1,1]; raster indirect args [3787,1,1] (GPU readback); finalize [1,1,1]; HW fallback indirect args [0,0,1]; shade [64,38,1]; composite 3 vertices / 1 instance.",
+        "Actual GPU-written indirect counts are read back (dispatched_workgroups, produced.raster_dispatch, frame.hw_fallback_dispatch) rather than typed in; per-pass numbers agree with selection 3,787 clusters / 480,086 tris and the readback work list.",
+        "The values come from the renderer's encode-time dispatch state plus the GPU readback, not editor metadata."
+      ],
+      "gaps": [
+        "DISCREPANCY (correction to G3w/G3u): the receipt's dispatch.total_compute_dispatches_per_frame=10 and count_formula ('cull dispatches + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1') omit the three 1-workgroup cs_hierarchy_prepare_dispatch compute passes that the indirect encode_cull_internal also encodes after LOD 3, 2 and 1 (nanite_cluster_gpu.rs:6005-6013). prepare_dispatch_count() counts them, and the G3r README itself states 4 cull + 3 prepare = 7 dispatches per cull. Actual total = 4 cull + 3 prepare + produce + clear + raster + finalize + HW fallback + shade = 13 compute dispatches per frame, plus the composite pass.",
+        "Receipt field view.total_compute_dispatches() is computed as cull_dispatch_count() + 6 (tessera_gpu_driven_view.rs:937-939), where cull_dispatch_count() counts only per-LOD indirect culls; the 10 is therefore a single undercounted summary number. The same 10-vs-13 omission is present in the G3u 1M-view receipt."
+      ],
+      "remaining_evidence": [
+        "Correct the G3w/G3u receipt total (or state it counts only per-LOD cull passes, not total compute dispatches); re-run the capture if a corrected receipt is required. Per-pass counts remain valid."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-hierarchy-indirect-v1/README.md",
+        "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+        "crates/foreplay-editor/src/tessera_gpu_driven_view.rs"
+      ]
+    },
+    {
+      "id": "T01-4",
+      "clause": "depth / ID / payload agreement against a reference",
+      "requirement": "Wave 1 gate: \"depth/ID/payload agreement against a reference\".",
+      "verdict": "PASS",
+      "what_is_established": [
+        "CPU-bridge oracle built only from verification readbacks after the frame loop: sorted (instance, cluster) keys -> TesseraDagVisBufSelection::from_dag_selection_with_options -> HardwareCompressedVisBufPipeline::execute; never fed to the editor renderer.",
+        "31,027 / 31,027 covered pixels both; depth mismatch 0, rgba8 mismatch 0, resolved-identity mismatch 0. Hashes equal: identity 0xc89e5f44120e9c1d, depth 0xc476f487d3e112f7, rgba8 0x30047b2db2f28cae; sw clusters/triangles equal true; composite_texture_equals_output_frame true.",
+        "Oracle: 3,787 selected clusters, 1,440,258 indices, clusters per LOD [2197, 227, 77, 1286].",
+        "Legacy UnifiedSceneRenderer control at the same camera/resolution: both 31,027 px, only_gpu 0 / only_legacy 1, IoU 0.9999677710455073, depth mean 4.94e-8 / p95 1.19e-7 NDC."
+      ],
+      "gaps": [
+        "raw_payload_equal=false and raw_work_item_indices_equal=false: atomic slot order differs. The agreement is on canonical resolved identity/depth/rgba8, not raw arrays.",
+        "The oracle is a CPU-bridge rebuilt from the readback keys using the same cluster codec options, not an independently rendered reference; the legacy control uses a reduced-config flat-LOD0 render at a different LOD mix."
+      ],
+      "remaining_evidence": [
+        "None required for canonical agreement; an independent reference renderer would be stronger but is not the stated gate."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "T01-5",
+      "clause": "no CPU geometry readback in steady state",
+      "requirement": "T-01: \"no CPU geometry readback in steady state\"; Wave 1 repeats it.",
+      "verdict": "PASS",
+      "what_is_established": [
+        "Steady window = 3 warmup + 16 measured calls to TesseraGpuDrivenViewState::render_frame_gpu_only (tessera_gpu_driven_view.rs:1434-1444), which only calls submit_draw and increments draw_only_frames. submit_draw encodes cull + VisBuf + composite in one command encoder and submits once; no readback function on this path (source anchors exist; Hi-Z is off so its depth-capture readback branch is absent).",
+        "Receipt: steady_state.measured_frames=16, readbacks_in_window=0, HAL resource delta sum 0 across all 13 counters, zero_resource_allocations=true; scene.draw_only_frames=19 = 3+16; scene.frames_rendered=26 = 7 UI + 19 steady.",
+        "scene.presentation_readbacks is exactly 7 at receipt time == ui_frames_rendered 7: the 19-frame draw-only window adds zero presentation copies/reads.",
+        "Verification readbacks (cull state, work-item list, frame snapshot) happen only after the steady window; cpu_selected_ids_uploaded=0; draw_path_readbacks=0 in the receipt's literal field.",
+        "Fresh re-run of the same binary/current source reproduced 25 validation scopes, HAL delta 0 and all pixel hashes."
+      ],
+      "gaps": [
+        "steady_state.readbacks_in_window=0 is a literal emitted by the capture example (tessera_gpu_driven_view_1m_scene_capture.rs:1477), not a device/readback counter; the evidence is code-path review + presentation_readbacks (7, unchanged) + HAL delta, not a direct readback counter. A direct counter would make it airtight.",
+        "The displayed headless UI path (render_frame, used for the 7 UI frames) does a CPU pixel presentation copy every frame via read_texture_rgba8 (tessera_gpu_driven_view.rs:1409-1428); presentation_readbacks=7. That is pixel readback for presentation, not geometry readback, but the steady window is draw-only (render_frame_gpu_only), not the presented-frame path.",
+        "Hi-Z is off for this capture; when opt-in Hi-Z is enabled, capture_hiz_depth_from_last_frame performs a depth readback once per view/camera change (2.08 ms measured), not per steady frame."
+      ],
+      "remaining_evidence": [
+        "Optional: add a real readback counter (or device-level counter) for the steady window instead of a literal 0."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+        "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs"
+      ]
+    },
+    {
+      "id": "T01-6",
+      "clause": "visible pixels",
+      "requirement": "T-01: \"visible pixels\"; Wave 1: \"visible frame captured\".",
+      "verdict": "PASS",
+      "what_is_established": [
+        "31,027 / 153,600 pixels covered = 20.1998698% of the 512x300 view (receipt covered_pixels_gpu=covered_pixels_oracle=31027, covered_fraction_gpu=0.20199869791666666).",
+        "composite_texture_equals_output_frame=true; all covered pixels agree with the CPU-bridge oracle on depth/rgba8/resolved identity (0 mismatches); legacy control 31,027 both / IoU 0.9999678.",
+        "Captured artifacts exist: gpu_driven_view_1m.png (512x300, 31,457 B, SHA-256 202b5e20...), oracle_control_1m.png (same SHA-256 as the GPU frame), legacy_control_1m.png, gpu_driven_depth_1m.png, editor_ui_gpu_driven_1m.png (1440x900 editor UI, 590,906 B, SHA-256 c3ba22aa...).",
+        "Editor UI screenshot shows the scene tree with Tessera1MDisplacedSphere and the viewport in ViewMode3D::TesseraVisBufGpuDriven."
+      ],
+      "gaps": [
+        "Visible pixels are in a headless offscreen egui_wgpu UI capture, not presented on an on-screen window (T01-12).",
+        "The view is 512x300 (not 1920x1080); the camera cut covers 20.2% of the view. No claim about a full desktop presentation."
+      ],
+      "remaining_evidence": [
+        "An on-screen window capture (T01-12) for the presented-frame sense of visible."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/gpu_driven_view_1m.png",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/editor_ui_gpu_driven_1m.png"
+      ]
+    },
+    {
+      "id": "T01-7",
+      "clause": "zero GPU validation errors",
+      "requirement": "T-01: \"zero GPU validation errors\"; Wave 1 repeats it.",
+      "verdict": "PASS",
+      "what_is_established": [
+        "1M scene receipt validation: creation_scope_popped=true; creation_error=null; per_frame_error=null; per_frame_scopes=25; whole_loop_error=null; the capture fails if any error is present or no scope ran.",
+        "25 per-frame scopes = 6 remaining UI frames (normal frames 1-5 + forced resync frame) + 3 warmup + 16 measured draw-only frames; the first UI frame is inside the whole-loop validation scope pushed before the UI loop and popped after the forced resync (loop_validation_error=null); the creation scope wraps view creation.",
+        "Fresh re-run reproduced exactly: 25 per-frame scopes, all errors null, all_checks_pass=true.",
+        "Related slices also clean: Hi-Z view 44 per-frame scopes / no errors; G3v RenderPass flat-view capture validation clean; G3u 1M view 23 scopes / no errors."
+      ],
+      "gaps": [
+        "Validation scopes are capture-only instrumentation: the view's per-frame validation scope defaults off and the capture turns it on after frame 0 (set_validation_scope(true)); the default editor run is not instrumented. The claim is 'zero wgpu validation errors in the instrumented capture'.",
+        "wgpu Validation scopes cover wgpu validation errors, not device-lost/driver faults."
+      ],
+      "remaining_evidence": [
+        "None for the instrumented capture; a default-run validation callback would be a stronger production guarantee."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-view-hiz-v1/receipt.json",
+        "docs/design/tessera-main-view-renderpass-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json",
+        "docs/design/tessera-t01-closure-audit-v1/recheck/receipt.json"
+      ]
+    },
+    {
+      "id": "T01-8",
+      "clause": "before/after frame receipt",
+      "requirement": "T-01: \"before/after frame receipt\"; Wave 1: present with a legacy control; visible frame captured.",
+      "verdict": "PARTIAL",
+      "what_is_established": [
+        "Saved frames: gpu_driven_view_1m.png, oracle_control_1m.png, legacy_control_1m.png, gpu_driven_depth_1m.png and the 1440x900 editor_ui_gpu_driven_1m.png.",
+        "Legacy control is rendered at the same camera/resolution: both 31,027 px, only_gpu 0 / only_legacy 1, mask IoU 0.9999677710455073, depth mean 4.94e-8 / p95 1.19e-7 NDC, used_hardware_gpu=true, wall 1155.46 ms. It is Viewport3dResidentState::render_legacy_control_frame (UnifiedSceneRenderer, uncompressed HardwareDrawItem3D) at the G3i reduced config.",
+        "The G3s small-scene capture has a coverage_diff_legacy.png; the 1M scene directory does not include a diff image, only the control and GPU frames.",
+        "UI frame comparison: 7 headless editor UI frames rendered from the persistent node."
+      ],
+      "gaps": [
+        "There is no explicit before/after toggle capture of the same main view (feature off vs on) for the 1M GPU-driven path. The available pair is GPU-driven vs legacy control, not an editor before/after.",
+        "The legacy control is a reduced-config G3i control (no cast shadows, minimal GI, SSGI/SSR/SSS/fog/decals/TAA disabled), not the shipping default editor look; it is a parity control.",
+        "No desktop-window before/after screenshot exists (desktop_window_screenshot=false)."
+      ],
+      "remaining_evidence": [
+        "A same-view off/on or before/after pair (legacy default viewport vs Tessera view) at the same scene/camera/settings, ideally with the 1440x900 editor UI."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/legacy_control_1m.png",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/gpu_driven_view_1m.png"
+      ]
+    },
+    {
+      "id": "T01-9",
+      "clause": "1M+ actual source scene through the view (not arithmetic)",
+      "requirement": "Wave 1 gate: \"real mesh (start with 1M+ triangles, then a hero asset class)\".",
+      "verdict": "PASS",
+      "what_is_established": [
+        "Source mesh is 1,006,560 triangles / 505,421 vertices (700x720 displaced sphere, radius 5.0): 1 draw item from the persistent scene node.",
+        "DAG is 20,971 clusters / 4 LOD; clusters per LOD [7923, 4647, 4276, 4125]; triangles per LOD [1006560, 585608, 537980, 518602]; 4,125 roots, 7,923 leaves, 16,846 edges, validate_cluster_dag OK.",
+        "GPU selection cuts this to 3,787 clusters / 480,086 triangles (LOD [2197, 227, 77, 1286]); 3,787 GPU-produced work items; raster args [3787,1,1]; 31,027 covered pixels.",
+        "Identity pool: 20,971 headers, compressed geometry 45,884,176 B vs 141,563,400 B equivalent = 3.0852x, uncompressed vertex buffer 0 B; 9,148,200 vertex words / 1,987,308 index words."
+      ],
+      "gaps": [
+        "'1M actual' means the source scene is 1,006,560 triangles, not that 1,006,560 triangles were rasterized in this main-view frame: the hierarchy LOD cut selects 480,086 triangles (47.7%). The separate G3i flat all-LOD0 proof did rasterize all 1,006,560 triangles (7,923 work items, 399,234 px, 67.69% coverage, 0 holes) but that is not a main view.",
+        "The 1M mesh is procedural and regenerated from 4 node properties on each scene sync; not a hero/imported asset (T01-10)."
+      ],
+      "remaining_evidence": [
+        "None for the 1M+ source-scale gate; if the gate means 'all 1M triangles drawn through the hierarchy in the main view', that is not what this receipt shows."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/tessera_1m_scene.fscn"
+      ]
+    },
+    {
+      "id": "T01-10",
+      "clause": "hero asset class after the 1M slice",
+      "requirement": "Wave 1 gate: \"real mesh (start with 1M+ triangles, then a hero asset class)\"; Wave 1: \"upload one real authored mesh\".",
+      "verdict": "NOT_MEASURED",
+      "what_is_established": [
+        "No hero asset or imported authored mesh is exercised by any T-01 receipt. The only 1M input is the procedural tessera_displaced_sphere node (700x720x5.0) plus the earlier 168-triangle editor Sphere."
+      ],
+      "gaps": [
+        "No authored/importer asset class (UV/normal/material-bearing real mesh) has been built into a DAG and rendered through the GPU-driven view.",
+        "No multi-mesh or multi-material scene; one shared DAG geometry only."
+      ],
+      "remaining_evidence": [
+        "An authored/imported hero mesh via the vetted path, DAG build, GPU cull and a captured frame with oracle comparison."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/README.md"
+      ]
+    },
+    {
+      "id": "T01-11",
+      "clause": "perf: p95 total frame no worse than the current path",
+      "requirement": "Wave 1 gate: \"p95 total frame no worse than the current path\".",
+      "verdict": "PARTIAL",
+      "what_is_established": [
+        "G3m standalone benchmark (1024x576, same camera, 7,923 work items / 1,006,560-tri all-LOD0 leaf cut, no culling/LOD): 4 warmup + 5 rounds x 8 frames per path, readback excluded, alternating order. CPU encode+submit median 0.688 ms vs legacy 50.715 ms (73.7x); p95 21.708 vs 209.147 ms. Sync frame wall median 7.518 vs 82.283 ms; p95 59.260 vs 218.470. Pipelined wall/frame median 15.647 vs 89.529 ms. GPU pass-boundary timestamps: visbuf p50 0.669 / p95 6.035 ms, legacy 61.903 / 122.321 ms (validated but qualified; Metal timestamp staleness caveat). Post-timing parity: 399,234 vs 399,228 px, IoU 0.999980, 0 holes.",
+        "1M GPU-driven editor view host encode+submit wall (draw path only, 16 samples, NOT GPU time): receipt median 0.931 ms / p95 32.897 ms (loaded host, one outlier; loadavg 100.59->122.23); fresh re-run median 0.715 ms / p95 3.498 ms (host load ~28). Steady HAL delta sum 0. First 1M UI frame 13.56 s loaded / 5.82 s fresh; remaining UI frames median 83.75 ms loaded / 51.69 ms fresh.",
+        "All timings exclude the post-window verification readbacks."
+      ],
+      "gaps": [
+        "No p95 total frame for the main-view path (no UI/presentation, no GPU timestamp in the view, 512x300 480,086-tri LOD cut). The G3m benchmark is a standalone renderer benchmark at 1024x576 with the all-LOD0 cut and a reduced-config legacy control; it is not the editor/app frame and its legacy submit includes a per-frame full-mesh CPU repack + write.",
+        "Host heavily loaded during G3m (loadavg 100.59->122.23); p95 tails contention-contaminated; single run; GPU timestamp method is secondary and carries the documented Metal staleness caveat; 512x300 vs 1024x576, 480,086 vs 1,006,560 tris, different culling paths.",
+        "Therefore 'p95 total frame no worse than the current path' is NOT demonstrated for the gate's main-view meaning; only benchmark-level submit/sync/throughput evidence exists."
+      ],
+      "remaining_evidence": [
+        "A main-view (and ideally presented-frame) GPU/total-frame timing comparison against the legacy default view on an idle host, same scene/camera/resolution."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-perf-comparison-v1/receipt.json",
+        "docs/design/tessera-perf-comparison-v1/run.log"
+      ]
+    },
+    {
+      "id": "T01-12",
+      "clause": "windowed / presented (on-screen) status; GPU-driven zero-copy present",
+      "requirement": "T-01 path ends in 'present'; Wave 1: 'present it into the main view with a legacy control'; this audit: windowed/presented status.",
+      "verdict": "NOT_MEASURED",
+      "what_is_established": [
+        "G3o actually opened an eframe window (Foreplay Sandbox, 2880x1732 inner px @2x, visible) via eframe::run_native; WgpuSetup::Existing same-device handoff accepted (instance/adapter/device/queue same), host install ok; reached ViewMode3D::TesseraVisBuf in the real window: 480 UI passes, 1 view build, 1 CPU presentation copy, 479 app-side zero-copy passes, no error; validation scope clean.",
+        "But wgpu surface acquire returned Occluded 479/479 (0 other), so egui-wgpu skipped the frame: no successful acquire, no begin_pass, no queue.present, no eframe screenshot (requested at UI pass 4, never arrived), status=timeout, elapsed 20,035.66 ms. gate_flags: g3o_actual_eframe_window_opened=true, g3o_same_device_host_installed_in_window=true, g3o_actual_eframe_window_zero_copy_verified=false, g3o_window_screenshot_captured=false, t01_closed=false. Environment cause: macOS console locked (CGSSessionScreenIsLocked=1).",
+        "Fresh probe at audit time (2026-12-22 04:30:55 CST) still reports CGSSessionScreenIsLocked = 1 (screen_lock_reprobe.txt).",
+        "The GPU-driven viewport has no zero-copy present branch: draw_tessera_gpu_driven_viewport consumes view.last_frame_rgba, filled by read_texture_rgba8 inside TesseraGpuDrivenViewState::render_frame every displayed frame (viewport_3d.rs:2942-2969; tessera_gpu_driven_view.rs:1409-1428). This is a CPU presentation copy per displayed frame. The G3o window exercised the flat ViewMode3D::TesseraVisBuf (240-tri gate sphere), not the GPU-driven 1M view.",
+        "The 1M scene capture receipt records desktop_window_screenshot=false and presentation_readbacks=7 for 7 headless UI frames."
+      ],
+      "gaps": [
+        "No successful on-surface presentation, no begin_pass/queue.present, no eframe screenshot and no on-screen pixels for any Tessera view (environment blocked by the locked console).",
+        "No windowed capture of the GPU-driven 1M view at all; that view mode is not wired to the same-device zero-copy host path the flat view has (it always copies the composed texture back to CPU for the egui TextureHandle)."
+      ],
+      "remaining_evidence": [
+        "Unlock the console and rerun the G3o eframe window probe (existing env hooks) to get a real presented frame/screenshot for the flat view; then wire and capture the GPU-driven 1M view through the same-device zero-copy present path."
+      ],
+      "evidence": [
+        "docs/design/tessera-eframe-window-v1/receipt.json",
+        "docs/design/tessera-eframe-window-v1/screen_lock_probe.txt",
+        "docs/design/tessera-t01-closure-audit-v1/screen_lock_reprobe.txt",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "T01-13",
+      "clause": "both macOS/Metal and at least one non-Apple backend pass or report an explicit unsupported fallback",
+      "requirement": "Wave 1 gate: \"both macOS/Metal and at least one non-Apple backend either pass or report an explicit unsupported fallback\".",
+      "verdict": "NOT_MEASURED",
+      "what_is_established": [
+        "All T-01 evidence is on one host/backend: Apple M5 / Metal / IntegratedGpu (adapter name Apple M5, backend Metal, is_hardware_accelerated_report=true)."
+      ],
+      "gaps": [
+        "No Vulkan/D3D12/WebGPU pass exists for the GPU-driven editor view path, and no explicit unsupported-fallback receipt/claim for a non-Apple backend.",
+        "The G3w README states the capability matrix remains one GPU backend (Metal)."
+      ],
+      "remaining_evidence": [
+        "Run the GPU-driven view on at least one non-Apple backend, or record an explicit unsupported fallback with the capability probe."
+      ],
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/README.md"
+      ]
+    }
+  ],
+  "cross_cutting_findings": {
+    "dispatch_total_undercounts_prepare_passes": {
+      "severity": "correction",
+      "receipt_field": "dispatch.total_compute_dispatches_per_frame",
+      "receipt_value": 10,
+      "actual_value": 13,
+      "detail": "G3w and G3u receipts compute view.total_compute_dispatches() = cull_dispatch_count() + 6 = 4 + 6 = 10. cull_dispatch_count() counts only per-LOD indirect cull dispatches; encode_cull_internal also encodes 3 one-workgroup cs_hierarchy_prepare_dispatch passes (after LOD 3, 2, 1; prepare_dispatch_count() == 3). G3r README says 4 cull + 3 prepare = 7 per cull. Correct total = 4 cull + 3 prepare + 1 produce + 1 clear + 1 raster + 1 finalize + 1 HW fallback + 1 shade = 13 compute dispatches/frame, plus the composite pass.",
+      "affected": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json"
+      ],
+      "evidence": [
+        "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+        "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+        "docs/design/tessera-gpu-hierarchy-indirect-v1/README.md"
+      ]
+    },
+    "readbacks_in_window_is_a_literal": {
+      "severity": "evidence-quality",
+      "detail": "steady_state.readbacks_in_window=0 is emitted as a literal JSON value in the capture example (line 1477), not read from a device counter. What actually supports it: render_frame_gpu_only has no readback call on the draw path, the only presentation_readbacks counter is 7 at receipt time == ui_frames_rendered (the 19-frame draw-only window added none), HAL delta is 0, and verification readbacks happen after the window.",
+      "evidence": [
+        "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+        "crates/foreplay-editor/src/tessera_gpu_driven_view.rs"
+      ]
+    },
+    "gpu_driven_view_has_no_zero_copy_present": {
+      "severity": "gap",
+      "detail": "draw_tessera_gpu_driven_viewport always consumes view.last_frame_rgba from render_frame -> read_texture_rgba8 (CPU presentation copy per displayed frame). The same-device zero-copy egui_wgpu host route exists for the flat ViewMode3D::TesseraVisBuf only. The G3o window tried the flat view, not the GPU-driven 1M view.",
+      "evidence": [
+        "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+        "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+        "docs/design/tessera-eframe-window-v1/receipt.json"
+      ]
+    },
+    "optional_hiz_and_renderpass_are_not_in_this_path": {
+      "severity": "scope",
+      "detail": "G3x Hi-Z is opt-in and off in this capture; its receipt injected two instances after an empty prime (pre-dates the persistent scene node). G3v RenderPass is opt-in and wired only into the flat ViewMode3D::TesseraVisBuf with 168/170-tri scenes; it is not the GPU-driven 1M view. Neither closes T-01 and neither is counted here.",
+      "evidence": [
+        "docs/design/tessera-gpu-driven-view-hiz-v1/receipt.json",
+        "docs/design/tessera-main-view-renderpass-v1/receipt.json"
+      ]
+    },
+    "scorecard_row_is_stale": {
+      "severity": "bookkeeping",
+      "detail": "docs/design/continuum-scorecard-v1/scorecard.json row tessera.t01_closure is pinned to docs/design/tessera-eframe-host-v1/receipt.json (168-tri same-device headless host) and carries pre-G3w limitations ('no DAG/hierarchical culling ... no 1M-triangle gate'). Its verdict is NOT_MEASURED and must not be flipped to PASS; the row should be refreshed to reference this audit/Wave L receipts, but T-01 is still not closed.",
+      "evidence": [
+        "docs/design/continuum-scorecard-v1/scorecard.json"
+      ]
+    },
+    "gate_t_not_t01": {
+      "severity": "scope",
+      "detail": "tessera-gate-t-v1 has ta_closed=true for the earlier flat 168-tri gate capture (headless same-device host). That is T-A, not T-01; its own receipt says t01_closed=false.",
+      "evidence": [
+        "docs/design/tessera-gate-t-v1/receipt.json"
+      ]
+    },
+    "evidence_snapshot_freshness": {
+      "severity": "note",
+      "detail": "G3w source_files hashes and all 9 G3w artifacts match the current working tree. G3u's manifest is historical: its README was amended to point at G3w and tessera_gpu_driven_view.rs changed after G3u, so G3u source/README hashes drift; G3w supersedes it for the scene-node/live path. G3x and G3v source hashes match current tree. All pinned evidence_files hashes below verify at audit time.",
+      "evidence": [
+        "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json",
+        "docs/design/tessera-gpu-driven-view-hiz-v1/receipt.json",
+        "docs/design/tessera-main-view-renderpass-v1/receipt.json"
+      ]
+    },
+    "fresh_recheck": {
+      "severity": "confirmation",
+      "what": "Re-ran the checked-in release example binary (source hashes equal the G3w manifest: tessera_gpu_driven_view.rs, tabs/viewport_3d.rs, example) into a new /tmp directory without overwriting checked-in evidence.",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-1m-scene-target/release/examples/tessera_gpu_driven_view_1m_scene_capture --out /tmp/tessera-t01-recheck",
+      "exit_code": 0,
+      "wall_seconds": 8.556,
+      "receipt_copy": "docs/design/tessera-t01-closure-audit-v1/recheck/receipt.json",
+      "receipt_sha256": "41f866541919101405f1469427ba5d057c15e78c057256e4a04d23b9a709e7d4",
+      "all_checks_pass": true,
+      "t01_closed": false,
+      "desktop_window_screenshot": false,
+      "reproduced_equal_to_checked_in": {
+        "covered_pixels_gpu": 31027,
+        "covered_pixels_oracle": 31027,
+        "depth_mismatch_pixels": 0,
+        "rgba8_mismatch_pixels": 0,
+        "identity_mismatch_pixels": 0,
+        "selected_clusters": 3787,
+        "selected_triangles": 480086,
+        "validation_per_frame_scopes": 25,
+        "validation_errors": null,
+        "hal_resource_delta_sum": 0,
+        "readbacks_in_window": 0,
+        "presentation_readbacks": 7,
+        "draw_only_frames": 19,
+        "frames_rendered": 26,
+        "view_builds": 1,
+        "png_sha256_identical_to_checked_in": {
+          "editor_ui_gpu_driven_1m.png": true,
+          "gpu_driven_view_1m.png": true,
+          "oracle_control_1m.png": true,
+          "legacy_control_1m.png": true,
+          "gpu_driven_depth_1m.png": true
+        },
+        "fscn_sha256_identical": true
+      },
+      "fresh_timing_host_wall_ms": {
+        "first_ui_frame_with_1m": 5821.7,
+        "ui_frames_with_1m_median": 51.69025,
+        "forced_resync_ui_frame": 48.193374999999996,
+        "steady_cpu_encode_submit_median": 0.7152909999999999,
+        "steady_cpu_encode_submit_p95": 3.4979999999999998
+      },
+      "checked_in_timing_host_wall_ms": {
+        "first_ui_frame_with_1m": 13558.742499999998,
+        "ui_frames_with_1m_median": 83.751125,
+        "forced_resync_ui_frame": 105.989166,
+        "steady_cpu_encode_submit_median": 0.9310419999999999,
+        "steady_cpu_encode_submit_p95": 32.897125
+      },
+      "note": "host wall only, no GPU timing; differs from the checked-in run because of host load (checked-in run loadavg ~100-122; re-run loadavg ~28); all structural/visual outputs bit-identical."
+    }
+  },
+  "evidence_files": [
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/receipt.json",
+      "bytes": 16126,
+      "sha256": "c79645e1cbbddf54a0ee1085bb3fb60537cf877e927d1aab1f938d5c008cbb0c"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/README.md",
+      "bytes": 18930,
+      "sha256": "bc0d268385ca79e0df2edb2bc4364717e400fdd888ca94fbd039c6039066c6c5"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/manifest.json",
+      "bytes": 9056,
+      "sha256": "cc346bfb5b77486b281b7caff7ec4322bfe6d2e2e4f0c9b000a4b06eee00a36e"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/tessera_1m_scene.fscn",
+      "bytes": 309,
+      "sha256": "353fb5c3f112643ba8dbf3971aaeb36cdeec75c8c1f70fd5463bf7079d129956"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/gpu_driven_view_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/oracle_control_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/legacy_control_1m.png",
+      "bytes": 81571,
+      "sha256": "076f9f8869e467c2d4dfd2103c1a4bd8b1ecccf6e147edaef16d56306cd66b86"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/gpu_driven_depth_1m.png",
+      "bytes": 5075,
+      "sha256": "713c38e3c8c4663d75a8012907cda49020d66ea3bdd9d065462e2720391429ec"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-scene-v1/editor_ui_gpu_driven_1m.png",
+      "bytes": 590906,
+      "sha256": "c3ba22aa5bda700cd5f3b435dafdb3498f0c5f77e97817833b5519b77bf7525d"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-mainview-1m-v1/receipt.json",
+      "bytes": 12392,
+      "sha256": "cedac828401f09e3aaa122b4209b0b4ed8ff157b437160fbe784e8c355d38bdb"
+    },
+    {
+      "path": "docs/design/tessera-gpu-driven-view-hiz-v1/receipt.json",
+      "bytes": 14469,
+      "sha256": "739f2e29c93b61c31eda7e69ec0c4b3644ffc9a4dfd873deff7aa07862f0a81b"
+    },
+    {
+      "path": "docs/design/tessera-main-view-renderpass-v1/receipt.json",
+      "bytes": 32570,
+      "sha256": "6236830446b45c893cab0b763bd215337fd90db2e49a1952d96c96812d6f7ac3"
+    },
+    {
+      "path": "docs/design/tessera-eframe-window-v1/receipt.json",
+      "bytes": 54100,
+      "sha256": "a715ba2ba0d0a134a303fcec91331125142315efcec968a493037d5ad6121355"
+    },
+    {
+      "path": "docs/design/tessera-eframe-window-v1/screen_lock_probe.txt",
+      "bytes": 567,
+      "sha256": "723d8873aa179b967523fe14b18ff623f9046c8d25b0b499e39da2fdb270671e"
+    },
+    {
+      "path": "docs/design/tessera-perf-comparison-v1/receipt.json",
+      "bytes": 15003,
+      "sha256": "36bdb5cfd44ada88519aee29a231d561ff069dfd06536134e87c6630bb95f57b"
+    },
+    {
+      "path": "docs/design/tessera-perf-comparison-v1/run.log",
+      "bytes": 983,
+      "sha256": "c1807bdb9ccc506aa5d5c1e9f65ee02be0c67da47d12653cdaab7e52a9ccbcd7"
+    },
+    {
+      "path": "docs/design/tessera-gpu-hierarchy-indirect-v1/README.md",
+      "bytes": 11565,
+      "sha256": "3d3ef192cb75a51a41d35530490f2001257cb7485741ddd85f07c34ffe35860c"
+    },
+    {
+      "path": "docs/design/continuum-scorecard-v1/scorecard.json",
+      "bytes": 37214,
+      "sha256": "6745f450d138be8424ba6edf31f248c79687bce8e51a35c7d3066caa97c8a0b1"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/receipt.json",
+      "bytes": 16144,
+      "sha256": "41f866541919101405f1469427ba5d057c15e78c057256e4a04d23b9a709e7d4"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/run.log",
+      "bytes": 1463,
+      "sha256": "76561bf327960129348eda4ff233c2eb97665c006b39d673cf5b2fa8f767ae8c"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/screen_lock_reprobe.txt",
+      "bytes": 203,
+      "sha256": "c0095d90465b8ff11ac2165a64c82549e3b9f7f9e9c7ce10a359a341b02a0f05"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/editor_ui_gpu_driven_1m.png",
+      "bytes": 590906,
+      "sha256": "c3ba22aa5bda700cd5f3b435dafdb3498f0c5f77e97817833b5519b77bf7525d"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/gpu_driven_view_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/oracle_control_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/legacy_control_1m.png",
+      "bytes": 81571,
+      "sha256": "076f9f8869e467c2d4dfd2103c1a4bd8b1ecccf6e147edaef16d56306cd66b86"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/gpu_driven_depth_1m.png",
+      "bytes": 5075,
+      "sha256": "713c38e3c8c4663d75a8012907cda49020d66ea3bdd9d065462e2720391429ec"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/tessera_1m_scene.fscn",
+      "bytes": 309,
+      "sha256": "353fb5c3f112643ba8dbf3971aaeb36cdeec75c8c1f70fd5463bf7079d129956"
+    }
+  ],
+  "source_anchors": [
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "pub fn render_frame_gpu_only("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "pub fn render_frame("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "self.presentation_readbacks += 1;"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "pub fn set_validation_scope("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "capture_hiz_depth_from_last_frame"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "encode_gpu_driven_frame("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": ".encode_cull(queue, &mut encoder, &params)"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "fn submit_draw("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "contains": "Total compute dispatches recorded by one GPU-driven frame"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "view.set_validation_scope(true);"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "view.render_frame_gpu_only(device, &cam, time_sec, &lights)?;"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "\"readbacks_in_window\": 0,"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "EditorCommand::InsertNode"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "tessera_gpu_driven_1m_scene_node"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "let hal_before = snapshot_hal(wgpu_device);"
+    },
+    {
+      "path": "crates/foreplay-editor/examples/tessera_gpu_driven_view_1m_scene_capture.rs",
+      "contains": "\"total_compute_dispatches_per_frame\": view.total_compute_dispatches(),"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "contains": "pass.dispatch_workgroups_indirect("
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "contains": "pub fn prepare_dispatch_count(&self) -> u32"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "contains": "prep.dispatch_workgroups(1, 1, 1);"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "contains": "cs_hierarchy_prepare_dispatch"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "contains": "pub fn total_compute_dispatches_per_cull(&self) -> u32"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+      "contains": "pub fn encode_gpu_driven_frame("
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+      "contains": "pass.dispatch_workgroups_indirect(&gpu_driven.produce_dispatch_buffer, 0);"
+    },
+    {
+      "path": "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
+      "contains": "pass.dispatch_workgroups_indirect(&self.hw_dispatch_indirect_buf, 0);"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "contains": "fn draw_tessera_gpu_driven_viewport("
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "contains": "match view.render_frame(device, cam, time_sec, &lights) {"
+    },
+    {
+      "path": "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "contains": "&view.last_frame_rgba,"
+    }
+  ],
+  "verifier": "scripts/verify_tessera_t01_closure_audit.py",
+  "generated_by": "Wave M G3y T-01 closure audit (read-only re-evaluation of Wave K/L evidence + fresh 1M re-run)"
+}

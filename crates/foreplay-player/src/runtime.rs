@@ -1162,7 +1162,18 @@ impl PlayerRuntime {
         result
     }
 
-    fn unified_scene_input(
+    /// Build the unified render-frame input for one frame of the loaded scene: camera
+    /// extraction, scene draws/lights, the owned Continuum producer frame, the default unified
+    /// pipeline config (with `self.ray_config`), and the tick clock.
+    ///
+    /// Public so verification/parity harnesses can submit the **same** input to a chosen
+    /// readback mode; e.g. apply
+    /// [`UnifiedPipelineConfig::apply_zero_copy_shared_content_policy`] to the returned
+    /// `input.config` before a BlockingCapture reference render so it shows the content subset
+    /// the zero-copy path implements. The normal entrypoints
+    /// ([`Self::render_offscreen_unified_hdr`], [`Self::render_offscreen_unified_zero_copy`])
+    /// build this input with `UnifiedPipelineConfig::default()` flags unchanged.
+    pub fn unified_scene_input(
         &mut self,
         width: u32,
         height: u32,
@@ -2244,5 +2255,250 @@ mod tests {
             .expect("detach returns attachment");
         assert!(runtime.trim_mip_tail_materials().is_none());
         assert_eq!(detached.materials().len(), 12);
+    }
+
+    // --------------------------------------------------------------------------------------
+    // Scene-authored Continuum effect (`ContinuumEffect3D` node -> scene sync -> producer)
+    // --------------------------------------------------------------------------------------
+
+    fn continuum_100k_recipe_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../docs/design/continuum-100k-runtime-v1/\
+             continuum.ember_shell.runtime_100k.v1.json",
+        )
+    }
+
+    fn continuum_effect_node(
+        index: u32,
+        name: &str,
+        recipe: foreplay_ir::ContinuumEffectRecipeSource,
+    ) -> foreplay_ir::IrNode {
+        foreplay_ir::ContinuumEffectNode {
+            recipe,
+            enabled: true,
+            render_radius_scale: None,
+        }
+        .to_ir_node(NodeId::new(index, 1).unwrap(), name)
+    }
+
+    #[test]
+    fn scene_continuum_effect_node_drives_the_runtime_producer_without_attach() {
+        use foreplay_ir::{CONTINUUM_EFFECT_NODE_CLASS, CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY};
+
+        let mut scene = IrScene::new("SceneContinuumNode");
+        let stage = NodeId::new(0, 1).unwrap();
+        scene
+            .nodes
+            .insert(stage, create_ir_node(stage, "EffectStage", "Node3D"));
+        let effect_id = NodeId::new(1, 1).unwrap();
+        let recipe_path = continuum_100k_recipe_path();
+        let mut node = continuum_effect_node(
+            effect_id.index,
+            "EmberShell",
+            foreplay_ir::ContinuumEffectRecipeSource::Path(
+                recipe_path.to_string_lossy().into_owned(),
+            ),
+        );
+        assert_eq!(node.class_name, CONTINUUM_EFFECT_NODE_CLASS);
+        node.properties.insert(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY.into(),
+            IrValue::F64(f64::from(0.16_f32)),
+        );
+        scene.nodes.insert(effect_id, node);
+
+        // The node (and its `continuum_recipe` ResourcePath property) survives .fscn save/load.
+        let saved = scene.to_fscn_string();
+        assert!(saved.contains("continuum_recipe = ResourcePath("));
+        let scene = IrScene::from_fscn_str(&saved).expect("fscn roundtrip");
+
+        // No attach_continuum_particle_effect / set_enabled call anywhere before this point.
+        let mut runtime = PlayerRuntime::new(scene);
+        assert_eq!(runtime.continuum_scene_error(), None);
+        let binding = runtime
+            .continuum_scene_binding()
+            .expect("scene node resolved during PlayerRuntime::new")
+            .clone();
+        assert_eq!(binding.node_id, effect_id);
+        assert_eq!(binding.node_name, "EmberShell");
+        assert_eq!(
+            binding.reference_kind(),
+            crate::continuum_scene::ContinuumRecipeReferenceKind::AssetPath
+        );
+        assert_eq!(
+            binding.resolved_recipe_path.as_deref(),
+            Some(recipe_path.as_path())
+        );
+        assert_eq!(binding.recipe_id, "continuum.ember_shell.runtime_100k.v1");
+        assert_eq!(
+            binding.recipe_sha256,
+            "8e8b1c6e27529bc35209f63853657496103b76380c02d7b5fc23117897e5696e"
+        );
+        let producer = runtime
+            .continuum_particle_effect()
+            .expect("scene-defined producer is owned by the runtime");
+        assert!(producer.enabled(), "a scene effect node is enabled by default");
+        assert_eq!(producer.particle_count(), 100_000);
+        assert_eq!(producer.render_radius_scale(), 0.16);
+        assert_eq!(
+            producer.seed_sha256(),
+            "05dd768c1b637635c3f2f85c56033a04e1e7a5e95c805866a94a705d4d66c1f5"
+        );
+        assert_eq!(binding.seed_sha256, producer.seed_sha256());
+
+        // unified_scene_input takes the producer from the runtime, as with the explicit attach.
+        let input = runtime.unified_scene_input(64, 64).expect("scene input");
+        let particles = input
+            .particles
+            .as_ref()
+            .expect("enabled scene-defined producer sets UnifiedRenderFrameInput.particles");
+        assert_eq!(particles.particles.len(), 100_000);
+        assert!(particles.resident_state);
+        assert_eq!(particles.render_radius_scale, 0.16);
+        assert_eq!(
+            input.draw_items.len(),
+            1,
+            "ContinuumEffect3D is skipped by the draw-item loop (only the fallback cube remains)"
+        );
+
+        // Removing the node and re-syncing drops the producer that came from it.
+        runtime.scene_tree.active_scene.nodes.remove(&effect_id);
+        assert!(!runtime.sync_continuum_effect_from_scene());
+        assert!(runtime.continuum_particle_effect().is_none());
+        assert!(runtime.continuum_scene_binding().is_none());
+        assert!(runtime
+            .unified_scene_input(64, 64)
+            .expect("scene input")
+            .particles
+            .is_none());
+    }
+
+    #[test]
+    fn scene_continuum_effect_node_resolves_res_paths_enabled_and_radius_properties() {
+        use foreplay_ir::{
+            CONTINUUM_EFFECT_ENABLED_PROPERTY, CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY,
+        };
+
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut scene = IrScene::new("ResPathContinuumNode");
+        let effect_id = NodeId::new(0, 1).unwrap();
+        let mut node = continuum_effect_node(
+            effect_id.index,
+            "EmberShellRes",
+            foreplay_ir::ContinuumEffectRecipeSource::Path(
+                "res://docs/design/continuum-100k-runtime-v1/\
+                 continuum.ember_shell.runtime_100k.v1.json"
+                    .into(),
+            ),
+        );
+        node.properties
+            .insert(CONTINUUM_EFFECT_ENABLED_PROPERTY.into(), IrValue::Bool(false));
+        node.properties.insert(
+            CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY.into(),
+            IrValue::F64(f64::from(0.16_f32)),
+        );
+        scene.nodes.insert(effect_id, node);
+
+        let mut runtime = PlayerRuntime::new(scene);
+        // `PlayerRuntime::new` resolves against the process cwd, which is the crate directory
+        // under `cargo test`; the explicit asset root below is the documented scene-sync hook.
+        assert!(runtime.sync_continuum_effect_from_scene_at(&repo_root));
+        let binding = runtime.continuum_scene_binding().expect("res:// binding");
+        assert_eq!(
+            binding.resolved_recipe_path.as_deref(),
+            Some(
+                repo_root
+                    .join("docs/design/continuum-100k-runtime-v1/\
+                          continuum.ember_shell.runtime_100k.v1.json")
+                    .as_path()
+            )
+        );
+        let producer = runtime.continuum_particle_effect().expect("producer");
+        assert!(!producer.enabled(), "continuum_enabled = false is honoured");
+        assert_eq!(producer.render_radius_scale(), 0.16);
+        assert_eq!(producer.particle_count(), 100_000);
+        assert!(
+            runtime
+                .unified_scene_input(32, 32)
+                .expect("input")
+                .particles
+                .is_none(),
+            "disabled scene-defined effect emits no particles"
+        );
+
+        // The existing enable API still toggles the scene-defined producer.
+        assert!(runtime.set_continuum_particle_effect_enabled(true));
+        assert!(runtime
+            .unified_scene_input(32, 32)
+            .expect("input")
+            .particles
+            .is_some());
+    }
+
+    #[test]
+    fn scene_continuum_effect_node_supports_inline_recipe_and_fails_closed_on_bad_paths() {
+        use foreplay_ir::CONTINUUM_EFFECT_RECIPE_PROPERTY;
+
+        // Inline recipe JSON (the FloraRecipe idiom) resolves without any file I/O.
+        let recipe = foreplay_ir::ContinuumRecipe::ember();
+        let inline = foreplay_ir::ContinuumEffectNode::from_inline_recipe(&recipe).unwrap();
+        let mut scene = IrScene::new("InlineContinuumNode");
+        let effect_id = NodeId::new(0, 1).unwrap();
+        scene
+            .nodes
+            .insert(effect_id, inline.to_ir_node(effect_id, "InlineEmber"));
+        let mut runtime = PlayerRuntime::new(scene);
+        assert_eq!(runtime.continuum_scene_error(), None);
+        let binding = runtime.continuum_scene_binding().expect("inline binding");
+        assert_eq!(
+            binding.reference_kind(),
+            crate::continuum_scene::ContinuumRecipeReferenceKind::InlineDocument
+        );
+        assert_eq!(binding.resolved_recipe_path, None);
+        assert_eq!(runtime.continuum_particle_effect().unwrap().particle_count(), 160);
+        assert_eq!(
+            runtime.continuum_particle_effect().unwrap().recipe_id(),
+            recipe.asset_id
+        );
+
+        // Bad path: the constructor must fail closed and record the error.
+        let mut bad_scene = IrScene::new("BadContinuumNode");
+        let bad_id = NodeId::new(0, 1).unwrap();
+        let mut bad = continuum_effect_node(
+            bad_id.index,
+            "MissingRecipe",
+            foreplay_ir::ContinuumEffectRecipeSource::Path(
+                "res://no/such/continuum-recipe.json".into(),
+            ),
+        );
+        bad.properties.insert(
+            CONTINUUM_EFFECT_RECIPE_PROPERTY.into(),
+            IrValue::ResourcePath("res://no/such/continuum-recipe.json".into()),
+        );
+        bad_scene.nodes.insert(bad_id, bad);
+        let mut runtime = PlayerRuntime::new(bad_scene);
+        assert!(runtime.continuum_particle_effect().is_none());
+        assert!(runtime.continuum_scene_binding().is_none());
+        let error = runtime
+            .continuum_scene_error()
+            .expect("bad scene recipe path is reported")
+            .to_string();
+        assert!(
+            error.contains("res://no/such/continuum-recipe.json"),
+            "{error}"
+        );
+
+        // The pre-existing explicit attach API is preserved: it still attaches and owns a producer
+        // for scenes that declare no effect node.
+        let embedded = crate::continuum_producer::ContinuumParticleProducer::from_embedded_recipe()
+            .unwrap();
+        runtime.attach_continuum_particle_effect(embedded);
+        assert!(runtime.continuum_particle_effect().is_some());
+        assert!(runtime.continuum_scene_binding().is_none());
+        runtime.scene_tree.active_scene.nodes.remove(&bad_id);
+        assert!(!runtime.sync_continuum_effect_from_scene());
+        assert!(
+            runtime.continuum_particle_effect().is_some(),
+            "an explicit attach survives a no-node scene sync"
+        );
     }
 }

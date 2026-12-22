@@ -1677,7 +1677,7 @@ mod tests {
         );
         assert_eq!(
             node.properties.get(CONTINUUM_EFFECT_RENDER_RADIUS_SCALE_PROPERTY),
-            Some(&IrValue::F64(0.16))
+            Some(&IrValue::F64(f64::from(0.16_f32)))
         );
 
         // The whole binding survives `.fscn` text round-trip; nothing is side-channel state.

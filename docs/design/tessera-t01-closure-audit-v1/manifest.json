@@ -1,0 +1,70 @@
+{
+  "schema": "foreplay.tessera.t01-closure-audit-manifest.v1",
+  "date": "2026-12-22",
+  "board_item": "Wave M G3y",
+  "base_commit": "1894eb508f4281a952b45a034baf8665b506d145",
+  "gate_table_sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343",
+  "files": [
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/README.md",
+      "bytes": 15663,
+      "sha256": "4539ed9b182acde77b7ca0a78b36f5ee372a3f39e62a80d23d5a4a97a033c722"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/gates.json",
+      "bytes": 48809,
+      "sha256": "24d8f88fe56b99161f6a3f0f9e7b0d8e035df57657d8e13431c370eb2e270343"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/screen_lock_reprobe.txt",
+      "bytes": 203,
+      "sha256": "c0095d90465b8ff11ac2165a64c82549e3b9f7f9e9c7ce10a359a341b02a0f05"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/receipt.json",
+      "bytes": 16144,
+      "sha256": "41f866541919101405f1469427ba5d057c15e78c057256e4a04d23b9a709e7d4"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/run.log",
+      "bytes": 1463,
+      "sha256": "76561bf327960129348eda4ff233c2eb97665c006b39d673cf5b2fa8f767ae8c"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/editor_ui_gpu_driven_1m.png",
+      "bytes": 590906,
+      "sha256": "c3ba22aa5bda700cd5f3b435dafdb3498f0c5f77e97817833b5519b77bf7525d"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/gpu_driven_view_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/oracle_control_1m.png",
+      "bytes": 31457,
+      "sha256": "202b5e2024dd2809306f96ffa4d0b50aa07e0bf5f6ec158822a7d62a1a77a363"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/legacy_control_1m.png",
+      "bytes": 81571,
+      "sha256": "076f9f8869e467c2d4dfd2103c1a4bd8b1ecccf6e147edaef16d56306cd66b86"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/gpu_driven_depth_1m.png",
+      "bytes": 5075,
+      "sha256": "713c38e3c8c4663d75a8012907cda49020d66ea3bdd9d065462e2720391429ec"
+    },
+    {
+      "path": "docs/design/tessera-t01-closure-audit-v1/recheck/tessera_1m_scene.fscn",
+      "bytes": 309,
+      "sha256": "353fb5c3f112643ba8dbf3971aaeb36cdeec75c8c1f70fd5463bf7079d129956"
+    },
+    {
+      "path": "scripts/verify_tessera_t01_closure_audit.py",
+      "bytes": 29170,
+      "sha256": "5ef60dcf374f26846afe4b8c3abbc061e437323b7b5c372703c020f3d10df037"
+    }
+  ],
+  "generated_by": "Wave M G3y T-01 closure audit (read-only re-evaluation + fresh 1M re-run)"
+}

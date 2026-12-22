@@ -208,4 +208,43 @@ mod tests {
         assert!(resolve_continuum_recipe_path("", root).is_err());
         assert!(resolve_continuum_recipe_path("res://", root).is_err());
     }
+
+    #[test]
+    fn inline_recipe_node_resolves_without_io_and_defaults_to_enabled() {
+        use foreplay_ir::{ContinuumRecipe, IrScene, NodeId};
+        let recipe = ContinuumRecipe::ember();
+        let effect = ContinuumEffectNode::from_inline_recipe(&recipe).unwrap();
+        let id = NodeId::new(0, 1).unwrap();
+        let mut scene = IrScene::new("Inline");
+        scene.nodes.insert(id, effect.to_ir_node(id, "InlineEmber"));
+        let (producer, binding) =
+            resolve_scene_continuum_effect(&scene, Path::new("/nonexistent")).unwrap().unwrap();
+        assert_eq!(
+            binding.reference_kind(),
+            ContinuumRecipeReferenceKind::InlineDocument
+        );
+        assert_eq!(binding.node_id, id);
+        assert_eq!(binding.node_name, "InlineEmber");
+        assert_eq!(binding.recipe_id, recipe.asset_id);
+        assert!(binding.enabled);
+        assert_eq!(binding.render_radius_scale, 1.0);
+        assert_eq!(producer.particle_count(), 160);
+        assert!(producer.enabled());
+    }
+
+    #[test]
+    fn two_effect_nodes_are_an_explicit_error_rather_than_a_silent_pick() {
+        use foreplay_ir::{ContinuumRecipe, IrScene, NodeId};
+        let effect = ContinuumEffectNode::from_inline_recipe(&ContinuumRecipe::ember()).unwrap();
+        let mut scene = IrScene::new("TwoEffects");
+        for index in 0..2 {
+            let id = NodeId::new(index, 1).unwrap();
+            scene
+                .nodes
+                .insert(id, effect.to_ir_node(id, format!("Ember{index}")));
+        }
+        let error = resolve_scene_continuum_effect(&scene, Path::new(".")).unwrap_err();
+        assert!(error.contains("2 ContinuumEffect3D nodes"), "{error}");
+        assert!(error.contains("one PlayerRuntime"), "{error}");
+    }
 }

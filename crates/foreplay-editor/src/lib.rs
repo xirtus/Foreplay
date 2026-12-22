@@ -2,6 +2,7 @@
 
 pub mod bottom_panel;
 pub mod camera;
+pub mod continuum_scene_node;
 pub mod demo_scene;
 pub mod dna_v28_preview;
 pub mod godot_gizmos;

@@ -111,12 +111,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let geometry = serde_json::to_vec(&atlas)?;
     let geometry_sha = sha256_hex(&geometry);
-    let atlas_tex = HairCardTextureAtlas::bake_procedural_strand_atlas(1024, 1024, 4, 4);
+    let strand_atlas_mode = std::env::var("G5_STUDIO_STRAND_ATLAS").is_ok();
+    let atlas_tex = if strand_atlas_mode {
+        strand_derived_atlas(&strands, &guide_indices, &clusters, 1024, 1024, 4, 4)
+    } else {
+        HairCardTextureAtlas::bake_procedural_strand_atlas(1024, 1024, 4, 4)
+    };
     let atlas_sha = sha256_hex(&atlas_tex.rgba_data);
 
     fs::create_dir_all(root.join(OUT))?;
     fs::write(root.join(OUT).join("studio-seat-cards.geometry.json"), &geometry)?;
-    fs::write(root.join(OUT).join("studio-seat-cards.atlas.rgba"), &atlas_tex.rgba_data)?;
+    let atlas_file = if strand_atlas_mode { "studio-seat-cards.strand.atlas.rgba" } else { "studio-seat-cards.atlas.rgba" };
+    fs::write(root.join(OUT).join(atlas_file), &atlas_tex.rgba_data)?;
     let receipt = serde_json::json!({
         "quad_count": quad_count,
         "atlas_cols": atlas.atlas_cols,
@@ -134,9 +140,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "note": "derived cards from full source strands; NOT source card geometry",
         "guide_source_ids": guide_indices.iter().map(|&i| i as u32).collect::<Vec<u32>>(),
         "guide_source_id_basis": "pgdraw_source_id_identity_cpp_guide_flag",
-        "width_rule": "per-lock full width = clamp(0.25 * mean follower-root spread, 0.2mm, 2mm); quads narrowed about centreline"
+        "card_melanin": 0.55,
+        "atlas_provenance": if strand_atlas_mode { "strand_derived_follower_spread_v1" } else { "procedural_bake_procedural_strand_atlas" }
     });
     fs::write(root.join(OUT).join("studio-seat-cards-receipt.json"), serde_json::to_vec_pretty(&receipt)?)?;
     println!("wrote {OUT}/studio-seat-cards-receipt.json geometry_sha={geometry_sha} atlas_sha={atlas_sha}");
     Ok(())
+}
+
+/// Round-67 strand-derived RGBA atlas: for atlas cell c (cluster index c, since
+/// uv cell = cluster_idx % total_cells) sample the real follower strands of
+/// that lock. Lateral offset to the guide (after root-normal frame) / 2mm card
+/// width gives u, point fraction gives v. R = coverage (3x3 splat), G = strand
+/// id hash, B = v, A = guide tangent x encoded.
+fn strand_derived_atlas(
+    strands: &[HairStrand], guide_indices: &[usize], clusters: &[HairLockCluster],
+    w: u32, h: u32, cols: u32, rows: u32,
+) -> HairCardTextureAtlas {
+    let cw = (w / cols) as usize; let ch = (h / rows) as usize;
+    let mut data = vec![0u8; (w * h * 4) as usize];
+    let half_width = 0.001f32; // 2 mm card half-width
+    let total = (cols * rows) as usize;
+    for cell in 0..total {
+        let ci = cell % clusters.len();
+        let guide = &strands[guide_indices[ci]];
+        let mut gpts: Vec<Vec3> = Vec::with_capacity(guide.control_points.len() + 1);
+        gpts.push(guide.root_pos); gpts.extend_from_slice(&guide.control_points);
+        let ng = gpts.len(); if ng < 2 { continue; }
+        let cx0 = (cell as u32 % cols) * cw as u32; let cy0 = (cell as u32 / cols) * ch as u32;
+        for &si in &clusters[ci].strand_indices {
+            let s = &strands[si];
+            let mut pts: Vec<Vec3> = Vec::with_capacity(s.control_points.len() + 1);
+            pts.push(s.root_pos); pts.extend_from_slice(&s.control_points);
+            let n = pts.len(); if n < 2 { continue; }
+            let gid = ((si as u32).wrapping_mul(2654435761) >> 16) as u8;
+            for (j, p) in pts.iter().enumerate() {
+                let v = j as f32 / (n - 1) as f32;
+                let f = v * (ng - 1) as f32;
+                let i0 = (f.floor() as usize).min(ng - 1); let i1 = (i0 + 1).min(ng - 1);
+                let t = f - i0 as f32;
+                let gpos = gpts[i0] + (gpts[i1] - gpts[i0]) * t;
+                let tang = (gpts[i1] - gpts[i0]).normalize_or(Vec3::Y);
+                let side = tang.cross(guide.root_normal).normalize_or(Vec3::X);
+                let lat = (*p - gpos).dot(side);
+                let u = 0.5 + lat / (2.0 * half_width);
+                if !(0.0..=1.0).contains(&u) { continue; }
+                let xi = (u * (cw as f32 - 1.0)).round() as isize;
+                let yi = (v * (ch as f32 - 1.0)).round() as isize;
+                let txe = ((tang.x * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8;
+                for dy in -1..=1isize { for dx in -1..=1isize {
+                    let xx = xi + dx; let yy = yi + dy;
+                    if xx < 0 || yy < 0 || xx >= cw as isize || yy >= ch as isize { continue; }
+                    let idx = (((cy0 as usize + yy as usize) * w as usize) + cx0 as usize + xx as usize) * 4;
+                    let a = if dx == 0 && dy == 0 { 255u8 } else { 150u8 };
+                    if data[idx] < a { data[idx] = a; data[idx + 1] = gid; data[idx + 2] = (v * 255.0) as u8; data[idx + 3] = txe; }
+                }}
+            }
+        }
+    }
+    let cover = data.chunks_exact(4).filter(|p| p[0] > 128).count();
+    println!("strand-derived atlas: {w}x{h} {cols}x{rows}, alpha>128 coverage {:.3}", cover as f32 / (w*h) as f32);
+    HairCardTextureAtlas { width: w, height: h, rgba_data: data }
 }

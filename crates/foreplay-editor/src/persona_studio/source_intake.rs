@@ -389,6 +389,17 @@ pub(super) fn inspect_with_hair(
                 "Authored groom strand LOD · {subdivisions} subdivisions (persisted render_config)"
             ));
         }
+        // Round-67: persisted card shading (receipt card_melanin) becomes the look
+        // melanin unless an explicit CLI override set it.
+        if hair_look.melanin.is_none()
+            && let Some(cards) = document.authored_groom().and_then(|r| r.cards())
+            && let Some(m) = cards.card_melanin
+        {
+            hair_look.melanin = Some(m);
+            report.details.push(format!(
+                "G5 card shading · card_melanin {m} (persisted GroomCardsReceipt)"
+            ));
+        }
         let nodes = if document.controls().is_empty() {
             None
         } else {

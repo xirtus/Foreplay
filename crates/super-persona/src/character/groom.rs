@@ -92,7 +92,7 @@ impl GroomRenderConfig {
 /// `"strand_to_card_baker_derived"`. The geometry hash is SHA-256 over the
 /// canonical serialized `HairCardAtlas` (quad positions/uvs/tangent/lock ids
 /// + atlas grid). `atlas_sha256` hashes an optional RGBA8 card texture atlas.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroomCardsReceipt {
     pub quad_count: u32,
@@ -118,6 +118,14 @@ pub struct GroomCardsReceipt {
     /// `pgdraw_source_id_identity_cpp_guide_flag`.
     #[serde(default)]
     pub guide_source_id_basis: String,
+    /// Round-67 persisted card shading/colour config: authored card melanin
+    /// applied to the card shader (0.55 for the candidate look). None = use look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_melanin: Option<f32>,
+    /// Round-67 atlas provenance: e.g. `strand_derived_follower_spread_v1`
+    /// (per-cell alpha from real follower strands) vs the earlier procedural atlas.
+    #[serde(default)]
+    pub atlas_provenance: String,
 }
 
 impl GroomCardsReceipt {
@@ -126,6 +134,11 @@ impl GroomCardsReceipt {
             return Err(groom_error(
                 "card provenance must be strand_to_card_baker_derived",
             ));
+        }
+        if let Some(m) = self.card_melanin {
+            if !m.is_finite() || !(0.0..=1.0).contains(&m) {
+                return Err(groom_error("card_melanin must be finite in 0..=1"));
+            }
         }
         for digest in [Some(self.geometry_sha256.as_str()), self.atlas_sha256.as_deref()] {
             if let Some(d) = digest {

@@ -823,6 +823,68 @@ impl Default for UnifiedPipelineConfig {
     }
 }
 
+impl UnifiedPipelineConfig {
+    /// Zero-copy shared-content policy: disable the optional effects whose passes the
+    /// readback-free [`UnifiedReadbackMode::ZeroCopyGpuOnly`] path does not execute today.
+    ///
+    /// Everything that remains is the content subset both readback modes implement: clustered
+    /// G-buffer PBR + probe GI + baked lightmaps, transparent draws, authored grooms, GPU
+    /// particles/ribbons, and the HDR tonemap. Turning SSGI/SSR off also removes the Hi-Z
+    /// pyramid + visibility-bitmask GI/SSIL + SSR runner, which is the only blocking-only
+    /// stage that actually runs for the production 100k Continuum scene.
+    ///
+    /// This is **opt-in**; [`Self::default`] keeps SSGI, SSR, SSS, volumetric fog and decals
+    /// enabled for the BlockingCapture reference. A comparison between the two readback modes
+    /// is only equal-content when the blocking capture uses this policy (or the same explicit
+    /// flag set). Configured `.gdshader` draws, decals or fog volumes are input-side gaps that
+    /// this flag-only policy cannot clear: `zero_copy_blocking_only_features` reports the
+    /// flags it did clear, and `gdshader_draws` is reported separately by
+    /// [`UnifiedRenderFrameInput::zero_copy_content_gaps`].
+    pub fn apply_zero_copy_shared_content_policy(&mut self) {
+        self.enable_decals = false;
+        self.enable_ssgi = false;
+        self.enable_ssr = false;
+        self.enable_sss = false;
+        self.enable_volumetric_fog = false;
+        self.enable_taa = false;
+        self.rays = UnifiedRayConfig::default();
+    }
+
+    /// Names of enabled flags that select stages the zero-copy path does not execute, or only
+    /// partially executes (Rays House runs in zero-copy, but its particle overlay is gated off
+    /// when rays are applied). Empty after
+    /// [`Self::apply_zero_copy_shared_content_policy`].
+    ///
+    /// A flag can be listed here even when the frame carries no input for that stage (for
+    /// example `enable_decals` with no `decals`), because the list is about the configuration.
+    #[must_use]
+    pub fn zero_copy_blocking_only_features(&self) -> Vec<&'static str> {
+        let mut features = Vec::new();
+        if self.enable_decals {
+            features.push("decals");
+        }
+        if self.enable_ssgi {
+            features.push("ssgi");
+        }
+        if self.enable_ssr {
+            features.push("ssr");
+        }
+        if self.enable_sss {
+            features.push("sss");
+        }
+        if self.enable_volumetric_fog {
+            features.push("volumetric_fog");
+        }
+        if self.enable_taa {
+            features.push("taa");
+        }
+        if self.rays.any_enabled() {
+            features.push("rays_particles_overlay_gap");
+        }
+        features
+    }
+}
+
 /// Complete scene input submitted to [`UnifiedSceneRenderer::render_frame`] and
 /// [`WgpuRenderDevice::render_scene_unified_hdr`].
 #[derive(Clone, Debug)]
@@ -881,6 +943,20 @@ impl UnifiedRenderFrameInput {
             gdshader_draws: Vec::new(),
             config: UnifiedPipelineConfig::default(),
         }
+    }
+
+    /// Input-side content that the zero-copy path cannot draw even after
+    /// [`UnifiedPipelineConfig::apply_zero_copy_shared_content_policy`]: configured
+    /// `.gdshader` draws are rendered only by the blocking overlay stage. Returns the names of
+    /// the non-empty blocking-only inputs. Config-gated gaps (SSGI/SSR/SSS/fog/TAA/decals/rays)
+    /// are reported by [`UnifiedPipelineConfig::zero_copy_blocking_only_features`].
+    #[must_use]
+    pub fn zero_copy_content_gaps(&self) -> Vec<&'static str> {
+        let mut gaps = Vec::new();
+        if !self.gdshader_draws.is_empty() {
+            gaps.push("gdshader_draws");
+        }
+        gaps
     }
 
     fn validate_baked_lighting_receivers(&self) -> Result<(), RenderHardwareError> {
@@ -5207,6 +5283,9 @@ impl UnifiedSceneRenderer {
 
         // Stage 8: Live `.gdshader` Material Draws & Particle/Trail HDR Overlay Pass (pooled & cached!)
         let mut gdshader_draws_executed = 0u32;
+        // True when the blocking path's f16 overlay readback is also its final pre-tonemap HDR
+        // (no blocking-only post stage follows and no .gdshader draw rewrote the surface).
+        let mut overlay_f16_is_final = false;
         self.scratch.reactive_mask.clear();
         self.scratch.reactive_mask.resize(pixel_count, 0.0_f32);
 
@@ -5604,6 +5683,19 @@ impl UnifiedSceneRenderer {
                 )?;
             }
 
+            // Shared-content parity: when no blocking-only stage follows and there were no
+            // .gdshader draws, the f16 overlay readback *is* the final pre-tonemap HDR. Keep
+            // its exact f16-quantized values instead of the direct = overlay - indirect
+            // decomposition and its subtract/re-add f16 rounding (which lost one f16 ULP on
+            // some particle pixels versus the zero-copy GPU combine + additive overlay).
+            let no_blocking_only_post = !input.config.enable_ssgi
+                && !input.config.enable_ssr
+                && !input.config.enable_sss
+                && !input.config.enable_volumetric_fog
+                && !input.config.enable_taa
+                && !input.config.rays.any_enabled();
+            overlay_f16_is_final = gdshader_draws_executed == 0 && no_blocking_only_post;
+
             for row in 0..h {
                 let start = (row * padded) as usize;
                 let row_bytes = &self.scratch.overlay_raw[start..start + unpadded as usize];
@@ -5628,7 +5720,9 @@ impl UnifiedSceneRenderer {
                     let old_r = self.scratch.direct_hdr[i][0] + id[0] + is[0];
                     let old_g = self.scratch.direct_hdr[i][1] + id[1] + is[1];
                     let old_b = self.scratch.direct_hdr[i][2] + id[2] + is[2];
-                    if (r - old_r).abs() + (g - old_g).abs() + (b - old_b).abs() > 1e-3 {
+                    if overlay_f16_is_final {
+                        self.scratch.combined_hdr[i] = [r, g, b, a];
+                    } else if (r - old_r).abs() + (g - old_g).abs() + (b - old_b).abs() > 1e-3 {
                         self.scratch.direct_hdr[i] = [
                             (r - id[0] - is[0]).max(0.0),
                             (g - id[1] - is[1]).max(0.0),
@@ -5642,7 +5736,7 @@ impl UnifiedSceneRenderer {
         }
 
         // Combine direct + indirect into reusable scratch buffer (only in BlockingCapture mode)
-        if blocking_cpu {
+        if blocking_cpu && !overlay_f16_is_final {
             self.scratch.combined_hdr.clear();
             for i in 0..pixel_count {
                 self.scratch.combined_hdr.push([
@@ -9454,6 +9548,206 @@ void fragment() {
                 .expect("software zero-copy fallback");
             assert!(!out.used_hardware_gpu);
         }
+    }
+
+    #[test]
+    fn zero_copy_shared_content_policy_matches_blocking_capture_pixels() {
+        let device = WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let (Some(dev), Some(queue)) = (device.device().cloned(), device.queue().cloned()) else {
+            return;
+        };
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 4.0), 55.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut input = UnifiedRenderFrameInput::new(64, 64, cam);
+        input.draw_items = vec![HardwareDrawItem3D::new_cube(
+            1.4,
+            Mat4::IDENTITY,
+            [0.85, 0.45, 0.2, 1.0],
+            0.35,
+            0.1,
+        )];
+        input.lights = vec![ClusteredLight3D::directional(
+            [0.4, -1.0, 0.3],
+            [1.0; 3],
+            3.0,
+            false,
+        )];
+        input.config = minimal_dark_config();
+
+        let gaps_before: Vec<&'static str> = UnifiedPipelineConfig::default()
+            .zero_copy_blocking_only_features();
+        assert!(
+            gaps_before.contains(&"ssgi") && gaps_before.contains(&"ssr"),
+            "default config must report the blocking-only feature stack: {gaps_before:?}"
+        );
+        assert!(input.zero_copy_content_gaps().is_empty());
+
+        input
+            .config
+            .apply_zero_copy_shared_content_policy();
+        assert!(input.config.zero_copy_blocking_only_features().is_empty());
+
+        let mut blocking_renderer = UnifiedSceneRenderer::new(Some(&device));
+        let mut zero_renderer = UnifiedSceneRenderer::new(Some(&device));
+        let out_block = blocking_renderer
+            .capture_frame_with_blocking_readback(Some(&device), &input)
+            .expect("blocking shared-content frame");
+        let mut bridge = ZeroCopyViewportBridge::new();
+        bridge.ensure_target(&dev, 64, 64);
+        let out_zero = zero_renderer
+            .render_frame_zero_copy(Some(&device), &input, Some(&mut bridge))
+            .expect("zero-copy shared-content frame");
+        assert!(out_zero.rgba8.is_empty() && out_zero.hdr_rgba32f.is_empty());
+        let zero_pixels = bridge.readback_rgba8(&dev, &queue).expect("bridge readback");
+        assert_eq!(zero_pixels.len(), out_block.rgba8.len());
+        let changed = zero_pixels
+            .chunks_exact(4)
+            .zip(out_block.rgba8.chunks_exact(4))
+            .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x != y))
+            .count();
+        let max_delta = zero_pixels
+            .iter()
+            .zip(out_block.rgba8.iter())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        println!(
+            "zero-copy shared-content parity: changed_pixels={changed} / {} max_delta={max_delta}",
+            zero_pixels.len() / 4
+        );
+        assert_eq!(
+            changed, 0,
+            "shared-content policy must make the two readback modes pixel-identical (max delta {max_delta})"
+        );
+    }
+
+    fn read_final_hdr_bits_test(
+        device_wrap: &WgpuRenderDevice,
+        renderer: &UnifiedSceneRenderer,
+        w: u32,
+        h: u32,
+    ) -> Vec<u16> {
+        let device = device_wrap.device().expect("device");
+        let queue = device_wrap.queue().expect("queue");
+        let tex = renderer
+            .gpu_cache()
+            .linear_hdr_texture()
+            .expect("u_final_hdr")
+            .texture
+            .clone();
+        let padded = align_up_u32(w * 8, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test_hdr_bits_rb"),
+            size: u64::from(padded) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        copy_tex_to_buf(&mut enc, &tex, &buf, padded, w, h);
+        queue.submit(Some(enc.finish()));
+        map_and_wait_read_buffers(device, &[&buf]).unwrap();
+        let slice = buf.slice(..);
+        let mapped = slice.get_mapped_range().unwrap();
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for row in 0..h as usize {
+            let start = row * padded as usize;
+            for c in (0..(w * 8) as usize).step_by(2) {
+                out.push(u16::from_le_bytes([mapped[start + c], mapped[start + c + 1]]));
+            }
+        }
+        drop(mapped);
+        buf.unmap();
+        out
+    }
+
+    #[test]
+    fn diagnostic_zero_copy_shared_content_hdr_rounding() {
+        let device = WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 4.0), 55.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut input = UnifiedRenderFrameInput::new(64, 64, cam);
+        input.draw_items = vec![HardwareDrawItem3D::new_cube(
+            1.4,
+            Mat4::IDENTITY,
+            [0.85, 0.45, 0.2, 1.0],
+            0.35,
+            0.1,
+        )];
+        input.lights = vec![ClusteredLight3D::directional(
+            [0.4, -1.0, 0.3],
+            [1.0; 3],
+            3.0,
+            false,
+        )];
+        input.config = minimal_dark_config();
+        input.config.apply_zero_copy_shared_content_policy();
+
+        let mut blocking_renderer = UnifiedSceneRenderer::new(Some(&device));
+        let mut zero_renderer = UnifiedSceneRenderer::new(Some(&device));
+        let out_block = blocking_renderer
+            .capture_frame_with_blocking_readback(Some(&device), &input)
+            .expect("blocking frame");
+        let mut bridge = ZeroCopyViewportBridge::new();
+        if let Some(dev) = device.device() {
+            bridge.ensure_target(dev, 64, 64);
+        }
+        let _out_zero = zero_renderer
+            .render_frame_zero_copy(Some(&device), &input, Some(&mut bridge))
+            .expect("zero-copy frame");
+
+        let block_bits = read_final_hdr_bits_test(&device, &blocking_renderer, 64, 64);
+        let zero_bits = read_final_hdr_bits_test(&device, &zero_renderer, 64, 64);
+        let differing_values = block_bits
+            .iter()
+            .zip(zero_bits.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        let differing_pixels = block_bits
+            .chunks_exact(4)
+            .zip(zero_bits.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        let mut diffs = 0i32;
+        let mut max_ulp = 0u32;
+        for (a, b) in block_bits.iter().zip(zero_bits.iter()) {
+            if a != b {
+                diffs += 1;
+                max_ulp = max_ulp.max((*a as i32 - *b as i32).unsigned_abs());
+            }
+        }
+        println!(
+            "hdr f16 cube-scene shared-content: differing_values={differing_values} differing_pixels={differing_pixels} max_ulp={max_ulp} sample_diffs={diffs} block_hdr_f32_len={}",
+            out_block.hdr_rgba32f.len()
+        );
+        // Also report whether blocking hdr_rgba32f equals zero-copy's f16 decoded to f32.
+        let decode = |bits: u16| -> f32 {
+            let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+            let exp = (bits >> 10) & 0x1f;
+            let mant = (bits & 0x3ff) as f32;
+            if exp == 0 {
+                sign * mant * 2f32.powi(-24)
+            } else if exp == 31 {
+                f32::NAN
+            } else {
+                sign * (1.0 + mant / 1024.0) * 2f32.powi(exp as i32 - 15)
+            }
+        };
+        let mut f32_mismatch = 0usize;
+        for (i, px) in out_block.hdr_rgba32f.chunks_exact(4).enumerate() {
+            for c in 0..4 {
+                let z = decode(zero_bits[i * 4 + c]);
+                if (px[c] - z).abs() > 1e-6 {
+                    f32_mismatch += 1;
+                }
+            }
+        }
+        println!("blocking hdr_rgba32f vs decoded zero-copy hdr bits mismatches (>1e-6): {f32_mismatch}");
     }
 
     #[test]
