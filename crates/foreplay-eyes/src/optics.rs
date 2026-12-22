@@ -69,6 +69,13 @@ pub struct EyeSurface {
     pub sclera_wrap: Vec3,
     /// How hazy the corneal rim is (scleral fibres reaching over the limbus).
     pub rim_haze: f32,
+    /// Height on the globe (unit direction y) where the baked upper-lid
+    /// shadow starts. Lower it when the lid rests lower over the eye.
+    pub lid_shadow_top: f32,
+    /// Painted catchlight for renderers whose lights the lid hides: centre
+    /// (x, y in mm on the iris plane, +y up) and radius in mm. Baked maps
+    /// only; the ray-traced eye makes its own glints.
+    pub catchlight: Option<(f32, f32, f32)>,
 }
 
 impl Default for EyeSurface {
@@ -79,6 +86,8 @@ impl Default for EyeSurface {
             f0: 0.024,
             sclera_wrap: Vec3::new(0.45, 0.25, 0.18),
             rim_haze: 0.45,
+            lid_shadow_top: 0.12,
+            catchlight: None,
         }
     }
 }

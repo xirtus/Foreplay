@@ -27,7 +27,7 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 - **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
   learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
   a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head
-  components. `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit,
+  components. The face gets fuller or leaner with the person's body mass index (`ScanFaces::set_weight`). `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit,
   and `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
 - **Scanned expressions**: `Person::set_scan_expression(ScanExpression::Smile, 0.9)`. 20 averages from the same
   scans plus a closed-lip smile. Brows, eyes, cheeks and mouth move together, so they look calmer than a muscle mix.

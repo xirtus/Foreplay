@@ -4,10 +4,11 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Carries Google GNM Head's face shapes onto the people mesh.
 
-    python3 -I scripts/people/cook_gnm_face.py GNM_HEAD.npz GNM_REPO/gnm/shape/data \
+    python3 -I scripts/people/cook_gnm_face.py GNM_HEAD.npz GNM_BODY.npz GNM_REPO/gnm/shape/data \
         crates/foreplay-people/data/mhr_people.fpb crates/foreplay-people/data/gnm_face.fpgf
 
-GNM_HEAD.npz is `gnm_head.npz` from huggingface.co/google/gnm-head-v4 and
+GNM_HEAD.npz and GNM_BODY.npz are Google's published `gnm_head.npz` and
+`gnm_body.npz` (huggingface.co/google) and
 GNM_REPO a checkout of github.com/google/GNM (both Apache-2.0). Needs NumPy and
 SciPy; takes about half a minute.
 
@@ -19,6 +20,9 @@ SciPy; takes about half a minute.
    in smoothly from their neighbours. Everything fades out down the neck.
 3. The fitted coefficients are stored as `origin`: `mean + shapes * (c - origin)`
    is the head GNM would give for `c`, with our mesh's own fine detail kept.
+4. GNM Body starts from the same head, so the way its first two shapes (mostly
+   body mass and sex) move the face is solved for as head coefficients. The mix
+   that leaves the male/female difference alone is `weight`, per BMI point.
 """
 
 import struct
@@ -26,6 +30,7 @@ import sys
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
@@ -209,8 +214,48 @@ def close_lips(move, p, n):
     return move
 
 
+def body_weight(path, template, ident, skin, sexes):
+    """Head coefficients per BMI point, and the BMI of the average body.
+
+    `sexes` is the coefficient difference between the average man and woman.
+    """
+    z = np.load(path)
+    v, tris = z["template_vertex_positions"].astype(float) * 100, z["triangles"].astype(int)
+    first = [i for i, n in enumerate(z["identity_names"]) if str(n).startswith("body")][:2]
+    moves = z["vertex_identity_basis"][first].astype(float) * 100
+    # The two templates share their head; only the origin differs.
+    at = template + v[v[:, 1].argmax()] - template[template[:, 1].argmax()]
+    gap, j = cKDTree(v).query(at)
+    same = np.flatnonzero(skin & (gap < 1e-3) & (template[:, 1] > 16))
+    assert len(same) > 5000, "the head and body files do not share a head"
+    d, o = at[same] - at[same].mean(0), np.zeros(len(same))
+    rigid = [np.eye(3)[k] + 0 * d for k in range(3)] + [np.c_[o, -d[:, 2], d[:, 1]] / 10]
+    a = np.concatenate([ident[:, same], np.array(rigid)]).reshape(K + 4, -1).T
+    reg = np.diag(np.r_[np.full(K, 0.005 * len(same) ** 0.5), np.zeros(4)])
+    want = moves[:, j[same]].reshape(2, -1).T
+    c = np.linalg.solve(a.T @ a + reg.T @ reg, a.T @ want)
+    left, c = np.sqrt(((a @ c - want) ** 2).mean() * 3) * 10, c[:K].T
+    print(f"body mass on the head: {np.sqrt((want**2).mean() * 3) * 10:.1f} mm rms, {left:.2f} mm not covered")
+    mix = np.array([-(c[1] @ sexes), c[0] @ sexes])
+    mix *= np.sign(mix[0]) / np.linalg.norm(mix)
+
+    # BMI from the volume of the outer skin at about 1010 kg/m^3.
+    edges = sp.coo_matrix((np.ones(2 * len(tris)), (tris[:, :2].T.ravel(), tris[:, 1:].T.ravel())), shape=(len(v),) * 2)
+    part = connected_components(edges, False)[1]
+    outer = tris[part[tris[:, 0]] == np.bincount(part).argmax()]
+
+    def bmi(s):
+        p = (v + s * np.tensordot(mix, moves, 1)) / 100
+        x, y, w = (p[outer[:, k]] for k in range(3))
+        return (x * np.cross(y, w)).sum() / 6 * 1010 / np.ptp(p[:, 1]) ** 2
+
+    per_step = (bmi(1) - bmi(-1)) / 2
+    print(f"average BMI {bmi(0):.1f}, {per_step:.1f} per step, mix {mix.round(2)}")
+    return mix @ c / per_step, bmi(0)
+
+
 def main():
-    head, data, people, dest = sys.argv[1:5]
+    head, body, data, people, dest = sys.argv[1:6]
     z = np.load(head)
     groups = {str(n): z["vertex_groups"][i] > 0.5 for i, n in enumerate(z["vertex_group_names"])}
     template = z["template_vertex_positions"].astype(float) * 100
@@ -274,6 +319,8 @@ def main():
     # Average face of each sampler label: 2 sexes by 4 groups.
     labels = [np.r_[np.eye(2)[g], np.eye(4)[h]] for g in range(2) for h in range(4)]
     faces = decode(f"{data}/semantic_sampler/identity_decoder_model.npz", labels)[:, :, :K]
+    average = faces.mean(1)
+    weight, bmi = body_weight(body, template, ident, groups["skin_exterior"], average[4:].mean(0) - average[:4].mean(0))
     # Average coefficients of each of the sampler's 20 expressions, as shapes.
     exprs = decode(f"{data}/semantic_sampler/expression_decoder_model.npz", np.eye(20)).mean(1)
     exprs = np.tensordot(exprs, z["expression_basis"].astype(float) * 100, 1)
@@ -282,8 +329,9 @@ def main():
     moves = np.concatenate([moves, close_lips(moves[5], mean, normals(mean, f))[None]])
 
     keep = np.flatnonzero(np.abs(ours).max((0, 2)) > 0)
-    blob = [b"FPGF0001", struct.pack("<4I", len(keep), K, len(labels), len(moves)), used[keep].astype("<u4").tobytes()]
-    blob += [origin.astype("<f4").tobytes(), faces.mean(1).astype("<f4").tobytes(), faces.std(1).mean(0).astype("<f4").tobytes()]
+    blob = [b"FPGF0002", struct.pack("<4I", len(keep), K, len(labels), len(moves)), used[keep].astype("<u4").tobytes()]
+    blob += [origin.astype("<f4").tobytes(), average.astype("<f4").tobytes(), faces.std(1).mean(0).astype("<f4").tobytes()]
+    blob += [weight.astype("<f4").tobytes(), struct.pack("<f", bmi)]
     for block in (ours[:, keep], moves[:, keep]):
         scale = np.abs(block).max((1, 2)) / 32767
         blob += [scale.astype("<f4").tobytes(), np.round(block / scale[:, None, None]).astype("<i2").tobytes()]

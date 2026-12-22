@@ -47,7 +47,8 @@ pub struct PersonRecipe {
     /// tall), 0 the small-headed scan mean, more is stylised.
     pub head_size: f32,
     /// How much of the face is a scanned one ([`ScanFaces`]) picked by
-    /// `seed`, `sex` and `face_variety`: 0 = none, 1 = all of it, replacing
+    /// `seed`, `sex`, `face_variety` and body mass (heavier people have
+    /// fuller faces): 0 = none, 1 = all of it, replacing
     /// the scan mean's own variety and `sculpted_head`.
     pub scan_face: f32,
 }
@@ -379,11 +380,14 @@ impl Person {
         let mut scan_offsets = Vec::new();
         if scanned > 0.0 {
             let faces = ScanFaces::builtin();
-            let own;
+            let mut own;
             let c = match face {
                 Some(c) => c,
                 None => {
                     own = faces.random(recipe.seed, recipe.sex, recipe.face_variety);
+                    if let Some(kg) = recipe.mass_kg {
+                        faces.set_weight(&mut own, kg / recipe.height_m.powi(2));
+                    }
                     &own
                 }
             };

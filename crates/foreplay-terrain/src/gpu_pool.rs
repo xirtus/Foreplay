@@ -1954,6 +1954,16 @@ impl TerrainComputeBackend for CpuParallelBackend {
                 )?)?;
                 Ok(out)
             }
+            TerrainNodeKind::CarveBedrock(_)
+            | TerrainNodeKind::CarveWithRoutes(_)
+            | TerrainNodeKind::Terrace(_)
+            | TerrainNodeKind::Distort(_)
+            | TerrainNodeKind::FeatureMask(_)
+            | TerrainNodeKind::PaintGround(_) => crate::landform::apply_node(
+                &node.kind,
+                require_primary_input(node, inputs)?,
+                resolution,
+            ),
             TerrainNodeKind::Output(cfg) => {
                 let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;
                 if cfg.emit_analytical_masks {
@@ -4416,6 +4426,21 @@ impl WgpuComputeBackend {
                     veg,
                 )?)?;
                 Ok(out)
+            }
+            TerrainNodeKind::CarveBedrock(_)
+            | TerrainNodeKind::CarveWithRoutes(_)
+            | TerrainNodeKind::Terrace(_)
+            | TerrainNodeKind::Distort(_)
+            | TerrainNodeKind::FeatureMask(_)
+            | TerrainNodeKind::PaintGround(_) => {
+                // These walk the ground in height order, which has no GPU form yet.
+                if self.mode == GpuExecutionMode::StrictGpuOnly {
+                    return Err(TerrainError::BackendExecution(
+                        "Landform nodes require the CPU or hybrid terrain backend".into(),
+                    ));
+                }
+                self.cpu_fallback
+                    .eval_node(node, inputs, resolution, bounds_min, world_size_m)
             }
             TerrainNodeKind::Output(cfg) => {
                 let mut out = require_primary_input(node, inputs)?.resample_to(resolution)?;

@@ -28,6 +28,7 @@ foreplay-flora = { path = "../foreplay-flora" }
 foreplay-matsynth = { workspace = true }
 foreplay-platform = { path = "../foreplay-platform" }
 foreplay-render = { path = "../foreplay-render" }
+foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-raindrops = { path = "../foreplay-raindrops" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-terrain = { path = "../foreplay-terrain" }

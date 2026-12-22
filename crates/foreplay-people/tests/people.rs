@@ -332,3 +332,31 @@ fn damaged_scan_face_files_are_errors() {
     b[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(ScanFaces::from_bytes(&b).is_err());
 }
+
+/// Cheeks and jaw widen with body mass; the skull does not follow as much.
+#[test]
+fn heavier_people_have_fuller_scanned_faces() {
+    let base = &foreplay_people::basis::Basis::builtin().base;
+    let nearest = |q: [f32; 3]| {
+        let d2 = |p: &[f32; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>();
+        (0..base.len())
+            .min_by(|&a, &b| d2(&base[a]).total_cmp(&d2(&base[b])))
+            .unwrap()
+    };
+    let (cheek, skull) = (nearest([0.06, 1.55, 0.08]), nearest([0.08, 1.68, 0.03]));
+    let faces = foreplay_people::ScanFaces::builtin();
+    assert!((20.0..30.0).contains(&faces.average_bmi));
+    for sex in [0.0, 1.0] {
+        let wide = |bmi: f32| {
+            let mut c = faces.average(sex, [1.0; 4]);
+            faces.set_weight(&mut c, bmi);
+            let mut v = base.clone();
+            faces.add_into(&mut v, &c, 1.0);
+            (v[cheek][0], v[skull][0])
+        };
+        let (lean, heavy) = (wide(19.0), wide(38.0));
+        let (grown, bone) = (heavy.0 - lean.0, heavy.1 - lean.1);
+        assert!((0.004..0.03).contains(&grown), "cheek {grown} m");
+        assert!(bone < 0.6 * grown, "skull {bone} m, cheek {grown} m");
+    }
+}

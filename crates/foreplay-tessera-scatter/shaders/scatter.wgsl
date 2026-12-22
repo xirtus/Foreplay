@@ -11,6 +11,7 @@ struct Instance {
 struct Proto {
     center_radius: vec4f,               // object-space bounding sphere
     first_bucket: u32, lod_count: u32, material: u32, flags: u32,
+    sway: vec4f,                        // x = bend (1/m), y = shake (m), both in a 5 m/s wind
 };
 
 struct Bucket {
@@ -28,6 +29,7 @@ struct Frame {
     ground_color: vec4f,                // rgb ambient from below
     counts: vec4u,                      // x = instance count, y = bucket count, zw = ground cells
     ground: vec4f,                      // ground map: xy = corner, z = cell size, w = largest rise or fall
+    wind: vec4f,                        // xy = velocity (m/s, world x and z), z = time (s), w = gustiness
     shadow_vp: mat4x4f,                 // world to the sun's clip space
     shadow: vec4f,                      // x = 1 when on, z = penumbra (uv), w = normal offset (m)
 };
@@ -75,6 +77,56 @@ fn respond(inst: Instance) -> Stand {
 }
 
 struct Point { at: vec3f, normal: vec3f };
+
+fn wind_noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let t = f * f * (3.0 - 2.0 * f);
+    let c = vec2i(i);
+    let n = vec4f(wind_corner(c), wind_corner(c + vec2i(1, 0)), wind_corner(c + vec2i(0, 1)), wind_corner(c + vec2i(1, 1)));
+    return mix(mix(n.x, n.y, t.x), mix(n.z, n.w, t.x), t.y);
+}
+fn wind_corner(c: vec2i) -> f32 { return scatter_chance(bitcast<u32>(c.x) * 0x8da6b343u ^ bitcast<u32>(c.y) * 0xd8163841u); }
+
+// How hard the wind pushes at world (x, z): 1 on average in a 5 m/s wind. Gusts are carried along
+// with the wind, a wide one with a small one inside.
+fn scatter_wind(xz: vec2f) -> f32 {
+    let v = frame.wind.xy;
+    let q = xz - v * frame.wind.z;
+    let gust = 1.4 * wind_noise(q / 1.9) + 0.6 * wind_noise(q / 0.55 + 31.0) - 1.0;
+    return dot(v, v) / 25.0 * max(1.0 + 1.3 * frame.wind.w * gust, 0.0);
+}
+
+// Bends one point of a mesh in the wind. Every stem is an arc that starts upright at the root, so
+// it keeps its length. All of it varies smoothly over space: nothing tears.
+fn in_wind(inst: Instance, turn: f32, at: vec3f, normal: vec3f) -> Point {
+    let sway = protos[inst.proto].sway;
+    if ((sway.x == 0.0 && sway.y == 0.0) || dot(frame.wind.xy, frame.wind.xy) == 0.0) { return Point(at, normal); }
+    // trodden plants lie still
+    let push = scatter_wind(at.xz) * (1.0 - scatter_ground(at.xz).wear * f32(response_of(inst.proto) >= LITTER));
+    let t = frame.wind.z;
+    let own = scatter_chance(inst.seed) * 6.2831853;
+    let beat = own + dot(at.xz, vec2f(21.0, 17.0));
+    var p = Point(at, normal);
+    let up = at.y - inst.r1.w;
+    if (sway.x > 0.0 && up > 0.0 && push > 0.0) {
+        // it swings about its lean, along the wind and a little across
+        let k = sway.x * push * (1.0 + 0.45 * sin(t * (6.5 + 2.0 * sin(own)) + beat));
+        let across = 0.5 * sin(t * 4.7 + beat * 1.3);
+        let d = normalize(frame.wind.xy);
+        let dir = normalize(d + vec2f(-d.y, d.x) * across);
+        let angle = max(1.25 * tanh(k * up / 1.25), 1e-3);      // no stem folds over
+        let side = up * (1.0 - cos(angle)) / angle;
+        p.at = vec3f(at.x + dir.x * side, inst.r1.w + up * sin(angle) / angle, at.z + dir.y * side);
+        let along = dot(normal.xz, dir);
+        let n = vec2f(along * cos(angle) + normal.y * sin(angle), normal.y * cos(angle) - along * sin(angle));
+        p.normal = vec3f(normal.x + dir.x * (n.x - along), n.y, normal.z + dir.y * (n.x - along));
+    }
+    // leaves on a branch tremble, each on its own
+    let b = own + turn * 40.0;
+    p.at += sway.y * min(push, 3.0) * vec3f(sin(t * 5.1 + b), 0.5 * sin(t * 7.3 + b * 1.7), sin(t * 4.3 + b * 2.3));
+    return p;
+}
 
 // Moves one point of a mesh with the ground. `root` is where the instance stands. A plant or a
 // leaf moves in whole parts (a blade, a leaflet, a stem), so nothing stretches: `part` is the foot
@@ -139,6 +191,7 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) n
     let how = response_of(inst.proto);
     var reach = r + select(frame.ground.w, 0.0, how == IGNORE || how == RIGID);
     if (how >= LITTER && frame.ground.w > 0.0) { reach += r; }   // it may lie over to the side
+    if (dot(frame.wind.xy, frame.wind.xy) > 0.0) { reach += select(0.0, r, pr.sway.x > 0.0) + 5.2 * pr.sway.y; }
     for (var k = 0u; k < 6u; k = k + 1u) {
         let pl = frame.planes[k];
         if (dot(pl.xyz, c) + pl.w < -reach) { return; }
@@ -195,7 +248,8 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
     let cz = vec3f(inst.r0.z, inst.r1.z, inst.r2.z);
     let n = normalize(cx * (v.normal.x / dot(cx, cx)) + cy * (v.normal.y / dot(cy, cy))
         + cz * (v.normal.z / dot(cz, cz)));
-    let p = on_ground(inst.proto, root_of(inst), part_of(inst, v.part), v.part.w, xform(inst, v.pos), n);
+    let blown = in_wind(inst, v.part.w, xform(inst, v.pos), n);
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, v.part), v.part.w, blown.at, blown.normal);
     o.world = p.at;
     o.clip = frame.view_proj * vec4f(p.at, 1.0);
     o.normal = p.normal;
@@ -211,7 +265,8 @@ fn vs_main(v: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
 @vertex
 fn vs_depth(@location(0) pos: vec3f, @location(4) part: vec4f, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
     let inst = respond(instances[visible[buckets[dp.bucket].segment + ii]]).inst;
-    let p = on_ground(inst.proto, root_of(inst), part_of(inst, part), part.w, xform(inst, pos), vec3f(0.0, 1.0, 0.0));
+    let blown = in_wind(inst, part.w, xform(inst, pos), vec3f(0.0, 1.0, 0.0));
+    let p = on_ground(inst.proto, root_of(inst), part_of(inst, part), part.w, blown.at, blown.normal);
     return frame.view_proj * vec4f(p.at, 1.0);
 }
 
