@@ -12,6 +12,7 @@ use crate::geo_detail::GeoDetail;
 use crate::geo_fingerprint::content_hash;
 use crate::mesh::PolyMesh;
 use crate::offset_events::StopPolicy;
+use crate::phase_clock::thread_ms;
 use crate::primitives::{primitive_cube, primitive_cylinder, primitive_grid};
 use crate::sop_modeling::{SubdivideParams, subdivide};
 use crate::uv_chain::{AutoUvCharts, UvLayoutNode, auto_uv};
@@ -96,13 +97,24 @@ fn grouped(mut g: GeoDetail) -> GeoDetail {
 }
 
 fn report(name: &str, h: impl std::fmt::Debug, runs: u32, mut f: impl FnMut()) {
-    let mut best = f64::MAX;
+    // The box may be shared, so the time on a processor counts as well as the wall.
+    let (mut best, mut cpu, mut busiest) = (f64::MAX, f64::MAX, f64::MAX);
     for _ in 0..runs {
+        let before = thread_ms();
         let t = std::time::Instant::now();
         f();
         best = best.min(t.elapsed().as_secs_f64() * 1e3);
+        let used: Vec<f64> = thread_ms()
+            .iter()
+            .map(|(id, ms)| {
+                let old = before.iter().find(|b| b.0 == *id).map_or(0.0, |b| b.1);
+                ms - old
+            })
+            .collect();
+        cpu = cpu.min(used.iter().sum());
+        busiest = busiest.min(used.iter().copied().fold(0.0, f64::max));
     }
-    println!("TIME {name}: {best:.1} ms");
+    println!("TIME {name}: wall {best:.1} ms, cpu {cpu:.1} ms, busiest thread {busiest:.1} ms");
     println!("HASH {name}: {h:?}");
 }
 
@@ -334,4 +346,161 @@ fn speed_pack() {
     report("pack 200 charts", h, 5, || {
         crate::uv_chain::uv_layout(&mut g.clone(), &node).unwrap();
     });
+}
+
+fn wave(n: u32) -> GeoDetail {
+    let mut g = GeoDetail::from_polymesh(&primitive_grid(1.0, 1.0, n, n));
+    let p: Vec<Vec3> = crate::sop_kit::positions(&g)
+        .into_iter()
+        .map(|p| Vec3::new(p.x, 0.05 * (9.0 * p.x).sin() * (7.0 * p.z).cos(), p.z))
+        .collect();
+    crate::sop_kit::set_positions(&mut g, &p);
+    g
+}
+
+fn cloud(n: u64, thick: f32) -> GeoDetail {
+    use crate::sop_kit::{hash2, unit};
+    let mut m = PolyMesh::new();
+    for i in 0..n {
+        let u = |k| unit(hash2(k, i)) as f32 - 0.5;
+        m.positions.push(Vec3::new(u(1), thick * u(2), u(3)));
+    }
+    GeoDetail::from_polymesh(&m)
+}
+
+#[test]
+#[ignore = "timing and hashes; run in release"]
+fn speed_transfer() {
+    use crate::geo_detail::{AttrColumn, PagedColumn};
+    use crate::sop_attr_ops::{SurfaceTransferParams, surface_transfer};
+    for (name, mut src, dst, all) in [
+        (
+            "1M to 1M flat",
+            GeoDetail::from_polymesh(&primitive_grid(1.0, 1.0, 1000, 1000)),
+            cloud(1_000_000, 0.01),
+            false,
+        ),
+        ("300k to 90k wave", wave(300), cloud(300_000, 0.3), false),
+        ("4k faces to rock", wave(64), rock(9), true),
+        ("cloud to cloud", cloud(50_000, 1.0), cloud(50_000, 0.9), false),
+    ] {
+        let f: Vec<f32> = crate::sop_kit::positions(&src).iter().map(|p| p.x).collect();
+        src.point_attrs
+            .insert("f".into(), AttrColumn::F32(PagedColumn::from_vec(f, 0.0)));
+        let mut p = SurfaceTransferParams {
+            point_attrs: vec!["f".into()],
+            ..Default::default()
+        };
+        if all {
+            p.vertex_attrs = vec!["*".into()];
+            p.prim_attrs = vec!["*".into()];
+        }
+        let mut out = dst.clone();
+        let r = surface_transfer(&mut out, &src, &p).unwrap();
+        let h = digest(&(content_hash(&out), r));
+        report(&format!("transfer {name}"), h, 2, || {
+            surface_transfer(&mut dst.clone(), &src, &p).unwrap();
+        });
+    }
+}
+
+#[test]
+#[ignore = "timing and hashes; run in release"]
+fn speed_scatter() {
+    use crate::primitives::primitive_uv_sphere;
+    use crate::scatter::{ScatterAlignParams, ScatterAmount, scatter_align};
+    for (name, src) in [
+        (
+            "plane",
+            GeoDetail::from_polymesh(&primitive_grid(100.0, 100.0, 10, 10)),
+        ),
+        (
+            "dense sphere",
+            GeoDetail::from_polymesh(&primitive_uv_sphere(30.0, 400, 200)),
+        ),
+        ("wave", wave(100)),
+    ] {
+        for stable in [false, true] {
+            let p = ScatterAlignParams {
+                amount: ScatterAmount::Count(100_000),
+                stable,
+                ..Default::default()
+            };
+            let (out, r) = scatter_align(&src, None, &p).unwrap();
+            let h = digest(&(content_hash(&out), r));
+            report(&format!("scatter 100k {name} stable {stable}"), h, 2, || {
+                scatter_align(&src, None, &p).unwrap();
+            });
+        }
+    }
+}
+
+#[test]
+#[ignore = "timing and hashes; run in release"]
+fn speed_fuse_and_fit() {
+    use crate::primitives::primitive_torus;
+    use crate::sop_cleanup::{FuseParams, fuse};
+    use crate::sop_match_size::{FitAlignParams, fit_align};
+    let mut m = primitive_torus(2.0, 0.5, 250, 200);
+    for f in std::mem::take(&mut m.faces) {
+        let v = f.verts;
+        m.add_face(vec![v[0], v[1], v[2]], vec![[0.0; 2]; 3], true, 0);
+        m.add_face(vec![v[0], v[2], v[3]], vec![[0.0; 2]; 3], true, 0);
+    }
+    let soup = crate::sop_cleanup::explode_to_soup(&GeoDetail::from_polymesh(&m));
+    for distance in [FuseParams::default().distance, 0.0, 0.02] {
+        let p = FuseParams {
+            distance,
+            ..Default::default()
+        };
+        let (out, r, d) = fuse(&soup, &p).unwrap();
+        let h = digest(&(content_hash(&out), r, d));
+        report(&format!("fuse 100k at {distance}"), h, 5, || {
+            fuse(&soup, &p).unwrap();
+        });
+    }
+    let g = crate::sop_match_size::packed_items(100_000);
+    let p = FitAlignParams::inside(0.0);
+    let mut out = g.clone();
+    let r = fit_align(&mut out, None, &p).unwrap();
+    let h = digest(&(content_hash(&out), r));
+    let mut again = g.clone();
+    report("fit 100k packed", h, 7, || {
+        fit_align(&mut again, None, &p).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "timing and hashes; run in release"]
+fn speed_empty_bodies() {
+    use crate::geo_detail::GroupDomain;
+    for (name, n, rich) in [("1k rich", 1000, true), ("100k", 100_000, false)] {
+        let mut g = crate::sop_foreach_tests::quads(n);
+        if rich {
+            // Shared points, loose edges, groups and points of no piece.
+            g = grouped(GeoDetail::from_polymesh(&primitive_grid(1.0, 1.0, 40, 25)));
+            g.edge_groups.clear();
+            let ids: Vec<i32> = (0..n as i32).map(|i| (i * 7) % 90 - 3).collect();
+            crate::sop_foreach_tests::set_ids(&mut g, "piece", &ids);
+            let extra = [Vec3::X, Vec3::Y].map(|v| g.add_point(v * 9.0));
+            g.loose_edges = vec![[3, 40], extra];
+            g.set_group_member(GroupDomain::Point, "dots", extra[1] as usize, true);
+            g.rebuild_edge_table();
+        }
+        let input = [std::sync::Arc::new(g)];
+        let (out, r) = crate::sop_foreach_tests::empty_body(&input);
+        let r: Vec<_> = r
+            .iterations
+            .iter()
+            .map(|i| (i.index, i.value.clone(), i.points, i.prims, i.cached))
+            .collect();
+        report(
+            &format!("empty bodies {name}"),
+            digest(&(content_hash(&out), r)),
+            2,
+            || {
+                crate::sop_foreach_tests::empty_body(&input);
+            },
+        );
+    }
 }
