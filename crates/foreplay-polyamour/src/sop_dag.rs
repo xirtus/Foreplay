@@ -443,6 +443,7 @@ pub enum SopOp {
     /// RBD material fracture asset ([`crate::fracture_asset::FractureSet`]): material-shaped
     /// Voronoi shatter with stable piece ids, interior material/UVs and mass ledger.
     /// Outputs the far (baked) level; `fracture_piece_id` indexes the sorted piece list.
+    /// With `recipe.levels` or `recipe.clusters` also `fracture_parent_id` and `cluster_id`.
     RbdMaterialFracture {
         recipe: Box<crate::fracture_asset::FractureRecipe>,
     },
@@ -1599,7 +1600,15 @@ fn eval_sop_op(
                 node: node_id,
                 port: 0,
             })?;
-            Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked())
+            if recipe.levels.is_empty() && recipe.clusters.is_none() {
+                return Ok(crate::fracture_asset::FractureSet::build(src, recipe).far_baked());
+            }
+            crate::fracture_levels::FractureTree::build(src, recipe)
+                .map(|tree| tree.baked())
+                .map_err(|e| SopError::Modeling {
+                    node: node_id,
+                    msg: format!("RbdMaterialFracture: {e}"),
+                })
         }
         SopOp::Resample(_)
         | SopOp::Sweep(_)

@@ -1033,7 +1033,7 @@ impl SopOp {
                         n(Vertex, "point_ref"),
                         n(Prim, "material_id"),
                     ],
-                    canonical_mesh_writes(),
+                    with_canonical(&[n(Prim, "fracture_parent_id"), n(Prim, "cluster_id")]),
                     T::Rewires,
                     false,
                     Halo::Global,

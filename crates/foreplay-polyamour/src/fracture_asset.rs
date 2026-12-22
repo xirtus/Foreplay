@@ -115,6 +115,21 @@ pub struct FractureRecipe {
     pub max_proxy_points: usize,
     /// Distance (m) beyond which the far baked level is used.
     pub far_distance: f32,
+    /// Nested fracture levels, coarse to fine (see [`crate::fracture_levels`]). Empty: one flat
+    /// level of the material pattern.
+    #[serde(default)]
+    pub levels: Vec<crate::fracture_levels::FractureLevel>,
+    /// Strength of the links made by level k: base x multiplier^k. Above 1 the object breaks
+    /// big pieces first.
+    #[serde(default = "default_level_multiplier")]
+    pub level_strength_multiplier: f32,
+    /// Group the coarsest pieces into clusters.
+    #[serde(default)]
+    pub clusters: Option<crate::fracture_levels::ClusterSpec>,
+}
+
+const fn default_level_multiplier() -> f32 {
+    5.0
 }
 
 impl FractureRecipe {
@@ -130,17 +145,20 @@ impl FractureRecipe {
             glue: GlueDefaults::default(),
             max_proxy_points: 24,
             far_distance: 30.0,
+            levels: Vec::new(),
+            level_strength_multiplier: default_level_multiplier(),
+            clusters: None,
         }
     }
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         Self(seed ^ 0x9e37_79b9_7f4a_7c15)
     }
-    fn f(&mut self) -> f32 {
+    pub(crate) fn f(&mut self) -> f32 {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -470,7 +488,7 @@ pub struct FractureSet {
 
 /// Signed volume, first moment and second moment (covariance about origin) of a
 /// closed polygon soup (fan-triangulated).
-fn mass_props(polys: &[Vec<Vec3>]) -> (f32, Vec3, Mat3) {
+pub(crate) fn mass_props(polys: &[Vec<Vec3>]) -> (f32, Vec3, Mat3) {
     let canon = Mat3::from_cols(
         Vec3::new(2.0, 1.0, 1.0),
         Vec3::new(1.0, 2.0, 1.0),
@@ -495,7 +513,7 @@ fn mass_props(polys: &[Vec<Vec3>]) -> (f32, Vec3, Mat3) {
     (vol, first, cov)
 }
 
-fn newell(verts: &[Vec3]) -> Vec3 {
+pub(crate) fn newell(verts: &[Vec3]) -> Vec3 {
     let mut n = Vec3::ZERO;
     for i in 0..verts.len() {
         let (a, b) = (verts[i], verts[(i + 1) % verts.len()]);
@@ -508,7 +526,7 @@ fn newell(verts: &[Vec3]) -> Vec3 {
     n * 0.5 // length = area
 }
 
-fn planar_uv(v: Vec3, n: Vec3, scale: f32) -> [f32; 2] {
+pub(crate) fn planar_uv(v: Vec3, n: Vec3, scale: f32) -> [f32; 2] {
     let a = n.abs();
     if a.x >= a.y && a.x >= a.z {
         [v.y * scale, v.z * scale]
@@ -519,7 +537,7 @@ fn planar_uv(v: Vec3, n: Vec3, scale: f32) -> [f32; 2] {
     }
 }
 
-fn polys_of(geo: &GeoDetail) -> Vec<(usize, Vec<Vec3>, u32)> {
+pub(crate) fn polys_of(geo: &GeoDetail) -> Vec<(usize, Vec<Vec3>, u32)> {
     let mats = geo.prim_attrs.get("material_id");
     let mut out = Vec::new();
     for (pi, prim) in geo.primitives.iter().enumerate() {

@@ -9,6 +9,7 @@ pub mod convex_hull;
 pub mod curve_animate;
 pub mod fhda_interface;
 pub mod fracture_asset;
+pub mod fracture_levels;
 pub mod geo_carry;
 pub mod geo_detail;
 mod geo_fingerprint;

@@ -297,18 +297,21 @@ fn region_bound(t: &Tri, c: DVec3, v: f64, to_elem: impl Fn(DVec3) -> f64) -> f6
 // Solid parts
 // ------------------------------------------------------------------------------------------
 
+/// Welded triangle solid; also the cutting kernel of the fracture levels.
 #[derive(Clone, Default)]
-struct Part {
-    pts: Vec<DVec3>,
-    tris: Vec<[u32; 3]>,
+pub(crate) struct Part {
+    pub(crate) pts: Vec<DVec3>,
+    pub(crate) tris: Vec<[u32; 3]>,
+    /// Origin of each triangle (free for the caller; cut faces get the tag of the cut).
+    pub(crate) tags: Vec<u32>,
 }
 
 impl Part {
-    fn tri(&self, t: &[u32; 3]) -> Tri {
+    pub(crate) fn tri(&self, t: &[u32; 3]) -> Tri {
         t.map(|i| self.pts[i as usize])
     }
 
-    fn volume(&self) -> f64 {
+    pub(crate) fn volume(&self) -> f64 {
         let o = self.pts.first().copied().unwrap_or(DVec3::ZERO);
         self.tris
             .iter()
@@ -324,7 +327,7 @@ impl Part {
     }
 
     /// Split by shared vertices. Inward facing (cavity) shells stay with a shell around them.
-    fn components(self) -> Vec<Part> {
+    pub(crate) fn components(self) -> Vec<Part> {
         let mut root: Vec<u32> = (0..self.pts.len() as u32).collect();
         fn find(r: &mut [u32], mut i: u32) -> u32 {
             while r[i as usize] != i {
@@ -340,16 +343,20 @@ impl Part {
                 root[hi as usize] = lo;
             }
         }
-        let mut groups: BTreeMap<u32, Vec<[u32; 3]>> = BTreeMap::new();
-        for t in &self.tris {
-            groups.entry(find(&mut root, t[0])).or_default().push(*t);
+        let mut groups: BTreeMap<u32, Vec<([u32; 3], u32)>> = BTreeMap::new();
+        for (t, tag) in self.tris.iter().zip(&self.tags) {
+            groups
+                .entry(find(&mut root, t[0]))
+                .or_default()
+                .push((*t, *tag));
         }
         let mut parts: Vec<Part> = groups
             .into_values()
             .map(|tris| {
                 let mut remap: BTreeMap<u32, u32> = BTreeMap::new();
                 let mut p = Part::default();
-                for t in tris {
+                for (t, tag) in tris {
+                    p.tags.push(tag);
                     let t = t.map(|v| {
                         *remap.entry(v).or_insert_with(|| {
                             p.pts.push(self.pts[v as usize]);
@@ -381,6 +388,7 @@ impl Part {
                         let inner = parts[i].clone();
                         let base = parts[j].pts.len() as u32;
                         parts[j].pts.extend(inner.pts);
+                        parts[j].tags.extend(inner.tags);
                         parts[j]
                             .tris
                             .extend(inner.tris.iter().map(|t| t.map(|v| v + base)));
@@ -395,7 +403,7 @@ impl Part {
     }
 
     /// Cut by `n.x = d`: the part behind the plane and the part in front, both capped.
-    fn cut(&self, n: DVec3, d: f64, eps: f64) -> [Part; 2] {
+    pub(crate) fn cut(&self, n: DVec3, d: f64, eps: f64, cap_tag: u32) -> [Part; 2] {
         let s: Vec<f64> = self
             .pts
             .iter()
@@ -407,8 +415,8 @@ impl Part {
         let mut pts = self.pts.clone();
         let mut on: Vec<bool> = s.iter().map(|v| *v == 0.0).collect();
         let mut split: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        let mut side: [Vec<[u32; 3]>; 2] = [Vec::new(), Vec::new()];
-        for t in &self.tris {
+        let mut side: [Vec<([u32; 3], u32)>; 2] = [Vec::new(), Vec::new()];
+        for (t, &tag) in self.tris.iter().zip(&self.tags) {
             let v = t.map(|i| s[i as usize]);
             let (neg, pos) = (v.iter().any(|x| *x < 0.0), v.iter().any(|x| *x > 0.0));
             if !(neg && pos) {
@@ -419,7 +427,7 @@ impl Part {
                     let [a, b, c] = self.tri(t);
                     (b - a).cross(c - a).dot(n) < 0.0
                 };
-                side[usize::from(front)].push(*t);
+                side[usize::from(front)].push((*t, tag));
                 continue;
             }
             let mut poly: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
@@ -447,7 +455,7 @@ impl Part {
             }
             for (k, p) in poly.iter().enumerate() {
                 for i in 2..p.len() {
-                    side[k].push([p[0], p[i - 1], p[i]]);
+                    side[k].push(([p[0], p[i - 1], p[i]], tag));
                 }
             }
         }
@@ -457,7 +465,7 @@ impl Part {
             k += 1;
             // Edges on the plane without a partner are the rim to close.
             let mut net: BTreeMap<(u32, u32), i32> = BTreeMap::new();
-            for t in &tris {
+            for (t, _) in &tris {
                 for e in 0..3 {
                     let (a, b) = (t[e], t[(e + 1) % 3]);
                     if a != b && on[a as usize] && on[b as usize] {
@@ -470,11 +478,12 @@ impl Part {
                 .filter(|(_, c)| *c != 0)
                 .map(|((a, b), c)| if c > 0 { (b, a) } else { (a, b) })
                 .collect();
-            tris.extend(cap(&rim, &pts, normal));
+            tris.extend(cap(&rim, &pts, normal).into_iter().map(|t| (t, cap_tag)));
             // Keep only used points.
             let mut remap = vec![u32::MAX; pts.len()];
             let mut out = Part::default();
-            for t in tris {
+            for (t, tag) in tris {
+                out.tags.push(tag);
                 out.tris.push(t.map(|v| {
                     if remap[v as usize] == u32::MAX {
                         remap[v as usize] = out.pts.len() as u32;
@@ -794,6 +803,7 @@ pub fn convex_decompose(
             .collect();
         if ids[0] != ids[1] && ids[1] != ids[2] && ids[2] != ids[0] {
             whole.tris.push([ids[0], ids[1], ids[2]]);
+            whole.tags.push(0);
         }
     }
     if whole.tris.is_empty() {
@@ -857,7 +867,7 @@ pub fn convex_decompose(
         let hulls_of = |&(n, d): &(DVec3, f64)| -> Vec<(Part, ConvexHull)> {
             whole
                 .part
-                .cut(n, d, eps)
+                .cut(n, d, eps, 0)
                 .into_iter()
                 .flat_map(Part::components)
                 .filter_map(|c| c.hull(thickness).map(|h| (c, h)))
@@ -916,7 +926,7 @@ pub fn convex_decompose(
         let old = parts.swap_remove(w);
         let fresh: Vec<Built> = old
             .part
-            .cut(n, d, eps)
+            .cut(n, d, eps, 0)
             .into_iter()
             .flat_map(Part::components)
             .collect::<Vec<_>>()
@@ -1059,6 +1069,7 @@ fn merge_parts(
         let a = &mut parts[i];
         let base = a.part.pts.len() as u32;
         a.part.pts.extend(b.part.pts);
+        a.part.tags.extend(b.part.tags);
         a.part
             .tris
             .extend(b.part.tris.iter().map(|t| t.map(|v| v + base)));
@@ -1420,6 +1431,31 @@ pub fn choose_proxy(
 // Geometry operator
 // ------------------------------------------------------------------------------------------
 
+/// Corner triples of one planar polygon; concave outlines are handled.
+pub(crate) fn triangulate_poly(p: &[DVec3]) -> Vec<[u32; 3]> {
+    let n = p.len() as u32;
+    if n < 3 {
+        return Vec::new();
+    }
+    let mut normal = DVec3::ZERO;
+    for k in 1..p.len() - 1 {
+        normal += (p[k] - p[0]).cross(p[k + 1] - p[0]);
+    }
+    let normal = normal.normalize_or_zero();
+    if n == 3 || normal == DVec3::ZERO {
+        return (2..n).map(|k| [0, k - 1, k]).collect();
+    }
+    let u = normal.any_orthonormal_vector();
+    let v = normal.cross(u);
+    let mut out = Vec::new();
+    ear_clip(
+        (0..n).collect(),
+        &|k| DVec2::new(p[k as usize].dot(u), p[k as usize].dot(v)),
+        &mut out,
+    );
+    out
+}
+
 /// Triangles of all polygons of `geo`, grouped by `fracture_piece_id` when asked and present.
 fn grouped(geo: &GeoDetail, per_piece: bool) -> BTreeMap<i32, Vec<[u32; 3]>> {
     let ids = match geo.prim_attrs.get("fracture_piece_id") {
@@ -1429,26 +1465,10 @@ fn grouped(geo: &GeoDetail, per_piece: bool) -> BTreeMap<i32, Vec<[u32; 3]>> {
     let mut out: BTreeMap<i32, Vec<[u32; 3]>> = BTreeMap::new();
     let mesh = |vs: u32, n: u32, out: &mut Vec<[u32; 3]>| {
         let r = |k: u32| geo.vertex_point_ref((vs + k) as usize);
-        let p = |k: u32| geo.point_position(r(k) as usize).as_dvec3();
-        // Concave polygons need a real triangulation.
-        let mut nrm = DVec3::ZERO;
-        for k in 1..n - 1 {
-            nrm += (p(k) - p(0)).cross(p(k + 1) - p(0));
-        }
-        let nrm = nrm.normalize_or_zero();
-        if n == 3 || nrm == DVec3::ZERO {
-            out.extend((2..n).map(|k| [r(0), r(k - 1), r(k)]));
-            return;
-        }
-        let u = nrm.any_orthonormal_vector();
-        let v = nrm.cross(u);
-        let mut local = Vec::new();
-        ear_clip(
-            (0..n).collect(),
-            &|k| DVec2::new(p(k).dot(u), p(k).dot(v)),
-            &mut local,
-        );
-        out.extend(local.into_iter().map(|t| t.map(r)));
+        let p: Vec<DVec3> = (0..n)
+            .map(|k| geo.point_position(r(k) as usize).as_dvec3())
+            .collect();
+        out.extend(triangulate_poly(&p).into_iter().map(|t| t.map(r)));
     };
     for (pi, prim) in geo.primitives.iter().enumerate() {
         if let GeoPrimKind::Polygon {

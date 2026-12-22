@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Instant;
 
 use bevy_math::Vec3;
+use foreplay_core::destruction_support::{SupportError, SupportHierarchyDesc};
 
 /// Structural material presets governing load capacity, shear resistance, and blast attenuation.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1537,6 +1538,77 @@ impl BlastSupportHierarchy {
         }
     }
 
+    /// Build from the neutral authoring document (fracture levels, clusters and exact contact
+    /// faces). Only the root chunks start active; impacts promote them level by level.
+    ///
+    /// # Errors
+    /// See [`SupportHierarchyDesc::validate`].
+    pub fn from_support_desc(
+        desc: &SupportHierarchyDesc,
+        settings: BlastStressSettings,
+    ) -> Result<Self, SupportError> {
+        desc.validate()?;
+        let mut out = Self::new(settings);
+        for c in &desc.chunks {
+            out.nodes.insert(
+                c.id,
+                BlastChunkNode {
+                    id: c.id,
+                    parent_id: c.parent,
+                    children: Vec::new(),
+                    centroid: c.centroid,
+                    volume: c.volume,
+                    mass_kg: c.mass_kg,
+                    is_world_anchored: c.anchored,
+                    active_chunk: c.parent.is_none(),
+                    health: 1.0,
+                },
+            );
+        }
+        for c in &desc.chunks {
+            if let Some(p) = c.parent.and_then(|p| out.nodes.get_mut(&p)) {
+                p.children.push(c.id);
+            }
+        }
+        for b in &desc.bonds {
+            out.add_bond(
+                b.a,
+                b.b,
+                b.area,
+                b.normal_strength_pa,
+                b.shear_strength_pa,
+                b.normal_strength_pa.max(b.shear_strength_pa),
+            );
+            if let Some(bond) = out.bonds.last_mut() {
+                bond.normal = b.normal;
+                bond.centroid = b.centroid;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Number of chunks that exist as pieces right now.
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        self.nodes.values().filter(|n| n.active_chunk).count()
+    }
+
+    /// `id` and all its ancestors, nearest first.
+    fn lineage(&self, id: u32) -> Vec<u32> {
+        let mut out = vec![id];
+        while let Some(p) = out
+            .last()
+            .and_then(|i| self.nodes.get(i))
+            .and_then(|n| n.parent_id)
+        {
+            if out.contains(&p) {
+                break;
+            }
+            out.push(p);
+        }
+        out
+    }
+
     /// Insert a chunk node into the hierarchy.
     pub fn add_node(&mut self, node: BlastChunkNode) {
         let id = node.id;
@@ -1762,14 +1834,35 @@ impl BlastSupportHierarchy {
 
         // Hierarchical parent -> child chunk promotion whenever an active composite chunk loses a bond
         // or its parent health drops below zero.
+        // A broken bond between chunks below one composite splits that composite and everything
+        // above it. Composites that only lost an outer bond stay whole. Parents first, so that
+        // a chain of levels opens in one solve.
+        // Bonds between separate objects (no common composite) open the struck composite.
+        let mut split: BTreeSet<u32> = BTreeSet::new();
+        let mut outer: BTreeSet<u32> = BTreeSet::new();
+        for &(a, b) in &report.broken_bonds {
+            let (la, lb) = (self.lineage(a), self.lineage(b));
+            let before = split.len();
+            split.extend(la.iter().skip(1).filter(|x| lb[1..].contains(x)));
+            if split.len() == before && !la[1..].iter().any(|x| lb[1..].contains(x)) {
+                outer.extend([a, b]);
+            }
+        }
+        let mut chain: Vec<(usize, u32)> = split
+            .iter()
+            .map(|&id| (self.lineage(id).len(), id))
+            .collect();
+        chain.sort_unstable();
+        for (_, id) in chain {
+            if let Some(ev) = self.promote_chunk(id) {
+                report.promotions.push(ev);
+            }
+        }
         let candidate_ids: Vec<u32> = self.nodes.keys().copied().collect();
         for id in candidate_ids {
             let should_promote = {
                 let node = &self.nodes[&id];
-                let child_broken = node
-                    .children
-                    .iter()
-                    .any(|cid| impacted_parents.contains(cid));
+                let child_broken = node.children.iter().any(|cid| outer.contains(cid));
                 node.active_chunk
                     && !node.children.is_empty()
                     && (impacted_parents.contains(&id) || child_broken || node.health <= 0.0)
@@ -1809,8 +1902,17 @@ impl BlastSupportHierarchy {
             }
         }
 
+        // Composites whose chunks carry the bonds are not islands of their own.
+        let bonded: BTreeSet<u32> = self
+            .bonds
+            .iter()
+            .flat_map(|b| [b.chunk_a, b.chunk_b])
+            .collect();
         let mut visited = BTreeSet::new();
-        for &id in self.nodes.keys() {
+        for (&id, node) in &self.nodes {
+            if !node.children.is_empty() && !bonded.contains(&id) {
+                continue;
+            }
             if anchored_reachable.contains(&id) || !visited.insert(id) {
                 continue;
             }
