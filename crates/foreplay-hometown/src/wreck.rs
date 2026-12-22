@@ -16,6 +16,8 @@ const NONE: u32 = u32::MAX;
 /// Buildings are built for this many times their own weight at least.
 const SAFETY: f32 = 2.2;
 const G: f32 = 9.81;
+/// Share of a contact's push in one step that a joint feels at once.
+const BLUNT: f32 = 0.35;
 
 /// Something that happened in a step, for dust, sparks and sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -645,7 +647,8 @@ impl Wreck {
         let dt = self.solver.dt;
         let mut found = Vec::new();
         for c in self.world.contact_pairs() {
-            let f = c.total_impulse() / dt;
+            // wood and plaster give: a blow lasts longer than one step
+            let f = c.total_impulse() * (BLUNT / dt);
             if f.length_squared() < 100.0 {
                 continue;
             }
@@ -797,7 +800,7 @@ impl Wreck {
             if let Some(v) = old {
                 self.solver.v = v;
             }
-            let broke = self.break_springs(&nodes, &springs);
+            let broke = self.break_springs(&springs, false);
             self.standing = (nodes, springs);
             if !broke {
                 break;
@@ -812,8 +815,9 @@ impl Wreck {
         }
     }
 
-    /// Breaks the springs that are over their strength, the worst of each neighbourhood first.
-    fn break_springs(&mut self, _nodes: &[u32], springs: &[u32]) -> bool {
+    /// Breaks the springs that are over their strength: the worst of each neighbourhood, or only
+    /// the worst of all, so that a loose piece cracks in two instead of into dust.
+    fn break_springs(&mut self, springs: &[u32], one_crack: bool) -> bool {
         let over: Vec<(u32, f32)> = springs
             .iter()
             .filter_map(|&s| {
@@ -830,10 +834,12 @@ impl Wreck {
                 *w = w.max(r);
             }
         }
+        let most = over.iter().map(|o| o.1).fold(0.0, f32::max);
         let mut any = false;
         for (s, r) in over {
             let j = &self.solver.springs[s as usize];
-            let top = worst[&j.a].max(if j.b == GROUND { 0.0 } else { worst[&j.b] });
+            let near = worst[&j.a].max(if j.b == GROUND { 0.0 } else { worst[&j.b] });
+            let top = if one_crack { most * 1.2 } else { near };
             if r > 0.6 * top {
                 self.kill_joint(self.spring_joint[s as usize]);
                 any = true;
@@ -1009,7 +1015,7 @@ impl Wreck {
             }
             self.solver.solve(&nodes, &springs, &load, 1.0, false, 16, 1.0e-2);
             let strain = self.tally.strain;
-            if self.break_springs(&nodes, &springs) {
+            if self.break_springs(&springs, true) {
                 self.split(body);
             } else if let Some(b) = &mut self.bodies[body as usize] {
                 b.proved = total;
