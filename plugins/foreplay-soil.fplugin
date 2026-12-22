@@ -17,14 +17,16 @@
     "Mulch",
     "PieceRenderer",
     "LiveFloor",
-    "Throw"
+    "Throw",
+    "SoilMap"
   ],
   "used_by": [],
   "controls": {},
   "depends": [
     "wetness",
     "tessera-scatter",
-    "iguazu"
+    "iguazu",
+    "ground"
   ],
   "tags": [
     "sandbox",
