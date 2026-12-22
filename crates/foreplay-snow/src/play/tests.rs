@@ -162,3 +162,64 @@ fn walking_leaves_prints_and_keeps_the_books() {
         );
     }
 }
+
+#[test]
+fn a_rolled_ball_grows_and_stacks_into_a_snowman() {
+    let mut p = Play::new(Detail::BROWSER, -2.0);
+    (p.yaw, p.pitch) = (2.4, -0.3);
+    let press = Input {
+        roll: true,
+        ..Default::default()
+    };
+    wait(&mut p, 1, press);
+    assert!(p.roller.on, "a ball starts from the snow ahead");
+    let (r0, kg0) = (p.roller.r, p.roller.kg);
+    wait(
+        &mut p,
+        200,
+        Input {
+            walk: Vec2::new(1.0, 0.0),
+            ..Default::default()
+        },
+    );
+    let (r1, kg1) = (p.roller.r, p.roller.kg);
+    println!(
+        "rolled from {:.1} cm {:.2} kg to {:.1} cm {:.2} kg",
+        r0 * 200.0,
+        kg0,
+        r1 * 200.0,
+        kg1
+    );
+    assert!(
+        r1 > r0 * 1.4 && kg1 > kg0 * 2.0,
+        "rolling picks up the ground"
+    );
+    assert!(
+        p.drift().abs() < 0.02 * kg1 as f64 + 0.05,
+        "the snow it took is booked: drift {:.3} kg",
+        p.drift()
+    );
+    let base = p.roller.p;
+    let built = p.snow.w.volume();
+    wait(&mut p, 1, press);
+    assert!(!p.roller.on);
+    let first = p.snow.w.volume() - built;
+    assert!(first > 0.5 * kg1 / 400.0, "the ball is now built snow");
+    // a smaller ball on top
+    let (x, z) = (base.x + 0.9, base.z);
+    p.roller.start(&mut p.snow, x, z, 0.09);
+    let top = base + Vec3::Y * (r1 * 0.95);
+    let mid = p.roller.r;
+    p.roller.stack(&mut p.snow, top, 0.11);
+    let hit = p
+        .snow
+        .raycast(c3(top + Vec3::Y * 1.0), v3(0.0, -1.0, 0.0), 2.0)
+        .expect("something under the sky above the snowman");
+    assert!(hit.built, "the top of the snowman is built snow");
+    assert!(
+        hit.p.y > top.y + mid,
+        "the second ball sits on the first: top at {:.2} m over {:.2} m",
+        hit.p.y,
+        top.y
+    );
+}

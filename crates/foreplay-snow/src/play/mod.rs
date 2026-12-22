@@ -15,6 +15,7 @@ mod build;
 pub mod env;
 pub mod glove;
 pub mod ground;
+pub mod roller;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,7 @@ use build::Dice;
 use env::Env;
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
 use ground::SnowGround;
+use roller::Roller;
 
 pub(crate) fn c3(v: Vec3) -> V3 {
     v3(v.x, v.y, v.z)
@@ -47,6 +49,9 @@ pub struct Input {
     pub pack: bool,
     pub put: bool,
     pub smooth: bool,
+    /// press: start rolling a big ball from the snow ahead; press again to leave it there, or on
+    /// top of the built snow you look at (a snowman's next ball)
+    pub roll: bool,
 }
 /// Something to hear, or to answer to.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +79,8 @@ struct Shown {
     ball: MeshId,
     bank: Vec<MeshId>,
     ball_seen: u32,
+    roller: MeshId,
+    roller_seen: u32,
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -85,6 +92,7 @@ pub struct Play {
     pub arms: Arms,
     pub body: Body,
     pub balls: Balls,
+    pub roller: Roller,
     pub avatar: Avatar,
     /// where the eyes look
     pub yaw: f32,
@@ -117,6 +125,7 @@ impl Play {
             arms,
             body: Body::new(),
             balls: Balls::default(),
+            roller: Roller::default(),
             avatar: Avatar::new(Vec3::ZERO, 0.0),
             yaw: 0.0,
             pitch: 0.0,
@@ -293,8 +302,10 @@ impl Play {
         let ground = SnowGround::new(&self.snow, &self.env);
         let slow = ground.slowing(p.x, p.y, w);
         let t = &mut self.avatar.tuning;
-        (t.walk, t.sprint, t.accel) = (3.3 * slow, 5.4 * slow, 14.0);
-        let sprint = i.run && i.walk.x > 0.0 && self.crouch < 0.4 && !self.arms.busy();
+        let pushing = if self.roller.on { 0.42 } else { 1.0 };
+        (t.walk, t.sprint, t.accel) = (3.3 * slow * pushing, 5.4 * slow * pushing, 14.0);
+        let sprint =
+            i.run && i.walk.x > 0.0 && self.crouch < 0.4 && !self.arms.busy() && !self.roller.on;
         let input = AvatarInput {
             mv: w,
             jump: i.jump,
@@ -377,6 +388,13 @@ impl Play {
             hold: None,
         };
         let free = !self.arms.busy();
+        if i.roll && free {
+            self.toggle_roll();
+        }
+        if self.roller.on {
+            m.hold = self.push_roller(dt);
+            return self.hands_follow(dt, m);
+        }
         let first = i.fire && !self.arms.has();
         if free && self.arms.r < 0.118 && (i.scoop || first) {
             let (p, n, built) = self.dig_point();
@@ -424,6 +442,10 @@ impl Play {
                 self.mark = Vec4::new(p.x, p.z, 0.55, 0.085);
             }
         }
+        self.hands_follow(dt, m);
+    }
+    /// The arms follow what the hands are doing, and a ball wound up and let go flies.
+    fn hands_follow(&mut self, dt: f32, m: Moving) {
         let eye = self.eye();
         if let Some(t) = self
             .arms
@@ -447,6 +469,41 @@ impl Play {
             self.recoil = 1.0;
             self.balls.throw(&mut self.snow, t, v);
         }
+    }
+    /// Start a big ball from the snow at your feet, or leave the one you are rolling.
+    fn toggle_roll(&mut self) {
+        if self.roller.on {
+            // on top of a ball already built, if you look at one and this one is small enough
+            let top = self.look(2.4).filter(|h| h.built && self.roller.r < 0.42);
+            match top {
+                Some(h) => self.roller.stack(&mut self.snow, g3(h.p), 0.11),
+                None => self.roller.set(&mut self.snow, 0.11),
+            };
+            self.events.push(Event::Pat(1.5));
+            return;
+        }
+        if self.arms.has() {
+            return;
+        }
+        let q = self.body.pos + self.ahead_flat() * 0.55;
+        if self.snow.f.depth(q.x, q.y) > 0.05 {
+            self.roller.start(&mut self.snow, q.x, q.y, 0.11);
+            self.events.push(Event::Scoop(0.8));
+        }
+    }
+    /// Keep the ball just ahead of you; returns where the left palm rests on it.
+    fn push_roller(&mut self, dt: f32) -> Option<(Vec3, Vec3, Vec3)> {
+        let f = self.ahead_flat();
+        let t = self.body.pos + f * (0.55 + self.roller.r);
+        let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
+        self.roller.roll(&mut self.snow, dx, dz, dt);
+        let a = Vec3::new(f.x, 0.0, f.y);
+        Some(self.roller.hands(a)[1])
+    }
+    /// Straight ahead along the ground, as (x, z).
+    fn ahead_flat(&self) -> Vec2 {
+        let a = self.ahead();
+        Vec2::new(a.x, a.z).normalize_or(Vec2::NEG_Y)
     }
     /// Set the ball down where you look; it becomes part of what is built there.
     fn put_ball(&mut self) {
@@ -504,6 +561,8 @@ impl Play {
             ball: r.mesh(&none),
             bank: self.arms.bank.iter().map(|m| r.mesh(m)).collect(),
             ball_seen: u32::MAX,
+            roller: r.mesh(&none),
+            roller_seen: u32::MAX,
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -582,6 +641,21 @@ impl Play {
                 mesh: id,
                 paint: Paint::Snow,
                 mat: Mat::snow(0.36, 0.14, 1.0, 0.0).at(b.p, b.q, 1.0),
+                cast: true,
+                show: true,
+            });
+        }
+        // a big ball being rolled
+        if self.roller.on {
+            if sh.roller_seen != self.roller.changes {
+                sh.roller_seen = self.roller.changes;
+                let m = self.roller.mesh_of(&self.snow);
+                r.refill(sh.roller, &m.v, &m.i);
+            }
+            f.draws.push(Draw {
+                mesh: sh.roller,
+                paint: Paint::Snow,
+                mat: Mat::snow(0.32, 0.06, 1.0, 0.0).at(self.roller.p, self.roller.q, 1.0),
                 cast: true,
                 show: true,
             });

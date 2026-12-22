@@ -1,0 +1,3 @@
+# x17 Vulkan run (Artix live): once the Ventoy data partition appears in the initramfs, plant
+# the run hook into the live root. See scripts/probe/x17_vulkan/README.md.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="Ventoy", RUN+="/usr/bin/x17vk-plant"

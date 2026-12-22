@@ -31,8 +31,8 @@ use foreplay_ir::{
 };
 use foreplay_render::continuum_vfx::ContinuumEmitterConfig;
 use foreplay_render::gpu_particles_advanced::{
-    AdvancedGpuParticle, AdvancedParticleSimInput, MAX_SUB_EMITTER_GENERATION, RibbonTrailMesh,
-    SubEmitterConfig,
+    AdvancedGpuParticle, AdvancedParticleSimInput, MAX_SUB_EMITTER_GENERATION, ParticleBurst,
+    RibbonTrailMesh, SubEmitterConfig,
 };
 use sha2::{Digest, Sha256};
 
@@ -256,6 +256,28 @@ pub struct ContinuumParticleProducer {
     /// `frame_input` calls send only the small per-frame header (`resident_capacity` keeps the
     /// layout key identical) instead of cloning the 19.2 MB seed every frame.
     seed_payload_emitted: bool,
+    /// Optional sustained emission (see [`Self::enable_sustained_emission`]).
+    sustain: Option<SustainedEmission>,
+}
+
+/// Steady-state emission for a resident effect: every frame after the seed, one recycling GPU
+/// burst refills the fixed-capacity ring, so the live count settles at `target_alive` instead of
+/// decaying to zero. Burst particles are generated on the GPU from one 80-byte descriptor.
+///
+/// The burst is a point emitter at the recipe's centre with the shell radius as position spread
+/// and the radial speed range as speed spread; it is **not** the authored shell shape. Lifetime
+/// uses the recipe's mean with a linear jitter that spans the recipe's `[min, max]` range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SustainedEmission {
+    /// Live count the emitter is sized for (`rate * mean lifetime`).
+    pub target_alive: u32,
+    /// Ring capacity: `target_alive * (1 + jitter)`, so a slot is only reused after the
+    /// longest-lived particle written there has expired.
+    pub ring_capacity: u32,
+    /// Particles emitted per second (`ring_capacity / max lifetime`).
+    pub rate_per_second: f32,
+    template: ParticleBurst,
+    accumulator: f32,
 }
 
 impl Clone for ContinuumParticleProducer {
@@ -273,6 +295,7 @@ impl Clone for ContinuumParticleProducer {
             debug_readback: self.debug_readback,
             stats: self.stats,
             seed_payload_emitted: false,
+            sustain: self.sustain,
         }
     }
 }
@@ -351,7 +374,59 @@ impl ContinuumParticleProducer {
             debug_readback: false,
             stats: ContinuumProducerStats::default(),
             seed_payload_emitted: false,
+            sustain: None,
         })
+    }
+
+    /// Keep about `target_alive` particles live for as long as the effect runs (see
+    /// [`SustainedEmission`]). Enlarges the resident capacity to the ring size, which is a new
+    /// layout: the next frame re-emits the seed payload. `target_alive == 0` turns it off.
+    pub fn enable_sustained_emission(&mut self, target_alive: u32) -> Result<(), String> {
+        if target_alive == 0 {
+            self.sustain = None;
+            return Ok(());
+        }
+        let e = &self.recipe.emitter;
+        let [lo, hi] = e.lifetime_s;
+        if !(lo > 0.0 && hi >= lo && hi.is_finite()) {
+            return Err(format!("sustained emission: bad lifetime range [{lo}, {hi}]"));
+        }
+        let mean = 0.5 * (lo + hi);
+        let jitter = (hi - lo) / (hi + lo);
+        let ring = ((target_alive as f64) * (1.0 + f64::from(jitter))).ceil() as u32;
+        let rate = ring as f32 / hi;
+        let [s_lo, s_hi] = e.radial_speed_mps;
+        let [r_lo, r_hi] = e.radius_m;
+        let template = ParticleBurst::new(
+            Vec3::from_array(e.center_m),
+            Vec3::ZERO,
+            mean,
+            1,
+            self.recipe.seed,
+        )
+        .with_color(e.color_linear, 0.5 * (r_lo + r_hi))
+        .with_spread(e.shell_radius_m, 0.5 * (s_lo + s_hi), jitter)
+        .with_emit_trail(e.emit_trail)
+        .with_recycle(true);
+        let required = ring.max(self.seed.particles.len() as u32);
+        if self.seed.resident_capacity != required {
+            self.seed.resident_capacity = required;
+            self.seed_payload_emitted = false;
+        }
+        self.sustain = Some(SustainedEmission {
+            target_alive,
+            ring_capacity: ring,
+            rate_per_second: rate,
+            template,
+            accumulator: 0.0,
+        });
+        Ok(())
+    }
+
+    /// The sustained-emission settings, if enabled.
+    #[must_use]
+    pub const fn sustained_emission(&self) -> Option<&SustainedEmission> {
+        self.sustain.as_ref()
     }
 
     /// The authored IR recipe this producer owns.
@@ -538,7 +613,20 @@ impl ContinuumParticleProducer {
             return None;
         }
         let mut sim = if self.seed_payload_emitted {
-            self.frame_header_input()
+            let mut header = self.frame_header_input();
+            if let Some(sustain) = self.sustain.as_mut() {
+                // One recycling burst per frame after the seed (bursts cannot ride the seed call).
+                sustain.accumulator += sustain.rate_per_second * header.dt;
+                let n = (sustain.accumulator.floor() as u32).min(sustain.ring_capacity);
+                sustain.accumulator -= n as f32;
+                if n > 0 {
+                    let mut burst = sustain.template;
+                    burst.count = n;
+                    burst.seed = self.recipe.seed.wrapping_add(frame_index.wrapping_mul(7_919));
+                    header.resident_bursts.push(burst);
+                }
+            }
+            header
         } else {
             self.seed_payload_emitted = true;
             self.seed.clone()
@@ -676,6 +764,43 @@ mod tests {
         p.set_enabled(false);
         assert!(p.frame_input(eye, 9).is_none());
         assert_eq!(p.stats().frames_emitted, 2);
+    }
+
+    #[test]
+    fn sustained_emission_sizes_the_ring_and_emits_one_recycling_burst_per_frame() {
+        const RECIPE_100K: &str = include_str!(
+            "../../../docs/design/continuum-100k-runtime-v1/continuum.ember_shell.runtime_100k.v1.json"
+        );
+        let mut p = ContinuumParticleProducer::from_json_str(RECIPE_100K).unwrap();
+        p.set_enabled(true);
+        let seed_sha = p.seed_sha256().to_string();
+        p.enable_sustained_emission(100_000).unwrap();
+        // Lifetime [0.12, 0.65] s: jitter 0.53/0.77, ring = ceil(100k * (1 + jitter)).
+        let s = *p.sustained_emission().unwrap();
+        assert_eq!(s.ring_capacity, 168_832);
+        assert!((s.rate_per_second - 168_832.0 / 0.65).abs() < 1.0);
+        assert_eq!(p.resident_capacity(), 168_832);
+        assert_eq!(p.seed_sha256(), seed_sha, "the authored seed itself is unchanged");
+
+        let seed = p.frame_input(Vec3::ZERO, 0).unwrap();
+        assert_eq!(seed.particles.len(), 100_000);
+        assert!(seed.resident_bursts.is_empty(), "no burst rides the seed call");
+        assert_eq!(seed.resident_capacity, 168_832);
+        let mut total = 0u64;
+        for f in 1..=60u32 {
+            let frame = p.frame_input(Vec3::ZERO, f).unwrap();
+            assert!(frame.particles.is_empty());
+            assert_eq!(frame.resident_capacity, 168_832, "layout key stays stable");
+            assert_eq!(frame.resident_bursts.len(), 1);
+            let b = frame.resident_bursts[0];
+            assert!(b.recycle && b.emit_trail);
+            assert_eq!(b.seed, 1337u32.wrapping_add(f * 7_919));
+            total += u64::from(b.count);
+        }
+        // One second of emission at dt = 1/60 equals the rate (to within one particle).
+        assert!((total as f64 - f64::from(s.rate_per_second)).abs() <= 1.0, "{total}");
+        p.enable_sustained_emission(0).unwrap();
+        assert!(p.frame_input(Vec3::ZERO, 61).unwrap().resident_bursts.is_empty());
     }
 
     #[test]

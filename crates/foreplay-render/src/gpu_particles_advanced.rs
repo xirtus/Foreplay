@@ -550,6 +550,11 @@ pub struct ParticleBurst {
     /// Fractional lifetime variation (`lifetime * (1 + jitter * signed hash)`).
     pub lifetime_jitter: f32,
     pub emit_trail: bool,
+    /// Fixed-capacity recycling (Niagara-style): instead of appending past the active range,
+    /// write the `count` slots at the runner's ring cursor over the whole reserved capacity,
+    /// wrapping at the end and overwriting the oldest slots. This keeps a sustained emitter at a
+    /// steady live count with no growth and no host upload. `false` keeps the append semantics.
+    pub recycle: bool,
 }
 
 impl ParticleBurst {
@@ -568,6 +573,7 @@ impl ParticleBurst {
             speed_spread: 0.0,
             lifetime_jitter: 0.0,
             emit_trail: false,
+            recycle: false,
         }
     }
 
@@ -594,6 +600,13 @@ impl ParticleBurst {
     #[must_use]
     pub const fn with_emit_trail(mut self, emit_trail: bool) -> Self {
         self.emit_trail = emit_trail;
+        self
+    }
+
+    /// Recycle the oldest resident slots at the ring cursor (see [`Self::recycle`]).
+    #[must_use]
+    pub const fn with_recycle(mut self, recycle: bool) -> Self {
+        self.recycle = recycle;
         self
     }
 }
@@ -2035,6 +2048,8 @@ pub struct AdvancedParticlesGpuRunner {
     resident_active: u32,
     /// Resident slot capacity reserved at the seed for incremental spawns.
     resident_capacity: u32,
+    /// Next slot a recycling burst writes (`[0, resident_capacity)`, wraps).
+    resident_ring_cursor: u32,
     /// Child-ring cursor at the resident seed (`input.child_cursor`). After the seed the
     /// resident GPU counters carry the cursor; the host never round-trips it for the frame path.
     resident_child_cursor_base: u32,
@@ -2206,6 +2221,7 @@ impl AdvancedParticlesGpuRunner {
             spawn: ParticleSpawnMetrics::default(),
             resident_layout: None,
             resident_active: 0,
+            resident_ring_cursor: 0,
             resident_capacity: 0,
             resident_child_cursor_base: 0,
             resident_children_total: 0,
@@ -2609,6 +2625,8 @@ impl AdvancedParticlesGpuRunner {
                 input.particles.len().max(input.resident_capacity as usize) as u32;
             self.resident_child_cursor_base = input.child_cursor;
             self.resident_children_total = 0;
+            // Recycling bursts first fill the spare tail, then wrap over the oldest seed slots.
+            self.resident_ring_cursor = self.resident_active % self.resident_capacity.max(1);
         }
         // Sub-emitter child pool: it lives inside the reserved resident capacity. The active
         // range is extended once (monotonically) to cover the pool so the dead pool slots join
@@ -2768,10 +2786,22 @@ impl AdvancedParticlesGpuRunner {
                 .write_pod(device, queue, "pt_cnt", &seed_counters, rw_src);
             self.residency.counter_resets += 1;
         }
+        // The full 48-byte TrailVertex buffer is written only on readback steps (`cascade.y`);
+        // frame steps write the 16-byte draw payload alone. Sizing `pt_ribbon` for every step
+        // put 1,728 B per slot in one storage binding (172.8 MB at 100k), above the 128 MiB
+        // `max_storage_buffer_binding_size` of many Vulkan drivers (lavapipe rejects it).
+        let draw_bytes = (ribbon_bytes / 3).max(16);
+        let max_binding = u64::from(device.limits().max_storage_buffer_binding_size);
+        if draw_bytes > max_binding || (readback && ribbon_bytes > max_binding) {
+            return Err(RenderHardwareError::Execution(format!(
+                "particle ribbon buffer of {} bytes for {p_count} slot(s) exceeds this device's storage binding limit of {max_binding} bytes",
+                if readback { ribbon_bytes } else { draw_bytes }
+            )));
+        }
         self.pool.ensure_storage(
             device,
             "pt_ribbon",
-            ribbon_bytes,
+            if readback { ribbon_bytes } else { std::mem::size_of::<TrailVertex>() as u64 },
             wgpu::BufferUsages::COPY_SRC,
         );
         // Compact draw-only ribbon payload: one 16-byte vec4 per vertex (position + alpha).
@@ -2779,7 +2809,7 @@ impl AdvancedParticlesGpuRunner {
         self.pool.ensure_storage(
             device,
             "pt_ribbon_draw",
-            (ribbon_bytes / 3).max(16),
+            draw_bytes,
             wgpu::BufferUsages::COPY_SRC,
         );
         // GPU-side alive compaction outputs. These are never written from the CPU: the
@@ -3327,8 +3357,20 @@ impl AdvancedParticlesGpuRunner {
             ));
         }
         let count = burst.count;
-        let offset = self.resident_active;
-        if count == 0 || offset as u64 + count as u64 > self.resident_capacity as u64 {
+        let ring_len = if burst.recycle { self.resident_capacity } else { 0 };
+        let offset = if burst.recycle {
+            self.resident_ring_cursor % self.resident_capacity.max(1)
+        } else {
+            self.resident_active
+        };
+        if burst.recycle && (count == 0 || count > self.resident_capacity) {
+            self.spawn.spawn_rejections += 1;
+            return Err(RenderHardwareError::Execution(format!(
+                "burst_resident: recycling burst of {count} slot(s) needs 1..={} (the reserved capacity)",
+                self.resident_capacity
+            )));
+        }
+        if !burst.recycle && (count == 0 || offset as u64 + count as u64 > self.resident_capacity as u64) {
             self.spawn.spawn_rejections += 1;
             return Err(RenderHardwareError::Execution(format!(
                 "burst_resident: requested {count} slot(s) at offset {offset}, but only {} of {} reserved slot(s) remain",
@@ -3376,7 +3418,9 @@ impl AdvancedParticlesGpuRunner {
             ],
             color_radius: [burst.color[0], burst.color[1], burst.color[2], burst.radius],
             params: [offset, count, burst.seed, u32::from(burst.emit_trail)],
-            params2: [burst.position_spread, burst.lifetime_jitter, cap as f32, 0.0],
+            // `w` = ring length for recycling bursts (0 = append). f32 holds slot counts exactly
+            // up to 2^24, far above any resident capacity.
+            params2: [burst.position_spread, burst.lifetime_jitter, cap as f32, ring_len as f32],
         };
         self.pool.write_pod(
             device,
@@ -3401,7 +3445,18 @@ impl AdvancedParticlesGpuRunner {
             None,
         );
         enc.submit(queue);
-        self.resident_active = offset + count;
+        if burst.recycle {
+            let end = offset as u64 + count as u64;
+            if end >= self.resident_capacity as u64 {
+                // Wrapped (or reached the end): every reserved slot is now in the active range.
+                self.resident_active = self.resident_capacity;
+            } else {
+                self.resident_active = self.resident_active.max(end as u32);
+            }
+            self.resident_ring_cursor = (end % self.resident_capacity as u64) as u32;
+        } else {
+            self.resident_active = offset + count;
+        }
         let descriptor_bytes = std::mem::size_of::<ParticleBurstUniforms>() as u64;
         self.spawn.spawn_requests += 1;
         self.spawn.spawn_slots_appended += count as u64;
@@ -3797,7 +3852,8 @@ fn cs_expand_particle_burst(@builtin(global_invocation_id) gid: vec3<u32>) {
     if k >= b.params.y {
         return;
     }
-    let slot = b.params.x + k;
+    let ring = u32(b.params2.w);
+    let slot = select(b.params.x + k, (b.params.x + k) % max(ring, 1u), ring > 0u);
     if slot >= arrayLength(&particles) {
         return;
     }
@@ -5352,6 +5408,62 @@ mod tests {
         assert_eq!(lr.trail_indices, r.trail_indices);
         assert!(lr.args_consistent());
         assert_eq!(legacy.residency_metrics().particle_state_uploads, 1);
+    }
+
+    #[test]
+    fn gpu_runner_recycling_burst_keeps_a_steady_live_count_in_fixed_capacity() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            return;
+        };
+        // Lifetime 0.105 s at dt 1/60: alive for the step that spawns it and five more,
+        // expired on the seventh (age 7/60 >= 0.105). 4 per step => steady 24 alive.
+        let life = 0.105_f32;
+        let mut particles = Vec::new();
+        for i in 0..8u32 {
+            particles.push(AdvancedGpuParticle::new(
+                Vec3::new(i as f32 * 0.1, 0.0, 0.0),
+                Vec3::ZERO,
+                life,
+                [1.0, 0.5, 0.2],
+                0.05,
+                10 + i,
+                false,
+            ));
+        }
+        let mut sim = AdvancedParticleSimInput::new(particles, 4);
+        sim.dt = 1.0 / 60.0;
+        sim.gravity = Vec3::ZERO;
+        sim.damping = 0.0;
+        sim.resident_state = true;
+        sim.resident_capacity = 32;
+        let mut runner = AdvancedParticlesGpuRunner::new(device, None);
+        runner.step_resident(device, queue, &sim).expect("seed");
+        let uploads_after_seed = runner.residency_metrics().particle_state_uploads;
+
+        let mut offsets = Vec::new();
+        for step in 0..40u32 {
+            let burst = ParticleBurst::new(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), life, 4, 9000 + step * 4)
+                .with_spread(0.1, 0.2, 0.0)
+                .with_recycle(true);
+            let r = runner.burst_resident(device, queue, &burst).expect("recycling burst");
+            assert!(r.gpu_burst);
+            assert_eq!(r.particle_state_bytes_uploaded, 0);
+            assert!(r.active_count <= 32, "never grows past the reserved capacity");
+            offsets.push(r.slot_offset);
+            runner.step_resident(device, queue, &sim).expect("step");
+        }
+        // The cursor starts after the 8 seed slots and wraps over the 32-slot ring.
+        assert_eq!(&offsets[..8], &[8, 12, 16, 20, 24, 28, 0, 4]);
+        assert_eq!(runner.resident_active_count(), 32);
+        assert_eq!(runner.residency_metrics().particle_state_uploads, uploads_after_seed);
+        let rb = runner.read_compaction_state(device, queue).expect("compaction readback");
+        assert!(rb.args_consistent());
+        assert_eq!(rb.alive_count(), 24, "steady state = rate x lifetime in steps");
+
+        // A recycling burst larger than the ring is rejected, not silently clipped.
+        let too_big = ParticleBurst::new(Vec3::ZERO, Vec3::ZERO, life, 33, 1).with_recycle(true);
+        assert!(runner.burst_resident(device, queue, &too_big).is_err());
     }
 
     #[test]
