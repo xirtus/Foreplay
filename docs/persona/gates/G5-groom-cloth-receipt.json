@@ -1,21 +1,22 @@
 {
   "gate": "G5 \u2014 Groom / garment / cloth / material",
-  "round": 44,
-  "attempted_at_utc": "2026-12-22T03:31:42Z",
-  "recorded_at_utc": "2026-12-22T03:35:00Z",
+  "round": 70,
+  "attempted_at_utc": "2026-12-22T10:59:17Z",
+  "recorded_at_utc": "2026-12-22T11:05:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round44 G5 re-audit after round43 follow-up: still FAIL \u2014 1 PASS / 3 FAIL. G5-1 PASS retained. G5-2 moved: persisted GroomRenderConfig (strand_lod_subdivisions 1..4, cards_enabled=false, physics_enabled=false placeholders; test3 pass) survives reopen, but no actual card geometry/atlas or physics state exists and no hole metric. G5-3 moved: second-shape static G1 gate passes 121/121 (worst +0.544269mm; area .876207-1.199507; dot .979515;0 flips;0/0 pairs;677.4s) but seam 1.516mm>1.0mm threshold and gravity-on partial 114/121 (14 fail from750, worst .196mm,13 flips,1800s timeout). G5-4 moved: pose9 head-turn LOD IoU .980384 (masks22187/22134,diff439) but still hair-only one pose, no combined cloth/intersection tolerance/multi-pose/Player LOD. No G5 candidate; no G6.",
+  "summary": "Round70 G5 re-audit after rounds62\u201369: still FAIL \u2014 1 PASS / 3 FAIL. G5-1 PASS retained. G5-2 still FAIL: real derived cards now exist from Studio-seat 68,005 strands / 715 guide IDs from pgdraw source_id, GroomCardsReceipt geometry/atlas/provenance/guide ids persisted plus card_melanin .55, card_redness1.0,width5mm,atlas_dilation_radius20; render natural brown/no broad face strips; mask30,497 vs strand target35,459 (86%), hairline67/97 vs63/97, chroma22.78 vs23.69 but spec6.74 vs7.58, a*8.90 vs13.81. Still no actual groom physics/simulation (physics_enabled=false; authored defaults only) and no hole/bald-strip proof across checked views (one fixed 512\u00b2 front only; no connected-hole metric). G5-3/G5-4 unchanged FAIL. No G5 candidate; no G6.",
   "snapshot": {
-    "head": "8b0c1cfa355089cd6e1a319bb4a0afa8354bab91",
-    "content_sha256": "5f46545cb786556590aeb02235ef387c5b994f458cd660f6954f2acd1d78c495",
-    "computed_at_utc": "2026-12-22T03:34:56Z",
-    "files": 5050,
-    "total_bytes": 893961461,
+    "head": "eb9c1612aea6dc1802994e1158fda49ff3c974e2",
+    "head_message": "Round 69: best card candidate mask86% hairline67 but a* remains short",
+    "content_sha256": "ac738f4c1840bb1604740d4b3ed2da4b0ed2cf8e80d200b2979c8d8de93c5995",
+    "computed_at_utc": "2026-12-22T11:01:08Z",
+    "files": 5579,
+    "total_bytes": 957558289,
     "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r44-tree-digest.txt",
-    "worktree_note": "HEAD 8b0c1cfa includes 349ca9c9 round43 G5 work; 8 unrelated dirty files excluded."
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r70-tree-digest.txt",
+    "worktree_note": "HEAD eb9c1612; clean worktree at snapshot."
   },
   "bullets": [
     {
@@ -27,8 +28,8 @@
     {
       "id": "G5-2",
       "status": "fail",
-      "evidence": "Round43: persisted GroomRenderConfig on CharacterGroomReceipt: strand_lod_subdivisions (1..4; default2), cards_enabled=false, physics_enabled=false (#[serde(default)] legacy). Studio reads persisted strand_lod_subdivisions when CLI override absent; round43 test round43_groom_render_config_persists_and_survives_reopen passes plus existing 3 grooms tests. Authored colour tint/width/curve geometry already persisted. Still FAIL: cards_enabled/physics_enabled are explicit authored-default placeholders with no effect; no actual card geometry/atlas, no actual groom simulation state, no source-recovered card/physics data; no-hole fixed-camera validation still open.",
-      "smallest_gap": "Persist a real card geometry/atlas path and actual groom physics state (not placeholders), reopen-test them, and record a fixed-camera hole metric."
+      "evidence": "Rounds62\u201369: real derived cards now exist. Studio-seat authored-groom 68,005 strands, 715 guide source_ids recovered from pgdraw source_id identity mapping to C++ guide_flag; GroomCardsReceipt persists quad_count 8,564, 4\u00d74 atlas, geometry_sha f2f5b33f\u2026, atlas_sha 8962f7d0\u2026 (strand-derived atlas, dilation radius20), provenance strand_to_card_baker_derived, guide_source_ids, card_melanin .55, card_redness1.0, card_width_mm5.0, atlas_dilation_radius20; reopen tests4 passed. Chosen render (512\u00b2 front) natural brown, no broad face strips: mask30,497 vs strand target35,459 (86%), hairline67/97 vs63, chroma22.78 vs23.69, spec6.74 vs7.58, L21.93 vs23.42, a*8.90 vs13.81. This closes actual-card geometry/atlas/persistence and authored colour config gaps. STILL FAIL: no actual groom physics/simulation state \u2014 only persisted authored defaults damping.1/collision.01/gravity1.0 with physics_enabled=false; no runtime consumer/simulated result/reopen state. No formal hole/bald-strip proof: only one fixed 512\u00b2 front capture, no connected-hole metric; mask is 86% of strand target, so no visible hole-free claim over checked views. Colour/spec still below strand target (a*64%, spec\u221211%, L\u22126%). Provenance is explicitly derived, not source cards; width/colour authored defaults never claimed source-recovered.",
+      "smallest_gap": "Add actual groom/card physics simulation state that survives reopen (not just config defaults), and produce a fixed-camera hole/bald-strip metric proving no gaps across the checked views (plus close or explicitly accept a*/spec/L target shortfall)."
     },
     {
       "id": "G5-3",
@@ -47,9 +48,9 @@
   "partial_count": 0,
   "fail_count": 3,
   "gaps": [
-    "G5-2: GroomRenderConfig persists LOD/placeholder flags; no actual card geometry/atlas or physics state, no hole metric.",
-    "G5-3: second-shape static121/121 + seam1.516>1.0 FAIL; gravity-on partial114/121,14 fail,13 flips,timeout; synthetic shoulder33/121 fail.",
-    "G5-4: pose9 LOD IoU.980384 but hair-only one non-neutral pose; no combined cloth/intersection tolerance/multi-pose/Player LOD."
+    "G5-2: real derived cards + persisted receipt now exist, but no groom physics simulation/state (physics defaults only, disabled) and no formal no-hole/bald-strip proof beyond one fixed 512\u00b2 front view; look still below strand target a*/spec/L.",
+    "G5-3: unchanged FAIL \u2014 second-shape seam1.516>1.0mm; gravity-on partial114/121,14 fail,13 flips,timeout; synthetic shoulder33/121 fail.",
+    "G5-4: unchanged FAIL \u2014 pose9 LOD IoU.980384 hair-only one non-neutral pose; no combined cloth/intersection tolerance/multi-pose/Player LOD."
   ],
   "evidence_sources": [
     "docs/persona/mhpkg-groom-cpp-findings.md",
@@ -59,10 +60,12 @@
     "docs/persona/research/cloth-research.md",
     "docs/persona/tina-hair-round24.md",
     "docs/persona/authored-groom-documents.md",
-    "docs/persona/super-persona-status.md"
+    "docs/persona/super-persona-status.md",
+    "docs/persona/tina-hair-round62-g5-2-cards.md",
+    "port_mounts/persona-tina-g5-2-cards/cards_metrics_strandatlas_50mm_dil20_red10.json"
   ],
   "verification_limits": [
-    "No heavy fixtures/renders rerun; evidence from round43 commits/docs/results files (port_mounts/persona-tina-g5-3-second-shape/RESULTS.md, g5-4-hair-lod-continuity.md, tina-hair-round43-g5-2-config.md) and checked code/test records. 8 unrelated dirty files excluded."
+    "Round70 evidence is checked-in rounds62\u201369 docs/metrics and code review; no G5 suites/renders rerun by this audit. Rounds62\u201369 report GroomCard tests4 passed previously. G5-3/G5-4 unchanged from round44; no new audit. G7 round59 candidate PASS4/4, G6 still2/4."
   ],
-  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round43.md"
+  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round44.md"
 }

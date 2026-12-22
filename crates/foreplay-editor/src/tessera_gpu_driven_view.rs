@@ -931,11 +931,19 @@ impl TesseraGpuDrivenViewState {
         self.culler.total_workgroups_per_cull()
     }
 
-    /// Total compute dispatches recorded by one GPU-driven frame:
-    /// cull levels + produce + clear + indirect raster + finalize + indirect HW fallback + shade.
+    /// Number of single-workgroup `cs_hierarchy_prepare_dispatch` passes encoded by one cull
+    /// (one after every non-bottom non-empty LOD level).
+    #[must_use]
+    pub fn prepare_dispatch_count(&self) -> u32 {
+        self.culler.prepare_dispatch_count()
+    }
+
+    /// Total compute dispatches recorded by one GPU-driven frame: per-LOD hierarchy cull
+    /// passes + the single-workgroup prepare passes between them + produce + clear + indirect
+    /// raster + finalize + indirect HW fallback + shade.
     #[must_use]
     pub fn total_compute_dispatches(&self) -> u32 {
-        self.cull_dispatch_count() + 6
+        self.cull_dispatch_count() + self.prepare_dispatch_count() + 6
     }
 
     #[must_use]
@@ -1698,7 +1706,9 @@ mod tests {
         assert!(state.is_gpu_driven());
         assert!(state.dispatch_counts().raster_indirect);
         assert_eq!(state.work_item_capacity(), 20_971);
-        assert_eq!(state.total_compute_dispatches(), 4 + 6);
+        assert_eq!(state.cull_dispatch_count(), 4);
+        assert_eq!(state.prepare_dispatch_count(), 3);
+        assert_eq!(state.total_compute_dispatches(), 4 + 3 + 6);
 
         // Same primary-view camera as the Wave I 1M proof (view 18): eye (0,0,58.041), fov 15°.
         let mut cam = PerspectiveCamera3D::new(
@@ -1838,7 +1848,7 @@ mod tests {
         assert_eq!(state.work_item_capacity(), initial.work_items.len() as u32);
         assert_eq!(
             state.total_compute_dispatches(),
-            state.cull_dispatch_count() + 6
+            state.cull_dispatch_count() + state.prepare_dispatch_count() + 6
         );
         assert_eq!(
             state.cull_dispatch_schedule().len(),

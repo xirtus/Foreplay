@@ -1247,7 +1247,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "composite_instances": dispatch.composite_instances,
             },
             "total_compute_dispatches_per_frame": view.total_compute_dispatches(),
-            "count_formula": "cull dispatches + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1",
+            "count_formula": "cull dispatches + prepare dispatches (1 per non-bottom LOD) + produce 1 + clear 1 + indirect raster 1 + finalize 1 + indirect HW fallback 1 + shade 1",
             "culler_buffer_count": view.culler_buffer_count(),
             "culler_buffer_bytes": view.culler_buffer_bytes(),
         },

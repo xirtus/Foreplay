@@ -593,6 +593,11 @@ fn round62_cards_receipt_and_physics_defaults_survive_reopen() {
         atlas_dilation_radius: 20,
         card_width_mm: 3.0,
         card_redness: Some(0.6),
+        physics_state: Some(super_persona::GroomCardsPhysicsState {
+            solver: "persona_hair_ftl_xpbd_gpu".into(), steps: 2, dt_seconds: 1.0 / 60.0,
+            strand_count: 16, particle_count: 288, state_sha256: "c".repeat(64),
+            initial_state_sha256: "d".repeat(64), finite: true, state_changed: true,
+        }),
     };
     let receipt = receipt.with_cards(Some(cards.clone())).unwrap();
     assert_eq!(receipt.cards(), Some(&cards));

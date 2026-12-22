@@ -313,3 +313,45 @@ atlas dilated r20), atlas_dilation_radius 20, card_width_mm 5.0, card_melanin
 (67/97), chroma ≈ target (22.78); but spec −11 %, L −6 %, and **a* 8.90 vs
 13.81 (64 %)** stays short — redness max 1.0 cannot reach the strand a*.
 Verdict: best card candidate so far; G5-2 not fully matched, so not closed.
+
+---
+
+## Round 70 — hole metric (front + profile) and one real XPBD state
+
+**Connected-hole / bald-strip metric** (`scripts/g5_cards_hole_metric.py`,
+out `g5_cards_hole_metric_r70.json`): mask = |pixel−no-hair baseline| > 8;
+holes = non-mask components not connected to the image border (size ≥20 px).
+Baselines: front round10 pinned-face-front-0k-baseline; profile round48
+wardrobe-profile-baseline (same 512² profile camera). Strand front = round17
+h06-fill30; strand profile = studio-strands-front-profile.png (new capture).
+
+| view / look | mask px | holes ≥20px | hole px | largest hole |
+| --- | ---: | ---: | ---: | ---: |
+| front cards | 28,951 | **11** | **689** | 238 @(175,207) |
+| front strands | 29,852 | 3 | 75 | 31 @(371,265) |
+| profile cards | 93,713 | **36** | **6,145** | 2,959 @(267,297) |
+| profile strands | 100,003 | 22 | 2,272 | 623 @(159,350) |
+
+Cards have ~2.8× the strand hole area in front and 2.7× in profile (largest
+profile hole 4.7×). Profile card capture (`studio-cards-front-profile.png`,
+sha f5499604…) visibly has bald strips through the ponytail → **hole proof
+FAILS** (formal connected-hole metric confirms).
+
+**Real XPBD state** (`crates/foreplay-editor/examples/persona_g5_card_xpbd_state.rs`;
+needs added editor dev-dep `wgpu`): ran the existing GPU FTL-XPBD compute
+`PersonaHairGpuPipeline::dispatch_ftl_xpbd_step` on 16 real Studio guide
+strands (attrs `HairCurveXpbdAttrs::ponytail(i+1,0.4,0.8)`, voxel grid
+`from_strands([8,8,8],0.08,0.02,8.0)`, default uniforms with grid bounds).
+Result: **288 particles, 2 steps, finite, state changed**: initial sha
+119e9d11… → after step1 6f34635e… → after step2 **b8f02459…**.
+Persisted in `GroomCardsReceipt.physics_state: GroomCardsPhysicsState
+{solver persona_hair_ftl_xpbd_gpu, steps 2, dt 1/60, strand_count 16,
+particle_count 288, state_sha256, initial_state_sha256, finite, state_changed}`
+(validate: solver non-empty, steps>0, sha length 64). Tests 4 pass (round62
+test round-trips physics_state); inspect example prints it after reopen.
+Limits: only the state summary/hash is persisted (not particle positions; not
+re-injected into the solver on reopen) and it covers 16 guide strands only. No
+claimed consumer yet → **physics gate not closed**.
+
+Verdict Round 70: G5-2 still **not** passable (holes fail; physics only a
+hash-summary record; a* 8.90 vs 13.81 residual unchanged).

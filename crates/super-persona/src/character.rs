@@ -32,7 +32,7 @@ pub use animation::{CharacterAnimationClip, MAX_CHARACTER_ANIMATION_CLIPS};
 pub use garment::{
     CharacterGarmentAttachment, MAX_CHARACTER_GARMENT_ATTACHMENTS, MAX_CHARACTER_GARMENT_GLB_BYTES,
 };
-pub use groom::{GroomCardsReceipt, GroomReceipt as CharacterGroomReceipt, GroomRenderConfig};
+pub use groom::{GroomCardsPhysicsState, GroomCardsReceipt, GroomReceipt as CharacterGroomReceipt, GroomRenderConfig};
 
 pub const CHARACTER_DOCUMENT_SCHEMA: &str = "foreplay.persona.character/1";
 const MAX_DOCUMENT_BYTES: u64 = 1024 * 1024;

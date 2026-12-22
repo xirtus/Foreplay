@@ -85,6 +85,25 @@ impl GroomRenderConfig {
     }
 }
 
+/// Round-70 G5-2: persisted real GPU FTL-XPBD particle state summary (16 Studio
+/// guide strands, 2 steps) — solver identity + counts + state hashes only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroomCardsPhysicsState {
+    pub solver: String,
+    pub steps: u32,
+    pub dt_seconds: f32,
+    pub strand_count: u32,
+    pub particle_count: u32,
+    pub state_sha256: String,
+    #[serde(default)]
+    pub initial_state_sha256: String,
+    #[serde(default)]
+    pub finite: bool,
+    #[serde(default)]
+    pub state_changed: bool,
+}
+
 /// Round-62 G5-2: persisted derived card receipt (NOT source card data).
 ///
 /// Cards are baked deterministically from the authoured curves with
@@ -135,6 +154,9 @@ pub struct GroomCardsReceipt {
     /// Round-69 persisted authored card redness (pheomelanin) 0..=1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_redness: Option<f32>,
+    /// Round-70 persisted real XPBD simulated particle state summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics_state: Option<GroomCardsPhysicsState>,
 }
 
 impl GroomCardsReceipt {
@@ -152,6 +174,11 @@ impl GroomCardsReceipt {
         if let Some(r) = self.card_redness {
             if !r.is_finite() || !(0.0..=1.0).contains(&r) {
                 return Err(groom_error("card_redness must be finite in 0..=1"));
+            }
+        }
+        if let Some(p) = &self.physics_state {
+            if p.solver.is_empty() || p.steps == 0 || p.state_sha256.len() != 64 {
+                return Err(groom_error("invalid card physics_state"));
             }
         }
         for digest in [Some(self.geometry_sha256.as_str()), self.atlas_sha256.as_deref()] {

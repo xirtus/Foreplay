@@ -3682,6 +3682,7 @@ mod tests {
                 view.dispatch_counts(),
                 view.counts.clone(),
                 view.cull_dispatch_count(),
+                view.prepare_dispatch_count(),
                 view.total_compute_dispatches(),
                 view.is_gpu_driven(),
                 view.validation_creation_error.clone(),
@@ -3700,6 +3701,7 @@ mod tests {
             dispatch,
             counts,
             cull_dispatches,
+            prepare_dispatches,
             total_compute,
             gpu_driven,
             creation_error,
@@ -3724,7 +3726,7 @@ mod tests {
         assert!(counts.source_triangles > 100);
         assert!(counts.dag_clusters >= 1);
         assert!(counts.dag_lod_count >= 1);
-        assert_eq!(total_compute, cull_dispatches + 6);
+        assert_eq!(total_compute, cull_dispatches + prepare_dispatches + 6);
 
         let (cull, produced, snapshot) =
             with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {

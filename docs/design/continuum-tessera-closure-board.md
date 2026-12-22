@@ -356,3 +356,13 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G3y T-01 closure audit | **NOT CLOSED: 7 PASS / 3 PARTIAL / 0 FAIL / 3 NOT_MEASURED** | PASS: real1M→editor view persistent node, GPU indirect dispatch, oracle (0 mismatches), steady no-readback/HAL0, visible31,027px, validation clean, 1M source actual. PARTIAL: per-pass dispatch count (actual **13 compute dispatches/frame**, not 10: 4 indirect cull +3 prepare +produce+clear+raster+finalize+HWfallback+shade; omission in G3u/G3w receipts), before/after lacks same-view off→on pair/reduced legacy config, perf only standalone benchmark no presented-p95. NOT_MEASURED: hero asset class, windowed/presented (console locked), second backend. Chmod/verifier 27 evidence hashes/source anchors + self-test pass. [README](tessera-t01-closure-audit-v1/README.md) |
 
 **Correction:** earlier T‑01/1M rows saying 10 dispatches/frame omitted the three 1-workgroup `cs_hierarchy_prepare_dispatch` culls. Actual post‑G3r count is **13 compute dispatches/frame** (+composite). Numbers in G3u/G3w receipts were not updated; raw per-pass counts are correct.
+
+---
+
+## Wave N — close C-02 60Hz and remaining T-01 evidence gaps
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4r C-02 release 60Hz | Measure fresh release build of exact 100k zero-copy/shared path, with/without readback; quantify host frame wall + GPU busy. Fix CPU hotspot if measured (e.g. 19.2MB seed clone). | player runtime/producer/proof, release timing docs | real frame p95 <=16.67ms or exact blocker; update G2 |
+| G3z T-01 gaps | Add same-view before/after legacy pair with equal config, correct dispatch-count receipts, benchmark view frame timings; attempt remaining evidence gaps (hero real asset if feasible). | editor view/proof/docs (no core visbuf unless necessary) | T-01 clauses advance, evidence honest |
+| G5e Ledger refresh 4 | Refresh REA ledger through Wave M/N evidence | docs/ports/convergence/rea + validator | pin updated, claims reconciled, validator pass |

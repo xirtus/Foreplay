@@ -48,6 +48,8 @@ super-persona = { path = "../super-persona", features = ["provider-http-test-sup
 sha2 = "0.10"
 # Wave I G3o eframe_screenshot_probe example: eframe/egui-wgpu screenshot diagnostics.
 log = "0.4"
+# Round-70 G5-2 GPU hair FTL-XPBD state example.
+wgpu = { workspace = true }
 
 [lints]
 workspace = true
