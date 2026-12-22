@@ -1863,6 +1863,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-quarry",
  "libm",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
 ]
