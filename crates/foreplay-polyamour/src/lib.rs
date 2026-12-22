@@ -18,6 +18,7 @@ pub mod live_link;
 pub mod mesh;
 pub mod mesh_slicer;
 pub mod modifiers;
+pub mod offset_events;
 pub mod ops;
 pub mod pathtracer;
 pub mod persona_bridge;
