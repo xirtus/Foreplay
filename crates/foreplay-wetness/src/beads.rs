@@ -629,7 +629,7 @@ impl BeadSheet {
             }
             let trail = len(sub(b.p, b.from));
             if trail > 1.6 * a {
-                self.streaks.push(Streak { a: b.from, b: b.p, n: b.n, width: 0.75 * a, laid: self.clock });
+                self.streaks.push(Streak { a: b.from, b: b.p, n: b.n, width: 0.9 * a, laid: self.clock });
                 let at = b.from;
                 b.from = b.p;
                 // The streak pinches into beads.
@@ -656,14 +656,15 @@ impl BeadSheet {
     }
 
     /// Data for the shader: records sorted by the hash bucket of every cell they touch, and
-    /// where each bucket starts (`PACK_BUCKETS + 1` numbers). A record is two vec4:
-    /// a bead is `[p, radius] [slide direction x stretch, height]`, a streak
-    /// `[a, -width] [b, freshness 0..1]`. Only what is within `far` of `eye`, relative to
+    /// where each bucket starts (`PACK_BUCKETS + 1` numbers). A record is three
+    /// vec4: a bead is `[p, radius] [slide direction x stretch, height] [where its top faces,
+    /// 0..1 how much of a level pool it is]`, a streak `[a, -width] [b, freshness 0..1]
+    /// [normal, 0]`. Only what is within `far` of `eye`, relative to
     /// `origin`, is packed; at most `most` records.
     #[must_use]
-    pub fn pack(&self, eye: V3, far: f32, origin: V3, most: usize) -> (Vec<[f32; 8]>, Vec<u32>) {
-        let mut list: Vec<(u32, [f32; 8])> = Vec::new();
-        let mut put = |lo: V3, hi: V3, on: V3, n: V3, reach: f32, rec: [f32; 8]| {
+    pub fn pack(&self, eye: V3, far: f32, origin: V3, most: usize) -> (Vec<[f32; 12]>, Vec<u32>) {
+        let mut list: Vec<(u32, [f32; 12])> = Vec::new();
+        let mut put = |lo: V3, hi: V3, on: V3, n: V3, reach: f32, relief: f32, rec: [f32; 12]| {
             let (lo, hi) = (cell(lo, PACK_CELL), cell(hi, PACK_CELL));
             for x in lo[0]..=hi[0] {
                 for y in lo[1]..=hi[1] {
@@ -672,7 +673,7 @@ impl BeadSheet {
                         let c = [x, y, z].map(|i| (i as f32 + 0.5) * PACK_CELL);
                         let half = 0.5 * PACK_CELL;
                         let gap = [0, 1, 2].map(|i| ((c[i] - on[i]).abs() - half).max(0.0));
-                        let thick = half * (n[0].abs() + n[1].abs() + n[2].abs()) + 0.2 * reach + 0.0002;
+                        let thick = half * (n[0].abs() + n[1].abs() + n[2].abs()) + relief + 0.0002;
                         if dot(sub(c, on), n).abs() < thick && dot(gap, gap) < reach * reach {
                             list.push((bucket([x, y, z]) as u32, rec));
                         }
@@ -696,13 +697,18 @@ impl BeadSheet {
             let p = sub(b.p, origin);
             // Room for the tail and the shadow (see the shader's `grow`).
             let r = a * (1.45f32).max(1.12 * (1.0 + 2.2 * stretch));
+            // Wide water is a pool: its top is one level plane, whatever the rock below does.
+            let pool = ((a - 0.004) / 0.006).clamp(0.0, 1.0);
+            let flat = pool * ((b.n[1] - 0.7) / 0.2).clamp(0.0, 1.0) * (1.0 - v / 0.1).max(0.0);
+            let top = unit(add(mul(b.n, 1.0 - flat), [0.0, flat, 0.0]));
             put(
                 [p[0] - r, p[1] - r, p[2] - r],
                 [p[0] + r, p[1] + r, p[2] + r],
                 p,
                 b.n,
                 r,
-                [p[0], p[1], p[2], a, dir[0], dir[1], dir[2], height],
+                (0.2 + 0.4 * pool) * r,
+                [p[0], p[1], p[2], a, dir[0], dir[1], dir[2], height, top[0], top[1], top[2], pool],
             );
         }
         for s in &self.streaks {
@@ -718,7 +724,8 @@ impl BeadSheet {
                 mul(add(a, b), 0.5),
                 s.n,
                 w + 0.5 * len(sub(a, b)),
-                [a[0], a[1], a[2], -w, b[0], b[1], b[2], fresh],
+                0.3 * (w + 0.5 * len(sub(a, b))),
+                [a[0], a[1], a[2], -w, b[0], b[1], b[2], fresh, s.n[0], s.n[1], s.n[2], 0.0],
             );
         }
         let mut starts = vec![0u32; PACK_BUCKETS + 1];
@@ -730,7 +737,7 @@ impl BeadSheet {
             starts[i + 1] += starts[i];
         }
         let mut at = starts.clone();
-        let mut out = vec![[0.0f32; 8]; list.len()];
+        let mut out = vec![[0.0f32; 12]; list.len()];
         for (h, rec) in list {
             out[at[h as usize] as usize] = rec;
             at[h as usize] += 1;
