@@ -29,7 +29,12 @@ impl Rng {
 }
 
 fn v(pos: [f32; 3], normal: [f32; 3], uv: [f32; 2], aux: f32) -> ScatterVertex {
-    ScatterVertex { pos, normal, uv, aux }
+    ScatterVertex {
+        pos,
+        normal,
+        uv,
+        aux,
+    }
 }
 
 fn norm(a: [f32; 3]) -> [f32; 3] {
@@ -45,7 +50,12 @@ pub fn ground(half: f32, n: u32) -> ScatterPrototype {
     for j in 0..=n {
         for i in 0..=n {
             let (u, w) = (i as f32 / n as f32, j as f32 / n as f32);
-            vs.push(v([(u * 2.0 - 1.0) * half, 0.0, (w * 2.0 - 1.0) * half], [0.0, 1.0, 0.0], [u, w], 0.0));
+            vs.push(v(
+                [(u * 2.0 - 1.0) * half, 0.0, (w * 2.0 - 1.0) * half],
+                [0.0, 1.0, 0.0],
+                [u, w],
+                0.0,
+            ));
         }
     }
     for j in 0..n {
@@ -54,7 +64,15 @@ pub fn ground(half: f32, n: u32) -> ScatterPrototype {
             is.extend_from_slice(&[a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2]);
         }
     }
-    ScatterPrototype { lods: vec![ScatterLod { vertices: vs, indices: is, min_px: 0.0 }], material: 0, two_sided: false }
+    ScatterPrototype {
+        lods: vec![ScatterLod {
+            vertices: vs,
+            indices: is,
+            min_px: 0.0,
+        }],
+        material: 0,
+        two_sided: false,
+    }
 }
 
 /// A tuft of `blades` thin bent blades (2 triangles each, two-sided), `h` metres tall.
@@ -71,15 +89,32 @@ fn tuft_lod(blades: u32, h: f32, radius: f32, width: f32, seed: u64, min_px: f32
         let (dx, dz) = (ang.cos() * lean * tall, ang.sin() * lean * tall);
         let side = [-ang.sin() * width, 0.0, ang.cos() * width];
         let up = norm([dx, tall, dz]);
-        let nrm = norm([up[1] * side[2] - up[2] * side[1], up[2] * side[0] - up[0] * side[2], up[0] * side[1] - up[1] * side[0]]);
+        let nrm = norm([
+            up[1] * side[2] - up[2] * side[1],
+            up[2] * side[0] - up[0] * side[2],
+            up[0] * side[1] - up[1] * side[0],
+        ]);
         let base = vs.len() as u32;
         vs.push(v([bx - side[0], 0.0, bz - side[2]], nrm, [0.0, 0.0], 0.0));
         vs.push(v([bx + side[0], 0.0, bz + side[2]], nrm, [1.0, 0.0], 0.0));
         vs.push(v([bx + dx, tall, bz + dz], nrm, [0.5, 1.0], 1.0));
-        vs.push(v([bx + dx * 0.5 + side[0] * 0.6, tall * 0.55, bz + dz * 0.5 + side[2] * 0.6], nrm, [0.8, 0.55], 0.55));
+        vs.push(v(
+            [
+                bx + dx * 0.5 + side[0] * 0.6,
+                tall * 0.55,
+                bz + dz * 0.5 + side[2] * 0.6,
+            ],
+            nrm,
+            [0.8, 0.55],
+            0.55,
+        ));
         is.extend_from_slice(&[base, base + 1, base + 3, base, base + 3, base + 2]);
     }
-    ScatterLod { vertices: vs, indices: is, min_px }
+    ScatterLod {
+        vertices: vs,
+        indices: is,
+        min_px,
+    }
 }
 
 /// Moss tuft, about 3 cm across.
@@ -107,8 +142,17 @@ fn leaf_lod(len: f32, nx: u32, ny: u32, min_px: f32) -> ScatterLod {
             let x = (s * 2.0 - 1.0) * wid;
             let z = (t - 0.5) * len;
             let y = 0.07 * len * (s * 2.0 - 1.0).powi(2) + 0.05 * len * (t - 0.5).powi(2) * 4.0;
-            let nrm = norm([-(0.36 * len * (s * 2.0 - 1.0)) / wid.max(1e-4) * 0.3, 1.0, -0.48 * len * (t - 0.5)]);
-            vs.push(v([x, y + 0.001, z], nrm, [s, t], (y / (0.3 * len)).min(1.0) * 0.6 + 0.4));
+            let nrm = norm([
+                -(0.36 * len * (s * 2.0 - 1.0)) / wid.max(1e-4) * 0.3,
+                1.0,
+                -0.48 * len * (t - 0.5),
+            ]);
+            vs.push(v(
+                [x, y + 0.001, z],
+                nrm,
+                [s, t],
+                (y / (0.3 * len)).min(1.0) * 0.6 + 0.4,
+            ));
         }
     }
     for j in 0..ny {
@@ -117,14 +161,22 @@ fn leaf_lod(len: f32, nx: u32, ny: u32, min_px: f32) -> ScatterLod {
             is.extend_from_slice(&[a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2]);
         }
     }
-    ScatterLod { vertices: vs, indices: is, min_px }
+    ScatterLod {
+        vertices: vs,
+        indices: is,
+        min_px,
+    }
 }
 
 /// Fallen leaf, 4.5 cm.
 #[must_use]
 pub fn leaf() -> ScatterPrototype {
     ScatterPrototype {
-        lods: vec![leaf_lod(0.045, 4, 8, 20.0), leaf_lod(0.045, 2, 3, 6.0), leaf_lod(0.045, 1, 1, 1.5)],
+        lods: vec![
+            leaf_lod(0.045, 4, 8, 20.0),
+            leaf_lod(0.045, 2, 3, 6.0),
+            leaf_lod(0.045, 1, 1, 1.5),
+        ],
         material: 2,
         two_sided: true,
     }
@@ -140,8 +192,17 @@ fn pebble_lod(seg: u32, ring: u32, min_px: f32) -> ScatterLod {
             let ph = std::f32::consts::TAU * i as f32 / seg as f32;
             let bump = 1.0 + 0.12 * (3.0 * ph).sin() * th.sin() + 0.07 * (5.0 * th + ph).cos();
             let n = [th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin()];
-            let p = [0.0125 * n[0] * bump, 0.006 + 0.007 * n[1] * bump, 0.010 * n[2] * bump];
-            vs.push(v(p, norm([n[0], n[1] * 1.8, n[2]]), [i as f32 / seg as f32, j as f32 / ring as f32], (n[1] * 0.5 + 0.5).max(0.2)));
+            let p = [
+                0.0125 * n[0] * bump,
+                0.006 + 0.007 * n[1] * bump,
+                0.010 * n[2] * bump,
+            ];
+            vs.push(v(
+                p,
+                norm([n[0], n[1] * 1.8, n[2]]),
+                [i as f32 / seg as f32, j as f32 / ring as f32],
+                (n[1] * 0.5 + 0.5).max(0.2),
+            ));
         }
     }
     for j in 0..ring {
@@ -150,12 +211,20 @@ fn pebble_lod(seg: u32, ring: u32, min_px: f32) -> ScatterLod {
             is.extend_from_slice(&[a, a + 1, a + seg + 1, a + 1, a + seg + 2, a + seg + 1]);
         }
     }
-    ScatterLod { vertices: vs, indices: is, min_px }
+    ScatterLod {
+        vertices: vs,
+        indices: is,
+        min_px,
+    }
 }
 
 #[must_use]
 pub fn pebble() -> ScatterPrototype {
-    ScatterPrototype { lods: vec![pebble_lod(16, 10, 16.0), pebble_lod(6, 4, 3.0)], material: 3, two_sided: false }
+    ScatterPrototype {
+        lods: vec![pebble_lod(16, 10, 16.0), pebble_lod(6, 4, 3.0)],
+        material: 3,
+        two_sided: false,
+    }
 }
 
 /// Twig: a bent 6-sided tube, 12 cm.
@@ -172,18 +241,38 @@ pub fn twig() -> ScatterPrototype {
                 let a = std::f32::consts::TAU * i as f32 / sides as f32;
                 let (c, s) = (a.cos(), a.sin());
                 let r = 0.0022 * (1.0 - 0.4 * t);
-                vs.push(v([r * c, yc + r * s, z], [c, s, 0.0], [i as f32 / sides as f32, t], (s * 0.5 + 0.5).max(0.25)));
+                vs.push(v(
+                    [r * c, yc + r * s, z],
+                    [c, s, 0.0],
+                    [i as f32 / sides as f32, t],
+                    (s * 0.5 + 0.5).max(0.25),
+                ));
             }
         }
         for j in 0..segs {
             for i in 0..sides {
                 let a = j * (sides + 1) + i;
-                is.extend_from_slice(&[a, a + sides + 1, a + 1, a + 1, a + sides + 1, a + sides + 2]);
+                is.extend_from_slice(&[
+                    a,
+                    a + sides + 1,
+                    a + 1,
+                    a + 1,
+                    a + sides + 1,
+                    a + sides + 2,
+                ]);
             }
         }
-        ScatterLod { vertices: vs, indices: is, min_px }
+        ScatterLod {
+            vertices: vs,
+            indices: is,
+            min_px,
+        }
     };
-    ScatterPrototype { lods: vec![lod(6, 6, 16.0), lod(3, 2, 3.0)], material: 4, two_sided: false }
+    ScatterPrototype {
+        lods: vec![lod(6, 6, 16.0), lod(3, 2, 3.0)],
+        material: 4,
+        two_sided: false,
+    }
 }
 
 /// The five prototypes in id order: ground, moss, leaf, pebble, twig.
@@ -204,7 +293,8 @@ fn place(yaw: f32, tilt: f32, scale: f32, x: f32, y: f32, z: f32) -> [[f32; 4]; 
 }
 
 fn patch_noise(x: f32, z: f32) -> f32 {
-    0.5 + 0.25 * (x * 2.1 + 0.7).sin() * (z * 1.7 - 0.3).cos() + 0.25 * (x * 4.3 - z * 3.1).sin() * 0.8
+    0.5 + 0.25 * (x * 2.1 + 0.7).sin() * (z * 1.7 - 0.3).cos()
+        + 0.25 * (x * 4.3 - z * 3.1).sin() * 0.8
 }
 
 /// About `n` instances over a `half`-metre square: moss in patches, leaves between them,
@@ -213,7 +303,13 @@ fn patch_noise(x: f32, z: f32) -> f32 {
 pub fn instances(n: usize, half: f32, seed: u64) -> Vec<ScatterInstance> {
     let mut r = Rng::new(seed);
     let mut out = Vec::with_capacity(n + 1);
-    out.push(ScatterInstance { m: place(0.0, 0.0, 1.0, 0.0, 0.0, 0.0), proto: 0, seed: 1, a: 0.0, sat: 0.2 });
+    out.push(ScatterInstance {
+        m: place(0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
+        proto: 0,
+        seed: 1,
+        a: 0.0,
+        sat: 0.2,
+    });
     while out.len() < n + 1 {
         let (x, z) = (r.range(-half, half), r.range(-half, half));
         let moss = patch_noise(x, z);
@@ -225,7 +321,12 @@ pub fn instances(n: usize, half: f32, seed: u64) -> Vec<ScatterInstance> {
         } else if r.f() < moss {
             (1, r.range(0.7, 1.5), r.range(-0.15, 0.15), 0.0)
         } else {
-            (2, r.range(0.7, 1.3), r.range(-0.12, 0.12), r.range(0.0, 0.004))
+            (
+                2,
+                r.range(0.7, 1.3),
+                r.range(-0.12, 0.12),
+                r.range(0.0, 0.004),
+            )
         };
         out.push(ScatterInstance {
             m: place(r.range(0.0, std::f32::consts::TAU), tilt, scale, x, y, z),

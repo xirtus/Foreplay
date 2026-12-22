@@ -86,6 +86,18 @@ struct Screen {
     resolve: [wgpu::BindGroup; 2],
 }
 
+/// How a picture goes with those drawn before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Blend {
+    /// It follows them: what is still in sight is blended in, wherever the camera went.
+    #[default]
+    Follow,
+    /// A new scene: nothing of them shows.
+    Cut,
+    /// It is averaged with them as it stands, for film: several moments of one frame.
+    Add,
+}
+
 /// A forest floor that can be drawn every frame.
 #[derive(Debug)]
 pub struct LiveFloor {
@@ -107,6 +119,10 @@ pub struct LiveFloor {
     eye_group: wgpu::BindGroup,
     groups: [wgpu::BindGroup; 3],
     sun_map: wgpu::TextureView,
+    sun_whole: wgpu::Texture,
+    /// The sun's map of what lies still; moving pieces are drawn over a copy of it.
+    sun_rest: wgpu::Texture,
+    rest_due: bool,
     sky_maps: wgpu::TextureView,
     sky_layers: Vec<wgpu::TextureView>,
     skies: [SkyDir; SKIES as usize],
@@ -115,6 +131,7 @@ pub struct LiveFloor {
     before: Option<(M4, [f32; 3])>,
     count: u32,
     stale: bool,
+    blend: Blend,
     /// Sky directions to renew before the ring is right again, and how many a change renews.
     sky_due: u32,
     sky_turn: u32,
@@ -311,8 +328,10 @@ impl LiveFloor {
             ),
         ];
         let att = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let sun_map = texture(dev, "sun map", (SUN_MAP, SUN_MAP, 1), DEPTH, att)
-            .create_view(&Default::default());
+        let sun = |usage| texture(dev, "sun map", (SUN_MAP, SUN_MAP, 1), DEPTH, att | usage);
+        let sun_whole = sun(wgpu::TextureUsages::COPY_DST);
+        let sun_rest = sun(wgpu::TextureUsages::COPY_SRC);
+        let sun_map = sun_whole.create_view(&Default::default());
         let sky = texture(dev, "sky maps", (SKY_MAP, SKY_MAP, SKIES), DEPTH, att);
         let sky_layers = (0..SKIES)
             .map(|i| {
@@ -385,6 +404,9 @@ impl LiveFloor {
             eye_group,
             groups,
             sun_map,
+            sun_whole,
+            sun_rest,
+            rest_due: true,
             sky_maps: sky.create_view(&Default::default()),
             sky_layers,
             skies: [SkyDir::zeroed(); SKIES as usize],
@@ -392,6 +414,7 @@ impl LiveFloor {
             before: None,
             count: 0,
             stale: true,
+            blend: Blend::Cut,
             sky_due: SKIES,
             sky_turn: 0,
             renew: 1,
@@ -474,6 +497,7 @@ impl LiveFloor {
             }
         });
         self.lying = pieces.to_vec();
+        self.rest_due = true;
         self.show(dev)
     }
 
@@ -577,7 +601,16 @@ impl LiveFloor {
                 &self.memory.top
             };
             let mut enc = dev.create_command_encoder(&Default::default());
-            light_map(&self.aside, queue, &mut enc, SKY_VIEW, &from, 1.0, map);
+            light_map(
+                &self.aside,
+                queue,
+                &mut enc,
+                SKY_VIEW,
+                &from,
+                1.0,
+                map,
+                false,
+            );
             queue.submit([enc.finish()]);
         }
         let loose = self.instances(false, &[&self.loose]);
@@ -732,26 +765,72 @@ impl LiveFloor {
                 &map_camera(clip, dir, SKY_MAP),
                 1.0,
                 &self.sky_layers[i as usize],
+                false,
             );
             queue.submit([enc.finish()]);
         }
         self.sky_due = 0;
         let mut enc = dev.create_command_encoder(&Default::default());
         if self.stale || moved_sun {
+            let from = map_camera(f.sun_clip, sun, SUN_MAP);
+            if self.memory.on {
+                // what lies still is drawn once and kept; what moves goes over a copy of it
+                if self.rest_due || moved_sun {
+                    let took = "pieces it took before";
+                    let rest = self.instances(true, &[&self.lying]);
+                    set(&mut self.scatter, dev, &rest).expect(took);
+                    let map = self.sun_rest.create_view(&Default::default());
+                    light_map(
+                        &self.scatter,
+                        queue,
+                        &mut enc,
+                        SUN_VIEW,
+                        &from,
+                        1.0,
+                        &map,
+                        false,
+                    );
+                    queue.submit([enc.finish()]);
+                    enc = dev.create_command_encoder(&Default::default());
+                    let all = self.instances(true, &[&self.lying, &self.loose]);
+                    set(&mut self.scatter, dev, &all).expect(took);
+                    self.rest_due = false;
+                }
+                enc.copy_texture_to_texture(
+                    self.sun_rest.as_image_copy(),
+                    self.sun_whole.as_image_copy(),
+                    self.sun_whole.size(),
+                );
+            }
+            let (pieces, over) = if self.memory.on {
+                (&self.aside, true)
+            } else {
+                (&self.scatter, false)
+            };
             light_map(
-                &self.scatter,
+                pieces,
                 queue,
                 &mut enc,
                 SUN_VIEW,
-                &map_camera(f.sun_clip, sun, SUN_MAP),
+                &from,
                 1.0,
                 &self.sun_map,
+                over,
             );
         }
 
         let live = Live {
             before: self.before.map_or(clip, |(c, _)| c),
-            jitter: [j[0], j[1], f32::from(u8::from(still)), BLEND],
+            jitter: [
+                j[0],
+                j[1],
+                match self.blend {
+                    Blend::Cut => 2.0,
+                    Blend::Add => 1.0,
+                    Blend::Follow => f32::from(u8::from(still)),
+                },
+                BLEND,
+            ],
             sky: self.skies,
         };
         queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&f));
@@ -807,7 +886,13 @@ impl LiveFloor {
         self.before = Some((clip, sun));
         self.count = self.count.wrapping_add(1);
         self.stale = false;
+        self.blend = Blend::Follow;
         &screen.picture
+    }
+
+    /// How the next picture goes with those before it; after it, [`Blend::Follow`] again.
+    pub fn blend(&mut self, how: Blend) {
+        self.blend = how;
     }
 
     /// The picture [`Self::draw`] made last, once there is one.
@@ -851,6 +936,7 @@ fn set(
         .map_err(|e| Failure(e.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn light_map(
     scatter: &ScatterRenderer,
     queue: &wgpu::Queue,
@@ -859,11 +945,23 @@ fn light_map(
     from: &ScatterCamera,
     coarser: f32,
     map: &wgpu::TextureView,
+    // draw over what the map holds
+    over: bool,
 ) {
     scatter.encode_cull_view(queue, enc, view, from, coarser);
     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("soil light map"),
-        depth_stencil_attachment: Some(clear_depth(map)),
+        depth_stencil_attachment: Some(if over {
+            wgpu::RenderPassDepthStencilAttachment {
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                ..clear_depth(map)
+            }
+        } else {
+            clear_depth(map)
+        }),
         ..Default::default()
     });
     scatter.draw_depth(&mut pass, view);

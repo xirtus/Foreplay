@@ -25,9 +25,9 @@ use std::fmt;
 
 use bytemuck::{Pod, Zeroable};
 
-mod gpu;
 pub mod camera;
 pub mod demo_scene;
+mod gpu;
 pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats};
 
 /// One placed copy of a prototype. 64 bytes.
@@ -156,7 +156,11 @@ pub fn prototype_bounds(p: &ScatterPrototype) -> ([f32; 3], f32) {
     if lo[0] > hi[0] {
         return ([0.0; 3], 0.0);
     }
-    let c = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
+    let c = [
+        (lo[0] + hi[0]) * 0.5,
+        (lo[1] + hi[1]) * 0.5,
+        (lo[2] + hi[2]) * 0.5,
+    ];
     let mut r2 = 0.0f32;
     for v in p.lods.iter().flat_map(|l| l.vertices.iter()) {
         let d = [v.pos[0] - c[0], v.pos[1] - c[1], v.pos[2] - c[2]];
@@ -204,13 +208,29 @@ pub fn validate_prototypes(protos: &[ScatterPrototype]) -> Result<(), ScatterErr
 /// view-projection with clip depth 0..1, normalised.
 #[must_use]
 pub fn frustum_planes(view_proj: &[[f32; 4]; 4]) -> [[f32; 4]; 6] {
-    let row = |i: usize| [view_proj[0][i], view_proj[1][i], view_proj[2][i], view_proj[3][i]];
+    let row = |i: usize| {
+        [
+            view_proj[0][i],
+            view_proj[1][i],
+            view_proj[2][i],
+            view_proj[3][i],
+        ]
+    };
     let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
     let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
     let sub = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
-    let mut p = [add(r3, r0), sub(r3, r0), add(r3, r1), sub(r3, r1), r2, sub(r3, r2)];
+    let mut p = [
+        add(r3, r0),
+        sub(r3, r0),
+        add(r3, r1),
+        sub(r3, r1),
+        r2,
+        sub(r3, r2),
+    ];
     for pl in &mut p {
-        let n = (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2]).sqrt().max(1e-20);
+        let n = (pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2])
+            .sqrt()
+            .max(1e-20);
         for x in pl.iter_mut() {
             *x /= n;
         }
@@ -246,7 +266,11 @@ pub fn select_cpu(
                     return None;
                 }
             }
-            let d = [c[0] - camera.position[0], c[1] - camera.position[1], c[2] - camera.position[2]];
+            let d = [
+                c[0] - camera.position[0],
+                c[1] - camera.position[1],
+                c[2] - camera.position[2],
+            ];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
             let px = 2.0 * r * camera.proj_scale / dist;
             p.lods.iter().position(|l| px >= l.min_px).map(|l| l as u8)

@@ -68,7 +68,9 @@ pub fn spade() -> [Mesh; 2] {
     let mut steel = Mesh::default();
     // fresh soil sticks low on the blade
     let dirt = |v: f32| 0.42 * (1.0 - v).powf(0.7) + 0.04;
-    sheet(&mut steel, (24, 24), false, |u, v| (blade(u, v, 0.0), dirt(v)));
+    sheet(&mut steel, (24, 24), false, |u, v| {
+        (blade(u, v, 0.0), dirt(v))
+    });
     sheet(&mut steel, (24, 24), false, |u, v| {
         (blade(1.0 - u, v, 1.0), dirt(v))
     });
@@ -93,9 +95,13 @@ pub fn spade() -> [Mesh; 2] {
         });
     };
     // socket: the blade folds up round the shaft
-    tube(&mut steel, H - 0.085, H + 0.13, &|v| 0.012 + 0.0085 * v.sqrt(), &|v| {
-        0.004 + 0.004 * v
-    });
+    tube(
+        &mut steel,
+        H - 0.085,
+        H + 0.13,
+        &|v| 0.012 + 0.0085 * v.sqrt(),
+        &|v| 0.004 + 0.004 * v,
+    );
     let mut wood = Mesh::default();
     tube(&mut wood, H + 0.12, 0.93, &|v| 0.0178 - 0.002 * v, &|v| {
         0.008 - 0.010 * (v * std::f32::consts::PI).sin()
@@ -105,7 +111,11 @@ pub fn spade() -> [Mesh; 2] {
         let a = u * std::f32::consts::TAU;
         let r = 0.0165 * (1.0 - (v * 2.0 - 1.0).powi(8) * 0.5);
         (
-            Vec3::new((v * 2.0 - 1.0) * 0.062, 0.94 + r * a.cos(), r * a.sin() + 0.008),
+            Vec3::new(
+                (v * 2.0 - 1.0) * 0.062,
+                0.94 + r * a.cos(),
+                r * a.sin() + 0.008,
+            ),
             0.0,
         )
     });
@@ -143,7 +153,8 @@ impl Hands {
             for (v, (who, how)) in m.v.iter_mut().zip(&self.skin) {
                 let (p, n) = (Vec3::from(v.pos), Vec3::from(v.normal));
                 // soil on the fingers and the palm
-                v.uv[0] = 0.10 + 0.22 * ((p.y - 0.06) / 0.12).clamp(0.0, 1.0) - 0.4 * n.z.max(0.0) * 0.3;
+                v.uv[0] =
+                    0.10 + 0.22 * ((p.y - 0.06) / 0.12).clamp(0.0, 1.0) - 0.4 * n.z.max(0.0) * 0.3;
                 let (mut q, mut o) = (Vec3::ZERO, Vec3::ZERO);
                 for (b, w) in who.iter().zip(how) {
                     q += bones[*b as usize].transform_point3(p) * *w;
@@ -157,7 +168,9 @@ impl Hands {
         let arm = |k: usize| {
             let h = &self.hand[k];
             let y = (h.pos - self.elbow[k]).normalize_or(Vec3::Y);
-            let z = (h.q * Vec3::Z).reject_from_normalized(y).normalize_or(Vec3::Z);
+            let z = (h.q * Vec3::Z)
+                .reject_from_normalized(y)
+                .normalize_or(Vec3::Z);
             let turn = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
             // the wrist bone sits 0.40 up the arm
             let place = Mat4::from_rotation_translation(turn, h.pos - y * 0.398);

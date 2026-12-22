@@ -7,21 +7,22 @@
 //!
 //! `cargo run --release -p foreplay-soil --features show --bin forestshow -- --dir OUT`
 //! writes OUT/00000.jpg and on; frames that exist are kept, so it can be stopped and run again.
-//! `[--size WxH] [--fps N] [--sub N] [--only SHOT] [--every N] [--seconds BUDGET]`
+//! `[--size WxH] [--fps N] [--sub N] [--shutter N] [--only SHOT] [--every N] [--seconds BUDGET]`
 //!
 //! The ground, the dig, the heap and which leaves come away are the crate's own; how the spade,
 //! the hands and what falls move is scripted here, not simulated.
 mod gear;
 mod play;
 
-use foreplay_soil::live::LiveFloor;
+use foreplay_soil::live::{Blend, LiveFloor};
 use foreplay_soil::render::read_back;
 use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() {
     let mut size = (1920u32, 1080u32);
-    let (mut fps, mut sub, mut every) = (24u32, 3u32, 1u32);
+    let (mut fps, mut sub, mut every) = (24u32, 2u32, 1u32);
+    let mut shutter = 4u32;
     let mut only: Option<String> = None;
     let mut dir = PathBuf::from("forestshow");
     let mut budget = f32::INFINITY;
@@ -35,6 +36,7 @@ fn main() {
             }
             "--fps" => fps = v.parse().expect("N"),
             "--sub" => sub = v.parse().expect("N"),
+            "--shutter" => shutter = v.parse().expect("N"),
             "--every" => every = v.parse().expect("N"),
             "--only" => only = Some(v),
             "--dir" => dir = PathBuf::from(v),
@@ -69,8 +71,7 @@ fn main() {
     }))
     .expect("graphics adapter");
     let (dev, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: LiveFloor::limits(film.most_pieces())
-            .using_resolution(adapter.limits()),
+        required_limits: LiveFloor::limits(film.most_pieces()).using_resolution(adapter.limits()),
         ..Default::default()
     }))
     .expect("device");
@@ -80,22 +81,37 @@ fn main() {
     let mut last = None;
     for (k, i, path) in todo {
         let flows = last == Some((k, i.wrapping_sub(1)));
-        // after a cut the picture needs a few passes to settle
-        let passes = if flows { sub } else { sub.max(10) };
+        // where things move, each frame stands alone and averages moments over half its time
+        // (a camera's shutter); else pictures follow each other, settling first after a cut
+        let moves = play::MOVES.contains(&play::SHOTS[k].0);
+        let passes = match (moves, flows) {
+            (true, _) => shutter,
+            (false, true) => sub,
+            (false, false) => sub.max(10),
+        };
         for s in 0..passes {
-            let within = if flows { (s + 1) as f32 / sub as f32 } else { 1.0 };
-            let t = ((i as f32 - 1.0 + within) / fps as f32).max(0.0);
+            let within = match (moves, flows) {
+                (true, _) => 0.5 * s as f32 / shutter as f32,
+                (false, true) => (s + 1) as f32 / sub as f32 - 1.0,
+                (false, false) => 0.0,
+            };
+            let t = ((i as f32 + within) / fps as f32).max(0.0);
             let now = film.at(k, t);
             if stage.as_ref().is_none_or(|(place, _)| *place != now.place) {
                 let mut l = LiveFloor::new(&dev, film.floor(now.place, now.floor), &film.shapes)
                     .expect("live floor");
-                l.renew_sky(4);
+                l.renew_sky(1);
                 stage = Some((now.place, l));
                 floor = usize::MAX;
             }
             let live = &mut stage.as_mut().expect("just made").1;
+            if s == 0 && (moves || !flows) {
+                live.blend(Blend::Cut);
+            } else if moves {
+                live.blend(Blend::Add);
+            }
             let fresh = now.floor != floor;
-            if fresh || flows || s == 0 {
+            if fresh || moves || s == 0 {
                 let movers: Vec<_> = now.movers.iter().map(|(kind, m, _)| (*kind, m)).collect();
                 let ground = fresh.then(|| &film.floor(now.place, now.floor).ground);
                 live.reshape(&dev, ground, &movers).expect("reshape");
@@ -131,7 +147,11 @@ fn main() {
         drop(out);
         std::fs::rename(&part, &path).expect("name picture");
         last = Some((k, i));
-        eprintln!("{} at {:.0} s", path.display(), clock.elapsed().as_secs_f32());
+        eprintln!(
+            "{} at {:.0} s",
+            path.display(),
+            clock.elapsed().as_secs_f32()
+        );
         if clock.elapsed().as_secs_f32() > budget {
             eprintln!("out of time, run again to go on");
             return;

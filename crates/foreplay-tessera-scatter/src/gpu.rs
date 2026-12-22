@@ -5,8 +5,8 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    frustum_planes, prototype_bounds, validate_prototypes, ScatterCamera, ScatterError,
-    ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex,
+    ScatterCamera, ScatterError, ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex,
+    frustum_planes, prototype_bounds, validate_prototypes,
 };
 
 const SCATTER_WGSL: &str = include_str!("../shaders/scatter.wgsl");
@@ -173,7 +173,8 @@ impl Geometry {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
         let mut params = vec![0u8; stride as usize * buckets_cpu.len()];
         for b in 0..buckets_cpu.len() {
-            params[b * stride as usize..b * stride as usize + 4].copy_from_slice(&(b as u32).to_le_bytes());
+            params[b * stride as usize..b * stride as usize + 4]
+                .copy_from_slice(&(b as u32).to_le_bytes());
         }
         let draw_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_draw_params"),
@@ -231,11 +232,17 @@ pub struct ScatterRenderer {
 
 impl std::fmt::Debug for ScatterRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScatterRenderer").field("stats", &self.stats()).finish()
+        f.debug_struct("ScatterRenderer")
+            .field("stats", &self.stats())
+            .finish()
     }
 }
 
-fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+fn storage_entry(
+    binding: u32,
+    read_only: bool,
+    vis: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: vis,
@@ -288,7 +295,8 @@ impl ScatterRenderer {
                 })
             })
             .collect();
-        let all = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+        let all =
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tessera_scatter_frame_layout"),
             entries: &[
@@ -302,7 +310,11 @@ impl ScatterRenderer {
                     },
                     count: None,
                 },
-                storage_entry(1, true, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE),
+                storage_entry(
+                    1,
+                    true,
+                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE,
+                ),
                 storage_entry(2, true, all),
                 storage_entry(3, true, all),
             ],
@@ -339,11 +351,16 @@ impl ScatterRenderer {
         let targets: Vec<Option<wgpu::ColorTargetState>> = formats
             .iter()
             .map(|&format| {
-                Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
             })
             .collect();
-        let source =
-            format!("{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
+        let source = format!(
+            "{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}"
+        );
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tessera_scatter"),
@@ -362,7 +379,11 @@ impl ScatterRenderer {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        let mut draw_groups = vec![Some(&frame_layout), Some(&draw_layout), Some(&params_layout)];
+        let mut draw_groups = vec![
+            Some(&frame_layout),
+            Some(&draw_layout),
+            Some(&params_layout),
+        ];
         let depth_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("tessera_scatter_depth_pl"),
             bind_group_layouts: &draw_groups,
@@ -398,7 +419,11 @@ impl ScatterRenderer {
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: if shaded { options.depth_format } else { options.depth_view_format },
+                    format: if shaded {
+                        options.depth_format
+                    } else {
+                        options.depth_view_format
+                    },
                     depth_write_enabled: Some(true),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: wgpu::StencilState::default(),
@@ -486,7 +511,11 @@ impl ScatterRenderer {
             .flat_map(|b| [b.index_count, 0, b.first_index, b.base_vertex as u32, 0])
             .collect();
         let dummy = [ScatterInstance::default()];
-        let inst_data: &[ScatterInstance] = if instances.is_empty() { &dummy } else { instances };
+        let inst_data: &[ScatterInstance] = if instances.is_empty() {
+            &dummy
+        } else {
+            instances
+        };
         let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_instances"),
             contents: bytemuck::cast_slice(inst_data),
@@ -522,26 +551,52 @@ impl ScatterRenderer {
                 label: Some("tessera_scatter_frame_bind"),
                 layout: &self.frame_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: inst_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.geometry.protos.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: bucket_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: frame.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: inst_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.geometry.protos.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: bucket_buf.as_entire_binding(),
+                    },
                 ],
             });
             let cull_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tessera_scatter_cull_bind"),
                 layout: &self.cull_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: indirect.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: visible.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: indirect.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: visible.as_entire_binding(),
+                    },
                 ],
             });
             let draw_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tessera_scatter_draw_bind"),
                 layout: &self.draw_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 2, resource: visible.as_entire_binding() }],
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: visible.as_entire_binding(),
+                }],
             });
-            View { indirect, cull_bind, draw_bind, frame_bind }
+            View {
+                indirect,
+                cull_bind,
+                draw_bind,
+                frame_bind,
+            }
         };
         let views = self.frames.iter().map(view).collect();
         self.set = Some(InstanceSet {
@@ -582,7 +637,14 @@ impl ScatterRenderer {
         camera: &ScatterCamera,
         lod_bias: f32,
     ) {
-        self.cull(queue, encoder, view, camera, &ScatterLight::default(), lod_bias);
+        self.cull(
+            queue,
+            encoder,
+            view,
+            camera,
+            &ScatterLight::default(),
+            lod_bias,
+        );
     }
 
     fn cull(
@@ -595,27 +657,59 @@ impl ScatterRenderer {
         lod_bias: f32,
     ) {
         let Some(set) = &self.set else { return };
-        let (Some(frame), Some(view)) = (self.frames.get(view as usize), set.views.get(view as usize)) else {
+        let (Some(frame), Some(view)) =
+            (self.frames.get(view as usize), set.views.get(view as usize))
+        else {
             return;
         };
         let proj_scale = camera.proj_scale * (-lod_bias).exp2();
         let f = GpuFrame {
             planes: frustum_planes(&camera.view_proj),
-            cam_pos_proj_scale: [camera.position[0], camera.position[1], camera.position[2], proj_scale],
+            cam_pos_proj_scale: [
+                camera.position[0],
+                camera.position[1],
+                camera.position[2],
+                proj_scale,
+            ],
             view_proj: camera.view_proj,
             sun_dir: [light.sun_dir[0], light.sun_dir[1], light.sun_dir[2], 0.0],
-            sun_color: [light.sun_color[0], light.sun_color[1], light.sun_color[2], light.translucency],
-            sky_color: [light.sky_color[0], light.sky_color[1], light.sky_color[2], 0.0],
-            ground_color: [light.ground_color[0], light.ground_color[1], light.ground_color[2], 0.0],
+            sun_color: [
+                light.sun_color[0],
+                light.sun_color[1],
+                light.sun_color[2],
+                light.translucency,
+            ],
+            sky_color: [
+                light.sky_color[0],
+                light.sky_color[1],
+                light.sky_color[2],
+                0.0,
+            ],
+            ground_color: [
+                light.ground_color[0],
+                light.ground_color[1],
+                light.ground_color[2],
+                0.0,
+            ],
             counts: [set.count, self.geometry.buckets_cpu.len() as u32, 0, 0],
         };
         queue.write_buffer(frame, 0, bytemuck::bytes_of(&f));
-        encoder.copy_buffer_to_buffer(&set.indirect_template, 0, &view.indirect, 0, view.indirect.size());
+        encoder.copy_buffer_to_buffer(
+            &set.indirect_template,
+            0,
+            &view.indirect,
+            0,
+            view.indirect.size(),
+        );
         if set.count == 0 {
             return;
         }
         let groups = set.count.div_ceil(WORKGROUP);
-        let (gx, gy) = if groups <= 65_535 { (groups, 1) } else { (65_535, groups.div_ceil(65_535)) };
+        let (gx, gy) = if groups <= 65_535 {
+            (groups, 1)
+        } else {
+            (65_535, groups.div_ceil(65_535))
+        };
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("tessera_scatter_cull"),
             timestamp_writes: None,
@@ -646,7 +740,9 @@ impl ScatterRenderer {
         two_sided: &wgpu::RenderPipeline,
     ) {
         let Some(set) = &self.set else { return };
-        let Some(view) = set.views.get(view as usize) else { return };
+        let Some(view) = set.views.get(view as usize) else {
+            return;
+        };
         pass.set_bind_group(0, &view.frame_bind, &[]);
         pass.set_bind_group(1, &view.draw_bind, &[]);
         pass.set_vertex_buffer(0, self.geometry.vertices.slice(..));
@@ -657,7 +753,11 @@ impl ScatterRenderer {
                 if cap == 0 || self.geometry.two_sided[b] != two {
                     continue;
                 }
-                pass.set_bind_group(2, &self.draw_params_bind, &[b as u32 * self.geometry.draw_params_stride]);
+                pass.set_bind_group(
+                    2,
+                    &self.draw_params_bind,
+                    &[b as u32 * self.geometry.draw_params_stride],
+                );
                 pass.draw_indexed_indirect(&view.indirect, b as u64 * INDIRECT_WORDS * 4);
             }
         }
@@ -670,7 +770,12 @@ impl ScatterRenderer {
     }
 
     /// [`Self::read_lod_counts`] of any view; empty if there is no such view.
-    pub fn read_view_lod_counts(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: u32) -> Vec<Vec<u32>> {
+    pub fn read_view_lod_counts(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: u32,
+    ) -> Vec<Vec<u32>> {
         let Some(view) = self.set.as_ref().and_then(|s| s.views.get(view as usize)) else {
             return Vec::new();
         };
@@ -681,13 +786,16 @@ impl ScatterRenderer {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         enc.copy_buffer_to_buffer(&view.indirect, 0, &rb, 0, size);
         queue.submit([enc.finish()]);
         let slice = rb.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let Ok(view) = slice.get_mapped_range() else { return Vec::new() };
+        let Ok(view) = slice.get_mapped_range() else {
+            return Vec::new();
+        };
         let words: Vec<u32> = bytemuck::cast_slice(&view).to_vec();
         let mut out: Vec<Vec<u32>> = vec![Vec::new(); self.geometry.protos_cpu.len()];
         for (b, bk) in self.geometry.buckets_cpu.iter().enumerate() {

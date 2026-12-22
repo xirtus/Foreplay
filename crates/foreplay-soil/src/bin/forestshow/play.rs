@@ -15,10 +15,12 @@ use std::cell::RefCell;
 pub const SHOTS: [(&str, f32); 5] = [
     ("glide", 5.0),
     ("close", 4.0),
-    ("dig", 6.6),
+    ("dig", 8.25),
     ("wall", 4.0),
     ("mulch", 7.0),
 ];
+/// Shots in which more than the camera moves.
+pub const MOVES: [&str; 2] = ["dig", "mulch"];
 const WOODS: usize = 0;
 const PIT: usize = 1;
 const BITES: usize = 3;
@@ -27,7 +29,7 @@ const BITE: f32 = 2.1;
 /// Floors a bite makes: the hole, then the heap growing in steps.
 const STEPS: usize = 4;
 /// Middle of the pit, and of the heap.
-const AT: (f32, f32) = (0.55, -0.55);
+const AT: (f32, f32) = (-0.80, 0.70);
 const HEAP: f32 = 0.60;
 const DEPTH: f32 = 0.20;
 
@@ -91,7 +93,8 @@ fn ball(r: &mut Rng) -> Vec3 {
 fn chunk(r: &mut Rng, set: &std::ops::Range<u32>, at: Vec3, size: f32, a: f32, sat: f32) -> Piece {
     let d = r.dir();
     let turn = Mat3::from_axis_angle(Vec3::new(d.x, d.y, d.z), r.f() * 6.28);
-    let m = Mat4::from_translation(at) * Mat4::from_mat3(turn) * Mat4::from_scale(Vec3::splat(size));
+    let m =
+        Mat4::from_translation(at) * Mat4::from_mat3(turn) * Mat4::from_scale(Vec3::splat(size));
     Piece {
         m: [0, 1, 2].map(|k| m.row(k).to_array()),
         proto: set.start + r.u() % (set.end - set.start),
@@ -152,10 +155,8 @@ impl Drop {
             let axis = up.cross(flat);
             let all = axis.length().atan2(up.dot(flat)) * 0.85;
             let k = ((s - stop) / 0.12).min(1.0);
-            spin = Mat4::from_mat3(Mat3::from_axis_angle(
-                axis.normalize_or(Vec3::X),
-                all * k,
-            )) * spin;
+            spin =
+                Mat4::from_mat3(Mat3::from_axis_angle(axis.normalize_or(Vec3::X), all * k)) * spin;
         }
         let by = Mat4::from_translation(p) * spin * Mat4::from_translation(-p0);
         Some(moved(&first, by))
@@ -176,7 +177,7 @@ fn blade(n: usize, t: f32, rim: f32) -> Mat4 {
     let (hx, hz) = heap_at(n);
     // the blade enters on the near side of the bite and brings what lies beyond it
     let cut = Vec3::new(x + 0.085, rim, z);
-    let over = Vec3::new(hx - 0.02, rim + 0.40, hz - 0.03);
+    let over = Vec3::new(hx - 0.02, rim + 0.27, hz - 0.03);
     let feet = Vec3::new(AT.0 + 1.0, rim, AT.1 + 0.12);
     let away = cut + Vec3::new(0.10, 0.20, 0.03);
     let down = ease(0.0, 0.28, t);
@@ -191,7 +192,7 @@ fn blade(n: usize, t: f32, rim: f32) -> Mat4 {
     };
     let mut tip = away.lerp(cut + Vec3::Y * 0.01, down) - Vec3::Y * (DEPTH * 0.95 * push);
     tip += Vec3::new(-0.035, 0.06, 0.0) * lever;
-    tip = tip.lerp(over, swing) + Vec3::Y * (0.16 * (swing * std::f32::consts::PI).sin());
+    tip = tip.lerp(over, swing) + Vec3::Y * (0.12 * (swing * std::f32::consts::PI).sin());
     tip = tip.lerp(next, back) + Vec3::Y * (0.10 * (back * std::f32::consts::PI).sin());
     let lean = mix(mix(0.16, 0.52, lever), 1.22, swing);
     let lean = mix(lean + 0.10 * dump, 0.16, back);
@@ -217,7 +218,9 @@ impl Film {
             half: 1.45,
         };
         let mut mulch = Mulch::lay(&shapes, bed, 0.26, 0.09, 0.8, 3, |x, z| woods.height(x, z));
-        let top = mulch.top(bed.0, bed.1).unwrap_or(woods.height(bed.0, bed.1));
+        let top = mulch
+            .top(bed.0, bed.1)
+            .unwrap_or(woods.height(bed.0, bed.1));
         let bed = (bed.0, top, bed.1);
         let before = mulch.pieces(&shapes);
         let all = mulch.pull(bed.0, bed.2, 0.085, 90);
@@ -240,8 +243,8 @@ impl Film {
         // the pit, bite by bite
         let w1 = Window {
             x: AT.0,
-            z: AT.1 + 0.4,
-            half: 1.45,
+            z: AT.1 + 0.62,
+            half: 1.75,
         };
         let mut soil = woods.clone();
         let rim = soil.height(AT.0, AT.1);
@@ -337,8 +340,16 @@ impl Film {
                         0.003 + 0.012 * r.f() * r.f()
                     };
                     // big ones inside, small ones on the skin of the lump
-                    let b = if k < 60 { b * 0.72 } else { b.normalize_or(Vec3::Y) * (0.80 + 0.2 * r.f()) };
-                    let at = Vec3::new(b.x * 0.086, 0.105 + b.y * 0.100, (0.082 + b.z * 0.080).max(0.006));
+                    let b = if k < 60 {
+                        b * 0.72
+                    } else {
+                        b.normalize_or(Vec3::Y) * (0.80 + 0.2 * r.f())
+                    };
+                    let at = Vec3::new(
+                        b.x * 0.086,
+                        0.105 + b.y * 0.100,
+                        (0.082 + b.z * 0.080).max(0.006),
+                    );
                     let up = (at.y / 0.21).clamp(0.0, 1.0);
                     let layer = if up > 1.0 - share[2] / sum { 2.1 } else { 3.0 } + 0.25 * r.s();
                     let c = chunk(&mut r, &shapes.clods, at, size, layer.clamp(2.0, 4.0), 0.45);
@@ -356,7 +367,7 @@ impl Film {
             } else {
                 2.75 + 2.0 * r.f() * r.f()
             };
-            let y = bed.1 + 0.20 * ease(1.45, 2.7, start) - 0.03 + 0.05 * r.s();
+            let y = bed.1 + 0.16 * ease(1.45, 2.7, start) - 0.03 + 0.05 * r.s();
             let wide = if k < 200 { 0.09 } else { 0.05 };
             let at = Vec3::new(bed.0 + wide * r.s(), y, bed.2 + 0.075 * r.s());
             let leaf = k % 4 == 0;
@@ -426,17 +437,26 @@ impl Film {
         };
         match SHOTS[shot].0 {
             "glide" => still(Shot {
-                eye: [x - 0.38 + 0.62 * u, y + 0.52 - 0.10 * u, z + 0.62 - 0.16 * u],
+                eye: [
+                    x - 0.38 + 0.62 * u,
+                    y + 0.52 - 0.10 * u,
+                    z + 0.62 - 0.16 * u,
+                ],
                 target: [x - 0.30 + 0.62 * u, y, z - 0.10 - 0.16 * u],
                 ..base
             }),
             "close" => still(Shot {
-                eye: [x + 0.20 - 0.14 * u, y + 0.19 - 0.055 * u, z + 0.36 - 0.17 * u],
+                eye: [
+                    x + 0.20 - 0.14 * u,
+                    y + 0.19 - 0.055 * u,
+                    z + 0.36 - 0.17 * u,
+                ],
                 target: [x + 0.03 - 0.05 * u, y + 0.015, z + 0.02 - 0.06 * u],
                 fov: 34.0,
                 ..base
             }),
-            "dig" => self.dig(t, base),
+            // at four fifths of the pace it is written in
+            "dig" => self.dig(t * 0.8, base),
             "wall" => {
                 let rim = self.soil[PIT].height(AT.0, AT.1);
                 let k = ease(-0.2, 1.1, u);
@@ -444,11 +464,16 @@ impl Film {
                     place: PIT,
                     floor: self.floors[PIT].len() - 1,
                     shot: Shot {
-                        eye: [AT.0 - 0.30 + 0.42 * k, rim + 0.40 - 0.22 * k, AT.1 - 0.56 + 0.26 * k],
+                        eye: [
+                            AT.0 - 0.30 + 0.42 * k,
+                            rim + 0.40 - 0.22 * k,
+                            AT.1 - 0.56 + 0.26 * k,
+                        ],
                         target: [AT.0 - 0.12 + 0.16 * k, rim - 0.13, AT.1 + 0.10],
                         fov: 45.0,
                         sun: [-0.35, 0.80, -0.50],
-                        canopy: 0.62,
+                        sun_strength: 4.4,
+                        canopy: 1.0,
                         ..base
                     },
                     loose: Vec::new(),
@@ -492,7 +517,11 @@ impl Film {
         let dir = |v: Vec3| at.transform_vector3(v).normalize_or(Vec3::Y);
         for (k, (along, face, fingers)) in [
             (0.94, Vec3::NEG_Y, Vec3::Z),
-            (0.56, Vec3::new(0.35, 0.0, 0.94), Vec3::new(0.93, 0.15, -0.35)),
+            (
+                0.56,
+                Vec3::new(0.35, 0.0, 0.94),
+                Vec3::new(0.93, 0.15, -0.35),
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -509,16 +538,21 @@ impl Film {
             hands.elbow[k] = p + Vec3::new(0.34, 0.20 - 0.10 * k as f32, side);
         }
         movers.extend(self.skin(&hands));
-        let u = t / SHOTS[2].1;
+        let u = t / 6.6;
         Moment {
             place: PIT,
             floor: n * STEPS + step,
             shot: Shot {
-                eye: [AT.0 - 0.62 + 0.16 * u, rim + 0.72 - 0.06 * u, AT.1 - 0.74 + 0.06 * u],
-                target: [AT.0 + 0.0, rim + 0.00, AT.1 + 0.22],
-                fov: 46.0,
-                sun: [-0.45, 0.80, -0.45],
-                canopy: 0.62,
+                eye: [
+                    AT.0 - 0.58 + 0.14 * u,
+                    rim + 1.08 - 0.06 * u,
+                    AT.1 - 0.66 + 0.06 * u,
+                ],
+                target: [AT.0 + 0.03, rim + 0.04, AT.1 + 0.26],
+                fov: 40.0,
+                sun: [-0.62, 0.62, -0.10],
+                sun_strength: 4.0,
+                canopy: 0.85,
                 ..base
             },
             loose,
@@ -542,7 +576,7 @@ impl Film {
         let apart = ease(2.7, 4.5, t);
         // hands are never quite still
         let sway = Vec3::new((t * 1.7).sin(), (t * 2.3 + 1.0).sin(), (t * 1.3).cos()) * 0.0022;
-        let height = 0.21 * lift;
+        let height = 0.17 * lift;
         // what one side does: 0 left, 1 right
         let side = |k: usize| {
             let s = if k == 0 { -1.0 } else { 1.0 };
@@ -616,11 +650,17 @@ impl Film {
             h.spread = mix(0.45, 0.16, close);
             h.thumb = mix(0.15, 0.55, close);
             let c = |a: f32, b: f32| mix(a, b, close);
-            h.curl = [c(0.16, 0.42), c(0.15, 0.46), c(0.17, 0.50), c(0.22, 0.52), c(0.10, 0.34)];
+            h.curl = [
+                c(0.16, 0.42),
+                c(0.15, 0.46),
+                c(0.17, 0.50),
+                c(0.22, 0.52),
+                c(0.10, 0.34),
+            ];
             h.goal = h.curl;
             h.update(0.0, 1.0);
             let wrist = h.pos;
-            hands.elbow[k] = wrist + Vec3::new(s * 0.14, 0.13, 0.24);
+            hands.elbow[k] = wrist + Vec3::new(s * 0.13, 0.05, 0.36);
         }
         let movers = self.skin(&hands);
         let back = ease(4.6, 7.2, t);
@@ -630,10 +670,14 @@ impl Film {
             shot: Shot {
                 eye: [
                     bed.x + 0.10 - 0.05 * back,
-                    bed.y + 0.36 + 0.10 * back,
-                    bed.z + 0.60 + 0.14 * back,
+                    bed.y + 0.50 + 0.08 * back,
+                    bed.z + 0.50 + 0.12 * back,
                 ],
-                target: [bed.x, bed.y + 0.02 + 0.09 * lift - 0.03 * back, bed.z],
+                target: [
+                    bed.x,
+                    bed.y + 0.01 + 0.07 * lift - 0.03 * back,
+                    bed.z - 0.02,
+                ],
                 fov: 38.0,
                 sun: [-0.45, 0.70, 0.42],
                 canopy: 0.72,

@@ -233,11 +233,11 @@ fn gear_surf(v: Bit, n0: vec3<f32>, px: f32) -> Surf {
     // skin, with soil in its creases and on what touched the ground
     s.c = vec3<f32>(0.330, 0.165, 0.098) * (1.0 + 0.22 * fb(p * 60.0) + 0.12 * vn(p * 900.0) * keep(0.0012, px));
     s.c = mix(s.c, vec3<f32>(0.430, 0.250, 0.180), step(0.5, v.aux) * 0.7);
-    let grime = ss(0.02, 0.36, fb(p * 34.0 + 5.0) + 0.30 * vn(p * 210.0) + 1.6 * v.uv.x - 0.12);
+    let grime = ss(0.10, 0.62, 0.55 * fb(p * 34.0 + 5.0) + 0.22 * vn(p * 260.0) + 1.7 * v.uv.x - 0.06);
     s.c = mix(s.c, soil, grime * 0.75);
     s.rough = mix(0.46, 0.85, grime);
     s.trans = 0.06;
-    s.n = normalize(bump(bump(n0, p, 330.0, 0.10), p, 1300.0, 0.22 * keep(0.0009, px)));
+    s.n = normalize(bump(bump(n0, p, 140.0, 0.018), p, 1500.0, 0.05 * keep(0.0009, px)));
     return s;
 }
 

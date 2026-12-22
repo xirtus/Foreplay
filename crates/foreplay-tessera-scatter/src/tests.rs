@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::{camera, demo_scene, select_cpu, validate_prototypes, ScatterInstance, ScatterLod, ScatterPrototype};
+use crate::{
+    ScatterInstance, ScatterLod, ScatterPrototype, camera, demo_scene, select_cpu,
+    validate_prototypes,
+};
 
 #[test]
 fn layouts_match_the_soil_buffers() {
@@ -13,22 +16,41 @@ fn lod_thresholds_must_fall() {
     assert!(validate_prototypes(std::slice::from_ref(&p)).is_ok());
     p.lods[1].min_px = p.lods[0].min_px;
     assert!(validate_prototypes(&[p]).is_err());
-    let empty = ScatterPrototype { lods: vec![ScatterLod::default()], ..Default::default() };
+    let empty = ScatterPrototype {
+        lods: vec![ScatterLod::default()],
+        ..Default::default()
+    };
     assert!(validate_prototypes(&[empty]).is_err());
 }
 
 #[test]
 fn near_instances_get_full_detail_far_ones_coarser_behind_ones_none() {
     let protos = demo_scene::prototypes();
-    let cam = camera::look_at([0.0, 0.3, 1.0], [0.0, 0.0, 0.0], 50f32.to_radians(), 1280, 720, 0.01, 50.0);
+    let cam = camera::look_at(
+        [0.0, 0.3, 1.0],
+        [0.0, 0.0, 0.0],
+        50f32.to_radians(),
+        1280,
+        720,
+        0.01,
+        50.0,
+    );
     let at = |x: f32, z: f32| ScatterInstance {
         m: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, z]],
         proto: 2,
         ..Default::default()
     };
-    let sel = select_cpu(&protos, &[at(0.0, 0.7), at(0.0, -2.5), at(0.0, -40.0), at(0.0, 5.0)], &cam);
+    let sel = select_cpu(
+        &protos,
+        &[at(0.0, 0.7), at(0.0, -2.5), at(0.0, -40.0), at(0.0, 5.0)],
+        &cam,
+    );
     assert_eq!(sel[0], Some(0), "leaf 0.3 m away is full detail");
-    assert!(matches!(sel[1], Some(1) | Some(2)), "leaf 3.5 m away is coarser: {:?}", sel[1]);
+    assert!(
+        matches!(sel[1], Some(1) | Some(2)),
+        "leaf 3.5 m away is coarser: {:?}",
+        sel[1]
+    );
     assert_eq!(sel[2], None, "leaf 41 m away is left to the ground shading");
     assert_eq!(sel[3], None, "leaf behind the camera is culled");
 }
@@ -37,11 +59,15 @@ fn near_instances_get_full_detail_far_ones_coarser_behind_ones_none() {
 fn gpu_selection_equals_cpu_reference() {
     // Needs any wgpu adapter (lavapipe in CI images that have mesa-vulkan-drivers); skips otherwise.
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
         eprintln!("no adapter: skipping GPU check");
         return;
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("device");
     let protos = demo_scene::prototypes();
     let insts = demo_scene::instances(20_000, 3.0, 3);
     let mut sc = crate::ScatterRenderer::new(
@@ -53,7 +79,15 @@ fn gpu_selection_equals_cpu_reference() {
     )
     .expect("renderer");
     sc.set_instances(&device, &insts).expect("instances");
-    let cam = camera::look_at([0.3, 0.3, 1.2], [0.0, 0.0, 0.0], 50f32.to_radians(), 640, 360, 0.01, 50.0);
+    let cam = camera::look_at(
+        [0.3, 0.3, 1.2],
+        [0.0, 0.0, 0.0],
+        50f32.to_radians(),
+        640,
+        360,
+        0.01,
+        50.0,
+    );
     let mut enc = device.create_command_encoder(&Default::default());
     sc.encode_cull(&queue, &mut enc, &cam, &crate::ScatterLight::default());
     queue.submit([enc.finish()]);
@@ -72,11 +106,15 @@ fn gpu_selection_equals_cpu_reference() {
 #[test]
 fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+    let Ok(adapter) =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
         eprintln!("no adapter: skipping GPU check");
         return;
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("device");
     let extra = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: None,
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -100,7 +138,10 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
     let tint_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &extra,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: tint.as_entire_binding() }],
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: tint.as_entire_binding(),
+        }],
     });
     let wgsl = "
         @group(3) @binding(0) var<uniform> tint: vec4f;
@@ -126,16 +167,39 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
     )
     .expect("renderer");
     sc.set_instances(&device, &insts).expect("instances");
-    let cam = camera::look_at([0.3, 0.3, 1.2], [0.0, 0.0, 0.0], 50f32.to_radians(), 256, 144, 0.01, 50.0);
+    let cam = camera::look_at(
+        [0.3, 0.3, 1.2],
+        [0.0, 0.0, 0.0],
+        50f32.to_radians(),
+        256,
+        144,
+        0.01,
+        50.0,
+    );
     // the sun looks from elsewhere, but judges detail as the main camera does
-    let above = camera::look_at([0.5, 4.0, 0.5], [0.0, 0.0, 0.0], 60f32.to_radians(), 256, 256, 0.1, 50.0);
-    let sun = crate::ScatterCamera { view_proj: above.view_proj, ..cam };
+    let above = camera::look_at(
+        [0.5, 4.0, 0.5],
+        [0.0, 0.0, 0.0],
+        60f32.to_radians(),
+        256,
+        256,
+        0.1,
+        50.0,
+    );
+    let sun = crate::ScatterCamera {
+        view_proj: above.view_proj,
+        ..cam
+    };
     let bias = 1.0f32;
 
     let target = |w: u32, h: u32, format| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -150,7 +214,10 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
     let clear = |view| {
         Some(wgpu::RenderPassDepthStencilAttachment {
             view,
-            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
             stencil_ops: None,
         })
     };
@@ -198,7 +265,11 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
             tex.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(1024), rows_per_image: None },
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(1024),
+                    rows_per_image: None,
+                },
             },
             tex.size(),
         );
@@ -214,10 +285,25 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
         }
         n
     };
-    let biased = crate::ScatterCamera { proj_scale: sun.proj_scale * (-bias).exp2(), ..sun };
-    assert_eq!(sc.read_view_lod_counts(&device, &queue, 0), count(&cam), "main view");
-    assert_eq!(sc.read_view_lod_counts(&device, &queue, 1), count(&biased), "sun view");
-    assert_ne!(count(&cam), count(&biased), "the two views should not agree by accident");
+    let biased = crate::ScatterCamera {
+        proj_scale: sun.proj_scale * (-bias).exp2(),
+        ..sun
+    };
+    assert_eq!(
+        sc.read_view_lod_counts(&device, &queue, 0),
+        count(&cam),
+        "main view"
+    );
+    assert_eq!(
+        sc.read_view_lod_counts(&device, &queue, 1),
+        count(&biased),
+        "sun view"
+    );
+    assert_ne!(
+        count(&cam),
+        count(&biased),
+        "the two views should not agree by accident"
+    );
     assert!(sc.read_view_lod_counts(&device, &queue, 2).is_empty());
 
     let words = |buf: &wgpu::Buffer| -> Vec<u32> {
@@ -226,8 +312,20 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         bytemuck::cast_slice(&slice.get_mapped_range().expect("mapped")).to_vec()
     };
-    let red = words(&colour_out).iter().filter(|&&p| p == 0xff00_00ff).count();
-    assert!(red > 2_000, "the caller's bind group colours the pieces: {red} pixels");
-    let cast = words(&depth_out).iter().filter(|&&d| f32::from_bits(d) < 1.0).count();
-    assert!(cast > 2_000, "the depth view holds the pieces: {cast} texels");
+    let red = words(&colour_out)
+        .iter()
+        .filter(|&&p| p == 0xff00_00ff)
+        .count();
+    assert!(
+        red > 2_000,
+        "the caller's bind group colours the pieces: {red} pixels"
+    );
+    let cast = words(&depth_out)
+        .iter()
+        .filter(|&&d| f32::from_bits(d) < 1.0)
+        .count();
+    assert!(
+        cast > 2_000,
+        "the depth view holds the pieces: {cast} texels"
+    );
 }

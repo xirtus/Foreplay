@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use foreplay_tessera_scatter::{camera, demo_scene, select_cpu, ScatterLight, ScatterRenderer};
+use foreplay_tessera_scatter::{ScatterLight, ScatterRenderer, camera, demo_scene, select_cpu};
 
 const MATERIAL: &str = r"
 fn h1(x: u32) -> f32 {
@@ -43,7 +43,10 @@ fn scatter_material(s: ScatterSurface) -> vec4f {
 ";
 
 fn arg<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == key)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 fn v3(s: &str) -> [f32; 3] {
     let p: Vec<f32> = s.split(',').map(|x| x.parse().expect("number")).collect();
@@ -64,9 +67,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&out)?;
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let info = adapter.get_info();
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
 
     let protos = demo_scene::prototypes();
     let insts = demo_scene::instances(n, 3.0, 7);
@@ -75,12 +80,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sc = ScatterRenderer::new(&device, &protos, MATERIAL, color_format, depth_format)?;
     sc.set_instances(&device, &insts)?;
     let cam = camera::look_at(eye, target, 50f32.to_radians(), w, h, 0.01, 50.0);
-    let light = ScatterLight { sun_dir: [0.5, 0.55, -0.35], ..ScatterLight::default() };
+    let light = ScatterLight {
+        sun_dir: [0.5, 0.55, -0.35],
+        ..ScatterLight::default()
+    };
 
     let tex = |format, usage| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -89,9 +101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             view_formats: &[],
         })
     };
-    let color = tex(color_format, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+    let color = tex(
+        color_format,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
     let depth = tex(depth_format, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+    let (cv, dv) = (
+        color.create_view(&Default::default()),
+        depth.create_view(&Default::default()),
+    );
 
     let frame = || {
         let mut enc = device.create_command_encoder(&Default::default());
@@ -104,13 +122,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.35, g: 0.42, b: 0.5, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.35,
+                            g: 0.42,
+                            b: 0.5,
+                            a: 1.0,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &dv,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -145,7 +171,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             tris += u64::from(*c) * (protos[p].lods[l].indices.len() / 3) as u64;
         }
     }
-    let lod0_tris: u64 = insts.iter().map(|i| (protos[i.proto as usize].lods[0].indices.len() / 3) as u64).sum();
+    let lod0_tris: u64 = insts
+        .iter()
+        .map(|i| (protos[i.proto as usize].lods[0].indices.len() / 3) as u64)
+        .sum();
 
     // Read back the picture.
     let bpr = (w * 4).div_ceil(256) * 256;
@@ -160,14 +189,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         color.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &rb,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) },
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bpr),
+                rows_per_image: Some(h),
+            },
         },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
     );
     queue.submit([enc.finish()]);
     rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
-    let data = rb.slice(..).get_mapped_range().map_err(|e| format!("map: {e:?}"))?;
+    let data = rb
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|e| format!("map: {e:?}"))?;
     let mut img = image::RgbaImage::new(w, h);
     for y in 0..h {
         let row = &data[(y * bpr) as usize..(y * bpr + w * 4) as usize];
@@ -182,9 +222,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let st = sc.stats();
     let receipt = format!(
         "{{\n  \"adapter\": \"{} ({:?})\",\n  \"instances\": {},\n  \"size\": [{w}, {h}],\n  \"frames\": {frames},\n  \"frame_ms_median\": {:.3},\n  \"frame_ms_p95\": {:.3},\n  \"gpu_lod_counts\": {:?},\n  \"cpu_lod_counts\": {:?},\n  \"gpu_equals_cpu\": {},\n  \"triangles_drawn\": {tris},\n  \"triangles_if_all_lod0\": {lod0_tris},\n  \"vertex_bytes\": {},\n  \"index_bytes\": {},\n  \"instance_bytes\": {}\n}}\n",
-        info.name, info.backend, insts.len(),
-        times[times.len() / 2], times[(times.len() * 95 / 100).min(times.len() - 1)],
-        gpu, cpu, gpu == cpu, st.vertex_bytes, st.index_bytes, st.instance_bytes,
+        info.name,
+        info.backend,
+        insts.len(),
+        times[times.len() / 2],
+        times[(times.len() * 95 / 100).min(times.len() - 1)],
+        gpu,
+        cpu,
+        gpu == cpu,
+        st.vertex_bytes,
+        st.index_bytes,
+        st.instance_bytes,
     );
     std::fs::write(out.join("receipt.json"), &receipt)?;
     print!("{receipt}");
