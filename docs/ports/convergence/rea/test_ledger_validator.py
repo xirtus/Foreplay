@@ -66,9 +66,9 @@ class LedgerValidatorTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreaterEqual(summary["claims"], 20)
         self.assertLessEqual(summary["claims"], 100)
-        # Wave G refresh: 76 claims, 13 proof-scoped verified claims (Wave C
-        # REA-E-0040/0043/0045 plus Wave E-G hardware receipts); each must
-        # satisfy the validator's hardware-gate rules above.
+        # Wave H/I refresh: 93 claims, 19 proof-scoped verified claims (Wave C
+        # REA-E-0040/0043/0045 plus later hardware receipts); each must satisfy
+        # the validator's hardware-gate rules above.
         self.assertGreaterEqual(summary["status_counts"].get("verified", 0), 1)
         self.assertGreater(summary["unknowns_open"], 0)
 

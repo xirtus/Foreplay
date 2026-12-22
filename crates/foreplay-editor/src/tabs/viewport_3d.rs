@@ -3499,4 +3499,174 @@ mod tests {
         assert!(iou >= 0.995, "visbuf / legacy mask IoU regressed: {iou}");
         assert!(p95 <= 5.0e-4, "visbuf / legacy depth p95 regressed: {p95}");
     }
+
+    #[test]
+    fn tessera_gpu_driven_view_mode_renders_dag_cull_from_editor_mesh() {
+        let mut app = ForeplayEditorApp::new("TesseraGpuDrivenViewportTest");
+        if !app
+            .render_device
+            .as_ref()
+            .is_some_and(|d| d.is_hardware_accelerated())
+        {
+            eprintln!(
+                "skipping: no hardware wgpu adapter for the GPU-driven Tessera view-mode test"
+            );
+            return;
+        }
+        app.set_workspace(crate::EditorWorkspace::Workspace3D);
+        let make_id = |app: &ForeplayEditorApp, offset: u32| foreplay_ir::NodeId {
+            index: app
+                .session
+                .tree
+                .active_scene
+                .nodes
+                .keys()
+                .map(|id| id.index)
+                .max()
+                .unwrap_or(0)
+                + offset,
+            generation: std::num::NonZeroU32::MIN,
+        };
+        let sphere_id = make_id(&app, 1);
+        let mut sphere_node = foreplay_ir::IrNode {
+            id: sphere_id,
+            name: "TesseraGpuDrivenViewModeSphere".into(),
+            class_name: "MeshInstance3D".into(),
+            parent: None,
+            instance_scene: None,
+            properties: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+        };
+        sphere_node.properties.insert(
+            "polyamour_primitive".into(),
+            IrValue::String("Sphere".into()),
+        );
+        app.execute_command(EditorCommand::InsertNode { node: sphere_node });
+        app.camera_3d = crate::camera::Camera3D {
+            yaw: -0.62,
+            pitch: 0.30,
+            distance: 3.5,
+            target: Vec3::new(0.0, 0.0, 0.0),
+            fov_y: 52.0_f32.to_radians(),
+        };
+        app.view_mode_3d = ViewMode3D::TesseraVisBufGpuDriven;
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        for step in 0..4u32 {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(f64::from(step) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.render_ui(ui));
+            output.textures_delta.clear();
+        }
+
+        let facts = with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+            let view = state.tessera_gpu_driven_view.as_ref()?;
+            Some((
+                state.tessera_gpu_driven_view_builds,
+                state.tessera_gpu_driven_view_error.clone(),
+                state.tessera_gpu_driven_view_tex.is_some(),
+                view.frames_rendered,
+                view.presentation_readbacks,
+                view.width,
+                view.height,
+                view.last_frame_rgba.len(),
+                view.dispatch_counts(),
+                view.counts.clone(),
+                view.cull_dispatch_count(),
+                view.total_compute_dispatches(),
+                view.is_gpu_driven(),
+                view.validation_creation_error.clone(),
+                view.validation_render_error.clone(),
+            ))
+        });
+        let (
+            builds,
+            error,
+            has_tex,
+            frames,
+            presentation,
+            width,
+            height,
+            len,
+            dispatch,
+            counts,
+            cull_dispatches,
+            total_compute,
+            gpu_driven,
+            creation_error,
+            render_error,
+        ) = facts.expect("the editor viewport must render a GPU-driven Tessera VisBuf frame");
+        assert_eq!(
+            builds, 1,
+            "the persistent GPU-driven view must be built once across egui frames (error: {error:?})"
+        );
+        assert!(error.is_none(), "GPU-driven view error: {error:?}");
+        assert!(creation_error.is_none(), "{creation_error:?}");
+        assert!(render_error.is_none(), "{render_error:?}");
+        assert!(has_tex, "the GPU-driven frame must be uploaded to an egui texture");
+        assert!(frames >= 4, "expected a frame per editor frame, got {frames}");
+        assert_eq!(presentation, frames);
+        assert_eq!(len, (width * height * 4) as usize);
+        assert_eq!(width % 64, 0);
+        assert!(gpu_driven);
+        assert!(dispatch.raster_indirect, "SW raster must be GPU-count indirect");
+        assert_eq!(counts.draw_items, 1);
+        assert_eq!(counts.instances, 1);
+        assert!(counts.source_triangles > 100);
+        assert!(counts.dag_clusters >= 1);
+        assert!(counts.dag_lod_count >= 1);
+        assert_eq!(total_compute, cull_dispatches + 6);
+
+        let (cull, produced, snapshot) =
+            with_resident_viewport_state(&ctx, app.render_device.as_ref(), |state| {
+                let device = app.render_device.as_ref().expect("hw device");
+                let view = state
+                    .tessera_gpu_driven_view
+                    .as_ref()
+                    .expect("GPU-driven view");
+                (
+                    view.verification_cull_readback(device)
+                        .expect("cull readback"),
+                    view.verification_work_items(device)
+                        .expect("produced work items readback"),
+                    view.verification_snapshot(device)
+                        .expect("frame readback"),
+                )
+            });
+        assert_eq!(cull.overflow, 0);
+        assert_eq!(produced.overflow, 0);
+        assert!(cull.selected_count > 0, "hierarchy cull selected nothing");
+        assert!(cull.selected_count <= counts.dag_clusters as u32);
+        assert_eq!(produced.selected_count, cull.selected_count);
+        assert_eq!(produced.produced_count, cull.selected_count);
+        assert_eq!(produced.raster_dispatch, [cull.selected_count, 1, 1]);
+        assert_eq!(
+            produced.raster_dispatch[0] as usize,
+            cull.selected.len()
+        );
+        for i in 0..cull.selected_count as usize {
+            let draw = &cull.selected[i];
+            let item = &produced.work_items[i];
+            assert_eq!(item.instance_id, draw.instance_index);
+            assert_eq!(item.cluster_id, draw.cluster_index);
+            assert_eq!(item.const_attr_mask, 0);
+        }
+        assert!(snapshot.covered_pixel_count() > 0);
+        assert_eq!(
+            snapshot.routing_counters.sw_clusters_count,
+            cull.selected_count
+        );
+        assert_eq!(
+            snapshot.routing_counters.sw_triangles_count as u64,
+            cull.selected_triangles()
+        );
+        assert_eq!(
+            snapshot.routing_counters.hw_clusters_count, 0,
+            "this capture has no mode-2 hardware-queue clusters"
+        );
+    }
 }

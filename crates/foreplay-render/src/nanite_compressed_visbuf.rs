@@ -3178,9 +3178,9 @@ impl HwRenderPassState {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
+                depth_write_enabled: Some(true),
                 // Reverse-Z: the vertex shader writes 1 - ndc.z, so larger = nearer.
-                depth_compare: wgpu::CompareFunction::Greater,
+                depth_compare: Some(wgpu::CompareFunction::Greater),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -6111,5 +6111,170 @@ mod tests {
         assert_eq!(out.hw_fallback_dispatch, [out.hw_cluster_queue.len() as u32, 1, 1]);
         assert!(hw_pixels > 0, "mode-2 fallback produced no pixels");
         assert!(out.hw_queue_counters.pixels_written > 0);
+    }
+
+    #[test]
+    fn compressed_visbuf_hw_render_pass_rasterizes_mode2_clusters() {
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("skipping hw render pass test: no hardware wgpu adapter");
+            return;
+        };
+        let width = 256u32;
+        let height = 192u32;
+        let eye = Vec3::new(0.0, 0.0, 4.0);
+        let mut cam = crate::PerspectiveCamera3D::new(eye, 55.0, width as f32 / height as f32);
+        cam.near = 0.1;
+        cam.far = 100.0;
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let view_proj = cam.view_projection_matrix();
+
+        let mut pool = PackedClusterPool::new();
+        let large = push_raw_cluster(
+            &mut pool,
+            &[
+                ([-4.0, -3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([0.0, -3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([0.0, 3.0, -1.0], [0.0, 0.0, 1.0]),
+                ([-4.0, 3.0, -1.0], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2], [0, 2, 3]],
+        );
+        let small = push_raw_cluster(
+            &mut pool,
+            &[
+                ([0.7, -1.1, -1.0], [0.0, 0.0, 1.0]),
+                ([1.5, -1.1, -1.0], [0.0, 0.0, 1.0]),
+                ([1.5, -0.3, -1.0], [0.0, 0.0, 1.0]),
+                ([0.7, -0.3, -1.0], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2], [0, 2, 3]],
+        );
+        let near = push_raw_cluster(
+            &mut pool,
+            &[
+                ([0.05, -1.5, 2.0], [0.0, 0.0, 1.0]),
+                ([2.6, -1.5, 2.0], [0.0, 0.0, 1.0]),
+                ([1.3, 1.5, 4.6], [0.0, 0.0, 1.0]),
+            ],
+            &[[0, 1, 2]],
+        );
+        let work_items = vec![
+            GpuCompressedClusterWorkItem::new(0, large as u32),
+            GpuCompressedClusterWorkItem::new(0, small as u32),
+            GpuCompressedClusterWorkItem::new(0, near as u32),
+        ];
+        let instances = vec![GpuVisBufInstance::default()];
+        let raster_cfg = SwRasterConfig::default();
+        let shade_cfg = CompressedVisBufShadeConfig {
+            camera_pos: eye,
+            ..Default::default()
+        };
+        let pipeline = HardwareCompressedVisBufPipeline::new(device);
+        let fallback = pipeline
+            .execute(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &[],
+            )
+            .expect("hw fallback execution");
+        let hw = pipeline
+            .execute_with_hw_consumer(
+                device,
+                queue,
+                width,
+                height,
+                view_proj,
+                &raster_cfg,
+                &shade_cfg,
+                &pool,
+                &work_items,
+                &instances,
+                &[],
+                HwQueueConsumerMode::RenderPass,
+            )
+            .expect("hw render pass execution");
+        println!("render pass: routing {:?} counters {:?}", hw.routing_counters, hw.hw_queue_counters);
+        println!(
+            "fallback: covered {} hw {} | render pass: covered {} hw {}",
+            fallback.covered_pixel_count(),
+            fallback.hw_queue_counters.pixels_written,
+            hw.covered_pixel_count(),
+            hw.hw_queue_counters.pixels_written,
+        );
+
+        assert_eq!(hw.hw_consumer, HwQueueConsumerMode::RenderPass);
+        assert_eq!(fallback.hw_consumer, HwQueueConsumerMode::ComputeFallback);
+        assert_eq!(hw.hw_cluster_queue, fallback.hw_cluster_queue);
+        assert_eq!(hw.routing_counters, fallback.routing_counters);
+        assert_eq!(hw.hw_indirect_args, fallback.hw_indirect_args);
+        assert_eq!(
+            hw.hw_queue_counters.clusters_consumed as usize,
+            hw.hw_cluster_queue.len()
+        );
+        assert_eq!(
+            hw.hw_queue_counters.triangles_considered,
+            hw.routing_counters.hw_triangles_count
+        );
+        assert!(hw.hw_queue_counters.pixels_written > 0);
+        assert!(hw.covered_pixel_count() > 0);
+
+        // The RenderPass consumer must cover the same mode-2 clusters as the ray-cast fallback
+        // (tiny edge-policy differences are allowed, not a different set of triangles).
+        let total = (width * height) as usize;
+        let mut both = 0usize;
+        let mut only_hw = 0usize;
+        let mut only_fallback = 0usize;
+        let mut payload_equal = 0usize;
+        let mut payload_diff = 0usize;
+        let mut depth_abs_sum = 0.0f64;
+        let mut depth_max = 0.0f32;
+        for i in 0..total {
+            let hw_cov = hw.depth_bits[i] != 0;
+            let fb_cov = fallback.depth_bits[i] != 0;
+            match (hw_cov, fb_cov) {
+                (true, true) => {
+                    both += 1;
+                    if hw.payloads[i] == fallback.payloads[i] {
+                        payload_equal += 1;
+                    } else {
+                        payload_diff += 1;
+                    }
+                    let d = (f32::from_bits(hw.depth_bits[i]) - f32::from_bits(fallback.depth_bits[i])).abs();
+                    depth_abs_sum += d as f64;
+                    depth_max = depth_max.max(d);
+                }
+                (true, false) => only_hw += 1,
+                (false, true) => only_fallback += 1,
+                _ => {}
+            }
+        }
+        let union = both + only_hw + only_fallback;
+        let iou = both as f64 / union.max(1) as f64;
+        let depth_mean = depth_abs_sum / both.max(1) as f64;
+        println!(
+            "hw render pass vs compute fallback: both {both} only_hw {only_hw} only_fb {only_fallback} IoU {iou:.6} depth_mean {depth_mean:.3e} payload_equal {payload_equal}/{both}"
+        );
+        assert!(
+            iou > 0.999,
+            "RenderPass vs compute-fallback mask IoU {iou} too low (both {both}, only_hw {only_hw}, only_fallback {only_fallback})"
+        );
+        assert!(
+            depth_mean < 1.0e-4,
+            "RenderPass vs compute-fallback depth mean abs {depth_mean} too high"
+        );
+        assert_eq!(
+            payload_diff, 0,
+            "RenderPass and compute fallback disagree on VisBuffer payloads"
+        );
+        assert_eq!(hw.work_item_indices, fallback.work_item_indices);
     }
 }

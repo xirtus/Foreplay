@@ -1,36 +1,38 @@
-# Continuum / Tessera / MatSynth — REA evidence ledger (Wave G refresh)
+# Continuum / Tessera / MatSynth — REA evidence ledger (Wave H/I refresh)
 
 **Snapshot date:** 2026-12-22
-**Pinned source commit:** `8b65c857c294e9ea2be1001855bb0bfecca27b2c` (`8b65c85`)
+**Pinned source commit:** `4f881f9af72cad7faecac961431f7b0048631e4e` (`4f881f9a`, Wave I closure)
 **Mode:** ENGINE R&D / Track X convergence
 **Authorities:** [completion report](../../../design/continuum-tessera-rea-completion-report.md) ·
 [next-wave brief](../../../design/continuum-tessera-next-wave-brief.md) ·
 [closure board](../../../design/continuum-tessera-closure-board.md)
 
-This is the Wave G refresh of the ledger seed for closure-board gaps **G5** (no REA evidence
-ledger or recorded source manifest) and **G6** (no enforced CI/GPU/perf gate). The Wave C snapshot
-was pinned to `b59fcc9`; this refresh re-pins to `8b65c85`, re-reads every commit-pinned source
-and target, and adds the Wave D-G receipts (Tessera T-A gate, DAG hierarchy, work-item cap,
-eframe host, holes fix, 1M LOD0 draw, Continuum indirect/spawn/sub-emitter/timing, T3 truth/AO,
-trim route/runtime and gutter repack, IR recipes, Cargo CI).
+This is the Wave H/I refresh of the ledger seed for closure-board gaps **G5** (no REA evidence
+ledger or recorded source manifest) and **G6** (no enforced CI/GPU/perf gate). The Wave G snapshot
+was pinned to `8b65c85`; this refresh re-pins to `4f881f9a` (the Wave I closure commit), re-reads
+every commit-pinned source and target, and adds the Wave H/I receipts: GPU hierarchy traversal,
+hwqueue compute fallback, page streaming, timing v2 **STILL NOT_MEASURED**, sub-emitter cascade,
+perf comparison, GPU-driven visbuf, 100k runtime, five effects, scorecard, cook artifact seed and
+the locked-console window blocker.
 
 It is still **not** the full UE source-boundary disposition, not an exported REA Evidence bundle,
 and not proof that Tessera or Continuum is live, complete or superseding.
 
-Snapshot counts: **76 claim records, 158 source citations, 15 unknowns (10 open, 2 blocked,
-3 resolved), 6 owners and 31 gates**. Claims by status: **open 15, partial 26, unknown 2,
-superseded 20, verified 13, closed 0**. Authority: observed 58, derived 17, inferred 1.
+Snapshot counts: **93 claim records, 252 source citations, 16 unknowns (10 open, 3 blocked,
+3 resolved), 6 owners and 44 gates**. Claims by status: **open 14, partial 30, unknown 2,
+superseded 28, verified 19, closed 0**. Authority: observed 75, derived 17, inferred 1.
 
-**Snapshot caveat.** `8b65c85` was `HEAD` at the start of this refresh. The working tree was
-**not clean** (concurrent uncommitted feature-code and docs edits existed; `manifest.pin` records
-this and `dirty_source_paths`). Every commit-pinned source and target is read with
-`git show 8b65c85:<path>`; concurrent uncommitted edits (for example the uncommitted Wave H
-closure-board section) are **not** cited. The refreshed ledger files themselves are uncommitted
-worktree files and are cited only through the worktree-pinned ledger README source `REA-S-0118`.
+**Snapshot caveat.** `4f881f9a` is the Wave I closure commit pinned for this snapshot. While the
+refresh ran, `HEAD` advanced to newer Round 55 commits with concurrent code and docs changes; those
+later commits are not cited. Every commit-pinned source and target is read with
+`git show 4f881f9a:<path>`. The working tree was **not clean** at snapshot time (concurrent
+uncommitted feature-code and docs edits existed; `manifest.pin` records this and
+`dirty_source_paths`). The refreshed ledger files themselves are uncommitted worktree files and are
+cited only through the worktree-pinned ledger README source `REA-S-0118`.
 
 ## What "verified" means in this snapshot (read this first)
 
-Thirteen claims are `verified` and **all thirteen are proof-scoped**:
+Nineteen claims are `verified` and **all nineteen are proof-scoped**:
 
 | verified claim | what it measured | gate |
 |---|---|---|
@@ -46,19 +48,27 @@ Thirteen claims are `verified` and **all thirteen are proof-scoped**:
 | `REA-E-0067` | Wave F PlayerRuntime trim-material attach/select route (12/12), cached Arc, 72.79% px changed | `REA-G-0021` |
 | `REA-E-0068` | Wave G 373-hole fix: no-backface control is not the cause; global-grid-snap gives 0 holes | `REA-G-0022` |
 | `REA-E-0069` | Wave G complete LOD0 leaf cut drawn: 7,923 clusters / 1,006,560 triangles, 399,234 covered px, 0 holes | `REA-G-0023` |
-| `REA-E-0070` | Wave G resident sub-emitters (17/17), 100k capacity, deterministic, no cascade | `REA-G-0024` |
+| `REA-E-0077` | Wave H GPU hierarchy traversal: 50/50 sweep set == CPU oracle == flat GPU cull, 4 dispatches / 329 workgroups per cull, 20,971-node | `REA-G-0032` |
+| `REA-E-0078` | Wave H hwqueue compute fallback: 26,190 hw px, coverage 870→27,060 (31.1×), IoU 0.999778 vs software-split control | `REA-G-0033` |
+| `REA-E-0079` | Wave H page streaming: 12 pages / 95,664 B, evict page 8 removes 17,473 px, reload bit-identical, 2-slot LRU | `REA-G-0034` |
+| `REA-E-0081` | Wave H 2-generation cascade: 100k children, 17/17, overflow 0, 0 post-seed uploads/allocs | `REA-G-0036` |
+| `REA-E-0083` | Wave I GPU-driven visbuf: 4,096 selected/produced, 0 depth/rgba8/identity mismatches, 50/50 sweep, 16 steady frames 0 allocs | `REA-G-0038` |
+| `REA-E-0084` | Wave I 100k runtime: 19/19, 100,000→47,420 alive, 23 post-seed frames zero uploads/allocs, GPU timing NOT_MEASURED | `REA-G-0039` |
+| `REA-E-0085` | Wave I five canonical effects: 70/70, five distinct on hashes, data-only matrix and edits | `REA-G-0040` |
 
 Each meets the schema's `verified` rule: observed authority, low uncertainty, a passing
 runtime/perf/visual gate with a named hardware adapter and no open high/critical unknown attached
 to that claim. They do **not** close a closure-board row. **No claim is `closed`.** The main-view
 and production gates `REA-G-0002` (Tessera live main view) and `REA-G-0003` (Continuum production)
-are still `skipped-unavailable`; the open gap records `REA-E-0073` (T-01/T-A), `REA-E-0074`
-(C-02), `REA-E-0075` (trim/mip-tail) and `REA-E-0076` (dense truth) carry the remaining gaps and
-the high-severity unknowns `REA-U-0002` (T-01) and `REA-U-0012` (C-02).
+are still `skipped-unavailable`; the open gap records `REA-E-0090` (T-01/T-A), `REA-E-0091`
+(C-02), `REA-E-0092` (trim/mip-tail) and `REA-E-0093` (dense truth) carry the remaining gaps and
+the high-severity unknowns `REA-U-0002` (T-01), `REA-U-0012` (C-02) and `REA-U-0016` (blocked real
+window capture).
 
-The new gates `REA-G-0010`…`0031` are local proof gates backed by committed receipts at the
-pin. They are not CI jobs: the convergence workflow runs Python ledger checks and one
-path-filtered CPU Cargo job, and has never run on GitHub Actions.
+The Wave H/I proof gates `REA-G-0032`…`0044` are local gates backed by receipts at the pin (one
+failed timing gate `REA-G-0035`, one skipped-unavailable window gate `REA-G-0043`, CPU scorecard /
+cook tests and the 16-test self-test gate). They are not CI jobs: the convergence workflow runs
+Python ledger checks and one path-filtered CPU Cargo job, and has never run on GitHub Actions.
 
 ## Files
 
@@ -66,67 +76,60 @@ path-filtered CPU Cargo job, and has never run on GitHub Actions.
 |---|---|
 | [manifest.json](manifest.json) | Versioned manifest: pin, file SHA-256s/counts, coverage floor, required gates, CI wiring. |
 | [schema.json](schema.json) | Ledger-local JSON Schema for every record and the manifest (draft 2020-12 subset). |
-| [sources.json](sources.json) | 158 `REA-S-…` citations: repo path + line range + whole-file and excerpt SHA-256, or an unfetched URL reference. |
-| [claims.json](claims.json) | 76 `REA-E-…` evidence/claim records, status/uncertainty, links, closure gate and target file hash. |
-| [unknowns.json](unknowns.json) | 15 `REA-U-…` unknowns, severity, next probe and resolution. |
+| [sources.json](sources.json) | 252 `REA-S-…` citations: repo path + line range + whole-file and excerpt SHA-256, or an unfetched URL reference. |
+| [claims.json](claims.json) | 93 `REA-E-…` evidence/claim records, status/uncertainty, links, closure gate and target file hash. |
+| [unknowns.json](unknowns.json) | 16 `REA-U-…` unknowns, severity, next probe and resolution. |
 | [owners.json](owners.json) | 6 `REA-O-…` owners / lanes. |
-| [gates.json](gates.json) | 31 `REA-G-…` gates: ledger validation, test, runtime, two GPU gates `skipped-unavailable`, one CI record `not-run`. |
+| [gates.json](gates.json) | 44 `REA-G-…` gates: 39 pass, 1 failed timing gate, 3 GPU gates `skipped-unavailable`, 1 CI record `not-run`. |
 | [gate_wrapper.py](gate_wrapper.py) | Small stdlib wrapper: runs the validator and emits a deterministic JSON receipt. |
 | [test_ledger_validator.py](test_ledger_validator.py) | 16 standalone tests for the validator (stdlib `unittest`). |
 | [verify_rea_evidence_ledger.py](../../../../scripts/verify_rea_evidence_ledger.py) | Fail-closed stdlib validator. |
 | [convergence-gates.yml](../../../../.github/workflows/convergence-gates.yml) | Required-check candidate workflow: validator, self-tests, wrapper, receipt artifact, path-filtered `cargo-foreplay-ir-tests`, `gpu-gate-guard` skipped-unavailable. No GPU job. |
 
-## Wave G refresh: what changed from the Wave C snapshot
+## Wave H/I refresh: what changed from the Wave G snapshot
 
-- **Pin migrated** `b59fcc9` → `8b65c857`. All 115 commit-pinned repository file citations were
-  re-read at HEAD: 59 whole-file source hashes changed, 25 excerpts had moved (14 relocations by
-  exact text match plus 11 manual re-points); 30 of the 49 old claim targets had a changed file
-  hash and were re-hashed, with the moved target ranges re-pointed. The Wave C snapshot text is
-  preserved on superseded records (their IDs are never renumbered).
-- **40 new source citations** (`REA-S-0119`…`0158`) cover the Wave D-G READMEs, receipts,
-  closure-board outcome rows, the cap constants/renderer, DAG validation/traversal, eframe host,
-  spawn/sub-emitter, trim attachment, timing code and the T3 AO/gutter scripts.
-- **27 new claim records** `REA-E-0050`…`0076` cover: the refreshed ledger itself; Wave D
-  Tessera editor view, Continuum producer, relief residual probe, IR recipes, trim route; Wave E
-  T-A gate, first DAG slice, Continuum indirect/scale, IR recipe consumer, T3 dense truth, Cargo
-  CI gates; Wave F DAG hierarchy, work-item cap, eframe host, spawn/burst, T3 AO, trim runtime;
-  Wave G holes fix, 1M LOD0 draw, resident sub-emitters, gutter repack, timing partial; and four
-  refreshed remaining-gap records.
-- **22 new gate records** `REA-G-0010`…`0031`: the passing Wave D-G proof/test gates (Apple M5 /
-  Metal / IntegratedGpu where a GPU was used; CPU-only deterministic scripts for T3 truth/AO,
-  gutter validation, IR recipe tests, Cargo CI local wrapper and relief residual tests).
-- **10 Wave C claims were superseded** by refreshed records: `REA-E-0004`/`0023` → `0061`,
-  `0012` → `0063`, `0018` → `0054`, `0019` → `0058`, `0038` → `0050`, `0041` → `0073`, `0044` →
-  `0074`, `0046` → `0075`, `0049` → `0076`. Four new intermediate records were themselves
-  superseded by later slices: `0051` → `0056`, `0052` → `0074`, `0055` → `0067`, `0057` → `0062`.
-- **Unknowns reworded to the current state** (no ID/status changes): `REA-U-0002` (T-01/T-A:
-  headless only, CPU hierarchy, no HW raster/streaming/frame time), `REA-U-0012` (C-02: no
-  production scene/cook, 100k encoder timing NOT_MEASURED, no cascade), `REA-U-0013` (relief
-  residual after probes ruled out env_amp/shadow-step), `REA-U-0014` (T3 own-asset measured, T2/T4
-  absent), `REA-U-0015` (trim route and gutter repack exist; no production sampler/cook, no GPU
-  sampler capture, no UV assignment). Active unknowns: **12** (10 open + 2 blocked); total 15.
-- **Manifest** pin/date/scope/authority/floors/file hashes are recomputed to this snapshot. The
-  worktree was dirty (concurrent edits) so `worktree_clean_at_snapshot=false` and
-  `dirty_source_paths` lists the observed paths; no concurrent uncommitted material is cited.
-- **No row closed.** T-01, C-02, T-A (beyond the gate capture scope) and the remaining G1-G7
-  rows stay open or partial exactly as the remaining-gap claims state.
+- **Pin migrated** `8b65c85` → `4f881f9a` (Wave I closure commit). All commit-pinned sources were
+  re-read at the new pin: **59 whole-file source hashes changed**, **18 citation line ranges were
+  re-pointed** (9 manual), and **24 of the 76 Wave G claim targets changed hash** (6 line ranges
+  moved; 4 manual re-points). Every one of the 93 targets was re-hashed from the pinned commit.
+- **94 new source citations** (`REA-S-0159`…`0252`) cover the Wave H/I READMEs, receipts, closure-
+  board outcome rows, example proofs, shader/code anchors and the window lock evidence.
+- **17 new claim records** `REA-E-0077`…`0093`: Wave H GPU hierarchy traversal, hwqueue compute
+  fallback, page streaming, timing v2 NOT_MEASURED, sub-emitter cascade, perf comparison; Wave I
+  GPU-driven visbuf, 100k runtime, five effects, scorecard, cook seed, window blocker; the ledger
+  refresh itself; and four refreshed remaining-gap records.
+- **13 new gate records** `REA-G-0032`…`0044`: runtime proof gates for hierarchy / hwqueue / page
+  streaming / cascade / perf / GPU-driven visbuf / 100k / five effects (Apple M5 / Metal /
+  IntegratedGpu), one failed timing gate (`REA-G-0035`), one skipped-unavailable real-window gate
+  (`REA-G-0043`), CPU scorecard / cook tests and the 16-test validator self-test gate.
+- **Eight claims were superseded**: `REA-E-0016` → `0084` (production runtime), `0050` → `0089`
+  (ledger refresh), `0070` → `0081` (cascade), `0072` → `0080` (timing v2), `0073` → `0090`
+  (T-01 gap), `0074` → `0091` (C-02 gap), `0075` → `0092` (mip-tail gap), `0076` → `0093`
+  (dense-truth gap). Old claim IDs are not renumbered.
+- **Unknowns updated**: `REA-U-0002` and `REA-U-0012` reworded to Wave H/I state with new claim
+  links; new blocked `REA-U-0016` records the locked-console real-window blocker. Active unknowns:
+  **13** (10 open + 3 blocked); total 16.
+- **Manifest** pin/scope/authority/floors/file hashes are recomputed to this snapshot. The worktree
+  was dirty (concurrent edits) so `worktree_clean_at_snapshot=false`, and `dirty_source_paths`
+  lists the observed paths; no concurrent uncommitted material is cited.
+- **No row closed.** T-01, C-02, T-A (beyond the gate capture scope), trim/mip-tail and dense truth
+  remain open or partial exactly as the refreshed remaining-gap claims state.
 
-## What the Wave D-G evidence adds (summary)
+## What the Wave H/I evidence adds (summary)
 
-- **Wave D**: editor `ViewMode3D::TesseraVisBuf` headless capture (IoU 0.9314, fixed in Wave E);
-  `PlayerRuntime` `ContinuumParticleProducer` (`particles: Some`); relief residual probes found no
-  adopted change; data-only `ContinuumRecipe`/`TesseraGeometryRecipe`; mip-tail route loader.
-- **Wave E**: T-A gate capture (IoU 0.999004, depth p95 1.270e-5, gate-host zero-copy 5 frames);
-  first DAG/cull slice; 100k alive compaction + `draw_indirect` (22/22); IR recipe consumer;
-  T3 own-asset silhouette/depth truth; path-filtered Cargo CI job + local wrapper receipt.
-- **Wave F**: complete cluster DAG + CPU top-down traversal (50/50 flat-oracle match); fixed
-  2,048 work-item cap removed (3,072-item cut); same-device eframe host headless zero-copy;
-  spawn/burst channel (25/25); T3 AO (MAE 0.0218/0.0216, p95 0.0902/0.0936); PlayerRuntime trim
-  attach/select route (12/12).
-- **Wave G**: 373 interior holes → 0 with `HighPrecision16B` + `GlobalGridSnap 2^-12 m`;
-  complete LOD0 leaf cut 1,006,560 tris / 7,923 clusters drawn with 0 holes; resident sub-emitter
-  proof (17/17, no cascade); gutter-safe 12-region atlas repack (19/19, 90.74% padded coverage);
-  full-frame GPU timing PARTIAL (empty-pass bug fixed, valid 64×64 control, 100k NOT_MEASURED).
+- **Wave H**: first GPU compute top-down cluster-DAG traversal (`cs_hierarchy_cull_clusters`, 50/50
+  sweep equal to the CPU oracle and flat GPU cull); first mode-2 `hw_cluster_queue` consumer
+  (indirect compute fallback, 26,190 px, 31.1× coverage); real page payload / residency / evict /
+  reload (95,664 B, bit-identical reload); timing retry v2 still **NOT_MEASURED** (15/18, inverted
+  timestamps, r=-0.000039); 2-generation sub-emitter cascade (17/17); load-contended VisBuf-vs-
+  legacy perf table (73.7× CPU submit median, no significance claim).
+- **Wave I**: GPU hierarchy selection → GPU work-item produce → indirect VisBuf raster (4,096
+  selected/produced, 0 mismatches, 50/50 sweep, 16 steady frames 0 allocs); real `PlayerRuntime`
+  100k path (19/19, 100,000→47,420 alive, 23 post-seed frames zero uploads/allocs, GPU timing
+  NOT_MEASURED); five canonical effects (70/70, five distinct on hashes, data-only edits); 14-row
+  fail-closed scorecard (8 PASS / 1 FAIL / 5 NOT_MEASURED, `all_pass=false`); content-addressed
+  cook seed (19 tests); real eframe window opened with same-device host but the presented frame is
+  blocked by the locked console (surface Occluded 479/479).
 
 ## ID namespace and provenance (important)
 
@@ -180,7 +183,7 @@ Optional: `superseded_by` (must be an existing `REA-E` id and is allowed only wh
 test/runtime/perf/visual gate; `verified` additionally needs `authority=observed`,
 `uncertainty=low`, a passing runtime/perf/visual gate (hardware identity required) and no open
 high/critical unknown **on that claim**. A skipped or not-run gate can never close a claim.
-The thirteen proof-scoped verified claims are the only ones at this snapshot; the proof-scope
+The nineteen proof-scoped verified claims are the only ones at this snapshot; the proof-scope
 caveat is repeated in their text, `closure_gate` and `note`.
 
 ### Source (`REA-S-…`)
@@ -245,9 +248,9 @@ python3 docs/ports/convergence/rea/gate_wrapper.py --output /tmp/rea-gate-receip
 Recorded local result for this snapshot:
 
 ```text
-REA evidence ledger: OK (76 claims, 158 sources, 15 unknowns, 6 owners, 31 gates; verified=13; open unknowns=12; skipped gates=2; pin=8b65c85)
+REA evidence ledger: OK (93 claims, 252 sources, 16 unknowns, 6 owners, 44 gates; verified=19; open unknowns=13; skipped gates=3; pin=4f881f9a)
 Ran 16 tests ... OK
-gate_wrapper: exit 0, gpu_checks_executed=false, gpu_gate_pass_records=19, verified_claims=13, gate_status_counts={"not-run":1,"pass":28,"skipped-unavailable":2}
+gate_wrapper: exit 0, gpu_checks_executed=false, gpu_gate_pass_records=27, verified_claims=19, gate_status_counts={"fail":1,"not-run":1,"pass":39,"skipped-unavailable":3}
 ```
 
 The wrapper receipt is deterministic (sorted JSON, no timestamps/absolute paths) and includes the
@@ -282,10 +285,10 @@ this static check; the recorded proof gates are local receipts only.
 
 ## Coverage and what is deliberately not claimed
 
-Claims by family: ledger 7, tessera 20, continuum 18, verification 6, matsynth 21, foil 4.
+Claims by family: ledger 8, tessera 27, continuum 23, verification 8, matsynth 23, foil 4.
 
 The ledger covers these report rows: `T-01`, `T-02`, `T-03`, `C-01`, `C-02`, `C-11`, `C-12`, `C-18`,
-`P-01`, `P-05`, `M-01` … `M-06`, and closure-board gaps `G1`, `G2`, `G3`, `G4`, `G5`, `G6`, `G7`.
+`P-01`, `P-03`, `P-05`, `P-08`, `M-01` … `M-06`, and closure-board gaps `G1`, `G2`, `G3`, `G4`, `G5`, `G6`, `G7`.
 
 It does **not** disposition every declared row (`T-01…T-18`, `C-01…C-19`, `P-01…P-08`,
 `M-01…M-13`): unmentioned rows remain unknown, not covered (see `REA-U-0009`). It does not enumerate
@@ -295,15 +298,16 @@ references (`REA-U-0010`). MatSynth parity, dense truth and production routes re
 (`REA-U-0013`, `REA-U-0014`, `REA-U-0015`). The main-view and production gates are unavailable
 (`REA-U-0002`); verification receipt/CI gaps are open (`REA-U-0004`, `REA-U-0011`).
 
-**Explicitly not claimed at this pin:** T-01 closed; a windowed main-view or actual eframe-window
-zero-copy present; C-02 closed; production Tessera or Continuum integration; a production
-Continuum particle producer; GPU hierarchy dispatch, streaming, mixed-LOD reduction or
-mode-2 hardware rasterization; general material binding; alive compaction/indirect particle draw
-timing beyond the recorded 100k receipt; a trustworthy 100k encoder-level GPU timing or 60 Hz
-frame budget; sub-emitter cascade; a production mip-tail sampler, gutter GPU/GI capture or mesh
-bake; UV assignment or per-triangle density; relief parity; T2/T4/AAA dense truth, an
-engine-renderer AO comparison or full plan-gate closure; a UE source boundary; or a GitHub
-Actions run / branch protection.
+**Explicitly not claimed at this pin:** T-01 closed; an actual eframe-window zero-copy
+presented frame (blocked by the locked console); C-02 closed; production Tessera or Continuum
+integration; a production scene/cook/catalog consumer; a hardware RenderPass / vertex-pulling
+consumer for mode-2 (the delivered consumer is a compute fallback); GPU page-fault feedback,
+async streaming or a steady-state page stream; indirect hierarchy dispatch or Hi-Z occlusion;
+main-view integration of the GPU-driven visbuf path; a valid 100k encoder-level GPU timing, a
+trusted GPU frame-time claim or a 60 Hz frame budget (timing v2 is STILL NOT_MEASURED); a
+production mip-tail sampler, gutter GPU/GI capture or mesh bake; UV assignment or per-triangle
+density; relief parity; T2/T4/AAA dense truth, an engine-renderer AO comparison or full plan-gate
+closure; a UE source boundary; or a GitHub Actions run / branch protection.
 
 Review rules for adding new records are the completion report §3.3 closure rules: a `verified` row
 needs direct observed evidence, a passing runtime gate on the named hardware/path, and no open

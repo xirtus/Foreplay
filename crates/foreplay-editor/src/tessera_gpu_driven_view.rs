@@ -535,6 +535,13 @@ impl TesseraGpuDrivenViewState {
         self.renderer.vram_stats()
     }
 
+    /// `true` when the visbuf renderer was built by `new_gpu_driven` (GPU-produced work items,
+    /// indirect raster dispatch).
+    #[must_use]
+    pub fn is_gpu_driven(&self) -> bool {
+        self.renderer.is_gpu_driven()
+    }
+
     /// Work-item capacity of the GPU-driven renderer (= the culler's `max_selected_draws`).
     #[must_use]
     pub fn work_item_capacity(&self) -> u32 {
@@ -803,4 +810,172 @@ fn read_texture_rgba8(
         .to_vec();
     staging.unmap();
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_render::nanite_compressed_visbuf::GpuCompressedClusterWorkItem;
+    use foreplay_render::PerspectiveCamera3D;
+
+    fn cube_item(translation: Vec3) -> HardwareDrawItem3D {
+        HardwareDrawItem3D::new_cube(
+            1.6,
+            Mat4::from_translation(translation),
+            [0.62, 0.52, 0.40, 1.0],
+            0.72,
+            0.0,
+        )
+    }
+
+    fn hardware_device_or_skip() -> Option<WgpuRenderDevice> {
+        let device = WgpuRenderDevice::new_or_fallback();
+        let info = device.adapter()?.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            eprintln!("skipping: only a CPU wgpu adapter is available");
+            return None;
+        }
+        Some(device)
+    }
+
+    #[test]
+    fn gpu_driven_scene_builds_dag_and_identity_pool_from_editor_draw_items() {
+        let items = vec![cube_item(Vec3::ZERO), cube_item(Vec3::new(3.0, 0.0, 0.0))];
+        let scene = TesseraGpuDrivenScene::from_draw_items(&items).expect("scene builds");
+        assert_eq!(scene.counts.draw_items, 2);
+        assert_eq!(scene.counts.instances, 2);
+        assert_eq!(scene.counts.source_triangles, 12);
+        assert_eq!(scene.counts.dag_clusters, scene.mesh.clusters.len());
+        assert!(scene.counts.dag_clusters >= 1);
+        assert!(scene.counts.dag_lod_count >= 1);
+        assert_eq!(
+            scene.counts.dag_clusters,
+            scene.identity_pool.headers.len()
+        );
+        assert_eq!(scene.header_triangles.len(), scene.counts.dag_clusters);
+        for (cluster_index, cluster) in scene.mesh.clusters.iter().enumerate() {
+            assert_eq!(
+                scene.header_triangles[cluster_index],
+                cluster.index_count / 3,
+                "identity pool header {cluster_index} must match the DAG cluster"
+            );
+        }
+        assert_eq!(scene.culler_instances.len(), 2);
+        assert_eq!(scene.visbuf_instances.len(), 2);
+        for instance in &scene.culler_instances {
+            assert_eq!(instance.mesh_info[0], 0);
+            assert_eq!(instance.mesh_info[1] as usize, scene.counts.dag_clusters);
+        }
+        assert_eq!(
+            scene.culler_instances[1].model,
+            Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)).to_cols_array_2d()
+        );
+        assert_eq!(
+            scene.visbuf_instances[1].model,
+            Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0)).to_cols_array_2d()
+        );
+        assert_eq!(scene.counts.dag_edges as usize, scene.counts.dag_clusters - 1);
+        assert_eq!(scene.counts.dag_roots, 1);
+    }
+
+    #[test]
+    fn gpu_driven_scene_fails_closed_for_empty_or_mixed_geometry() {
+        let empty: Vec<HardwareDrawItem3D> = Vec::new();
+        assert!(TesseraGpuDrivenScene::from_draw_items(&empty).is_err());
+
+        // Two draw items with different geometry: the culler traverses one ClusteredMesh per
+        // view (multi-mesh hierarchy traversal is an explicit gap) -> fail closed, not truncate.
+        let mut other = cube_item(Vec3::new(1.0, 0.0, 0.0));
+        other.indices.truncate(6);
+        let err = TesseraGpuDrivenScene::from_draw_items(&[cube_item(Vec3::ZERO), other])
+            .err()
+            .expect("mixed geometry must be rejected");
+        assert!(err.contains("different geometry"), "{err}");
+    }
+
+    #[test]
+    fn gpu_driven_view_state_uses_indirect_raster_without_cpu_selection_upload() {
+        let Some(device) = hardware_device_or_skip() else {
+            return;
+        };
+        let item = cube_item(Vec3::ZERO);
+        let scene = TesseraGpuDrivenScene::from_draw_items(std::slice::from_ref(&item)).unwrap();
+        let digest = gpu_driven_scene_digest(std::slice::from_ref(&item), 256, 192);
+        let mut state =
+            TesseraGpuDrivenViewState::new(&device, scene, 256, 192, digest).unwrap();
+
+        // The work-item capacity buffer is zero at construction: no CPU-selected ids were
+        // uploaded by the GPU-driven renderer.
+        let initial = state.verification_work_items(&device).unwrap();
+        assert_eq!(initial.produced_count, 0);
+        assert_eq!(initial.selected_count, 0);
+        assert!(initial
+            .work_items
+            .iter()
+            .all(|w| *w == GpuCompressedClusterWorkItem::default()));
+
+        assert!(state.is_gpu_driven());
+        let dispatch = state.dispatch_counts();
+        assert!(dispatch.raster_indirect);
+        assert_eq!(
+            dispatch.raster_workgroups,
+            [state.work_item_capacity(), 1, 1]
+        );
+        assert_eq!(state.work_item_capacity(), initial.work_items.len() as u32);
+        assert_eq!(
+            state.total_compute_dispatches(),
+            state.cull_dispatch_count() + 6
+        );
+        assert_eq!(
+            state.cull_dispatch_schedule().len(),
+            state.cull_dispatch_count() as usize
+        );
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.6, 4.0), 55.0, 256.0 / 192.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        for _frame in 0..3 {
+            state.render_frame(&device, &cam, 0.0, &[]).unwrap();
+        }
+        assert_eq!(state.frames_rendered, 3);
+        assert_eq!(state.presentation_readbacks, 3);
+        assert_eq!(state.last_frame_rgba.len(), 256 * 192 * 4);
+        assert!(state.last_frame_rgba.chunks_exact(4).any(|px| px[0] != 0));
+
+        let cull = state.verification_cull_readback(&device).unwrap();
+        let produced = state.verification_work_items(&device).unwrap();
+        assert_eq!(cull.overflow, 0);
+        assert_eq!(produced.overflow, 0);
+        assert_eq!(produced.selected_count, cull.selected_count);
+        assert_eq!(produced.produced_count, cull.selected_count);
+        assert_eq!(produced.raster_dispatch, [cull.selected_count, 1, 1]);
+        assert!(cull.selected_count > 0);
+        assert_eq!(
+            produced.raster_dispatch[0] as usize,
+            cull.selected.len()
+        );
+        for i in 0..cull.selected_count as usize {
+            let draw = &cull.selected[i];
+            let item = &produced.work_items[i];
+            assert_eq!(item.instance_id, draw.instance_index);
+            assert_eq!(item.cluster_id, draw.cluster_index);
+            assert_eq!(item.const_attr_mask, 0);
+            assert_eq!(item.const_normal_oct, 0);
+            assert_eq!(item.const_material_id, 0);
+            assert_eq!(
+                state.scene.header_triangles[item.cluster_id as usize],
+                draw.index_count / 3
+            );
+        }
+
+        let snapshot = state.verification_snapshot(&device).unwrap();
+        assert!(snapshot.covered_pixel_count() > 0);
+        assert_eq!(
+            snapshot.routing_counters.sw_clusters_count,
+            cull.selected_count
+        );
+        assert_eq!(
+            snapshot.routing_counters.sw_triangles_count as u64,
+            cull.selected_triangles()
+        );
+    }
 }

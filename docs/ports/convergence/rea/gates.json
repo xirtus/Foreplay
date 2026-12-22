@@ -89,7 +89,24 @@
         "REA-E-0073",
         "REA-E-0074",
         "REA-E-0075",
-        "REA-E-0076"
+        "REA-E-0076",
+        "REA-E-0077",
+        "REA-E-0078",
+        "REA-E-0079",
+        "REA-E-0080",
+        "REA-E-0081",
+        "REA-E-0082",
+        "REA-E-0083",
+        "REA-E-0084",
+        "REA-E-0085",
+        "REA-E-0086",
+        "REA-E-0087",
+        "REA-E-0088",
+        "REA-E-0089",
+        "REA-E-0090",
+        "REA-E-0091",
+        "REA-E-0092",
+        "REA-E-0093"
       ]
     },
     {
@@ -660,6 +677,241 @@
       "hardware": null,
       "skip_reason": null,
       "receipt": "docs/design/matsynth-causal-relief-parity-residual-v1/README.md: 4 tests pass after probe reverted byte-identical; probes moved SSIM by at most +0.000012; no parity claim."
+    },
+    {
+      "gate_id": "REA-G-0032",
+      "name": "Tessera GPU hierarchy traversal proof (Wave H, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpu-hierarchy-target cargo run --release -p foreplay-render --example tessera_gpu_hierarchy_cull -- --out docs/design/tessera-gpu-hierarchy-v1",
+      "claim_ids": [
+        "REA-E-0077"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-hierarchy-v1/receipt.json: 50/50 GPU set == CPU oracle == flat GPU cull; 4 dispatches / 329 workgroups per cull; sweep hash 0x0d3d3ad661c1ec44; 3 new + 3 targeted + 10 tessera tests pass."
+    },
+    {
+      "gate_id": "REA-G-0033",
+      "name": "Tessera hwqueue fallback proof (Wave H, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-hwqueue-target cargo run --release -p foreplay-render --example tessera_hwqueue_consumer -- --out docs/design/tessera-hwqueue-consumer-v1",
+      "claim_ids": [
+        "REA-E-0078"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-hwqueue-consumer-v1/receipt.json: sw1/hw2, dispatch [2,1,1], 26,190 hw pixels, coverage 870->27,060, IoU 0.999778 vs software-split control; 6 nanite tests pass; compute fallback only."
+    },
+    {
+      "gate_id": "REA-G-0034",
+      "name": "Tessera page streaming proof (Wave H, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-streaming-target cargo run --release -p foreplay-render --example tessera_page_streaming -- --out docs/design/tessera-page-streaming-v1",
+      "claim_ids": [
+        "REA-E-0079"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-page-streaming-v1/receipt.json: 12 pages / 95,664 B; reference 65,244 px; evict page 8 -> 47,771; reload bit-identical; 2-slot LRU 12 loads / 10 evictions; 8+1 tests pass; host-driven only."
+    },
+    {
+      "gate_id": "REA-G-0035",
+      "name": "Continuum unified GPU timing v2 100k run (NOT_MEASURED)",
+      "kind": "runtime",
+      "status": "fail",
+      "command": "target/debug/continuum_gpu_timing_proof --out docs/design/continuum-gpu-timing-v2 --particles 100000 --size 192 --frames 120 --rounds 3",
+      "claim_ids": [
+        "REA-E-0080"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": "100k/192x192 3-round receipt status fail (15/18 checks): hard timestamp inversions after 8 re-resolves, alive-vs-surface_overlay Pearson r=-0.000039, p95 spread 3.517721; no valid 100k timing claim.",
+      "receipt": "docs/design/continuum-gpu-timing-v2/receipt.json: status fail; 714 measured frames structurally valid but values untrustworthy; 64x64/1k control also fails correlation; G4g NOT_MEASURED."
+    },
+    {
+      "gate_id": "REA-G-0036",
+      "name": "Continuum sub-emitter cascade proof (Wave H, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_subemitter_cascade_proof -- --out docs/design/continuum-subemitter-cascade-v1",
+      "claim_ids": [
+        "REA-E-0081"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-subemitter-cascade-v1/receipt.json: 17/17 checks; 5k parents + 95k ring, 100k children, 70 steps, overflow 0; 11 gpu_particles_advanced tests pass."
+    },
+    {
+      "gate_id": "REA-G-0037",
+      "name": "Tessera VisBuf vs legacy perf comparison (Wave H, Apple M5 Metal; load-contended)",
+      "kind": "perf",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-perf-target cargo run --release -p foreplay-render --example tessera_perf_comparison -- --out docs/design/tessera-perf-comparison-v1",
+      "claim_ids": [
+        "REA-E-0082"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-perf-comparison-v1/receipt.json: CPU submit 73.7x, sync wall 10.9x, pipelined 5.72x median; parity IoU 0.999980; host load 100-122; descriptive only, scorecard NOT_MEASURED."
+    },
+    {
+      "gate_id": "REA-G-0038",
+      "name": "Tessera GPU-driven visbuf proof (Wave I, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "CARGO_TARGET_DIR=/tmp/foreplay-tessera-gpu-driven-target cargo run --release -p foreplay-render --example tessera_gpu_driven_visbuf -- --out docs/design/tessera-gpu-driven-visbuf-v1",
+      "claim_ids": [
+        "REA-E-0083"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/tessera-gpu-driven-visbuf-v1/receipt.json: 4,096 selected/produced, 519,658 tris, 0 depth/rgba8/identity mismatches; 50-view sweep 50/50; 16 steady frames 0 allocs; CPU submit median 0.9985 ms; 7+3+10 tests pass."
+    },
+    {
+      "gate_id": "REA-G-0039",
+      "name": "Continuum 100k production runtime proof (Wave I, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_100k_runtime_proof -- --out docs/design/continuum-100k-runtime-v1 --steps 24 --size 192",
+      "claim_ids": [
+        "REA-E-0084"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-100k-runtime-v1/receipt.json: 19/19 checks, 100,000 -> 47,420 alive, 23 post-seed frames zero state uploads/allocs, 72 compaction dispatches; GPU timing NOT_MEASURED; harness CPU wall only."
+    },
+    {
+      "gate_id": "REA-G-0040",
+      "name": "Continuum five canonical effects proof (Wave I, Apple M5 Metal)",
+      "kind": "runtime",
+      "status": "pass",
+      "command": "cargo run -p foreplay-player --bin continuum_five_effects_proof -- --out docs/design/continuum-five-effects-v1",
+      "claim_ids": [
+        "REA-E-0085"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-five-effects-v1/receipt.json: 70/70 checks; five distinct on hashes, shared-camera matrix and data edits; 4 proof tests; radius floor saturates splash/waterfall; no 100k/timing."
+    },
+    {
+      "gate_id": "REA-G-0041",
+      "name": "Continuum/Tessera/MatSynth scorecard fail-closed evaluator tests (Wave I)",
+      "kind": "test",
+      "status": "pass",
+      "command": "cargo test -p foreplay-verifier --lib scorecard::continuum_evidence",
+      "claim_ids": [
+        "REA-E-0086"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-scorecard-v1/README.md: 14 rows, 8 PASS / 1 FAIL / 5 NOT_MEASURED, all_pass=false; receipt SHA-256 and verbatim metric checks fail closed; 4 tests pass."
+    },
+    {
+      "gate_id": "REA-G-0042",
+      "name": "Continuum/Tessera cook artifact seed tests (Wave I)",
+      "kind": "test",
+      "status": "pass",
+      "command": "cargo test -p foreplay-export --lib cook_artifact",
+      "claim_ids": [
+        "REA-E-0087"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "docs/design/continuum-cook-artifact-v1/receipt.json: seed_scope_pass, 19/19 unit tests and CLI canonical/cook/show/last-good; invalidation rows; JSON canonicalizer payload only."
+    },
+    {
+      "gate_id": "REA-G-0043",
+      "name": "Tessera real eframe window presented-frame attempt (Wave I; blocked by locked console)",
+      "kind": "runtime",
+      "status": "skipped-unavailable",
+      "command": "FOREPLAY_VIEW_MODE_3D=TesseraVisBuf FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1 cargo run -p foreplay-editor -- --gui",
+      "claim_ids": [
+        "REA-E-0088"
+      ],
+      "required": false,
+      "hardware_required": true,
+      "hardware": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu"
+      },
+      "skip_reason": "macOS console screen locked (CGSSessionScreenIsLocked=1): real window opened and the same-device host installed, app-side zero_copy_present_frames=479, but surface acquire returned Occluded 479/479, screenshot never arrived and OS screencapture was all black; no presented frame captured.",
+      "receipt": "docs/design/tessera-eframe-window-v1/receipt.json: status timeout; g3o_actual_eframe_window_opened=true, g3o_actual_eframe_window_zero_copy_verified=false, t01_closed=false."
+    },
+    {
+      "gate_id": "REA-G-0044",
+      "name": "REA ledger validator self-tests (Wave H/I refresh)",
+      "kind": "test",
+      "status": "pass",
+      "command": "python3 docs/ports/convergence/rea/test_ledger_validator.py",
+      "claim_ids": [
+        "REA-E-0089"
+      ],
+      "required": false,
+      "hardware_required": false,
+      "hardware": null,
+      "skip_reason": null,
+      "receipt": "docs/ports/convergence/rea/README.md: 16 unittest tests OK; validator OK for the refreshed ledger; wrapper receipt deterministic with gpu_checks_executed=false."
     }
   ]
 }

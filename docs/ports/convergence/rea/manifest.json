@@ -2,31 +2,22 @@
   "schema": "foreplay.rea-evidence-ledger.manifest",
   "schema_version": "1.0.0",
   "ledger_id": "continuum-tessera-rea-evidence-ledger",
-  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave G refresh)",
+  "title": "Continuum / Tessera / MatSynth - REA evidence ledger (Wave H/I refresh)",
   "created": "2026-12-22",
-  "scope": "Wave G refresh of repo-grounding for closure board G5/G6: re-pins the Wave C snapshot from b59fcc9 to 8b65c85, refreshes every commit-pinned source and target hash, and adds Wave D-G receipt claims (Tessera T-A gate, DAG hierarchy, work-item cap, eframe host, holes fix, 1M LOD0 draw, Continuum producer/indirect/spawn/sub-emitter/timing, MatSynth T3 truth/AO, trim route/runtime, gutter repack, IR recipes, Cargo CI). Not a complete UE source-boundary disposition and not a production/runtime claim.",
+  "scope": "Wave H/I refresh of repo-grounding for closure board G5/G6: pins the Wave I closure commit 4f881f9a, re-reads every commit-pinned source/target (hash, excerpt/hash, relocated lines), and adds Wave H/I evidence for GPU hierarchy traversal, hwqueue compute fallback, page streaming, timing v2 STILL NOT_MEASURED, sub-emitter cascade, perf comparison, GPU-driven visbuf, 100k runtime, five effects, scorecard, cook artifact seed and the locked-console window blocker. Context: HEAD was observed to advance to later Round 55 commits while refreshing; those commits are not cited. Not a complete UE source-boundary disposition and not a production/runtime claim.",
   "authority": "Ledger-local citations only: REA-E/REA-U/REA-S/REA-G ids are not REA-exported ev_/unk_ evidence. The validator checks byte-level citations and cross-references, not semantic truth or runtime execution. Verified claims are proof-scoped receipt records and close no closure-board row.",
   "pin": {
-    "repository_base_commit": "8b65c857c294e9ea2be1001855bb0bfecca27b2c",
-    "repository_base_commit_short": "8b65c85",
+    "repository_base_commit": "4f881f9af72cad7faecac961431f7b0048631e4e",
+    "repository_base_commit_short": "4f881f9a",
     "worktree_clean_at_snapshot": false,
     "dirty_source_paths": [
-      "crates/foreplay-player/src/bin/continuum_resident_subemitter_proof.rs",
-      "crates/foreplay-player/src/bin/continuum_subemitter_cascade_proof.rs",
-      "crates/foreplay-player/src/bin/fernbank_island/shore_band.rs",
-      "crates/foreplay-render/examples/tessera_gpu_hierarchy_cull.rs",
-      "crates/foreplay-render/examples/tessera_page_streaming.rs",
-      "crates/foreplay-render/examples/tessera_perf_comparison.rs",
-      "crates/foreplay-render/src/gpu_particles_advanced.rs",
-      "crates/foreplay-render/src/lib.rs",
-      "crates/foreplay-render/src/nanite_cluster_gpu.rs",
+      "crates/foreplay-editor/src/tabs/viewport_3d.rs",
+      "crates/foreplay-editor/src/tessera_gpu_driven_view.rs",
+      "crates/foreplay-player/src/bin/continuum_metal_timing_probe.rs",
+      "crates/foreplay-player/src/continuum_metal_timing.rs",
+      "crates/foreplay-render/examples/tessera_gpu_page_feedback.rs",
       "crates/foreplay-render/src/nanite_cluster_pages.rs",
       "crates/foreplay-render/src/nanite_compressed_visbuf.rs",
-      "crates/foreplay-render/src/nanite_virtual_stream.rs",
-      "docs/design/continuum-tessera-closure-board.md",
-      "docs/persona/gates/G7-scene-player-agent-receipt.json",
-      "docs/persona/gates/G7-scene-player-agent-receipt.md",
-      "docs/persona/gates/logs/G7-scene-player-agent-r50-tree-digest.txt",
       "docs/persona/super-persona-gap-audit.md",
       "docs/persona/super-persona-status.md",
       "docs/persona/super-persona.md",
@@ -48,18 +39,18 @@
   "files": {
     "sources": {
       "path": "sources.json",
-      "sha256": "9f04c03fbc5ef349d278042afcbd6bd5087083762d34a341b57a1dd3c19a8e08",
-      "record_count": 158
+      "sha256": "19407a154b2fda6e15535c4adb79b2106f429e76b06c851bc98317746e0111eb",
+      "record_count": 252
     },
     "claims": {
       "path": "claims.json",
-      "sha256": "f0697f70c129bde11684f441ed700cbd52f00bb42ccd463c0ed0ae247079eca4",
-      "record_count": 76
+      "sha256": "889be77f990adf4416caf0b06b63c14dedaab96f075d1b4e4564f845d0bd02a0",
+      "record_count": 93
     },
     "unknowns": {
       "path": "unknowns.json",
-      "sha256": "70fe44c75eb51357312aa9ba4ac12de9eda94c5cf29c4308615d3cfc23bbcbb0",
-      "record_count": 15
+      "sha256": "48d73725d9a685a1be97046a6543a42fb2dceef2a2c73c9de40b1fa132826f28",
+      "record_count": 16
     },
     "owners": {
       "path": "owners.json",
@@ -68,8 +59,8 @@
     },
     "gates": {
       "path": "gates.json",
-      "sha256": "b7ed813fd91b3858fb4ac626d2d65b2e757169b03b0d36bb55b2522f53175ac5",
-      "record_count": 31
+      "sha256": "e802cea9c6307436808d95020b344aa2c429bfa1b264bb0510bc7cbd6052df07",
+      "record_count": 44
     },
     "schema": {
       "path": "schema.json",
@@ -78,11 +69,11 @@
   },
   "coverage": {
     "family_min_claims": {
-      "ledger": 7,
-      "tessera": 20,
-      "continuum": 18,
-      "verification": 6,
-      "matsynth": 21,
+      "ledger": 8,
+      "tessera": 27,
+      "continuum": 23,
+      "verification": 8,
+      "matsynth": 23,
       "foil": 4
     },
     "required_row_refs": [

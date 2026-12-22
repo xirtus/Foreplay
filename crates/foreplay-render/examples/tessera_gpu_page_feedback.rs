@@ -427,7 +427,7 @@ fn compare_frame(
     let matched = frame_digests(reference) == frame_digests(frame)
         && reference.covered_pixel_count() == frame.covered_pixel_count();
     FrameComparison {
-        covered: frame.covered_pixel_count(),
+        covered: frame.covered_pixel_count() as u64,
         missing_vs_reference: missing,
         extra_vs_reference: extra,
         rgba_changed_vs_reference: rgba_changed,
@@ -596,7 +596,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    let payload_lens: Vec<u32> = table.entries().iter().map(|e| e.payload_bytes).collect();
     let payload_total = table.total_payload_bytes();
     let payload_max = table.max_payload_bytes();
     let store_path = args.out.join("cluster_pages.bin");
@@ -683,6 +682,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     if selected_clusters.len() != selected_before_dedup {
         return Err("GPU hierarchy cull emitted duplicate cluster ids".into());
     }
+    let cull_selected_count = initial_cull.selected_count;
+    let cull_selected_triangles = initial_cull.selected_triangles();
+    let cull_selected_by_lod = initial_cull.selected_by_lod();
+    let cull_nodes_visited = initial_cull.nodes_visited();
+    let cull_overflow = initial_cull.overflow;
     let selected_set: std::collections::HashSet<u32> = selected_clusters.iter().copied().collect();
     let canonical_work_items: Vec<GpuCompressedClusterWorkItem> = identity
         .work_items
@@ -770,8 +774,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err("slot budget is zero".into());
     }
     let initial_pages = args.initial_pages.min(page_count).min(slot_budget);
+    // Host bootstrap: choose the first `initial_pages` GPU-selected working-set pages by reference
+    // pixel ownership so the initial frame is partially visible (not an empty frame).
+    let mut bootstrap_order = selected_pages.clone();
+    bootstrap_order.sort_unstable_by(|a, b| {
+        page_pixels[*b as usize]
+            .cmp(&page_pixels[*a as usize])
+            .then_with(|| a.cmp(b))
+    });
+    let initial_load_pages: Vec<u32> = bootstrap_order.into_iter().take(initial_pages).collect();
     let mut stream = HostPageResidency::new(table.clone(), slot_budget, Box::new(file_source))?;
-    for page in 0..initial_pages as u32 {
+    for &page in &initial_load_pages {
         stream.load_page(page, &mut [])?;
     }
     let initial_resident = resident_page_ids(&stream);
@@ -1097,15 +1110,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         slot_budget, working_set_slots, u32_array(&selected_pages), store_file_bytes);
 
     let _ = writeln!(r, "  \"gpu_cull\": {{\"culler\": \"NaniteClusterHierarchyCullerGpu (cs_hierarchy_cull_clusters, top-down level-synchronous GPU traversal)\", \"selected_clusters\": {}, \"selected_triangles\": {}, \"selected_by_lod\": {}, \"nodes_visited\": {}, \"cull_overflow\": {}, \"cull_flags\": {}, \"selected_pages\": {}, \"topology_upload_only\": true}},",
-        cull.selected_count_for_receipt, cull.selected_triangles_for_receipt, u32_array(&cull.selected_by_lod),
-        cull.nodes_visited, cull.overflow, cull_params.cull_flags, u32_array(&selected_pages));
+        cull_selected_count, cull_selected_triangles, u32_array(&cull_selected_by_lod),
+        cull_nodes_visited, cull_overflow, cull_params.cull_flags, u32_array(&selected_pages));
 
     let _ = writeln!(r, "  \"gpu_page_miss_pass\": {{\"kernel\": \"cs_page_miss_requests\", \"workgroup_size\": 64, \"workgroups\": {}, \"selected_capacity\": {}, \"page_count\": {}, \"max_requests\": {}, \"request_buffer_bytes\": {}, \"reads\": [\"hierarchy visible_draws (GpuVisibleClusterDraw[])\", \"hierarchy cull_state[0] (GPU selected count)\", \"cluster_to_page map\", \"residency bitset (uploaded from HostPageResidency::residency_bitset)\"], \"host_writes_per_dispatch\": [\"residency bitset\", \"uniform block\", \"zero request counter\", \"zero dedup seen bitset\"], \"host_writes_page_ids\": false, \"request_dedup\": \"atomicOr on seen bitset, atomicAdd on request counter\", \"request_order\": \"GPU atomic order (host sorts for hashing / service)\"}},",
         miss_pass.workgroups(), miss_pass.selected_capacity(), miss_pass.page_count(), miss_pass.max_requests(),
         miss_pass.max_requests() * 4);
 
     let _ = writeln!(r, "  \"initial_residency\": {{\"kind\": \"host bootstrap only (before the first GPU frame)\", \"slot_budget\": {}, \"initial_pages_loaded_by_host\": {}, \"initial_resident_pages\": {}, \"used_vram_bytes\": {}, \"budget_vram_bytes\": {}}},",
-        slot_budget, initial_pages, u32_array(&initial_resident), stream.pool().used_vram_bytes(), stream.pool().budget().max_vram_bytes);
+        slot_budget, u32_array(&initial_load_pages), u32_array(&initial_resident), stream.pool().used_vram_bytes(), stream.pool().budget().max_vram_bytes);
 
     let _ = writeln!(r, "  \"all_resident_reference\": {{");
     let _ = writeln!(r, "    \"kind\": \"identity packed pool + GPU-cull-selected identity work items; no page round-trip\",");
@@ -1210,24 +1223,4 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     println!("wrote {}", receipt_path.display());
     Ok(())
-}
-
-// Small helper methods so the receipt can read the first cull without borrowing `initial_cull`
-// after it is moved into selected_clusters above.
-trait CullReceiptExt {
-    fn selected_count_for_receipt(&self) -> u32;
-    fn selected_triangles_for_receipt(&self) -> u64;
-    fn selected_by_lod(&self) -> Vec<u32>;
-}
-
-impl CullReceiptExt for foreplay_render::nanite_cluster_gpu::GpuHierarchyCullReadback {
-    fn selected_count_for_receipt(&self) -> u32 {
-        self.selected_count
-    }
-    fn selected_triangles_for_receipt(&self) -> u64 {
-        self.selected_triangles()
-    }
-    fn selected_by_lod(&self) -> Vec<u32> {
-        self.selected_by_lod()
-    }
 }

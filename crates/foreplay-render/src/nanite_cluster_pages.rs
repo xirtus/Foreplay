@@ -34,6 +34,7 @@ use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
+use wgpu::util::DeviceExt;
 
 use crate::nanite_cluster_codec::{
     PackedClusterPool, QuantizedClusterHeader, UNCOMPRESSED_TRIANGLE_INDEX_BYTES,

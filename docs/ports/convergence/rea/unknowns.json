@@ -18,11 +18,11 @@
     },
     {
       "unknown_id": "REA-U-0002",
-      "question": "T-01/T-A closure is still unproven after Wave G: T-A is met only for the Wave E 512x300 gate capture (ta_closed=true there) while t01_closed=false; the main-view work is a headless egui capture plus a headless same-device eframe host test (actual window unverified). The DAG traversal is the CPU reference (no GPU hierarchy dispatch/streaming), hw_clusters_count=0 (no mode-2 HW rasterization), the 1M proof draws all LOD0 leaves rather than a mixed-LOD cut, and there is no GPU frame-time measurement or visbuf-vs-legacy perf comparison. Single backend, procedural mesh, no authored material binding or skinning.",
+      "question": "T-01/T-A closure is still unproven after Wave H/I: T-A is met only for the Wave E 512x300 gate capture (ta_closed=true there) while t01_closed=false. Wave H/I added GPU hierarchy selection (50/50), compute-fallback mode-2 consumption, host-driven page streaming, GPU-driven visbuf selection->work items and a load-contended perf comparison; but the main view does not consume the GPU-driven path, mode-2 is a compute fallback (no hardware RenderPass / vertex pulling), page faults are host-driven with synchronous I/O, hierarchy dispatch is a static grid with no Hi-Z, no valid GPU frame-time exists, and the real eframe window presented-frame capture is blocked by the locked console (Occluded 479/479). Single backend, procedural mesh, no authored material binding or skinning.",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Open a real eframe window and capture the zero-copy present; move hierarchical culling onto GPU compute, add page streaming and HW-routed rasterization, measure frame time, then state T-01 closure. Do not cite proof-scoped gates as row closure.",
+      "next_probe": "Unlock the console and capture a real presented frame; wire the GPU-driven visbuf path into the main view, add a hardware RenderPass, GPU page-fault feedback, indirect hierarchy dispatch/Hi-Z, and a valid frame-time measurement; then state T-01 closure.",
       "owner_id": "REA-O-TESSERA",
       "claim_ids": [
         "REA-E-0005",
@@ -36,10 +36,13 @@
         "REA-E-0041",
         "REA-E-0051",
         "REA-E-0057",
-        "REA-E-0073"
+        "REA-E-0073",
+        "REA-E-0082",
+        "REA-E-0088",
+        "REA-E-0090"
       ],
       "resolution": null,
-      "note": "Wave G refresh; supersedes the Wave C wording; claim ids are regenerated from claims.json."
+      "note": "Wave H/I refresh; supersedes the Wave G wording; claim ids are regenerated from claims.json."
     },
     {
       "unknown_id": "REA-U-0003",
@@ -145,7 +148,8 @@
       "claim_ids": [
         "REA-E-0001",
         "REA-E-0038",
-        "REA-E-0050"
+        "REA-E-0050",
+        "REA-E-0089"
       ],
       "resolution": null
     },
@@ -175,18 +179,19 @@
         "REA-E-0004",
         "REA-E-0038",
         "REA-E-0050",
-        "REA-E-0061"
+        "REA-E-0061",
+        "REA-E-0089"
       ],
       "resolution": null,
       "note": "Still blocked on an external push/GitHub Actions run and an administrator setting branch protection; repository contents cannot prove either. The local validator/self-test/wrapper run is not CI."
     },
     {
       "unknown_id": "REA-U-0012",
-      "question": "C-02 production closure remains open after Wave G: the production producer, IR recipe consumer, 100k indirect/compaction, spawn/burst channel, resident sub-emitters and trim runtime are individually proven, but there is no production Continuum scene-node/cook/catalog path, the unified encoder-level GPU timing for 100k is NOT_MEASURED (Wave G G4f partial, control timings untrustworthy), sub-emitters do not cascade, no 60 Hz end-to-end frame budget exists, and the Wave E p95 particle timing is not robust across runs.",
+      "question": "C-02 production closure remains open after Wave H/I: the real PlayerRuntime path runs 100k (19/19) and all five canonical effects render (70/70), and the 2-generation cascade is delivered; but there is no production Continuum scene-node/cook/catalog path, the encoder-level 100k GPU timing is still NOT_MEASURED after timing v2 (status fail, 15/18 checks, inverted timestamps, r=-0.000039), no 60 Hz end-to-end frame budget or cross-backend validation exists, and the 100k harness CPU wall p50 140.7 / p95 242 ms is not GPU time. The five-effect capture is proof-local (billboard radius floor 0.18 saturates splash/waterfall; only gravity+drag forces are consumed).",
       "status": "open",
       "severity": "high",
       "required_authority": "observed",
-      "next_probe": "Produce a production C-02 receipt with trustworthy encoder-level 100k timing, a scene/cook consumer, cascade semantics if claimed, and cross-backend or documented single-backend limits.",
+      "next_probe": "Provide a trustworthy 100k encoder-level timing path (native Metal timestamps or alternate backend), a production scene/cook consumer and a 60 Hz end-to-end frame budget; keep proof-scoped receipts separate from C-02 closure.",
       "owner_id": "REA-O-CONTINUUM",
       "claim_ids": [
         "REA-E-0042",
@@ -194,10 +199,12 @@
         "REA-E-0052",
         "REA-E-0059",
         "REA-E-0072",
-        "REA-E-0074"
+        "REA-E-0074",
+        "REA-E-0080",
+        "REA-E-0091"
       ],
       "resolution": null,
-      "note": "Wave G refresh; supersedes the Wave C wording."
+      "note": "Wave H/I refresh; supersedes the Wave G wording."
     },
     {
       "unknown_id": "REA-U-0013",
@@ -226,7 +233,8 @@
         "REA-E-0049",
         "REA-E-0060",
         "REA-E-0066",
-        "REA-E-0076"
+        "REA-E-0076",
+        "REA-E-0093"
       ],
       "resolution": null
     },
@@ -243,9 +251,25 @@
         "REA-E-0046",
         "REA-E-0055",
         "REA-E-0071",
-        "REA-E-0075"
+        "REA-E-0075",
+        "REA-E-0092"
       ],
       "resolution": null
+    },
+    {
+      "unknown_id": "REA-U-0016",
+      "question": "The real eframe editor window opened with the same-device host and the app-side TesseraVisBuf path (zero_copy_present_frames=479, builds=1, presentation_readbacks=1 across 480 UI passes), but no presented frame was captured: the macOS console was locked (CGSSessionScreenIsLocked=1), surface acquire returned Occluded 479/479, the eframe screenshot event never arrived and OS screencapture was all black. Whether the presented zero-copy frame works on an unlocked console is unproven.",
+      "status": "blocked",
+      "severity": "high",
+      "required_authority": "observed",
+      "next_probe": "Unlock the macOS console and rerun the recorded foreplay-editor --gui env command with FOREPLAY_WINDOW_CAPTURE_DIR=docs/design/tessera-eframe-window-v1; accept only a real egui screenshot/presented frame with g3o_actual_eframe_window_zero_copy_verified=true.",
+      "owner_id": "REA-O-TESSERA",
+      "claim_ids": [
+        "REA-E-0088",
+        "REA-E-0090"
+      ],
+      "resolution": null,
+      "note": "Wave I G3o blocker (environment, not a feature defect)."
     }
   ]
 }

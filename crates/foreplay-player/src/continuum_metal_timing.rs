@@ -163,8 +163,9 @@ fn install_inner(queue: &wgpu::Queue) -> Result<MetalTimingInstallInfo, String> 
     // Guard against double-hooking the same selector (would recurse into our own shim).
     let before_cb = command_buffer_method.implementation();
     let before_unretained = unretained_method.implementation();
-    if before_cb as usize == hooked_command_buffer as usize
-        || before_unretained as usize == hooked_command_buffer_unretained as usize
+    if before_cb as *const () as usize == hooked_command_buffer as *const () as usize
+        || before_unretained as *const () as usize
+            == hooked_command_buffer_unretained as *const () as usize
     {
         return Err(format!(
             "class {queue_class} already has the timing shim installed (use one process per run)"
@@ -181,12 +182,23 @@ fn install_inner(queue: &wgpu::Queue) -> Result<MetalTimingInstallInfo, String> 
     // SAFETY: both methods have the same Objective-C signature `- (id)commandBuffer` /
     // `- (id)commandBufferWithUnretainedReferences` (no args, object return), matching
     // `CommandBufferFn`; the shims call the original IMP and then return its result unchanged.
+    // `Imp` is the erased `unsafe extern "C-unwind" fn()` form, so the typed shim pointer is
+    // transmuted into it (fn-pointer signatures cannot be `as`-cast when argument counts differ).
+    let command_buffer_hook: Imp = unsafe {
+        std::mem::transmute::<CommandBufferFn, Imp>(hooked_command_buffer as CommandBufferFn)
+    };
+    let unretained_hook: Imp = unsafe {
+        std::mem::transmute::<CommandBufferFn, Imp>(
+            hooked_command_buffer_unretained as CommandBufferFn,
+        )
+    };
+    // SAFETY: see above; the shim has the exact signature of the selector's original IMP.
     unsafe {
-        command_buffer_method.set_implementation(hooked_command_buffer as Imp);
+        command_buffer_method.set_implementation(command_buffer_hook);
     }
     // SAFETY: same as above for the second selector.
     let hook_result = unsafe {
-        let replaced = unretained_method.set_implementation(hooked_command_buffer_unretained as Imp);
+        let replaced = unretained_method.set_implementation(unretained_hook);
         if replaced as usize != before_unretained as usize {
             // Extremely unlikely: another interposer changed the IMP between read and write.
             // Put back what we replaced and fail the install.
@@ -203,9 +215,9 @@ fn install_inner(queue: &wgpu::Queue) -> Result<MetalTimingInstallInfo, String> 
     Ok(MetalTimingInstallInfo {
         queue_class,
         command_buffer_imp_before: before_cb as usize,
-        command_buffer_imp_after: hooked_command_buffer as usize,
+        command_buffer_imp_after: hooked_command_buffer as *const () as usize,
         unretained_imp_before: before_unretained as usize,
-        unretained_imp_after: hooked_command_buffer_unretained as usize,
+        unretained_imp_after: hooked_command_buffer_unretained as *const () as usize,
         hooked_selectors: vec![
             "-[MTLCommandQueue commandBuffer]".to_string(),
             "-[MTLCommandQueue commandBufferWithUnretainedReferences]".to_string(),
