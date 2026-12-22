@@ -293,8 +293,9 @@ pub struct ConvexProxy {
 }
 
 impl ConvexProxy {
-    /// Farthest-point reduction of `pts` to at most `max_points`, seeded from the
-    /// +X extreme so the result is deterministic and keeps the AABB extremes.
+    /// Reduce `pts` to at most `max_points` support points. Hull vertices alone are kept when
+    /// they fit the budget (no loss); otherwise the axis extremes come first, then always the
+    /// point farthest outside the hull so far. Flat clouds use farthest-point spacing.
     #[must_use]
     pub fn from_points(pts: &[Vec3], max_points: usize) -> Self {
         let mut aabb_min = Vec3::splat(f32::INFINITY);
@@ -317,7 +318,18 @@ impl ConvexProxy {
                 aabb_max,
             };
         }
-        // Keep the six axis extremes first, then farthest-point fill.
+        let full = crate::convex_hull::ConvexHull::from_vec3(&uniq, 0.0, usize::MAX);
+        if let Some(h) = &full {
+            uniq = h.points.iter().map(|p| p.as_vec3()).collect();
+            if uniq.len() <= cap {
+                return Self {
+                    points: uniq,
+                    aabb_min,
+                    aabb_max,
+                };
+            }
+        }
+        // Keep the six axis extremes first, then fill.
         let mut chosen: Vec<usize> = Vec::new();
         for axis in 0..3 {
             for sign in [1.0f32, -1.0] {
@@ -343,7 +355,24 @@ impl ConvexProxy {
                     .fold(f32::INFINITY, f32::min)
             })
             .collect();
-        while chosen.len() < cap {
+        while full.is_some() && chosen.len() < cap {
+            let now: Vec<Vec3> = chosen.iter().map(|&i| uniq[i]).collect();
+            let Some(h) = crate::convex_hull::ConvexHull::from_vec3(&now, 0.0, usize::MAX) else {
+                break;
+            };
+            let Some((d, i)) = (0..uniq.len())
+                .map(|i| (h.plane_distance(uniq[i].as_dvec3()), i))
+                .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+            else {
+                break;
+            };
+            if d <= 1e-7 || chosen.contains(&i) {
+                break;
+            }
+            chosen.push(i);
+            dist[i] = 0.0;
+        }
+        while (full.is_none() || chosen.len() < 4) && chosen.len() < cap {
             let mut best = 0;
             for i in 1..uniq.len() {
                 if dist[i] > dist[best] {
@@ -382,6 +411,21 @@ pub struct FracturePiece {
     /// Inertia tensor about the centre of mass, world axes, kg*m^2.
     pub inertia: Mat3,
     pub collider: ConvexProxy,
+    /// Convex parts for a piece that one hull does not fit. Empty: use `collider` alone.
+    #[serde(default)]
+    pub compound: Vec<ConvexProxy>,
+}
+
+impl FracturePiece {
+    /// Convex parts to give to a solver.
+    #[must_use]
+    pub fn collision_parts(&self) -> &[ConvexProxy] {
+        if self.compound.is_empty() {
+            std::slice::from_ref(&self.collider)
+        } else {
+            &self.compound
+        }
+    }
 }
 
 /// Mass conservation receipt.
@@ -587,6 +631,7 @@ impl FractureSet {
                     centroid: com,
                     inertia,
                     collider: ConvexProxy::from_points(&all_pts, recipe.max_proxy_points),
+                    compound: Vec::new(),
                 },
             ));
         }

@@ -4,6 +4,8 @@
 pub mod arbor_geometry;
 pub mod cage_bake;
 pub mod constraint_graph;
+pub mod convex_decompose;
+pub mod convex_hull;
 pub mod curve_animate;
 pub mod fhda_interface;
 pub mod fracture_asset;
