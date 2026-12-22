@@ -50,6 +50,11 @@ const DETAIL_N: u32 = 192;
 const COVER_G: u32 = 128;
 const COVER_VERTS: u32 = 84;
 
+/// What every Flora shader starts with: the shared gusts and the common declarations.
+fn common_wgsl() -> String {
+    format!("{}\n{}", foreplay_ground::WIND_WGSL, include_str!("shaders/common.wgsl"))
+}
+
 /// Uniform block shared by every Flora shader (matches `common.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -78,6 +83,8 @@ pub struct FrameU {
     /// Parallax relief depth per surface (ground, bark, rock, litter) in
     /// texture-uv units; 0 = flat (scans, or FLORA_RELIEF=0).
     pub relief: [f32; 4],
+    /// xy how far the air has moved (m), z how gusty it is.
+    pub gusts: [f32; 4],
 }
 
 #[repr(C)]
@@ -1061,7 +1068,7 @@ impl FloraRenderer {
             .collect();
 
         // ---- shaders and pipelines
-        let common = include_str!("shaders/common.wgsl");
+        let common = common_wgsl();
         let module = |label: &str, src: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -1560,6 +1567,7 @@ impl FloraRenderer {
             horizon_col: light.horizon_col.extend(light.exposure).to_array(),
             fog: light.fog_col.extend(light.fog_density).to_array(),
             wind: light.wind,
+            gusts: light.gusts,
             season: light.season,
             weather: light.weather,
             lod: [
@@ -2361,7 +2369,7 @@ mod tests {
         let Ok((device, _queue)) = FloraRenderer::headless() else {
             return;
         };
-        let common = include_str!("shaders/common.wgsl");
+        let common = common_wgsl();
         for (name, src) in [
             ("cull", include_str!("shaders/cull.wgsl")),
             ("draw", include_str!("shaders/draw.wgsl")),

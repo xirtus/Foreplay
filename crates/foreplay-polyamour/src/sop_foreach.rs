@@ -726,17 +726,26 @@ impl<'a> Extractor<'a> {
         pts.sort_unstable();
         pts.dedup();
         let local = |p: u32| pts.binary_search(&p).map_or(0, |i| i as u32);
-        out.point_count = pts.len();
-        out.vertex_count = verts.len();
-        out.prim_count = prims.len();
         out.loose_edges = loose
             .iter()
             .map(|&e| geo.loose_edges[e as usize].map(local))
             .collect();
+        let refs: Vec<u32> = verts.iter().map(|&v| local(point_of(v))).collect();
+        self.fill(&mut out, &pts, &verts, prims, &refs);
+        (out, pts)
+    }
+
+    /// Attributes and groups of `out` from the source elements in the lists; `refs` holds the
+    /// point of every vertex.
+    fn fill(&self, out: &mut GeoDetail, pts: &[u32], verts: &[u32], prims: &[u32], refs: &[u32]) {
+        let geo = self.geo;
+        out.point_count = pts.len();
+        out.vertex_count = verts.len();
+        out.prim_count = prims.len();
 
         for (domain, items) in [
-            (AttrDomain::Point, pts.as_slice()),
-            (AttrDomain::Vertex, verts.as_slice()),
+            (AttrDomain::Point, pts),
+            (AttrDomain::Vertex, verts),
             (AttrDomain::Primitive, prims),
         ] {
             let n = items.len();
@@ -747,7 +756,7 @@ impl<'a> Extractor<'a> {
                 prim_attrs,
                 interner,
                 ..
-            } = &mut out;
+            } = &mut *out;
             let to = match domain {
                 AttrDomain::Point => point_attrs,
                 AttrDomain::Vertex => vertex_attrs,
@@ -762,28 +771,24 @@ impl<'a> Extractor<'a> {
                             d.set(i, interner.intern(text));
                         }
                     }
-                    (AttrColumn::U32(d), Some(AttrColumn::U32(s)))
+                    (AttrColumn::U32(d), Some(AttrColumn::U32(_)))
                         if domain == AttrDomain::Vertex && name == "point_ref" =>
                     {
-                        let ids: Vec<u32> = items
-                            .iter()
-                            .map(|&e| local(s.get_or_default(e as usize)))
-                            .collect();
-                        d.write_run(0, n, |i| ids[i]);
+                        d.write_run(0, n, |i| refs[i]);
                     }
                     (_, Some(src)) => dst.copy_run(0, src, n, |i| items[i] as usize),
                     _ => {}
                 }
             }
         }
-        self.finish_detail(&mut out);
+        self.finish_detail(out);
 
         for (from, to, domain, items) in [
             (
                 &geo.point_groups,
                 &mut out.point_groups,
                 GroupDomain::Point,
-                pts.as_slice(),
+                pts,
             ),
             (
                 &geo.prim_groups,
@@ -804,7 +809,169 @@ impl<'a> Extractor<'a> {
                 to.insert(name.clone(), g);
             }
         }
-        (out, pts)
+    }
+
+    /// Whether [`Self::all`] can stand in for the merge of the pieces.
+    fn joins(&self) -> bool {
+        let geo = self.geo;
+        let plain = GeoDetail::new();
+        geo.edge_groups.is_empty()
+            && geo.vdb_volumes.is_empty()
+            && geo.primitives.iter().all(|p| match p {
+                GeoPrimKind::Packed { packed_idx, .. } => {
+                    (*packed_idx as usize) < geo.packed_payloads.len()
+                }
+                GeoPrimKind::Vdb { .. } => false,
+                _ => true,
+            })
+            // Columns of an unusual type are renamed by the merge.
+            && [AttrDomain::Point, AttrDomain::Vertex, AttrDomain::Primitive]
+                .into_iter()
+                .all(|d| {
+                    plain.domain_attrs(d).iter().all(|(name, c)| {
+                        let own = geo.domain_attrs(d).get(name);
+                        own.is_none_or(|o| o.kind() == c.kind())
+                    })
+                })
+    }
+
+    /// All pieces one after the other in one geometry without an edge table, as if every piece
+    /// had been extracted and the pieces merged, and the points and primitives of each.
+    fn all(&self, s: &Split) -> (GeoDetail, Vec<[usize; 2]>) {
+        #[derive(Default)]
+        struct Run {
+            pts: Vec<u32>,
+            verts: Vec<u32>,
+            /// Point of every vertex, and loose edges, counted from the first point of the run.
+            refs: Vec<u32>,
+            loose: Vec<[u32; 2]>,
+            sizes: Vec<[usize; 2]>,
+        }
+        const RUN: usize = 1024;
+        let geo = self.geo;
+        let count = s.values.len();
+        let point_of = |v: usize| self.refs.get(v).copied().unwrap_or(0);
+        let runs: Vec<Run> = (0..count.div_ceil(RUN))
+            .into_par_iter()
+            .map(|k| {
+                let mut r = Run::default();
+                for piece in k * RUN..((k + 1) * RUN).min(count) {
+                    let (first, vert) = (r.pts.len(), r.verts.len());
+                    let (prims, loose) = (s.prims.of(piece), s.loose.of(piece));
+                    r.pts.extend(s.points.of(piece));
+                    for &p in prims {
+                        let range = vertex_range(&geo.primitives[p as usize]);
+                        r.pts.extend(range.clone().map(point_of));
+                        r.verts.extend(range.map(|v| v as u32));
+                    }
+                    r.pts
+                        .extend(loose.iter().flat_map(|&e| geo.loose_edges[e as usize]));
+                    r.pts[first..].sort_unstable();
+                    let mut end = first;
+                    for i in first..r.pts.len() {
+                        if end == first || r.pts[end - 1] != r.pts[i] {
+                            r.pts[end] = r.pts[i];
+                            end += 1;
+                        }
+                    }
+                    r.pts.truncate(end);
+                    let own = &r.pts[first..];
+                    let local = |p: u32| (first + own.binary_search(&p).unwrap_or(0)) as u32;
+                    r.refs
+                        .extend(r.verts[vert..].iter().map(|&v| local(point_of(v as usize))));
+                    r.loose.extend(
+                        loose
+                            .iter()
+                            .map(|&e| geo.loose_edges[e as usize].map(local)),
+                    );
+                    r.sizes.push([end - first, prims.len()]);
+                }
+                r
+            })
+            .collect();
+        let mut all = Run::default();
+        for r in runs {
+            let base = all.pts.len() as u32;
+            all.pts.extend(r.pts);
+            all.verts.extend(r.verts);
+            all.refs.extend(r.refs.iter().map(|p| p + base));
+            all.loose
+                .extend(r.loose.iter().map(|e| e.map(|p| p + base)));
+            all.sizes.extend(r.sizes);
+        }
+        let prims = &s.prims.items;
+        let mut out = self.blank.clone();
+        let mut next = 0;
+        out.primitives.reserve_exact(prims.len());
+        for &p in prims {
+            let mut prim = geo.primitives[p as usize];
+            match &mut prim {
+                GeoPrimKind::Polygon {
+                    vert_start,
+                    vert_count,
+                }
+                | GeoPrimKind::Polyline {
+                    vert_start,
+                    vert_count,
+                } => {
+                    *vert_start = next;
+                    next += *vert_count;
+                }
+                GeoPrimKind::Packed { packed_idx, .. } => {
+                    let payload = geo.packed_payloads[*packed_idx as usize].clone();
+                    *packed_idx = out.packed_payloads.len() as u32;
+                    out.packed_payloads.push(payload);
+                }
+                GeoPrimKind::Vdb { .. } => {}
+            }
+            out.primitives.push(prim);
+        }
+        out.loose_edges = all.loose;
+
+        // Text is numbered by first use, piece by piece. Detail values bring all the text there
+        // is, right after the first piece.
+        let texts = [
+            (AttrDomain::Point, &all.pts, 0),
+            (AttrDomain::Vertex, &all.verts, 1),
+            (AttrDomain::Primitive, prims, 2),
+        ]
+        .map(|(d, items, k)| {
+            let cols: Vec<_> = geo
+                .domain_attrs(d)
+                .values()
+                .filter_map(|c| match c {
+                    AttrColumn::InternedStr(c) => Some(c),
+                    _ => None,
+                })
+                .collect();
+            (cols, items, k)
+        });
+        if texts.iter().any(|t| !t.0.is_empty()) {
+            let mut at = [0usize; 3];
+            for size in &all.sizes {
+                let first = at[2];
+                let corners: usize = prims[first..first + size[1]]
+                    .iter()
+                    .map(|&p| vertex_range(&geo.primitives[p as usize]).len())
+                    .sum();
+                let len = [size[0], corners, size[1]];
+                for (cols, items, k) in &texts {
+                    for c in cols {
+                        for &e in &items[at[*k]..at[*k] + len[*k]] {
+                            let id = c.get_or_default(e as usize);
+                            out.interner.intern(geo.interner.resolve(id));
+                        }
+                    }
+                }
+                (0..3).for_each(|k| at[k] += len[k]);
+                if !geo.detail_attrs.is_empty() {
+                    geo.interner.remap_into(&mut out.interner);
+                    break;
+                }
+            }
+        }
+        self.fill(&mut out, &all.pts, &all.verts, prims, &all.refs);
+        (out, all.sizes)
     }
 
     /// Edge table and edge groups; `pts` are the source points of the piece.
@@ -1146,6 +1313,7 @@ pub(crate) fn cook_foreach(
     let Some(source) = inputs.first().cloned().flatten() else {
         return Err(SopError::MissingInput { node, port: 0 });
     };
+    let mut phases = crate::phase_clock::Phases::start("loop");
     let clock = TraceClock::now();
     let body = Body::new(node, p, inputs, ctx, cache)?;
     let mut split_up = None;
@@ -1175,6 +1343,7 @@ pub(crate) fn cook_foreach(
         }
         None => (0..count as u32).collect(),
     };
+    phases.lap("split");
     let count = count as u32;
     let value_of = |i: u32| match (&split_up, &p.over) {
         (Some(s), _) => s.values[i as usize].clone(),
@@ -1210,6 +1379,49 @@ pub(crate) fn cook_foreach(
         key: MerkleHash,
     }
     let mut elements = 0u64;
+    let too_many = |elements: u64, i: u32| {
+        fail(format!(
+            "{elements} elements after iteration {i} (value {}) exceed the limit of {}; raise \
+             limits.elements or make the body produce less",
+            value_of(i).text(),
+            p.limits.elements
+        ))
+    };
+    // A body that hands its piece on only reorders the input, which one pass over all pieces
+    // does. Such pieces are not worth a place in the cache.
+    if let Some((s, e)) = &from
+        && body.passes
+        && !sequential
+        && count > 0
+        && p.gather == LoopGather::Merge
+        && p.only.is_none()
+        && p.limits.milliseconds.is_none()
+        && e.joins()
+    {
+        let (all, sizes) = e.all(s);
+        phases.lap("gather");
+        for (i, [points, prims]) in (0u32..).zip(sizes) {
+            elements += (points + prims) as u64;
+            if elements > p.limits.elements {
+                return Err(too_many(elements, i));
+            }
+            report.iterations.push(LoopIteration {
+                index: i,
+                value: s.values[i as usize].text(),
+                points,
+                prims,
+                cached: false,
+                nanos: 0,
+                error: None,
+            });
+        }
+        report.cooked = count as usize;
+        report.body_nodes = count as usize;
+        let parts: Vec<&GeoDetail> = std::iter::once(&all).chain(&s.rest).collect();
+        let merged = merge_geo(&parts).0;
+        phases.lap("merge");
+        return Ok((merged, report));
+    }
     let mut ran = false;
     for chunk in order.chunks(if sequential { 1 } else { CHUNK }) {
         if let Some(stop) = &p.stop
@@ -1330,12 +1542,7 @@ pub(crate) fn cook_foreach(
             };
             elements += (geo.point_count + geo.prim_count) as u64;
             if elements > p.limits.elements {
-                return Err(fail(format!(
-                    "{elements} elements after iteration {i} (value {}) exceed the limit of {}; \
-                     raise limits.elements or make the body produce less",
-                    value.text(),
-                    p.limits.elements
-                )));
+                return Err(too_many(elements, i));
             }
             match (&error, cached) {
                 (Some(_), _) => report.failed += 1,
@@ -1365,6 +1572,7 @@ pub(crate) fn cook_foreach(
     if p.gather == LoopGather::Last {
         return Ok((Arc::unwrap_or_clone(last), report));
     }
+    phases.lap("bodies");
     drop(from);
     let rest = split_up
         .and_then(|s| s.rest)
@@ -1372,6 +1580,7 @@ pub(crate) fn cook_foreach(
         .map(Arc::new);
     let parts: Vec<&GeoDetail> = results.iter().chain(&rest).map(Arc::as_ref).collect();
     let (merged, _) = merge_geo(&parts);
+    phases.lap("merge");
     for domain in [
         AttrDomain::Point,
         AttrDomain::Vertex,

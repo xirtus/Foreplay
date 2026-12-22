@@ -8,7 +8,8 @@
 use crate::geo_detail::{AttrColumn, AttrDomain, AttrInterpRule, AttrType, GeoDetail, PAGE_SIZE};
 use crate::wrangle_exec::{Chunk, ExecEnv, IrLoop, backward, emit_wgsl, eval_block, forward};
 use crate::wrangle_geo::{
-    GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleBudget, WrangleReport, WrangleRuntime, apply_geo_cmds,
+    GeoCmd, MAX_ARRAY_CAP, PointGrid, SurfaceIndex, WrangleBudget, WrangleReport, WrangleRuntime,
+    apply_geo_cmds,
 };
 use crate::wrangle_math::{self as wm, Fn1, Fn2};
 use bevy_math::Vec3;
@@ -631,7 +632,10 @@ impl Parser {
             return None;
         }
         let array = ty == ValType::I32
-            && matches!((next(1), next(2)), (Some(Tok::LBracket), Some(Tok::RBracket)));
+            && matches!(
+                (next(1), next(2)),
+                (Some(Tok::LBracket), Some(Tok::RBracket))
+            );
         self.bump();
         if array {
             self.pos += 2;
@@ -929,7 +933,11 @@ impl Parser {
                     if prefix.is_none() {
                         self.bump();
                     }
-                    let r = if one { Expr::Int(1) } else { self.parse_expr()? };
+                    let r = if one {
+                        Expr::Int(1)
+                    } else {
+                        self.parse_expr()?
+                    };
                     Some(Expr::Binary(op, Box::new(lhs), Box::new(r)))
                 }
                 None if self.eat(&Tok::Eq) => Some(self.parse_expr()?),
@@ -1881,7 +1889,10 @@ impl EGraph {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum IrInstr {
     Const(f32),
-    LoadAttr { name: String, lane: u8 },
+    LoadAttr {
+        name: String,
+        lane: u8,
+    },
     LoadParam(String),
     LoadBuiltin(String),
     Add(usize, usize),
@@ -1905,16 +1916,28 @@ pub enum IrInstr {
     Curl3(usize, usize, usize, u8),
     XyzDist(usize, usize, usize),
     NearPoints(usize, usize, usize, usize),
-    Spatial { op: SpatialOp, args: Vec<usize> },
+    Spatial {
+        op: SpatialOp,
+        args: Vec<usize>,
+    },
     Fn1(Fn1, usize),
     Fn2(Fn2, usize, usize),
-    Rand { lane: u8, seed: Vec<usize> },
+    Rand {
+        lane: u8,
+        seed: Vec<usize>,
+    },
     /// Slot read inside a loop body.
     Slot(usize),
     /// Native loop; `args` are the slots on entry (carried first).
-    Loop { body: Box<IrLoop>, args: Vec<usize> },
+    Loop {
+        body: Box<IrLoop>,
+        args: Vec<usize>,
+    },
     /// Carried slot `lane` after the loop in register `of`.
-    LoopOut { of: usize, lane: usize },
+    LoopOut {
+        of: usize,
+        lane: usize,
+    },
 }
 
 /// Deferred geometry edit kinds (CPU only).
@@ -2195,144 +2218,143 @@ impl CompiledWrangle {
                 batch.par_iter().map(|&s| eval_chunk(s)).collect()
             };
             for (&start, chunk_regs) in batch.iter().zip(done) {
-            let chunk_regs = chunk_regs?;
-            let count = PAGE_SIZE.min(len - start);
+                let chunk_regs = chunk_regs?;
+                let count = PAGE_SIZE.min(len - start);
 
-            // Deferred geometry ops, element order then op order.
-            for k in 0..count {
-                handles.fill(None);
-                for (oi, op) in self.ir.geo_ops.iter().enumerate() {
-                    if let Some(g) = op.guard
-                        && chunk_regs[g][k] == 0.0
-                    {
-                        continue;
-                    }
-                    let arg = |ai: usize| chunk_regs[op.args[ai]][k];
-                    match &op.kind {
-                        GeoOpKind::LoopLimit { line } => {
-                            return Err(WrangleError::Budget {
-                                what: format!(
-                                    "rounds of a loop with geometry ops at line {line}, element \
+                // Deferred geometry ops, element order then op order.
+                for k in 0..count {
+                    handles.fill(None);
+                    for (oi, op) in self.ir.geo_ops.iter().enumerate() {
+                        if let Some(g) = op.guard
+                            && chunk_regs[g][k] == 0.0
+                        {
+                            continue;
+                        }
+                        let arg = |ai: usize| chunk_regs[op.args[ai]][k];
+                        match &op.kind {
+                            GeoOpKind::LoopLimit { line } => {
+                                return Err(WrangleError::Budget {
+                                    what: format!(
+                                        "rounds of a loop with geometry ops at line {line}, element \
                                      {}; collect the ids first or split the loop",
-                                    start + k
-                                ),
-                                limit: MAX_UNROLL,
-                            });
-                        }
-                        GeoOpKind::AddPoint => {
-                            n_add_pts += 1;
-                            if n_add_pts > rt.budget.max_new_points {
-                                return Err(WrangleError::Budget {
-                                    what: "new points".into(),
-                                    limit: rt.budget.max_new_points,
+                                        start + k
+                                    ),
+                                    limit: MAX_UNROLL,
                                 });
                             }
-                            handles[oi] = Some(next_pt as u32);
-                            next_pt += 1;
-                            cmds.push(GeoCmd::AddPoint {
-                                pos: Vec3::new(arg(0), arg(1), arg(2)),
-                            });
-                        }
-                        GeoOpKind::AddPrim { closed } => {
-                            if op.args.len() > rt.budget.max_prim_verts {
-                                return Err(WrangleError::Budget {
-                                    what: "vertices per primitive".into(),
-                                    limit: rt.budget.max_prim_verts,
-                                });
-                            }
-                            let mut pts = Vec::with_capacity(op.args.len());
-                            for ai in 0..op.args.len() {
-                                match resolve_elem(
-                                    arg(ai),
-                                    true,
-                                    &self.ir.geo_ops,
-                                    &handles,
-                                    next_pt,
-                                )? {
-                                    Some(p) => pts.push(p),
-                                    None => break,
+                            GeoOpKind::AddPoint => {
+                                n_add_pts += 1;
+                                if n_add_pts > rt.budget.max_new_points {
+                                    return Err(WrangleError::Budget {
+                                        what: "new points".into(),
+                                        limit: rt.budget.max_new_points,
+                                    });
                                 }
-                            }
-                            if pts.len() != op.args.len() {
-                                report.skipped_invalid += 1;
-                                continue;
-                            }
-                            n_add_prims += 1;
-                            if n_add_prims > rt.budget.max_new_prims {
-                                return Err(WrangleError::Budget {
-                                    what: "new primitives".into(),
-                                    limit: rt.budget.max_new_prims,
+                                handles[oi] = Some(next_pt as u32);
+                                next_pt += 1;
+                                cmds.push(GeoCmd::AddPoint {
+                                    pos: Vec3::new(arg(0), arg(1), arg(2)),
                                 });
                             }
-                            handles[oi] = Some(next_prim as u32);
-                            next_prim += 1;
-                            cmds.push(GeoCmd::AddPrim {
-                                points: pts,
-                                closed: *closed,
-                            });
-                        }
-                        GeoOpKind::SetAttr { domain, name } => {
-                            let is_pt = *domain == AttrDomain::Point;
-                            let limit = if is_pt { next_pt } else { next_prim };
-                            let Some(elem) =
-                                resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
-                            else {
-                                report.skipped_invalid += 1;
-                                continue;
-                            };
-                            n_writes += 1;
-                            if n_writes > rt.budget.max_attr_writes {
-                                return Err(WrangleError::Budget {
-                                    what: "attribute writes".into(),
-                                    limit: rt.budget.max_attr_writes,
+                            GeoOpKind::AddPrim { closed } => {
+                                if op.args.len() > rt.budget.max_prim_verts {
+                                    return Err(WrangleError::Budget {
+                                        what: "vertices per primitive".into(),
+                                        limit: rt.budget.max_prim_verts,
+                                    });
+                                }
+                                let mut pts = Vec::with_capacity(op.args.len());
+                                for ai in 0..op.args.len() {
+                                    match resolve_elem(
+                                        arg(ai),
+                                        true,
+                                        &self.ir.geo_ops,
+                                        &handles,
+                                        next_pt,
+                                    )? {
+                                        Some(p) => pts.push(p),
+                                        None => break,
+                                    }
+                                }
+                                if pts.len() != op.args.len() {
+                                    report.skipped_invalid += 1;
+                                    continue;
+                                }
+                                n_add_prims += 1;
+                                if n_add_prims > rt.budget.max_new_prims {
+                                    return Err(WrangleError::Budget {
+                                        what: "new primitives".into(),
+                                        limit: rt.budget.max_new_prims,
+                                    });
+                                }
+                                handles[oi] = Some(next_prim as u32);
+                                next_prim += 1;
+                                cmds.push(GeoCmd::AddPrim {
+                                    points: pts,
+                                    closed: *closed,
                                 });
                             }
-                            cmds.push(GeoCmd::SetAttr {
-                                domain: *domain,
-                                name: name.clone(),
-                                elem,
-                                values: (1..op.args.len()).map(arg).collect(),
-                            });
-                        }
-                        GeoOpKind::RemovePoint | GeoOpKind::RemovePrim => {
-                            let is_pt = op.kind == GeoOpKind::RemovePoint;
-                            let limit = if is_pt { next_pt } else { next_prim };
-                            let Some(elem) =
-                                resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
-                            else {
-                                report.skipped_invalid += 1;
-                                continue;
-                            };
-                            n_rm += 1;
-                            if n_rm > rt.budget.max_removals {
-                                return Err(WrangleError::Budget {
-                                    what: "removals".into(),
-                                    limit: rt.budget.max_removals,
+                            GeoOpKind::SetAttr { domain, name } => {
+                                let is_pt = *domain == AttrDomain::Point;
+                                let limit = if is_pt { next_pt } else { next_prim };
+                                let Some(elem) =
+                                    resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
+                                else {
+                                    report.skipped_invalid += 1;
+                                    continue;
+                                };
+                                n_writes += 1;
+                                if n_writes > rt.budget.max_attr_writes {
+                                    return Err(WrangleError::Budget {
+                                        what: "attribute writes".into(),
+                                        limit: rt.budget.max_attr_writes,
+                                    });
+                                }
+                                cmds.push(GeoCmd::SetAttr {
+                                    domain: *domain,
+                                    name: name.clone(),
+                                    elem,
+                                    values: (1..op.args.len()).map(arg).collect(),
                                 });
                             }
-                            cmds.push(if is_pt {
-                                GeoCmd::RemovePoint(elem)
-                            } else {
-                                GeoCmd::RemovePrim(elem)
-                            });
+                            GeoOpKind::RemovePoint | GeoOpKind::RemovePrim => {
+                                let is_pt = op.kind == GeoOpKind::RemovePoint;
+                                let limit = if is_pt { next_pt } else { next_prim };
+                                let Some(elem) =
+                                    resolve_elem(arg(0), is_pt, &self.ir.geo_ops, &handles, limit)?
+                                else {
+                                    report.skipped_invalid += 1;
+                                    continue;
+                                };
+                                n_rm += 1;
+                                if n_rm > rt.budget.max_removals {
+                                    return Err(WrangleError::Budget {
+                                        what: "removals".into(),
+                                        limit: rt.budget.max_removals,
+                                    });
+                                }
+                                cmds.push(if is_pt {
+                                    GeoCmd::RemovePoint(elem)
+                                } else {
+                                    GeoCmd::RemovePrim(elem)
+                                });
+                            }
                         }
                     }
                 }
-            }
 
-            // Write back stored attribute lanes
-            for store in &self.ir.stores {
-                store_attr_chunk(
-                    geo,
-                    self.domain,
-                    &store.attr_name,
-                    store.lane,
-                    start,
-                    count,
-                    &chunk_regs[store.ssa_idx],
-                );
-            }
-
+                // Write back stored attribute lanes
+                for store in &self.ir.stores {
+                    store_attr_chunk(
+                        geo,
+                        self.domain,
+                        &store.attr_name,
+                        store.lane,
+                        start,
+                        count,
+                        &chunk_regs[store.ssa_idx],
+                    );
+                }
             }
         }
         report.bad_index_reads = env.bad_index.into_inner();
@@ -3207,15 +3229,15 @@ impl Lowerer {
     /// `v[i]` on a vector; out of range reads 0.
     fn vector_component(&mut self, v: &LowerVal, i: EId) -> Result<LowerVal, WrangleError> {
         if let Some(k) = self.const_value(i) {
-            let lane = (k >= 0.0).then(|| v.lanes.get(k as usize).copied()).flatten();
-            return lane
-                .map(|l| self.scalar(l, ValType::F32))
-                .ok_or_else(|| {
-                    WrangleError::Type(format!(
-                        "index {k} outside a vector of {} components",
-                        v.lanes.len()
-                    ))
-                });
+            let lane = (k >= 0.0)
+                .then(|| v.lanes.get(k as usize).copied())
+                .flatten();
+            return lane.map(|l| self.scalar(l, ValType::F32)).ok_or_else(|| {
+                WrangleError::Type(format!(
+                    "index {k} outside a vector of {} components",
+                    v.lanes.len()
+                ))
+            });
         }
         let half = self.eg.add_const(0.5);
         let mut acc = self.eg.add_const(0.0);
@@ -3427,9 +3449,18 @@ impl Lowerer {
                 })
             }
             "pow" | "atan2" | "atan" => {
-                need(2, if name == "pow" { "base, exponent" } else { "y, x" })?;
+                need(
+                    2,
+                    if name == "pow" {
+                        "base, exponent"
+                    } else {
+                        "y, x"
+                    },
+                )?;
                 let f = if name == "pow" { Fn2::Pow } else { Fn2::Atan2 };
-                each(self, &mut |s, l| s.eg.add(ENode::Fn2(f, at(0, l), at(1, l))))
+                each(self, &mut |s, l| {
+                    s.eg.add(ENode::Fn2(f, at(0, l), at(1, l)))
+                })
             }
             "mod" => {
                 // Floored: the result has the sign of the divisor (`%` keeps the dividend's).
@@ -3576,7 +3607,14 @@ impl Lowerer {
                 self.scalar(acc, ValType::I32)
             }
             "reflect" | "project" => {
-                need(2, if name == "project" { "v, onto" } else { "v, unit_normal" })?;
+                need(
+                    2,
+                    if name == "project" {
+                        "v, onto"
+                    } else {
+                        "v, unit_normal"
+                    },
+                )?;
                 let v: Vec<EId> = (0..width).map(|l| at(0, l)).collect();
                 let n: Vec<EId> = (0..width).map(|l| at(1, l)).collect();
                 let d = self.dot_lanes(&v, &n);
@@ -3951,20 +3989,21 @@ impl Lowerer {
         sub.at = self.at;
         // Slot table: outer value, and which variable or attribute lane it belongs to.
         let mut slots: Vec<EId> = Vec::new();
-        let import = |me: &Self, sub: &mut Self, v: &LowerVal, fixed: bool, slots: &mut Vec<EId>| {
-            let lanes = v
-                .lanes
-                .iter()
-                .map(|&id| match me.const_value(id) {
-                    Some(k) if fixed => sub.eg.add_const(k),
-                    _ => {
-                        slots.push(id);
-                        sub.eg.add(ENode::Slot(slots.len() as u32 - 1))
-                    }
-                })
-                .collect();
-            LowerVal { ty: v.ty, lanes }
-        };
+        let import =
+            |me: &Self, sub: &mut Self, v: &LowerVal, fixed: bool, slots: &mut Vec<EId>| {
+                let lanes = v
+                    .lanes
+                    .iter()
+                    .map(|&id| match me.const_value(id) {
+                        Some(k) if fixed => sub.eg.add_const(k),
+                        _ => {
+                            slots.push(id);
+                            sub.eg.add(ENode::Slot(slots.len() as u32 - 1))
+                        }
+                    })
+                    .collect();
+                LowerVal { ty: v.ty, lanes }
+            };
         let outer_vars = self.vars.clone();
         for (name, v) in &outer_vars {
             let fixed = !info.assigned.contains(name);
@@ -4195,14 +4234,10 @@ impl Lowerer {
                 "string literal {}\" is only valid as a name argument",
                 name
             ))),
-            Expr::Var(name) => self
-                .vars
-                .get(name)
-                .cloned()
-                .ok_or_else(|| {
-                    let known = self.vars.keys().map(String::as_str);
-                    WrangleError::UnknownSymbol(with_hint(name, wm::near_names(name, known)))
-                }),
+            Expr::Var(name) => self.vars.get(name).cloned().ok_or_else(|| {
+                let known = self.vars.keys().map(String::as_str);
+                WrangleError::UnknownSymbol(with_hint(name, wm::near_names(name, known)))
+            }),
             Expr::Attr(a) => Ok(self.read_attr(a)),
             Expr::Param(p) => Ok(LowerVal {
                 ty: ValType::F32,
@@ -5260,7 +5295,13 @@ fn swizzle_char_to_lane(ch: char) -> Option<usize> {
 // Attribute Chunk Readers / Writers & Spatial / Noise Helpers
 // ============================================================================
 
-pub(crate) fn read_attr_scalar(geo: &GeoDetail, domain: AttrDomain, name: &str, lane: u8, idx: usize) -> f32 {
+pub(crate) fn read_attr_scalar(
+    geo: &GeoDetail,
+    domain: AttrDomain,
+    name: &str,
+    lane: u8,
+    idx: usize,
+) -> f32 {
     let Some(col) = geo.domain_attrs(domain).get(name) else {
         return if name == "pscale" { 1.0 } else { 0.0 };
     };

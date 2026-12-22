@@ -2,11 +2,11 @@
 //! wgpu side of Tessera scatter: buffers, the cull compute pass and the indirect draws.
 
 use bytemuck::{Pod, Zeroable};
-use foreplay_ground::{Cell, GroundMap, GROUND_WGSL};
+use foreplay_ground::{Cell, GroundMap, Wind, GROUND_WGSL, WIND_WGSL};
 use wgpu::util::DeviceExt;
 
 use crate::{
-    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, Wind, ScatterCamera, ScatterError,
+    camera, frustum_planes, ground, prototype_bounds, validate_prototypes, GroundResponse, Sway, ScatterCamera, ScatterError,
     ScatterInstance, ScatterLight, ScatterPrototype, ScatterVertex, SunShadow,
 };
 
@@ -60,6 +60,7 @@ struct GpuFrame {
     counts: [u32; 4],
     ground: [f32; 4],
     wind: [f32; 4],
+    drift: [f32; 4],
     shadow_vp: [[f32; 4]; 4],
     shadow: [f32; 4],
 }
@@ -469,7 +470,7 @@ impl ScatterRenderer {
             })
             .collect();
         let source =
-            format!("{GROUND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
+            format!("{GROUND_WGSL}\n{WIND_WGSL}\n{SCATTER_WGSL}\n// ---- caller material ----\n{material_wgsl}\n// ----\n{entry_wgsl}");
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("tessera_scatter"),
@@ -605,6 +606,18 @@ impl ScatterRenderer {
         device: &wgpu::Device,
         instances: &[ScatterInstance],
     ) -> Result<(), ScatterError> {
+        self.set_instances_with_room(device, instances, &[])
+    }
+
+    /// [`Self::set_instances`] with visible lists long enough for `room[p]` instances of
+    /// prototype `p`, so that [`Self::move_instances`] may later turn instances into others
+    /// (a whole board into a broken one). Missing entries count as 0.
+    pub fn set_instances_with_room(
+        &mut self,
+        device: &wgpu::Device,
+        instances: &[ScatterInstance],
+        room: &[u32],
+    ) -> Result<(), ScatterError> {
         let np = self.geometry.protos_cpu.len();
         let mut per_proto = vec![0u32; np];
         for (i, inst) in instances.iter().enumerate() {
@@ -615,6 +628,9 @@ impl ScatterRenderer {
                 )));
             };
             *c += 1;
+        }
+        for (c, &r) in per_proto.iter_mut().zip(room) {
+            *c = r.max(*c);
         }
         let mut buckets = self.geometry.buckets_cpu.clone();
         let mut seg = 0u64;
@@ -635,7 +651,7 @@ impl ScatterRenderer {
         let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_instances"),
             contents: bytemuck::cast_slice(inst_data),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let bucket_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tessera_scatter_buckets"),
@@ -689,6 +705,21 @@ impl ScatterRenderer {
             bucket_capacity: buckets.iter().map(|b| b.capacity).collect(),
             visible_capacity: seg,
         });
+        Ok(())
+    }
+
+    /// Overwrites instances from number `first` on, for things that move: no buffer is made.
+    /// No prototype may end up with more instances than it was set with or given room for by
+    /// [`Self::set_instances_with_room`]: the visible lists have no space for them. A matrix of
+    /// zeros hides an instance.
+    pub fn move_instances(&self, queue: &wgpu::Queue, first: u32, instances: &[ScatterInstance]) -> Result<(), ScatterError> {
+        let count = self.set.as_ref().map_or(0, |s| s.count);
+        if first as usize + instances.len() > count as usize {
+            return Err(ScatterError(format!("{} instances from {first} on, but only {count} are set", instances.len())));
+        }
+        if let (Some(set), false) = (&self.set, instances.is_empty()) {
+            queue.write_buffer(&set.instances, u64::from(first) * 64, bytemuck::cast_slice(instances));
+        }
         Ok(())
     }
 
@@ -772,7 +803,7 @@ impl ScatterRenderer {
         Ok(())
     }
 
-    /// The wind from the next [`Self::encode_cull`] on. Give it a new time each frame.
+    /// The wind from the next [`Self::encode_cull`] on. Let it [`Wind::advance`] each frame.
     pub fn set_wind(&mut self, wind: Wind) {
         self.wind = wind;
     }
@@ -894,6 +925,7 @@ impl ScatterRenderer {
             counts: [set.count, self.geometry.buckets_cpu.len() as u32, self.ground.n[0], self.ground.n[1]],
             ground: self.ground.frame,
             wind: [self.wind.velocity[0], self.wind.velocity[1], self.wind.time, self.wind.gusts],
+            drift: [self.wind.drift[0], self.wind.drift[1], 0.0, 0.0],
             shadow_vp: sun.map_or([[0.0; 4]; 4], |s| s.0),
             shadow: sun.map_or([0.0; 4], |s| s.1),
         };

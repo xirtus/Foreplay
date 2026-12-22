@@ -28,7 +28,7 @@ use foreplay_people::ScanExpression;
 use foreplay_people::basis::head_size_offset;
 use foreplay_people::{Expression, Motion, Person, PersonRecipe};
 use foreplay_persona::face_cast::{CastMember, cast_member};
-use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, shape_space};
+use foreplay_persona::people_bridge::{FACE_LOOKS, lash_length, look_sculpt, people_params, persona_person, scan_person_params, shape_space};
 use foreplay_persona::detail_mesh::PersonaDetailMesh;
 use foreplay_persona::face_detail::{
     FaceLandmarks, RegionSample, SkinLook, detail_normal, skin_albedo, skin_cavity, skin_roughness,
@@ -639,6 +639,9 @@ fn main() {
     if let Some(p) = &person {
         params = people_params(p);
         space = Some(shape_space().clone());
+    }
+    if let (Some(who), Some(p)) = (named, &person) {
+        params = scan_person_params(who, p);
     }
     if let Some(hs) = hair_override {
         params.hair = hs;
