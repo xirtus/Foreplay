@@ -401,8 +401,14 @@ pub enum SopOp {
         attr_weight: f32,
         crease_lock_weight: f32,
     },
-    /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
-    AutoUv { scale: f32, padding: f32 },
+    /// 16. UVs in one call: seams, flatten and layout (`uv_chain::auto_uv`). `scale` and
+    /// `padding` only act in `AutoUvMode::PerFaceCells`; the chart mode takes texels instead.
+    AutoUv {
+        scale: f32,
+        padding: f32,
+        #[serde(default)]
+        mode: crate::uv_chain::AutoUvMode,
+    },
     /// Connected-piece classes (`I32` on points or prims, numbered by lowest element index)
     /// plus a `<class_attr>_count` detail; `use_uv_islands` splits prims along UV seams.
     Connectivity {
@@ -468,6 +474,12 @@ pub enum SopOp {
     /// T23. Blend along the sequence of inputs 0..N at a fractional position; integer
     /// positions reproduce an input exactly (see [`crate::sop_blend`]).
     SequenceBlend(crate::sop_blend::SequenceBlendParams),
+    /// Finds UV seams and writes them as an edge group (`uv_chain::auto_seam`).
+    AutoSeam(crate::uv_chain::AutoSeamNode),
+    /// Flattens the charts between the seams into `uv0`, in metres (`uv_chain::uv_flatten`).
+    UvFlatten(crate::uv_chain::UvFlattenNode),
+    /// Packs the charts of `uv0` onto texture maps (`uv_chain::uv_layout`).
+    UvLayout(crate::uv_chain::UvLayoutNode),
 }
 
 /// Node record inside [`SopDag`].
@@ -1497,7 +1509,8 @@ fn eval_sop_op(
                 *crease_lock_weight,
             ))
         }
-        SopOp::AutoUv { scale, padding } => {
+        SopOp::AutoSeam(_) | SopOp::UvFlatten(_) | SopOp::UvLayout(_) => {
+            use crate::uv_chain as uv;
             let mut geo = inputs
                 .first()
                 .ok_or(SopError::MissingInput {
@@ -1506,7 +1519,42 @@ fn eval_sop_op(
                 })?
                 .as_ref()
                 .clone();
-            eval_auto_uv(&mut geo, *scale, *padding);
+            match op {
+                SopOp::AutoSeam(p) => uv::auto_seam(&mut geo, p),
+                SopOp::UvFlatten(p) => uv::uv_flatten(&mut geo, p),
+                SopOp::UvLayout(p) => uv::uv_layout(&mut geo, p),
+                _ => unreachable!(),
+            }
+            .map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: e.to_string(),
+            })?;
+            Ok(geo)
+        }
+        SopOp::AutoUv {
+            scale,
+            padding,
+            mode,
+        } => {
+            let mut geo = inputs
+                .first()
+                .ok_or(SopError::MissingInput {
+                    node: node_id,
+                    port: 0,
+                })?
+                .as_ref()
+                .clone();
+            match mode {
+                crate::uv_chain::AutoUvMode::Charts(p) => {
+                    crate::uv_chain::auto_uv(&mut geo, p).map_err(|e| SopError::Modeling {
+                        node: node_id,
+                        msg: e.to_string(),
+                    })?;
+                }
+                crate::uv_chain::AutoUvMode::PerFaceCells => {
+                    eval_auto_uv(&mut geo, *scale, *padding);
+                }
+            }
             Ok(geo)
         }
         SopOp::Connectivity {
@@ -2699,6 +2747,7 @@ fn eval_poly_reduce_attr(
     out
 }
 
+/// `AutoUvMode::PerFaceCells`: every polygon in its own cell.
 fn eval_auto_uv(geo: &mut GeoDetail, scale: f32, padding: f32) {
     let prim_count = geo.prim_count;
     if prim_count == 0 {
@@ -3389,6 +3438,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.05,
+                mode: Default::default(),
             },
         );
         dag.connect(n_rock, 0, n_frac, 0).unwrap();

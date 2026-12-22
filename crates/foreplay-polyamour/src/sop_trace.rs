@@ -613,6 +613,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.01,
+                mode: Default::default(),
             },
         );
         let conn = dag.add_node(
@@ -715,6 +716,7 @@ mod tests {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.0,
+                mode: Default::default(),
             },
         );
         dag.connect(grid, 0, a, 0).unwrap();

@@ -455,6 +455,7 @@ fn moving_a_wire_to_another_port_is_not_served_from_the_cache() {
             SopOp::AutoUv {
                 scale: 1.0,
                 padding: 0.0,
+                mode: Default::default(),
             },
         );
         dag.connect(node, 0, tail, 0).unwrap();

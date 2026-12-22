@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use foil_core::{MeshInput, UnwrapConfig, unwrap_and_pack};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -105,7 +106,20 @@ impl UvSeamGraph {
     }
 }
 
-/// foil controls for per-chart solves.
+/// Which solver flattens a chart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UvChartSolver {
+    /// foil: angle preserving, cuts a chart itself when it has to.
+    #[default]
+    Conformal,
+    /// [`crate::uv_isometric`]: exact on developable charts, else least
+    /// stretch without flips. Falls back to foil for a chart that is not a
+    /// disc (see [`UvChart::solver_islands`]).
+    Isometric,
+}
+
+/// Solver controls for per-chart solves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UvFlattenOptions {
@@ -113,6 +127,9 @@ pub struct UvFlattenOptions {
     pub rays_per_edge: u32,
     pub max_split_depth: u32,
     pub fast_mode: bool,
+    pub solver: UvChartSolver,
+    /// Descent steps of the isometric solver.
+    pub iterations: u32,
 }
 
 impl Default for UvFlattenOptions {
@@ -122,6 +139,18 @@ impl Default for UvFlattenOptions {
             rays_per_edge: 8,
             max_split_depth: 4,
             fast_mode: true,
+            solver: UvChartSolver::Conformal,
+            iterations: 20,
+        }
+    }
+}
+
+impl UvFlattenOptions {
+    /// Least-stretch solving, the choice of the graph nodes.
+    pub fn isometric() -> Self {
+        Self {
+            solver: UvChartSolver::Isometric,
+            ..Self::default()
         }
     }
 }
@@ -395,6 +424,7 @@ pub fn flatten_seam_graph(
     let mut charts = Vec::with_capacity(components.len());
     let mut solved = Vec::new();
     let mut reused = Vec::new();
+    let mut jobs = Vec::new();
     for (ci, fs) in components.iter().enumerate() {
         let id = ids[ci];
         let pins = chart_pins.get(&id).map(Vec::as_slice).unwrap_or(&[]);
@@ -410,18 +440,19 @@ pub fn flatten_seam_graph(
             charts.push(c);
             continue;
         }
-        let chart = solve_chart(
-            mesh,
-            id,
-            fs,
-            &internal_seams,
-            pins,
-            &point_index,
-            options,
-            digest,
-        )?;
         solved.push(id);
-        charts.push(chart);
+        jobs.push((id, fs, internal_seams, pins, digest));
+    }
+    // Charts are independent; collecting keeps the order, so the result does
+    // not depend on the thread count.
+    let fresh: Vec<Result<UvChart, UvSeamError>> = jobs
+        .par_iter()
+        .map(|(id, fs, seams, pins, digest)| {
+            solve_chart(mesh, *id, fs, seams, pins, &point_index, options, *digest)
+        })
+        .collect();
+    for chart in fresh {
+        charts.push(chart?);
     }
     charts.sort_by_key(|c| c.id);
     next_id = next_id.max(charts.iter().map(|c| c.id + 1).max().unwrap_or(0));
@@ -636,48 +667,77 @@ fn options_digest(o: &UvFlattenOptions) -> u64 {
     fnv_u64(&mut h, u64::from(o.fast_mode));
     // Bump when the chart solve pipeline changes.
     fnv_u64(&mut h, 1);
+    if o.solver == UvChartSolver::Isometric {
+        fnv_u64(&mut h, 2);
+        fnv_u64(&mut h, u64::from(o.iterations));
+    }
     h
 }
 
-#[allow(clippy::too_many_arguments)]
-fn solve_chart(
-    mesh: &UvSeamMesh,
-    id: u32,
-    faces: &[usize],
-    internal_seams: &[StableEdgeId],
-    pins: &[(usize, [f32; 2])],
-    point_index: &BTreeMap<u64, usize>,
-    options: &UvFlattenOptions,
-    digest: u64,
-) -> Result<UvChart, UvSeamError> {
-    // Local sub-mesh.
-    let mut local: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut positions = Vec::new();
-    let mut tris = Vec::with_capacity(faces.len());
-    for &f in faces {
-        let tri = mesh.triangles[f].map(|v| {
-            *local.entry(v).or_insert_with(|| {
-                positions.push(mesh.positions[v as usize].map(f64::from));
-                positions.len() - 1
-            })
-        });
-        tris.push(tri);
-    }
-    let forced_seams = internal_seams
+/// Welds the corners of a chart across its uncut edges and flattens it.
+fn solve_isometric(
+    positions: &[[f64; 3]],
+    tris: &[[usize; 3]],
+    cuts: &[[usize; 2]],
+    iterations: u32,
+) -> Option<Vec<[f64; 2]>> {
+    let cuts: BTreeSet<[usize; 2]> = cuts
         .iter()
-        .filter_map(|s| {
-            let a = *local.get(&(point_index[&s.a] as u32))?;
-            let b = *local.get(&(point_index[&s.b] as u32))?;
-            Some([a, b])
+        .map(|c| [c[0].min(c[1]), c[0].max(c[1])])
+        .collect();
+    let mut half: Vec<([usize; 2], usize)> = Vec::with_capacity(tris.len() * 3);
+    for (f, t) in tris.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            half.push(([a.min(b), a.max(b)], 3 * f + k));
+        }
+    }
+    half.sort_unstable();
+    let next = |h: usize| h / 3 * 3 + (h % 3 + 1) % 3;
+    let mut weld = UnionFind::new(tris.len() * 3);
+    for run in half.chunk_by(|a, b| a.0 == b.0) {
+        if let [(e, h), (_, g)] = run
+            && !cuts.contains(e)
+        {
+            if tris[h / 3][h % 3] == tris[g / 3][g % 3] {
+                // Opposite windings: no orientation for this chart.
+                return None;
+            }
+            weld.union(*h, next(*g));
+            weld.union(next(*h), *g);
+        }
+    }
+    let mut dense = vec![usize::MAX; tris.len() * 3];
+    let mut count = 0;
+    let cut_tris: Vec<[usize; 3]> = (0..tris.len())
+        .map(|f| {
+            [0, 1, 2].map(|k| {
+                let r = weld.find(3 * f + k);
+                if dense[r] == usize::MAX {
+                    dense[r] = count;
+                    count += 1;
+                }
+                dense[r]
+            })
         })
         .collect();
-    let input = MeshInput {
-        positions,
-        faces: tris.clone(),
-        forced_seams,
-        // One locked group: foil must not re-segment an authored chart.
-        face_groups: vec![0; tris.len()],
+    let corners: Vec<[f64; 3]> = tris.iter().flatten().map(|v| positions[*v]).collect();
+    let chart = crate::uv_isometric::IsoChart {
+        corners: &corners,
+        tris: &cut_tris,
+        vertex_count: count,
     };
+    let r = crate::uv_isometric::flatten_isometric(&chart, iterations)?;
+    Some(cut_tris.iter().flatten().map(|v| r.uv[*v]).collect())
+}
+
+/// foil solve of one chart: corner UVs and the number of islands it made.
+fn solve_conformal(
+    input: &MeshInput,
+    options: &UvFlattenOptions,
+    id: u32,
+) -> Result<(Vec<[f64; 2]>, u32), UvSeamError> {
+    let tris = &input.faces;
     let config = UnwrapConfig {
         margin_px: 2,
         resolution: 1024,
@@ -687,7 +747,7 @@ fn solve_chart(
         fast_mode: options.fast_mode,
         weld_positions: false,
     };
-    let (out, _) = unwrap_and_pack(&input, &config)
+    let (out, _) = unwrap_and_pack(input, &config)
         .map_err(|detail| UvSeamError::Solver { chart: id, detail })?;
     if out.face_uvs.len() != tris.len() {
         return Err(UvSeamError::Solver {
@@ -722,6 +782,55 @@ fn solve_chart(
             uv.push(p);
         }
     }
+    Ok((uv, solver_islands))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_chart(
+    mesh: &UvSeamMesh,
+    id: u32,
+    faces: &[usize],
+    internal_seams: &[StableEdgeId],
+    pins: &[(usize, [f32; 2])],
+    point_index: &BTreeMap<u64, usize>,
+    options: &UvFlattenOptions,
+    digest: u64,
+) -> Result<UvChart, UvSeamError> {
+    // Local sub-mesh.
+    let mut local: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut positions = Vec::new();
+    let mut tris = Vec::with_capacity(faces.len());
+    for &f in faces {
+        let tri = mesh.triangles[f].map(|v| {
+            *local.entry(v).or_insert_with(|| {
+                positions.push(mesh.positions[v as usize].map(f64::from));
+                positions.len() - 1
+            })
+        });
+        tris.push(tri);
+    }
+    let forced_seams: Vec<[usize; 2]> = internal_seams
+        .iter()
+        .filter_map(|s| {
+            let a = *local.get(&(point_index[&s.a] as u32))?;
+            let b = *local.get(&(point_index[&s.b] as u32))?;
+            Some([a, b])
+        })
+        .collect();
+    let iso = (options.solver == UvChartSolver::Isometric)
+        .then(|| solve_isometric(&positions, &tris, &forced_seams, options.iterations))
+        .flatten();
+    let input = MeshInput {
+        positions,
+        faces: tris.clone(),
+        forced_seams,
+        // One locked group: foil must not re-segment an authored chart.
+        face_groups: vec![0; tris.len()],
+    };
+    let (mut uv, solver_islands) = match iso {
+        Some(uv) => (uv, 1),
+        None => solve_conformal(&input, options, id)?,
+    };
     // Rescale to metres: UV area == world area.
     let mut world = 0.0;
     let mut uv_area = 0.0;

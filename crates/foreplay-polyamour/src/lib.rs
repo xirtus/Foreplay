@@ -50,7 +50,14 @@ pub mod surface_walk;
 pub mod terrain_pick;
 pub mod topo_delta;
 pub mod uv_atlas;
+pub mod uv_autoseam;
+pub mod uv_chain;
+#[cfg(test)]
+mod uv_chain_tests;
+mod uv_isometric;
 pub mod uv_layout;
+pub mod uv_quality;
+mod uv_raster_pack;
 pub mod uv_seams;
 pub mod vdb_mesh;
 pub mod vellum_authoring;
