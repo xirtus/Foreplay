@@ -10,9 +10,11 @@ use std::io;
 use foreplay_platform::save_slot::SaveSlot;
 use foreplay_terrain::shore_contact::{ShoreContactField, ShoreFoamField, ShoreMemorySnapshot};
 
+use super::rocky_shore_sim::calm_sea;
 use super::shore_camps::CampId;
 
 const SLOT: &str = "fernbank-shore-hearth";
+const CALM_SLOT: &str = "fernbank-shore-hearth-calm";
 const PREFIX: &[u8; 4] = b"FSH\x03";
 const LEGACY_PREFIX: &[u8; 4] = b"FSH\x02";
 const SNAPSHOT_PREFIX: &[u8; 4] = b"FSH\x04";
@@ -50,9 +52,11 @@ pub(super) fn load() -> Result<Option<Checkpoint>, String> {
 }
 
 fn slot() -> Result<SaveSlot, String> {
+    // A checkpoint replays its waves, so each sea keeps its own.
+    let name = if calm_sea() { CALM_SLOT } else { SLOT };
     match std::env::var_os("FOREPLAY_SHORE_SAVE_DIR") {
-        Some(directory) => SaveSlot::in_directory(directory, SLOT),
-        None => SaveSlot::user("Foreplay", SLOT),
+        Some(directory) => SaveSlot::in_directory(directory, name),
+        None => SaveSlot::user("Foreplay", name),
     }
     .map_err(|err| format!("Could not resolve the hearth save directory. {err}"))
 }

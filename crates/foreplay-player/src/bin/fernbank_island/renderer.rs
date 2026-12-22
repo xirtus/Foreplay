@@ -48,6 +48,8 @@ use self::shore_lens::LensState;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_MAP_SIZE: u32 = 2048;
+/// Half width of the Surf Cove shadow window, metres.
+const SHORE_SHADOW_HALF_M: f32 = 30.0;
 const HEADLESS_COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const INITIAL_INSTANCE_CAPACITY: usize = 256;
 
@@ -1093,6 +1095,9 @@ impl IslandRenderer {
     }
 
     pub(super) fn use_shore_light(&mut self) {
+        if !self.shore_light {
+            self.grass_tuft = build_shore_tuft_mesh(&self.device);
+        }
         self.shore_light = true;
         if self.shore_optics.is_none() {
             self.create_shore_inputs();
@@ -1761,7 +1766,7 @@ impl IslandRenderer {
                 sky_horizon[channel] = sky_horizon[channel] * (1.0 - rain * 0.58) + flash * 0.42;
             }
         }
-        let light_view_proj = compute_shadow_view_proj(camera, sun_dir);
+        let light_view_proj = compute_shadow_view_proj(camera, sun_dir, self.shore_light);
         let uniforms = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: inv_view_proj.to_cols_array_2d(),
@@ -2499,10 +2504,18 @@ fn mat4_ortho_rh(left: f32, right: f32, bottom: f32, top: f32, z_near: f32, z_fa
     )
 }
 
-fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3) -> Mat4 {
+fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3, shore: bool) -> Mat4 {
     let cam_dist = camera.eye.distance(camera.target);
     let is_aerial = camera.eye.y > 75.0 || cam_dist > 160.0;
-    let half_extent = if is_aerial { 310.0 } else { 140.0 };
+    // Surf Cove is one small beach: 3 cm shadow texels and a short depth range
+    // give crisp shadows instead of blotches on the boulders.
+    let half_extent = if is_aerial {
+        310.0
+    } else if shore {
+        SHORE_SHADOW_HALF_M
+    } else {
+        140.0
+    };
     let focus = if is_aerial {
         Vec3::new(0.0, 12.0, 0.0)
     } else {
@@ -2524,13 +2537,19 @@ fn compute_shadow_view_proj(camera: &CameraFrame, sun_dir: Vec3) -> Mat4 {
     let snapped_x = (focus_ls.x / texel_world).floor() * texel_world;
     let snapped_y = (focus_ls.y / texel_world).floor() * texel_world;
 
+    let (near, far) = if shore && !is_aerial {
+        let distance = -focus_ls.z;
+        (distance - 45.0, distance + 45.0)
+    } else {
+        (10.0, 860.0)
+    };
     let light_proj = mat4_ortho_rh(
         snapped_x - half_extent,
         snapped_x + half_extent,
         snapped_y - half_extent,
         snapped_y + half_extent,
-        10.0,
-        860.0,
+        near,
+        far,
     );
     light_proj * light_view
 }
@@ -2614,14 +2633,70 @@ fn build_grass_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
         ]);
     }
 
+    upload_tuft(device, &verts, &indices)
+}
+
+/// Surf Cove's tuft: sixteen thin ribbons with six joints each, so eelgrass
+/// and dune grass bend in a curve instead of reading as flat cards. Same
+/// height range (0.72) and vertex layout as the shared tuft.
+fn build_shore_tuft_mesh(device: &wgpu::Device) -> GpuMesh {
+    const BLADES: usize = 16;
+    const JOINTS: usize = 6;
+    let mut verts = Vec::with_capacity(BLADES * (2 * JOINTS + 1));
+    let mut indices = Vec::with_capacity(BLADES * (6 * JOINTS - 3));
+    for blade in 0..BLADES {
+        let part = |k: f32| (blade as f32 * k + 0.37).fract();
+        let (angle, height) = (blade as f32 * 2.399_963, 0.40 + 0.32 * part(0.618_034));
+        let half_w = 0.0075 + 0.0060 * part(0.414_214);
+        let right = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let lean = Vec3::new(-angle.sin(), 0.0, angle.cos());
+        let spread = 0.03 + 0.15 * part(0.732_051);
+        let arc = 0.05 + 0.20 * part(0.236_068);
+        let blade_id = blade as f32 / (BLADES - 1) as f32;
+        let base = verts.len() as u32;
+        for joint in 0..=JOINTS {
+            let t = joint as f32 / JOINTS as f32;
+            let centre = lean * (spread + arc * t * t)
+                + right * (0.018 * (t * 4.0 + angle).sin() * t)
+                + Vec3::Y * (height * t);
+            let normal = (lean * (0.45 + 0.25 * t) + Vec3::Y * (0.89 - 0.2 * t)).normalize();
+            let width = half_w * (1.0 - 0.55 * t * t);
+            let mut push = |pos: Vec3| {
+                verts.push(GrassTuftVertex {
+                    pos: pos.to_array(),
+                    normal: normal.to_array(),
+                    height_t: t,
+                    blade_id,
+                });
+            };
+            if joint == JOINTS {
+                push(centre);
+            } else {
+                push(centre - right * width);
+                push(centre + right * width);
+            }
+        }
+        for joint in 0..JOINTS as u32 {
+            let a = base + 2 * joint;
+            if joint + 1 == JOINTS as u32 {
+                indices.extend_from_slice(&[a, a + 1, a + 2]);
+            } else {
+                indices.extend_from_slice(&[a, a + 1, a + 3, a, a + 3, a + 2]);
+            }
+        }
+    }
+    upload_tuft(device, &verts, &indices)
+}
+
+fn upload_tuft(device: &wgpu::Device, verts: &[GrassTuftVertex], indices: &[u32]) -> GpuMesh {
     let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("fernbank_grass_tuft_vb"),
-        contents: bytemuck::cast_slice(&verts),
+        contents: bytemuck::cast_slice(verts),
         usage: wgpu::BufferUsages::VERTEX,
     });
     let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("fernbank_grass_tuft_ib"),
-        contents: bytemuck::cast_slice(&indices),
+        contents: bytemuck::cast_slice(indices),
         usage: wgpu::BufferUsages::INDEX,
     });
     GpuMesh {
