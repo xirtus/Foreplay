@@ -251,6 +251,7 @@
           "crates/foreplay-ir/src/lib.rs"
         ],
         "continuum-gpu-timing-native-v1": [
+          "crates/foreplay-player/src/continuum_metal_timing.rs",
           "crates/foreplay-player/src/lib.rs",
           "crates/foreplay-render/src/unified_pipeline.rs",
           "crates/foreplay-render/src/gpu_particles_advanced.rs"
@@ -332,8 +333,8 @@
     },
     {
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
-      "bytes": 130812,
-      "sha256": "d502686fcf3e3c9930be52bbe48351b5416d8f8fd529599beb7b6a6aa595e692"
+      "bytes": 131690,
+      "sha256": "79550a406111a117c925f5170f291e7d85205c86f1193c53a8bc51376dc776ac"
     },
     {
       "path": "docs/design/continuum-tessera-next-wave-brief.md",

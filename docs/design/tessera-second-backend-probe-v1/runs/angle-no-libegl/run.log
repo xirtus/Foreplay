@@ -1,0 +1,16 @@
+$ angle-no-libegl: ['/tmp/foreplay-tessera-second-backend-target/release/tessera-second-backend-probe', '--out', '/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl', '--label', 'angle-no-libegl', '--backend', 'gl', '--skip-dag']
+# cwd=/Users/xmacbookm5/Projects/deluxeSoftware/fp-engine started=2026-12-22T12:43:08Z
+# env VK_DRIVER_FILES=None
+# env VK_ICD_FILENAMES=None
+# env VK_LOADER_DRIVERS_SELECT=None
+# env DYLD_LIBRARY_PATH=None
+# env DYLD_FALLBACK_LIBRARY_PATH=None
+# env WGPU_BACKEND=None
+# env WGPU_ADAPTER_NAME=None
+
+== probe backend: gl
+[probe-log DEBUG wgpu_core::instance] Instance::new: failed to create Gl backend: InstanceError { message: "unable to open libEGL", source: Some(Library(DlOpen { desc: "dlopen(libEGL.dylib, 0x0005): tried: \'libEGL.dylib\' (no such file), \'/System/Volumes/Preboot/Cryptexes/OSlibEGL.dylib\' (no such file), \'/usr/lib/libEGL.dylib\' (no such file, not in dyld cache), \'libEGL.dylib\' (no such file)" })) }
+[probe-log DEBUG wgpu_core::instance] Request adapter didn't find compatible adapters.
+wrote /Users/xmacbookm5/Projects/deluxeSoftware/fp-engine/docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl/receipt.json
+
+# exit=0 elapsed_s=0.2

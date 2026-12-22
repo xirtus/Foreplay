@@ -392,3 +392,14 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 |---|---|---|---|
 | G4s C-02 frame pacing | Current release frame wall p95 67ms is GPU completion-wait tail even though CPU encode p95 11.8 and GPU busy p95 8.35. Test asynchronous/pipelined submission (no per-frame wait) for true steady throughput; maybe fix runtime path to avoid wait. | runtime/unified new proof/docs; no semantic change | true frame throughput p95 <=16.67 (submission+GPU) or exact reason impossible |
 | G3aa second backend | Try wgpu GL/Vulkan-other backend availability on this host or explicit adapter fallback for the GPU-driven 1M view; document if impossible. | new test/docs only; no core changes unless safe | cross-backend frame receipt or explicit unsupported evidence |
+
+---
+
+## Wave O outcome — pipelined 60Hz attempt and second backend
+
+| Gap | Status | Measured result / evidence |
+|---|---|---|
+| G4s C-02 frame pacing | **Pipelined path is real but G2 NOT CLOSED — 1 PASS / 3 FAIL across repeats** | 4 release repeats, 3×120 frames, depth2, exact 100k recipe zero-copy/shared, 192²: genuinely non-blocking (`in_flight {1:1,2:119}`, up to 98 incomplete CBs after submit), per-frame step seq < overlay seq, 0 map probes, post-seed 0 uploads/allocs, correct hashes/alive. Repeat A: post-seed inter-submit p95 **11.848**, heavy steps4–24 **12.305**, min steady 143.29 fps PASS. B/C/D: post-seed p95 59.82/38.91/16.86; heavy 41.23/17.64/43.89 FAIL. GPU busy union p95 5.3–7.6 all repeats; CPU encode p95 rose to 54.87/35.56/11.55 in failed repeats (host load 25–31). 120-frame p95 diluted by finite-lifetime dead frames (0 by ~step40); steps1–24 50.94/81.45/59.10/140.01 fail; serial 24-step p95 31.28/31.71/23.07/45.19 fail. Cannot cherry-pick A. G3 serial passes 1.456/1.388/1.520/1.458; pipelined per-CB G3 not preserved (2.53/1.40/1.63/1.86). [README](continuum-c02-pipelined-throughput-v1/README.md) |
+| G3aa second backend | **No second-backend GPU-driven Tessera frame; T01-13 remains NOT_MEASURED** | Default wgpu build Apple = Metal only (Vulkan/GL compile-time absent). With `wgpu/vulkan-portability` + MoltenVK 1.4.2: adapter Apple M5/Vulkan/IntegratedGpu works; minimal compute/render readbacks pass, but 1M GPU-driven fails `NaniteClusterHierarchyCullerGpu::new` at MoltenVK MSL compile: undeclared `gl_WorkGroupSize`, `spvArrayCopyFromConstantToThreadGroup`; device lost then create_buffer panic. CPU-selected fallback also fails VisBuf shader MSL (`float4[8]` conversion). `wgpu/angle` GL with host ANGLE gets ES3.0 render-only (compute limits all 0; compute readback fails). Metal 1M baseline reproduced G3n exactly. Vulkan via MoltenVK remains same Apple M5 hardware—not independent non-Apple proof. [README](tessera-second-backend-probe-v1/README.md) |
+
+**Lead verification:** Wave O artifacts present. No gate closure: G2 still not reproducible on loaded host; T01-13 remains NOT_MEASURED. Goal active.

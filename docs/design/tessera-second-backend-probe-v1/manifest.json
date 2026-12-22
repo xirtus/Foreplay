@@ -1,0 +1,262 @@
+{
+ "schema": "foreplay.tessera_second_backend_probe.manifest.v1",
+ "date": "2026-12-22",
+ "board_item": "Wave O G3aa",
+ "mode": "ENGINE R&D / Track X convergence",
+ "verdict": "No second-backend GPU-driven Tessera frame; Vulkan/MoltenVK adapter+minimal readback pass, 1M GPU-driven fails at MoltenVK MSL compile; GL/ANGLE ES3.0 no compute; T-01 NOT CLOSED",
+ "state": "adapter_and_minimal_readback_only__no_cross_backend_gpu_driven_frame__t01_13_not_measured",
+ "authority": [
+  "README.md",
+  "receipt.json",
+  "receipt.sha256"
+ ],
+ "measured": {
+  "metal_1m_gpu_driven_ok": true,
+  "metal_1m_selected": 4096,
+  "metal_1m_covered_pixels": 114396,
+  "metal_1m_identity_hash": "0x365700ccda0f82f7",
+  "metal_1m_rgba8_hash": "0x4bbdd0e26f5805f5",
+  "metal_1m_depth_hash": "0xf82540e5c1c87093",
+  "vulkan_moltenvk_adapter": "Apple M5",
+  "vulkan_moltenvk_adapter_backend": "Vulkan",
+  "vulkan_moltenvk_driver_info": "1.4.2",
+  "vulkan_minimal_compute_ok": true,
+  "vulkan_minimal_render_ok": true,
+  "vulkan_1m_gpu_driven_ok": false,
+  "vulkan_cpu_selected_fallback_ok": false,
+  "gl_angle_adapter": "ANGLE (Apple, Apple M5, OpenGL 4.1 Metal - 91.7)",
+  "gl_angle_es": "3.0.0",
+  "gl_downlevel_device_ok": true,
+  "gl_minimal_render_ok": true,
+  "gl_minimal_compute_ok": false,
+  "second_backend_gpu_driven_frame": false,
+  "t01_closed": false,
+  "core_modified": false
+ },
+ "evidence_files": [
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/README.md",
+   "bytes": 13571,
+   "sha256": "8a081ac164d6cd8610ce19613917eadb2fc1ea1eb36f79de166c5759697a423b"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/logs/build-angle.log",
+   "bytes": 1640,
+   "sha256": "d1150f589ffe7fc93dd36ec65c7936b9b45e733ddcb317a66678973e13d6f5fa"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/logs/build-default.log",
+   "bytes": 1623,
+   "sha256": "1ed662b09b9fa0709fe992fca25e6fed99251c06f170f3e6501f286df84441ad"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/logs/build-vulkan-portability.log",
+   "bytes": 1513,
+   "sha256": "4227f53f579ac795fe061ef5f06cf5cc877adf389a05c98c8b8612a695b3d641"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/receipt.json",
+   "bytes": 21694,
+   "sha256": "bc97e578b7d76c43efc98afd07979342d006a63cacc2ba6fa9bc4a26d4fca3f2"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/receipt.sha256",
+   "bytes": 79,
+   "sha256": "9560fec9465ccf8f6051709a22f4f3f5d05588ce832e489cf271cef4aa81e131"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal/receipt.json",
+   "bytes": 9234,
+   "sha256": "cd2d0d0c7ce2a2bb5807db36a63c9877c3ede9b816120bd5b9b0d27f8355e1b4"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal/receipt.sha256",
+   "bytes": 79,
+   "sha256": "d9eb1dddc56d35a25926e650e7d5d9644d96c5cf8386dcdc6172db3ffa20e1fd"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal/run.log",
+   "bytes": 21463,
+   "sha256": "fd7d5cabea98ba372889539b7a86c49753a2c7e85f947783b5309e53e129321c"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-host-electron-minimal/run_meta.json",
+   "bytes": 872,
+   "sha256": "f61b330fa4f8c39388459008473ccb9650ff8d8d93117b943fd19dcf39881e68"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl/receipt.json",
+   "bytes": 1233,
+   "sha256": "d8f9f10f4b63e2faa4205090498cf75242f15003ac01a507d6ce9a80d0e3c02f"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl/receipt.sha256",
+   "bytes": 79,
+   "sha256": "d427184d15b841a06aae487d34a91a8ff566833302747ce6e7ed504bf2b1462c"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl/run.log",
+   "bytes": 1271,
+   "sha256": "c1b75fc220d02793224f2c98704ea2b912018dc9bd5c88b1b189820ffa77f881"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-no-libegl/run_meta.json",
+   "bytes": 744,
+   "sha256": "6501255afc5a0a27c226ee3120ddd100c36c3446ca88cedeed33d8aa1642ff43"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-other-host-bundles/bionic/receipt.json",
+   "bytes": 5256,
+   "sha256": "f57b7346c7de3ff230f1a070900c9ec3c7a459d3b5ec314bfa85021032427735"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-other-host-bundles/ik-product-manager/receipt.json",
+   "bytes": 5159,
+   "sha256": "11616ce1edfc86857e075bccd4091858b8219a1dd6f777b4aad9d812188d3f5a"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/angle-other-host-bundles/obs-cef/receipt.json",
+   "bytes": 5267,
+   "sha256": "1fb5c1487bfeddf2fe961b3117b53fb73fd1a6889833a392c03287200e89f929"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/default-all/gpu_driven_primary.png",
+   "bytes": 66407,
+   "sha256": "58f84ef5c8a7e5c41a102d35e806ed31d6413c9221416502268e58e394c229dd"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/default-all/receipt.json",
+   "bytes": 14050,
+   "sha256": "32927c2040385a043eb07616485209a602d18267e0cb7f1eb1a288d68782d317"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/default-all/receipt.sha256",
+   "bytes": 79,
+   "sha256": "9501214c03b36e27e64043e75274d082dbd5155cea67fa0285006df3e4129ddd"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/default-all/run.log",
+   "bytes": 4350048,
+   "sha256": "cb95b705ed30d5b2a1c3f4e9d89700ed06a7330a79a4e260073f4fcd0a6fa8a8"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/default-all/run_meta.json",
+   "bytes": 849,
+   "sha256": "2d259dcbacf5c462766349176740d821ee3572316334ec46788873e2ffadc9a4"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-loader-only-autodiscovered-moltenvk/receipt.json",
+   "bytes": 9433,
+   "sha256": "84b9427981b48123fad8cc9efd62ab64df44d119e5af757aade2a14ef7fdc3b0"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-loader-only-autodiscovered-moltenvk/receipt.sha256",
+   "bytes": 79,
+   "sha256": "394373bb892c0487f3ad369ae977e2caa98ec8f9f6fd866b545d9daaa469a0e5"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-loader-only-autodiscovered-moltenvk/run.log",
+   "bytes": 66169,
+   "sha256": "3a57cc41698e5e564c679901590c538e5c6b82decfc6307a7e580d9e40423983"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-loader-only-autodiscovered-moltenvk/run_meta.json",
+   "bytes": 844,
+   "sha256": "a087dbed501a37f443665af4529f25699effbc56b06774657d9b47d98c1f0892"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-1m/receipt.json",
+   "bytes": 9819,
+   "sha256": "ba17f052e86fdaf17975f826653289764c2c9fa47ed8fb355638e395a85564a7"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-1m/receipt.sha256",
+   "bytes": 79,
+   "sha256": "5c60f5dd308ec04192bb55a9760b2b9362fee0853a2278e5f47e563d7833ff2a"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-1m/run.log",
+   "bytes": 702205,
+   "sha256": "9e89af94406c1bbe7d466df778fbc9112887e668cace59ebc6cdf5e08de99b85"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-1m/run_meta.json",
+   "bytes": 1053,
+   "sha256": "17c4696b8d7c5c52f4a3f88bc41babf6b1f09c80eb582bb84d13d30d895dee0d"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-cpu-selected-fallback-1m/receipt.json",
+   "bytes": 9873,
+   "sha256": "e7f8f5141740c960164a45ff16cd85dc1e19f254695038777dcae0f5b718ae21"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-cpu-selected-fallback-1m/receipt.sha256",
+   "bytes": 79,
+   "sha256": "a1ccf7febe4ac673aadcd3d49477dc175a64ec71c94d61fc3613c73ef1d2950b"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-cpu-selected-fallback-1m/run.log",
+   "bytes": 3528498,
+   "sha256": "12f45c47e9d867301a683b4e7038be535c4166821feed37fc2f22e0d4b44f230"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-moltenvk-cpu-selected-fallback-1m/run_meta.json",
+   "bytes": 1151,
+   "sha256": "fbc445cde2fdbcd03166c42e80fd7aeb8753b2ccfa0cadba49887c48ff930cd7"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader/receipt.json",
+   "bytes": 1261,
+   "sha256": "848905cb30328130a7efa27aaaccb4ab14a45ba24b595ee42a057912c89b0fb9"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader/receipt.sha256",
+   "bytes": 79,
+   "sha256": "2030023cec521f36ae69281faf3192b3540b71867b305d1679b7d26cda5c4e4e"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader/run.log",
+   "bytes": 1367,
+   "sha256": "8ebfe76ae3ba29fe5fe2ea3154b8225d07c4f56030c7141883d7c092a39449fa"
+  },
+  {
+   "path": "docs/design/tessera-second-backend-probe-v1/runs/vulkan-portability-no-loader/run_meta.json",
+   "bytes": 787,
+   "sha256": "533a8fa4ba0702dd7cb9f738a5370c2ee3977bb8ee855cc6878dd63b5a9162c3"
+  }
+ ],
+ "source_files": [
+  {
+   "path": "scripts/probe/tessera_second_backend/Cargo.toml",
+   "bytes": 1342,
+   "sha256": "5f454adc01f6860a225a43ecbc4ecaffe3b3a9b54722f2f642bd7ad838287fa5"
+  },
+  {
+   "path": "scripts/probe/tessera_second_backend/Cargo.lock",
+   "bytes": 99916,
+   "sha256": "e72afcdc9b778476258ddc813db20aa756bf1f39e063754bfff290ee8af66489"
+  },
+  {
+   "path": "scripts/probe/tessera_second_backend/src/main.rs",
+   "bytes": 69788,
+   "sha256": "e54462ab492c379dbfc60fd2cc20eaadc7dca82fb26b12a31ca1d164e4283602"
+  },
+  {
+   "path": "scripts/probe/tessera_second_backend_probe.py",
+   "bytes": 10042,
+   "sha256": "f283225334c2f99dac83bbff95150c5761b1b979a005cd99dad67d5b90485284"
+  }
+ ],
+ "commands": [
+  "CARGO_TARGET_DIR=/tmp/foreplay-tessera-second-backend-target cargo build --release --offline --locked (in scripts/probe/tessera_second_backend)",
+  "cargo build --release --offline --locked --features vulkan-portability",
+  "cargo build --release --offline --locked --features angle",
+  "CARGO_TARGET_DIR=/tmp/foreplay-tessera-second-backend-target python3 scripts/probe/tessera_second_backend_probe.py"
+ ],
+ "known_limits": [
+  "No cross-backend GPU-driven frame produced; T01-13 stays NOT_MEASURED and T-01 NOT CLOSED.",
+  "Vulkan via MoltenVK is the same Apple M5 Metal GPU underneath.",
+  "GL adapter exists only via app-bundled ANGLE dylibs on this host; GLES 3.0 with compute/storage limits 0.",
+  "Readbacks verification-only; host under heavy parallel load; timings host wall only; no presented frame."
+ ]
+}

@@ -232,6 +232,10 @@ def main() -> int:
                 "tessera-t01-gap-fixes-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-N document: {rel}")
+    for rel in ("continuum-c02-pipelined-throughput-v1/receipt.json",
+                "tessera-second-backend-probe-v1/receipt.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-O document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

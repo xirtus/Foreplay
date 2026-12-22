@@ -1,0 +1,321 @@
+{
+  "args": {
+    "backend": "all",
+    "cpu_selected_fallback": false,
+    "height": 576,
+    "skip_dag": false,
+    "slices": 720,
+    "stacks": 700,
+    "warmup": 1,
+    "width": 1024
+  },
+  "compile_time_backend_features": "Backends(METAL)",
+  "compile_time_has_gl": false,
+  "compile_time_has_metal": true,
+  "compile_time_has_vulkan": false,
+  "created_utc": "2026-12-22T12:42:35Z",
+  "elapsed_ms": 10596.296125,
+  "environment": {
+    "DYLD_FALLBACK_LIBRARY_PATH": null,
+    "DYLD_LIBRARY_PATH": null,
+    "VK_DRIVER_FILES": null,
+    "VK_ICD_FILENAMES": null,
+    "WGPU_ADAPTER_NAME": null,
+    "WGPU_BACKEND": null
+  },
+  "label": "default-all",
+  "phases": [
+    {
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M5",
+        "subgroup_max_size": 64,
+        "subgroup_min_size": 4,
+        "vendor": 0
+      },
+      "adapter_count": 1,
+      "adapter_features": {
+        "desired_silicon_mask_missing": "Features { features_wgpu: FeaturesWGPU(TIMESTAMP_QUERY_INSIDE_ENCODERS | MULTI_DRAW_INDIRECT_COUNT | SUBGROUP_VERTEX | PIPELINE_CACHE | SHADER_INT64_ATOMIC_ALL_OPS | EXPERIMENTAL_RAY_HIT_VERTEX_RETURN | EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS | ACCELERATION_STRUCTURE_BINDING_ARRAY | EXPERIMENTAL_RAY_TRACING_PIPELINES), features_webgpu: FeaturesWebGPU(0x0) }",
+        "has_indirect_first_instance": true,
+        "has_multi_draw_indirect_count": false,
+        "has_pipeline_cache": false,
+        "has_polygon_mode_line": true,
+        "has_shader_f16": true,
+        "has_shader_int64": true,
+        "has_subgroup": true,
+        "has_subgroup_barrier": true,
+        "has_texture_adapter_specific_format_features": true,
+        "has_timestamp_query": true,
+        "raw_debug": "Features { features_wgpu: FeaturesWGPU(SHADER_FLOAT32_ATOMIC | TEXTURE_FORMAT_16BIT_NORM | TEXTURE_COMPRESSION_ASTC_HDR | TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | MAPPABLE_PRIMARY_BUFFERS | TEXTURE_BINDING_ARRAY | BUFFER_BINDING_ARRAY | STORAGE_RESOURCE_BINDING_ARRAY | SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING | STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING | PARTIALLY_BOUND_BINDING_ARRAY | ADDRESS_MODE_CLAMP_TO_ZERO | ADDRESS_MODE_CLAMP_TO_BORDER | POLYGON_MODE_LINE | VERTEX_WRITABLE_STORAGE | CLEAR_TEXTURE | MULTIVIEW | TEXTURE_ATOMIC | EXTERNAL_TEXTURE | EXPERIMENTAL_RAY_QUERY | SHADER_I16 | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | SHADER_INT64_ATOMIC_MIN_MAX | TEXTURE_INT64_ATOMIC | EXPERIMENTAL_MESH_SHADER | EXPERIMENTAL_MESH_SHADER_MULTIVIEW | PASSTHROUGH_SHADERS | SHADER_BARYCENTRICS | EXPERIMENTAL_MESH_SHADER_POINTS | MULTISAMPLE_ARRAY | EXPERIMENTAL_COOPERATIVE_MATRIX | SHADER_PER_VERTEX | MEMORY_DECORATION_COHERENT), features_webgpu: FeaturesWebGPU(DEPTH_CLIP_CONTROL | DEPTH32FLOAT_STENCIL8 | TEXTURE_COMPRESSION_BC | TEXTURE_COMPRESSION_BC_SLICED_3D | TEXTURE_COMPRESSION_ETC2 | TEXTURE_COMPRESSION_ASTC | TEXTURE_COMPRESSION_ASTC_SLICED_3D | TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | RG11B10UFLOAT_RENDERABLE | BGRA8UNORM_STORAGE | FLOAT32_FILTERABLE | FLOAT32_BLENDABLE | DUAL_SOURCE_BLENDING | CLIP_DISTANCES | IMMEDIATES | PRIMITIVE_INDEX) }"
+      },
+      "adapter_is_software": false,
+      "adapter_limits": {
+        "max_bind_groups": 8,
+        "max_buffer_size": 4294967295,
+        "max_compute_invocations_per_workgroup": 1024,
+        "max_compute_workgroup_size_x": 1024,
+        "max_compute_workgroup_size_y": 1024,
+        "max_compute_workgroup_size_z": 1024,
+        "max_compute_workgroup_storage_size": 32768,
+        "max_compute_workgroups_per_dimension": 65535,
+        "max_storage_buffer_binding_size": 4294967292,
+        "max_storage_buffers_per_shader_stage": 29,
+        "max_storage_textures_per_shader_stage": 32,
+        "max_texture_array_layers": 2048,
+        "max_texture_dimension_1d": 32768,
+        "max_texture_dimension_2d": 32768,
+        "max_uniform_buffer_binding_size": 4294967295,
+        "max_uniform_buffers_per_shader_stage": 29
+      },
+      "backend": "metal",
+      "compile_time_backend_features": "Backends(METAL)",
+      "compile_time_enabled": true,
+      "dag_gpu_driven": {
+        "identity_pool": {
+          "grid_snap_exponent": -12,
+          "headers": 20971,
+          "index_count": 7946250,
+          "index_words": 1987308,
+          "max_axis_span_m": 8.875625610351562,
+          "vertex_words": 9148200,
+          "work_items_ignored": 20971
+        },
+        "mesh": {
+          "dag_stats": "ClusterDagStats { cluster_count: 20971, edge_count: 16846, root_count: 4125, leaf_count: 7923, nodes_by_lod: [7923, 4647, 4276, 4125], roots_by_lod: [0, 0, 0, 4125], leaves_by_lod: [7923, 0, 0, 0], parent_edges_by_lod: [7923, 4647, 4276, 0], max_children_per_parent: 4 }",
+          "dag_valid": true,
+          "lod_cluster_counts": [
+            7923,
+            4647,
+            4276,
+            4125
+          ],
+          "lod_count": 4,
+          "slices": 720,
+          "stacks": 700,
+          "total_clusters": 20971,
+          "triangles": 1006560,
+          "vertices": 505421
+        },
+        "ok": true,
+        "result": {
+          "covered_pixels": 114396,
+          "covered_pixels_percent": 19.394938151041664,
+          "depth_hash": "0xf82540e5c1c87093",
+          "gpu_produced_work_items": 4096,
+          "gpu_raster_dispatch": [
+            4096,
+            1,
+            1
+          ],
+          "gpu_selected": 4096,
+          "gpu_selected_by_lod": [
+            2840,
+            200,
+            75,
+            981
+          ],
+          "gpu_selected_triangles": 519658,
+          "gpu_selection_matches_cpu_hierarchy_oracle": true,
+          "gpu_visited_nodes": 15210,
+          "gpu_work_items_equal_visible_records_slot_for_slot": true,
+          "hw_fallback_dispatch": [
+            0,
+            0,
+            1
+          ],
+          "identity_hash": "0x365700ccda0f82f7",
+          "png": "gpu_driven_primary.png",
+          "png_sha256": "58f84ef5c8a7e5c41a102d35e806ed31d6413c9221416502268e58e394c229dd",
+          "rgba8_hash": "0x4bbdd0e26f5805f5",
+          "routing_counters": {
+            "contested_pixels": 38,
+            "culled_triangles": 288658,
+            "hw_clusters": 0,
+            "hw_queue_overflow": 0,
+            "hw_triangles": 0,
+            "sw_clusters": 4096,
+            "sw_pixels_written": 114434,
+            "sw_triangles": 519658
+          },
+          "total_pixels": 589824,
+          "used_hardware_gpu": true,
+          "view": "primary (G3n view index 18: dist radius*10, fov 15 deg, err 1.0 px)",
+          "viewport": [
+            1024,
+            576
+          ],
+          "warmup_frames": 1
+        },
+        "setup": {
+          "cull_workgroups": [
+            {
+              "frontier_capacity": 4125,
+              "lod_level": 3,
+              "workgroups": 65
+            },
+            {
+              "frontier_capacity": 4276,
+              "lod_level": 2,
+              "workgroups": 67
+            },
+            {
+              "frontier_capacity": 4647,
+              "lod_level": 1,
+              "workgroups": 73
+            },
+            {
+              "frontier_capacity": 7923,
+              "lod_level": 0,
+              "workgroups": 124
+            }
+          ],
+          "culler": "NaniteClusterHierarchyCullerGpu",
+          "is_gpu_driven": true,
+          "max_selected_draws": 20971,
+          "renderer": "HardwareCompressedVisBufRenderer::new_gpu_driven",
+          "work_item_capacity": 20971
+        },
+        "timings_ms": {
+          "culler_build_ms": 1178.818292,
+          "dag_build_ms": 5112.658708999999,
+          "device_max_buffer_size": 2147483648,
+          "device_max_storage_buffer_binding_size": 1073741824,
+          "encode_submit_warmup_ms": 5.730207999999999,
+          "identity_pool_ms": 565.855584,
+          "renderer_build_ms": 3411.152958,
+          "verification_readback_ms": 30.570667
+        }
+      },
+      "dag_ok": true,
+      "desired_silicon_features_supported": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | POLYGON_MODE_LINE | EXPERIMENTAL_RAY_QUERY | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | SHADER_INT64_ATOMIC_MIN_MAX | EXPERIMENTAL_MESH_SHADER | EXPERIMENTAL_COOPERATIVE_MATRIX), features_webgpu: FeaturesWebGPU(TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | FLOAT32_FILTERABLE) }",
+      "device_features": {
+        "desired_silicon_mask_missing": "Features { features_wgpu: FeaturesWGPU(TIMESTAMP_QUERY_INSIDE_ENCODERS | MULTI_DRAW_INDIRECT_COUNT | EXPERIMENTAL_RAY_QUERY | SUBGROUP_VERTEX | PIPELINE_CACHE | SHADER_INT64_ATOMIC_ALL_OPS | EXPERIMENTAL_MESH_SHADER | EXPERIMENTAL_RAY_HIT_VERTEX_RETURN | EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS | EXPERIMENTAL_COOPERATIVE_MATRIX | ACCELERATION_STRUCTURE_BINDING_ARRAY | EXPERIMENTAL_RAY_TRACING_PIPELINES), features_webgpu: FeaturesWebGPU(0x0) }",
+        "has_indirect_first_instance": true,
+        "has_multi_draw_indirect_count": false,
+        "has_pipeline_cache": false,
+        "has_polygon_mode_line": true,
+        "has_shader_f16": true,
+        "has_shader_int64": true,
+        "has_subgroup": true,
+        "has_subgroup_barrier": true,
+        "has_texture_adapter_specific_format_features": true,
+        "has_timestamp_query": true,
+        "raw_debug": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | POLYGON_MODE_LINE | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | SHADER_INT64_ATOMIC_MIN_MAX), features_webgpu: FeaturesWebGPU(TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | FLOAT32_FILTERABLE) }"
+      },
+      "device_limits": {
+        "max_bind_groups": 8,
+        "max_buffer_size": 2147483648,
+        "max_compute_invocations_per_workgroup": 1024,
+        "max_compute_workgroup_size_x": 1024,
+        "max_compute_workgroup_size_y": 1024,
+        "max_compute_workgroup_size_z": 64,
+        "max_compute_workgroup_storage_size": 32768,
+        "max_compute_workgroups_per_dimension": 65535,
+        "max_storage_buffer_binding_size": 1073741824,
+        "max_storage_buffers_per_shader_stage": 16,
+        "max_storage_textures_per_shader_stage": 8,
+        "max_texture_array_layers": 2048,
+        "max_texture_dimension_1d": 16384,
+        "max_texture_dimension_2d": 16384,
+        "max_uniform_buffer_binding_size": 65536,
+        "max_uniform_buffers_per_shader_stage": 12
+      },
+      "enumerate_adapters": [
+        {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M5",
+          "subgroup_max_size": 64,
+          "subgroup_min_size": 4,
+          "vendor": 0
+        }
+      ],
+      "minimal_ok": true,
+      "minimal_readback": {
+        "all_ok": true,
+        "compute": {
+          "expected_sha256": "538b7db3936aef9c447b129b975538c4b7a05869113e10f4589c7a75a346a908",
+          "first_mismatch": null,
+          "match_expected": true,
+          "n": 256,
+          "ok": true,
+          "readback_sha256": "538b7db3936aef9c447b129b975538c4b7a05869113e10f4589c7a75a346a908",
+          "readback_words": 256,
+          "rule": "w[i] = w[i] * 3 + 1 (u32 wrapping) over 0..255",
+          "workgroup_size": 64,
+          "workgroups": 4
+        },
+        "render": {
+          "all_pixels_equal_expected": true,
+          "distinct_rgba8": [
+            [
+              64,
+              128,
+              191,
+              255
+            ]
+          ],
+          "expected_uniform_rgba8": [
+            64,
+            128,
+            191,
+            255
+          ],
+          "format": "Rgba8Unorm",
+          "height": 36,
+          "ok": true,
+          "readback_bytes": 9216,
+          "readback_sha256": "41579a8914f35e22ff6b363be418f3e119496facbb7657f99c99967d2f108e17",
+          "shader_color": [
+            0.25,
+            0.5,
+            0.75,
+            1.0
+          ],
+          "width": 64
+        },
+        "validation_error": null
+      },
+      "outcome": "passed",
+      "request_adapter_ok": true,
+      "request_device_attempts": [
+        {
+          "label": "stable_desired_features__raised_limits",
+          "ok": true,
+          "requested_features": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | POLYGON_MODE_LINE | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | SHADER_INT64_ATOMIC_MIN_MAX), features_webgpu: FeaturesWebGPU(TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | FLOAT32_FILTERABLE) }"
+        }
+      ],
+      "request_device_ok": true,
+      "requestable_stable_features": "Features { features_wgpu: FeaturesWGPU(TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | POLYGON_MODE_LINE | SHADER_INT64 | SUBGROUP | SUBGROUP_BARRIER | SHADER_INT64_ATOMIC_MIN_MAX), features_webgpu: FeaturesWebGPU(TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | SHADER_F16 | FLOAT32_FILTERABLE) }"
+    },
+    {
+      "adapter_count": 0,
+      "backend": "vulkan",
+      "compile_time_backend_features": "Backends(METAL)",
+      "compile_time_enabled": false,
+      "enumerate_adapters": [],
+      "outcome": "no_adapter",
+      "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan support not compiled in, metal not requested, dx12 not requested, gl not requested, webgpu not requested",
+      "request_adapter_ok": false
+    },
+    {
+      "adapter_count": 0,
+      "backend": "gl",
+      "compile_time_backend_features": "Backends(METAL)",
+      "compile_time_enabled": false,
+      "enumerate_adapters": [],
+      "outcome": "no_adapter",
+      "request_adapter_error": "No suitable graphics adapter found; noop not requested, vulkan not requested, metal not requested, dx12 not requested, gl support not compiled in, webgpu not requested",
+      "request_adapter_ok": false
+    }
+  ],
+  "schema": "foreplay.tessera_second_backend_probe.v1",
+  "wgpu_version": "30.0.2"
+}
