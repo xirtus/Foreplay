@@ -9,7 +9,7 @@ use std::f32::consts::{PI, TAU};
 
 use foreplay_quarry::{Lithology, StoneSpec, quarry};
 
-use crate::{GroundMap, GroundResponse, ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
+use crate::{GroundMap, GroundResponse, Sway, ScatterInstance, ScatterLod, ScatterPrototype, ScatterVertex};
 
 /// Deterministic xorshift so the scene is identical on every machine.
 #[derive(Clone, Debug)]
@@ -631,6 +631,17 @@ pub fn responses() -> Vec<GroundResponse> {
         r[p as usize] = Rigid;
     }
     r
+}
+
+/// How each of [`prototypes`] moves in the wind.
+#[must_use]
+pub fn sways() -> Vec<Sway> {
+    let mut s = vec![Sway::default(); id::FOLIAGE as usize + 1];
+    for (p, bend) in [(id::MOSS, 5.0), (id::FERN, 1.1), (id::FERN + 1, 1.1), (id::SORREL, 9.0), (id::GRASS, 7.0), (id::MUSHROOMS, 0.6)] {
+        s[p as usize].bend = bend;
+    }
+    s[id::FOLIAGE as usize].shake = 0.030;
+    s
 }
 
 // ---- placement ----
