@@ -1,0 +1,6 @@
+nvk-min exit=0 "outcome": "no_adapter" 
+nvk-1m-a exit=0 "outcome": "no_adapter" 
+nvk-1m-b exit=0 "outcome": "no_adapter" 
+nvk-1m-c exit=0 "outcome": "no_adapter" 
+anv-1m exit=0 "outcome": "no_adapter" 
+lvp-1m exit=0 "outcome": "passed" "driver_info": "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)"

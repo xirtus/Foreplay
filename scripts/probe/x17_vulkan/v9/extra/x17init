@@ -32,11 +32,12 @@ while [ $i -lt 60 ] && [ $ok = no ]; do
   for d in /dev/sd?1 /dev/sd?2 /dev/nvme*n*p* /dev/mmcblk*p*; do
     [ -b "$d" ] || continue
     case $d in /dev/nvme*) continue;; esac           # never the NVMe
-    # Read-only first: Andreas's SD card may sit in the reader and must never be mounted rw.
-    mount -t exfat -o ro "$d" /stick 2>/dev/null || continue
-    if [ -f /stick/x17vk/marker ] && umount /stick && mount -t exfat -o rw "$d" /stick; then
-      ok=yes; say "stick is $d"; break; fi
-    umount /stick 2>/dev/null
+    mount -t exfat -o ro "$d" /stick 2>/dev/null || continue   # read-only until it is known to be ours
+    if [ -f /stick/x17vk/marker ]; then
+      umount /stick; mount -t exfat -o rw "$d" /stick && { ok=yes; say "stick is $d"; break; }
+      continue
+    fi
+    umount /stick
   done
   [ $ok = yes ] || { i=$((i+1)); sleep 1; }
 done
@@ -75,6 +76,13 @@ RUN
 chmod +x /new_root/x17vk-run.sh
 # GPU drivers from the oracle initramfs, with its GSP/R535 firmware (usr/lib/firmware/nvidia),
 # before switch_root so the firmware is found. Log to the stick first: if this hangs, we know.
+# Hardware watchdog (best effort): if the kernel freezes in a GPU driver, the chipset resets the
+# x17 after 60 s and it starts SexOS. The modules come from the oracle's own live root. busybox
+# watchdog is one process that needs no files, so it keeps feeding after switch_root.
+/usr/bin/modprobe -d /lo/root iTCO_wdt 2>>/run/x17vk.log; sleep 1
+if [ -c /dev/watchdog ]; then
+  $B watchdog -t 10 -T 60 /dev/watchdog && say "watchdog on: $(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null)"
+else say "no hardware watchdog"; fi
 say "loading i915"; cp /run/x17vk.log "$RES/"; sync
 modprobe i915 2>>/run/x17vk.log
 say "loading nouveau ($(arg nouveau.config))"; cp /run/x17vk.log "$RES/"; sync
