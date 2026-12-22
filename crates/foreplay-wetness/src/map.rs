@@ -5,7 +5,7 @@
 //! A top-down wetness grid over a level: ground height, material and [`Wet`] per cell, rain
 //! in, film running downhill into hollows, drying out.
 
-use crate::{Material, Wet, clamp};
+use crate::{Material, Wet, clamp, sheet_speed};
 
 #[derive(Clone, Debug)]
 pub struct WetMap {
@@ -24,9 +24,12 @@ pub struct WetMap {
     pub open: Vec<f32>,
     /// Water (m) waiting to arrive on each cell this step (drips, splashes, deposits).
     pending: Vec<f32>,
-    flow: Vec<f32>,
-    /// Total water booked in, soaked, evaporated or still on the surface (m^3), for tests.
+    /// Cells with free water: index, free depth, and speed (then depth moved) to each side.
+    moving: Vec<(u32, f32, [f32; 4])>,
+    /// Total water that arrived on the map (m^3).
     pub booked_in: f64,
+    /// Total water that left it over the edges or into covered cells (creeks, pools) (m^3).
+    pub booked_out: f64,
 }
 
 impl WetMap {
@@ -59,8 +62,9 @@ impl WetMap {
             wet: vec![Wet::default(); n],
             open: vec![1.0; n],
             pending: vec![0.0; n],
-            flow: vec![0.0; n],
+            moving: Vec::new(),
             booked_in: 0.0,
+            booked_out: 0.0,
         }
     }
 
@@ -87,7 +91,8 @@ impl WetMap {
     }
 
     #[inline(always)]
-    fn index(&self, x: f32, z: f32) -> Option<usize> {
+    /// The cell at (x, z), as an index into the per-cell arrays. `None` off the map.
+    pub fn index_of(&self, x: f32, z: f32) -> Option<usize> {
         let fi = (x - self.origin[0]) / self.cell;
         let fj = (z - self.origin[1]) / self.cell;
         if fi < 0.0 || fj < 0.0 || fi >= self.nx as f32 || fj >= self.nz as f32 {
@@ -98,7 +103,7 @@ impl WetMap {
 
     /// `kg` of water lands at (x, z): a drop, a drip, a splash.
     pub fn deposit(&mut self, x: f32, z: f32, kg: f32) {
-        if let Some(k) = self.index(x, z) {
+        if let Some(k) = self.index_of(x, z) {
             let m = kg * 1.0e-3 / (self.cell * self.cell);
             self.pending[k] += m;
             self.booked_in += (kg * 1.0e-3) as f64;
@@ -112,6 +117,17 @@ impl WetMap {
         for (p, o) in self.pending.iter_mut().zip(&self.open) {
             *p += m * o;
             self.booked_in += (m * o) as f64 * area;
+        }
+    }
+
+    /// Rain through a canopy for `dt` seconds: `rain` (m/s) reaches each cell's open part
+    /// directly, `drip` (m/s, from [`crate::Canopy::step`]) falls off the leaves on the rest.
+    pub fn deposit_rain(&mut self, rain: f32, drip: f32, dt: f32) {
+        let area = (self.cell * self.cell) as f64;
+        for (p, &o) in self.pending.iter_mut().zip(&self.open) {
+            let m = (rain * o + drip * (1.0 - o)) * dt;
+            *p += m;
+            self.booked_in += m as f64 * area;
         }
     }
 
@@ -129,64 +145,111 @@ impl WetMap {
             }
         }
         self.run_off(dt);
-    }
-
-    /// Film above what each surface holds moves to its lower neighbours, shared by drop in
-    /// water level, limited so a step never overshoots a level. Hollows fill into puddles;
-    /// on materials that don't pool, the excess keeps moving and leaves the map at its edges.
-    fn run_off(&mut self, dt: f32) {
-        let (nx, nz) = (self.nx, self.nz);
-        self.flow.iter_mut().for_each(|f| *f = 0.0);
-        // Sheet flow speed ~0.2 m/s on a 10 % slope: a cell's excess moves within a few steps.
-        let rate = clamp(dt * 0.2 / self.cell, 0.0, 0.5);
+        // Streams take what falls on them and what runs into them: it must not pile up there
+        // and flood the banks.
         for j in 0..nz {
             for i in 0..nx {
                 let k = j * nx + i;
-                let m = &self.materials[self.material[k] as usize];
-                let free = self.wet[k].runoff(m);
-                if free <= 0.0 {
-                    continue;
-                }
-                let level = self.ground[k] + self.wet[k].film;
-                let mut drops = [0.0f32; 4];
-                let mut sum = 0.0;
-                let nb = [
-                    (i > 0).then(|| k - 1),
-                    (i + 1 < nx).then(|| k + 1),
-                    (j > 0).then(|| k - nx),
-                    (j + 1 < nz).then(|| k + nx),
-                ];
-                for (d, n) in drops.iter_mut().zip(nb) {
-                    if let Some(n) = n {
-                        let dl = level - (self.ground[n] + self.wet[n].film);
-                        if dl > 0.0 {
-                            *d = dl;
-                            sum += dl;
-                        }
-                    }
-                }
-                if sum <= 0.0 {
-                    continue;
-                }
-                // Never move more than levels the cell with its lowest neighbour.
-                let max_d = drops.iter().cloned().fold(0.0, f32::max);
-                let out = (free * rate).min(free).min(0.5 * max_d);
-                self.flow[k] -= out;
-                for (d, n) in drops.iter().zip(nb) {
-                    if let (Some(n), true) = (n, *d > 0.0) {
-                        self.flow[n] += out * d / sum;
+                if self.wet[k].film > 0.0 {
+                    let (x, z) = self.centre(i, j);
+                    if covered(x, z) {
+                        self.booked_out += (self.wet[k].film * self.cell * self.cell) as f64;
+                        self.wet[k].film = 0.0;
                     }
                 }
             }
         }
-        for (w, f) in self.wet.iter_mut().zip(&self.flow) {
-            w.film = (w.film + f).max(0.0);
+    }
+
+    /// Film above what each surface holds runs to its lower neighbours at the speed a sheet of
+    /// that depth has on that slope ([`sheet_speed`]), in as many sub-steps as the fastest
+    /// cell needs, and never past level. Hollows fill into puddles; at the map's edges water
+    /// leaves where the ground falls outward.
+    fn run_off(&mut self, dt: f32) {
+        let mut left = dt;
+        while left > 1e-5 {
+            let h = self.run_off_part(left, dt / 4.0);
+            if h <= 0.0 {
+                break;
+            }
+            left -= h;
         }
+    }
+
+    /// One sub-step of at most `dt` and, for the Courant limit, at least `least`. Returns how
+    /// long it was; 0 when no water is free to move. Only cells with free water are visited.
+    fn run_off_part(&mut self, dt: f32, least: f32) -> f32 {
+        let (nx, nz, cell) = (self.nx, self.nz, self.cell);
+        self.moving.clear();
+        for (k, w) in self.wet.iter().enumerate() {
+            let free = w.runoff(&self.materials[self.material[k] as usize]);
+            if free > 1.0e-6 {
+                self.moving.push((k as u32, free, [0.0; 4]));
+            }
+        }
+        let around = |k: usize| {
+            let (i, j) = (k % nx, k / nx);
+            let w = (i > 0).then(|| k - 1);
+            let e = (i + 1 < nx).then(|| k + 1);
+            let n = (j > 0).then(|| k - nx);
+            let s = (j + 1 < nz).then(|| k + nx);
+            [(w, e), (e, w), (n, s), (s, n)]
+        };
+        let level = |k: usize| self.ground[k] + self.wet[k].film;
+        let slope = |k: usize, n: Option<usize>, opposite: Option<usize>| -> f32 {
+            match (n, opposite) {
+                (Some(n), _) => (level(k) - level(n)) / cell,
+                // Over the edge: the ground goes on as it came.
+                (None, Some(o)) => (self.ground[o] - self.ground[k]) / cell,
+                _ => 0.0,
+            }
+        };
+        let mut moving = std::mem::take(&mut self.moving);
+        let mut fastest = 0.0f32;
+        for (k, free, speed) in &mut moving {
+            let k = *k as usize;
+            let n = self.materials[self.material[k] as usize].roughness();
+            for (v, (a, o)) in speed.iter_mut().zip(around(k)) {
+                *v = sheet_speed(*free, slope(k, a, o), n);
+                fastest = fastest.max(*v);
+            }
+        }
+        if fastest <= 0.0 {
+            self.moving = moving;
+            return 0.0;
+        }
+        // Courant: water crosses at most a quarter of a cell per sub-step. The floor `least`
+        // bounds the cost of a torrent; the limits below keep that stable.
+        let h = dt.min((0.25 * cell / fastest).max(least));
+        for (k, free, speed) in &mut moving {
+            let k = *k as usize;
+            for (q, (a, o)) in speed.iter_mut().zip(around(k)) {
+                // Depth moved across this side, at most an eighth of the way to level.
+                *q = (*free * *q * h / cell).min(0.125 * slope(k, a, o).max(0.0) * cell);
+            }
+            let sum: f32 = speed.iter().sum();
+            if sum > *free {
+                speed.iter_mut().for_each(|q| *q *= *free / sum);
+            }
+        }
+        for (k, _, out) in &moving {
+            let k = *k as usize;
+            for (&q, (a, _)) in out.iter().zip(around(k)) {
+                self.wet[k].film -= q;
+                match a {
+                    Some(a) => self.wet[a].film += q,
+                    None => self.booked_out += (q * cell * cell) as f64,
+                }
+            }
+            self.wet[k].film = self.wet[k].film.max(0.0);
+        }
+        self.moving = moving;
+        h
     }
 
     /// Wetness at (x, z), nearest cell. `None` off the map.
     pub fn sample(&self, x: f32, z: f32) -> Option<Wet> {
-        self.index(x, z).map(|k| self.wet[k])
+        self.index_of(x, z).map(|k| self.wet[k])
     }
 
     /// Water on the surface plus in the pores, in m^3, for mass books.

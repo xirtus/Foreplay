@@ -20,12 +20,16 @@ struct RainFrame {
     wind: vec4<f32>,     // m/s xyz, splash distance (m)
     res: vec4<f32>,      // w, h, 1/w, 1/h
     sun: vec4<f32>,      // direction to sun xyz, strength
-    sky_h: vec4<f32>,    // horizon colour (display space), exposure
+    sky_h: vec4<f32>,    // horizon colour (as the frame stores it), 1 = sRGB target
     sky_z: vec4<f32>,    // zenith colour, ripple distance (m)
     water: vec4<f32>,    // map origin x, z, size (m), enabled (1/0)
     wet_a: vec4<f32>,    // wetness map origin x, z, cell (m), enabled
     wet_b: vec4<f32>,    // leaf film (m), bark saturation, nx, nz
     mats: array<vec4<f32>, 8>, // per material: dark_k, dark_full, sheen, pools
+    air: array<vec4<f32>, 8>,    // drop diameters in the air, 32 even quantiles (m)
+    ground: array<vec4<f32>, 8>, // the same for drops arriving on the ground
+    flux: vec4<f32>,     // drops per m^2 and s, drops per m^3, canopy drips per m^2 and s, rock saturation
+    bead: vec4<f32>,     // origin of the bead table, enabled
 };
 
 @group(0) @binding(0) var<uniform> rf: RainFrame;
@@ -35,6 +39,19 @@ struct RainFrame {
 @group(0) @binding(4) var lin: sampler;
 // foreplay-wetness map: saturation, film (m), ground height (m), material index.
 @group(0) @binding(5) var wet_map: texture_2d<f32>;
+// What the level drew at each pixel: shaded normal (octahedral xy), the smooth geometric
+// normal packed into z, and the kind of surface in w (see RECEIVER_* in world.rs).
+@group(0) @binding(6) var receiver: texture_2d<f32>;
+// foreplay-wetness beads: two vec4 per record, and where each hash bucket starts.
+@group(0) @binding(7) var<storage, read> beads: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> bead_start: array<u32>;
+
+const SOIL: u32 = 1u;
+const ROCK: u32 = 2u;
+const WOOD: u32 = 3u;
+const LEAF: u32 = 4u;
+const PAVED: u32 = 5u;
+const DRIP_D: f32 = 0.0045;    // drops that fall from leaf tips (m)
 
 const PI: f32 = 3.14159265;
 const TAU: f32 = 6.2831853;
@@ -43,7 +60,7 @@ const IOR: f32 = 1.333;
 const BIG: f32 = 1.0e9;
 const CELL: f32 = 0.08;        // impact grid (m)
 const SLOT: f32 = 0.05;        // impact time slot (s)
-const COL: f32 = 0.13;         // falling-drop column spacing (m)
+const COL: f32 = 0.08;         // falling-drop column spacing (m)
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -103,11 +120,21 @@ fn terminal_speed(d: f32) -> f32 {
     let mm = d * 1000.0;
     return max(9.65 - 10.3 * exp(-0.6 * mm), 0.3);
 }
-// Marshall-Palmer drop diameter (m) for rain rate R (mm/h).
-fn mp_diameter(u: f32, r: f32) -> f32 {
-    let lam = 4.1 * pow(max(r, 0.5), -0.21);          // 1/mm
-    let mm = clamp(-log(max(1.0 - u * 0.985, 1e-4)) / lam + 0.35, 0.5, 5.0);
-    return mm * 0.001;
+// Drop diameters (m) by even quantile, from RainSpectrum: in the air, and arriving.
+fn air_drop(u: f32) -> f32 {
+    let i = min(u32(u * 32.0), 31u);
+    return rf.air[i / 4u][i % 4u];
+}
+fn ground_drop(u: f32) -> f32 {
+    let i = min(u32(u * 32.0), 31u);
+    return rf.ground[i / 4u][i % 4u];
+}
+// Share of the sky a spot sees through the canopy (1 off the map).
+fn open_at(xz: vec2<f32>) -> f32 {
+    if (rf.wet_a.w < 0.5) { return 1.0; }
+    let w = wet_texel(xz);
+    if (w.z < -1.0e8) { return 1.0; }
+    return clamp(fract(w.w) / 0.99, 0.0, 1.0);
 }
 
 struct Imp {
@@ -127,7 +154,7 @@ struct Imp {
     deep: bool,
 };
 
-fn make_imp(p: vec3<f32>, tau: f32, d: f32, seed: u32, deep: bool) -> Imp {
+fn make_imp(p: vec3<f32>, tau: f32, d: f32, seed: u32, deep: bool, film: f32) -> Imp {
     var m: Imp;
     m.p = p;
     m.tau = tau;
@@ -151,7 +178,10 @@ fn make_imp(p: vec3<f32>, tau: f32, d: f32, seed: u32, deep: bool) -> Imp {
     m.jt = 2.9 * m.ct;
     m.ra = 0.12 * m.cd;
     if (!deep) {
-        // A thin film over a solid: the floor stops the cavity, more spray.
+        // A thin film over a solid: the floor stops the cavity, more spray. A drop only
+        // raises a crown out of water that is there: none on soaking soil or a dry face.
+        m.chh = m.chh * smoothstep(0.01, 0.08, film / d);
+        if (k < 2100.0 + 5880.0 * pow(clamp(film / d, 0.0, 1.0), 1.44) || film < 0.01 * d) { m.nf = 0.0; }
         m.cd = min(m.cd, 0.4 * d);
         m.jh = 0.0;
         m.chh = min(m.chh, 1.6 * d);
@@ -201,6 +231,34 @@ fn jet_h(m: Imp) -> f32 {
     return m.jh * sin(0.5 * PI * up) * (1.0 - down * down * (3.0 - 2.0 * down));
 }
 
+// Capillary-gravity ring from a released cavity: physics.rs `ripple_height` (tested there
+// against the full wave integral). Returns height and slope; waves shorter than a few
+// pixels (`foot`, m) fade out instead of aliasing.
+fn wave_omega(k: f32) -> f32 { return sqrt(G * k + 7.2e-5 * k * k * k); }
+fn ripple(rho: f32, t: f32, depth: f32, radius: f32, foot: f32) -> vec2<f32> {
+    if (t <= 0.0 || rho <= 0.0) { return vec2<f32>(0.0); }
+    let v = rho / t;
+    if (v <= 0.177) { return vec2<f32>(0.0); }
+    let s = 7.2e-5;
+    var k = max(4.0 * v * v / (9.0 * s), 370.0);
+    // Finest ripples hold no energy: leave before the costly part.
+    if (0.25 * k * k * radius * radius > 30.0) { return vec2<f32>(0.0); }
+    for (var i = 0; i < 4; i = i + 1) {
+        let cg = (G + 3.0 * s * k * k) / (2.0 * wave_omega(k));
+        k = max(k * (v / cg) * (v / cg), 370.0);
+    }
+    let w = wave_omega(k);
+    let cg = (G + 3.0 * s * k * k) / (2.0 * w);
+    let bend = max((3.0 * s * k - cg * cg) / w, 2.0e-5);
+    let q = 0.25 * k * k * radius * radius;
+    let source = 0.5 * depth * radius * radius * q * exp(-q);
+    let calm = clamp((v / 0.177 - 1.0) / 0.15, 0.0, 1.0);
+    let lod = clamp(TAU / k / (6.0 * foot) - 0.3, 0.0, 1.0);
+    let a = -source * k / sqrt(k * rho * t * bend) * exp(-2.0e-6 * k * k * t) * calm * lod;
+    let ph = k * rho - w * t;
+    return vec2<f32>(a * sin(ph), a * k * cos(ph));
+}
+
 // Surface height offset at horizontal distance rho (crater, lip, jet foot,
 // dispersive capillary ripples) and its radial slope.
 fn surf_one(m: Imp, rho: f32, ripples_only: bool, foot: f32) -> vec2<f32> {
@@ -230,26 +288,12 @@ fn surf_one(m: Imp, rho: f32, ripples_only: bool, foot: f32) -> vec2<f32> {
             dh = dh - 0.18 * jh * e * 2.0 * rho / (foot * foot);
         }
     }
-    // Capillary-gravity ripples: a damped dispersive wavetrain.
-    let ts = m.tau - 0.5 * m.ct;
-    if (ts > 0.0 && m.deep) {
-        let a0 = 0.6 * m.ra * exp(-ts / 0.13) + 0.25 * m.ra * exp(-ts / 0.45);
-        let c0 = 0.24;
-        let lam = 0.0045 + 0.6 * m.cd;
-        let front = 1.1 * crater(m).x + 0.9 * d + c0 * ts;
-        let x = rho - front;
-        // Waves shorter than ~4 pixels alias into speckle: fade them out.
-        let lod = clamp(lam / (6.0 * foot) - 0.3, 0.0, 1.0);
-        if (lod > 0.0 && x < 2.0 * lam && x > -10.0 * lam) {
-            let env = exp(-pow((x + 2.2 * lam) / (2.4 * lam), 2.0)) * lod;
-            let spread = sqrt((1.6 * d) / (rho + 1.6 * d));
-            let k1 = TAU / lam;
-            let k2 = TAU / (0.55 * lam);
-            let p1 = k1 * (rho - 0.9 * c0 * ts);
-            let p2 = k2 * (rho - 1.35 * c0 * ts) + 1.3;
-            h = h + a0 * env * spread * (cos(p1) + 0.45 * cos(p2));
-            dh = dh - a0 * env * spread * (k1 * sin(p1) + 0.45 * k2 * sin(p2));
-        }
+    // The ring that runs out from the closing cavity.
+    if (m.deep) {
+        let r = ripple(rho, m.tau - m.ct, 0.35 * m.cd, 0.5 * m.d + 0.55 * m.cd, foot);
+        let edge = 1.0 - smoothstep(0.11, 0.155, rho);
+        h = h + r.x * edge;
+        dh = dh + r.y * edge;
     }
     return vec2<f32>(h, dh);
 }
@@ -376,7 +420,9 @@ fn sphere_streak(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, v: vec3<f32>, r: f3
     }
     let dmin = length(c2 + v2 * sm);
     let edge = clamp((rad - dmin) / max(2.0 * pix * along, 1e-7), 0.0, 1.0);
-    return vec2<f32>(along, min(cover, 1.0) * edge);
+    // A drop thinner than a pixel is drawn a pixel wide, so it hides only its own share of it.
+    let share = r / rad;
+    return vec2<f32>(along, min(cover, 1.0) * edge * share * share);
 }
 
 // A drop seen through: an inverted, shrunken image of what lies behind it,
@@ -404,12 +450,13 @@ fn shade_drop(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32, uv: vec2<f32>)
 // ------------------------------------------------------------------ impacts
 // Impacts landing in cell (ix, iz) during slot k: up to 3, by rain rate.
 fn cell_count(ix: i32, iz: i32, k: i32) -> u32 {
-    let lam = 160.0 * rf.params.x * CELL * CELL * SLOT;
+    let open = open_at((vec2<f32>(f32(ix), f32(iz)) + 0.5) * CELL);
+    let lam = (rf.flux.x * open + rf.flux.z * (1.0 - open)) * CELL * CELL * SLOT;
     let u = h1(hcell(ix, iz, k) ^ 0x51u);
     return u32(clamp(floor(lam + u), 0.0, 3.0));
 }
 
-fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f32>, deep: bool, wy: f32) -> Imp {
+fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f32>, deep: bool, wy: f32, film: f32) -> Imp {
     let s = hcell(ix, iz, k) ^ (j * 0x9E3779B9u);
     let x = (f32(ix) + h1(s ^ 1u)) * CELL;
     let z = (f32(iz) + h1(s ^ 2u)) * CELL;
@@ -418,8 +465,12 @@ fn imp_at(ix: i32, iz: i32, k: i32, j: u32, plane_p: vec3<f32>, plane_n: vec3<f3
     if (!deep) {
         y = plane_p.y - (plane_n.x * (x - plane_p.x) + plane_n.z * (z - plane_p.z)) / max(plane_n.y, 0.3);
     }
-    let d = mp_diameter(h1(s ^ 4u), rf.params.x);
-    return make_imp(vec3<f32>(x, y, z), rf.eye.w - t0, d, s, deep);
+    // Direct rain where the sky shows, big drips from the leaves where it does not.
+    let open = open_at(vec2<f32>(x, z));
+    let drips = rf.flux.z * (1.0 - open);
+    let drip = h1(s ^ 5u) * (rf.flux.x * open + drips) < drips;
+    let d = select(ground_drop(h1(s ^ 4u)), DRIP_D * (0.8 + 0.4 * h1(s ^ 4u)), drip);
+    return make_imp(vec3<f32>(x, y, z), rf.eye.w - t0, d, s, deep, film);
 }
 
 fn water_y(xz: vec2<f32>) -> f32 {
@@ -427,7 +478,18 @@ fn water_y(xz: vec2<f32>) -> f32 {
     let dims = vec2<f32>(textureDimensions(water_map));
     let uv = (xz - rf.water.xy) / rf.water.z;
     if (any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) { return -BIG; }
-    return textureLoad(water_map, vec2<i32>(uv * dims), 0).r;
+    // Smooth between samples, so nothing drawn from it shows the map's squares.
+    let f = uv * dims - 0.5;
+    let b = floor(f);
+    let t = f - b;
+    let top = vec2<i32>(dims) - 1;
+    let i = vec2<i32>(b);
+    let h00 = textureLoad(water_map, clamp(i, vec2<i32>(0), top), 0).r;
+    let h10 = textureLoad(water_map, clamp(i + vec2<i32>(1, 0), vec2<i32>(0), top), 0).r;
+    let h01 = textureLoad(water_map, clamp(i + vec2<i32>(0, 1), vec2<i32>(0), top), 0).r;
+    let h11 = textureLoad(water_map, clamp(i + vec2<i32>(1, 1), vec2<i32>(0), top), 0).r;
+    if (min(min(h00, h10), min(h01, h11)) < -1.0e8) { return textureLoad(water_map, clamp(vec2<i32>(uv * dims), vec2<i32>(0), top), 0).r; }
+    return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
 }
 
 // ------------------------------------------------------------------ main
@@ -440,6 +502,29 @@ struct Acc {
 fn over(acc: ptr<function, Acc>, c: vec3<f32>, a: f32) {
     (*acc).c = (*acc).c + (1.0 - (*acc).a) * c * a;
     (*acc).a = (*acc).a + (1.0 - (*acc).a) * a;
+}
+
+// Normal from depth over a wide (±3 px) baseline, taking the nearer side each way so
+// silhouettes don't bend it: per-triangle derivatives make low-poly rocks look faceted.
+fn smooth_normal(px: vec2<i32>, P: vec3<f32>, ro: vec3<f32>, rd: vec3<f32>, on_water: bool) -> vec3<f32> {
+    if (on_water) { return vec3<f32>(0.0, 1.0, 0.0); }
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    var e: array<vec3<f32>, 4>;
+    let offs = array<vec2<i32>, 4>(vec2<i32>(3, 0), vec2<i32>(-3, 0), vec2<i32>(0, 3), vec2<i32>(0, -3));
+    for (var i = 0; i < 4; i = i + 1) {
+        let q = clamp(px + offs[i], vec2<i32>(0), dims - 1);
+        let d = textureLoad(scene_depth, q, 0);
+        e[i] = world_at((vec2<f32>(q) + 0.5) * rf.res.zw, min(d, 0.99999));
+    }
+    // pick, per axis, the side whose depth is closer to P's (stays on the same surface)
+    var dx = e[0] - P;
+    if (length(e[1] - P) < length(dx)) { dx = P - e[1]; }
+    var dy = e[2] - P;
+    if (length(e[3] - P) < length(dy)) { dy = P - e[3]; }
+    var n = normalize(cross(dy, dx));
+    if (any(n != n)) { n = vec3<f32>(0.0, 1.0, 0.0); }
+    if (dot(n, rd) > 0.0) { n = -n; }
+    return n;
 }
 
 @fragment
@@ -458,20 +543,41 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     }
     // The level's depth holds the creek bed, not the transparent water above
     // it: if the ray crosses the water surface first, that is our surface.
+    let t_bed = t_scene;
     var on_water = false;
-    let wy0 = water_y(P.xz);
+    var calm = 0.0;     // 1 = level water, 0 = too steep or broken for rings
+    let seen = receive(px);
+    // Below the level's water or in its falls: no ground splashes there.
+    var drowned = dz < 1.0 && P.y < water_y(P.xz) + 0.06;
+    var wy0 = water_y(P.xz);
     if (dz < 1.0 && P.y < wy0 + 0.06 && abs(rd.y) > 1e-4) {
-        let tw = (wy0 - ro.y) / rd.y;
-        if (tw > 0.0 && tw <= t_scene + 0.06) {
+        var tw = (wy0 - ro.y) / rd.y;
+        var off = 1.0;
+        for (var i = 0; i < 4; i = i + 1) {
+            let y = water_y((ro + rd * tw).xz);
+            off = abs(y - wy0);
+            wy0 = y;
+            tw = (wy0 - ro.y) / rd.y;
+        }
+        // Rings need level water: on steep or broken water by the falls there are none.
+        let q = (ro + rd * tw).xz;
+        let e = 1.5 * rf.water.z / f32(textureDimensions(water_map).x);
+        let steep = max(abs(water_y(q + vec2<f32>(e, 0.0)) - water_y(q - vec2<f32>(e, 0.0))),
+                        abs(water_y(q + vec2<f32>(0.0, e)) - water_y(q - vec2<f32>(0.0, e))));
+        calm = 1.0 - smoothstep(0.12, 0.45, steep / e);
+        if (tw > 0.0 && tw <= t_scene + 0.06 && off < 0.01 && calm > 0.0) {
             P = ro + rd * tw;
             t_scene = tw;
             on_water = true;
         }
     }
-    let n_s = normalize(cross(dpdy(P), dpdx(P)));
+    var n_s = seen.geo;
+    if (on_water || seen.kind == 0u) { n_s = smooth_normal(px, P, ro, rd, on_water); }
     let time = rf.eye.w;
     let shutter = rf.params.z;
-    let dbg = u32(rf.params.w);
+    var dbg = u32(rf.params.w);
+    // 32: wet surfaces only (the opaque-layer instance): no drops, splashes or water.
+    if ((dbg & 32u) != 0u) { dbg = dbg | 15u; }
     // Angular size of a pixel, for anti-aliasing tiny drops.
     let pix = 1.4 * length(world_at(uv + vec2<f32>(rf.res.z, 0.0), 1.0) - far) / length(far - ro);
     var acc: Acc;
@@ -479,63 +585,64 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     acc.a = 0.0;
 
     // ---- falling drops: columns along the ray, nearest first
-    if ((dbg & 8u) == 0u && rf.params.x > 0.0) {
-        let tmax = min(t_scene, 14.0);
-        let vfall = 7.5;
-        // Columns: a 2-D grid in xz; walk the cells the ray crosses.
-        var cell = vec2<i32>(floor(ro.xz / COL));
-        let dxz = rd.xz;
+    if ((dbg & 8u) == 0u && rf.flux.x + rf.flux.z > 0.0) {
+        let tmax = min(t_scene, 5.0);
+        // Rain falls along a slant set by the wind. In coordinates sheared by it every
+        // drop comes straight down, so a grid of columns holds them.
+        let slant = rf.wind.xz / 6.5;
+        let ro2 = ro.xz + slant * ro.y;
+        let dxz = rd.xz + slant * rd.y;
+        var cell = vec2<i32>(floor(ro2 / COL));
         let stepv = vec2<i32>(select(-1, 1, dxz.x >= 0.0), select(-1, 1, dxz.y >= 0.0));
         let inv = vec2<f32>(1.0 / max(abs(dxz.x), 1e-6), 1.0 / max(abs(dxz.y), 1e-6));
-        let fr = ro.xz / COL - floor(ro.xz / COL);
+        let fr = ro2 / COL - floor(ro2 / COL);
         var tnext = vec2<f32>(
             select(fr.x, 1.0 - fr.x, dxz.x >= 0.0) * COL * inv.x,
             select(fr.y, 1.0 - fr.y, dxz.y >= 0.0) * COL * inv.y);
         let tdelta = COL * inv;
-        var found = false;
-        for (var i = 0; i < 64; i = i + 1) {
+        let hl = max(dot(dxz, dxz), 1e-8);
+        var tin = 0.0;
+        for (var i = 0; i < 96; i = i + 1) {
             let s = pcg(u32(cell.x) * 92837111u ^ u32(cell.y) * 689287499u);
-            if (h1(s ^ 9u) < 0.3) {
-                let d = mp_diameter(h1(s ^ 4u), rf.params.x) * 0.9;
-                let v = terminal_speed(d) * vfall / 7.5;
-                let spacing = 0.35 + 0.6 * h1(s ^ 6u);
-                let cx = (f32(cell.x) + 0.15 + 0.7 * h1(s ^ 1u)) * COL;
-                let cz = (f32(cell.y) + 0.15 + 0.7 * h1(s ^ 2u)) * COL;
-                // Closest approach of the ray to this column's axis.
-                let rel = vec2<f32>(cx, cz) - ro.xz;
-                let hl = dot(rd.xz, rd.xz);
-                let sx = select(0.0, dot(rel, rd.xz) / hl, hl > 1e-8);
+            let mid = ro + rd * (tin + 0.5 * COL);
+            let open = open_at(mid.xz);
+            let drips = rf.flux.z * (1.0 - open) / 7.0;
+            let rain = rf.flux.y * open;
+            let dense = (rain + drips) * COL * COL;       // drops per metre of column
+            if (dense > 1e-3) {
+                let drip = h1(s ^ 5u) * (rain + drips) < drips;
+                let d = select(air_drop(h1(s ^ 4u)), DRIP_D, drip);
+                let v = terminal_speed(d);
+                let spacing = (0.6 + 0.8 * h1(s ^ 6u)) / max(dense, 0.05);
+                let there = min(dense / 0.05, 1.0);
+                let axis = (vec2<f32>(cell) + 0.1 + 0.8 * vec2<f32>(h1(s ^ 1u), h1(s ^ 2u))) * COL;
+                let sx = dot(axis - ro2, dxz) / hl;
                 let yr = ro.y + rd.y * sx;
                 let y0 = h1(s ^ 8u) * spacing - v * time;
                 let kk = round((yr - y0) / spacing);
-                let wind = rf.wind.xyz;
+                let vel = vec3<f32>(slant.x * v, -v, slant.y * v);
                 for (var dk = -1.0; dk <= 1.0; dk = dk + 1.0) {
-                    let y = y0 + (kk + dk) * spacing;
-                    // Wind drifts the column (the drop falls at an angle).
-                    let c = vec3<f32>(cx, y, cz) + wind * (y / max(v, 0.5));
-                    let vel = vec3<f32>(wind.x, -v, wind.z);
-                    let r = 0.5 * d;
-                    let hit = sphere_streak(ro, rd, c, vel, r, shutter, pix);
-                    if (hit.y > 0.005 && hit.x < tmax && hit.x > 0.05) {
-                        // Stop at the ground of this column: above the scene.
-                        let behind_scene = hit.x > t_scene;
-                        if (!behind_scene) {
-                            let col = shade_drop(ro, rd, c, r, uv);
-                            // Distant streaks fade into the level's own rain.
-                            let fade = smoothstep(14.0, 6.0, hit.x);
-                            over(&acc, col, hit.y * fade);
-                            found = true;
-                        }
+                    let jit = h1(pcg(s ^ u32(i32(kk + dk)))) - 0.5;
+                    if (jit + 0.5 > there) { continue; }
+                    let y = y0 + (kk + dk + 0.7 * jit) * spacing;
+                    let xz = axis - slant * y;
+                    let c = vec3<f32>(xz.x, y, xz.y);
+                    let hit = sphere_streak(ro, rd, c, vel, 0.5 * d, shutter, pix);
+                    if (hit.y > 0.002 && hit.x < tmax && hit.x > 0.05) {
+                        // Beyond a few metres the level's own rain takes over; right at the
+                        // lens a drop is far out of focus and melts away.
+                        let fade = smoothstep(5.0, 3.0, hit.x) * smoothstep(0.4, 1.3, hit.x);
+                        over(&acc, shade_drop(ro, rd, c, 0.5 * d, uv), hit.y * fade);
                     }
                 }
             }
-            if (found && acc.a > 0.95) { break; }
+            if (acc.a > 0.95) { break; }
+            tin = min(tnext.x, tnext.y);
+            if (tin > tmax) { break; }
             if (tnext.x < tnext.y) {
-                if (tnext.x > tmax) { break; }
                 tnext.x = tnext.x + tdelta.x;
                 cell.x = cell.x + stepv.x;
             } else {
-                if (tnext.y > tmax) { break; }
                 tnext.y = tnext.y + tdelta.y;
                 cell.y = cell.y + stepv.y;
             }
@@ -550,7 +657,10 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     let ripple_d = rf.sky_z.w;
 
     // ---- splashes: crowns, jets and spray around where the ray lands
-    if (dz < 1.0 && t_scene < splash_d && n_up.y > 0.45 && (dbg & 2u) == 0u) {
+    var film_here = 1.0;
+    if (!on_water && dz < 1.0) { film_here = film_on(P, n_up, seen.kind); }
+    if (dz < 1.0 && t_scene < splash_d && n_up.y > 0.45 && (dbg & 2u) == 0u && (on_water || !drowned)
+        && film_here > 0.00002) {
         let deep = on_water;
         let plane_y = select(P.y, wy, deep);
         let ic = vec2<i32>(floor(P.xz / CELL));
@@ -565,7 +675,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                 for (var k = k1 - 3; k <= k1; k = k + 1) {
                     let n = cell_count(cx, cz, k);
                     for (var j = 0u; j < n; j = j + 1u) {
-                        let m = imp_at(cx, cz, k, j, P, n_up, deep, plane_y);
+                        let m = imp_at(cx, cz, k, j, P, n_up, deep, plane_y, film_here);
                         if (m.tau <= 0.0 || m.tau > 6.0 * m.ct + 0.03) { continue; }
                         // Crown / jet: bounded sphere trace.
                         let bnd = splash_bound(m);
@@ -591,15 +701,17 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                                     let f = fresnel(abs(dot(-rd, nn)));
                                     // Thin clear sheet: the scene behind shows
                                     // through, bent a little by the curvature.
-                                    let bend = nn.xy * vec2<f32>(1.0, -1.0) * 0.015;
-                                    let behind = scene_at(uv + bend);
                                     let spec = pow(max(dot(reflect(rd, nn), rf.sun.xyz), 0.0), 120.0) * rf.sun.w * 3.0;
                                     let edge = pow(1.0 - abs(dot(-rd, nn)), 3.0);
-                                    var c = mix(behind * 0.92, sky(reflect(rd, nn)), f) + vec3<f32>(spec);
-                                    c = c + rf.sky_h.rgb * edge * 0.25;
+                                    // Mostly clear: the frame behind stays (it is already the
+                                    // right, wet colour); the sheet adds a Fresnel reflection,
+                                    // a faint rim and the sun glint.
+                                    let a = clamp(f + edge * 0.10, 0.0, 0.6);
+                                    let c = (sky(reflect(rd, nn)) * f + rf.sky_h.rgb * edge * 0.03 + vec3<f32>(spec) * 0.5) / max(a, 1e-3);
                                     best_t = t;
-                                    best_c = c;
-                                    best_a = 1.0;
+                                    best_c = min(c, vec3<f32>(1.5));
+                                    // The sheet is thinner than a pixel from a step away.
+                                    best_a = a * clamp(crown(m).th / (pix * t), 0.0, 1.0);
                                     break;
                                 }
                                 t = t + max(dd * 0.9, 1e-5);
@@ -612,7 +724,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                             for (var f_i = 0u; f_i < nf; f_i = f_i + 1u) {
                                 let fp = finger(m, f_i);
                                 let age = m.tau - fp.w;
-                                if (age <= 0.0 || age > 0.35) { continue; }
+                                if (age <= 0.0 || age > select(0.07, 0.35, m.deep)) { continue; }
                                 let cwp_tau = fp.w;
                                 var mp = m;
                                 mp.tau = cwp_tau;
@@ -672,7 +784,7 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
                     for (var k = k1 - 10; k <= k1; k = k + 1) {
                         let n = cell_count(cx, cz, k);
                         for (var j = 0u; j < n; j = j + 1u) {
-                            let m = imp_at(cx, cz, k, j, P, n_up, true, wy);
+                            let m = imp_at(cx, cz, k, j, P, n_up, true, wy, 1.0);
                             if (m.tau <= 0.0) { continue; }
                             let dxz = hp.xz - m.p.xz;
                             let rho = length(dxz);
@@ -696,25 +808,27 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
         let n_w = normalize(vec3<f32>(-grad.x, 1.0, -grad.y));
         let f = fresnel(dot(-rd, n_w));
         let refl = sky(reflect(rd, n_w));
+        // The level has already drawn this water, so add only what the ripples change: the
+        // sky they turn towards us, and close up the bed they bend. Nothing is painted over,
+        // so there is no edge where the rings fade out.
+        let f0 = fresnel(dot(-rd, vec3<f32>(0.0, 1.0, 0.0)));
+        let r0 = sky(reflect(rd, vec3<f32>(0.0, 1.0, 0.0)));
+        var delta = f * refl - f0 * r0;
+        var still = f0 * r0 + vec3<f32>(0.03, 0.06, 0.06);
         if (close) {
-            // Replace the level's water here: refracted bed + reflection.
-            let bend = (n_w.xz) * 0.06;
-            let bed = scene_at(uv + bend * vec2<f32>(1.0, -1.0)) * vec3<f32>(0.62, 0.82, 0.80) + vec3<f32>(0.035, 0.08, 0.08);
-            let fade = smoothstep(3.0, 2.0, t_scene);
-            let c = mix(bed, refl, f);
-            over(&acc, c, fade);
+            let clear = exp(-max(t_bed - t_scene, 0.0) * vec3<f32>(1.6, 0.7, 0.6)) * smoothstep(3.0, 2.0, t_scene);
+            let bed0 = scene_at(uv) * clear;
+            let bed1 = scene_at(uv + n_w.xz * vec2<f32>(0.06, -0.06)) * clear;
+            delta = delta + (1.0 - f) * bed1 - (1.0 - f0) * bed0;
+            still = still + (1.0 - f0) * bed0;
+        }
+        let fade = smoothstep(ripple_d, ripple_d * 0.6, t_scene) * calm;
+        let grey = vec3<f32>(0.3, 0.6, 0.1);
+        let lum = dot(delta, grey);
+        if (lum >= 0.0) {
+            acc.c = acc.c + (1.0 - acc.a) * max(delta, vec3<f32>(0.0)) * fade;
         } else {
-            // Further away: add only what the ripples change.
-            let f0 = fresnel(dot(-rd, vec3<f32>(0.0, 1.0, 0.0)));
-            let r0 = sky(reflect(rd, vec3<f32>(0.0, 1.0, 0.0)));
-            let delta = f * refl - f0 * r0;
-            let fade = smoothstep(ripple_d, ripple_d * 0.6, t_scene);
-            let lum = dot(delta, vec3<f32>(0.3, 0.6, 0.1));
-            if (lum >= 0.0) {
-                acc.c = acc.c + delta * fade;
-            } else {
-                over(&acc, vec3<f32>(0.0), clamp(-lum * 1.5, 0.0, 0.35) * fade);
-            }
+            over(&acc, vec3<f32>(0.0), clamp(-lum / dot(still, grey), 0.0, 0.6) * fade);
         }
         water_done = true;
     }
@@ -722,16 +836,22 @@ fn fs_rain(in: VsOut) -> @location(0) vec4<f32> {
     // ---- wet surfaces: the level's own colour, darkened, sheened and mirrored by the
     // shared wetness model (foreplay-wetness), behind everything drawn above.
     if (rf.wet_a.w > 0.5 && dz < 1.0 && !on_water && !water_done && (dbg & 16u) == 0u) {
-        let wet = wet_surface(P, n_s, rd, uv, t_scene, pix);
-        // Already premultiplied: rgb is added light, a takes away (1 - darkening).
+        let wet = wet_surface(P, n_s, seen, rd, uv, t_scene, pix);
         acc.c = acc.c + (1.0 - acc.a) * wet.rgb;
         acc.a = acc.a + (1.0 - acc.a) * wet.a;
     }
     return vec4<f32>(acc.c, acc.a);
 }
 
-fn to_linear(c: vec3<f32>) -> vec3<f32> { return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)); }
-fn to_display(c: vec3<f32>) -> vec3<f32> { return pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)); }
+// An sRGB target already reads and writes linear light; a plain one stores display values.
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    let x = max(c, vec3<f32>(0.0));
+    return select(pow(x, vec3<f32>(2.2)), x, rf.sky_h.w > 0.5);
+}
+fn to_display(c: vec3<f32>) -> vec3<f32> {
+    let x = max(c, vec3<f32>(0.0));
+    return select(pow(x, vec3<f32>(1.0 / 2.2)), x, rf.sky_h.w > 0.5);
+}
 
 fn wet_texel(xz: vec2<f32>) -> vec4<f32> {
     let f = (xz - rf.wet_a.xy) / rf.wet_a.z;
@@ -742,6 +862,20 @@ fn wet_texel(xz: vec2<f32>) -> vec4<f32> {
 }
 
 // Wetness at a point, bilinear in saturation and film (material from the nearest cell).
+// Bilinear ground height of the wet map at xz (smooth across cells), or -1e9 off the map.
+fn ground_at(xz: vec2<f32>) -> f32 {
+    let f = (xz - rf.wet_a.xy) / rf.wet_a.z - 0.5;
+    let b = floor(f);
+    let t = f - b;
+    let o = rf.wet_a.xy + (b + 0.5) * rf.wet_a.z;
+    let c = rf.wet_a.z;
+    let z00 = wet_texel(o).z;
+    let z10 = wet_texel(o + vec2<f32>(c, 0.0)).z;
+    let z01 = wet_texel(o + vec2<f32>(0.0, c)).z;
+    let z11 = wet_texel(o + vec2<f32>(c, c)).z;
+    if (min(min(z00, z10), min(z01, z11)) < -1.0e8) { return -1.0e9; }
+    return mix(mix(z00, z10, t.x), mix(z01, z11, t.x), t.y);
+}
 fn wet_at(xz: vec2<f32>) -> vec4<f32> {
     let f = (xz - rf.wet_a.xy) / rf.wet_a.z - 0.5;
     let b = floor(f);
@@ -754,7 +888,8 @@ fn wet_at(xz: vec2<f32>) -> vec4<f32> {
     let a11 = wet_texel(o + vec2<f32>(c, c));
     let m = mix(mix(a00, a10, t.x), mix(a01, a11, t.x), t.y);
     let near = wet_texel(xz);
-    return vec4<f32>(m.x, m.y, near.z, near.w);
+    let open = mix(mix(fract(a00.w), fract(a10.w), t.x), mix(fract(a01.w), fract(a11.w), t.x), t.y);
+    return vec4<f32>(m.x, m.y, near.z, floor(near.w) + min(open, 0.99));
 }
 
 // Screen-space reflection for puddles: march the reflected ray against the level's depth.
@@ -778,10 +913,9 @@ fn ssr(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
-// Returns the wet version of the level's pixel (display colour) and how much to cover it.
 // Ripples on a puddle from the same impacts the splash pass draws (gradient of height).
 fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
-    if (rf.params.x <= 0.0) { return vec2<f32>(0.0); }
+    if (rf.flux.x + rf.flux.z <= 0.0) { return vec2<f32>(0.0); }
     let ic = vec2<i32>(floor(p.xz / CELL));
     let k1 = i32(floor(rf.eye.w / SLOT));
     var g = vec2<f32>(0.0);
@@ -790,7 +924,7 @@ fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
             for (var k = k1 - 8; k <= k1; k = k + 1) {
                 let n = cell_count(ic.x + dxc, ic.y + dzc, k);
                 for (var j = 0u; j < n; j = j + 1u) {
-                    let m = imp_at(ic.x + dxc, ic.y + dzc, k, j, p, vec3<f32>(0.0, 1.0, 0.0), true, p.y);
+                    let m = imp_at(ic.x + dxc, ic.y + dzc, k, j, p, vec3<f32>(0.0, 1.0, 0.0), true, p.y, 1.0);
                     if (m.tau <= 0.0) { continue; }
                     let dxz = p.xz - m.p.xz;
                     let rho = length(dxz);
@@ -804,96 +938,319 @@ fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
     return g;
 }
 
-fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, rd: vec3<f32>, uv: vec2<f32>, dist: f32, pix: f32) -> vec4<f32> {
-    let w = wet_at(p.xz);
-    if (w.z < -1.0e8) { return vec4<f32>(0.0); }
-    var n = n_geo;
-    if (dot(n, rd) > 0.0) { n = -n; }
-    let v = -rd;
-    let base_d = scene_at(uv);
-    let base = to_linear(base_d);
-    let above = p.y - w.z;
-    let mat_id = u32(floor(w.w));
-    let open = clamp(fract(w.w) / 0.99, 0.0, 1.0);
-    let l = normalize(rf.sun.xyz);
-    let sun_c = vec3<f32>(1.0, 0.97, 0.92) * rf.sun.w;
-    let gh = pcg(u32(floor(p.x * 300.0)) * 73856093u ^ u32(floor(p.z * 300.0)) * 19349663u ^ u32(floor(p.y * 300.0)) * 83492791u);
-    // The pass MODIFIES the finished frame, it never redraws it: each surface keeps its own
-    // colour, texture, fog and mist. Wetness is a darkening factor `k` on what is there
-    // plus light the water adds (sheen, film and puddle reflections).
-    var k = 1.0;
-    var add = vec3<f32>(0.0);
-    let lum_w = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let base_l = max(dot(base, lum_w), 1e-4);
-    // Rock walls and boulders stand above the ground cells they cover: still stone.
-    if (above > 0.45 && mat_id != 1u) {
-        let leafy = base.g > base.r * 1.05 && base.g > base.b * 1.1;
-        if (leafy) {
-            // Waxy leaves: no pores, so they barely darken; beads throw tiny separate
-            // highlights. Never a sheet mirror.
-            let cover = wet_film_cover(rf.wet_b.x * 2.0);
-            if (cover < 0.01) { return vec4<f32>(0.0); }
-            k = 1.0 - 0.08 * cover;
-            let bead = h1(pcg(u32(floor(p.x * 140.0)) * 2654435761u ^ u32(floor(p.y * 140.0)) * 40503u ^ u32(floor(p.z * 140.0)) * 9176u));
-            if (bead < 0.05 * cover && dist < 12.0) {
-                let bn = normalize(n + vec3<f32>(h1(gh) - 0.5, h1(gh ^ 3u) - 0.5, h1(gh ^ 7u) - 0.5) * 1.6);
-                add = sun_c * pow(max(dot(reflect(rd, bn), l), 0.0), 80.0) * 1.2;
-            }
-            return wet_out(base_d, base, k, add);
-        }
-        // Bark soaks and darkens, with a faint sheen.
-        let sat = rf.wet_b.y;
-        if (sat < 0.01) { return vec4<f32>(0.0); }
-        k = dot(wet_albedo(base, sat, 14.0, 0.6), lum_w) / base_l;
-        add = wet_sheen(n, n, v, l, sat, 0.0, 14.0, 0.25, sun_c, to_linear(sky(reflect(rd, n))) * 0.4);
-        return wet_out(base_d, base, k, add);
-    }
-    let m = rf.mats[min(mat_id, 7u)];
-    let sat = w.x;
-    let film = w.y;
-    if (sat < 0.01 && film < 0.00002) { return vec4<f32>(0.0); }
-    k = dot(wet_albedo(base, sat, m.x, m.y), lum_w) / base_l;
-    // What a wet surface reflects: the sky where it is open, the dark wood under a canopy.
-    let wood = vec3<f32>(0.018, 0.022, 0.016);
-    let sky_r = mix(wood, to_linear(sky(reflect(rd, n))), open);
-    // Film runs off steep faces at once: only faces that look up hold a sheet.
-    let holds = smoothstep(0.35, 0.8, n.y);
-    let cover = wet_film_cover(film) * holds;
-    add = wet_sheen(n, n, v, l, sat, cover, m.x, m.z * 0.5, sun_c, sky_r * 0.5) * mix(0.3, 1.0, holds);
-    if (film > 0.00002 && holds > 0.0) {
-        let pools = m.w > 0.5;
-        let puddle = select(0.0, smoothstep(0.0008, 0.004, film), pools);
-        var fn_ = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), max(puddle, 0.5)));
-        if (puddle > 0.05 && dist < rf.sky_z.w && (rf.params.w < 0.5 || (u32(rf.params.w) & 1u) == 0u)) {
-            let g = puddle_ripples(p, pix * dist);
-            fn_ = normalize(fn_ + vec3<f32>(-g.x, 0.0, -g.y) * puddle);
-        }
-        let nv = max(dot(fn_, v), 0.2);
-        let fres = 0.025 + 0.975 * pow(1.0 - nv, 5.0);
-        // A thin sheet is broken up by litter, grains and texture (only smooth surfaces
-        // make a mirror of it); a puddle is a whole mirror.
-        let fw = fres * mix(0.3 * m.z * cover, 1.0, puddle);
-        let r = reflect(rd, fn_);
-        var refl = mix(wood, to_linear(sky(r)), open);
-        if (fw > 0.02 && dist < 30.0) {
-            let s = ssr(p, r);
-            refl = mix(refl, to_linear(s.rgb), s.a);
-        }
-        k = k * mix(1.0, 0.6, puddle) * (1.0 - fw);
-        add = add * (1.0 - fw) + refl * fw + sun_c * open * wet_ggx(max(dot(fn_, normalize(v + l)), 0.0), 0.15) * 0.05 * cover;
-    }
-    return wet_out(base_d, base, k, add);
+// Weathered rock half repels water: its pores darken it only partly.
+fn wet_stone(c: vec3<f32>, sat: f32) -> vec3<f32> {
+    let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return max(mix(vec3<f32>(l), c, 1.0 + 0.2 * sat), vec3<f32>(0.0)) * mix(1.0, 0.66, wet_damp(sat, 4.0));
 }
 
-// Premultiplied output that turns the frame's pixel `dst` into dst * k' + add', where k'
-// and add' are the display-space versions of the linear darkening `k` and added light.
-fn wet_out(base_d: vec3<f32>, base: vec3<f32>, k: f32, add: vec3<f32>) -> vec4<f32> {
-    // The copy of the frame this pass can read is an earlier stage (no moss, mist or
-    // fog), so it only decides *how much*: never what colour comes out. The added light
-    // is mapped to display space around a mid-dark surface.
-    let kc = clamp(k, 0.0, 1.0);
-    let kd = pow(kc, 1.0 / 2.2);
-    let g = vec3<f32>(0.06) * kc;
-    let add_d = max(to_display(g + add) - to_display(g), vec3<f32>(0.0));
-    return vec4<f32>(add_d, 1.0 - kd);
+struct Seen {
+    n: vec3<f32>,     // shaded normal, with the surface's own relief
+    geo: vec3<f32>,   // smooth normal of the shape
+    kind: u32,        // SOIL.., 0 = the level does not say
+};
+fn oct_out(e: vec2<f32>) -> vec3<f32> {
+    var n = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    let t = max(-n.z, 0.0);
+    n.x = n.x + select(t, -t, n.x >= 0.0);
+    n.y = n.y + select(t, -t, n.y >= 0.0);
+    return normalize(n);
+}
+fn receive(px: vec2<i32>) -> Seen {
+    var o: Seen;
+    o.n = vec3<f32>(0.0, 1.0, 0.0);
+    o.geo = o.n;
+    o.kind = 0u;
+    let dims = vec2<i32>(textureDimensions(receiver));
+    if (any(px >= dims)) { return o; }
+    let r = textureLoad(receiver, px, 0);
+    if (r.w < 0.5) { return o; }
+    let q = u32(r.z);
+    o.n = oct_out(r.xy);
+    o.geo = oct_out(vec2<f32>(f32(q & 4095u), f32(q >> 12u)) / 4095.0 * 2.0 - 1.0);
+    o.kind = u32(r.w + 0.5);
+    return o;
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+    let b = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h1(hcell(b.x, b.y, 7)), h1(hcell(b.x + 1, b.y, 7)), u.x),
+               mix(h1(hcell(b.x, b.y + 1, 7)), h1(hcell(b.x + 1, b.y + 1, 7)), u.x), u.y);
+}
+
+// Depth (m) of standing water at a point of ground that carries `film` metres of water it
+// cannot hold. The ground has hollows RELIEF deep; the water lies in the lowest of them, up
+// to the level at which its volume is exactly `film` per square metre.
+const RELIEF: f32 = 0.014;
+fn puddle_depth(xz: vec2<f32>, film: f32) -> f32 {
+    if (film <= 0.0) { return 0.0; }
+    let level = select(sqrt(2.0 * RELIEF * film), film + 0.5 * RELIEF, film > 0.5 * RELIEF);
+    let bump = clamp(0.62 * vnoise(xz * 2.7) + 0.28 * vnoise(xz * 9.1) + 0.10 * vnoise(xz * 31.0), 0.0, 1.0);
+    // Stretch the sum of noises to an even spread of heights.
+    return level - RELIEF * smoothstep(0.2, 0.8, bump);
+}
+
+// Water (m) a falling drop meets at this spot.
+fn film_on(p: vec3<f32>, n: vec3<f32>, kind: u32) -> f32 {
+    if (rf.wet_a.w < 0.5) { return 0.0; }
+    if (kind == LEAF) { return rf.wet_b.x; }
+    if (kind == WOOD) { return 0.0; }
+    if (kind == ROCK) { return 0.00012 * smoothstep(0.3, 0.8, rf.flux.w); }
+    let w = wet_at(p.xz);
+    if (w.z < -1.0e8 || abs(p.y - w.z) > 0.5) { return 0.0; }
+    let hold = select(0.0008, 0.0002, kind == PAVED);
+    return max(puddle_depth(p.xz, w.y - hold), select(0.0, min(w.y, hold), kind == PAVED));
+}
+
+// ------------------------------------------------------------------ beads
+struct Drop {
+    cover: f32,        // 0..1 of the pixel under a bead
+    h: f32,            // water depth here (m)
+    tilt: vec3<f32>,   // slope of the bead's surface, along the rock (dh/dx)
+    side: vec3<f32>,   // from the bead's middle to here, in radii
+    streak: f32,       // 0..1 fresh wet streak
+    big: f32,          // 0..1 how well the pixel grid resolves it
+    shade: f32,        // 0..1 shadow a bead throws next to itself
+};
+fn bead_bucket(c: vec3<i32>) -> u32 {
+    let h = pcg(u32(c.x) * 73856093u ^ pcg(u32(c.z) * 19349663u ^ pcg(u32(c.y) * 83492791u)));
+    return h & 65535u;
+}
+fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
+    var o: Drop;
+    o.cover = 0.0; o.h = 0.0; o.streak = 0.0; o.shade = 0.0;
+    o.big = 0.0;
+    o.tilt = vec3<f32>(0.0); o.side = vec3<f32>(0.0);
+    if (rf.bead.w < 0.5) { return o; }
+    let p = pw - rf.bead.xyz;
+    let b = bead_bucket(vec3<i32>(floor(p / 0.016)));
+    let lo = bead_start[b];
+    let hi = min(bead_start[b + 1u], lo + 96u);
+    let lt = light - n * dot(light, n);
+    for (var i = lo; i < hi; i = i + 1u) {
+        let r0 = beads[2u * i];
+        let r1 = beads[2u * i + 1u];
+        if (r0.w < 0.0) {
+            // A streak: a wet band from a to b.
+            let ab = r1.xyz - r0.xyz;
+            let q = clamp(dot(p - r0.xyz, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+            let off = p - r0.xyz - ab * q;
+            let edge = 1.0 - smoothstep(0.75, 1.1, length(off) / -r0.w);
+            o.streak = max(o.streak, edge * smoothstep(0.0, 0.5, r1.w));
+            continue;
+        }
+        let a = r0.w;
+        let d = p - r0.xyz;
+        let up = dot(d, n);
+        if (abs(up) > a + 0.002) { continue; }
+        let t = d - n * up;
+        let s = length(r1.xyz);
+        let e = r1.xyz / max(s, 1e-6);
+        // Drawn out along its path: a round front, a longer tail.
+        let u = dot(t, e);
+        let side = t - e * u;
+        let grow = select(1.0 + 0.3 * s, 1.0 + 2.2 * s, u < 0.0);
+        let seed = u32(abs(r0.x) * 7919.0 + abs(r0.z) * 104729.0);
+        let ang = atan2(dot(cross(n, e), t), u);
+        // Edges pinned on rough rock are never quite round.
+        let wob = 1.0 + 0.07 * sin(2.0 * ang + f32(seed & 63u)) + 0.05 * sin(3.0 * ang + f32((seed >> 6u) & 63u));
+        let v = (e * (u / grow) + side) / (a * wob);
+        let rho = length(v);
+        // Specks sink into the grain of the stone; beads near a pixel in size melt away.
+        let fine = clamp(a / foot - 0.6, 0.0, 1.0) * smoothstep(0.0007, 0.0016, a);
+        if (rho < 1.0 + 0.5 * foot / a) {
+            // Cap for a small bead, a flat pool with a round shoulder for a large one.
+            let m = max(2.0, 1.1 * a / r1.w);
+            let q = min(rho, 0.999);
+            let h = r1.w * (1.0 - pow(q, m));
+            if (h > o.h) {
+                o.h = h;
+                o.big = clamp(a / (4.0 * foot), 0.0, 1.0);
+                o.cover = clamp((1.0 - rho) * a / foot + 0.5, 0.0, 1.0) * fine;
+                o.tilt = -(v / max(rho, 1e-4)) * r1.w * m * pow(q, m - 1.0) / a;
+                o.side = v;
+            }
+        }
+        // The shadow lies on the side away from the light.
+        let away = length(t + lt * 0.35 * a) / a;
+        let dark = (1.0 - smoothstep(0.8, 1.45, away)) * fine;
+        o.shade = max(o.shade, dark);
+    }
+    return o;
+}
+
+// What wet things mirror, linear. `blur` 0 = a true mirror (beads, puddles), which sees the
+// single gaps in the canopy; 1 = a rough skin of water, which sees their average.
+fn around(r: vec3<f32>, open: f32, blur: f32) -> vec3<f32> {
+    let wood = vec3<f32>(0.050, 0.066, 0.042) * (0.7 + 0.8 * max(r.y, 0.0));
+    let up = max(r.y, 0.05);
+    let gaps = 0.65 * vnoise(r.xz / up * 2.3 + 17.0) + 0.35 * vnoise(r.xz / up * 7.1);
+    let clear = mix(smoothstep(0.62 - 0.5 * open, 0.78 - 0.5 * open, gaps), open, blur);
+    return mix(wood, to_linear(sky(r)), clear * smoothstep(-0.05, 0.35, r.y));
+}
+
+fn vnoise3(p: vec3<f32>) -> f32 {
+    let z = floor(p.z);
+    let f = p.z - z;
+    let o = vec2<f32>(37.0, 17.0);
+    return mix(vnoise(p.xy + o * z), vnoise(p.xy + o * (z + 1.0)), f * f * (3.0 - 2.0 * f));
+}
+// Tilt of a stone's fine grain, which the level's normals do not carry (about 2 and 6 mm).
+fn grain(p: vec3<f32>, foot: f32) -> vec3<f32> {
+    var g = vec3<f32>(0.0);
+    var f = 170.0;
+    var a = 0.30;
+    for (var i = 0; i < 2; i = i + 1) {
+        let w = a * clamp(0.5 / (f * foot) - 0.3, 0.0, 1.0);
+        if (w > 0.0) {
+            let q = p * f;
+            g = g + w * (vec3<f32>(vnoise3(q), vnoise3(q.yzx + 71.0), vnoise3(q.zxy + 131.0)) - 0.5);
+        }
+        f = f * 2.9;
+        a = a * 0.7;
+    }
+    return g;
+}
+
+// Returns the wet version of the level's pixel (display colour) and how much of it to use.
+fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, seen: Seen, rd: vec3<f32>, uv: vec2<f32>, dist: f32, pix: f32) -> vec4<f32> {
+    let w = wet_at(p.xz);
+    if (w.z < -1.0e8) { return vec4<f32>(0.0); }
+    let v = -rd;
+    let base = to_linear(scene_at(uv));
+    let gz = ground_at(p.xz);
+    let above = p.y - select(w.z, gz, gz > -1.0e8);
+    var kind = seen.kind;
+    if (kind == 0u) {
+        kind = select(select(ROCK, LEAF, base.g > base.r * 1.05 && base.g > base.b * 1.1), SOIL, above < 0.4);
+    }
+    if (kind > PAVED) { return vec4<f32>(0.0); }
+    var geo = n_geo;
+    if (dot(geo, rd) > 0.0) { geo = -geo; }
+    var n = select(geo, seen.n, seen.kind != 0u);
+    // Leaves have two sides; on the rest, relief that turns away is bent back to the rim.
+    if (kind == LEAF) { n = n * sign(dot(n, v)); }
+    if (dot(n, rd) > 0.0) { n = normalize(n - 1.05 * rd * dot(n, rd)); }
+    let open = clamp(fract(w.w) / 0.99, 0.0, 1.0);
+    let l = normalize(rf.sun.xyz);
+    let sun_c = vec3<f32>(1.0, 0.97, 0.92) * rf.sun.w * open;
+    let foot = pix * dist;
+    var c = base;
+    if (kind == LEAF) {
+        // Waxy: no pores, so leaves barely darken. Water stands on them in beads that each
+        // throw a small highlight, and the sky slides over the film at grazing angles.
+        let cover = wet_film_cover(rf.wet_b.x * 2.0);
+        if (cover < 0.01) { return vec4<f32>(0.0); }
+        c = wet_albedo(base, 0.12 * cover, 6.0, 1.0);
+        let f = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        c = c * (1.0 - 0.5 * f * cover) + around(reflect(rd, n), open, 1.0) * f * 0.5 * cover;
+        // One bead at most in each 9 mm cell, a round cap lying on the leaf.
+        let g = floor(p / 0.009);
+        let s = pcg(u32(i32(g.x)) * 2654435761u ^ pcg(u32(i32(g.y)) * 40503u ^ pcg(u32(i32(g.z)) * 9176u)));
+        let a = 0.0010 + 0.0014 * h1(s ^ 9u) * h1(s ^ 11u) * cover;
+        if (h1(s) < 0.75 * cover && dist < 6.0) {
+            let at = (g + 0.5) * 0.009 + (vec3<f32>(h1(s ^ 1u), h1(s ^ 3u), h1(s ^ 7u)) - 0.5) * 0.004;
+            var t = p - at;
+            t = t - geo * dot(t, geo);
+            let q = length(t) / a;
+            let size = clamp((1.0 - q) * a / foot + 0.5, 0.0, 1.0) * clamp(a / foot - 0.6, 0.0, 1.0);
+            if (size > 0.0) {
+                let bn = normalize(geo + t / a * 1.1);
+                let fb = 0.02 + 0.98 * pow(1.0 - max(dot(bn, v), 0.0), 5.0);
+                let far = clamp(1.0 - 1.1 * dot(t / a, normalize(l + vec3<f32>(0.0, 1.5, 0.0))), 0.6, 2.2);
+                let r = reflect(rd, bn);
+                let drop = c * far * (1.0 - fb) + around(r, open, 0.0) * fb
+                    + sun_c * pow(max(dot(r, l), 0.0), 260.0) * 6.0 * clamp(a / (4.0 * foot), 0.0, 1.0);
+                c = mix(c, drop, size);
+            }
+        }
+    } else if (kind == WOOD) {
+        // Bark drinks rain and turns dark; its ridges carry a thin, broken shine.
+        let sat = rf.wet_b.y;
+        if (sat < 0.01) { return vec4<f32>(0.0); }
+        c = wet_albedo(base, sat, 14.0, 0.66);
+        let f = 0.02 + 0.6 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        c = c + (around(reflect(rd, n), open, 1.0) * f * 0.45 + sun_c * wet_ggx(max(dot(n, normalize(v + l)), 0.0), 0.38) * 0.012) * wet_damp(sat, 6.0);
+    } else if (kind == ROCK) {
+        // Rock: pores darken it, and a skin of water fills its finest relief, so the shine
+        // is that of a slightly smoothed surface. Over that lie beads, runners and streaks.
+        let sat = rf.flux.w;
+        let bead = bead_at(p, geo, normalize(l + vec3<f32>(0.0, 1.5, 0.0)), foot);
+        if (sat < 0.01 && bead.cover <= 0.0 && bead.streak <= 0.0) { return vec4<f32>(0.0); }
+        let soaked = max(sat, 0.95 * bead.streak);
+        c = wet_stone(base, soaked);
+        // Dust, lichen and wear make some patches repel water and others drink it: there the
+        // beads collapse into a film.
+        let repel = smoothstep(0.40, 0.58, 0.7 * vnoise3(p * 9.0) + 0.3 * vnoise3(p * 31.0));
+        let film = max(bead.streak, bead.cover * (1.0 - repel));
+        let skin = max(mix(0.60, 0.35, repel) * smoothstep(0.35, 0.95, sat), 0.9 * film);
+        let nf = normalize(mix(n, geo, 0.25 + 0.5 * bead.streak) + grain(p, foot) * 0.4 * (1.0 - bead.streak));
+        let f = (0.02 + 0.60 * pow(1.0 - max(dot(nf, v), 0.0), 5.0)) * skin;
+        c = c * (1.0 - f) + around(reflect(rd, nf), open, 1.0) * f
+            + sun_c * wet_ggx(max(dot(nf, normalize(v + l)), 0.0), 0.22) * 0.02 * skin;
+        c = c * (1.0 - 0.38 * bead.shade * (1.0 - bead.cover) * repel);
+        if (bead.cover * repel > 0.0) {
+            let nb = normalize(geo - bead.tilt);
+            // Through the bead: the rock beneath, shifted and enlarged by the lens.
+            let into = refract(rd, nb, 1.0 / IOR);
+            let go = bead.h / max(-dot(into, geo), 0.25);
+            let straight = bead.h / max(-dot(rd, geo), 0.25);
+            let q = p + into * go - rd * straight;
+            let quv = to_uv(q).xy;
+            var under = wet_stone(to_linear(scene_at(quv)), 0.8);
+            // The bead gathers the light that enters its lit side onto the far side.
+            let lt = normalize(l + vec3<f32>(0.0, 1.5, 0.0));
+            under = under * clamp(1.0 - 1.1 * dot(bead.side, lt - geo * dot(lt, geo)), 0.45, 2.6);
+            let fb = 0.02 + 0.98 * pow(1.0 - max(dot(nb, v), 0.0), 5.0);
+            let r = reflect(rd, nb);
+            var drop = under * (1.0 - fb) + around(r, open, 0.0) * fb;
+            drop = drop + sun_c * pow(max(dot(r, l), 0.0), 260.0) * 6.0 * bead.big;
+            c = mix(c, drop, bead.cover * repel);
+        }
+    } else {
+        let paved = kind == PAVED;
+        var m = rf.mats[min(u32(floor(w.w)), 7u)];
+        // The cell may belong to a rock that stands on this soil.
+        if (kind == SOIL && m.w < 0.5) { m = rf.mats[0]; }
+        let hold = select(0.0008, 0.0002, paved);
+        let deep = select(0.0, puddle_depth(p.xz, w.y - hold), geo.y > 0.85);
+        let pool = smoothstep(0.0, max(0.0012, 0.004 * foot / 0.004), deep);
+        // Right beside a puddle the ground is full.
+        let sat = max(w.x, smoothstep(-0.004, 0.0, deep) * step(0.00001, w.y - hold));
+        if (sat < 0.01 && w.y < 0.00002) { return vec4<f32>(0.0); }
+        c = wet_albedo(base, sat, m.x, m.y);
+        // Each clod and grain wears a skin of water once the pores are nearly full.
+        let skin = smoothstep(0.45, 1.0, sat) * m.z;
+        let f = (0.02 + 0.60 * pow(1.0 - max(dot(n, v), 0.0), 5.0)) * skin;
+        c = c * (1.0 - f) + around(reflect(rd, n), open, 1.0) * f
+            + sun_c * wet_ggx(max(dot(n, normalize(v + l)), 0.0), 0.30) * 0.016 * skin;
+        if (pool > 0.0) {
+            var nw = vec3<f32>(0.0, 1.0, 0.0);
+            if (dist < rf.sky_z.w && (u32(rf.params.w) & 1u) == 0u) {
+                let g = puddle_ripples(p, foot);
+                nw = normalize(vec3<f32>(-g.x, 1.0, -g.y));
+            }
+            // Clear brown water: the bed shows through, less with depth.
+            let into = refract(rd, nw, 1.0 / IOR);
+            let q = p + (into / max(-into.y, 0.3) - rd / max(-rd.y, 0.3)) * max(deep, 0.0);
+            let bed = wet_albedo(to_linear(scene_at(to_uv(q).xy)), 1.0, m.x, m.y);
+            let path = max(deep, 0.0) * (1.0 + 1.0 / max(-into.y, 0.3));
+            let murk = exp(-path * vec3<f32>(38.0, 55.0, 85.0));
+            let body = bed * murk + vec3<f32>(0.030, 0.022, 0.013) * (0.3 + 0.7 * open) * (1.0 - murk);
+            let fw = 0.02 + 0.98 * pow(1.0 - max(dot(nw, v), 0.0), 5.0);
+            let r = reflect(rd, nw);
+            var mirror = around(r, open, 0.4);
+            if (fw > 0.025 && dist < 30.0) {
+                let hit = ssr(p, r);
+                mirror = mix(mirror, to_linear(hit.rgb), hit.a);
+            }
+            let water = body * (1.0 - fw) + mirror * fw + sun_c * pow(max(dot(r, l), 0.0), 900.0) * 6.0;
+            c = mix(c, water, pool);
+        }
+    }
+    // Mist between the lens and the surface stays as it is: only what lies behind it is wet.
+    let clear = exp(-0.006 * dist);
+    return vec4<f32>(to_display(max(base + (c - base) * clear, vec3<f32>(0.0))), 1.0);
 }

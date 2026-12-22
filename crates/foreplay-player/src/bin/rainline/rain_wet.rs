@@ -7,7 +7,10 @@
 //! into hollows, darkens rock and bark, beads on leaves, and dries again when it stops.
 
 use super::{World, ground::terrain_height};
-use foreplay_wetness::{Material, Wet, WetMap, rain_kg_m2_s, rain_m_per_s};
+use foreplay_raindrops::{physics::RainSpectrum, world::RainWorldSettings};
+use foreplay_wetness::beads::{BeadSheet, Grip};
+use foreplay_wetness::{Canopy, Material, Wet, WetMap, rain_m_per_s};
+use bevy_math::Vec3;
 
 /// Surfaces of the level's meshes (see environment.wgsl).
 fn rock(surface: u32) -> bool {
@@ -19,9 +22,18 @@ fn foliage(surface: u32) -> bool {
 
 pub struct LevelWetness {
     pub map: WetMap,
-    /// Canopy, one state for all leaves and one for all bark (they see the same rain).
-    pub leaf: Wet,
+    /// The leaves overhead; they fill, drip, and drip on after the rain.
+    pub canopy: Canopy,
+    /// Water falling from them now (m/s over the ground below).
+    pub drip: f32,
+    /// One state for all bark and one for all standing rock (they see the same rain).
     pub bark: Wet,
+    pub rock: Wet,
+    /// Single beads on the rocks near the camera.
+    pub beads: BeadSheet,
+    /// Rock triangles of the level, and where the followed patch was last cut from them.
+    rocks: Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+    patch: Option<Vec3>,
     covered: Vec<bool>,
     /// Simulated seconds so far.
     pub clock_s: f32,
@@ -39,6 +51,7 @@ impl LevelWetness {
         let mut map = WetMap::new(origin, Self::CELL, n, n, Material::SOIL, terrain_height);
         let stone = map.add_material(Material::STONE);
         let mut leaf_area = vec![0.0f32; n * n];
+        let mut rocks = Vec::new();
         let mut rock_top = vec![f32::MIN; n * n];
         let index = |x: f32, z: f32| -> Option<usize> {
             let i = ((x - origin[0]) / Self::CELL).floor();
@@ -63,6 +76,7 @@ impl LevelWetness {
                         leaf_area[k] += area;
                     }
                 } else if rock(s) {
+                    rocks.push(([pa, pb, pd], [a.normal, b.normal, d.normal]));
                     let up = a.normal[1] + b.normal[1] + d.normal[1];
                     if up > 1.2 {
                         rock_top[k] = rock_top[k].max(cy);
@@ -114,7 +128,18 @@ impl LevelWetness {
                 covered[j * n + i] = water.height_at(x, z).is_some_and(|h| h > map.ground[j * n + i] - 0.3);
             }
         }
-        LevelWetness { map, leaf: Wet::default(), bark: Wet::default(), covered, clock_s: 0.0 }
+        LevelWetness {
+            map,
+            canopy: Canopy::default(),
+            drip: 0.0,
+            bark: Wet::default(),
+            rock: Wet::default(),
+            beads: BeadSheet::new(Grip::ROCK),
+            rocks,
+            patch: None,
+            covered,
+            clock_s: 0.0,
+        }
     }
 
     /// Run the level's wetness forward `dt` seconds of rain at `rain_mm_h` (0 = dry weather).
@@ -123,7 +148,9 @@ impl LevelWetness {
         while left > 1e-4 {
             let h = left.min(2.0);
             left -= h;
-            self.map.deposit_flux(rain_kg_m2_s(rain_mm_h), h);
+            let rain = rain_m_per_s(rain_mm_h);
+            self.drip = self.canopy.step(rain, Material::LEAF.evaporate, h);
+            self.map.deposit_rain(rain, self.drip, h);
             let (nx, covered) = (self.map.nx, &self.covered);
             let origin = self.map.origin;
             let cell = self.map.cell;
@@ -132,12 +159,89 @@ impl LevelWetness {
                 let j = ((z - origin[1]) / cell) as usize;
                 covered.get(j * nx + i).copied().unwrap_or(false)
             });
-            let r = rain_m_per_s(rain_mm_h) * h;
-            self.leaf.step(&Material::LEAF, r, false, h);
-            self.leaf.film = self.leaf.film.min(Material::LEAF.film_hold);
-            self.bark.step(&Material::BARK, r * 0.4, false, h);
+            // Trunks and boulders see part of the open rain and part of the drips.
+            let r = (0.4 * rain + 0.4 * self.drip) * h;
+            self.bark.step(&Material::BARK, r, false, h);
             self.bark.film = self.bark.film.min(Material::BARK.film_hold);
+            self.rock.step(&Material::STONE, r, false, h);
+            self.rock.film = self.rock.film.min(Material::STONE.film_hold);
             self.clock_s += h;
+        }
+    }
+
+    /// Film on the leaves (m): their share of what the canopy holds, spread over about four
+    /// layers of leaves.
+    pub fn leaf_film(&self) -> f32 { (0.25 * self.canopy.store).min(Material::LEAF.film_hold) }
+
+    pub fn into_settings(&self, s: &mut RainWorldSettings) {
+        s.leaf_film_m = self.leaf_film();
+        s.bark_sat = self.bark.sat;
+        s.rock_sat = self.rock.sat;
+        s.drip_mm_h = self.drip * 3.6e6;
+    }
+
+    /// How far from the camera single beads are followed (m), and how much rock at most (m^2
+    /// as the rain sees it). Further off a bead is smaller than a pixel.
+    pub const BEAD_REACH: f32 = 2.6;
+    const BEAD_AREA: f32 = 3.0;
+
+    /// Follow the beads on the rocks around `eye` for `dt` seconds of `rain_mm_h`. Rock that
+    /// comes into reach is given the last two minutes of its weather first.
+    pub fn step_beads(&mut self, eye: Vec3, look: Vec3, dt: f32, rain_mm_h: f32) {
+        let centre = eye + look.normalize_or_zero() * 0.8;
+        let moved = self.patch.is_none_or(|p| p.distance(centre) > 0.6);
+        let spectrum = RainSpectrum::new(rain_mm_h);
+        // Under the trees most of the water comes as fewer, bigger drips.
+        let open = self.map.index_of(centre.x, centre.z).map_or(1.0, |k| self.map.open[k]);
+        let mut sizes: Vec<f32> = spectrum.ground.to_vec();
+        let mut rate = spectrum.per_m2_s * open;
+        let drip_volume = std::f32::consts::PI / 6.0 * 0.0045f32.powi(3);
+        let drips = self.drip * (1.0 - open) / drip_volume;
+        if drips > 0.0 {
+            let share = drips / (rate + drips).max(1e-6);
+            let n = ((share * 64.0).round() as usize).clamp(1, 64);
+            sizes = (0..64).map(|i| if i < n { 0.0045 } else { spectrum.ground[i % 32] }).collect();
+            rate += drips;
+        }
+        if moved {
+            let near: Vec<_> = {
+                let mut near: Vec<(f32, usize)> = self
+                    .rocks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, (p, _))| {
+                        let c = (Vec3::from(p[0]) + Vec3::from(p[1]) + Vec3::from(p[2])) / 3.0;
+                        let size = c.distance(p[0].into()).max(c.distance(p[1].into())).max(c.distance(p[2].into()));
+                        let d = c.distance(centre) - size;
+                        (d < Self::BEAD_REACH).then_some((d, k))
+                    })
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut area = 0.0;
+                near.into_iter()
+                    .take_while(|&(_, k)| {
+                        let (p, n) = &self.rocks[k];
+                        let (u, v) = (Vec3::from(p[1]) - Vec3::from(p[0]), Vec3::from(p[2]) - Vec3::from(p[0]));
+                        let up = if n[0][1] + n[1][1] + n[2][1] > 0.0 { 0.5 * u.cross(v).y.abs() } else { 0.0 };
+                        area += up;
+                        area - up < Self::BEAD_AREA
+                    })
+                    .map(|(_, k)| self.rocks[k])
+                    .collect()
+            };
+            self.beads.set_surface(&near);
+            self.patch = Some(centre);
+            // Catch up with the weather this rock has had.
+            if self.rock.film > 0.0 || rain_mm_h > 0.0 {
+                self.beads.settle(rate, &sizes, 120.0);
+            }
+        }
+        let mut left = dt.min(2.0);
+        while left > 1e-6 {
+            let h = left.min(1.0 / 60.0);
+            left -= h;
+            self.beads.rain(rate, &sizes, h);
+            self.beads.step(h, if rain_mm_h > 0.0 { 0.0 } else { Material::STONE.evaporate });
         }
     }
 }
