@@ -77,7 +77,7 @@ otherwise the next agent will rebuild it.
 | Survival, inventory, building, saves, co-op | [OXIDE.md](OXIDE.md) | `oxide-mst` fixed-tick authoritative world; native player adapter |
 | Cars, trucks, driving feel, road surface | [DRIVING.md](DRIVING.md) | `foreplay-gameplay::vehicle`; Causeway for road support/runoff; Kotor only once wired |
 | Wetness, grip, mud, snow, footprints, shared surface response | [GAUSSIAN_CAUSAL_FIELD.md](GAUSSIAN_CAUSAL_FIELD.md) | `foreplay-core::causal_field::WorldField` + `ResponsePalette`; render splats are projections |
-| Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; there is not yet one universal snow crate |
+| Weather, snowfall, contact trails, ice | [SNOW_WEATHER.md](SNOW_WEATHER.md) | The scene's existing pack/schedule/contact owner; [`foreplay-snow`](../../crates/foreplay-snow/README.md) for snow that is dug, packed, thrown or built with |
 | Fernbank or Rainline scenes and their variations | [FERNBANK_RAINLINE.md](FERNBANK_RAINLINE.md) | Reference executables and design records, not drop-in libraries |
 
 The new headless contract example is
