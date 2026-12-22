@@ -222,6 +222,12 @@ def main() -> int:
                 "tessera-gpu-driven-view-hiz-v1/receipt.json"):
         if not (DESIGN / rel).is_file():
             problems.append(f"missing Wave-L document: {rel}")
+    for rel in ("continuum-c02-sim-optimization-v1/receipt.json",
+                "continuum-scene-node-v1/receipt.json",
+                "continuum-c02-zero-copy-parity-v1/receipt.json",
+                "tessera-t01-closure-audit-v1/gates.json"):
+        if not (DESIGN / rel).is_file():
+            problems.append(f"missing Wave-M document: {rel}")
     if not (ROOT / "scripts/run_convergence_ci.sh").is_file():
         problems.append("missing scripts/run_convergence_ci.sh")
 

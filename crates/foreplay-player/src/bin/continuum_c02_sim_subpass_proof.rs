@@ -144,13 +144,6 @@ fn stats(samples: &[f64]) -> Value {
     })
 }
 
-fn sample_into(map: &mut Map<String, Value>, key: &str, value: f64) {
-    map.entry(key.to_string())
-        .or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut()
-        .expect("array")
-        .push(json!(r6(value)));
-}
 
 fn main() {
     if let Err(err) = run() {

@@ -75,6 +75,10 @@
 | C-02 readback-free path (G4n) | [continuum-c02-readback-free-v1](continuum-c02-readback-free-v1/README.md) | 29 timed frames 0 map batches; 20/20; zero-copy skips blocking-only stages |
 | Persistent 1M scene node (G3w) | [tessera-gpu-driven-mainview-1m-scene-v1](tessera-gpu-driven-mainview-1m-scene-v1/README.md) | 309B fscn node regen 1M mesh through ticks; 1 persistent view build |
 | Hi-Z in GPU-driven view (G3x) | [tessera-gpu-driven-view-hiz-v1](tessera-gpu-driven-view-hiz-v1/README.md) | prev-depth Hi-Z selected −54.47%, 0 false culls, 0 mismatches |
+| C-02 sim optimization (G4o) | [continuum-c02-sim-optimization-v1](continuum-c02-sim-optimization-v1/README.md) | particle_step p95 3.592→1.596 ms PASS; G2 wall still fail |
+| Continuum scene node (G4p) | [continuum-scene-node-v1](continuum-scene-node-v1/README.md) | ContinuumEffect3D node 851B, 11/11, same hashes |
+| Zero-copy shared content (G4q) | [continuum-c02-zero-copy-parity-v1](continuum-c02-zero-copy-parity-v1/README.md) | shared policy 0 px diff, all29 frames; SSGI/SSR default gap25% |
+| T-01 closure audit (G3y) | [tessera-t01-closure-audit-v1](tessera-t01-closure-audit-v1/README.md) | NOT CLOSED 7P/3Pa/0F/3NM; dispatch count corrected to13 |
 | Cascade unified pixels (G4l) | [continuum-cascade-unified-pixels-v1](continuum-cascade-unified-pixels-v1/README.md) | gen2 visibly 481 px at step10, 1,426 px at step23; 19/19 |
 
 ## Verify all evidence manifests

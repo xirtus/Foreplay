@@ -245,10 +245,15 @@
           "crates/foreplay-player/src/continuum_producer.rs",
           "crates/foreplay-player/src/runtime.rs",
           "crates/foreplay-player/src/lib.rs",
-          "crates/foreplay-render/src/unified_pipeline.rs"
+          "crates/foreplay-render/src/unified_pipeline.rs",
+          "crates/foreplay-render/src/gpu_particles_advanced.rs",
+          "crates/foreplay-ir/src/continuum_recipe.rs",
+          "crates/foreplay-ir/src/lib.rs"
         ],
         "continuum-gpu-timing-native-v1": [
-          "crates/foreplay-render/src/unified_pipeline.rs"
+          "crates/foreplay-player/src/lib.rs",
+          "crates/foreplay-render/src/unified_pipeline.rs",
+          "crates/foreplay-render/src/gpu_particles_advanced.rs"
         ],
         "continuum-indirect-scale-v1": [
           "crates/foreplay-render/src/gpu_particles_advanced.rs",
@@ -261,7 +266,7 @@
           "crates/foreplay-player/src/bin/continuum_production_producer_proof.rs"
         ]
       },
-      "note": "Evidence (receipt/README/manifest/series) hashes verify against their manifests. Some recorded source-file hashes no longer match HEAD, so the receipts are historical evidence at their recorded snapshots, not a reproduction against current source. A fresh run at the closing commit is required before a final closure claim. (The post-receipt runtime.rs change at c76ed577 is the additive portable_personas_mut accessor, unrelated to the Continuum path.)"
+      "note": "Evidence hashes verify against manifests. Source files advanced in Waves L/M (performance/zero-copy/scene-node/optimization), so receipts are historical snapshots and a fresh reproduction at the closing commit is required. Updated Wave-M drift snapshot."
     }
   },
   "evidence_files": [
@@ -327,8 +332,8 @@
     },
     {
       "path": "docs/design/continuum-tessera-rea-completion-report.md",
-      "bytes": 128648,
-      "sha256": "6ccf9470720b0f385e684aad4d1003215b568be74deb828f88400e901fdcc708"
+      "bytes": 129750,
+      "sha256": "1e9cb6b7cd0e9f51cd33ae8252b4fcead41b70f8e8bb9e3f4d8f8b1227e67cee"
     },
     {
       "path": "docs/design/continuum-tessera-next-wave-brief.md",

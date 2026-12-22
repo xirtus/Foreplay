@@ -181,7 +181,8 @@ files and the measurement-time source hashes.
 
 The oracle-parity tests exercise `*_with_readback`, which still writes the full 48 B
 `TrailVertex`; the exact timing proof additionally re-checks the final HDR hash matches G4m:
-`15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174`.
+`15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174`. The 11 + 3 + 7 tests above
+were run both in the isolated worktree and again on the synced main tree (same results).
 
 ## What this is not
 

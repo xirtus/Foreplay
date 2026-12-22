@@ -3002,10 +3002,9 @@ impl AdvancedParticlesGpuRunner {
         self.compaction.compaction_dispatches += 3;
         self.last_particle_count = p_count;
         self.last_sections = sections;
-        // Vertex-major trail geometry: one invocation per (particle, vertex) so consecutive
-        // lanes write consecutive 48-byte vertices (coalesced) instead of one invocation per
-        // particle writing a 1728-byte slice. `cs_build_trail_geometry` derives the same
-        // vertices in the same order; the 2D workgroup split only guards the 65535-workgroup
+        // Section-major trail geometry: one invocation per (particle, section) computes the
+        // section once and writes its six adjacent 16-byte compact records (consecutive lanes
+        // cover consecutive memory). The 2D workgroup split only guards the 65535-workgroup
         // per-dimension limit for large capacities / many sections.
         let trail_threads = (active_count as u64) * (sections as u64);
         let trail_wgs = trail_threads.div_ceil(64).max(1);
