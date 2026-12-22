@@ -845,12 +845,13 @@ pub fn shade_eye_grown(
     let s = 1000.0;
     let pl = to_local(p - eye.centre) * s;
     let vl = to_local(v);
-    // The face's eye surface bulges a little off the sphere near the lid
-    // margins; aim at the matching point on the true globe first.
     let on_globe = to_local(d) * (eye.radius * s);
+    // Trace the real view ray through the true globe and cornea first (the
+    // faceted mesh would otherwise bend the limbus into lobes); only where it
+    // misses near the lid margins, aim at the matching point on the globe.
     let Some(hit) = grown
-        .trace(on_globe + vl * 40.0, -vl, &around, &local_lights)
-        .or_else(|| grown.trace(pl + vl * 40.0, -vl, &around, &local_lights))
+        .trace(pl + vl * 40.0, -vl, &around, &local_lights)
+        .or_else(|| grown.trace(on_globe + vl * 40.0, -vl, &around, &local_lights))
     else {
         return shade_eye_with(eye, p, v, lids, lights, sky, iris, seed);
     };
