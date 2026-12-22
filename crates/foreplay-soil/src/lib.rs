@@ -32,6 +32,8 @@ pub mod pieces;
 pub mod render;
 pub mod scatter;
 pub mod shapes;
+#[cfg(feature = "iguazu")]
+pub mod throw;
 
 pub use field::{BULK, Soil, Spoil, Stone};
 pub use horizon::{ALL, Horizon, LAYERS, Stuff};

@@ -1142,7 +1142,59 @@ fn river(v: Pixel, n: vec3<f32>, to_eye: vec3<f32>, shadow: f32) -> vec4<f32> {
     let optical_cover = smoothstep(0.04,0.86,v.uv.x)*0.30;
     return vec4(base+vec3(1.00,0.83,0.57)*highlight*0.51,mix(0.39+optical_cover,0.96,fresnel));
 }
-@fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+// What water lands on (foreplay_raindrops::world::RECEIVER_FORMAT): the shaded normal, the
+// smooth normal of the shape and the kind of surface.
+struct Opaque {
+    @location(0) color: vec4<f32>,
+    @location(1) receiver: vec4<f32>,
+}
+fn oct_in(n: vec3<f32>) -> vec2<f32> {
+    let p = n.xy/(abs(n.x)+abs(n.y)+abs(n.z));
+    let s = select(vec2(-1.0),vec2(1.0),p >= vec2(0.0));
+    return select((vec2(1.0)-abs(p.yx))*s,p,n.z >= 0.0);
+}
+fn receiver_kind(surface: u32) -> f32 {
+    switch surface {
+        case 1u, 19u, 27u, 63u: { return 2.0; }
+        case 3u, 21u, 23u, 25u, 28u: { return 3.0; }
+        case 5u, 31u, 32u: { return 5.0; }
+        case 0u, 60u, 70u: { return 1.0; }
+        default: { return select(6.0,4.0,foliage(surface)); }
+    }
+}
+// Fine grain of bare stone, for eyes closer than the texture is sharp: value noise over
+// 4 cm to 1.5 mm, each octave fading out before it is smaller than two pixels.
+// xyz: tilt of the normal, w: brightness factor.
+fn grain_noise(p: vec3<f32>) -> f32 {
+    let z = floor(p.z);
+    let f = p.z-z;
+    let o = vec2(37.2,17.7);
+    return mix(noise(p.xy+o*z),noise(p.xy+o*(z+1.0)),f*f*(3.0-2.0*f));
+}
+fn stone_grain(p: vec3<f32>, footprint: f32) -> vec4<f32> {
+    var tilt = vec3(0.0);
+    var light = 0.0;
+    var f = 24.0;
+    var a = 0.50;
+    for (var i=0; i<5; i++) {
+        let w = a*clamp(0.5/(f*footprint)-0.4,0.0,1.0);
+        if w > 0.0 {
+            let q = p*f+vec3(f32(i)*13.7);
+            let h = grain_noise(q);
+            let e = 0.35;
+            tilt -= w*vec3(grain_noise(q+vec3(e,0.0,0.0))-h,grain_noise(q+vec3(0.0,e,0.0))-h,grain_noise(q+vec3(0.0,0.0,e))-h)/e;
+            light += w*(h-0.5);
+        }
+        f *= 2.3;
+        a *= 0.80;
+    }
+    return vec4(tilt*0.35,exp(0.75*light));
+}
+fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32> {
+    let q = floor((oct_in(shape)*0.5+0.5)*4095.0+0.5);
+    return vec4(oct_in(shaded),q.x+4096.0*q.y,receiver_kind(surface));
+}
+@fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> Opaque {
     let coord_dx = dpdx(v.uv);
     let coord_dy = dpdy(v.uv);
     let world_dx = dpdx(v.world);
@@ -1333,6 +1385,11 @@ fn river(v: Pixel, n: vec3<f32>, to_eye: vec3<f32>, shadow: f32) -> vec4<f32> {
     }
     let snow = seasonal_material(v,m,face,world_dx,world_dy);
     m = snow.surface;
+    if receiver_kind(v.surface) == 2.0 && distance < 12.0 {
+        let grain = stone_grain(v.world,max(length(world_dx),length(world_dy)));
+        m.color *= grain.w;
+        m.normal = normalize(m.normal+grain.xyz);
+    }
     let n = m.normal;
     let z = v.world.z;
     let waterline = 0.91-z*0.0125+(1.0-smoothstep(-22.8,-21.7,z))*3.48;
@@ -1391,7 +1448,7 @@ fn river(v: Pixel, n: vec3<f32>, to_eye: vec3<f32>, shadow: f32) -> vec4<f32> {
         }
         result *= 1.0-0.54*tire_contact;
     }
-    return vec4(tone(fog(result,v.world,-to_eye,distance)),1.0);
+    return Opaque(vec4(tone(fog(result,v.world,-to_eye,distance)),1.0),receiver_texel(n,face,v.surface));
 }
 
 fn water_screen_hit(p: vec3<f32>, ray: vec3<f32>, above: bool) -> vec4<f32> {

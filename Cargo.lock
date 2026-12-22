@@ -2029,6 +2029,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-iguazu"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-ir"
 version = "1.1.0"
 dependencies = [
@@ -2381,6 +2390,7 @@ name = "foreplay-soil"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-iguazu",
  "foreplay-lattice",
  "foreplay-quarry",
  "foreplay-tessera-scatter",
@@ -2417,6 +2427,7 @@ name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-quarry",
  "image",
  "pollster",
  "wgpu",

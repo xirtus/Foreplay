@@ -6,15 +6,17 @@
 #   3. Raindrops: raindrop_macro --bench 120 at 1920x1080, garden and studio
 #   4. Tessera 1M view on Metal (cross-checks the cluster DAG against Linux)
 #   5. Neptune shoreline bench, calm sea and default surf
+#   6. Matsynth's light memory on the graphics card (its own repository)
 # Each step waits for an idle Mac (1-min load < 3) and is killed after 40 minutes.
-# Own worktree + target dir next to fp-engine (never DeepSeek's tree); both deleted at the end.
+# Own worktree, Matsynth clone and target dir next to fp-engine (never DeepSeek's tree); all deleted at the end.
 # Results: ~/Projects/deluxeSoftware/bench-results/<stamp>/
 set -uo pipefail
-BRANCH=${BRANCH:-claude/project-thread-1s8961}
+BRANCH=${BRANCH:-master}
 FP=${FP:-$HOME/Projects/deluxeSoftware/fp-engine}
 BASE=$HOME/Projects/deluxeSoftware
 WT=$BASE/fp-bench-worktree
 TGT=$BASE/fp-bench-target
+MS=$BASE/fp-bench-matsynth
 OUT=$BASE/bench-results/$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$OUT"; exec > >(tee "$OUT/run.log") 2>&1
 echo "bench start $(date -u)  branch $BRANCH"
@@ -84,5 +86,18 @@ if checkout master; then
   done
 fi
 
-cd /; git -C "$FP" worktree remove --force "$WT"; git -C "$FP" worktree prune; rm -rf "$TGT"
+# --- Matsynth: goals are under 2 ms to update a hole and under 0.5 ms for the sun ---
+cd /; rm -rf "$MS"
+if git clone --depth 1 https://github.com/xirtus/matsynth.git "$MS"; then
+  cd "$MS"
+  echo "matsynth at $(git rev-parse --short HEAD)" | tee -a "$OUT/summary.txt"
+  cargo build --release --features gpu --example horizon_gpu || echo "matsynth build failed" >> "$OUT/summary.txt"
+  for m in cobblestone_square bark_brown_02; do
+    step "matsynth-light-$m" "$TGT/release/examples/horizon_gpu" "$m" 1024
+  done
+else
+  echo "matsynth clone failed" >> "$OUT/summary.txt"
+fi
+
+cd /; rm -rf "$MS"; git -C "$FP" worktree remove --force "$WT"; git -C "$FP" worktree prune; rm -rf "$TGT"
 echo "bench done $(date -u). results in $OUT"; cat "$OUT/summary.txt"

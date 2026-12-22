@@ -30,6 +30,7 @@ use bytemuck::{Pod, Zeroable};
 
 mod gpu;
 pub mod camera;
+#[cfg(any(test, feature = "demo"))]
 pub mod demo_scene;
 pub use gpu::{ScatterOptions, ScatterOutput, ScatterRenderer, ScatterStats, SHADOW_FORMAT};
 

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::{camera, demo_scene, select_cpu, validate_prototypes, ScatterInstance, ScatterLod, ScatterPrototype};
 
+/// The forest's meshes, grown once for all tests: the rocks take a while.
+fn prototypes() -> Vec<ScatterPrototype> {
+    static GROWN: std::sync::OnceLock<Vec<ScatterPrototype>> = std::sync::OnceLock::new();
+    GROWN.get_or_init(demo_scene::prototypes).clone()
+}
+
 #[test]
 fn buffer_layouts_are_fixed() {
     assert_eq!(std::mem::size_of::<ScatterInstance>(), 64);
@@ -19,7 +25,7 @@ fn lod_thresholds_must_fall() {
 
 #[test]
 fn near_instances_get_full_detail_far_ones_coarser_behind_ones_none() {
-    let protos = demo_scene::prototypes();
+    let protos = prototypes();
     let cam = camera::look_at([0.0, 0.3, 1.0], [0.0, 0.0, 0.0], 50f32.to_radians(), 1280, 720, 0.01, 50.0);
     let at = |x: f32, z: f32| ScatterInstance {
         m: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, z]],
@@ -43,7 +49,7 @@ fn gpu_selection_equals_cpu_reference() {
         return;
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
-    let protos = demo_scene::prototypes();
+    let protos = prototypes();
     let insts = demo_scene::forest(&protos, 20_000, 3).instances;
     let mut sc = crate::ScatterRenderer::new(
         &device,
@@ -72,7 +78,7 @@ fn gpu_selection_equals_cpu_reference() {
 #[test]
 fn no_plant_grows_through_a_rock() {
     use demo_scene::id;
-    let protos = demo_scene::prototypes();
+    let protos = prototypes();
     let forest = demo_scene::forest(&protos, 60_000, 7);
     // Every triangle of every boulder near the middle, as the picture shows it at full detail.
     let mut tris: Vec<[[f32; 3]; 3]> = Vec::new();
@@ -274,7 +280,7 @@ fn depth_view_and_gbuffer_draw_what_the_cpu_reference_selects() {
         }";
     let rgba = wgpu::TextureFormat::Rgba8Unorm;
     let depth = wgpu::TextureFormat::Depth32Float;
-    let protos = demo_scene::prototypes();
+    let protos = prototypes();
     let insts = demo_scene::forest(&protos, 20_000, 3).instances;
     let mut sc = crate::ScatterRenderer::with_options(
         &device,

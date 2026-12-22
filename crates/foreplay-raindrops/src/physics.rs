@@ -265,6 +265,101 @@ pub fn drop_flux(rain_mm_h: f32) -> f32 {
     depth_rate / vol
 }
 
+/// Kinematic viscosity of water at 20 C, m^2/s.
+pub const NU_WATER: f32 = 1.0e-6;
+
+/// The rain of one rate as the renderer needs it: who is in the air, who hits the ground,
+/// and how many, normalised so the drops together carry exactly the rain rate.
+///
+/// Marshall-Palmer counts drops per volume of air. The drops that *arrive* are that count
+/// times fall speed, so the ground sees relatively more big drops than the air holds.
+#[derive(Clone, Copy, Debug)]
+pub struct RainSpectrum {
+    /// Diameters (m) at evenly spaced quantiles of the drops in the air.
+    pub air: [f32; Self::N],
+    /// Diameters (m) at evenly spaced quantiles of the drops arriving on the ground.
+    pub ground: [f32; Self::N],
+    /// Drops per cubic metre of air.
+    pub per_m3: f32,
+    /// Drops arriving per square metre per second.
+    pub per_m2_s: f32,
+}
+
+impl RainSpectrum {
+    pub const N: usize = 32;
+
+    #[must_use]
+    pub fn new(rain_mm_h: f32) -> Self {
+        const BINS: usize = 512;
+        let (lo, hi) = (0.5f32, 5.0f32);
+        let lambda = 4.1 * rain_mm_h.max(0.1).powf(-0.21);
+        let step = (hi - lo) / BINS as f32;
+        let d_at = |i: usize| lo + (i as f32 + 0.5) * step;
+        let quantiles = |weight: &dyn Fn(f32) -> f32| {
+            let total: f32 = (0..BINS).map(|i| weight(d_at(i))).sum();
+            let mut out = [hi * 1.0e-3; Self::N];
+            let (mut sum, mut q) = (0.0, 0);
+            for i in 0..BINS {
+                sum += weight(d_at(i)) / total;
+                while q < Self::N && sum >= (q as f32 + 0.5) / Self::N as f32 {
+                    out[q] = d_at(i) * 1.0e-3;
+                    q += 1;
+                }
+            }
+            out
+        };
+        let count = |mm: f32| (-lambda * mm).exp();
+        let speed = |mm: f32| terminal_speed(mm * 1.0e-3);
+        let air = quantiles(&count);
+        let ground = quantiles(&|mm| count(mm) * speed(mm));
+        let mean = |f: &dyn Fn(f32) -> f32, d: &[f32]| d.iter().map(|&x| f(x)).sum::<f32>() / d.len() as f32;
+        let volume = mean(&|d| std::f32::consts::PI / 6.0 * d * d * d, &ground);
+        let per_m2_s = rain_mm_h.max(0.0) * 1.0e-3 / 3600.0 / volume;
+        Self { air, ground, per_m3: per_m2_s / mean(&terminal_speed, &air), per_m2_s }
+    }
+}
+
+/// Angular frequency (1/s) of capillary-gravity waves of wavenumber `k` (1/m) on deep water.
+#[must_use]
+pub fn wave_omega(k: f32) -> f32 {
+    (G * k + SIGMA_WATER / RHO_WATER * k * k * k).sqrt()
+}
+
+/// Slowest group speed of waves on water, m/s: inside `GROUP_MIN * t` a ripple ring is calm.
+pub const GROUP_MIN: f32 = 0.177;
+
+/// Surface height (m) at distance `rho` and time `t` after a cavity of depth `depth` and
+/// radius `radius` is released on calm deep water.
+///
+/// Linear wave theory (Cauchy-Poisson problem, stationary phase): each distance shows the
+/// one wavenumber whose *group* speed is `rho / t`, so the ring is a chirp, finest at the
+/// outside, with a calm disc inside, damped by viscosity as `exp(-2 nu k^2 t)`. The shader's
+/// `ripple` is this function; the test checks it against the full wave integral.
+#[must_use]
+pub fn ripple_height(rho: f32, t: f32, depth: f32, radius: f32) -> f32 {
+    if t <= 0.0 || rho <= 0.0 {
+        return 0.0;
+    }
+    let v = rho / t;
+    if v <= GROUP_MIN {
+        return 0.0;
+    }
+    let s = SIGMA_WATER / RHO_WATER;
+    let mut k = (4.0 * v * v / (9.0 * s)).max(370.0);
+    for _ in 0..4 {
+        let cg = (G + 3.0 * s * k * k) / (2.0 * wave_omega(k));
+        k *= (v / cg) * (v / cg);
+        k = k.max(370.0);
+    }
+    let w = wave_omega(k);
+    let cg = (G + 3.0 * s * k * k) / (2.0 * w);
+    let bend = ((3.0 * s * k - cg * cg) / w).max(2.0e-5);
+    let q = 0.25 * k * k * radius * radius;
+    let source = 0.5 * depth * radius * radius * q * (-q).exp();
+    let calm = ((v / GROUP_MIN - 1.0) / 0.15).clamp(0.0, 1.0);
+    -source * k / (k * rho * t * bend).sqrt() * (k * rho - w * t).sin() * (-2.0 * NU_WATER * k * k * t).exp() * calm
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +420,66 @@ mod tests {
     fn rayleigh_oscillation_tens_of_hertz() {
         let f = rayleigh_frequency(0.004);
         assert!(f > 20.0 && f < 80.0, "{f}");
+    }
+
+    #[test]
+    fn spectrum_carries_the_rain_rate_and_favours_big_drops_on_the_ground() {
+        for r in [2.0, 10.0, 25.0, 50.0] {
+            let s = RainSpectrum::new(r);
+            let volume: f32 = s.ground.iter().map(|d| std::f32::consts::PI / 6.0 * d * d * d).sum::<f32>() / 32.0;
+            let mm_h = s.per_m2_s * volume * 3.6e6;
+            assert!((mm_h / r - 1.0).abs() < 1e-3, "{mm_h} vs {r}");
+            assert!(s.ground.iter().sum::<f32>() > s.air.iter().sum::<f32>());
+        }
+        // Heavy rain: hundreds to a couple of thousand drops in a cubic metre of air.
+        let n = RainSpectrum::new(25.0).per_m3;
+        assert!((200.0..3000.0).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn ripples_match_the_full_wave_integral() {
+        let bessel0 = |x: f64| {
+            let n = 400;
+            (0..n).map(|i| (x * ((i as f64 + 0.5) / n as f64 * std::f64::consts::PI).sin()).cos()).sum::<f64>() / n as f64
+        };
+        let (depth, radius) = (0.004f64, 0.005f64);
+        let exact = |rho: f64, t: f64| {
+            let (n, top) = (6000, 3000.0);
+            let dk = top / n as f64;
+            (0..n)
+                .map(|i| {
+                    let k = (i as f64 + 0.5) * dk;
+                    let q = 0.25 * k * k * radius * radius;
+                    let h = -0.5 * depth * radius * radius * q * (-q).exp();
+                    let w = (9.81 * k + 7.2e-5 * k * k * k).sqrt();
+                    h * bessel0(k * rho) * (w * t).cos() * (-2.0e-6 * k * k * t).exp() * k * dk
+                })
+                .sum::<f64>()
+        };
+        // Stationary phase is a late-time result: it tightens as the ring grows.
+        for (t, bound) in [(0.1f64, 0.30), (0.2, 0.2), (0.4, 0.15)] {
+            let (mut err, mut all) = (0.0, 0.0);
+            for i in 0..60 {
+                // From just outside the calm disc to beyond the front.
+                let rho = t * (0.24 + 0.30 * i as f64 / 59.0);
+                let e = exact(rho, t);
+                let a = f64::from(ripple_height(rho as f32, t as f32, depth as f32, radius as f32));
+                err += (a - e).powi(2);
+                all += e * e;
+            }
+            let rel = (err / all).sqrt();
+            println!("ripple t {t}: relative error {rel:.3}");
+            assert!(rel < bound, "t {t}: relative error {rel}");
+        }
+    }
+
+    #[test]
+    fn no_wave_is_slower_than_water_allows() {
+        let slowest = (1..4000).map(|k| wave_omega(k as f32) / k as f32).fold(f32::MAX, f32::min);
+        assert!((slowest - 0.231).abs() < 0.003, "{slowest}");
+        let group = (1..4000)
+            .map(|k| wave_omega(k as f32 + 0.5) - wave_omega(k as f32 - 0.5))
+            .fold(f32::MAX, f32::min);
+        assert!((group - GROUP_MIN).abs() < 0.003, "{group}");
     }
 }
