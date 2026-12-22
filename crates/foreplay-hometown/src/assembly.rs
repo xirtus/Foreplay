@@ -69,6 +69,12 @@ pub struct Properties {
 impl Material {
     pub const COUNT: usize = 31;
 
+    /// Catches fire next to a flame.
+    #[must_use]
+    pub fn burns(self) -> bool {
+        self.properties().ignition.is_finite()
+    }
+
     #[must_use]
     pub fn properties(self) -> Properties {
         let never = f32::INFINITY;
@@ -165,6 +171,11 @@ const MASONRY: [Layer; 4] = [
     sheet(Material::Insulation, 0.050),
     solid(Material::Brick, 0.090),
 ];
+const OLD_BRICK: [Layer; 3] = [
+    sheet(Material::Drywall, DRYWALL),
+    solid(Material::Brick, 0.1125),
+    solid(Material::Brick, 0.1025),
+];
 const CURTAIN: [Layer; 1] = [frame(Material::Aluminium, 0.120, 1500, false)];
 const GLASS: [Layer; 1] = [frame(Material::Aluminium, 0.050, 1200, false)];
 const CORE: [Layer; 1] = [solid(Material::Concrete, 0.200)];
@@ -178,6 +189,7 @@ impl WallAssembly {
             Self::TimberInterior => &TIMBER_INTERIOR,
             Self::MetalStud => &METAL_STUD,
             Self::MasonryExterior => &MASONRY,
+            Self::OldBrick => &OLD_BRICK,
             Self::CurtainWall => &CURTAIN,
             Self::GlassPartition => &GLASS,
             Self::ConcreteCore => &CORE,

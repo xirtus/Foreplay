@@ -15,11 +15,29 @@ let mesh = hero.mesh(&skin);                             // positions, normals, 
 Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -- OUT_DIR 10 7`
 (CPU only: a crowd idle and walking, and two faces through all expressions).
 
+## Body builds
+`cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR a:build=Statue b:sex=0,waist=-2,hips=1`
+
+![Women](bodies-builds-women.jpg)
+![Men](bodies-builds-men.jpg)
+
 ## How it works
 - **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
   (overall mass) is bisected to hit the requested mass at a Siri density for the body fat. The other
   components are random within the population spread, so every seed is a different person.
+- **Body sliders** (`PersonRecipe::body`, a `BodyShape`): 19 areas (`BodyArea`: shoulders, neck, ribcage, back,
+  chest, bust, waist, belly, hips, buttocks, thighs, calves, arms, leg and arm length). Each moves its own tape
+  measurement by a set number of centimetres per step and leaves the other 18 within 0.1 cm
+  (`tests/body_shape.rs`). `Person::tape` reads the measurements back. -2 to 2 is the everyday range, 5 the limit.
+  The step sizes are our estimate of one standard deviation among adults, not taken from a survey table.
+  The recipe's mass is matched before the sliders; `Person::mass_kg` reports the finished body.
+- **Named builds** (`BODY_TYPES`): Willow, Runner, Classic, Straight, Pear, Lifter, Curvy, Full (women) and Lean,
+  Everyman, Swimmer, Statue, Titan, Stocky, Dad, Giant (men). `body_type("Statue").unwrap().recipe(seed)` makes a
+  new person with that build, `recipe.with_build(b)` puts it on someone you have.
+  Bodies are adults only and smooth at the groin, as if under underwear.
+- **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
+  recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
@@ -56,7 +74,7 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   protocol run cycle.
 
 ## Costs (this container, one CPU core, release)
-- Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
+- Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
@@ -71,6 +89,8 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
 ## Known gaps
+- Fat and muscle follow the bones; on this fast path they do not swing or press against each other
+  (`GennyCharacter` has the tissue solver).
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.

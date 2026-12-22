@@ -23,13 +23,38 @@ struct SkyView { m: mat4x4f, dir: vec4f };       // w = share of the sky
     return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
 
-fn sky_colour(d: vec3f) -> vec3f {
-    let up = max(d.y, 0.0);
-    var c = mix(sc.horizon.rgb, sc.sky.rgb, 1.0 - pow(1.0 - up, 3.5));
+fn sky_hash(p: vec2i) -> f32 {
+    var h = bitcast<u32>(p.x) * 0x8da6b343u ^ bitcast<u32>(p.y) * 0xd8163841u;
+    h ^= h >> 13u; h *= 0x5bd1e995u; h ^= h >> 15u;
+    return f32(h & 0xffffffu) / 16777215.0;
+}
+fn sky_noise(p: vec2f) -> f32 {
+    let c = vec2i(floor(p)); let t = fract(p); let f = t * t * (3.0 - 2.0 * t);
+    return mix(mix(sky_hash(c), sky_hash(c + vec2i(1, 0)), f.x), mix(sky_hash(c + vec2i(0, 1)), sky_hash(c + vec2i(1, 1)), f.x), f.y);
+}
+/// The sky without its clouds: enough for what lights a wall.
+fn sky_plain(d: vec3f) -> vec3f {
+    var c = mix(sc.horizon.rgb, sc.sky.rgb, smoothstep(-0.05, 0.38, max(d.y, 0.0)));
     let s = max(dot(d, sc.sun_dir.xyz), 0.0);
-    c += sc.sun.rgb * (0.03 * pow(s, 8.0) + 0.10 * pow(s, 90.0));
-    c += sc.sun.rgb * 12.0 * smoothstep(0.99985, 0.99993, s);
-    return c;
+    return c + sc.sun.rgb * vec3f(0.167, 0.151, 0.118) * (0.35 * pow(s, 4.0) + 0.9 * pow(s, 40.0));
+}
+fn sky_colour(d: vec3f) -> vec3f {
+    let c = sky_plain(d);
+    let q = d.xz / max(d.y + 0.16, 0.08);
+    let p = vec2f(q.x * 1.1 + 3.0, q.y * 2.3);
+    let n = 0.5 * sky_noise(p) + 0.25 * sky_noise(p * 2.03 + 11.0) + 0.15 * sky_noise(p * 4.1 + 5.0) + 0.1 * sky_noise(p * 8.3 + 2.0);
+    let cloud = smoothstep(0.47, 0.74, n) * smoothstep(0.02, 0.2, d.y);
+    let sun = sc.sun.rgb * 4.0 * smoothstep(0.99985, 0.99993, dot(d, sc.sun_dir.xyz));
+    return mix(c, (sc.sun.rgb * 0.13 + sc.horizon.rgb * 0.55), cloud * 0.5) + sun;
+}
+/// What stands around: trees and roofs beyond the road, for panes to mirror.
+fn surroundings(d: vec3f) -> vec3f {
+    let sky = sky_colour(normalize(vec3f(d.x, max(d.y, 0.0), d.z)));
+    let a = atan2(d.z, d.x) * 9.0;
+    let crown = 0.10 + 0.14 * sky_noise(vec2f(a, 1.0)) + 0.05 * sky_noise(vec2f(a * 5.0, 2.0)) + 0.02 * sky_noise(vec2f(a * 23.0, 3.0));
+    let lit = 0.45 + 0.55 * max(dot(normalize(vec3f(d.x, 0.0, d.z)), -sc.sun_dir.xyz), 0.0);
+    let leaf = vec3f(0.060, 0.080, 0.032) * lit * (0.6 + 0.9 * sky_noise(vec2f(a * 19.0, d.y * 60.0)));
+    return mix(sky, leaf, smoothstep(crown + 0.012, crown - 0.012, d.y));
 }
 fn ign(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))); }
 
@@ -90,7 +115,7 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
         let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
         let a = 6.2831853 * fract(turn + f32(i) * 0.618034);
         let lit = select(textureSampleCompareLevel(sky_maps, cmp, uv + e * vec2f(cos(a), sin(a)), i, q.z), 1.0, max(abs(q.x), abs(q.y)) >= 1.0);
-        sky += lit * w * sky_colour(sky_views[i].dir.xyz);
+        sky += lit * w * sky_plain(sky_views[i].dir.xyz);
         open_ += lit * sky_views[i].dir.w;
     }
     // light from the ground outside and from walls the sky reaches
@@ -126,7 +151,7 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
     let fv = f0 + (max(vec3f(1.0 - albedo.a), f0) - f0) * pow(1.0 - ndv, 5.0);
     let gloss = 1.0 - smoothstep(0.1, 0.75, albedo.a);
     let rv = reflect(-v, n);
-    c += fv * ao * mix(0.35, 1.0, gloss) * (sky_colour(rv) * seen * seen + shine_lamp * 0.8 + bounce);
+    c += fv * ao * mix(0.35, 1.0, gloss) * (sky_plain(rv) * seen * seen + shine_lamp * 0.8 + bounce);
     // glowing things carry colours above one
     c += max(albedo.rgb - vec3f(1.0), vec3f(0.0));
     return c;
@@ -154,13 +179,16 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
     let gd = textureLoad(glass_depth, at, 0);
     if (gd < d) {
         let g = textureLoad(glass_normal, at, 0);
-        let n = normalize(g.xyz);
+        // old panes are never quite flat
+        let w0 = world_at(pos.xy, gd);
+        let bend = vec3f(sky_noise(w0.xy * 2.3 + w0.z), sky_noise(w0.zy * 2.1 + 9.0), sky_noise(w0.xz * 1.9 + 4.0)) - 0.5;
+        let n = normalize(normalize(g.xyz) + bend * 0.022);
         let cosv = abs(dot(n, view));
-        let f = 0.05 + 0.95 * pow(1.0 - cosv, 5.0);
+        let f = 0.13 + 0.87 * pow(1.0 - cosv, 5.0);
         let p = world_at(pos.xy, gd);
         let r = reflect(view, n);
         let lit = sun_light(p, n * sign(dot(n, sc.sun_dir.xyz)), ign(pos.xy));
-        var mirror = sky_colour(r);
+        var mirror = surroundings(r);
         if (r.y < 0.02) { mirror = mix(mirror, vec3f(0.10, 0.10, 0.09), smoothstep(0.02, -0.02, r.y)); }
         // indoors a pane mirrors the dim room, not the sky
         var inside = false;

@@ -71,7 +71,7 @@ struct Decorator<'a> {
 }
 
 /// Height of a hanging ceiling or drywall below the floor above.
-fn ceiling_height(b: &Building, s: usize) -> f64 {
+pub(crate) fn ceiling_height(b: &Building, s: usize) -> f64 {
     let f = b.construction.floor();
     let board = if f.ceiling == Some(crate::assembly::Material::CeilingTile) { 0.016 } else { crate::assembly::DRYWALL };
     if s + 1 == b.storeys.len() && b.construction == Construction::TimberFrame {
