@@ -598,6 +598,12 @@ fn count_ast_ops(stmts: &[Stmt]) -> usize {
                     + count_ast_ops(step)
                     + count_ast_ops(body);
             }
+            Stmt::Block(body) | Stmt::Group(body) | Stmt::Function { body, .. } => {
+                total += count_ast_ops(body);
+            }
+            Stmt::Break | Stmt::Continue => total += 1,
+            Stmt::Return(value) => total += 1 + value.as_ref().map_or(0, count_expr),
+            Stmt::At { .. } => {}
             Stmt::ExprStmt(e) => total += count_expr(e),
         }
     }
