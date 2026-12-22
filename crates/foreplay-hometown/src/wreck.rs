@@ -17,6 +17,8 @@ const NONE: u32 = u32::MAX;
 /// Buildings are built for this many times their own weight at least.
 const SAFETY: f32 = 2.2;
 const G: f32 = 9.81;
+/// No piece of a building flies faster than this, m/s.
+const FASTEST: f32 = 30.0;
 /// Share of a contact's push in one step that a joint feels at once.
 const BLUNT: f32 = 0.35;
 
@@ -29,6 +31,8 @@ pub enum Event {
     Shatter { part: u32, velocity: Vec3 },
     /// A loose piece of drywall or tile was crushed to powder and crumbs.
     Crumble { part: u32, velocity: Vec3 },
+    /// A part burnt away.
+    Ash { part: u32 },
     /// Loose pieces struck something.
     Impact { at: Vec3, material: Material, force: f32 },
 }
@@ -97,6 +101,9 @@ pub struct Wreck {
     ground: Ground,
     world: r3d::PhysicsWorld,
     limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
+    /// How far every carrying part gave under the building's own weight. It was built like that,
+    /// so nothing is seen to move by this much.
+    settled_by: Vec<Pair6>,
     gravity_load: Vec<Pair6>,
     contact: Vec<Vec3>,
     touched: Vec<u32>,
@@ -122,7 +129,7 @@ fn carries(p: &Part) -> bool {
 
 /// Too light or soft to stop anything.
 fn flimsy(p: &Part) -> bool {
-    matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger)
+    matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger | PartKind::Facing)
 }
 
 /// Small bits hit the ground, the building and big pieces, but not each other.
@@ -151,6 +158,18 @@ fn soft_collider(p: &Part, mass: f32, i: u32, small: bool) -> r3d::ColliderBuild
 }
 
 impl Wreck {
+    /// How battered a part looks: whole while it stands untouched, worst once it has fallen.
+    #[must_use]
+    pub fn wear(&self, i: usize) -> f32 {
+        if self.body_of[i] != 0 {
+            0.95
+        } else if self.broken[i] != 0 {
+            0.6
+        } else {
+            0.0
+        }
+    }
+
     /// Takes over a building. `dt` is the time step it will be moved with.
     #[must_use]
     pub fn new(frame: Frame, ground: Ground, dt: f32) -> Self {
@@ -199,6 +218,7 @@ impl Wreck {
             ground,
             world: r3d::PhysicsWorld::new(),
             limbs: Vec::new(),
+            settled_by: Vec::new(),
             gravity_load: Vec::new(),
             contact: vec![Vec3::ZERO; n],
             touched: Vec::new(),
@@ -372,6 +392,7 @@ impl Wreck {
             }
         }
         self.solver.v.fill(Pair6::default());
+        self.settled_by = self.solver.u.clone();
         self.standing = (nodes, springs);
         self.gravity_load = load;
     }
@@ -603,6 +624,59 @@ impl Wreck {
         }
     }
 
+    /// Leaves a part's fasteners `left` of their strength, 1 to 0.
+    pub fn weaken(&mut self, part: u32, left: f32) {
+        let links: Vec<u32> = self.links_of(part).collect();
+        for k in links {
+            let s = self.joint_spring[k as usize];
+            if s != NONE {
+                let spring = &mut self.solver.springs[s as usize];
+                if left < spring.left - 0.02 {
+                    spring.left = left.max(0.01);
+                    self.quiet = 0;
+                }
+            }
+        }
+    }
+
+    /// Lets go of a part that only hangs on others, such as a sheet whose screws no longer hold.
+    pub fn drop_part(&mut self, part: u32) {
+        let i = part as usize;
+        if self.node[i] == NONE && self.host[i] != NONE && !self.gone[i] {
+            self.tear(part);
+        }
+    }
+
+    /// Takes a part out of the world: it has burnt away.
+    pub fn burn_away(&mut self, part: u32) {
+        let i = part as usize;
+        if self.gone[i] {
+            return;
+        }
+        if self.node[i] == NONE {
+            self.drop_part(part);
+        } else {
+            let cut: Vec<u32> = self.links_of(part).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+            for k in cut {
+                self.kill_joint(k);
+            }
+            if self.body_of[i] == 0 {
+                self.split(0);
+            }
+        }
+        if !self.gone[i] {
+            self.shatter(part);
+            self.events.pop();
+            self.events.push(Event::Ash { part });
+        }
+    }
+
+    /// Joints between parts, as they were built.
+    #[must_use]
+    pub fn joints(&self) -> &[Joint] {
+        &self.joints
+    }
+
     /// Lets a limb take part from now on.
     pub fn add_limb(&mut self, l: Limb) -> usize {
         let mid = (l.a + l.b) * 0.5;
@@ -753,6 +827,7 @@ impl Wreck {
             if self.gone[i as usize] {
                 continue;
             }
+            self.shed(i, f.length());
             self.pass_on(i, f, &mut load);
         }
         self.structure(&load, shake);
@@ -792,6 +867,12 @@ impl Wreck {
                 rb.set_linvel(Vec3::ZERO, true);
                 continue;
             }
+            if rb.linvel().length_squared() > FASTEST * FASTEST {
+                // squeezed out from between two big things, like a wet bar of soap
+                let v = rb.linvel().clamp_length_max(FASTEST * 0.6);
+                self.world.bodies[b.handle].set_linvel(v, true);
+            }
+            let rb = &self.world.bodies[b.handle];
             let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
             let (q, t) = (rb.position().rotation, rb.position().translation);
             for &i in &b.parts {
@@ -810,6 +891,22 @@ impl Wreck {
         }
         self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
+    }
+
+    /// Bricks, slates and panes jump off a part that takes a blow, the badly bedded ones first.
+    fn shed(&mut self, i: u32, blow: f32) {
+        let off: Vec<u32> = self.guests[i as usize]
+            .iter()
+            .copied()
+            .filter(|&g| {
+                self.rest[g as usize].kind == PartKind::Facing && blow * 0.12 > self.joints[self.host_joint[g as usize] as usize].shear
+            })
+            .collect();
+        for g in off {
+            if !self.gone[g as usize] {
+                self.tear(g);
+            }
+        }
     }
 
     /// Follows a push from the part it hits to the structure, breaking fasteners on the way.
@@ -915,7 +1012,9 @@ impl Wreck {
             if n == NONE {
                 continue;
             }
-            let u = self.solver.u[n as usize];
+            let mut u = self.solver.u[n as usize];
+            u.t -= self.settled_by[n as usize].t;
+            u.r -= self.settled_by[n as usize].r;
             let at = self.rest[i].center + u.t + u.r.cross(self.rest[i].center - self.rest[root as usize].center);
             if at.distance_squared(self.parts[i].center) > 1.0e-6 {
                 self.parts[i].center = at;

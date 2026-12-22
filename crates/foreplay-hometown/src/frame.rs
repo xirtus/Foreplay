@@ -39,6 +39,16 @@ impl Detail {
 /// Builds and joins everything.
 #[must_use]
 pub fn build(b: &Building, detail: Detail) -> Frame {
+    let mut out = pieces(b, detail);
+    let ground = if b.construction == Construction::TimberFrame { -0.45 } else { 0.0 };
+    out.join(ground);
+    out.prune();
+    out
+}
+
+/// Every part in its place, not joined yet, for those who change some of them first.
+#[must_use]
+pub fn pieces(b: &Building, detail: Detail) -> Frame {
     let mut k = Builder { out: Frame::default(), detail, seed: b.seed, board: 0 };
     let floor = b.construction.floor();
     for s in 0..b.storeys.len() {
@@ -47,9 +57,6 @@ pub fn build(b: &Building, detail: Detail) -> Frame {
     for r in &b.roofs {
         k.roof(b, r);
     }
-    let ground = if b.construction == Construction::TimberFrame { -0.45 } else { 0.0 };
-    k.out.join(ground);
-    k.out.prune();
     k.out
 }
 

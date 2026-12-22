@@ -83,6 +83,9 @@ pub struct Species {
     pub bark_pattern: u32,
     /// Trunk thickness relative to the usual for its height (redwood ~2).
     pub girth: f32,
+    /// How far up its height the trunk goes on as one stem before the crown
+    /// divides it: high in birch, low in oak. Conifers always keep theirs.
+    pub leader: f32,
 }
 
 pub const OAK: Species = Species {
@@ -109,6 +112,7 @@ pub const OAK: Species = Species {
     leaf_autumn: [0.38, 0.20, 0.05],
     bark_pattern: 0,
     girth: 1.0,
+    leader: 0.42,
 };
 
 pub const BEECH: Species = Species {
@@ -135,6 +139,7 @@ pub const BEECH: Species = Species {
     leaf_autumn: [0.48, 0.22, 0.04],
     bark_pattern: 1,
     girth: 1.0,
+    leader: 0.62,
 };
 
 pub const BIRCH: Species = Species {
@@ -161,6 +166,7 @@ pub const BIRCH: Species = Species {
     leaf_autumn: [0.62, 0.45, 0.05],
     bark_pattern: 2,
     girth: 1.0,
+    leader: 0.88,
 };
 
 pub const MAPLE: Species = Species {
@@ -187,6 +193,7 @@ pub const MAPLE: Species = Species {
     leaf_autumn: [0.62, 0.07, 0.03],
     bark_pattern: 0,
     girth: 1.0,
+    leader: 0.55,
 };
 
 pub const SPRUCE: Species = Species {
@@ -213,6 +220,7 @@ pub const SPRUCE: Species = Species {
     leaf_autumn: [0.03, 0.075, 0.032],
     bark_pattern: 3,
     girth: 1.0,
+    leader: 1.0,
 };
 
 pub const PINE: Species = Species {
@@ -239,6 +247,7 @@ pub const PINE: Species = Species {
     leaf_autumn: [0.06, 0.12, 0.04],
     bark_pattern: 3,
     girth: 1.0,
+    leader: 1.0,
 };
 
 pub const FIR: Species = Species {
@@ -265,6 +274,7 @@ pub const FIR: Species = Species {
     leaf_autumn: [0.025, 0.065, 0.042],
     bark_pattern: 1,
     girth: 0.95,
+    leader: 1.0,
 };
 
 pub const DOUGLAS: Species = Species {
@@ -291,6 +301,7 @@ pub const DOUGLAS: Species = Species {
     leaf_autumn: [0.04, 0.095, 0.038],
     bark_pattern: 3,
     girth: 1.25,
+    leader: 1.0,
 };
 
 pub const REDWOOD: Species = Species {
@@ -317,6 +328,7 @@ pub const REDWOOD: Species = Species {
     leaf_autumn: [0.04, 0.09, 0.035],
     bark_pattern: 4,
     girth: 2.1,
+    leader: 1.0,
 };
 
 pub const FERN: Species = Species {
@@ -343,6 +355,7 @@ pub const FERN: Species = Species {
     leaf_autumn: [0.36, 0.20, 0.06],
     bark_pattern: 1,
     girth: 1.0,
+    leader: 0.0,
 };
 
 pub const HAZEL: Species = Species {
@@ -369,6 +382,7 @@ pub const HAZEL: Species = Species {
     leaf_autumn: [0.45, 0.36, 0.06],
     bark_pattern: 1,
     girth: 1.0,
+    leader: 0.0,
 };
 
 /// Every species, in id order. Trees first, then the understory.
