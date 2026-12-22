@@ -1725,7 +1725,10 @@ impl Arrangement {
             .collect()
     }
 
-    /// Joins the pieces of each source polygon to as few simple outlines as a greedy walk gives.
+    /// Joins the pieces of each source polygon to a few large faces.
+    ///
+    /// The first try takes any simple outline. If the caller cannot use that from any corner,
+    /// the polygon is joined to convex faces. An untouched source polygon stays as it was.
     fn merge(&self, kept: &[Kept], ok: &PolygonTest<'_>) -> Vec<Outline> {
         let source = |t: u32| (self.tris[t as usize].input, self.tris[t as usize].polygon);
         // `kept` is in source order, so each polygon is one run.
@@ -1739,103 +1742,150 @@ impl Arrangement {
                 if run.len() == 1 {
                     return vec![(run[0].0.to_vec(), run[0].1, run[0].2)];
                 }
-                let normal = |t: u32| self.tris[t as usize].plane.unit();
                 let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
                 for (i, r) in run.iter().enumerate() {
                     for k in 0..3 {
                         edges.insert((r.0[k], r.0[(k + 1) % 3]), i as u32);
                     }
                 }
+                let flip = run[0].2;
                 let given = self.corners.len() as u32;
                 let cut = run.iter().any(|r| r.0.iter().any(|&p| p >= given));
-                let cap = if cut { MAX_CORNERS } else { usize::MAX };
-                let mut used = vec![false; run.len()];
-                let mut out = Vec::new();
-                for start in 0..run.len() {
-                    if used[start] {
-                        continue;
-                    }
-                    used[start] = true;
-                    let n0 = normal(run[start].1);
-                    let [a, b, c] = run[start].0;
-                    let mut next: HashMap<u32, u32> = HashMap::from([(a, b), (b, c), (c, a)]);
-                    let mut members = vec![start];
-                    let mut todo = std::collections::VecDeque::from([(a, b), (b, c), (c, a)]);
-                    while let Some((u, v)) = todo.pop_front() {
-                        if next.get(&u) != Some(&v) {
+                let (first, id) = (run[0].1 as usize, source(run[0].1));
+                let same = |t: &&Tri| (t.input, t.polygon) == id;
+                let whole = self.tris[first..].iter().take_while(same).count()
+                    + self.tris[..first].iter().rev().take_while(same).count();
+                for convex in [false, true] {
+                    let mut used = vec![false; run.len()];
+                    let mut out = Vec::new();
+                    let mut all_fit = true;
+                    for start in 0..run.len() {
+                        if used[start] {
                             continue;
                         }
-                        let Some(&i) = edges.get(&(v, u)) else {
-                            continue;
-                        };
-                        let r = &run[i as usize];
-                        // Faces a little out of plane stay together, as in the source.
-                        if used[i as usize] || normal(r.1).dot(n0) < 1.0 - 1e-6 {
-                            continue;
-                        }
-                        let Some(&x) = r.0.iter().find(|&&x| x != u && x != v) else {
-                            continue;
-                        };
-                        let after = next.get(&v) == Some(&x);
-                        let before = next.get(&x) == Some(&u);
-                        if after && before {
-                            continue;
-                        } else if after {
-                            next.insert(u, x);
-                            next.remove(&v);
-                            todo.push_back((u, x));
-                        } else if before {
-                            next.insert(x, v);
-                            next.remove(&u);
-                            todo.push_back((x, v));
-                        } else if next.contains_key(&x) || next.len() >= cap {
-                            continue;
-                        } else {
-                            next.insert(u, x);
-                            next.insert(x, v);
-                            todo.push_back((u, x));
-                            todo.push_back((x, v));
-                        }
-                        used[i as usize] = true;
-                        members.push(i as usize);
-                    }
-                    let (t, flip) = (run[start].1, run[start].2);
-                    let first = if next.contains_key(&a) {
-                        a
-                    } else {
-                        next.keys().copied().min().unwrap_or(a)
-                    };
-                    let mut points = vec![first];
-                    while let Some(&p) = points.last().and_then(|p| next.get(p)) {
-                        if p == first || points.len() > next.len() {
-                            break;
-                        }
-                        points.push(p);
-                    }
-                    if members.len() > 1 {
-                        let fits = |points: &[u32]| {
-                            let at: Vec<DVec3> = points.iter().map(|&p| self.place(p)).collect();
-                            ok(&at, if flip { -n0 } else { n0 })
-                        };
-                        // The other diagonal of a quad may work where the first does not.
-                        let good = fits(&points)
-                            || points.len() == 4 && {
+                        let cap = if cut { MAX_CORNERS } else { usize::MAX };
+                        let (mut points, members) =
+                            self.grow(run, &edges, &mut used, start, cap, convex);
+                        let t = run[start].1;
+                        let untouched = !cut && members.len() == whole;
+                        if members.len() > 1 && !untouched {
+                            let n =
+                                self.tris[t as usize].plane.unit() * if flip { -1.0 } else { 1.0 };
+                            let fits = (0..points.len().min(MAX_CORNERS)).any(|_| {
                                 points.rotate_left(1);
-                                fits(&points)
-                            };
-                        if points.len() != next.len() || !good {
-                            for m in members {
-                                out.push((run[m].0.to_vec(), run[m].1, flip));
+                                let at: Vec<DVec3> =
+                                    points.iter().map(|&p| self.place(p)).collect();
+                                ok(&at, n)
+                            });
+                            if !fits {
+                                all_fit = false;
+                                if !convex {
+                                    break;
+                                }
+                                out.extend(
+                                    members.iter().map(|&m| (run[m].0.to_vec(), run[m].1, flip)),
+                                );
+                                continue;
                             }
-                            continue;
                         }
+                        out.push((points, t, flip));
                     }
-                    out.push((points, t, flip));
+                    if all_fit || convex {
+                        return out;
+                    }
                 }
-                out
+                Vec::new()
             })
             .collect();
         parts.into_iter().flatten().collect()
+    }
+
+    /// Adds neighbours to one piece while the outline stays simple. Gives outline and pieces.
+    fn grow(
+        &self,
+        run: &[Kept],
+        edges: &HashMap<(u32, u32), u32>,
+        used: &mut [bool],
+        start: usize,
+        cap: usize,
+        convex: bool,
+    ) -> (Vec<u32>, Vec<usize>) {
+        let normal = |t: u32| self.tris[t as usize].plane.unit();
+        let n0 = normal(run[start].1);
+        let plane = &self.tris[run[start].1 as usize].plane;
+        let turn = |a: u32, b: u32, c: u32| {
+            let q = [a, b, c].map(|i| &self.pool.pts[i as usize]);
+            orient(q[0], q[1], q[2], plane.u, plane.v) * if run[start].2 { -1 } else { 1 }
+        };
+        used[start] = true;
+        let [a, b, c] = run[start].0;
+        let mut next: HashMap<u32, u32> = HashMap::from([(a, b), (b, c), (c, a)]);
+        let mut prev: HashMap<u32, u32> = HashMap::from([(b, a), (c, b), (a, c)]);
+        let mut members = vec![start];
+        let mut todo = std::collections::VecDeque::from([(a, b), (b, c), (c, a)]);
+        while let Some((u, v)) = todo.pop_front() {
+            if next.get(&u) != Some(&v) {
+                continue;
+            }
+            let Some(&i) = edges.get(&(v, u)) else {
+                continue;
+            };
+            let r = &run[i as usize];
+            // Faces a little out of plane stay together, as in the source.
+            if used[i as usize] || normal(r.1).dot(n0) < 1.0 - 1e-6 {
+                continue;
+            }
+            let Some(&x) = r.0.iter().find(|&&x| x != u && x != v) else {
+                continue;
+            };
+            let after = next.get(&v) == Some(&x);
+            let before = next.get(&x) == Some(&u);
+            let mut link = |p: u32, q: u32| {
+                next.insert(p, q);
+                prev.insert(q, p);
+                todo.push_back((p, q));
+            };
+            if after && before {
+                continue;
+            } else if after {
+                link(u, x);
+                next.remove(&v);
+                prev.remove(&v);
+            } else if before {
+                link(x, v);
+                next.remove(&u);
+                prev.remove(&u);
+            } else {
+                if next.contains_key(&x) || next.len() >= cap {
+                    continue;
+                }
+                if convex && (turn(prev[&u], u, x) < 0 || turn(x, v, next[&v]) < 0) {
+                    continue;
+                }
+                let mut link = |p: u32, q: u32| {
+                    next.insert(p, q);
+                    prev.insert(q, p);
+                    todo.push_back((p, q));
+                };
+                link(u, x);
+                link(x, v);
+            }
+            used[i as usize] = true;
+            members.push(i as usize);
+        }
+        let first = if next.contains_key(&a) {
+            a
+        } else {
+            next.keys().copied().min().unwrap_or(a)
+        };
+        let mut points = vec![first];
+        while let Some(&p) = points.last().and_then(|p| next.get(p)) {
+            if p == first || points.len() > next.len() {
+                break;
+            }
+            points.push(p);
+        }
+        (points, members)
     }
 
     /// Takes out cut points in the middle of straight borders and refills the faces round them.

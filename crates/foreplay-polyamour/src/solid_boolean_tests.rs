@@ -68,6 +68,14 @@ fn measure(g: &GeoDetail) -> (f64, f64) {
         edges.iter().all(|&(a, b)| edges.contains(&(b, a))),
         "open edge"
     );
+    // Fans from the first corner, which many operators use, have the same area.
+    let fan: f64 = mesh
+        .faces
+        .iter()
+        .flat_map(|f| (1..f.verts.len() - 1).map(|i| [0, i, i + 1].map(|i| f.verts[i])))
+        .map(|t| t.map(|i| mesh.positions[i as usize].as_dvec3()))
+        .map(|[a, b, c]| (b - a).cross(c - a).length() / 2.0)
+        .sum();
     let tri = mesh.triangulate();
     let (mut v, mut s) = (0.0, 0.0);
     for t in tri.indices.chunks_exact(3) {
@@ -75,6 +83,7 @@ fn measure(g: &GeoDetail) -> (f64, f64) {
         v += a.dot(b.cross(c)) / 6.0;
         s += (b - a).cross(c - a).length() / 2.0;
     }
+    assert!((fan - s).abs() < 1e-5 * s, "fan {fan}, ears {s}");
     (v, s)
 }
 

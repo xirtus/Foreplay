@@ -155,19 +155,22 @@ pub fn solid_boolean(
     Ok(out)
 }
 
-/// The same triangles that every other operator sees for this polygon are all turned one way.
+/// Operators split a face into a fan from its first corner or clip its ears. Both must work.
 fn polygon_ok(p: &[DVec3], normal: DVec3) -> bool {
     let at: Vec<Vec3> = p.iter().map(|p| p.as_vec3()).collect();
+    let good = |tris: &mut dyn Iterator<Item = [usize; 3]>| {
+        let (mut total, mut worst) = (0.0, 0.0f64);
+        for t in tris {
+            let [a, b, c] = t.map(|i| at[i].as_dvec3());
+            let area = (b - a).cross(c - a).dot(normal);
+            total += area;
+            worst = worst.min(area);
+        }
+        total > 0.0 && worst >= -1e-6 * total
+    };
     let ids: Vec<u32> = (0..p.len() as u32).collect();
-    let mut total = 0.0;
-    let mut worst = 0.0f64;
-    for t in PolyMesh::ear_clip_polygon(&ids, &at, normal.as_vec3()) {
-        let [a, b, c] = t.map(|i| at[i].as_dvec3());
-        let area = (b - a).cross(c - a).dot(normal);
-        total += area;
-        worst = worst.min(area);
-    }
-    total > 0.0 && worst >= -1e-6 * total
+    good(&mut (1..p.len() - 1).map(|i| [0, i, i + 1]))
+        && good(&mut PolyMesh::ear_clip_polygon(&ids, &at, normal.as_vec3()).into_iter())
 }
 
 /// The polygons of `g` as triangles. `base` is added to primitive numbers.

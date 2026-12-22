@@ -153,7 +153,7 @@ fn ops(a: &SolidInput, b: &SolidInput) -> [SolidMesh; 3] {
     let arranged = Arrangement::new(&[a.clone(), b.clone()]).unwrap();
     [UNION, INTER, MINUS].map(|rule| {
         let tris = arranged.extract(rule, None).unwrap();
-        let polys = arranged.extract(rule, Some(&|_, _| true)).unwrap();
+        let polys = arranged.extract(rule, Some(&fan_ok)).unwrap();
         assert_manifold(&tris);
         assert_manifold(&polys);
         let (t, p) = (measure(&tris), measure(&polys));
@@ -324,12 +324,17 @@ fn a_minus_a_is_empty_and_a_or_a_is_a() {
     }
 }
 
+/// A fan from the first corner covers the polygon once.
+fn fan_ok(p: &[DVec3], n: DVec3) -> bool {
+    (1..p.len() - 1).all(|i| (p[i] - p[0]).cross(p[i + 1] - p[0]).dot(n) >= -1e-12)
+}
+
 #[test]
 fn square_hole_leaves_clean_walls() {
     let a = cube([0.0; 3], 1.0);
     let b = boxed(DVec3::ZERO, DVec3::new(0.2, 1.0, 0.2), DMat3::IDENTITY);
     let arranged = Arrangement::new(&[a, b]).unwrap();
-    let m = arranged.extract(MINUS, Some(&|_, _| true)).unwrap();
+    let m = arranged.extract(MINUS, Some(&fan_ok)).unwrap();
     assert_manifold(&m);
     assert!((measure(&m).0 - 0.84).abs() < 1e-7, "{:?}", measure(&m));
     let mut count: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
