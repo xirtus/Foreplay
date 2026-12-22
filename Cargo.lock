@@ -2234,6 +2234,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-fps",
  "foreplay-gameplay",
+ "foreplay-people",
  "foreplay-physics",
  "foreplay-render",
  "foreplay-rpg",

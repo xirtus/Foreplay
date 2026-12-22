@@ -32,10 +32,16 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
 
 ## Costs (this container, one CPU core, release)
 - Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
-- Pose + skin 18,439 vertices: ~5 ms CPU (LBS); move to GPU skinning for crowds.
+- Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
 ## Known gaps
 - Eyes on the lod1 mesh are flat (no eyeball): Persona's FaceRig/eye shader is the fix (Persona line).
 - No hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Hands are MHR's smooth glove; fingers follow one Genny carpal bone.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+
+## In games
+- `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
+  passers-by into Persona people (`play/crowd.rs`, `Crowd::use_persona_people`). Without a plugin
+  list the showcase keeps its imported townsfolk models.
+- Standalone copy (GPL-3, with the GPU tissue solver as `genny-tissue`): github.com/xirtus/genny.

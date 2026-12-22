@@ -7,6 +7,7 @@
 use crate::basis::Basis;
 use crate::face::{FaceMuscles, MHR_EXPRESSIONS};
 use crate::motion::Motion;
+use crate::outfit::{Outfit, Region};
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
@@ -124,9 +125,14 @@ impl PersonRecipe {
         body[1] = build_axis_value(self.sex) + 0.25 * self.variety * r.normal().clamp(-2.0, 2.0);
         let mut head = [0.0f32; HEAD_COMPONENTS];
         for (i, c) in head.iter_mut().enumerate() {
-            let sd = self.face_variety * if i < 8 { 0.9 } else { 0.6 };
+            let sd = self.face_variety * if i < 8 { 0.75 } else { 0.55 };
             *c = sd * r.normal().clamp(-2.5, 2.5);
         }
+        // MHR head components 0 and 1 carry most of the female/male face
+        // difference (Persona's face work found a female head near -1.6, -1.4).
+        let s = self.sex.clamp(0.0, 1.0);
+        head[0] += -1.6 * (1.0 - s);
+        head[1] += -1.4 * (1.0 - s);
         (body, head)
     }
 }
@@ -165,6 +171,8 @@ pub struct PersonMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
+    /// Linear RGB per vertex: skin tone, painted clothes and hair.
+    pub colors: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
 }
 
@@ -184,6 +192,9 @@ pub struct Person {
     /// Measured from the final mesh.
     pub mass_kg: f32,
     pub height_m: f32,
+    /// Painted-on clothes and hair (change it, then call [`Person::set_outfit`]).
+    pub outfit: Outfit,
+    regions: Vec<Region>,
     /// Rest skin -> Genny space scale (head uses it for expressions).
     head_scale: f32,
     face: [f32; MHR_EXPRESSIONS],
@@ -294,8 +305,12 @@ impl Person {
         let body = GennyBody::from_rigged(&anatomy, &rig)?;
         let (glo, ghi) = y_range(&body.rest_positions);
         let head_scale = (ghi - glo) / recipe.height_m;
+        let outfit = Outfit::random(recipe.seed, recipe.sex);
+        let regions = outfit.regions(&body.rest_positions);
         Ok(Person {
             recipe: *recipe,
+            outfit,
+            regions,
             body_coefficients: body_c,
             head_coefficients: head_c,
             anatomy,
@@ -306,6 +321,32 @@ impl Person {
             face: [0.0; MHR_EXPRESSIONS],
             seam: seam_split(basis),
         })
+    }
+
+    /// Change the painted outfit.
+    pub fn set_outfit(&mut self, outfit: Outfit) {
+        self.outfit = outfit;
+        self.regions = outfit.regions(&self.body.rest_positions);
+    }
+
+    /// What covers each skin vertex.
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    /// Linear RGB per skin vertex (welded order).
+    pub fn vertex_colors(&self) -> Vec<[f32; 3]> {
+        let skin = self.skin_albedo();
+        self.regions
+            .iter()
+            .map(|r| match r {
+                Region::Skin => skin,
+                Region::Hair => self.outfit.hair_color,
+                Region::Top => self.outfit.top,
+                Region::Bottom => self.outfit.bottom,
+                Region::Shoes => self.outfit.shoes,
+            })
+            .collect()
     }
 
     /// Set the face from muscle activations.
@@ -380,6 +421,10 @@ impl Person {
             positions: self.seam.source.iter().map(|&s| skin[s as usize]).collect(),
             normals: self.seam.source.iter().map(|&s| n[s as usize]).collect(),
             uvs: self.seam.uvs.clone(),
+            colors: {
+                let c = self.vertex_colors();
+                self.seam.source.iter().map(|&s| c[s as usize]).collect()
+            },
             indices: self.seam.indices.clone(),
         }
     }

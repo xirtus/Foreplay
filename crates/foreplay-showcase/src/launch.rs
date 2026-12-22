@@ -225,6 +225,12 @@ pub fn island_game(scene: Arc<Scene>, o: &LaunchOptions) -> PluginGate<IslandGam
     if o.plugins.as_deref().is_none_or(|l| l.iter().any(|p| p == "oxide-mst" || p == "hyper-survival")) {
         g.enable_survival();
     }
+    // Persona people (foreplay-people): passers-by become real scan-based
+    // people on Genny's skeleton. Opt-in by plugin id, so the showcase's own
+    // default (no plugin list) keeps its townsfolk models.
+    if o.plugins.as_deref().is_some_and(|l| l.iter().any(|p| p == "persona-people")) {
+        g.use_persona_people();
+    }
     PluginGate { inner: g, on: gate.on }
 }
 

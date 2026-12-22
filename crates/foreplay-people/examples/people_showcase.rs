@@ -61,7 +61,7 @@ impl Canvas {
 
     /// Ortho draw: `scale` px per metre, `origin` = pixel of world `target`.
     #[allow(clippy::too_many_arguments)]
-    fn draw(&mut self, pos: &[[f32; 3]], tris: &[[u32; 3]], cam: &Cam, target: [f32; 3], origin: [f32; 2], scale: f32, albedo: [f32; 3]) {
+    fn draw(&mut self, pos: &[[f32; 3]], tris: &[[u32; 3]], cam: &Cam, target: [f32; 3], origin: [f32; 2], scale: f32, colors: &[[f32; 3]]) {
         let mut nrm = vec![[0.0f32; 3]; pos.len()];
         for t in tris {
             let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
@@ -112,6 +112,10 @@ impl Canvas {
                     let mut n = [0.0; 3];
                     for k in 0..3 {
                         n[k] = w0 * nrm[i0][k] + w1 * nrm[i1][k] + w2 * nrm[i2][k];
+                    }
+                    let mut albedo = [0.0f32; 3];
+                    for k in 0..3 {
+                        albedo[k] = w0 * colors[i0][k] + w1 * colors[i1][k] + w2 * colors[i2][k];
                     }
                     let mut n = norm(n);
                     if dot(n, eye) < 0.0 {
@@ -177,18 +181,19 @@ fn main() {
         for (i, p) in crowd.iter().enumerate() {
             let skin = p.animate(motion, tm + i as f32 * 0.13).expect("pose");
             let x = (i as f32 + 0.5) * spacing * scale + 0.3 * scale;
-            cv.draw(&skin, p.triangles(), &c, [0.0, 0.0, 0.0], [x, h as f32 - 0.12 * scale], scale, p.skin_albedo());
+            cv.draw(&skin, p.triangles(), &c, [0.0, 0.0, 0.0], [x, h as f32 - 0.12 * scale], scale, &p.vertex_colors());
         }
         println!("{name}: posed+drawn in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0);
         cv.save(&out.join(format!("{name}.png")));
     }
 
     // Face sheet: two people x all expressions, close front 3/4.
-    let faces: Vec<Person> = [seed.wrapping_add(100), seed.wrapping_add(101)]
-        .iter()
-        .map(|&s| {
-            let mut r = foreplay_people::PersonRecipe::random(s);
-            r.sex = if s % 2 == 0 { 0.0 } else { 1.0 };
+    // Rows: three women, then three men.
+    let faces: Vec<Person> = (0..6u64)
+        .map(|k| {
+            let mut r = foreplay_people::PersonRecipe::random(seed.wrapping_add(100 + k));
+            r.sex = if k < 3 { 0.0 } else { 1.0 };
+            r.height_m = if k < 3 { 1.65 } else { 1.78 };
             Person::new(&r).expect("face person")
         })
         .collect();
@@ -211,7 +216,7 @@ fn main() {
             let hx = skin.iter().filter(|v| v[1] > top - 0.25).fold([0.0f32; 3], |a, v| [a[0] + v[0], a[1], a[2] + v[2]]);
             let cnt = skin.iter().filter(|v| v[1] > top - 0.25).count().max(1) as f32;
             let t = [hx[0] / cnt, neck[1], hx[2] / cnt];
-            cell_cv.draw(&skin, p.triangles(), &c, t, [cell as f32 * 0.5, cell as f32 * 0.5], scale, p.skin_albedo());
+            cell_cv.draw(&skin, p.triangles(), &c, t, [cell as f32 * 0.5, cell as f32 * 0.5], scale, &p.vertex_colors());
             for y in 0..cell {
                 for x in 0..cell {
                     cv.rgb[(row * cell + y) * cv.w + col * cell + x] = cell_cv.rgb[y * cell + x];

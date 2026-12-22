@@ -29,6 +29,8 @@
 //!   motion on top (`Person::anatomy`).
 //! * **Faces** are driven by named facial muscles ([`FaceMuscles`], FACS
 //!   action units) or ready [`Expression`]s.
+//! * **Clothes**: [`Outfit`] paints everyday clothes and hair onto the skin
+//!   (vertex colours in [`PersonMesh::colors`]) so crowds read as dressed.
 //! * **Motion**: [`Motion::Idle`], [`Motion::Walk`], [`Motion::Run`], or any
 //!   [`foreplay_anatomy::pose::PoseSpec`].
 //!
@@ -39,9 +41,11 @@
 pub mod basis;
 pub mod face;
 pub mod motion;
+pub mod outfit;
 pub mod person;
 
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::PoseSpec;
 pub use motion::Motion;
+pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
