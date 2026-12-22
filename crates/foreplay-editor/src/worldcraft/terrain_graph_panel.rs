@@ -1511,7 +1511,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Outlet Drop",
         &mut cfg.outlet_drop_m,
         0.0..=600.0,
-        normal.outlet_drop_m,
+        f64::from(normal.outlet_drop_m),
         " m",
         CHROMA_CORAL_3D,
     );
@@ -1520,7 +1520,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Channel Area",
         &mut cfg.channel_area_m2,
         200.0..=200000.0,
-        normal.channel_area_m2,
+        f64::from(normal.channel_area_m2),
         " m²",
         CHROMA_AMBER_AUDIO,
     );
@@ -1529,7 +1529,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Cut Back",
         &mut cfg.headward_reach_m,
         0.0..=16000.0,
-        normal.headward_reach_m,
+        f64::from(normal.headward_reach_m),
         " m",
         CHROMA_CORAL_3D,
     );
@@ -1538,7 +1538,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Bed Half Width",
         &mut cfg.channel_half_width_m,
         0.0..=60.0,
-        normal.channel_half_width_m,
+        f64::from(normal.channel_half_width_m),
         " m",
         CHROMA_AMBER_AUDIO,
     );
@@ -1547,7 +1547,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Wall Variation",
         &mut cfg.wall_variation,
         0.0..=1.0,
-        normal.wall_variation,
+        f64::from(normal.wall_variation),
         "",
         CHROMA_VIOLET_ANIM,
     );
@@ -1556,7 +1556,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Scree",
         &mut cfg.scree,
         0.0..=1.0,
-        normal.scree,
+        f64::from(normal.scree),
         "",
         CHROMA_GOLD_POLYAMOUR,
     );
@@ -1565,7 +1565,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Repose",
         &mut cfg.repose_deg,
         20.0..=45.0,
-        normal.repose_deg,
+        f64::from(normal.repose_deg),
         "°",
         CHROMA_GOLD_POLYAMOUR,
     );
@@ -1574,7 +1574,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Bed Thickness",
         &mut cfg.bedrock.formation_m,
         2.0..=150.0,
-        normal.bedrock.formation_m,
+        f64::from(normal.bedrock.formation_m),
         " m",
         CHROMA_CORAL_3D,
     );
@@ -1583,7 +1583,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Bed Unevenness",
         &mut cfg.bedrock.variation,
         0.0..=1.0,
-        normal.bedrock.variation,
+        f64::from(normal.bedrock.variation),
         "",
         CHROMA_VIOLET_ANIM,
     );
@@ -1592,7 +1592,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Dip",
         &mut cfg.bedrock.dip_deg,
         0.0..=60.0,
-        normal.bedrock.dip_deg,
+        f64::from(normal.bedrock.dip_deg),
         "°",
         CHROMA_AMBER_AUDIO,
     );
@@ -1601,7 +1601,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Dip Direction",
         &mut cfg.bedrock.dip_azimuth_deg,
         0.0..=360.0,
-        normal.bedrock.dip_azimuth_deg,
+        f64::from(normal.bedrock.dip_azimuth_deg),
         "°",
         CHROMA_AMBER_AUDIO,
     );
@@ -1610,7 +1610,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Fold Height",
         &mut cfg.bedrock.fold_amplitude_m,
         0.0..=120.0,
-        normal.bedrock.fold_amplitude_m,
+        f64::from(normal.bedrock.fold_amplitude_m),
         " m",
         CHROMA_VIOLET_ANIM,
     );
@@ -1619,7 +1619,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Strong Bed Angle",
         &mut cfg.bedrock.hard_angle_deg,
         35.0..=85.0,
-        normal.bedrock.hard_angle_deg,
+        f64::from(normal.bedrock.hard_angle_deg),
         "°",
         CHROMA_CORAL_3D,
     );
@@ -1628,7 +1628,7 @@ fn draw_carve_params(ui: &mut Ui, cfg: &mut CarveConfig) {
         "Weak Bed Angle",
         &mut cfg.bedrock.soft_angle_deg,
         10.0..=60.0,
-        normal.bedrock.soft_angle_deg,
+        f64::from(normal.bedrock.soft_angle_deg),
         "°",
         CHROMA_GOLD_POLYAMOUR,
     );

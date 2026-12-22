@@ -76,19 +76,19 @@ fn scene(name: &str) -> Scene {
                     dip_deg: 24.0,
                     dip_azimuth_deg: 40.0,
                     fold_amplitude_m: 40.0,
-                    hard_angle_deg: 70.0,
-                    soft_angle_deg: 40.0,
+                    hard_angle_deg: 74.0,
+                    soft_angle_deg: 45.0,
                     ..Default::default()
                 },
-                channel_area_m2: 9_000.0,
-                headward_reach_m: 3_000.0,
+                channel_area_m2: 16_000.0,
+                headward_reach_m: 1_700.0,
                 outlet_drop_m: 330.0,
                 scree: 0.12,
                 ..base
             },
             ground: GroundConfig {
                 look: GroundLook::Alpine,
-                snow_line_m: Some(430.0),
+                snow_line_m: Some(560.0),
                 ..Default::default()
             },
             old: ColorizePreset::RealisticAlpine,
@@ -459,9 +459,9 @@ impl Shot<'_> {
             let base = if self.conifer {
                 Vec3::new(0.020, 0.040, 0.018).lerp(Vec3::new(0.040, 0.058, 0.022), tint)
             } else {
-                Vec3::new(0.050, 0.065, 0.028).lerp(Vec3::new(0.10, 0.105, 0.05), tint)
+                Vec3::new(0.026, 0.044, 0.014).lerp(Vec3::new(0.052, 0.070, 0.024), tint)
             };
-            let rough = (n + bumps(p, 0.8, 5) * 0.9).normalize();
+            let rough = (n + bumps(p, 0.45, 5) * 0.8).normalize();
             (base * (0.8 + 0.5 * n.y), rough, open * (0.55 + 0.45 * n.y))
         } else {
             let e = 0.75;
@@ -476,12 +476,14 @@ impl Shot<'_> {
             let mut colour = land.colour(g);
             // Relief below the grid, faded out where a pixel cannot hold it.
             let mut bump = Vec3::ZERO;
+            // Bare rock breaks along its beds, so its grain is wider than tall.
+            let grain = Vec3::new(p.x, p.y * (1.0 + 2.5 * rock), p.z);
             for (k, size) in [3.2_f32, 1.1, 0.35].into_iter().enumerate() {
                 let fade = 1.0 - smooth(0.25, 0.7, t * self.pixel / size);
                 if fade > 0.0 {
-                    let b = bumps(p, size, 40 + k as u32 * 7);
-                    bump += b * fade * (0.22 + 0.30 * rock);
-                    colour *= 1.0 + 0.22 * fade * b.y;
+                    let b = bumps(grain, size, 40 + k as u32 * 7);
+                    bump += b * fade * (0.20 + 0.16 * rock);
+                    colour *= 1.0 + 0.16 * fade * b.y;
                 }
             }
             (colour, (n + bump).normalize(), open)
