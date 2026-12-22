@@ -19,6 +19,7 @@ members = [
     "crates/foreplay-people",
     "crates/foreplay-terrain",
     "crates/foreplay-snow",
+    "crates/foreplay-sand",
     "crates/foreplay-physics",
     "crates/foreplay-audio",
     "crates/foreplay-net",
