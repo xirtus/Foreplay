@@ -1,0 +1,124 @@
+# Learned character animation (plan, stage 1 and the body driver)
+
+Goal: characters that walk, turn, start, stop and react like people, learned
+from the motion we have, running live in Foreplay on every body Genny makes.
+
+## What exists already
+
+* `foreplay-core`: two-bone and FABRIK IK, a `PoseSearchDatabase`, the Bollo
+  inertializer, phase-synced blend spaces, stride / orientation warping,
+  slope foot planting, a Fourier crowd gait, an LQR balance controller.
+  The showcase hero (`play/hero/motion.rs`) uses the inertializer, phase sync
+  and foot planting on baked clips, and `foreplay-player` uses the
+  procedural clip crafter. Nothing calls the pose search.
+* `foreplay-people::Motion`: hand-tuned idle / walk / run curves on Genny's
+  skeleton. No turns, starts or stops; the game slides and rotates the body.
+* No motion clips in the repo, and nothing that learns from data yet.
+
+## What others do (December 2026)
+
+| Who | What | Limits |
+|---|---|---|
+| Unreal 5.7 | Motion Matching (Pose Search) + Choosers, Game Animation Sample (500+ clips, plus a new set of 400 in 5.7), Mover, foot placement rig node | Search over a hand-captured database; quality = size of the capture; Epic's clips are Unreal-only |
+| Houdini 21 | KineFX, APEX rigs, Autorig Builder, motion mixer, animation catalog, muscles | Offline rigging and editing; its feature page lists no motion matching or learned locomotion |
+| Research | Learned Motion Matching (Ubisoft 2020), DeepPhase phase manifolds (2022), physics tracking (DeepMimic, AMP/ASE, PHC, MaskedMimic), text-to-motion diffusion (NVIDIA Kimodo 2026) | Each solves one part; most datasets are research-only |
+
+We found no single product that has all of these: motion chosen from data, a
+small learned model, physical weight, any body shape and an open licence.
+That combination is the aim.
+
+## Design (stages)
+
+1. **Motion matching on our own database** (done, crate `foreplay-motion`).
+   Every frame of every clip becomes a feature row (feet, hips velocity, the
+   next second of path and heading), plus mirrored copies. The game's wish
+   becomes a predicted path through critically damped springs. Every 0.1 s
+   the matcher jumps to the frame that best fits path and feet; jumps are
+   hidden by inertialization (offsets that decay, no cross-fade), planted
+   feet are pinned by two-bone IK. The game can
+   gate clips by gait, so a walk is never served by a slow jog.
+   This stage picks and blends examples; it has no neural network yet.
+2. **Learned and compact**: train small networks (decompressor, stepper,
+   projector, as in Learned Motion Matching) plus a phase manifold so poses
+   between clips are invented rather than copied; a few hundred KB per
+   character, CPU only. Trainer written in Rust.
+3. **Any body** (first part done): drive Genny's skeleton, then correct per body
+   (leg length, hip width, mass from Genny's tissue) with IK and stride
+   warping, so a tall heavy person and a small light one move differently
+   from the same model.
+4. **Weight and reaction**: the active ragdoll (`KoopmanLqrBalance`) tracks the
+   kinematic pose, so slopes, pushes, carrying and stumbles come from physics.
+5. **Style and our own data**: style vectors (tired, confident, cautious,
+   sexy, old), learned from data we may train on, plus motion that our own
+   tools generate. Train on what our Rust produces.
+
+## Data rules
+
+* Never commit third-party motion files to a repo. Examples take a folder
+  path; pack files stay on the owner's machine.
+* Train only on data whose licence allows it: our own motion, packs bought
+  for any engine whose licence does not forbid AI use, open data such as
+  100STYLE (CC BY 4.0) and CMU (free for any use). Unreal-only content
+  (Epic's samples) is study material: measure it, never train on it.
+
+## Try it
+
+```
+cargo run --release -p foreplay-motion --example clip_study -- BVH_DIR > study.tsv
+cargo run --release -p foreplay-motion --example walk_turn_stop -- BVH_DIR OUT_DIR
+```
+
+`clip_study` prints speed, cadence, stride, contact share, the source's own
+foot skate, hip bob and sway, turn rate and arm swing for each clip.
+`walk_turn_stop` runs the same wish script through the looping-clip baseline
+and the matcher, writes side-by-side frames and `metrics.json`.
+
+## Stage 1: what the numbers mean, and what is missing
+
+`skate` is the horizontal slide of a foot the source clip marks as planted,
+`pop` the 99th percentile change of joint speed, `lag` the distance between
+the body and where the game's springs put it. The baseline has zero lag by
+construction: the game drags the body, which is why its feet slide.
+
+The baseline is a looping-clip controller built on the same clips and
+skeleton. It stands in for how `foreplay-people` moves today; it is not that
+code.
+
+### Grown clips (`grow.rs`)
+
+Recorded sets rarely hold every start and turn, and a matcher can only pick
+what is there. `Gait::grow` makes them from one steady gait: it plans a new
+path, sets footprints where that path needs them, moves each foot from print
+to print with the recorded swing, leans the body into the turn, lets the head
+lead, and joins body and feet with leg IK. A short run is first looped from
+its best stride. One walk and one run give 66 clips (starts in nine
+directions, turns up to 180 degrees on either foot, bends, stops, slow and
+fast), 132 with mirrors. Grown clips belong to the clip they grew from: same
+licence, never committed.
+
+### Any body (`body.rs`)
+
+`BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
+`foreplay-anatomy`, so every `foreplay-people` person can be driven: joint
+turns are copied from T-pose to T-pose, vertebrae share the bend, ankles go
+exactly to the motion's pinned feet, and soles stay on the floor. Scale the
+database by `leg_ratio` first, so strides fit the person. Genny people's toes
+now bend at the ball of the foot, so heels can lift.
+
+### Measured on a Genny person
+
+Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
+at the person's ankles:
+
+| | looping clips | matcher, recorded clips | matcher + grown clips |
+|---|---|---|---|
+| planted-foot slide, cm/s | 33.8 | 13.9 | 5.2 |
+| planted frames that slide over 1 cm | 27 % | 12 % | 5 % |
+| mean lag behind the wish, cm | 0 (by construction) | 20 | 15 |
+
+Search takes about 0.4 ms (18,132 rows, brute force) every third frame; a
+tree or the learned stage 2 is needed before crowds use it.
+
+Missing: slopes and stairs, stepping when the body turns on the spot over
+planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
+that differs by mass and age, and wiring to the game avatar.

@@ -17,7 +17,9 @@ use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::{DynDraw, TexturedDraw};
 use crate::layout::Layout;
+use crate::mesh::{mat, Mesh, Vertex};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_people::Motion;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::{mpsc, Arc};
 
@@ -72,6 +74,9 @@ struct Lod {
 
 pub struct Crowd {
     pub walkers: Vec<Walker>,
+    /// Persona people bodies (plugin `persona-people`), built on a worker.
+    people: Vec<Option<PersonBody>>,
+    people_rx: Option<mpsc::Receiver<(usize, foreplay_people::Person)>>,
     heroes: Vec<Option<Hero>>,
     lods: Vec<Option<Lod>>,
     rx: Option<mpsc::Receiver<(usize, Hero)>>,
@@ -143,7 +148,33 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-        Self { walkers, heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0 }
+        Self { walkers, people: Vec::new(), people_rx: None, heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0 }
+    }
+
+    /// Dress the passers-by as Persona people (`foreplay-people`: real
+    /// scan-based bodies on Genny's skeleton) instead of the imported
+    /// townsfolk models. Bodies build on a worker thread (~0.1 s each).
+    pub fn use_persona_people(&mut self, seed: u64) {
+        let n = self.walkers.len();
+        self.people = (0..n).map(|_| None).collect();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("crowd-people".into())
+            .spawn(move || {
+                for i in 0..n {
+                    let Ok(p) = foreplay_people::Person::random(seed.wrapping_mul(1_000_003).wrapping_add(i as u64)) else { continue };
+                    if tx.send((i, p)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
+        self.people_rx = Some(rx);
+    }
+
+    /// True once [`Self::use_persona_people`] was called.
+    pub fn persona_people(&self) -> bool {
+        self.people_rx.is_some()
     }
 
     fn destination(places: &Places, w: &mut Walker) -> Vec2 {
@@ -237,6 +268,16 @@ impl Crowd {
     }
 
     fn poll(&mut self) {
+        if let Some(rx) = &self.people_rx {
+            let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
+            loop {
+                let got = if wait && self.people.iter().any(Option::is_none) { rx.recv().ok() } else { rx.try_recv().ok() };
+                let Some((i, p)) = got else { break };
+                if let Some(slot) = self.people.get_mut(i) {
+                    *slot = Some(PersonBody { person: p, clock: 0.0, last_t: None });
+                }
+            }
+        }
         let Some(rx) = &self.rx else { return };
         let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
         loop {
@@ -258,8 +299,33 @@ impl Crowd {
             if d > 110.0 {
                 continue;
             }
-            let Some(hero) = self.heroes[i].as_mut() else { continue };
             let every = if d < 30.0 { 1 } else { 3 };
+            if let Some(Some(pb)) = self.people.get_mut(i) {
+                let a = w.anim();
+                let dt = pb.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 0.25));
+                pb.last_t = Some(t);
+                let motion = if a.speed > 0.2 { Motion::Walk } else { Motion::Idle };
+                // cadence follows ground speed so feet do not slide
+                pb.clock += if motion == Motion::Walk { dt * a.speed / Motion::Walk.speed(pb.person.height_m) } else { dt };
+                let model = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
+                if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
+                    let Ok(skin) = pb.person.animate(motion, pb.clock) else { continue };
+                    let mesh = Arc::new(person_mesh(&pb.person, &skin));
+                    let draws = vec![DynDraw { mesh, model }];
+                    out.extend(draws.iter().cloned());
+                    self.lods[i] = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
+                } else if let Some(l) = &self.lods[i] {
+                    let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
+                    let dm = model * old.inverse();
+                    out.extend(l.draws.iter().map(|dd| DynDraw { mesh: dd.mesh.clone(), model: dm * dd.model }));
+                }
+                continue;
+            }
+            if self.persona_people() {
+                // people still building: draw nobody rather than mix in the old models
+                continue;
+            }
+            let Some(hero) = self.heroes[i].as_mut() else { continue };
             let a = w.anim();
             if self.lods[i].is_none() || (self.frame + i as u64) % every == 0 {
                 let draws = hero.pose(&a, world, t);
@@ -277,6 +343,25 @@ impl Crowd {
         }
         (out, tex)
     }
+}
+
+struct PersonBody {
+    person: foreplay_people::Person,
+    /// Motion clock, seconds (advances with walking speed).
+    clock: f32,
+    last_t: Option<f32>,
+}
+
+/// Island mesh for a posed person (vertex colours = skin, clothes, hair).
+fn person_mesh(p: &foreplay_people::Person, skin: &[[f32; 3]]) -> Mesh {
+    let m = p.mesh(skin);
+    let vertices = (0..m.positions.len())
+        .map(|i| {
+            let c = m.colors[i];
+            Vertex { pos: m.positions[i], normal: m.normals[i], uv: m.uvs[i], color: [c[0], c[1], c[2], 1.0], mat: mat::FABRIC, aux: 0.0, wind: 0.0, ao: 1.0 }
+        })
+        .collect();
+    Mesh { vertices, indices: m.indices }
 }
 
 #[cfg(test)]
@@ -300,6 +385,31 @@ mod tests {
             let g = c.nav.stand_height(&world, Vec2::new(w.pos.x, w.pos.z));
             assert!((w.pos.y - g).abs() < 0.7, "walker floating / sunk: {} vs {g}", w.pos.y);
             assert!(w.pos.y > -0.5, "walker in the sea at {:?}", w.pos);
+        }
+    }
+
+    #[test]
+    fn persona_people_walk_with_bodies() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.use_persona_people(7);
+        // wait for the worker
+        let rx = c.people_rx.take().unwrap();
+        for _ in 0..CROWD {
+            let (i, p) = rx.recv().unwrap();
+            c.people[i] = Some(PersonBody { person: p, clock: 0.0, last_t: None });
+        }
+        for _ in 0..240 {
+            c.step(1.0 / 120.0, &world, &[]);
+        }
+        let eye = c.walkers[0].pos + Vec3::new(0.0, 1.6, 4.0);
+        let (d0, _) = c.draws(eye, &world, 1.0);
+        let (d1, _) = c.draws(eye, &world, 1.1);
+        assert!(!d0.is_empty() && !d1.is_empty());
+        for d in &d1 {
+            assert!(d.mesh.vertices.len() > 18_000);
+            assert!(d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
         }
     }
 }

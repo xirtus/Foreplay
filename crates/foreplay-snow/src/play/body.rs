@@ -305,6 +305,10 @@ pub struct Body {
     rest: [Mat4; BONES],
     /// pelvis, chest, head, knees, ankles: what pushes loose snow aside
     pub joints: [Vec3; 7],
+    /// right and left wrist held at a place (with the elbow's pole) instead of swinging
+    pub reach: [Option<(Vec3, Vec3)>; 2],
+    /// the middle of each palm, right then left
+    pub hands: [Vec3; 2],
 }
 impl Body {
     pub fn new() -> Body {
@@ -341,6 +345,8 @@ impl Body {
             bones: [Mat4::IDENTITY; BONES],
             rest: std::array::from_fn(|i| rest[i]),
             joints: [Vec3::ZERO; 7],
+            reach: [None; 2],
+            hands: [Vec3::ZERO; 2],
         }
     }
     pub fn stand_at(&mut self, s: &mut Snow, p: Vec2, yaw: f32, out: &mut Vec<Event>) {
@@ -577,7 +583,10 @@ impl Body {
                 + v(0.0, a.abs() * 0.12 - 0.475, 0.0)
                 + fwd * (0.07 + a * 0.75)
                 + rt * (0.06 * s);
-            let pole = -fwd * 0.9 - UP * 0.55 + rt * (0.45 * s);
+            let mut pole = -fwd * 0.9 - UP * 0.55 + rt * (0.45 * s);
+            if let Some((w, p)) = self.reach[k] {
+                (wrist, pole) = (w, p);
+            }
             let elbow = bend(
                 shoulder,
                 &mut wrist,
@@ -587,6 +596,7 @@ impl Body {
             );
             set(i, shoulder, elbow, -pole);
             set(i + 1, elbow, wrist, -pole);
+            self.hands[k] = wrist + (wrist - elbow).normalize_or(-UP) * 0.085;
         }
     }
     /// Loose snow is pushed aside by these.

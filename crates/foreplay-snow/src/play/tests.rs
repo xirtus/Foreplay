@@ -379,3 +379,105 @@ fn the_snowcat_ploughs_and_lets_you_out() {
     let off = Vec2::new(p.cat.p.x, p.cat.p.z).distance(p.body.pos);
     assert!(off > 0.8 && off < 2.0, "beside the cab: {off} m");
 }
+
+#[test]
+fn rivals_scoop_throw_and_go_down() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.set_fight(Some(fight::Level::Hard));
+    let (mut thrown, mut struck, mut down) = (0, 0, 0);
+    for _ in 0..60 * 25 {
+        p.update(1.0 / 60.0, &Input::default());
+        thrown += p.balls.list.iter().filter(|b| b.by > 0).count().min(1);
+        for e in &p.events {
+            match e {
+                Event::Struck { .. } => struck += 1,
+                Event::Down { .. } => down += 1,
+                _ => {}
+            }
+        }
+    }
+    let f = &p.fight;
+    println!(
+        "{thrown} frames with a rival's ball in the air, {struck} hits, {down} down; {}; drift {:.4} kg",
+        f.board(),
+        p.drift()
+    );
+    assert!(thrown > 30, "the rivals throw");
+    assert!(struck > 3, "and hit someone");
+    assert!(down > 0, "someone went down");
+    assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    for r in &f.rivals {
+        let d = r.body.pos.length();
+        assert!(d < 16.0, "{} stays in the clearing: {d} m", r.name);
+    }
+    p.set_fight(None);
+    assert!(!p.fight.on && p.fight.held() == 0.0);
+}
+
+#[test]
+fn each_showcase_scene_starts() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut s = show::Show::default();
+    for k in 0..show::ACTS.len() {
+        s.go(&mut p, k);
+        for _ in 0..45 {
+            let i = s.step(&mut p, 1.0 / 30.0);
+            p.update(1.0 / 30.0, &i);
+        }
+        assert_eq!(s.act, k);
+        assert!(
+            p.drift().abs() < 0.05,
+            "{}: drift {}",
+            show::ACTS[k].name,
+            p.drift()
+        );
+    }
+    s.stop(&mut p);
+    assert!(p.view.is_none() && !p.fight.on);
+}
+
+/// The whole showcase, about two and a half minutes: `cargo test --release -p foreplay-snow
+/// --features play -- --ignored showcase`.
+#[test]
+#[ignore]
+fn the_showcase_plays_every_scene() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut s = show::Show::default();
+    s.go(&mut p, 0);
+    let dt = 1.0 / 30.0;
+    let (mut act, mut seen) = (0, vec![]);
+    let mut top: f32 = 0.0;
+    let mut blocks = 0;
+    let (mut throws, mut last) = (0, 0.0);
+    for _ in 0..30 * 200 {
+        let i = s.step(&mut p, dt);
+        if s.act != act {
+            seen.push((show::ACTS[act].name, last));
+
+            act = s.act;
+            if act == 0 {
+                break;
+            }
+        }
+        p.update(dt, &i);
+        last = p.drift();
+        match show::ACTS[s.act].name {
+            "Snowman" => top = top.max(p.roller.p.y),
+            "Igloo" => blocks = blocks.max(p.igloo.as_ref().map_or(0, |g| g.placed)),
+            "Fight" => throws += p.balls.list.iter().filter(|b| b.by > 0).count().min(1),
+            _ => {}
+        }
+    }
+    println!(
+        "{seen:?}; snowman top ball at {top:.2} m, {blocks} igloo blocks, {throws} frames of throws"
+    );
+    assert_eq!(seen.len(), show::ACTS.len(), "every scene ran: {seen:?}");
+    // a wall broken in the last seconds of a scene is still in the air as it ends; its lumps are
+    // booked again once they land, so allow for some in flight
+    for (name, d) in &seen {
+        assert!(d.abs() < 0.5, "{name}: {d} kg unaccounted for");
+    }
+    assert!(top > 0.95, "the snowman got a head: top ball at {top} m");
+    assert!(blocks >= 40, "the igloo went up: {blocks} blocks");
+    assert!(throws > 10, "the rivals fought");
+}

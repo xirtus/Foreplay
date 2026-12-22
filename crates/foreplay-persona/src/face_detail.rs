@@ -236,9 +236,16 @@ pub fn skin_height(p: Vec3, r: &RegionSample, look: &SkinLook, lm: &FaceLandmark
         let (d, id) = worley(p / cell, look.seed ^ 0x9071);
         let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
         let pit = smoothstep(rad, rad * 0.25, d);
-        h -= pit * 0.07 * pore_amt;
+        h -= pit * 0.1 * pore_amt;
         // Pores sit in a faint raised rim (sebaceous mounds).
         h += smoothstep(rad * 1.9, rad, d) * (1.0 - pit) * 0.006 * pore_amt;
+    }
+
+    // Uneven flesh under the skin, a few millimetres across: breaks up the
+    // smooth sheen that makes skin read as plastic.
+    if face > 0.01 {
+        let soft = face * (1.0 - r.lips) * (1.0 - 0.6 * r.lids);
+        h += fbm(p * 4.2, 3, look.seed ^ 0x6b1d) * 0.045 * soft * (1.0 + 0.6 * age);
     }
 
     // Stratum corneum microrelief: a polygonal network of fine furrows
@@ -377,10 +384,13 @@ pub fn detail_normal(
 #[must_use]
 pub fn skin_albedo(p: Vec3, r: &RegionSample, look: &SkinLook) -> Vec3 {
     let m = look.melanin.clamp(0.0, 1.0);
-    let mut mel = melanin_from_complexion(m) * (1.0 + 0.05 * fbm(p * 0.9, 3, look.seed ^ 0x77));
+    let mut mel = melanin_from_complexion(m) * (1.0
+            + (1.0 - 0.65 * m)
+                * (0.09 * fbm(p * 0.9, 3, look.seed ^ 0x77)
+                    + 0.07 * fbm(p * 5.5, 2, look.seed ^ 0x78)));
     // Blood: cheeks, nose tip and ears flush; lids show vessels through thin skin.
     let mut blood = 0.3 + 0.32 * r.cheeks + 0.28 * r.nose + 0.35 * r.ears + 0.12 * r.lids;
-    blood += 0.08 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
+    blood += 0.13 * fbm(p * 1.6 + Vec3::splat(3.0), 2, look.seed ^ 0x79);
     mel += 0.04 * r.lids;
     // Uneven redness: broad blotches over the cheeks, nose and chin.
     blood +=
@@ -448,7 +458,7 @@ pub fn skin_cavity(p: Vec3, r: &RegionSample, look: &SkinLook) -> f32 {
     let cell = 0.055 - 0.013 * r.nose;
     let (d, id) = worley(p / cell, look.seed ^ 0x9071);
     let rad = 0.18 + 0.16 * id + 0.1 * r.nose;
-    smoothstep(rad, rad * 0.25, d) * 0.12 * amt.min(1.5)
+    smoothstep(rad, rad * 0.25, d) * 0.2 * amt.min(1.5)
 }
 
 /// Vertical axis of the head atlas projection, z in cm on the MHR mean.

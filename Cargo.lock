@@ -2036,6 +2036,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-lattice"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "libm",
+ "rayon",
+]
+
+[[package]]
+name = "foreplay-motion"
+version = "0.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-anatomy",
+ "foreplay-people",
+]
+
+[[package]]
 name = "foreplay-net"
 version = "1.1.0"
 dependencies = [
@@ -2046,6 +2064,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-people"
+version = "0.1.0"
+dependencies = [
+ "foreplay-anatomy",
+ "image",
+]
+
+[[package]]
 name = "foreplay-persona"
 version = "1.1.0"
 dependencies = [
@@ -2053,7 +2079,9 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "foreplay-core",
+ "foreplay-people",
  "gltf",
+ "image",
  "matsynth",
  "naga",
  "pollster",
@@ -2118,11 +2146,13 @@ dependencies = [
  "foreplay-physics",
  "foreplay-platform",
  "foreplay-polyamour",
+ "foreplay-raindrops",
  "foreplay-render",
  "foreplay-rpg",
  "foreplay-script",
  "foreplay-sim",
  "foreplay-terrain",
+ "foreplay-wetness",
  "getrandom 0.4.3",
  "gltf",
  "image",
@@ -2152,6 +2182,7 @@ dependencies = [
  "foreplay-ir",
  "foreplay-persona",
  "gltf",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2176,6 +2207,7 @@ name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-wetness",
  "image",
  "naga",
  "pollster",
@@ -2218,6 +2250,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-sand"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "cpal",
+ "egui",
+ "egui-wgpu",
+ "foreplay-anatomy",
+ "foreplay-lattice",
+ "foreplay-people",
+ "foreplay-wetness",
+ "glam 0.33.12",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "foreplay-script"
 version = "1.1.0"
 dependencies = [
@@ -2241,6 +2295,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-fps",
  "foreplay-gameplay",
+ "foreplay-people",
  "foreplay-physics",
  "foreplay-render",
  "foreplay-rpg",
@@ -2280,6 +2335,7 @@ dependencies = [
  "bytemuck",
  "cpal",
  "foreplay-gameplay",
+ "foreplay-lattice",
  "glam 0.33.12",
  "image",
  "libm",
@@ -2364,6 +2420,14 @@ dependencies = [
  "proptest",
  "serde_json",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-wetness"
+version = "1.1.0"
+dependencies = [
+ "libm",
+ "naga",
 ]
 
 [[package]]

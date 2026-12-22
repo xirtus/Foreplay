@@ -7,10 +7,10 @@ use std::sync::Mutex;
 use bevy_math::{Mat4, Vec3};
 use foreplay_persona::HairVolumeVoxelGrid;
 use foreplay_persona::PersonaLodTier;
-use foreplay_persona::contact_correction::ContactCorrectionReceipt;
 use foreplay_persona::authored_groom::{
     AUTHORED_GROOM_ALL_CURVES, AuthoredGroom, AuthoredGroomLook,
 };
+use foreplay_persona::contact_correction::ContactCorrectionReceipt;
 use foreplay_render::{HardwareDrawItem3D, unified_pipeline::UnifiedAuthoredGroomDraw};
 
 use super::glb::Scalp;
@@ -41,12 +41,45 @@ fn player_authored_groom_round14() -> bool {
 
 /// Round-19 opt-in H06: `FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW=1` builds
 /// the 32³ volume and enables the calibrated MessyWavy fill (3.0, chroma 1.0).
-fn player_authored_groom_self_shadow() -> bool {
-    player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW")
+/// `FOREPLAY_PERSONA_HAIR_LOOK="specular_scale=0.6,roughness_longitudinal=0.3"`
+/// overrides look fields for look-development captures.
+fn look_with_env_overrides(mut look: AuthoredGroomLook) -> AuthoredGroomLook {
+    let Ok(spec) = std::env::var("FOREPLAY_PERSONA_HAIR_LOOK") else {
+        return look;
+    };
+    for pair in spec.split(',') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let Ok(value) = value.trim().parse::<f32>() else {
+            continue;
+        };
+        match key.trim() {
+            "melanin" => look.melanin = value,
+            "pheomelanin_redness" => look.pheomelanin_redness = value,
+            "roughness_longitudinal" => look.roughness_longitudinal = value,
+            "roughness_azimuthal" => look.roughness_azimuthal = value,
+            "cuticle_tilt_rad" => look.cuticle_tilt_rad = value,
+            "ior" => look.ior = value,
+            "backlit" => look.backlit = value,
+            "specular_scale" => look.specular_scale = value,
+            "dual_scatter_scale" => look.dual_scatter_scale = value,
+            other => eprintln!("FOREPLAY_PERSONA_HAIR_LOOK: unknown field {other}"),
+        }
+    }
+    look
 }
 
-/// Shared authored-groom defaults for the Player: every curve and the shared
-/// `AuthoredGroomLook::default()` (Round 15). `round14 = true` reproduces the
+/// Hair self-shadowing is on by default (without it the groom reads as a
+/// flat film); `FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW=0` turns it off.
+fn player_authored_groom_self_shadow() -> bool {
+    std::env::var("FOREPLAY_PLAYER_AUTHORED_GROOM_SELF_SHADOW")
+        .map_or(true, |value| !matches!(value.as_str(), "0" | "false"))
+}
+
+/// Shared authored-groom defaults for the Player: every curve and
+/// `AuthoredGroomLook::THICK` (`FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND15=1`
+/// gives the Round-15 look back). `round14 = true` reproduces the
 /// Round-14 default look; `round12 = true` the Round-12 default;
 /// `legacy = true` the old Player capture (8,000 curves +
 /// `AuthoredGroomLook::PLAYER_LEGACY`).
@@ -74,7 +107,11 @@ fn player_groom_defaults(
     } else {
         (
             curve_count.min(AUTHORED_GROOM_ALL_CURVES),
-            AuthoredGroomLook::default(),
+            if player_env_flag("FOREPLAY_PLAYER_AUTHORED_GROOM_ROUND15") {
+                AuthoredGroomLook::ROUND15
+            } else {
+                AuthoredGroomLook::THICK
+            },
         )
     }
 }
@@ -83,6 +120,10 @@ fn player_groom_defaults(
 pub(super) struct PortableGroom {
     source: AuthoredGroom,
     pub(super) scalp: Scalp,
+    /// Strand indices (full-curve order) on the groom's edge, for hairline fuzz.
+    hairline_edges: Vec<(usize, Vec3)>,
+    /// Brows and lashes grown on the head (the source has none).
+    face_hair: super::face_hair::FaceHair,
     cached: Mutex<Option<PreparedGroom>>,
     /// Effective authored-groom curve budget for the current LOD tier
     /// (68,005 for Tina at HeroLod0 by default; 8,000 under the legacy env
@@ -122,11 +163,28 @@ impl PortableGroom {
         source: AuthoredGroom,
         scalp: Scalp,
         head: &HardwareDrawItem3D,
+        eye_edges: &[&HardwareDrawItem3D],
     ) -> Result<Self, String> {
         let positions = source_positions(head, scalp);
-        source
-            .strands_at_pose(&positions, 1)
+        let eye_edge: Vec<Vec3> = eye_edges
+            .iter()
+            .flat_map(|item| source_positions(item, scalp))
+            .collect();
+        let faces: Vec<[u32; 3]> = head
+            .indices
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let face_hair = super::face_hair::FaceHair::new(&positions, &faces, &eye_edge);
+        let rest = source
+            .strands_at_pose(&positions, AUTHORED_GROOM_ALL_CURVES)
             .map_err(|error| error.to_string())?;
+        let hairline_edges = super::hairline_fuzz::edge_strands(
+            &rest
+                .iter()
+                .map(|strand| strand.root_pos)
+                .collect::<Vec<_>>(),
+        );
         let (strand_budget, look) = player_groom_defaults(
             player_authored_groom_legacy(),
             player_authored_groom_round12(),
@@ -142,6 +200,8 @@ impl PortableGroom {
         Ok(Self {
             source,
             scalp,
+            hairline_edges,
+            face_hair,
             cached: Mutex::new(None),
             strand_budget,
             full_strand_budget: strand_budget,
@@ -150,7 +210,7 @@ impl PortableGroom {
             contact_correction: None,
             contact_correction_applied: Mutex::new(None),
             contact_correction_logged_budget: Mutex::new(None),
-            look,
+            look: look_with_env_overrides(look),
             self_shadow: player_authored_groom_self_shadow(),
         })
     }
@@ -171,10 +231,7 @@ impl PortableGroom {
     /// draw. It is applied to the sampled strands with
     /// `ContactCorrectionReceipt::apply_to_sampled_strands` (receipt sampled-1000
     /// basis → the current tier's rendered budget) on every prepared draw.
-    pub(super) fn set_contact_correction(
-        &mut self,
-        receipt: Option<&ContactCorrectionReceipt>,
-    ) {
+    pub(super) fn set_contact_correction(&mut self, receipt: Option<&ContactCorrectionReceipt>) {
         self.contact_correction = receipt.cloned();
         if let Ok(mut applied) = self.contact_correction_applied.lock() {
             *applied = None;
@@ -200,7 +257,10 @@ impl PortableGroom {
     /// Must be monotonic non-increasing and cannot exceed the HeroLod0 budget
     /// selected at construction. Applies the current tier immediately.
     pub(super) fn set_lod_budget_ladder(&mut self, ladder: [usize; 4]) -> Result<(), String> {
-        if ladder.iter().any(|&budget| budget > self.full_strand_budget) {
+        if ladder
+            .iter()
+            .any(|&budget| budget > self.full_strand_budget)
+        {
             return Err(format!(
                 "groom LOD budget ladder {ladder:?} exceeds the full budget {}",
                 self.full_strand_budget
@@ -291,16 +351,31 @@ impl PortableGroom {
                 *logged = Some(self.strand_budget);
             }
         }
+        // Hairline fuzz on the Hero tier, where strand i is curve i.
+        if self.strand_budget >= self.source.curve_count() && super::hairline_fuzz::enabled() {
+            let parents: Vec<_> = self
+                .hairline_edges
+                .iter()
+                .filter_map(|&(index, away)| strands.get(index).map(|strand| (strand, away)))
+                .collect();
+            let fuzz = super::hairline_fuzz::grow(&parents, 0x4a1f_11e5);
+            strands.extend(fuzz);
+        }
+        // Brows and lashes on every tier but the far impostor.
+        if self.lod_tier != PersonaLodTier::ImpostorLod3 && super::face_hair::enabled() {
+            strands.extend(self.face_hair.strands(&positions));
+        }
         let world = |point: Vec3| {
             transform.transform_point3((point - self.scalp.center) / self.scalp.height)
         };
         // FOREPLAY_PERSONA_HAIR_WIDTH_COMP=0 turns the LOD width compensation
         // off (only for before/after comparisons).
-        let coverage_scale = if std::env::var("FOREPLAY_PERSONA_HAIR_WIDTH_COMP").as_deref() == Ok("0") {
-            1.0
-        } else {
-            lod_coverage_width_scale(self.full_strand_budget, self.strand_budget)
-        };
+        let coverage_scale =
+            if std::env::var("FOREPLAY_PERSONA_HAIR_WIDTH_COMP").as_deref() == Ok("0") {
+                1.0
+            } else {
+                lod_coverage_width_scale(self.full_strand_budget, self.strand_budget)
+            };
         for strand in &mut strands {
             strand.root_pos = world(strand.root_pos);
             strand.root_normal = transform
@@ -313,6 +388,7 @@ impl PortableGroom {
                 *radius *= radial_scale * coverage_scale;
             }
         }
+        normalize_strand_tints(&mut strands);
         self.look.tint_strands(&mut strands);
         // The radius clamp scales too, or widened LOD strands would be cut
         // back to the Hero maximum radius.
@@ -393,6 +469,35 @@ fn lod_tier_index(tier: PersonaLodTier) -> usize {
     }
 }
 
+/// Tina's packet stores tint 0 (black) for about 12 % of curves, mostly
+/// short flyaways and baby hairs: an unset colour attribute, not black
+/// hair. Those take the groom's median tint. Every strand then gets a small
+/// deterministic brightness variation (+-18 %), so the mass shows light and
+/// dark strands instead of one flat colour.
+pub(super) fn normalize_strand_tints(strands: &mut [foreplay_persona::HairStrand]) {
+    let mut set: Vec<f32> = strands
+        .iter()
+        .map(|strand| strand.tint.max_element())
+        .filter(|&value| value > 0.02)
+        .collect();
+    if set.is_empty() {
+        return;
+    }
+    set.sort_by(f32::total_cmp);
+    let median = set[set.len() / 2];
+    for (index, strand) in strands.iter_mut().enumerate() {
+        if strand.tint.max_element() <= 0.02 {
+            strand.tint = Vec3::splat(median);
+        }
+        let mut h = (index as u32).wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        let unit = (h >> 8) as f32 / (1u32 << 24) as f32;
+        strand.tint *= 0.82 + 0.36 * unit;
+    }
+}
+
 fn source_positions(head: &HardwareDrawItem3D, scalp: Scalp) -> Vec<Vec3> {
     head.vertices
         .iter()
@@ -405,15 +510,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn player_defaults_use_all_curves_and_the_shared_round15_look() {
+    fn unset_black_tints_take_the_median_and_all_vary() {
+        let strand = |tint: f32| foreplay_persona::HairStrand {
+            tint: Vec3::splat(tint),
+            ..Default::default()
+        };
+        let mut strands = vec![strand(0.5), strand(0.5), strand(0.0), strand(0.5)];
+        normalize_strand_tints(&mut strands);
+        assert!(strands[2].tint.x > 0.5 * 0.8, "black became the median");
+        assert!(
+            strands
+                .iter()
+                .all(|s| (0.5 * 0.82..=0.5 * 1.18).contains(&s.tint.x))
+        );
+        assert!(strands.windows(2).any(|w| w[0].tint != w[1].tint));
+    }
+
+    #[test]
+    fn player_defaults_use_all_curves_and_the_thick_look() {
         let (budget, look) = player_groom_defaults(false, false, false, 68_005);
         assert_eq!(budget, 68_005);
-        assert_eq!(look, AuthoredGroomLook::ROUND15);
-        assert!((look.roughness_longitudinal - 0.55).abs() < 1e-6);
+        assert_eq!(look, AuthoredGroomLook::THICK);
+        assert!((look.roughness_longitudinal - 0.25).abs() < 1e-6);
+        assert!((look.specular_scale - 0.2).abs() < 1e-6);
         assert!((look.roughness_azimuthal - 0.75).abs() < 1e-6);
         assert!((look.pheomelanin_redness - 0.60).abs() < 1e-6);
         assert_eq!(look.tint_rgb, [1.0, 0.85, 0.72]);
-        assert!((look.dual_scatter_scale - 2.25).abs() < 1e-6);
+        assert!((look.dual_scatter_scale - 1.4).abs() < 1e-6);
         assert!((look.melanin - 0.93).abs() < 1e-6);
     }
 
@@ -462,7 +585,10 @@ mod lod_coverage_tests {
         assert_eq!(ladder, [68_005, 34_002, 17_001, 4_250]);
         // Contract v2 cost caps (strands; segments per strand are unchanged).
         for (budget, cap) in ladder.iter().zip([1.0, 0.5, 0.25, 0.0625]) {
-            assert!(*budget as f64 <= full as f64 * cap + 1e-9, "{budget} > {cap}");
+            assert!(
+                *budget as f64 <= full as f64 * cap + 1e-9,
+                "{budget} > {cap}"
+            );
         }
         // Total strand width (projected hair area for thin strands) stays
         // within 0.1% of Hero at every tier.

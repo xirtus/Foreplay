@@ -16,12 +16,14 @@
 //! `|result − exact|` near the surface for smooth shapes whose curvature radius is at least
 //! [`SdfMorphSpec::reference_radius_m`].
 
-use crate::geo_detail::GeoPrimKind;
 use crate::remesh::{FxMap, TriQuery};
-use crate::sparse_sdf::{BRICK_DIM, GpuSparseSdfTree, convert_vdb};
+use crate::sparse_sdf::{
+    BRICK_DIM, BRICK_VOXEL_COUNT, BrickBox, GpuSdfLeafBrick8, GpuSparseSdfTree, SdfReader,
+    surface_nets_raw,
+};
 use bevy_math::Vec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 /// A morphology operator on a narrow-band SDF.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,21 +97,27 @@ struct ZeroSet {
     tris: usize,
 }
 
-fn zero_set(tree: &GpuSparseSdfTree) -> ZeroSet {
-    let geo = convert_vdb(tree, None);
-    let mut pos: Vec<Vec3> = (0..geo.point_count)
-        .map(|p| geo.point_position(p))
-        .collect();
-    // Newton-project Surface Nets vertices onto the trilinear zero level.
+/// Extracts the zero set (Surface Nets + Newton projection onto the trilinear zero level).
+///
+/// With `region`, only bricks inside that brick box contribute; [`local_region`] sizes the
+/// box so every distance query the op makes is answered exactly as with the full zero set.
+fn zero_set(tree: &GpuSparseSdfTree, region: Option<BrickBox>) -> ZeroSet {
+    let reader = SdfReader::new(tree);
+    let (mut pos, quads) = surface_nets_raw(&reader, region);
+    // Newton-project Surface Nets vertices onto the trilinear zero level (independent per
+    // vertex, so the parallel map is bit-identical to a serial loop).
     let vs = tree.voxel_size;
-    for p in &mut pos {
+    pos.par_iter_mut().for_each(|p| {
         for _ in 0..3 {
-            let f = tree.sample_trilinear(*p);
+            let f = reader.sample_trilinear(*p);
             let e = vs * 0.5;
             let g = Vec3::new(
-                tree.sample_trilinear(*p + Vec3::X * e) - tree.sample_trilinear(*p - Vec3::X * e),
-                tree.sample_trilinear(*p + Vec3::Y * e) - tree.sample_trilinear(*p - Vec3::Y * e),
-                tree.sample_trilinear(*p + Vec3::Z * e) - tree.sample_trilinear(*p - Vec3::Z * e),
+                reader.sample_trilinear(*p + Vec3::X * e)
+                    - reader.sample_trilinear(*p - Vec3::X * e),
+                reader.sample_trilinear(*p + Vec3::Y * e)
+                    - reader.sample_trilinear(*p - Vec3::Y * e),
+                reader.sample_trilinear(*p + Vec3::Z * e)
+                    - reader.sample_trilinear(*p - Vec3::Z * e),
             ) / (2.0 * e);
             let g2 = g.length_squared();
             if g2 < 1e-12 {
@@ -118,23 +126,11 @@ fn zero_set(tree: &GpuSparseSdfTree) -> ZeroSet {
             let step = (g * (f / g2)).clamp_length_max(0.5 * vs);
             *p -= step;
         }
-    }
-    let mut tris = Vec::new();
-    for prim in &geo.primitives {
-        if let GeoPrimKind::Polygon {
-            vert_start,
-            vert_count,
-        } = *prim
-        {
-            let vs0 = vert_start as usize;
-            for k in 1..(vert_count as usize).saturating_sub(1) {
-                tris.push([
-                    geo.vertex_point_ref(vs0),
-                    geo.vertex_point_ref(vs0 + k),
-                    geo.vertex_point_ref(vs0 + k + 1),
-                ]);
-            }
-        }
+    });
+    let mut tris = Vec::with_capacity(quads.len() * 2);
+    for q in &quads {
+        tris.push([q[0], q[1], q[2]]);
+        tris.push([q[0], q[2], q[3]]);
     }
     let n = tris.len();
     ZeroSet {
@@ -144,12 +140,154 @@ fn zero_set(tree: &GpuSparseSdfTree) -> ZeroSet {
 }
 
 impl ZeroSet {
-    /// Signed distance with the sign taken from `src`.
-    fn signed(&self, src: &GpuSparseSdfTree, p: Vec3, clamp: f32) -> f32 {
-        let s = src.sample_trilinear(p);
-        let d = self.tq.closest(p).map_or(clamp, |(_, _, _, d)| d);
-        if s < 0.0 { -d.min(clamp) } else { d.min(clamp) }
+    /// Unbounded distance to the zero set (`∞` when empty).
+    fn distance(&self, p: Vec3) -> f32 {
+        let mut h = u32::MAX;
+        self.tq
+            .distance_below(p, f32::INFINITY, &mut h)
+            .unwrap_or(f32::INFINITY)
     }
+}
+
+/// Clamped unsigned distances `min(dist(zero set), clamp)` for the voxels of one brick.
+///
+/// `bound(li)` says how far the exact value matters for voxel `li` (negative = voxel not
+/// needed): beyond it the caller's result saturates, so the clamp is returned instead. With
+/// `bound = clamp` this is bit-identical to an independent bounded query per voxel.
+///
+/// Queries are coherent: each voxel starts its BVH search from the best of its already-solved
+/// −x/−y/−z neighbours' triangles, and skips the search when a lower bound (brick-centre
+/// distance or a neighbour's distance minus one voxel) already exceeds its bound. Searches run
+/// two voxels past the bound so the lower bounds propagate through the outer band.
+fn brick_distances(
+    zs: &ZeroSet,
+    tmpl: &GpuSparseSdfTree,
+    bc: [i32; 3],
+    centre: Vec3,
+    dc: f32,
+    clamp: f32,
+    bound: impl Fn(usize) -> f32,
+) -> [f32; BRICK_VOXEL_COUNT] {
+    const N: usize = BRICK_DIM;
+    let vs = tmpl.voxel_size;
+    let mut out = [clamp; BRICK_VOXEL_COUNT];
+    // lower bound on the exact distance per voxel (exact where a query found a triangle)
+    let mut lbd = [f32::NEG_INFINITY; BRICK_VOXEL_COUNT];
+    let mut tri = [u32::MAX; BRICK_VOXEL_COUNT];
+    let step = vs * (1.0 + 1e-4);
+    let mut run_hint = u32::MAX;
+    for z in 0..N {
+        for y in 0..N {
+            for x in 0..N {
+                let li = x + y * N + z * N * N;
+                let b = bound(li);
+                if b < 0.0 {
+                    continue;
+                }
+                let b = b.min(clamp);
+                let skip_above = b * (1.0 + 1e-4);
+                let search = skip_above + 2.0 * vs;
+                let v = [
+                    bc[0] * N as i32 + x as i32,
+                    bc[1] * N as i32 + y as i32,
+                    bc[2] * N as i32 + z as i32,
+                ];
+                let p = tmpl.voxel_to_world(v);
+                let mut lb = dc - p.distance(centre);
+                let nb = [
+                    (x > 0).then(|| li - 1),
+                    (y > 0).then(|| li - N),
+                    (z > 0).then(|| li - N * N),
+                ];
+                for q in nb.into_iter().flatten() {
+                    lb = lb.max(lbd[q] - step);
+                }
+                if lb > skip_above {
+                    lbd[li] = lb;
+                    continue; // out[li] stays at the clamp
+                }
+                // best known candidate among neighbour triangles
+                let mut hint = run_hint;
+                let mut hd = if hint == u32::MAX {
+                    f32::INFINITY
+                } else {
+                    zs.tq.tri_dist2(hint, p)
+                };
+                for q in nb.into_iter().flatten() {
+                    let t = tri[q];
+                    if t != u32::MAX && t != hint {
+                        let d = zs.tq.tri_dist2(t, p);
+                        if d < hd {
+                            hd = d;
+                            hint = t;
+                        }
+                    }
+                }
+                match zs.tq.distance_below(p, search, &mut hint) {
+                    Some(d) => {
+                        lbd[li] = d;
+                        tri[li] = hint;
+                        run_hint = hint;
+                        out[li] = d.min(clamp);
+                    }
+                    None => lbd[li] = lb.max(search),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every brick within `reach` of some zero-set triangle (sorted, unique).
+fn bricks_near_zero_set(zs: &ZeroSet, out: &GpuSparseSdfTree, reach: f32) -> Vec<[i32; 3]> {
+    let tris = zs.tq.triangles();
+    let ranges: Vec<([i32; 3], [i32; 3])> = tris
+        .par_chunks(1024)
+        .flat_map_iter(|ch| {
+            let mut v: Vec<([i32; 3], [i32; 3])> = Vec::with_capacity(ch.len());
+            for t in ch {
+                let mn = t[0].min(t[1]).min(t[2]) - Vec3::splat(reach);
+                let mx = t[0].max(t[1]).max(t[2]) + Vec3::splat(reach);
+                let r = brick_range(out, mn, mx);
+                if v.last() != Some(&r) {
+                    v.push(r);
+                }
+            }
+            v
+        })
+        .collect();
+    let mut ranges = ranges;
+    ranges.sort_unstable();
+    ranges.dedup();
+    let mut bricks: Vec<[i32; 3]> = Vec::new();
+    for (a, b) in ranges {
+        for z in a[2]..=b[2] {
+            for y in a[1]..=b[1] {
+                for x in a[0]..=b[0] {
+                    bricks.push([x, y, z]);
+                }
+            }
+        }
+    }
+    bricks.par_sort_unstable();
+    bricks.dedup();
+    bricks
+}
+
+/// Brick box for a local (masked) recook: every brick whose zero-set triangles can influence a
+/// touched brick (`influence` metres beyond the mask + falloff halo). `None` = whole tree.
+fn local_region(spec: &SdfMorphSpec, tree: &GpuSparseSdfTree, influence: f32) -> Option<BrickBox> {
+    let [mn, mx] = spec.mask?;
+    let halo = spec.mask_falloff_m.max(0.0) + tree.voxel_size;
+    let brick = BRICK_DIM as f32 * tree.voxel_size;
+    // touched bricks reach one brick beyond the halo box (smooth apron) + the influence radius
+    let r = halo + brick + influence + 2.0 * tree.voxel_size;
+    let (a, b) = brick_range(
+        tree,
+        Vec3::from(mn) - Vec3::splat(r),
+        Vec3::from(mx) + Vec3::splat(r),
+    );
+    Some((a, b))
 }
 
 /// Mask weight in `[0, 1]` at `p`.
@@ -211,8 +349,58 @@ fn base_envelope(tree: &GpuSparseSdfTree, reference_radius_m: f32) -> f32 {
     0.08 * vs + chord + quant
 }
 
-/// Rebuilds `src` (or a resampled grid) as `sign · dist(zero set) − shift` with `value_fn`
-/// post-processing, keeping untouched bricks bit-identical.
+/// Per-brick result of a parallel brick pass, assembled in sorted order.
+enum BrickOut {
+    /// Not stored (untouched and absent from the input, or trimmed background).
+    Skip,
+    /// Copied bit-for-bit from input leaf `i`.
+    Keep(u32),
+    /// Recomputed leaf.
+    Rebuilt(Box<GpuSdfLeafBrick8>),
+}
+
+/// Writes `vals` into a fresh leaf exactly as `set_quantized` / `set_occupied` would.
+fn leaf_from_values(tmpl: &GpuSparseSdfTree, vals: &[f32; BRICK_VOXEL_COUNT]) -> GpuSdfLeafBrick8 {
+    let hw = tmpl.narrow_band_half_width;
+    let mut leaf = GpuSdfLeafBrick8::default();
+    for z in 0..BRICK_DIM {
+        for y in 0..BRICK_DIM {
+            for x in 0..BRICK_DIM {
+                let val = vals[x + y * BRICK_DIM + z * BRICK_DIM * BRICK_DIM];
+                leaf.set_quantized(x, y, z, tmpl.quantize(val));
+                leaf.set_occupied(x, y, z, val.abs() <= hw || val < 0.0);
+            }
+        }
+    }
+    leaf
+}
+
+/// Inserts brick results in their (sorted) order; deterministic regardless of thread count.
+fn assemble(
+    out: &mut GpuSparseSdfTree,
+    src: &GpuSparseSdfTree,
+    results: Vec<([i32; 3], BrickOut)>,
+    report: &mut SdfOpReport,
+) {
+    for (bc, r) in results {
+        match r {
+            BrickOut::Skip => {}
+            BrickOut::Keep(i) => {
+                let b = out.get_or_insert_brick(bc);
+                out.leaf_bricks[b as usize] = src.leaf_bricks[i as usize];
+                report.bricks_kept += 1;
+            }
+            BrickOut::Rebuilt(leaf) => {
+                let b = out.get_or_insert_brick(bc);
+                out.leaf_bricks[b as usize] = *leaf;
+                report.bricks_rebuilt += 1;
+            }
+        }
+    }
+}
+
+/// Rebuilds `src` (or a resampled grid) as `sign · dist(zero set) − shift`, keeping
+/// untouched bricks bit-identical. Bricks are independent and processed in parallel.
 fn redistance(
     src: &GpuSparseSdfTree,
     out_voxel: f32,
@@ -226,122 +414,136 @@ fn redistance(
     let mut out = GpuSparseSdfTree::new(out_voxel, band_voxels);
     let hw = out.narrow_band_half_width;
     let reach = hw + shift.max(0.0) + out_voxel;
+    let reader = SdfReader::new(src);
 
     // Output brick set: source coverage + every brick the shifted band can reach.
-    let mut bricks: BTreeSet<[i32; 3]> = BTreeSet::new();
+    let mut bricks: Vec<[i32; 3]> = Vec::new();
     for &bc in &src.brick_coords {
         if same_grid {
-            bricks.insert(bc);
+            bricks.push(bc);
         } else {
             let (mn, mx) = brick_world_box(src, bc);
             let (a, b) = brick_range(&out, mn, mx - Vec3::splat(1e-6));
             for z in a[2]..=b[2] {
                 for y in a[1]..=b[1] {
                     for x in a[0]..=b[0] {
-                        bricks.insert([x, y, z]);
+                        bricks.push([x, y, z]);
                     }
                 }
             }
         }
     }
-    for t in &zs_tris(zs) {
-        let mn = t[0].min(t[1]).min(t[2]) - Vec3::splat(reach);
-        let mx = t[0].max(t[1]).max(t[2]) + Vec3::splat(reach);
-        let (a, b) = brick_range(&out, mn, mx);
-        for z in a[2]..=b[2] {
-            for y in a[1]..=b[1] {
-                for x in a[0]..=b[0] {
-                    bricks.insert([x, y, z]);
-                }
-            }
-        }
-    }
+    bricks.extend(bricks_near_zero_set(zs, &out, reach));
+    bricks.par_sort_unstable();
+    bricks.dedup();
 
     let half_diag = 0.5 * (BRICK_DIM as f32) * out_voxel * 3f32.sqrt();
-    for bc in bricks {
-        let src_idx = src.brick_lookup.get(&bc).copied();
-        let touched = !same_grid || brick_touched(spec, &out, bc);
-        if !touched {
-            if let Some(i) = src_idx {
-                let b = out.get_or_insert_brick(bc);
-                out.leaf_bricks[b as usize] = src.leaf_bricks[i as usize];
-                report.bricks_kept += 1;
+    let clamp = hw + shift.abs() + out_voxel;
+    let tmpl = &out;
+    let results: Vec<([i32; 3], BrickOut)> = bricks
+        .par_iter()
+        .map(|&bc| {
+            let src_idx = reader.brick(bc);
+            let touched = !same_grid || brick_touched(spec, tmpl, bc);
+            if !touched {
+                return (bc, src_idx.map_or(BrickOut::Skip, BrickOut::Keep));
             }
-            continue;
-        }
-        let (bmn, bmx) = brick_world_box(&out, bc);
-        let centre = (bmn + bmx) * 0.5;
-        let dc = zs
-            .tq
-            .closest(centre)
-            .map_or(f32::INFINITY, |(_, _, _, d)| d);
-        let far = dc - half_diag > reach + hw;
-        let mut vals = [0.0f32; BRICK_DIM * BRICK_DIM * BRICK_DIM];
-        let origin = [
-            bc[0] * BRICK_DIM as i32,
-            bc[1] * BRICK_DIM as i32,
-            bc[2] * BRICK_DIM as i32,
-        ];
-        let mut all_out = true;
-        for z in 0..BRICK_DIM {
-            for y in 0..BRICK_DIM {
-                for x in 0..BRICK_DIM {
-                    let v = [
-                        origin[0] + x as i32,
-                        origin[1] + y as i32,
-                        origin[2] + z as i32,
-                    ];
-                    let p = out.voxel_to_world(v);
-                    let w = mask_weight(spec, p);
-                    let old = if same_grid {
-                        src.sample_voxel(v)
-                    } else {
-                        src.sample_trilinear(p)
-                    };
-                    let new = if same_grid && old.abs() < hw * 0.98 && (old - shift).abs() < hw {
-                        // inside the stored band the distance is already known
-                        old - shift
-                    } else if far {
-                        if old < 0.0 { -hw } else { hw }
-                    } else {
-                        zs.signed(src, p, hw + shift.abs() + out_voxel) - shift
-                    };
-                    let val = if w >= 1.0 { new } else { old + (new - old) * w };
-                    vals[x + y * BRICK_DIM + z * BRICK_DIM * BRICK_DIM] = val;
-                    if val < hw {
-                        all_out = false;
+            let (bmn, bmx) = brick_world_box(tmpl, bc);
+            let centre = (bmn + bmx) * 0.5;
+            let dc = zs.distance(centre);
+            let far = dc - half_diag > reach + hw;
+            let origin = [
+                bc[0] * BRICK_DIM as i32,
+                bc[1] * BRICK_DIM as i32,
+                bc[2] * BRICK_DIM as i32,
+            ];
+            let voxel = |li: usize| {
+                [
+                    origin[0] + (li % BRICK_DIM) as i32,
+                    origin[1] + ((li / BRICK_DIM) % BRICK_DIM) as i32,
+                    origin[2] + (li / (BRICK_DIM * BRICK_DIM)) as i32,
+                ]
+            };
+            // per-voxel inputs, evaluated once
+            let mut old = [0.0f32; BRICK_VOXEL_COUNT];
+            let mut wgt = [0.0f32; BRICK_VOXEL_COUNT];
+            let mut pts = [Vec3::ZERO; BRICK_VOXEL_COUNT];
+            for li in 0..BRICK_VOXEL_COUNT {
+                let v = voxel(li);
+                let p = tmpl.voxel_to_world(v);
+                pts[li] = p;
+                wgt[li] = mask_weight(spec, p);
+                old[li] = if same_grid {
+                    reader.sample_voxel(v)
+                } else {
+                    reader.sample_trilinear(p)
+                };
+            }
+            let in_band = |old: f32| same_grid && old.abs() < hw * 0.98 && (old - shift).abs() < hw;
+            // inside/outside of the source at voxels that need a distance
+            let mut neg = [false; BRICK_VOXEL_COUNT];
+            if !far {
+                for li in 0..BRICK_VOXEL_COUNT {
+                    if !in_band(old[li]) {
+                        neg[li] = reader.sample_trilinear(pts[li]) < 0.0;
                     }
                 }
             }
-        }
-        if all_out && src_idx.is_none() {
-            continue; // trim: entirely outside, equal to the background
-        }
-        let b = out.get_or_insert_brick(bc) as usize;
-        for z in 0..BRICK_DIM {
-            for y in 0..BRICK_DIM {
-                for x in 0..BRICK_DIM {
-                    let val = vals[x + y * BRICK_DIM + z * BRICK_DIM * BRICK_DIM];
-                    let q = out.quantize(val);
-                    let brick = &mut out.leaf_bricks[b];
-                    brick.set_quantized(x, y, z, q);
-                    brick.set_occupied(x, y, z, val.abs() <= hw || val < 0.0);
+            let dist = if far {
+                [clamp; BRICK_VOXEL_COUNT]
+            } else {
+                // the exact distance only matters until the result saturates at ±hw:
+                // outside `d − shift ≥ hw`, inside `−d − shift ≤ −hw` (unless mask-blended)
+                brick_distances(zs, tmpl, bc, centre, dc, clamp, |li| {
+                    if in_band(old[li]) {
+                        -1.0
+                    } else if wgt[li] < 1.0 {
+                        clamp
+                    } else if neg[li] {
+                        (hw - shift).max(0.0)
+                    } else {
+                        (hw + shift).max(0.0)
+                    }
+                })
+            };
+            let mut vals = [0.0f32; BRICK_VOXEL_COUNT];
+            let mut all_out = true;
+            for (li, val_out) in vals.iter_mut().enumerate() {
+                let w = wgt[li];
+                let old = old[li];
+                let new = if in_band(old) {
+                    // inside the stored band the distance is already known
+                    old - shift
+                } else if far {
+                    if old < 0.0 { -hw } else { hw }
+                } else {
+                    let d = dist[li];
+                    (if neg[li] { -d } else { d }) - shift
+                };
+                let val = if w >= 1.0 { new } else { old + (new - old) * w };
+                *val_out = val;
+                if val < hw {
+                    all_out = false;
                 }
             }
-        }
-        report.bricks_rebuilt += 1;
-    }
+            if all_out && src_idx.is_none() {
+                return (bc, BrickOut::Skip); // trim: entirely outside, equal to the background
+            }
+            (
+                bc,
+                BrickOut::Rebuilt(Box::new(leaf_from_values(tmpl, &vals))),
+            )
+        })
+        .collect();
+    assemble(&mut out, src, results, report);
     out
-}
-
-fn zs_tris(zs: &ZeroSet) -> Vec<[Vec3; 3]> {
-    zs.tq.triangles()
 }
 
 /// Box filter with half-width `k`, `iters` passes, on a widened float copy of the band.
 ///
 /// The field is held per brick (`[f32; 512]`), covering the touched bricks plus a one-brick
-/// apron; the filter reach `k × iters` is clamped to one brick width.
+/// apron; the filter reach `k × iters` is clamped to one brick width. Every pass reads the
+/// previous field only (Jacobi), so bricks are filtered in parallel bit-identically.
 fn smooth(
     src: &GpuSparseSdfTree,
     k: u32,
@@ -359,155 +561,174 @@ fn smooth(
     let hw = src.narrow_band_half_width;
     let hw_w = hw + widen;
     let n = N as i32;
-    let mut needed: BTreeSet<[i32; 3]> = src.brick_coords.iter().copied().collect();
-    for t in &zs_tris(zs) {
-        let mn = t[0].min(t[1]).min(t[2]) - Vec3::splat(hw + vs);
-        let mx = t[0].max(t[1]).max(t[2]) + Vec3::splat(hw + vs);
-        let (a, b) = brick_range(src, mn, mx);
-        for z in a[2]..=b[2] {
-            for y in a[1]..=b[1] {
-                for x in a[0]..=b[0] {
-                    needed.insert([x, y, z]);
-                }
-            }
-        }
-    }
-    let touched: BTreeSet<[i32; 3]> = needed
+    let reader = SdfReader::new(src);
+    let mut needed: Vec<[i32; 3]> = src.brick_coords.clone();
+    needed.extend(bricks_near_zero_set(zs, src, hw + vs));
+    needed.par_sort_unstable();
+    needed.dedup();
+    let touched: Vec<[i32; 3]> = needed
         .iter()
         .copied()
         .filter(|&bc| brick_touched(spec, src, bc))
         .collect();
-    let mut domain: BTreeSet<[i32; 3]> = BTreeSet::new();
+    let mut domain: Vec<[i32; 3]> = Vec::with_capacity(touched.len() * 4);
     for bc in &touched {
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    domain.insert([bc[0] + dx, bc[1] + dy, bc[2] + dz]);
+                    domain.push([bc[0] + dx, bc[1] + dy, bc[2] + dz]);
                 }
             }
         }
     }
+    domain.par_sort_unstable();
+    domain.dedup();
+    let slot: FxMap<[i32; 3], usize> = domain.iter().enumerate().map(|(i, b)| (*b, i)).collect();
     let half_diag = 0.5 * N as f32 * vs * 3f32.sqrt();
-    let mut field: FxMap<[i32; 3], Box<[f32; NV]>> = FxMap::default();
-    for &bc in &domain {
-        let (bmn, bmx) = brick_world_box(src, bc);
-        let dc = zs
-            .tq
-            .closest((bmn + bmx) * 0.5)
-            .map_or(f32::INFINITY, |(_, _, _, d)| d);
-        let far = dc - half_diag > hw_w;
-        let mut vals = Box::new([0.0f32; NV]);
-        for z in 0..N {
-            for y in 0..N {
-                for x in 0..N {
-                    let v = [
-                        bc[0] * n + x as i32,
-                        bc[1] * n + y as i32,
-                        bc[2] * n + z as i32,
-                    ];
-                    let d0 = src.sample_voxel(v);
-                    vals[x + y * N + z * N * N] = if d0.abs() < hw * 0.98 {
-                        d0
-                    } else if far {
-                        if d0 < 0.0 { -hw_w } else { hw_w }
+    let mut field: Vec<Box<[f32; NV]>> = domain
+        .par_iter()
+        .map(|&bc| {
+            let (bmn, bmx) = brick_world_box(src, bc);
+            let centre = (bmn + bmx) * 0.5;
+            let dc = zs.distance(centre);
+            let far = dc - half_diag > hw_w;
+            let mut d0s = [0.0f32; NV];
+            for (li, d) in d0s.iter_mut().enumerate() {
+                *d = reader.sample_voxel([
+                    bc[0] * n + (li % N) as i32,
+                    bc[1] * n + ((li / N) % N) as i32,
+                    bc[2] * n + (li / (N * N)) as i32,
+                ]);
+            }
+            let d0_at = |li: usize| d0s[li];
+            let dist = if far {
+                [hw_w; NV]
+            } else {
+                brick_distances(zs, src, bc, centre, dc, hw_w, |li| {
+                    if d0_at(li).abs() >= hw * 0.98 {
+                        hw_w
                     } else {
-                        let d = zs
-                            .tq
-                            .closest(src.voxel_to_world(v))
-                            .map_or(hw_w, |(_, _, _, d)| d)
-                            .min(hw_w);
-                        if d0 < 0.0 { -d } else { d }
-                    };
-                }
+                        -1.0
+                    }
+                })
+            };
+            let mut vals = Box::new([0.0f32; NV]);
+            for (li, v) in vals.iter_mut().enumerate() {
+                let d0 = d0_at(li);
+                *v = if d0.abs() < hw * 0.98 {
+                    d0
+                } else if far {
+                    if d0 < 0.0 { -hw_w } else { hw_w }
+                } else {
+                    let d = dist[li];
+                    if d0 < 0.0 { -d } else { d }
+                };
             }
-        }
-        field.insert(bc, vals);
-    }
-    let read = |f: &FxMap<[i32; 3], Box<[f32; NV]>>, v: [i32; 3], fallback: f32| -> f32 {
-        let b = [v[0].div_euclid(n), v[1].div_euclid(n), v[2].div_euclid(n)];
-        match f.get(&b) {
-            Some(arr) => {
-                let l = [
-                    v[0].rem_euclid(n) as usize,
-                    v[1].rem_euclid(n) as usize,
-                    v[2].rem_euclid(n) as usize,
-                ];
-                arr[l[0] + l[1] * N + l[2] * N * N]
-            }
-            None => fallback,
-        }
-    };
-    let keys: Vec<[i32; 3]> = domain.iter().copied().collect();
+            vals
+        })
+        .collect();
+    let stride = [1usize, N, N * N];
     for _ in 0..iters {
         for axis in 0..3 {
-            let prev = field.clone();
-            for bc in &keys {
-                let arr = field.get_mut(bc).expect("domain brick");
-                let pa = &prev[bc];
-                for z in 0..N {
-                    for y in 0..N {
-                        for x in 0..N {
-                            let li = x + y * N + z * N * N;
-                            let v = [
-                                bc[0] * n + x as i32,
-                                bc[1] * n + y as i32,
-                                bc[2] * n + z as i32,
-                            ];
-                            let mut s = 0.0;
-                            for o in -(k as i32)..=(k as i32) {
-                                let mut q = v;
-                                q[axis] += o;
-                                s += read(&prev, q, pa[li]);
+            let prev = &field;
+            let next: Vec<Box<[f32; NV]>> = domain
+                .par_iter()
+                .enumerate()
+                .map(|(bi, bc)| {
+                    let pa = &prev[bi];
+                    let nb = |d: i32| {
+                        let mut q = *bc;
+                        q[axis] += d;
+                        slot.get(&q).map(|&j| &prev[j])
+                    };
+                    let (lo, hi) = (nb(-1), nb(1));
+                    let mut arr = Box::new([0.0f32; NV]);
+                    for z in 0..N {
+                        for y in 0..N {
+                            for x in 0..N {
+                                let li = x + y * N + z * N * N;
+                                let c = [x, y, z][axis] as i32;
+                                let mut s = 0.0;
+                                for o in -(k as i32)..=(k as i32) {
+                                    let q = c + o;
+                                    let val = if q < 0 {
+                                        lo.map_or(pa[li], |a| {
+                                            a[(li as i32 + (q + n - c) * stride[axis] as i32)
+                                                as usize]
+                                        })
+                                    } else if q >= n {
+                                        hi.map_or(pa[li], |a| {
+                                            a[(li as i32 + (q - n - c) * stride[axis] as i32)
+                                                as usize]
+                                        })
+                                    } else {
+                                        pa[(li as i32 + o * stride[axis] as i32) as usize]
+                                    };
+                                    s += val;
+                                }
+                                arr[li] = s / (2 * k + 1) as f32;
                             }
-                            arr[li] = s / (2 * k + 1) as f32;
                         }
                     }
-                }
-            }
+                    arr
+                })
+                .collect();
+            field = next;
         }
     }
     let mut out = GpuSparseSdfTree::new(vs, hw / vs);
-    for bc in needed {
-        let src_idx = src.brick_lookup.get(&bc).copied();
-        if !touched.contains(&bc) {
-            if let Some(i) = src_idx {
-                let b = out.get_or_insert_brick(bc);
-                out.leaf_bricks[b as usize] = src.leaf_bricks[i as usize];
-                report.bricks_kept += 1;
+    let tmpl = &out;
+    let results: Vec<([i32; 3], BrickOut)> = needed
+        .par_iter()
+        .map(|&bc| {
+            let src_idx = reader.brick(bc);
+            if touched.binary_search(&bc).is_err() {
+                return (bc, src_idx.map_or(BrickOut::Skip, BrickOut::Keep));
             }
-            continue;
-        }
-        let arr = &field[&bc];
-        let b = out.get_or_insert_brick(bc) as usize;
-        for z in 0..N {
-            for y in 0..N {
-                for x in 0..N {
-                    let v = [
-                        bc[0] * n + x as i32,
-                        bc[1] * n + y as i32,
-                        bc[2] * n + z as i32,
-                    ];
-                    let p = out.voxel_to_world(v);
-                    let old = src.sample_voxel(v);
-                    let new = arr[x + y * N + z * N * N];
-                    let w = mask_weight(spec, p);
-                    let val = old + (new - old) * w;
-                    let q = out.quantize(val);
-                    let brick = &mut out.leaf_bricks[b];
-                    brick.set_quantized(x, y, z, q);
-                    brick.set_occupied(x, y, z, val.abs() <= hw || val < 0.0);
+            let arr = &field[slot[&bc]];
+            let mut vals = [0.0f32; NV];
+            for z in 0..N {
+                for y in 0..N {
+                    for x in 0..N {
+                        let v = [
+                            bc[0] * n + x as i32,
+                            bc[1] * n + y as i32,
+                            bc[2] * n + z as i32,
+                        ];
+                        let p = tmpl.voxel_to_world(v);
+                        let old = reader.sample_voxel(v);
+                        let new = arr[x + y * N + z * N * N];
+                        let w = mask_weight(spec, p);
+                        vals[x + y * N + z * N * N] = old + (new - old) * w;
+                    }
                 }
             }
-        }
-        report.bricks_rebuilt += 1;
-    }
+            (
+                bc,
+                BrickOut::Rebuilt(Box::new(leaf_from_values(tmpl, &vals))),
+            )
+        })
+        .collect();
+    assemble(&mut out, src, results, report);
     out
 }
 
 /// Applies one morphology op and returns the new tree with its receipt.
+///
+/// Bricks are processed in parallel and assembled in sorted order: the result is bit-identical
+/// for any thread count. A masked op extracts the zero set only near the mask (a local recook,
+/// the interactive path for brush edits); its output equals the full-tree evaluation.
 pub fn apply_sdf_op(
     src: &GpuSparseSdfTree,
     spec: &SdfMorphSpec,
+) -> (GpuSparseSdfTree, SdfOpReport) {
+    apply_sdf_op_impl(src, spec, false)
+}
+
+fn apply_sdf_op_impl(
+    src: &GpuSparseSdfTree,
+    spec: &SdfMorphSpec,
+    force_full_zero_set: bool,
 ) -> (GpuSparseSdfTree, SdfOpReport) {
     let mut report = SdfOpReport {
         bricks_in: src.leaf_bricks.len(),
@@ -521,7 +742,36 @@ pub fn apply_sdf_op(
     let vs = src.voxel_size;
     let rr = spec.reference_radius_m;
     let base = base_envelope(src, rr);
-    let zs = zero_set(src);
+    // Masked ops recook locally: the zero set is extracted only near the mask, sized so every
+    // distance query on a touched brick is answered exactly as with the full zero set
+    // (bit-identical output, see `sdf_masked_local_recook_matches_full`).
+    let hw = src.narrow_band_half_width;
+    let half_diag = 0.5 * BRICK_DIM as f32 * vs * 3f32.sqrt();
+    let brick = BRICK_DIM as f32 * vs;
+    let shift_influence = |s: f32| {
+        let reach = hw + s.max(0.0) + vs;
+        (reach + hw).max(hw + s.abs() + vs) + 2.0 * half_diag + brick
+    };
+    let influence = match spec.op {
+        SdfOp::Offset { distance_m } => shift_influence(distance_m),
+        SdfOp::Dilate { voxels } | SdfOp::Erode { voxels } => shift_influence(voxels * vs),
+        SdfOp::Open { voxels } | SdfOp::Close { voxels } => shift_influence(voxels * vs),
+        SdfOp::Smooth {
+            radius_voxels,
+            iterations,
+        } => {
+            let k = radius_voxels.clamp(1, BRICK_DIM as u32);
+            let it = iterations.max(1).min((BRICK_DIM as u32 / k).max(1));
+            hw + (k * it) as f32 * vs + vs + 2.0 * half_diag + brick
+        }
+        SdfOp::Resample { .. } => 0.0,
+    };
+    let region = if force_full_zero_set || matches!(spec.op, SdfOp::Resample { .. }) {
+        None
+    } else {
+        local_region(spec, src, influence)
+    };
+    let zs = zero_set(src, region);
     report.surface_triangles = zs.tris;
     let (out, env) = match spec.op {
         SdfOp::Offset { distance_m } => (
@@ -544,7 +794,7 @@ pub fn apply_sdf_op(
             };
             let mut r1 = SdfOpReport::default();
             let mid = redistance(src, vs, d, spec, &zs, &mut r1);
-            let zs2 = zero_set(&mid);
+            let zs2 = zero_set(&mid, region);
             let out = redistance(&mid, vs, -d, spec, &zs2, &mut report);
             (out, 2.0 * base)
         }
@@ -825,27 +1075,153 @@ mod tests {
         assert!((r1 - r0 - 0.1).abs() < 0.015, "r0 {r0} r1 {r1}");
     }
 
+    /// Narrow-band shell of a sphere (only bricks near the surface are allocated).
+    fn shell_tree(r: f32, vs: f32, band_voxels: f32) -> GpuSparseSdfTree {
+        let mut t = GpuSparseSdfTree::new(vs, band_voxels);
+        let hw = t.narrow_band_half_width;
+        let n = ((r + 2.0 * hw) / vs).ceil() as i32 + 1;
+        let b = BRICK_DIM as i32;
+        let mut bricks = std::collections::BTreeSet::new();
+        for z in -n..n {
+            for y in -n..n {
+                for x in -n..n {
+                    let p = t.voxel_to_world([x, y, z]);
+                    if (p.length() - r).abs() < 1.5 * hw {
+                        bricks.insert([x.div_euclid(b), y.div_euclid(b), z.div_euclid(b)]);
+                    }
+                }
+            }
+        }
+        for bc in bricks {
+            for z in 0..b {
+                for y in 0..b {
+                    for x in 0..b {
+                        let v = [bc[0] * b + x, bc[1] * b + y, bc[2] * b + z];
+                        let p = t.voxel_to_world(v);
+                        t.set_voxel(v, p.length() - r);
+                    }
+                }
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn sdf_masked_local_recook_matches_full() {
+        let src = shell_tree(1.0, 0.025, 3.0);
+        let mask = Some([[0.9, -0.1, -0.1], [1.1, 0.1, 0.1]]);
+        for op in [
+            SdfOp::Dilate { voxels: 2.0 },
+            SdfOp::Erode { voxels: 1.5 },
+            SdfOp::Offset { distance_m: 0.1 },
+            SdfOp::Close { voxels: 1.0 },
+            SdfOp::Smooth {
+                radius_voxels: 2,
+                iterations: 2,
+            },
+        ] {
+            let spec = SdfMorphSpec {
+                op,
+                mask,
+                mask_falloff_m: 0.05,
+                reference_radius_m: 0.3,
+            };
+            let (local, rl) = apply_sdf_op_impl(&src, &spec, false);
+            let (full, rf) = apply_sdf_op_impl(&src, &spec, true);
+            assert!(
+                rl.surface_triangles < rf.surface_triangles,
+                "{op:?}: not local"
+            );
+            assert_eq!(local, full, "{op:?}: local recook differs");
+        }
+    }
+
+    #[test]
+    fn sdf_ops_are_thread_count_independent() {
+        let src = sphere_tree(0.6, 0.05, 3.0, 1.0);
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let four = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        for op in [
+            SdfOp::Offset { distance_m: 0.12 },
+            SdfOp::Smooth {
+                radius_voxels: 1,
+                iterations: 2,
+            },
+            SdfOp::Resample { voxel_size_m: 0.04 },
+        ] {
+            let spec = SdfMorphSpec::new(op);
+            let a = one.install(|| apply_sdf_op(&src, &spec));
+            let b = four.install(|| apply_sdf_op(&src, &spec));
+            assert_eq!(a, b, "{op:?}");
+        }
+    }
+
     /// `cargo test -p foreplay-polyamour --release --lib sdf_morph_bench -- --ignored --nocapture`
+    ///
+    /// Best of 5 per op, on one thread and on the default pool, plus the time-to-preview of a
+    /// masked edit (a brush-sized mask on the same 1000-brick tree).
     #[test]
     #[ignore]
     fn sdf_morph_bench() {
         let src = sphere_tree(0.6, 0.02, 3.0, 0.8);
-        for op in [
-            SdfOp::Offset { distance_m: 0.05 },
-            SdfOp::Smooth {
-                radius_voxels: 1,
-                iterations: 1,
-            },
-            SdfOp::Resample { voxel_size_m: 0.03 },
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let best = |f: &dyn Fn() -> SdfOpReport| {
+            let mut b = f64::INFINITY;
+            let mut rep = SdfOpReport::default();
+            for _ in 0..5 {
+                let t0 = std::time::Instant::now();
+                rep = f();
+                b = b.min(t0.elapsed().as_secs_f64());
+            }
+            (b, rep)
+        };
+        let brush = Some([[0.5, -0.1, -0.1], [0.7, 0.1, 0.1]]);
+        for (op, mask) in [
+            (SdfOp::Offset { distance_m: 0.05 }, None),
+            (SdfOp::Dilate { voxels: 2.0 }, None),
+            (
+                SdfOp::Smooth {
+                    radius_voxels: 1,
+                    iterations: 1,
+                },
+                None,
+            ),
+            (SdfOp::Resample { voxel_size_m: 0.03 }, None),
+            (SdfOp::Dilate { voxels: 2.0 }, brush),
+            (
+                SdfOp::Smooth {
+                    radius_voxels: 1,
+                    iterations: 2,
+                },
+                brush,
+            ),
         ] {
-            let t0 = std::time::Instant::now();
-            let (_, rep) = apply_sdf_op(&src, &SdfMorphSpec::new(op));
+            let spec = SdfMorphSpec {
+                mask,
+                mask_falloff_m: 0.05,
+                ..SdfMorphSpec::new(op)
+            };
+            let (t1, _) = one.install(|| best(&|| apply_sdf_op(&src, &spec).1));
+            let (tn, rep) = best(&|| apply_sdf_op(&src, &spec).1);
             println!(
-                "{op:?}: {} bricks in, {} out, {} surface tris, {:.3}s",
+                "{op:?}{}: {} bricks in, {} out, {} rebuilt, {} surface tris, 1 thread {:.1} ms, {} threads {:.1} ms",
+                if mask.is_some() { " [masked]" } else { "" },
                 rep.bricks_in,
                 rep.bricks_out,
+                rep.bricks_rebuilt,
                 rep.surface_triangles,
-                t0.elapsed().as_secs_f64()
+                t1 * 1e3,
+                rayon::current_num_threads(),
+                tn * 1e3
             );
         }
     }

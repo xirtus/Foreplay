@@ -29,6 +29,7 @@ mod mud_spray;
 mod mud_trail;
 mod mud_wiper;
 mod player_save;
+mod rain_wet;
 mod road;
 mod scans;
 mod season_visual;
@@ -969,6 +970,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         [flag, output] if flag == "--capture-rain-lens" => {
             graphics::capture_rain_lens(World::build()?, Path::new(output))?
         }
+        [flag, output] if flag == "--capture-rain-wetting" => {
+            graphics::capture_rain_wetting(World::build()?, Path::new(output))?
+        }
+        [flag, output] if flag == "--capture-rain-cinema" => {
+            graphics::capture_rain_cinema(World::build()?, Path::new(output))?
+        }
         [flag, output] if flag == "--capture-rain-lens-cinematic" => {
             graphics::capture_rain_lens_cinematic(World::build()?, Path::new(output))?
         }
@@ -1066,7 +1073,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         [flag, output] if flag == "--tour" => tour(Path::new(output), &World::build()?)?,
         _ => {
             return Err(
-                "Usage: rainline [--mute | --player-save-dir SAVE_DIR | --contact-play-review record|reload EVIDENCE_DIR SAVE_DIR | --foot-play-review record|reload EVIDENCE_DIR SAVE_DIR | --live-authoring [LOOPBACK:PORT] | --live-project PATH [LOOPBACK:PORT] | --live-caves FSCN PROJECT NODE_INDEX:GENERATION:PASSAGE:start|end [LOOPBACK:PORT] | --verify-live-edit OUTPUT_DIR | --capture-live-rock OUTPUT_DIR | --capture-live-ditch OUTPUT_DIR | --capture-live-bank OUTPUT_DIR | --verify-live-ditch OUTPUT_DIR | --verify-live-cave OUTPUT_DIR | --verify-live-cave-scene OUTPUT_DIR | --verify-live-cave-pressure OUTPUT_DIR | --verify-live-project OUTPUT_DIR | --check | --capture OUTPUT_DIR | --capture-bank-film OUTPUT_DIR | --capture-seasons OUTPUT_DIR | --capture-precipitation OUTPUT_DIR | --capture-rain-lens OUTPUT_DIR | --capture-rain-lens-cinematic OUTPUT_DIR | --capture-snow-drive OUTPUT_DIR | --verify-snow-drive OUTPUT_DIR | --capture-snow-ledge OUTPUT_DIR | --verify-snow-ledge OUTPUT_DIR | --capture-ledge-loads OUTPUT_DIR | --verify-ledge-loads OUTPUT_DIR | --capture-winter-shedding OUTPUT_DIR | --play-deep-snow | --capture-shared-snow OUTPUT_DIR | --verify-shared-snow OUTPUT_DIR | --capture-deep-snow OUTPUT_DIR | --capture-snow-bow-wave OUTPUT_DIR | --capture-deep-boots OUTPUT_DIR | --capture-snowman OUTPUT_DIR | --capture-road-look OUTPUT_DIR | --capture-mud-trail OUTPUT_DIR | --verify-contact-trail OUTPUT_DIR | --capture-contact-trail OUTPUT_DIR | --capture-mud-comparison OUTPUT_DIR | --capture-mud-cinema OUTPUT_DIR | --capture-mud-splats OUTPUT_DIR | --preview-mud-cinema OUTPUT_DIR | --capture-paved OUTPUT_DIR | --capture-interchange OUTPUT_DIR [both|freeway|divided-highway] | --capture-flora-patch OUTPUT_DIR [FSCN] | --flora-patch FSCN | --capture-hornbeam OUTPUT_DIR [RECIPE_JSON_OR_FSCN] | --capture-hornbeam-wind FRAME_DIR [RECIPE_JSON_OR_FSCN] | --tour FRAME_DIR]".into(),
+                "Usage: rainline [--mute | --player-save-dir SAVE_DIR | --contact-play-review record|reload EVIDENCE_DIR SAVE_DIR | --foot-play-review record|reload EVIDENCE_DIR SAVE_DIR | --live-authoring [LOOPBACK:PORT] | --live-project PATH [LOOPBACK:PORT] | --live-caves FSCN PROJECT NODE_INDEX:GENERATION:PASSAGE:start|end [LOOPBACK:PORT] | --verify-live-edit OUTPUT_DIR | --capture-live-rock OUTPUT_DIR | --capture-live-ditch OUTPUT_DIR | --capture-live-bank OUTPUT_DIR | --verify-live-ditch OUTPUT_DIR | --verify-live-cave OUTPUT_DIR | --verify-live-cave-scene OUTPUT_DIR | --verify-live-cave-pressure OUTPUT_DIR | --verify-live-project OUTPUT_DIR | --check | --capture OUTPUT_DIR | --capture-bank-film OUTPUT_DIR | --capture-seasons OUTPUT_DIR | --capture-precipitation OUTPUT_DIR | --capture-rain-lens OUTPUT_DIR | --capture-rain-lens-cinematic OUTPUT_DIR | --capture-rain-cinema OUTPUT_DIR | --capture-rain-wetting OUTPUT_DIR | --capture-snow-drive OUTPUT_DIR | --verify-snow-drive OUTPUT_DIR | --capture-snow-ledge OUTPUT_DIR | --verify-snow-ledge OUTPUT_DIR | --capture-ledge-loads OUTPUT_DIR | --verify-ledge-loads OUTPUT_DIR | --capture-winter-shedding OUTPUT_DIR | --play-deep-snow | --capture-shared-snow OUTPUT_DIR | --verify-shared-snow OUTPUT_DIR | --capture-deep-snow OUTPUT_DIR | --capture-snow-bow-wave OUTPUT_DIR | --capture-deep-boots OUTPUT_DIR | --capture-snowman OUTPUT_DIR | --capture-road-look OUTPUT_DIR | --capture-mud-trail OUTPUT_DIR | --verify-contact-trail OUTPUT_DIR | --capture-contact-trail OUTPUT_DIR | --capture-mud-comparison OUTPUT_DIR | --capture-mud-cinema OUTPUT_DIR | --capture-mud-splats OUTPUT_DIR | --preview-mud-cinema OUTPUT_DIR | --capture-paved OUTPUT_DIR | --capture-interchange OUTPUT_DIR [both|freeway|divided-highway] | --capture-flora-patch OUTPUT_DIR [FSCN] | --flora-patch FSCN | --capture-hornbeam OUTPUT_DIR [RECIPE_JSON_OR_FSCN] | --capture-hornbeam-wind FRAME_DIR [RECIPE_JSON_OR_FSCN] | --tour FRAME_DIR]".into(),
             );
         }
     }

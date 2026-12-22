@@ -51,6 +51,15 @@ impl HairStyle {
     }
 }
 
+/// Brow colour for a head of hair: natural colours a little darker; dyed
+/// (vivid) hair keeps dark natural brows.
+#[must_use]
+pub fn brow_colour(hair: Vec3) -> Vec3 {
+    let (hi, lo) = (hair.max_element(), hair.min_element());
+    let dyed = ((hi - lo) / hi.max(1e-4) - 0.7).clamp(0.0, 0.2) / 0.2 * (hi / 0.2).min(1.0);
+    (hair * 0.6).lerp(Vec3::new(0.02, 0.014, 0.01), dyed)
+}
+
 /// Everything that makes one groom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HairParams {
@@ -94,15 +103,17 @@ pub struct GrownStrand {
 #[must_use]
 pub fn scalp_weight(p: Vec3) -> f32 {
     let ax = p.x.abs();
+    // Real hairlines wander a few millimetres and recede a little at the temples.
+    let wander = 0.12 * (p.x * 1.3 + 0.7).sin() + 0.05 * (p.x * 4.3 + 2.0).sin();
     // Front (face side) hairline: forehead, temples, then sideburns in front of the ear.
-    let front_y = 168.7 - 1.2 * smooth01((ax - 2.6) / 3.0);
-    let sideburn = smooth01((ax - 6.0) / 0.6) * smooth01((7.5 - p.z) / 1.0);
-    let front_y = front_y - 7.0 * sideburn;
+    let front_y = 167.5 + wander - 1.4 * smooth01((ax - 2.5) / 3.5);
+    let sideburn = smooth01((ax - 5.2) / 1.7) * smooth01((8.6 - p.z) / 2.4);
+    let front_y = front_y - 5.6 * sideburn;
     // Back: the nape, higher toward the sides and behind the ears.
     let back_y = 154.8 + 3.6 * smooth01((ax - 3.0) / 3.2);
     let face_side = smooth01((p.z - 1.5) / 3.5);
     let y_line = back_y + (front_y - back_y) * face_side;
-    let mut w = smooth01((p.y - y_line) / 0.7);
+    let mut w = smooth01((p.y - y_line) / 1.3);
     // Never on the ears.
     let ear = smooth01((ax - 8.1) / 0.3)
         * smooth01((p.y - 156.3) / 0.5)
@@ -115,6 +126,32 @@ pub fn scalp_weight(p: Vec3) -> f32 {
         w *= smooth01((p.y - 160.0) / 2.0) * smooth01((ax - 5.5) / 1.0);
     }
     w.clamp(0.0, 1.0)
+}
+
+/// How much a mean-mesh point (cm) belongs to an ear flap rather than the skull.
+fn ear_flap(rest_cm: &[Vec3]) -> impl Fn(Vec3) -> f32 {
+    // The ear flap stands off the skull: per 5 mm (y, z) cell around the
+    // ear, the skull is the innermost surface; anything well outside is ear.
+    let in_box =
+        |p: Vec3| p.x.abs() > 5.5 && p.y > 155.5 && p.y < 168.0 && p.z > -1.5 && p.z < 7.0;
+    let cell = |p: Vec3| {
+        (((p.y - 155.5) / 0.5) as usize).min(25) * 18 + (((p.z + 1.5) / 0.5) as usize).min(17)
+    };
+    let mut skull = [[f32::MAX; 2]; 26 * 18];
+    for p in rest_cm {
+        if in_box(*p) {
+            let s = usize::from(p.x > 0.0);
+            let c = cell(*p);
+            skull[c][s] = skull[c][s].min(p.x.abs());
+        }
+    }
+    move |p: Vec3| -> f32 {
+        if !in_box(p) {
+            return 0.0;
+        }
+        let sk = skull[cell(p)][usize::from(p.x > 0.0)];
+        smooth01((p.x.abs() - sk - 0.35) / 0.3)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -139,28 +176,7 @@ impl ScalpHair {
     #[must_use]
     pub fn new(rest_cm: &[Vec3], faces: &[[u32; 3]], count: usize, seed: u32) -> Self {
         let n = rest_cm.len();
-        // The ear flap stands off the skull: per 5 mm (y, z) cell around the
-        // ear, the skull is the innermost surface; anything well outside is ear.
-        let in_box =
-            |p: Vec3| p.x.abs() > 5.5 && p.y > 155.5 && p.y < 168.0 && p.z > -1.5 && p.z < 7.0;
-        let cell = |p: Vec3| {
-            (((p.y - 155.5) / 0.5) as usize).min(25) * 18 + (((p.z + 1.5) / 0.5) as usize).min(17)
-        };
-        let mut skull = [[f32::MAX; 2]; 26 * 18];
-        for p in rest_cm {
-            if in_box(*p) {
-                let s = usize::from(p.x > 0.0);
-                let c = cell(*p);
-                skull[c][s] = skull[c][s].min(p.x.abs());
-            }
-        }
-        let ear_at = |p: Vec3| -> f32 {
-            if !in_box(p) {
-                return 0.0;
-            }
-            let sk = skull[cell(p)][usize::from(p.x > 0.0)];
-            smooth01((p.x.abs() - sk - 0.35) / 0.3)
-        };
+        let ear_at = ear_flap(rest_cm);
         let mut tris = Vec::new();
         let mut cdf = Vec::new();
         let mut acc = 0.0_f32;
@@ -208,6 +224,17 @@ impl ScalpHair {
             head_n: n,
             rest_cm: rest_cm.to_vec(),
         }
+    }
+
+    /// Per head vertex, 0 bare skin .. 1 under full hair: tint the skin under
+    /// the hair with this. Ears stay bare.
+    #[must_use]
+    pub fn cover(&self) -> Vec<f32> {
+        let ear = ear_flap(&self.rest_cm);
+        self.rest_cm
+            .iter()
+            .map(|&p| scalp_weight(p).powi(2) * (1.0 - ear(p)))
+            .collect()
     }
 
     /// Number of roots.
@@ -511,8 +538,12 @@ fn grow_guide(
         (root.x - part_x).signum()
     };
     let front = smooth01((rc.z - 4.0) / 6.0);
+    // Hair falls to either side of a part gradually, not in two walls. Cropped
+    // and coily cuts have no combed part at all.
+    let parted = if st.gravity > 0.5 { 1.0 } else { 0.35 };
+    let away = 0.25 + 0.75 * smooth01((root.x - part_x).abs() / (0.03 * k));
     let mut comb = Vec3::new(
-        side * (1.0 - 0.5 * st.swept_back),
+        side * parted * away * (1.0 - 0.5 * st.swept_back),
         0.0,
         -(0.3 + st.swept_back * (0.4 + front)),
     );
