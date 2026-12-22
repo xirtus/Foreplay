@@ -25,6 +25,7 @@
 use crate::geo_detail::{AttrColumn, AttrDomain, GeoDetail, GeoPrimKind, GroupDomain};
 use crate::semantic_tags::TAG_SHARP_CREASE;
 use bevy_math::Vec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -292,11 +293,89 @@ impl Bvh {
     fn build(boxes: &[(Vec3, Vec3)]) -> Self {
         let mut items: Vec<u32> = (0..boxes.len() as u32).collect();
         let cents: Vec<Vec3> = boxes.iter().map(|(a, b)| (*a + *b) * 0.5).collect();
-        let mut nodes = Vec::with_capacity(boxes.len() / 2 + 1);
-        if !boxes.is_empty() {
-            Self::rec(&mut nodes, &mut items, 0, boxes.len(), boxes, &cents);
-        }
+        let nodes = if boxes.is_empty() {
+            Vec::new()
+        } else {
+            Self::rec_par(&mut items, 0, boxes, &cents)
+        };
         Self { nodes, items }
+    }
+
+    /// Parallel form of [`Self::rec`] over `items` (absolute offset `offset`): identical node
+    /// array (pre-order, same splits), large subtrees built on separate workers and spliced.
+    fn rec_par(
+        items: &mut [u32],
+        offset: usize,
+        boxes: &[(Vec3, Vec3)],
+        cents: &[Vec3],
+    ) -> Vec<BvhNode> {
+        let len = items.len();
+        if len <= 8192 {
+            let mut nodes = Vec::with_capacity(len / 2 + 1);
+            Self::rec(&mut nodes, items, 0, len, boxes, cents);
+            for n in &mut nodes {
+                n.start += offset as u32;
+            }
+            return nodes;
+        }
+        let mut mn = Vec3::splat(f32::INFINITY);
+        let mut mx = Vec3::splat(f32::NEG_INFINITY);
+        let mut cmn = mn;
+        let mut cmx = mx;
+        for &i in items.iter() {
+            let (a, b) = boxes[i as usize];
+            mn = mn.min(a);
+            mx = mx.max(b);
+            cmn = cmn.min(cents[i as usize]);
+            cmx = cmx.max(cents[i as usize]);
+        }
+        let mut node = BvhNode {
+            min: mn,
+            max: mx,
+            start: offset as u32,
+            count: len as u32,
+            right: 0,
+        };
+        let ext = cmx - cmn;
+        let axis = if ext.x >= ext.y && ext.x >= ext.z {
+            0
+        } else if ext.y >= ext.z {
+            1
+        } else {
+            2
+        };
+        if ext[axis] <= 0.0 {
+            return vec![node];
+        }
+        let half = len / 2;
+        items.select_nth_unstable_by(half, |&a, &b| {
+            cents[a as usize][axis]
+                .total_cmp(&cents[b as usize][axis])
+                .then(a.cmp(&b))
+        });
+        let (li, ri) = items.split_at_mut(half);
+        let (ln, rn) = rayon::join(
+            || Self::rec_par(li, offset, boxes, cents),
+            || Self::rec_par(ri, offset + half, boxes, cents),
+        );
+        node.count = 0;
+        node.right = 1 + ln.len() as u32;
+        let mut out = Vec::with_capacity(1 + ln.len() + rn.len());
+        out.push(node);
+        for mut n in ln {
+            if n.count == 0 {
+                n.right += 1;
+            }
+            out.push(n);
+        }
+        let base = 1 + out.len() as u32 - 1;
+        for mut n in rn {
+            if n.count == 0 {
+                n.right += base;
+            }
+            out.push(n);
+        }
+        out
     }
 
     fn rec(
@@ -358,21 +437,38 @@ impl Bvh {
 
     /// Returns `(item, squared distance)` minimising `dist2(item)`.
     fn nearest(&self, p: Vec3, mut dist2: impl FnMut(u32) -> f32) -> Option<(u32, f32)> {
+        self.nearest_from(p, (u32::MAX, f32::INFINITY), |i, _| dist2(i))
+    }
+
+    /// [`Self::nearest`] starting from a known candidate `init = (item, d2)` (or
+    /// `(u32::MAX, bound²)` for a pure distance bound). Items at `d2 >= init.1` are never
+    /// returned, so the result is the exact minimum whenever it lies below the start bound.
+    /// The traversal uses a fixed stack (no allocation per query).
+    #[inline]
+    fn nearest_from(
+        &self,
+        p: Vec3,
+        init: (u32, f32),
+        mut dist2: impl FnMut(u32, f32) -> f32,
+    ) -> Option<(u32, f32)> {
         if self.nodes.is_empty() {
             return None;
         }
-        let mut best = (u32::MAX, f32::INFINITY);
-        let mut stack: Vec<u32> = Vec::with_capacity(64);
-        stack.push(0);
-        while let Some(n) = stack.pop() {
-            let node = self.nodes[n as usize];
-            if Self::box_d2(&node, p) >= best.1 {
+        let mut best = init;
+        // median splits keep the depth ≤ log2(n) + 1, far below 64
+        let mut stack = [0u32; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let n = stack[sp];
+            let node = &self.nodes[n as usize];
+            if Self::box_d2(node, p) >= best.1 {
                 continue;
             }
             if node.count > 0 {
                 let s = node.start as usize;
                 for &i in &self.items[s..s + node.count as usize] {
-                    let d = dist2(i);
+                    let d = dist2(i, best.1);
                     if d < best.1 {
                         best = (i, d);
                     }
@@ -382,13 +478,48 @@ impl Bvh {
                 let r = node.right;
                 let dl = Self::box_d2(&self.nodes[l as usize], p);
                 let dr = Self::box_d2(&self.nodes[r as usize], p);
-                if dl <= dr {
-                    stack.push(r);
-                    stack.push(l);
-                } else {
-                    stack.push(l);
-                    stack.push(r);
+                if sp + 2 > stack.len() {
+                    // unreachable for median-split trees; fall back to the slow path
+                    return self.nearest_vec(p, best, dist2);
                 }
+                if dl <= dr {
+                    stack[sp] = r;
+                    stack[sp + 1] = l;
+                } else {
+                    stack[sp] = l;
+                    stack[sp + 1] = r;
+                }
+                sp += 2;
+            }
+        }
+        (best.0 != u32::MAX).then_some(best)
+    }
+
+    #[cold]
+    fn nearest_vec(
+        &self,
+        p: Vec3,
+        init: (u32, f32),
+        mut dist2: impl FnMut(u32, f32) -> f32,
+    ) -> Option<(u32, f32)> {
+        let mut best = init;
+        let mut stack: Vec<u32> = vec![0];
+        while let Some(n) = stack.pop() {
+            let node = self.nodes[n as usize];
+            if Self::box_d2(&node, p) >= best.1 {
+                continue;
+            }
+            if node.count > 0 {
+                let s = node.start as usize;
+                for &i in &self.items[s..s + node.count as usize] {
+                    let d = dist2(i, best.1);
+                    if d < best.1 {
+                        best = (i, d);
+                    }
+                }
+            } else {
+                stack.push(node.right);
+                stack.push(n + 1);
             }
         }
         (best.0 != u32::MAX).then_some(best)
@@ -400,7 +531,26 @@ impl Bvh {
 pub(crate) struct TriQuery {
     pos: Vec<Vec3>,
     tris: Vec<[u32; 3]>,
+    /// Corner positions per triangle (cache-friendly copy of `pos[tris[i]]`).
+    tv: Vec<[Vec3; 3]>,
+    /// Per BVH item slot (leaf order): corners, unit plane normal and offset (zero normal
+    /// when degenerate). The plane distance is a cheap lower bound that skips most exact
+    /// point–triangle tests; leaf-ordered storage keeps a leaf's triangles contiguous.
+    slots: Vec<TriSlot>,
+    /// Per BVH node: unit mean normal `n` and the interval of `n·x` over the node's corners.
+    /// `|n·p − interval|` lower-bounds the distance to anything in the node; for nearly flat
+    /// patches this slab is far tighter than the AABB.
+    slabs: Vec<(Vec3, f32, f32, f32)>,
     bvh: Bvh,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TriSlot {
+    v: [Vec3; 3],
+    n: Vec3,
+    off: f32,
+    /// Largest corner coordinate magnitude (rounding scale of the plane test).
+    scale: f32,
 }
 
 impl TriQuery {
@@ -415,7 +565,192 @@ impl TriQuery {
             })
             .collect();
         let bvh = Bvh::build(&boxes);
-        Self { pos, tris, bvh }
+        let tv: Vec<[Vec3; 3]> = tris.iter().map(|t| t.map(|v| pos[v as usize])).collect();
+        let slots: Vec<TriSlot> = bvh
+            .items
+            .iter()
+            .map(|&i| {
+                let [a, b, c] = tv[i as usize];
+                let n = (b - a).cross(c - a).normalize_or_zero();
+                TriSlot {
+                    v: [a, b, c],
+                    n,
+                    off: n.dot(a),
+                    scale: a.abs().max(b.abs()).max(c.abs()).max_element(),
+                }
+            })
+            .collect();
+        let slabs = Self::build_slabs(&bvh, &slots);
+        Self {
+            pos,
+            tris,
+            tv,
+            slots,
+            slabs,
+            bvh,
+        }
+    }
+
+    /// Slab (mean normal, `n·x` interval, rounding scale) for every node.
+    fn build_slabs(bvh: &Bvh, slots: &[TriSlot]) -> Vec<(Vec3, f32, f32, f32)> {
+        // item range end of every node (children follow their parent in pre-order)
+        let n = bvh.nodes.len();
+        let mut end = vec![0usize; n];
+        for i in (0..n).rev() {
+            let node = bvh.nodes[i];
+            end[i] = if node.count > 0 {
+                (node.start + node.count) as usize
+            } else {
+                end[node.right as usize]
+            };
+        }
+        (0..n)
+            .into_par_iter()
+            .with_min_len(64)
+            .map(|i| {
+                let range = &slots[bvh.nodes[i].start as usize..end[i]];
+                if range.len() > 256 {
+                    // large (curved) subtrees: the slab rarely prunes; keep the build O(n)
+                    return (Vec3::ZERO, f32::NEG_INFINITY, f32::INFINITY, 0.0);
+                }
+                let mut sum = Vec3::ZERO;
+                for sl in range {
+                    sum += (sl.v[1] - sl.v[0]).cross(sl.v[2] - sl.v[0]);
+                }
+                let nn = sum.normalize_or_zero();
+                let (mut lo, mut hi, mut sc) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f32);
+                for sl in range {
+                    for v in sl.v {
+                        let h = nn.dot(v);
+                        lo = lo.min(h);
+                        hi = hi.max(h);
+                    }
+                    sc = sc.max(sl.scale);
+                }
+                (nn, lo, hi, sc)
+            })
+            .collect()
+    }
+
+    /// Squared distance from `p` to triangle `i`.
+    #[inline]
+    pub(crate) fn tri_dist2(&self, i: u32, p: Vec3) -> f32 {
+        self.tri_d2(i, p)
+    }
+
+    #[inline]
+    fn tri_d2(&self, i: u32, p: Vec3) -> f32 {
+        let [a, b, c] = self.tv[i as usize];
+        closest_on_tri(p, a, b, c).0.distance_squared(p)
+    }
+
+    /// Nearest triangle `(id, d²)` with `d² < init.1`, starting from candidate `init`.
+    ///
+    /// Same traversal order and strict-`<` tie rule as [`Bvh::nearest`], so the winner is
+    /// identical; faster because child box distances are carried on the stack (no recompute),
+    /// culled children are never pushed, leaf triangles are stored contiguously, and the
+    /// plane distance rejects most triangles before the exact test (with a rounding margin, so
+    /// no triangle that could win is skipped).
+    #[inline]
+    fn search(&self, p: Vec3, init: (u32, f32)) -> Option<(u32, f32)> {
+        let nodes = &self.bvh.nodes;
+        if nodes.is_empty() {
+            return None;
+        }
+        let mut best = init;
+        let pscale = p.abs().max_element();
+        let root = Bvh::box_d2(&nodes[0], p);
+        if root >= best.1 {
+            return (best.0 != u32::MAX).then_some(best);
+        }
+        let mut stack = [(0u32, 0.0f32); 64];
+        stack[0] = (0, root);
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let (n, d) = stack[sp];
+            if d >= best.1 {
+                continue;
+            }
+            // slab lower bound (with a rounding margin, so no candidate is ever lost)
+            let (sn, lo, hi, sc) = self.slabs[n as usize];
+            let h = sn.dot(p);
+            let gap = (lo - h).max(h - hi);
+            let tol = 1e-6 * (pscale + sc);
+            if gap > tol {
+                let g = gap - tol;
+                if g * g > best.1 * (1.0 + 1e-4) + 2.0 * tol * tol {
+                    continue;
+                }
+            }
+            let node = &nodes[n as usize];
+            if node.count > 0 {
+                let s = node.start as usize;
+                for (k, slot) in self.slots[s..s + node.count as usize].iter().enumerate() {
+                    // |h| ≤ true distance; `tol` covers the f32 rounding of h and of the exact
+                    // test (absolute, so points lying on the surface are handled too)
+                    let h = (slot.n.dot(p) - slot.off).abs();
+                    let tol = 1e-6 * (pscale + slot.scale);
+                    if h > tol {
+                        let lo = h - tol;
+                        if lo * lo > best.1 * (1.0 + 1e-4) + 2.0 * tol * tol {
+                            continue;
+                        }
+                    }
+                    let dd = closest_on_tri(p, slot.v[0], slot.v[1], slot.v[2])
+                        .0
+                        .distance_squared(p);
+                    if dd < best.1 {
+                        best = (self.bvh.items[s + k], dd);
+                    }
+                }
+            } else {
+                let l = n + 1;
+                let r = node.right;
+                let dl = Bvh::box_d2(&nodes[l as usize], p);
+                let dr = Bvh::box_d2(&nodes[r as usize], p);
+                if sp + 2 > stack.len() {
+                    // unreachable for median-split trees
+                    return self.bvh.nearest_from(p, best, |i, b| {
+                        let t = self.tv[i as usize];
+                        let _ = b;
+                        closest_on_tri(p, t[0], t[1], t[2]).0.distance_squared(p)
+                    });
+                }
+                let (near, dn, far, df) = if dl <= dr {
+                    (l, dl, r, dr)
+                } else {
+                    (r, dr, l, dl)
+                };
+                if df < best.1 {
+                    stack[sp] = (far, df);
+                    sp += 1;
+                }
+                if dn < best.1 {
+                    stack[sp] = (near, dn);
+                    sp += 1;
+                }
+            }
+        }
+        (best.0 != u32::MAX).then_some(best)
+    }
+
+    /// Distance to the surface if it is below `bound` (else `None`). `hint` is a triangle
+    /// likely to be close (e.g. the answer for a neighbouring query point); it only speeds up
+    /// the traversal and is updated with the winner. The value is the exact minimum distance,
+    /// independent of the hint.
+    #[inline]
+    pub(crate) fn distance_below(&self, p: Vec3, bound: f32, hint: &mut u32) -> Option<f32> {
+        let mut init = (u32::MAX, bound * bound);
+        if (*hint as usize) < self.tv.len() {
+            let d = self.tri_d2(*hint, p);
+            if d < init.1 {
+                init = (*hint, d);
+            }
+        }
+        let (t, d2) = self.search(p, init)?;
+        *hint = t;
+        Some(d2.sqrt())
     }
 
     pub(crate) fn triangles(&self) -> Vec<[Vec3; 3]> {
@@ -427,16 +762,30 @@ impl TriQuery {
 
     /// `(closest point, triangle, barycentrics, distance)`.
     pub(crate) fn closest(&self, p: Vec3) -> Option<(Vec3, u32, [f32; 3], f32)> {
-        let (t, d2) = self.bvh.nearest(p, |i| {
-            let t = self.tris[i as usize];
-            let (c, _) = closest_on_tri(
-                p,
-                self.pos[t[0] as usize],
-                self.pos[t[1] as usize],
-                self.pos[t[2] as usize],
-            );
-            c.distance_squared(p)
-        })?;
+        let mut h = u32::MAX;
+        self.closest_hinted(p, &mut h)
+    }
+
+    /// [`Self::closest`] accelerated by a hint triangle, with the *same* answer (including
+    /// which of several equidistant triangles wins). The hint only sets the starting bound
+    /// `B` slightly above its own distance; the winner is still the first triangle of the
+    /// fixed depth-first order attaining the minimum, because every node on its path has a box
+    /// distance ≤ the minimum < `B`.
+    pub(crate) fn closest_hinted(
+        &self,
+        p: Vec3,
+        hint: &mut u32,
+    ) -> Option<(Vec3, u32, [f32; 3], f32)> {
+        let mut found = None;
+        if (*hint as usize) < self.tv.len() {
+            let b = self.tri_d2(*hint, p) * (1.0 + 1e-5) + 1e-30;
+            found = self.search(p, (u32::MAX, b));
+        }
+        let (t, d2) = match found {
+            Some(x) => x,
+            None => self.search(p, (u32::MAX, f32::INFINITY))?,
+        };
+        *hint = t;
         let tri = self.tris[t as usize];
         let (c, bary) = closest_on_tri(
             p,
@@ -470,11 +819,27 @@ impl SegQuery {
     }
 
     fn closest(&self, p: Vec3) -> Option<(Vec3, u32, f32, f32)> {
-        let (s, d2) = self.bvh.nearest(p, |i| {
+        let mut h = u32::MAX;
+        self.closest_hinted(p, &mut h)
+    }
+
+    /// Same answer as [`Self::closest`]; see [`TriQuery::closest_hinted`].
+    fn closest_hinted(&self, p: Vec3, hint: &mut u32) -> Option<(Vec3, u32, f32, f32)> {
+        let d2 = |i: u32| {
             closest_on_seg(p, self.a[i as usize], self.b[i as usize])
                 .0
                 .distance_squared(p)
-        })?;
+        };
+        let mut found = None;
+        if (*hint as usize) < self.a.len() {
+            let b = d2(*hint) * (1.0 + 1e-5) + 1e-30;
+            found = self.bvh.nearest_from(p, (u32::MAX, b), |i, _| d2(i));
+        }
+        let (s, d2) = match found {
+            Some(x) => x,
+            None => self.bvh.nearest(p, d2)?,
+        };
+        *hint = s;
         let (c, t) = closest_on_seg(p, self.a[s as usize], self.b[s as usize]);
         Some((c, s, t, d2.sqrt()))
     }
@@ -487,6 +852,8 @@ impl SegQuery {
 const F_FEAT: u8 = 1;
 const F_CORNER: u8 = 2;
 const F_BOUND: u8 = 4;
+/// Seam vertex of a local remesh: pinned, and its boundary edges are never split.
+const F_LOCK: u8 = 8;
 
 /// Sorted `(edge key, triangle)` incidence list.
 fn edge_incidence(tris: &[[u32; 3]]) -> Vec<(u64, u32)> {
@@ -581,15 +948,20 @@ struct Reference {
 impl Reference {
     /// Projects `p` onto the surface (or the feature network) and samples the size field.
     fn project(&self, p: Vec3, feature: bool) -> (Vec3, f32) {
+        self.project_hinted(p, feature, &mut [u32::MAX; 2])
+    }
+
+    /// [`Self::project`] with per-worker hints (`[segment, triangle]`); same result.
+    fn project_hinted(&self, p: Vec3, feature: bool, hint: &mut [u32; 2]) -> (Vec3, f32) {
         if feature
             && !self.seg.a.is_empty()
-            && let Some((c, s, t, _)) = self.seg.closest(p)
+            && let Some((c, s, t, _)) = self.seg.closest_hinted(p, &mut hint[0])
         {
             let e = self.seg.ends[s as usize];
             let sz = self.size[e[0] as usize] * (1.0 - t) + self.size[e[1] as usize] * t;
             return (c, sz);
         }
-        match self.tq.closest(p) {
+        match self.tq.closest_hinted(p, &mut hint[1]) {
             Some((c, t, bary, _)) => {
                 let tri = self.tq.tris[t as usize];
                 let sz = bary[0] * self.size[tri[0] as usize]
@@ -690,6 +1062,9 @@ struct Wm {
     vt: Vec<Vec<u32>>,
     feat: FxSet<u64>,
     quant: f32,
+    /// Optional per-vertex payload carried through compaction (local remesh: index of the
+    /// vertex in the previous output, `u32::MAX` for new vertices). Empty when unused.
+    orig: Vec<u32>,
 }
 
 impl Wm {
@@ -742,14 +1117,19 @@ impl Wm {
         let mut pos = Vec::new();
         let mut size = Vec::new();
         let mut flag = Vec::new();
+        let mut orig = Vec::new();
         for v in 0..self.pos.len() {
             if used[v] {
                 remap[v] = pos.len() as u32;
                 pos.push(self.pos[v]);
                 size.push(self.size[v]);
                 flag.push(self.flag[v]);
+                if !self.orig.is_empty() {
+                    orig.push(self.orig[v]);
+                }
             }
         }
+        self.orig = orig;
         for t in &mut tris {
             for v in t.iter_mut() {
                 *v = remap[*v as usize];
@@ -783,7 +1163,7 @@ impl Wm {
                 v.push(ek(t[k], t[(k + 1) % 3]));
             }
         }
-        v.sort_unstable();
+        v.par_sort_unstable(); // total order on u64: same result as a serial sort
         let mut out = Vec::with_capacity(v.len() / 2 + 1);
         let mut i = 0;
         while i < v.len() {
@@ -804,6 +1184,31 @@ impl Wm {
             .copied()
             .filter(|&t| !self.tdead[t as usize] && self.tris[t as usize].contains(&b))
             .collect()
+    }
+
+    /// The two live triangles sharing edge `ab`, if there are exactly two (allocation-free
+    /// form of `shared_tris(a, b)` with `len() == 2`, same order).
+    fn shared_pair(&self, a: u32, b: u32) -> Option<[u32; 2]> {
+        let mut out = [0u32; 2];
+        let mut n = 0usize;
+        for &t in &self.vt[a as usize] {
+            if !self.tdead[t as usize] && self.tris[t as usize].contains(&b) {
+                if n == 2 {
+                    return None;
+                }
+                out[n] = t;
+                n += 1;
+            }
+        }
+        (n == 2).then_some(out)
+    }
+
+    /// `neighbors(c).contains(&d)` without allocating.
+    fn adjacent(&self, c: u32, d: u32) -> bool {
+        c != d
+            && self.vt[c as usize]
+                .iter()
+                .any(|&t| !self.tdead[t as usize] && self.tris[t as usize].contains(&d))
     }
 
     fn neighbors(&self, v: u32) -> Vec<u32> {
@@ -836,13 +1241,26 @@ impl Wm {
         0.5 * (self.size[a as usize] + self.size[b as usize])
     }
 
-    fn project_vertex(&mut self, r: &Reference, v: usize) {
-        if self.flag[v] & F_CORNER != 0 {
-            return;
+    /// Projects vertices onto the reference (corners stay). Each projection reads only its own
+    /// vertex, so the parallel batch equals a serial loop bit for bit.
+    fn project_vertices(&mut self, r: &Reference, verts: &[usize]) {
+        let res: Vec<Option<(Vec3, f32)>> = verts
+            .par_iter()
+            .with_min_len(64)
+            .map_init(
+                || [u32::MAX; 2],
+                |hint, &v| {
+                    (self.flag[v] & F_CORNER == 0)
+                        .then(|| r.project_hinted(self.pos[v], self.flag[v] & F_FEAT != 0, hint))
+                },
+            )
+            .collect();
+        for (&v, r) in verts.iter().zip(res) {
+            if let Some((p, s)) = r {
+                self.pos[v] = quantise(p, self.quant);
+                self.size[v] = s;
+            }
         }
-        let (p, s) = r.project(self.pos[v], self.flag[v] & F_FEAT != 0);
-        self.pos[v] = quantise(p, self.quant);
-        self.size[v] = s;
     }
 
     // ---- split -------------------------------------------------------------------------------
@@ -853,6 +1271,14 @@ impl Wm {
         for &(a, b, cnt) in &edges {
             let l = self.pos[a as usize].distance(self.pos[b as usize]);
             if l <= self.target(a, b) * (4.0 / 3.0) {
+                continue;
+            }
+            // seam edges of a local remesh stay as they are (they are shared with the
+            // untouched part of the mesh)
+            if cnt == 1
+                && self.flag[a as usize] & F_LOCK != 0
+                && self.flag[b as usize] & F_LOCK != 0
+            {
                 continue;
             }
             let key = ek(a, b);
@@ -866,17 +1292,23 @@ impl Wm {
                 .push((self.pos[a as usize] + self.pos[b as usize]) * 0.5);
             self.size.push(self.target(a, b));
             self.flag.push(fl);
+            if !self.orig.is_empty() {
+                self.orig.push(u32::MAX);
+            }
             mid.insert(key, m);
             if is_feat {
                 self.feat.remove(&key);
                 self.feat.insert(ek(a, m));
                 self.feat.insert(ek(m, b));
             }
-            self.project_vertex(r, m as usize);
         }
         if mid.is_empty() {
             return 0;
         }
+        // midpoints depend only on pre-split positions: project them as one batch
+        let first_new = self.pos.len() - mid.len();
+        let new_verts: Vec<usize> = (first_new..self.pos.len()).collect();
+        self.project_vertices(r, &new_verts);
         let mut out: Vec<[u32; 3]> = Vec::with_capacity(self.tris.len() * 2);
         for (ti, &t) in self.tris.iter().enumerate() {
             if self.tdead[ti] {
@@ -945,13 +1377,27 @@ impl Wm {
             })
             .collect();
         cand.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+        // Speculative midpoint projections from the current positions, computed in parallel.
+        // A collapse uses one only if both endpoints are still bit-identical (else it
+        // projects afresh), so the greedy sequential result is unchanged.
+        let spec_proj: Vec<(Vec3, Vec3)> = cand
+            .par_iter()
+            .with_min_len(64)
+            .map_init(
+                || [u32::MAX; 2],
+                |hint, &(_, a, b)| {
+                    let mid = (self.pos[a as usize] + self.pos[b as usize]) * 0.5;
+                    (mid, r.project_hinted(mid, false, hint).0)
+                },
+            )
+            .collect();
         let mut vdead = vec![false; self.pos.len()];
         let mut done = 0;
-        for (_, a, b) in cand {
+        for (ci, (_, a, b)) in cand.into_iter().enumerate() {
             if vdead[a as usize] || vdead[b as usize] {
                 continue;
             }
-            if self.try_collapse(r, a, b) {
+            if self.try_collapse(r, a, b, Some(spec_proj[ci])) {
                 vdead[b as usize] = self.vt[b as usize].is_empty();
                 vdead[a as usize] = self.vt[a as usize].is_empty();
                 done += 1;
@@ -963,7 +1409,13 @@ impl Wm {
         done
     }
 
-    fn try_collapse(&mut self, r: &Reference, a: u32, b: u32) -> bool {
+    fn try_collapse(
+        &mut self,
+        r: &Reference,
+        a: u32,
+        b: u32,
+        cached: Option<(Vec3, Vec3)>,
+    ) -> bool {
         let shared = self.shared_tris(a, b);
         if shared.is_empty() || shared.len() > 2 {
             return false;
@@ -1024,7 +1476,15 @@ impl Wm {
             self.pos[keep as usize]
         } else {
             let mid = (self.pos[a as usize] + self.pos[b as usize]) * 0.5;
-            quantise(r.project(mid, false).0, self.quant)
+            let proj = match cached {
+                Some((m, p))
+                    if m.to_array().map(f32::to_bits) == mid.to_array().map(f32::to_bits) =>
+                {
+                    p
+                }
+                _ => r.project(mid, false).0,
+            };
+            quantise(proj, self.quant)
         };
         // no long edges, no flipped/degenerate faces
         let nrm = if rm == a { &na } else { &nb };
@@ -1048,16 +1508,13 @@ impl Wm {
         for &t in &touched {
             let tri = self.tris[t as usize];
             let old_n = tri_cross(&self.pos, tri);
-            let p: Vec<Vec3> = tri
-                .iter()
-                .map(|&v| {
-                    if v == a || v == b {
-                        new_pos
-                    } else {
-                        self.pos[v as usize]
-                    }
-                })
-                .collect();
+            let p: [Vec3; 3] = tri.map(|v| {
+                if v == a || v == b {
+                    new_pos
+                } else {
+                    self.pos[v as usize]
+                }
+            });
             let new_n = (p[1] - p[0]).cross(p[2] - p[0]);
             let la = new_n.length();
             if la < 1e-12 || old_n.length() < 1e-20 {
@@ -1125,10 +1582,9 @@ impl Wm {
             if cnt != 2 || self.feat.contains(&ek(a, b)) {
                 continue;
             }
-            let sh = self.shared_tris(a, b);
-            if sh.len() != 2 {
+            let Some(sh) = self.shared_pair(a, b) else {
                 continue;
-            }
+            };
             let (t1, t2) = if Self::has_directed(self.tris[sh[0] as usize], a, b) {
                 (sh[0], sh[1])
             } else {
@@ -1141,7 +1597,8 @@ impl Wm {
             }
             let c = Self::third(self.tris[t1 as usize], a, b);
             let d = Self::third(self.tris[t2 as usize], a, b);
-            if c == d || !self.shared_tris(c, d).is_empty() || self.neighbors(c).contains(&d) {
+            // (a shared triangle of c and d implies adjacency, so one test covers both)
+            if c == d || self.adjacent(c, d) {
                 continue;
             }
             let before = (val(self, a) - tgt(self, a)).abs()
@@ -1187,6 +1644,8 @@ impl Wm {
     fn relax(&mut self, r: &Reference, lambda: f32) {
         let normals = vertex_normals(&self.pos, &self.tris, Some(&self.tdead));
         let nbrs: Vec<Vec<u32>> = (0..self.pos.len() as u32)
+            .into_par_iter()
+            .with_min_len(256)
             .map(|v| self.neighbors(v))
             .collect();
         let newp = relax_positions(
@@ -1199,11 +1658,10 @@ impl Wm {
             lambda,
         );
         self.pos = newp;
-        for v in 0..self.pos.len() {
-            if !self.vt[v].is_empty() {
-                self.project_vertex(r, v);
-            }
-        }
+        let live: Vec<usize> = (0..self.pos.len())
+            .filter(|&v| !self.vt[v].is_empty())
+            .collect();
+        self.project_vertices(r, &live);
     }
 }
 
@@ -1217,39 +1675,46 @@ fn relax_positions(
     size: Option<&[f32]>,
     lambda: f32,
 ) -> Vec<Vec3> {
-    let mut out = pos.to_vec();
-    for v in 0..pos.len() {
-        let f = flag[v];
-        if f & F_CORNER != 0 || nbrs[v].is_empty() {
-            continue;
-        }
-        let p = pos[v];
-        if f & F_FEAT != 0 {
-            let fn_: Vec<u32> = nbrs[v]
-                .iter()
-                .copied()
-                .filter(|&j| feat.contains(&ek(v as u32, j)))
-                .collect();
-            if fn_.len() != 2 {
-                continue;
+    (0..pos.len())
+        .into_par_iter()
+        .with_min_len(256)
+        .map(|v| {
+            let f = flag[v];
+            let p = pos[v];
+            if f & F_CORNER != 0 || nbrs[v].is_empty() {
+                return p;
             }
-            let c = (pos[fn_[0] as usize] + pos[fn_[1] as usize]) * 0.5;
-            out[v] = p + (c - p) * lambda;
-        } else {
-            let mut c = Vec3::ZERO;
-            let mut w = 0.0;
-            for &j in &nbrs[v] {
-                let wj = size.map_or(1.0, |s| s[j as usize] * s[j as usize]);
-                c += pos[j as usize] * wj;
-                w += wj;
+            if f & F_FEAT != 0 {
+                let mut fn_ = [0u32; 2];
+                let mut k = 0usize;
+                for &j in &nbrs[v] {
+                    if feat.contains(&ek(v as u32, j)) {
+                        if k < 2 {
+                            fn_[k] = j;
+                        }
+                        k += 1;
+                    }
+                }
+                if k != 2 {
+                    return p;
+                }
+                let c = (pos[fn_[0] as usize] + pos[fn_[1] as usize]) * 0.5;
+                p + (c - p) * lambda
+            } else {
+                let mut c = Vec3::ZERO;
+                let mut w = 0.0;
+                for &j in &nbrs[v] {
+                    let wj = size.map_or(1.0, |s| s[j as usize] * s[j as usize]);
+                    c += pos[j as usize] * wj;
+                    w += wj;
+                }
+                let c = c / w.max(1e-30);
+                let n = normals[v];
+                let d = c - p;
+                p + (d - n * n.dot(d)) * lambda
             }
-            let c = c / w.max(1e-30);
-            let n = normals[v];
-            let d = c - p;
-            out[v] = p + (d - n * n.dot(d)) * lambda;
-        }
-    }
-    out
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1277,7 +1742,11 @@ fn orientation_field(m: &Wm, normals: &[Vec3], iterations: usize) -> Vec<Vec3> {
     let n = m.pos.len();
     let mut fixed = vec![false; n];
     let mut u = vec![Vec3::ZERO; n];
-    let nbrs: Vec<Vec<u32>> = (0..n as u32).map(|v| m.neighbors(v)).collect();
+    let nbrs: Vec<Vec<u32>> = (0..n as u32)
+        .into_par_iter()
+        .with_min_len(256)
+        .map(|v| m.neighbors(v))
+        .collect();
     for v in 0..n {
         let nv = normals[v];
         let mut dir = Vec3::ZERO;
@@ -1300,94 +1769,102 @@ fn orientation_field(m: &Wm, normals: &[Vec3], iterations: usize) -> Vec<Vec3> {
         u[v] = (dir - nv * nv.dot(dir)).normalize_or(nv.any_orthonormal_vector());
     }
     for _ in 0..iterations {
-        let prev = u.clone();
-        for v in 0..n {
-            if fixed[v] || nbrs[v].is_empty() {
-                continue;
-            }
-            let nv = normals[v];
-            let mut acc = prev[v];
-            for &j in &nbrs[v] {
-                let uj = prev[j as usize];
-                let uj = (uj - nv * nv.dot(uj)).normalize_or_zero();
-                if uj == Vec3::ZERO {
-                    continue;
+        // Jacobi sweep: every vertex reads the previous field only
+        let prev = &u;
+        let next: Vec<Vec3> = (0..n)
+            .into_par_iter()
+            .with_min_len(256)
+            .map(|v| {
+                if fixed[v] || nbrs[v].is_empty() {
+                    return prev[v];
                 }
-                acc += rosy4_match(uj, nv, acc.normalize_or(prev[v]));
-            }
-            let t = (acc - nv * nv.dot(acc)).normalize_or_zero();
-            if t != Vec3::ZERO {
-                u[v] = t;
-            }
-        }
+                let nv = normals[v];
+                let mut acc = prev[v];
+                for &j in &nbrs[v] {
+                    let uj = prev[j as usize];
+                    let uj = (uj - nv * nv.dot(uj)).normalize_or_zero();
+                    if uj == Vec3::ZERO {
+                        continue;
+                    }
+                    acc += rosy4_match(uj, nv, acc.normalize_or(prev[v]));
+                }
+                let t = (acc - nv * nv.dot(acc)).normalize_or_zero();
+                if t != Vec3::ZERO { t } else { prev[v] }
+            })
+            .collect();
+        u = next;
     }
     u
 }
 
 /// Greedy field-aligned pairing of triangles into quads. Returns polygons.
 fn pair_into_quads(m: &Wm, field: &[Vec3], normals: &[Vec3]) -> Vec<Vec<u32>> {
-    let mut cand: Vec<(f32, u32, u32, [u32; 4])> = Vec::new();
-    for (a, b, cnt) in m.edges() {
-        if cnt != 2 || m.feat.contains(&ek(a, b)) {
-            continue;
-        }
-        let sh = m.shared_tris(a, b);
-        if sh.len() != 2 {
-            continue;
-        }
-        let (t1, t2) = if Wm::has_directed(m.tris[sh[0] as usize], a, b) {
-            (sh[0], sh[1])
-        } else {
-            (sh[1], sh[0])
-        };
-        if !Wm::has_directed(m.tris[t2 as usize], b, a) {
-            continue;
-        }
-        let c = Wm::third(m.tris[t1 as usize], a, b);
-        let d = Wm::third(m.tris[t2 as usize], a, b);
-        let quad = [a, d, b, c];
-        let p: Vec<Vec3> = quad.iter().map(|&v| m.pos[v as usize]).collect();
-        let n1 = tri_cross(&m.pos, m.tris[t1 as usize]).normalize_or_zero();
-        let n2 = tri_cross(&m.pos, m.tris[t2 as usize]).normalize_or_zero();
-        if n1.dot(n2) < 0.7 {
-            continue;
-        }
-        let nq = (n1 + n2).normalize_or_zero();
-        // corner angles
-        let mut shape = 0.0;
-        let mut convex = true;
-        for k in 0..4 {
-            let prev = p[(k + 3) % 4] - p[k];
-            let next = p[(k + 1) % 4] - p[k];
-            let cosang = prev.normalize_or_zero().dot(next.normalize_or_zero());
-            shape += cosang.abs();
-            if next.cross(prev).dot(nq) <= 0.0 || cosang < -0.87 {
-                convex = false;
+    let edges = m.edges();
+    let mut cand: Vec<(f32, u32, u32, [u32; 4])> = edges
+        .par_iter()
+        .with_min_len(256)
+        .filter_map(|&(a, b, cnt)| {
+            if cnt != 2 || m.feat.contains(&ek(a, b)) {
+                return None;
             }
-        }
-        if !convex {
-            continue;
-        }
-        // alignment to the 4-RoSy field (averaged in the quad frame)
-        let mut fu = Vec3::ZERO;
-        let r0 = (field[a as usize] - nq * nq.dot(field[a as usize])).normalize_or_zero();
-        for &v in &quad {
-            let f = (field[v as usize] - nq * nq.dot(field[v as usize])).normalize_or_zero();
-            if f != Vec3::ZERO && r0 != Vec3::ZERO {
-                fu += rosy4_match(f, nq, r0);
+            let sh = m.shared_tris(a, b);
+            if sh.len() != 2 {
+                return None;
             }
-        }
-        let fu = fu.normalize_or(r0);
-        let fw = nq.cross(fu);
-        let mut align = 0.0;
-        for k in 0..4 {
-            let e = (p[(k + 1) % 4] - p[k]).normalize_or_zero();
-            align += 1.0 - e.dot(fu).abs().max(e.dot(fw).abs());
-        }
-        let _ = normals;
-        let score = shape + 2.0 * align;
-        cand.push((score, t1, t2, quad));
-    }
+            let (t1, t2) = if Wm::has_directed(m.tris[sh[0] as usize], a, b) {
+                (sh[0], sh[1])
+            } else {
+                (sh[1], sh[0])
+            };
+            if !Wm::has_directed(m.tris[t2 as usize], b, a) {
+                return None;
+            }
+            let c = Wm::third(m.tris[t1 as usize], a, b);
+            let d = Wm::third(m.tris[t2 as usize], a, b);
+            let quad = [a, d, b, c];
+            let p: Vec<Vec3> = quad.iter().map(|&v| m.pos[v as usize]).collect();
+            let n1 = tri_cross(&m.pos, m.tris[t1 as usize]).normalize_or_zero();
+            let n2 = tri_cross(&m.pos, m.tris[t2 as usize]).normalize_or_zero();
+            if n1.dot(n2) < 0.7 {
+                return None;
+            }
+            let nq = (n1 + n2).normalize_or_zero();
+            // corner angles
+            let mut shape = 0.0;
+            let mut convex = true;
+            for k in 0..4 {
+                let prev = p[(k + 3) % 4] - p[k];
+                let next = p[(k + 1) % 4] - p[k];
+                let cosang = prev.normalize_or_zero().dot(next.normalize_or_zero());
+                shape += cosang.abs();
+                if next.cross(prev).dot(nq) <= 0.0 || cosang < -0.87 {
+                    convex = false;
+                }
+            }
+            if !convex {
+                return None;
+            }
+            // alignment to the 4-RoSy field (averaged in the quad frame)
+            let mut fu = Vec3::ZERO;
+            let r0 = (field[a as usize] - nq * nq.dot(field[a as usize])).normalize_or_zero();
+            for &v in &quad {
+                let f = (field[v as usize] - nq * nq.dot(field[v as usize])).normalize_or_zero();
+                if f != Vec3::ZERO && r0 != Vec3::ZERO {
+                    fu += rosy4_match(f, nq, r0);
+                }
+            }
+            let fu = fu.normalize_or(r0);
+            let fw = nq.cross(fu);
+            let mut align = 0.0;
+            for k in 0..4 {
+                let e = (p[(k + 1) % 4] - p[k]).normalize_or_zero();
+                align += 1.0 - e.dot(fu).abs().max(e.dot(fw).abs());
+            }
+            let _ = normals;
+            let score = shape + 2.0 * align;
+            Some((score, t1, t2, quad))
+        })
+        .collect();
     cand.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
     let mut used = vec![false; m.tris.len()];
     let mut polys = Vec::new();
@@ -1557,8 +2034,17 @@ pub fn remesh_triangles(
         });
     }
 
-    let input_feat = detect_features(&orig_pos, &orig_tris, cos_feat, &hard);
     let feats = detect_features(&pos, &tris, cos_feat, &hard);
+    // without a symmetry cut the working input is the original input
+    let input_feat = if spec.symmetry_axis.is_some() {
+        detect_features(&orig_pos, &orig_tris, cos_feat, &hard)
+    } else {
+        Features {
+            edges: feats.edges.clone(),
+            flags: Vec::new(),
+            boundary_edges: feats.boundary_edges,
+        }
+    };
     let size = size_field(&pos, &tris, &feats.edges, spec);
 
     let mut seg_keys: Vec<u64> = feats.edges.iter().copied().collect();
@@ -1592,6 +2078,7 @@ pub fn remesh_triangles(
         vt: Vec::new(),
         feat: feats.edges.clone(),
         quant: target / 4096.0,
+        orig: Vec::new(),
     };
     m.compact();
 
@@ -1618,9 +2105,8 @@ pub fn remesh_triangles(
             let nb = poly_neighbors(m.pos.len(), &polys);
             let nr = poly_vertex_normals(&m.pos, &polys);
             m.pos = relax_positions(&m.pos, &m.flag, &nb, &m.feat, &nr, None, 0.5);
-            for v in 0..m.pos.len() {
-                m.project_vertex(&reference, v);
-            }
+            let all: Vec<usize> = (0..m.pos.len()).collect();
+            m.project_vertices(&reference, &all);
         }
     }
 
@@ -1737,8 +2223,7 @@ fn measure(
     und.sort_unstable();
     let mut closed = true;
     let mut manifold = dir_unique;
-    let mut lens = Vec::new();
-    let mut within = 0usize;
+    let mut uniq: Vec<u64> = Vec::with_capacity(und.len() / 2 + 1);
     let mut i = 0;
     while i < und.len() {
         let mut j = i;
@@ -1750,20 +2235,31 @@ fn measure(
             2 => {}
             _ => manifold = false,
         }
-        let (a, b) = ek_split(und[i]);
-        let (pa, pb) = (out_pos[a as usize], out_pos[b as usize]);
-        let l = pa.distance(pb);
-        lens.push(l);
-        let local = if spec.adaptive > 0.0 || spec.error_bound_m.is_some() {
-            0.5 * (reference.project(pa, false).1 + reference.project(pb, false).1)
-        } else {
-            spec.target_edge_m
-        };
-        if l >= 0.5 * local && l <= 1.5 * local {
-            within += 1;
-        }
+        uniq.push(und[i]);
         i = j;
     }
+    let adaptive = spec.adaptive > 0.0 || spec.error_bound_m.is_some();
+    let per_edge: Vec<(f32, bool)> = uniq
+        .par_iter()
+        .with_min_len(512)
+        .map_init(
+            || [u32::MAX; 2],
+            |hint, &k| {
+                let (a, b) = ek_split(k);
+                let (pa, pb) = (out_pos[a as usize], out_pos[b as usize]);
+                let l = pa.distance(pb);
+                let local = if adaptive {
+                    0.5 * (reference.project_hinted(pa, false, hint).1
+                        + reference.project_hinted(pb, false, hint).1)
+                } else {
+                    spec.target_edge_m
+                };
+                (l, l >= 0.5 * local && l <= 1.5 * local)
+            },
+        )
+        .collect();
+    let lens: Vec<f32> = per_edge.iter().map(|e| e.0).collect();
+    let within = per_edge.iter().filter(|e| e.1).count();
     rep.closed_output = closed;
     rep.manifold_output = manifold;
     if !lens.is_empty() {
@@ -1786,43 +2282,555 @@ fn measure(
     }
     rep.min_triangle_angle_deg = if out_tris.is_empty() { 0.0 } else { min_ang };
     // Hausdorff (sampled both ways) against the full input
+    // (max is order-independent, so the parallel reduction is bit-identical)
     let input = TriQuery::new(in_pos.to_vec(), in_tris.to_vec());
-    let mut h1: f32 = 0.0;
-    for t in &out_tris {
-        let (a, b, c) = (
-            out_pos[t[0] as usize],
-            out_pos[t[1] as usize],
-            out_pos[t[2] as usize],
-        );
-        for s in [
-            a,
-            (a + b) * 0.5,
-            (b + c) * 0.5,
-            (c + a) * 0.5,
-            (a + b + c) / 3.0,
-        ] {
-            if let Some((_, _, _, d)) = input.closest(s) {
-                h1 = h1.max(d);
-            }
-        }
-    }
+    // Distances only: hinted exact queries (the hint carries over between neighbouring
+    // samples of one worker and never changes the value). Samples shared by several triangles
+    // (first corners, edge midpoints) are evaluated once; the max is unchanged.
+    let max_dist = |q: &TriQuery, pts: &[Vec3]| -> f32 {
+        pts.par_iter()
+            .with_min_len(256)
+            .map_init(
+                || u32::MAX,
+                |hint, &s| q.distance_below(s, f32::INFINITY, hint).unwrap_or(0.0),
+            )
+            .reduce(|| 0.0, f32::max)
+    };
+    let mut firsts: Vec<u32> = out_tris.iter().map(|t| t[0]).collect();
+    firsts.sort_unstable();
+    firsts.dedup();
+    let mut ekeys: Vec<u64> = out_tris
+        .iter()
+        .flat_map(|t| [ek(t[0], t[1]), ek(t[1], t[2]), ek(t[2], t[0])])
+        .collect();
+    ekeys.par_sort_unstable();
+    ekeys.dedup();
+    let mut samples: Vec<Vec3> = firsts.iter().map(|&v| out_pos[v as usize]).collect();
+    samples.extend(ekeys.iter().map(|&k| {
+        let (a, b) = ek_split(k);
+        (out_pos[a as usize] + out_pos[b as usize]) * 0.5
+    }));
+    samples.extend(
+        out_tris.iter().map(|t| {
+            (out_pos[t[0] as usize] + out_pos[t[1] as usize] + out_pos[t[2] as usize]) / 3.0
+        }),
+    );
+    let h1 = max_dist(&input, &samples);
     let output = TriQuery::new(out_pos.to_vec(), out_tris);
-    let mut h2: f32 = 0.0;
-    for t in in_tris {
-        let (a, b, c) = (
-            in_pos[t[0] as usize],
-            in_pos[t[1] as usize],
-            in_pos[t[2] as usize],
-        );
-        for s in [a, (a + b + c) / 3.0] {
-            if let Some((_, _, _, d)) = output.closest(s) {
-                h2 = h2.max(d);
-            }
-        }
-    }
+    let mut firsts: Vec<u32> = in_tris.iter().map(|t| t[0]).collect();
+    firsts.sort_unstable();
+    firsts.dedup();
+    let mut samples: Vec<Vec3> = firsts.iter().map(|&v| in_pos[v as usize]).collect();
+    samples.extend(
+        in_tris
+            .iter()
+            .map(|t| (in_pos[t[0] as usize] + in_pos[t[1] as usize] + in_pos[t[2] as usize]) / 3.0),
+    );
+    let h2 = max_dist(&output, &samples);
     rep.hausdorff_out_to_in_m = h1;
     rep.hausdorff_in_to_out_m = h2;
     rep
+}
+
+// ---------------------------------------------------------------------------------------------
+// Local (incremental) remesh around an edit
+// ---------------------------------------------------------------------------------------------
+
+/// Receipt of [`remesh_local`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LocalRemeshReport {
+    /// Previous-output triangles replaced (the patch).
+    pub patch_triangles_in: usize,
+    /// Triangles that replaced them.
+    pub patch_triangles_out: usize,
+    /// Pinned seam vertices shared with the untouched mesh.
+    pub seam_vertices: usize,
+    /// Input triangles used as the local reference surface.
+    pub reference_triangles: usize,
+    /// Max distance from patch output samples to the edited input.
+    pub hausdorff_patch_to_input_m: f32,
+    /// Fraction of patch edges in `[0.5, 1.5] × target`.
+    pub patch_edges_within_tolerance: f32,
+    pub closed_output: bool,
+    pub manifold_output: bool,
+}
+
+#[inline]
+fn box_hit(mn: Vec3, mx: Vec3, a: Vec3, b: Vec3) -> bool {
+    a.cmple(mx).all() && b.cmpge(mn).all()
+}
+
+/// Re-remeshes only the part of `prev` (a triangle output of [`remesh_triangles`] with the
+/// same `spec`) around an edit of the input, and stitches it back in.
+///
+/// * `input_pos` / `input_tris` are the **edited** input (any indexing); `edit_region` is
+///   the world AABB the edit touched.
+/// * The patch is every previous triangle with a vertex within `2 × target` of the region.
+///   Its boundary (the seam) is pinned: seam vertices keep their index and bit-exact
+///   position and seam edges are never split, so the stitched mesh is watertight without
+///   any welding. Feature edges of `prev` inside the patch stay constrained.
+/// * The patch is remeshed against the input triangles near it (a cropped reference), with
+///   the same split / collapse / flip / relax passes as the full remesh.
+///
+/// Everything outside the patch is copied unchanged (positions bit-identical, order kept).
+/// Symmetry and quad-dominant output are not supported locally: those specs fall back to a
+/// full [`remesh_triangles`].
+pub fn remesh_local(
+    prev: &RemeshMesh,
+    input_pos: &[Vec3],
+    input_tris: &[[u32; 3]],
+    hard_edges: &[[u32; 2]],
+    edit_region: [Vec3; 2],
+    spec: &RemeshSpec,
+) -> (RemeshMesh, LocalRemeshReport) {
+    let target = spec.target_edge_m.max(1e-5);
+    let all_tris = prev.polygons.iter().all(|p| p.len() == 3);
+    if spec.symmetry_axis.is_some() || spec.topology != RemeshTopology::Triangles || !all_tris {
+        let full = remesh_triangles(input_pos, input_tris, hard_edges, spec);
+        let rep = LocalRemeshReport {
+            patch_triangles_in: prev.polygons.len(),
+            patch_triangles_out: full.polygons.len(),
+            closed_output: full.report.closed_output,
+            manifold_output: full.report.manifold_output,
+            hausdorff_patch_to_input_m: full.report.hausdorff_out_to_in_m,
+            patch_edges_within_tolerance: full.report.edges_within_tolerance,
+            ..Default::default()
+        };
+        return (full, rep);
+    }
+    let lmax = if spec.adaptive > 0.0 || spec.error_bound_m.is_some() {
+        4.0 * target
+    } else {
+        target
+    };
+    let margin = 2.0 * lmax;
+    let pmn = edit_region[0] - Vec3::splat(margin);
+    let pmx = edit_region[1] + Vec3::splat(margin);
+    let ptris: Vec<[u32; 3]> = prev.polygons.iter().map(|p| [p[0], p[1], p[2]]).collect();
+
+    // ---- patch on the previous output
+    let in_patch: Vec<bool> = ptris
+        .par_iter()
+        .with_min_len(1024)
+        .map(|t| {
+            t.iter().any(|&v| {
+                let q = prev.positions[v as usize];
+                q.cmpge(pmn).all() && q.cmple(pmx).all()
+            })
+        })
+        .collect();
+    let patch: Vec<u32> = (0..ptris.len() as u32)
+        .filter(|&i| in_patch[i as usize])
+        .collect();
+    // seam = edges of the patch with one patch triangle
+    let mut pe: Vec<u64> = patch
+        .iter()
+        .flat_map(|&i| {
+            let t = ptris[i as usize];
+            [ek(t[0], t[1]), ek(t[1], t[2]), ek(t[2], t[0])]
+        })
+        .collect();
+    pe.sort_unstable();
+    let mut seam: FxSet<u64> = FxSet::default();
+    let mut i = 0;
+    while i < pe.len() {
+        let mut j = i;
+        while j < pe.len() && pe[j] == pe[i] {
+            j += 1;
+        }
+        if j - i == 1 {
+            seam.insert(pe[i]);
+        }
+        i = j;
+    }
+    // local vertex numbering (sorted previous indices)
+    let mut pverts: Vec<u32> = patch.iter().flat_map(|&i| ptris[i as usize]).collect();
+    pverts.sort_unstable();
+    pverts.dedup();
+    let local = |v: u32| {
+        pverts
+            .binary_search(&v)
+            .map(|x| x as u32)
+            .unwrap_or(u32::MAX)
+    };
+    let mut lpos: Vec<Vec3> = pverts.iter().map(|&v| prev.positions[v as usize]).collect();
+    let ltris: Vec<[u32; 3]> = patch
+        .iter()
+        .map(|&i| ptris[i as usize].map(local))
+        .collect();
+    let mut flags = vec![0u8; pverts.len()];
+    let mut feat: FxSet<u64> = FxSet::default();
+    for &k in &seam {
+        let (a, b) = ek_split(k);
+        let (la, lb) = (local(a), local(b));
+        flags[la as usize] |= F_LOCK | F_CORNER | F_FEAT | F_BOUND;
+        flags[lb as usize] |= F_LOCK | F_CORNER | F_FEAT | F_BOUND;
+        feat.insert(ek(la, lb));
+    }
+    let mut prev_feat_in_patch: Vec<u64> = Vec::new();
+    for e in &prev.feature_edges {
+        let (la, lb) = (local(e[0]), local(e[1]));
+        if la != u32::MAX && lb != u32::MAX && pe.binary_search(&ek(e[0], e[1])).is_ok() {
+            feat.insert(ek(la, lb));
+            prev_feat_in_patch.push(ek(e[0], e[1]));
+        }
+    }
+    prev_feat_in_patch.sort_unstable();
+    // feature flags / corners of the carried-over feature network (as in detect_features)
+    {
+        let mut fn_list: Vec<Vec<u32>> = vec![Vec::new(); lpos.len()];
+        let mut sorted: Vec<u64> = feat.iter().copied().collect();
+        sorted.sort_unstable();
+        for k in sorted {
+            let (a, b) = ek_split(k);
+            fn_list[a as usize].push(b);
+            fn_list[b as usize].push(a);
+        }
+        let cos_feat = spec.feature_angle_deg.clamp(0.0, 180.0).to_radians().cos();
+        for (v, nb) in fn_list.iter().enumerate() {
+            if nb.is_empty() {
+                continue;
+            }
+            flags[v] |= F_FEAT;
+            let corner = nb.len() != 2 || {
+                let p = lpos[v];
+                let d1 = (lpos[nb[0] as usize] - p).normalize_or_zero();
+                let d2 = (lpos[nb[1] as usize] - p).normalize_or_zero();
+                d1.dot(d2) > -cos_feat
+            };
+            if corner {
+                flags[v] |= F_CORNER;
+            }
+        }
+    }
+
+    // ---- cropped reference from the edited input
+    let rmn = pmn - Vec3::splat(2.0 * lmax);
+    let rmx = pmx + Vec3::splat(2.0 * lmax);
+    let wide = 2.0 * lmax;
+    let tri_box = |t: &[u32; 3]| {
+        let a = input_pos[t[0] as usize];
+        let b = input_pos[t[1] as usize];
+        let c = input_pos[t[2] as usize];
+        (a.min(b).min(c), a.max(b).max(c))
+    };
+    let crop_flags: Vec<u8> = input_tris
+        .par_iter()
+        .with_min_len(1024)
+        .map(|t| {
+            let (a, b) = tri_box(t);
+            if box_hit(rmn, rmx, a, b) {
+                2
+            } else if box_hit(rmn - Vec3::splat(wide), rmx + Vec3::splat(wide), a, b) {
+                1
+            } else {
+                0
+            }
+        })
+        .collect();
+    // crop (flag 2) and a wider ring (flag ≥ 1) that tells real boundaries from crop edges
+    let mut rverts: Vec<u32> = Vec::new();
+    let mut ring_edges: Vec<u64> = Vec::new();
+    for (ti, t) in input_tris.iter().enumerate() {
+        if crop_flags[ti] >= 1 {
+            for k in 0..3 {
+                ring_edges.push(ek(t[k], t[(k + 1) % 3]));
+            }
+            if crop_flags[ti] == 2 {
+                rverts.extend_from_slice(t);
+            }
+        }
+    }
+    ring_edges.sort_unstable();
+    rverts.sort_unstable();
+    rverts.dedup();
+    let rlocal = |v: u32| {
+        rverts
+            .binary_search(&v)
+            .map(|x| x as u32)
+            .unwrap_or(u32::MAX)
+    };
+    let rpos: Vec<Vec3> = rverts.iter().map(|&v| input_pos[v as usize]).collect();
+    let rtris: Vec<[u32; 3]> = input_tris
+        .iter()
+        .enumerate()
+        .filter(|(ti, t)| crop_flags[*ti] == 2 && t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
+        .map(|(_, t)| t.map(rlocal))
+        .collect();
+    let hard: FxSet<u64> = hard_edges
+        .iter()
+        .filter_map(|e| {
+            let (a, b) = (rlocal(e[0]), rlocal(e[1]));
+            (a != u32::MAX && b != u32::MAX).then(|| ek(a, b))
+        })
+        .collect();
+    let cos_feat = spec.feature_angle_deg.clamp(0.0, 180.0).to_radians().cos();
+    let mut rfeats = detect_features(&rpos, &rtris, cos_feat, &hard);
+    // drop crop-boundary artefacts: boundary in the crop but interior in the wider ring
+    let ring_count = |k: u64| {
+        let lo = ring_edges.partition_point(|&x| x < k);
+        let hi = ring_edges.partition_point(|&x| x <= k);
+        hi - lo
+    };
+    let crop_bound: Vec<u64> = {
+        let inc = edge_incidence(&rtris);
+        let mut v = Vec::new();
+        let mut i = 0;
+        while i < inc.len() {
+            let mut j = i;
+            while j < inc.len() && inc[j].0 == inc[i].0 {
+                j += 1;
+            }
+            if j - i == 1 {
+                let (a, b) = ek_split(inc[i].0);
+                if ring_count(ek(rverts[a as usize], rverts[b as usize])) > 1 {
+                    v.push(inc[i].0);
+                }
+            }
+            i = j;
+        }
+        v
+    };
+    for k in &crop_bound {
+        rfeats.edges.remove(k);
+    }
+    let rsize = size_field(&rpos, &rtris, &rfeats.edges, spec);
+    let mut seg_keys: Vec<u64> = rfeats.edges.iter().copied().collect();
+    seg_keys.sort_unstable();
+    let seg = SegQuery::new(
+        seg_keys
+            .iter()
+            .map(|&k| rpos[ek_split(k).0 as usize])
+            .collect(),
+        seg_keys
+            .iter()
+            .map(|&k| rpos[ek_split(k).1 as usize])
+            .collect(),
+        seg_keys
+            .iter()
+            .map(|&k| [ek_split(k).0, ek_split(k).1])
+            .collect(),
+    );
+    let reference = Reference {
+        tq: TriQuery::new(rpos.clone(), rtris.clone()),
+        seg,
+        size: rsize,
+    };
+
+    // ---- local working mesh
+    let lsize: Vec<f32> = lpos
+        .par_iter()
+        .map_init(
+            || [u32::MAX; 2],
+            |h, &p| reference.project_hinted(p, false, h).1,
+        )
+        .collect();
+    // pull the free patch vertices onto the edited surface before the passes
+    {
+        let free: Vec<usize> = (0..lpos.len())
+            .filter(|&v| flags[v] & F_CORNER == 0)
+            .collect();
+        let proj: Vec<Vec3> = free
+            .par_iter()
+            .map_init(
+                || [u32::MAX; 2],
+                |h, &v| {
+                    reference
+                        .project_hinted(lpos[v], flags[v] & F_FEAT != 0, h)
+                        .0
+                },
+            )
+            .collect();
+        for (&v, p) in free.iter().zip(proj) {
+            lpos[v] = quantise(p, target / 4096.0);
+        }
+    }
+    let mut m = Wm {
+        pos: lpos,
+        size: lsize,
+        flag: flags,
+        tdead: vec![false; ltris.len()],
+        tris: ltris,
+        vt: Vec::new(),
+        feat,
+        quant: target / 4096.0,
+        orig: pverts.clone(),
+    };
+    m.compact();
+    for _ in 0..spec.iterations.max(1) {
+        m.split_long_edges(&reference);
+        m.collapse_short_edges(&reference);
+        m.flip_edges();
+        m.relax(&reference, 0.6);
+    }
+    m.compact();
+
+    // ---- stitch: untouched triangles keep their vertices, seam vertices map back
+    let mut keep_v = vec![false; prev.positions.len()];
+    for (ti, t) in ptris.iter().enumerate() {
+        if !in_patch[ti] {
+            for &v in t {
+                keep_v[v as usize] = true;
+            }
+        }
+    }
+    let mut remap = vec![u32::MAX; prev.positions.len()];
+    let mut out_pos: Vec<Vec3> = Vec::with_capacity(prev.positions.len() + m.pos.len());
+    for (v, &k) in keep_v.iter().enumerate() {
+        if k {
+            remap[v] = out_pos.len() as u32;
+            out_pos.push(prev.positions[v]);
+        }
+    }
+    let mut lmap = vec![u32::MAX; m.pos.len()];
+    for v in 0..m.pos.len() {
+        let o = m.orig[v];
+        lmap[v] = if o != u32::MAX && m.flag[v] & F_LOCK != 0 && remap[o as usize] != u32::MAX {
+            remap[o as usize]
+        } else {
+            out_pos.push(m.pos[v]);
+            (out_pos.len() - 1) as u32
+        };
+    }
+    let mut polys: Vec<Vec<u32>> = Vec::with_capacity(ptris.len() + m.tris.len());
+    for (ti, t) in ptris.iter().enumerate() {
+        if !in_patch[ti] {
+            polys.push(t.iter().map(|&v| remap[v as usize]).collect());
+        }
+    }
+    let patch_out_start = polys.len();
+    for t in &m.tris {
+        polys.push(t.iter().map(|&v| lmap[v as usize]).collect());
+    }
+    let seam_keys: FxSet<u64> = seam.iter().copied().collect();
+    let mut feat_out: Vec<[u32; 2]> = Vec::new();
+    for e in &prev.feature_edges {
+        let k = ek(e[0], e[1]);
+        if prev_feat_in_patch.binary_search(&k).is_ok() {
+            continue;
+        }
+        let (a, b) = (remap[e[0] as usize], remap[e[1] as usize]);
+        if a != u32::MAX && b != u32::MAX {
+            feat_out.push([a.min(b), a.max(b)]);
+        }
+    }
+    let mut mfeat: Vec<u64> = m.feat.iter().copied().collect();
+    mfeat.sort_unstable();
+    for k in mfeat {
+        let (a, b) = ek_split(k);
+        let (oa, ob) = (m.orig[a as usize], m.orig[b as usize]);
+        // seam edges were only constrained for the passes; keep them if they were features
+        if oa != u32::MAX
+            && ob != u32::MAX
+            && seam_keys.contains(&ek(oa, ob))
+            && prev_feat_in_patch.binary_search(&ek(oa, ob)).is_err()
+        {
+            continue;
+        }
+        let (x, y) = (lmap[a as usize], lmap[b as usize]);
+        feat_out.push([x.min(y), x.max(y)]);
+    }
+    feat_out.sort_unstable();
+    feat_out.dedup();
+
+    // ---- receipt: topology of the whole output, quality of the patch
+    let mut directed: Vec<(u32, u32)> = polys
+        .iter()
+        .flat_map(|p| [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])])
+        .collect();
+    directed.par_sort_unstable();
+    let manifold_dir = directed.windows(2).all(|w| w[0] != w[1]);
+    let mut und: Vec<u64> = directed.iter().map(|&(a, b)| ek(a, b)).collect();
+    und.par_sort_unstable();
+    let (mut closed, mut manifold) = (true, manifold_dir);
+    let mut i = 0;
+    while i < und.len() {
+        let mut j = i;
+        while j < und.len() && und[j] == und[i] {
+            j += 1;
+        }
+        match j - i {
+            1 => closed = false,
+            2 => {}
+            _ => manifold = false,
+        }
+        i = j;
+    }
+    let patch_polys = &polys[patch_out_start..];
+    let mut pe_out: Vec<u64> = patch_polys
+        .iter()
+        .flat_map(|p| [ek(p[0], p[1]), ek(p[1], p[2]), ek(p[2], p[0])])
+        .collect();
+    pe_out.sort_unstable();
+    pe_out.dedup();
+    let within = pe_out
+        .iter()
+        .filter(|&&k| {
+            let (a, b) = ek_split(k);
+            let l = out_pos[a as usize].distance(out_pos[b as usize]);
+            let local = if spec.adaptive > 0.0 || spec.error_bound_m.is_some() {
+                0.5 * (reference.project(out_pos[a as usize], false).1
+                    + reference.project(out_pos[b as usize], false).1)
+            } else {
+                target
+            };
+            l >= 0.5 * local && l <= 1.5 * local
+        })
+        .count();
+    let h: f32 = patch_polys
+        .par_iter()
+        .map_init(
+            || u32::MAX,
+            |hint, p| {
+                let (a, b, c) = (
+                    out_pos[p[0] as usize],
+                    out_pos[p[1] as usize],
+                    out_pos[p[2] as usize],
+                );
+                let mut h: f32 = 0.0;
+                for s in [
+                    a,
+                    (a + b) * 0.5,
+                    (b + c) * 0.5,
+                    (c + a) * 0.5,
+                    (a + b + c) / 3.0,
+                ] {
+                    if let Some(d) = reference.tq.distance_below(s, f32::INFINITY, hint) {
+                        h = h.max(d);
+                    }
+                }
+                h
+            },
+        )
+        .reduce(|| 0.0, f32::max);
+    let report = RemeshReport {
+        input_triangles: input_tris.len(),
+        output_points: out_pos.len(),
+        output_triangles: polys.len(),
+        closed_output: closed,
+        manifold_output: manifold,
+        output_feature_edges: feat_out.len(),
+        ..prev.report.clone()
+    };
+    let lrep = LocalRemeshReport {
+        patch_triangles_in: patch.len(),
+        patch_triangles_out: patch_polys.len(),
+        seam_vertices: m.flag.iter().filter(|&&f| f & F_LOCK != 0).count(),
+        reference_triangles: rtris.len(),
+        hausdorff_patch_to_input_m: h,
+        patch_edges_within_tolerance: within as f32 / pe_out.len().max(1) as f32,
+        closed_output: closed,
+        manifold_output: manifold,
+    };
+    (
+        RemeshMesh {
+            positions: out_pos,
+            polygons: polys,
+            feature_edges: feat_out,
+            report,
+        },
+        lrep,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2547,6 +3555,180 @@ pub(crate) mod tests {
         assert!(
             (mn + Vec3::ONE).abs().max_element() < 1e-4
                 && (mx - Vec3::ONE).abs().max_element() < 1e-4
+        );
+    }
+
+    /// Bump on a sphere: displaces input vertices within `radius` of `centre` along the normal.
+    fn bumped(p: &[Vec3], centre: Vec3, radius: f32, h: f32) -> (Vec<Vec3>, [Vec3; 2]) {
+        let mut mn = Vec3::splat(f32::INFINITY);
+        let mut mx = Vec3::splat(f32::NEG_INFINITY);
+        let out = p
+            .iter()
+            .map(|&q| {
+                let d = q.distance(centre);
+                if d < radius {
+                    let w = 1.0 - (d / radius) * (d / radius);
+                    let r = q + q.normalize() * h * w * w;
+                    mn = mn.min(q.min(r));
+                    mx = mx.max(q.max(r));
+                    r
+                } else {
+                    q
+                }
+            })
+            .collect();
+        (out, [mn, mx])
+    }
+
+    #[test]
+    fn remesh_local_edit_stitches_seam_and_keeps_the_rest() {
+        let (p, t) = mesh_tris(&primitive_ico_sphere(1.0, 4));
+        let spec = RemeshSpec {
+            target_edge_m: 0.08,
+            iterations: 4,
+            ..Default::default()
+        };
+        let prev = remesh_triangles(&p, &t, &[], &spec);
+        let (pe, region) = bumped(&p, Vec3::X, 0.35, 0.08);
+        let (loc, rep) = remesh_local(&prev, &pe, &t, &[], region, &spec);
+        assert!(rep.closed_output && rep.manifold_output, "{rep:?}");
+        assert!(rep.seam_vertices > 0 && rep.patch_triangles_in < prev.polygons.len() / 2);
+        // as close to the edited input as a full recook
+        let full = remesh_triangles(&pe, &t, &[], &spec);
+        assert!(
+            rep.hausdorff_patch_to_input_m < 1.5 * full.report.hausdorff_out_to_in_m + 1e-3,
+            "patch→input {} vs full {}",
+            rep.hausdorff_patch_to_input_m,
+            full.report.hausdorff_out_to_in_m
+        );
+        assert!(
+            rep.patch_edges_within_tolerance > 0.9,
+            "within {}",
+            rep.patch_edges_within_tolerance
+        );
+        // the surface follows the bump
+        let tip = loc
+            .positions
+            .iter()
+            .map(|q| q.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(tip > 1.06, "bump tip {tip}");
+        // every vertex far from the edit is kept bit-for-bit
+        let bits = |q: &Vec3| q.to_array().map(f32::to_bits);
+        let mut out: Vec<[u32; 3]> = loc.positions.iter().map(bits).collect();
+        out.sort_unstable();
+        let far_mn = region[0] - Vec3::splat(0.3);
+        let far_mx = region[1] + Vec3::splat(0.3);
+        let mut kept = 0;
+        for q in &prev.positions {
+            if q.cmplt(far_mn).any() || q.cmpgt(far_mx).any() {
+                assert!(out.binary_search(&bits(q)).is_ok(), "lost {q}");
+                kept += 1;
+            }
+        }
+        assert!(kept > prev.positions.len() / 2);
+        // deterministic, also on one thread
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let (again, _) = one.install(|| remesh_local(&prev, &pe, &t, &[], region, &spec));
+        assert_eq!(loc, again);
+    }
+
+    #[test]
+    fn remesh_is_thread_count_independent() {
+        let (p, t) = chamfered_box(0.25);
+        for topo in [RemeshTopology::Triangles, RemeshTopology::QuadDominant] {
+            let spec = RemeshSpec {
+                target_edge_m: 0.07,
+                adaptive: 0.5,
+                topology: topo,
+                ..Default::default()
+            };
+            let one = rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build()
+                .unwrap();
+            let four = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            let a = one.install(|| remesh_triangles(&p, &t, &[], &spec));
+            let b = four.install(|| remesh_triangles(&p, &t, &[], &spec));
+            assert_eq!(a, b, "{topo:?}");
+        }
+    }
+
+    /// Time to preview for an artist edit on the 82k-triangle bench mesh: a bump re-meshed
+    /// locally and stitched into the previous full output.
+    /// `cargo test -p foreplay-polyamour --release --lib remesh_local_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn remesh_local_bench() {
+        let (p0, t0) = mesh_tris(&primitive_ico_sphere(1.0, 5));
+        let dense = remesh_triangles(
+            &p0,
+            &t0,
+            &[],
+            &RemeshSpec {
+                target_edge_m: 0.0175,
+                ..Default::default()
+            },
+        );
+        let p: Vec<Vec3> = dense
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let j = ((i as f32 * 12.9898).sin() * 43758.547).fract() * 0.006;
+                (*v + v.any_orthonormal_vector() * j).normalize()
+            })
+            .collect();
+        let t: Vec<[u32; 3]> = dense.polygons.iter().map(|q| [q[0], q[1], q[2]]).collect();
+        let spec = RemeshSpec {
+            target_edge_m: 0.022,
+            ..Default::default()
+        };
+        let prev = remesh_triangles(&p, &t, &[], &spec);
+        let (pe, region) = bumped(&p, Vec3::new(0.6, 0.6, 0.529).normalize(), 0.12, 0.03);
+        let one = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let run = || {
+            let mut best = f64::INFINITY;
+            let mut rep = LocalRemeshReport::default();
+            for _ in 0..5 {
+                let t1 = std::time::Instant::now();
+                rep = remesh_local(&prev, &pe, &t, &[], region, &spec).1;
+                best = best.min(t1.elapsed().as_secs_f64());
+            }
+            (best, rep)
+        };
+        let (b1, _) = one.install(run);
+        let (bn, rep) = run();
+        let tf = std::time::Instant::now();
+        let full = remesh_triangles(&pe, &t, &[], &spec);
+        println!(
+            "full recook of the edited input: {:.1} ms, h={:.5}",
+            tf.elapsed().as_secs_f64() * 1e3,
+            full.report.hausdorff_out_to_in_m
+        );
+        println!(
+            "remesh_local in={} tris: patch {} -> {} tris, {} seam verts, ref {} tris, h={:.5}, within={:.3}, closed={} manifold={}: 1 thread {:.1} ms, {} threads {:.1} ms",
+            t.len(),
+            rep.patch_triangles_in,
+            rep.patch_triangles_out,
+            rep.seam_vertices,
+            rep.reference_triangles,
+            rep.hausdorff_patch_to_input_m,
+            rep.patch_edges_within_tolerance,
+            rep.closed_output,
+            rep.manifold_output,
+            b1 * 1e3,
+            rayon::current_num_threads(),
+            bn * 1e3
         );
     }
 

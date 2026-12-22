@@ -24,6 +24,7 @@ pub mod remesh;
 pub mod rock_authoring;
 pub mod scene_cow;
 pub mod sculpt_rig;
+pub mod sdf_brick_kernels;
 pub mod sdf_morph;
 pub mod selection_raycast;
 pub mod selectors;
