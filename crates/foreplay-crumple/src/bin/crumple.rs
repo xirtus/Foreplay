@@ -146,6 +146,15 @@ fn car(a: &[String]) {
         scene.tris.extend(p.mesh.tris.iter().map(|t| t.map(|i| p.mesh.points[i as usize])));
         scene.look.extend(std::iter::repeat_n(l, p.mesh.tris.len()));
     }
+    if let Some(z) = opt("--wall") {
+        // the concrete block the car is run into
+        let z: f32 = z.parse().unwrap();
+        let m = foreplay_crumple::shape::Mesh::block(Vec3::new(2.2, 0.8, 0.6), 0.02).moved(Vec3::new(0.0, 0.8, z + 0.6));
+        scene.looks.push(Look { base: Vec3::splat(0.42), rough: 0.9, bump: 0.12, bump_size: 0.012, ..Look::default() });
+        scene.normals.extend(smooth(&m.points, &m.tris, &vec![0; m.tris.len()], 32.0));
+        scene.tris.extend(m.tris.iter().map(|t| t.map(|i| m.points[i as usize])));
+        scene.look.extend(std::iter::repeat_n(scene.looks.len() as u16 - 1, m.tris.len()));
+    }
     let bvh = Bvh::new(&scene.tris);
     eprintln!("{} parts, {} triangles, ready in {:?}", pieces.len(), scene.tris.len(), t0.elapsed());
     let img = image::open(&a[1]).unwrap().into_rgb32f();
