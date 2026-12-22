@@ -1,0 +1,25 @@
+{
+  "id": "skate-classic",
+  "name": "Skate v1 rig and flick-it",
+  "category": "gameplay",
+  "summary": "The first skate rig with flick-it stick controls, used by the skate-sandbox data preset.",
+  "status": "experimental",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/skate"
+  ],
+  "entry": [
+    "SkateTuning",
+    "SkateInput"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "board-sports"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Superseded by `skate` (skate_v2) for games."
+}

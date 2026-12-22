@@ -1,0 +1,25 @@
+{
+  "id": "net",
+  "name": "Networking",
+  "category": "net",
+  "summary": "Deterministic lockstep and replay buffers, relay, rep graph with net prediction, shard hand-off, survival server.",
+  "status": "shipping",
+  "crate": "foreplay-net",
+  "paths": [
+    "crates/foreplay-net"
+  ],
+  "entry": [
+    "DeterministicLockstepBuffer",
+    "ReplayInterpolationBuffer"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "net"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

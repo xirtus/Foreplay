@@ -1,0 +1,38 @@
+{
+  "id": "rockforge",
+  "name": "RockForge geology",
+  "category": "world",
+  "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export.",
+  "status": "shipping",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-ir/src/rock_recipe.rs",
+    "crates/foreplay-core/src/rock_forge",
+    "crates/foreplay-terrain/src/rockforge.rs",
+    "crates/foreplay-export/src/rockforge.rs"
+  ],
+  "entry": [
+    "RockRecipe",
+    "cook_rock_recipe",
+    "cook_rock_terrain",
+    "plan_rock_cluster",
+    "export_rock_glb"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "terrain"
+  ],
+  "tags": [
+    "sandbox",
+    "geology",
+    "terrain",
+    "caves"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/ai/README.md"
+  ],
+  "repo": "https://github.com/xirtus/rockforge",
+  "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+}

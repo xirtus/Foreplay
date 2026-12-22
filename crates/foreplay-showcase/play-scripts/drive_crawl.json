@@ -1,0 +1,1 @@
+[{"t":0.3,"vehicle":true},{"t":1.0,"crouch":true},{"t":1.1,"crouch":false},{"t":1.2,"shot":"crawl_a"},{"t":1.5,"mv":[0,0.5]},{"t":5.0,"shot":"crawl_b"},{"t":8.0,"shot":"crawl_c"},{"t":11.0,"shot":"crawl_d"},{"t":14.0,"shot":"crawl_e"},{"t":17.0,"shot":"crawl_f"},{"t":20.0,"shot":"crawl_g"},{"t":24.0,"shot":"crawl_h"}]

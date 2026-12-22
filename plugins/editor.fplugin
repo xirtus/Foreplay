@@ -1,0 +1,24 @@
+{
+  "id": "editor",
+  "name": "Foreplay editor",
+  "category": "tools",
+  "summary": "egui_dock editor: 2D, 3D, Model, Script, Three.js, Atlas, Port Diff and AssetLib workspaces over EditorCommand.",
+  "status": "shipping",
+  "crate": "foreplay-editor",
+  "paths": [
+    "crates/foreplay-editor"
+  ],
+  "entry": [
+    "ForeplayEditorApp"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

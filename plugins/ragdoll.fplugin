@@ -1,0 +1,27 @@
+{
+  "id": "ragdoll",
+  "name": "Active ragdoll",
+  "category": "physics",
+  "summary": "Euphoria-style active ragdoll with PD muscles and balance, ragdoll locomotion for hits, falls and bails.",
+  "status": "shipping",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/euphoria_ragdoll.rs",
+    "crates/foreplay-physics/src/active_ragdoll_locomotion.rs"
+  ],
+  "entry": [
+    "PdMuscleConfig",
+    "BalanceState"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "character"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

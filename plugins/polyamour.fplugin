@@ -1,0 +1,22 @@
+{
+  "id": "polyamour",
+  "name": "Polyamour modelling",
+  "category": "tools",
+  "summary": "Half-edge mesh modelling core shared with the Polyamour 3D suite.",
+  "status": "shipping",
+  "crate": "foreplay-polyamour",
+  "paths": [
+    "crates/foreplay-polyamour"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "tools"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}

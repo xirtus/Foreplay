@@ -116,6 +116,8 @@ pub struct Moving {
     pub stride: f32,
     /// the left palm smooths a wall here instead
     pub hold: Option<(Vec3, Vec3, Vec3)>,
+    /// and the right palm rests here (both push a big ball)
+    pub hold_right: Option<(Vec3, Vec3, Vec3)>,
 }
 
 #[derive(Debug)]
@@ -521,6 +523,16 @@ impl Arms {
             };
             (rate, curl_l) = (24.0, [0.10, 0.10, 0.12, 0.16, 0.1]);
         }
+        if let Some((p, f, g)) = m.hold_right {
+            tr = Pose {
+                p: eye.local(p),
+                f: eye.dir(f),
+                g: eye.dir(g),
+                d: 0.0,
+            };
+        }
+        // palms on something that moves with the walker keep up with it, or a gap opens at every step
+        let rate = if m.hold_right.is_some() { 60.0 } else { rate };
         self.cur[0].follow(&tr, dt, rate);
         self.cur[1].follow(&tl, dt, rate);
         let held = self.has();

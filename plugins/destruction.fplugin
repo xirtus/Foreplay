@@ -1,0 +1,28 @@
+{
+  "id": "destruction",
+  "name": "Destruction and crush",
+  "category": "physics",
+  "summary": "Fracture with structural stress, collapse, strain-based destruction with cloth tearing, vehicle demolition.",
+  "status": "shipping",
+  "crate": "foreplay-physics",
+  "paths": [
+    "crates/foreplay-physics/src/chaos_fracture.rs",
+    "crates/foreplay-physics/src/crush_collapse.rs",
+    "crates/foreplay-physics/src/vehicle_demolition.rs"
+  ],
+  "entry": [
+    "StructuralStressGraph",
+    "StrainDestructionGraph"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "sandbox",
+    "destruction"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "The old destruction_cloth_crush module was folded into chaos_fracture.rs on 2026-12-21; foreplay_physics::destruction_cloth_crush stays as a re-export."
+}

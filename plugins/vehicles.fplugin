@@ -1,0 +1,40 @@
+{
+  "id": "vehicles",
+  "name": "Cars (crush, damage, xtricky surfaces)",
+  "category": "gameplay",
+  "summary": "Drivable cars with suspension, gears, surface grip, crush damage, losing doors and hoods, wrecks and debris; 13 car models in the showcase garage.",
+  "status": "shipping",
+  "crate": "foreplay-gameplay",
+  "paths": [
+    "crates/foreplay-gameplay/src/vehicle",
+    "crates/foreplay-showcase/src/play/drive.rs",
+    "crates/foreplay-showcase/src/play/drive"
+  ],
+  "entry": [
+    "Vehicle",
+    "VehicleArchetype",
+    "VehicleInput",
+    "Garage"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase/src/play/drive.rs"
+  ],
+  "controls": {
+    "F": "get in / out of a car",
+    "W/S": "throttle / brake",
+    "A/D": "steer",
+    "Space (car)": "handbrake"
+  },
+  "depends": [
+    "avatar-locomotion",
+    "surfaces"
+  ],
+  "tags": [
+    "sandbox",
+    "vehicles"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": "Planned: xtricky crawler drivetrain (4L), ruts, mud coat, fords. Report: /mnt/project-files/suprasurfer-island/reports/xtricky-driving-integration.md"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "fluid-lab",
+  "name": "FluidFlux lab app",
+  "category": "water",
+  "summary": "The fluid_flux_v2 lab: presets, captures and side-by-side compares for water work.",
+  "status": "experimental",
+  "crate": "foreplay-player",
+  "paths": [
+    "crates/foreplay-player/src/bin/fluid_flux_v2.rs"
+  ],
+  "entry": [],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "water",
+    "tools"
+  ],
+  "license": "GPL-3.0-only",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}
