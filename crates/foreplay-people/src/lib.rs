@@ -29,6 +29,10 @@
 //!   motion on top (`Person::anatomy`).
 //! * **Faces** are driven by named facial muscles ([`FaceMuscles`], FACS
 //!   action units) or ready [`Expression`]s.
+//! * **Scanned faces and expressions**: [`PersonRecipe::scan_face`] gives
+//!   faces from Google's GNM Head (Apache-2.0), learned from real
+//!   head scans, and [`Person::set_scan_expression`] whole smiles, winks and
+//!   frowns from the same scans ([`scan_face`]).
 //! * **Clothes**: [`Outfit`] paints everyday clothes and hair onto the skin
 //!   (vertex colours in [`PersonMesh::colors`]) so crowds read as dressed.
 //! * **Motion**: [`Motion::Idle`], [`Motion::Walk`], [`Motion::Run`], or any
@@ -45,6 +49,8 @@ pub mod motion;
 pub mod mover;
 pub mod outfit;
 pub mod person;
+pub mod scan_cast;
+pub mod scan_face;
 
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
@@ -53,3 +59,5 @@ pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
+pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
+pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
