@@ -8,6 +8,10 @@
 pub mod debris;
 pub mod field;
 pub mod mpm;
+#[cfg(feature = "play")]
+pub mod play;
+#[cfg(feature = "render")]
+pub mod render;
 pub mod snow;
 pub mod util;
 pub mod volume;

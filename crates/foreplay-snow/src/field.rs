@@ -47,7 +47,7 @@ pub struct Field {
     cursor: usize,
     rough: Vec<f32>,
     /// tiles that differ from untouched ground, so that a new scene only restores those
-    used: Vec<u8>,
+    pub(crate) used: Vec<u8>,
     ready: bool,
     /// sweeps of slumping per frame, and whether tiles are shared out over the processor's cores
     pub passes: usize,

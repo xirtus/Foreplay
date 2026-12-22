@@ -2218,8 +2218,16 @@ dependencies = [
 name = "foreplay-snow"
 version = "1.1.0"
 dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "foreplay-gameplay",
+ "glam 0.33.12",
+ "image",
  "libm",
+ "pollster",
  "rayon",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

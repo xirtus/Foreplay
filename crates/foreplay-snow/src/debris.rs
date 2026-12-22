@@ -30,6 +30,13 @@ pub struct Grain {
     pub life0: f32,
     pub mist: bool,
 }
+impl Grain {
+    /// Radius and opacity of airborne powder at its present age.
+    pub fn puff(&self) -> (f32, f32) {
+        let a = clamp(self.life / self.life0, 0.0, 1.0);
+        (self.r, a * a * smooth(1.0, 0.9, a))
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sphere {
     pub c: V3,
@@ -51,10 +58,9 @@ pub struct Debris {
     pub wind: V3,
     pub time: f32,
     pub spheres: Vec<Sphere>,
-    pub out_l: Vec<Vec<f32>>,
-    pub out_g: Vec<f32>,
-    pub out_m: Vec<f32>,
     pub breaks: u32,
+    /// puffs in the air after the last step
+    puffs: usize,
 }
 impl Debris {
     pub fn new(max_l: usize, max_g: usize, split: u32, crumb: f32, parallel: bool) -> Debris {
@@ -70,10 +76,8 @@ impl Debris {
             wind: v3(0.5, 0.0, 0.2),
             time: 0.0,
             spheres: vec![],
-            out_l: (0..SHAPES).map(|_| Vec::new()).collect(),
-            out_g: vec![],
-            out_m: vec![],
             breaks: 0,
+            puffs: 0,
         }
     }
     pub fn mass(&self) -> f32 {
@@ -147,7 +151,7 @@ impl Debris {
             }
             left -= m * ok as f32;
         }
-        let nm = if self.out_m.len() > 8 * 3500 { 0 } else { (lerp(20.0, 6.0, coh) * (kg / 0.25).clamp(0.12, 2.0)) as i32 };
+        let nm = if self.puffs > 3500 { 0 } else { (lerp(20.0, 6.0, coh) * (kg / 0.25).clamp(0.12, 2.0)) as i32 };
         for _ in 0..nm {
             let d = self.rng.dir();
             let p = x + d * (r * self.rng.f());
@@ -358,25 +362,6 @@ impl Debris {
                 field.lost += g.kg as f64;
             }
         }
-    }
-    #[inline(never)]
-    pub fn export(&mut self) {
-        for o in self.out_l.iter_mut() {
-            o.clear();
-        }
-        for p in &self.l {
-            let sink = 1.0;
-            self.out_l[p.shape as usize].extend_from_slice(&[p.x.x, p.x.y, p.x.z, p.r * sink, p.q[0], p.q[1], p.q[2], p.q[3], 1.0, p.plate, 1.0, p.tone]);
-        }
-        self.out_g.clear();
-        self.out_m.clear();
-        for g in &self.g {
-            if g.mist {
-                let a = clamp(g.life / g.life0, 0.0, 1.0);
-                self.out_m.extend_from_slice(&[g.x.x, g.x.y, g.x.z, g.r, g.v.x, g.v.y, g.v.z, a * a * smooth(1.0, 0.9, a)]);
-            } else {
-                self.out_g.extend_from_slice(&[g.x.x, g.x.y, g.x.z, g.r, g.v.x, g.v.y, g.v.z, 1.0]);
-            }
-        }
+        self.puffs = self.g.iter().filter(|g| g.mist).count();
     }
 }
