@@ -271,6 +271,12 @@ pub enum SopOp {
     },
     /// 16. Box-projected UV island segmentation & non-overlapping `[0, 1]^2` atlas packing.
     AutoUv { scale: f32, padding: f32 },
+    /// Isotropic / adaptive / quad-dominant remesh with feature preservation and
+    /// attribute + group transfer (see [`crate::remesh`]).
+    Remesh { spec: crate::remesh::RemeshSpec },
+    /// Sparse SDF morphology (offset / dilate / erode / open / close / smooth / resample) on
+    /// every VDB primitive of input 0 (see [`crate::sdf_morph`]).
+    SdfMorph { spec: crate::sdf_morph::SdfMorphSpec },
 }
 
 /// Node record inside [`SopDag`].
@@ -1055,6 +1061,29 @@ fn eval_sop_op(
                 .clone();
             eval_auto_uv(&mut geo, *scale, *padding);
             Ok(geo)
+        }
+        SopOp::Remesh { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            Ok(crate::remesh::remesh_geo(src, spec).0)
+        }
+        SopOp::SdfMorph { spec } => {
+            let src = inputs.first().ok_or(SopError::MissingInput {
+                node: node_id,
+                port: 0,
+            })?;
+            let mut out = (**src).clone();
+            for vol_arc in &mut out.vdb_volumes {
+                let vol = Arc::make_mut(vol_arc);
+                let (tree, _report) = crate::sdf_morph::apply_sdf_op(&vol.tree, spec);
+                vol.voxel_size = tree.voxel_size;
+                vol.narrow_band_half_width = tree.narrow_band_half_width;
+                vol.brick_count = tree.leaf_bricks.len();
+                vol.tree = tree;
+            }
+            Ok(out)
         }
     }
 }
