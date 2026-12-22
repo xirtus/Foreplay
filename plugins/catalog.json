@@ -1414,7 +1414,7 @@
       "docs/persona/super-persona-status.md"
     ],
     "repo": "xirtus/Foreplay",
-    "notes": "Committed on the super-persona-wip trunk (Claude owns it since 2026-12-22). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
+    "notes": "On master (the super-persona-wip line became master on 2026-12-22; Claude owns Persona since then). Tina fixtures live in git-ignored port_mounts; scripts/persona/test_with_fixtures.sh fails when they are missing."
   },
   {
     "id": "play-runtime",
