@@ -1,0 +1,11 @@
+{
+  "control": [
+    { "VTOY_MENU_TIMEOUT": "3" },
+    { "VTOY_DEFAULT_IMAGE": "/artix-plasma-runit-20250407-x86_64.iso" },
+    { "VTOY_SECONDARY_BOOT_MENU": "0" },
+    { "VTOY_LINUX_REMOUNT": "1" }
+  ],
+  "injection": [
+    { "image": "/artix-plasma-runit-20250407-x86_64.iso", "archive": "/x17vk/x17vk-inject-artix.tar.gz" }
+  ]
+}
