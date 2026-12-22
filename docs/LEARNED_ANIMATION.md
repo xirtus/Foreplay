@@ -123,6 +123,15 @@ let skin = person.pose(&mover.pose(ground_height))?;
 
 The island's passers-by (`foreplay-showcase`, plugin `persona-people`) use it.
 
+The player does too (plugin `learned-motion`, `Hero::use_learned_motion`):
+`play/hero/learned.rs` puts the motion on the 30-joint hero rig for standing,
+walking, running and sprinting; jumps, climbing, swimming, boards, strafing
+and weapons keep their own poses on top or instead. Feet follow slopes and
+steps. Imported bodies take it through their usual retarget.
+
+When a planted foot can no longer reach its print (a hard turn, a stop from a
+sprint), it takes a quick step to the new one instead of dragging.
+
 ### Any body (`body.rs`)
 
 `BodyDriver` puts the pose on another skeleton each frame. `GENNY` maps it to
@@ -148,4 +157,4 @@ tree or the learned stage 2 is needed before crowds use it.
 
 Missing: slopes and stairs, stepping when the body turns on the spot over
 planted feet, relaxed fingers (Genny's hand skin follows one bone), motion
-that differs by mass and age, and wiring to the playable character.
+that differs by mass and age, and strafing and backing up.

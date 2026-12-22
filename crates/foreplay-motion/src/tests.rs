@@ -273,3 +273,15 @@ fn body_driver_puts_feet_where_the_motion_puts_them() {
         }
     }
 }
+
+/// A step the growing misses leaves both feet in the air far too long.
+#[test]
+fn our_own_motion_never_floats() {
+    let db = crate::own::database(&crate::own::Style::default());
+    let mut air = 0;
+    for (i, f) in db.frames.iter().enumerate() {
+        let same = i > 0 && db.frames[i - 1].clip == f.clip;
+        air = if f.contact == [false; 2] { if same { air + 1 } else { 1 } } else { 0 };
+        assert!(air as f32 / db.fps < 0.31, "{} floats at frame {}", db.names[f.clip], f.index);
+    }
+}

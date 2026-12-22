@@ -204,6 +204,7 @@ impl Play {
     /// The clearing at `temp` degrees, with six low walls to hide behind.
     pub fn new(q: Detail, temp: f32) -> Play {
         let mut snow = Snow::new(q);
+        snow.f.thaw = 1.0;
         snow.reset(temp);
         let env = Env::new(&mut snow);
         let arms = Arms::new(&mut snow);
@@ -313,6 +314,16 @@ impl Play {
             yaw,
         );
         self.eye_y = None;
+    }
+    /// Let `secs` seconds of weather at `t` degrees pass over the clearing, then go back to today's.
+    pub fn weather(&mut self, t: f32, secs: f32) {
+        let today = self.snow.f.temp;
+        self.snow.set_temp(t);
+        for _ in 0..(secs * 10.0) as usize {
+            self.snow.f.melt(0.1);
+            self.snow.f.relax(self.snow.detail.tiles);
+        }
+        self.snow.set_temp(today);
     }
     pub fn set_temp(&mut self, t: f32) {
         self.snow.set_temp(t);
@@ -622,7 +633,7 @@ impl Play {
                     n,
                     built && n.y < 0.7,
                     want,
-                    if self.snow.props().cohesion < 0.3 {
+                    if self.snow.f.props_at(p.x, p.z).cohesion < 0.3 {
                         3
                     } else {
                         2

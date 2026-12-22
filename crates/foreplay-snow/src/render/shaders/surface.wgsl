@@ -12,7 +12,11 @@
         let f = ss(12., 3., dist); if (f > 0.) { r += vnd(vec3f(xz * 24., 4.)).yzw * .03 * f; }
         n = normalize(n - vec3f(r.x, 0., r.y) * calm);
     }
-    let gn = n; n = snow_relief(p, n, dist, .13 + 1.25 * ss(.1, .8, loose), .75);
+    // water darkens and smooths it, refrozen crust is smooth and glossy
+    var w = 0.; if (inside && dep > .004) { w = textureSampleLevel(snow_t, lin_s, huv(xz), 0.).w; }
+    let slush = ss(.10, .26, w + .02 * vn(xz * 14.)); let crusted = ss(.2, .9, -w) * (1. - ss(.1, .4, loose));
+    soak = max(max(ss(0., .06, w) * .35, .35 + .65 * slush) * step(.0005, w), crusted * .30);
+    let gn = n; n = snow_relief(p, n, dist, (.13 + 1.25 * ss(.1, .8, loose)) * (1. - .8 * slush) * (1. - .6 * crusted), .75 * (1. - .8 * max(slush, crusted)));
     let jit = h21(frag + .5); var ao = 1.; if (inside && dist < 30.) { ao = mix(ground_ao(p, jit), 1., ss(18., 30., dist)); }
     var sh = sun_shadow(p, gn, frag); if (inside && dist < 45. && sh > .004) { sh = min(sh, ground_shadow(p + vec3f(0., .003, 0.), jit, 1.9)); }
     var c = shade_snow(p, n, gn, ao, sh, dens * 1.05, .12 * loose, 1.);
