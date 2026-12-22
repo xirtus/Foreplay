@@ -1,0 +1,35 @@
+# foreplay-quarry
+
+RockForge's volume cook. A rock is a solid with a history: split from its bed along joints, worn
+where it stands proud, struck on its edges, cracked, pitted by weather. No scans, no textures.
+
+```rust
+let rock = quarry(&StoneSpec::new(Lithology::Granite, Vec3::new(1.2, 0.8, 1.0), 7))?;
+```
+
+From a saved recipe: `foreplay_core::rock_forge::cook_rock_volume(&recipe)`.
+
+| `Rock` field | What it is |
+|---|---|
+| `lods` | closed meshes, finest first, about 5 times fewer triangles each. 36-byte vertices: position, normal, `uv` = bed hardness and freshness of the break, `aux` = openness |
+| `footprint` | signed distance along the ground to the rock, metres, negative under it. Keep grass where it is above the blade's width |
+| `top` | height of the rock's top, `NO_ROCK` beside it. Set moss and leaves down on it |
+| `volume`, `reach` | cubic metres, and the largest distance of a vertex |
+
+Rock kinds: granite, sandstone, limestone, basalt, slate, gneiss. Knobs on `StoneSpec`: size, share
+buried, wear (0 fresh, 0.5 field stone, 1 river cobble), chips, cracks, steps, relief, bed, cells.
+
+**Look.** `ROCK_LOOK_WGSL` has `rock_look(RockAt) -> RockSkin`: colour, normal, roughness and moss
+cover at a point. Every name starts with `rock_` and it binds nothing.
+
+**Pictures.** A small path tracer, on any GPU or lavapipe:
+
+```
+cargo run --release -p foreplay-quarry --features render --bin rockshot -- OUT.png \
+  granite:1,.65,.8:1:x=-.7 sandstone:1,.55,.8:5:x=.7,lichen=.5
+```
+
+**Cost.** Cooking takes about 2 to 4.5 s for a boulder at 144 cells on 4 cores and 0.6 s for a
+72-cell pebble. Cook at load or bake; it is not a per-frame job.
+
+Used by `foreplay-soil` for its field stones and pebbles.

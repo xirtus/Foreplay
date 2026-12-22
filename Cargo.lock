@@ -1861,6 +1861,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "foreplay-ir",
+ "foreplay-quarry",
  "libm",
  "serde",
  "thiserror 2.0.21",
@@ -2025,6 +2026,15 @@ dependencies = [
  "serde_json",
  "super-persona",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "foreplay-iguazu"
+version = "1.1.0"
+dependencies = [
+ "bytemuck",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -2217,6 +2227,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-quarry"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "bytemuck",
+ "image",
+ "libm",
+ "naga",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "foreplay-raindrops"
 version = "1.1.0"
 dependencies = [
@@ -2367,7 +2390,9 @@ name = "foreplay-soil"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-iguazu",
  "foreplay-lattice",
+ "foreplay-quarry",
  "foreplay-tessera-scatter",
  "foreplay-wetness",
  "image",
@@ -2401,6 +2426,7 @@ name = "foreplay-tessera-scatter"
 version = "1.1.0"
 dependencies = [
  "bytemuck",
+ "foreplay-quarry",
  "image",
  "pollster",
  "wgpu",
