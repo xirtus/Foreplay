@@ -341,6 +341,34 @@ mod tests {
         assert_eq!(reloaded["cloth_offsets"].as_array().unwrap().len(), cloth_pushed);
         assert_eq!(reloaded["root_offsets"].as_array().unwrap().len(), strands.len());
         eprintln!("G5_4_RECEIPT {}", receipt_path.display());
+
+        // consumed through the production hook: reload -> parse -> apply -> measure
+        let parsed = foreplay_persona::contact_correction::ContactCorrectionReceipt::from_json_str(&fs::read_to_string(&receipt_path).unwrap()).unwrap();
+        let mut applied_strands = strands.clone();
+        parsed.apply_to_strands(&mut applied_strands).unwrap();
+        let mut applied_cloth: Vec<[f32; 3]> = cloth_original.iter().map(|p| p.to_array()).collect();
+        parsed.apply_to_cloth_positions(&mut applied_cloth).unwrap();
+        let mut apply_worst = f64::INFINITY;
+        let mut apply_deep = 0_usize;
+        for strand in &applied_strands {
+            for p in &strand.control_points {
+                let (s, _) = signed_side_mm(&surface, *p);
+                apply_worst = apply_worst.min(s);
+                if s < -0.5 { apply_deep += 1; }
+            }
+        }
+        let mut cloth_worst_applied = f64::INFINITY;
+        let mut cloth_deep_applied = 0_usize;
+        for p in &applied_cloth {
+            let (s, _) = signed_side_mm(&surface, Vec3::from_array(*p));
+            cloth_worst_applied = cloth_worst_applied.min(s);
+            if s < -0.5 { cloth_deep_applied += 1; }
+        }
+        assert_eq!(apply_deep, 0);
+        assert_eq!(cloth_deep_applied, 0);
+        assert!((apply_worst - hair_worst).abs() < 0.02, "receipt apply worst {} vs {}", apply_worst, hair_worst);
+        assert!(apply_worst > -1.0 && cloth_worst_applied > -1.0);
+        eprintln!("G5_4_RECEIPT_APPLIED hair_worst_mm={:.4} hair_deep={} cloth_worst_mm={:.4} cloth_deep={}", apply_worst, apply_deep, cloth_worst_applied, cloth_deep_applied);
     }
 
 
@@ -549,6 +577,97 @@ mod tests {
             );
         }
         let _ = (rest_world, cl);
+    }
+
+
+    #[test]
+    fn mc_tina_contact_lod_tiers_rest_pose9_neck() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("port_mounts/persona-g6-1-matrix-round49");
+        let glb_path = dir.join("Character.glb");
+        let binding_path = dir.join("groom/Roots.pgbind");
+        let curves_path = dir.join("groom/Curves.pgdraw");
+        if !glb_path.is_file() || !binding_path.is_file() || !curves_path.is_file() {
+            eprintln!("skipping round81 LOD contact probe: source/groom copies are absent");
+            return;
+        }
+        let bytes = fs::read(&glb_path).unwrap();
+        let binding = fs::read(&binding_path).unwrap();
+        let curves = fs::read(&curves_path).unwrap();
+        let asset = load_glb_or_gltf_bytes(&bytes).unwrap();
+        let groom = AuthoredGroom::from_bytes(&bytes, &binding, &curves).unwrap();
+        let head_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("Head")).unwrap();
+        let body_node = asset.nodes.iter().position(|node| node.name.as_deref() == Some("body_lod0_mesh")).unwrap();
+        let world_zero = asset.compute_node_world_matrices();
+        let poses: [(&str, Vec<Mat4>); 3] = [
+            ("rest", world_zero),
+            ("pose9", turn_worlds(&asset, 9)),
+            ("neck", neck_clip_worlds(&asset)),
+        ];
+        for (pose_name, worlds) in &poses {
+            let head = skinned_positions(&asset, head_node, 0, worlds);
+            let body = skinned_positions(&asset, body_node, 0, worlds);
+            let head_mesh = &asset.meshes[asset.nodes[head_node].mesh_index.unwrap()];
+            let head_tris = triangles(&head_mesh.primitives[0].indices, head.len());
+            let body_tris = triangles(
+                &asset.meshes[asset.nodes[body_node].mesh_index.unwrap()].primitives[0].indices,
+                body.len(),
+            );
+            let mut sp = head.clone();
+            sp.extend_from_slice(&body);
+            let hc = head.len() as u32;
+            let mut st = head_tris;
+            st.extend(body_tris.iter().map(|[a, b, c]| [a + hc, b + hc, c + hc]));
+            for (pi, primitive) in head_mesh.primitives.iter().enumerate().skip(1) {
+                let pts = skinned_positions(&asset, head_node, pi, worlds);
+                let base = sp.len() as u32;
+                sp.extend_from_slice(&pts);
+                st.extend(triangles(&primitive.indices, primitive.positions.len()).iter().map(|[a, b, c]| {
+                    [a + base, b + base, c + base]
+                }));
+            }
+            let surface = GarmentContactSurface::try_new(&sp, &st).unwrap();
+            let mut cloth_positions: Vec<Vec3> = Vec::new();
+            for mesh_index in [2usize, 3] {
+                let node = asset.nodes.iter().position(|n| n.mesh_index == Some(mesh_index)).unwrap();
+                cloth_positions.extend(skinned_positions(&asset, node, 0, worlds));
+            }
+            for (tier, n) in [("hero", 1000usize), ("near", 500), ("crowd", 250), ("impostor", 0)] {
+                let strands = groom.strands_at_pose(&head, n).unwrap();
+                let mut points = 0_usize;
+                let mut deep = 0_usize;
+                let mut worst = f64::INFINITY;
+                let mut root_max = 0.0_f64;
+                let margin = 0.25_f64;
+                let mut pushed = 0_usize;
+                let mut worst_after = f64::INFINITY;
+                let mut deep_after = 0_usize;
+                for strand in &strands {
+                    root_max = root_max.max(surface.closest_point(strand.root_pos).unwrap().distance_m * 1000.0);
+                    for p in &strand.control_points {
+                        points += 1;
+                        let (s, _) = signed_side_mm(&surface, *p);
+                        if s < -0.5 { deep += 1; }
+                        worst = worst.min(s);
+                        let corrected = if s < margin { pushed += 1; *p + signed_side_mm(&surface, *p).1 * ((margin - s) as f32 / 1000.0) } else { *p };
+                        let (sa, _) = signed_side_mm(&surface, corrected);
+                        if sa < -0.5 { deep_after += 1; }
+                        worst_after = worst_after.min(sa);
+                    }
+                }
+                let mut cloth_deep = 0_usize;
+                let mut cloth_worst = f64::INFINITY;
+                for p in &cloth_positions {
+                    let (s, _) = signed_side_mm(&surface, *p);
+                    if s < -0.5 { cloth_deep += 1; }
+                    cloth_worst = cloth_worst.min(s);
+                }
+                eprintln!(
+                    "G5_4_LOD pose={} tier={} n={} points={} deep={} worst={:.4} root_max={:.4} cloth_deep={} cloth_worst={:.4} | after pushed={} deep={} worst={:.4}",
+                    pose_name, tier, n, points, deep, worst, root_max, cloth_deep, cloth_worst, pushed, deep_after, worst_after
+                );
+            }
+        }
     }
 
 }

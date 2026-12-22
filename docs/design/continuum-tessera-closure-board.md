@@ -403,3 +403,13 @@ limits. The lead reruns targeted tests and updates this board + evidence index.
 | G3aa second backend | **No second-backend GPU-driven Tessera frame; T01-13 remains NOT_MEASURED** | Default wgpu build Apple = Metal only (Vulkan/GL compile-time absent). With `wgpu/vulkan-portability` + MoltenVK 1.4.2: adapter Apple M5/Vulkan/IntegratedGpu works; minimal compute/render readbacks pass, but 1M GPU-driven fails `NaniteClusterHierarchyCullerGpu::new` at MoltenVK MSL compile: undeclared `gl_WorkGroupSize`, `spvArrayCopyFromConstantToThreadGroup`; device lost then create_buffer panic. CPU-selected fallback also fails VisBuf shader MSL (`float4[8]` conversion). `wgpu/angle` GL with host ANGLE gets ES3.0 render-only (compute limits all 0; compute readback fails). Metal 1M baseline reproduced G3n exactly. Vulkan via MoltenVK remains same Apple M5 hardware—not independent non-Apple proof. [README](tessera-second-backend-probe-v1/README.md) |
 
 **Lead verification:** Wave O artifacts present. No gate closure: G2 still not reproducible on loaded host; T01-13 remains NOT_MEASURED. Goal active.
+
+---
+
+## Wave P — consolidate the record and issue the closure verdict
+
+| Gap | Work package | Agent scope | Closure condition |
+|---|---|---|---|
+| G4t C-02 closure dossier v2 | Rewrite gate verdicts against Wave L–O evidence: G3 pass after optimization, shared-content zero-copy pass, scene node pass, G2 still fail. | docs/design/continuum-c02-closure-v2 + verifier | accurate per-gate verdict; overall not closed |
+| G5f Ledger refresh 5 | Refresh REA ledger through Wave O/pin current. | docs/ports/convergence/rea/** only | validator+tests pass |
+| G3ab Final T-01/closure verdict | Consolidate T-01 v2 and overall closure verdict with remaining blocked/NOT_MEASURED clauses and exact blockers. | new final report/script | no overclaim; blocker list precise |

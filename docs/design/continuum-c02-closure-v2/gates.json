@@ -1,0 +1,836 @@
+{
+  "schema": "foreplay.continuum.c02-closure-gates/v2",
+  "date": "2026-12-22",
+  "board_item": "Wave P G4t",
+  "base_commit": "8b6231f834ab00a6a4b08673510374f3daa7f31c",
+  "mode": "ENGINE R&D, Track X convergence",
+  "supersedes": {
+    "gate_table": "docs/design/continuum-c02-closure-v1/gates.json",
+    "readme": "docs/design/continuum-c02-closure-v1/README.md",
+    "snapshot": "Wave K G4k (2026-12-22)",
+    "v1_verdict_counts": {
+      "PASS": 3,
+      "PARTIAL": 4,
+      "FAIL": 0,
+      "NOT_MEASURED": 0
+    },
+    "v2_verdict_counts": {
+      "PASS": 5,
+      "PARTIAL": 1,
+      "FAIL": 1,
+      "NOT_MEASURED": 0
+    },
+    "verdict_transition": {
+      "G1": [
+        "PARTIAL",
+        "PARTIAL"
+      ],
+      "G2": [
+        "PARTIAL",
+        "FAIL"
+      ],
+      "G3": [
+        "PARTIAL",
+        "PASS"
+      ],
+      "G4": [
+        "PARTIAL",
+        "PASS"
+      ],
+      "G5": [
+        "PASS",
+        "PASS"
+      ],
+      "G6": [
+        "PASS",
+        "PASS"
+      ],
+      "G7": [
+        "PASS",
+        "PASS"
+      ]
+    },
+    "note": "This v2 table supersedes the Wave K G4k v1 dossier after Wave L-O evidence (exact timing, sim optimization, readback-free path, zero-copy parity, scene node, release 60 Hz, pipelined throughput). Do not quote v1's G2/G3/G4 PARTIAL verdicts as current. v1 files are left untouched; no pointer edit was made."
+  },
+  "gate_source": {
+    "path": "docs/design/continuum-tessera-rea-completion-report.md",
+    "line": 111,
+    "quote": "One production scene path; 100k particles 60 Hz; p95 GPU sim cost < 2 ms; zero map/readback per frame; zero per-frame pipeline/buffer creation; visible pixels; no fallback counted as pass",
+    "companion_brief": "docs/design/continuum-tessera-next-wave-brief.md \u00a72 adds correct alive compaction + indirect draw and one game event or WorldField input visibly changes the result. The seven gates above are the completion-report row; the extra brief criterion is recorded in cross_cutting_findings and is not counted in the 7-gate tally."
+  },
+  "overall": {
+    "closed": false,
+    "verdict": "NOT_CLOSED",
+    "summary": "C-02 is NOT closed: 5 of 7 gates PASS (G3 p95 GPU sim 1.596292 ms after G4o; G4 zero map/readback on the scoped zero-copy shared-content frame path; G5 zero per-frame creation; G6 visible pixels; G7 hardware/no fallback), 1 PARTIAL (G1: scene-defined ContinuumEffect3D node delivered and used by the release path, but all captures are 192x192 offscreen; no windowed/swapchain/present or editor-viewport capture and no dedicated inspector/cook envelope), 1 FAIL (G2 100k at 60 Hz: release synchronous frame-wall p95 67.297 ms vs 16.666668 ms; the depth-2 pipelined schedule passes 1 of 4 release repeats, not cherry-pickable). G4 is scoped to the opt-in shared-content policy: UnifiedPipelineConfig::default() still enables blocking-only SSGI/SSR, which zero-copy does not implement (default-vs-default 9275/36864 px differ).",
+    "verdict_counts": {
+      "PASS": 5,
+      "PARTIAL": 1,
+      "FAIL": 1,
+      "NOT_MEASURED": 0
+    },
+    "closure_claim": false,
+    "no_claim": "No C-02 closure is claimed. Do not change the scorecard row continuum.c02_closure or the closure board from this dossier alone."
+  },
+  "gates": [
+    {
+      "id": "G1",
+      "gate": "production scene path",
+      "verdict": "PARTIAL",
+      "requirement": "One production scene path.",
+      "what_is_established": [
+        "Persistent IR node ContinuumEffect3D (continuum_recipe ResourcePath, continuum_enabled, continuum_render_radius_scale) is resolved in PlayerRuntime::new; the G4p proof reloads an 851 B .fscn and never calls attach_continuum_particle_effect. 11/11 checks.",
+        "Scene-defined producer runs the exact 100k recipe through PlayerRuntime::render_offscreen_unified_hdr for 24 steps: alive 100000 -> 47420, draw calls 4, pixel delta 19847/36864 (53.84%) vs an aligned scene-disabled twin, and all 24 HDR hashes equal the earlier attach-API 100k receipt and the explicit-attach twin (G4p).",
+        "The release 60 Hz proof (G4r) also uses the persistent ContinuumEffect3D scene node rather than the attach API on the zero-copy shared-content path (22/22 checks)."
+      ],
+      "gaps": [
+        "No windowed, swapchain/present or editor-viewport capture at 100k exists: every capture is 192x192 offscreen. The G4p receipt's not_claimed lists 'windowed or editor-viewport capture'; G4r/G4s limits say no window, no swapchain, no present command buffer.",
+        "No dedicated editor inspector/preset: insertion is the undoable EditorCommand helper plus normal SetProperty/.fscn editing. res:// recipe paths resolve against asset_root (PlayerRuntime::new uses process cwd); no cooked-artifact envelope is decoded by the player."
+      ],
+      "remaining_evidence": [
+        "A 100k windowed/presented or editor-viewport capture through the same scene-defined producer (pixels + frame counters), or an explicit scope waiver for the offscreen PlayerRuntime entrypoint.",
+        "Optional: a dedicated editor picker/inspector and a cooked-artifact route for the node."
+      ],
+      "numbers": {
+        "checks_passed": 11,
+        "checks_total": 11,
+        "scene_file_bytes": 851,
+        "scene_file_sha256": "f629d2aedf3baa01ca72567b92550bced48d0eb555fbd4b361646f985b8368a2",
+        "alive_step_01": 100000,
+        "alive_step_24": 47420,
+        "changed_pixels": 19847,
+        "total_pixels": 36864,
+        "changed_fraction": 0.5383843315972222,
+        "parity_steps": 24
+      },
+      "evidence": [
+        "docs/design/continuum-scene-node-v1/receipt.json",
+        "docs/design/continuum-scene-node-v1/README.md",
+        "docs/design/continuum-scene-node-v1/continuum.ember_shell.scene_100k.fscn",
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G2",
+      "gate": "100k particles 60 Hz",
+      "verdict": "FAIL",
+      "requirement": "100,000 particles at 60 Hz (frame pacing: wait-inclusive frame wall p95 <= 16.666668 ms; or the explicitly defined pipelined steady-throughput measure G2-P, after seed and 2-frame fill).",
+      "what_is_established": [
+        "Exact recipe (100000, trail 8, sections 6, seed 1337, dt 1/60) measured on a release build through the persistent scene node, zero-copy shared-content policy, 192x192, 3 rounds x 24 steps = 72 frames; 22/22 checks.",
+        "Synchronous wait-inclusive frame wall p50 10.173916 ms / p95 67.296791 ms vs the 16.666668 ms budget; p95 FAIL (steady steps 2..24 p95 30.357416 ms). CPU encode p95 11.807542 ms and GPU busy union p95 8.353666 ms are inside budget; the excess is the GPU completion-wait/idle tail (steady gpu_wait p95 28.639333, gpu_idle p95 10.906666; host load 31-36 from concurrent builds).",
+        "Depth-2 pipelined submission is real and correct (in_flight histogram {1:1, 2:119}, 0 map probes, 0 post-seed uploads/allocs, checkpoints match), and repeat A passes the defined G2-P steady-throughput window; repeats B/C/D fail it."
+      ],
+      "gaps": [
+        "G2 remains FAIL: 1 PASS / 3 FAIL across four release repeats (only A passes). The G4r-comparable 24-step serial control frame-wall p95 is 31.282208 / 31.712334 / 23.064625 / 45.185417 ms - all above 16.666668 ms. Do not cherry-pick repeat A.",
+        "G2-P excludes the one-time seed and 2-frame fill: seed/fill steps 1..24 inter-submit p95 is 50.936 / 81.445 / 59.102 / 140.008 ms, and the 100k-heavy steps 4..24 p95 is 12.304916 (A pass) / 41.2285 / 17.636917 / 43.887333 ms (B/C/D fail).",
+        "No window/swapchain/present measurement; host load varied 25-36 during the runs, so a quiet-host rerun is needed to separate scheduling noise from GPU-idle cost. 60 Hz is not reproducible at p95 on this host."
+      ],
+      "remaining_evidence": [
+        "A gate definition for 60 Hz that is reproducible at p95: either quiet-host synchronous wait-inclusive wall <= 16.667 ms, or a fix of the GPU idle/completion-wait tail / CPU preemption tail so all release repeats meet the defined G2-P thresholds.",
+        "A windowed/presented measurement on the same recipe."
+      ],
+      "numbers": {
+        "budget_ms": 16.666668,
+        "release_checks_passed": 22,
+        "release_checks_total": 22,
+        "release_frame_wall_p50_ms": 10.173916,
+        "release_frame_wall_p95_ms": 67.296791,
+        "release_steady_frame_wall_p95_ms": 30.357416,
+        "release_encode_wall_p95_ms": 11.807542,
+        "release_gpu_busy_union_p95_ms": 8.353666,
+        "release_particle_step_p95_ms": 1.782999,
+        "release_round_frame_wall_p95_ms": [
+          18.743542,
+          67.296791,
+          19.454125
+        ],
+        "pipelined_repeats": 4,
+        "pipelined_pass_count": 1,
+        "pipelined_repeat_pass": [
+          true,
+          false,
+          false,
+          false
+        ],
+        "pipelined_post_seed_p95_ms": [
+          11.848,
+          59.819542,
+          38.91075,
+          16.860875
+        ],
+        "pipelined_heavy_p95_ms": [
+          12.304916,
+          41.2285,
+          17.636917,
+          43.887333
+        ],
+        "pipelined_serial_24_step_p95_ms": [
+          31.282208,
+          31.712334,
+          23.064625,
+          45.185417
+        ]
+      },
+      "evidence": [
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+        "docs/design/continuum-c02-release-60hz-v1/README.md",
+        "docs/design/continuum-c02-release-60hz-v1/series.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/README.md"
+      ]
+    },
+    {
+      "id": "G3",
+      "gate": "p95 GPU sim <2ms",
+      "verdict": "PASS",
+      "requirement": "p95 GPU simulation cost < 2 ms (gate metric: particle_step stage-bundle busy union, the definition used by G4m and the v1 dossier).",
+      "what_is_established": [
+        "G4o exact-production optimization proof: 20/20 checks, 3 rounds x 24 steps = 72 measured enabled frames, Apple M5 Metal. particle_step stage-bundle p50 1.406710 / p95 1.596292 ms (max 4.844416), steady steps 2..24 p95 1.485874 ms - all < 2 ms.",
+        "Exact recipe preserved: 100000 alive at step 1 -> 47420 at step 24 on all 72 frames, final HDR hash 15359df131510a7ec732bdbbace9d09f82d06e436b6a51c267a462e2b9d5e174 identical to G4m, zero steady-state allocations/uploads.",
+        "Gate metric = union of the GPUStartTime..GPUEndTime windows of the particle_step submit's command buffers (cs_particles_step, sub-emitter consume, compaction block-counts/scan/scatter, trail geometry, counter reset) plus wgpu bookkeeping; overlapping windows are a union, never a sum.",
+        "Before G4o the exact recipe p95 was 3.591958 ms (G4m), now 1.596292 (2.25x). Release G4r re-measures 1.782999 ms; the pipelined serial controls are 1.455584 / 1.388166 / 1.519875 / 1.457791 ms."
+      ],
+      "gaps": [
+        "The alternate reading 'GPU sim includes the particle draw' fails: particle_step + surface_overlay p95 8.995916 ms, surface_overlay alone 7.503749 ms, total GPU busy union 10.199417 ms. Those are not the gate metric.",
+        "Pipelined per-frame particle_step windows are not an equivalent G3 measurement (adjacent in-flight frames overlap/contend): 2.53 / 1.40 / 1.63 / 1.86 ms over 120 frames and 3.13 / 1.62 / 2.14 / 2.62 ms over the 100k-heavy steps 4..24. Cite only the serial awaited control for G3.",
+        "Single host/backend Apple M5 Metal; single 192x192 recipe and a finite-lifetime 24-step window."
+      ],
+      "remaining_evidence": [
+        "None for this gate under the fixed particle_step definition. Optional: cross-backend and larger-resolution confirmation."
+      ],
+      "numbers": {
+        "checks_passed": 20,
+        "checks_total": 20,
+        "measured_frames": 72,
+        "particle_step_p50_ms": 1.40671,
+        "particle_step_p95_ms": 1.596292,
+        "particle_step_max_ms": 4.844416,
+        "particle_step_steady_p95_ms": 1.485874,
+        "alive_first": 100000,
+        "alive_last": 47420,
+        "surface_overlay_p95_ms": 7.503749,
+        "sim_plus_draw_p95_ms": 8.995916,
+        "total_gpu_busy_union_p95_ms": 10.199417,
+        "before_particle_step_p95_ms": 3.591958,
+        "release_particle_step_p95_ms": 1.782999,
+        "pipelined_serial_control_p95_ms": [
+          1.455584,
+          1.388166,
+          1.519875,
+          1.457791
+        ]
+      },
+      "evidence": [
+        "docs/design/continuum-c02-sim-optimization-v1/receipt.json",
+        "docs/design/continuum-c02-sim-optimization-v1/README.md",
+        "docs/design/continuum-c02-exact-timing-v1/receipt.json",
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G4",
+      "gate": "zero map/readback per frame",
+      "verdict": "PASS",
+      "requirement": "Zero map/readback per frame in the steady-state frame path (scope: the zero-copy shared-content frame path; opt-in policy).",
+      "what_is_established": [
+        "PlayerRuntime::render_offscreen_unified_zero_copy: 29 timed zero-copy frames (3 off + 24 enabled + 2 off-again) at 100k, 192x192, shared-content policy: blocking map batches 0 and mapped buffers 0 on every timed frame; rgba8 / hdr_rgba32f / depth_ndc vectors empty on all enabled frames. 20/20 checks.",
+        "6 verification map batches total (4 bridge readback_rgba8 + 2 compaction, 12 mapped buffers) all AFTER the timed window; 23 post-seed frames create 0 buffers/textures/bind groups/bytes; alive 100000 -> 47420; draw calls off 2 -> on 4.",
+        "G4q parity (17/17): with apply_zero_copy_shared_content_policy(), zero-copy shared vs BlockingCapture shared is bit-identical on all 29 frames (RGBA8 and pre-tonemap Rgba16Float HDR, 0 changed pixels). Off->on 19612/36864 px (53.20%) changed.",
+        "Release G4r (72 frames) and pipelined G4s (360 frames) also record zero blocking map batches / mapped buffers; no readback in the measured frame path."
+      ],
+      "gaps": [
+        "The scope is the opt-in zero-copy shared-content path. UnifiedPipelineConfig::default() still enables blocking-only SSGI/SSR: zero-copy default vs blocking default differ on 9275/36864 px (25.16%) at step 24 (mean |delta| 3.2613, max 57) and HDR16; apply_zero_copy_shared_content_policy() clears the blocking-only flags. SSGI/SSR parity in zero-copy is not implemented or claimed.",
+        "All evidence is 192x192 offscreen ZeroCopyViewportBridge texture; no window/swapchain/present command buffer is exercised. The shared-content policy is opt-in, not the production default."
+      ],
+      "remaining_evidence": [
+        "None for this gate at the recorded shared-content zero-copy scope. Optional: a windowed/presented capture and SSGI/SSR parity to lift the policy scope."
+      ],
+      "numbers": {
+        "checks_passed": 20,
+        "checks_total": 20,
+        "timed_frames": 29,
+        "timed_map_batches": 0,
+        "timed_mapped_buffers": 0,
+        "verification_map_batches": 6,
+        "verification_bridge_readbacks": 4,
+        "verification_compaction_readbacks": 2,
+        "verification_mapped_buffers": 12,
+        "post_seed_frames": 23,
+        "post_seed_buffers_created": 0,
+        "parity_checks_passed": 17,
+        "parity_checks_total": 17,
+        "shared_frames_compared": 29,
+        "shared_changed_pixels": 0,
+        "default_gap_changed_pixels": 9275,
+        "default_gap_changed_percent": 25.160047743055557,
+        "changed_pixels": 19612,
+        "total_pixels": 36864,
+        "release_timed_frames": 72,
+        "pipelined_timed_frames": 360
+      },
+      "evidence": [
+        "docs/design/continuum-c02-readback-free-v1/receipt.json",
+        "docs/design/continuum-c02-readback-free-v1/README.md",
+        "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json",
+        "docs/design/continuum-c02-zero-copy-parity-v1/README.md",
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G5",
+      "gate": "zero per-frame pipeline/buffer creation",
+      "verdict": "PASS",
+      "requirement": "Zero per-frame pipeline / buffer / texture / bind-group creation after warm-up.",
+      "what_is_established": [
+        "100k runtime v1 (24 steps): the 23 post-seed steps sum buffers_created 0, textures_created 0, bind_groups_created 0, buffer_bytes_allocated 0; pipeline counts stay 6 render / 7 compute / 12 shader for all 24 rows.",
+        "Readback-free zero-copy path: 23 post-seed frames sum 0 for the same fields; the seed allocates once (16 buffers / 197613200 B / 4 bind groups / 0 textures); pipeline counts stay 6/7/12.",
+        "Release G4r 22/22 records steady_frames_zero_gpu_allocations over 72 frames and 0 post-seed state/trail uploads and counter resets; pipelined G4s 24/24 records 0 post-seed allocations."
+      ],
+      "gaps": [
+        "Only 24-step soak evidence (plus a 360-frame pipelined window); no long soak/leak test."
+      ],
+      "remaining_evidence": [
+        "None required for the literal gate; optional longer soak."
+      ],
+      "numbers": {
+        "v1_post_seed_frames": 23,
+        "v1_post_seed_buffers_created": 0,
+        "v1_post_seed_textures_created": 0,
+        "v1_post_seed_bind_groups_created": 0,
+        "v1_post_seed_buffer_bytes_allocated": 0,
+        "pipeline_counts": {
+          "compute_pipeline_count": 7,
+          "render_pipeline_count": 6,
+          "shader_module_count": 12
+        },
+        "readback_post_seed_frames": 23,
+        "readback_post_seed_buffers_created": 0,
+        "readback_post_seed_textures_created": 0,
+        "readback_post_seed_bind_groups_created": 0,
+        "readback_post_seed_buffer_bytes_allocated": 0,
+        "readback_seed_buffers_created": 16,
+        "readback_seed_buffer_bytes": 197613200,
+        "readback_seed_bind_groups_created": 4
+      },
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-c02-readback-free-v1/receipt.json",
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G6",
+      "gate": "visible pixels",
+      "verdict": "PASS",
+      "requirement": "Effect is visible in the real unified view with an aligned off/on control.",
+      "what_is_established": [
+        "v1 attach-API 100k at tick 27: 19842/36864 pixels changed (53.82%), aligned same-tick never-enabled twin; deterministic replay; 24 distinct HDR hashes; draw calls 4; particles_output_present on all 24 frames.",
+        "Scene-node 100k (G4p): 19847/36864 (53.84%) changed at step 24 vs the scene-disabled twin; on peak 13.34375 vs off 1.0; equal to the explicit-attach twin and the 100k attach receipt hashes on all 24 steps.",
+        "Readback-free zero-copy 100k (G4n): 19612/36864 (53.20%), mean |delta| 39.933865, max 147, aligned same-tick never-enabled twin; deterministic replay; hashes off 6d586e61..., step 1 9f26554f..., step 24 7f81dd83.... G4q shared-content parity reproduces 19612/36864."
+      ],
+      "gaps": [
+        "192x192 offscreen only (not an on-screen presented window). Additive ember output is saturated (on peak 13.34375 vs off 1.0), so this is an existence/pixel-delta proof, not an art-directed look."
+      ],
+      "remaining_evidence": [
+        "None for the literal gate; an on-screen presentation capture is still useful but not required by this gate."
+      ],
+      "numbers": {
+        "v1_changed_pixels": 19842,
+        "v1_total_pixels": 36864,
+        "v1_mean_abs_channel_delta": 0.8686897347332914,
+        "v1_max_abs_channel_delta": 13.32875,
+        "readback_changed_pixels": 19612,
+        "readback_total_pixels": 36864,
+        "readback_changed_percent": 53.200954861111114,
+        "readback_mean_abs_channel_delta": 39.933865017361114,
+        "readback_max_abs_channel_delta": 147,
+        "scene_changed_pixels": 19847,
+        "scene_total_pixels": 36864,
+        "scene_changed_fraction": 0.5383843315972222,
+        "scene_mean_abs_channel_delta": 0.8698866410439778,
+        "scene_max_abs_channel_delta": 13.32875,
+        "scene_on_peak_channel": 13.34375,
+        "scene_off_peak_channel": 1.0
+      },
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-scene-node-v1/receipt.json",
+        "docs/design/continuum-c02-readback-free-v1/receipt.json",
+        "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json"
+      ]
+    },
+    {
+      "id": "G7",
+      "gate": "no fallback counted as pass",
+      "verdict": "PASS",
+      "requirement": "Evidence must come from the hardware path; no CPU/software fallback may be counted.",
+      "what_is_established": [
+        "All new receipts report hardware_accelerated=true on Apple M5 / Metal / IntegratedGpu: G4p scene node, G4m exact timing, G4o sim optimization, G4n readback-free, G4q parity, G4r release, G4s pipelined. v1 100k runtime and native timing receipts are also hardware accelerated.",
+        "100k runtime v1: all 24 on frames have particles_output_present=true and draw_calls=4 (2 scene + 2 GPU-indirect particle draws); 1 resident seed and 24 resident steps; software fallback would return particles_output=None and fail the checks.",
+        "Readback-free path draw calls off 2 -> on 4; pipelined checks require particles_output/hash equality; the recipe's cp_reference fallback is a declared capability, not the executed path."
+      ],
+      "gaps": [
+        "Single host/backend (Apple M5 / Metal) only; no cross-backend validation was performed (second-backend probe exists for Tessera, not this gate)."
+      ],
+      "remaining_evidence": [
+        "None for this gate on this host; cross-backend (Vulkan/D3D) hardware validation is a separate reach goal."
+      ],
+      "numbers": {
+        "adapter": "Apple M5",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "hardware_accelerated": true,
+        "on_frames_particles_output_present": 24,
+        "on_frames_draw_calls": 4,
+        "readback_draw_calls_off": 2,
+        "readback_draw_calls_on": 4
+      },
+      "evidence": [
+        "docs/design/continuum-100k-runtime-v1/receipt.json",
+        "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+        "docs/design/continuum-scene-node-v1/receipt.json",
+        "docs/design/continuum-c02-sim-optimization-v1/receipt.json",
+        "docs/design/continuum-c02-readback-free-v1/receipt.json",
+        "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+        "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json"
+      ]
+    }
+  ],
+  "cross_cutting_findings": {
+    "verdict_changes_vs_v1": {
+      "v1_counts": {
+        "PASS": 3,
+        "PARTIAL": 4,
+        "FAIL": 0,
+        "NOT_MEASURED": 0
+      },
+      "v2_counts": {
+        "PASS": 5,
+        "PARTIAL": 1,
+        "FAIL": 1,
+        "NOT_MEASURED": 0
+      },
+      "changed_gates": {
+        "G2": "PARTIAL -> FAIL (now measured: release sync wall p95 67.296791 ms; pipelined 1/4 repeats pass)",
+        "G3": "PARTIAL -> PASS (G4o exact-production particle_step p95 1.596292 ms < 2 ms, 20/20)",
+        "G4": "PARTIAL -> PASS (zero-copy shared-content path shows 0 map batches over 29 timed frames, 6 verification readbacks after the window; parity 17/17)"
+      },
+      "unchanged": {
+        "G1": "PARTIAL (scene node added; windowed/editor still missing)",
+        "G5": "PASS",
+        "G6": "PASS",
+        "G7": "PASS"
+      },
+      "note": "v1 is a Wave K snapshot; it is superseded by this v2 table. No v1 file was mutated."
+    },
+    "g3_metric_definition": {
+      "gate_metric": "particle_step stage-bundle busy union: union of [GPUStartTime, GPUEndTime] windows of the particle_step submit's command buffers (cs_particles_step, sub-emitter consume, compaction block-counts/scan/scatter, trail geometry, counter reset) plus wgpu bookkeeping; no summing of overlapping windows.",
+      "p95_ms": 1.596292,
+      "threshold_ms": 2.0,
+      "alternate_including_particle_draw_p95_ms": 8.995916,
+      "surface_overlay_p95_ms": 7.503749,
+      "total_gpu_busy_union_p95_ms": 10.199417,
+      "note": "The alternate 'sim + draw' reading fails and is not the gate metric. Pipelined per-frame particle_step windows are not an equivalent G3 measurement; use only the serial awaited control."
+    },
+    "g4_scope": {
+      "policy": "UnifiedPipelineConfig::apply_zero_copy_shared_content_policy()",
+      "enabled_flags_cleared": [
+        "enable_decals",
+        "enable_ssgi",
+        "enable_ssr",
+        "enable_sss",
+        "enable_volumetric_fog",
+        "enable_taa"
+      ],
+      "shared_zero_copy_vs_blocking_changed_pixels": 0,
+      "shared_frames_compared": 29,
+      "default_gap_changed_pixels": 9275,
+      "default_gap_changed_percent": 25.160047743055557,
+      "default_gap_mean_abs_channel_delta": 3.2612711588541665,
+      "default_gap_max_abs_channel_delta": 57,
+      "note": "The gate passes only scoped to the opt-in shared-content zero-copy path: the whole default gap is blocking-only SSGI/SSR, absent from zero-copy and not claimed as parity. No windowed/swapchain present."
+    },
+    "g2_pipelined_repeats": {
+      "note": "Four release repeats, 3 rounds x 120 frames, depth 2, exact 100k recipe on the zero-copy shared-content path. G2-P = pipelined steady throughput after seed and 2-frame fill. 1 PASS / 3 FAIL; do not cherry-pick A.",
+      "repeats": [
+        {
+          "label": "A",
+          "receipt": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+          "series": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-a.json",
+          "checks_passed": 24,
+          "checks_total": 24,
+          "g2_p_pass": true,
+          "post_seed_p95_ms": 11.848,
+          "heavy_4_to_24_p95_ms": 12.304916,
+          "all_frames_p95_ms": 12.532292,
+          "min_steady_fps": 143.29460287332557,
+          "encode_p95_ms": 9.048333,
+          "gpu_busy_union_p95_ms": 6.395622,
+          "serial_24_step_frame_wall_p95_ms": 31.282208,
+          "serial_control_particle_step_p95_ms": 1.455584
+        },
+        {
+          "label": "B",
+          "receipt": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+          "series": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-b.json",
+          "checks_passed": 24,
+          "checks_total": 24,
+          "g2_p_pass": false,
+          "post_seed_p95_ms": 59.819542,
+          "heavy_4_to_24_p95_ms": 41.2285,
+          "all_frames_p95_ms": 66.865458,
+          "min_steady_fps": 56.83783201143724,
+          "encode_p95_ms": 54.866916,
+          "gpu_busy_union_p95_ms": 7.56554,
+          "serial_24_step_frame_wall_p95_ms": 31.712334,
+          "serial_control_particle_step_p95_ms": 1.388166
+        },
+        {
+          "label": "C",
+          "receipt": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json",
+          "series": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-c.json",
+          "checks_passed": 24,
+          "checks_total": 24,
+          "g2_p_pass": false,
+          "post_seed_p95_ms": 38.91075,
+          "heavy_4_to_24_p95_ms": 17.636917,
+          "all_frames_p95_ms": 46.8125,
+          "min_steady_fps": 78.39737751364531,
+          "encode_p95_ms": 35.556125,
+          "gpu_busy_union_p95_ms": 7.38854,
+          "serial_24_step_frame_wall_p95_ms": 23.064625,
+          "serial_control_particle_step_p95_ms": 1.519875
+        },
+        {
+          "label": "D",
+          "receipt": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+          "series": "docs/design/continuum-c02-pipelined-throughput-v1/series.json",
+          "checks_passed": 24,
+          "checks_total": 24,
+          "g2_p_pass": false,
+          "post_seed_p95_ms": 16.860875,
+          "heavy_4_to_24_p95_ms": 43.887333,
+          "all_frames_p95_ms": 24.28975,
+          "min_steady_fps": 100.8191912580496,
+          "encode_p95_ms": 11.549667,
+          "gpu_busy_union_p95_ms": 5.262791,
+          "serial_24_step_frame_wall_p95_ms": 45.185417,
+          "serial_control_particle_step_p95_ms": 1.457791
+        }
+      ],
+      "pass_count": 1,
+      "fail_count": 3,
+      "repeat_a_stale_sync_gate": {
+        "receipt_field_pass": true,
+        "receipt_field_serial_control_frame_wall_p95_ms": 11.677333,
+        "receipt_field_n": 120,
+        "explanation": "Repeat A's earlier-revision G2_synchronous_per_frame_wait_definition.pass=true was computed over the 120-step diluted serial window. Over the G4r-comparable 24-step window its serial control p95 is 31.282208 ms, so the synchronous per-frame gate still FAILS in every repeat (31.282208 / 31.712334 / 23.064625 / 45.185417 ms)."
+      },
+      "note_on_receipt_versions": "Repeat A has the earlier schema (no windowed_aggregates); its heavy-window values are recomputed from series-repeat-a.json frames. B/C/D carry windowed_aggregates."
+    },
+    "windowed_present": {
+      "measured": false,
+      "note": "Every capture in this dossier is 192x192 offscreen (BlockingCapture or ZeroCopyViewportBridge texture); no window, swapchain or present command buffer was exercised (G4p/G4r/G4s limits and not_claimed)."
+    },
+    "extra_brief_criterion_worldfield_or_game_event": {
+      "status": "NOT_MEASURED / not in this seven-gate tally",
+      "note": "The companion brief's extra criterion (one game event or WorldField input visibly changes the result) is not exercised by these receipts. The scene node binds an initial recipe, not an interactive game-event channel."
+    },
+    "source_manifest_drift": {
+      "evidence_files_all_match": true,
+      "snapshot": {
+        "continuum-c02-exact-timing-v1": {
+          "source_files_total": 11,
+          "drifted": 6,
+          "files": [
+            "crates/foreplay-player/src/continuum_metal_timing.rs",
+            "crates/foreplay-player/src/lib.rs",
+            "crates/foreplay-player/src/runtime.rs",
+            "crates/foreplay-player/src/continuum_producer.rs",
+            "crates/foreplay-render/src/unified_pipeline.rs",
+            "crates/foreplay-render/src/gpu_particles_advanced.rs"
+          ]
+        },
+        "continuum-c02-sim-optimization-v1": {
+          "source_files_total": 4,
+          "drifted": 3,
+          "files": [
+            "crates/foreplay-render/src/gpu_particles_advanced.rs",
+            "crates/foreplay-render/src/unified_pipeline.rs",
+            "crates/foreplay-player/src/bin/continuum_c02_sim_subpass_proof.rs"
+          ]
+        },
+        "continuum-c02-readback-free-v1": {
+          "source_files_total": 10,
+          "drifted": 7,
+          "files": [
+            "crates/foreplay-player/src/continuum_producer.rs",
+            "crates/foreplay-player/src/runtime.rs",
+            "crates/foreplay-player/src/lib.rs",
+            "crates/foreplay-render/src/unified_pipeline.rs",
+            "crates/foreplay-render/src/gpu_particles_advanced.rs",
+            "crates/foreplay-ir/src/continuum_recipe.rs",
+            "crates/foreplay-ir/src/lib.rs"
+          ]
+        },
+        "continuum-c02-zero-copy-parity-v1": {
+          "source_files_total": 4,
+          "drifted": 1,
+          "files": [
+            "crates/foreplay-render/src/unified_pipeline.rs"
+          ]
+        },
+        "continuum-scene-node-v1": {
+          "source_files_total": 7,
+          "drifted": 1,
+          "files": [
+            "crates/foreplay-player/src/continuum_producer.rs"
+          ]
+        },
+        "continuum-c02-release-60hz-v1": {
+          "source_files_total": 11,
+          "drifted": 1,
+          "files": [
+            "crates/foreplay-player/src/continuum_metal_timing.rs"
+          ]
+        },
+        "continuum-c02-pipelined-throughput-v1": {
+          "source_files_total": 11,
+          "drifted": 0,
+          "files": []
+        }
+      },
+      "note": "Evidence hashes verify; some source hashes no longer match HEAD because receipts are historical snapshots (concurrent Wave L-O edits). The verifier reports current drift informationally and does not require source drift to stay fixed."
+    }
+  },
+  "evidence_files": [
+    {
+      "path": "docs/design/continuum-c02-closure-v1/gates.json",
+      "bytes": 23076,
+      "sha256": "ccb1840e681cc149f47843ce39617fccaafdd8a66b1f20802281eb4c16fe6cde"
+    },
+    {
+      "path": "docs/design/continuum-c02-closure-v1/README.md",
+      "bytes": 24165,
+      "sha256": "c5d9ca169c27b5d6b3e5092c7114b0fe5e9b4378ac2aa338a5acd6df6cfd913c"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/receipt.json",
+      "bytes": 83835,
+      "sha256": "9dd4c733c554579f40f2ca7d03bb3cac0e25db056aedbb1ff7f15d321f6db5ab"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/README.md",
+      "bytes": 18908,
+      "sha256": "c77cf7a3c3db11c8e57126be192a7357266b8941d41647f963f64337d887befd"
+    },
+    {
+      "path": "docs/design/continuum-100k-runtime-v1/manifest.json",
+      "bytes": 4569,
+      "sha256": "7d11113e48ffc5dd30f8a69aa75ab430beea00315e83b424a17933784ccc3987"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/receipt.json",
+      "bytes": 48135,
+      "sha256": "3cbd7f749cb2cdb46657bab1012d827abd06bf94f46ad9dac482d2a5093d36d3"
+    },
+    {
+      "path": "docs/design/continuum-gpu-timing-native-v1/README.md",
+      "bytes": 19029,
+      "sha256": "7b18d03175c044cc49c338f016e941fbcd40f09e9134d83ef719dbbaf7d1e8fb"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/receipt.json",
+      "bytes": 30434,
+      "sha256": "0fa250166d5eab7d7ebb010be34af7b39c6d347c816cfac0246464b04e359e17"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/README.md",
+      "bytes": 20285,
+      "sha256": "680936aa40f65a6ec480372490c353509e9bf760f5b06238c4c21783da18304b"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/manifest.json",
+      "bytes": 2707,
+      "sha256": "9481b47741d43ad2ca42001e77c97b65899fa9c40b3ef6fbfb945c1c5d85f4d5"
+    },
+    {
+      "path": "docs/design/continuum-c02-exact-timing-v1/series.json",
+      "bytes": 250547,
+      "sha256": "53977364b2ffdca1e76819230575d09b8ed5ce853bbed5ee43ae91aa83c6355f"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/receipt.json",
+      "bytes": 30362,
+      "sha256": "692ba1b22687d764673bd52d0e69f46746a36e3371ce5b041b0f54f3f03557ec"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/README.md",
+      "bytes": 15335,
+      "sha256": "9f9f7a2908f70ba8fc21c5ea62f2abfaf7df64d490b66c33408bf3f74cc51998"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/manifest.json",
+      "bytes": 2661,
+      "sha256": "44b0d8e5ded79a7529d0c5fb3f83a170f6814bb2bd719f274e4673f644d7cb89"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/series.json",
+      "bytes": 249834,
+      "sha256": "1caa51584bd9bf5601b6124e17afbb892985e2290919b6f1ed941ba5bd3a34d5"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/subpass_before.json",
+      "bytes": 14628,
+      "sha256": "0edf337a01d7163e2100d54081c3c199338930af00323ae2074befddd5e48193"
+    },
+    {
+      "path": "docs/design/continuum-c02-sim-optimization-v1/subpass_after.json",
+      "bytes": 16114,
+      "sha256": "c51c2dbfed5d7ca9d6484a2db9d3853f7c784198707012d6716a44bf076a759f"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/receipt.json",
+      "bytes": 56068,
+      "sha256": "80086d9c3e1340f66c20fd60360860d05ecfac9133791af01fa8d7304b97a8c0"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/README.md",
+      "bytes": 18985,
+      "sha256": "ad09291c46bdb3f35e27464abe0a5e25cddcdc6c80029e4d3235a622c813026c"
+    },
+    {
+      "path": "docs/design/continuum-c02-readback-free-v1/manifest.json",
+      "bytes": 4522,
+      "sha256": "d90caf74ccd46dadc4d12cf614eec093c5e6d542edb744d34aa73d242a300271"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/receipt.json",
+      "bytes": 145630,
+      "sha256": "b4e26ddca68b8bf7a6987413bda671d45922065570922d036d1708b46fa5adfa"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/README.md",
+      "bytes": 22073,
+      "sha256": "407f1335f43b4574eec6680239d233c3d5774b03af4f6ff5e272ff5a9bd2cbc0"
+    },
+    {
+      "path": "docs/design/continuum-c02-zero-copy-parity-v1/manifest.json",
+      "bytes": 3686,
+      "sha256": "3a010f9ae896483a16af2df344aa38362c2d1daef7998e8f0162e02b367d2c07"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/receipt.json",
+      "bytes": 18867,
+      "sha256": "2bce2f00822c6d635067f16418638d7b52c409307f5008078621ea9b13f9ec7a"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/README.md",
+      "bytes": 15711,
+      "sha256": "66fafdfbaf2bbf6440bda83914464f5fcf195f1f9f1fdf64045ac68ff5d8be20"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/manifest.json",
+      "bytes": 2536,
+      "sha256": "e54d5566b35aafb8d365213c9afeab21bcb5dd8b5f3a1b9f24fe2c1c43de0b7a"
+    },
+    {
+      "path": "docs/design/continuum-scene-node-v1/continuum.ember_shell.scene_100k.fscn",
+      "bytes": 851,
+      "sha256": "f629d2aedf3baa01ca72567b92550bced48d0eb555fbd4b361646f985b8368a2"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/receipt.json",
+      "bytes": 26482,
+      "sha256": "1081f4586961e06c4f16b4f29efbc9532c5aaa6eaa4e3e98263c648a94afe57a"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/README.md",
+      "bytes": 19511,
+      "sha256": "3fbaaaf15faecbcf4fbce26a4d52f5b26a58f1b0e68efc7ee951431593392b6b"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/manifest.json",
+      "bytes": 2928,
+      "sha256": "4d1d6619862e5c5fdc7e2c60269493ac3388cf66d00e3a759368b06f12aa85a4"
+    },
+    {
+      "path": "docs/design/continuum-c02-release-60hz-v1/series.json",
+      "bytes": 781162,
+      "sha256": "daa247882cc2e150418fce5e988ccc34032a8cb7f3647c06937bc51c99806071"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt.json",
+      "bytes": 42220,
+      "sha256": "941befae9b76662b779c907986b31172b2ec747f28734467915221ee06c2ea6b"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/README.md",
+      "bytes": 16552,
+      "sha256": "8849871df1a1a1b8a1407610854734eb4d08872cd6030ba1edaaa90c7523f37f"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/manifest.json",
+      "bytes": 4027,
+      "sha256": "09369cf724535c727ec48abd3cd79e5c2711ca2730f173bab69c77c040362902"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-a.json",
+      "bytes": 33613,
+      "sha256": "5bb1eae0cdde495e60d3b1d3b05755e43f01a838976937630914c3ff191e5838"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-b.json",
+      "bytes": 41777,
+      "sha256": "fa46dab674b748a7cb0dde10726680646682cb3ea3d9711a5442a5efdeb6c9d3"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/receipt-repeat-c.json",
+      "bytes": 41854,
+      "sha256": "ac4a6a12150c6c27bc8f61b4279f07941833aa2bea101132a939306b92221d65"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series.json",
+      "bytes": 3632160,
+      "sha256": "32140c24420cc2d8cb9ac30b7911bf53401f5a8478593ca0bcb034d73aa60399"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-a.json",
+      "bytes": 3631070,
+      "sha256": "e1572198e61784c95ac986a6bc2378f9814a7cd65adb5b816f8be562e945ce2b"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-b.json",
+      "bytes": 3634332,
+      "sha256": "8d9143b68a691d10c123a665ed24543f4335c7f9c4b38bd92b398bafe652e7d3"
+    },
+    {
+      "path": "docs/design/continuum-c02-pipelined-throughput-v1/series-repeat-c.json",
+      "bytes": 3634073,
+      "sha256": "aa6d53cab1e650fc698d0e45c1dec013b3652ce5a753bf80ab8a1872fc1e6414"
+    }
+  ],
+  "source_anchors": [
+    {
+      "path": "crates/foreplay-ir/src/continuum_recipe.rs",
+      "contains": "pub const CONTINUUM_EFFECT_NODE_CLASS: &str = \"ContinuumEffect3D\";"
+    },
+    {
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "contains": "pub fn render_offscreen_unified_zero_copy("
+    },
+    {
+      "path": "crates/foreplay-render/src/unified_pipeline.rs",
+      "contains": "pub fn apply_zero_copy_shared_content_policy(&mut self) {"
+    },
+    {
+      "path": "crates/foreplay-player/src/runtime.rs",
+      "contains": "input.particles = producer.frame_input(camera_position, self.tick_count as u32)"
+    }
+  ],
+  "verifier": "scripts/verify_continuum_c02_closure_v2.py",
+  "generated_by": "Wave P G4t C-02 closure dossier v2 (no new GPU run; recomputed from receipts)"
+}
