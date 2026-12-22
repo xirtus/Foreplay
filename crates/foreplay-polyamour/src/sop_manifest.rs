@@ -72,6 +72,7 @@ pub const SOP_OP_KINDS: &[&str] = &[
     "CurveAnimate",
     "BlendShapes",
     "SequenceBlend",
+    "ForEach",
 ];
 
 /// One input or output port.
@@ -342,6 +343,20 @@ fn curve_carry() -> Vec<CarriedData> {
     ]
 }
 
+/// Every kind of custom data a geometry can hold.
+pub(crate) fn carry_everything() -> Vec<CarriedData> {
+    use CarriedData::{Attrs, Groups};
+    vec![
+        Attrs(Point),
+        Attrs(Vertex),
+        Attrs(Prim),
+        Attrs(Detail),
+        Groups(GroupDomain::Point),
+        Groups(GroupDomain::Edge),
+        Groups(GroupDomain::Prim),
+    ]
+}
+
 fn all_domains() -> Vec<AttrAccess> {
     vec![
         AttrAccess::any(Point),
@@ -415,6 +430,7 @@ impl SopOp {
             SopOp::CurveAnimate(_) => "CurveAnimate",
             SopOp::BlendShapes(_) => "BlendShapes",
             SopOp::SequenceBlend(_) => "SequenceBlend",
+            SopOp::ForEach(_) => "ForEach",
         }
     }
 
@@ -445,6 +461,7 @@ impl SopOp {
             | SopOp::VoronoiFracture { .. }
             | SopOp::Sweep(_)
             | SopOp::SurfaceWalk(_) => Some(2),
+            SopOp::ForEach(_) => Some(crate::sop_foreach::FOREACH_INPUTS),
             _ => Some(self.required_inputs()),
         }
     }
@@ -514,6 +531,7 @@ impl SopOp {
                 vec![detail()]
             }
             SopOp::SurfaceWalk(_) => vec![detail(), vec![]],
+            SopOp::ForEach(p) => p.carries(),
         }
     }
 
@@ -1245,6 +1263,29 @@ impl SopOp {
                         C::Linear,
                     )
                 }
+                SopOp::ForEach(p) => {
+                    if p.uses_wrangle() {
+                        extra.push(CacheKeyInput::WrangleContext);
+                    }
+                    let mut inputs = geo_in();
+                    inputs.extend((1..crate::sop_foreach::FOREACH_INPUTS).map(|i| PortSpec {
+                        name: format!("constant_{i}"),
+                        required: false,
+                        multi: false,
+                    }));
+                    // The body may do anything; its own nodes have their own manifests.
+                    (
+                        inputs,
+                        all_domains(),
+                        all_domains(),
+                        T::Rewires,
+                        false,
+                        Halo::Global,
+                        I::PerAttrRule,
+                        G::CpuOnly,
+                        C::Superlinear,
+                    )
+                }
             };
 
         SopOpManifest {
@@ -1425,6 +1466,15 @@ pub(crate) mod tests {
                 blend: 0.5,
                 ..Default::default()
             }),
+            SopOp::ForEach(Box::new(crate::sop_foreach::ForEachParams::pieces(
+                {
+                    let mut body = SopDag::new();
+                    body.add_node("piece", SopOp::InputPort { port_index: 0 });
+                    body
+                },
+                AttrDomain::Primitive,
+                "fracture_piece_id",
+            ))),
         ]
     }
 

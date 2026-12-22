@@ -39,6 +39,9 @@ pub mod semantic_tags;
 pub mod sop_blend;
 pub mod sop_cut;
 pub mod sop_dag;
+pub mod sop_foreach;
+#[cfg(test)]
+mod sop_foreach_tests;
 #[cfg(test)]
 mod sop_integrity_tests;
 pub mod sop_manifest;

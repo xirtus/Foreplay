@@ -66,7 +66,7 @@ fn type_suffix(kind: AttrType) -> &'static str {
 
 /// Empty column of `like`'s type and default. Text defaults to the empty string because
 /// interner ids do not transfer.
-fn blank_like(like: &AttrColumn, len: usize) -> AttrColumn {
+pub(crate) fn blank_like(like: &AttrColumn, len: usize) -> AttrColumn {
     macro_rules! blank {
         ($($v:ident),*) => {
             match like {
