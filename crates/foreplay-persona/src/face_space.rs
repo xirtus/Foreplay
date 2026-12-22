@@ -873,10 +873,12 @@ impl FaceRig {
         expr[EXPR_BLINK_LEFT] = lids;
         expr[EXPR_BLINK_RIGHT] = lids;
         let mut pos = space.evaluate_with_face(body, &params.head, &expr, height_m);
-        if !params.sculpt.is_neutral() {
-            let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
-            params.sculpt.apply(&mean_cm, &mut pos, height_m);
+        let mean_cm: Vec<Vec3> = space.mean.iter().map(|p| *p * 100.0).collect();
+        let k = height_m / crate::face_sculpt::MEAN_HEIGHT_CM;
+        for (p, m) in pos.iter_mut().zip(&mean_cm) {
+            *p += crate::face_sculpt::eye_corner_cm(*m) * k;
         }
+        params.sculpt.apply(&mean_cm, &mut pos, height_m);
         pos
     }
 
