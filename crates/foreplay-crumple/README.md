@@ -67,6 +67,8 @@ Second, closer drawings, fitted to photographs of the real shapes; the first one
 | Melton-v2 | the whole outside, and its cabin: upright grille, ribbed lamps, brightwork, fifteen-window wheels, velour chairs, wood and round dials |
 | Madras-v2 | the whole outside, and its cabin: twin lamps in a split grille, domed hood with bands, five-spoke wheels, vinyl roof, bucket chairs, round dials in a black panel |
 | Batik-v2 | the whole outside, and its cabin: pointed nose with a wide grille, dull black hood, long side stripe, upright tail lamps, striped bench, strip of speeds, thin two-spoke wheel |
+| Chiffon-v2 | the whole outside, and its cabin: long lamps down to the lip, fold lines straight from lamp to roof, black borders in the glass, wheel open at its foot with the switches round the horn, ribbed chairs |
+| Lame-v2 | the whole outside, and its cabin: ten slim lamps, flanks in a hollow under a rolled edge, chevron engine lid, thin red ring round the tail, twelve-slot wheels, quilted chairs, wheel on a pillar with a ball |
 | Gingham-v2 | the whole outside, and its cabin: strip of speeds between two round clocks, pleated chairs, thin wheel with drilled spokes |
 | Paisley-v2 | the whole outside, and its cabin: long metal panel of clocks in a hood, pleated chairs, thick wheel |
 | Denim-v2 | the whole outside, and its cabin: black padded dash, walnut panel with two big clocks and four small, wheel with a half ring |
