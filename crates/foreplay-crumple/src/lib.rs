@@ -46,7 +46,7 @@ garage! {
     chiffon
     lame
     tulle
-    moire
+    organdy
     damask
     denim
     gingham

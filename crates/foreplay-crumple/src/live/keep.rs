@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A worked-out car as bytes, so that only the first start has to work it out.
 
-use super::{Bend, Body, Frame, Joint, Part, Pattern, Skin, Strut};
+use super::{Bend, Body, Door, Frame, Joint, Part, Pattern, Skin, Strut};
 use crate::kit::{Finish, Trim};
 use bevy_math::{Mat3, Vec3};
 use std::ops::Range;
 
 /// All that a pattern depends on, besides the car's own file.
-const CODE: [&str; 15] = [
+const CODE: [&str; 16] = [
     include_str!("../live.rs"),
     include_str!("keep.rs"),
+    include_str!("doors.rs"),
     include_str!("../rig.rs"),
     include_str!("../coarse.rs"),
     include_str!("../kit.rs"),
@@ -75,7 +76,8 @@ fields! {
     Strut { a, b, long, pull, push }
     Bend { a, b, mid, high, force }
     Joint { a, b, from, to }
-    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body }
+    Pattern { name, trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors }
+    Door { name, bodies, pivot, swing, clear, along }
 }
 
 impl<T: Kept> Kept for Vec<T> {

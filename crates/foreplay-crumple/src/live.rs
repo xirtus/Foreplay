@@ -20,7 +20,9 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod doors;
 mod keep;
+pub use doors::Door;
 pub use keep::key;
 
 /// Speed at which things that have got into each other are eased apart, m/s.
@@ -148,6 +150,8 @@ pub struct Pattern {
     /// The cabin floor and what surrounds it: where the car is, is where this is.
     core: Vec<u32>,
     core_body: u32,
+    /// What opens.
+    pub doors: Vec<Door>,
 }
 
 /// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
@@ -496,7 +500,9 @@ impl Pattern {
         let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
         let mass = bodies.iter().map(|b| b.mass).sum();
         let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
-        Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body }
+        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![] };
+        p.doors = doors::find(&p);
+        p
     }
 
     /// The body of the first part with one of these names.
@@ -623,6 +629,9 @@ pub struct Wreck {
     pub speed: Vec<Vec3>,
     /// Length of each strut now; below zero once it is gone.
     long: Vec<f32>,
+    /// Length of each strut at ease; only that of a hinge ever changes.
+    rest: Vec<f32>,
+    ajar: doors::Ajar,
     high: Vec<f32>,
     /// How near each pair may come; less once it has been squeezed.
     near: Vec<f32>,
@@ -655,6 +664,8 @@ impl Wreck {
             at: p.nodes.clone(),
             speed: vec![Vec3::ZERO; p.nodes.len()],
             long: p.struts.iter().map(|s| s.long).collect(),
+            rest: p.struts.iter().map(|s| s.long).collect(),
+            ajar: doors::Ajar::new(p),
             high: p.bends.iter().map(|b| b.high).collect(),
             near: p.apart.iter().map(|a| a.2).collect(),
             turned: vec![Quat::IDENTITY; p.bodies.len()],
@@ -848,7 +859,7 @@ impl Wreck {
             if self.long[r.start] < 0.0 {
                 continue;
             }
-            let worst = r.clone().map(|k| self.long[k] - p.struts[k].long).fold(f32::MIN, f32::max);
+            let worst = r.clone().map(|k| self.long[k] - self.rest[k]).fold(f32::MIN, f32::max);
             if worst > GIVE || self.gone[j.a as usize] || self.gone[j.b as usize] {
                 self.long[r].fill(-1.0);
                 self.broken += 1;
@@ -868,7 +879,12 @@ impl Wreck {
     /// Where the cabin is and how it is turned, against the car as drawn.
     #[must_use]
     pub fn pose(&self) -> (Vec3, Quat) {
-        self.fit(&self.pattern.core, &vec![1.0; self.pattern.core.len()])
+        let p = &self.pattern;
+        if self.ajar.open.iter().all(|o| *o == 0.0) {
+            return self.fit(&p.core, &vec![1.0; p.core.len()]);
+        }
+        let of: Vec<u32> = p.core.iter().copied().filter(|i| !self.is_ajar(p.body_of[*i as usize])).collect();
+        self.fit(&of, &vec![1.0; of.len()])
     }
 
     /// The same by what has not been bent: a floor stove in from one side is still where its other
@@ -878,7 +894,7 @@ impl Wreck {
         let of: Vec<u32> = (0..self.at.len() as u32)
             .filter(|&i| {
                 let b = p.body_of[i as usize] as usize;
-                p.bodies[b].frame == Frame::Sheet && !self.loose[b]
+                p.bodies[b].frame == Frame::Sheet && !self.loose[b] && !self.is_ajar(b as u32)
             })
             .collect();
         let (mut at, mut q) = self.pose();
@@ -951,7 +967,7 @@ impl Wreck {
             }
             let (now, was) = (&now[..n], &was[..n]);
             // first the turn, with the old normal as a hint, then the stretch
-            let q = turn(&squares(now, was, Vec3::ZERO, Vec3::ZERO), self.turned[p.core_body as usize], 12);
+            let q = turn(&squares(now, was, Vec3::ZERO, Vec3::ZERO), self.turned[p.body_of[i] as usize], 12);
             let up = q * p.out[i];
             let f = squares(now, was, up, p.out[i]) * p.square[i];
             // which way it has been pressed together most
@@ -1042,7 +1058,7 @@ impl Wreck {
             let n = (self.at[node] - c).normalize_or(Vec3::Y);
             return Some(([node as u32; 3], n));
         }
-        let turn = self.turned[p.core_body as usize];
+        let turn = self.turned[k];
         let e: Vec<Vec3> = p.ring[node].iter().take(6).map(|j| self.at[*j as usize] - self.at[node]).collect();
         let n = facing(&e, turn * p.out[node]);
         Some(([node as u32, p.ring[node][0], p.ring[node][1]], n))
@@ -1061,8 +1077,8 @@ impl Wreck {
         if self.gone[body as usize] || self.taken[body as usize] {
             return Hold::Off;
         }
-        let mut all = self.pattern.joints.iter().filter(|j| j.a == body || j.b == body);
-        if all.any(|j| self.long[j.from as usize] < 0.0) { Hold::Hanging } else { Hold::Fast }
+        let mut all = self.pattern.joints.iter().enumerate().filter(|(_, j)| j.a == body || j.b == body);
+        if all.any(|(n, j)| self.long[j.from as usize] < 0.0 && !self.ajar.undone(n)) { Hold::Hanging } else { Hold::Fast }
     }
 
     /// How far, on average, the metal round a place on the unharmed car has moved, in metres.
@@ -1072,7 +1088,7 @@ impl Wreck {
         let p = &self.pattern;
         let (mut sum, mut n) = (0.0, 0.0f32);
         for (i, x) in p.nodes.iter().enumerate() {
-            if x.distance(near) < reach && !self.taken[p.body_of[i] as usize] {
+            if x.distance(near) < reach && !self.taken[p.body_of[i] as usize] && !self.is_ajar(p.body_of[i]) {
                 sum += (self.at[i] - *x).length().min(1.0);
                 n += 1.0;
             }

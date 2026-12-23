@@ -6,6 +6,7 @@
 //! crumple parts [--car NAME]
 //! crumple crash [--speed M/S] [--deck FILE.key --weigh KG]      numbers only
 //! crumple live [SKY.hdr OUT.png] [--car NAME] [--velocity x,y,z --normal x,y,z]    the light version, for playing
+//! crumple live SKY.hdr OUT.png --open all|NAME,NAME [--far 0..1] [--until 0]        with its doors open
 //! crumple film SKY.hdr OUTDIR [--shots assembly,wall,rear,side,roll] [--every N]
 //! ```
 
@@ -88,6 +89,15 @@ fn live(a: &Args) -> Result<(), Box<dyn Error>> {
     let turning: Vec<&str> = p.parts.iter().filter(|p| p.wheel == Some(0)).map(|p| p.name.as_str()).collect();
     println!("tyre {:.3?}, wheels at {:.2?}, turning: {}", p.tyre, p.hubs, turning.join(", "));
     let mut w = Wreck::new(p.clone());
+    if let Some(names) = a.text("--open") {
+        for (k, d) in p.doors.iter().enumerate() {
+            if names == "all" || names.split(',').any(|n| n == d.name) {
+                w.swing(k, a.number("--far", 1.0)?);
+                let with: Vec<&str> = p.parts.iter().filter(|x| d.bodies.contains(&x.body)).map(|x| x.name.as_str()).collect();
+                println!("{} opens, with it: {}", d.name, with.join(", "));
+            }
+        }
+    }
     w.place(Vec3::ZERO, Quat::IDENTITY, a.place("--velocity", Vec3::Z * 15.65)?, Vec3::ZERO);
     let normal = a.place("--normal", Vec3::NEG_Z)?.normalize();
     let far = w.at.iter().map(|x| x.dot(normal)).fold(f32::MAX, f32::min);
