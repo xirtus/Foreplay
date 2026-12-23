@@ -676,7 +676,8 @@ impl Shoe {
                 let mid = (h[0].0 + h[1].0) * 0.5 + up * (0.004 + pad);
                 let low = holes.iter().rev().nth(1).and_then(|h| *h).map_or(mid + front, |h| (h[0].0 + h[1].0) * 0.5);
                 let ahead = { let d = low - mid; (d - up * d.dot(up)).normalize_or(front) };
-                let o = ahead.cross(up);
+                // the bow of a high shoe hangs down the tongue, not round the shaft
+                let o = ahead.cross(up) * if self.collar[0] > 0.10 { 0.55 } else { 1.0 };
                 for s in [-1.0f32, 1.0] {
                     let e = h[usize::from((h[0].0 - mid).dot(o) * s < 0.0)];
                     shod.laces.push(lace(e.0, &[], mid));

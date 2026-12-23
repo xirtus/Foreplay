@@ -9,7 +9,7 @@
 //! * who: `who=Luca`; clothes: `wear=OUTFIT`, or `wear=jeans+t-shirt` by name, inner first
 //!   (see `foreplay_people::closet`); `list=1` names them all; `under=NAME+NAME` what sits
 //!   on the skin (swimwear, leggings); with that alone, `wear=none`; `pick=SEED dressy=0..1`
-//!   chooses for you
+//!   chooses for you; `neon=SEED` dyes it all in bright colours
 //! * pose: `raise` (arms out, degrees), `elbow`, `turn`, `step`
 //! * camera: `yaw`, `pitch`, `at=HEIGHT`, `tall=METRES`, `size=W`, `ratio`
 //! * `fine=1` cuts the cloth finer once it hangs, `live=1` wrinkles it by moving first
@@ -26,7 +26,7 @@ use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::Side;
 use foreplay_drape::shoe::{Panel, Shod, Sole};
 use foreplay_drape::trim::{Piece, Stuff};
-use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, under_hems};
+use foreplay_people::closet::{CLOSE, CLOSET, Close, Footwear, Garment, Matter, OUTFITS, Print, Row, Trim, close_fit, dress_up, footwear, garment, neon, under_hems};
 use foreplay_people::fitted::{Fitted, fit};
 use foreplay_people::{Dressed, LivingSkin, Motion, Ready, ready::Rider};
 use foreplay_persona::face_cast::{cast_member, cast_person};
@@ -445,6 +445,8 @@ fn main() {
     }
     let picked = text("pick").map(|n| dress_up(num("dressy", 0.5), n.parse().expect("number")));
     let set: Vec<&Garment> = picked.as_ref().map_or_else(|| clothes(text("wear").unwrap_or("everyday")), |p| p.0.iter().collect());
+    let loud = text("neon").map(|n| neon(&set.iter().map(|g| **g).collect::<Vec<_>>(), n.parse().expect("number")));
+    let set: Vec<&Garment> = loud.as_ref().map_or(set, |l| l.iter().collect());
     eprintln!("{}", set.iter().map(|g| g.name).collect::<Vec<_>>().join(", "));
 
     let mut pose = Motion::Idle.pose(&person.anatomy, 0.0);

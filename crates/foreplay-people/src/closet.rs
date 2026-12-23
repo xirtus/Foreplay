@@ -306,7 +306,7 @@ const fn close(name: &'static str, fit: &'static str, cloth: &'static str, dye: 
     Close { name, fit, cloth, dye, print: Print::Plain, band: None }
 }
 
-pub const CLOSE: [Close; 20] = [
+pub const CLOSE: [Close; 23] = [
     // the beach
     close("red one-piece", "one-piece", "lycra", [0.42, 0.018, 0.022]),
     Close { band: Some([0.66, 0.62, 0.55]), ..close("navy racing suit", "racing suit", "lycra", [0.010, 0.018, 0.050]) },
@@ -329,6 +329,9 @@ pub const CLOSE: [Close; 20] = [
     Close { band: Some([0.03, 0.03, 0.035]), ..close("sports top", "sports top", "lycra", [0.105, 0.060, 0.150]) },
     close("black leggings", "leggings", "lycra", BLACK),
     close("plum leggings", "leggings", "lycra", [0.105, 0.060, 0.150]),
+    close("hot pink leggings", "leggings", "lycra", NEON[2].1),
+    close("turquoise top", "sports top", "lycra", NEON[0].1),
+    close("violet rash guard", "rash guard", "lycra", NEON[1].1),
     close("cycling shorts", "cycling shorts", "lycra", BLACK),
 ];
 
@@ -683,6 +686,18 @@ pub fn under_hems(d: &Dressed, shod: &mut Shod) {
     }
 }
 
+/// Bright, clean colours that go with each other in any two, linear. The first three belong together.
+pub const NEON: [(&str, [f32; 3]); 8] = [
+    ("turquoise", [0.013, 0.610, 0.658]),
+    ("violet", [0.181, 0.014, 0.831]),
+    ("hot pink", [0.905, 0.004, 0.254]),
+    ("tangerine", [1.000, 0.262, 0.004]),
+    ("lime", [0.305, 0.831, 0.007]),
+    ("electric blue", [0.007, 0.102, 0.956]),
+    ("coral", [1.000, 0.080, 0.080]),
+    ("lemon", [0.956, 0.791, 0.013]),
+];
+
 /// Dyes that go with most things, plain ones first, linear.
 const DYES: [[f32; 3]; 16] = [
     BLACK, CHARCOAL, NAVY, WHITE, [0.24, 0.245, 0.25], [0.52, 0.44, 0.31], [0.16, 0.115, 0.075], [0.055, 0.095, 0.075],
@@ -690,6 +705,20 @@ const DYES: [[f32; 3]; 16] = [
 ];
 
 impl Garment {
+    /// Cut from cloth of another colour. Prints lose their ground colour only, a net of silver
+    /// stays as it is.
+    #[must_use]
+    pub fn dyed(&self, c: [f32; 3]) -> Self {
+        let mut g = *self;
+        if !g.cloth.contains("assuit") {
+            let ratio = (Vec3::from(g.dye[1]) / Vec3::from(g.dye[0]).max(Vec3::splat(1e-3))).min(Vec3::splat(1.6));
+            // denim keeps its pale weft
+            let second = if g.cloth.contains("denim") { Vec3::from(g.dye[1]) } else { (Vec3::from(c) * ratio).min(Vec3::splat(0.92)) };
+            g.dye = [c, second.to_array()];
+        }
+        g
+    }
+
     /// The same kind of garment as another shop would sell it: other dyes, and a cut a
     /// little longer or shorter, wider or closer. `much` from 0 (this one) to 1.
     #[must_use]
@@ -739,8 +768,18 @@ pub fn dress_up(dressy: f32, seed: u32) -> (Vec<Garment>, Option<&'static Footwe
         far(*i, *a).total_cmp(&far(*j, *b))
     });
     let Some((_, (_, names, shoes))) = best else { return (vec![], None) };
-    let all = names.iter().enumerate().filter_map(|(k, n)| Some(garment(n)?.vary(seed.wrapping_add(31 * k as u32), 0.8))).collect();
-    (all, footwear(shoes))
+    let all: Vec<Garment> = names.iter().enumerate().filter_map(|(k, n)| Some(garment(n)?.vary(seed.wrapping_add(31 * k as u32), 0.8))).collect();
+    // one in four likes it loud
+    let loud = chance(seed as i32, 5, 79) < 0.25;
+    (if loud { neon(&all, seed) } else { all }, footwear(shoes))
+}
+
+/// An outfit in [`NEON`] colours, no two next to each other the same. Seed 0 is turquoise over hot pink.
+#[must_use]
+pub fn neon(outfit: &[Garment], seed: u32) -> Vec<Garment> {
+    let start = if seed == 0 { 2 } else { (chance(seed as i32, 1, 80) * 8.0) as usize };
+    let step = if seed == 0 { 6 } else { 1 + (chance(seed as i32, 2, 80) * 7.0) as usize };
+    outfit.iter().enumerate().map(|(k, g)| g.dyed(NEON[(start + k * step) % NEON.len()].1)).collect()
 }
 
 impl Footwear {
@@ -767,6 +806,10 @@ mod tests {
                     assert!(s.rest.is_empty() || s.rest.len() == s.flat.len());
                 }
             }
+        }
+        for seed in 0..40 {
+            let all = neon(&[CLOSET[0], CLOSET[1], CLOSET[2]], seed);
+            assert!(all[0].dye[0] != all[1].dye[0] && all[1].dye[0] != all[2].dye[0], "{seed}");
         }
         assert!(dress_up(0.0, 1).0.iter().all(|g| g.dressy < 0.6));
         assert!(dress_up(1.0, 1).0.iter().any(|g| g.dressy > 0.6));
