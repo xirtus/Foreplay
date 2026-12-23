@@ -47,6 +47,8 @@ Nothing real is ruler-straight, so nothing we draw is. Draw your recipe straight
 - A model outside the landmark list: call `model.never_flat("name", year)` as the very last step, after cutting and `make_solid`. For many copies, bend each distinct building once.
 - `model.flat_faults()` says in plain words what is still flat; `cargo run --release -p foreplay-polyamour --example flat_check -- white_house` shows before and after. Under 2 % ruler-flat passes.
 - One smooth field moves all pieces, so joints stay shut and the model can still be demolished. Never add your own random wobble per vertex: it opens the joints.
+- Many buildings in a game: `model.rumple_within(seed, longest_side, strength, room)` holds the extra triangles of one building under `room`. The subway's street houses use 24,000.
+- Houses of `foreplay-homestead` do it in `dress` and `breakable`; the parts that break stay straight boxes, only what is drawn bends.
 - For things that are not a `BuildingModel`, use the crate `foreplay-rumple` directly.
 
 ## Studying
