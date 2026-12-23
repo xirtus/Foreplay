@@ -316,11 +316,12 @@ impl Avatar {
         t: f32,
         dt: f32,
     ) {
-        if self.try_enter_water(world, t) {
-            return;
-        }
+        // First, or pulling out of the water would end back in it.
         if self.mantle.is_some() {
             self.step_mantle(world, dt);
+            return;
+        }
+        if self.try_enter_water(world, t) {
             return;
         }
         if self.mode == AvatarMode::Climb {
@@ -578,7 +579,7 @@ impl Avatar {
         }
     }
 
-    fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
+    pub(crate) fn wall_ahead(&self, world: &dyn WorldQuery, dir: Vec2) -> bool {
         let p = xz(self.pos) + dir * (self.tuning.radius + 0.25);
         Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.0, p.y))
             && Self::solid_at(world, Vec3::new(p.x, self.pos.y + 1.7, p.y))

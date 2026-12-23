@@ -2575,6 +2575,7 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
+ "foreplay-eris",
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",

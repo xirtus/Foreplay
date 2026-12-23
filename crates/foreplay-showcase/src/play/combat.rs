@@ -39,9 +39,8 @@ use crate::mesh::Mesh;
 use crate::play::causal::ImpulseKind;
 use crate::play::{DynDraw, HudText, PlayInput, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use enemies::{Enemy, EnemyAct, EnemyKind, PlayerView};
+use enemies::{Enemy, EnemyAct, EnemyKind, Minds, PlayerView};
 use foreplay_abilities::duel::{AtbGauge, DefendOutcome, DuelState, IncomingAttack, PoiseStagger, PostureState, ResourcePool};
-use foreplay_ai::tactics::CombatSlotAllocator;
 use foreplay_fps::ballistics::{HitZone, SurfaceMaterial};
 use foreplay_fps::heroic_combat::SplitMix64;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -126,7 +125,8 @@ pub struct Combat {
     pub fight: fight::Fighter,
     pub ballistics: Ballistics,
     pub enemies: Vec<Enemy>,
-    slots: CombatSlotAllocator,
+    /// What the enemies know, want and think (Eris).
+    pub minds: Minds,
     pub range: range::Range,
     pub fx: fx::Fx,
     enemy_meshes: posing::EnemyMeshes,
@@ -236,7 +236,7 @@ impl Combat {
             fight: fight::Fighter::default(),
             ballistics: Ballistics::default(),
             enemies,
-            slots: CombatSlotAllocator::new(2, 3, 150, 90),
+            minds: Minds::default(),
             range,
             fx: fx::Fx::default(),
             enemy_meshes: posing::EnemyMeshes::default(),
@@ -578,9 +578,10 @@ impl Combat {
         }
 
         // ---- enemies
-        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise };
+        let pv = PlayerView { feet: player.pos, chest: player.pos + Vec3::Y * 1.3, vel: player.velocity, alive: alive && !in_vehicle, noise_radius: noise, look: self.dir };
+        self.minds.think(&mut self.enemies, world, &pv, t);
         for i in 0..self.enemies.len() {
-            let acts = self.enemies[i].step(i, world, &pv, &mut self.slots, t);
+            let acts = self.enemies[i].step(i, world, &pv, t);
             for a in acts {
                 match a {
                     EnemyAct::Fire { proj, muzzle } => {
@@ -614,7 +615,6 @@ impl Combat {
                 }
             }
         }
-        self.slots.step_tick();
         // respawn the long dead when the player is away
         for e in &mut self.enemies {
             if e.dead_time > 45.0 && e.home.distance(player.pos) > 80.0 {
