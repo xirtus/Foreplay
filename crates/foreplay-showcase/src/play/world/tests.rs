@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledge::Shelf;
 use foreplay_gameplay::{Avatar, AvatarInput, Vehicle, VehicleArchetype, VehicleInput, SIM_DT};
 
 fn lay() -> &'static Layout {
@@ -352,7 +353,7 @@ fn the_mine_goes_through_the_hill() {
     use crate::cave::{IslandCave, Which};
     assert!(test_layout().mine.is_none());
     let lay = trail_layout();
-    let w = IslandWorld::new(lay);
+    let w = IslandWorld::apart(lay);
     let mine = IslandCave::get(lay, Which::Mine);
     let walk = |route: &[foreplay_caves::Stop]| {
         let mut p = route[0].at;
@@ -446,4 +447,95 @@ fn survives(lay: &Layout, which: crate::cave::Which, site: crate::cave::Site) {
         assert!(near(a.ao, b.ao) && a.normal.iter().zip(b.normal).all(|(x, y)| near(*x, y)));
         assert!(a.color.iter().chain(&a.uv).zip(b.color.iter().chain(&b.uv)).all(|(x, y)| near(*x, *y)), "{a:?} {b:?}");
     }
+}
+
+/// Shelves a player can get to from each shelf, and the next one on the shortest way to any of
+/// `ends`, without the moves in `bad`.
+fn ways_up(shelves: &[Shelf], ends: &[usize], bad: &[(usize, usize)]) -> Vec<Option<usize>> {
+    let mut next = vec![None; shelves.len()];
+    let mut line = std::collections::VecDeque::from(ends.to_vec());
+    ends.iter().for_each(|e| next[*e] = Some(*e));
+    while let Some(b) = line.pop_front() {
+        let at = shelves[b].stand();
+        for a in 0..shelves.len() {
+            if next[a].is_none() && !bad.contains(&(a, b)) && shelves[a].cuts[0].rim.distance_squared(Vec2::new(at.x, at.z)) < 120.0 && shelves[a].reaches(&shelves[b]) {
+                next[a] = Some(b);
+                line.push_back(a);
+            }
+        }
+    }
+    next
+}
+
+/// Play climbs from the foot of the escarpment to its lip with the real body: walk to the next
+/// ledge, jump when it is above.
+#[test]
+fn a_player_climbs_the_escarpment_from_foot_to_lip() {
+    let lay = crate::wild::layout(1);
+    let w = IslandWorld::apart(&lay);
+    let shelves: Vec<Shelf> = lay.shelves.iter().filter(|s| s.cliff).cloned().collect();
+    // every ledge, on the smaller walls too, carries a body with room for it
+    let free = |s: &&Shelf| {
+        let p = s.stand();
+        (w.ground_below(p + Vec3::Y * 0.1) - p.y).abs() < 0.12 && !w.blocked(p + Vec3::Y * 0.45, 0.25)
+    };
+    let (good, small) = (lay.shelves.iter().filter(free).count(), lay.shelves.len() - shelves.len());
+    eprintln!("{good} of {} ledges have room, {small} on smaller walls", lay.shelves.len());
+    assert!(good * 100 >= lay.shelves.len() * 95 && small > 500, "{good} of {}, {small}", lay.shelves.len());
+    let column = |s: &Shelf| lay.cliff.column(s.stand().x);
+    let ends: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y > c.h_top - 1.2)).collect();
+    let mut next = ways_up(&shelves, &ends, &[]);
+    let mut bad = Vec::new();
+    let feet: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y < c.h_bot + 1.0 && c.h_top - c.h_bot > 15.0)).collect();
+    let ways = feet.iter().filter(|i| next[**i].is_some()).count();
+    eprintln!("{} shelves, {} at the lip, {ways} of {} at the foot lead up", shelves.len(), ends.len(), feet.len());
+    assert!(ways >= 8, "{ways} of {}", feet.len());
+    // the ledge under a pair of feet
+    let under = |p: Vec3| {
+        let near = |s: &Shelf| s.cuts.iter().map(|c| c.free.lerp(c.rim, 0.5).distance(Vec2::new(p.x, p.z)) + (c.top - p.y).abs() * 4.0).fold(f32::MAX, f32::min);
+        (0..shelves.len()).map(|i| (near(&shelves[i]), i)).filter(|n| n.0 < 0.9).min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+    };
+    let starts: Vec<usize> = feet.iter().copied().filter(|i| next[*i].is_some()).step_by((ways / 12).max(1)).collect();
+    let mut up = 0;
+    let mut log = String::new();
+    for &foot in &starts {
+        let first = shelves[foot].stand();
+        let mut a = Avatar::new(first, 0.0);
+        let Some(mut goal) = next[foot] else { continue };
+        let mut on = foot;
+        let mut tried = 0;
+        let mut done = false;
+        let mut tick = 0;
+        while tick < 120 * 150 && !done {
+            tick += 1;
+            let Some(c) = lay.cliff.column(a.pos.x) else { break };
+            done = a.grounded && a.pos.z < c.z_top - 1.5;
+            if a.grounded && tick % 30 == 0 {
+                // on the way, or fallen to another ledge
+                {
+                    let i = under(a.pos).unwrap_or(on);
+                    tried = if i == on { tried + 1 } else { 0 };
+                    if tried > 24 && next[i].is_some_and(|n| n != i) {
+                        // six seconds of standing here: a player looks for another way
+                        bad.push((i, goal));
+                        next = ways_up(&shelves, &ends, &bad);
+                        tried = 0;
+                    }
+                    on = i;
+                    goal = if next[i] == Some(i) { usize::MAX } else { next[i].unwrap_or(goal) };
+                }
+            }
+            let lip = goal == usize::MAX;
+            let at = if lip { Vec3::new(a.pos.x, c.h_top + 1.0, c.z_top - 5.0) } else { shelves[goal].stand() };
+            let d = Vec2::new(at.x - a.pos.x, at.z - a.pos.z);
+            // a jump is held to its top, and tapped again to pull up from a ledge
+            let wall = a.mode == foreplay_gameplay::AvatarMode::Climb;
+            let jump = if wall { tick % 40 < 20 } else { a.vel.y > 1.0 || (at.y > a.pos.y + 0.3 && (lip || d.length() < 3.0) && tick % 60 < 20) };
+            a.step_120hz(&AvatarInput { mv: d.normalize_or_zero() * 0.6, jump, ..Default::default() }, &w, tick as f32 * SIM_DT);
+        }
+        up += usize::from(done);
+        log += &format!("x {:.0}: from {:.1} m to {:.1} m in {:.0} s, on top: {done}, at {:.1} {:?}\n", first.x, first.y, a.pos.y, tick as f32 * SIM_DT, a.pos, a.mode);
+    }
+    eprintln!("{up} of {} climbs, {} moves given up\n{log}", starts.len(), bad.len());
+    assert!(up * 10 >= starts.len() * 9, "{up} of {}\n{log}", starts.len());
 }

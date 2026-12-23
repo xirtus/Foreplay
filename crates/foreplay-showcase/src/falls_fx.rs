@@ -67,6 +67,9 @@ pub struct FallsFx {
     convert_pipeline: wgpu::RenderPipeline,
     convert_bgl: wgpu::BindGroupLayout,
     convert_ubo: wgpu::Buffer,
+    /// Run FluidFlux's own spray particles and spray volume (off when Tryst's Iguazu spray
+    /// draws the falls' spray instead).
+    pub fluid_spray: bool,
 }
 
 /// Per-view resources (sized to the internal resolution, warmed for `View.time`).
@@ -74,9 +77,8 @@ pub struct FallsFx {
 pub struct FallsFrame {
     _std_depth: wgpu::Texture,
     std_depth_view: wgpu::TextureView,
-    particles: FluidParticlesGpu,
-    spray: FluidSprayVolume,
-    spray_frame: FluidSprayVolumeFrame,
+    /// FluidFlux's spray (None when [`FallsFx::fluid_spray`] is off).
+    spray: Option<(FluidParticlesGpu, FluidSprayVolume, FluidSprayVolumeFrame)>,
     cam: FluidWaterfallStreaksCamera,
     convert_bg: wgpu::BindGroup,
 }
@@ -310,7 +312,7 @@ impl FallsFx {
             cache: None,
         });
         let convert_ubo = device.create_buffer(&wgpu::BufferDescriptor { label: Some("falls depth convert ubo"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo })
+        Ok(Self { streaks, lips, emitters, ledges, convert_pipeline, convert_bgl, convert_ubo, fluid_spray: true })
     }
 
     /// Build the per-view resources and warm the particles up deterministically
@@ -352,52 +354,61 @@ impl FallsFx {
             ],
         });
 
-        // ---- particles, warmed for this view's time
-        let p_cfg = FluidParticlesConfig {
-            particle_count: PARTICLE_COUNT,
-            water_level_y: POOL_LEVEL,
-            ..FluidParticlesConfig::default()
-        };
-        let mut particles = FluidParticlesGpu::new(device, p_cfg, &self.emitters);
-        particles.set_niagara_params(FluidParticlesNiagaraParams { mist_max_radius_m: 1.45 });
-        // the three cascade ledges (Gemini's waterfall_rock_ledges)
-        particles.set_rock_ledges(&self.ledges);
-        particles.update_lip_segments(queue, &self.lips);
-        let steps = 120 + ((time.max(0.0) * 30.0) as u32 % 30);
-        particles.step_substeps(device, queue, 1.0 / 30.0, steps);
-
-        // ---- spray volume over the particle buffers
         let aspect = iw as f32 / ih as f32;
         let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, STD_NEAR, STD_FAR);
-        let vp = proj * view;
-        let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
-        // Gemini's SprayVolumeRig runs the library defaults
-        spray.params = FluidSprayVolumeParams::default();
-        spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
-        spray.set_time_s(time);
-        let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
-        let inv_view = view.inverse();
-        let right = inv_view.x_axis.truncate().normalize();
-        let up = inv_view.y_axis.truncate().normalize();
-        let fwd = -inv_view.z_axis.truncate().normalize();
-        let spray_frame = FluidSprayVolumeFrame {
-            view_proj: vp.to_cols_array_2d(),
-            inv_view_proj: vp.inverse().to_cols_array_2d(),
-            sun_view_proj: sun_vp.to_cols_array_2d(),
-            sun_depth_range_m: sun_range,
-            cam_pos: eye.to_array(),
-            cam_right: right.to_array(),
-            cam_up: up.to_array(),
-            cam_forward: fwd.to_array(),
-            sun_dir: sun.to_array(),
-            near: STD_NEAR,
-            far: STD_FAR,
-        };
+        let spray = self.fluid_spray.then(|| {
+            // ---- particles, warmed for this view's time
+            let p_cfg = FluidParticlesConfig {
+                particle_count: PARTICLE_COUNT,
+                water_level_y: POOL_LEVEL,
+                ..FluidParticlesConfig::default()
+            };
+            let mut particles = FluidParticlesGpu::new(device, p_cfg, &self.emitters);
+            particles.set_niagara_params(FluidParticlesNiagaraParams { mist_max_radius_m: 1.45 });
+            // the three cascade ledges (Gemini's waterfall_rock_ledges)
+            particles.set_rock_ledges(&self.ledges);
+            particles.update_lip_segments(queue, &self.lips);
+            let steps = 120 + ((time.max(0.0) * 30.0) as u32 % 30);
+            particles.step_substeps(device, queue, 1.0 / 30.0, steps);
+
+            // ---- spray volume over the particle buffers
+            let vp = proj * view;
+            let mut spray = FluidSprayVolume::new(device, particles.particle_buffer(), particles.alive_indices_buffer(), crate::render::HDR, iw, ih, &std_depth_view);
+            // Gemini's SprayVolumeRig runs the library defaults
+            spray.params = FluidSprayVolumeParams::default();
+            spray.set_shadow_map(device, &std_depth_view, shadow.0, shadow.1, shadow.2.to_cols_array_2d());
+            spray.set_time_s(time);
+            let (sun_vp, sun_range) = spray_sun_view_proj(&self.emitters, &self.lips, POOL_LEVEL, sun);
+            let inv_view = view.inverse();
+            let right = inv_view.x_axis.truncate().normalize();
+            let up = inv_view.y_axis.truncate().normalize();
+            let fwd = -inv_view.z_axis.truncate().normalize();
+            let spray_frame = FluidSprayVolumeFrame {
+                view_proj: vp.to_cols_array_2d(),
+                inv_view_proj: vp.inverse().to_cols_array_2d(),
+                sun_view_proj: sun_vp.to_cols_array_2d(),
+                sun_depth_range_m: sun_range,
+                cam_pos: eye.to_array(),
+                cam_right: right.to_array(),
+                cam_up: up.to_array(),
+                cam_forward: fwd.to_array(),
+                sun_dir: sun.to_array(),
+                near: STD_NEAR,
+                far: STD_FAR,
+            };
+            (particles, spray, spray_frame)
+        });
         let mut cam = FluidWaterfallStreaksCamera::from_view_proj(view, proj, eye.to_array(), sun.to_array(), iw, ih, time, POOL_LEVEL);
         cam.exposure = EXPOSURE;
         cam.near_plane = STD_NEAR;
         cam.far_plane = STD_FAR;
-        FallsFrame { _std_depth: std_depth, std_depth_view, particles, spray, spray_frame, cam, convert_bg }
+        FallsFrame { _std_depth: std_depth, std_depth_view, spray, cam, convert_bg }
+    }
+
+    /// The spray and mist sources, for any particle system that draws the falls' spray.
+    #[must_use]
+    pub fn emitters(&self) -> &[FluidParticleEmitter] {
+        &self.emitters
     }
 
     /// Encode the depth convert and the glassy nappe into `hdr`.
@@ -425,8 +436,8 @@ impl FallsFx {
     /// and any aerated body layer drawn over it).
     pub fn encode_spray(&self, f: &FallsFrame, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView) {
         self.streaks.render_streaks(device, queue, enc, &f.cam, &f.std_depth_view, hdr, None);
-        if std::env::var("FALLS_NO_SPRAY").is_err() {
-            f.spray.encode(queue, enc, f.particles.indirect_args_buffer(), &f.spray_frame, hdr);
+        if let Some((particles, spray, frame)) = f.spray.as_ref().filter(|_| std::env::var("FALLS_NO_SPRAY").is_err()) {
+            spray.encode(queue, enc, particles.indirect_args_buffer(), frame, hdr);
         }
     }
 }

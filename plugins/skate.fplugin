@@ -2,20 +2,28 @@
   "id": "skate",
   "name": "Skateboarding (Skate v2)",
   "category": "gameplay",
-  "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Andreas: the best skate setup we have.",
+  "summary": "The skate_v2 rig: push, ollie, flip tricks, manuals, grinds on rails and ledges, powerslides, bails with ragdoll hand-off, trick lines and scoring. Rides any curved ground (bowls, banks, coping) with airs that land back on the wall, spins and grabs; foreplay-skate adds a park grown from a seed, a procedural rider body with no motion clips, and a pilot that skates a planned line. Andreas: the best skate setup we have.",
   "status": "shipping",
   "crate": "foreplay-physics",
   "paths": [
     "crates/foreplay-physics/src/skate_v2.rs",
+    "crates/foreplay-physics/src/skate_v2/field.rs",
+    "crates/foreplay-skate",
     "crates/foreplay-showcase/src/play/skate.rs"
   ],
   "entry": [
     "SkateRigV2",
     "SkateInput",
     "SkateTrick",
-    "SkateSession"
+    "SkateSession",
+    "SkateField",
+    "Park",
+    "Rider",
+    "Pilot",
+    "SkaterBody"
   ],
   "used_by": [
+    "crates/foreplay-skate/examples/skate_film",
     "crates/foreplay-showcase/src/play/skate.rs"
   ],
   "controls": {
@@ -31,8 +39,9 @@
   ],
   "license": "MPL-2.0",
   "docs": [
+    "crates/foreplay-skate/README.md",
     "templates/skate-sandbox/README.md"
   ],
   "repo": "",
-  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset."
+  "notes": "The older crates/foreplay-physics/src/skate/ rig is kept for the skate-sandbox data preset. Film: cargo run --release -p foreplay-skate --example skate_film -- film OUT 1280. The island player does not use Rider yet."
 }
