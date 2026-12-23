@@ -7,16 +7,18 @@
 //! clothes that must cost next to nothing, take [`crate::LooseGarment`].
 
 use crate::person::{Person, PersonError};
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::{PoseSpec, affine_point, bone_index};
-use foreplay_drape::{Body, Cloth, Fabric, Measures, Sewn, Style, dress, shirt, trousers};
+use foreplay_drape::{Body, Cloth, Design, Fabric, Measures, Sewn, Style, Top, dress, shirt, trousers};
 
 /// What to cut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cut {
     Shirt,
     Trousers,
     Dress,
+    /// From a [`Design`], by [`Dressed::wear`].
+    Made(Top),
 }
 
 /// One garment being worn.
@@ -90,8 +92,40 @@ impl Dressed {
         let sewn = match cut {
             Cut::Shirt => shirt(&self.measures, style),
             Cut::Trousers => trousers(&self.measures, style),
-            Cut::Dress => dress(&self.measures, style),
+            Cut::Dress | Cut::Made(_) => dress(&self.measures, style),
         };
+        self.add(cut, sewn, fabric);
+    }
+
+    /// As [`Self::put_on_loose`], for a [`Design`].
+    pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
+        let sewn = design.cut(&self.measures);
+        self.add(Cut::Made(design.top), sewn, fabric);
+    }
+
+    /// As [`Self::put_on`], for a [`Design`].
+    pub fn wear(&mut self, design: &Design, fabric: &Fabric) {
+        self.wear_loose(design, fabric);
+        self.settle();
+    }
+
+    #[must_use]
+    pub fn measures(&self) -> &Measures {
+        &self.measures
+    }
+
+    /// The skin the clothes last lay on.
+    #[must_use]
+    pub fn skin(&self) -> &[Vec3] {
+        &self.body.to
+    }
+
+    #[must_use]
+    pub fn body_tris(&self) -> &[[u32; 3]] {
+        &self.body.tris
+    }
+
+    fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
         self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric });
@@ -101,6 +135,10 @@ impl Dressed {
     /// before the first [`Self::step`], inner garments first.
     pub fn put_on(&mut self, cut: Cut, style: &Style, fabric: &Fabric) {
         self.put_on_loose(cut, style, fabric);
+        self.settle();
+    }
+
+    fn settle(&mut self) {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
         for k in 0..24 {
@@ -112,12 +150,21 @@ impl Dressed {
         self.cloth.drag = drag;
     }
 
-    /// Trousers hang on their waistband.
+    /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
-        if w.cut == Cut::Trousers {
-            let top = w.sewn.flat.iter().flatten().map(|p| p.y).fold(0.0, f32::max);
-            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| q[*k].y > top - 0.025).map(|k| t[k] + w.point as u32)).collect();
+        let top = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
+        let waist = self.measures.waist;
+        let grips = |p: Vec2, open: f32| match w.cut {
+            Cut::Trousers | Cut::Made(Top::Waist { .. }) => p.y > top - 0.025,
+            // silicone along the edge
+            Cut::Made(Top::Tube { .. }) => open < 0.016 && p.y > waist,
+            // where the straps button on
+            Cut::Made(Top::Bib { wide, high, back }) => (p.y > waist + high - 0.03 && p.x.abs() > wide - 0.035) || (p.y > waist + back - 0.02 && p.y < waist + back + 0.004 && p.x.abs() < wide * 0.42),
+            _ => false,
+        };
+        let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| grips(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
+        if !band.is_empty() {
             band.sort_unstable();
             band.dedup();
             self.cloth.hold(band.into_iter(), &self.body);

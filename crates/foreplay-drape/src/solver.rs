@@ -37,6 +37,26 @@ impl Fabric {
     pub const SATIN: Self = Self { weight: 0.09, pull: [1200.0, 1500.0, 8.0], bend: 1.5e-6, thick: 0.0006, rub: [0.15, 0.15], crease: [300.0, 0.15] };
     /// Milled wool, near to felt.
     pub const WOOL: Self = Self { weight: 0.34, pull: [700.0, 900.0, 90.0], bend: 6.0e-5, thick: 0.0026, rub: [0.45, 0.5], crease: [500.0, 0.1] };
+    /// Hand-knitted sweater: thick, springy, gives a lot.
+    pub const KNIT: Self = Self { weight: 0.42, pull: [60.0, 90.0, 25.0], bend: 9.0e-5, thick: 0.0042, rub: [0.5, 0.55], crease: [900.0, 0.0] };
+    /// Brushed sweatshirt fleece.
+    pub const FLEECE: Self = Self { weight: 0.34, pull: [260.0, 380.0, 60.0], bend: 5.0e-5, thick: 0.0028, rub: [0.4, 0.45], crease: [600.0, 0.05] };
+    /// Rigid 13 oz denim, washed.
+    pub const DENIM: Self = Self { weight: 0.42, pull: [3000.0, 4000.0, 140.0], bend: 9.0e-5, thick: 0.0018, rub: [0.4, 0.45], crease: [70.0, 0.5] };
+    pub const CORDUROY: Self = Self { weight: 0.36, pull: [2000.0, 2600.0, 80.0], bend: 6.0e-5, thick: 0.0024, rub: [0.45, 0.5], crease: [150.0, 0.25] };
+    /// Rayon challis: heavy for how thin it is, so it falls close.
+    pub const RAYON: Self = Self { weight: 0.14, pull: [900.0, 1200.0, 10.0], bend: 2.2e-6, thick: 0.0007, rub: [0.2, 0.25], crease: [120.0, 0.35] };
+    /// Shirting: crisp, ironed.
+    pub const POPLIN: Self = Self { weight: 0.12, pull: [1800.0, 2200.0, 35.0], bend: 1.1e-5, thick: 0.0007, rub: [0.3, 0.3], crease: [70.0, 0.4] };
+    pub const VELVET: Self = Self { weight: 0.30, pull: [500.0, 800.0, 30.0], bend: 1.4e-5, thick: 0.0022, rub: [0.4, 0.6], crease: [400.0, 0.1] };
+    /// Swimwear and leggings: hugs, and springs back.
+    pub const STRETCH: Self = Self { weight: 0.20, pull: [150.0, 150.0, 45.0], bend: 5.0e-6, thick: 0.0009, rub: [0.7, 0.4], crease: [2000.0, 0.0] };
+    pub const NET: Self = Self { weight: 0.05, pull: [60.0, 60.0, 6.0], bend: 1.0e-6, thick: 0.0008, rub: [0.4, 0.4], crease: [2000.0, 0.0] };
+    /// Net loaded with silver: as limp as net and heavier than jeans.
+    pub const ASSUIT: Self = Self { weight: 0.55, pull: [500.0, 700.0, 12.0], bend: 2.5e-6, thick: 0.0010, rub: [0.3, 0.3], crease: [2000.0, 0.0] };
+    pub const LEATHER: Self = Self { weight: 0.75, pull: [3500.0, 3500.0, 700.0], bend: 2.2e-4, thick: 0.0022, rub: [0.4, 0.5], crease: [60.0, 0.35] };
+    /// Lined and padded with canvas: a suit jacket.
+    pub const SUITING: Self = Self { weight: 0.38, pull: [1800.0, 2200.0, 160.0], bend: 1.3e-4, thick: 0.0024, rub: [0.3, 0.4], crease: [200.0, 0.15] };
 }
 
 /// The wearer at the start and the end of a step.
@@ -172,7 +192,10 @@ impl Cloth {
         let mut mass = vec![0.0f32; g.at.len()];
         let mut sides: HashMap<[u32; 2], Vec<(u32, f32, f32, f32)>> = HashMap::new();
         let mut spans = (0.0f64, 0u32);
-        for (t, q) in g.tris.iter().zip(&g.flat) {
+        for (n, (t, q)) in g.tris.iter().zip(&g.flat).enumerate() {
+            // elastic was sewn on stretched: at rest the cloth is shorter there
+            let short = |p: Vec2| g.snug.get(n).map_or(p, |(way, k)| p - *way * (p.dot(*way) * (1.0 - k)));
+            let q = &q.map(short);
             let (e1, e2) = (q[1] - q[0], q[2] - q[0]);
             let det = e1.perp_dot(e2);
             let area = det.abs() * 0.5;
