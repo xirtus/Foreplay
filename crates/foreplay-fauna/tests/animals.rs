@@ -8,7 +8,7 @@ fn hills(p: Vec2) -> f32 {
 
 #[test]
 fn a_foot_on_the_ground_stays_there() {
-    for plan in [Plan::deer(1), Plan::buck(2), Plan::horse(3)] {
+    for plan in [Plan::deer(1), Plan::buck(2), Plan::horse(3), Plan::camel(3)] {
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {
@@ -44,7 +44,7 @@ fn a_foot_on_the_ground_stays_there() {
 
 #[test]
 fn legs_reach_their_feet() {
-    for plan in [Plan::deer(4), Plan::horse(4)] {
+    for plan in [Plan::deer(4), Plan::horse(4), Plan::camel(4)] {
         for speed in [0.0, 1.2, 3.0, 5.5, 9.0, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
             let mut worst = 0.0f32;

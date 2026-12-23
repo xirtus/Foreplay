@@ -6,6 +6,7 @@
 mod camp;
 mod film;
 mod land;
+mod shift;
 mod walk;
 
 use bevy_math::Vec3;
@@ -40,12 +41,15 @@ pub struct Args {
     samples: u32,
     out: std::path::PathBuf,
     view: String,
-    /// Which part of the film to draw instead: grow, crest, storm or after.
+    /// Which part of the film to draw instead: grow, crest, storm, after or shift.
     film: Option<String>,
+    /// Pictures a second, and only every so many of them.
+    rate: f32,
+    every: usize,
 }
 
 fn args() -> Res<Args> {
-    let mut a = Args { size: (1280, 720), samples: 1, out: "out".into(), view: "all".into(), film: None };
+    let mut a = Args { size: (1280, 720), samples: 1, out: "out".into(), view: "all".into(), film: None, rate: 24.0, every: 1 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let v = it.next().ok_or("every option needs a value")?;
@@ -57,6 +61,8 @@ fn args() -> Res<Args> {
             "--samples" => a.samples = v.parse()?,
             "--out" => a.out = v.into(),
             "--view" => a.view = v,
+            "--rate" => a.rate = v.parse()?,
+            "--every" => a.every = v.parse()?,
             "--film" => a.film = Some(v),
             _ => return Err(format!("unknown option {k}").into()),
         }
@@ -100,6 +106,9 @@ fn main() -> Res<()> {
         if a.view == "edge" {
             return Ok(());
         }
+    }
+    if a.film.as_deref() == Some("shift") {
+        return shift::film(&g, &a, &land, &ripples);
     }
     let ground = |x: f32, z: f32| land.height(x, z);
     let mut things = camp::camp(&ground)?;

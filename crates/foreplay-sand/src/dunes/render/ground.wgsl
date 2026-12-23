@@ -110,7 +110,7 @@ fn prints(x: vec2f, px: f32) -> vec3f {
     var sh = shade_above(x, 0., px); if (near_camp) { sh *= sun_open(v.p, n0, v.pos.xy); }
     // footprints and small drifts shade themselves
     if (near_camp && px < .05 && sh > 0.) {
-        let l = normalize(g.sun.xz); let h0 = h.x; var w = 1.; for (var i = 0; i < 9; i++) { let t = .045 * pow(1.45, f32(i)); w = min(w, 1. - smoothstep(-.004, .012 + t * .02, quick_height(x + l * t, .01) - h0 - g.sun.w * t)); }
+        let l = normalize(g.sun.xz); let h0 = quick_height(x, .01); let up = max(g.sun.w, dot(h.yz, l) + .04); var w = 1.; for (var i = 0; i < 9; i++) { let t = .045 * pow(1.45, f32(i)); w = min(w, 1. - smoothstep(-.004, .012 + t * .02, quick_height(x + l * t, .01) - h0 - up * t)); }
         sh *= mix(w, 1., smoothstep(.02, .05, px));
     }
     // a ripple throws its own small shadow when the sun is low
