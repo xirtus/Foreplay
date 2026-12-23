@@ -20,7 +20,7 @@ const FRONT: Tyre = Tyre { r: 0.302, wide: 0.125, bead: 0.2185, sag: 0.004, trea
 const REAR: Tyre = Tyre { r: 0.343, wide: 0.202, bead: 0.2185, sag: 0.005, tread: Tread::Slick };
 const PITCH: f32 = 0.015_875;
 const PIVOT: [f32; 2] = [0.925, 0.405];
-const CRANK: [f32; 2] = [0.690, 0.385];
+pub(super) const CRANK: [f32; 2] = [0.690, 0.385];
 
 pub const CYCLE: Cycle = Cycle {
     car: Car {
@@ -43,7 +43,7 @@ pub const CYCLE: Cycle = Cycle {
 };
 
 /// Laid-up carbon: stiff, light, and it shatters.
-fn carbon() -> Matter {
+pub(super) fn carbon() -> Matter {
     Matter { density: 1550.0, young: 4.0e10, yield_curve: vec![[0.0, 2.2e8], [0.1, 2.6e8]], fail_strain: 0.10, ..plastic() }
 }
 
@@ -282,7 +282,8 @@ fn wheels(b: &mut Bench, front: Vec3, rear: Vec3) {
 
 /// Crankcase and two banks of two, a right angle apart, tipped back; the dry clutch on the right,
 /// the airbox above and the radiators in front.
-fn engine(b: &mut Bench) {
+/// The V alone, its crank at `CRANK`.
+pub(super) fn vee(b: &mut Bench) {
     let x = Vec3::X;
     let g = "engine";
     let c = at(CRANK[0], 0.0, CRANK[1]);
@@ -325,6 +326,11 @@ fn engine(b: &mut Bench) {
         }
     }
     b.lump("engine throttle bodies", horns, Finish::Alloy, 1.8, g);
+}
+
+fn engine(b: &mut Bench) {
+    vee(b);
+    let g = "engine";
     b.lump("airbox", casting(&[[0.420, 0.720], [0.415, 0.850], [0.500, 0.900], [0.660, 0.880], [0.730, 0.760], [0.700, 0.700], [0.540, 0.690]], -0.110, 0.110, 0.024, 0.0), Finish::Carbon, 1.5, "airbox");
     b.bolt("airbox", "frame beam ~", at(0.560, 0.125, 0.760), 4.0);
     // radiators: a big one bowed round the wheel, the oil cooler under it
