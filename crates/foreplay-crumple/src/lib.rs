@@ -36,6 +36,7 @@ garage! {
     poplin
     calico
     twill
+    georgette
     chenille
     chiffon
     lame
