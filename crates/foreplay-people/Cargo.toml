@@ -17,3 +17,4 @@ foreplay-drape = { path = "../foreplay-drape" }
 
 [dev-dependencies]
 image = { workspace = true }
+serde_json = { workspace = true }

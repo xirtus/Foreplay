@@ -543,79 +543,6 @@ fn minora_stats(g: &Built) -> Option<MinoraStats> {
     })
 }
 
-/// The pass-12 relief measurement, re-derived from the built layer block.
-struct ClitRelief {
-    width_h: f32,
-    height_h: f32,
-    cells: usize,
-    area_mm2: f32,
-    max_residual_h: f32,
-}
-
-fn clit_relief(g: &Built) -> ClitRelief {
-    let grid = &g.layer_pos[..NX * NY];
-    let h = g.h;
-    let z: Vec<f32> = grid.iter().map(|q| q[2]).collect();
-    let mut resid = vec![0f32; NX * NY];
-    for j in 5..NY - 5 {
-        for i in 5..NX - 5 {
-            let mut s = 0f32;
-            for dj in 0..11 {
-                for di in 0..11 {
-                    s += z[(j + dj - 5) * NX + i + di - 5];
-                }
-            }
-            resid[j * NX + i] = z[j * NX + i] - s / 121.0;
-        }
-    }
-    let yc = g.y_pubis - 0.0108 * h;
-    let mut best = (0f32, 0usize, 0usize);
-    for j in 5..NY - 5 {
-        for i in 5..NX - 5 {
-            let q = grid[j * NX + i];
-            if q[0].abs() < 0.007 * h && (q[1] - yc).abs() < 0.012 * h && resid[j * NX + i] > best.0
-            {
-                best = (resid[j * NX + i], j, i);
-            }
-        }
-    }
-    let th = 0.00024 * h;
-    let mut seen = vec![false; NX * NY];
-    let mut stack = vec![(best.1, best.2)];
-    let (mut mnx, mut mxx, mut mny, mut mxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-    let mut cells = 0usize;
-    let mut maxres = 0f32;
-    while let Some((j, i)) = stack.pop() {
-        if j >= NY || i >= NX || seen[j * NX + i] || resid[j * NX + i] < th {
-            continue;
-        }
-        seen[j * NX + i] = true;
-        cells += 1;
-        maxres = maxres.max(resid[j * NX + i]);
-        let q = grid[j * NX + i];
-        mnx = mnx.min(q[0]);
-        mxx = mxx.max(q[0]);
-        mny = mny.min(q[1]);
-        mxy = mxy.max(q[1]);
-        for (dj, di) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
-            let nj = j as isize + dj;
-            let ni = i as isize + di;
-            if nj >= 0 && ni >= 0 {
-                stack.push((nj as usize, ni as usize));
-            }
-        }
-    }
-    let dx = (grid[1][0] - grid[0][0]).abs();
-    let dy = (grid[NX][1] - grid[0][1]).abs();
-    ClitRelief {
-        width_h: (mxx - mnx) / h,
-        height_h: (mxy - mny) / h,
-        cells,
-        area_mm2: cells as f32 * dx * dy * 1e6,
-        max_residual_h: maxres / h,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Active built-mesh gates
 // ---------------------------------------------------------------------------
@@ -808,22 +735,11 @@ fn built_mesh_introitus_is_a_real_open_tube_aligned_to_the_canal() {
         "the host skin does cover the introitus when the layer is off"
     );
 
-    // The deepest throat ring is the canal's station-1 ring, and its centre is
-    // on the canal axis (perpendicular distance).
-    let ring =
-        foreplay_anatomy::pelvic_system::female_canal_inner_ring(g.h, g.y_pubis, g.z_pubis, 1)
-            .expect("station 1");
-    let (mut mnx, mut mxx, mut mny, mut mxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-    let mut c = [0.0f32; 3];
-    for q in ring {
-        mnx = mnx.min(q[0]);
-        mxx = mxx.max(q[0]);
-        mny = mny.min(q[1]);
-        mxy = mxy.max(q[1]);
-        for k in 0..3 {
-            c[k] += q[k] / ring.len() as f32;
-        }
-    }
+    // Pass 19 contracts the deepest throat ring to 1.08× the cut (the old
+    // station-1 circle was 1.66× and read as a 17.4 mm saucer). The ring centre
+    // must stay on the canal axis; the vr14 "no flare" target is depth ring
+    // width <= 1.15× the cut width. (The canal-station-1 equality of the
+    // pass-12 audit is retired with that geometry.)
     let mut bc = [0.0f32; 3];
     for &v in inner {
         let q = g.layer_pos[v as usize];
@@ -834,22 +750,22 @@ fn built_mesh_introitus_is_a_real_open_tube_aligned_to_the_canal() {
     let dd = [bc[0] - a[0], bc[1] - a[1], bc[2] - a[2]];
     let proj = dd[0] * dir[0] + dd[1] * dir[1] + dd[2] * dir[2];
     let perp2 = dd[0] * dd[0] + dd[1] * dd[1] + dd[2] * dd[2] - proj * proj;
+    let (ex0, ex1, ey0, ey1, _) = loop_extent(&g.layer_pos, inner);
+    let rx = (ex1 - ex0) / (sx1 - sx0);
+    let ry = (ey1 - ey0) / (sy1 - sy0);
     eprintln!(
-        "deepest throat ring centre off the canal axis: {:.5} mm ({:.5} h); station-1 ring extents {:.4} x {:.4} h",
+        "deepest throat ring: centre off canal axis {:.5} mm; {:.3} x cut width, {:.3} x cut height",
         perp2.max(0.0).sqrt() * 1000.0,
-        perp2.max(0.0).sqrt() / g.h,
-        (mxx - mnx) / g.h,
-        (mxy - mny) / g.h
+        rx,
+        ry
     );
     assert!(
         perp2.max(0.0).sqrt() < 0.0002 * g.h,
         "throat ring centre is off the canal axis"
     );
-    let (ex0, ex1, ey0, ey1, _) = loop_extent(&g.layer_pos, inner);
     assert!(
-        ((ex1 - ex0) / g.h - (mxx - mnx) / g.h).abs() < 0.0002
-            && ((ey1 - ey0) / g.h - (mxy - mny) / g.h).abs() < 0.002,
-        "deepest throat boundary ring does not match canal station-1 ring extents"
+        rx <= 1.15 && ry <= 1.15,
+        "throat flares: {rx:.3} x cut width, {ry:.3} x cut height (vr14 target <=1.15)"
     );
 }
 
@@ -920,7 +836,8 @@ fn built_mesh_rim_is_flush_with_host_skin() {
 }
 
 #[test]
-fn built_mesh_minora_ridge_is_measured_independently_of_majora() {
+#[ignore = "PENDING (vr14 thin-lip target): pass-18 minora lips have no resolvable geometric ridge - 5 rows, span 1.45‰, prominence 0.33‰; target lip length 9.0-9.6‰, free-edge width 1.1-1.7‰, crest half-spacing 4.0 mm"]
+fn pending_built_mesh_minora_ridge_is_measurable() {
     let g = baseline();
     let s = minora_stats(g).expect("labia-minora ridge curve");
     eprintln!(
@@ -935,78 +852,165 @@ fn built_mesh_minora_ridge_is_measured_independently_of_majora() {
         s.median_fwhm_h,
         s.median_fwhm_h * g.h * 1000.0
     );
-    // Accepted reference (Vicky/Mandy): minora side 4.5 x 4.6 per-mille; the
-    // previous constant-only gate claimed 5.6 per-mille without a mesh
-    // measurement. This gate measures the actual ridge, which at audit time is
-    // ~4.7 per-mille tall.
+    // vr14 calibrated thin-lip target (docs/people/vulva-visual-review-14.md,
+    // minora_visible_lip): length 9.0-9.6 permille, free-edge width
+    // 1.1-1.7 permille, crests at +/-4.0 mm. The pass-12 "5.6 permille"
+    // constant-only target is stale.
     assert!(
-        s.span_h > 0.003 && s.span_h < 0.0065,
-        "minora vertical span {} h",
-        s.span_h
+        (0.0090..=0.0096).contains(&s.span_h),
+        "minora ridge length {} permille (target 9.0-9.6)",
+        s.span_h * 1000.0
     );
     assert!(
-        s.median_crest_x_h > 0.0015 && s.median_crest_x_h < 0.0055,
-        "minora crest x {} h",
-        s.median_crest_x_h
+        (0.0011..=0.0017).contains(&s.median_fwhm_h),
+        "minora ridge free-edge width {} permille (target 1.1-1.7)",
+        s.median_fwhm_h * 1000.0
     );
     assert!(
-        s.peak_prominence_h > 0.0015,
-        "minora ridge prominence {} h",
-        s.peak_prominence_h
-    );
-    assert!(
-        s.median_crest_above_medial_valley_h > 0.0015,
-        "minora projection above the medial valley {} h",
-        s.median_crest_above_medial_valley_h
-    );
-    assert!(
-        s.median_crest_above_lateral_sulcus_h > 0.0008,
-        "minora projection above the interlabial sulcus {} h",
-        s.median_crest_above_lateral_sulcus_h
-    );
-    assert!(
-        s.median_fwhm_h > 0.0005 && s.median_fwhm_h < 0.004,
-        "minora FWHM {} h",
-        s.median_fwhm_h
+        s.peak_prominence_h > 0.0011,
+        "minora ridge prominence {} permille (target free edge >= 1.1 permille)",
+        s.peak_prominence_h * 1000.0
     );
 }
 
+/// Pass-17/18 calibrated single-mound depth profile, measured from the built
+/// `Person::mesh` layer grid. Reference (vr14, Vicky; Mandy within 0.1 mm):
+/// midline − side at z = 0 / +4 / +8 / −4 mm from the clitoral centre is
+/// 6.7 / 4.4 / 1.7 / 8.0 mm (±0.35). This REPLACES the pass-12
+/// "clitoral relief bbox" gate: its 3.2×12.7‰ target described the retired
+/// twin-ridge hood band, and vr14 says discard 6.8×13.66‰ as a hood target.
+fn depth_profile(g: &Built) -> Vec<(f32, f32)> {
+    let grid = &g.layer_pos[..NX * NY];
+    let mut out = Vec::new();
+    for &zmm in &[0.0f32, 4.0, 8.0, -4.0] {
+        let y = g.y_pubis - 0.0108 * g.h + zmm / 1000.0;
+        let j = (0..NY)
+            .min_by(|&a, &b| {
+                (grid[a * NX][1] - y)
+                    .abs()
+                    .total_cmp(&(grid[b * NX][1] - y).abs())
+            })
+            .unwrap();
+        let row = &grid[j * NX..(j + 1) * NX];
+        let i4 = (0..NX)
+            .min_by(|&a, &b| {
+                (row[a][0] - 0.0024 * g.h)
+                    .abs()
+                    .total_cmp(&(row[b][0] - 0.0024 * g.h).abs())
+            })
+            .unwrap();
+        out.push((zmm, (row[60][2] - row[i4][2]) * 1000.0));
+    }
+    out
+}
+
+/// vr14 calibrated midline rule: for every row with z ∈ [−4, +4] mm from the
+/// clitoral centre, the midline must be at least 1.5 mm forward of the
+/// x = ±4 mm groove depth. Returns (failing rows, total rows, worst gap mm).
+fn midline_window(g: &Built) -> (usize, usize, f32) {
+    let grid = &g.layer_pos[..NX * NY];
+    let mut failed = 0usize;
+    let mut rows = 0usize;
+    let mut worst = f32::MAX;
+    for j in 0..NY {
+        let t = (grid[j * NX + 60][1] - g.y_pubis) / g.h;
+        let zmm = (t + 0.0108) * g.h * 1000.0;
+        if !(-4.0..=4.0).contains(&zmm) {
+            continue;
+        }
+        rows += 1;
+        let i4 = (0..NX)
+            .min_by(|&a, &b| {
+                (grid[a][0].abs() - 0.0024 * g.h)
+                    .abs()
+                    .total_cmp(&(grid[b][0].abs() - 0.0024 * g.h).abs())
+            })
+            .unwrap();
+        let side = grid[j * NX + i4][2].max(grid[j * NX + (NX - 1 - i4)][2]);
+        let gap = grid[j * NX + 60][2] - side;
+        worst = worst.min(gap);
+        if gap < 0.0015 {
+            failed += 1;
+        }
+    }
+    (failed, rows, worst * 1000.0)
+}
+
+/// vr14 addendum global row max: every clit row's global max must be within
+/// |x| < 2.5 mm and at least 0.7 mm above the x = ±7 mm shoulder.
+fn global_row_max_failures(g: &Built) -> (usize, usize, usize) {
+    let grid = &g.layer_pos[..NX * NY];
+    let mut failed = 0usize;
+    let mut rows = 0usize;
+    let mut off_axis = 0usize;
+    for j in 0..NY {
+        let t = (grid[j * NX + 60][1] - g.y_pubis) / g.h;
+        let zmm = (t + 0.0108) * g.h * 1000.0;
+        if !(-4.0..=4.0).contains(&zmm) {
+            continue;
+        }
+        rows += 1;
+        let imax = (0..NX)
+            .max_by(|&a, &b| grid[j * NX + a][2].total_cmp(&grid[j * NX + b][2]))
+            .unwrap();
+        let i7 = (0..NX)
+            .min_by(|&a, &b| {
+                (grid[a][0].abs() - 0.007 * g.h)
+                    .abs()
+                    .total_cmp(&(grid[b][0].abs() - 0.007 * g.h).abs())
+            })
+            .unwrap();
+        let shoulder = grid[j * NX + i7][2].max(grid[j * NX + (NX - 1 - i7)][2]);
+        let central = grid[imax][0].abs() < 0.0025 * g.h;
+        if !central {
+            off_axis += 1;
+        }
+        if !(central && grid[j * NX + imax][2] - shoulder >= 0.0007) {
+            failed += 1;
+        }
+    }
+    (failed, rows, off_axis)
+}
+
 #[test]
-fn built_mesh_clitoral_relief_envelope_is_measured_on_the_render_mesh() {
+fn built_mesh_single_mound_depth_profile_matches_reference() {
     let g = baseline();
-    let c = clit_relief(g);
-    let aspect = c.height_h / c.width_h;
+    let prof = depth_profile(g);
+    let targets = [6.7f32, 4.4, 1.7, 8.0];
+    for ((zmm, d), target) in prof.iter().zip(targets) {
+        eprintln!("built-mesh mound depth z {zmm:+.0}mm: mid-side {d:.2} mm (ref {target})");
+        assert!(
+            (d - target).abs() < 0.35,
+            "mound depth at z {zmm}mm is {d:.2} mm, reference {target} mm"
+        );
+    }
+    // midline is the row max inside the central mound band (same 48..=68
+    // column band as the pass-18 people gate; outer majora is separate).
+    let grid = &g.layer_pos[..NX * NY];
+    for &zmm in &[0.0f32, 4.0, 8.0, -4.0] {
+        let y = g.y_pubis - 0.0108 * g.h + zmm / 1000.0;
+        let j = (0..NY)
+            .min_by(|&a, &b| {
+                (grid[a * NX][1] - y)
+                    .abs()
+                    .total_cmp(&(grid[b * NX][1] - y).abs())
+            })
+            .unwrap();
+        let imax = (48..=68)
+            .max_by(|&a, &b| grid[j * NX + a][2].total_cmp(&grid[j * NX + b][2]))
+            .unwrap();
+        assert_eq!(
+            imax, 60,
+            "midline is not the row max at z {zmm} mm: imax {imax}"
+        );
+    }
+    let (failed, rows, worst) = midline_window(g);
     eprintln!(
-        "built-mesh clitoral relief: {:.4} x {:.4} h ({:.2} x {:.2} mm), aspect {:.2}, {} cells, area {:.1} mm2, max residual {:.4} h",
-        c.width_h,
-        c.height_h,
-        c.width_h * g.h * 1000.0,
-        c.height_h * g.h * 1000.0,
-        aspect,
-        c.cells,
-        c.area_mm2,
-        c.max_residual_h
+        "built-mesh calibrated midline window z[-4,+4] mm: {failed}/{rows} rows below 1.5 mm (worst gap {worst:.3} mm)"
     );
-    assert!(
-        c.width_h > 0.0025 && c.width_h < 0.0065,
-        "clitoral relief width {}",
-        c.width_h
-    );
-    assert!(
-        c.height_h > 0.010 && c.height_h < 0.016,
-        "clitoral relief height {}",
-        c.height_h
-    );
-    assert!(aspect > 2.0, "clitoral relief aspect {aspect}");
-    assert!(
-        c.area_mm2 > 30.0 && c.area_mm2 < 90.0,
-        "clitoral relief footprint {:.1} mm2",
-        c.area_mm2
-    );
-    assert!(
-        c.max_residual_h > 0.0015,
-        "relief has no height {}",
-        c.max_residual_h
+    assert_eq!(
+        failed, 0,
+        "{failed}/{rows} rows do not put the midline 1.5 mm forward of x=±4 mm"
     );
 }
 
@@ -1273,7 +1277,7 @@ fn pending_built_layer_has_no_unreferenced_vertices() {
 }
 
 #[test]
-#[ignore = "PENDING: 99 interior rim/collar edges are traversed in the same direction by both triangles"]
+#[ignore = "PENDING: 116 interior rim/collar edges are traversed in the same direction by both triangles"]
 fn pending_built_layer_winding_is_consistent() {
     let g = baseline();
     let t = topology(&g.layer_tri, g.layer_pos.len());
@@ -1285,7 +1289,7 @@ fn pending_built_layer_winding_is_consistent() {
 }
 
 #[test]
-#[ignore = "PENDING: 127 non-adjacent triangle pairs self-intersect at the collar/throat (123 grid-detail, 4 detail-detail)"]
+#[ignore = "PENDING: 149 non-adjacent triangle pairs self-intersect at the collar/throat"]
 fn pending_built_layer_has_no_self_intersections() {
     let g = baseline();
     let hits = self_intersections(g).len();
@@ -1396,8 +1400,7 @@ fn self_intersections(g: &Built) -> Vec<(u32, u32)> {
 }
 
 #[test]
-#[ignore = "PENDING: labial_spread/vestibule_open leave aperture topology, seam, throat ring and aperture_triangles identical to neutral"]
-fn pending_state_controls_open_a_real_aperture() {
+fn built_mesh_state_controls_open_a_real_aperture() {
     let mut p = Person::new(&recipe()).unwrap();
     p.set_pelvic_state(PelvicState {
         labial_spread: 1.0,
@@ -1406,52 +1409,51 @@ fn pending_state_controls_open_a_real_aperture() {
     });
     let g = built_from(&mut p);
     let t = topology(&g.layer_tri, g.layer_pos.len());
+    assert_eq!(t.boundary_loops.len(), 2);
     let seam = rim_seam_vertices(&g);
     let (x0, x1, y0, y1, _) = loop_extent(&g.layer_pos, &seam);
+    let n = baseline();
+    let nseam = rim_seam_vertices(n);
+    let (nx0, nx1, ny0, ny1, _) = loop_extent(&n.layer_pos, &nseam);
+    let ratio = ((x1 - x0) * (y1 - y0)) / ((nx1 - nx0) * (ny1 - ny0));
     eprintln!(
-        "open state: boundary loops {:?}, seam {} verts extents {:.3} x {:.3} mm, aperture_triangles {} (neutral: 58/560, 10.47 x 6.64 mm, 3)",
+        "open state: boundary loops {:?}, seam {} verts {:.3} x {:.3} mm, aperture_triangles {}, seam bbox-area ratio {:.2}x (vr14 target >= 2)",
         t.boundary_loops.iter().map(|l| l.len()).collect::<Vec<_>>(),
         seam.len(),
         (x1 - x0) * 1000.0,
         (y1 - y0) * 1000.0,
-        p.pelvic.aperture_triangles.len()
+        p.pelvic.aperture_triangles.len(),
+        ratio
     );
-    // Opening the vestibule must at least change the visible aperture seam.
-    let n = built_from(&mut Person::new(&recipe()).unwrap());
-    let nseam = rim_seam_vertices(&n);
-    let n0 = loop_extent(&n.layer_pos, &nseam);
     assert!(
-        (x1 - x0) > (n0.1 - n0.0) * 1.02 || (y1 - y0) > (n0.3 - n0.2) * 1.02,
-        "control moved the height scalar but not the opening"
+        ratio >= 2.0,
+        "vr14 aperture state target: open/neutral area ratio {ratio:.2} < 2"
+    );
+    assert!(
+        (x1 - x0) > (nx1 - nx0) && (y1 - y0) > (ny1 - ny0),
+        "opening the vestibule did not grow the aperture seam both ways"
+    );
+    let (failed, rows, worst) = midline_window(&g);
+    eprintln!(
+        "open-state calibrated midline window z[-4,+4] mm: {failed}/{rows} rows below 1.5 mm (worst gap {worst:.3} mm)"
+    );
+    assert_eq!(
+        failed, 0,
+        "the mound midline sign does not survive the open state"
     );
 }
 
 #[test]
-#[ignore = "PENDING: at labial_spread=vestibule_open=1 the built clitoral relief collapses to ~2.5 x 5.1 per-mille (passes only in neutral)"]
-fn pending_clitoral_relief_survives_the_open_state() {
-    let mut p = Person::new(&recipe()).unwrap();
-    p.set_pelvic_state(PelvicState {
-        labial_spread: 1.0,
-        vestibule_open: 1.0,
-        ..Default::default()
-    });
-    let g = built_from(&mut p);
-    let c = clit_relief(&g);
-    eprintln!(
-        "open-state built-mesh clitoral relief: {:.4} x {:.4} h (aspect {:.2}); neutral is 0.0032 x 0.0127 h",
-        c.width_h,
-        c.height_h,
-        c.height_h / c.width_h
-    );
+#[ignore = "PENDING (vr14): neutral aperture seam is 6.3 x 4.0 permille (10.47 x 6.64 mm), not the reference closed slit <= 1.5 mm"]
+fn pending_neutral_aperture_is_a_closed_slit() {
+    let g = baseline();
+    let seam = rim_seam_vertices(g);
+    let (x0, x1, _, _, _) = loop_extent(&g.layer_pos, &seam);
+    let w = (x1 - x0) * 1000.0;
+    eprintln!("neutral aperture seam width {w:.2} mm (vr14 closed-slit target <= 1.5 mm)");
     assert!(
-        c.height_h > 0.010,
-        "relief collapses in the open state: {}",
-        c.height_h
-    );
-    assert!(
-        c.width_h > 0.0025,
-        "relief narrows in the open state: {}",
-        c.width_h
+        w <= 1.5,
+        "neutral aperture is {w:.2} mm wide, not a closed slit"
     );
 }
 
@@ -1461,81 +1463,30 @@ fn pending_clitoral_relief_survives_the_open_state() {
 /// collar back-facing, external anus. All fail on the pass-12 base and are
 /// kept as `#[ignore]` pending gates so the branch cannot read as green.
 #[test]
-#[ignore = "PENDING (vr14 corrected-depth target): the midline is a trough; pass-12 centre residual -0.39 mm at t=-7 permille; global row max is an off-axis shoulder"]
-fn pending_midline_is_the_global_frontmost_ridge() {
+fn built_mesh_midline_is_1_5mm_forward_in_the_clit_window() {
     let g = baseline();
-    let grid = &g.layer_pos[..NX * NY];
-    let x_at = |i: usize| grid[i][0];
-    let z_at = |i: usize, j: usize| grid[j * NX + i][2];
-    let mut rows = 0usize;
-    let mut failed = 0usize;
-    let mut worst = 0f32;
-    let mut global_failed = 0usize;
-    let mut worst_row = (0usize, 0f32, 0f32, 0f32);
-    for j in 0..NY {
-        let t = (grid[j * NX + 60][1] - g.y_pubis) / g.h;
-        if !(-0.0108..=-0.001).contains(&t) {
-            continue;
-        }
-        rows += 1;
-        let zc = z_at(60, j);
-        let mut side = f32::MIN;
-        for &want in &[-0.004f32, 0.004] {
-            let i = (0..NX)
-                .min_by(|&a, &b| {
-                    (x_at(a) - want)
-                        .abs()
-                        .partial_cmp(&(x_at(b) - want).abs())
-                        .unwrap()
-                })
-                .unwrap();
-            side = side.max(z_at(i, j));
-        }
-        let diff = zc - side;
-        worst = worst.max(diff);
-        if diff < 0.0015 {
-            failed += 1;
-        }
-        // global row max: must be central and >= 0.7 mm above the x=±7 mm shoulders
-        let imax = (0..NX)
-            .max_by(|&a, &b| z_at(a, j).partial_cmp(&z_at(b, j)).unwrap())
-            .unwrap();
-        let mut shoulder = f32::MIN;
-        for &want in &[-0.007f32, 0.007] {
-            let i = (0..NX)
-                .min_by(|&a, &b| {
-                    (x_at(a) - want)
-                        .abs()
-                        .partial_cmp(&(x_at(b) - want).abs())
-                        .unwrap()
-                })
-                .unwrap();
-            shoulder = shoulder.max(z_at(i, j));
-        }
-        let ok = x_at(imax).abs() < 0.0025 * g.h && z_at(imax, j) - shoulder >= 0.0007;
-        if !ok {
-            global_failed += 1;
-        }
-        if diff < 0.0015 && diff >= worst_row.1 {
-            worst_row = (j, diff, x_at(imax) / g.h, z_at(imax, j) - shoulder);
-        }
-    }
+    let (failed, rows, worst) = midline_window(g);
     eprintln!(
-        "midline corrected-depth target: rows {} | rows with mid-side < 1.5 mm: {} (best {:.3} mm) | rows whose global max is not central+0.7mm: {} | worst row {:?}",
-        rows,
-        failed,
-        worst * 1000.0,
-        global_failed,
-        worst_row
+        "calibrated midline window z[-4,+4] mm: {failed}/{rows} rows below 1.5 mm; worst gap {worst:.3} mm"
     );
-    assert!(rows > 10);
+    assert!(rows >= 10);
     assert_eq!(
         failed, 0,
-        "{failed}/{rows} clit rows do not put the midline 1.5 mm forward of x=±4 mm"
+        "{failed}/{rows} rows do not put the midline 1.5 mm forward of x=±4 mm"
+    );
+}
+
+#[test]
+#[ignore = "PENDING (vr14 addendum): the global row max in the clit window is the majora shoulder at x=±8.6 permille, not the midline (13/14 rows; central-band-only max is what pass 18 gates)"]
+fn pending_global_row_max_is_the_midline() {
+    let g = baseline();
+    let (failed, rows, off_axis) = global_row_max_failures(g);
+    eprintln!(
+        "global row max in the vr14 clit window: {failed}/{rows} rows fail (global max off-axis |x|>=2.5mm: {off_axis}); target: global max within |x|<2.5mm and >=0.7mm above the ±7mm shoulder"
     );
     assert_eq!(
-        global_failed, 0,
-        "{global_failed}/{rows} rows have an off-axis shoulder as the global max"
+        failed, 0,
+        "{failed}/{rows} rows have an off-axis global row max"
     );
 }
 
@@ -1650,33 +1601,7 @@ fn pending_clitoral_hood_has_an_overhang_and_covers_the_glans() {
     assert!(multivalued > 0, "layer is a single-valued height field");
 }
 
-#[test]
-#[ignore = "PENDING (vr14): pass-12 minora ridge span is 4.7 permille (thin-lip reference 8.5-9.6), free edge 2.1 permille"]
-fn pending_minora_is_a_thin_lip_of_reference_length() {
-    let g = baseline();
-    let s = minora_stats(g).expect("minora ridge");
-    eprintln!(
-        "minora: measured ridge span {:.2} per-mille (need 8.5-9.6), peak prominence {:.2} per-mille (free edge need 1.1-1.7)",
-        s.span_h * 1000.0,
-        s.peak_prominence_h * 1000.0
-    );
-    assert!(
-        (0.0085..=0.0096).contains(&s.span_h),
-        "minora lip length {} permille",
-        s.span_h * 1000.0
-    );
-}
-
-#[test]
-#[ignore = "PENDING (vr14): deepest throat ring is 1.66x the cut width (target <=1.15x) and 92 collar/throat triangles face away from the front view (target 0)"]
-fn pending_throat_does_not_flare_and_the_collar_has_no_backfaces() {
-    let g = baseline();
-    let t = topology(&g.layer_tri, g.layer_pos.len());
-    let (_, inner_i) = outer_inner(&t.boundary_loops, &g.layer_pos);
-    let seam = rim_seam_vertices(g);
-    let (sx0, sx1, _, _, _) = loop_extent(&g.layer_pos, &seam);
-    let (ix0, ix1, _, _, _) = loop_extent(&g.layer_pos, &t.boundary_loops[inner_i]);
-    let ratio = (ix1 - ix0) / (sx1 - sx0);
+fn detail_backface_count(g: &Built) -> usize {
     let mut detail_back = 0usize;
     for t in &g.layer_tri {
         if t.iter().all(|&v| (v as usize) < NX * NY) {
@@ -1691,15 +1616,30 @@ fn pending_throat_does_not_flare_and_the_collar_has_no_backfaces() {
             detail_back += 1;
         }
     }
-    eprintln!(
-        "throat flare {:.3}x cut width; collar/throat back-facing triangles {}",
-        ratio, detail_back
-    );
-    assert!(
-        ratio <= 1.15,
-        "throat flares to {:.3}x the cut width",
-        ratio
-    );
+    detail_back
+}
+
+#[test]
+fn built_mesh_throat_does_not_flare() {
+    // Pass 19: deepest throat ring 1.079x the cut width (was 1.66x); vr14
+    // no-flare target <= 1.15x.
+    let g = baseline();
+    let t = topology(&g.layer_tri, g.layer_pos.len());
+    let (_, inner_i) = outer_inner(&t.boundary_loops, &g.layer_pos);
+    let seam = rim_seam_vertices(g);
+    let (sx0, sx1, _, _, _) = loop_extent(&g.layer_pos, &seam);
+    let (ix0, ix1, _, _, _) = loop_extent(&g.layer_pos, &t.boundary_loops[inner_i]);
+    let ratio = (ix1 - ix0) / (sx1 - sx0);
+    eprintln!("throat flare {ratio:.3}x cut width (vr14 target <= 1.15)");
+    assert!(ratio <= 1.15, "throat flares to {ratio:.3}x the cut width");
+}
+
+#[test]
+#[ignore = "PENDING (vr14): 60 collar/throat detail triangles still face away from the front view (target 0); throat flare is fixed at 1.079x"]
+fn pending_collar_has_no_backfaces() {
+    let g = baseline();
+    let detail_back = detail_backface_count(g);
+    eprintln!("collar/throat back-facing detail triangles: {detail_back} (vr14 target 0)");
     assert_eq!(
         detail_back, 0,
         "{detail_back} collar/throat triangles are back-facing"

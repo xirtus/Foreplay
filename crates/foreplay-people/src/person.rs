@@ -500,6 +500,29 @@ impl Person {
         Self::build(recipe, body, None, Some(face), None, None, true)
     }
 
+    /// A body measured off a model plus its fitted scanned face: the calves
+    /// are already the model's own, so do not sculpt them again. This is the
+    /// measured-body-with-face path [`crate::body_fit::BodyPreset::person`]
+    /// uses for presets carrying `scan` and `face`.
+    pub(crate) fn from_measured_with_scan_face(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+    ) -> Result<Self, PersonError> {
+        Self::build(recipe, body, None, Some(face), None, None, false)
+    }
+
+    /// [`Person::from_measured_with_scan_face`] plus a dense numeric face warp.
+    pub(crate) fn from_measured_with_scan_face_warp(
+        recipe: &PersonRecipe,
+        body: [f32; BODY_COMPONENTS],
+        face: &[f32],
+        warp: &FaceWarp,
+    ) -> Result<Self, PersonError> {
+        warp.validate().map_err(PersonError::Face)?;
+        Self::build(recipe, body, None, Some(face), None, Some(warp), false)
+    }
+
     /// [`Person::with_scan_face`] plus a dense numeric [`FaceWarp`] on top of
     /// the 170 GNM numbers. This is what a fitted reference-face preset uses;
     /// `recipe.scan_face` still scales both.
@@ -753,7 +776,21 @@ impl Person {
         let body = GennyBody::from_rigged(&anatomy, &rig)?;
         let (glo, ghi) = y_range(&body.rest_positions);
         let head_scale = (ghi - glo) / recipe.height_m;
-        let pelvic = PelvicAnatomy::build(&body, &anatomy, recipe, ghi - glo);
+        let pelvic = PelvicAnatomy::try_build_with_state(
+            &body,
+            &anatomy,
+            recipe,
+            ghi - glo,
+            PelvicState::default(),
+        )
+        .unwrap_or_else(|| {
+            PelvicAnatomy::empty(
+                recipe,
+                PelvicState::default(),
+                0.506 * (ghi - glo),
+                0.0,
+            )
+        });
         let outfit = Outfit::random(recipe.seed, recipe.sex);
         let regions = outfit.regions(&body.rest_positions);
         let mut person = Person {
@@ -792,7 +829,7 @@ impl Person {
     /// the neutral layer exactly. Call `mesh` afterwards as usual.
     pub fn set_pelvic_state(&mut self, state: PelvicState) {
         let lm = self.pelvic.pubic_landmark();
-        self.pelvic = PelvicAnatomy::build_with_state_at(
+        if let Some(p) = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -800,8 +837,10 @@ impl Person {
             state,
             lm[0],
             lm[1],
-        );
-        self.couple_pelvic_skin_weights();
+        ) {
+            self.pelvic = p;
+            self.couple_pelvic_skin_weights();
+        }
     }
 
     /// Rebuild the external pelvic layer after the rest skin moved (a body
@@ -811,7 +850,10 @@ impl Person {
     pub fn rebuild_pelvic(&mut self) {
         let state = self.pelvic.state;
         let lm = self.pelvic.pubic_landmark();
-        self.pelvic = PelvicAnatomy::build_with_state_at(
+        // A wrapped crotch can move out of the pubis-anchored grid; then the
+        // rebuild has no valid sample and we keep the old layer (which is
+        // still bound to the moved host triangles) instead of panicking.
+        if let Some(p) = PelvicAnatomy::build_with_state_at(
             &self.body,
             &self.anatomy,
             &self.recipe,
@@ -819,8 +861,10 @@ impl Person {
             state,
             lm[0],
             lm[1],
-        );
-        self.couple_pelvic_skin_weights();
+        ) {
+            self.pelvic = p;
+            self.couple_pelvic_skin_weights();
+        }
     }
 
     /// Pin the host skin the external pelvic layer rides to the pelvis.
@@ -877,6 +921,24 @@ impl Person {
                 Region::Shoes => self.outfit.shoes,
             })
             .collect()
+    }
+
+    /// Apply the crotch resurfacing pass to the rest skin (docs/people/
+    /// crotch-resurfacing-pass-1.md): lift the fixed midline underside strip
+    /// onto the reference fourchette / perineal body / anus arc. Rest
+    /// positions only; topology, weights and the closed manifold stay.
+    ///
+    /// This is opt-in rather than part of [`Person::new`]: the external pelvic
+    /// layer is a height field grown from the anterior skin, and moving the
+    /// skin under it without re-growing the layer violates
+    /// `pelvic.rest_positions == pelvic.place(rest_skin)` and the layer's
+    /// measured shape gates. The vulva re-registration agent calls this and
+    /// then rebuilds its layer on the resurfaced skin. Returns the moved
+    /// vertex count.
+    pub fn resurface_crotch(&mut self) -> usize {
+        let [py, pz] = self.pelvic.pubic_landmark();
+        let h = self.rest_height();
+        crate::crotch::resurface(&mut self.body.rest_positions, py, pz, h, self.recipe.sex)
     }
 
     /// Moves the rest skin (Genny T-pose space, welded vertex order) by

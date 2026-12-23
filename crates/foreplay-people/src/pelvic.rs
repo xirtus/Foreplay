@@ -305,6 +305,21 @@ impl PelvicAnatomy {
         height: f32,
         state: PelvicState,
     ) -> Self {
+        Self::try_build_with_state(body, anatomy, recipe, height, state)
+            .expect("pelvic anatomy: no anterior pelvic skin under the vulva")
+    }
+
+    /// As [`PelvicAnatomy::build_with_state`], but `None` when the anterior
+    /// pubic skin cannot be sampled (wrapped bodies can move the crotch out
+    /// of the region the height field runs over). Callers keep the previous
+    /// layer or use an empty one; they never panic during a body fit/wrap.
+    pub(crate) fn try_build_with_state(
+        body: &foreplay_anatomy::rigged::GennyBody,
+        anatomy: &AnatomyAsset,
+        recipe: &PersonRecipe,
+        height: f32,
+        state: PelvicState,
+    ) -> Option<Self> {
         let state = state.clamped();
         let h = height.max(0.5);
         // Pubic symphysis height: midpoint of the two pubis tail points.
@@ -333,14 +348,14 @@ impl PelvicAnatomy {
         state: PelvicState,
         y_pubis: f32,
         z_pubis: f32,
-    ) -> Self {
+    ) -> Option<Self> {
         let state = state.clamped();
         let verts = &body.rest_positions;
         let tris = &body.triangles;
         let h = height.max(0.5);
         let male = recipe.sex >= 0.5;
         if male {
-            Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state)
+            Some(Self::male(verts, tris, y_pubis, z_pubis, h, recipe, state))
         } else {
             Self::female(verts, tris, y_pubis, z_pubis, h, recipe, state)
         }
@@ -357,6 +372,28 @@ impl PelvicAnatomy {
     pub(crate) fn shift_pubic_landmark(&mut self, shift: [f32; 3]) {
         self.y_pubis += shift[1];
         self.z_pubis += shift[2];
+    }
+
+    /// A layer with no geometry: the fallback for bodies whose anterior
+    /// pubic skin cannot be sampled (for example very extreme fit candidates).
+    pub(crate) fn empty(
+        recipe: &PersonRecipe,
+        state: PelvicState,
+        y_pubis: f32,
+        z_pubis: f32,
+    ) -> Self {
+        Self {
+            form: if recipe.sex >= 0.5 { PelvicForm::Male } else { PelvicForm::Female },
+            state: state.clamped(),
+            rest_positions: Vec::new(),
+            triangles: Vec::new(),
+            bind: Vec::new(),
+            anchor: Vec::new(),
+            tint: Vec::new(),
+            aperture_triangles: Vec::new(),
+            y_pubis,
+            z_pubis,
+        }
     }
 
     /// Posed positions and smooth normals for posed host skin.
@@ -462,6 +499,60 @@ impl PelvicAnatomy {
 // Female: a ray-projected height field over the anterior pelvic skin.
 // ---------------------------------------------------------------------------
 
+/// Whether the cells marked true form exactly one closed boundary loop that
+/// stays off the grid border. `cells[j * (nx - 1) + i]` is cell (i, j).
+fn aperture_cells_are_one_loop(cells: &[bool], nx: usize, ny: usize) -> bool {
+    let (cw, ch) = (nx - 1, ny - 1);
+    let inside = |j: usize, i: usize| cells[j * cw + i];
+    let mut adj: std::collections::HashMap<(usize, usize), Vec<(usize, usize)>> =
+        std::collections::HashMap::new();
+    for j in 0..ch {
+        for i in 0..cw {
+            if !inside(j, i) {
+                continue;
+            }
+            // A removed cell on the grid border would break the outer perimeter.
+            if j == 0 || i == 0 || j + 1 == ch || i + 1 == cw {
+                return false;
+            }
+            let mut add = |a: (usize, usize), b: (usize, usize)| {
+                adj.entry(a).or_default().push(b);
+                adj.entry(b).or_default().push(a);
+            };
+            if !inside(j - 1, i) {
+                add((j, i), (j, i + 1));
+            }
+            if !inside(j + 1, i) {
+                add((j + 1, i), (j + 1, i + 1));
+            }
+            if !inside(j, i - 1) {
+                add((j, i), (j + 1, i));
+            }
+            if !inside(j, i + 1) {
+                add((j, i + 1), (j + 1, i + 1));
+            }
+        }
+    }
+    if adj.is_empty() || adj.values().any(|nb| nb.len() != 2) {
+        return false;
+    }
+    let start = *adj.keys().min().expect("non-empty boundary");
+    let mut prev = start;
+    let mut cur = adj[&start][0];
+    let mut seen = 1usize;
+    while cur != start {
+        let nb = &adj[&cur];
+        let next = if nb[0] == prev { nb[1] } else { nb[0] };
+        prev = cur;
+        cur = next;
+        seen += 1;
+        if seen > adj.len() {
+            return false;
+        }
+    }
+    seen == adj.len()
+}
+
 /// Re-express a new rest point in the triangle frame of an existing bind
 /// (the generated collar vertices ride the same host triangle).
 fn bind_at(verts: &[[f32; 3]], tris: &[[u32; 3]], like: &Bind, q: [f32; 3]) -> Bind {
@@ -553,7 +644,7 @@ impl PelvicAnatomy {
         h: f32,
         recipe: &PersonRecipe,
         state: PelvicState,
-    ) -> Self {
+    ) -> Option<Self> {
         let bf = recipe.body_fat.clamp(0.05, 0.50);
         let spread = state.labial_spread;
         let open = state.vestibule_open;
@@ -594,10 +685,18 @@ impl PelvicAnatomy {
                 break;
             }
         }
-        assert!(
-            hits.iter().all(Option::is_some),
-            "female pelvic anatomy: no anterior pelvic skin under the vulva"
-        );
+        if !hits.iter().all(Option::is_some) {
+            // No anterior skin at the grid samples: for a wrapped body the
+            // crotch can move (or open) far enough that the pubis-anchored
+            // height field no longer finds a window. Say so with None rather
+            // than panicking; callers keep the previous layer (rebuild) or
+            // fall back to an empty layer (fit candidates).
+            eprintln!(
+                "female pelvic: no anterior skin under the vulva in the sampled grid ({} of {} samples miss); keeping previous/empty layer",
+                hits.iter().filter(|h| h.is_none()).count(), hits.len()
+            );
+            return None;
+        }
         let mut layer = Layer::new();
         let mut index = vec![0u32; NX * NY];
         for j in 0..NY {
@@ -859,27 +958,47 @@ impl PelvicAnatomy {
             let v = (y - ap_cy) / ap_ry;
             u * u + v * v < 1.0
         };
+        // Decide whether the aperture cells make a simple loop on the grid
+        // (and do not touch its border). A fit candidate can have a raised
+        // y_bot (a crotch gap), which pushes the aperture ellipse over the
+        // border: that leaves a path, not a loop, and the rim/throat code
+        // below needs a loop. In that case keep the closed height-field
+        // sheet (no introitus) rather than panicking during a fit. The six
+        // fitted reference bodies take the normal path.
+        let mut cell_inside = vec![false; (NX - 1) * (NY - 1)];
         for j in 0..NY - 1 {
             for i in 0..NX - 1 {
+                let ids = [
+                    index[j * NX + i],
+                    index[j * NX + i + 1],
+                    index[(j + 1) * NX + i],
+                    index[(j + 1) * NX + i + 1],
+                ];
+                let (mut cx, mut cy) = (0.0f32, 0.0f32);
+                for id in ids {
+                    let p = layer.rest_positions[id as usize];
+                    cx += 0.25 * p[0];
+                    cy += 0.25 * p[1];
+                }
+                cell_inside[j * (NX - 1) + i] = inside_ap(cx, cy);
+            }
+        }
+        let hole_ok = aperture_cells_are_one_loop(&cell_inside, NX, NY);
+        for j in 0..NY - 1 {
+            for i in 0..NX - 1 {
+                if hole_ok && cell_inside[j * (NX - 1) + i] {
+                    continue;
+                }
                 let a = index[j * NX + i];
                 let b = index[j * NX + i + 1];
                 let c = index[(j + 1) * NX + i];
                 let d = index[(j + 1) * NX + i + 1];
-                let (pa, pb, pc, pd) = (
-                    layer.rest_positions[a as usize],
-                    layer.rest_positions[b as usize],
-                    layer.rest_positions[c as usize],
-                    layer.rest_positions[d as usize],
-                );
-                let cx = 0.25 * (pa[0] + pb[0] + pc[0] + pd[0]);
-                let cy = 0.25 * (pa[1] + pb[1] + pc[1] + pd[1]);
-                if inside_ap(cx, cy) {
-                    continue;
-                }
                 layer.tri(a, b, d);
                 layer.tri(a, d, c);
             }
         }
+        let mut aperture_triangles = Vec::new();
+        if hole_ok {
 
         // Boundary loop of the new hole (interior boundary edges).
         let mut edge_use: std::collections::HashMap<(u32, u32), u32> =
@@ -1059,7 +1178,6 @@ impl PelvicAnatomy {
         }
 
         // Body-skin triangles beneath the aperture (hidden by Person::mesh).
-        let mut aperture_triangles = Vec::new();
         for (ti, t) in tris.iter().enumerate() {
             let (a, b, c) = (
                 verts[t[0] as usize],
@@ -1076,7 +1194,9 @@ impl PelvicAnatomy {
             }
         }
 
-        PelvicAnatomy {
+        }
+
+        Some(PelvicAnatomy {
             form: PelvicForm::Female,
             state,
             rest_positions: layer.rest_positions,
@@ -1087,7 +1207,7 @@ impl PelvicAnatomy {
             aperture_triangles,
             y_pubis,
             z_pubis,
-        }
+        })
     }
 
     // -----------------------------------------------------------------------

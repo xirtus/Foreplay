@@ -1,0 +1,113 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Crotch resurfacing: a midline cleft the vulva and perineum can sit on.
+//!
+//! The reference plate's corrected frame (docs/people/vulva-visual-review-14.md
+//! addendum 3, docs/people/anus-perineum-corrected-frame.md) puts the
+//! fourchette, perineal body and anus core on a near-straight midline arc that
+//! the MHR body's sealed crotch does not have: our crotch is a convex
+//! underside 13–79 mm below that arc. This pass lifts the midline underside
+//! strip onto the arc and leaves everything else alone. It moves rest
+//! positions only — same vertices, same triangles, same weights — so the body
+//! stays one closed manifold and every pose path keeps working.
+//!
+//! Width is deliberately the proven-safe one: the fixed midline seed strip
+//! (11 basis vertices, ±5 mm). Wider smooth and step weights were tried and
+//! pushed the MHR crotch's tiny fold pairs through each other; this strip
+//! gives 0 crotch-zone triangle crossings (0 before), 0 non-manifold edges
+//! and the three reference landmarks within 2 mm. A position-threshold weight
+//! was rejected too: a 1 cm fat-pad move changed the lift by 7.7 cm. The
+//! seed set is a topology mask, so a shape change cannot make it flip.
+//! Widening needs the folded midline band rebuilt (next slice).
+//!
+//! Only numbers derived from the reference measurements are used here; no
+//! reference tessellation, image or texture is included.
+
+/// Height at which the reference targets were measured (m).
+pub(crate) const REF_HEIGHT: f32 = 1.663_43;
+/// z_pubis at [`REF_HEIGHT`] (m): the target z offsets are relative to it.
+const REF_Z_PUBIS: f32 = 0.071_676_52;
+
+/// Fixed basis-vertex midline seeds (woman 12's |x| ≤ 5 mm floor rows:
+/// 5723..5730, 5833..5835). The basis topology is the same for every body,
+/// so these are the same anatomical strip on every person; unlike an x/y
+/// threshold they never flip when a fat pad moves the skin. They are basis
+/// vertex indices, not reference data.
+const MIDLINE_SEEDS: [usize; 11] = [
+    5723, 5724, 5725, 5726, 5727, 5728, 5729, 5730, 5833, 5834, 5835,
+];
+
+/// Reference-derived midline targets in `(z, y)`: fourchette, perineal body,
+/// anus core. Scaled with the person's rest height and anchored at the
+/// anatomical pubis.
+pub fn targets(y_pubis: f32, z_pubis: f32, height: f32) -> [(f32, f32); 3] {
+    let s = height / REF_HEIGHT;
+    let zf = z_pubis + (0.065 - REF_Z_PUBIS) * s;
+    let zp = z_pubis + (0.030 - REF_Z_PUBIS) * s;
+    let za = z_pubis + (-0.006 - REF_Z_PUBIS) * s;
+    [
+        (zf, y_pubis - 0.0034 * height),
+        (zp, y_pubis + 0.0021 * height),
+        (za, y_pubis + 0.0076 * height),
+    ]
+}
+
+/// y of the (near-straight) target arc at `z`: the quadratic through the three
+/// landmarks, extrapolated linearly outside the measured span.
+pub fn arc_y(z: f32, t: [(f32, f32); 3]) -> f32 {
+    let (z0, y0) = t[0];
+    let (z1, y1) = t[1];
+    let (z2, y2) = t[2];
+    let l0 = (z - z1) * (z - z2) / ((z0 - z1) * (z0 - z2));
+    let l1 = (z - z0) * (z - z2) / ((z1 - z0) * (z1 - z2));
+    let l2 = (z - z0) * (z - z1) / ((z2 - z0) * (z2 - z1));
+    y0 * l0 + y1 * l1 + y2 * l2
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Raise the fixed midline underside strip onto the target arc. Returns the
+/// number of vertices moved. `sex` blends the lift (0 = woman, 1 = no change).
+pub fn resurface(pos: &mut [[f32; 3]], y_pubis: f32, z_pubis: f32, height: f32, sex: f32) -> usize {
+    let strength = (1.0 - sex).clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return 0;
+    }
+    let t = targets(y_pubis, z_pubis, height);
+    let s = height / REF_HEIGHT;
+    let (za, _) = t[2];
+    let z_hold = za - 0.010 * s;
+    let z_back = za - 0.030 * s;
+    let mut moved = 0usize;
+    for &i in MIDLINE_SEEDS.iter() {
+        let p = &mut pos[i];
+        let wz = if p[2] < z_hold {
+            smooth((p[2] - z_back) / (z_hold - z_back))
+        } else {
+            1.0
+        };
+        let w = wz * strength;
+        let d = (arc_y(p[2], t) - p[1]).max(0.0);
+        if w > 1e-6 && d > 0.0 {
+            p[1] += w * d;
+            moved += 1;
+        }
+    }
+    moved
+}
+
+/// Rest height of a vertex list (m).
+pub(crate) fn rest_height_of(pos: &[[f32; 3]]) -> f32 {
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    for p in pos {
+        lo = lo.min(p[1]);
+        hi = hi.max(p[1]);
+    }
+    hi - lo
+}
