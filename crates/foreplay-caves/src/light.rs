@@ -5,7 +5,7 @@
 use bevy_math::Vec3;
 use foreplay_quarry::grid::{Grid, layers};
 
-/// A lamp with a power such that `power / distance²` is the light on a face turned to it.
+/// A lamp with a power such that `power / distance²` is the light on a face turned to it, from about a metre away.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamp {
     pub at: Vec3,
@@ -143,7 +143,8 @@ impl<'c> Light<'c> {
                 let d2 = e.length_squared().max(0.04);
                 let far = d2.sqrt();
                 let face = n.dot(e / far);
-                let full = l.power / d2 * face;
+                // a lamp is not a point: right beside one it does not burn the wall white
+                let full = l.power / (d2 + 0.25) * face;
                 if full < 0.002 || march(self.grid, from, e / far, far - 0.15).is_some() {
                     0.0
                 } else {

@@ -143,11 +143,25 @@ fn cave_look(at: CaveAt) -> CaveSkin {
             let g2 = cave_chip(p * vec3f(37.0, 45.0, 37.0) + 0.3 * rock_n(p * 23.0));
             let g3 = cave_chip(p * 105.0);
             let some = rock_ss(-0.35, 0.25, rock_n(p * 1.6 + 12.0));
-            slope += g1.xyz * 0.80 * k5;
-            slope += g2.xyz * 0.80 * mix(0.4, 1.0, some) * k15;
-            slope += g3.xyz * 0.60 * mix(0.4, 1.0, some) * k4;
+            slope += g1.xyz * 0.60 * k5;
+            slope += g2.xyz * 0.55 * mix(0.4, 1.0, some) * k15;
+            slope += g3.xyz * 0.45 * mix(0.4, 1.0, some) * k4;
+            // the break goes around the crystals and tears some out: the same rough, open grain as
+            // under the pick, from a finger's width down
+            slope += (rock_nd(p * 21.0).xyz * 0.26 + rock_nd(p * 60.0).xyz * 0.34) * k5;
+            slope += rock_nd(p * 170.0).xyz * 0.30 * k15;
+            let pit = rock_n(p * 34.0 + 71.0) + 0.7 * rock_n(p * 83.0 + 13.0) * k15 + 0.35 * blot;
+            let pore = rock_ss(0.22, 0.75, pit) * k5;
+            slope += (rock_nd(p * 34.0 + 71.0).xyz * 0.30 + rock_nd(p * 83.0 + 13.0).xyz * 0.24 * k15) * pore;
             c = mix(c, vec3f(dot(c, vec3f(0.30, 0.55, 0.15))) * vec3f(0.95, 1.0, 1.04), 0.60);
-            c *= 0.78 * (1.0 + 0.24 * blot) * (1.0 + 0.30 * g1.w * k5) * (1.0 + 0.30 * g2.w * k15);
+            c *= 0.78 * (1.0 + 0.24 * blot) * (1.0 + 0.12 * g1.w * k5) * (1.0 + 0.16 * g2.w * k15);
+            c *= (1.0 + 0.34 * rock_n(p * 60.0) * k5) * mix(1.0, 0.42, pore);
+            if (a.rock == 0u || a.rock == 5u) {
+                let big = rock_grains(p * 150.0);
+                let small = rock_grains(p * 330.0 + 4.0);
+                c *= 1.0 + 0.55 * step(0.62, big.y) * rock_keep(0.007, a.px) + 0.35 * (small.z - 0.5) * k4;
+                c *= 1.0 - 0.72 * step(0.80, small.y) * rock_ss(0.0, 0.2, small.x) * k4;
+            }
             // seams run through the rock in planes; iron bled out of them and ran down the wall
             let w = p + 0.10 * vec3f(rock_n(p * 1.5), rock_n(p * 1.5 + 20.0), rock_n(p * 1.5 + 40.0));
             let s1 = dot(w, normalize(vec3f(0.55, 0.80, 0.25))) * 0.62;

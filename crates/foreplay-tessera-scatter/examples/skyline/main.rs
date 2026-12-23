@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Draws the skyline set: the Chrysler Building in its Manhattan blocks and the Guggenheim on
+//! Fifth Avenue, built piece by piece.
+//!
+//! `cargo run --release -p foreplay-tessera-scatter --example skyline -- [--view chrysler|chrysler_crown|chrysler_street|empire|empire_top|empire_street|seagram|seagram_plaza|guggenheim|guggenheim_inside|all]
+//!  [--size WxH] [--samples S] [--out DIR]`
+
+mod city;
+#[allow(dead_code)]
+#[path = "../townhouse/house.rs"]
+mod house;
+#[allow(dead_code)]
+#[path = "../townhouse/render.rs"]
+mod render;
+
+use std::time::Instant;
+
+use bevy_math::{DVec2, DVec3};
+use foreplay_polyamour::building_model::BuildingModel;
+use foreplay_polyamour::skyline_chrysler::{ChryslerSpec, chrysler};
+use foreplay_polyamour::skyline_empire::{EmpireSpec, empire};
+use foreplay_polyamour::skyline_guggenheim::{GuggenheimSpec, guggenheim};
+use foreplay_polyamour::skyline_seagram::{SeagramSpec, seagram};
+use house::Scene;
+use render::{Options, Quality, Renderer, Res, Sun, View, look};
+
+fn load(s: &mut Scene, m: &BuildingModel, name: &str, t: Instant) {
+    println!("{name}: {} pieces, {} shapes, {} triangles at full detail, built in {:.2} s", m.pieces.len(), m.shapes.len(), m.triangles(0), t.elapsed().as_secs_f32());
+    s.model(m, city::material);
+}
+
+fn paint(s: &Scene, views: &[(View, [f32; 3])], opt: &Options) -> Res<()> {
+    let mut r = Renderer::new(&s.protos, &s.instances, &[], include_str!("material.wgsl"), Quality::still(opt.size, opt.samples))?;
+    for (v, dir) in views {
+        let n = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let sun = Sun { dir: dir.map(|x| x / n), ..Default::default() };
+        // clear air over the city: far views fade slowly, street views a little more
+        r.distance_haze(if v.reach >= 400.0 { 0.00032 } else { 0.0009 });
+        let (img, [shadow, ms]) = r.frame(v, &sun, &[[0.0, 0.00022, 0.0, 0.0]], &s.instances, |_| true)?;
+        img.save(opt.out.join(format!("{}.png", v.name)))?;
+        println!("{}: {} pieces in the scene; shadow maps {shadow:.0} ms, picture {ms:.0} ms", v.name, s.instances.len());
+    }
+    Ok(())
+}
+
+/// Midtown round 42nd Street and Lexington Avenue, with the Chrysler lot at the origin.
+fn midtown() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-328.0, 9.0), av(-170.8, 15.0), av(42.84, 7.0), av(193.0, 9.0), av(349.0, 9.0), av(505.0, 11.0)],
+        streets: vec![st(-365.5, 5.5), st(-284.3, 5.5), st(-203.1, 5.5), st(-121.9, 5.5), st(-40.7, 5.5), st(46.2, 11.0), st(132.9, 5.5), st(214.1, 5.5), st(295.3, 5.5), st(376.5, 5.5), st(457.7, 5.5)],
+        extent: 760.0,
+        west: -760.0,
+    }
+}
+
+fn main() -> Res<()> {
+    let opt = Options::from_args("skyline")?;
+    let wants = |v: &str| opt.view == "all" || opt.view.split(',').any(|w| w == v);
+    let cam = |eye, target, fov, rise, near, far| look(opt.size, eye, target, fov, rise, near, far);
+
+    if ["chrysler", "chrysler_crown", "chrysler_street"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = chrysler(&ChryslerSpec::default())?;
+        println!("chrysler: tip {:.1} m, crown top {:.1} m, top floor {:.1} m, {} floors, {} windows + {} in the crown", f.tip, f.roof, f.tower.top_floor, f.tower.floors, f.tower.windows, f.crown_windows);
+        let mut s = Scene::default();
+        load(&mut s, &m, "chrysler", t);
+        let g = midtown();
+        let near = DVec2::new(60.0, 60.0);
+        city::streets(&mut s, &g, near, 260.0, &[]);
+        let t = Instant::now();
+        // keep the line of sight from the eyes to the foot of the tower open
+        let eyes = [DVec3::new(215.0, 120.0, 330.0), DVec3::new(120.0, 238.0, 150.0)];
+        let foot = DVec3::new(1.6, 40.0, 0.0);
+        let limit = move |x: f64, z: f64| {
+            eyes.iter().fold(f64::MAX, |lim, e| {
+                let d = DVec2::new(e.x - foot.x, e.z - foot.z);
+                let p = DVec2::new(x - foot.x, z - foot.z);
+                let t = (p.dot(d) / d.length_squared()).clamp(0.0, 1.2);
+                let side = (p - d * t).length();
+                if side > 55.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 8.0) }
+            })
+        };
+        let towns = city::towers(&g, &[[-36.0, 36.0, -36.0, 36.0]], near, 120.0, 40, 11, &limit);
+        load(&mut s, &towns, "midtown", t);
+        let _ = DVec3::ZERO;
+        let mut views = Vec::new();
+        if wants("chrysler") {
+            views.push((View { name: "chrysler", cam: cam([215.0, 120.0, 330.0], [1.6, 150.0, 0.0], 48.0, 0.0, 1.0, 3000.0), sun: ([1.6, 120.0, 0.0], 300.0), reach: 500.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        if wants("chrysler_crown") {
+            views.push((View { name: "chrysler_crown", cam: cam([30.0, 232.0, 205.0], [1.6, 258.0, 0.0], 25.0, 0.0, 1.0, 3000.0), sun: ([1.6, 250.0, 0.0], 60.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        if wants("chrysler_street") {
+            views.push((View { name: "chrysler_street", cam: cam([56.0, 1.7, 50.0], [10.0, 1.7, 14.0], 72.0, 0.78, 0.3, 3000.0), sun: ([20.0, 60.0, 20.0], 140.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if ["empire", "empire_top", "empire_street"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = empire(&EmpireSpec::default())?;
+        println!("empire: tip {:.1} m, roof {:.1} m, 86th floor {:.1} m, {} floors, {} windows", f.tip, f.roof, f.observatory, f.tower.floors, f.windows);
+        let mut s = Scene::default();
+        load(&mut s, &m, "empire state", t);
+        let g = herald_square();
+        let near = DVec2::new(60.0, 40.0);
+        city::streets(&mut s, &g, near, 260.0, &[]);
+        let t = Instant::now();
+        let eyes = [DVec3::new(380.0, 150.0, -420.0), DVec3::new(110.0, 330.0, -150.0)];
+        let foot = DVec3::new(0.0, 30.0, 0.0);
+        let limit = move |x: f64, z: f64| {
+            eyes.iter().fold(f64::MAX, |lim, e| {
+                let d = DVec2::new(e.x - foot.x, e.z - foot.z);
+                let p = DVec2::new(x - foot.x, z - foot.z);
+                let t = (p.dot(d) / d.length_squared()).clamp(0.0, 1.2);
+                let side = (p - d * t).length();
+                if side > 90.0 || t <= 0.0 { lim } else { lim.min(foot.y + (e.y - foot.y) * t - 25.0) }
+            })
+        };
+        let towns = city::towers(&g, &[[-66.0, 66.0, -32.0, 32.0]], near, 120.0, 36, 23, &limit);
+        load(&mut s, &towns, "herald square", t);
+        let mut views = Vec::new();
+        if wants("empire") {
+            views.push((View { name: "empire", cam: cam([420.0, 215.0, 470.0], [0.0, 175.0, 0.0], 50.0, 0.0, 1.0, 3000.0), sun: ([0.0, 150.0, 0.0], 330.0), reach: 600.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        if wants("empire_top") {
+            views.push((View { name: "empire_top", cam: cam([110.0, 330.0, 150.0], [0.0, 360.0, 0.0], 30.0, 0.0, 1.0, 3000.0), sun: ([0.0, 360.0, 0.0], 90.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        if wants("empire_street") {
+            views.push((View { name: "empire_street", cam: cam([94.0, 1.7, 76.0], [60.0, 40.0, 10.0], 74.0, 0.78, 0.3, 3000.0), sun: ([40.0, 60.0, 20.0], 160.0), reach: 400.0, exposure: 0.48 }, [0.40, 0.60, 0.69]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if ["seagram", "seagram_plaza"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = seagram(&SeagramSpec::default())?;
+        println!("seagram: {:.1} m tall, {} floors, {} panes, {} mullions, {:.1} m back from Park Avenue", f.height, f.floors, f.panes, f.mullions, f.setback);
+        let mut s = Scene::default();
+        load(&mut s, &m, "seagram", t);
+        let g = park_avenue();
+        let near = DVec2::new(10.0, 30.0);
+        city::streets(&mut s, &g, near, 240.0, &[[0.0, 57.0, -24.0, 24.0]]);
+        let t = Instant::now();
+        let towns = city::towers(&g, &[[-1.0, 92.0, -32.0, 32.0]], near, 110.0, 34, 31, &|_, _| f64::MAX);
+        load(&mut s, &towns, "park avenue", t);
+        // ginkgos in the beds east of the pools
+        let mut at = Vec::new();
+        for side in [-1.0, 1.0] {
+            let zc = side * (22.86 - 1.6 - 7.01);
+            for k in 0..3 {
+                at.push((1.6 + 21.34 + 3.8, zc + (k as f64 - 1.0) * 4.5, 0.62));
+            }
+        }
+        city::trees(&mut s, &at)?;
+        let mut views = Vec::new();
+        if wants("seagram") {
+            views.push((View { name: "seagram", cam: cam([-30.0, 1.7, 78.0], [34.0, 66.0, 0.0], 70.0, 0.62, 0.3, 3000.0), sun: ([30.0, 60.0, 0.0], 160.0), reach: 400.0, exposure: 0.48 }, [-0.35, 0.62, 0.70]));
+        }
+        if wants("seagram_plaza") {
+            views.push((View { name: "seagram_plaza", cam: cam([-6.0, 1.9, 26.0], [32.0, 10.0, -4.0], 70.0, 0.15, 0.2, 3000.0), sun: ([20.0, 10.0, 0.0], 70.0), reach: 200.0, exposure: 0.48 }, [-0.35, 0.62, 0.70]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    if ["guggenheim", "guggenheim_inside"].iter().any(|v| wants(v)) {
+        let t = Instant::now();
+        let (m, f) = guggenheim(&GuggenheimSpec::default())?;
+        println!("guggenheim: ramp {:.1} m over {:.2} turns rising {:.2} m, {} sections, {} ribs, skylight top {:.1} m, {:.1} m across at the bottom, {:.1} m at the top", f.ramp_length, f.turns, f.rise, f.sections, f.ribs, f.dome_top, f.radius_bottom * 2.0, f.radius_top * 2.0);
+        let mut s = Scene::default();
+        load(&mut s, &m, "guggenheim", t);
+        let g = upper_east_side();
+        let near = DVec2::new(-30.0, 20.0);
+        city::streets(&mut s, &g, near, 220.0, &[]);
+        let towns = city::towers(&g, &[[-24.0, 48.0, -52.0, 24.0]], near, 110.0, 22, 5, &|_, _| f64::MAX);
+        load(&mut s, &towns, "upper east side", Instant::now());
+        city::park(&mut s, -700.0, -43.8, -700.0, 700.0, -43.8);
+        let mut at = Vec::new();
+        for i in 0..90 {
+            let z = -300.0 + 7.5 * f64::from(i) + 2.0 * (f64::from(i) * 2.3).sin();
+            at.push((-48.5 + 0.8 * (f64::from(i) * 1.7).cos(), z, 0.95 + 0.2 * (f64::from(i) * 0.7).sin().abs()));
+            if i % 2 == 0 {
+                at.push((-60.0 - 6.0 * (f64::from(i) * 0.9).sin().abs(), z + 3.0, 1.1));
+            }
+        }
+        // street trees on the museum's own side of Fifth Avenue
+        for i in 0..14 {
+            let z = -180.0 + 26.0 * f64::from(i);
+            if !(-52.0..24.0).contains(&z) {
+                at.push((-19.4, z, 0.7));
+            }
+        }
+        city::trees(&mut s, &at)?;
+        let mut views = Vec::new();
+        if wants("guggenheim") {
+            views.push((View { name: "guggenheim", cam: cam([-41.0, 1.7, 44.0], [0.0, 8.0, -9.0], 56.0, 0.30, 0.3, 3000.0), sun: ([-5.0, 10.0, -10.0], 70.0), reach: 200.0, exposure: 0.48 }, [-0.62, 0.52, 0.58]));
+        }
+        if wants("guggenheim_inside") {
+            views.push((View { name: "guggenheim_inside", cam: cam([-6.2, 1.6, 4.4], [4.0, 15.0, -3.0], 84.0, 0.0, 0.1, 500.0), sun: ([0.0, 15.0, 0.0], 30.0), reach: 80.0, exposure: 1.5 }, [-0.35, 0.82, 0.45]));
+        }
+        paint(&s, &views, &opt)?;
+    }
+    Ok(())
+}
+
+/// Fifth Avenue and 34th Street, with the Empire State lot at the origin: Fifth Avenue east
+/// (+x), 34th Street north (-z), 33rd Street south.
+fn herald_square() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-526.0, 15.0), av(-230.8, 15.0), av(79.6, 15.0), av(234.0, 12.0), av(390.0, 12.0), av(545.0, 12.0)],
+        streets: vec![st(-381.2, 9.0), st(-297.3, 9.0), st(-213.4, 9.0), st(-129.5, 9.0), st(-45.15, 15.0), st(39.15, 9.0), st(117.5, 9.0), st(195.8, 9.0), st(274.1, 15.0), st(352.4, 9.0), st(430.7, 9.0)],
+        extent: 760.0,
+        west: -760.0,
+    }
+}
+
+/// Park Avenue between 52nd and 53rd Streets, with the Seagram plaza's Park Avenue edge at x = 0:
+/// 52nd Street south (+z), 53rd north.
+fn park_avenue() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-445.0, 12.0), av(-290.0, 12.0), av(-142.0, 12.0), av(-21.5, 17.5), av(131.0, 12.0), av(282.0, 12.0), av(433.0, 12.0)],
+        streets: vec![st(-282.8, 9.0), st(-201.7, 9.0), st(-120.6, 9.0), st(-39.5, 9.0), st(39.5, 9.0), st(120.6, 9.0), st(201.7, 9.0), st(282.8, 9.0)],
+        extent: 760.0,
+        west: -760.0,
+    }
+}
+
+/// The Upper East Side round Fifth Avenue and 88th Street, with the museum at the origin and
+/// Central Park west of Fifth.
+fn upper_east_side() -> city::Grid {
+    let av = |mid: f64, half: f64| city::Road { along_x: false, mid, half };
+    let st = |mid: f64, half: f64| city::Road { along_x: true, mid, half };
+    city::Grid {
+        avenues: vec![av(-30.7, 8.5), av(112.8, 7.0), av(266.0, 12.0), av(408.0, 9.0)],
+        streets: vec![st(-379.0, 5.5), st(-298.0, 5.5), st(-217.3, 5.5), st(-136.1, 5.5), st(-54.9, 5.5), st(26.3, 5.5), st(107.5, 5.5), st(192.2, 9.0), st(276.0, 5.5), st(357.0, 5.5)],
+        extent: 700.0,
+        west: -39.2,
+    }
+}

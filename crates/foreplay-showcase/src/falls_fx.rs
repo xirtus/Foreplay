@@ -88,7 +88,7 @@ fn hash(a: f32, b: f32) -> f32 {
 }
 
 /// Where a lip's free-fall parabola ends (its impact point).
-fn lip_impact(s: &GpuLipSegment) -> Vec3 {
+pub fn lip_impact(s: &GpuLipSegment) -> Vec3 {
     let t = s.vel_tau[3];
     Vec3::new(s.pos_q[0] + s.vel_tau[0] * t, s.pos_q[1] + s.vel_tau[1] * t - 0.5 * GRAVITY * t * t, s.pos_q[2] + s.vel_tau[2] * t)
 }

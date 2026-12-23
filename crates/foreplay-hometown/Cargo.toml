@@ -9,11 +9,13 @@ description = "Whole buildings as data: rooms, walls, furniture and the real lay
 [features]
 default = []
 # Buildings that bend, break and fall: rapier3d moves the pieces.
-collapse = ["dep:rapier3d"]
+collapse = ["dep:rapier3d", "rapier3d/parallel", "dep:rayon"]
 # Draws buildings through Tessera scatter, with dust and sparks by Iguazu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster", "dep:image", "dep:foreplay-tessera-scatter", "dep:foreplay-iguazu", "dep:matsynth"]
+# The town house with every brick, slate and sash, laid by Polymour's building tools.
+brickwork = ["render", "dep:foreplay-polyamour"]
 # The building studio: click, change, look inside, break.
-studio = ["render", "collapse", "dep:egui", "dep:egui-wgpu"]
+studio = ["brickwork", "collapse", "dep:egui", "dep:egui-wgpu"]
 # Its window, the program `hometown-studio`.
 app = ["studio", "dep:winit", "dep:egui-winit"]
 
@@ -31,6 +33,7 @@ required-features = ["studio"]
 bevy_math = { workspace = true }
 serde = { workspace = true }
 rapier3d = { workspace = true, optional = true }
+rayon = { version = "1", optional = true }
 wgpu = { workspace = true, optional = true }
 bytemuck = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
@@ -42,16 +45,15 @@ egui-winit = { version = "0.36", optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
 matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
+# Lays the bricks, slates and sashes of the town house.
+foreplay-polyamour = { path = "../foreplay-polyamour", optional = true }
 
 [dev-dependencies]
-# The town house that comes down brick by brick is laid by the building tools.
-foreplay-polyamour = { path = "../foreplay-polyamour" }
-foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 serde_json = { workspace = true }
 
 [[example]]
 name = "townhouse_smash"
-required-features = ["render", "collapse"]
+required-features = ["brickwork", "collapse"]
 
 [lints]
 workspace = true

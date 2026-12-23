@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures of a house: `house_pictures OUT_DIR VIEW[,VIEW...] [--form ranch] [--seed N]
-//! [--size WxH] [--spp N] [--street] [--smash SECONDS]`. Views: street, corner, back, cut, plan, and rooms by name such as
+//! [--size WxH] [--spp N] [--street] [--smash SECONDS] [--age 0..1]`. Views: street, corner, bed, back, cut, plan, and rooms by name such as
 //! `living`, `kitchen`, `hall`, `dining`, `bedroom`, `bathroom`, `office`, `landing`.
 
 use bevy_math::{Vec3, Vec4};
@@ -59,7 +59,7 @@ struct View {
 }
 
 /// The house `seconds` after an iron ball on a chain starts its swing at the front corner.
-fn smash(b: &Building, seconds: f32, grass: f32) -> HouseMesh {
+fn smash(b: &Building, seconds: f32, grass: f32, age: f32) -> HouseMesh {
     use foreplay_hometown::ground::Ground;
     use foreplay_hometown::wreck::{Limb, Wreck};
     let clock = std::time::Instant::now();
@@ -68,6 +68,7 @@ fn smash(b: &Building, seconds: f32, grass: f32) -> HouseMesh {
         Detail::for_building(b),
         &DressOptions {
             grass,
+            age,
             ..DressOptions::default()
         },
     );
@@ -137,18 +138,20 @@ fn main() {
         .collect();
     let spp: u32 = get("--spp", "24").parse().unwrap();
     let b = house(&brief);
+    let age: f32 = get("--age", "0.2").parse().unwrap();
     let t = std::time::Instant::now();
     let mut mesh = dress(
         &b,
         &DressOptions {
             grass: get("--grass", "0").parse().unwrap(),
             plants: false,
+            age,
             ..DressOptions::default()
         },
     );
     let blow: f32 = get("--smash", "0").parse().unwrap();
     if blow > 0.0 {
-        mesh = smash(&b, blow, get("--grass", "0").parse().unwrap());
+        mesh = smash(&b, blow, get("--grass", "0").parse().unwrap(), age);
     }
     if args.iter().any(|a| a == "--street") {
         neighbours(&b, &mut mesh);
@@ -230,6 +233,7 @@ fn neighbours(b: &Building, m: &mut HouseMesh) {
                 yard: false,
                 plants: false,
                 grass: 0.0,
+                age: 0.3,
             },
         );
         let x = if side < 0.0 {
@@ -285,6 +289,13 @@ fn view(b: &Building, name: &str) -> View {
             Vec3::new(hi[0] + 7.5, lo[1] - 11.0, 2.4),
             Vec3::new(c.x + 1.0, lo[1] + 1.5, top * 0.55),
             52.0,
+            vec![],
+        ),
+        "bed" => open(
+            // kneeling at the flower bed
+            Vec3::new(hi[0] - 0.2, lo[1] - 3.3, 1.05),
+            Vec3::new(hi[0] - 2.3, lo[1] - 0.7, 0.15),
+            54.0,
             vec![],
         ),
         "hit" => open(
@@ -1146,7 +1157,8 @@ fn smooth(
                     }
                 }
             }
-            trust * (b / k).sqrt() + 0.13 * a / k + 1e-4
+            // light without the sun can average a little below nothing
+            trust * (b / k).sqrt() + 0.13 * f32::max(a, 0.0) / k + 1e-4
         });
         let mut to = vec![(Vec3::ZERO, 0.0); w * h];
         rows(&mut to, w, &|x, y| {
