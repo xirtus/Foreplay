@@ -129,3 +129,24 @@ pub fn hill(s: &mut Scene) -> Res<()> {
     walk(s, [-34.0, -36.0], [34.0, 82.0], 9.0, -1.35);
     wood(s, &l, 640.0, 4200, &|x, z, y| y > WATER + 2.0 && !(x.abs() < 50.0 && (-52.0..150.0).contains(&z)) && !(z > 60.0 && x < -20.0 && x > -130.0 && z < 190.0))
 }
+
+/// The plain of Isfahan round the Shah Mosque: gardens, dry ground and hills far off.
+pub fn plain(s: &mut Scene) -> Res<()> {
+    let config = MapConfig { seed: 1611, roads: 2, ..MapConfig::new(MapPlace::Highland) };
+    let shape = |x: f64, z: f64| {
+        let d = (x.abs() - 80.0).max(0.0).hypot(((z - 60.0).abs() - 110.0).max(0.0));
+        let far = smooth(700.0, 1500.0, x.hypot(z - 50.0));
+        -0.9 + smooth(20.0, 160.0, d) * 2.0 * (x * 0.013).sin() * (z * 0.011).cos() + far * (90.0 + 60.0 * (x * 0.0061 + 1.0).sin() * (z * 0.005).cos())
+    };
+    let l = land::grown(s, config, 3200.0, 1281, shape)?;
+    walk(s, [-51.0, -18.0], [51.0, 108.5], 7.0, -0.55);
+    // the square before the portal
+    let unit = s.proto(&soft_box(DVec3::new(-0.5, -1.0, -0.5), DVec3::new(0.5, 0.0, 0.5), 0.012), PAVING);
+    for i in 0..60i32 {
+        for j in 0..60i32 {
+            let (x, z) = (f64::from(i) * 1.5 - 30.0, 108.5 + 7.6 + f64::from(j) * 1.05);
+            s.put(unit, DVec3::new(x + 0.75 * f64::from(j % 2), -0.05 - 0.012 * own((i * 61 + j) as u32), z), 0.0, DVec3::new(1.488, 1.0, 1.038), 0.0);
+        }
+    }
+    wood(s, &l, 520.0, 3600, &|x, z, _| !(x.abs() < 64.0 && (-34.0..190.0).contains(&z)) && !(z > 90.0 && x < 40.0 && z < 240.0))
+}

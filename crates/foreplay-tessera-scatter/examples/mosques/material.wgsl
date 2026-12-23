@@ -608,7 +608,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
             let m = uvpx * select(1.0, max(s.aux, 0.05), gores);
             var k = glazed(kind, s.uv, s.aux, m);
             var t = Laid(1.0, 0.0, vec2f(0.0));
-            if (kind != 11u && kind != 6u && kind != 15u) {
+            if (kind != 11u && kind != 6u && kind != 15u && kind != 7u) {
                 var p = s.uv; var tw = vec2f(0.235);
                 if (kind == 3u || kind == 10u) { p = s.uv * max(s.aux, 0.05); }
                 if (kind == 4u || kind == 5u || kind == 9u || kind == 14u) { p.y += s.aux; tw = vec2f(2.0 * s.aux / max(round(2.0 * s.aux / 0.235), 1.0)); }
@@ -630,6 +630,13 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32, px: f32, uvpx: f32, s
                 let hole = cover(q.x * 0.30 - 0.095, uvpx);
                 o.albedo = mix(vec3f(0.44, 0.41, 0.35), vec3f(0.012, 0.016, 0.022), hole); o.rough = mix(0.8, 0.12, hole);
                 o.h = -0.035 * smoothstep(0.110, 0.080, q.x * 0.30);
+            } else if (kind == 3u) {                           // glazed lattice against the light
+                let q = panes(s.uv, 0.26);
+                let d = q.x * 0.26 - 0.085;
+                let hole = cover(d, uvpx);
+                o.albedo = mix(select(COBALT, TURQ, (i32(q.y) & 1) == 0), vec3f(0.02), hole); o.rough = 0.2;
+                o.glow = select(vec3f(0.02), light * vec3f(1.0, 0.93, 0.78), inside) * hole;
+                o.h = -0.03 * smoothstep(0.015, -0.010, d);
             } else if (kind == 6u || kind == 2u) {
                 o.albedo = vec3f(0.012, 0.016, 0.020); o.rough = 0.08;
                 if (kind == 2u && inside) { o.glow = light * 0.16; }
