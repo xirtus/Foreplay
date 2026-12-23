@@ -106,7 +106,7 @@ impl<'a> Works<'a> {
     /// Floor or roof panel, its top at `at`, `size` = across x and z.
     pub fn slab(&mut self, at: DVec3, yaw: f64, size: DVec2, thick: f64, stuff: Stuff) {
         let p = self.shape(3 + stuff as u8, [size.x, size.y, thick], stuff, || {
-            vec![PieceLod { mesh: soft_box(v3(-size.x * 0.5 + 0.002, -thick, -size.y * 0.5 + 0.002), v3(size.x * 0.5 - 0.002, 0.0, size.y * 0.5 - 0.002), 0.004), min_px: 0.0 }]
+            vec![PieceLod { mesh: soft_box(v3(-size.x * 0.5, -thick, -size.y * 0.5), v3(size.x * 0.5, 0.0, size.y * 0.5), 0.0), min_px: 0.0 }]
         });
         put(self.m, p, at, DMat3::from_rotation_y(yaw));
     }
