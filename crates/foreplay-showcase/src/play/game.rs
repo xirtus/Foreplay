@@ -27,6 +27,7 @@ use super::rpg::{Rpg, Unlock};
 use super::skate::{SkateControls, SkateEvent, SkateSession};
 use super::world::skate_spot;
 use foreplay_gameplay::avatar::{Avatar, AvatarEvent, AvatarInput};
+use foreplay_gameplay::vehicle::seat::Cockpit;
 use foreplay_gameplay::vehicle::{VehicleEvent, VehicleInput};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use std::sync::Arc;
@@ -52,7 +53,8 @@ pub const RAIL_SPAWNS: [&str; 5] = ["station", "train", "dining", "sleeping", "f
 pub const ACTIVITY_SPAWNS: [&str; 5] = ["car", "skydive", "surf", "skate", "skatepark"];
 /// Driving showcases: `props_smash` (a gauntlet of street props ahead of a
 /// car), `parts` and `parts_crash` (the same two with the cars made of all their parts),
-/// `parts_clash` (one turns across in front of another at speed, seen from the roadside), `explode` (a car with a burning engine beside the crash lineup),
+/// `parts_clash` (one turns across in front of another at speed, seen from the roadside), `parts_seat` (the same from
+/// the driver's seat), `explode` (a car with a burning engine beside the crash lineup),
 /// `beach` (an off-roader on the dry sand above the surf beach, facing the sea),
 /// `ford` (an off-roader on the track down to the river ford), `crawl` (an
 /// off-roader at the foot of the rock-crawl trail under the escarpment),
@@ -506,7 +508,7 @@ impl IslandGame {
         // `parts:denim,tweed` and `parts_crash:..` name the cars
         let (spawn, names) = spawn.split_once(':').unwrap_or((spawn, ""));
         let base = match spawn {
-            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
+            "car" | "lineup" | "crash" | "parts" | "parts_crash" | "parts_clash" | "parts_seat" | "props_smash" | "explode" | "beach" | "ford" | "crawl" | "palms" | "lamps" => "harbor",
             "skydive" => "lookout",
             "surf" => "surf_beach",
             "skate" | "skatepark" => "plaza",
@@ -524,6 +526,7 @@ impl IslandGame {
         let combat = Combat::new(lay);
         let causal = CausalFields::new(lay);
         let mut avatar = avatar;
+        let mut driving = None;
         let parked: Vec<Vec3> = garage.cars.iter().map(|c| c.pos).collect();
         let mut smash = Smash::for_island(lay, &world, &parked);
         match spawn {
@@ -641,6 +644,14 @@ impl IslandGame {
                     avatar.place(p, to_anim_yaw(yaw));
                 }
             }
+            // the same, at the wheel of the one that goes straight on
+            "parts_seat" => {
+                if garage.clash_course(lay, &world, 100.0).is_some() {
+                    garage.autopilot.remove(&0);
+                    driving = Some(0);
+                    avatar.enter_vehicle();
+                }
+            }
             // 220 m above the escarpment lookout, falling: press G for the wingsuit
             "skydive" => {
                 let p = lay.lookout + Vec3::new(0.0, 220.0, 0.0);
@@ -747,7 +758,7 @@ impl IslandGame {
             avatar,
             hero: Hero::andreas(),
             garage,
-            driving: None,
+            driving,
             skate,
             rpg,
             combat,
@@ -1193,7 +1204,10 @@ impl IslandGame {
         }
         self.hero.set_seat(self.driving.and_then(|i| {
             let car = &self.garage.cars[i];
-            car.cockpit().map(|c| (*c, Quat::from_rotation_y(-self.seat(i).1) * car.rot))
+            car.cockpit().map(|c| {
+                let ahead = car.lurch().dot(car.rot * Vec3::Z);
+                (Cockpit { recline: (c.recline - 1.1 * ahead).clamp(-0.6, 1.2), ..*c }, Quat::from_rotation_y(-self.seat(i).1) * car.rot)
+            })
         }));
         self.wake_timer -= DT;
         if matches!(anim.mode, AvatarMode::Wingsuit) && self.wake_timer <= 0.0 {
@@ -1661,19 +1675,33 @@ impl Game for IslandGame {
                 }
                 (ViewMode::First, Some(i)) => {
                     let car = &self.garage.cars[i];
-                    let e = if car.ride().is_some() { self.hero.head_pos() + car.rot * Vec3::Z * 0.12 } else { car.seat_eye() };
-                    (e, e + car.rot * Vec3::Z * 10.0 + Vec3::Y * sp * 5.0, 72.0)
+                    if car.ride().is_some() {
+                        let e = self.hero.head_pos() + car.rot * Vec3::Z * 0.12;
+                        (e, e + car.rot * Vec3::Z * 10.0 + Vec3::Y * sp * 5.0, 72.0)
+                    } else {
+                        // the head flies on and nods, until the belt has it
+                        let thrown = car.lurch();
+                        let ahead = thrown.dot(car.rot * Vec3::Z);
+                        let e = car.seat_eye() + thrown * 0.8 - car.rot * Vec3::Y * (0.35 * ahead.abs());
+                        (e, e + car.rot * Vec3::new(0.0, -7.0 * ahead, 10.0) + Vec3::Y * sp * 5.0, 72.0)
+                    }
                 }
                 (_, Some(i)) => {
                     let c = self.garage.chase_camera(i);
                     let k = if dt == 0.0 { 1.0 } else { 1.0 - (-10.0 * dt).exp() };
                     let (e, tg) = match self.chase {
-                        Some((e0, t0)) => (e0.lerp(c.eye, k), t0.lerp(c.target, k)),
+                        Some((e0, t0)) => {
+                            // it goes along with the car, or at speed it falls metres behind
+                            let along = self.garage.cars[i].vel * (dt * 0.7);
+                            ((e0 + along).lerp(c.eye, k), (t0 + along).lerp(c.target, k))
+                        }
                         None => (c.eye, c.target),
                     };
                     self.chase = Some((e, tg));
                     self.shake = self.shake.max(c.trauma * 0.5);
-                    (e, tg, c.fov_deg)
+                    // whoever films from behind is thrown forward as well (not smoothed away)
+                    let thrown = self.garage.cars[i].lurch();
+                    (e + thrown * 4.0, tg + thrown * 1.5, c.fov_deg)
                 }
                 (ViewMode::First, None) => {
                     let e = self.hero.head_pos() + look * 0.1;
@@ -1748,7 +1776,8 @@ impl Game for IslandGame {
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
         let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
         self.dusk += (goal - self.dusk) * if dt == 0.0 { 1.0 } else { 1.0 - (-2.5 * dt).exp() };
-        let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
+        let at_wheel = self.driving.is_some() && seen == ViewMode::First;
+        let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
         {

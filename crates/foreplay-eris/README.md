@@ -64,6 +64,16 @@ Day 34 Sat 22:18  Rosa Fenn went for Noor Okoro at 44 Mercy Street.
 
 No line of that is written in advance. Each comes from somebody's needs, purse, temper and memory.
 
+## The accident hunter
+
+`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most.
+
+```sh
+cargo run --release -p foreplay-eris --bin accidents -- --towns 24 --days 120 --seen seen.txt
+```
+
+With `--seen`, a chain through the same areas in the same order is shown only once. A new kind of event needs an area in `Area::of`; a test names the ones without.
+
 ## In a game
 
 ```rust
