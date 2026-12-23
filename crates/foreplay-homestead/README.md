@@ -18,6 +18,8 @@ let mesh = dress(&building, &DressOptions::default());
   tops, turned legs, balusters, the scroll handrail, dining and Windsor chairs.
 - Every piece is a closed solid with its own axes, look, colour, seed and owner, so a solid
   Matsynth material runs through it and `HouseMesh::cut` can saw the house open.
+- The garden is real soil (`Look::Ground`, `Look::Bed`, `Look::Lawn`): dark topsoil, pale subsoil and
+  stones at the right depth when the ground is cut.
 - `HouseMesh::stains` lists the edges rain drips from, `look::Frames::shade` weathers the walls
   below them. `HouseMesh::plants` lists places for plants; fill them with Flora.
 
