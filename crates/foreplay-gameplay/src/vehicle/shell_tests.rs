@@ -492,3 +492,20 @@ fn buses_and_trucks_pull_away_and_steer() {
         assert!(a.forward().x.abs() > 0.2 && a.up().y > 0.98, "{name} turns and stays upright: {:.2} {:.2}", a.forward(), a.up());
     }
 }
+
+#[test]
+fn a_bullet_stars_the_windscreen_and_leaves_it_in() {
+    use crate::vehicle::GlassState;
+    let w = TestWorld::flat();
+    let mut c = Vehicle::from_parts(saloon(), Vec3::ZERO, 0.0, &w);
+    go(&mut c, &w, 0.3, &VehicleInput::default());
+    let glass = c.shell().expect("parts").pane(Pane::Windshield);
+    let at = c.pos + c.rot * (glass.iter().sum::<Vec3>() / glass.len() as f32);
+    for k in 0..3 {
+        c.bullet_hit(at + c.rot * Vec3::X * 0.3 * k as f32, -c.forward(), 40.0);
+    }
+    assert_eq!(c.damage.glass[Pane::Windshield as usize], GlassState::Cracked);
+    let s = c.shell().expect("parts");
+    assert_eq!(s.wreck().cracks().len(), 3);
+    assert!(s.revision() > 0, "it is to be drawn anew");
+}
