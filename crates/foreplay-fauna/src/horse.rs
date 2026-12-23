@@ -590,6 +590,8 @@ impl Plan {
                 },
             ],
             skin: Skin::horse(seed, paint),
+            paws: None,
+            whiskers: (Vec3::ZERO, 0.0),
         };
         plan.sockets();
         plan.scale(0.96 + 0.09 * dice(seed, 3));

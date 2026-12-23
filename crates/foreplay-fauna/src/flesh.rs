@@ -256,6 +256,7 @@ impl Plan {
         for (i, lock) in self.locks.iter().enumerate() {
             self.lock(&mut body, lock, i as u64, fine);
         }
+        self.trim(&mut body, fine);
         for branch in &self.antlers {
             self.antler(&mut body, branch, fine);
         }

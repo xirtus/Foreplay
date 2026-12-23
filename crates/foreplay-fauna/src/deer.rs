@@ -553,6 +553,8 @@ impl Plan {
                 },
             ],
             skin: Skin::white_tail(seed),
+            paws: None,
+            whiskers: (Vec3::ZERO, 0.0),
         };
         plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));

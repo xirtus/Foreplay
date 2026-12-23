@@ -419,13 +419,21 @@ impl Walker {
             let b = &self.plan.bones;
             let top = b[leg.upper].head;
             let p = flat(self.yaw, top.x, top.z) + vec2(self.at.x, self.at.z);
-            let reach = [leg.upper, leg.lower, leg.cannon]
+            // On its sole, a leg reaches for the ankle, behind the toes.
+            let (last, toe) = if leg.sole {
+                let back = flat(self.yaw, 0.0, b[leg.foot].tail.z - b[leg.cannon].head.z);
+                (leg.cannon, vec2(f.toe.x, f.toe.z) - back)
+            } else {
+                (leg.foot, vec2(f.toe.x, f.toe.z))
+            };
+            let bones = [leg.upper, leg.lower, leg.cannon];
+            let reach = bones[..if leg.sole { 2 } else { 3 }]
                 .iter()
                 .map(|&i| b[i].head.distance(b[i].tail))
                 .sum::<f32>()
                 * 0.965
-                + b[leg.foot].head.y;
-            let out = p.distance(vec2(f.toe.x, f.toe.z)) * if leg.front { 0.72 } else { 0.9 };
+                + b[last].head.y;
+            let out = p.distance(toe) * if leg.front { 0.72 } else { 0.9 };
             let can = f.toe.y + (reach * reach - out * out).max(0.0).sqrt();
             need = need.max(self.at.y + top.y - can);
         }
@@ -536,15 +544,24 @@ impl Walker {
         let b = &self.plan.bones;
         let leg = self.plan.legs[i];
         let foot = &self.feet[i];
-        let hoof = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(foot.roll);
-        let ankle = foot.toe - hoof * (b[leg.foot].tail - b[leg.foot].head);
+        // A sole peels off the ground from the heel, over toes that stay.
+        let bent = if leg.sole { 0.4 * foot.roll } else { foot.roll };
+        let hoof = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(bent);
+        let knuckle = foot.toe - hoof * (b[leg.foot].tail - b[leg.foot].head);
+        let heel = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(foot.roll);
+        let ankle = if leg.sole {
+            knuckle - heel * (b[leg.cannon].tail - b[leg.cannon].head)
+        } else {
+            knuckle
+        };
 
         if let Some(blade) = leg.blade {
             // The shoulder blade swings with the leg, which is half the stride.
             let (turn, start) = pose[bone::CHEST];
             let top = start + turn * (b[blade].head - b[bone::CHEST].head);
             let to = turn.inverse() * (ankle - top);
-            let rest = b[leg.foot].head - b[blade].head;
+            let last = if leg.sole { leg.cannon } else { leg.foot };
+            let rest = b[last].head - b[blade].head;
             let swing = to.z.atan2(-to.y) - rest.z.atan2(-rest.y);
             self.joint(
                 pose,
@@ -559,6 +576,7 @@ impl Walker {
 
         // The joints fold together, as the tendons make them do.
         let chain = [leg.upper, leg.lower, leg.cannon];
+        let chain = &chain[..if leg.sole { 2 } else { 3 }];
         let folds = |u: f32| {
             if leg.front {
                 [0.0, -u, -u + foot.fold + 0.10 * u.max(0.0)]
@@ -598,6 +616,10 @@ impl Walker {
             let turn = whole * Quat::from_rotation_x(a);
             pose[k] = (turn, at);
             at += turn * (b[k].tail - b[k].head);
+        }
+        if leg.sole {
+            pose[leg.cannon] = (heel, at);
+            at += heel * (b[leg.cannon].tail - b[leg.cannon].head);
         }
         pose[leg.foot] = (hoof, at);
     }

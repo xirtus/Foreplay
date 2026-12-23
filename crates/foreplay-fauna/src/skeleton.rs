@@ -119,6 +119,8 @@ impl Bones<'_> {
 
     fn ribs(&mut self) {
         use bone::{CHEST, LOIN};
+        // The legs lie outside the ribs.
+        let trunk: Vec<Flesh> = [LOIN, CHEST].map(|b| self.plan.on(b)).concat();
         let h = self.plan.hip;
         let (back, front) = (
             self.plan.bones[LOIN].head.z * 0.72 + self.plan.bones[LOIN].tail.z * 0.28,
@@ -135,7 +137,7 @@ impl Bones<'_> {
             let t = ((z - b.head.z) / (b.tail.z - b.head.z)).clamp(0.0, 1.0);
             let top = b.head.lerp(b.tail, t);
             // The middle of the chest here.
-            let floor = surface(&self.plan.flesh, top, Vec3::NEG_Y);
+            let floor = surface(&trunk, top, Vec3::NEG_Y);
             let mid = top.lerp(floor, 0.5);
             // The first ribs reach the breastbone, the last ones float.
             let far = 1.25 + 1.65 * (u * 1.7).min(1.0);
@@ -148,7 +150,7 @@ impl Bones<'_> {
                         continue;
                     }
                     let lean = vec3(0.0, 0.0, -0.10 * h * (1.0 - a.cos()) * (1.0 - 0.6 * u));
-                    let p = self.under(mid + lean, way, 0.052 * h);
+                    let p = self.within(&trunk, mid + lean, way, 0.052 * h);
                     points.push(p);
                 }
                 self.chain(id, &points, 0.0125 * h, 0.0100 * h);
@@ -191,6 +193,7 @@ impl Bones<'_> {
 
     fn legs(&mut self) {
         let h = self.plan.hip;
+        self.paws();
         for leg in self.plan.legs {
             let bones = &self.plan.bones;
             let (upper, lower, cannon, foot) = (
@@ -234,8 +237,11 @@ impl Bones<'_> {
                 let knee = lower.head + vec3(0.0, 0.015 * h, 0.050 * h);
                 self.put(leg.lower, knee, knee, 0.024 * h, 0.024 * h, 0.9);
                 let out = (lower.tail - lower.head).normalize();
-                let tip = cannon.head + (Vec3::Y * 0.8 - Vec3::Z * 0.4 + out * 0.2) * 0.065 * h;
+                let tip = cannon.head + ((cannon.head - cannon.tail).normalize() * 0.8 - Vec3::Z * 0.4 + out * 0.2) * 0.065 * h;
                 self.put(leg.cannon, cannon.head, tip, 0.024 * h, 0.017 * h, 0.8);
+            }
+            if self.plan.paws.is_some() {
+                continue;
             }
             // Pastern bones, then what fills the hoof or paw.
             let toe = foot.tail + Vec3::Y * 0.022 * h;
@@ -257,6 +263,19 @@ impl Bones<'_> {
                 0.018 * h,
                 1.2,
             );
+        }
+    }
+
+    /// The bones of the hand and foot, a ray to each toe.
+    fn paws(&mut self) {
+        for (i, leg) in self.plan.legs.into_iter().enumerate() {
+            let wrist = self.plan.bones[leg.cannon].head;
+            for ([a, b, c], r) in self.plan.toes(i) {
+                let from = wrist.lerp(a, 0.25);
+                self.put(leg.cannon, from, a, r * 0.55, r * 0.60, 1.0);
+                self.put(leg.foot, a, b, r * 0.50, r * 0.46, 1.0);
+                self.put(leg.foot, b, c, r * 0.46, r * 0.34, 1.0);
+            }
         }
     }
 

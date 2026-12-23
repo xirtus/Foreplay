@@ -5,7 +5,7 @@
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
-use foreplay_fauna::{Body, Head, Intent, Plan, Vertex, Walker};
+use foreplay_fauna::{bone, Body, Head, Intent, Plan, Vertex, Walker};
 
 const SS: usize = 2;
 
@@ -389,6 +389,7 @@ fn main() {
     let plan = match who.as_str() {
         "buck" => Plan::buck(3),
         "horse" => Plan::horse(seed),
+        "bear" => Plan::bear(seed),
         _ => Plan::deer(3),
     };
     let body = plan.grow(
@@ -456,11 +457,13 @@ fn main() {
         let camera = match view.as_str() {
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
-            "head" => Camera::new(
-                c + vec3(1.15, 0.62, 1.55) * k,
-                c + vec3(0.02, 0.50, 0.62) * k,
-                1.9,
-            ),
+            "head" => {
+                let (turn, start) = walker.pose().joints[bone::HEAD];
+                let b = plan.bones[bone::HEAD];
+                let to = start + turn * (b.tail - b.head) * 0.45;
+                let far = 4.2 * b.head.distance(b.tail);
+                Camera::new(to + vec3(0.62, 0.18, 0.76) * far, to, 1.9)
+            }
             "eye" => {
                 let (at, turn) = body.eyes[0].posed(&body.rest, &walker.pose());
                 let from = turn * vec3(0.0, 0.10, 1.0) + vec3(0.0, 0.0, 0.25);

@@ -18,6 +18,7 @@
 //! assert_eq!(pose.joints.len(), body.rest.len());
 //! ```
 
+mod bear;
 mod coat;
 mod deer;
 mod flesh;
@@ -26,8 +27,10 @@ mod horse;
 mod horse_coat;
 mod lids;
 mod muscle;
+mod paws;
 mod plan;
 mod skeleton;
+mod wild_coat;
 
 pub use coat::Skin;
 pub use flesh::{Body, Vertex};
@@ -36,4 +39,6 @@ pub use gait::{Effort, Head, Intent, Pose, Walker};
 pub use horse_coat::Paint;
 pub use lids::Eyeball;
 pub use muscle::{Job, Muscle, State};
+pub use paws::Paw;
 pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};
+pub use wild_coat::Wild;

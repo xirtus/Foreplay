@@ -1,0 +1,311 @@
+//! What animals with paws share: a sheet of measurements that becomes a
+//! [`Plan`], and toes, claws and whiskers.
+
+use crate::coat::Skin;
+use crate::flesh::{Body, Vertex, lie};
+use crate::muscle::surface;
+use crate::plan::{Flesh, Gait, Limb, Plan, bone, dice, mirror};
+use crate::wild_coat::Wild;
+use bevy_math::{Vec3, vec3};
+use foreplay_eyes::AnimalEye;
+
+/// One paw, in metres as the animal is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Paw {
+    /// Toes that touch the ground.
+    pub toes: u8,
+    pub wide: f32,
+    /// Radius of a toe.
+    pub toe: f32,
+    /// Length of a claw that shows; 0 where it is drawn in, as in a cat.
+    pub claw: f32,
+}
+
+/// Which bone a piece of flesh lies on. All but `Mid` are drawn on the left
+/// and mirrored.
+#[derive(Clone, Copy)]
+pub(crate) enum On {
+    Mid(usize),
+    Side(usize),
+    /// Shoulder blade, upper arm, forearm, palm.
+    Fore(usize),
+    /// Thigh, shin, sole: 1 to 3.
+    Hind(usize),
+}
+
+/// Bone, from, to, the radius at both ends, width over depth, softness.
+pub(crate) type Row = (On, [f32; 3], [f32; 3], f32, f32, f32, f32);
+
+/// An animal with paws, measured.
+pub(crate) struct Sheet {
+    pub name: &'static str,
+    pub coat: Wild,
+    pub sight: AnimalEye,
+    /// Loin, back, neck, nape, poll, nose.
+    pub spine: [[f32; 3]; 6],
+    pub rump: [f32; 3],
+    pub ear: [[f32; 3]; 2],
+    pub ear_wide: f32,
+    pub tail: [[f32; 3]; 2],
+    /// Top of the shoulder blade, then shoulder, elbow, wrist, knuckles, toes.
+    pub fore: [[f32; 3]; 6],
+    /// Hip, stifle, ankle, knuckles, toes.
+    pub hind: [[f32; 3]; 5],
+    /// Whether it stands on the whole sole of its hind foot.
+    pub sole: bool,
+    pub paws: [Paw; 2],
+    pub flesh: &'static [Row],
+    pub mouth: [f32; 3],
+    pub eye: [f32; 3],
+    pub eye_radius: f32,
+    pub gaze: [f32; 3],
+    pub lean: f32,
+    pub ribs: u8,
+    /// Where the whiskers grow on the left, and how long the longest are.
+    pub whiskers: ([f32; 3], f32),
+    pub easy: [f32; 3],
+    pub graze: [f32; 3],
+    pub bow: f32,
+    pub flag: f32,
+    pub gaits: Vec<Gait>,
+    /// Real size over the size it is drawn at.
+    pub size: f32,
+}
+
+impl Plan {
+    pub(crate) fn pawed(seed: u64, s: Sheet) -> Self {
+        let v = Vec3::from_array;
+        let [top, a, b, c, d, e] = s.fore.map(v);
+        let (bones, mut legs) = Self::frame(
+            s.spine.map(v),
+            v(s.rump),
+            s.ear.map(v),
+            s.tail.map(v),
+            &Limb {
+                blade: Some(top),
+                joints: [a, b, c, d, e],
+            },
+            &Limb {
+                blade: None,
+                joints: s.hind.map(v),
+            },
+        );
+        legs[2].sole = s.sole;
+        legs[3].sole = s.sole;
+        let mut flesh = Vec::new();
+        for &(on, a, b, ra, rb, wide, soft) in s.flesh {
+            for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
+                let limb = |first: usize, k: usize| {
+                    let l = &legs[first + side];
+                    [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
+                };
+                let bone = match on {
+                    On::Mid(id) | On::Side(id) => id,
+                    On::Fore(k) => limb(0, k),
+                    On::Hind(k) => limb(2, k),
+                };
+                let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
+                flesh.push(Flesh {
+                    bone,
+                    a: at(a),
+                    b: at(b),
+                    ra,
+                    rb,
+                    wide,
+                    soft,
+                });
+            }
+        }
+        // The ball sits in the skin, a little over half of it inside.
+        let skull: Vec<Flesh> = flesh
+            .iter()
+            .filter(|f| f.bone == bone::HEAD)
+            .copied()
+            .collect();
+        let gaze = v(s.gaze).normalize();
+        let eye = surface(&skull, v(s.eye), gaze) - gaze * 0.55 * s.eye_radius;
+        let mut plan = Self {
+            name: s.name,
+            seed,
+            bones,
+            flesh,
+            legs,
+            hip: s.hind[0][1],
+            mouth: v(s.mouth),
+            eyes: [eye, mirror(eye)],
+            eye_radius: s.eye_radius,
+            sight: s.sight,
+            gaze: v(s.gaze),
+            lean: s.lean,
+            ribs: s.ribs,
+            antlers: Vec::new(),
+            locks: Vec::new(),
+            ear: s.ear_wide,
+            easy: s.easy,
+            graze: s.graze,
+            bow: s.bow,
+            flag: s.flag,
+            gaits: s.gaits,
+            skin: Skin::wild(seed, s.coat),
+            paws: Some(s.paws),
+            whiskers: (v(s.whiskers.0), s.whiskers.1),
+        };
+        plan.pads();
+        plan.sockets();
+        plan.scale(s.size * (0.95 + 0.10 * dice(seed, 3)));
+        plan
+    }
+
+    /// The toes of one leg: knuckle, middle joint, tip and radius of each.
+    pub(crate) fn toes(&self, leg: usize) -> Vec<([Vec3; 3], f32)> {
+        let Some(paws) = self.paws else {
+            return Vec::new();
+        };
+        let paw = paws[usize::from(leg >= 2)];
+        let b = self.bones[self.legs[leg].foot];
+        let n = f32::from(paw.toes);
+        (0..paw.toes)
+            .map(|i| {
+                // -1 the inner toe, 1 the outer one; the middle ones reach
+                // furthest.
+                let u = 2.0 * f32::from(i) / (n - 1.0) - 1.0;
+                let half = paw.wide * 0.5 - paw.toe;
+                let out = Vec3::X * u * half * b.head.x.signum();
+                let back = Vec3::NEG_Z * u * u * paw.toe * if n > 4.0 { 1.5 } else { 1.9 };
+                let r = paw.toe * (1.0 - 0.10 * u.abs());
+                let tip = vec3(b.tail.x, r * 0.92, b.tail.z - r) + out + back;
+                let knuckle = b.head + out * 0.72 + back * 0.6;
+                let mid = knuckle.lerp(tip, 0.55) + Vec3::Y * r * 0.55;
+                ([knuckle, mid, tip], r)
+            })
+            .collect()
+    }
+
+    /// Toes and pads.
+    fn pads(&mut self) {
+        let Some(paws) = self.paws else { return };
+        for leg in 0..4 {
+            let (l, paw) = (self.legs[leg], paws[usize::from(leg >= 2)]);
+            for ([a, b, c], r) in self.toes(leg) {
+                for (p, q, ra, rb) in [(a, b, r * 0.95, r), (b, c, r, r * 0.92)] {
+                    self.flesh.push(Flesh {
+                        bone: l.foot,
+                        a: p,
+                        b: q,
+                        ra,
+                        rb,
+                        wide: 1.0,
+                        soft: r * 0.35,
+                    });
+                }
+            }
+            // The palm, then the sole behind it where the animal stands on it.
+            let k = self.bones[l.foot].head;
+            let r = paw.toe * 1.15;
+            let at = vec3(k.x, r, k.z);
+            let ball = Flesh {
+                bone: l.foot,
+                a: at,
+                b: at + Vec3::Z * r * 0.3,
+                ra: r,
+                rb: r,
+                wide: (paw.wide * 0.46 / r).max(1.0),
+                soft: r * 0.6,
+            };
+            self.flesh.push(ball);
+            if l.sole {
+                let heel = self.bones[l.cannon].head;
+                let h = paw.wide * 0.30;
+                self.flesh.push(Flesh {
+                    bone: l.cannon,
+                    a: vec3(heel.x, h, heel.z - h * 0.5),
+                    b: vec3(k.x, r * 1.1, k.z),
+                    ra: h,
+                    rb: r * 1.1,
+                    wide: 1.15,
+                    soft: r,
+                });
+            }
+        }
+    }
+
+    /// Claws and whiskers: hard, thin things with an edge of their own.
+    pub(crate) fn trim(&self, body: &mut Body, fine: f32) {
+        let Some(paws) = self.paws else { return };
+        for leg in 0..4 {
+            let long = paws[usize::from(leg >= 2)].claw;
+            if long <= 0.0 {
+                continue;
+            }
+            for ([_, mid, tip], r) in self.toes(leg) {
+                let ahead = ((tip - mid) * vec3(1.0, 0.0, 1.0)).normalize_or(Vec3::Z);
+                let root = tip + Vec3::Y * r * 0.42 + ahead * r * 0.45;
+                let low = root.y - 0.1 * r;
+                // A quarter of an arc that ends just over the ground.
+                let at = move |t: f32| {
+                    root + ahead * long * (1.35 * t).sin() * 0.95
+                        - Vec3::Y * low.min(long * 0.8) * t.powf(1.8)
+                };
+                let id = self.legs[leg].foot;
+                Self::spike(body, id, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
+                    self.skin.claw().lerp(self.skin.claw() * 2.6, t * t)
+                });
+            }
+        }
+        let (root, long) = self.whiskers;
+        if long <= 0.0 {
+            return;
+        }
+        for i in 0..36u64 {
+            let own = |k: u64| dice(self.seed + 41, i * 4 + k);
+            let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let (row, col) = ((i / 2 % 3) as f32 - 1.0, (i / 6) as f32 / 5.0);
+            // Three rows on each side, the longest at the back.
+            let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long;
+            let from = vec3(0.0, from.y, from.z);
+            let from = surface(&self.on(bone::HEAD), from, Vec3::X * s);
+            let far = long * (0.45 + 0.55 * col) * (0.8 + 0.3 * own(0));
+            let way = vec3(
+                s * (0.9 + 0.2 * own(1)),
+                row * 0.22 + 0.15 * own(2) - 0.1,
+                0.30 - 0.75 * col,
+            )
+            .normalize();
+            let at = move |t: f32| {
+                from + (way * t + vec3(0.0, -0.16, -0.14) * t * t) * far
+            };
+            let tint = self.skin.whisker();
+            Self::spike(body, bone::HEAD, 0.0045 * long, fine * 0.4, 0.5, at, |_| tint);
+        }
+    }
+
+    /// A round tube that runs out to a point, fixed to one bone.
+    fn spike(
+        body: &mut Body,
+        bone: usize,
+        radius: f32,
+        fine: f32,
+        rough: f32,
+        at: impl Fn(f32) -> Vec3,
+        colour: impl Fn(f32) -> Vec3,
+    ) {
+        let (round, along) = ((10.0 * fine) as usize + 4, (10.0 * fine) as usize + 4);
+        Self::sheet(body, round, along, false, |u, t| {
+            let way = (at(t + 0.01) - at(t - 0.01)).normalize_or(Vec3::Z);
+            let side = lie(Vec3::X, way);
+            let (y, x) = (u * std::f32::consts::TAU).sin_cos();
+            let n = side * x + way.cross(side) * y;
+            Vertex {
+                pos: at(t) + n * radius * (1.0 - 0.94 * t * t),
+                normal: n,
+                colour: colour(t),
+                rough,
+                hair: 0.0,
+                grain: way,
+                loose: 0.0,
+                bones: [bone as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        });
+    }
+}
