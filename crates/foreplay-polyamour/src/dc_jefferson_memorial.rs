@@ -129,9 +129,10 @@ pub fn jefferson_memorial(s: &JeffersonSpec) -> Result<BuildingModel, ClassicalE
         m.append(&p, DVec3::new(0.0, 0.0, (pz + zb * 0.6) * 0.5), 0.0);
     }
     // fill and the floor: pink Tennessee marble inside, white under the colonnade
-    m.bears = false;
-    m.once(lathe(&[DVec2::new(0.0, 0.0), DVec2::new(rs - 0.2, 0.0), DVec2::new(rs - 0.2, floor - 0.5 * k), DVec2::new(0.0, floor - 0.5 * k)], DVec3::ZERO, 72), Stuff::Concrete);
-    m.block(DVec3::new(-px + 1.0, 0.0, zb * 0.6), DVec3::new(px - 1.0, floor - 0.5 * k, pz - 1.0), 0.01, Stuff::Concrete);
+    // (the fill carries the floor down to the ground)
+    let disc: Vec<DVec2> = (0..72).map(|i| { let a = std::f64::consts::TAU * f64::from(i) / 72.0; DVec2::new(a.cos(), a.sin()) * (rs - 0.2) }).collect();
+    fill_cells(&mut m, &disc, [0.0, floor - 0.5 * k], 9.0, Stuff::Concrete);
+    blocks(&mut m, DVec3::new(-px + 1.0, 0.0, zb * 0.6), DVec3::new(px - 1.0, floor - 0.5 * k, pz - 1.0), DVec3::new(9.0, 9.0, 9.0), 0.01, Stuff::Concrete);
     m.bears = true;
     let paving = |m: &mut BuildingModel, r0: f64, r1: f64, n: u32, tint: f32| {
         m.tint = tint;
@@ -290,6 +291,8 @@ pub fn jefferson_memorial(s: &JeffersonSpec) -> Result<BuildingModel, ClassicalE
     let cap = 0.62 * k;
     // centred on the back wall, facing the entrance
     let mid = std::f64::consts::PI;
+    // letters and dentils are set on the wall, they carry nothing
+    m.bears = false;
     m.once(crate::us_letters::cut_arc(frieze, DVec3::ZERO, ri - 0.002, mid, spring - 1.6 * k, cap, cap * 0.05), Stuff::Lead);
     for i in 0..around * 4 {
         let a = TAU * f64::from(i) / f64::from(around * 4);
@@ -300,7 +303,9 @@ pub fn jefferson_memorial(s: &JeffersonSpec) -> Result<BuildingModel, ClassicalE
         let hi = p + q + DVec3::Y * 0.16 * k;
         m.block(lo.min(hi), lo.max(hi), 0.004, st);
     }
-    m.once(lathe(&[DVec2::new(0.0, spring - 0.35 * k), DVec2::new(ri + 0.002, spring - 0.35 * k), DVec2::new(ri - 0.35 * k, spring - 0.05), DVec2::new(ri - 0.4 * k, spring), DVec2::new(0.0, spring)], DVec3::ZERO, 96), st);
+    m.bears = true;
+    // the cornice ring under the dome's spring, in 32 stones
+    crate::classical_wall::ring_slab(&mut m, DVec3::ZERO, [ri - 0.4 * k, ri + 0.002], [0.0, TAU], [spring - 0.35 * k, spring], 32, 0.01, st);
     // the statue's pedestal of black granite
     let ped = DVec3::new(6.0 * FT * k, 6.0 * FT * k, 6.0 * FT * k);
     m.block(DVec3::new(-ped.x * 0.5, floor, -ped.z * 0.5), DVec3::new(ped.x * 0.5, floor + ped.y, ped.z * 0.5), 0.02, Stuff::Slate);
@@ -309,7 +314,10 @@ pub fn jefferson_memorial(s: &JeffersonSpec) -> Result<BuildingModel, ClassicalE
         for v in &mut fig.vertices {
             v.pos[1] += (floor + ped.y) as f32;
         }
-        crate::nyc_liberty_figure::plates(&mut m, &fig, 2.2 * k, Stuff::Bronze);
+        crate::nyc_liberty_figure::plates(&mut m, &fig, 2.2 * k, 0.0095 * k, Stuff::Bronze);
     }
+    seal_model(&mut m);
+    // the platform and the rotunda
+    storeys(&mut m, &[floor]);
     Ok(m)
 }

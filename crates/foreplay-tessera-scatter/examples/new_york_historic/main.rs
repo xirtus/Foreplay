@@ -72,6 +72,29 @@ fn paint(s: &Scene, material: &str, views: &[View], haze: f32, opt: &Options) ->
     Ok(())
 }
 
+/// Views of what is inside a building: the names on `_cut` and `_section` open it along the middle,
+/// the others stand in its rotunda, in the light of `light`.
+fn inside(views: &[View], m: &BuildingModel, name: &str, light: &str, shader: &str, opt: &Options) -> Res<()> {
+    for v in views.iter().filter(|v| opt.view == "all" || v.name.ends_with(&opt.view)) {
+        if v.name.ends_with("_cut") || v.name.ends_with("_section") {
+            let mut half = m.clone();
+            let mut b = m.boxes().into_iter();
+            half.pieces.retain(|_| b.next().is_some_and(|b| b.center.x > -0.35));
+            let mut s = load(&half, name, Instant::now());
+            // on a plain floor under the footings, which are in the earth
+            city::sheet(&mut s, bevy_math::DVec2::splat(-150.0), bevy_math::DVec2::splat(150.0), [60, 60], city::mat::PAVING, 5.0, &|_, _| -3.25);
+            paint(&s, shader, std::slice::from_ref(v), 0.0, opt)?;
+        } else {
+            let mut s = Scene::default();
+            s.model(m, |s| if s == Stuff::Glass { city::mat::LIGHT } else { material(s) });
+            let lit = shader.replacen("    let l = normalize(SUN);", "    if (dist < 60.0) { return rotunda_light(s, k, n0, p, v); }\n    let l = normalize(SUN);", 1) + light;
+            assert!(lit.contains("rotunda_light(s, k, n0, p, v); }"), "the light of the rotunda found its place");
+            paint(&s, &lit, std::slice::from_ref(v), 0.0, opt)?;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let opt = Options::from_args("new_york_historic")?;
     let wants = |v: &View| opt.view == "all" || v.name.ends_with(&opt.view);
@@ -117,25 +140,8 @@ fn main() -> Res<()> {
         View { name: "federal_rotunda", cam: cam([0.6, 4.6, 8.4], [-0.8, 9.0, -6.0], 74.0, 0.0, 0.05, 400.0), sun: ([0.0, 9.0, 0.0], 30.0), reach: 60.0, exposure: 0.62 },
         View { name: "federal_dome", cam: cam([0.0, 3.6, 6.5], [0.0, 16.0, -1.0], 80.0, 0.0, 0.05, 400.0), sun: ([0.0, 9.0, 0.0], 30.0), reach: 60.0, exposure: 0.62 },
     ];
-    for v in views.iter().filter(|v| wants(v)) {
-        let t = Instant::now();
-        let mut m = federal_hall(&FederalHallSpec::default())?;
-        let cut = v.name == "federal_cut" || v.name == "federal_section";
-        if cut {
-            // open along the middle, to look at what is inside
-            let mut b = m.boxes().into_iter();
-            m.pieces.retain(|_| b.next().is_some_and(|b| b.center.x > -0.35));
-            let mut s = load(&m, "federal hall, cut open", t);
-            // on a plain floor under the footings, which are in the earth
-            city::sheet(&mut s, bevy_math::DVec2::splat(-150.0), bevy_math::DVec2::splat(150.0), [60, 60], city::mat::PAVING, 5.0, &|_, _| -3.25);
-            paint(&s, &shader, std::slice::from_ref(v), 0.0, &opt)?;
-        } else {
-            let mut s = Scene::default();
-            s.model(&m, |s| if s == Stuff::Glass { city::mat::LIGHT } else { material(s) });
-            let inside = shader.replacen("    let l = normalize(SUN);", "    if (dist < 60.0) { return rotunda_light(s, k, n0, p, v); }\n    let l = normalize(SUN);", 1) + include_str!("rotunda.wgsl");
-            assert!(inside.contains("rotunda_light(s, k, n0, p, v); }"), "the light of the rotunda found its place");
-            paint(&s, &inside, std::slice::from_ref(v), 0.0, &opt)?;
-        }
+    if views.iter().any(wants) {
+        inside(&views, &federal_hall(&FederalHallSpec::default())?, "federal hall, cut open", include_str!("rotunda.wgsl"), &shader, &opt)?;
     }
 
     let views = [
@@ -150,6 +156,15 @@ fn main() -> Res<()> {
         let mut s = load(&city_hall(&spec)?, "city hall", t);
         city::city_hall_park(&mut s, bevy_math::DVec2::new(spec.width, spec.depth) * 0.5, 22.0);
         paint(&s, &shader, &views, HAZE, &opt)?;
+    }
+    let views = [
+        View { name: "cityhall_cut", cam: cam([-44.0, 27.0, 34.0], [2.0, 8.0, 0.0], 40.0, 0.0, 1.0, 2000.0), sun: ([0.0, 9.0, 0.0], 48.0), reach: 160.0, exposure: 0.40 },
+        View { name: "cityhall_section", cam: cam([-60.0, 10.5, 0.0], [0.0, 10.5, 0.0], 36.0, 0.0, 1.0, 2000.0), sun: ([0.0, 9.0, 0.0], 48.0), reach: 160.0, exposure: 0.40 },
+        View { name: "cityhall_rotunda", cam: cam([0.35, 3.9, -4.6], [-0.1, 7.0, -11.0], 88.0, 0.0, 0.05, 400.0), sun: ([0.0, 9.0, -9.0], 30.0), reach: 60.0, exposure: 0.62 },
+        View { name: "cityhall_gallery", cam: cam([2.6, 9.6, -4.9], [-1.2, 9.9, -11.0], 86.0, 0.0, 0.05, 400.0), sun: ([0.0, 9.0, -9.0], 30.0), reach: 60.0, exposure: 0.62 },
+    ];
+    if views.iter().any(wants) {
+        inside(&views, &city_hall(&CityHallSpec::default())?, "city hall, cut open", include_str!("city_rotunda.wgsl"), &shader, &opt)?;
     }
 
     let views = [

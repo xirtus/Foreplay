@@ -8,8 +8,8 @@
 //! round arches come as rings of wedge stones through the whole depth of a wall.
 
 use crate::building_model::{BuildingModel, Stuff};
-use crate::building_pieces::{PieceMesh, PieceVertex};
 use crate::building_trim::{lathe, plate};
+use crate::roman_arch::vault_panel;
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::collections::HashMap;
 
@@ -231,48 +231,30 @@ pub fn flagstaff(m: &mut BuildingModel, at: DVec3, h: f64, flag: DVec2, yaw: f64
         lathe(&[v2(0.0, h), v2(r, h + r * 0.6), v2(r * 1.3, h + r * 1.6), v2(r, h + r * 2.6), v2(0.0, h + r * 3.2)], at, 12),
         Stuff::Gilt,
     );
-    let (n, k) = (36u32, 16u32);
-    let mut c = PieceMesh::default();
+    // the cloth in squares, each two millimetres thick
     let turn = DMat3::from_rotation_y(yaw);
-    for j in 0..=k {
-        for i in 0..=n {
-            let (a, b) = (f64::from(i) / f64::from(n), f64::from(j) / f64::from(k));
-            let wave = |a: f64| 0.07 * flag.x * a.sqrt() * (a * 9.0 + b * 1.3).sin();
-            let d = (wave(a + 0.01) - wave((a - 0.01).max(0.0))) / (0.02 * flag.x);
-            let p = v3(r + a * flag.x * 0.93, h * 0.985 - flag.y + b * flag.y - 0.12 * flag.x * a * a, wave(a));
-            c.vertices.push(PieceVertex {
-                pos: (at + turn * p).as_vec3().to_array(),
-                normal: (turn * v3(-d, 0.0, 1.0).normalize()).as_vec3().to_array(),
-                uv: [a as f32, b as f32],
-                edge: 0.0,
-            });
+    let cloth = |a: f64, b: f64, d: f64| {
+        let wave = |a: f64| 0.07 * flag.x * a.sqrt() * (a * 9.0 + b * 1.3).sin();
+        at + turn * v3(r + a * flag.x * 0.93, h * 0.985 - flag.y + b * flag.y - 0.12 * flag.x * a * a, wave(a) + d)
+    };
+    let n = (flag / 0.95).ceil().max(DVec2::ONE);
+    let mut share = |i: f64, j: f64| {
+        let (u, v) = ([i / n.x, (i + 1.0) / n.x], [j / n.y, (j + 1.0) / n.y]);
+        let mut mesh = vault_panel(&cloth, u, v, 0.002, None, 12, 0.0002);
+        for p in &mut mesh.vertices {
+            // place on the whole flag, for its pattern
+            let q = turn.transpose() * (DVec3::from(p.pos.map(f64::from)) - at);
+            let a = ((q.x - r) / (flag.x * 0.93)).clamp(0.0, 1.0);
+            let b = ((q.y - h * 0.985 + flag.y + 0.12 * flag.x * a * a) / flag.y).clamp(0.0, 1.0);
+            p.uv = [a as f32, b as f32];
+        }
+        m.once(mesh, Stuff::Cloth);
+    };
+    for i in 0..n.x as usize {
+        for j in 0..n.y as usize {
+            share(i as f64, j as f64);
         }
     }
-    let mut back = Vec::new();
-    for j in 0..k {
-        for i in 0..n {
-            let q = j * (n + 1) + i;
-            let t = [q, q + 1, q + n + 2, q, q + n + 2, q + n + 1];
-            c.indices.extend(t);
-            back.extend(t);
-        }
-    }
-    // the other side of the cloth
-    let base = c.vertices.len() as u32;
-    let other: Vec<PieceVertex> = c
-        .vertices
-        .iter()
-        .map(|v| PieceVertex {
-            normal: v.normal.map(|x| -x),
-            pos: [v.pos[0], v.pos[1], v.pos[2]],
-            ..*v
-        })
-        .collect();
-    c.vertices.extend(other);
-    for t in back.chunks_exact(3) {
-        c.indices.extend([base + t[0], base + t[2], base + t[1]]);
-    }
-    m.once(c, Stuff::Cloth);
     m.bears = bears;
 }
 

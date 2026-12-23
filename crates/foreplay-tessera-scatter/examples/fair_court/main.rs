@@ -95,8 +95,11 @@ fn park(x: f64, z: f64) -> f64 {
     let roll = 2.4 * (noise(x * 0.006, z * 0.006) - 0.42) + 1.1 * (noise(x * 0.021 + 7.0, z * 0.021) - 0.5) + 0.4 * (noise(x * 0.07, z * 0.07 + 3.0) - 0.5);
     // flat under the court, free outside
     let out = (x.max(f(140.0)) - f(140.0)).max(f(-2350.0) - x).max(z.abs() - f(860.0)).max(0.0);
-    // Manufactures reaches far north of the court; under its floor the ground is dug out
+    // Manufactures reaches far north of the court; under the floors of both halls the ground is
+    // dug out
     let hall = (x - f(-402.0)).max(f(-1190.0) - x).max(z - f(-326.0)).max(f(-2013.0) - z);
+    let machines = (x - f(-1506.0)).max(f(-2346.0) - x).max(z - f(840.0)).max(f(354.0) - z);
+    let hall = hall.min(machines);
     let out = out.min(hall.max(0.0));
     let mut y = grade - 0.75 + (roll + 0.4) * ease(10.0, 160.0, out) - 1.2 * ease(-2.0, -8.0, hall);
     // the lake with its beach outside the quay
@@ -176,6 +179,7 @@ fn main() -> Res<()> {
         v("administration", [-1500.0, 14.0, 150.0], [-1920.0, 112.0, 0.0], 52.0, 0.10, ([-1900.0, 90.0, 0.0], 330.0), 0.44),
         v("administration_close", [-1735.0, 5.6, 60.0], [-1800.0, 38.0, 20.0], 62.0, 0.12, ([-1800.0, 60.0, 0.0], 190.0), 0.44),
         v("machinery", [-1240.0, 14.0, 560.0], [-1503.0, 66.0, 600.0], 66.0, 0.10, ([-1600.0, 60.0, 580.0], 480.0), 0.55),
+        v("mechanic_arts", [-1300.0, 12.0, 610.0], [-1503.0, 88.0, 597.0], 62.0, 0.10, ([-1540.0, 90.0, 597.0], 260.0), 0.5),
         v("manufactures", [-215.0, 78.0, 300.0], [-760.0, 56.0, -400.0], 50.0, 0.08, ([-760.0, 60.0, -500.0], 800.0), 0.44),
     ];
     let mut views = views.to_vec();
@@ -187,6 +191,24 @@ fn main() -> Res<()> {
         ("hall_gallery", [-560.0, 31.0, -900.0], [-660.0, 60.0, -1060.0], 66.0),
     ] {
         views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-796.0, 60.0, -1000.0], 700.0), 0.9) });
+    }
+    // inside Machinery Hall
+    let hall = ([f(-2350.0), h - 1.0, f(350.0)], [f(-1502.0), h + f(100.0), f(844.0)]);
+    for (name, eye, to, fov) in [
+        ("sheds", [-1560.0, 32.0, 612.0], [-2300.0, 40.0, 592.0], 62.0),
+        ("crane", [-1880.0, 6.0, 566.0], [-1946.0, 28.0, 612.0], 66.0),
+        ("shed_gallery", [-1700.0, 28.5, 814.0], [-1900.0, 40.0, 740.0], 64.0),
+    ] {
+        views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-1926.0, 50.0, 597.0], 520.0), 1.5) });
+    }
+    // inside the Agricultural Building
+    let hall = ([f(-1194.0), h - 1.0, f(348.0)], [f(-398.0), h + f(140.0), f(842.0)]);
+    for (name, eye, to, fov) in [
+        ("rotunda", [-790.0, 12.2, 373.0], [-798.0, 58.0, 430.0], 84.0),
+        ("nave", [-1150.0, 40.0, 604.0], [-500.0, 38.0, 594.0], 62.0),
+        ("aisles", [-900.0, 41.0, 528.0], [-1060.0, 44.0, 640.0], 66.0),
+    ] {
+        views.push(View { hall, ..v(name, eye, to, fov, 0.0, ([-796.0, 60.0, 560.0], 480.0), 1.2) });
     }
     let wanted: Vec<View> = views.into_iter().filter(|v| opt.view == "all" || opt.view.split(',').any(|w| w == v.name)).collect();
     draw(&solid, &clear, include_str!("material.wgsl"), &wanted, &opt)?;

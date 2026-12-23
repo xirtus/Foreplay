@@ -155,15 +155,15 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
         stone: s.stone,
         facing: 0.75,
         edge: 0.018,
-        joint: 0.004,
+        joint: 0.003,
         stuff: s.stuff,
         backing: Stuff::Granite,
     };
 
     // ---- foundation, hidden under the knoll: the old gneiss block and the 1880 slab round it
     let f = s.base * 0.5;
-    m.block(v3(-f * 1.45, -7.1 * k, -f * 1.45), v3(f * 1.45, -0.002, f * 1.45), 0.05, Stuff::Granite);
-    m.block(v3(-f * 2.3, -11.2 * k, -f * 2.3), v3(f * 2.3, -7.1 * k - 0.002, f * 2.3), 0.05, Stuff::Concrete);
+    blocks(&mut m, v3(-f * 1.45, -7.1 * k, -f * 1.45), v3(f * 1.45, -0.002, f * 1.45), DVec3::new(4.5, 3.6, 4.5), 0.05, Stuff::Granite);
+    blocks(&mut m, v3(-f * 2.3, -11.2 * k, -f * 2.3), v3(f * 2.3, -7.1 * k - 0.002, f * 2.3), DVec3::new(9.0, 4.0, 9.0), 0.05, Stuff::Concrete);
 
     // ---- shaft ----
     let courses = (s.shaft / s.course).round().max(1.0) as usize;
@@ -276,8 +276,9 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
     let per = (f64::from(s.steps) / f64::from(n)).round().max(2.0) as u32;
     let tread = (rise / f64::from(per) * 1.45).min(0.30);
     let wide = 1.05 * k;
+    // the flights carry only walkers: bolted to the landings, not part of what holds the shaft up
     let mut stair = BuildingModel {
-        bears: true,
+        bears: false,
         ..Default::default()
     };
     flight(&mut stair, v3(0.0, rise, 0.0), wide, rise, per, tread, Stuff::CastIron);
@@ -293,7 +294,8 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
         let lz = h - wide;
         m.bears = true;
         let a = turn(v3(x - wide * 0.5, 0.0, lz - wide * 0.15));
-        let b = turn(v3(x + wide * 0.5, 0.0, h));
+        // set 3 cm into the wall, as the real landings are built in
+        let b = turn(v3(h + 0.03, 0.0, h + 0.03));
         m.block(
             v3(a.x.min(b.x), top - 0.08, a.z.min(b.z)),
             v3(a.x.max(b.x), top, a.z.max(b.z)),
@@ -321,6 +323,7 @@ pub fn washington_monument(s: &MonumentSpec) -> Result<BuildingModel, ClassicalE
         height: 2.4,
     });
     m.storey = 0;
+    seal_model(&mut m);
     Ok(m)
 }
 
