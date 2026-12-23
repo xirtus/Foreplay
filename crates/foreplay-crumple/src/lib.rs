@@ -38,6 +38,7 @@ garage! {
     twill
     georgette
     chenille
+    crinoline
     chiffon
     lame
     tulle
