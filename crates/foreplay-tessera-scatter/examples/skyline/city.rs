@@ -7,7 +7,8 @@ use bevy_math::{DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::building_pieces::PieceMesh;
 use foreplay_polyamour::building_trim::{lathe, tube};
-use foreplay_polyamour::skyline_kit::{Kit, Mesher, StreetTower, street_tower};
+use foreplay_polyamour::skyline_kit::{Kit, Mesher};
+use foreplay_polyamour::skyline_street::{Detail, StreetTower, TowerKind, street_tower};
 
 use crate::house::Scene;
 
@@ -28,6 +29,8 @@ pub mod mat {
     pub const SIDEWALK: u32 = 36;
     pub const MARBLE: u32 = 37;
     pub const PARK: u32 = 39;
+    pub const COPPER: u32 = 40;
+    pub const SLATE: u32 = 2;
 }
 
 pub fn material(s: Stuff) -> u32 {
@@ -46,6 +49,8 @@ pub fn material(s: Stuff) -> u32 {
         Stuff::Water => 22,
         Stuff::Earth => mat::PARK,
         Stuff::Timber => mat::BARK,
+        Stuff::Verdigris => mat::COPPER,
+        Stuff::Slate => mat::SLATE,
         _ => mat::DARK,
     }
 }
@@ -275,72 +280,144 @@ fn lamp_mesh() -> PieceMesh {
     m
 }
 
-/// Fills the blocks with towers, leaving out lots that hold the landmark. Towers nearer than
-/// `detail` to `near` get every window as a piece; the rest are slabs with painted windows.
-pub fn towers(g: &Grid, keep_out: &[[f64; 4]], near: DVec2, detail: f64, tallest: usize, seed: u32, limit: &dyn Fn(f64, f64) -> f64) -> BuildingModel {
+/// What fills the blocks of a [`Grid`].
+pub struct Town<'a> {
+    /// Lots that hold the landmark or an open square.
+    pub keep_out: &'a [[f64; 4]],
+    /// Buildings this near are made whole, with structure inside.
+    pub whole: (DVec2, f64),
+    /// Buildings this near have every window as a piece; the rest are slabs with drawn windows.
+    pub windows: &'a [(DVec2, f64)],
+    pub tallest: usize,
+    pub seed: u32,
+    /// Greatest height at a place, to keep a line of sight open.
+    pub limit: &'a dyn Fn(f64, f64) -> f64,
+}
+
+/// Fills the blocks the way a city grew: tall buildings on the avenues, rows of brownstones,
+/// tenements and lofts in the side streets, here and there a whole block end cleared for a tower
+/// on a plaza.
+pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
     let mut city = BuildingModel::default();
     let mut kit_far = Kit::default();
     let mut far = BuildingModel::default();
-    let mut n = seed;
+    let mut n = town.seed;
     let mut rnd = || {
         n = n.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
         let h = ((n >> ((n >> 28) + 4)) ^ n).wrapping_mul(277_803_737);
         f64::from((h >> 22) ^ h) / f64::from(u32::MAX)
     };
-    for b in g.blocks() {
-        let [x0, x1, z0, z1] = b;
+    // along the block, across it, half sizes, floors, seed and kind
+    let mut lots: Vec<(DVec2, DVec2, usize, u32, Option<TowerKind>)> = Vec::new();
+    for [x0, x1, z0, z1] in g.blocks() {
         let walk = 4.6;
-        let (lx0, lx1, lz0, lz1) = (x0 + walk, x1 - walk, z0 + walk, z1 - walk);
-        if lx1 - lx0 < 8.0 || lz1 - lz0 < 8.0 {
+        let (lo, hi) = (DVec2::new(x0 + walk, z0 + walk), DVec2::new(x1 - walk, z1 - walk));
+        if (hi - lo).min_element() < 8.0 {
             continue;
         }
-        // two rows of lots along the long side
-        let long_x = lx1 - lx0 >= lz1 - lz0;
-        let (len, depth) = if long_x { (lx1 - lx0, lz1 - lz0) } else { (lz1 - lz0, lx1 - lx0) };
-        let rows = if depth > 44.0 { 2 } else { 1 };
-        for row in 0..rows {
-            let mut at = 0.0;
-            while at < len - 6.0 {
-                let w = (14.0 + rnd() * 30.0).min(len - at);
-                let w = if len - at - w < 10.0 { len - at } else { w };
-                let d0 = depth * row as f64 / rows as f64;
-                let d1 = depth * (row + 1) as f64 / rows as f64;
-                let (cx, cz, hx, hz) = if long_x {
-                    (lx0 + at + w * 0.5, lz0 + (d0 + d1) * 0.5, w * 0.5 - 0.15, (d1 - d0) * 0.5 - 0.15)
-                } else {
-                    (lx0 + (d0 + d1) * 0.5, lz0 + at + w * 0.5, (d1 - d0) * 0.5 - 0.15, w * 0.5 - 0.15)
-                };
+        let long_x = hi.x - lo.x >= hi.y - lo.y;
+        let (len, depth) = if long_x { (hi.x - lo.x, hi.y - lo.y) } else { (hi.y - lo.y, hi.x - lo.x) };
+        let mut lot = |a: [f64; 2], d: [f64; 2], floors: usize, seed: u32, kind: Option<TowerKind>| {
+            let (c, h) = (DVec2::new(a[0] + a[1], d[0] + d[1]) * 0.5, DVec2::new(a[1] - a[0], d[1] - d[0]) * 0.5 - DVec2::splat(0.12));
+            let (c, h) = if long_x { (lo + c, h) } else { (lo + DVec2::new(c.y, c.x), DVec2::new(h.y, h.x)) };
+            lots.push((c, h, floors, seed, kind));
+        };
+        let tall = town.tallest as f64;
+        let mut at = 0.0;
+        while at < len - 5.0 {
+            let left = len - at;
+            let avenue = at < 1.0 || left < 48.0;
+            let seed = (rnd() * 1e6) as u32;
+            if avenue && left > 30.0 && rnd() < 0.4 {
+                // a tower on its own plot, the full depth of the block
+                let w = (30.0 + rnd() * 26.0).min(left);
+                let w = if left - w < 14.0 { left } else { w };
+                let floors = (18.0 + rnd().powf(1.3) * tall * 1.25) as usize;
+                let back = if rnd() < 0.5 { 4.0 + rnd() * 6.0 } else { 0.0 };
+                lot([at + back * 0.6, at + w - back * 0.4], [back.min(depth * 0.15), depth - back.min(depth * 0.15)], floors, seed, None);
                 at += w;
-                if keep_out.iter().any(|k| cx + hx > k[0] && cx - hx < k[1] && cz + hz > k[2] && cz - hz < k[3]) {
-                    continue;
-                }
-                let dist = DVec2::new(cx, cz).distance(near);
-                let tall = rnd();
-                let lim = limit(cx, cz).min(limit(cx - hx, cz - hz)).min(limit(cx + hx, cz + hz)).min(limit(cx - hx, cz + hz)).min(limit(cx + hx, cz - hz));
-                let floors = ((6.0 + tall * tall * tallest as f64).round() as usize).min(((lim - 6.0) / 3.7).max(2.0) as usize);
-                let t = StreetTower {
-                    centre: DVec2::ZERO,
-                    half: DVec2::new(hx, hz),
-                    floors: floors.max(4),
-                    seed: (rnd() * 1e6) as u32,
-                    far: dist > detail,
-                };
-                let mut one = BuildingModel::default();
-                if t.far {
-                    street_tower(&mut far, &mut kit_far, &StreetTower { centre: DVec2::new(cx, cz), ..t });
-                    let _ = &mut one;
-                    continue;
-                }
-                let mut kit = Kit::default();
-                street_tower(&mut one, &mut kit, &t);
-                city.append(&one, v3(cx, ground(cx, cz) + 0.08, cz), 0.0);
+                continue;
             }
+            // otherwise the two sides of the block are built on their own
+            let w = if avenue { 22.0 + rnd() * 14.0 } else { 30.0 + rnd() * 34.0 }.min(left);
+            let w = if left - w < 12.0 { left } else { w };
+            let rows = if depth > 34.0 { 2 } else { 1 };
+            for row in 0..rows {
+                let mid = depth * (0.5 + 0.08 * (rnd() - 0.5));
+                let side = |deep: f64| match (rows, row) {
+                    (1, _) => [0.0, depth],
+                    (_, 0) => [0.0, mid * deep],
+                    _ => [depth - (depth - mid) * deep, depth],
+                };
+                let what = rnd();
+                let mut u = at;
+                let end = at + w;
+                if avenue || what < 0.24 {
+                    // one or two larger buildings
+                    let parts = if w > 26.0 && rnd() < 0.55 { 2 } else { 1 };
+                    for k in 0..parts {
+                        let v = if k + 1 == parts { end } else { u + w * (0.36 + 0.28 * rnd()) };
+                        let floors = (7.0 + rnd().powf(if avenue { 1.7 } else { 2.6 }) * tall) as usize;
+                        lot([u, v], side(0.94), floors, seed.wrapping_add(17 * k), None);
+                        u = v;
+                    }
+                } else if what < 0.52 {
+                    // a row of brownstones built together, now and then one painted otherwise
+                    let k = (w / 6.6).round().max(1.0);
+                    let floors = 4 + usize::from(rnd() < 0.3);
+                    for i in 0..k as u32 {
+                        let own = if rnd() < 0.3 { seed.wrapping_add(i) } else { seed };
+                        lot([u, u + w / k], side(0.60 + 0.06 * rnd()), floors, own, Some(TowerKind::Brownstone));
+                        u += w / k;
+                    }
+                } else {
+                    // whatever each owner wanted
+                    while u < end - 1.0 {
+                        let v = u + 7.6 + rnd() * 11.0;
+                        let v = if end - v < 6.0 { end } else { v };
+                        let floors = 4 + (rnd().powf(1.6) * 13.0) as usize;
+                        lot([u, v], side(0.74 + 0.22 * rnd()), floors, (rnd() * 1e6) as u32, None);
+                        u = v;
+                    }
+                }
+            }
+            at += w;
         }
     }
-    // far towers stand on the ground where they are; move each slab by the ground at its middle
-    for p in &mut far.pieces {
-        let (x, z) = (f64::from(p.m[0][3]), f64::from(p.m[2][3]));
-        p.m[1][3] += (ground(x, z) + 0.08) as f32;
+    for (c, h, floors, seed, kind) in lots {
+        if h.min_element() < 2.4 || town.keep_out.iter().any(|k| c.x + h.x > k[0] && c.x - h.x < k[1] && c.y + h.y > k[2] && c.y - h.y < k[3]) {
+            continue;
+        }
+        let lim = [DVec2::ZERO, DVec2::new(-1.0, -1.0), DVec2::new(1.0, 1.0), DVec2::new(-1.0, 1.0), DVec2::new(1.0, -1.0)].iter().map(|k| (town.limit)((c + h * *k).x, (c + h * *k).y)).fold(f64::MAX, f64::min);
+        let most = ((lim - 12.0) / 3.6).max(0.0) as usize;
+        if most < 2 {
+            continue;
+        }
+        // nobody builds a needle out of brick
+        let slender = (h.min_element() * 2.0 * 7.0 / 3.6) as usize;
+        let floors = floors.min(most).min(slender.max(5));
+        let kind = kind.unwrap_or_else(|| TowerKind::pick(seed, h, floors));
+        let floors = if kind == TowerKind::Pencil && lim > 1e6 { floors + 24 } else { floors };
+        let detail = if c.distance(town.whole.0) < town.whole.1 {
+            Detail::Whole
+        } else if town.windows.iter().any(|w| c.distance(w.0) < w.1) {
+            Detail::Walls
+        } else {
+            Detail::Far
+        };
+        let t = StreetTower { centre: DVec2::ZERO, half: h, floors, seed, detail, kind };
+        if detail == Detail::Far {
+            let first = far.pieces.len();
+            street_tower(&mut far, &mut kit_far, &StreetTower { centre: c, ..t });
+            // it stands on the ground where it is
+            for p in &mut far.pieces[first..] {
+                p.m[1][3] += (ground(c.x, c.y) + 0.08) as f32;
+            }
+            continue;
+        }
+        let mut one = BuildingModel::default();
+        street_tower(&mut one, &mut Kit::default(), &t);
+        city.append(&one, v3(c.x, ground(c.x, c.y) + 0.08, c.y), 0.0);
     }
     city.append(&far, DVec3::ZERO, 0.0);
     city

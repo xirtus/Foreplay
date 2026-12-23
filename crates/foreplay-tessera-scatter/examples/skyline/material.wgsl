@@ -21,7 +21,7 @@ fn h1(x: u32) -> f32 {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     return f32((h >> 22u) ^ h) / 4294967295.0;
 }
-struct Look { albedo: vec3f, rough: f32, f0: f32, metal: f32, occ: f32, n: vec3f, glow: vec3f, mirror: f32 };
+struct Look { albedo: vec3f, rough: f32, f0: f32, metal: f32, occ: f32, n: vec3f, glow: vec3f, mirror: f32, tint: vec3f };
 
 fn bump(p: vec3f, n: vec3f, freq: f32, amount: f32) -> vec3f {
     let e = 0.35;
@@ -45,16 +45,74 @@ fn outside(d: vec3f) -> vec3f {
     return mix(o, vec3f(0.11, 0.105, 0.10), smoothstep(0.01, -0.02, d.y));
 }
 
-// windows drawn on a far wall: 1 inside a pane. `u` across the face, `y` up, both metres.
-fn far_window(u: f32, y: f32, bay: f32, storey: f32) -> f32 {
-    let fx = abs(fract(u / bay) - 0.5) * 2.0;
-    let fy = fract((y - 0.2) / storey);
-    return step(fx, 0.62) * step(0.28, fy) * step(fy, 0.82) * step(5.2, y);
+// how much of the stretch of width `w` round `x` lies between `a` and `b` of a pattern that repeats
+// every 1; it fades to an even grey far away instead of flickering
+fn part(x: f32, a: f32, b: f32, w: f32) -> f32 {
+    let lo = x - 0.5 * w; let hi = x + 0.5 * w;
+    let f0 = floor(lo) * (b - a) + clamp(fract(lo) - a, 0.0, b - a);
+    let f1 = floor(hi) * (b - a) + clamp(fract(hi) - a, 0.0, b - a);
+    return clamp((f1 - f0) / max(w, 1e-4), 0.0, 1.0);
 }
 
 fn along_face(w: vec3f, n: vec3f) -> f32 {
     let t = normalize(vec3f(-n.z, 0.0, n.x) + vec3f(1e-4, 0.0, 0.0));
     return dot(w, t);
+}
+
+// far walls, a >= 10: `a` is 10 x (1 + pattern) + colour, the patterns of `skyline_street::Pattern`
+fn far_wall(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) {
+    let w = s.world_pos;
+    let kind = i32(s.a / 10.0) - 1;
+    let u = along_face(w, n0);
+    let y = w.y - 1.0;                                         // floors of 3.6 m from 4.6 m up
+    let px = dist * 0.0011;
+    let slope = max(abs(dot(v, n0)), 0.12);
+    let glass = s.material == 6u;
+    //            bay  from  to    sill  head
+    var g = array<vec4f, 8>(vec4f(0.25, 0.75, 0.24, 0.76), vec4f(0.10, 0.44, 0.24, 0.76), vec4f(0.02, 0.98, 0.30, 0.78), vec4f(0.24, 0.76, 0.22, 0.78),
+                            vec4f(0.10, 0.90, 0.14, 0.90), vec4f(0.08, 0.92, 0.20, 0.88), vec4f(0.03, 0.97, 0.27, 0.985), vec4f(0.29, 0.71, 0.08, 0.92))[clamp(kind, 0, 7)];
+    let bay = array<f32, 8>(2.1, 3.8, 1.5, 2.6, 3.0, 5.2, 1.5, 1.5)[clamp(kind, 0, 7)];
+    let wu = px / slope / bay; let wy = px / 3.6;
+    let across = part(u / bay, g.x, g.y, wu) + select(0.0, part(u / bay, 0.56, 0.90, wu), kind == 1);
+    let up = part(y / 3.6, g.z, g.w, wy);
+    let above = smoothstep(4.9 - px, 4.9 + px, y);
+    var pane = across * up * above;
+    // shop fronts
+    let shop = part(u / 5.4, 0.08, 0.92, px / slope / 5.4) * smoothstep(0.5, 0.8, y) * (1.0 - smoothstep(3.5, 3.8, y));
+    pane = max(pane, shop);
+    // cast panels between the windows of tall piers, set back and in shade
+    if (kind == 3) {
+        let strip = across * above;
+        (*o).albedo = mix((*o).albedo, (*o).albedo * 0.30 + vec3f(0.020, 0.021, 0.022), strip);
+    }
+    if (kind == 4 || kind == 7) { (*o).albedo *= 1.0 - 0.45 * across * above * (1.0 - up); }
+    // the shadow of the lintel and one side of the opening, and a light sill
+    let sill = part(y / 3.6, g.z - 0.045, g.z, wy) * across * above * select(0.0, 1.0, kind <= 1);
+    (*o).albedo = mix((*o).albedo, vec3f(0.55, 0.52, 0.46), sill * 0.7);
+    let id = vec3i(i32(floor(u / bay)), i32(floor(y / 3.6)), kind + i32(n0.x * 3.0) * 7);
+    let near = smoothstep(1.2, 0.35, max(wu, wy));
+    let h = h3(id); let h2 = h3(id + 77);
+    // blinds drawn to different heights, lamps on in some rooms
+    let down = step(fract(y / 3.6), g.w) * step(g.w - (g.w - g.z) * h2 * 0.9, fract(y / 3.6)) * step(0.55, h);
+    let blind = select(mix(0.22, down, near), 0.05, glass) * 0.75;
+    var room_c = mix(vec3f(0.012, 0.014, 0.016), vec3f(0.36, 0.33, 0.28) * (0.5 + 0.5 * h2), blind * (1.0 - shop));
+    var tint = vec3f(1.0);
+    let c = i32(s.a % 10.0 + 0.5);
+    if (glass) {
+        tint = array<vec3f, 5>(vec3f(0.65, 0.72, 0.76), vec3f(0.50, 0.78, 1.10), vec3f(1.05, 0.76, 0.48), vec3f(1.15, 1.18, 1.20), vec3f(0.55, 0.95, 0.80))[clamp(c, 0, 4)];
+        room_c = vec3f(0.030, 0.036, 0.040) * tint;
+        // the floor edges behind the glass are a shade lighter, the frames bright
+        (*o).albedo = mix(vec3f(0.055, 0.065, 0.072) * tint, vec3f(0.34, 0.35, 0.36), (1.0 - across) * 0.8);
+    }
+    let rough_wall = select((*o).rough, 0.30, glass);
+    (*o).albedo = mix((*o).albedo, room_c, pane);
+    (*o).rough = mix(rough_wall, 0.06, pane * near + pane * (1.0 - near) * 0.3);
+    (*o).metal = 0.0;
+    (*o).f0 = mix(0.04, select(0.07, array<f32, 5>(0.10, 0.17, 0.13, 0.30, 0.15)[clamp(c, 0, 4)], glass), pane);
+    (*o).n = n0;
+    let lit = step(0.90, h2) * near + 0.10 * (1.0 - near);
+    (*o).glow = vec3f(0.9, 0.62, 0.30) * pane * (0.10 * lit + shop * 0.10);
+    (*o).tint = mix(vec3f(1.0), tint, pane);
 }
 
 fn room(s: ScatterSurface, v: vec3f, n: vec3f) -> vec3f {
@@ -91,7 +149,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
     let w = s.world_pos;
     let r = h1(s.seed); let r2 = h1(s.seed + 3u); let r3 = h1(s.seed + 7u);
     let near = smoothstep(30.0, 6.0, dist);
-    var o = Look(vec3f(0.4), 0.8, 0.04, 0.0, 1.0, n0, vec3f(0.0), 0.0);
+    var o = Look(vec3f(0.4), 0.8, 0.04, 0.0, 1.0, n0, vec3f(0.0), 0.0, vec3f(1.0));
     switch s.material {
         case 2u: {                                             // slate
             var c = mix(vec3f(0.060, 0.068, 0.078), vec3f(0.115, 0.122, 0.130), r);
@@ -123,12 +181,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 o.glow = room(s, v, n0) * vec3f(0.30, 0.24, 0.21); o.albedo = vec3f(0.010, 0.008, 0.007); o.f0 = 0.12; o.n = n0;
             }
             if (s.a > 5.5 && s.a < 6.5) { o.glow = sky(-v) * 0.9; o.f0 = 0.04; o.n = n0; }
-            if (s.a >= 9.5 && abs(n0.y) < 0.5) {
-                let u = along_face(w, n0);
-                o.albedo = vec3f(0.010, 0.016, 0.019); o.n = n0;
-                o.glow = vec3f(0.025, 0.03, 0.032) * (0.6 + 0.8 * h3(vec3i(i32(floor(u / 1.5)), i32(floor(w.y / 3.8)), 2)));
-                let m = max(step(0.46, abs(fract(u / 1.5) - 0.5)), step(0.45, abs(fract(w.y / 3.8) - 0.5)));
-                o.albedo = mix(o.albedo, vec3f(0.30, 0.31, 0.32), m); o.rough = mix(0.03, 0.4, m);
+            if (s.a > 7.9 && s.a < 9.5) {
+                // blue, bronze, silver, green
+                let c = clamp(i32((s.a - 8.0) * 5.0 + 0.5), 0, 3);
+                o.tint = array<vec3f, 4>(vec3f(0.50, 0.78, 1.10), vec3f(1.05, 0.76, 0.48), vec3f(1.15, 1.18, 1.20), vec3f(0.55, 0.95, 0.80))[c];
+                o.f0 = array<f32, 4>(0.17, 0.13, 0.30, 0.15)[c]; o.glow *= o.tint * 0.5; o.n = n0;
             }
         }
         case 7u: {                                             // ironwork; a = 1 is painted white
@@ -242,7 +299,7 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 1.0 - 0.22 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
             o.albedo = c; o.rough = 0.88;
             o.n = bump(w, n0, select(24.0, 5.0, s.material == 21u), select(0.05, 0.40, s.material == 21u));
-            if (s.material == 24u && s.a < 9.5) {
+            if (s.material == 24u) {
                 // Indiana limestone ashlar: buff blocks in 2 ft courses, 5 ft long, each a little
                 // different, fine joints, grime washed down from ledges
                 let u = along_face(w, n0);
@@ -256,12 +313,12 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 let ju = fract(bu);
                 let joint = max(step(jv, 0.012) + step(0.994, jv), step(ju, 0.004) + step(0.997, ju));
                 lc = mix(lc, lc * 0.72, clamp(joint, 0.0, 1.0) * smoothstep(60.0, 8.0, dist) * (1.0 - abs(n0.y)));
+                // grey, pale, and the chocolate sandstone of the old rows
+                let kind = s.a % 10.0;
+                if (kind > 1.5) { lc *= vec3f(0.80, 0.83, 0.90); }
+                if (kind > 2.5) { lc *= vec3f(1.42, 1.38, 1.32); }
+                if (kind > 3.5) { lc *= vec3f(0.40, 0.29, 0.235); }
                 o.albedo = lc; o.rough = 0.8;
-            }
-            if (s.material == 24u && s.a >= 9.5 && abs(n0.y) < 0.5) {
-                let win = far_window(along_face(w, n0), w.y, 1.7, 3.6);
-                o.albedo = mix(o.albedo * 1.25, vec3f(0.012), win); o.rough = mix(0.8, 0.05, win); o.f0 = mix(0.04, 0.09, win); o.n = n0;
-                o.glow = vec3f(0.9, 0.62, 0.30) * 0.07 * win * step(0.86, h3(vec3i(i32(floor(along_face(w, n0) / 1.7)), i32(floor(w.y / 3.6)), 5)));
             }
         }
         case 22u: {                                            // water
@@ -290,6 +347,11 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (k > 1.5) { c = vec3f(0.045, 0.045, 0.05); }
             // a = 3: Botta's red brick, fired dark and light, flush in every other band of courses
             if (k > 2.5) { c = vec3f(0.27, 0.12, 0.08) * (0.85 + 0.3 * vnoise(w * 3.0)); }
+            // street bricks: oxblood, buff, cream, orange
+            if (k > 3.5) { c = vec3f(0.165, 0.062, 0.048) * (0.8 + 0.4 * vnoise(w * 3.0)); }
+            if (k > 4.5) { c = vec3f(0.47, 0.355, 0.225) * (0.85 + 0.3 * vnoise(w * 3.0)); }
+            if (k > 5.5) { c = vec3f(0.60, 0.53, 0.40) * (0.9 + 0.2 * vnoise(w * 3.0)); }
+            if (k > 6.5) { c = vec3f(0.40, 0.185, 0.095) * (0.85 + 0.3 * vnoise(w * 3.0)); }
             let u = along_face(w, n0);
             // stretcher bond in world space so that every pier and spandrel lines up
             let row = floor(w.y / 0.0762);
@@ -303,11 +365,6 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, c * vec3f(0.78, 0.77, 0.75), smoothstep(0.20, 0.55, run) * (1.0 - abs(n0.y)) * 0.6);
             c *= 0.94 + 0.10 * fbm3(w * 0.15);
             o.albedo = c; o.rough = select(select(0.55, 0.38, k < 0.5), 0.82, k > 2.5); o.f0 = 0.05;
-            if (s.a >= 9.5 && abs(n0.y) < 0.5) {
-                let win = far_window(u, w.y, 1.9, 3.55);
-                o.albedo = mix(c, vec3f(0.012), win); o.rough = mix(o.rough, 0.05, win); o.f0 = mix(0.05, 0.09, win);
-                o.glow = vec3f(0.9, 0.62, 0.30) * 0.07 * win * step(0.86, h3(vec3i(i32(floor(u / 1.9)), i32(floor(w.y / 3.55)), 5)));
-            }
         }
         case 31u: {                                            // chromium-nickel stainless steel; a = 1 painted grey steel
             // brushed: fine streaks along the length of each sheet change the sheen
@@ -318,20 +375,21 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             if (s.a > 1.5 && s.a < 9.5) { o.albedo *= 0.62; o.rough = 0.36; }   // a = 2 satin field between ribs
         }
         case 32u: {                                            // granite; a = 1 polished black, 3 white flamed, 4 black flamed
-            if (s.a > 3.5) {
+            let ga = s.a % 10.0;
+            if (ga > 3.5) {
                 o.albedo = vec3f(0.035, 0.034, 0.036) * (0.8 + 0.5 * vnoise(w * 50.0)); o.rough = 0.5; o.f0 = 0.045;
-            } else if (s.a > 2.5) {
+            } else if (ga > 2.5) {
                 // white granite, flamed: pale grey with dark grains and a faint warm speckle
                 var c = vec3f(0.66, 0.655, 0.635) * (0.86 + 0.2 * vnoise(w * 45.0));
                 c = mix(c, vec3f(0.12), step(0.82, vnoise(w * 90.0)) * 0.6);
                 o.albedo = c; o.rough = 0.62;
-            } else if (s.a > 1.5) {
-                // pink granite paving in 5 ft squares, honed
+            } else if (ga > 1.5) {
+                // pink granite in 5 ft squares, honed
                 var c = vec3f(0.58, 0.44, 0.40) * (0.7 + 0.5 * vnoise(w * 35.0));
                 c *= 0.9 + 0.15 * h3(vec3i(i32(floor(w.x / 1.52)), i32(floor(w.z / 1.52)), 4));
                 let j = max(step(0.985, fract(w.x / 1.52)), step(0.985, fract(w.z / 1.52))) * step(0.5, n0.y);
                 o.albedo = mix(c, c * 0.6, j); o.rough = 0.5;
-            } else if (s.a > 0.5) {
+            } else if (ga > 0.5) {
                 o.albedo = vec3f(0.028, 0.027, 0.03) * (0.8 + 0.5 * vnoise(w * 40.0)); o.rough = 0.12; o.f0 = 0.05;
             } else {
                 var c = vec3f(0.40, 0.39, 0.38) * (0.75 + 0.5 * vnoise(w * 30.0));
@@ -349,15 +407,16 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             }
         }
         case 34u: {                                            // concrete; a = 1 ivory painted, 2 pale limestone grid, 3 white FRP with silica
+            let ca = s.a % 10.0;
             var c = vec3f(0.42, 0.41, 0.385) * (0.8 + 0.35 * fbm3(w * 1.1));
-            if (s.a > 2.5 && s.a < 9.5) {
+            if (ca > 2.5 && ca < 9.5) {
                 // glass-fibre panels faced with crushed silica: chalk white, a fine glitter in the sun
                 c = vec3f(0.80, 0.80, 0.78) * (0.96 + 0.05 * fbm3(w * 0.8));
                 c = mix(c, c * 0.9, smoothstep(0.6, 0.9, vnoise(vec3f(w.x * 4.0, w.y * 0.3, w.z * 4.0))) * (1.0 - abs(n0.y)) * 0.5);
                 o.albedo = c; o.rough = 0.5; o.f0 = select(0.04, 0.35, h3(vec3i(w * 300.0)) > 0.985);
                 break;
             }
-            if (s.a > 0.5) {
+            if (ca > 0.5) {
                 c = vec3f(0.72, 0.69, 0.615);
                 c *= 0.95 + 0.06 * fbm3(w * 0.5);
                 // thin hairline cracks and grey where the rain runs off the bands
@@ -420,8 +479,14 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             o.albedo = c; o.rough = 0.9;
             o.n = bump(w, n0, 6.0, 0.25 * smoothstep(40.0, 5.0, dist));
         }
+        case 40u: {                                            // copper under its green skin
+            var c = mix(vec3f(0.16, 0.34, 0.28), vec3f(0.30, 0.50, 0.42), fbm3(w * vec3f(1.6, 0.4, 1.6)));
+            c = mix(c, vec3f(0.12, 0.10, 0.07), smoothstep(0.62, 0.85, vnoise(vec3f(w.x * 3.0, w.y * 0.3, w.z * 3.0))) * 0.5);
+            o.albedo = c * (1.0 - 0.25 * step(0.93, fract(along_face(w, n0) / 0.6))); o.rough = 0.6;
+        }
         default: { o.albedo = vec3f(0.02); o.rough = 0.9; }
     }
+    if (s.a >= 9.5 && abs(n0.y) < 0.6) { far_wall(&o, s, n0, v, dist); }
     return o;
 }
 
@@ -503,8 +568,8 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
     let blur = smoothstep(0.12, 0.6, k.rough);
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
-    c += SUN_COL * spec * sun + env_spec;
-    if (s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
+    c += (SUN_COL * spec * sun + env_spec) * k.tint;
+    if (s.a >= 9.5 || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u || s.material == 39u) {
