@@ -16,6 +16,7 @@
     "drives::Drives",
     "drives::Lore",
     "cradle::Cradle",
+    "hunt::hunt",
     "living::World",
     "living::street::Driver",
     "living::love::Close",
