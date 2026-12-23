@@ -6,6 +6,7 @@
 pub mod coarse;
 pub mod cycles;
 pub mod deck;
+pub(crate) mod family;
 pub mod kit;
 pub mod lab;
 pub mod live;
@@ -13,6 +14,7 @@ pub(crate) mod farm;
 pub(crate) mod ranch;
 pub(crate) mod outfit;
 pub mod rig;
+pub(crate) mod saloon;
 pub mod shape;
 pub mod solver;
 pub mod tailor;
@@ -44,6 +46,14 @@ garage! {
     twill
     georgette
     chenille
+    canvas
+    dimity
+    seersucker
+    tweed
+    gabardine
+    flannel
+    muslin
+    chambray
     crinoline
     serge
     loden

@@ -188,3 +188,48 @@ fn gravel_bed(p: vec2<f32>, px: f32, s0: f32, stony: f32, flat_: f32, earth: vec
     }
     return Bed(h, c, rough, 3.0);
 }
+
+// ---- tyre prints, for any road that knows where its wheel ruts are
+// One tyre: `w` m from its middle, `s` m along. x: height (m), 0 where nothing pressed; y: how
+// clearly it is printed. Ribs run along, lugs lie across them in a chevron.
+fn tyre_print(w: f32, s: f32, seed: f32, px: f32) -> vec2<f32> {
+    let half = 0.105;
+    let a = abs(w);
+    if (a > half + 0.04) { return vec2<f32>(0.0); }
+    let on = 1.0 - ss(half - 0.006, half + 0.006, a);
+    // it bites where the ground was soft
+    let bite = ss(0.20, 0.56, 0.5 + 0.375 * vn(vec3<f32>(s * 0.55, seed * 3.1, 7.3)) + 0.125 * vn(vec3<f32>(s * 4.1, w * 9.0, seed)));
+    let lug = abs(fract((s - 0.45 * a + 0.024 * sign(w)) / 0.052) - 0.5) * 2.0;
+    let lugs = ss(0.34, 0.52, lug) * ss(0.012, 0.020, abs(a - 0.052));
+    let rib = 1.0 - ss(0.010, 0.018, a);
+    // edges crumble, and here and there a whole lug has fallen in
+    let crumble = 0.5 + 0.275 * vn(vec3<f32>(s * 31.0, w * 37.0, seed)) + 0.225 * vn(vec3<f32>(s * 9.0, w * 14.0, seed * 2.0));
+    let seen = 1.0 - ss(0.006, 0.020, px);
+    let block = mix(0.55, max(lugs, rib * 0.9) * ss(0.16, 0.46, crumble), seen);
+    // mud squeezed up along both sides
+    let lip = 1.0 - ss(0.0, 0.022, abs(a - half - 0.014));
+    return vec2<f32>((-0.015 * on * mix(0.45, 1.0, block) + 0.011 * lip) * bite, bite * on * mix(0.5, 1.0, block));
+}
+// A car that does not keep to the ruts: how far `x` is from its nearer wheel, for one whose
+// middle runs at `mid` and turns by `turn` (m across per m along).
+fn off_line(x: f32, mid: f32, turn: f32, track: f32) -> f32 {
+    return (abs(x - mid) - track) / sqrt(1.0 + turn * turn);
+}
+// All that lie at `p` (across, along): the last car in the ruts, one that swerved round the
+// holes, and one that pulled over and back. `wheel`: m from the middle of the nearer rut, outward.
+fn wheel_prints(p: vec2<f32>, wheel: f32, px: f32) -> vec2<f32> {
+    let s = p.y;
+    let side = select(-1.0, 1.0, p.x >= 0.0);
+    let one = tyre_print(wheel + 0.05 * sin(s * 0.83 + side) + 0.03 * sin(s * 2.1), s, 1.0 + side, px);
+    // the amplitudes and beats share no measure, so no two bends are alike
+    let a = 0.50 * sin(s * 0.31 + 1.1 * sin(s * 0.13)) + 0.22 * sin(s * 0.71 + 2.0);
+    let da = 0.155 * cos(s * 0.31 + 1.1 * sin(s * 0.13)) + 0.156 * cos(s * 0.71 + 2.0);
+    let b = 1.05 * sin(s * 0.173 + 1.6 * sin(s * 0.071 + 1.0)) + 0.30 * sin(s * 0.47);
+    let db = 0.182 * cos(s * 0.173 + 1.6 * sin(s * 0.071 + 1.0)) + 0.141 * cos(s * 0.47);
+    let two = tyre_print(off_line(p.x, a, da, 0.76), s * 1.03, 4.0 + sign(p.x - a), px);
+    let three = tyre_print(off_line(p.x, b, db, 0.71), s * 0.98, 8.0 + sign(p.x - b), px);
+    // they come and go: gone where the ground was hard or a later rain washed them out
+    let k2 = ss(-0.40, 0.05, vn(vec3<f32>(s * 0.21, 4.0, 60.0)));
+    let k3 = ss(-0.25, 0.15, vn(vec3<f32>(s * 0.17, 9.0, 61.0)));
+    return vec2<f32>(one.x + (0.85 * k2 * two.x + 0.7 * k3 * three.x) * (1.0 - one.y), max(one.y, max(0.85 * k2 * two.y, 0.7 * k3 * three.y)));
+}

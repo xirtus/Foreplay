@@ -155,6 +155,10 @@ fn markings(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(d, dash);
 }
 
+// How far this is from the middle of the nearer carved wheel rut, outward (m); over 5 where the
+// land carved none and the road's own field says where wheels ran.
+var<private> ROAD_WHEEL: f32 = 9.0;
+
 fn road_skin(p: vec2<f32>, px: f32) -> Skin {
     var o: Skin;
     let class_ = R.more.x;
@@ -177,7 +181,12 @@ fn road_skin(p: vec2<f32>, px: f32) -> Skin {
         let packed = clamp(cell.load * 1.1, 0.0, 1.0);
         var b = gravel_bed(p, px, R.build.y, cell.gravel, packed, tint * damp, u32(R.more.y));
         // tyre prints: bars leaning either way from the middle of the tread
-        if (cell.print > 0.0) {
+        if (ROAD_WHEEL < 5.0) {
+            let t = wheel_prints(p, ROAD_WHEEL, px);
+            let edge = ss(half, half - 0.35, abs(p.x));
+            b.h = b.h * (1.0 - 0.75 * t.y * edge) + t.x * edge;
+            b.c = mix(b.c, tint * damp * 0.60, 0.65 * t.y * edge);
+        } else if (cell.print > 0.0) {
             let pw = 0.5 + 0.5 * vn(vec3<f32>(p * vec2<f32>(3.0, 0.9), 55.0));
             let u = p.x + 0.10 * vn(vec3<f32>(p.y * 0.35, 0.0, 9.0));
             let across = abs(fract(u / 0.21) - 0.5) * 0.21;
