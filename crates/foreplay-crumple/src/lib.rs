@@ -8,6 +8,7 @@ pub mod deck;
 pub mod kit;
 pub mod lab;
 pub mod live;
+pub(crate) mod outfit;
 pub mod rig;
 pub mod shape;
 pub mod solver;
@@ -34,4 +35,5 @@ garage! {
     poplin
     calico
     twill
+    chenille
 }
