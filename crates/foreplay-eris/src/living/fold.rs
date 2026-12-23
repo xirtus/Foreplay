@@ -66,6 +66,8 @@ struct Fold {
     hens: Vec<u32>,
     wild: Vec<Vec<u32>>,
     next_hour: Time,
+    player: Option<Id>,
+    along: Option<(Id, Time)>,
     /// Seconds from now, and who.
     alarms: Vec<(Time, Id)>,
     /// The kind of each being: 0 is a person.
@@ -152,6 +154,8 @@ impl World {
             hens: self.hens,
             wild: self.wild.iter().map(|w| w.to_vec()).collect(),
             next_hour: self.next_hour,
+            player: self.player,
+            along: self.along,
         };
         let plain = postcard::to_allocvec(&f).expect("plain data");
         miniz_oxide::deflate::compress_to_vec(&plain, 6)
@@ -214,6 +218,8 @@ impl World {
         w.markets = f.markets;
         w.hens = f.hens;
         w.next_hour = f.next_hour;
+        w.player = f.player;
+        w.along = f.along;
         w.rng = Rng::new(f.seed ^ u64::from(f.now));
         w
     }

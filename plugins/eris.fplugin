@@ -30,6 +30,7 @@
     "living::stuff::Stuff",
     "living::World::streets",
     "living::city::City",
+    "living::plan::Plan",
     "living::player::Do"
   ],
   "used_by": [
