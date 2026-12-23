@@ -15,7 +15,11 @@ use crate::classical_column::*;
 use crate::classical_run::*;
 use crate::classical_wall::*;
 use crate::dome_kit::*;
+use crate::gothic::{self, Kit};
+use crate::gothic_landmarks::gable as steep_gable;
 use crate::landmark_set::{Landmark, built};
+use crate::roman_arch::Cell;
+use crate::wall_relief::{CofferSpec, bracket_gallery, coffers};
 use bevy_math::{DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -1110,13 +1114,25 @@ pub fn florence_dome(s: &FlorenceSpec) -> Result<BuildingModel, ClassicalError> 
     m.storeys.push(Storey { outline: oct(corner - 5.0), holes: vec![], elevation: body, height: drum_h });
     // octagon under the drum
     let wall = |r: f64, h: f64, stuff: Stuff| DrumSpec { sides: 8, turn, thick: 2.2, course: 0.95 * k, plinth: 0.0, cornice: 1.3 * k, ..DrumSpec::new(r, h, 8, stuff) };
-    marble_octagon(&mut m, DVec3::ZERO, corner * 0.985, [27.0 * k, body], 2, turn, 0..8);
+    let kit = Kit::new(&mut m, st);
+    octagon_relief(&mut m, DVec3::ZERO, corner * 0.985, [27.0 * k, body], [6, 2], turn, &[], 0.42 * k, st);
     drum(&mut m, DVec3::ZERO, &wall(corner * 0.985, body, st));
     // drum with round windows
     m.storey = 1;
     let eye = DrumWindow { width: 5.6 * k, height: 5.6 * k, sill: drum_h * 0.24, head: Opening::Round, every: 1 };
     drum(&mut m, DVec3::Y * body, &DrumSpec { window: Some(eye), ..wall(corner * 0.985, drum_h - 1.0 * k, st) });
-    marble_octagon(&mut m, DVec3::ZERO, corner * 0.985, [body + 0.6, body + drum_h * 0.80], 1, turn, 0..8);
+    let eye_y = body + drum_h * 0.24 + 2.8 * k;
+    let hole = Hole { u: [-4.0 * k, 4.0 * k], y: [eye_y - 4.0 * k, eye_y + 4.0 * k] };
+    let arcade = [s.springing - 5.0 * k, s.springing - 1.0 * k];
+    octagon_relief(&mut m, DVec3::ZERO, corner * 0.985, [body + 0.6, arcade[0] - 1.9 * k], [6, 1], turn, &[hole], 0.45 * k, st);
+    for c in octagon_cells(DVec3::ZERO, corner * 0.985, turn) {
+        let mid = c.width() * 0.5;
+        // deep round window, and the open arcade that was planned for all eight sides
+        gothic::round_ring(&mut m, &c, mid, eye_y, 2.95 * k, &gothic::order_section(0.55 * k, [-0.2, 0.75 * k]), 24, st);
+        gothic::round_ring(&mut m, &c, mid, eye_y, 3.55 * k, &gothic::order_section(0.35 * k, [-0.2, 0.40 * k]), 28, st);
+        bracket_gallery(&mut m, &c, [0.0, c.width()], arcade[0] - 1.7 * k, 1.3 * k, 1.35 * k, 1.5 * k, 0.0, st);
+        gothic::screen_gallery(&mut m, &kit, &c, [0.0, c.width()], arcade, 1.0 * k, 1.75 * k);
+    }
     // gallery at the foot of the shell
     ring_moulding(&mut m, DVec3::Y * (s.springing - 1.0 * k), corner * 0.985, 8, turn, &ring_cornice(1.5 * k, 1.0 * k, 2.2), 2.4, st);
     // shell
@@ -1155,9 +1171,16 @@ pub fn florence_dome(s: &FlorenceSpec) -> Result<BuildingModel, ClassicalError> 
         let r = tr / (PI / 8.0).cos();
         let win = DrumWindow { width: 2.3 * k, height: 12.0 * k, sill: 5.5 * k, head: Opening::Arched, every: 1 };
         drum(&mut m, c, &DrumSpec { window: Some(win), ..wall(r, th, st) });
-        marble_octagon(&mut m, c, r, [0.6, th * 0.93], 3, turn, 0..8);
+        let slit = Hole { u: [-2.1 * k, 2.1 * k], y: [4.6 * k, 18.6 * k] };
+        octagon_relief(&mut m, c, r, [0.6, th * 0.87], [6, 3], turn, &[slit], 0.36 * k, st);
+        for q in octagon_cells(c, r, turn) {
+            let mid = q.width() * 0.5;
+            gabled_frame(&mut m, &kit, &q, mid, 2.5 * k, [4.8 * k, 17.2 * k]);
+            bracket_gallery(&mut m, &q, [0.0, q.width()], th - 2.0 * k, 1.5 * k, 1.25 * k, 1.4 * k, 0.0, st);
+        }
         let small = DrumSpec { thick: 1.0, cornice: 0.7 * k, ..wall(r * 0.80, 4.5 * k, st) };
         drum(&mut m, c + DVec3::Y * th, &small);
+        octagon_relief(&mut m, c + DVec3::Y * th, r * 0.80, [0.3, 3.7 * k], [5, 1], turn, &[], 0.24 * k, st);
         let f = DomeForm { turn, ..DomeForm::octagon(r * 0.80, DomeProfile::Round { rise: 0.74 }) };
         let rib = RibSpec { width: [0.8 * k, 0.4 * k], height: 0.3 * k, ..ribs };
         shell(&mut m, c + DVec3::Y * (th + 4.5 * k), &ShellSpec { ribs: Some(rib), sheets: [3, 8], ..ShellSpec::new(f, Cover::Tiles) });
@@ -1175,7 +1198,23 @@ pub fn florence_dome(s: &FlorenceSpec) -> Result<BuildingModel, ClassicalError> 
             let (f, h) = if e > 0.0 { face_of(v2(half, z1), v2(half, z0)) } else { face_of(v2(-half, z0), v2(-half, z1)) };
             let holes: Vec<Hole> = (0..4).map(|i| { let u = -h + 2.0 * h * (f64::from(i) + 0.5) / 4.0; let w = if y0 > 0.0 { 2.6 } else { 1.1 } * k; Hole { u: [u - w, u + w], y: if y0 > 0.0 { [y0 + 7.0 * k, y0 + 12.2 * k] } else { [6.0 * k, 17.0 * k] } } }).collect();
             ashlar(&mut m, &mut blocks, &f, [-h, h], [y0, y1], &holes, &spec);
-            panels(&mut m, &f, [-h, h], [y0 + 0.4, y1 - 1.6 * k], 20, if y0 > 0.0 { 2 } else { 3 }, &holes, st);
+            let c = cell_on(&f, h);
+            let shifted: Vec<Hole> = holes.iter().map(|q| Hole { u: q.u.map(|u| u + h), y: q.y }).collect();
+            let foot = if y0 > 0.0 { 28.2 * k } else { 0.5 };
+            coffers(&mut m, &c, [0.0, 2.0 * h], [foot, y1 - 3.0 * k], [20, if y0 > 0.0 { 1 } else { 3 }], &shifted, &CofferSpec::new(0.34 * k, st));
+            bracket_gallery(&mut m, &c, [0.0, 2.0 * h], y1 - 2.4 * k, 1.8 * k, 1.35 * k, 1.5 * k, 1.5 * k, st);
+            for i in 0..=4 {
+                let p = c.at(2.0 * h * f64::from(i) / 4.0, 0.0, 0.0);
+                gothic::buttress(&mut m, p, f.at(0.0, 0.0, 0.0).1, &[[if y0 > 0.0 { foot } else { 0.0 }, y1 - 2.4 * k, -0.3, if y0 > 0.0 { 0.75 } else { 1.05 } * k, 1.9 * k]], 1.5 * k, st);
+            }
+            for q in &shifted {
+                let mid = (q.u[0] + q.u[1]) * 0.5;
+                if y0 > 0.0 {
+                    gothic::round_ring(&mut m, &c, mid, (q.y[0] + q.y[1]) * 0.5, 2.6 * k, &gothic::order_section(0.5 * k, [-0.1, 0.6 * k]), 22, st);
+                } else {
+                    gabled_frame(&mut m, &kit, &c, mid, 2.2 * k, [q.y[0] - 0.4 * k, q.y[1] - 1.1 * k]);
+                }
+            }
             for q in &holes {
                 // the holes are square; stones fill them up to the round heads
                 let c = (q.u[0] + q.u[1]) * 0.5;
@@ -1204,7 +1243,6 @@ pub fn florence_dome(s: &FlorenceSpec) -> Result<BuildingModel, ClassicalError> 
         }
         let (f, h) = face_of(v2(-half, z1), v2(half, z1));
         ashlar(&mut m, &mut blocks, &shift_face(&f, 0.0), [-h + 1.4, h - 1.4], [y0, y1], &[], &spec);
-        panels(&mut m, &f, [-h, h], [y0 + 0.4, y1 - 1.6 * k], if y0 > 0.0 { 6 } else { 12 }, 3, &[], st);
         let run = Run::new([v2(half, z0), v2(half, z1), v2(-half, z1), v2(-half, z0)].iter().rev().map(|p| v3(p.x, y1, p.y)).collect(), false);
         for (a, b) in run.stones(2.6, &[]) {
             m.once(run_profile(&ring_cornice(1.0 * k, 1.2 * k, 1.4), &run.frames(a, b), false), st);
@@ -1221,7 +1259,194 @@ pub fn florence_dome(s: &FlorenceSpec) -> Result<BuildingModel, ClassicalError> 
             m.once(plate(&sec, q(i) + 0.002, q(i + 1) - 0.002, 0.02), tile);
         }
     }
+    florence_front(&mut m, &kit, z1, [aisle, clere], k);
+    bell_tower(&mut m, &kit, v3(aisle + 12.0 * k, 0.0, z1 - 9.0 * k), 14.45 * k, 84.7 * k);
     Ok(m)
+}
+
+/// The straight wall under a flat face, `h` to each side of its middle.
+fn cell_on(f: &Face, h: f64) -> Cell {
+    Cell::flat(f.at(-h, 0.0, 0.0).0, f.at(h, 0.0, 0.0).0)
+}
+
+fn octagon_cells(foot: DVec3, r: f64, turn: f64) -> Vec<Cell> {
+    let p = |i: u32| { let a = turn + TAU * f64::from(i) / 8.0; foot + v3(a.sin() * r, 0.0, a.cos() * r) };
+    (0..8).map(|i| Cell::flat(p(i), p(i + 1))).collect()
+}
+
+/// Sunk panels on the eight sides with a strong strip on every corner. `holes` count from the
+/// middle of a side.
+#[allow(clippy::too_many_arguments)]
+fn octagon_relief(m: &mut BuildingModel, foot: DVec3, r: f64, y: [f64; 2], n: [u32; 2], turn: f64, holes: &[Hole], depth: f64, st: Stuff) {
+    for c in octagon_cells(foot, r, turn) {
+        let w = c.width();
+        let holes: Vec<Hole> = holes.iter().map(|h| Hole { u: h.u.map(|u| u + w * 0.5), y: h.y }).collect();
+        let e = depth * 2.6;
+        coffers(m, &c, [e, w - e], y, n, &holes, &CofferSpec::new(depth, st));
+        let was = m.bears;
+        m.bears = false;
+        let o = (c.a - foot).normalize_or(DVec3::Z);
+        gothic::buttress(m, c.a, o, &[[y[0], y[1], -depth * 1.5, depth * 1.7, depth * 4.6]], 1.6, st);
+        m.bears = was;
+    }
+}
+
+/// Little house round a window: columns at the sides, spirelets on them, a steep gable over the head.
+fn gabled_frame(m: &mut BuildingModel, kit: &Kit, c: &Cell, u: f64, w: f64, y: [f64; 2]) {
+    let was = m.bears;
+    m.bears = false;
+    let (turn, r) = (gothic::cell_turn(c), w * 0.085);
+    let half = w * 0.5 + r * 2.0;
+    for e in [-1.0, 1.0] {
+        for (d, z) in [(half, 0.5), (half + r * 2.6, 0.28)] {
+            kit.colonnette(m, c.at(u + e * d, y[0], z), r, y[1] - y[0], turn);
+        }
+        kit.block(m, c.at(u + e * (half + r * 1.3), y[0] - 0.55, 0.36), v3(r * 6.5, 0.55, 0.95), turn);
+        kit.block(m, c.at(u + e * (half + r * 1.3), y[1], 0.36), v3(r * 6.5, 0.35, 0.95), turn);
+        kit.pinnacle(m, c.at(u + e * (half + r * 1.3), y[1] + 0.35, 0.36), turn, r * 4.6, w * 1.15);
+    }
+    steep_gable(m, kit, c, u, y[1] + 0.2, half + r, w * 1.35, 0.55);
+    m.bears = was;
+}
+
+/// West front: three deep doorways with gables between buttresses, a row of figures over them,
+/// round windows and a crowning gable. After the front of 1887, simplified.
+fn florence_front(m: &mut BuildingModel, kit: &Kit, z: f64, [aisle, clere]: [f64; 2], k: f64) {
+    let st = kit.stuff;
+    let c = Cell::flat(v3(-aisle, 0.0, z), v3(aisle, 0.0, z));
+    let u = |x: f64| x + aisle;
+    let turn = gothic::cell_turn(&c);
+    let (low, high) = (23.0 * k, 41.0 * k);
+    let piers = [aisle - 1.1 * k, clere + 0.4 * k];
+    let depth = 0.34 * k;
+    let doors = [(0.0, 8.4 * k), (1.0, 5.2 * k), (-1.0, 5.2 * k)].map(|(e, w)| (e * (piers[0] + piers[1]) * 0.5, w));
+    let mut holes: Vec<Hole> = doors.iter().map(|&(x, w)| Hole { u: [u(x) - w * 0.58, u(x) + w * 0.58], y: [-1.0, w * 1.95] }).collect();
+    let (rose, small) = (3.9 * k, 2.1 * k);
+    let side = 17.6 * k;
+    for e in [-1.0, 1.0] {
+        holes.push(Hole { u: [u(e * doors[1].0) - small * 1.3, u(e * doors[1].0) + small * 1.3], y: [side - small * 1.3, side + small * 1.3] });
+    }
+    let (row, eye) = ([19.4 * k, 24.2 * k], 32.4 * k);
+    holes.push(Hole { u: [u(-clere), u(clere)], y: row });
+    let spec = CofferSpec::new(depth, st);
+    for e in [-1.0, 1.0] {
+        let (a, b) = (e * (piers[1] + 1.3 * k), e * (piers[0] - 1.3 * k));
+        coffers(m, &c, [u(a.min(b)), u(a.max(b))], [0.6, low - 3.0 * k], [4, 4], &holes, &spec);
+        bracket_gallery(m, &c, [u((e * clere).min(e * aisle)), u((e * clere).max(e * aisle))], low - 2.4 * k, 1.8 * k, 1.35 * k, 1.5 * k, 1.5 * k, st);
+    }
+    let inner = piers[1] - 1.3 * k;
+    coffers(m, &c, [u(-inner), u(inner)], [0.6, row[0] - 1.2 * k], [8, 3], &holes, &spec);
+    let wheel = Hole { u: [u(-rose * 1.35), u(rose * 1.35)], y: [eye - rose * 1.35, eye + rose * 1.35] };
+    coffers(m, &c, [u(-inner), u(inner)], [row[1] + 1.2 * k, high - 3.0 * k], [8, 3], &[wheel], &spec);
+    bracket_gallery(m, &c, [u(-clere), u(clere)], high - 2.4 * k, 1.8 * k, 1.35 * k, 1.5 * k, 1.5 * k, st);
+    for (i, p) in piers.into_iter().enumerate() {
+        for e in [-1.0, 1.0] {
+            let top = if i == 0 { low + 2.0 * k } else { high + 1.6 * k };
+            let at = c.at(u(e * p), 0.0, 0.0);
+            gothic::buttress(m, at, DVec3::Z, &[[0.0, top * 0.55, -0.2, 2.3 * k, 2.5 * k], [top * 0.55, top, -0.2, 1.8 * k, 2.3 * k]], 1.2 * k, st);
+            kit.pinnacle(m, at + v3(0.0, top, 0.85 * k), turn, 1.7 * k, 6.5 * k);
+            for y in [0.12, 0.34, 0.66, 0.84] {
+                m.bears = false;
+                let z = if y < 0.5 { 2.3 } else { 1.8 } * k;
+                kit.block(m, at + v3(0.0, top * y - 0.4, z + 0.25), v3(0.95, 0.4, 0.75), turn);
+                kit.figure(m, at + v3(0.0, top * y, z + 0.25), turn, 2.3 * k, i * 2 + usize::from(e > 0.0) + (y * 9.0) as usize);
+                m.place(kit.canopy, at + v3(0.0, top * y + 2.4 * k, z + 0.1), turn, DVec3::splat(0.62 * k));
+                m.bears = true;
+            }
+        }
+    }
+    for (x, w) in doors {
+        let p = gothic::PortalSpec { door: w * 0.42, lintel: w * 0.66, wide: w, orders: 4, ratio: 0.9, z: [0.04, 1.7 * k], trumeau: false };
+        gothic::portal(m, kit, &c, u(x), &p);
+        steep_gable(m, kit, &c, u(x), p.lintel + p.arch().rise(0.0) * 0.42, w * 0.5 + 0.5 * k, w * 1.05, 1.95 * k);
+    }
+    for (x, y, r, petals) in [(0.0, eye, rose, 12), (doors[1].0, side, small, 8), (doors[2].0, side, small, 8)] {
+        gothic::round_ring(m, &c, u(x), y, r, &gothic::order_section(0.16 * r, [-0.05, 0.95 * k]), 32, st);
+        gothic::round_ring(m, &c, u(x), y, r * 1.16, &gothic::order_section(0.12 * r, [-0.05, 0.50 * k]), 36, st);
+        gothic::rose(m, &c, u(x), y, &gothic::RoseSpec { radius: r, petals, rings: if r > 3.0 * k { 2 } else { 1 }, z: [0.05, 0.32], bar: 0.16 * k, stuff: st });
+    }
+    bracket_gallery(m, &c, [u(-inner), u(inner)], row[0] - 1.3 * k, 0.9 * k, 1.5 * k, 1.3 * k, 0.0, st);
+    gothic::niche_gallery(m, kit, &c, [u(-inner), u(inner)], row, 1.15 * k, 13);
+    gothic::string_course(m, &c, [u(-inner), u(inner)], row[1], 0.0, &gothic::cornice(1.6 * k, 0.8 * k), 2.4, st);
+    steep_gable(m, kit, &c, u(0.0), 43.2 * k, clere + 0.7, clere * 0.42 + 1.4 * k, 0.6);
+}
+
+/// The bell tower: square with eight-sided corner turrets, five storeys that open up with height, a
+/// gallery far out on brackets. `w` wide, `h` high.
+fn bell_tower(m: &mut BuildingModel, kit: &Kit, at: DVec3, w: f64, h: f64) {
+    let st = kit.stuff;
+    let k = h / 84.7;
+    let (wall, tr) = (w * 0.5 - 0.95 * k, 1.75 * k);
+    let gallery = 78.4 * k;
+    let floors = [0.0, 6.4, 12.8, 23.6, 37.4, 51.2, 78.4].map(|y| y * k);
+    let octagon = |r: f64| -> Vec<DVec2> { (0..8).map(|i| DVec2::from_angle(TAU * (f64::from(i) + 0.5) / 8.0) * r).collect() };
+    let dirs = [DVec3::Z, DVec3::X, -DVec3::Z, -DVec3::X];
+    for (n, o) in dirs.into_iter().enumerate() {
+        let along = DVec3::Y.cross(o);
+        let c = Cell::flat(at + o * wall - along * wall, at + o * wall + along * wall);
+        let cw = c.width();
+        for (i, y) in floors.windows(2).enumerate() {
+            let (y0, y1) = (y[0], y[1]);
+            // span, middles and number of lights of the windows
+            let (span, mids, lights): (f64, &[f64], u32) = match i {
+                3 | 4 => (2.5 * k, &[0.31, 0.69], 2),
+                5 => (6.0 * k, &[0.5], 4),
+                _ => (0.0, &[], 1),
+            };
+            let arch = gothic::Pointed::equilateral(span.max(0.1));
+            let (sill, spring) = (y0 + if i == 5 { 5.0 } else { 3.0 } * k, y1 - if i == 5 { 10.4 } else { 5.6 } * k);
+            let gaps: Vec<gothic::Gap> = mids.iter().map(|t| gothic::Gap::Arch { u: cw * t, sill, spring, arch, d: 0.35 * k }).collect();
+            let holes: Vec<Hole> = mids.iter().map(|t| Hole { u: [cw * t - span * 0.5 - 0.9 * k, cw * t + span * 0.5 + 0.9 * k], y: [sill - 0.7 * k, spring + arch.rise(0.0) + if i == 5 { 4.6 } else { 2.9 } * k] }).collect();
+            gothic::wall_round(m, &c, [0.0, cw], [y0, y1], [-1.7 * k, 0.0], v2(2.2 * k, 1.05 * k), &gaps, 0.006, st);
+            for t in mids {
+                gothic::pointed_ring(m, &c, cw * t, spring, &arch, &gothic::order_section(0.40 * k, [-0.9 * k, 0.35 * k]), 7, st);
+                gothic::window(m, &c, cw * t, &gothic::WindowSpec { sill, spring, arch, lights, bar: 0.22 * k, z: [-0.8 * k, -0.5 * k], glazed: false, stuff: st });
+                gabled_frame(m, kit, &c, cw * t, span + 0.5 * k, [sill, spring]);
+            }
+            let e = tr * 0.55;
+            let (fields, foot, top) = match i { 0 | 1 => ([7, 1], y0 + 0.9 * k, y1 - 0.4 * k), 2 => ([6, 1], y0 + 6.6 * k, y1 - 0.4 * k), 5 => ([6, 5], y0 + 0.9 * k, y1 - 2.8 * k), _ => ([7, 3], y0 + 0.9 * k, y1 - 0.4 * k) };
+            coffers(m, &c, [e, cw - e], [foot, top], fields, &holes, &CofferSpec { inlay: if i == 0 { [2.0, 1.0] } else { [1.0, 2.0] }, pointed: i == 2, ..CofferSpec::new(0.26 * k, st) });
+            if i == 2 {
+                gothic::niche_gallery(m, kit, &c, [e, cw - e], [y0 + 1.0 * k, y0 + 5.8 * k], 0.75 * k, 4);
+            }
+            gothic::string_course(m, &c, [0.0, cw], y0, 0.0, &gothic::cornice(0.75 * k, 0.85 * k), 2.4, st);
+        }
+        bracket_gallery(m, &c, [0.0, cw], gallery - 0.6 * k, 3.0 * k, 2.5 * k, 1.3 * k, 0.0, st);
+        let ends = [-2.35 * k, cw + 2.35 * k];
+        gothic::string_course(m, &c, ends, gallery + 2.4 * k, 0.0, &gothic::cornice(2.8 * k, 1.0 * k), 2.4, st);
+        gothic::parapet(m, &c, ends, gallery + 3.4 * k, 2.35 * k, 1.9 * k, 4, st);
+        // corner turret between this side and the next
+        let p = at + (o + dirs[(n + 1) % 4]) * wall;
+        let n = (gallery / (2.1 * k)).round();
+        let drum = m.shape(plan_solid(&octagon(tr), &worn(0.0, gallery / n, 0.02)), st);
+        for i in 0..n as u32 {
+            m.place(drum, p + DVec3::Y * gallery * f64::from(i) / n, bevy_math::DMat3::IDENTITY, DVec3::ONE);
+        }
+        let out = p - at;
+        let sides: Vec<Cell> = octagon_cells(p, tr, PI / 8.0).into_iter().filter(|q| q.out().dot(out) > 0.1).collect();
+        // the cornice of the gallery rests on the turret
+        let head = m.shape(plan_solid(&octagon(tr), &[v2(0.0, 0.0), v2(0.1 * k, 0.6 * k), v2(0.45 * k, 1.6 * k), v2(1.0 * k, 2.6 * k), v2(1.0 * k, 3.0 * k)]), st);
+        m.place(head, p + DVec3::Y * (gallery - 0.6 * k), bevy_math::DMat3::IDENTITY, DVec3::ONE);
+        let ring = m.shape(plan_solid(&octagon(tr), &[v2(0.0, 0.0), v2(0.30 * k, 0.25 * k), v2(0.55 * k, 0.55 * k), v2(0.55 * k, 0.80 * k), v2(0.0, 0.95 * k)]), st);
+        for (i, y) in floors.windows(2).enumerate() {
+            m.place(ring, p + DVec3::Y * y[0], bevy_math::DMat3::IDENTITY, DVec3::ONE);
+            let rows = ((y[1] - y[0]) / (3.2 * k)).round().max(1.0) as u32;
+            for c in &sides {
+                let spec = CofferSpec { strips: false, inlay: if i % 2 == 0 { [1.0, 2.0] } else { [2.0, 1.0] }, ..CofferSpec::new(0.13 * k, st) };
+                coffers(m, c, [0.0, c.width()], [y[0] + 1.0 * k, y[1] - 0.1 * k], [1, rows], &[], &spec);
+            }
+        }
+    }
+    // low tiled roof behind the parapet
+    let half = wall + 1.7 * k;
+    m.block(at + v3(-half, gallery + 2.4 * k, -half), at + v3(half, gallery + 3.2 * k, half), 0.02, st);
+    let sq = [v2(-half, -half), v2(half, -half), v2(half, half), v2(-half, half)].map(|p| p * 0.92);
+    m.once(plan_solid(&sq, &[v2(0.0, 0.0), v2(0.0, 0.2 * k), v2(-half * 0.90, 2.6 * k)]), Stuff::Terracotta).map(|id| {
+        let p = &mut m.pieces[id as usize].m;
+        for (r, d) in p.iter_mut().zip([at.x, at.y + gallery + 3.2 * k, at.z]) {
+            r[3] += d as f32;
+        }
+    });
 }
 
 /// Eight stones that turn a square hole of the half side `half` into a round one of the radius `r`,
@@ -1239,43 +1464,4 @@ fn round_in_square(m: &mut BuildingModel, f: &Face, u: f64, y: f64, r: f64, half
     let ring: Vec<DVec2> = (0..36).map(|i| { let a = TAU * f64::from(i) / 36.0; v2(a.cos(), a.sin()) * r * 1.16 }).collect();
     let s = m.shape(frame_ring(&ring, r * 0.16, -0.05, 0.16, 0.05), st);
     f.put(m, s, u, y, 0.0);
-}
-
-/// Bands of green marble framing white fields on the flat sides of an octagon.
-fn marble_octagon(m: &mut BuildingModel, foot: DVec3, r: f64, y: [f64; 2], rows: u32, turn: f64, sides: std::ops::Range<u32>) {
-    let ap = r * (PI / 8.0).cos();
-    let half = r * (PI / 8.0).sin();
-    for i in sides {
-        let a = turn + TAU * (f64::from(i) + 0.5) / 8.0;
-        let o = v3(a.sin(), 0.0, a.cos());
-        let f = Face::Flat { origin: foot + o * ap, out: o };
-        let c = if rows == 1 { vec![Hole { u: [-half * 0.42, half * 0.42], y: [-1e3, 1e3] }] } else if rows == 3 { vec![Hole { u: [-1.9, 1.9], y: [-1e3, 1e3] }] } else { vec![] };
-        panels(m, &f, [-half, half], y, if rows == 1 { 5 } else { 6 }, rows, &c, Stuff::Marble);
-    }
-}
-
-/// Frames of dark green marble (tint 1) laid on a wall in `n` by `rows` fields, off the holes.
-#[allow(clippy::too_many_arguments)]
-fn panels(m: &mut BuildingModel, f: &Face, u: [f64; 2], y: [f64; 2], n: u32, rows: u32, holes: &[Hole], stuff: Stuff) {
-    let (w, h) = ((u[1] - u[0]) / f64::from(n), (y[1] - y[0]) / f64::from(rows));
-    let (bears, tint) = (m.bears, m.tint);
-    m.bears = false;
-    let b = w * 0.10;
-    let p = [v2(-w * 0.5 + b, b), v2(w * 0.5 - b, b), v2(w * 0.5 - b, h - b), v2(-w * 0.5 + b, h - b)];
-    let green = m.shape(frame_ring(&p, b * 0.9, -0.02, 0.03, 0.005), stuff);
-    let q = p.map(|q| v2(q.x * 0.52, h * 0.5 + (q.y - h * 0.5) * 0.70));
-    let red = m.shape(frame_ring(&q, b * 0.45, -0.02, 0.03, 0.005), stuff);
-    for i in 0..n {
-        for j in 0..rows {
-            let (c, y0) = (u[0] + w * (f64::from(i) + 0.5), y[0] + h * f64::from(j));
-            if holes.iter().any(|o| c + w * 0.45 > o.u[0] && c - w * 0.45 < o.u[1] && y0 < o.y[1] && y0 + h > o.y[0]) {
-                continue;
-            }
-            m.tint = 1.0;
-            f.put(m, green, c, y0, 0.0);
-            m.tint = 2.0;
-            f.put(m, red, c, y0, 0.0);
-        }
-    }
-    (m.bears, m.tint) = (bears, tint);
 }

@@ -124,7 +124,23 @@ fn gothic_vaults_meet_at_the_crown() {
             (vec![p(-6.0, 6.0), p(6.0, 6.0), p(6.0, 0.0), p(6.0, -6.0), p(-6.0, -6.0), p(-6.0, 0.0)], vec![[8.3, 0.0], [8.0, 3.0], [8.0, 3.0], [8.3, 0.0], [8.0, 3.0], [8.0, 3.0]])
         };
         let top = if n == 4 { 16.7 } else { 18.5 };
-        rib_vault(&mut m, &VaultSpec { supports, sides, crown: v3(0.0, top, 0.0), rib: v2(0.4, 0.4), thick: 0.25, rows: 8, swell: 0.2, closed: true, stuff: Stuff::Limestone });
+        let spec = VaultSpec { supports, sides, crown: v3(0.0, top, 0.0), rib: v2(0.4, 0.4), thick: 0.25, rows: 8, swell: 0.2, closed: true, stuff: Stuff::Limestone };
+        rib_vault(&mut m, &spec);
+        // every web has a flat plan, and its vertices carry places on it
+        let webs = spec.webs();
+        assert_eq!(webs.len(), 2 * n);
+        for w in &webs {
+            let twice: f64 = (0..w.outline.len()).map(|i| w.outline[i].perp_dot(w.outline[(i + 1) % w.outline.len()])).sum();
+            assert!(twice > 10.0 && w.boss.y > 7.0, "{w:?}");
+            let (mut top, mut wide) = (0.0f32, 0.0f32);
+            for p in m.pieces.iter().filter(|p| p.tint == WEB_TINT + w.number as f32) {
+                for v in &m.shapes[p.shape as usize].lods[0].mesh.vertices {
+                    (wide, top) = (wide.max(v.uv[0]), top.max(v.uv[1]));
+                }
+            }
+            assert!((f64::from(top) - w.boss.y).abs() < 0.05, "{top} {}", w.boss);
+            assert!((f64::from(wide) - w.outline.iter().map(|p| p.x).fold(0.0, f64::max)).abs() < 0.15, "{wide} {}", w.boss);
+        }
         sound("vault", &m);
         touch("vault", &m);
         let (lo, hi) = m.bounds().unwrap();
@@ -154,7 +170,7 @@ fn gothic_notre_dame_measures() {
     near("length from the pieces", hi.z.min(0.0) - lo.z, 128.0);
     near("width", s.width(), 48.0);
     near("top of the spire", hi.y, 96.0);
-    assert!(m.pieces.len() <= 60_000);
+    assert!(m.pieces.len() <= 66_000);
     sound("notre_dame", &m);
     touch("notre_dame", &m);
     let tower = m.boxes().iter().filter(|b| b.center.x.abs() > 10.0 && b.center.z > -s.tower_depth && b.stuff == Stuff::Limestone).map(|b| b.center.y + b.half.y).fold(0.0, f64::max);
@@ -173,7 +189,7 @@ fn gothic_twin_spires_measures() {
     near("length", s.length(), 144.58);
     near("nave with aisles", s.nave + 4.0 * s.aisle, 45.19);
     near("top", hi.y, 157.3);
-    assert!(m.pieces.len() <= 60_000);
+    assert!(m.pieces.len() <= 66_000);
     sound("twin spires", &m);
     touch("twin spires", &m);
 }

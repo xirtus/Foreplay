@@ -281,7 +281,7 @@ const DRUMS: f32 = 4.0;
 fn carving(m: &mut BuildingModel, fine: PieceMesh, far: PieceMesh, at: DVec3) {
     let was = (m.bears, std::mem::replace(&mut m.tint, CARVED));
     m.bears = false;
-    let shape = m.shape_lods(vec![PieceLod { mesh: fine, min_px: 90.0 }, PieceLod { mesh: far, min_px: 0.0 }], ROCK);
+    let shape = m.shape_lods(vec![PieceLod { mesh: fine, min_px: 14.0 }, PieceLod { mesh: far, min_px: 0.0 }], ROCK);
     m.place(shape, at, DMat3::IDENTITY, DVec3::ONE);
     (m.bears, m.tint) = was;
 }
@@ -307,10 +307,10 @@ fn knot_belt(m: &mut BuildingModel, r: f64, foot: f64, knot: &Knot, at: DVec3) -
         g
     };
     let mut fine = ground(40);
-    let strap = Strap { unit, width: 0.66, relief: 0.034, fine: 4 };
+    let strap = Strap { unit, width: 0.78, relief: 0.036, fine: 4 };
     join(&mut fine, &knot.carve(&strap, &on_shaft(r + 0.004, foot + roll, turn)));
-    let mut far = ground(12);
-    far.vertices.iter_mut().for_each(|v| v.edge = 0.6);
+    let mut far = ground(24);
+    far.vertices.iter_mut().for_each(|v| v.edge = 0.7);
     carving(m, fine, far, at);
     h + 2.0 * roll
 }
@@ -346,7 +346,7 @@ fn carved_arch(m: &mut BuildingModel, face: &Cell, spring: f64, arch: &Pointed, 
     let len = sums[sums.len() - 1];
     let wide = (len / (2.0 * 0.0745)).round() as usize;
     let unit = len / (2.0 * wide as f64);
-    let strap = Strap { unit, width: 0.66, relief: 0.040, fine: 4 };
+    let strap = Strap { unit, width: 0.78, relief: 0.042, fine: 4 };
     let on = |p: DVec2, h: f64| {
         let i = sums.partition_point(|s| *s < p.x).clamp(1, lane.len() - 1);
         let (a, b) = (lane[i - 1], lane[i]);
@@ -400,10 +400,11 @@ fn carved_arch(m: &mut BuildingModel, face: &Cell, spring: f64, arch: &Pointed, 
     let (r0, r1) = (hub + 0.012, r - 0.056);
     let unit = (r1 - r0) / (2.0 * knot.high as f64);
     let round = knot.size(unit).x;
-    let ring = knot.carve(&Strap { unit, width: 0.62, relief: 0.036, fine: 4 }, &on_ring(r0, round));
+    let ring = knot.carve(&Strap { unit, width: 0.76, relief: 0.038, fine: 4 }, &on_ring(r0, round));
     let mut fine = lay(plate(36), stand);
     join(&mut fine, &lay(ring, turn));
-    let far = lay(plate(12), stand);
+    let mut far = lay(plate(20), stand);
+    far.vertices.iter_mut().for_each(|v| v.edge = 0.7);
     for e in [-1.0, 1.0] {
         carving(m, fine.clone(), far.clone(), put(v2(e * p.x, p.y), 0.0));
     }
@@ -517,6 +518,12 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
     }
     // terrace over the outer aisle and the chapels
     let far = 2.0 * a + s.chapel;
+    if s.chapel > 2.0 {
+        let p = |u: f64, z: f64| cell.at(u, l.spring, z);
+        let (z0, z1) = (2.0 * a + 0.05, far - 0.7);
+        let rise = s.aisle_height - l.spring;
+        rib_vault(m, &VaultSpec { supports: vec![p(0.6, z1), p(w - 0.6, z1), p(w - 0.6, z0), p(0.6, z0)], crown: cell.at(mid, s.aisle_height, (z0 + z1) * 0.5), sides: vec![[rise - 0.15, 0.0]; 4], rib: v2(0.28, 0.28), thick: 0.2, rows: 4, swell: 0.08, closed: true, stuff: ROCK });
+    }
     let was = m.bears;
     for (z0, z1) in [(a + 0.4, 2.0 * a), (2.0 * a, far - 0.4)] {
         panels(m, |m| { stone(m, cell, &[v2(0.0, l.terrace - 0.55), v2(w, l.terrace - 0.55), v2(w, l.terrace), v2(0.0, l.terrace)], [z0, z1], 0.0, Stuff::Lead); });
@@ -551,7 +558,7 @@ fn bay(s: &CathedralSpec, l: &Levels, cell: &Cell, sort: Sort) -> BuildingModel 
 
 /// Steep gable that stands free before a wall: two raking bars with leaves, a foil between.
 #[allow(clippy::too_many_arguments)]
-fn gable(m: &mut BuildingModel, kit: &Kit, c: &Cell, u: f64, y: f64, half: f64, h: f64, z: f64) {
+pub(crate) fn gable(m: &mut BuildingModel, kit: &Kit, c: &Cell, u: f64, y: f64, half: f64, h: f64, z: f64) {
     let was = m.bears;
     m.bears = false;
     let d = v2(half, -h).normalize();

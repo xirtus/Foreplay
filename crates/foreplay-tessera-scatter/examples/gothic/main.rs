@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws a Gothic cathedral built stone by stone: from the square, over the river, inside, and close to a door.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|portal|twin|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|glass|chapel|portal|twin|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 
 mod ground;
@@ -92,7 +92,19 @@ fn main() -> Res<()> {
         open_panes(&mut m);
         s.model(&m, material);
         ground::chairs(&mut s, [-33.0, -58.0]);
-        let v = View { name: "inside", cam: cam([1.9, 3.6, -18.7], [-1.0, 13.0, -70.0], 66.0, 0.12, 0.15, 260.0), sun: ([0.0, 16.0, -66.0], 66.0), reach: 110.0, exposure: 1.25 };
+        let v = View { name: "inside", cam: cam([1.9, 3.6, -18.7], [-1.0, 13.0, -70.0], 66.0, 0.12, 0.15, 260.0), sun: ([0.0, 16.0, -66.0], 66.0), reach: 110.0, exposure: 1.55 };
+        paint(&s, &v, [0.56, 0.82, -0.24], &[[0.50, 0.0004, 1.0, 0.0]])?;
+    }
+    // the glass from the floor of the gallery, and the chapels from the aisle
+    for (name, eye, target, fov, at) in [("glass", [-5.2f32, 21.0, -35.6], [6.5f32, 25.4, -40.6], 52.0, [0.0f32, 22.0, -44.0]), ("chapel", [8.6, 2.2, -28.0], [20.0, 5.6, -45.0], 62.0, [12.0, 8.0, -40.0])] {
+        if !wants(name) {
+            continue;
+        }
+        let mut s = Scene::default();
+        let mut m = load(&spec)?;
+        open_panes(&mut m);
+        s.model(&m, material);
+        let v = View { name, cam: cam(eye, target, fov, 0.0, 0.1, 200.0), sun: (at, 40.0), reach: 90.0, exposure: 1.25 };
         paint(&s, &v, [0.56, 0.82, -0.24], &[[0.44, 0.0006, 1.0, 0.0]])?;
     }
     if wants("portal") {

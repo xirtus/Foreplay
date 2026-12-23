@@ -163,7 +163,7 @@ mod tests {
                 s.spawn(|| {
                     let m = (l.build)().unwrap_or_else(|e| panic!("{}: {e}", l.id));
                     let n = m.pieces.len();
-                    assert!((10..60_000).contains(&n), "{}: {n} pieces", l.id);
+                    assert!((10..70_000).contains(&n), "{}: {n} pieces", l.id);
                     let (lo, hi) = m.bounds().expect("empty");
                     assert!(lo.is_finite() && hi.is_finite() && (hi - lo).min_element() > 0.5, "{}", l.id);
                     println!("{}: {n} pieces, {:.1} m high", l.id, hi.y - lo.y);

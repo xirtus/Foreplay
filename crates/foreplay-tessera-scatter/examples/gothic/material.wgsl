@@ -67,13 +67,13 @@ fn chladni(p: vec2f, a: f32, b: f32) -> vec3f {
     return vec3f(x.x * y.y - x.y * y.x, sx.x * y.y - sx.y * y.x, x.x * sy.y - x.y * sy.x) * 0.5;
 }
 const BLUE = vec3f(0.020, 0.075, 0.80); const RUBY = vec3f(0.80, 0.012, 0.022); const GOLD = vec3f(0.95, 0.52, 0.04);
-const LEAF = vec3f(0.03, 0.42, 0.12); const PALE = vec3f(0.66, 0.74, 0.80); const VIOLET = vec3f(0.30, 0.04, 0.52); const SKYB = vec3f(0.10, 0.36, 0.86);
+const LEAF = vec3f(0.02, 0.30, 0.16); const PALE = vec3f(0.66, 0.74, 0.80); const VIOLET = vec3f(0.30, 0.04, 0.52); const SKYB = vec3f(0.10, 0.36, 0.86);
 
 // colour of the value `f`; w is 0 on the lead. `m` metres for one unit of p, `px` metres that a pixel covers
 fn tones(f: vec3f, m: f32, px: f32, warm: bool) -> vec4f {
     let slope = max(length(f.yz), 0.25) / m;
     var gap = 1e3;
-    var level = array<f32, 5>(-0.30, -0.10, 0.10, 0.34, 0.66);
+    var level = array<f32, 5>(-0.30, -0.09, 0.12, 0.40, 0.95);
     for (var i = 0; i < 5; i = i + 1) { gap = min(gap, abs(f.x - level[i]) / slope); }
     var c = select(VIOLET, LEAF, warm);
     if (f.x > level[0]) { c = BLUE; }
@@ -81,7 +81,7 @@ fn tones(f: vec3f, m: f32, px: f32, warm: bool) -> vec4f {
     if (f.x > level[2]) { c = select(RUBY, BLUE, warm); }
     if (f.x > level[3]) { c = GOLD; }
     if (f.x > level[4]) { c = PALE; }
-    return vec4f(c, smoothstep(0.0045 - px, 0.0085 + px, gap));
+    return vec4f(c, smoothstep(0.0065 - px, 0.0115 + px, gap));
 }
 // p: metres on the window from its middle and from the floor. a > 0: distance between two lights;
 // a <= -1: a wheel round p = 0, turned by the rest
@@ -103,22 +103,24 @@ fn leaded(p: vec2f, a: f32, win: i32, px: f32) -> vec4f {
         let r = length(q); let rim = 0.415 * w;
         let warm = h3(vec3i(win, 3, 1)) > 0.55;
         if (r < rim) {
-            let note = 7.0 + 0.95 * id.y * w + 3.0 * h3(vec3i(win, 7, 2));
-            let folds = 3 + i32(floor(k * 5.0));
+            let note = 7.6 + 0.62 * (id.y * w - select(2.0, 19.0, id.y * w > 15.0)) + 3.4 * h3(vec3i(win, 7, 2));
+            let folds = 4 + i32(floor(k * 3.99));
             let u = q / rim;
-            let f = ripple(u, folds, note) + 0.45 * ripple(u, folds, note * 1.93);
+            let f = ripple(u, folds, note) + 0.50 * ripple(u, folds, note * 1.75);
             o = tones(f, rim, px, warm);
         } else {
             // between the medallions: a plate that sings lower
             let n = vec2f(2.0 + floor(k * 2.99), 5.0 + floor(fract(k * 17.0) * 2.99));
             let f = chladni(q / (0.5 * w), n.x, n.y);
             let g = abs(f.x) / (max(length(f.yz), 0.35) / (0.5 * w));
-            o = vec4f(select(select(BLUE, RUBY, warm), select(VIOLET, BLUE, warm), f.x > 0.0), smoothstep(0.0045 - px, 0.0085 + px, g));
+            o = vec4f(select(select(BLUE, RUBY, warm), select(VIOLET, BLUE, warm), f.x > 0.0), smoothstep(0.0065 - px, 0.0115 + px, g));
         }
         let e = abs(r - rim);
         if (e < 0.030) { o = vec4f(select(GOLD, PALE, fract(k * 9.0) > 0.7), 1.0); o.w = smoothstep(0.003, 0.008 + px, abs(e - 0.026)); }
         seed = win + i32(id.y) * 5;
     }
+    // far away the lead melts into the colours
+    o.w = mix(o.w, 0.72, smoothstep(0.012, 0.045, px));
     // hand-blown: thick and thin, streaks, seeds
     o = vec4f(o.rgb * (0.66 + 0.62 * vnoise(vec3f(p * vec2f(7.0, 9.0), f32(seed & 63) * 3.1))) * (0.86 + 0.28 * vnoise(vec3f(p * vec2f(90.0, 16.0), 4.0))), clamp(o.w, 0.0, 1.0));
     return o;
@@ -143,7 +145,7 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     let side = 1.0 - abs(n0.y);
     var joint = 0.0;
     let inside = env.streaks[0].z > 0.5;
-    if (s.a > 3.5 && abs(n0.y) < 0.3) {
+    if (s.a > 3.5 && s.a < 4.5 && abs(n0.y) < 0.3) {
         // a shaft: drums 0.74 m high, each from its own block
         let row = (w.y - 0.93) / 0.74;
         let id = vec3i(i32(floor(w.x / 3.0 + 0.5)), i32(floor(row)), i32(floor(w.z / 5.6)));
@@ -176,14 +178,14 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
         c = mix(c, vec3f(0.115, 0.105, 0.092), smoothstep(0.1, -0.7, n0.y) * 0.60);
     } else {
         // cleaned stone inside: cream blocks, some honey, some grey, each with its own bedding
-        c = mix(vec3f(0.500, 0.462, 0.398), vec3f(0.655, 0.618, 0.545), 0.25 + 0.75 * r);
-        c = mix(c, vec3f(0.600, 0.500, 0.350), smoothstep(0.62, 1.0, r2) * 0.55);
-        c = mix(c, vec3f(0.470, 0.470, 0.455), smoothstep(0.30, 0.0, r2) * 0.50);
+        c = mix(vec3f(0.560, 0.522, 0.455), vec3f(0.670, 0.635, 0.565), r);
+        c = mix(c, vec3f(0.600, 0.500, 0.350), smoothstep(0.66, 1.0, r2) * 0.38);
+        c = mix(c, vec3f(0.520, 0.515, 0.495), smoothstep(0.30, 0.0, r2) * 0.45);
         let bed = fbm3(vec3f(w.x * 0.9, w.y * 6.5 + r * 40.0, w.z * 0.9));
-        c *= 0.86 + 0.28 * bed;
+        c *= 0.91 + 0.18 * bed;
         // shells and small holes
         let close = smoothstep(26.0, 5.0, dist);
-        c *= 1.0 - 0.34 * smoothstep(0.70, 0.80, vnoise(w * 46.0 + r * 20.0)) * close;
+        c *= 1.0 - 0.13 * smoothstep(0.72, 0.84, vnoise(w * 60.0 + r * 20.0)) * close;
         c = mix(c, c * vec3f(1.10, 1.07, 1.02), smoothstep(0.72, 0.82, vnoise(w * vec3f(34.0, 60.0, 34.0))) * close);
         // candle smoke high up, hands and shoulders low down
         c *= 1.0 - 0.20 * smoothstep(0.40, 0.75, fbm3(w * vec3f(0.35, 0.10, 0.35) + 11.0)) * smoothstep(4.0, 16.0, w.y);
@@ -191,7 +193,7 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
     }
     // river wall: damp and green towards the water
     if (s.a > 1.5 && s.a < 2.5) { c *= mix(vec3f(0.36, 0.40, 0.28), vec3f(0.74, 0.72, 0.68), smoothstep(-7.2, -3.0, w.y + 1.6 * vnoise(w * 0.5))); }
-    c *= 1.0 - select(0.45, 0.34, inside) * joint;
+    c *= 1.0 - select(0.45, 0.30, inside) * joint;
     o.rough = 0.88;
     o.n = bump(w, n0, 11.0, 0.10 * smoothstep(60.0, 8.0, dist));
     if (inside) {
@@ -207,8 +209,8 @@ fn travertine(s: ScatterSurface, o0: Look, w: vec3f, n0: vec3f, dist: f32) -> Lo
         if (s.a > 2.5 && s.a < 3.5) {
             // the ground of a carving keeps its dust and its shade, the ridges are rubbed clean
             let up = smoothstep(0.02, 0.85, s.aux);
-            c *= mix(vec3f(0.36, 0.33, 0.29), vec3f(1.10, 1.09, 1.07), up);
-            o.occ = mix(0.45, 1.0, up); o.rough = mix(0.9, 0.55, up);
+            c *= mix(vec3f(0.52, 0.49, 0.45), vec3f(1.10, 1.09, 1.07), up);
+            o.occ = mix(0.60, 1.0, up); o.rough = mix(0.9, 0.55, up);
         }
     }
     o.albedo = c;
@@ -305,6 +307,22 @@ fn braid(p: vec2f, px: f32) -> vec3f {
     let e = vec2f(p.x - (k + 0.5) * half, p.y);
     return mix(c, AMBER, past(0.16 - length(e), px));
 }
+// stars and crosses that share their edges
+fn mosaic_field(p: vec2f, px0: f32) -> vec3f {
+    var c = CREAM;
+    let s = 0.62; let px = px0 / s;
+    let g = vec2f(p.x - 1.20, p.y) / s; let id = floor(g);
+    let q = fract(g) - 0.5; let m = star(q);
+    let k = (i32(id.x) + i32(id.y)) & 1;
+    let o = 0.5 - abs(q); let n = star(o);
+    c = CREAM;
+    c = mix(c, select(OXBLOOD, VERDE, k == 0), past(0.330 - m, px));
+    c = mix(c, CREAM, past(0.225 - m, px));
+    c = mix(c, select(AZUL, COAL, k == 0), past(0.195 - m, px));
+    c = mix(c, AMBER, past(0.085 - m, px));
+    c = mix(c, COAL, past(0.115 - n, px)); c = mix(c, AMBER, past(0.050 - n, px));
+    return c;
+}
 fn mosaic(w: vec3f, dist: f32) -> vec3f {
     let px0 = 0.0006 * dist + 0.0015;
     let ax = abs(w.x);
@@ -335,23 +353,19 @@ fn mosaic(w: vec3f, dist: f32) -> vec3f {
     } else if (ax < 1.20) {
         c = braid(vec2f(w.z, ax - 1.06) / 0.14, px0 / 0.14);
     } else if (ax < 4.95 || (ax > 5.35 && w.z < -60.8 && w.z > -74.8)) {
-        // stars and crosses that share their edges
-        let s = 0.62; let px = px0 / s;
-        let g = vec2f(ax - 1.20, w.z) / s; let id = floor(g);
-        let q = fract(g) - 0.5; let m = star(q);
-        let k = (i32(id.x) + i32(id.y)) & 1;
-        let o = 0.5 - abs(q); let n = star(o);
-        c = CREAM;
-        c = mix(c, select(OXBLOOD, VERDE, k == 0), past(0.330 - m, px));
-        c = mix(c, CREAM, past(0.225 - m, px));
-        c = mix(c, select(AZUL, COAL, k == 0), past(0.195 - m, px));
-        c = mix(c, AMBER, past(0.085 - m, px));
-        c = mix(c, COAL, past(0.115 - n, px)); c = mix(c, AMBER, past(0.050 - n, px));
+        c = mosaic_field(vec2f(ax, w.z), px0);
     } else if (ax < 5.35) {
         c = braid(vec2f(w.z, ax - 5.15) / 0.20, px0 / 0.20);
+    } else if (ax < 6.72) {
+        // between the piers: waves of three colours
+        let px = px0 / 0.34;
+        let q = vec2f(w.z / 0.56, (ax - 5.35) / 0.34);
+        let f = fract(q.y + abs(fract(q.x) - 0.5) * 1.5); let id = i32(floor(q.y + abs(fract(q.x) - 0.5) * 1.5)) & 1;
+        c = mix(CREAM, select(VERDE, AZUL, id == 0), past(f - 0.42, px) * past(0.94 - f, px));
     } else {
         // aisles: cubes that seem to stand, framed bay by bay, with a wheel in each
         let bay = long_wall(w.z).x; let mid = select(9.45, 15.35, ax > 12.4);
+        if (ax > 18.3) { return mosaic_field(vec2f(ax, w.z), px0) * (0.80 + 0.36 * fbm3(w * 2.1)); }
         let q = vec2f(ax - mid, bay); let r = length(q); let px = px0;
         let s = 0.30;
         let h = vec2f(q.x / s, q.y / (s * 1.7320508));
@@ -411,7 +425,7 @@ let p = mosaic(w, dist);
             }
         }
         case 40u: {                                            // leaded glass
-            let px = 0.00055 * dist;
+            let px = 0.0009 * dist;
             var g = vec4f(0.0);
             if (s.a > 0.0 && abs(n0.x) > 0.95) {
                 // as the light on the floor and the walls sees it
@@ -422,7 +436,7 @@ let p = mosaic(w, dist);
             if (env.streaks[0].z > 0.5) {
                 let toward = 0.62 + 1.0 * max(dot(-n0, normalize(SUN)), 0.0);
                 o.albedo = vec3f(0.01); o.rough = 0.6;
-                o.glow = (g.rgb * 2.1 + 0.02) * g.w * toward;
+                o.glow = (g.rgb * 1.75 + 0.02) * g.w * toward;
             } else {
                 o.albedo = mix(vec3f(0.035, 0.036, 0.040), g.rgb * 0.17 + 0.014, g.w); o.rough = mix(0.6, 0.12, g.w);
                 o.n = normalize(n0 + 0.10 * (vec3f(vnoise(w * 5.0), vnoise(w * 5.0 + 7.0), vnoise(w * 5.0 + 3.0)) - 0.5));
@@ -521,12 +535,12 @@ fn scatter_gbuffer(s: ScatterSurface, n0: vec3f) -> GBufferOut {
         // the sun is half a degree wide: far from the pane its colours melt together
         let wide = 0.006 * distance(p, q);
         var sum = vec3f(0.0);
-        for (var i = 0; i < 9; i = i + 1) {
-            let a = turn + f32(i) * 2.399963; let e = wide * sqrt((f32(i) + 0.5) / 9.0) * 1.6;
+        for (var i = 0; i < 16; i = i + 1) {
+            let a = turn + f32(i) * 2.399963; let e = wide * sqrt((f32(i) + 0.5) / 16.0) * 1.6;
             let g = long_glass(q.z + e * cos(a), q.y + e * sin(a), q.y > 18.5, q.x, 0.004);
             sum += g.rgb * (0.25 + 0.75 * g.w);
         }
-        tint = sum / 9.0;
+        tint = sum / 16.0;
         let grey = dot(tint, vec3f(0.3, 0.5, 0.2));
         tint = max(mix(vec3f(grey), tint, 1.55), vec3f(0.0)) * 1.05 + 0.015;
     }

@@ -32,7 +32,7 @@ fn material(s: Stuff) -> u32 {
         Stuff::Terracotta => mat::CLAY,
         Stuff::Paving => mat::PAVING,
         Stuff::Gilt | Stuff::Bronze => mat::BRASS,
-        Stuff::Glass => mat::GLASS,
+        Stuff::Glass | Stuff::StainedGlass => mat::GLASS,
         Stuff::CastIron | Stuff::WroughtIron => mat::IRON,
         _ => mat::DARK,
     }

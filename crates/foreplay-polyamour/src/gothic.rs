@@ -458,8 +458,13 @@ pub fn window(m: &mut BuildingModel, cell: &Cell, u: f64, s: &WindowSpec) {
     let mut l = Vec::new();
     window_lights(0.0, s.sill, s.spring, s.arch, s.lights, s.bar, &mut l);
     let outer = Light::Lancet { x: 0.0, sill: s.sill, spring: s.spring, arch: s.arch };
-    // between walls that are not square to it the opening widens outwards: reach into the stone
-    let outer = outer.outline(if cell.na.distance(cell.nb) > 1e-6 { 0.12 } else { 0.0 });
+    let mut outer = outer.outline(0.0);
+    // under the springing no arch stones line the opening: the plate reaches into the wall there
+    let (h, j) = (s.arch.span * 0.5, 0.44);
+    outer.retain(|p| p.y > s.spring + 1e-6);
+    let first = outer.iter().position(|p| p.x > 0.0 && outer.iter().all(|q| q.x <= 0.0 || q.y >= p.y)).unwrap_or(0);
+    outer.rotate_left(first);
+    outer.extend([v2(-h, s.spring), v2(-h - j, s.spring), v2(-h - j, s.sill), v2(h + j, s.sill), v2(h + j, s.spring), v2(h, s.spring)]);
     let (at, turn) = (cell.at(u, 0.0, 0.0), cell_turn(cell));
     let plate = m.shape(pierced(&outer, &l, s.z, s.bar * 0.36), s.stuff);
     m.place(plate, at, turn, DVec3::ONE);
@@ -920,6 +925,30 @@ pub fn limb(d: f64, h: f64, stilt: f64, t: f64) -> DVec2 {
     if h >= d { v2(r - r * a.cos(), stilt + r * a.sin()) } else { v2(d - d * a.cos(), stilt + h * a.sin()) }
 }
 
+/// Gives the vertices of the course `v` of a web their place on its flat plan as `uv`. `mid` is
+/// where the origin of the mesh lies.
+fn lay_flat(mesh: &mut PieceMesh, at: &dyn Fn(f64, f64, f64) -> DVec3, plan: &Flat, v: [f64; 2], mid: DVec3) {
+    for q in &mut mesh.vertices {
+        let p = mid + DVec3::from(q.pos.map(f64::from));
+        // nearest point of the face: a few steps from the middle of the course
+        let mut w = v2(0.5, (v[0] + v[1]) * 0.5);
+        for _ in 0..6 {
+            const E: f64 = 1e-3;
+            let o = at(w.x, w.y, 0.0);
+            let (du, dv) = ((at(w.x + E, w.y, 0.0) - o) / E, (o - at(w.x, w.y - E, 0.0)) / E);
+            let (a, b, c) = (du.dot(du), du.dot(dv), dv.dot(dv));
+            let (e, f) = (du.dot(p - o), dv.dot(p - o));
+            let det = a * c - b * b;
+            if det.abs() < 1e-12 {
+                break;
+            }
+            w += v2(e * c - f * b, a * f - b * e) / det;
+            w = v2(w.x.clamp(0.0, 1.0), w.y.clamp(v[0].max(2e-3), v[1]));
+        }
+        q.uv = plan.at(w.x, w.y).as_vec2().to_array();
+    }
+}
+
 /// Rib vault over any bay. `supports` go round the bay anticlockwise seen from above, at the
 /// height where the ribs start: four make a quadripartite vault, six a sexpartite one.
 #[derive(Clone, Debug, PartialEq)]
@@ -975,19 +1004,104 @@ fn lay_rib(m: &mut BuildingModel, line: &dyn Fn(f64) -> DVec3, side: DVec3, sect
     }
 }
 
+/// Tint of the webs of a vault: this plus the number of the web.
+pub const WEB_TINT: f32 = 100.0;
+
+/// One web of a vault, the panel between a wall rib and a diagonal rib, laid out flat in metres:
+/// x across from the wall rib, y along the web from the springing. The `uv` of its vertices are
+/// the same metres, so a painting made for `outline` lands on it as drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebPlan {
+    /// Two for each side of the bay, in the order of the supports.
+    pub number: u32,
+    pub seed: u32,
+    /// Anticlockwise from the springing.
+    pub outline: Vec<DVec2>,
+    pub springing: DVec2,
+    pub boss: DVec2,
+}
+
+/// Height along a web and its width there, at even steps from the springing to the ridge.
+struct Flat(Vec<DVec2>);
+
+impl Flat {
+    fn new(at: &dyn Fn(f64, f64, f64) -> DVec3) -> Self {
+        const N: usize = 48;
+        let mut up = 0.0;
+        let mid = |i: usize| at(0.5, i as f64 / N as f64, 0.0);
+        Self((0..=N).map(|i| {
+            if i > 0 {
+                up += mid(i).distance(mid(i - 1));
+            }
+            let v = i as f64 / N as f64;
+            v2(at(0.0, v, 0.0).distance(at(1.0, v, 0.0)), up)
+        }).collect())
+    }
+    fn at(&self, u: f64, v: f64) -> DVec2 {
+        let q = v.clamp(0.0, 1.0) * (self.0.len() - 1) as f64;
+        let i = (q as usize).min(self.0.len() - 2);
+        let p = self.0[i].lerp(self.0[i + 1], q - i as f64);
+        v2(p.x * u, p.y)
+    }
+}
+
+impl VaultSpec {
+    /// The webs laid out flat, for a painter.
+    pub fn webs(&self) -> Vec<WebPlan> {
+        let n = self.supports.len();
+        let sides = if self.closed { n } else { n.saturating_sub(1) };
+        (0..2 * sides).map(|k| {
+            let flat = Flat::new(&self.web(k));
+            let mut outline: Vec<DVec2> = (0..=24).map(|i| flat.at(1.0, f64::from(i) / 24.0)).collect();
+            outline.push(flat.at(0.0, 1.0));
+            outline.push(DVec2::ZERO);
+            WebPlan { number: k as u32, seed: (k as u32).wrapping_mul(0x9e37_79b1) ^ 0x5eed, outline, springing: flat.at(0.5, 0.0), boss: flat.at(1.0, 1.0) }
+        }).collect()
+    }
+
+    /// From support `i` to the crown.
+    fn diagonal(&self, i: usize) -> impl Fn(f64) -> DVec3 + use<> {
+        let p = self.supports[i];
+        let d = v3(self.crown.x - p.x, 0.0, self.crown.z - p.z);
+        let (l, dir, h) = (d.length(), d.normalize_or(DVec3::X), self.crown.y - p.y);
+        move |t| { let q = limb(l, h, 0.0, t); p + dir * q.x + DVec3::Y * q.y }
+    }
+    /// Half the wall arch of web `k`, from its support to the middle of the side.
+    fn wall_arch(&self, k: usize) -> impl Fn(f64) -> DVec3 + use<> {
+        let n = self.supports.len();
+        let (i, j) = (k / 2, (k / 2 + 1) % n);
+        let [rise, stilt] = self.sides[i % self.sides.len().max(1)];
+        let d = self.supports[j] - self.supports[i];
+        let half = v3(d.x, 0.0, d.z) * 0.5;
+        let (from, e) = if k % 2 == 0 { (self.supports[i], 1.0) } else { (self.supports[j], -1.0) };
+        let (l, dir) = (half.length(), half.normalize_or(DVec3::X) * e);
+        move |t| { let q = limb(l, rise, stilt, t); from + dir * q.x + DVec3::Y * q.y }
+    }
+    /// Web `k`: `u` from the wall arch to the diagonal rib, `v` from the springing to the ridge,
+    /// `d` metres behind the face.
+    fn web(&self, k: usize) -> impl Fn(f64, f64, f64) -> DVec3 + use<> {
+        let own = if k % 2 == 0 { k / 2 } else { (k / 2 + 1) % self.supports.len() };
+        let (rib, wall, swell) = (self.diagonal(own), self.wall_arch(k), self.swell);
+        let from = self.supports[own];
+        // away from the vault: sideways at the foot, upwards at the ridge
+        let back = v3(from.x - self.crown.x, 0.0, from.z - self.crown.z).normalize_or(DVec3::X);
+        move |u, v, d| {
+            let t = v.powf(0.9);
+            let w = 0.012 + 0.988 * t;
+            let p = wall(w).lerp(rib(w), u);
+            let lift = 4.0 * u * (1.0 - u) * t * swell;
+            let k = (1.0 - w).powi(2);
+            p + DVec3::Y * lift + (back * k + DVec3::Y * (1.0 - k)).normalize_or(DVec3::Y) * d * 1.25
+        }
+    }
+}
+
 pub fn rib_vault(m: &mut BuildingModel, s: &VaultSpec) {
     let n = s.supports.len();
     let section = rib_section(s.rib);
     let flat = |v: DVec3| v3(v.x, 0.0, v.z);
-    let to_crown = |i: usize| {
-        let p = s.supports[i];
-        let d = flat(s.crown - p);
-        let (l, dir) = (d.length(), d.normalize_or(DVec3::X));
-        let h = s.crown.y - p.y;
-        move |t: f64| { let q = limb(l, h, 0.0, t); p + dir * q.x + DVec3::Y * q.y }
-    };
     for i in 0..n {
-        let f = to_crown(i);
+        let f = s.diagonal(i);
         let d = flat(s.crown - s.supports[i]).normalize_or(DVec3::X);
         let stones = ((s.crown.y - s.supports[i].y) * 1.5 / 0.9).round().max(3.0) as u32;
         lay_rib(m, &f, d.cross(DVec3::Y), &section, stones, s.stuff);
@@ -995,29 +1109,26 @@ pub fn rib_vault(m: &mut BuildingModel, s: &VaultSpec) {
     let sides = if s.closed { n } else { n.saturating_sub(1) };
     let small = rib_section(s.rib * 0.8);
     for i in 0..sides {
-        let j = (i + 1) % n;
-        let [rise, stilt] = s.sides[i % s.sides.len().max(1)];
-        let (a, b) = (s.supports[i], s.supports[j]);
-        let half = flat(b - a) * 0.5;
-        for (from, k, e) in [(a, i, 1.0), (b, j, -1.0)] {
-            let rib = to_crown(k);
-            let (l, dir) = (half.length(), half.normalize_or(DVec3::X) * e);
-            let wall = |t: f64| { let q = limb(l, rise, stilt, t); from + dir * q.x + DVec3::Y * q.y };
-            // away from the vault: sideways at the foot, upwards at the ridge
-            let back = flat(from - s.crown).normalize_or(DVec3::X);
-            let at = |u: f64, v: f64, d: f64| {
-                let t = v.powf(0.9);
-                let w = 0.012 + 0.988 * t;
-                let p = wall(w).lerp(rib(w), u);
-                let lift = 4.0 * u * (1.0 - u) * t * s.swell;
-                let k = (1.0 - w).powi(2);
-                p + DVec3::Y * lift + (back * k + DVec3::Y * (1.0 - k)).normalize_or(DVec3::Y) * d * 1.25
-            };
-            let before = m.tint;
-            vault_web(m, &at, [1, s.rows.max(2)], s.thick, None, 4, false, s.stuff);
+        let rise = s.sides[i % s.sides.len().max(1)][0];
+        let half = flat(s.supports[(i + 1) % n] - s.supports[i]) * 0.5;
+        for k in [2 * i, 2 * i + 1] {
+            let (at, first) = (s.web(k), m.pieces.len());
+            let before = std::mem::replace(&mut m.tint, WEB_TINT + k as f32);
+            let rows = s.rows.max(2);
+            vault_web(m, &at, [1, rows], s.thick, None, 4, false, s.stuff);
             m.tint = before;
+            if m.pieces.len() == first + rows as usize {
+                let plan = Flat::new(&at);
+                for j in 0..rows as usize {
+                    let p = &m.pieces[first + j];
+                    let mid = DVec3::from([0, 1, 2].map(|r| f64::from(p.m[r][3])));
+                    let v = [j as f64, j as f64 + 1.0].map(|v| v / f64::from(rows));
+                    lay_flat(&mut m.shapes[p.shape as usize].lods[0].mesh, &at, &plan, v, mid);
+                }
+            }
             if rise > 0.0 {
-                lay_rib(m, &wall, dir.cross(DVec3::Y), &small, ((rise + l) / 1.4).round().max(3.0) as u32, s.stuff);
+                let (l, dir) = (half.length(), half.normalize_or(DVec3::X));
+                lay_rib(m, &s.wall_arch(k), dir.cross(DVec3::Y), &small, ((rise + l) / 1.4).round().max(3.0) as u32, s.stuff);
             }
         }
     }

@@ -154,6 +154,9 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             var c = mix(vec3f(0.165, 0.072, 0.044), vec3f(0.262, 0.132, 0.080), r * 0.22 + 0.78 * fbm3(w * 0.7));
             let side = along(w, n0) / 0.30; let row = w.y / 0.36;
             let clear = smoothstep(130.0, 30.0, dist);
+            // from afar single tiles melt, but the courses still differ
+            c *= 0.90 + 0.20 * h3(vec3i(i32(floor(row / 3.0)), i32(floor(side / 11.0 + 0.37 * floor(row / 3.0))), 3));
+            c *= 1.0 - 0.13 * smoothstep(0.30, 0.48, abs(fract(row / 3.0) - 0.5)) * smoothstep(420.0, 160.0, dist);
             c *= mix(1.0, 0.72 + 0.56 * h3(vec3i(i32(floor(side + 0.5 * floor(row))), i32(floor(row)), 7)), clear);
             c *= 1.0 - 0.45 * smoothstep(0.36, 0.48, abs(fract(side + 0.5 * floor(row)) - 0.5)) * clear;
             c = mix(c, vec3f(0.165, 0.130, 0.085), smoothstep(0.46, 0.72, fbm3(w * vec3f(0.35, 0.12, 0.35) + 4.0)) * 0.55);
