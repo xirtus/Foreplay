@@ -474,6 +474,20 @@ struct Past {
     shut_until: f64,
 }
 
+/// What a brain has to remember, and nothing it can work out again: for saving, and
+/// for keeping many beings in little memory.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub doing: Option<Doing>,
+    /// Tasks it is weary of, how much, and since when.
+    pub worn: Vec<(TaskId, u8, f64)>,
+    /// Tasks it leaves alone, and until when.
+    pub shut: Vec<(TaskId, f64)>,
+    pub awake: u64,
+    /// Watches that have called, and when.
+    pub called: Vec<(u8, f64)>,
+}
+
 /// One being's own part. See the [module](self).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Brain {
@@ -521,6 +535,43 @@ impl Brain {
             awake: 0,
             called: vec![0.0; w].into(),
             seed,
+        }
+    }
+
+    /// What has to be kept of it. Facts are not: set them again before the next look.
+    pub fn kept(&self, now: f64) -> Kept {
+        let past = || (0..self.past.len()).map(|i| (TaskId(i as u16), self.past[i]));
+        Kept {
+            doing: self.doing,
+            worn: past()
+                .filter(|&(t, _)| self.worn(t, now) > 0)
+                .map(|(t, p)| (t, p.worn, p.worn_at))
+                .collect(),
+            shut: past()
+                .filter(|(_, p)| p.shut_until > now)
+                .map(|(t, p)| (t, p.shut_until))
+                .collect(),
+            awake: self.awake,
+            called: (0..self.called.len())
+                .filter(|&i| self.called[i] > 0.0)
+                .map(|i| (i as u8, self.called[i]))
+                .collect(),
+        }
+    }
+
+    /// Puts back into a new brain what [`Brain::kept`] gave of an old one with the same mind.
+    pub fn recall(&mut self, k: &Kept) {
+        self.doing = k.doing;
+        for &(t, worn, at) in &k.worn {
+            let p = &mut self.past[t.0 as usize];
+            (p.worn, p.worn_at) = (worn, at);
+        }
+        for &(t, until) in &k.shut {
+            self.past[t.0 as usize].shut_until = until;
+        }
+        self.awake = k.awake;
+        for &(i, at) in &k.called {
+            self.called[i as usize] = at;
         }
     }
 

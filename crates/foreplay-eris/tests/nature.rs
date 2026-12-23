@@ -47,7 +47,7 @@ fn nature_keeps_its_balance_for_years() {
 fn bears_fish_when_the_salmon_run_and_sleep_through_the_winter() {
     let (mut run, mut other) = (0, 0);
     let (mut asleep, mut up) = (0, 0);
-    for seed in 1..4 {
+    for seed in 1..13 {
         let mut w = World::small(seed);
         for _ in 0..YEAR * 24 {
             w.advance(HOUR);

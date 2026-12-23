@@ -1570,9 +1570,9 @@ impl World {
             if liked < -0.3 {
                 no = What::RefusedDislike;
             } else if p.record > 0
-                && vouch < 0.45
                 && (job.trade == Trade::Officer
-                    || (p.record as f32 * 0.35 + (now / DAY + id) as f32 * 0.618 % 1.0) > 0.7)
+                    || vouch < 0.45
+                        && (p.record as f32 * 0.35 + (now / DAY + id) as f32 * 0.618 % 1.0) > 0.7)
             {
                 no = What::RefusedRecord;
             } else if p.skill[job.trade as usize] < bar {

@@ -161,6 +161,8 @@ pub fn hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> R
         let live = |part: &[u64]| -> Vec<(u64, World)> {
             let one = |&seed| {
                 let mut w = World::small(seed);
+                // A chain with forgotten links would not be the real one.
+                w.rules.keeps = None;
                 w.advance(DAY * days);
                 (seed, w)
             };
@@ -266,6 +268,7 @@ mod tests {
         assert_eq!(none as usize, first.uncaused);
         for f in &first.finds {
             let mut w = World::small(f.seed);
+            w.rules.keeps = None;
             w.advance(DAY * 40);
             for pair in f.events.windows(2) {
                 assert_eq!(w.book.events[pair[1] as usize].cause, pair[0]);

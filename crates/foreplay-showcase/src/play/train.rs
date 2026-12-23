@@ -8,7 +8,8 @@ use super::{Texture, TexturedDraw};
 use crate::cave::file;
 use crate::mesh::{Mesh, Vertex, mat};
 use crate::railway::{self, Railway};
-use bevy_math::{Mat4, Vec2, Vec3};
+use bevy_math::{Affine3A, Mat4, Vec2, Vec3};
+use foreplay_rail::bench::{Bench, Shop, bench_id, poses};
 use foreplay_rail::lite::{Lite, Piece, STEPS, Step, cook_id};
 use foreplay_rail::ride::{Cars, Driver, Pace, Plan, Running};
 use foreplay_rail::model::{Door, Way};
@@ -166,6 +167,17 @@ fn kind(s: Stock) -> &'static str {
     }
 }
 
+fn title(s: Stock) -> &'static str {
+    match s {
+        Stock::Engine => "engine",
+        Stock::Tender => "tender",
+        Stock::Van(_) => "luggage van",
+        Stock::Sleeping(_) => "sleeping car",
+        Stock::Dining => "dining car",
+        Stock::Saloon => "saloon",
+    }
+}
+
 const VARIANTS: u32 = 6;
 
 fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
@@ -197,6 +209,141 @@ fn work(rail: &Railway, tell: &std::sync::mpsc::Sender<News>) {
     eprintln!("[train] ready in {:?}", t.elapsed());
 }
 
+/// A vehicle that can be opened: its pieces, each on a bone of its own.
+struct Opened {
+    bench: Bench,
+    /// Where the pieces lie when all are out, as the model was made.
+    laid: Vec<Vec3>,
+    look: Look,
+}
+
+/// Works out how a vehicle opens, or reads it from its files.
+fn opened(s: Stock) -> Opened {
+    let id = bench_id();
+    let folder = if cfg!(test) { None } else { file::folder() };
+    let path = |part: &str| folder.as_ref().map(|d| d.join(format!("{NAME}open_{}_{part}-{id:016x}.bin", kind(s))));
+    let (parts, looks) = (path("parts"), path("look"));
+    let read = |p: &Option<PathBuf>| p.as_deref().and_then(file::read);
+    let kept = read(&parts).and_then(|b| Bench::from_bytes(&b)).zip(read(&looks).and_then(|b| Lite::from_bytes(&b)));
+    let (bench, lite) = kept.unwrap_or_else(|| {
+        let (bench, laid) = Bench::new(s);
+        let mut steps = [STEPS[1], STEPS[2], STEPS[3]];
+        if matches!(s, Stock::Engine | Stock::Tender) {
+            steps[0].fine = 0.002;
+        }
+        let lite = Lite::new(&laid, &[], &steps);
+        for (p, part, b) in [(&parts, "parts", bench.to_bytes()), (&looks, "look", lite.to_bytes())] {
+            if let Some(p) = p && let Err(e) = file::write(p, &format!("{NAME}open_{}_{part}-", kind(s)), &b) {
+                eprintln!("[train] {} not kept: {e}", kind(s));
+            }
+        }
+        (bench, lite)
+    });
+    Opened { laid: bench.places(|_| 1.0), look: look(lite, vec![], None), bench }
+}
+
+/// The vehicle somebody is working on.
+struct Work {
+    car: usize,
+    it: Arc<Opened>,
+    shop: Shop,
+    /// The piece looked at.
+    aim: Option<u32>,
+    /// Pieces that have to come off before it.
+    before: usize,
+    /// The piece E was pressed on, whether it is to be off, and for how long E has been held.
+    goal: Option<(u32, bool, f32)>,
+    /// Seconds since it came into view.
+    held: f32,
+    /// Ticks: one does not have to look again at every one of them.
+    ticks: u32,
+}
+
+impl Work {
+    /// Turns the next piece on the way to `aim`.
+    fn turn(&mut self, aim: u32) -> Option<String> {
+        let b = &self.it.bench;
+        let k = self.shop.towards(b, aim);
+        let first = if k == aim { "" } else { "In the way. " };
+        let p = &b.parts[k as usize];
+        Some(match self.shop.turn(b, k) {
+            Ok(true) if p.tool.is_empty() => format!("{first}Off: {}, {:.0} kg", self::say(&p.name), p.kg.max(1.0)),
+            Ok(true) => format!("{first}Off: {}, {:.0} kg ({})", self::say(&p.name), p.kg.max(1.0), p.tool),
+            Ok(false) => format!("{first}Back on: {}", self::say(&p.name)),
+            Err(j) => format!("The {} is in the way", self::say(&b.parts[j as usize].name)),
+        })
+    }
+}
+
+/// From this near one can begin, and beyond this one has given up, metres.
+const BESIDE: f32 = 8.0;
+const GONE: f32 = 120.0;
+/// How far one can point at a piece.
+const REACH: f32 = 16.0;
+/// The train waits this long for its doors to shut.
+const HOLD: f32 = 2.9;
+
+/// "bogie axle wheel 2 left" as one would say it.
+fn say(name: &str) -> String {
+    let side = name.split(' ').find(|w| matches!(*w, "left" | "right"));
+    let mut words: Vec<&str> = vec![];
+    for w in name.split(' ').filter(|w| !matches!(*w, "left" | "right") && w.parse::<u32>().is_err()) {
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    side.into_iter().chain(words).collect::<Vec<_>>().join(" ")
+}
+
+/// Where a ray first meets a triangle.
+fn meets(o: Vec3, d: Vec3, t: [Vec3; 3]) -> Option<f32> {
+    let (a, b) = (t[1] - t[0], t[2] - t[0]);
+    let p = d.cross(b);
+    let det = a.dot(p);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let s = o - t[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(a);
+    let v = d.dot(q) / det;
+    let far = b.dot(q) / det;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0).then_some(far)
+}
+
+/// Where a ray enters a box.
+fn enters(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3) -> Option<f32> {
+    let (a, b) = ((lo - o) / d, (hi - o) / d);
+    let (near, far) = (a.min(b).max_element().max(0.0), a.max(b).min_element());
+    (near <= far).then_some(near)
+}
+
+impl Work {
+    /// The piece that a ray, in the vehicle's own space, meets first.
+    fn pick(&self, o: Vec3, d: Vec3) -> Option<u32> {
+        let b = &self.it.bench;
+        let places = self.shop.places(b);
+        let mut best = (REACH, None);
+        let mut near: Vec<(f32, usize)> = b.parts.iter().zip(&places).enumerate().filter_map(|(k, (p, at))| Some((enters(o, d, p.lo + *at - 0.01, p.hi + *at + 0.01)?, k))).filter(|n| n.0 < REACH).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (enter, k) in near {
+            if enter > best.0 {
+                break;
+            }
+            let from = o - places[k] + self.it.laid[k];
+            for p in self.it.look.steps[0].iter().filter(|p| usize::from(p.bone) == k + 1) {
+                for t in p.mesh.indices.chunks_exact(3) {
+                    let t = [t[0], t[1], t[2]].map(|i| Vec3::from(p.mesh.vertices[i as usize].pos));
+                    if let Some(f) = meets(from, d, t) && f < best.0 {
+                        best = (f, Some(k as u32));
+                    }
+                }
+            }
+        }
+        best.1
+    }
+}
+
 /// The train, for the game.
 pub struct IslandTrain {
     rail: Arc<Railway>,
@@ -213,6 +360,10 @@ pub struct IslandTrain {
     hand: Option<[f32; 2]>,
     /// The vehicle the player stands in or on.
     pub aboard: Option<usize>,
+    /// The vehicle that is open, those that were, and one that is being got ready.
+    work: Option<Work>,
+    opened: HashMap<&'static str, Arc<Opened>>,
+    coming: Option<(usize, Receiver<Opened>)>,
     /// It stood at a station when last heard.
     stood: bool,
     /// In it, under its roof.
@@ -267,7 +418,7 @@ impl IslandTrain {
             eprintln!("[train] {e}");
         }
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
-        Self { was: running.s, running, cars: Arc::default(), whole: vec![], looks: vec![None; rail.train.stock.len()], bays: vec![], from: spawned.is_ok().then_some(from), hand: None, aboard: None, inside: false, stood: true, rail }
+        Self { was: running.s, running, cars: Arc::default(), whole: vec![], looks: vec![None; rail.train.stock.len()], bays: vec![], from: spawned.is_ok().then_some(from), hand: None, aboard: None, inside: false, stood: true, work: None, opened: HashMap::new(), coming: None, rail }
     }
 
     /// Takes what has got ready; `wait` for all of it (scripts and tests).
@@ -333,6 +484,10 @@ impl IslandTrain {
             None => Driver::Itself,
         };
         let from = on.map(|o| self.cars.cars[o.0].at);
+        if self.work.is_some() || self.coming.is_some() {
+            // it waits, doors shut, until everything is back in its place
+            self.running.wait = self.running.wait.map(|w| w.clamp(HOLD - 0.1, HOLD));
+        }
         self.was = self.running.s;
         self.running.step(&self.rail.line, driver, dt);
         self.stand();
@@ -343,6 +498,113 @@ impl IslandTrain {
         let people: Vec<Vec3> = carried.map(|c| c.feet).or(feet).into_iter().collect();
         Arc::make_mut(&mut self.cars).work_doors(self.running.doors, &people, dt);
         carried
+    }
+
+    /// How far `feet` are from vehicle `i`.
+    fn off(&self, i: usize, at: &Affine3A, feet: Vec3) -> f32 {
+        let Some((_, l)) = &self.looks[i] else { return f32::MAX };
+        let e = at.inverse().transform_point3(feet) - Vec3::Z * l.mid;
+        if e.y.abs() > 6.0 { f32::MAX } else { Vec2::new((e.x.abs() - 1.5).max(0.0), (e.z.abs() - l.half).max(0.0)).length() }
+    }
+
+    /// Somebody is taking a vehicle apart.
+    #[must_use]
+    pub fn at_work(&self) -> bool {
+        self.work.is_some()
+    }
+
+    /// The vehicle that could be opened by somebody at `feet`.
+    fn beside(&self, feet: Vec3) -> Option<usize> {
+        if self.aboard.is_some() || self.work.is_some() || self.coming.is_some() || self.running.wait.is_none() || !self.ready() {
+            return None;
+        }
+        let all = self.rail.train.running(&self.rail.line, &self.running);
+        all.iter().enumerate().map(|(i, c)| (self.off(i, &c.at, feet), i)).filter(|n| n.0 < BESIDE).min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+    }
+
+    /// O: open the vehicle one stands beside, let all of it come apart, or put it together again.
+    pub fn open_up(&mut self, feet: Vec3) -> Option<String> {
+        if let Some(w) = &mut self.work {
+            let off = w.shop.all != Some(true) && !w.shop.off.iter().all(|o| *o);
+            w.shop.everything(off);
+            return Some(if off { "Everything comes off" } else { "Everything goes back on, then the train leaves" }.into());
+        }
+        let i = self.beside(feet)?;
+        let s = self.rail.train.stock[i];
+        if let Some(it) = self.opened.get(kind(s)).cloned() {
+            return Some(self.begin(i, it));
+        }
+        let (tell, from) = std::sync::mpsc::channel();
+        // whoever asked may have walked away
+        std::thread::Builder::new().name("train open".into()).spawn(move || drop(tell.send(opened(s)))).ok()?;
+        self.coming = Some((i, from));
+        Some(format!("The fitters are getting ready to open the {}. The first time takes a minute", title(s)))
+    }
+
+    fn begin(&mut self, car: usize, it: Arc<Opened>) -> String {
+        let n = it.bench.parts.len();
+        self.work = Some(Work { car, shop: Shop::new(&it.bench), it, aim: None, before: 0, goal: None, held: 0.0, ticks: 0 });
+        format!("The {} is open to you, all {n} pieces of it. E takes off what you look at, hold it to get there faster, O everything", title(self.rail.train.stock[car]))
+    }
+
+    /// Moves the pieces of an open vehicle. `eye` and `look` say what the player points at.
+    /// Something to tell the player comes back.
+    pub fn fit(&mut self, feet: Vec3, eye: Vec3, look: Vec3, wait: bool, dt: f32) -> Option<String> {
+        let mut say = None;
+        if let Some((i, from)) = &self.coming {
+            let got = if wait { from.recv().map_err(|_| TryRecvError::Disconnected) } else { from.try_recv() };
+            match got {
+                Ok(o) => {
+                    let (i, o) = (*i, Arc::new(o));
+                    self.opened.insert(kind(self.rail.train.stock[i]), o.clone());
+                    self.coming = None;
+                    say = Some(self.begin(i, o));
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.coming = None,
+            }
+        }
+        let car = self.work.as_ref()?.car;
+        let at = self.rail.train.running(&self.rail.line, &self.running)[car].at;
+        let far = self.off(car, &at, feet);
+        let w = self.work.as_mut()?;
+        w.shop.step(&w.it.bench, dt);
+        if far > GONE && w.shop.all != Some(false) {
+            w.shop.everything(false);
+        }
+        if w.shop.whole() && w.shop.all.is_none() && far > BESIDE * 1.5 {
+            self.work = None;
+            return say;
+        }
+        w.ticks += 1;
+        let own = at.inverse();
+        let aim = if w.ticks % 8 != 0 { w.aim } else if far < REACH { w.pick(own.transform_point3(eye), own.transform_vector3(look).normalize_or(Vec3::Z)) } else { None };
+        w.held = if aim == w.aim { w.held + dt } else { 0.0 };
+        w.aim = aim;
+        if w.ticks % 8 == 0 {
+            w.before = aim.filter(|k| !w.shop.off[*k as usize]).map_or(0, |k| w.shop.before(&w.it.bench, k));
+        }
+        say
+    }
+
+    /// E on a piece: off, or back on. What is in its way goes first, one piece at a time.
+    pub fn turn(&mut self) -> Option<String> {
+        let w = self.work.as_mut()?;
+        let aim = w.aim?;
+        w.goal = Some((aim, !w.shop.off[aim as usize], 0.0));
+        w.turn(aim)
+    }
+
+    /// E is held or not: one piece after the other goes until the one it was pressed on has gone.
+    pub fn hold(&mut self, held: bool, dt: f32) -> Option<String> {
+        const FIRST: f32 = 0.45;
+        const NEXT: f32 = 0.06;
+        let w = self.work.as_mut()?;
+        w.goal = w.goal.filter(|g| held && w.shop.off[g.0 as usize] != g.1);
+        let (k, off, t) = w.goal?;
+        let due = t + dt >= FIRST;
+        w.goal = Some((k, off, if due { FIRST - NEXT } else { t + dt }));
+        if due { w.turn(k) } else { None }
     }
 
     /// Speed of the train over the ground.
@@ -402,6 +664,9 @@ impl IslandTrain {
         if self.aboard.is_some() || !self.at_cab(feet) {
             return None;
         }
+        if self.work.is_some() || self.coming.is_some() {
+            return Some(("The fitters are at work on the train", None));
+        }
         if self.running.speed > 1.5 {
             return Some(("The train is moving too fast to climb on", None));
         }
@@ -446,8 +711,20 @@ impl IslandTrain {
 
     /// What can be done here, for the screen.
     #[must_use]
-    pub fn hint(&self, feet: Vec3) -> Option<&'static str> {
-        (self.aboard.is_none() && self.running.speed < 1.5 && self.at_cab(feet)).then_some("F  Climb onto the engine")
+    pub fn hint(&self, feet: Vec3) -> Option<String> {
+        if let Some(w) = &self.work {
+            let k = w.aim? as usize;
+            let name = say(&w.it.bench.parts[k].name);
+            return Some(match w.before {
+                _ if w.shop.off[k] => format!("E  Put back the {name}"),
+                0 => format!("E  Take off the {name}"),
+                n => format!("E  Take off the {name}, {n} more before it"),
+            });
+        }
+        let climb = self.aboard.is_none() && self.running.speed < 1.5 && self.coming.is_none() && self.at_cab(feet);
+        let open = self.beside(feet).map(|i| format!("O  Open up the {}", title(self.rail.train.stock[i])));
+        let all: Vec<String> = climb.then(|| "F  Climb onto the engine".to_string()).into_iter().chain(open).collect();
+        (!all.is_empty()).then(|| all.join("     "))
     }
 
     /// Regulator, brake and speed while the player drives.
@@ -537,6 +814,18 @@ impl IslandTrain {
         for (i, c) in cars.iter().enumerate() {
             let Some((_, l)) = &self.looks[i] else { continue };
             let step = FAR.iter().position(|f| far[i] < *f).unwrap_or(FAR.len());
+            if let Some(w) = self.work.as_ref().filter(|w| w.car == i && (w.aim.is_some() || !w.shop.whole())) {
+                let mut places = w.shop.places(&w.it.bench);
+                if let Some(k) = w.aim.map(|k| k as usize) {
+                    // it stirs under one's eyes
+                    places[k] += w.it.bench.parts[k].away.normalize_or(Vec3::Y) * 0.012 * (1.0 - (w.held * 7.0).cos());
+                }
+                let pose = poses(&w.it.laid, &places);
+                for p in &w.it.look.steps[step.saturating_sub(1)] {
+                    put(p, &w.it.look, Mat4::from(c.at * pose[usize::from(p.bone)]));
+                }
+                continue;
+            }
             let open = self.whole.iter().position(|w| *w == i).map(|k| &self.cars.cars[k].open);
             // vehicles that share a look share its finest step
             let nearest = (0..far.len()).filter(|k| self.looks[*k].as_ref().is_some_and(|o| Arc::ptr_eq(&o.1, l))).map(|k| far[k]).fold(f32::MAX, f32::min);
@@ -554,6 +843,10 @@ impl IslandTrain {
                 };
                 put(p, l, Mat4::from(c.at * own));
             }
+        }
+        // an engine in pieces has no fire
+        if self.work.as_ref().is_some_and(|w| self.rail.train.stock[w.car] == Stock::Engine && !w.shop.whole()) {
+            return;
         }
         // smoke, farthest first
         let effort = (now.effort / now.pace.pull).clamp(0.0, 1.0);
@@ -609,9 +902,59 @@ mod tests {
         let running = Running::new(Pace { top: 17.0, ..Pace::express() }, rail.stops());
         let bare = Arc::new(Look { pages: vec![], steps: vec![vec![]; 4], half: 10.0, mid: 0.0, doors: vec![], fine: None, close: Mutex::default() });
         let looks = rail.train.stock.iter().map(|s| Some((s.plan(&s.build()).map(Arc::new), bare.clone()))).collect();
-        let mut t = IslandTrain { was: running.s, running, cars: Arc::default(), whole: vec![], looks, bays: vec![], from: None, hand: None, aboard: None, inside: false, stood: true, rail };
+        let mut t = IslandTrain { was: running.s, running, cars: Arc::default(), whole: vec![], looks, bays: vec![], from: None, hand: None, aboard: None, inside: false, stood: true, work: None, opened: HashMap::new(), coming: None, rail };
         t.fetch(false);
         t
+    }
+
+    #[test]
+    fn the_tender_is_opened_on_the_platform_and_the_train_waits() {
+        const DT: f32 = 1.0 / 30.0;
+        let mut t = train();
+        // a tender is half as long as a carriage
+        let bare = t.looks[1].as_ref().expect("a look").1.clone();
+        t.looks[1] = Some((None, Arc::new(Look { pages: vec![], steps: vec![vec![]; 4], half: 3.7, mid: -3.6, doors: vec![], fine: None, close: Mutex::new(std::mem::take(&mut bare.close.lock().expect("no panic"))) })));
+        let at = t.rail.train.running(&t.rail.line, &t.running)[1].at;
+        let feet = at.transform_point3(Vec3::new(-3.0, 0.9, -3.6));
+        let (eye, look) = (feet + Vec3::Y * 1.0, at.transform_vector3(Vec3::X));
+        assert!(t.hint(feet).is_some_and(|h| h.contains("tender")));
+        assert!(t.open_up(feet).is_some());
+        assert!(t.fit(feet, eye, look, true, DT).is_some_and(|s| s.contains("open to you")));
+        for _ in 0..16 {
+            t.fit(feet, eye, look, true, DT);
+        }
+        let hint = t.hint(feet).expect("something to take off");
+        assert!(hint.contains("Take off"), "{hint}");
+        // held long enough, E gets to a piece that others hold
+        let deep = { let w = t.work.as_ref().expect("at work"); (0..w.it.bench.parts.len() as u32).max_by_key(|k| w.shop.before(&w.it.bench, *k)).expect("pieces") };
+        t.work.as_mut().expect("at work").aim = Some(deep);
+        let n = t.work.as_ref().map(|w| w.shop.before(&w.it.bench, deep)).expect("at work");
+        assert!(n > 20, "{n}");
+        t.turn();
+        for _ in 0..30 * 60 {
+            t.hold(true, DT);
+        }
+        let off = |t: &IslandTrain| t.work.as_ref().expect("at work").shop.off.iter().filter(|o| **o).count();
+        assert_eq!(off(&t), n + 1);
+        // it waits for as long as it is open; O takes off what is left
+        let s = t.running.s;
+        t.open_up(feet);
+        for k in 0..30 * 110 {
+            t.step(Some(feet), 0.0, DT);
+            t.fit(feet, eye, look, true, DT);
+            if k == 30 * 40 {
+                assert!(t.work.as_ref().is_some_and(|w| w.shop.off.iter().all(|o| *o)), "all of it came off");
+                t.open_up(feet);
+            }
+        }
+        assert!((t.running.s - s).abs() < 0.01, "it left with its tender open");
+        // whole again and left alone, it goes
+        let away = feet + at.transform_vector3(Vec3::NEG_X) * 20.0;
+        for _ in 0..30 * 12 {
+            t.step(Some(away), 0.0, DT);
+            t.fit(away, eye, look, true, DT);
+        }
+        assert!(t.work.is_none() && t.running.s > s + 1.0, "it never left");
     }
 
     #[test]

@@ -269,6 +269,25 @@ The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`,
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
 
+## A million people
+
+`living::pack`.
+
+- `World::pack` writes one being into a few hundred bytes and `World::unpack` brings
+  it back. A share takes one byte, and only what is unusual about somebody is
+  written at all.
+- With `Rules::keeps` set to some days, the book lets go of small events older than
+  that. What matters for good stays, and so does what somebody still remembers.
+  Nobody behaves differently for it. Events keep their numbers, and a forgotten one
+  reads as `What::Nothing`.
+- `tests/pack.rs` fails when a person and their share of the history take more than
+  1,000 bytes after 300 days. A new feature is written down only for those it
+  happens to.
+- Every decision has its own dice (`World::own_dice`), so one small change alters
+  what follows from it and nothing else.
+
+A running `World` still holds everybody unpacked.
+
 ## Buildings, rents and owners
 
 `living::estate`. Every home and shop has an `Estate`: an owner, a rent, a price, and often a loan. Money is in real dollars.

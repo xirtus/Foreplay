@@ -1,7 +1,7 @@
 //! The world itself: the clock, the alarms, journeys, money and arrivals.
 
 use crate::brain::{Brain, End};
-use crate::inner::{Habits, Hearsay, Memories, Strain};
+use crate::inner::Habits;
 use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::estate::Estate;
 use crate::living::land::{Land, PlaceId, PlaceKind};
@@ -39,6 +39,10 @@ pub struct Rules {
     pub pace: f32,
     /// How much more often than in real life things go wrong on the road.
     pub mishaps: f32,
+    /// Days that every small event is kept. After that only what mattered, or what
+    /// somebody still remembers, stays in the book: see [`World::forget`]. `None`
+    /// keeps everything, for tests and for reading whole stories.
+    pub keeps: Option<Time>,
 }
 
 impl Default for Rules {
@@ -46,6 +50,7 @@ impl Default for Rules {
         Self {
             pace: 1.0,
             mishaps: 1.0,
+            keeps: None,
         }
     }
 }
@@ -59,7 +64,7 @@ pub struct Tally {
     pub trips: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct World {
     pub land: Land,
     pub now: Time,
@@ -108,14 +113,14 @@ pub struct World {
     rest: f32,
 }
 
-const FIRST: [&str; 48] = [
+pub(crate) const FIRST: [&str; 48] = [
     "Rosa", "Milo", "Ines", "Dov", "June", "Tariq", "Bea", "Otto", "Lena", "Cass", "Hugo", "Priya",
     "Sol", "Wanda", "Emil", "Noor", "Gus", "Thea", "Ravi", "Pearl", "Ivo", "Mara", "Abel", "Dina",
     "Felix", "Oona", "Kofi", "Greta", "Leo", "Suki", "Amos", "Vera", "Nils", "Zadie", "Enzo",
     "Faye", "Omar", "Hattie", "Juno", "Paolo", "Edda", "Rufus", "Mina", "Teo", "Agnes", "Luz",
     "Boris", "Celia",
 ];
-const LAST: [&str; 40] = [
+pub(crate) const LAST: [&str; 40] = [
     "Quill",
     "Marsh",
     "Okoro",
@@ -406,46 +411,15 @@ impl World {
             money,
             larder: r.below(6) as u32,
             home,
-            weeks_owed: 0,
-            bills: 0,
-            job: None,
             skill,
-            worked: 0,
-            missed: 0,
             car,
-            car_broken: false,
-            staged: 0,
             lonely: r.unit() * 0.5,
             bored: r.unit() * 0.5,
-            drunk: 0.0,
-            record: 0,
-            jailed_until: 0,
-            ties: Vec::new(),
-            asked: Vec::new(),
-            begged: 0,
-            tip: None,
             wheel: 0.35 + 0.65 * r.bell(),
             pension: age > 57,
-            student: None,
-            memories: Memories::default(),
-            hearsay: Hearsay::default(),
-            strain: Strain::default(),
-            vows: Vec::new(),
-            broke: 0,
-            eased: 0,
             grime: r.unit() * 0.5,
             urge: r.unit() * 0.5,
-            prone: 0.0,
-            cravings: Default::default(),
-            injuries: Vec::new(),
-            values: Values::default(),
-            circles: Vec::new(),
-            secrets: Vec::new(),
-            hosted: 0,
-            shut_in: 0,
-            habits: Habits::default(),
-            heart: Heart::default(),
-            parents: None,
+            ..Person::blank()
         };
         self.outside -= money;
         self.folk.push(p);
@@ -679,6 +653,7 @@ impl World {
             if self.next_hour <= next.min(end) {
                 self.now = self.next_hour;
                 self.next_hour += HOUR;
+                self.own_dice(u64::from(Id::MAX));
                 self.hourly();
                 continue;
             }
@@ -698,7 +673,15 @@ impl World {
         self.now = end;
     }
 
+    /// Every decision has its own dice. So one thing that goes another way changes
+    /// what follows from it, and nothing else.
+    fn own_dice(&mut self, who: u64) {
+        let when = u64::from(self.now).wrapping_mul(0xa24b_aed4_963e_e407);
+        self.rng = Rng::new(self.seed ^ when ^ who.wrapping_mul(0x9fb2_1c65_1e98_df25));
+    }
+
     fn wake(&mut self, id: Id) {
+        self.own_dice(id.into());
         self.feel(id);
         if !self.beings[id as usize].alive {
             return;
@@ -1047,6 +1030,13 @@ impl World {
         self.inner_hour();
         self.ways_hour(h);
         self.circles_hour(h);
+        if let Some(days) = self
+            .rules
+            .keeps
+            .filter(|_| h == 4 && today.is_multiple_of(7))
+        {
+            self.forget(days);
+        }
         self.player_hour();
         if h == 18 {
             self.guests_come();

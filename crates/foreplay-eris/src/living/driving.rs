@@ -180,18 +180,14 @@ impl World {
             patience *= w;
             away *= a;
         }
+        let d = Driver::of(n.bold, n.hot, n.diligent, p.at_the_wheel(), p.drunk, sleepy);
         Driver {
-            haste: (0.86 + 0.32 * n.bold + 0.14 * n.hot - 0.12 * (1.0 - p.at_the_wheel()) + haste)
-                .clamp(0.55, 1.6),
-            distance: (1.9 - 0.9 * n.hot - 0.3 * n.bold + distance).max(0.5),
-            pull: 1.3 + 1.4 * n.bold,
-            brake: 2.0 + 1.0 * p.at_the_wheel(),
-            look_every: 0.25 + 0.3 * (1.0 - p.at_the_wheel()) + 0.9 * p.drunk + 0.4 * sleepy,
-            drift_off: (0.004 + 0.012 * (1.0 - n.diligent) + 0.09 * p.drunk + 0.05 * sleepy)
-                * away.min(5.0)
-                * self.rules.mishaps,
-            patience: (5.0 + 22.0 * (1.0 - n.hot)) * patience,
+            haste: (d.haste + haste).clamp(0.55, 1.6),
+            distance: (d.distance + distance).max(0.5),
+            drift_off: d.drift_off * away.min(5.0) * self.rules.mishaps,
+            patience: d.patience * patience,
             wants_a_bump: reasons.contains(&Reason::WantsToBeHit),
+            ..d
         }
     }
 

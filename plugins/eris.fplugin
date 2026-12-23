@@ -2,7 +2,7 @@
   "id": "eris",
   "name": "Eris: the AI of every character, animal, enemy and driver",
   "category": "ai",
-  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause.",
+  "summary": "Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes, shops, offices, studios and hotels with owners and rents, many in one building, friends, trust and promises, love, jealousy, family, parties, clubs, faiths, guilds, gangs, elections, secrets, drink and cards, injuries that stay, stress and memories that change people for good, crime, police, wild animals and traffic, where every event knows its cause. A person packs into under 1,000 bytes with their past.",
   "status": "experimental",
   "crate": "foreplay-eris",
   "paths": [
@@ -26,6 +26,7 @@
     "living::trust::Vow",
     "living::ways::Party",
     "living::circles::Circle",
+    "living::World::pack",
     "living::player::Do"
   ],
   "used_by": [

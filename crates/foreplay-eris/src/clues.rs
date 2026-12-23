@@ -94,7 +94,7 @@ pub fn all(world: &World) -> Vec<Clue> {
     let mut clues: Vec<Clue> = Vec::new();
     // What ended a sign comes later than the sign, so going back in time meets it first.
     let mut ends: Vec<(PlaceId, What)> = Vec::new();
-    for (i, e) in world.book.events.iter().enumerate().skip(1).rev() {
+    for (event, e) in world.book.events.numbered().rev() {
         let age = world.now.saturating_sub(e.when);
         if age > Sign::LONGEST {
             break;
@@ -106,7 +106,7 @@ pub fn all(world: &World) -> Vec<Clue> {
                 clues.push(Clue {
                     sign,
                     place,
-                    event: i as EventId,
+                    event,
                     fresh: 1.0 - age as f32 / lasts as f32,
                 });
             }
@@ -256,7 +256,10 @@ mod tests {
 
     fn town(seed: u64) -> World {
         let mut w = World::small(seed);
+        // Forgets the small things, so events no longer lie at their number.
+        w.rules.keeps = Some(7);
         w.advance(60 * DAY);
+        assert!(w.book.events.known() + 1 < w.book.events.len());
         w
     }
 
