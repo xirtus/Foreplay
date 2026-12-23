@@ -2231,6 +2231,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "foreplay-gameplay",
  "foreplay-iguazu",
  "foreplay-polyamour",
  "foreplay-tessera-scatter",
@@ -2271,6 +2272,8 @@ dependencies = [
  "foreplay-ir",
  "foreplay-terrain",
  "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

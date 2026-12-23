@@ -15,6 +15,7 @@
 
 mod plan;
 mod shape;
+pub mod town;
 
 pub use plan::{District, DISTRICTS, Quarter};
 pub use shape::{Shape, smooth};
