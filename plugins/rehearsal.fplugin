@@ -1,0 +1,29 @@
+{
+  "id": "rehearsal",
+  "name": "Rehearsal (learn from a folder of animations)",
+  "category": "character",
+  "summary": "One command on a folder of GLB or BVH animations: puts every move on our skeleton whatever its bones are called, measures timing, speed, balance and strain, reports which moves our own code still lacks, and trains the network (foreplay_motion::instinct) that fills in spine, shoulders, elbows and knees between hands, feet and head. Keeps what packs allow apart (rights.txt).",
+  "status": "experimental",
+  "crate": "foreplay-rehearsal",
+  "paths": [
+    "crates/foreplay-rehearsal"
+  ],
+  "entry": [
+    "instinct::Instinct"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [
+    "learned-motion"
+  ],
+  "tags": [
+    "character",
+    "animation",
+    "tool"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/REHEARSAL.md"
+  ],
+  "notes": "cargo run --release -p foreplay-rehearsal -- FOLDER [OUT] [--minutes 2] [--study]. OUT must be outside any git repository."
+}

@@ -670,7 +670,9 @@ fn joint(s: &CathedralSpec, l: &Levels, sort: Sort, major: bool) -> BuildingMode
     let f = Flyer { from: 0.62, to: foot, top, rise: foot * 0.50, slope: 0.52, width: 0.72, ring: 0.52 };
     let end = flying_arch(m, at(0.0, 0.0), out, &f, ROCK);
     let shoulder = (l.terrace + end) * 0.5;
+    // its foot stands out of the paving under the walls
     buttress(m, at(0.0, 0.0), out, &[
+        [-0.9, 0.0, far - 0.1, far + 1.45, wide + 0.40],
         [0.0, l.terrace * 0.45, 2.0 * a, far + 1.3, wide + 0.15],
         [l.terrace * 0.45, l.terrace + 0.6, 2.0 * a, far + 0.85, wide],
         [l.terrace + 0.6, shoulder, foot - 0.05, far + 0.35, wide * 0.86],
@@ -1015,7 +1017,7 @@ fn transept_front(s: &CathedralSpec, l: &Levels) -> BuildingModel {
     // turrets at both sides
     for e in [-1.0, 1.0] {
         let q = v3(e * (half + 0.55), 0.0, 0.0);
-        buttress(m, q, DVec3::Z, &[[0.0, low, -1.0, 1.9, 1.9], [low, belt + r, -1.0, 1.4, 1.75], [belt + r, l.wall + 0.6, -1.0, 0.9, 1.6]], 0.8, ROCK);
+        buttress(m, q, DVec3::Z, &[[-0.9, 0.0, 0.0, 2.05, 2.30], [0.0, low, -1.0, 1.9, 1.9], [low, belt + r, -1.0, 1.4, 1.75], [belt + r, l.wall + 0.6, -1.0, 0.9, 1.6]], 0.8, ROCK);
         kit.pinnacle(m, q + DVec3::Y * (l.wall + 0.6), DMat3::IDENTITY, 1.7, 13.0 * f);
         kit.pinnacle(m, q + v3(0.0, belt + r + 0.0, 1.15), DMat3::IDENTITY, 0.5, 3.2);
     }
@@ -1089,7 +1091,7 @@ pub fn notre_dame(s: &CathedralSpec) -> Result<BuildingModel, ClassicalError> {
         for y in [15.3, 20.2, 34.45].map(|y| y * s.front_height / 45.0) {
             string_course(m, &c, [0.0, w], y, 0.0, &cornice(0.45, 0.6), 1.5, ROCK);
         }
-        buttress(m, c.at(if e > 0.0 { w - 1.1 } else { 1.1 }, 0.0, 0.0), DVec3::X * e, &[[0.0, y3 * 0.45, -0.1, 2.2, 2.0], [y3 * 0.45, y3, -0.1, 1.5, 1.9]], 0.8, ROCK);
+        buttress(m, c.at(if e > 0.0 { w - 1.1 } else { 1.1 }, 0.0, 0.0), DVec3::X * e, &[[-0.9, 0.0, 0.0, 2.35, 2.40], [0.0, y3 * 0.45, -0.1, 2.2, 2.0], [y3 * 0.45, y3, -0.1, 1.5, 1.9]], 0.8, ROCK);
         let back = [v3(e * (r + 0.6), 0.0, zt[1]), v3(x, 0.0, zt[1])];
         let back = if e > 0.0 { Cell::flat(back[1], back[0]) } else { Cell::flat(back[0], back[1]) };
         panels(m, |m| {

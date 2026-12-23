@@ -39,6 +39,9 @@ pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "fall
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
+/// On its railway: `station` (on a platform, the train standing there), `train` (in the saloon)
+/// and `footplate` (at the regulator).
+pub const RAIL_SPAWNS: [&str; 3] = ["station", "train", "footplate"];
 /// Spawns that start an activity: `car` (beside a car), `skydive` (falling
 /// above the lookout), `surf` (paddling past the break), `skate` (board out,
 /// rolling into the plaza skate spot), `skatepark` (board out on the deck above
@@ -394,6 +397,10 @@ pub struct IslandGame {
     strike_cool: Vec<f32>,
     /// Traversal state (ledge hang, ladders, warped mantles).
     pub traverse: super::traverse::Traverse,
+    /// How wide the eye has opened in the train.
+    dusk: f32,
+    /// The steam train, where the level has a railway.
+    pub train: Option<super::train::IslandTrain>,
     phys_control: f32,
     phys_push: Vec3,
 }
@@ -655,6 +662,20 @@ impl IslandGame {
             }
             _ => {}
         }
+        // tests build many games: only those that ask for the train wait for its carriages
+        let by_rail = RAIL_SPAWNS.contains(&spawn);
+        let mut train = lay.railway.clone().filter(|_| by_rail || !cfg!(test)).map(super::train::IslandTrain::new);
+        if by_rail && let Some(t) = &mut train {
+            t.fetch(true);
+            if let Some((p, y)) = t.start(spawn == "train") {
+                avatar.place(p, y);
+                yaw = to_anim_yaw(y);
+            }
+            if spawn == "footplate" && let Some((_, Some((p, y)))) = t.cab_step().and_then(|p| t.climb(p, |p| p.y)) {
+                avatar.place(p, y);
+                yaw = to_anim_yaw(y);
+            }
+        }
         let mut react = DriveReact::new(smash);
         react.flora = super::flora::take();
         // a car lined up on a roadside palm / street lamp, 20 m back
@@ -743,6 +764,8 @@ impl IslandGame {
             phys: Physique::new(1.82),
             strike_cool: Vec::new(),
             traverse: super::traverse::Traverse::default(),
+            dusk: train.as_ref().map_or(1.0, |t| t.dusk()),
+            train,
             phys_control: 1.0,
             phys_push: Vec3::ZERO,
             scene,
@@ -818,10 +841,42 @@ impl IslandGame {
         self.toast(format!("Thrown off at {:.0} km/h: get back on and it is picked up", speed * 3.6));
     }
 
+    /// Whether the player is in a carriage or on the footplate.
+    fn in_train(&self) -> bool {
+        self.driving.is_none() && self.train.as_ref().is_some_and(|t| t.inside)
+    }
+
+    /// Runs the train and takes along whoever stands in it.
+    fn ride(&mut self, input: &PlayInput) {
+        let on_foot = self.driving.is_none() && self.skate.is_none();
+        let Some(tr) = &mut self.train else { return };
+        let was = tr.aboard.is_some();
+        let stick = if self.view_mode == ViewMode::Free { 0.0 } else { input.mv.y };
+        let carried = tr.step(on_foot.then_some(self.avatar.pos), stick, DT);
+        // one keeps the train's speed on leaving it, and loses it on boarding
+        let v = tr.velocity();
+        match (was, tr.aboard.is_some()) {
+            (false, true) => self.avatar.vel -= v,
+            (true, false) if on_foot => self.avatar.vel += v,
+            _ => {}
+        }
+        if let Some(c) = carried {
+            self.avatar.pos = c.feet;
+            self.avatar.yaw = wrap_pi(self.avatar.yaw + c.turn);
+            self.cam_yaw = wrap_pi(self.cam_yaw - c.turn);
+        } else if on_foot && !self.phys.is_down() && v.length() > 2.5 && tr.cars().is_some_and(|c| c.push_out(self.avatar.pos, 0.3) != Vec2::ZERO) {
+            // in its way
+            let p = self.avatar.pos + Vec3::Y;
+            self.combat.damage_player(v.length() * 5.0);
+            self.phys.hit(Hit { point: p, impulse: (v + Vec3::Y * 1.5) * 70.0, zone: super::ragdoll::Zone::Chest, knockdown: true });
+        }
+    }
+
     fn step_play(&mut self, input: &PlayInput, t: f32) {
         let scene = self.scene.clone();
-        let world = IslandWorld::new(&scene.layout);
-        let vehicle_edge = input.vehicle && !self.prev_input.vehicle;
+        self.ride(input);
+        let world = IslandWorld::new(&scene.layout).with_cars(self.train.as_ref().and_then(|t| t.cars()));
+        let mut vehicle_edge = input.vehicle && !self.prev_input.vehicle;
         let lock_edge = input.melee && input.aim && !(self.prev_input.melee && self.prev_input.aim);
 
         // ---- conversations, inventory, quests
@@ -842,6 +897,35 @@ impl IslandGame {
         let mut inp = *input;
         if busy {
             inp = PlayInput { look: input.look, ..PlayInput::default() };
+        }
+
+        // ---- the steam train
+        if self.driving.is_none() && !busy && let Some(tr) = &mut self.train {
+            let feet = self.avatar.pos;
+            let say = if vehicle_edge && let Some((say, place)) = tr.climb(feet, |p| world.ground_below(p)) {
+                vehicle_edge = false;
+                if let Some((p, y)) = place {
+                    self.avatar.place(p, y);
+                    self.cam_yaw = to_anim_yaw(y);
+                    self.pivot = None;
+                }
+                Some(say.to_string())
+            } else if inp.interact && !self.prev_input.interact {
+                tr.ask(feet)
+            } else {
+                None
+            };
+            if tr.driven() {
+                inp.mv = Vec2::ZERO;
+            }
+            if tr.inside {
+                // nothing one would do in a drawing room
+                inp = PlayInput { mv: inp.mv, look: inp.look, interact: inp.interact, crouch: inp.crouch, ..PlayInput::default() };
+                vehicle_edge = false;
+            }
+            if let Some(s) = say {
+                self.toast(s);
+            }
         }
 
         // ---- vehicles
@@ -1004,12 +1088,15 @@ impl IslandGame {
                 pump: inp.jump,
                 aim_pitch: self.cam_pitch,
             };
-            let ai = self.traverse.pre_step(ai, &mut self.avatar, &world);
+            let indoors = self.in_train();
+            let ai = if indoors { ai } else { self.traverse.pre_step(ai, &mut self.avatar, &world) };
             match &mut self.survival {
                 Some(s) => s.step(&mut self.avatar, &mut self.combat, &ai, &world, t),
                 None => self.avatar.step_120hz(&ai, &world, t),
             }
-            self.traverse.post_step(&mut self.avatar, &world, &ai);
+            if !indoors {
+                self.traverse.post_step(&mut self.avatar, &world, &ai);
+            }
             if self.phys_push != Vec3::ZERO && !self.combat.fight.acting() {
                 // stagger steps: the body walks off the disturbance
                 let q = self.avatar.pos + self.phys_push * DT;
@@ -1029,7 +1116,7 @@ impl IslandGame {
                     AvatarMode::Paddle | AvatarMode::Surf => 0.85,
                     _ => smoothstep(0.1, 1.3, depth),
                 };
-                let rain = self.alive.weather.env().rain;
+                let rain = if indoors { 0.0 } else { self.alive.weather.env().rain };
                 let w = (self.hero_wet - DT / 100.0 * (1.0 - rain)).max(0.0) + rain * DT / 25.0;
                 self.hero_wet = w.max(in_water).min(1.0);
             }
@@ -1090,7 +1177,8 @@ impl IslandGame {
         }
 
         // ---- combat (on foot only)
-        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy {
+        self.combat.holstered = self.in_train();
+        if self.combat_enabled && self.driving.is_none() && self.skate.is_none() && !busy && !self.combat.holstered {
             if lock_edge {
                 self.combat.toggle_lock_on();
             }
@@ -1342,6 +1430,7 @@ impl IslandGame {
                 let (fuel, _) = self.avatar.jetpack_gauge();
                 (self.avatar.vel.length() * 3.6, format!("JETPACK  fuel {:.0}%", fuel * 100.0))
             }
+            _ if self.in_train() => (self.train.as_ref().map_or(0.0, |t| t.velocity().length()) * 3.6, "ON THE TRAIN".into()),
             _ => (self.anim.speed * 3.6, mode_name(self.anim.mode).to_string()),
         };
         let fps = match self.stats {
@@ -1358,7 +1447,7 @@ impl IslandGame {
                 pos: Vec2::new(0.30, 0.965),
                 size_px: 13.0,
                 rgba: dim,
-                text: "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into(),
+                text: if self.in_train() { "E next stop, regulator  F engine: climb down  V view".into() } else { "E talk  F car  O car door  G wingsuit  J jetpack  X roll  B surf  K skate  1-6 weapons  Q melee  Tab bag  V view".into() },
             },
         ];
         if let Some(s) = &self.survival {
@@ -1367,6 +1456,14 @@ impl IslandGame {
         if let Some((msg, until)) = &self.toast {
             if self.sim_t < *until {
                 texts.push(HudText { pos: Vec2::new(0.32, 0.16), size_px: 20.0, rgba: [1.0, 0.92, 0.7, 0.95], text: msg.clone() });
+            }
+        }
+        if let Some(tr) = &self.train {
+            if let Some(h) = tr.hint(self.anim.pos).filter(|_| self.driving.is_none()) {
+                texts.push(HudText { pos: Vec2::new(0.42, 0.58), size_px: 18.0, rgba: white, text: h.into() });
+            }
+            if let Some([r, b, v]) = tr.gauges() {
+                texts.push(HudText { pos: Vec2::new(0.36, 0.86), size_px: 20.0, rgba: white, text: format!("{:.0} km/h   regulator {:.0}%   brake {:.0}%", v * 3.6, r * 100.0, b * 100.0) });
             }
         }
         if self.driving.is_none() && !self.in_dialogue {
@@ -1383,7 +1480,9 @@ impl IslandGame {
             }
         }
         if self.view_mode != ViewMode::Free && self.driving.is_none() {
-            texts.extend(self.combat.hud(first));
+            if !self.combat.holstered {
+                texts.extend(self.combat.hud(first));
+            }
         }
         let mut rects = Vec::new();
         if let (Some(i), true) = (self.driving, self.view_mode != ViewMode::Free) {
@@ -1459,6 +1558,7 @@ impl Game for IslandGame {
         }
         self.prev_anim = self.anim;
         if self.view_mode == ViewMode::Free {
+            self.ride(input);
             self.step_free(input);
         } else {
             self.step_play(input, t);
@@ -1481,7 +1581,7 @@ impl Game for IslandGame {
         let look = fwd_flat * cp + Vec3::Y * sp;
         let scene = self.scene.clone();
         let lay = &scene.layout;
-        let world = IslandWorld::new(lay);
+        let world = IslandWorld::new(lay).with_cars(self.train.as_ref().and_then(|t| t.cars()));
         let speed = anim.speed;
 
         // body first: the 1P camera sits at the posed head
@@ -1502,7 +1602,9 @@ impl Game for IslandGame {
             Some((perch, Mat4::from_rotation_translation(car.rot, car.pos)))
         });
         let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
-        let first = self.view_mode == ViewMode::First && self.driving.is_none();
+        // a carriage is too narrow for a camera behind one's back
+        let seen = if self.view_mode == ViewMode::Third && self.in_train() { ViewMode::First } else { self.view_mode };
+        let first = seen == ViewMode::First && self.driving.is_none();
         // always hand combat the hero's grip so it never draws its stand-in weapon
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
         let held = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp));
@@ -1517,7 +1619,7 @@ impl Game for IslandGame {
             }));
             // the gun / blade stays holstered on the board, in the water and in the air suits
             let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
-            if self.driving.is_none() && !hands_busy {
+            if self.driving.is_none() && !hands_busy && !self.combat.holstered {
                 draws.extend(held);
             }
         }
@@ -1526,7 +1628,7 @@ impl Game for IslandGame {
             self.chase = None;
             (e, tg, fov.to_degrees())
         } else {
-            match (self.view_mode, self.driving) {
+            match (seen, self.driving) {
                 (ViewMode::Free, _) => {
                     let e = self.prev_free_pos.lerp(self.free_pos, a);
                     (e, e + look, 70.0)
@@ -1609,7 +1711,9 @@ impl Game for IslandGame {
         }
         let shadow_radius = (140.0 + (eye.y - ground.max(0.0)).max(0.0) * 1.5).min(760.0);
         let focus = if self.view_mode == ViewMode::Free { eye + look * 30.0 } else { feet };
-        let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 };
+        let goal = if self.view_mode == ViewMode::Free || self.driving.is_some() { 1.0 } else { self.train.as_ref().map_or(1.0, |t| t.dusk()) };
+        self.dusk += (goal - self.dusk) * if dt == 0.0 { 1.0 } else { 1.0 - (-2.5 * dt).exp() };
+        let view = View { name: "play".into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
         {
@@ -1622,6 +1726,10 @@ impl Game for IslandGame {
         let (car_draws, car_tex) = self.garage.draws_all();
         draws.extend(car_draws);
         textured.extend(car_tex);
+        if let Some(tr) = &self.train {
+            let w = self.alive.weather.env().wind;
+            tr.draws(eye, a, Vec3::new(w.x, 0.0, w.y) * 0.5, self.stats.is_none(), &mut textured);
+        }
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
         textured.extend(self.rpg.textured());

@@ -377,11 +377,12 @@ pub fn muqarnas_vault(
     }
     // the star at the top
     let top = radius * 0.12 + 0.05;
-    let cap: Vec<DVec2> = (0..=6)
-        .map(|i| {
+    // from the axis out along its flat foot, so the turned cap is closed
+    let cap: Vec<DVec2> = std::iter::once(v2(0.0, 0.0))
+        .chain((0..=6).map(|i| {
             let a = PI * 0.5 * i as f64 / 6.0;
             v2(top * a.cos(), height * 0.04 * a.sin())
-        })
+        }))
         .collect();
     let mut cap_mesh = crate::classical::turned(&cap, 16);
     for v in &mut cap_mesh.vertices {

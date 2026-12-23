@@ -71,7 +71,7 @@ pub struct Shade {
     pub normal: Vec3,
 }
 
-fn hash(x: i32, y: i32, z: i32, s: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32, s: u32) -> f32 {
     let mut h = s
         ^ (x as u32).wrapping_mul(0x8da6_b343)
         ^ (y as u32).wrapping_mul(0xd816_3841)
@@ -475,6 +475,14 @@ impl Frames {
             let at = m.positions[t[0]] * bary[0]
                 + m.positions[t[1]] * bary[1]
                 + m.positions[t[2]] * bary[2];
+            if matches!(piece.look, Look::Brick | Look::Concrete | Look::Stone) {
+                for q in m.murals.iter().filter(|q| q.covers(at, n)) {
+                    // thin on the high spots, gone where the wall was damp
+                    let left = fbm(at * 2.3, 71, 4) * 0.6 + noise(at * 210.0, 72) * 0.4;
+                    let k = ((left - q.worn * 0.75) * 5.0 + 0.5).clamp(0.0, 0.92);
+                    s.color = s.color.lerp(Vec3::from(q.color), k);
+                }
+            }
             weather(&mut s, piece.look, at, n, &m.stains);
         }
         s
@@ -690,7 +698,12 @@ fn solid(
             ..At::default()
         },
     );
-    let c = Vec3::from(a.albedo) * usual.map_or(Vec3::ONE, |u| color / u);
+    let mut c = Vec3::from(a.albedo) * usual.map_or(Vec3::ONE, |u| color / u);
+    if look == Look::Brick {
+        // iron turns red clay from orange to plum in the kiln; clay full of lime stays buff
+        let pale = ((color.y / color.x.max(1e-3) - 0.5) * 5.0).clamp(0.0, 0.85);
+        c = c.lerp(color * (c.element_sum() / color.element_sum()), pale);
+    }
     Some(Shade {
         color: c.clamp(Vec3::splat(0.003), Vec3::splat(0.92)),
         roughness: a.rough.clamp(0.04, 1.0),

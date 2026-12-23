@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Draws a Gothic cathedral built stone by stone: from the square, over the river, inside, and close to a door.
 //!
-//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|vault|aisle|glass|rose|chapel|carving|passion|passion-2|portal|twin|all]
+//! `cargo run --release -p foreplay-tessera-scatter --example gothic -- [--view west|east|inside|vault|aisle|glass|rose|chapel|carving|passion|passion-2|portal|ivy|twin|all]
 //!  [--size WxH] [--samples S] [--out DIR]`
 //!
 //! `GOTHIC_VAULT=stone|angels|day|vine|gilded|night` chooses what is painted on the high vaults inside, angels
@@ -21,6 +21,9 @@ use std::time::Instant;
 
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
 use foreplay_polyamour::gothic_landmarks::*;
+use foreplay_polyamour::ivy::{Ivy, IvySpec};
+use foreplay_polyamour::touch_index::TouchIndex;
+use bevy_math::DVec3;
 use ground::mat;
 use house::Scene;
 use matsynth::ceiling::Ground;
@@ -39,6 +42,8 @@ fn material(s: Stuff) -> u32 {
         Stuff::StainedGlass => mat::PANE,
         Stuff::WroughtIron => mat::IRON,
         Stuff::Verdigris => mat::VERDIGRIS,
+        Stuff::Leaf => mat::IVY,
+        Stuff::Bark => mat::BARK,
         _ => mat::DARK,
     }
 }
@@ -139,6 +144,25 @@ fn main() -> Res<()> {
         s.model(&m, material);
         let v = View { name, cam: cam(eye, target, fov, 0.0, 0.1, 200.0), sun: (at, 40.0), reach: 90.0, exposure: 1.25 };
         draw(&s, &v, [0.56, 0.82, -0.24], &[[0.44, 0.0006, 1.0, 0.0]], art.as_ref())?;
+    }
+    if wants("ivy") {
+        let mut m = load(&spec)?;
+        let t = Instant::now();
+        let touch = TouchIndex::new(&m, DVec3::new(19.0, -0.9, -56.0), DVec3::new(31.0, 13.0, -25.0), 0.15);
+        let roots: Vec<DVec3> = [-52.6, -50.9, -45.3, -43.9, -41.8, -39.6, -38.4, -36.9, -33.2, -31.0, -29.5]
+            .iter()
+            .filter_map(|z| touch.ray(DVec3::new(30.5, -0.2, *z), -DVec3::X, 11.0).map(|t| t.at + t.normal * 0.05))
+            .collect();
+        let grow = IvySpec { reach: 11.0, most: 120_000, ..IvySpec::default() };
+        let ivy = Ivy::grow(&touch, &roots, &grow);
+        ivy.put(&mut m, &grow, ivy.age());
+        println!("ivy: {} roots, {} joints, grown in {:.2} s", roots.len(), ivy.nodes.len(), t.elapsed().as_secs_f32());
+        let mut s = Scene::default();
+        s.model(&m, material);
+        let eye = [35.5, 1.75, -26.5];
+        ground::garden(&mut s, f(eye));
+        let v = View { name: "ivy", cam: cam(eye, [23.5, 4.6, -40.0], 52.0, 0.10, 0.1, 400.0), sun: ([24.0, 6.0, -38.0], 26.0), reach: 60.0, exposure: 0.52 };
+        draw(&s, &v, [0.62, 0.66, 0.42], &[[0.0, 0.0006, 0.0, 0.0]], None)?;
     }
     if wants("portal") {
         let mut s = Scene::default();

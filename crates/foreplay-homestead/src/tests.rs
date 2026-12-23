@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::plan::{HouseBrief, HouseForm, house};
+use bevy_math::Vec3;
 use foreplay_hometown::layout::unreachable;
 use foreplay_hometown::model::*;
 
 fn briefs() -> Vec<HouseBrief> {
     let mut v = Vec::new();
-    for form in [HouseForm::Colonial, HouseForm::Ranch, HouseForm::Victorian] {
+    for form in [
+        HouseForm::Colonial,
+        HouseForm::Ranch,
+        HouseForm::Victorian,
+        HouseForm::Shop,
+    ] {
         for (k, scale) in [0.85, 1.0, 1.1, 1.3].into_iter().enumerate() {
             let b = HouseBrief::new(form);
             v.push(HouseBrief {
@@ -113,6 +119,24 @@ fn every_piece_of_a_dressed_house_is_closed() {
             ..HouseBrief::new(HouseForm::Ranch)
         },
         HouseBrief::new(HouseForm::Victorian),
+        // one of each trade
+        HouseBrief::new(HouseForm::Shop),
+        HouseBrief {
+            seed: 2,
+            ..HouseBrief::new(HouseForm::Shop)
+        },
+        HouseBrief {
+            seed: 3,
+            ..HouseBrief::new(HouseForm::Shop)
+        },
+        HouseBrief {
+            seed: 4,
+            ..HouseBrief::new(HouseForm::Shop)
+        },
+        HouseBrief {
+            seed: 5,
+            ..HouseBrief::new(HouseForm::Shop)
+        },
     ] {
         let m = dress(
             &house(&brief),
@@ -134,8 +158,20 @@ fn every_piece_of_a_dressed_house_is_closed() {
         let mut looks: Vec<String> = bad
             .iter()
             .map(|&p| {
+                let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+                for (t, _) in m
+                    .triangles
+                    .iter()
+                    .zip(&m.piece_of)
+                    .filter(|(_, q)| **q == p)
+                {
+                    for i in t {
+                        lo = lo.min(m.positions[*i as usize]);
+                        hi = hi.max(m.positions[*i as usize]);
+                    }
+                }
                 format!(
-                    "{:?} {:?}",
+                    "{:?} {:?} from {lo} to {hi}",
                     m.pieces[p as usize].look, m.pieces[p as usize].owner
                 )
             })
@@ -164,6 +200,7 @@ fn the_finishes_hang_on_the_house() {
         (1, HouseForm::Colonial),
         (2, HouseForm::Ranch),
         (1, HouseForm::Victorian),
+        (1, HouseForm::Shop),
     ] {
         let b = house(&HouseBrief {
             seed,
