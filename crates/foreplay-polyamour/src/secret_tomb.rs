@@ -17,6 +17,7 @@
 use crate::building_model::{BuildingModel, Storey, Stuff};
 use crate::building_trim::{lathe, soft_box, tube};
 use crate::giza_carve::chunk;
+use crate::worn_stone::{dice, heap, worn_block};
 use bevy_math::{DMat3, DVec2, DVec3};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -107,6 +108,8 @@ impl Cell {
 struct Works {
     m: BuildingModel,
     holes: Vec<Cell>,
+    /// The walls laid now are dressed flat, to carry reliefs; the others stay rough.
+    dressed: bool,
 }
 
 impl Works {
@@ -117,6 +120,22 @@ impl Works {
         for c in self.holes.iter().fold(vec![c], |v, h| v.iter().flat_map(|c| c.less(h)).collect()) {
             if (c.hi - c.lo).min_element() > 0.015 {
                 self.m.once(soft_box(c.lo, c.hi, bevel), stuff);
+            }
+        }
+    }
+
+    /// A rough stone with worn edges that fills `c`, or what the holes leave of it.
+    fn worn(&mut self, c: Cell, tint: f32, stuff: Stuff, wear: f64) {
+        self.m.tint = tint;
+        self.m.bears = true;
+        self.m.storey = u16::from(c.lo.y >= -0.41);
+        for c in self.holes.iter().fold(vec![c], |v, h| v.iter().flat_map(|c| c.less(h)).collect()) {
+            let size = c.hi - c.lo;
+            if size.min_element() > 0.05 {
+                let s = self.m.shape(worn_block(size, wear, self.m.pieces.len() as u64, 0.05), stuff);
+                self.m.place(s, (c.lo + c.hi) * 0.5, DMat3::IDENTITY, DVec3::ONE);
+            } else if size.min_element() > 0.015 {
+                self.m.once(soft_box(c.lo, c.hi, 0.003), stuff);
             }
         }
     }
@@ -138,7 +157,7 @@ impl Works {
             for w in cuts.windows(2) {
                 let mut s = c;
                 (s.lo[rows], s.hi[rows], s.lo[along], s.hi[along]) = (a, b, w[0], w[1]);
-                self.lay(s, tint, stuff, 0.003);
+                if self.dressed { self.lay(s, tint, stuff, 0.004) } else { self.worn(s, tint, stuff, if stuff == Stuff::Granite { 0.04 } else { 0.14 }) }
             }
         }
     }
@@ -177,27 +196,29 @@ impl Works {
     }
 }
 
-/// The false door: three frames, one inside the other, and the rolled mat over the way through.
+/// The false door: a cornice, a frame, the panel of the meal, and under a rolled mat the narrow way
+/// for the soul. The wall is the plane x = 0, and the frame stands out from it. The steps agree with
+/// the painting of the west wall in Matsynth.
 fn false_door(cell: f64) -> crate::building_pieces::PieceMesh {
-    let (w, h) = (DOOR.x * 0.5 - 0.006, DOOR.y - 0.004);
     let f = move |p: DVec3| {
         let z = p.z.abs();
-        let slab = (p.x.max(-0.5 - p.x)).max(z - w).max(p.y - h).max(-p.y);
-        // half width, height, how far back its ground lies
-        let frames = [(0.50, 2.16, 0.045), (0.36, 1.86, 0.095), (0.23, 1.62, 0.150), (0.11, 1.40, 0.24)];
-        let mut d = slab;
-        for (a, b, deep) in frames {
-            d = d.max(-(z - a).max(p.y - b).max(-deep - p.x));
-        }
-        // the rolled mat, the lintels under each frame, and the panel over the door
-        let roll = DVec2::new(p.x + 0.17, p.y - 1.31).length() - 0.075;
-        d = d.min(roll.max(z - 0.115));
-        let panel = (p.x + 0.050).max(-0.12 - p.x).max(z - 0.22).max((p.y - 1.755).abs() - 0.085);
-        d = d.min(panel);
-        let groove = ((p.y - 2.28).abs() - 0.008).max(-0.012 - p.x);
-        d.max(-groove)
+        // a box from the back of the slab to the front `x`, `w` wide to each side, from `y[0]` to `y[1]`
+        let slab = |x: f64, w: f64, y: [f64; 2]| (p.x - x).max(-0.5 - p.x).max(z - w).max(p.y - y[1]).max(y[0] - p.y);
+        // the same shape as a hollow, open to the front
+        let hollow = |x: f64, w: f64, y: [f64; 2]| (x - p.x).max(z - w).max(p.y - y[1]).max(y[0] - p.y);
+        let curl = ((p.y - 2.234) / 0.105).clamp(0.0, 1.0);
+        let cornice = slab(0.028 + 0.027 * curl * curl, 0.574 + 0.062 * curl.powi(3), [2.22, DOOR.y - 0.004]) * 0.85;
+        let mut d = slab(0.040, 0.636, [0.0, 2.234]).max(-hollow(0.0255, 0.604, [-1.0, 2.20]));
+        d = d.max(-hollow(0.004, 0.404, [-1.0, 2.016]));
+        d = d.min(slab(0.0205, 0.304, [1.456, 2.02])).min(slab(0.0165, 0.394, [1.286, 1.424])).min(slab(0.0130, 0.384, [0.0, 1.266]));
+        d = d.max(-hollow(0.004, 0.19, [-1.0, 1.27])).max(-hollow(-0.050, 0.168, [-1.0, 1.264]));
+        let roll = (DVec2::new(p.x + 0.037, p.y - 1.206).length() - 0.045).max(z - 0.175);
+        // the slab itself, flush with the wall beside it
+        let back = slab(-0.007, 0.646, [0.0, DOOR.y - 0.004]).max(-hollow(-0.050, 0.168, [-1.0, 1.264]));
+        d.min(roll).min(cornice).min(back)
     };
-    chunk(&f, DVec3::new(-0.51, -0.01, -w - 0.01), DVec3::new(0.01, h + 0.01, w + 0.01), cell).unwrap_or_default()
+    let w = DOOR.x * 0.5;
+    chunk(&f, DVec3::new(-0.51, -0.01, -w), DVec3::new(0.07, DOOR.y, w), cell).unwrap_or_default()
 }
 
 /// Builds the tomb.
@@ -209,10 +230,10 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
     let (rx, rz) = ([0.0, ROOM.x], [-ROOM.z * 0.5, ROOM.z * 0.5]);
     let dz = [-DOOR.x * 0.5, DOOR.x * 0.5];
     let entry = cell([ENTRY.x - ENTRY.y * 0.5, ENTRY.x + ENTRY.y * 0.5], [0.0, ENTRY.z], [rz[1], rz[1] + 3.4]);
-    let shaft = cell([-0.56, -0.04], [-5.2, 0.0], dz);
-    let drain = cell([-1.9, -0.04], [-5.2, -3.6], [dz[1] + 0.5, dz[1] + 3.0]);
+    let shaft = cell([-0.56, 0.06], [-5.2, 0.0], dz);
+    let drain = cell([-1.9, 0.06], [-5.2, -3.6], [dz[1] + 0.5, dz[1] + 3.0]);
     let bore = cell([-0.45, -0.15], [-5.2, -4.9], [dz[1], dz[1] + 0.5]);
-    let mut w = Works { m: BuildingModel::default(), holes: vec![] };
+    let mut w = Works { m: BuildingModel::default(), holes: vec![], dressed: false };
     w.m.storeys = [(-5.6, 5.2), (-0.4, 6.4)]
         .map(|(elevation, height)| Storey {
             outline: vec![DVec2::new(hx[0], hz[0]), DVec2::new(rx[1], hz[0]), DVec2::new(rx[1], hz[1]), DVec2::new(hx[0], hz[1])],
@@ -225,31 +246,45 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
     // ---- the rock round everything; the linings stand inside its holes ----
     let (thin, thick) = (0.3, 0.4);
     let passage = cell([-WALL, 0.0], [0.0, DOOR.y], dz);
-    let sunk = cell([-0.56, -0.04], [-5.2, DOOR.y], dz);
+    let sunk = cell([-0.56, 0.06], [-5.2, DOOR.y], dz);
     w.holes = vec![
-        cell([rx[0] - 0.001, rx[1] + thin], [-thin, ROOM.y + thin], [rz[0] - thin, rz[1] + thin]),
-        cell([hx[0] - thick, hx[1] + 0.001], [-thick, HALL.y + thick], [hz[0] - thick, hz[1] + thick]),
-        passage, shaft, sunk, drain, bore, entry,
+        cell([rx[0] - thin, rx[1] + thin], [-thin, ROOM.y + thin], [rz[0] - thin, rz[1] + thin]),
+        cell([hx[0] - thick, hx[1] + thick], [-thick, HALL.y + thick], [hz[0] - thick, hz[1] + thick]),
+        cell([-WALL, 0.0], [-0.25, DOOR.y + 0.25], [dz[0] - 0.25, dz[1] + 0.25]),
+        shaft, sunk, drain, bore, entry,
     ];
     w.rock(cell([hx[0] - 1.6, rx[1] + 1.5], [-5.6, HALL.y + 1.6], [hz[0] - 1.6, hz[1] + 1.6]));
 
     // ---- the painted room ----
     w.holes = vec![passage, sunk, entry];
     let lime = Stuff::Limestone;
-    w.wall(cell([rx[0], rx[1] + thin], [-thin, 0.0], [rz[0] - thin, rz[1] + thin]), 0, 2, [0.94, 1.6], part::FLOOR, lime);
+    w.wall(cell([rx[0] - thin, rx[1] + thin], [-thin, 0.0], [rz[0] - thin, rz[1] + thin]), 0, 2, [0.94, 1.6], part::FLOOR, lime);
     for z in [[rz[0] - thin, rz[0]], [rz[1], rz[1] + thin]] {
         w.wall(cell([rx[0], rx[1] + thin], [0.0, ROOM.y], z), 1, 0, [0.53, 1.45], part::PAINTED, lime);
     }
+    w.dressed = true;
+    w.wall(cell([-thin, 0.0], [0.0, ROOM.y], [rz[0] - thin, rz[1] + thin]), 1, 2, [0.53, 1.4], part::PAINTED, lime);
+    w.dressed = false;
     w.wall(cell([rx[1], rx[1] + thin], [0.0, ROOM.y], rz), 1, 2, [0.53, 1.4], part::PAINTED, lime);
-    w.wall(cell([rx[0], rx[1] + thin], [ROOM.y, ROOM.y + thin], [rz[0] - thin, rz[1] + thin]), 0, 2, [1.07, 9.0], part::CEILING, lime);
+    w.wall(cell([rx[0] - thin, rx[1] + thin], [ROOM.y, ROOM.y + thin], [rz[0] - thin, rz[1] + thin]), 0, 2, [1.07, 9.0], part::CEILING, lime);
 
     // ---- the hall ----
     let dark = Stuff::Granite;
-    w.wall(cell([hx[0] - thick, hx[1]], [-thick, 0.0], [hz[0] - thick, hz[1] + thick]), 0, 2, [1.3, 1.8], part::FLOOR, dark);
+    w.wall(cell([hx[0] - thick, hx[1] + thick], [-thick, 0.0], [hz[0] - thick, hz[1] + thick]), 0, 2, [1.3, 1.8], part::FLOOR, dark);
     for z in [[hz[0] - thick, hz[0]], [hz[1], hz[1] + thick]] {
-        w.wall(cell([hx[0] - thick, hx[1]], [0.0, HALL.y], z), 1, 0, [1.0, 2.5], part::DARK, dark);
+        w.wall(cell([hx[0] - thick, hx[1] + thick], [0.0, HALL.y], z), 1, 0, [1.0, 2.5], part::DARK, dark);
     }
+    w.dressed = true;
     w.wall(cell([hx[0] - thick, hx[0]], [0.0, HALL.y], hz), 1, 2, [1.0, 2.5], part::DARK, dark);
+    w.dressed = false;
+    w.wall(cell([hx[1], hx[1] + thick], [0.0, HALL.y], hz), 1, 2, [1.0, 2.5], part::DARK, dark);
+    // the way through, rough from the chisel
+    let (a, b) = (hx[1] + thick, -thin);
+    w.wall(cell([a, b], [-0.25, 0.0], [dz[0] - 0.25, dz[1] + 0.25]), 0, 2, [0.6, 0.9], part::FLOOR, lime);
+    for z in [[dz[0] - 0.25, dz[0]], [dz[1], dz[1] + 0.25]] {
+        w.wall(cell([a, b], [0.0, DOOR.y], z), 1, 0, [0.48, 0.7], part::ROCK, lime);
+    }
+    w.wall(cell([a, b], [DOOR.y, DOOR.y + 0.25], [dz[0] - 0.25, dz[1] + 0.25]), 0, 2, [0.6, 9.0], part::ROCK, lime);
     let c = HEART;
     for (sx, sz) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
         let (x, z) = (c.x + 2.9 * sx, 2.9 * sz);
@@ -271,7 +306,7 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
         w.wall(cell([hx[0], hx[1]], [4.4, HALL.y], [sz - 0.42, sz + 0.42]), 1, 0, [0.6, 3.3], part::DARK, dark);
     }
     for z in [[hz[0] - thick, -2.9], [-2.9, 2.9], [2.9, hz[1] + thick]] {
-        w.wall(cell([hx[0] - thick, hx[1]], [HALL.y, HALL.y + thick], z), 0, 2, [1.15, 9.0], part::CEILING, dark);
+        w.wall(cell([hx[0] - thick, hx[1] + thick], [HALL.y, HALL.y + thick], z), 0, 2, [1.15, 9.0], part::CEILING, dark);
     }
 
     // ---- the machine ----
@@ -292,23 +327,38 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
         (w.m.tint, w.m.bears, w.m.storey) = (part::MACHINE, true, 1);
         w.m.once(tube(&path, thick, 14), stuff);
     };
-    ring(&mut w, 1.32, 0.045, DMat3::from_rotation_x(FRAC_PI_2), Stuff::Gilt);
+    ring(&mut w, 1.32, 0.045, DMat3::from_rotation_y(0.7) * DMat3::from_rotation_x(FRAC_PI_2), Stuff::Gilt);
     ring(&mut w, 1.32, 0.045, DMat3::IDENTITY, Stuff::Gilt);
     ring(&mut w, 1.12, 0.032, DMat3::from_rotation_y(0.5) * DMat3::from_rotation_x(1.05), Stuff::Bronze);
     ring(&mut w, 0.94, 0.026, DMat3::from_rotation_y(2.1) * DMat3::from_rotation_x(0.62), Stuff::Gilt);
+    // teeth round the level ring, as on the wheel that measures the year
+    let tooth = w.m.shape(soft_box(DVec3::new(-0.05, -0.022, -0.016), DVec3::new(0.05, 0.022, 0.016), 0.005), Stuff::Gilt);
+    for i in 0..72 {
+        let t = DMat3::from_rotation_y(TAU * f64::from(i) / 72.0);
+        let long = if i % 6 == 0 { 1.9 } else { 1.0 };
+        w.m.bears = false;
+        w.m.place(tooth, at + DVec3::Y * BALL.x + t * (DVec3::X * (1.36 + 0.05 * long)), t, DVec3::new(long, 1.0, 1.0));
+    }
+    // blades that lead from the step to the pillar
+    for i in 0..12 {
+        let t = DMat3::from_rotation_y(TAU * (f64::from(i) + 0.5) / 12.0);
+        (w.m.tint, w.m.bears) = (part::MACHINE, true);
+        let blade = w.m.shape(soft_box(DVec3::new(0.62, 0.0, -0.035), DVec3::new(1.18, 0.11, 0.035), 0.012), if i % 3 == 0 { Stuff::Gilt } else { Stuff::Bronze });
+        w.m.place(blade, at + DVec3::Y * 0.34, t, DVec3::ONE);
+    }
     // four arms rise from the step like cobras and hold the rings
     for i in 0..4 {
-        let t = DMat3::from_rotation_y(FRAC_PI_2 * f64::from(i));
+        let t = DMat3::from_rotation_y(FRAC_PI_2 * (f64::from(i) + 0.5));
         let path: Vec<DVec3> = (0..=28)
             .map(|k| f64::from(k) / 28.0)
             .map(|u| at + t * DVec3::new(1.36 + 0.24 * (u * TAU * 0.5).sin() - 0.05 * u, 0.33 + (BALL.x - 0.33) * u, 0.10 * (u * TAU).sin()))
             .collect();
         (w.m.tint, w.m.bears) = (part::MACHINE, true);
-        w.m.once(tube(&path, 0.052, 14), Stuff::Bronze);
+        w.m.once(tube(&path, 0.062, 18), Stuff::Bronze);
     }
     // gold in the floor, from the machine to the pillars and to the door
     for (a, b) in [([-2.9, 2.9], [-2.93, -2.87]), ([-2.9, 2.9], [2.87, 2.93]), ([-2.93, -2.87], [-2.9, 2.9]), ([2.87, 2.93], [-2.9, 2.9]), ([1.93, HALL.x * 0.5], [-0.05, 0.05]), ([-HALL.x * 0.5, -1.93], [-0.05, 0.05])] {
-        (w.m.tint, w.m.bears, w.m.storey) = (part::MACHINE, false, 1);
+        (w.m.tint, w.m.bears, w.m.storey) = (part::GLOW, false, 1);
         let k = cell([c.x + a[0], c.x + a[1]], [-0.004, 0.003], b);
         w.m.once(soft_box(k.lo, k.hi, 0.001), Stuff::Gilt);
     }
@@ -327,17 +377,54 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
     for z in LAMPS.map(|l| l.z) {
         let at = DVec3::new(LAMPS[0].x, 0.0, z);
         w.turned(&[[0.0, 0.0], [0.17, 0.0], [0.16, 0.03], [0.04, 0.09], [0.022, 0.2], [0.020, 1.10], [0.04, 1.16], [0.0, 1.17]], at, 32, part::MACHINE, Stuff::Bronze, true);
-        w.turned(&[[0.0, 1.17], [0.05, 1.17], [0.15, 1.23], [0.17, 1.28], [0.155, 1.28], [0.13, 1.245], [0.0, 1.235]], at, 48, part::MACHINE, Stuff::Bronze, true);
-        w.turned(&[[0.0, 1.235], [0.026, 1.25], [0.036, 1.29], [0.026, 1.35], [0.010, 1.41], [0.0, 1.45]], at, 16, part::FLAME, Stuff::Cloth, false);
+        w.turned(&[[0.0, 1.17], [0.04, 1.17], [0.095, 1.215], [0.115, 1.255], [0.103, 1.255], [0.08, 1.23], [0.0, 1.225]], at, 48, part::MACHINE, Stuff::Bronze, true);
+        w.turned(&[[0.0, 1.225], [0.020, 1.24], [0.034, 1.29], [0.028, 1.36], [0.012, 1.44], [0.0, 1.50]], at, 16, part::FLAME, Stuff::Cloth, false);
     }
-    // the offering slab before the false door, and the key in the wall beside it
-    w.lay(cell([0.12, 0.95], [0.0, 0.22], [-0.5, 0.5]), part::MACHINE, Stuff::Marble, 0.012);
+    // the offering slab before the false door, with what somebody left on it
+    w.worn(cell([0.14, 0.92], [0.0, 0.22], [-0.5, 0.5]), part::MACHINE, lime, 0.25);
+    let clay = [[0.0, 0.0], [0.045, 0.0], [0.075, 0.06], [0.082, 0.12], [0.060, 0.19], [0.036, 0.225], [0.048, 0.25], [0.040, 0.25], [0.028, 0.222], [0.0, 0.215]];
+    let bowl = [[0.0, 0.0], [0.05, 0.0], [0.10, 0.03], [0.135, 0.075], [0.127, 0.078], [0.09, 0.04], [0.0, 0.022]];
+    for (x, z, shape, big) in [(0.42, -0.30, &clay[..], 1.0), (0.60, -0.14, &clay[..], 0.72), (0.52, 0.18, &bowl[..], 1.0), (0.72, 0.34, &bowl[..], 0.7)] {
+        let p: Vec<[f64; 2]> = shape.iter().map(|q| [q[0] * big, q[1] * big]).collect();
+        w.turned(&p, DVec3::new(x, 0.219, z), 40, part::MACHINE, Stuff::Terracotta, false);
+    }
+
+    // ---- sand that came in through the cracks, and chips of stone ----
+    let drift = |w: &mut Works, at: DVec3, size: DVec3, yaw: f64, seed: u64| {
+        (w.m.tint, w.m.bears, w.m.storey) = (part::SAND, false, 1);
+        let s = w.m.shape_lods(heap(size, seed), Stuff::Earth);
+        w.m.stand(s, at + DVec3::Y * (size.y * 0.5 - 0.02), yaw);
+    };
+    for i in 0..9_u64 {
+        let d = |k: u64| dice(i + 5, k);
+        let (long, deep) = (1.2 + 1.6 * d(0), 0.35 + 0.55 * d(1));
+        let x = 1.0 + 5.4 * d(2);
+        let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        drift(&mut w, DVec3::new(x, 0.0, s * (rz[1] - deep * 0.5)), DVec3::new(long, 0.10 + 0.24 * d(3), deep), if s > 0.0 { TAU * 0.5 } else { 0.0 }, i);
+    }
+    drift(&mut w, DVec3::new(rx[1] - 0.5, 0.0, -1.0), DVec3::new(2.1, 0.45, 1.0), -FRAC_PI_2, 31);
+    for i in 0..6_u64 {
+        let d = |k: u64| dice(i + 50, k);
+        let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        drift(&mut w, DVec3::new(hx[0] + 0.45, 0.0, s * (1.2 + 3.0 * d(0))), DVec3::new(1.5 + d(1), 0.10 + 0.16 * d(2), 0.9), FRAC_PI_2, 60 + i);
+    }
+    (w.m.tint, w.m.bears, w.m.storey) = (part::ROCK, false, 1);
+    for i in 0..90_u64 {
+        let d = |k: u64| dice(i + 900, k);
+        let size = DVec3::new(1.0, 0.35 + 0.4 * d(5), 0.6 + 0.5 * d(6)) * (0.014 + 0.12 * d(0).powi(5));
+        // most lie along the walls
+        let z = (1.0 - d(1).powi(2)) * (rz[1] - 0.08) * if d(2) < 0.5 { 1.0 } else { -1.0 };
+        // a chip is as broken as a large block, only small
+        let big = 1.2 / size.x;
+        let s = w.m.shape(worn_block(size * big, 1.0, i, 0.10), lime);
+        w.m.place(s, DVec3::new(0.3 + 6.6 * d(3), size.y * 0.42, z), DMat3::from_rotation_y(TAU * d(4)), DVec3::splat(1.0 / big));
+    }
 
     // ---- the door on its column of sand ----
     let down = s.open * (DOOR.y - 0.02);
     (w.m.tint, w.m.bears, w.m.storey) = (part::DOOR, true, 1);
-    let door = w.m.shape(false_door(0.018), lime);
-    w.m.place(door, DVec3::new(-0.045, -down, 0.0), DMat3::IDENTITY, DVec3::ONE);
+    let door = w.m.shape(false_door(0.012), lime);
+    w.m.place(door, DVec3::new(0.0, -down, 0.0), DMat3::IDENTITY, DVec3::ONE);
     (w.m.tint, w.m.bears, w.m.storey) = (part::SAND, true, 0);
     let mut y = -5.2;
     while y < -down - 0.01 {
@@ -355,7 +442,7 @@ pub fn secret_tomb(s: &TombSpec) -> Result<BuildingModel, String> {
 }
 
 /// Where the flames of the two lamps burn.
-pub const LAMPS: [DVec3; 2] = [DVec3::new(1.55, 1.36, -1.45), DVec3::new(1.55, 1.36, 1.45)];
+pub const LAMPS: [DVec3; 2] = [DVec3::new(1.15, 1.40, -1.35), DVec3::new(1.15, 1.40, 1.35)];
 
 #[cfg(test)]
 mod tests {
@@ -363,22 +450,15 @@ mod tests {
     use crate::demolish::demolishable;
 
     #[test]
-    fn it_stands_open_and_shut() {
-        for open in [0.0, 0.5, 1.0] {
+    fn it_stands_and_opens() {
+        let way = cell([-WALL, 0.1], [0.05, 2.0], [-0.3, 0.3]);
+        for (open, free) in [(0.0, false), (0.6, false), (1.0, true)] {
             let m = secret_tomb(&TombSpec { open }).unwrap();
             let f = demolishable(&m).unwrap_or_else(|e| panic!("open {open}: {e}"));
             println!("open {open}: {} pieces, {} bearing", f.pieces, f.bearing);
+            let blocked = m.boxes().iter().any(|b| Cell { lo: b.center - b.half, hi: b.center + b.half }.meets(&way));
+            assert_eq!(blocked, !free, "open {open}");
         }
         assert!(secret_tomb(&TombSpec { open: 1.5 }).is_err());
-    }
-
-    #[test]
-    fn the_way_is_free_only_when_the_door_is_down() {
-        let blocked = |open: f64| {
-            let m = secret_tomb(&TombSpec { open }).unwrap();
-            let way = cell([-WALL, 0.1], [0.05, 2.0], [-0.3, 0.3]);
-            m.boxes().iter().any(|b| Cell { lo: b.center - b.half, hi: b.center + b.half }.meets(&way))
-        };
-        assert!(blocked(0.0) && blocked(0.6) && !blocked(1.0));
     }
 }
