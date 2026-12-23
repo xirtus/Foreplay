@@ -259,7 +259,7 @@
     "id": "causeway-roads",
     "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
     "category": "terrain",
-    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with rock in the cuts and puddles where the land holds them.",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with puddles where the land holds them; bank cuts the rock of a road cut as one volume in the hill, with beds, joints, ledges and overhangs.",
     "status": "experimental",
     "crate": "foreplay-causeway",
     "paths": [
@@ -272,7 +272,8 @@
       "ROAD_SURFACE_WGSL",
       "render::Renderer",
       "wheel::Spray",
-      "land::Land"
+      "land::Land",
+      "bank::banks"
     ],
     "used_by": [],
     "controls": {},
@@ -1065,7 +1066,7 @@
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
-    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
     "status": "experimental",
     "crate": "foreplay-hometown",
     "paths": [
@@ -1078,7 +1079,10 @@
       "edit::Project",
       "wreck::Wreck",
       "render::Painter",
-      "render::debris::Debris"
+      "render::debris::Debris",
+      "render::gas::Gas",
+      "render::disaster::Disaster",
+      "studio::Studio"
     ],
     "used_by": [],
     "controls": {},
@@ -1098,7 +1102,7 @@
       "crates/foreplay-hometown/README.md"
     ],
     "repo": "",
-    "notes": "Try: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
+    "notes": "Studio window: cargo run --release -p foreplay-hometown --features app --bin hometown-studio. Films: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
   },
   {
     "id": "hyper-port",
@@ -1681,13 +1685,14 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, 62 face placement controls plus 48 draggable face points on top of the 116 face sliders, faces that follow estrogen, testosterone, age, body fat and muscle, and painted everyday clothes. Any adult body model (OBJ, glTF, FBX...) becomes a slider preset with python3 scripts/people/fit_body.py. BodyScan::builtin().fit puts real bones, muscles and organs inside a person (BodyParts3D, CC BY 4.0, credit required) and surface_veins / limb_vessels run our own veins, arteries and nerves under the skin. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
       "crates/foreplay-people",
       "crates/foreplay-persona/src/face_control",
       "crates/foreplay-persona/src/face_build.rs",
+      "crates/foreplay-persona/src/face_tissue.rs",
       "crates/foreplay-showcase/src/play/people.rs",
       "crates/foreplay-showcase/src/play/hero/person.rs",
       "crates/foreplay-showcase/src/play/crowd.rs"
@@ -1709,10 +1714,13 @@
       "ScanExpression",
       "FaceControls",
       "FaceBuild",
+      "FaceTissue",
       "BodyShape",
       "BodyArea",
       "BODY_TYPES",
-      "body_type"
+      "body_type",
+      "body_fit::fit",
+      "BodyPreset"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -1727,14 +1735,16 @@
       "persona",
       "people"
     ],
-    "license": "MPL-2.0 AND Apache-2.0",
+    "license": "MPL-2.0 AND Apache-2.0 AND CC-BY-4.0",
     "docs": [
       "docs/people/README.md",
       "docs/people/gnm.md",
-      "docs/people/face-controls.md"
+      "docs/people/inner-body.md",
+      "docs/people/face-controls.md",
+      "docs/people/body-fit.md"
     ],
     "repo": "https://github.com/xirtus/genny",
-    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
+    "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, expressions without a FaceTissue mix learned shapes. Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
   },
   {
     "id": "persona",
@@ -1944,7 +1954,7 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Cave and Tunnel previews are cooked as a volume with grown dripstone, floors that are never flat and baked lamp light (playable on Fernbank Island, spawn `cave`). Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [

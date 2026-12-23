@@ -29,6 +29,11 @@ foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 foreplay-quarry = { path = "../foreplay-quarry" }
 # The townhouse example: its walls and roofs come from the building tools.
 foreplay-polyamour = { path = "../foreplay-polyamour" }
+# The townhouse film: passers-by and street trees.
+foreplay-people = { path = "../foreplay-people" }
+foreplay-persona = { path = "../foreplay-persona" }
+foreplay-flora = { path = "../foreplay-flora" }
+foreplay-ir = { path = "../foreplay-ir" }
 bevy_math = { workspace = true }
 image = { workspace = true }
 

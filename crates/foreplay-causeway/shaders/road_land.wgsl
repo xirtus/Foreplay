@@ -8,7 +8,7 @@
 // Goes with road_light.wgsl, whose `V` holds the grid: V.lie = low corner x, z, cell (m), -;
 // V.right.w = points a side, 0 where there is no land.
 
-struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32 }  // share: hard, tone, green, loose
+struct Plot { h: f32, u: f32, s: f32, water: f32, share: u32, bare: f32 }  // share: hard, tone, green, loose
 @group(0) @binding(7) var<storage, read> plots: array<Plot>;
 
 struct Lay { skin: Skin, land: f32 }
@@ -30,6 +30,7 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     var share = vec4<f32>(0.0);
     var wet = vec2<f32>(0.0);
     var way = vec2<f32>(0.0);
+    var bare = 0.0;
     var lo = 1e9;
     var hi = -1e9;
     let mid = plots[i32(m.y) * n + i32(m.x)];
@@ -38,6 +39,7 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
             let q = plots[(i32(m.y) + j - 1) * n + i32(m.x) + i - 1];
             let w = wx[i] * wz[j];
             land += q.h * w;
+            bare += q.bare * w;
             fall += q.h * vec2<f32>(dx[i] * wz[j], wx[i] * dz[j]);
             share += unpack4x8unorm(q.share) * w;
             if (q.water > -50.0) { wet += vec2<f32>(q.water, 1.0) * w; }
@@ -62,31 +64,20 @@ fn land_skin(p: vec2<f32>, px: f32) -> Lay {
     o.kind = 3.0;
     o.sat = 0.85;
     // beds of rock where it is too steep for soil to stay
-    let rock = ss(0.80, 1.25, steep + 0.55 * fb(vec3<f32>(p * 1.3, 8.0)) + 0.7 * (hard - 0.6)) * ss(0.02, 0.0, share.z * 0.02);
+    let rock = bare;
     if (rock > 0.0) {
         let y = land + 0.25 * fb(vec3<f32>(p * 0.35, 6.0));
         let q = vec3<f32>(p.x, y * 3.2, p.y);
         // one texel of a steep face is a long way up it
         let pr = px * sqrt(1.0 + steep * steep);
-        // it breaks into blocks between beds and joints, seen from the side it faces
-        let side = select(p.x, p.y, abs(fall.x) > abs(fall.y)) + 0.4 * y;
-        let bed = vn(vec3<f32>(3.0, y * 2.3, 7.0)) + 0.55 * vn(vec3<f32>(5.0, y * 9.3, 2.0)) * keep(0.05, pr);
-        let a = chips(vec2<f32>(side * 0.62, y * 1.5) + 0.05 * vec2<f32>(vn(q * 6.0), vn(q * 6.0 + 9.0)), 0.42, 0.97, 60u);
-        let b2 = chips(vec2<f32>(side * 0.7, y * 1.3), 0.13, 0.95, 61u);
-        let gap = ss(0.030, 0.0, a.d) * keep(0.03, pr);
-        let gap2 = ss(0.010, 0.0, b2.d) * keep(0.012, pr);
-        let out = 0.075 * ss(-0.25, 0.25, bed) + 0.10 * (rf(a.id, 3u) - 0.5) * keep(0.4, pr) + 0.045 * (rf(b2.id, 4u) - 0.5) * keep(0.12, pr)
-            + 0.050 * fb(q * 1.9) + 0.020 * fb(q * 8.0) * keep(0.06, pr) + 0.006 * fb(q * 37.0) * keep(0.013, pr)
-            + 0.0009 * vn(q * 420.0) * keep(0.002, pr) - 0.060 * gap - 0.012 * gap2;
-        var c = mix(vec3<f32>(0.128, 0.112, 0.094), vec3<f32>(0.226, 0.176, 0.120), clamp(tone + 0.35 * bed, 0.0, 1.0));
-        c *= 0.84 + 0.32 * rf(a.id, 7u) + 0.14 * (rf(b2.id, 8u) - 0.5) + 0.26 * fb(q * 3.1 + 5.0) + 0.20 * fb(q * 21.0) + 0.14 * vn(q * 380.0) * keep(0.002, pr);
-        c = mix(c, vec3<f32>(0.190, 0.108, 0.058), 0.55 * ss(0.10, 0.45, fb(vec3<f32>(p * 0.8, y * 2.0 + 31.0))));
-        c = mix(c, vec3<f32>(0.035, 0.029, 0.021), 0.75 * gap + 0.45 * gap2 * (1.0 - gap));
-        // soil washed down from above
-        c = mix(c, earth, 0.45 * ss(0.0, 0.35, fb(vec3<f32>(side * 2.4, y * 0.5, 9.0)) + 0.4 * fb(q * 6.0)));
-        o.h = mix(o.h, out * min(sqrt(1.0 + steep * steep), 1.7), rock);
+        // the blocks themselves are a volume of their own (src/bank.rs); this is the
+        // washed earth where that ends, else well behind it
+        let out = -0.40 + 0.050 * fb(q * 1.9) + 0.024 * fb(q * 7.0) * keep(0.06, pr) + 0.010 * fb(q * 31.0) * keep(0.015, pr) + 0.0012 * vn(q * 420.0) * keep(0.002, pr);
+        var c = mix(vec3<f32>(0.085, 0.066, 0.047), vec3<f32>(0.150, 0.112, 0.074), clamp(tone + 0.5 * fb(q * 1.1), 0.0, 1.0));
+        c *= 1.0 + 0.30 * fb(q * 3.1 + 5.0) + 0.25 * fb(q * 21.0) * keep(0.03, pr) + 0.14 * vn(q * 380.0) * keep(0.002, pr);
+        o.h = mix(o.h, out * min(sqrt(1.0 + steep * steep), 3.0), rock);
         o.c = mix(o.c, c, rock);
-        o.rough = mix(o.rough, 0.86, rock);
+        o.rough = mix(o.rough, 0.90, rock);
     }
     // under the grass it is dark and matted; from afar only the grass is seen
     let sod = ss(0.12, 0.65, share.z + 0.22 * fb(vec3<f32>(p * 6.0, 17.0)));

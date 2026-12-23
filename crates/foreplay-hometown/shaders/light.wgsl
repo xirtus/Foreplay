@@ -62,11 +62,13 @@ fn sun_light(p: vec3f, n: vec3f, turn: f32) -> f32 {
     let q = sun_vp * vec4f(p + n * sc.sun.w * 2.2, 1.0);
     let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
     if (max(abs(q.x), abs(q.y)) >= 1.0) { return 1.0; }
+    // land beyond the far end of the map still sees whatever stands before it
+    let z = min(q.z, 0.99999);
     var lit = 0.0;
     for (var i = 0; i < 10; i++) {
         let r = sqrt((f32(i) + 0.5) / 10.0) * sc.sun_dir.w;
         let a = f32(i) * 2.3999632 + turn * 6.2831853;
-        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), q.z);
+        lit += textureSampleCompareLevel(sun_map, cmp, uv + r * vec2f(cos(a), sin(a)), z);
     }
     return lit / 10.0;
 }
@@ -114,8 +116,8 @@ fn shade(px: vec2f, p: vec3f, n: vec3f, albedo: vec4f, metal: f32) -> vec3f {
         let q = sky_views[i].m * vec4f(p + n * 0.09, 1.0);
         let uv = q.xy * vec2f(0.5, -0.5) + 0.5;
         let a = 6.2831853 * fract(turn + f32(i) * 0.618034);
-        let lit = select(textureSampleCompareLevel(sky_maps, cmp, uv + e * vec2f(cos(a), sin(a)), i, q.z), 1.0, max(abs(q.x), abs(q.y)) >= 1.0);
-        sky += lit * w * sky_plain(sky_views[i].dir.xyz);
+        let lit = select(textureSampleCompareLevel(sky_maps, cmp, uv + e * vec2f(cos(a), sin(a)), i, min(q.z, 0.99999)), 1.0, max(abs(q.x), abs(q.y)) >= 1.0);
+        sky += lit * w * sky_plain(sky_views[i].dir.xyz) * 1.35;
         open_ += lit * sky_views[i].dir.w;
     }
     // light from the ground outside and from walls the sky reaches

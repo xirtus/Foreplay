@@ -106,6 +106,12 @@ pub struct CaveSpec {
     pub drip: f32,
     /// Loose stones on the floor, 0..1.
     pub rubble: f32,
+    /// How far the floor rises and dips, metres: banks of clay, dips, rills and slabs. No cave
+    /// floor is flat. The walker's step still holds everywhere on the route.
+    pub swell: f32,
+    /// Triangles spent on dripstone: 1 bears a look from arm's length in a still picture, 0.2
+    /// suits a game that draws a whole cave at once.
+    pub fine: f32,
     /// Levels of detail of the walls, finest included.
     pub levels: u32,
 }
@@ -114,11 +120,11 @@ impl CaveSpec {
     /// Usual settings for a kind of cave, with no route yet.
     #[must_use]
     pub fn new(kind: CaveKind, seed: u64) -> Self {
-        let (rock, bed, breakdown, drip, rubble) = match kind {
-            CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5),
-            CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5),
-            CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12),
-            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35),
+        let (rock, bed, breakdown, drip, rubble, swell) = match kind {
+            CaveKind::Karst => (Lithology::Limestone, 0.55, 0.45, 0.6, 0.5, 0.42),
+            CaveKind::LavaTube => (Lithology::Basalt, 0.60, 0.45, 0.0, 0.5, 0.36),
+            CaveKind::Slot => (Lithology::Sandstone, 0.40, 0.0, 0.0, 0.12, 0.30),
+            CaveKind::Hewn => (Lithology::Granite, 0.80, 0.0, 0.0, 0.35, 0.13),
         };
         Self {
             seed,
@@ -139,6 +145,8 @@ impl CaveSpec {
             breakdown,
             drip,
             rubble,
+            swell,
+            fine: 1.0,
             levels: 3,
         }
     }
@@ -210,6 +218,8 @@ impl CaveSpec {
         ok("breakdown", self.breakdown, 0.0, 1.0)?;
         ok("drip", self.drip, 0.0, 1.0)?;
         ok("rubble", self.rubble, 0.0, 1.0)?;
+        ok("swell", self.swell, 0.0, 1.5)?;
+        ok("fine", self.fine, 0.05, 2.0)?;
         ok("levels", self.levels as f32, 1.0, 5.0)
     }
 }

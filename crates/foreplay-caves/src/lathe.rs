@@ -100,7 +100,7 @@ fn stem(kind: Growth, at: Vec3, len: f32, radius: f32, seed: u64, detail: f32) -
                     * top
                     * (1.0 + stack * plate)
             }
-            Growth::Column | Growth::Curtain => {
+            Growth::Column | Growth::Curtain | Growth::LavaDrip => {
                 let x = (2.0 * t - 1.0).abs();
                 (1.0 - taper * (1.0 - x * x) + 0.5 * libm::expf(-(1.0 - x) * 9.0))
                     * (1.0 + stack * plate)

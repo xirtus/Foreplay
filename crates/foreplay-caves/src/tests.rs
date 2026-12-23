@@ -77,6 +77,72 @@ fn stalactites_hang_from_rock_and_stalagmites_stand_on_it() {
 }
 
 #[test]
+fn no_floor_is_flat() {
+    for kind in ALL {
+        let s = hall(kind, 2);
+        let c = carve(&s, None).unwrap();
+        assert!(c.walk.ok(&s.walker), "{kind:?}: {:?}", c.walk);
+        // height of the ground over the planned line, all along the route
+        let line = space::curve(&s.routes[0]);
+        let high: Vec<f32> = line
+            .iter()
+            .filter_map(|p| {
+                let mut y = 1.0;
+                while y > -1.0 && c.grid.sample(p.at + Vec3::Y * y) > 0.0 {
+                    y -= 0.02;
+                }
+                (y > -1.0).then_some(y)
+            })
+            .collect();
+        let lo = high.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = high.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(high.len() * 10 > line.len() * 9);
+        assert!(hi - lo > s.swell * 0.6, "{kind:?}: {lo} to {hi}");
+    }
+}
+
+#[test]
+fn growths_are_bundles_not_cones() {
+    let job = shaft::Job {
+        kind: Growth::Stalactite,
+        at: Vec3::ZERO,
+        len: 1.0,
+        radius: 0.09,
+        seed: 3,
+    };
+    let l = shaft::levels(&job, 1.0);
+    assert_eq!(l.len(), 3);
+    let count: Vec<usize> = l.iter().map(|p| p.indices.len() / 3).collect();
+    assert!(
+        count[1] * 3 < count[0] && count[2] * 3 < count[1],
+        "{count:?}"
+    );
+    // around a level cut the outline is far from round
+    let cut: Vec<Vec3> = l[0]
+        .vertices
+        .iter()
+        .map(|v| Vec3::from(v.pos))
+        .filter(|p| (p.y + 0.4).abs() < 0.02)
+        .collect();
+    let mid = cut.iter().sum::<Vec3>() / cut.len() as f32;
+    let r: Vec<f32> = cut
+        .iter()
+        .map(|p| Vec2::new(p.x - mid.x, p.z - mid.z).length())
+        .collect();
+    let (lo, hi) = r
+        .iter()
+        .fold((9.0f32, 0.0f32), |a, r| (a.0.min(*r), a.1.max(*r)));
+    assert!(hi > lo * 1.25, "{lo} {hi}");
+    // closed, faces outward
+    let mut volume = 0.0;
+    for t in l[0].indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|k| Vec3::from(l[0].vertices[k as usize].pos));
+        volume += a.dot(b.cross(c)) / 6.0;
+    }
+    assert!(volume > 0.003, "{volume}");
+}
+
+#[test]
 fn same_spec_same_cave() {
     let s = hall(CaveKind::Karst, 3);
     let (a, b) = (carve(&s, None).unwrap(), carve(&s, None).unwrap());
@@ -205,4 +271,28 @@ fn walls_show_the_layers_of_the_land() {
     }
     s.layers[2].base = 1.0;
     assert!(s.check().is_err());
+}
+
+#[test]
+fn light_falls_off_from_the_mouth_and_the_lamp() {
+    let mut s = CaveSpec::new(CaveKind::Karst, 11);
+    s.cell = 0.16;
+    s.routes.push(vec![
+        Stop::new(Vec3::new(0.0, 0.0, -8.0), 1.4, 2.8),
+        Stop::new(Vec3::new(0.0, 0.0, 12.0), 1.2, 2.6),
+    ]);
+    let hill = |_x: f32, z: f32| if z < -4.0 { 0.0 } else { (z + 4.0) * 3.0 };
+    let c = carve(&s, Some(&hill)).unwrap();
+    let lamp = light::Lamp {
+        at: Vec3::new(0.0, 1.8, 9.0),
+        power: 4.0,
+    };
+    let l = light::Light::bake(&c.grid, &[lamp], 0.3);
+    let up = |z: f32| l.at(Vec3::new(0.0, 0.3, z), Vec3::Y);
+    let (out, mid, deep) = (up(-6.0), up(1.0), up(9.0));
+    assert!(out.sky > 0.3 && mid.sky < out.sky * 0.5 && deep.sky < 0.05);
+    assert!(
+        deep.lamp > 0.8 && deep.lamp > 10.0 * out.lamp,
+        "{deep:?} {out:?}"
+    );
 }
