@@ -125,6 +125,25 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c *= 0.9 + 0.2 * fbm3(w * 0.9) + 0.06 * r;
             o.albedo = c; o.rough = 0.5; o.f0 = 0.05;
         }
+        case 16u: {                                            // paint on iron and steel; a: 0 Tower Bridge blue, 1 white, 2 3 4 Owen Jones blue, red, yellow, 5 bare deal boards
+            var c = vec3f(0.13, 0.34, 0.60);
+            if (s.a > 0.5) { c = vec3f(0.66, 0.67, 0.65); }
+            if (s.a > 1.5) { c = vec3f(0.030, 0.080, 0.30); }
+            if (s.a > 2.5) { c = vec3f(0.42, 0.040, 0.030); }
+            if (s.a > 3.5) { c = vec3f(0.64, 0.46, 0.09); }
+            o.rough = 0.42; o.f0 = 0.05;
+            if (s.a > 4.5) {
+                let grain = vnoise(vec3f(w.x * 0.4, w.y * 30.0, w.z * 30.0) + r * 13.0);
+                c = mix(vec3f(0.36, 0.25, 0.14), vec3f(0.50, 0.37, 0.22), r) * (0.82 + 0.3 * grain);
+                o.rough = 0.7;
+            }
+            c *= 0.92 + 0.12 * fbm3(w * 1.3) + 0.04 * r;
+            // soot and rain: duller on what faces down, streaked on the uprights
+            c = mix(c, c * 0.62, smoothstep(0.1, -0.8, n0.y) * 0.3);
+            let run = vnoise(vec3f(w.x * 5.0, w.y * 0.4, w.z * 5.0));
+            c *= 1.0 - 0.12 * smoothstep(0.6, 0.85, run) * (1.0 - abs(n0.y));
+            o.albedo = c;
+        }
         case 6u: {                                             // old glass
             o.n = bump(w, n0, 1.6, 0.012);
             o.glow = room(s, v, n0);
