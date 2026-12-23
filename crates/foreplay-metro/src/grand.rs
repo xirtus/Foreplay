@@ -128,12 +128,12 @@ fn vault(s: f64, f: f64) -> DVec3 {
     bent(s, SPRING + RISE * h + arch(s) * (1.0 - 0.86 * h), ZC - HALF * f.cos())
 }
 /// Lengths along the vault from wall to wall.
-struct Way {
+pub(crate) struct Way {
     f: Vec<f64>,
-    long: f64,
+    pub long: f64,
 }
 impl Way {
-    fn new(p: impl Fn(f64) -> DVec3) -> Self {
+    pub(crate) fn new(p: impl Fn(f64) -> DVec3) -> Self {
         let n = 2000;
         let mut far = vec![0.0];
         for i in 0..n {
@@ -153,7 +153,7 @@ impl Way {
         }
         Self { f, long }
     }
-    fn at(&self, t: f64) -> f64 {
+    pub(crate) fn at(&self, t: f64) -> f64 {
         let x = (t / self.long).clamp(0.0, 1.0) * (self.f.len() - 1) as f64;
         let i = (x as usize).min(self.f.len() - 2);
         self.f[i] + (self.f[i + 1] - self.f[i]) * (x - i as f64)
@@ -796,7 +796,22 @@ pub(crate) fn wall(w: &mut Works, f: &Face, kind: Panel, name: &str) {
         w.add(run(&stops(a, c, lunette - 0.028), &[p2(0.0, 0.0), p2(0.012, 0.0), p2(0.020, 0.008), p2(0.020, 0.018), p2(0.012, 0.028), p2(0.0, 0.028)], false), k.gilt);
     }
     // the picture in the arch
-    let c = picture(kind);
+    let mut c = picture(kind);
+    if x > HS * 1.1 {
+        // under the dome the arches are higher
+        for s in [-1.0, 1.0] {
+            let turn = |a: f64| if s > 0.0 { a } else { PI - a };
+            let ware = [bright(k.green), k.sea, k.gilt, k.ivory, k.amber];
+            c.scroll(p2(s * 0.10, 1.36), turn(0.35), 0.44, s, 2.3, ware, k.ruby);
+            c.scroll(p2(s * 0.92, 1.24), turn(-0.25), 0.30, s, 2.2, ware, k.ivory);
+        }
+        for i in -2i32..=2 {
+            let a = FRAC_PI_2 + f64::from(i) * 0.5;
+            c.leaf(p2(0.0, 1.34), p2(0.0, 1.34) + DVec2::from_angle(a) * (0.66 - 0.10 * f64::from(i.abs())), 0.13, 0.0, if i % 2 == 0 { k.gilt } else { k.sea });
+        }
+        c.flower(p2(0.0, 1.38), 0.16, 8, 0.0, bright(k.cobalt), k.gilt);
+    }
+    let c = c;
     let top = |s: f64| f.spring + (f.arch)(s);
     // lengths along the arch, for its beads
     let step = |i: i32| { let s = x * f64::from(i) / 200.0; p2(s, top(s)) };
@@ -827,7 +842,13 @@ pub(crate) fn wall(w: &mut Works, f: &Face, kind: Panel, name: &str) {
             if kind == Panel::Name && ((q - tablet).abs() - TABLET * 0.5).max_element() < 0.06 {
                 return None;
             }
-            c.at(q / scale).unwrap_or_else(|| ground(p, k.peacock))
+            c.at(q / scale).unwrap_or_else(|| {
+                // little gilt crosses strewn over the ground
+                let g = p2(p.x / 0.0158, (p.y - lunette) / 0.0158).floor();
+                let row = (g.y / 9.0).floor();
+                let u = p2((g.x + if row as i64 % 2 == 0 { 0.0 } else { 8.0 }).rem_euclid(16.0) - 8.0, g.y.rem_euclid(9.0) - 4.0).abs();
+                if u.x + u.y <= 1.0 { k.gilt } else { ground(p, k.peacock) }
+            })
         })
     });
     if kind == Panel::Name {
@@ -889,7 +910,24 @@ fn doorway(w: &mut Works, f: &Face, d: f64) {
         let along = ((f.at)(q + p2(0.01, 0.0)).0 - o).normalize_or_zero();
         [o, along * out.x + DVec3::Y * out.y, n]
     }).collect();
-    w.add(run(&stops, &[p2(-0.004, -0.40), p2(0.030, -0.40), p2(0.030, -0.003), p2(0.172, -0.003), p2(0.172, 0.020), p2(0.160, 0.034), p2(0.142, 0.036), p2(0.134, 0.050), p2(0.112, 0.058), p2(0.094, 0.044), p2(0.088, 0.028), p2(0.040, 0.028), p2(0.034, 0.046), p2(0.016, 0.054), p2(-0.004, 0.040)], false), k.sea);
+    w.add(run(&stops, &[p2(-0.004, -0.435), p2(0.030, -0.435), p2(0.030, -0.003), p2(0.172, -0.003), p2(0.172, 0.020), p2(0.160, 0.034), p2(0.142, 0.036), p2(0.134, 0.050), p2(0.112, 0.058), p2(0.094, 0.044), p2(0.088, 0.028), p2(0.040, 0.028), p2(0.034, 0.046), p2(0.016, 0.054), p2(-0.004, 0.040)], false), k.sea);
+    // leaves climbing the hollow between the rolls up to the crown
+    let blade = w.shape(leaf(0.088, 0.040, 0.012), F::Gilt);
+    let mut left = 0.05;
+    for q in stops.windows(2) {
+        let long = q[0][0].distance(q[1][0]);
+        while left < long {
+            let t = left / long;
+            let (o, out, n) = (q[0][0].lerp(q[1][0], t), q[0][1].lerp(q[1][1], t).normalize(), q[0][2]);
+            let along = (q[1][0] - q[0][0]) / long;
+            for s in [1.0, -1.0] {
+                let head = (along * 0.92 + out * s * 0.30).normalize();
+                w.put(blade, k.gilt, o + out * 0.146 + n * 0.034, DMat3::from_cols(head, n, head.cross(n)));
+            }
+            left += 0.112;
+        }
+        left -= long;
+    }
     // bulbs in brass cups between the two rolls
     let cup = w.shape(lathe(&[p2(0.0, 0.0), p2(0.022, 0.0), p2(0.020, 0.010), p2(0.014, 0.016), p2(0.0, 0.016)], DVec3::ZERO, 14), F::Brass);
     let bulb = w.shape(lathe(&[p2(0.0, 0.014), p2(0.010, 0.016), p2(0.021, 0.030), p2(0.023, 0.042), p2(0.016, 0.056), p2(0.0, 0.062)], DVec3::ZERO, 14), F::Lamp);
@@ -915,7 +953,7 @@ fn doorway(w: &mut Works, f: &Face, d: f64) {
 pub(crate) const SMALL: Coat = ware(F::Lamp, 9.0, 6.6, 3.9);
 
 /// Running wave between two gilt lines, 0.17 high.
-fn wave(x: f64, y: f64) -> Coat {
+pub(crate) fn wave(x: f64, y: f64) -> Coat {
     let k = &WARE;
     if !(0.014..0.157).contains(&y) {
         return k.gilt;
@@ -934,7 +972,7 @@ fn wave(x: f64, y: f64) -> Coat {
 fn tablet_of(w: &mut Works, b: &mut Bed, name: &str, mid: DVec2, at: &dyn Fn(DVec2) -> (DVec3, DVec3)) {
     let k = &WARE;
     let half = TABLET * 0.5;
-    let [letters, field] = set_by_hand(name, 0.30, TABLET - 0.10, 0.0165);
+    let [letters, field] = set_by_hand(name, 0.255, TABLET - 0.10, 0.0165);
     let lay = |m: PieceMesh| {
         let mut m = m;
         for q in &mut m.vertices {
@@ -1058,7 +1096,7 @@ fn floor_bay(w: &mut Works) {
 }
 
 /// Meander 0.36 wide between plain lines.
-fn key(x: f64, y: f64, ink: Coat, rose: Coat, bone: Coat) -> Coat {
+pub(crate) fn key(x: f64, y: f64, ink: Coat, rose: Coat, bone: Coat) -> Coat {
     let (i, j) = ((x / 0.024) as i64, (y / 0.024) as i64);
     match j {
         0 | 14 => ink,

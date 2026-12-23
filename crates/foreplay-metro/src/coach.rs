@@ -66,7 +66,6 @@ const WOOD: Coat = Coat { finish: F::Varnish, color: RED };
 const POST: Coat = Coat { finish: F::VarnishUp, color: RED };
 const DARK: Coat = ware(F::Varnish, 0.20, 0.060, 0.025);
 const SATIN: Coat = ware(F::Varnish, 0.68, 0.40, 0.15);
-const EBONY: Coat = ware(F::Varnish, 0.030, 0.022, 0.018);
 const BRASS: Coat = ware(F::Brass, 0.88, 0.60, 0.24);
 const GILT: Coat = ware(F::Gilt, 0.95, 0.64, 0.22);
 const GLASS: Coat = ware(F::Glass, 1.0, 1.0, 1.0);
@@ -138,7 +137,7 @@ fn fan_light(w: &mut Works, z: f64, hx: f64, y0: f64, y1: f64, rise: f64, x: f64
     let at = |p: DVec2| (v(x + p.x, p.y, z), DVec3::NEG_Z);
     let mut b = Bed::new(&at, 0.4);
     let pane = Cut { joint: 0.002, thick: 0.003, bevel: 0.0, lean: 0.006 };
-    let glow = |c: [f32; 3], i: u32| { let q = 0.42 * (0.8 + 0.4 * luck(i, seed) as f32); ware(F::Jewel, c[0] * q, c[1] * q, c[2] * q) };
+    let glow = |c: [f32; 3], i: u32| { let q = 0.24 * (0.8 + 0.4 * luck(i, seed) as f32); ware(F::Jewel, c[0] * q, c[1] * q, c[2] * q) };
     let rim = |a: f64| { // from the foot of the sun to the frame
         let d = DVec2::from_angle(a);
         let mut t = 0.0;
@@ -354,7 +353,7 @@ fn ceiling(seed: u32) -> Works {
         for i in 0..n {
             let (x0, x1) = (-hx + 2.0 * hx * f64::from(i) / f64::from(n), -hx + 2.0 * hx * f64::from(i + 1) / f64::from(n));
             let (m, ym) = ((x0 + x1) * 0.5, (a0 + a1) * 0.5);
-            let g = |c: [f32; 3], k: u32| { let q = 0.60 * (0.8 + 0.4 * luck(k + i as u32 * 9, seed + 77) as f32); ware(F::Jewel, c[0] * q, c[1] * q, c[2] * q) };
+            let g = |c: [f32; 3], k: u32| { let q = 0.34 * (0.8 + 0.4 * luck(k + i as u32 * 9, seed + 77) as f32); ware(F::Jewel, c[0] * q, c[1] * q, c[2] * q) };
             let d = [p2(m, a0), p2(x1, ym), p2(m, a1), p2(x0, ym)];
             b.tile(&mut w, &d, pane, g(if i % 2 == 0 { [1.0, 0.62, 0.16] } else { [0.95, 0.14, 0.10] }, 1));
             for (k, (c, q0, q1)) in [(p2(x1, a0), d[0], d[1]), (p2(x1, a1), d[1], d[2]), (p2(x0, a1), d[2], d[3]), (p2(x0, a0), d[3], d[0])].into_iter().enumerate() {
@@ -560,8 +559,8 @@ fn electrolier(w: &mut Works, x: f64) {
             w.add(moved(p.clone(), turn * small, at + o - DVec3::Y * 0.004), c);
         }
     }
-    w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.225, half_u: v(0.16, 0.0, 0.0), half_v: v(0.0, 0.0, 0.16), light: Vec3::new(8.0, 5.9, 3.5) });
-    w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.105, half_u: v(0.0, 0.0, 0.15), half_v: v(0.15, 0.0, 0.0), light: Vec3::new(3.2, 2.4, 1.4) });
+    w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.225, half_u: v(0.16, 0.0, 0.0), half_v: v(0.0, 0.0, 0.16), light: Vec3::new(19.0, 14.0, 8.3) });
+    w.lamps.push(crate::works::Lamp { center: at - DVec3::Y * 0.105, half_u: v(0.0, 0.0, 0.15), half_v: v(0.15, 0.0, 0.0), light: Vec3::new(6.4, 4.8, 2.8) });
 }
 
 // ---- ends ----
