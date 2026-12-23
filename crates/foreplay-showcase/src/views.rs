@@ -109,6 +109,10 @@ pub fn all(lay: &Layout) -> Vec<View> {
     out.push(v("03c_falls_lip", lip + Vec3::new(9.0, -3.0, 21.0), lip + Vec3::new(-1.0, -4.0, 0.0), 60.0, pool, 120.0));
     out.push(v("03d_falls_foot", pool + Vec3::new(-11.0, 1.6, 2.0), Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0), 68.0, pool, 120.0));
     out.push(v("03e_falls_profile", Vec3::new(lip.x - 40.0, 26.0, lip.z + 26.0), Vec3::new(lip.x - 14.0, 25.0, lip.z + 2.0), 60.0, pool, 150.0));
+    // through a long lens from the foot, to see single drops in the air
+    let foot = pool + Vec3::new(-11.0, 1.6, 2.0);
+    let ahead = (Vec3::new(lip.x + 2.0, 13.0, lip.z + 6.0) - foot).normalize();
+    out.push(v("03f_falls_drops", foot, foot + (ahead + ahead.cross(Vec3::Y).normalize() * 0.72) * 20.0, 15.0, pool, 120.0));
     // 4. town from a low aerial, plaza and church
     let t = lay.town.plaza;
     out.push(v("04_town_aerial", t + Vec3::new(150.0, 95.0, 175.0), t + Vec3::new(0.0, 5.0, 0.0), 50.0, t, 190.0));

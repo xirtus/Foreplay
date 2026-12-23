@@ -900,9 +900,17 @@ pub(crate) fn chair(b: &mut Bench, o: &Body, k: &Chair) {
     let g = "front seat ~";
     let seat = pad(&[[-0.215, -0.125], [-0.252, -0.070], [-0.238, -0.010], [-0.140, 0.010], [0.060, -0.010], [0.190, -0.020], [0.235, -0.030], [0.240, -0.120]], 70, k.wide, k.wide * 0.97);
     let seat = seat.with(&Mesh::grid(16, 16, |s, t| c(x - 0.215 + 0.455 * s, y + k.wide * 0.92 * (t * 2.0 - 1.0), h - 0.125 - 0.012 * (s * PI).sin())));
+    // stitched where the bolsters meet the middle, on the side one sits on
+    let side = c(x, y, h).x;
+    let foot = h - 0.040;
+    let seams = crate::stitch::rows(&seat, |p| (p.x - side).abs() - 0.60 * k.wide * 0.985, |p, n| p.y > foot - 0.05 && n.y > -0.2, 0.0065);
     b.lump("front seat cushion ~", seat, k.cloth, 9.0, g);
+    b.rides("front seat cushion stitches ~", seams, Finish::Lining, 0.02, "front seat cushion ~");
     let back = pad(&[[0.190, -0.040], [0.205, 0.020], [0.242, 0.140 * up], [0.292, 0.330 * up], [0.332, 0.480 * up], [0.360, 0.552 * up], [0.392, 0.556 * up], [0.412, 0.500 * up]], 80, k.wide * 0.97, k.wide * 0.80);
+    let top = h + 0.552 * up;
+    let seams = crate::stitch::rows(&back, |p| (p.x - side).abs() - 0.60 * k.wide * (0.97 - 0.17 * ((p.y - foot) / (top - foot)).clamp(0.0, 1.0)), |p, n| p.y < top - 0.01 && n.z > 0.0, 0.0065);
     b.lump("front seat back ~", back, k.cloth, 9.0, g);
+    b.rides("front seat back stitches ~", seams, Finish::Lining, 0.02, "front seat back ~");
     b.inner("front seat shell ~", Mesh::grid(24, 20, |s, t| { let q = t * 2.0 - 1.0; c(x + 0.262 + 0.148 * s - 0.050 * q.powi(4), y + k.wide * (0.93 - 0.15 * s) * q, h - 0.080 + (0.600 * up - 0.040 * q.powi(6)) * s) }), Finish::Carpet, 1.6, g);
     let top = c(x + 0.405, y, h + 0.555 * up + 0.115);
     let rest = Mesh::grid(26, 48, |a, t| {

@@ -18,7 +18,7 @@ use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::resting::RestingFace;
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
-use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, skinning_matrices};
+use foreplay_anatomy::pose::{Affine, PoseSpec, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
 
@@ -831,25 +831,9 @@ impl Person {
         Ok(mats)
     }
 
-    /// Skin positions for bone matrices (linear blend, 4 bones per vertex).
+    /// Skin positions for bone matrices.
     pub fn skin(&self, mats: &[Affine]) -> Vec<[f32; 3]> {
-        let mut rest = self.rest_skin();
-        self.body.raise_arms(&mut rest, mats);
-        rest.iter()
-            .zip(self.body.bones.iter().zip(&self.body.weights))
-            .map(|(p, (b, w))| {
-                let mut acc = [0.0f32; 3];
-                for k in 0..4 {
-                    if w[k] > 0.0 {
-                        let q = affine_point(&mats[b[k] as usize], *p);
-                        for a in 0..3 {
-                            acc[a] += q[a] * w[k];
-                        }
-                    }
-                }
-                acc
-            })
-            .collect()
+        self.body.skin_from(self.rest_skin(), mats)
     }
 
     /// Skin positions for a pose.

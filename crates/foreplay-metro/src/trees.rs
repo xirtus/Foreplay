@@ -5,13 +5,14 @@ use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_flora::grow::{TreeModel, grow};
 use foreplay_flora::species::{MAPLE, OAK, Species};
 use foreplay_flora::splat::oct_decode_cpu;
-use foreplay_metro::works::{Coat, Finish, Works, coat, face, vert};
+use crate::works::{Coat, Finish, Works, coat, face, vert};
 use foreplay_polyamour::building_pieces::PieceMesh;
 
 /// Half of a blade, base to tip: along, across.
 const HALF: [[f32; 2]; 7] = [[0.0, 0.03], [0.12, 0.45], [0.32, 0.62], [0.52, 1.0], [0.72, 0.62], [0.86, 0.28], [1.0, 0.02]];
 
 /// Two young trees, their crowns kept clear of heads and lorries.
+#[must_use]
 pub fn street_trees() -> Vec<Works> {
     // pruned for a street: trunk bare to over head height, crown narrow and loose
     let street = |sp: Species| Species { crown_base: 0.40, crown_radius: 0.25, points: sp.points / 2, leaf_density: sp.leaf_density * 0.6, ..sp };
