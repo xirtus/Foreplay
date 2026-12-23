@@ -459,7 +459,7 @@ let p = mosaic(w, dist);
             o.albedo = c; o.rough = 0.6; o.occ = 0.6 + 0.4 * s.aux;
         }
         case 19u: { o = earth(s, o, w, n0, dist); }
-        case 20u: { o = travertine(s, o, w, n0, dist); }
+        case 20u: { o = painted(s, travertine(s, o, w, n0, dist), n0, dist); }
         case 32u: {
             let g = fbm3(w * vec3f(14.0, 2.0, 1.2));
             o.albedo = mix(vec3f(0.20, 0.135, 0.080), vec3f(0.36, 0.265, 0.165), g) * (0.85 + 0.3 * r); o.rough = 0.8;
