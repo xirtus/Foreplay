@@ -19,17 +19,17 @@ struct Packed {
     share: [u16; 7],
 }
 
-fn hash(seed: u64, bytes: &[u8]) -> u64 {
+pub(crate) fn hash(seed: u64, bytes: &[u8]) -> u64 {
     let step = |h: u64, w: u64| (h ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
     let words = bytes.chunks_exact(8);
     let rest = words.remainder().iter().fold(1u64, |w, b| w << 8 | u64::from(*b));
     step(words.fold(seed, |h, w| step(h, u64::from_le_bytes(w.try_into().unwrap()))), rest)
 }
 
-/// Where this cave is kept. `FP_CACHE_DIR` names another folder; none is used without a home.
-pub fn path(lay: &Layout, spec: &CaveSpec, lamps: &[Lamp]) -> Option<PathBuf> {
+/// The folder for cooked files. `FP_CACHE_DIR` names another one; there is none without a home.
+pub(crate) fn folder() -> Option<PathBuf> {
     let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = var("FP_CACHE_DIR").or_else(|| {
+    var("FP_CACHE_DIR").or_else(|| {
         let own = if cfg!(target_os = "macos") {
             var("HOME").map(|h| h.join("Library/Caches"))
         } else if cfg!(windows) {
@@ -38,7 +38,12 @@ pub fn path(lay: &Layout, spec: &CaveSpec, lamps: &[Lamp]) -> Option<PathBuf> {
             var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache")))
         };
         own.map(|d| d.join("foreplay"))
-    })?;
+    })
+}
+
+/// Where this cave is kept.
+pub fn path(lay: &Layout, spec: &CaveSpec, lamps: &[Lamp]) -> Option<PathBuf> {
+    let dir = folder()?;
     let mut key = hash(foreplay_caves::cook_id(), include_bytes!("../cave.rs"));
     key = hash(key, include_bytes!("file.rs"));
     key = hash(key, format!("{spec:?} {lamps:?}").as_bytes());
@@ -97,14 +102,19 @@ pub fn save(path: &Path, c: &IslandCave) -> Result<()> {
     part(bytemuck::cast_slice(&mesh.vertices.iter().map(pack).collect::<Vec<_>>()));
     part(&mesh.vertices.iter().map(|v| v.aux as u8).collect::<Vec<_>>());
     part(bytemuck::cast_slice(&mesh.indices));
+    write(path, NAME, &out)
+}
+
+/// Write a cooked file and remove the ones it replaces, whose names also start with `name`.
+pub(crate) fn write(path: &Path, name: &str, out: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| Error::other("no folder"))?;
     std::fs::create_dir_all(dir)?;
     // whole or not at all, also when two games start at once
     let half = path.with_extension(format!("{}.part", std::process::id()));
     let written = std::fs::File::create(&half).and_then(|mut f| {
         f.write_all(&MAGIC.to_le_bytes())?;
-        f.write_all(&hash(MAGIC, &out).to_le_bytes())?;
-        f.write_all(&out)
+        f.write_all(&hash(MAGIC, out).to_le_bytes())?;
+        f.write_all(out)
     });
     if let Err(e) = written.and_then(|()| std::fs::rename(&half, path)) {
         let _ = std::fs::remove_file(&half);
@@ -112,22 +122,30 @@ pub fn save(path: &Path, c: &IslandCave) -> Result<()> {
     }
     // the ones it replaces
     for old in std::fs::read_dir(dir)?.flatten() {
-        let name = old.file_name().to_string_lossy().into_owned();
-        if name.starts_with(NAME) && name.ends_with(".bin") && old.path() != path {
+        let its = old.file_name().to_string_lossy().into_owned();
+        if its.starts_with(name) && its.ends_with(".bin") && old.path() != path {
             let _ = std::fs::remove_file(old.path());
         }
     }
     Ok(())
 }
 
-/// `None` when there is no such file or it is not whole.
-pub fn load(path: &Path, spec: &CaveSpec, lamps: &[Lamp]) -> Option<IslandCave> {
-    let all = std::fs::read(path).ok()?;
+/// What [`write`] was given, if the file is there and whole.
+pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
+    let mut all = std::fs::read(path).ok()?;
     let word = |at: usize| all.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
     if word(0)? != MAGIC || word(8)? != hash(MAGIC, &all[16..]) {
         return None;
     }
-    let mut at = 16;
+    all.drain(..16);
+    Some(all)
+}
+
+/// `None` when there is no such file or it is not whole.
+pub fn load(path: &Path, spec: &CaveSpec, lamps: &[Lamp]) -> Option<IslandCave> {
+    let all = read(path)?;
+    let word = |at: usize| all.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    let mut at = 0;
     let mut part = || {
         let len = word(at)? as usize;
         let bytes = all.get(at + 8..(at + 8).checked_add(len)?)?;

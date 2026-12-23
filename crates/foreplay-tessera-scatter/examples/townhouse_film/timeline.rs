@@ -324,17 +324,17 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
                 q.how = Move::Grow { base: Vec3::new(x0, -2.4, 0.0), axes: Vec3::Y };
                 (q.start, q.takes, q.core) = (1.0, 6.2, true);
             }
-            Part::Plinth => {
-                (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), 1.15, 0.5);
-                q.apart = Vec3::new(0.0, 0.05, 2.0);
-            }
-            Part::Belt => {
-                (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), wall(mid.y) + 0.35, 0.7);
-                q.apart = Vec3::new(0.0, grid.y, 2.7);
-            }
-            Part::Cornice => {
-                (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), wall(top) - 0.2, 0.9);
-                q.apart = Vec3::new(0.0, rise(-0.1), 1.9);
+            Part::Plinth | Part::Belt | Part::Cornice => {
+                // stone by stone, back to front along the sides and then across
+                let way = if front { 0.4 + 0.6 * fx } else { 0.4 * (1.0 + mid.z / 8.0).clamp(0.0, 1.0) };
+                let (start, takes, y, z) = match part {
+                    Part::Plinth => (1.1, 0.5, 0.05, 2.0),
+                    Part::Belt => (wall(mid.y) + 0.3, 0.7, grid.y, 2.7),
+                    _ => (wall(top) - 0.25, 0.9, rise(-0.1), 1.9),
+                };
+                q.start = start + takes * way;
+                q.how = slide([if front { 0.0 } else { sides * 1.2 }, 0.5, if front { 1.4 } else { 0.0 }], 0.25);
+                q.apart = if front { Vec3::new(grid.x, y, z) } else { Vec3::new(sides * 1.3, y, 0.0) };
             }
             Part::Bracket => {
                 q.start = 6.9 + if front { 1.1 * fx } else { -0.13 * mid.z };
@@ -394,21 +394,15 @@ pub fn house(s: &mut Scene, range: std::ops::Range<usize>, c: &House, clock: usi
                 q.apart = Vec3::new(grid.x, 0.55 + 0.1 * r, 2.4);
             }
             Part::Gutter => {
-                if hi.x - lo.x > 2.0 {
-                    (q.how, q.start, q.takes) = (grow(1.0, 0.0, 1.0), 9.2, 0.6);
-                } else {
-                    (q.how, q.start) = (slide([0.0, -0.2, 0.7], 0.0), 9.1 + 0.5 * fx);
-                }
-                q.apart = Vec3::new(0.0, rise(0.25), 2.6);
+                q.start = 9.1 + 0.5 * fx;
+                q.how = slide([0.0, if hi.x - lo.x > 0.4 { 0.5 } else { -0.2 }, 0.7], 0.0);
+                q.apart = if front { Vec3::new(grid.x, rise(0.25), 2.6) } else { Vec3::new(sides * 1.7, rise(0.25), 0.0) };
             }
             Part::Pipe => {
-                if hi.y - lo.y > 2.0 {
-                    (q.how, q.start, q.takes) = (Move::Grow { base: Vec3::new(mid.x, -2.3, 0.0), axes: Vec3::Y }, 9.4, 0.6);
-                    q.apart = Vec3::new(0.75, 0.9, 2.6);
-                } else {
-                    (q.how, q.start) = (slide([0.0, 0.0, 0.7], 0.0), 9.45 + 0.04 * mid.y);
-                    q.apart = Vec3::new(1.15, grid.y, 2.9);
-                }
+                q.start = 9.45 + 0.04 * mid.y;
+                q.how = slide([0.0, 0.0, 0.7], 0.0);
+                let long = hi.y - lo.y > 0.3;
+                q.apart = if long { Vec3::new(0.75, 0.3 + grid.y, 2.6) } else { Vec3::new(1.15, grid.y, 2.9) };
             }
             Part::Dormer => {
                 q.start = 7.3 + (mid.y - top - 0.4) / 1.9 * 0.9 + 0.35 * fx;

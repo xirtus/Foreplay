@@ -2,7 +2,7 @@
 //! What lies around a house: lawn, drive, path, entrance porch, back patio, bushes and a tree.
 
 use crate::dress::{WHITE, scheme};
-use crate::look::{Look, fbm};
+use crate::look::{Look, fbm, noise};
 use crate::masonry;
 use crate::mesh::{HouseMesh, Pen, PlantKind, PlantSpot};
 use crate::roof::gable;
@@ -123,6 +123,111 @@ fn lawn(p: &mut Pen, g: &Ground, x: [f32; 2], y: [f32; 2], skip: &dyn Fn(f32, f3
         })
         .collect();
     p.cloth(Look::Lawn, [0.105, 0.165, 0.045], &rows, 0.10);
+}
+
+/// What a saw through the garden along `y` shows: turf on dark topsoil, subsoil and clay with
+/// stones in them, gravel and footings under the house. Down to `deep`, seen from the front.
+pub fn earth(b: &Building, y: f32, deep: f32, m: &mut HouseMesh) {
+    let Some(st) = b.storeys.first() else { return };
+    let g = Ground::new(b);
+    let (lo, hi, _) = b.extent();
+    let (x0, x1) = (lo[0] as f32 - 40.0, hi[0] as f32 + 40.0);
+    let seed = b.seed as u32 ^ 0x51;
+    let mut pen = Pen::new(m, Vec3::ZERO, 0.0, Owner::default(), seed);
+    let house = |x: f32| {
+        st.outlines.iter().any(|o| {
+            let (a, z) = bounds(o);
+            let y = f64::from(y);
+            let x = f64::from(x);
+            x > a[0] + 0.1 && x < z[0] - 0.1 && y > a[1] && y < z[1]
+        })
+    };
+    let wave =
+        |x: f32, k: u32, size: f32| (fbm(Vec3::new(x * 0.8, 0.0, 1.0), seed ^ k, 4) - 0.5) * size;
+    // where the ground was dug out for the house the topsoil is gone
+    let top = |x: f32| g.height(x, y) - if house(x) { 0.52 } else { 0.07 };
+    let edges = |x: f32| {
+        let h = g.natural(x, y);
+        let t = top(x);
+        let topsoil = t.min(h - 0.30 + wave(x, 1, 0.14));
+        let subsoil = topsoil.min(h - 0.78 + wave(x, 2, 0.34));
+        [t, topsoil, subsoil, deep.min(subsoil)]
+    };
+    let xs: Vec<f32> = (0..=((x1 - x0) / 0.11) as u32)
+        .map(|i| x0 + 0.11 * i as f32)
+        .collect();
+    for (k, color) in [
+        [0.075, 0.046, 0.028],
+        [0.21, 0.125, 0.066],
+        [0.30, 0.195, 0.115],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rows: Vec<Vec<Vec3>> = xs
+            .iter()
+            .map(|&x| {
+                let e = edges(x);
+                (0..=8)
+                    .map(|j| {
+                        let z = e[k] + (e[k + 1] - e[k]) * j as f32 / 8.0;
+                        // crumbs and spade marks
+                        let rough = 0.07 * fbm(Vec3::new(x, z, 0.0) * 5.0, seed ^ 7, 4);
+                        Vec3::new(x, y + 0.03 + rough, z)
+                    })
+                    .collect()
+            })
+            .collect();
+        pen.cloth(Look::Soil, color, &rows, 0.04);
+    }
+    let mut stone = |at: Vec3, r: f32, k: u32| {
+        let c = |i: u32| noise(Vec3::new(k as f32 * 1.7, i as f32 * 3.1, 0.5), seed ^ 21);
+        let grey = 0.22 + 0.25 * c(1);
+        let half = Vec3::new(r * (0.8 + 0.7 * c(2)), r, r * (0.5 + 0.4 * c(3)));
+        let turn = Quat::from_euler(bevy_math::EulerRot::XYZ, c(4) - 0.5, c(5) - 0.5, c(6) * 2.0);
+        pen.within(at, turn).cushion(
+            Look::Stone,
+            [grey * 1.06, grey, grey * 0.90],
+            [-half.x, -half.y, -half.z],
+            [half.x, half.y, half.z],
+            0.85,
+        );
+    };
+    let count = ((x1 - x0) * 14.0) as u32;
+    for k in 0..count {
+        let r = |i: u32| noise(Vec3::new(k as f32 * 2.3, i as f32 * 5.7, 9.5), seed ^ 33);
+        let x = x0 + (x1 - x0) * (k as f32 + r(1)) / count as f32;
+        let e = edges(x);
+        let z = e[0] - 0.1 - (e[0] - 0.1 - deep) * r(2).powf(0.7);
+        stone(Vec3::new(x, y + 0.045, z), 0.012 + 0.07 * r(3).powi(3), k);
+    }
+    // a bed of gravel keeps the damp from the floor
+    let mut k = 50_000;
+    let mut x = lo[0] as f32;
+    while x < hi[0] as f32 {
+        x += 0.016;
+        k += 1;
+        if house(x) {
+            let r = |i: u32| noise(Vec3::new(k as f32 * 2.9, i as f32 * 4.3, 2.5), seed ^ 35);
+            let at = Vec3::new(x, y + 0.01 + 0.05 * r(1), top(x) + 0.05 - 0.10 * r(2));
+            stone(at, 0.014 + 0.014 * r(3), k);
+        }
+    }
+    // footings carry the foundation walls
+    for w in st.walls.iter().filter(|w| w.load_bearing) {
+        let (a, z) = (w.a[1].min(w.b[1]) as f32, w.a[1].max(w.b[1]) as f32);
+        if z - a < 0.5 || y < a - 0.2 || y > z + 0.2 {
+            continue;
+        }
+        let x = w.a[0] as f32;
+        pen.block(
+            Look::Concrete,
+            [0.42, 0.41, 0.385],
+            [x - 0.24, y - 0.004, -0.72],
+            [x + 0.24, y + 0.3, -0.49],
+            0.006,
+        );
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -652,6 +757,25 @@ pub(crate) fn yard(b: &Building, grass: f32, m: &mut HouseMesh) {
         [street as f32, hi[1] as f32 + 50.0],
         &|x, y| sink(x, y) - raise(x, y),
     );
+    // bare soil in the crawl space
+    for (k, o) in st.outlines.iter().enumerate() {
+        let (a, z) = bounds(o);
+        let (w, d) = ((z[0] - a[0]) as f32, (z[1] - a[1]) as f32);
+        let (n, r) = ((w / 0.15) as u32, (d / 0.15) as u32);
+        let rows: Vec<Vec<Vec3>> = (0..=n)
+            .map(|i| {
+                (0..=r)
+                    .map(|j| {
+                        let x = a[0] as f32 + w * i as f32 / n as f32;
+                        let y = a[1] as f32 + d * j as f32 / r as f32;
+                        let clod = 0.09 * fbm(Vec3::new(x, y, k as f32) * 2.2, 71, 4);
+                        Vec3::new(x, y, ground.natural(x, y) - 0.44 + clod)
+                    })
+                    .collect()
+            })
+            .collect();
+        pen.cloth(Look::Soil, [0.23, 0.145, 0.082], &rows, 0.03);
+    }
     if grass > 0.0 {
         let on_slab = |x: f32, y: f32| {
             sink(x, y) > 0.0

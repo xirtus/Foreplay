@@ -13,6 +13,7 @@
 use crate::anatomy::{DefinitionParams, PersonaRig, sculpt_definition};
 use crate::face_form::FormMix;
 use crate::face_range::FaceRange;
+use crate::face_tissue::{FaceTissue, SCANNED};
 use crate::lid_shape::EyeShape;
 use crate::face_sculpt::{FaceSculpt, MEAN_HEIGHT_CM, SCULPT_CONTROLS};
 use crate::scalp_hair::{GrownStrand, HairParams, HairStyle, ScalpHair};
@@ -26,7 +27,7 @@ use bevy_math::Vec3;
 use foreplay_people::basis::{Basis, HeadSculpts, SparseBlock};
 use foreplay_people::person::Rng;
 use foreplay_people::scan_face::SCAN_EXPRESSIONS;
-use foreplay_people::{Person, PersonRecipe, ScanExpression, ScanFaces};
+use foreplay_people::{FaceMuscles, Person, PersonRecipe, ScanExpression, ScanFaces};
 use std::sync::OnceLock;
 
 fn v3(p: [f32; 3]) -> Vec3 {
@@ -822,6 +823,88 @@ pub fn iris_colour(seed: u64, skin_tone: f32) -> [f32; 3] {
         [0.16, 0.08, 0.035] // brown
     } else {
         [0.05, 0.025, 0.012] // dark brown
+    }
+}
+
+/// A fine head that moves with a person's own muscles: MHR's shapes at full
+/// detail, plus what this person's tissue changes about them.
+#[derive(Debug, Clone)]
+pub struct HeadActor<'a> {
+    space: &'a PersonaShapeSpace,
+    tissue: FaceTissue,
+    still: Vec<Vec3>,
+    /// The plain evaluation that `still` is measured against.
+    mean: Vec<Vec3>,
+    height: f32,
+    carry: HeadCarry,
+    shapes: SparseBlock,
+}
+
+impl<'a> HeadActor<'a> {
+    /// `head` is the finished face at rest, on `space`'s mesh (metres).
+    #[must_use]
+    pub fn new(space: &'a PersonaShapeSpace, tissue: FaceTissue, head: &[Vec3], height: f32) -> Self {
+        let k = height * 100.0 / crate::face_sculpt::MEAN_HEIGHT_CM;
+        // This head on the game mesh: each vertex goes where its place on the
+        // fine mesh went.
+        let mut rows: Vec<Vec<u32>> = vec![Vec::new(); 600];
+        let row = |y: f32| ((y / 0.004) as usize).min(599);
+        for (i, p) in space.mean.iter().enumerate().take(head.len()) {
+            rows[row(p.y)].push(i as u32);
+        }
+        let to_fine = |p: Vec3| {
+            let y = row(p.y);
+            rows[y.saturating_sub(1)..(y + 2).min(600)]
+                .iter()
+                .flatten()
+                .map(|&i| i as usize)
+                .min_by(|&a, &b| {
+                    space.mean[a].distance_squared(p).total_cmp(&space.mean[b].distance_squared(p))
+                })
+                .map_or(p * k, |i| p * k + head[i] - space.mean[i] * k)
+        };
+        let rest: Vec<[f32; 3]> = Basis::builtin()
+            .base
+            .iter()
+            .map(|p| {
+                let p = Vec3::from(*p);
+                if p.y > 1.4 { to_fine(p) } else { p * k }.to_array()
+            })
+            .collect();
+        Self {
+            shapes: tissue.shapes(&rest, k),
+            tissue,
+            still: head.to_vec(),
+            mean: space.evaluate_with_face(&[], &[], &[], height),
+            height,
+            carry: HeadCarry::new(&space.mean, &space.faces),
+            space,
+        }
+    }
+
+    /// The head with its muscles at work (metres).
+    #[must_use]
+    pub fn pose(&self, m: &FaceMuscles) -> Vec<Vec3> {
+        let w = self.tissue.weights(m);
+        let mut fine = w;
+        for k in SCANNED {
+            fine[k] = 0.0;
+        }
+        let fine = &fine[..foreplay_people::face::MHR_EXPRESSIONS];
+        let basis = Basis::builtin();
+        let mut change = vec![[0.0; 3]; basis.base.len()];
+        self.shapes.add_into(&mut change, &w, 1.0);
+        basis.expressions.add_into(&mut change, fine, -1.0);
+        let change = self.carry.apply(&change);
+        let moved = self.space.evaluate_with_face(&[], &[], fine, self.height);
+        let k = self.height * 100.0 / crate::face_sculpt::MEAN_HEIGHT_CM;
+        (0..self.still.len()).map(|i| self.still[i] + moved[i] - self.mean[i] + change[i] * k).collect()
+    }
+
+    /// The muscles behind [`HeadActor::pose`].
+    #[must_use]
+    pub fn tissue(&self) -> &FaceTissue {
+        &self.tissue
     }
 }
 
