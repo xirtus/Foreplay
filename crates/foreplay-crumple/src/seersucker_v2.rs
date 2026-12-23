@@ -699,5 +699,7 @@ fn make() -> (Vec<Piece>, Vec<Fix>) {
     inside(&mut b);
     panels(&mut b);
     joints(&mut b);
+    // folds about 0.34 m at the wall; cars like this one were measured at 0.26 to 0.39
+    fam::stiffen(&mut b, 2.0, 2.0);
     b.done()
 }
