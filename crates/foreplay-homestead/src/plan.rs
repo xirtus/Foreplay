@@ -22,6 +22,17 @@ pub enum HouseForm {
     /// Queen Anne of about 1890: a corner tower in the parlor, a porch around it, a library wing
     /// under its own gable, a dining room bay and open fires back to back on two chimneys.
     Victorian,
+    /// Two-storey brick shop of a main street with a flat above it, between two party walls. The
+    /// seed picks the trade, see [`crate::mainstreet::Trade`].
+    Shop,
+}
+
+impl HouseForm {
+    /// Built between 1880 and 1905.
+    #[must_use]
+    pub fn is_old(self) -> bool {
+        matches!(self, Self::Victorian | Self::Shop)
+    }
 }
 
 /// What a person decides about a house.
@@ -46,13 +57,14 @@ impl HouseBrief {
             HouseForm::Colonial => (12.2, 10.6),
             HouseForm::Ranch => (17.4, 8.8),
             HouseForm::Victorian => (10.4, 12.2),
+            HouseForm::Shop => (7.4, 14.6),
         };
         Self {
             form,
             width,
             depth,
             // its stable stood at the back of the lot
-            garage: if form == HouseForm::Victorian { 0 } else { 2 },
+            garage: if form.is_old() { 0 } else { 2 },
             mirror: false,
             furnished: true,
             seed: 1,
@@ -77,17 +89,21 @@ pub fn house(brief: &HouseBrief) -> Building {
         seed: brief.seed,
         b: Building {
             name: format!("{:?} {}", brief.form, brief.seed),
-            usage: Usage::House,
+            usage: if brief.form == HouseForm::Shop {
+                Usage::Shop
+            } else {
+                Usage::House
+            },
             construction: Construction::TimberFrame,
             seed: brief.seed,
-            era: if brief.form == HouseForm::Victorian {
+            era: if brief.form.is_old() {
                 Era::Victorian
             } else {
                 Era::Modern
             },
             ..Default::default()
         },
-        head: if brief.form == HouseForm::Victorian {
+        head: if brief.form.is_old() {
             [2.30, 2.55]
         } else {
             [2.05, 2.25]
@@ -97,6 +113,7 @@ pub fn house(brief: &HouseBrief) -> Building {
         HouseForm::Colonial => d.colonial(brief),
         HouseForm::Ranch => d.ranch(brief),
         HouseForm::Victorian => d.victorian(brief),
+        HouseForm::Shop => d.shop(brief),
     }
     if brief.furnished {
         for s in 0..d.b.storeys.len() {
@@ -105,6 +122,7 @@ pub fn house(brief: &HouseBrief) -> Building {
             fit_living(&mut d.b, s);
             fit_parlor(&mut d.b, s);
             park(&mut d.b, s);
+            fit_shop(&mut d.b, s);
         }
     }
     if brief.mirror {
@@ -530,6 +548,138 @@ impl Draft {
             [-wing, bend],
         ];
         self.pitched(veranda, plinth + 2.92, 0.30, hip, 0.38);
+    }
+
+    /// Shop with a set-back door between show windows, a long stair beside it from the street to
+    /// the flat, stock room behind; upstairs parlor to the street, kitchen and bedroom to the yard.
+    fn shop(&mut self, brief: &HouseBrief) {
+        use OpeningStyle::{ExteriorDoor, InteriorDoor, ShopWindow};
+        use RoomKind as K;
+        const SHOW: [f64; 2] = [0.56, 2.86];
+        const TALL: Size = [1.02, 0.66, 2.05];
+        const REAR: Size = [0.90, 0.80, 1.75];
+        let w = brief.width.clamp(6.9, 9.2);
+        let d = brief.depth.clamp(14.2, 18.5);
+        let plinth = 0.17;
+        // no two owners built to the same height
+        let (h0, h1) = (4.32, 3.42 + 0.14 * (self.seed % 4) as f64);
+        let xs = 1.38;
+        let (y1, y2) = (8.30, d - 3.70);
+        // the set-back door between splayed windows
+        let mid = (xs + w) / 2.0;
+        let (mouth, door, deep) = (((w - xs) * 0.20).clamp(1.05, 1.35), 0.62, 1.20);
+        let recess = [
+            [mid - mouth, 0.0],
+            [mid - door, deep],
+            [mid + door, deep],
+            [mid + mouth, 0.0],
+        ];
+        let notched = |x0: f64, y: f64| {
+            let mut v = vec![[x0, 0.0]];
+            v.extend(recess);
+            v.extend([[w, 0.0], [w, y], [x0, y]]);
+            v
+        };
+
+        let g = self.storey(plinth, h0, vec![notched(0.0, d)]);
+        let entry = self.room(g, K::Hall, 0.0, 0.0, xs, y1);
+        let sales = self.room(g, K::SalesFloor, xs, 0.0, w, y2);
+        self.shape(g, sales, notched(xs, y2));
+        let wash = self.room(g, K::Bathroom, 0.0, y1, xs, y2);
+        let stock = self.room(g, K::Storage, 0.0, y2, w, d);
+        // twenty-four risers from the street door up along the party wall
+        let (rise, run, foot, wide) = (h0 / 24.0, 0.26, 1.35, 1.06);
+        let x = 0.122 + wide / 2.0;
+        let head = foot + 23.0 * run;
+        self.b.storeys[g].stairs.push(Stair {
+            id: Id::of(&[self.seed, 0x57a1]),
+            width: wide,
+            flights: vec![vec![[x, foot], [x, head]]],
+            rise,
+            run,
+            hole: rect(
+                x - wide / 2.0,
+                foot + 5.0 * run,
+                x + wide / 2.0 + 0.01,
+                head,
+            ),
+        });
+        self.walls(g);
+        self.outside(g, entry, FRONT, ExteriorDoor, 0.72, [0.92, 0.0, 2.40]);
+        for (a, z) in [(xs, mid - mouth), (mid + mouth, w)] {
+            let size = [z - a - 0.36, SHOW[0], SHOW[1]];
+            self.outside(g, sales, FRONT, ShopWindow, (a + z) / 2.0, size);
+        }
+        let mut doored = false;
+        for i in 0..self.b.storeys[g].walls.len() {
+            let wall = &self.b.storeys[g].walls[i];
+            if wall.sides != [sales, Id::NONE] {
+                continue;
+            }
+            let (l, slant) = (
+                wall.length(),
+                (wall.a[0] - wall.b[0]) * (wall.a[1] - wall.b[1]),
+            );
+            if slant.abs() > 1e-6 {
+                let size = [l - 0.36, SHOW[0], SHOW[1]];
+                self.opening(g, i, ShopWindow, l / 2.0, size, Id::NONE);
+            } else if (wall.a[1] - deep).abs() < 1e-6 && (wall.b[1] - deep).abs() < 1e-6 {
+                self.opening(g, i, ExteriorDoor, l / 2.0, [0.98, 0.0, 2.45], sales);
+                doored = true;
+            }
+        }
+        debug_assert!(doored, "the shop has a door");
+        self.window(g, stock, BACK, w * 0.30, SMALL);
+        self.outside(g, stock, BACK, ExteriorDoor, w * 0.70, [0.98, 0.0, 2.20]);
+        self.door(g, sales, stock, InteriorDoor, 0.86, w - 1.1);
+        self.door(g, sales, wash, InteriorDoor, 0.71, y1 + 0.75);
+
+        let u = self.storey(plinth + h0, h1, vec![rect(0.0, 0.0, w, d)]);
+        let landing = self.room(u, K::Hall, 0.0, 0.0, xs, y2);
+        let living = self.room(u, K::Living, xs, 0.0, w, y1);
+        let bath = self.room(u, K::Bathroom, xs, y1, xs + 2.35, y2);
+        let robes = self.room(u, K::Closet, xs + 2.35, y1, w, y2);
+        let side = (w * 0.50).max(3.45);
+        let kitchen = self.room(u, K::Kitchen, 0.0, y2, side, d);
+        let bed = self.room(u, K::Bedroom, side, y2, w, d);
+        self.walls(u);
+        self.window(u, landing, FRONT, 0.72, TALL);
+        let n = if w > 8.2 { 3 } else { 2 };
+        for k in 0..n {
+            let at = xs + 0.25 + (w - xs - 0.40) * (f64::from(k) + 0.5) / f64::from(n);
+            self.window(u, living, FRONT, at, TALL);
+        }
+        self.window(u, kitchen, BACK, side * 0.55, SINK);
+        self.window(u, bed, BACK, (side + w) / 2.0, REAR);
+        self.door(u, landing, living, InteriorDoor, 0.81, y1 - 0.62);
+        self.door(u, landing, bath, InteriorDoor, 0.71, y1 + 0.75);
+        self.door(u, landing, kitchen, InteriorDoor, 0.81, 0.72);
+        self.door(u, kitchen, bed, InteriorDoor, 0.76, y2 + 0.75);
+        self.door(u, robes, bed, InteriorDoor, 0.76, w - 0.75);
+        self.hearth(u, living, (xs + w) / 2.0 + 0.4, y1, false);
+
+        for st in &mut self.b.storeys {
+            for wall in st.walls.iter_mut().filter(|q| q.is_exterior()) {
+                let shopfront = st.elevation < 1.0 && wall.a[1].max(wall.b[1]) < deep + 0.01;
+                if !shopfront {
+                    wall.assembly = WallAssembly::OldBrick;
+                }
+            }
+            for room in &mut st.rooms {
+                room.finishes.floor = match room.kind {
+                    K::Bathroom => FloorFinish::Tile,
+                    _ => FloorFinish::Oak,
+                };
+            }
+        }
+        self.old_colors();
+        for room in &mut self.b.storeys[g].rooms {
+            if room.kind == K::SalesFloor {
+                room.finishes.wall = [0.58, 0.55, 0.44];
+            }
+        }
+        let shape = RoofShape::Flat { parapet: 0.62 };
+        self.pitched(rect(0.0, 0.0, w, d), plinth + h0 + h1, 0.0, shape, 0.0);
     }
 
     /// Deep wall colours downstairs and softer ones above, as houses wore them around 1890.
@@ -1184,6 +1334,146 @@ fn fit_parlor(b: &mut Building, s: usize) {
         none,
     );
     room.items = new;
+}
+
+/// Fits out a shop: cases full of goods up both walls, a counter with its till in front of one,
+/// show cases before the other, a table of things on offer in the middle.
+fn fit_shop(b: &mut Building, s: usize) {
+    use ItemKind as I;
+    use std::f64::consts::FRAC_PI_2;
+    if b.era != Era::Victorian {
+        return;
+    }
+    let ceiling = ceiling(b, s);
+    let holes: Vec<(P2, f64)> = b.storeys[s]
+        .walls
+        .iter()
+        .flat_map(|w| {
+            w.openings
+                .iter()
+                .filter(|o| !o.style.is_window())
+                .map(|o| (w.at(o.along, 0.0), o.width))
+        })
+        .collect();
+    for room in b.storeys[s]
+        .rooms
+        .iter_mut()
+        .filter(|r| r.kind == RoomKind::SalesFloor && !r.locked)
+    {
+        let (lo, hi) = room.bounds();
+        let id = room.id;
+        let mut items: Vec<Item> = Vec::new();
+        let mut put = |kind: I, p: [f64; 3], yaw: f64, size: [f64; 3], parent: Id| {
+            let n = Id::of(&[id.0, items.len() as u64, kind as u64, 0x5409]);
+            items.push(Item {
+                id: n,
+                kind,
+                position: p,
+                yaw,
+                size,
+                parent,
+                variant: n.0,
+            });
+            n
+        };
+        let none = Id::NONE;
+        // wall cases, 1.5 m each, not in front of a door
+        let (from, to) = (lo[1] + 1.75, hi[1] - 0.16);
+        let n = ((to - from) / 1.5).floor().max(1.0);
+        let l = (to - from) / n;
+        for (x, face, yaw) in [
+            (lo[0] + 0.075, 1.0, FRAC_PI_2),
+            (hi[0] - 0.125, -1.0, -FRAC_PI_2),
+        ] {
+            for k in 0..n as usize {
+                let (a, z) = (from + l * k as f64, from + l * (k + 1) as f64);
+                // what a door leaves free
+                let mut spans = vec![(a, z)];
+                for (p, width) in &holes {
+                    if (p[0] - x).abs() < 0.3 {
+                        let (c, e) = (p[1] - width / 2.0 - 0.10, p[1] + width / 2.0 + 0.10);
+                        spans = spans
+                            .into_iter()
+                            .flat_map(|(a, z)| [(a, z.min(c)), (a.max(e), z)])
+                            .collect();
+                    }
+                }
+                for (a, z) in spans.into_iter().filter(|q| q.1 - q.0 > 0.45) {
+                    let c = [x + face * 0.20, (a + z) / 2.0, 0.0];
+                    put(I::Shelving, c, yaw, [z - a, 0.40, 2.75], none);
+                }
+            }
+        }
+        // the long counter stands clear of the left cases, its back to them
+        let long = (to - from - 2.6).clamp(2.0, 5.2);
+        let (cx, cy) = (lo[0] + 0.075 + 0.40 + 0.82 + 0.33, from + 0.35 + long / 2.0);
+        let counter = put(
+            I::CashDesk,
+            [cx, cy, 0.0],
+            FRAC_PI_2,
+            [long, 0.66, 0.92],
+            none,
+        );
+        put(
+            I::Monitor,
+            [cx - 0.04, cy + long * 0.28, 0.92],
+            -FRAC_PI_2,
+            [0.46, 0.42, 0.52],
+            counter,
+        );
+        put(
+            I::Box,
+            [cx + 0.02, cy - long * 0.30, 0.92],
+            0.3,
+            [0.22, 0.22, 0.34],
+            counter,
+        );
+        put(
+            I::Papers,
+            [cx + 0.05, cy + long * 0.04, 0.92],
+            1.3,
+            [0.24, 0.32, 0.01],
+            counter,
+        );
+        // table in the middle of what is left
+        let (a, z) = (cx + 0.33, hi[0] - 0.125 - 0.40);
+        let free = z - a;
+        if free > 2.35 {
+            for (k, y) in [cy - 1.25, cy + 1.05].into_iter().enumerate() {
+                let c = [(a + z) / 2.0, y, 0.0];
+                let t = put(I::MeetingTable, c, FRAC_PI_2, [1.55, 0.72, 0.78], none);
+                for (j, v) in [-0.48, 0.0, 0.48].into_iter().enumerate() {
+                    put(
+                        I::Box,
+                        [c[0] + 0.05 * (j as f64 - 1.0), y + v, 0.78],
+                        0.2 * (k + j) as f64,
+                        [0.36, 0.34, 0.30],
+                        t,
+                    );
+                }
+            }
+        } else if free > 1.75 {
+            put(I::Stool, [a + 0.45, cy, 0.0], 0.0, [0.38, 0.38, 0.66], none);
+        }
+        // barrels by the door
+        for (k, x) in [hi[0] - 0.55, hi[0] - 1.18].into_iter().enumerate() {
+            let y = lo[1] + 1.38 - 0.16 * k as f64;
+            put(I::Box, [x, y, 0.0], 0.5, [0.54, 0.54, 0.74], none);
+        }
+        let rows = ((hi[1] - lo[1] - 2.0) / 2.5).round().max(2.0) as usize;
+        for k in 0..rows {
+            let y = lo[1] + 1.9 + (hi[1] - lo[1] - 2.0) * (k as f64 + 0.35) / rows as f64;
+            let x = (lo[0] + hi[0]) / 2.0;
+            put(
+                I::CeilingLight,
+                [x, y, 2.95],
+                0.0,
+                [0.40, 0.40, ceiling - 2.95],
+                none,
+            );
+        }
+        room.items = items;
+    }
 }
 
 /// Cars stand nose out in the bays of the garage.

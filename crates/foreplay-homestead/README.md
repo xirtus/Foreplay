@@ -1,6 +1,6 @@
 # Homestead
 
-Whole suburban houses, inside and out, from a short brief.
+Whole American houses and main street shops, inside and out, from a short brief.
 
 ```rust
 use foreplay_homestead::{dress::{dress, DressOptions}, plan::{house, HouseBrief, HouseForm}};
@@ -13,12 +13,19 @@ let mesh = dress(&building, &DressOptions::default());
   furniture as data. That is the model to click on, edit and smash.
 - `dress` draws any such building with finish carpentry, furniture, roofs, brick or boards and a
   garden. Metres, Z up, the ground outside at 0.
-- `HouseForm` is `Colonial`, `Ranch` or `Victorian`. `Victorian` is a Queen Anne house of about 1890
+- `HouseForm` is `Colonial`, `Ranch`, `Victorian` or `Shop`. `Victorian` is a Queen Anne house of about 1890
   with a corner tower, wraparound porch, bay and eight fireplaces. `victorian` has its parts:
   slates and patterned shingles, bargeboards, brackets, cresting, turned posts and spindles, tall
   doors, coloured sashes, wallpaper, curtains, carved sofas, gas lights and a panelled stair. Any
   building with `Era::Victorian` gets them.
-- `masonry` lays brick with Polymour's bonds and wedge-brick arches, and adds stone sills,
+- `Shop` is a brick main street building of about 1890 with a flat above, between party walls. The
+  seed picks the `mainstreet::Trade` (hardware, drugs, groceries, dry goods or books) and with it the
+  sign, goods and counter. Around it: a plate-glass front with a recessed door and mosaic step, prism
+  glass, awning, stone window heads, pressed-metal cornice, tin ceiling, wall cases and a till, and
+  outside a flagged pavement with kerb, brick gutter, lamps, benches and a hydrant.
+- `shopsigns` paints the shops' signs with `foreplay_polyamour::signwriting`: every shop has its own
+  lettering, colours and layout.
+- `masonry` lays brick by hand with `foreplay_polyamour::brickwork`, Polymour's bonds and wedge-brick arches, and adds stone sills,
   chimneys, worn steps and iron railings. `craft` has the joiner's shapes: swept curves, moulded
   tops, turned legs, balusters, the scroll handrail, dining and Windsor chairs.
 - Every piece is a closed solid with its own axes, look, colour, seed and owner, so a solid
@@ -38,6 +45,8 @@ cabinets, counters, oak and furniture; for a Victorian the paint colours and wal
 
 ```sh
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT corner,porch,living,cut --street --grass 400 --size 1200x750 --spp 24
+# five shops in a row, and the sales floor
+cargo run --release -p foreplay-homestead --example house_pictures -- OUT row,shopfront,shop --form shop --street
 # three swings of a wrecking ball
 cargo run --release -p foreplay-homestead --example house_pictures -- OUT hit --smash 3.6 --grass 400
 ```

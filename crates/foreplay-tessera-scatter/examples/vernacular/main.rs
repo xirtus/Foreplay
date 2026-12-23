@@ -238,7 +238,7 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let land = Land::grow(MapPlace::Canyon, 23, 640.0, 1600, 95.0)?;
         println!("land grown in {:.1} s", t.elapsed().as_secs_f32());
-        let spec = MosqueSpec::default();
+        let spec = MosqueSpec { near: true, ..MosqueSpec::default() };
         let t = Instant::now();
         let model = koutoubia_on(&spec, &|x, z| land.h(x, z))?;
         let floor = model.storeys[0].elevation as f32;

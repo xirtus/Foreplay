@@ -19,6 +19,7 @@ required-features = ["render"]
 [dependencies]
 bevy_math = { workspace = true }
 rayon = "1.11"
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
 image = { workspace = true, optional = true }
 
 [dev-dependencies]
