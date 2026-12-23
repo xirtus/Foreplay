@@ -22,11 +22,12 @@ use crate::geo_detail::{
 };
 use crate::offset_events::{Front, FrontEventKind, Growth, StopPolicy, grow};
 use crate::sop_modeling::{
-    Blend, Build, Carrier, Emitted, HalfEdges, NewPoly, Poly, collect_polys, dedup_cyclic,
+    Blend, Build, Carrier, Emitted, HalfEdges, NewPoly, NewPt, Poly, collect_polys, dedup_cyclic,
     emit_topo, half_edges, newell_pos, point_corners, point_f32, single,
 };
 use crate::topo_delta::TopoDelta;
 use bevy_math::{DVec3, Vec3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -154,10 +155,10 @@ pub struct BevelReport {
 }
 
 /// Table over number pairs that is only looked up, never walked, so its order does not matter.
-type PairMap<T> = HashMap<(u32, u32), T, BuildHasherDefault<PairHash>>;
+pub(crate) type PairMap<T> = HashMap<(u32, u32), T, BuildHasherDefault<PairHash>>;
 
 #[derive(Clone, Default)]
-struct PairHash(u64);
+pub(crate) struct PairHash(u64);
 
 impl Hasher for PairHash {
     fn finish(&self) -> u64 {
@@ -504,7 +505,12 @@ pub fn bevel(
     src: &GeoDetail,
     params: &BevelParams,
 ) -> Result<(GeoDetail, TopoDelta, BevelReport), BevelError> {
-    BevelPlan::new(src, params)?.cook(src, params, &mut None, false)
+    let mut clock = crate::phase_clock::Phases::start("bevel");
+    let plan = BevelPlan::new(src, params)?;
+    clock.lap("plan");
+    let out = plan.cook(src, params, &mut None, false);
+    clock.lap("cook");
+    out
 }
 
 fn check_width(params: &BevelParams) -> Result<(), BevelError> {
@@ -794,6 +800,7 @@ impl BevelPlan {
         keep: bool,
     ) -> Result<(GeoDetail, TopoDelta, BevelReport), BevelError> {
         check_width(params)?;
+        let mut clock = crate::phase_clock::Phases::start("bevel cook");
         let width = params.width.map_or(self.default_width, |w| w as f64);
         let mesh = self.mesh(src);
         let Self {
@@ -833,7 +840,8 @@ impl BevelPlan {
             &list[..*n as usize]
         };
         let fronts: Vec<Front> = touched
-            .iter()
+            .par_iter()
+            .with_min_len(FEW)
             .map(|&pi| {
                 let p = &mesh.polys[pi];
                 let mut f = Front {
@@ -868,6 +876,7 @@ impl BevelPlan {
             })
             .collect();
 
+        clock.lap("grow");
         // ---- place the corner points ----
         let mut slide_pt: PairMap<u32> = PairMap::default();
         let mut placed = PlacedCorners {
@@ -925,6 +934,7 @@ impl BevelPlan {
             placed.span[(pi, c)] = (from, placed.all.len() as u32);
         }
 
+        clock.lap("place");
         // ---- profiles ----
         let mut n = params.segments.clamp(1, 64) as usize;
         let mut kind = params.profile.clone();
@@ -947,18 +957,13 @@ impl BevelPlan {
         // extra points between the two entries of a face corner
         let mut inserts: PairMap<Vec<u32>> = PairMap::default();
         if !open {
-            for (v, (fan, closed)) in fans {
+            // Runs of points work side by side. Each numbers its new points from `base`; joining
+            // the runs in order moves those numbers up.
+            let base = build.pts.len() as u32;
+            let one = |ctx: &mut CornerCtx, (v, (fan, closed)): &(u32, Fan)| {
                 let v = *v;
+                ctx.v = v;
                 let o = mesh.pos[v as usize];
-                let mut ctx = CornerCtx {
-                    mesh: &mesh,
-                    build: &mut build,
-                    shape: &shape,
-                    n,
-                    v,
-                    patches: &mut patches,
-                    inserts: &mut inserts,
-                };
                 // profiles in fan order
                 let m = fan.len();
                 let mut at: Vec<usize> = Vec::new(); // corner before each profile
@@ -989,7 +994,7 @@ impl BevelPlan {
                         let mut rev = sides[0].clone();
                         rev.pts.reverse();
                         std::mem::swap(&mut rev.curve.p0, &mut rev.curve.p2);
-                        profiles[slot_of(v, y)] = Some(rev.clone());
+                        ctx.profiles.push((slot_of(v, y), rev.clone()));
                         sides.push(rev);
                         continue;
                     }
@@ -1012,29 +1017,79 @@ impl BevelPlan {
                         out: u,
                     };
                     let side = ctx.side(curve, a, b);
-                    profiles[slot_of(v, y)] = Some(side.clone());
+                    ctx.profiles.push((slot_of(v, y), side.clone()));
                     sides.push(side);
                 }
                 ctx.corner(fan, *closed, &at, &sides, &placed, mitre);
+            };
+            let runs: Vec<CornerCtx> = fans
+                .par_chunks(FEW)
+                .map(|run| {
+                    let mut ctx = CornerCtx {
+                        mesh: &mesh,
+                        build: &build,
+                        shape: &shape,
+                        n,
+                        v: 0,
+                        base,
+                        new: Vec::new(),
+                        patches: Vec::new(),
+                        inserts: Vec::new(),
+                        profiles: Vec::new(),
+                    };
+                    for fan in run {
+                        one(&mut ctx, fan);
+                    }
+                    ctx
+                })
+                .collect();
+            let runs: Vec<_> = runs
+                .into_iter()
+                .map(|c| (c.new, c.patches, c.inserts, c.profiles))
+                .collect();
+            for (new, new_patches, new_inserts, new_profiles) in runs {
+                let up = build.pts.len() as u32 - base;
+                let shift = |p: &mut u32| {
+                    if *p >= base {
+                        *p += up;
+                    }
+                };
+                build.pts.extend(new);
+                patches.extend(new_patches.into_iter().map(|mut p| {
+                    p.corners.iter_mut().for_each(|c| shift(&mut c.0));
+                    p
+                }));
+                for (at, mut pts) in new_inserts {
+                    pts.iter_mut().for_each(shift);
+                    inserts.insert(at, pts);
+                }
+                for (at, mut side) in new_profiles {
+                    side.pts.iter_mut().for_each(shift);
+                    profiles[at] = Some(side);
+                }
             }
         }
 
+        clock.lap("profiles");
         // ---- rewrite the source faces ----
         let mut normals: Vec<Option<Vec<DVec3>>> = vec![None; build.polys.len()];
-        for &pi in touched {
+        let rewrite = |&pi: &usize| {
             let poly = &mesh.polys[pi];
-            let mut pts = Vec::new();
-            let mut vtx = Vec::new();
+            let mut pts = Vec::with_capacity(poly.pts.len() + 4);
+            let mut vtx = Vec::with_capacity(poly.pts.len() + 4);
+            let mut nrm = Vec::with_capacity(poly.pts.len() + 4);
             for c in 0..poly.pts.len() {
                 let row = &placed[(pi, c)];
                 if row.is_empty() {
                     pts.push(poly.pts[c]);
-                    vtx.push((Blend::one(poly.vtx(c)), mesh.corner_normal(pi, c)));
+                    vtx.push(Blend::one(poly.vtx(c)));
+                    nrm.push(mesh.corner_normal(pi, c));
                     continue;
                 }
                 for (k, e) in row.iter().enumerate() {
                     pts.push(e.pt);
-                    vtx.push((e.vtx.clone(), e.normal));
+                    vtx.push(e.vtx.clone());
+                    nrm.push(e.normal);
                     if k == 0
                         && row.len() == 2
                         && let Some(extra) = inserts.get(&key((pi, c)))
@@ -1043,22 +1098,26 @@ impl BevelPlan {
                         for &q in extra {
                             pts.push(q);
                             let off = build.pos(q).as_dvec3() - o;
-                            vtx.push((mesh.vtx_blend(pi, c, off), e.normal));
+                            vtx.push(mesh.vtx_blend(pi, c, off));
+                            nrm.push(e.normal);
                         }
                     }
                 }
             }
-            let slot = &mut build.polys[poly.prim as usize];
+            (poly.prim as usize, pts, vtx, nrm)
+        };
+        let faces: Vec<_> = touched.par_iter().with_min_len(FEW).map(rewrite).collect();
+        for (prim, pts, vtx, nrm) in faces {
+            let slot = &mut build.polys[prim];
             slot.pts = Some(pts);
-            normals[poly.prim as usize] = Some(vtx.iter().map(|v| v.1).collect());
-            slot.vtx = vtx.into_iter().map(|v| v.0).collect();
+            normals[prim] = Some(nrm);
+            slot.vtx = vtx;
             slot.touched = true;
         }
 
         // ---- strips ----
         if !open {
-            patches.reserve(edges.len() * n);
-            for &(v, w) in edges {
+            let strip = |&(v, w): &(u32, u32)| {
                 let (fa, ca) = single(mesh.he, v, w).expect("manifold");
                 let (fb, cb) = single(mesh.he, w, v).expect("manifold");
                 let seam = mesh.is_seam(v, w);
@@ -1096,24 +1155,25 @@ impl BevelPlan {
                 let pb = &mesh.polys[fb];
                 let rv = end(v, (fa, ca), (fb, pb.next(cb)), false);
                 let rw = end(w, (fa, pa.next(ca)), (fb, cb), true);
-                for k in 0..n {
-                    let quad = [&rw[k], &rv[k], &rv[k + 1], &rw[k + 1]];
-                    patches.push(Patch {
-                        corners: quad.iter().map(|q| (*q).clone()).collect(),
-                        prim: pa.prim,
-                        strip: true,
-                    });
-                }
-            }
+                let prim = pa.prim;
+                (0..n).map(move |k| Patch {
+                    corners: [&rw[k], &rv[k], &rv[k + 1], &rw[k + 1]]
+                        .map(Clone::clone)
+                        .to_vec(),
+                    prim,
+                    strip: true,
+                })
+            };
+            let strips: Vec<Patch> = edges
+                .par_iter()
+                .with_min_len(FEW)
+                .flat_map_iter(strip)
+                .collect();
+            patches.extend(strips);
         }
         build.polys.reserve(patches.len());
         normals.reserve(patches.len());
-        for p in patches {
-            let tag = if p.strip {
-                &params.strip_group
-            } else {
-                &params.corner_group
-            };
+        let split = |p: Patch| {
             let len = p.corners.len();
             let mut pts = Vec::with_capacity(len);
             let mut vtx = Vec::with_capacity(len);
@@ -1129,13 +1189,27 @@ impl BevelPlan {
                 dedup_cyclic(&mut pts, &mut vtx);
                 nrm = keep.iter().map(|b| nrm[b.dom as usize]).collect();
             }
+            (pts, vtx, nrm, p.prim, p.strip)
+        };
+        let faces: Vec<_> = patches
+            .into_par_iter()
+            .with_min_len(FEW)
+            .map(split)
+            .collect();
+        for (pts, vtx, nrm, prim, strip) in faces {
             if pts.len() < 3 {
                 continue;
             }
-            build.add_poly(pts, vtx, p.prim, Some(tag.as_str()));
+            let tag = if strip {
+                &params.strip_group
+            } else {
+                &params.corner_group
+            };
+            build.add_poly(pts, vtx, prim, Some(tag.as_str()));
             normals.push(Some(nrm));
         }
 
+        clock.lap("polygons");
         // ---- close faces that met exactly ----
         if !growth.events.is_empty() {
             report.closed_faces = weld_stops(&mut build, &mut normals, src.point_count, width);
@@ -1156,6 +1230,7 @@ impl BevelPlan {
             }
             None => emit_topo(build),
         };
+        clock.lap("emit");
         if params.harden_normals
             && let Some(AttrColumn::Vec3(c)) = geo.vertex_attrs.get_mut("N")
         {
@@ -1432,6 +1507,9 @@ fn fair_patch(
     ids.into_iter().zip(x).collect()
 }
 
+/// Faces and edges one thread takes at least.
+const FEW: usize = 256;
+
 /// A new face: `(point, vertex weights, normal)` per corner.
 struct Patch {
     corners: Vec<(u32, Blend, DVec3)>,
@@ -1439,19 +1517,41 @@ struct Patch {
     strip: bool,
 }
 
-struct CornerCtx<'a, 'b> {
+struct CornerCtx<'a> {
     mesh: &'a Mesh<'a>,
-    build: &'a mut Build<'b>,
+    build: &'a Build<'a>,
     shape: &'a Shape<'a>,
     n: usize,
     v: u32,
-    patches: &'a mut Vec<Patch>,
-    inserts: &'a mut PairMap<Vec<u32>>,
+    /// Points made here are numbered from `base`, the length of `build.pts`.
+    base: u32,
+    new: Vec<NewPt>,
+    patches: Vec<Patch>,
+    inserts: Vec<((u32, u32), Vec<u32>)>,
+    /// Half-edge slot and its profile.
+    profiles: Vec<(usize, Side)>,
 }
 
-impl CornerCtx<'_, '_> {
+impl CornerCtx<'_> {
+    fn pt(&self, p: u32) -> &NewPt {
+        match p.checked_sub(self.base) {
+            Some(k) => &self.new[k as usize],
+            None => &self.build.pts[p as usize],
+        }
+    }
+
     fn pos(&self, p: u32) -> DVec3 {
-        self.build.pos(p).as_dvec3()
+        self.build.pos_of(self.pt(p)).as_dvec3()
+    }
+
+    fn add_pt(&mut self, blend: Blend, pos: Vec3) -> u32 {
+        self.new.push(NewPt {
+            blend,
+            pos: Some(pos),
+            carrier: Carrier::Free,
+            original: false,
+        });
+        self.base + self.new.len() as u32 - 1
     }
 
     fn mix(&self, items: &[(f64, &Blend)]) -> Blend {
@@ -1470,13 +1570,10 @@ impl CornerCtx<'_, '_> {
                 continue;
             }
             let t = k as f64 / self.n as f64;
-            let (ba, bb) = (
-                self.build.pts[a.pt as usize].blend.clone(),
-                self.build.pts[b.pt as usize].blend.clone(),
-            );
+            let (ba, bb) = (self.pt(a.pt).blend.clone(), self.pt(b.pt).blend.clone());
             let blend = self.mix(&[(1.0 - t, &ba), (t, &bb)]);
             let at = curve.eval(t, self.shape).as_vec3();
-            pts.push(self.build.add_pt(blend, Some(at), Carrier::Free));
+            pts.push(self.add_pt(blend, at));
         }
         pts.push(b.pt);
         Side { pts, curve }
@@ -1576,7 +1673,7 @@ impl CornerCtx<'_, '_> {
                 if let Some(f) = chain.gap {
                     let mut mid = side.pts[1..n].to_vec();
                     mid.reverse();
-                    self.inserts.insert(key(f), mid);
+                    self.inserts.push((key(f), mid));
                 }
                 return;
             }
@@ -1664,7 +1761,7 @@ impl CornerCtx<'_, '_> {
             let filler = self.side(line, &a, &b);
             if ch.pts.len() == 2 {
                 if let Some(f) = ch.gap {
-                    self.inserts.insert(key(f), filler.pts[1..n].to_vec());
+                    self.inserts.push((key(f), filler.pts[1..n].to_vec()));
                 }
             } else {
                 let mut f: Vec<_> = ch
@@ -1826,10 +1923,8 @@ impl CornerCtx<'_, '_> {
                     } else {
                         let (u, w) = (s as f64 / half, t as f64 / half);
                         let at = place(i, u, w).as_vec3();
-                        let blends: Vec<Blend> = corner
-                            .iter()
-                            .map(|c| self.build.pts[c.pt as usize].blend.clone())
-                            .collect();
+                        let blends: Vec<Blend> =
+                            corner.iter().map(|c| self.pt(c.pt).blend.clone()).collect();
                         let k = (i + 1) % ns;
                         let mut wt = vec![u * w / ns as f64; ns];
                         wt[i] += (1.0 - u) * (1.0 - w) + 0.5 * (u * (1.0 - w) + (1.0 - u) * w);
@@ -1837,7 +1932,7 @@ impl CornerCtx<'_, '_> {
                         wt[j] += 0.5 * (1.0 - u) * w;
                         let items: Vec<_> = wt.iter().copied().zip(&blends).collect();
                         let blend = self.mix(&items);
-                        self.build.add_pt(blend, Some(at), Carrier::Free)
+                        self.add_pt(blend, at)
                     };
                     id[cell(i, s, t)] = p;
                 }
@@ -1879,8 +1974,9 @@ impl CornerCtx<'_, '_> {
             let fair = fair_patch(sides, &shape, &links, &start, reach / half);
             for (p, q) in fair {
                 let b = base[&p];
-                self.build.pts[p as usize].pos =
-                    Some((b + (q - b) * self.shape.convexity).as_vec3());
+                // inner points are always made here
+                let k = (p - self.base) as usize;
+                self.new[k].pos = Some((b + (q - b) * self.shape.convexity).as_vec3());
             }
         }
         let c = |this: &Self, i: usize, s: usize, t: usize| {

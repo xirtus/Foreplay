@@ -106,7 +106,7 @@ fn season_ground(surface: u32) -> bool {
 }
 
 fn season_rock(surface: u32) -> bool {
-    return surface == 1u || surface == 19u || surface == 27u || surface == 63u;
+    return surface == 1u || surface == 19u || surface == 27u || surface == 63u || surface == 76u;
 }
 
 fn season_elevation(p: vec3<f32>, local_normal: vec3<f32>, surface: u32) -> f32 {
@@ -336,6 +336,8 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
         wood = v.hinge.xy;
         wood_axis = vec3<f32>(vec3<u32>(v.hinge_axis,v.hinge_axis>>10u,v.hinge_axis>>20u)
             & vec3(1023u)) / 1023.0;
+    } else if v.surface == 76u {
+        wood = v.hinge.xy;
     } else if v.surface == 66u || v.surface == 67u {
         wood = v.hinge.xy;
         wood_axis.x = v.hinge.z;
@@ -881,43 +883,50 @@ fn hornbeam_lamina(v: Pixel, n: vec3<f32>, front: bool, view: vec3<f32>,
     return Material(select(underside,surface,front),lifted,
         select(0.61+0.10*mottling,0.37+0.22*mottling,front));
 }
-// The road uses Timber Camp's metric chart. Coarse profile and chips are
-// geometry, while the two MatSynth beds carry only sub-centimetre relief.
-fn road_material(v: Pixel,n: vec3<f32>,view_dir: vec3<f32>,
-                 coord_dx: vec2<f32>,coord_dy: vec2<f32>,
-                 world_dx: vec3<f32>,world_dy: vec3<f32>) -> Material {
-    let distance_from_center = abs(v.uv.x);
-    let side = select(-1.0,1.0,v.uv.x>=0.0);
-    let wheel = 0.91+0.043*sin(v.uv.y*0.58+side*1.60);
-    let rut = 1.0-smoothstep(0.08,0.28,abs(distance_from_center-wheel));
-    let deposits = 0.61*noise(v.uv*vec2(3.4,1.22))+
-        0.39*noise(v.uv*vec2(8.7,4.9)+vec2(4.31,-6.7));
-    let bank = smoothstep(1.23,1.70,distance_from_center);
-    let windrow = clamp(bank*(0.68+deposits*0.62)+(1.0-rut)*deposits*0.57,0.03,1.0);
+// Causeway's stone (foreplay-causeway road_stone.wgsl) on a metric road chart.
+// How wide one pixel is on the road, in metres; a low view stretches it along the road.
+fn road_pixel(dx: vec2<f32>,dy: vec2<f32>) -> f32 {
+    let a = length(dx);
+    let b = length(dy);
+    return max(max(min(a,b),0.35*max(a,b)),0.0002);
+}
+// The chart's own directions in the world: x across the road, y along it.
+struct RoadFrame { across: vec3<f32>, along: vec3<f32> }
+fn road_frame(coord_dx: vec2<f32>,coord_dy: vec2<f32>,
+              world_dx: vec3<f32>,world_dy: vec3<f32>) -> RoadFrame {
     let handed = select(-1.0,1.0,coord_dx.x*coord_dy.y-coord_dx.y*coord_dy.x>=0.0);
-    let across = normalize((world_dx*coord_dy.y-world_dy*coord_dx.y)*handed+
-        vec3(1.0e-7,0.0,0.0));
-    let along = normalize((world_dy*coord_dx.x-world_dx*coord_dy.x)*handed+
-        vec3(0.0,0.0,1.0e-7));
-    let camera_planar = vec2(dot(view_dir,across),dot(view_dir,along));
-    let graze = max(0.22, dot(n,view_dir));
-    let q = v.uv*0.5;
-    let dx = coord_dx*0.5;
-    let dy = coord_dy*0.5;
-    let loose_h = textureSampleGrad(normals,repeated,q,5,dx,dy).a;
-    let offset = camera_planar/graze*(loose_h-0.29)*windrow*0.015;
-    let compact = textureSampleGrad(albedos,repeated,q,4,dx,dy);
-    let loose = textureSampleGrad(albedos,repeated,q+offset,5,dx,dy);
-    let cn = textureSampleGrad(normals,repeated,q,4,dx,dy).rgb*2.0-1.0;
-    let ln = textureSampleGrad(normals,repeated,q+offset,5,dx,dy).rgb*2.0-1.0;
-    let tangent_normal = mix(cn,ln,windrow);
-    let world_normal = normalize(n*max(0.36,tangent_normal.z)+
-        (across*tangent_normal.x+along*tangent_normal.y)*mix(0.54,0.94,windrow));
-    let verge = smoothstep(1.95,2.48,distance_from_center);
-    let road = mix(compact.rgb,loose.rgb,windrow);
-    let warmth = vec3(0.93,0.92,0.91);
-    let color = mix(road*warmth*mix(0.82,1.08,deposits),v.color*0.81,verge*0.64);
-    return Material(color,world_normal,clamp(mix(compact.a,loose.a,windrow),0.41,0.97));
+    return RoadFrame(
+        normalize((world_dx*coord_dy.y-world_dy*coord_dx.y)*handed+vec3(1.0e-7,0.0,0.0)),
+        normalize((world_dy*coord_dx.x-world_dx*coord_dy.x)*handed+vec3(0.0,0.0,1.0e-7)));
+}
+// Stone is told apart up to pixels this wide; past it the bed is flat and one sample does.
+const STONE_SEEN: f32 = 0.006;
+struct GravelRoad { bed: Bed, tone: f32, windrow: f32 }
+fn gravel_road(p: vec2<f32>,px: f32) -> GravelRoad {
+    let offset = abs(p.x);
+    let side = select(-1.0,1.0,p.x>=0.0);
+    let wheel = 0.91+0.043*sin(p.y*0.58+side*1.60);
+    let rut = 1.0-smoothstep(0.08,0.34,abs(offset-wheel));
+    let deposits = 0.61*noise(p*vec2(3.4,1.22))+0.39*noise(p*vec2(8.7,4.9)+vec2(4.31,-6.7));
+    let bank = smoothstep(1.23,1.70,offset);
+    let windrow = clamp(bank*(0.68+deposits*0.62)+(1.0-rut)*deposits*0.57,0.03,1.0);
+    let earth = mix(vec3(0.150,0.118,0.082),vec3(0.205,0.168,0.122),deposits);
+    return GravelRoad(gravel_bed(p,px,0.034,windrow,0.80*rut,earth,3u),deposits,windrow);
+}
+fn road_material(v: Pixel,n: vec3<f32>,coord_dx: vec2<f32>,coord_dy: vec2<f32>,
+                 world_dx: vec3<f32>,world_dy: vec3<f32>) -> Material {
+    let px = road_pixel(coord_dx,coord_dy);
+    let road = gravel_road(v.uv,px);
+    var finish = n;
+    if px < STONE_SEEN {
+        let e = max(px,0.0006);
+        let f = road_frame(coord_dx,coord_dy,world_dx,world_dy);
+        let slope = vec2(gravel_road(v.uv+vec2(e,0.0),px).bed.h,gravel_road(v.uv+vec2(0.0,e),px).bed.h)-road.bed.h;
+        finish = normalize(n-(f.across*slope.x+f.along*slope.y)/e);
+    }
+    let verge = smoothstep(1.95,2.48,abs(v.uv.x));
+    let color = mix(road.bed.c*mix(0.82,1.08,road.tone),v.color*0.81,verge*0.64);
+    return Material(color,finish,road.bed.rough);
 }
 // Metric Causeway chart. Vertex channels carry the local water and wheel state.
 fn mud_material(v: Pixel, n: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>,
@@ -995,49 +1004,58 @@ fn mud_wash(point: vec3<f32>, grain: f32) -> f32 {
     let breakup = smoothstep(0.29,0.81,0.72*streak+0.28*grain);
     return clamp(body*height*(0.24+0.55*breakup),0.0,0.79);
 }
-// Damp chip seal and compacted aggregate share the road's metre chart.
+// Rolled asphalt, stone by stone, and its broken-stone shoulder on the road's metre chart.
 // Vertex parameters supply pavement half width, center-mark opacity, and dampness.
+struct PavedRoad { bed: Bed, load: f32, shoulder: f32 }
+fn paved_road(p: vec2<f32>,px: f32,half_width: f32) -> PavedRoad {
+    let offset = abs(p.x);
+    // the edge breaks off in bites, and stones come loose beside it
+    let edge = half_width+0.026*(noise(p*vec2(9.0,6.0))-0.5)-0.05*smoothstep(0.55,0.9,noise(p*vec2(3.0,1.7)));
+    let tire = (offset-0.55*half_width)/0.23;
+    let load = exp(-tire*tire)*(0.80+0.20*noise(p*vec2(1.7,0.21)));
+    let worn = 0.05+0.30*smoothstep(0.58,0.86,noise(p*vec2(2.1,0.9)+vec2(3.7,8.1)))
+        +0.55*smoothstep(edge-0.14,edge,offset);
+    // an old country road: its bitumen has greyed, and forest dust lies on it where no wheel runs
+    var mat_ = asphalt(p,px,load,worn,Laid(0.0125,0.0014,1.0,5u));
+    let dust = (0.05+0.22*noise(p*vec2(1.3,0.37)))*(1.0-0.55*load)+0.30*smoothstep(edge-0.45,edge,offset);
+    mat_.c = mix(mat_.c*1.18,DUST*0.92,clamp(dust,0.0,0.6));
+    let shoulder = smoothstep(edge-0.02,edge+0.03,offset);
+    if shoulder <= 0.0 { return PavedRoad(mat_,load,0.0); }
+    var bed = gravel_bed(p,px,0.026,0.62,0.25,vec3(0.150,0.124,0.092),6u);
+    bed.h -= 0.012;
+    return PavedRoad(Bed(mix(mat_.h,bed.h,shoulder),mix(mat_.c,bed.c,shoulder),
+        mix(mat_.rough,bed.rough,shoulder),select(mat_.kind,3.0,shoulder>0.5)),load,shoulder);
+}
 fn pavement_material(v: Pixel,n: vec3<f32>,coord_dx: vec2<f32>,coord_dy: vec2<f32>,
                      world_dx: vec3<f32>,world_dy: vec3<f32>) -> Material {
     let p = v.uv;
     let offset = abs(p.x);
-    let edge = v.color.x + 0.026*(noise(p*vec2(9.0,6.0))-0.5);
-    let shoulder = smoothstep(edge-0.045,edge+0.095,offset);
-    let tire = (offset-0.55*v.color.x)/0.23;
-    let tire_band = exp(-tire*tire);
+    let half_width = v.color.x;
+    let px = road_pixel(coord_dx,coord_dy);
+    let road = paved_road(p,px,half_width);
+    var finish = n;
+    if px < STONE_SEEN {
+        let e = max(px,0.0004);
+        let f = road_frame(coord_dx,coord_dy,world_dx,world_dy);
+        let slope = vec2(paved_road(p+vec2(e,0.0),px,half_width).bed.h,
+            paved_road(p+vec2(0.0,e),px,half_width).bed.h)-road.bed.h;
+        finish = normalize(n-(f.across*slope.x+f.along*slope.y)/e);
+    }
     let water = v.color.z*clamp(0.08+0.62*noise(p*vec2(2.9,0.53))+
-        0.22*noise(p*vec2(8.0,2.1))-0.24*tire_band,0.0,1.0);
-    let coarse = noise(p*vec2(4.2,1.35));
-    let handed = select(-1.0,1.0,coord_dx.x*coord_dy.y-coord_dx.y*coord_dy.x>=0.0);
-    let across = normalize((world_dx*coord_dy.y-world_dy*coord_dx.y)*handed+
-        vec3(1.0e-7,0.0,0.0));
-    let along = normalize((world_dy*coord_dx.x-world_dx*coord_dy.x)*handed+
-        vec3(0.0,0.0,1.0e-7));
-    let q = p*1.65;
-    let compact = textureSampleGrad(albedos,repeated,q,4,coord_dx*1.65,coord_dy*1.65);
-    let loose = textureSampleGrad(albedos,repeated,p*0.61,5,coord_dx*0.61,coord_dy*0.61);
-    let compact_n = textureSampleGrad(normals,repeated,q,4,coord_dx*1.65,coord_dy*1.65).rgb*2.0-1.0;
-    let loose_n = textureSampleGrad(normals,repeated,p*0.61,5,coord_dx*0.61,coord_dy*0.61).rgb*2.0-1.0;
-    let grain = clamp(dot(compact.rgb,vec3(0.213,0.715,0.072))*0.68,0.0,0.25);
-    let tar = (vec3(0.049,0.053,0.056)+grain)*mix(0.75,1.17,coarse);
-    let damp_tar = tar*(1.0-0.32*water-0.11*tire_band);
-    let seam = 0.018+0.034*noise(p*vec2(9.0,0.55));
-    let joint = (1.0-smoothstep(0.003,0.017,abs(offset-seam)))*
-        smoothstep(0.52,0.72,noise(p*vec2(5.4,0.29)));
-    let center_dash = smoothstep(0.10,0.16,fract(p.y/7.0))*
-        (1.0-smoothstep(0.48,0.54,fract(p.y/7.0)));
-    let antialias = abs(coord_dx.x)+abs(coord_dy.x);
-    let center = (1.0-smoothstep(0.04,0.04+max(0.004,antialias),offset))*
-        center_dash*v.color.y;
-    let edge_mark = (1.0-smoothstep(0.025,0.048+antialias,abs(offset-(edge-0.14))))*
-        smoothstep(0.34,0.58,noise(p*vec2(12.0,2.0)))*0.70;
-    let pavement = mix(damp_tar*(1.0-0.33*joint),vec3(0.37,0.35,0.30),
-        max(edge_mark,center));
-    let verge = smoothstep(edge+0.14,edge+0.34,offset);
-    let gravel = mix(loose.rgb*0.86,vec3(0.09,0.101,0.057),verge*0.80);
-    let grain_normal = mix(compact_n*vec3(0.44,0.44,1.0),loose_n,shoulder);
-    let finish = normalize(n*max(0.45,grain_normal.z)+across*grain_normal.x+along*grain_normal.y);
-    return Material(mix(pavement,gravel,shoulder),finish,mix(0.74-0.43*water,0.77,shoulder));
+        0.22*noise(p*vec2(8.0,2.1))-0.24*road.load,0.0,1.0);
+    let phase = fract(p.y/7.0);
+    let dash = smoothstep(0.10,0.105,phase)*(1.0-smoothstep(0.525,0.53,phase))*v.color.y;
+    let center = (1.0-smoothstep(0.055,0.055+max(0.002,px),offset))*dash;
+    let side = (1.0-smoothstep(0.045,0.045+max(0.002,px),abs(offset-(half_width-0.17))));
+    // paint lies on the stones and wears off their tops first
+    let wear = 0.62*noise(p*vec2(7.0,2.3))+0.38*noise(p*vec2(31.0,23.0));
+    let proud = clamp(1.0+road.bed.h/0.0014,0.0,1.0)*keep(0.010,px);
+    let paint = max(center,side)*(1.0-smoothstep(0.44,0.62,wear+0.16*proud+0.10*road.load))*(1.0-road.shoulder);
+    var color = mix(road.bed.c,vec3(0.42,0.41,0.37)*(0.80+0.25*wear),0.92*paint);
+    color *= 1.0-0.42*water*(1.0-road.shoulder);
+    let verge = smoothstep(half_width+0.14,half_width+0.40,offset+0.12*(noise(p*vec2(6.0,5.0))-0.5));
+    color = mix(color,vec3(0.09,0.101,0.057),verge*0.62);
+    return Material(color,finish,mix(road.bed.rough,0.31,water*(1.0-road.shoulder)));
 }
 fn interchange_finish(v: Pixel, n: vec3<f32>, dx: vec2<f32>, dy: vec2<f32>, weight_screen: vec2<f32>) -> Material {
     let p = v.world.xz;
@@ -1155,7 +1173,7 @@ fn oct_in(n: vec3<f32>) -> vec2<f32> {
 }
 fn receiver_kind(surface: u32) -> f32 {
     switch surface {
-        case 1u, 19u, 27u, 63u: { return 2.0; }
+        case 1u, 19u, 27u, 63u, 76u: { return 2.0; }
         case 3u, 21u, 23u, 25u, 28u: { return 3.0; }
         case 5u, 31u, 32u: { return 5.0; }
         case 0u, 60u, 70u: { return 1.0; }
@@ -1190,6 +1208,12 @@ fn stone_grain(p: vec3<f32>, footprint: f32) -> vec4<f32> {
     }
     return vec4(tilt*0.35,exp(0.75*light));
 }
+// RockForge's granite, worked out at the point (see foreplay-quarry's rock_look.wgsl).
+fn granite(v: Pixel, n: vec3<f32>, footprint: f32) -> Material {
+    let skin = rock_look(RockAt(v.world,n,vec3(0.0,1.0,0.0),v.wood_profile.y,v.uv.x,v.uv.y,v.wood_profile.x,
+        0u,11u,footprint,0.45,0.30,vec3(0.09,0.06,0.04)));
+    return Material(skin.albedo,skin.normal,skin.rough);
+}
 fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32> {
     let q = floor((oct_in(shape)*0.5+0.5)*4095.0+0.5);
     return vec4(oct_in(shaded),q.x+4096.0*q.y,receiver_kind(surface));
@@ -1215,7 +1239,7 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
 
     var m: Material;
     if v.surface == 5u {
-        m = road_material(v,face,to_eye,coord_dx,coord_dy,world_dx,world_dy);
+        m = road_material(v,face,coord_dx,coord_dy,world_dx,world_dy);
     } else if v.surface == 31u {
         m = pavement_material(v,face,coord_dx,coord_dy,world_dx,world_dy);
     } else if v.surface == 32u {
@@ -1335,6 +1359,8 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
         let soil = mix(thin_clay,wet_clay,max(wet_runout,caked_mud*0.88))*(1.0-0.16*seam_retention*caked_mud);
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
+    } else if v.surface == 76u {
+        m = granite(v,face,max(length(world_dx),length(world_dy)));
     } else if (v.surface >= 11u && v.surface <= 26u) || v.surface == 37u {
         m = scanned_material(v,face,coord_dx,coord_dy,world_dx,world_dy);
     } else {
@@ -1385,7 +1411,7 @@ fn receiver_texel(shaded: vec3<f32>, shape: vec3<f32>, surface: u32) -> vec4<f32
     }
     let snow = seasonal_material(v,m,face,world_dx,world_dy);
     m = snow.surface;
-    if receiver_kind(v.surface) == 2.0 && distance < 12.0 {
+    if receiver_kind(v.surface) == 2.0 && v.surface != 76u && distance < 12.0 {
         let grain = stone_grain(v.world,max(length(world_dx),length(world_dy)));
         m.color *= grain.w;
         m.normal = normalize(m.normal+grain.xyz);

@@ -256,6 +256,46 @@
     "notes": ""
   },
   {
+    "id": "causeway-roads",
+    "name": "Causeway road surfaces: asphalt, pavement and dirt, stone by stone",
+    "category": "terrain",
+    "summary": "Roads grown from how they are built and worn. Traffic load polishes, ruts and tires the road; a spring-net solver runs cold cracks, alligator cracks and mud plates; loose pieces leave potholes; wheels sweep loose stone into berms; rain fills the low places. road_skin (WGSL) gives height, colour and roughness of single stones, bitumen, worn paint, sealed cracks, broomed concrete and tyre prints with no repeating tile. Tessera draws the loose stones, grass and leaves; an Iguazu wheel digs, throws the road's own stones and raises dust with a closed count. Road::contact gives a tyre height, slope, water, looseness and grip. Land lays a gravel road or a BMX trail on hills and routes that TerrainForge formed, with rock in the cuts and puddles where the land holds them.",
+    "status": "experimental",
+    "crate": "foreplay-causeway",
+    "paths": [
+      "crates/foreplay-causeway"
+    ],
+    "entry": [
+      "Road",
+      "Build",
+      "Net",
+      "ROAD_SURFACE_WGSL",
+      "render::Renderer",
+      "wheel::Spray",
+      "land::Land"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "wetness",
+      "tessera-scatter",
+      "iguazu",
+      "foreplay-soil"
+    ],
+    "tags": [
+      "sandbox",
+      "terrain",
+      "road",
+      "vehicles"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-causeway/README.md"
+    ],
+    "repo": "",
+    "notes": "Pictures: cargo run --release -p foreplay-causeway --features iguazu --bin roadshots -- DIR (--only NAME, --size WxH, --samples N, --ground N). Tests: cargo test --release -p foreplay-causeway --features iguazu. On TerrainForge's hills: --features terrain --bin landshots."
+  },
+  {
     "id": "combat",
     "name": "Combat: guns, blade, enemies",
     "category": "gameplay",
@@ -683,7 +723,7 @@
       "crates/foreplay-soil/README.md"
     ],
     "repo": "",
-    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
+    "notes": "Walk around in it and pull mulch apart: cargo run --release -p foreplay-soil --features app --bin forestlive. Pictures of real pieces: cargo run --release -p foreplay-soil --features render --bin forestfloor -- --shots DIR (--only NAME). Pictures: cargo run --release -p foreplay-soil --features render --bin soilpatch -- --shots DIR (--size WxH, --samples N, --only NAME). Tests: cargo test --release -p foreplay-soil. Showcase film, frame by frame: --features show --bin forestshow -- --dir OUT. Dug soil that flies and becomes ground where it lands (feature `iguazu`, throw::Throw): cargo run --release -p foreplay-soil --features render,iguazu --bin soilthrow -- --shots DIR."
   },
   {
     "id": "fp-parkour",
@@ -810,6 +850,36 @@
     "notes": ""
   },
   {
+    "id": "gnm",
+    "name": "Google GNM human model (reader)",
+    "category": "character",
+    "summary": "Reads Google's GNM Head and Body models (Apache-2.0, files not included) and evaluates identity, expression and pose in Rust, plus the semantic sampler that turns a label and a seed into a face. For ready-made scanned faces on game people use persona-people's PersonRecipe::scan_face.",
+    "status": "experimental",
+    "crate": "foreplay-gnm",
+    "paths": [
+      "crates/foreplay-gnm"
+    ],
+    "entry": [
+      "GnmModel::from_file",
+      "GnmModel::evaluate",
+      "Decoder"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "character",
+      "persona",
+      "people"
+    ],
+    "license": "MPL-2.0 AND Apache-2.0",
+    "docs": [
+      "docs/people/gnm.md"
+    ],
+    "repo": "",
+    "notes": "Tests check against Google's own NumPy code on small synthetic models."
+  },
+  {
     "id": "godot-bridge",
     "name": "Godot bridge",
     "category": "tools",
@@ -918,6 +988,45 @@
     "docs": [],
     "repo": "",
     "notes": "Model files are local-only (assets-local/suprasurfer, scripts/fetch_suprasurfer_assets.sh); without them a procedural hero is used. Persona will replace both."
+  },
+  {
+    "id": "hometown",
+    "name": "Hometown (smashable buildings made of real parts)",
+    "category": "world",
+    "summary": "Procedural houses, flats, offices, shops, hotels and schools with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Click any room, wall, item or building to change it. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "status": "experimental",
+    "crate": "foreplay-hometown",
+    "paths": [
+      "crates/foreplay-hometown"
+    ],
+    "entry": [
+      "model::Building",
+      "layout::plan",
+      "frame::build",
+      "edit::Project",
+      "wreck::Wreck",
+      "render::Painter",
+      "render::debris::Debris"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "tessera-scatter",
+      "iguazu",
+      "matsynth"
+    ],
+    "tags": [
+      "buildings",
+      "destruction",
+      "procedural",
+      "interiors"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-hometown/README.md"
+    ],
+    "repo": "",
+    "notes": "Try: cargo run --release -p foreplay-hometown --features render,collapse --bin hometown -- --film arm --every 30. Units: metres, Z up, floor at 0. A quiet house costs 1 to 3 ms a step on a 4-core cloud CPU; a falling one about 100 to 150 ms, so it is not real time yet."
   },
   {
     "id": "hyper-port",
@@ -1457,7 +1566,7 @@
     "id": "persona-people",
     "name": "Persona people (realistic crowds and heroes)",
     "category": "character",
-    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
+    "summary": "Realistic people in one call: Person::random / crowd / new(recipe) give varied adults from real-scan body and face space (Meta MHR, Apache-2.0) on Genny's anatomy skeleton, with idle/walk/run, face muscles (FACS) and expressions, random real faces and smiles from Google's GNM head scans (PersonRecipe::scan_face, Apache-2.0), 19 body sliders that each move one measurement, 16 named builds with muscle definition, and painted everyday clothes. In the island showcase the player and the passers-by become Persona people, with eyes, brows and hair.",
     "status": "experimental",
     "crate": "foreplay-people",
     "paths": [
@@ -1476,7 +1585,15 @@
       "FaceMuscles",
       "Expression",
       "Motion",
-      "Outfit"
+      "Outfit",
+      "ScanFaces",
+      "ScanFeature",
+      "SCAN_CAST",
+      "ScanExpression",
+      "BodyShape",
+      "BodyArea",
+      "BODY_TYPES",
+      "body_type"
     ],
     "used_by": [
       "foreplay-showcase"
@@ -1493,7 +1610,8 @@
     ],
     "license": "MPL-2.0 AND Apache-2.0",
     "docs": [
-      "docs/people/README.md"
+      "docs/people/README.md",
+      "docs/people/gnm.md"
     ],
     "repo": "https://github.com/xirtus/genny",
     "notes": "Proof sheet: cargo run --release -p foreplay-people --example people_showcase -- OUT 10 7. Build a person ~120 ms (do it at load), pose+skin 0.13 ms, render mesh 0.25 ms. Gaps: flat eyes on the scan mesh, painted hair/clothes, face muscles mix learned shapes (physical face sim next). Standalone GPL-3 copy with the tissue solver: github.com/xirtus/genny."
@@ -1637,7 +1755,7 @@
     "id": "raindrops",
     "name": "Raindrops",
     "category": "weather",
-    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline.",
+    "summary": "Physically based raindrops for macro and slow motion: drop shape and terminal speed, crater, crown sheet with beaded fingers, Worthington jet, dispersive ripples and spray, all closed-form in time since impact so 200x slow motion and scrubbing are exact. Ray-traced drops with refraction, total internal reflection, dye absorption and shutter motion blur; macro thin-lens depth of field. World pass (RainWorldPass) puts the same splashes, ripples and falling drops into any level from its colour and depth, with a top-down water map for creeks and ponds; used in Rainline. Close up, beads on rock are ray-marched domes that bend the rock and focus the sun; LensPass adds a macro lens with shallow focus to any level.",
     "status": "experimental",
     "crate": "foreplay-raindrops",
     "paths": [
@@ -1646,6 +1764,8 @@
       "crates/foreplay-raindrops/src/scene.rs",
       "crates/foreplay-raindrops/src/world.rs",
       "crates/foreplay-raindrops/src/gpu.rs",
+      "crates/foreplay-raindrops/src/lens.rs",
+      "crates/foreplay-raindrops/shaders/lens.wgsl",
       "crates/foreplay-raindrops/shaders/raindrops.wgsl",
       "crates/foreplay-raindrops/shaders/rain_world.wgsl"
     ],
@@ -1654,7 +1774,8 @@
       "Schedule",
       "Timeline",
       "Renderer",
-      "RainWorldPass"
+      "RainWorldPass",
+      "LensPass"
     ],
     "used_by": [
       "crates/foreplay-raindrops/src/bin/raindrop_macro.rs",
@@ -1703,13 +1824,14 @@
     "id": "rockforge",
     "name": "RockForge geology",
     "category": "world",
-    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures.",
+    "summary": "Procedural rocks and geology: authored rock recipes cooked into fractured, weathered boulders and cliffs, rock clusters planned on terrain, terrain-bound passages and caves, glTF export. Loose stones can be cooked as a volume with joints, wear, struck flakes and cracks, five levels of detail, a ground distance grid for scatter and a surface look without textures. CaveForge cooks caverns, lava tubes, slot canyons and mined tunnels with fallen blocks, dripstone, pools, terrain mouths and crack-free levels of detail.",
     "status": "shipping",
     "crate": "foreplay-core",
     "paths": [
       "crates/foreplay-ir/src/rock_recipe.rs",
       "crates/foreplay-core/src/rock_forge",
       "crates/foreplay-quarry",
+      "crates/foreplay-caves",
       "crates/foreplay-terrain/src/rockforge.rs",
       "crates/foreplay-export/src/rockforge.rs"
     ],
@@ -1718,11 +1840,16 @@
       "cook_rock_recipe",
       "cook_rock_volume",
       "quarry",
+      "carve",
+      "CaveSpec",
+      "cook_cave_volume",
       "cook_rock_terrain",
       "plan_rock_cluster",
       "export_rock_glb"
     ],
-    "used_by": [],
+    "used_by": [
+      "crates/foreplay-player/src/bin/rainline/ground.rs"
+    ],
     "controls": {},
     "depends": [
       "terrain"
@@ -1736,10 +1863,11 @@
     "license": "MPL-2.0",
     "docs": [
       "crates/foreplay-quarry/README.md",
+      "crates/foreplay-caves/README.md",
       "docs/ai/README.md"
     ],
     "repo": "https://github.com/xirtus/rockforge",
-    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
+    "notes": "In-engine RockForge. The standalone crate xirtus/rockforge v0.1.0 (rev 948cf17) also has the portable CaveForge mesher. Use it instead of boxes or scanned rocks (docs/ai hard rule: no placeholder rocks). Best looking loose stones: cook_rock_volume (or foreplay_quarry::quarry), drawn with ROCK_LOOK_WGSL; pictures with cargo run --release -p foreplay-quarry --features render --bin rockshot. Caves and tunnels: cook_cave_volume from a recipe or foreplay_caves::carve from a CaveSpec, drawn with CAVE_LOOK_WGSL; pictures with cargo run --release -p foreplay-caves --features render --bin caveshot -- cavern OUT.png. Bench: cargo run --release -p foreplay-core --example rockforge_bench."
   },
   {
     "id": "rpg-core",
@@ -2080,7 +2208,7 @@
     "id": "terrain",
     "name": "Terrain generation",
     "category": "world",
-    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+    "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
     "status": "shipping",
     "crate": "foreplay-terrain",
     "paths": [
@@ -2090,6 +2218,11 @@
       "TerrainGraph",
       "HeightField",
       "synthesize_mountain",
+      "carve_bedrock",
+      "carve_with_routes",
+      "PathNetwork",
+      "Bedrock",
+      "paint_ground",
       "route_road_anisotropic",
       "grade_terrain_with_roads",
       "GpuComputePool"
@@ -2104,7 +2237,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [
-      "docs/ai/README.md"
+      "docs/ai/README.md",
+      "docs/design/terrainforge.md"
     ],
     "repo": "",
     "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."
@@ -2429,7 +2563,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
+    "notes": "Rain feeds it in Rainline: rainline --capture-rain-wetting DIR (one hour time-lapse; RAIN_WET_LOOK holds the camera, RAIN_WET_CLIP films it, RAIN_WET_LENS=focus m,aperture mm looks through a macro lens, RAIN_WET_TIP=x,y,z,seconds,mm hangs a dripping leaf tip). A level draws RECEIVER_FORMAT (foreplay-raindrops world.rs) so water knows each pixel's normal and material."
   },
   {
     "id": "wingsuit",

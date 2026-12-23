@@ -1,0 +1,1266 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A building that can be hit, shaken and brought down.
+//!
+//! What stands is one elastic structure ([`crate::solver`]); what has come loose is rigid pieces
+//! that rapier moves, each a group of parts still joined. Pieces landing on what still stands
+//! load it, so one floor can take down the next. Studs, slabs and beams carry; boards, glass,
+//! wires and furniture hang on what carries them and tear off at the strength of their fasteners.
+
+use crate::assembly::Material;
+use crate::ground::Ground;
+use crate::parts::{Frame, GROUND, Joint, JointKind, Part, PartKind};
+use crate::solver::{Node, Pair6, Solver, Spring};
+use bevy_math::{Quat, Vec3};
+use rapier3d::prelude as r3d;
+
+const NONE: u32 = u32::MAX;
+/// Buildings are built for this many times their own weight at least.
+const SAFETY: f32 = 2.2;
+const G: f32 = 9.81;
+/// No piece of a building flies faster than this, m/s.
+const FASTEST: f32 = 30.0;
+/// Share of a contact's push in one step that a joint feels at once.
+const BLUNT: f32 = 0.35;
+
+/// Something that happened in a step, for dust, sparks and sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    /// A joint gave way.
+    Crack { at: Vec3, material: Material, area: f32 },
+    /// A pane went to pieces.
+    Shatter { part: u32, velocity: Vec3 },
+    /// A loose piece of drywall or tile was crushed to powder and crumbs.
+    Crumble { part: u32, velocity: Vec3 },
+    /// A part burnt away.
+    Ash { part: u32 },
+    /// Loose pieces struck something.
+    Impact { at: Vec3, material: Material, force: f32 },
+}
+
+/// A thick limb of something huge, pushed through the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limb {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub radius: f32,
+}
+
+/// Time spent and work done in the last step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub structure_ms: f32,
+    pub pieces_ms: f32,
+    pub broken: usize,
+    pub loose_bodies: usize,
+    pub awake: usize,
+    pub standing_parts: usize,
+    /// Highest strain in what stands, 1 breaks.
+    pub strain: f32,
+}
+
+#[derive(Clone, Debug)]
+struct Body {
+    handle: r3d::RigidBodyHandle,
+    parts: Vec<u32>,
+    /// Contact force this piece has already survived.
+    proved: f32,
+    /// Steps it has hardly moved, and whether it now counts as ground.
+    still: u16,
+    settled: bool,
+}
+
+/// See the module's words.
+pub struct Wreck {
+    rest: Vec<Part>,
+    /// Parts where they are now.
+    pub parts: Vec<Part>,
+    pub gone: Vec<bool>,
+    /// Sides where a part broke out of its board, two bits per axis: -X, +X, -Y, +Y, -Z, +Z.
+    pub broken: Vec<u8>,
+    joints: Vec<Joint>,
+    joint_dead: Vec<bool>,
+    /// Joints of each part: `links[start[i]..start[i + 1]]`.
+    start: Vec<u32>,
+    links: Vec<u32>,
+    mass: Vec<f32>,
+    /// Number in the solver, or [`NONE`] for parts that only hang on others.
+    node: Vec<u32>,
+    node_part: Vec<u32>,
+    /// Joint number of each spring and spring of each joint.
+    spring_joint: Vec<u32>,
+    joint_spring: Vec<u32>,
+    solver: Solver,
+    /// What a hanging part hangs on.
+    host: Vec<u32>,
+    host_joint: Vec<u32>,
+    guests: Vec<Vec<u32>>,
+    /// 0 stands; others are loose pieces.
+    body_of: Vec<u32>,
+    bodies: Vec<Option<Body>>,
+    collider: Vec<Option<r3d::ColliderHandle>>,
+    ground: Ground,
+    world: r3d::PhysicsWorld,
+    limbs: Vec<(Limb, r3d::RigidBodyHandle)>,
+    /// How far every carrying part gave under the building's own weight. It was built like that,
+    /// so nothing is seen to move by this much.
+    settled_by: Vec<Pair6>,
+    gravity_load: Vec<Pair6>,
+    contact: Vec<Vec3>,
+    touched: Vec<u32>,
+    standing: (Vec<u32>, Vec<u32>),
+    quiet: u32,
+    pub events: Vec<Event>,
+    pub tally: Tally,
+    /// Parts moved or gone since the last [`Self::take_changed`].
+    changed: Vec<bool>,
+    /// Joints that had to be made stronger so the building carries itself.
+    pub reinforced: usize,
+}
+
+impl std::fmt::Debug for Wreck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wreck").field("parts", &self.parts.len()).field("tally", &self.tally).finish_non_exhaustive()
+    }
+}
+
+fn carries(p: &Part) -> bool {
+    p.kind.is_structure() || matches!(p.kind, PartKind::Masonry | PartKind::Stair | PartKind::Sheathing)
+}
+
+/// Too light or soft to stop anything.
+fn flimsy(p: &Part) -> bool {
+    matches!(p.kind, PartKind::Wire | PartKind::Wrap | PartKind::Insulation | PartKind::Hanger | PartKind::Facing)
+}
+
+/// Small bits hit the ground, the building and big pieces, but not each other.
+const BIG: r3d::Group = r3d::Group::GROUP_1;
+const SMALL: r3d::Group = r3d::Group::GROUP_2;
+
+fn soft_collider(p: &Part, mass: f32, i: u32, small: bool) -> r3d::ColliderBuilder {
+    // framing overlaps by a few millimetres at corners; a thinner collider keeps pieces apart
+    let h = (p.half - Vec3::splat(0.004)).max(p.half * 0.6).max(Vec3::splat(0.002));
+    let (friction, bounce) = match p.material {
+        Material::Glass | Material::Ceramic | Material::Tile => (0.4, 0.1),
+        Material::Steel | Material::Aluminium | Material::PaintedMetal => (0.45, 0.1),
+        _ => (0.7, 0.02),
+    };
+    r3d::ColliderBuilder::cuboid(h.x, h.y, h.z)
+        .position(r3d::Pose::from_parts(p.center, p.rotation))
+        .mass(mass)
+        .friction(friction)
+        .restitution(bounce)
+        .user_data(u128::from(i) + 1)
+        .collision_groups(if small {
+            r3d::InteractionGroups::new(SMALL, BIG, Default::default())
+        } else {
+            r3d::InteractionGroups::new(BIG, BIG | SMALL, Default::default())
+        })
+}
+
+impl Wreck {
+    /// How battered a part looks: whole while it stands untouched, worst once it has fallen.
+    #[must_use]
+    pub fn wear(&self, i: usize) -> f32 {
+        if self.body_of[i] != 0 {
+            0.95
+        } else if self.broken[i] != 0 {
+            0.6
+        } else {
+            0.0
+        }
+    }
+
+    /// Takes over a building. `dt` is the time step it will be moved with.
+    #[must_use]
+    pub fn new(frame: Frame, ground: Ground, dt: f32) -> Self {
+        let Frame { parts, joints } = frame;
+        let n = parts.len();
+        let mut start = vec![0u32; n + 1];
+        for j in &joints {
+            start[j.a as usize + 1] += 1;
+            if j.b != GROUND {
+                start[j.b as usize + 1] += 1;
+            }
+        }
+        for i in 0..n {
+            start[i + 1] += start[i];
+        }
+        let mut fill = start.clone();
+        let mut links = vec![0u32; start[n] as usize];
+        for (k, j) in joints.iter().enumerate() {
+            for e in [j.a, j.b] {
+                if e != GROUND {
+                    links[fill[e as usize] as usize] = k as u32;
+                    fill[e as usize] += 1;
+                }
+            }
+        }
+        let mass: Vec<f32> = parts.iter().map(Part::mass).collect();
+        let mut node = vec![NONE; n];
+        let mut node_part = Vec::new();
+        for (i, p) in parts.iter().enumerate() {
+            if carries(p) {
+                node[i] = node_part.len() as u32;
+                node_part.push(i as u32);
+            }
+        }
+        let mut w = Self {
+            rest: parts.clone(),
+            gone: vec![false; n],
+            broken: vec![0; n],
+            joint_dead: vec![false; joints.len()],
+            host: vec![NONE; n],
+            host_joint: vec![NONE; n],
+            guests: vec![Vec::new(); n],
+            body_of: vec![0; n],
+            bodies: Vec::new(),
+            collider: vec![None; n],
+            ground,
+            world: r3d::PhysicsWorld::new(),
+            limbs: Vec::new(),
+            settled_by: Vec::new(),
+            gravity_load: Vec::new(),
+            contact: vec![Vec3::ZERO; n],
+            touched: Vec::new(),
+            standing: Default::default(),
+            quiet: 0,
+            events: Vec::new(),
+            tally: Tally::default(),
+            changed: vec![false; n],
+            reinforced: 0,
+            spring_joint: Vec::new(),
+            joint_spring: vec![NONE; joints.len()],
+            solver: Solver::new(Vec::new(), Vec::new(), dt),
+            parts,
+            joints,
+            start,
+            links,
+            mass,
+            node,
+            node_part,
+        };
+        w.find_hosts();
+        w.make_solver(dt);
+        w.make_world(dt);
+        w
+    }
+
+    fn links_of(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
+        self.links[self.start[i as usize] as usize..self.start[i as usize + 1] as usize].iter().copied().filter(|&k| !self.joint_dead[k as usize])
+    }
+
+    fn other(&self, k: u32, i: u32) -> u32 {
+        let j = &self.joints[k as usize];
+        if j.a == i { j.b } else { j.a }
+    }
+
+    /// Hangs every part that does not carry on the strongest joint towards something that does.
+    fn find_hosts(&mut self) {
+        let n = self.parts.len();
+        let mut ring: Vec<u32> = (0..n as u32).filter(|&i| self.node[i as usize] != NONE).collect();
+        let mut done: Vec<bool> = self.node.iter().map(|&x| x != NONE).collect();
+        while !ring.is_empty() {
+            let mut next: Vec<u32> = Vec::new();
+            for &i in &ring {
+                for k in self.links_of(i) {
+                    let o = self.other(k, i);
+                    if o != GROUND && !done[o as usize] {
+                        next.push(o);
+                    }
+                }
+            }
+            next.sort_unstable();
+            next.dedup();
+            for &o in &next {
+                let best = self
+                    .links_of(o)
+                    .filter(|&k| {
+                        let h = self.other(k, o);
+                        h != GROUND && done[h as usize]
+                    })
+                    .max_by(|&x, &y| self.joints[x as usize].shear.total_cmp(&self.joints[y as usize].shear));
+                if let Some(k) = best {
+                    self.host[o as usize] = self.other(k, o);
+                    self.host_joint[o as usize] = k;
+                }
+            }
+            for &o in &next {
+                done[o as usize] = true;
+                let h = self.host[o as usize];
+                self.guests[h as usize].push(o);
+            }
+            ring = next;
+        }
+    }
+
+    /// The carrying part a hanging one leads to, or itself.
+    fn root(&self, mut i: u32) -> u32 {
+        while self.node[i as usize] == NONE && self.host[i as usize] != NONE {
+            i = self.host[i as usize];
+        }
+        i
+    }
+
+    fn make_solver(&mut self, dt: f32) {
+        let nodes: Vec<Node> = self
+            .node_part
+            .iter()
+            .map(|&i| {
+                let p = &self.rest[i as usize];
+                let m = self.mass[i as usize];
+                Node { at: p.center, mass: m, inertia: m * p.half.length_squared() * 2.0 / 9.0 }
+            })
+            .collect();
+        let mut springs = Vec::new();
+        for (k, j) in self.joints.iter().enumerate() {
+            let b = if j.b == GROUND { GROUND } else { self.node[j.b as usize] };
+            let a = self.node[j.a as usize];
+            if a == NONE || (b == NONE && j.b != GROUND) {
+                continue;
+            }
+            self.joint_spring[k] = springs.len() as u32;
+            self.spring_joint.push(k as u32);
+            springs.push(Spring {
+                a,
+                b,
+                at: j.at,
+                normal: j.normal,
+                tension: j.tension,
+                compression: j.compression,
+                shear: j.shear,
+                moment: j.moment,
+                lever: j.patch[0].max(j.patch[1]),
+                left: 1.0,
+                ductile: match j.kind {
+                    JointKind::Nail => 0.016,
+                    JointKind::Strap | JointKind::Bolt => 0.022,
+                    JointKind::Rebar => 0.030,
+                    JointKind::Screw => 0.007,
+                    // green fibres hold on for a moment, steel for long
+                    JointKind::Grain => match self.rest[j.a as usize].material {
+                        Material::Steel => 0.035,
+                        m if m.properties().brittle => 0.0,
+                        _ => 0.006,
+                    },
+                    _ => 0.0,
+                },
+                bent: Pair6::default(),
+                broken: false,
+            });
+        }
+        let mut nodes = nodes;
+        self.gravity_load = vec![Pair6::default(); nodes.len()];
+        for i in 0..self.parts.len() as u32 {
+            let r = self.root(i);
+            let k = self.node[r as usize];
+            if k == NONE {
+                continue;
+            }
+            let f = Vec3::NEG_Z * (self.mass[i as usize] * G);
+            let load = &mut self.gravity_load[k as usize];
+            load.t += f;
+            load.r += (self.rest[i as usize].center - self.rest[r as usize].center).cross(f);
+            if r != i {
+                // what hangs on a part moves with it
+                nodes[k as usize].mass += self.mass[i as usize];
+            }
+        }
+        self.solver = Solver::new(nodes, springs, dt);
+        self.standing = ((0..self.node_part.len() as u32).collect(), (0..self.spring_joint.len() as u32).collect());
+        // the weight at rest, and a designer who checked that everything carries it
+        let (nodes, springs) = std::mem::take(&mut self.standing);
+        let load = std::mem::take(&mut self.gravity_load);
+        self.solver.solve(&nodes, &springs, &load, 1.0e-4, false, 3000, 2.0e-4);
+        // then a moment in time steps, so nothing is left swinging
+        let mut done = vec![false; springs.len()];
+        for step in 0..12 {
+            if step > 0 {
+                self.solver.begin();
+                self.solver.solve(&nodes, &springs, &load, 1.0, true, 40, 1.0e-3);
+            }
+            for &s in &springs {
+                let need = self.solver.strain(s) * SAFETY;
+                if need <= 1.0 {
+                    continue;
+                }
+                self.reinforced += usize::from(!std::mem::replace(&mut done[s as usize], true));
+                let j = &mut self.solver.springs[s as usize];
+                j.tension *= need;
+                j.compression *= need;
+                j.shear *= need;
+                j.moment *= need;
+            }
+        }
+        self.solver.v.fill(Pair6::default());
+        self.settled_by = self.solver.u.clone();
+        self.standing = (nodes, springs);
+        self.gravity_load = load;
+    }
+
+    fn make_world(&mut self, dt: f32) {
+        let w = &mut self.world;
+        w.gravity = Vec3::NEG_Z * G;
+        w.integration_parameters.dt = dt;
+        w.integration_parameters.normalized_max_corrective_velocity = 1.5;
+        w.integration_parameters.num_solver_iterations = 4;
+        // the ground: rapier's height fields are Y up
+        let (n, step) = (321usize, 0.5f32);
+        let (from, z) = self.ground.grid(n, step);
+        let side = (n - 1) as f32 * step;
+        let heights = r3d::Array2::from_fn(n, n, |i, j| z[(n - 1 - i) * n + j]);
+        let field = r3d::ColliderBuilder::heightfield(heights, Vec3::new(side, 1.0, side))
+            .rotation(Vec3::X * std::f32::consts::FRAC_PI_2)
+            .translation(Vec3::new(from.x + side * 0.5, from.y + side * 0.5, 0.0))
+            .friction(0.9);
+        w.insert_collider(field, None);
+        for (i, p) in self.rest.iter().enumerate() {
+            if !flimsy(p) {
+                self.collider[i] = Some(w.insert_collider(soft_collider(p, self.mass[i], i as u32, false), None));
+            }
+        }
+        self.bodies.push(None);
+    }
+
+    /// Where a loose part's piece is: turns the undamaged building's places into today's.
+    fn pose(&self, body: u32) -> (Quat, Vec3) {
+        match self.bodies.get(body as usize) {
+            Some(Some(b)) => {
+                let p = self.world.bodies[b.handle].position();
+                (p.rotation, p.translation)
+            }
+            _ => (Quat::IDENTITY, Vec3::ZERO),
+        }
+    }
+
+    fn velocity_at(&self, body: u32, at: Vec3) -> Vec3 {
+        match self.bodies.get(body as usize) {
+            Some(Some(b)) => {
+                let rb = &self.world.bodies[b.handle];
+                rb.linvel() + rb.angvel().cross(at - rb.center_of_mass())
+            }
+            _ => Vec3::ZERO,
+        }
+    }
+
+    /// Takes a set of parts out of piece `from` and lets them go as a piece of their own.
+    fn release(&mut self, parts: Vec<u32>, from: u32) {
+        if parts.is_empty() {
+            return;
+        }
+        // whatever leaned on it may move again
+        if from != 0 || self.bodies.len() > 1 {
+            let (lo, hi) = parts.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), &i| {
+                let c = self.parts[i as usize].center;
+                (l.min(c), h.max(c))
+            });
+            self.stir(lo - Vec3::splat(0.6), hi + Vec3::splat(0.6));
+        }
+        let (q, t) = self.pose(from);
+        let total: f32 = parts.iter().map(|&i| self.mass[i as usize]).sum();
+        let com = parts.iter().map(|&i| self.rest[i as usize].center * self.mass[i as usize]).sum::<Vec3>() / total;
+        let v = if from == 0 {
+            // it goes on the way the structure was moving
+            let (mut p, mut m) = (Vec3::ZERO, 1.0e-3);
+            for &i in &parts {
+                let n = self.node[self.root(i) as usize];
+                if n != NONE {
+                    p += self.solver.v[n as usize].t * self.mass[i as usize];
+                    m += self.mass[i as usize];
+                }
+            }
+            (p / m).clamp_length_max(6.0)
+        } else { self.velocity_at(from, q * com + t) };
+        let w = match &self.bodies[from as usize] {
+            Some(b) => self.world.bodies[b.handle].angvel(),
+            None => Vec3::ZERO,
+        };
+        let body = r3d::RigidBodyBuilder::dynamic()
+            .pose(r3d::Pose::from_parts(t, q))
+            .linvel(v)
+            .angvel(w)
+            .linear_damping(0.05)
+            .angular_damping(0.25)
+            .ccd_enabled(false)
+            .build();
+        let handle = self.world.insert_body(body);
+        let id = self.bodies.len() as u32;
+        let solid = parts.iter().any(|&i| !flimsy(&self.rest[i as usize]));
+        for &i in &parts {
+            let k = i as usize;
+            if let Some(c) = self.collider[k].take() {
+                self.world.remove_collider(c);
+            }
+            self.body_of[k] = id;
+            self.changed[k] = true;
+            if !flimsy(&self.rest[k]) || !solid {
+                let c = soft_collider(&self.rest[k], self.mass[k], i, total < 6.0);
+                self.collider[k] = Some(self.world.insert_collider(c, Some(handle)));
+            }
+        }
+        self.bodies.push(Some(Body { handle, parts, proved: 0.0, still: 0, settled: false }));
+    }
+
+    /// Everything that hangs on `i`, and `i`.
+    fn family(&self, i: u32, out: &mut Vec<u32>) {
+        out.push(i);
+        for &g in &self.guests[i as usize] {
+            if !self.gone[g as usize] {
+                self.family(g, out);
+            }
+        }
+    }
+
+    fn kill_joint(&mut self, k: u32) {
+        if std::mem::replace(&mut self.joint_dead[k as usize], true) {
+            return;
+        }
+        self.tally.broken += 1;
+        let j = self.joints[k as usize];
+        let s = self.joint_spring[k as usize];
+        if s != NONE {
+            self.solver.springs[s as usize].broken = true;
+        }
+        let body = self.body_of[j.a as usize];
+        let (q, t) = self.pose(body);
+        let area = 4.0 * j.patch[0] * j.patch[1];
+        if j.kind == JointKind::Grain {
+            for (i, way) in [(j.a, j.normal), (j.b, -j.normal)] {
+                let d = self.rest[i as usize].rotation.inverse() * way;
+                let axis = (0..3).fold(0, |m, k| if d[k].abs() > d[m].abs() { k } else { m });
+                self.broken[i as usize] |= 1 << (2 * axis + usize::from(d[axis] > 0.0));
+                self.changed[i as usize] = true;
+            }
+        }
+        if !matches!(j.kind, JointKind::Rest | JointKind::Staple) {
+            // the more brittle side makes the dust
+            let (a, b) = (self.rest[j.a as usize].material, self.rest.get(j.b as usize).map(|p| p.material));
+            let material = match b {
+                Some(b) if b.properties().brittle => b,
+                _ => a,
+            };
+            self.events.push(Event::Crack { at: q * j.at + t, material, area });
+        }
+    }
+
+    /// Tears a hanging part off its host, with what hangs on it.
+    fn tear(&mut self, i: u32) {
+        let mut all = Vec::new();
+        self.family(i, &mut all);
+        let from = self.body_of[i as usize];
+        let h = self.host[i as usize];
+        if h != NONE {
+            self.guests[h as usize].retain(|&g| g != i);
+            let node = self.node[self.root(h) as usize];
+            if node != NONE {
+                for &p in &all {
+                    self.unload(p, node);
+                }
+            }
+            self.host[i as usize] = NONE;
+        }
+        self.cut_out(&all);
+        if self.shatters(i) {
+            self.shatter(i);
+            all.retain(|&p| p != i);
+            // what hung on the pane falls on its own
+            for g in std::mem::take(&mut self.guests[i as usize]) {
+                self.host[g as usize] = NONE;
+            }
+        }
+        self.release(all, from);
+    }
+
+    fn unload(&mut self, p: u32, node: u32) {
+        let f = Vec3::NEG_Z * (self.mass[p as usize] * G);
+        let at = self.rest[self.node_part[node as usize] as usize].center;
+        let l = &mut self.gravity_load[node as usize];
+        l.t -= f;
+        l.r -= (self.rest[p as usize].center - at).cross(f);
+        self.solver.nodes[node as usize].mass -= self.mass[p as usize];
+    }
+
+    /// Breaks every joint between these parts and all others.
+    fn cut_out(&mut self, all: &[u32]) {
+        let set: std::collections::HashSet<u32> = all.iter().copied().collect();
+        for &p in all {
+            let cut: Vec<u32> = self.links_of(p).filter(|&k| !set.contains(&self.other(k, p))).collect();
+            for k in cut {
+                self.kill_joint(k);
+            }
+        }
+    }
+
+    fn shatters(&self, i: u32) -> bool {
+        self.rest[i as usize].material == Material::Glass && !self.gone[i as usize]
+    }
+
+    /// Small loose pieces of plaster and fired clay go to powder when they are hit hard enough.
+    fn crumbles(&self, i: u32, force: f32) -> bool {
+        let k = i as usize;
+        let p = &self.parts[k];
+        matches!(self.rest[k].material, Material::Drywall | Material::CeilingTile | Material::Tile | Material::Ceramic)
+            && !self.gone[k]
+            && self.body_of[k] != 0
+            && p.volume() < 0.006
+            && force > 900.0
+    }
+
+    fn shatter(&mut self, i: u32) {
+        let k = i as usize;
+        let velocity = self.velocity_at(self.body_of[k], self.parts[k].center);
+        self.gone[k] = true;
+        self.changed[k] = true;
+        if let Some(c) = self.collider[k].take() {
+            self.world.remove_collider(c);
+        }
+        self.events.push(if self.rest[k].material == Material::Glass {
+            Event::Shatter { part: i, velocity }
+        } else {
+            Event::Crumble { part: i, velocity }
+        });
+        let dead: Vec<u32> = self.links_of(i).collect();
+        for d in dead {
+            self.joint_dead[d as usize] = true;
+        }
+    }
+
+    /// Leaves a part's fasteners `left` of their strength, 1 to 0.
+    pub fn weaken(&mut self, part: u32, left: f32) {
+        let links: Vec<u32> = self.links_of(part).collect();
+        for k in links {
+            let s = self.joint_spring[k as usize];
+            if s != NONE {
+                let spring = &mut self.solver.springs[s as usize];
+                if left < spring.left - 0.02 {
+                    spring.left = left.max(0.01);
+                    self.quiet = 0;
+                }
+            }
+        }
+    }
+
+    /// Lets go of a part that only hangs on others, such as a sheet whose screws no longer hold.
+    pub fn drop_part(&mut self, part: u32) {
+        let i = part as usize;
+        if self.node[i] == NONE && self.host[i] != NONE && !self.gone[i] {
+            self.tear(part);
+        }
+    }
+
+    /// Takes a part out of the world: it has burnt away.
+    pub fn burn_away(&mut self, part: u32) {
+        let i = part as usize;
+        if self.gone[i] {
+            return;
+        }
+        if self.node[i] == NONE {
+            self.drop_part(part);
+        } else {
+            let cut: Vec<u32> = self.links_of(part).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+            for k in cut {
+                self.kill_joint(k);
+            }
+            if self.body_of[i] == 0 {
+                self.split(0);
+            }
+        }
+        if !self.gone[i] {
+            self.shatter(part);
+            self.events.pop();
+            self.events.push(Event::Ash { part });
+        }
+    }
+
+    /// Joints between parts, as they were built.
+    #[must_use]
+    pub fn joints(&self) -> &[Joint] {
+        &self.joints
+    }
+
+    /// Lets a limb take part from now on.
+    pub fn add_limb(&mut self, l: Limb) -> usize {
+        let mid = (l.a + l.b) * 0.5;
+        let body = r3d::RigidBodyBuilder::kinematic_position_based().translation(mid).build();
+        let handle = self.world.insert_body(body);
+        let shape = r3d::ColliderBuilder::capsule_from_endpoints(l.a - mid, l.b - mid, l.radius).friction(0.6);
+        self.world.insert_collider(shape, Some(handle));
+        self.limbs.push((l, handle));
+        self.limbs.len() - 1
+    }
+
+    /// Where the limb goes by the end of the next step. Its length and thickness stay.
+    pub fn move_limb(&mut self, which: usize, a: Vec3, b: Vec3) {
+        let (l, handle) = &mut self.limbs[which];
+        let turn = Quat::from_rotation_arc((l.b - l.a).normalize_or(Vec3::Z), (b - a).normalize_or(Vec3::Z));
+        let body = &mut self.world.bodies[*handle];
+        let q = (turn * body.position().rotation).normalize();
+        body.set_next_kinematic_position(r3d::Pose::from_parts((a + b) * 0.5, q));
+        (l.a, l.b) = (a, b);
+        self.quiet = 0;
+    }
+
+    fn push(&mut self, part: u32, f: Vec3) {
+        if self.contact[part as usize] == Vec3::ZERO {
+            self.touched.push(part);
+        }
+        self.contact[part as usize] += f;
+    }
+
+    /// Lets settled pieces inside a box move again.
+    fn stir(&mut self, lo: Vec3, hi: Vec3) {
+        for b in self.bodies.iter_mut().flatten().filter(|b| b.settled) {
+            let near = b.parts.iter().any(|&i| {
+                let c = self.parts[i as usize].center;
+                c.cmpgt(lo).all() && c.cmplt(hi).all()
+            });
+            if near {
+                (b.settled, b.still) = (false, 0);
+                self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Dynamic, true);
+            }
+        }
+    }
+
+    /// What the limbs do to parts that still stand.
+    fn limbs_push(&mut self) {
+        let mut torn = Vec::new();
+        for n in 0..self.limbs.len() {
+            let l = self.limbs[n].0;
+            let velocity = self.world.bodies[self.limbs[n].1].linvel();
+            let (lo, hi) = (l.a.min(l.b) - Vec3::splat(l.radius), l.a.max(l.b) + Vec3::splat(l.radius));
+            if velocity.length_squared() > 1.0e-4 {
+                self.stir(lo - Vec3::splat(1.0), hi + Vec3::splat(1.0));
+            }
+            for i in 0..self.rest.len() {
+                if self.body_of[i] != 0 || self.gone[i] {
+                    continue;
+                }
+                let p = &self.rest[i];
+                let reach = p.half.max_element() * 1.74;
+                if (p.center + Vec3::splat(reach)).cmplt(lo).any() || (p.center - Vec3::splat(reach)).cmpgt(hi).any() {
+                    continue;
+                }
+                // nearest points of the limb's bone and the box, by turns
+                let ab = l.b - l.a;
+                let mut on_box = p.center;
+                let mut on_bone = l.a;
+                for _ in 0..3 {
+                    on_bone = l.a + ab * ((on_box - l.a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    let q = p.rotation.inverse() * (on_bone - p.center);
+                    on_box = p.center + p.rotation * q.clamp(-p.half, p.half);
+                }
+                let gap = on_box - on_bone;
+                let depth = l.radius - gap.length();
+                if depth <= 0.0 {
+                    continue;
+                }
+                let away = (p.center - on_bone).normalize_or(Vec3::Z);
+                let way = (velocity.normalize_or_zero() * 1.5 + away).normalize_or(away);
+                if depth > 0.16 {
+                    torn.push(i as u32);
+                } else {
+                    // it presses as hard as the part's own joints can take, not harder
+                    let hold: f32 = self.links_of(i as u32).map(|k| self.joints[k as usize].shear).sum();
+                    self.push(i as u32, way * (hold.min(4.0e6) * 1.2 * (depth / 0.1).min(1.0)));
+                }
+            }
+        }
+        // what the limb is deep inside of has broken, however strong it was
+        for i in torn {
+            if self.body_of[i as usize] != 0 || self.gone[i as usize] {
+                continue;
+            }
+            if self.node[i as usize] == NONE {
+                self.tear(i);
+            } else {
+                let cut: Vec<u32> = self.links_of(i).filter(|&k| self.joint_spring[k as usize] != NONE).collect();
+                for k in cut {
+                    self.kill_joint(k);
+                }
+                self.split(0);
+            }
+        }
+    }
+
+    /// Forces that touching pieces put on each other in the last step.
+    fn read_contacts(&mut self) {
+        let dt = self.solver.dt;
+        let mut found = Vec::new();
+        for c in self.world.contact_pairs() {
+            // wood and plaster give: a blow lasts longer than one step
+            let f = c.total_impulse() * (BLUNT / dt);
+            if f.length_squared() < 100.0 {
+                continue;
+            }
+            let id = |h| self.world.colliders.get(h).map_or(0, |c| c.user_data as u32);
+            found.push((id(c.collider1), id(c.collider2), f));
+        }
+        for (a, b, f) in found {
+            for (i, f) in [(a, -f), (b, f)] {
+                if i > 0 {
+                    self.push(i - 1, f);
+                }
+            }
+            let hard = f.length();
+            for i in [a, b] {
+                if i > 0 && self.crumbles(i - 1, hard) {
+                    self.shatter(i - 1);
+                }
+            }
+            if hard > 3000.0 && self.events.len() < 4000 {
+                let i = if a > 0 { a - 1 } else { b - 1 } as usize;
+                self.events.push(Event::Impact { at: self.parts[i].center, material: self.rest[i].material, force: hard });
+            }
+        }
+    }
+
+    /// Moves everything one time step on. `shake` is the acceleration of the ground.
+    pub fn step(&mut self, shake: Vec3) {
+        let clock = std::time::Instant::now();
+        self.events.clear();
+        self.tally = Tally::default();
+        self.read_contacts();
+        self.limbs_push();
+        // glass and boards that are hit, and what passes through them to the structure
+        let mut load: Vec<(u32, Vec3, Vec3)> = Vec::new();
+        for i in std::mem::take(&mut self.touched) {
+            let f = std::mem::take(&mut self.contact[i as usize]);
+            if self.gone[i as usize] {
+                continue;
+            }
+            self.shed(i, f.length());
+            self.pass_on(i, f, &mut load);
+        }
+        self.structure(&load, shake);
+        self.pieces_break(&load);
+        self.sag();
+        self.tally.structure_ms = clock.elapsed().as_secs_f32() * 1000.0;
+        let clock = std::time::Instant::now();
+        self.world.gravity = Vec3::NEG_Z * G - shake;
+        if shake != Vec3::ZERO {
+            self.stir(Vec3::splat(-1.0e4), Vec3::splat(1.0e4));
+            self.world.wake_up_all(false);
+        }
+        self.world.step();
+        for id in 1..self.bodies.len() {
+            let Some(b) = &self.bodies[id] else { continue };
+            if b.parts.iter().all(|&i| self.gone[i as usize]) {
+                // nothing left of it but dust
+                self.world.remove_body(b.handle);
+                self.bodies[id] = None;
+                continue;
+            }
+            self.tally.loose_bodies += 1;
+            let rb = &self.world.bodies[b.handle];
+            if b.settled || rb.is_sleeping() {
+                continue;
+            }
+            self.tally.awake += 1;
+            let c = rb.center_of_mass();
+            let ground = self.ground.height(c.x, c.y);
+            if c.z < ground - 0.25 {
+                // slipped through the lawn: put it back on top
+                let up = Vec3::Z * (ground + 0.2 - c.z);
+                let handle = b.handle;
+                let rb = &mut self.world.bodies[handle];
+                let p = *rb.position();
+                rb.set_position(r3d::Pose::from_parts(p.translation + up, p.rotation), true);
+                rb.set_linvel(Vec3::ZERO, true);
+                continue;
+            }
+            if rb.linvel().length_squared() > FASTEST * FASTEST {
+                // squeezed out from between two big things, like a wet bar of soap
+                let v = rb.linvel().clamp_length_max(FASTEST * 0.6);
+                self.world.bodies[b.handle].set_linvel(v, true);
+            }
+            let rb = &self.world.bodies[b.handle];
+            let calm = rb.linvel().length_squared() < 0.04 && rb.angvel().length_squared() < 0.09;
+            let (q, t) = (rb.position().rotation, rb.position().translation);
+            for &i in &b.parts {
+                let (r, p) = (&self.rest[i as usize], &mut self.parts[i as usize]);
+                p.center = q * r.center + t;
+                p.rotation = q * r.rotation;
+                self.changed[i as usize] = true;
+            }
+            if let Some(b) = &mut self.bodies[id] {
+                b.still = if calm { b.still + 1 } else { 0 };
+                if b.still > 40 && shake == Vec3::ZERO {
+                    b.settled = true;
+                    self.world.bodies[b.handle].set_body_type(r3d::RigidBodyType::Fixed, false);
+                }
+            }
+        }
+        self.tally.pieces_ms = clock.elapsed().as_secs_f32() * 1000.0;
+        self.tally.standing_parts = self.body_of.iter().zip(&self.gone).filter(|(b, g)| **b == 0 && !**g).count();
+    }
+
+    /// Bricks, slates and panes jump off a part that takes a blow, the badly bedded ones first.
+    fn shed(&mut self, i: u32, blow: f32) {
+        let off: Vec<u32> = self.guests[i as usize]
+            .iter()
+            .copied()
+            .filter(|&g| {
+                self.rest[g as usize].kind == PartKind::Facing && blow * 0.12 > self.joints[self.host_joint[g as usize] as usize].shear
+            })
+            .collect();
+        for g in off {
+            if !self.gone[g as usize] {
+                self.tear(g);
+            }
+        }
+    }
+
+    /// Follows a push from the part it hits to the structure, breaking fasteners on the way.
+    fn pass_on(&mut self, i: u32, f: Vec3, load: &mut Vec<(u32, Vec3, Vec3)>) {
+        let hit = self.rest[i as usize].center;
+        let (q, _) = self.pose(self.body_of[i as usize]);
+        // into the undamaged building's axes
+        // a part passes on no more than its own joints can hold; the rest goes into moving it
+        let own: f32 = self.links_of(i).map(|k| self.joints[k as usize].shear.max(self.joints[k as usize].compression * 0.02)).sum();
+        let mut force = (q.inverse() * f).clamp_length_max(own * 1.3);
+        let mut at = i;
+        loop {
+            if self.shatters(at) && force.length() > 350.0 {
+                self.tear(at);
+                return;
+            }
+            if self.node[at as usize] != NONE {
+                load.push((at, force, hit));
+                return;
+            }
+            let h = self.host[at as usize];
+            if h == NONE {
+                return;
+            }
+            let hold: f32 = self
+                .links_of(at)
+                .filter(|&k| !self.guests[at as usize].contains(&self.other(k, at)))
+                .map(|k| {
+                    let j = &self.joints[k as usize];
+                    let away = if j.a == at { -j.normal } else { j.normal };
+                    let pull = force.normalize_or_zero().dot(away);
+                    // pushed against its host it holds until it is crushed
+                    if pull < -0.7 { j.compression.min(j.shear * 20.0) } else { j.shear + (j.tension - j.shear) * pull.max(0.0) }
+                })
+                .sum();
+            let size = force.length();
+            if size > hold {
+                self.tear(at);
+                return;
+            }
+            force *= (hold / size.max(1.0)).min(1.0);
+            at = h;
+        }
+    }
+
+    /// The standing building under its weight, the pushes and the shaking ground.
+    fn structure(&mut self, pushes: &[(u32, Vec3, Vec3)], shake: Vec3) {
+        let mut moved = shake != Vec3::ZERO;
+        let mut load = self.gravity_load.clone();
+        for &(i, f, at) in pushes {
+            if self.body_of[i as usize] == 0 {
+                let l = &mut load[self.node[i as usize] as usize];
+                l.t += f;
+                l.r += (at - self.rest[i as usize].center).cross(f);
+                moved = true;
+            }
+        }
+        if shake != Vec3::ZERO {
+            for (l, n) in load.iter_mut().zip(&self.solver.nodes) {
+                l.t -= shake * n.mass;
+            }
+            self.shake_loose(shake);
+        }
+        if moved {
+            self.quiet = 0;
+        }
+        self.quiet += 1;
+        // still swinging for a while after the last push
+        if self.quiet > 40 || self.standing.0.is_empty() {
+            return;
+        }
+        self.solver.begin();
+        for round in 0..3 {
+            // later rounds find the new balance after a break, still in the same moment
+            let (nodes, springs) = std::mem::take(&mut self.standing);
+            self.solver.solve(&nodes, &springs, &load, 1.0, true, if round == 0 { 24 } else { 12 }, 2.0e-3);
+            let broke = self.break_springs(&springs, true);
+            self.standing = (nodes, springs);
+            if !broke {
+                break;
+            }
+            self.quiet = 0;
+            self.split(0);
+            for &i in &self.node_part {
+                if self.body_of[i as usize] != 0 {
+                    load[self.node[i as usize] as usize] = Pair6::default();
+                }
+            }
+        }
+    }
+
+    /// Moves what still stands to where the structure has bent to.
+    fn sag(&mut self) {
+        if self.quiet > 40 {
+            return;
+        }
+        for i in 0..self.rest.len() {
+            if self.body_of[i] != 0 || self.gone[i] {
+                continue;
+            }
+            let root = self.root(i as u32);
+            let n = self.node[root as usize];
+            if n == NONE {
+                continue;
+            }
+            let mut u = self.solver.u[n as usize];
+            u.t -= self.settled_by[n as usize].t;
+            u.r -= self.settled_by[n as usize].r;
+            let at = self.rest[i].center + u.t + u.r.cross(self.rest[i].center - self.rest[root as usize].center);
+            if at.distance_squared(self.parts[i].center) > 1.0e-6 {
+                self.parts[i].center = at;
+                self.parts[i].rotation = (Quat::from_scaled_axis(u.r) * self.rest[i].rotation).normalize();
+                self.changed[i] = true;
+            }
+        }
+    }
+
+    /// Breaks the springs that are over their strength: the worst of each neighbourhood, or only
+    /// the worst of all, so that a loose piece cracks in two instead of into dust.
+    fn break_springs(&mut self, springs: &[u32], standing: bool) -> bool {
+        let over: Vec<(u32, f32)> = springs
+            .iter()
+            .filter_map(|&s| {
+                let r = self.solver.strain(s);
+                self.tally.strain = self.tally.strain.max(r);
+                (r > 1.0).then_some((s, r))
+            })
+            .collect();
+        let mut worst: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
+        for &(s, r) in &over {
+            let j = &self.solver.springs[s as usize];
+            for n in [j.a, j.b] {
+                let w = worst.entry(n).or_insert(0.0);
+                *w = w.max(r);
+            }
+        }
+        let most = over.iter().map(|o| o.1).fold(0.0, f32::max);
+        let mut any = false;
+        for (s, r) in over {
+            let j = &self.solver.springs[s as usize];
+            let near = worst[&j.a].max(if j.b == GROUND { 0.0 } else { worst[&j.b] });
+            let top = if standing { near } else { most * 1.2 };
+            if standing && !self.solver.bend(s, r) {
+                self.quiet = 0;
+                continue;
+            }
+            // a loose piece has no time to sag; its joints soak up the blow instead
+            if !standing && r < 1.0 + self.solver.springs[s as usize].ductile * 120.0 {
+                continue;
+            }
+            if r > 0.6 * top {
+                self.kill_joint(self.spring_joint[s as usize]);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Finds which parts of a piece no longer hang together and lets them go.
+    fn split(&mut self, body: u32) {
+        let nodes: Vec<u32> = if body == 0 {
+            self.standing.0.iter().map(|&n| self.node_part[n as usize]).collect()
+        } else {
+            let Some(b) = &self.bodies[body as usize] else { return };
+            b.parts.iter().copied().filter(|&i| self.node[i as usize] != NONE).collect()
+        };
+        let mut group: std::collections::HashMap<u32, u32> = std::collections::HashMap::with_capacity(nodes.len());
+        let mut groups: Vec<(Vec<u32>, bool)> = Vec::new();
+        for &i in &nodes {
+            if group.contains_key(&i) {
+                continue;
+            }
+            let id = groups.len() as u32;
+            let (mut stack, mut set, mut ground) = (vec![i], Vec::new(), false);
+            group.insert(i, id);
+            while let Some(p) = stack.pop() {
+                set.push(p);
+                for k in self.links_of(p) {
+                    if self.joint_spring[k as usize] == NONE {
+                        continue;
+                    }
+                    let o = self.other(k, p);
+                    if o == GROUND {
+                        ground = true;
+                    } else if let std::collections::hash_map::Entry::Vacant(e) = group.entry(o) {
+                        e.insert(id);
+                        stack.push(o);
+                    }
+                }
+            }
+            groups.push((set, ground));
+        }
+        // a loose piece keeps its largest part
+        let keep = if body == 0 { None } else { (0..groups.len()).max_by_key(|&g| groups[g].0.len()) };
+        let mut free = Vec::new();
+        for (g, (set, ground)) in groups.into_iter().enumerate() {
+            if ground || Some(g) == keep {
+                continue;
+            }
+            let mut all = Vec::new();
+            for &p in &set {
+                self.family(p, &mut all);
+            }
+            free.push(all);
+        }
+        let some = !free.is_empty();
+        for all in free {
+            // hanging parts that bridge the crack tear on the weaker side
+            self.cut_out(&all);
+            self.release_with_loose(all, body);
+        }
+        if body == 0 {
+            let on = |s: &Self, n: u32| s.body_of[s.node_part[n as usize] as usize] == 0;
+            let nodes: Vec<u32> = self.standing.0.iter().copied().filter(|&n| on(self, n)).collect();
+            let springs = self
+                .standing
+                .1
+                .iter()
+                .copied()
+                .filter(|&s| !self.solver.springs[s as usize].broken && on(self, self.solver.springs[s as usize].a))
+                .collect();
+            self.standing = (nodes, springs);
+        } else if some {
+            let on = |s: &Self, i: u32| s.body_of[i as usize] == body;
+            let Some(b) = &self.bodies[body as usize] else { return };
+            let left: Vec<u32> = b.parts.iter().copied().filter(|&i| on(self, i)).collect();
+            if let Some(b) = &mut self.bodies[body as usize] {
+                b.parts = left;
+                b.proved = 0.0;
+            }
+        }
+    }
+
+    /// Releases a piece; what only stood on it goes its own way.
+    fn release_with_loose(&mut self, all: Vec<u32>, from: u32) {
+        let mut free: Vec<Vec<u32>> = Vec::new();
+        for &i in &all {
+            let k = self.host_joint[i as usize];
+            if self.host[i as usize] != NONE && !self.gone[i as usize] && self.joints[k as usize].kind == JointKind::Rest {
+                let mut own = Vec::new();
+                let h = self.host[i as usize];
+                self.family(i, &mut own);
+                self.guests[h as usize].retain(|&g| g != i);
+                self.host[i as usize] = NONE;
+                self.cut_out(&own);
+                free.push(own);
+            }
+        }
+        let away: std::collections::HashSet<u32> = free.iter().flatten().copied().collect();
+        self.release(all.into_iter().filter(|i| !away.contains(i) && !self.gone[*i as usize]).collect(), from);
+        let mut done = std::collections::HashSet::new();
+        for own in free {
+            let own: Vec<u32> = own.into_iter().filter(|&i| !self.gone[i as usize] && done.insert(i)).collect();
+            self.release(own, from);
+        }
+    }
+
+    /// Things that only stand somewhere slide when the ground jerks away under them.
+    fn shake_loose(&mut self, shake: Vec3) {
+        let side = shake.truncate().length();
+        if side < 1.5 {
+            return;
+        }
+        let mut free = Vec::new();
+        for i in 0..self.rest.len() as u32 {
+            let k = i as usize;
+            let h = self.host_joint[k];
+            if self.body_of[k] != 0 || self.gone[k] || h == NONE || self.host[k] == NONE || self.joints[h as usize].kind != JointKind::Rest {
+                continue;
+            }
+            // tall things tip early, heavy flat ones slide late
+            let p = &self.rest[k];
+            let slip = 3.0 + 3.0 * (p.board.seed % 97) as f32 / 97.0;
+            if side > slip.min(G * p.half.truncate().min_element() / p.half.z.max(0.01) + 1.0) {
+                free.push(i);
+            }
+        }
+        for i in free {
+            if self.body_of[i as usize] == 0 && !self.gone[i as usize] {
+                self.tear(i);
+            }
+        }
+    }
+
+    /// Loose pieces that hit something hard break where the blow is too much.
+    fn pieces_break(&mut self, pushes: &[(u32, Vec3, Vec3)]) {
+        let mut by_body: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+        for (n, p) in pushes.iter().enumerate() {
+            let b = self.body_of[p.0 as usize];
+            if b != 0 {
+                by_body.entry(b).or_default().push(n);
+            }
+        }
+        let mut load = vec![Pair6::default(); 0];
+        for (body, hits) in by_body {
+            let Some(b) = &self.bodies[body as usize] else { continue };
+            let total: f32 = hits.iter().map(|&h| pushes[h].1.length()).sum();
+            if total < b.proved * 1.15 {
+                continue;
+            }
+            let nodes: Vec<u32> = b.parts.iter().map(|&i| self.node[i as usize]).filter(|&n| n != NONE).collect();
+            if nodes.len() < 2 {
+                continue;
+            }
+            if load.is_empty() {
+                load = vec![Pair6::default(); self.node_part.len()];
+            }
+            let mut springs = Vec::new();
+            for &n in &nodes {
+                load[n as usize] = Pair6::default();
+                self.solver.u[n as usize] = Pair6::default();
+                let p = self.node_part[n as usize];
+                springs.extend(self.links_of(p).filter(|&k| self.joints[k as usize].a == p).map(|k| self.joint_spring[k as usize]).filter(|&s| s != NONE));
+            }
+            for h in hits {
+                let (i, f, at) = pushes[h];
+                if self.body_of[i as usize] != body {
+                    continue;
+                }
+                let l = &mut load[self.node[i as usize] as usize];
+                l.t += f;
+                l.r += (at - self.rest[i as usize].center).cross(f);
+            }
+            self.solver.solve(&nodes, &springs, &load, 1.0, false, 16, 1.0e-2);
+            let strain = self.tally.strain;
+            if self.break_springs(&springs, false) {
+                self.split(body);
+            } else if let Some(b) = &mut self.bodies[body as usize] {
+                b.proved = total;
+            }
+            self.tally.strain = strain;
+        }
+    }
+
+    /// Parts to draw again since the last call.
+    pub fn take_changed(&mut self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for (i, c) in self.changed.iter_mut().enumerate() {
+            if std::mem::take(c) {
+                out.push(i as u32);
+            }
+        }
+        out
+    }
+
+    /// True while a part still belongs to the standing building.
+    #[must_use]
+    pub fn stands(&self, part: u32) -> bool {
+        self.body_of[part as usize] == 0 && !self.gone[part as usize]
+    }
+
+    /// How fast a part moves.
+    #[must_use]
+    pub fn velocity(&self, part: u32) -> Vec3 {
+        self.velocity_at(self.body_of[part as usize], self.parts[part as usize].center)
+    }
+}

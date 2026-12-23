@@ -941,7 +941,7 @@ fn puddle_ripples(p: vec3<f32>, foot: f32) -> vec2<f32> {
 // Weathered rock half repels water: its pores darken it only partly.
 fn wet_stone(c: vec3<f32>, sat: f32) -> vec3<f32> {
     let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return max(mix(vec3<f32>(l), c, 1.0 + 0.2 * sat), vec3<f32>(0.0)) * mix(1.0, 0.66, wet_damp(sat, 4.0));
+    return max(mix(vec3<f32>(l), c, 1.0 + 0.2 * sat), vec3<f32>(0.0)) * mix(1.0, 0.52, wet_damp(sat, 4.0));
 }
 
 struct Seen {
@@ -1009,9 +1009,11 @@ struct Drop {
     cover: f32,        // 0..1 of the pixel under a bead
     h: f32,            // water depth here (m)
     tilt: vec3<f32>,   // slope of the bead's surface, along the rock (dh/dx)
+    top: vec3<f32>,    // where a pool's level top faces, times how much of a pool it is
     side: vec3<f32>,   // from the bead's middle to here, in radii
     streak: f32,       // 0..1 fresh wet streak
     big: f32,          // 0..1 how well the pixel grid resolves it
+    a: f32,        // footprint radius (m)
     shade: f32,        // 0..1 shadow a bead throws next to itself
 };
 fn bead_bucket(c: vec3<i32>) -> u32 {
@@ -1021,8 +1023,8 @@ fn bead_bucket(c: vec3<i32>) -> u32 {
 fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
     var o: Drop;
     o.cover = 0.0; o.h = 0.0; o.streak = 0.0; o.shade = 0.0;
-    o.big = 0.0;
-    o.tilt = vec3<f32>(0.0); o.side = vec3<f32>(0.0);
+    o.big = 0.0; o.a = 0.0;
+    o.tilt = vec3<f32>(0.0); o.top = vec3<f32>(0.0); o.side = vec3<f32>(0.0);
     if (rf.bead.w < 0.5) { return o; }
     let p = pw - rf.bead.xyz;
     let b = bead_bucket(vec3<i32>(floor(p / 0.016)));
@@ -1030,8 +1032,8 @@ fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
     let hi = min(bead_start[b + 1u], lo + 96u);
     let lt = light - n * dot(light, n);
     for (var i = lo; i < hi; i = i + 1u) {
-        let r0 = beads[2u * i];
-        let r1 = beads[2u * i + 1u];
+        let r0 = beads[3u * i];
+        let r1 = beads[3u * i + 1u];
         if (r0.w < 0.0) {
             // A streak: a wet band from a to b.
             let ab = r1.xyz - r0.xyz;
@@ -1044,19 +1046,10 @@ fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
         let a = r0.w;
         let d = p - r0.xyz;
         let up = dot(d, n);
+        let r2 = beads[3u * i + 2u];
         if (abs(up) > a + 0.002) { continue; }
         let t = d - n * up;
-        let s = length(r1.xyz);
-        let e = r1.xyz / max(s, 1e-6);
-        // Drawn out along its path: a round front, a longer tail.
-        let u = dot(t, e);
-        let side = t - e * u;
-        let grow = select(1.0 + 0.3 * s, 1.0 + 2.2 * s, u < 0.0);
-        let seed = u32(abs(r0.x) * 7919.0 + abs(r0.z) * 104729.0);
-        let ang = atan2(dot(cross(n, e), t), u);
-        // Edges pinned on rough rock are never quite round.
-        let wob = 1.0 + 0.07 * sin(2.0 * ang + f32(seed & 63u)) + 0.05 * sin(3.0 * ang + f32((seed >> 6u) & 63u));
-        let v = (e * (u / grow) + side) / (a * wob);
+        let v = bead_shape(t, r0, r1.xyz, n);
         let rho = length(v);
         // Specks sink into the grain of the stone; beads near a pixel in size melt away.
         let fine = clamp(a / foot - 0.6, 0.0, 1.0) * smoothstep(0.0007, 0.0016, a);
@@ -1064,13 +1057,16 @@ fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
             // Cap for a small bead, a flat pool with a round shoulder for a large one.
             let m = max(2.0, 1.1 * a / r1.w);
             let q = min(rho, 0.999);
-            let h = r1.w * (1.0 - pow(q, m));
+            // A pool's top is level: it is shallower where the rock rises into it.
+            let h = r1.w * (1.0 - pow(q, m)) - r2.w * dot(d, r2.xyz);
             if (h > o.h) {
                 o.h = h;
                 o.big = clamp(a / (4.0 * foot), 0.0, 1.0);
-                o.cover = clamp((1.0 - rho) * a / foot + 0.5, 0.0, 1.0) * fine;
+                o.cover = clamp((1.0 - rho) * a / foot + 0.5, 0.0, 1.0) * fine * mix(1.0, clamp(h / 0.00012, 0.0, 1.0), r2.w);
+                o.top = r2.xyz * r2.w;
                 o.tilt = -(v / max(rho, 1e-4)) * r1.w * m * pow(q, m - 1.0) / a;
                 o.side = v;
+                o.a = a;
             }
         }
         // The shadow lies on the side away from the light.
@@ -1083,6 +1079,66 @@ fn bead_at(pw: vec3<f32>, n: vec3<f32>, light: vec3<f32>, foot: f32) -> Drop {
 
 // What wet things mirror, linear. `blur` 0 = a true mirror (beads, puddles), which sees the
 // single gaps in the canopy; 1 = a rough skin of water, which sees their average.
+// Height of the water standing over the point `p` of a surface facing `n`; 0 where none is.
+fn bead_height(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let b = bead_bucket(vec3<i32>(floor(p / 0.016)));
+    let lo = bead_start[b];
+    let hi = min(bead_start[b + 1u], lo + 96u);
+    var h = 0.0;
+    for (var i = lo; i < hi; i = i + 1u) {
+        let r0 = beads[3u * i];
+        if (r0.w < 0.0) { continue; }
+        let d = p - r0.xyz;
+        let up = dot(d, n);
+        if (abs(up) > r0.w + 0.002 || dot(d, d) > 9.0 * r0.w * r0.w) { continue; }
+        let r1 = beads[3u * i + 1u];
+        let rho = length(bead_shape(d - n * up, r0, r1.xyz, n));
+        let r2 = beads[3u * i + 2u];
+        if (rho < 1.0) { h = max(h, r1.w * (1.0 - pow(rho, max(2.0, 1.1 * r0.w / r1.w))) - r2.w * dot(d, r2.xyz)); }
+    }
+    return h;
+}
+
+// Place `t` along the bead's surface in its own round shape: length 1 at the rim.
+fn bead_shape(t: vec3<f32>, r0: vec4<f32>, slide: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let s = length(slide);
+    let e = slide / max(s, 1e-6);
+    // Drawn out along its path: a round front, a longer tail.
+    let u = dot(t, e);
+    let side = t - e * u;
+    let grow = select(1.0 + 0.3 * s, 1.0 + 2.2 * s, u < 0.0);
+    let seed = u32(abs(r0.x) * 7919.0 + abs(r0.z) * 104729.0);
+    let ang = atan2(dot(cross(n, e), t), u);
+    // Edges pinned on rough rock are never quite round.
+    let wob = 1.0 + 0.07 * sin(2.0 * ang + f32(seed & 63u)) + 0.05 * sin(3.0 * ang + f32((seed >> 6u) & 63u));
+    return (e * (u / grow) + side) / (r0.w * wob);
+}
+
+// Beads stand up from the rock: where a ray that ends at `p` on the surface first enters
+// one. xyz: that point's foot on the surface, w: its height above it (0 if it meets none).
+fn bead_hit(p: vec3<f32>, n: vec3<f32>, rd: vec3<f32>) -> vec4<f32> {
+    if (rf.bead.w < 0.5) { return vec4<f32>(p, 0.0); }
+    const TOP = 0.0048;
+    let rise = max(-dot(rd, n), 0.10);
+    let along = -rd / rise - n;   // the foot moves this far per metre of height
+    let q = p - rf.bead.xyz;
+    const STEPS = 18;
+    var last = TOP;
+    for (var i = 1; i < STEPS; i++) {
+        let z = TOP * (1.0 - f32(i) / f32(STEPS));
+        if (bead_height(q + along * z, n) > z) {
+            var a = z;
+            var b = last;
+            for (var k = 0; k < 4; k++) {
+                let m = 0.5 * (a + b);
+                if (bead_height(q + along * m, n) > m) { a = m; } else { b = m; }
+            }
+            return vec4<f32>(p + along * a, a);
+        }
+        last = z;
+    }
+    return vec4<f32>(p, 0.0);
+}
 fn around(r: vec3<f32>, open: f32, blur: f32) -> vec3<f32> {
     let wood = vec3<f32>(0.050, 0.066, 0.042) * (0.7 + 0.8 * max(r.y, 0.0));
     let up = max(r.y, 0.05);
@@ -1177,37 +1233,44 @@ fn wet_surface(p: vec3<f32>, n_geo: vec3<f32>, seen: Seen, rd: vec3<f32>, uv: ve
         // Rock: pores darken it, and a skin of water fills its finest relief, so the shine
         // is that of a slightly smoothed surface. Over that lie beads, runners and streaks.
         let sat = rf.flux.w;
-        let bead = bead_at(p, geo, normalize(l + vec3<f32>(0.0, 1.5, 0.0)), foot);
+        // Close up a bead is a dome in front of the rock, not a stain on it.
+        var hit = vec4<f32>(p, 0.0);
+        if (foot < 0.0008) { hit = bead_hit(p, geo, rd); }
+        let bead = bead_at(hit.xyz, geo, normalize(l + vec3<f32>(0.0, 1.5, 0.0)), foot);
         if (sat < 0.01 && bead.cover <= 0.0 && bead.streak <= 0.0) { return vec4<f32>(0.0); }
-        let soaked = max(sat, 0.95 * bead.streak);
-        c = wet_stone(base, soaked);
-        // Dust, lichen and wear make some patches repel water and others drink it: there the
-        // beads collapse into a film.
+        // Dust, lichen and wear make some patches repel water and others drink it: there a
+        // film shines.
         let repel = smoothstep(0.40, 0.58, 0.7 * vnoise3(p * 9.0) + 0.3 * vnoise3(p * 31.0));
-        let film = max(bead.streak, bead.cover * (1.0 - repel));
+        // Where it beads the stone itself stays half dry; the path of a runner is soaked.
+        let soaked = mix(sat * mix(1.0, 0.12, repel), 1.0, bead.streak);
+        c = wet_stone(base, soaked) * (1.0 - 0.52 * bead.streak);
+        let film = bead.streak;
         let skin = max(mix(0.60, 0.35, repel) * smoothstep(0.35, 0.95, sat), 0.9 * film);
         let nf = normalize(mix(n, geo, 0.25 + 0.5 * bead.streak) + grain(p, foot) * 0.4 * (1.0 - bead.streak));
         let f = (0.02 + 0.60 * pow(1.0 - max(dot(nf, v), 0.0), 5.0)) * skin;
         c = c * (1.0 - f) + around(reflect(rd, nf), open, 1.0) * f
             + sun_c * wet_ggx(max(dot(nf, normalize(v + l)), 0.0), 0.22) * 0.02 * skin;
-        c = c * (1.0 - 0.38 * bead.shade * (1.0 - bead.cover) * repel);
-        if (bead.cover * repel > 0.0) {
-            let nb = normalize(geo - bead.tilt);
+        c = c * (1.0 - 0.38 * bead.shade * (1.0 - bead.cover));
+        if (bead.cover > 0.0) {
+            let nb = normalize(geo * (1.0 - length(bead.top)) + bead.top - bead.tilt);
             // Through the bead: the rock beneath, shifted and enlarged by the lens.
             let into = refract(rd, nb, 1.0 / IOR);
-            let go = bead.h / max(-dot(into, geo), 0.25);
-            let straight = bead.h / max(-dot(rd, geo), 0.25);
-            let q = p + into * go - rd * straight;
+            let z = select(bead.h, hit.w, hit.w > 0.0);
+            let top = select(p - rd * (z / max(-dot(rd, geo), 0.25)), hit.xyz + geo * z, hit.w > 0.0);
+            let q = top + into * (z / max(-dot(into, geo), 0.25));
             let quv = to_uv(q).xy;
+            // The dome is a lens for the sun too: it gathers the light into a patch on the far
+            // side of its floor and leaves the rest of the floor in shade.
+            let floor_at = bead.side + (q - geo * dot(q - hit.xyz, geo) - hit.xyz) / max(bead.a, 1e-5);
             var under = wet_stone(to_linear(scene_at(quv)), 0.8);
-            // The bead gathers the light that enters its lit side onto the far side.
-            let lt = normalize(l + vec3<f32>(0.0, 1.5, 0.0));
-            under = under * clamp(1.0 - 1.1 * dot(bead.side, lt - geo * dot(lt, geo)), 0.45, 2.6);
+            let lt = l - geo * dot(l, geo);
+            let spot = floor_at + lt * 0.75;
+            under = under * (0.42 + 2.9 * exp(-dot(spot, spot) * 5.5));
             let fb = 0.02 + 0.98 * pow(1.0 - max(dot(nb, v), 0.0), 5.0);
             let r = reflect(rd, nb);
             var drop = under * (1.0 - fb) + around(r, open, 0.0) * fb;
-            drop = drop + sun_c * pow(max(dot(r, l), 0.0), 260.0) * 6.0 * bead.big;
-            c = mix(c, drop, bead.cover * repel);
+            drop = drop + sun_c * (pow(max(dot(r, l), 0.0), mix(300.0, 6000.0, bead.big * bead.big)) * mix(12.0, 60.0, bead.big) + pow(max(dot(r, l), 0.0), 60.0) * 0.25) * bead.big;
+            c = mix(c, drop, bead.cover);
         }
     } else {
         let paved = kind == PAVED;

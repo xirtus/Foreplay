@@ -66,6 +66,59 @@ Use `foreplay/terrain_preview` with a metric `source` heightfield (world XZ, Y-u
 
 Use `protected_pad` and `protected_corridor` for surveyed supports, road and river beds, plazas or foundations. `drainage_probes_xz_m` preserves the baseline downhill terminal at each specified location. Use `weathered_hillside` for drainage-connected incision and broad bedding, and explicit RockForge geometry for cliffs with exposed faces or overhangs. Terrain processes fade at the tile perimeter and clip to the editable footprint. Each relief band begins fading below seven source samples per wavelength and turns off at four. The forest and meadow pit features therefore belong to dense near-field geometry or materials at an appropriate viewing scale.
 
+## Landforms from rock layers
+
+`foreplay_terrain::landform` shapes a coarse height field by the rock under it. Each step is a plain function and a terrain graph node.
+
+- `Bedrock` is a stack of beds with their own thickness, hardness and tone, tilted and folded across the map. `bedrock.bed_at(height - bedrock.shift(xz))` names the bed at any point, so caves and cliffs can share one geology.
+- `carve_bedrock` (node `CarveBedrock`) grows a drainage network, cuts channels with it, and lays the valley walls back at the angle each bed can hold. Hard beds stand as cliffs and soft beds lie as slopes. Loose rock then collects below the cliffs at its angle of repose, and streams keep their beds clear.
+- `terrace`, `distort_field` and `feature_mask` cut benches, bend ground sideways without folding it, and select by slope, height, facing, openness or hollows.
+- `paint_ground` turns those layers into colour, roughness and plant cover for four looks.
+- Any node can be limited by a mask with `TerrainGraph::set_node_blend`.
+
+### Roads and trails in the same pass
+
+`carve_with_routes` (node `CarveWithRoutes`) forms the land and its `RoadSpec` routes together.
+
+1. The route follows the carved valleys between its pins, within the climb you allow.
+2. It is cut into the hill and built out on loose fill. The wall above a cut lies back to what its beds hold, and scree stops at the road.
+3. The hillside above drains into the ditch. The ditch deepens with its water, and streams, low points and spaced culverts pass that water under the road.
+4. Each culvert washes a gully into the slope below, down to the next stream.
+
+The output has one `RouteStation` per metre (centre, grade, bank, width, cut or fill, and the area that drains onto each side), the water crossings, and the masks `road_footprint`, `road_compaction`, `road_fill_m` and `road_washed`. Causeway draws the road surface from these. A BMX profile adds rollers and berms to the ground, so do not add them again on a surface that starts from this terrain. `RouteCarveOutput::erosion_change` keeps later erosion off the travelled surface.
+
+`LandRoute::rough` goes from `0`, a kept road, to `1`, one that is hard to drive: wandering ruts, potholes, slanted rain channels, stone windrows and a lean that changes side. `LandRoute::jumps` builds dirt jumps on the straight parts of a BMX trail. The gap and the landing follow from the lip angle and the rider's speed, and `FormedRoute::jumps` lists them.
+
+`CarveConfig::soil_m` lays soil on the slopes, so ledges show only in uneven, broken stretches.
+
+### Paths the land finds itself
+
+Set `RouteCarveConfig::paths` to wear a network of paths into the land. Places worth reaching are joined to their neighbours, and each kind takes the way that is cheapest for it. Trodden ground is cheaper, so paths join and branch. Bike trails are the most common, and each place also gets a downhill run of its own that keeps clear of the other paths.
+
+| Kind | Shape |
+|---|---|
+| `Track` | Two deep ruts, 2.7 m wide, on gentle ground |
+| `Bike` | Winding BMX trail with rollers, berms and small jumps |
+| `Animal` | Narrow and faint, across steep slopes and between trees |
+| `Climb` | Narrow ledges up a wall, a hop apart, listed in `LandPath::ledges` |
+
+`shelves` breaks that share of every wall into small shelves that rise and dip along it, so a wall has many ways up. They are cut in at least 2.2 m apart, or 9 grid cells on a coarse grid.
+
+Pass trees and boulders that are already placed as `obstacles`, and spots that must be reached, such as cave mouths, as `places`. `paint_ground` keeps trees off every path. `RouteCarveOutput::paths` has the stations of each path, whose `wear` runs from `0`, a line of bent grass, to `1`, bare packed ground. The mask is `path_trodden`. A grid cell wider than a path draws it wider and fainter, so ledges need cells of about 0.25 m or less.
+
+Fill higher than `bridge_height_m` is marked as a bridge and the valley stays open; no bridge is built. A pin across a cliff forces deep cuts, so check `cut_m` on the stations.
+
+`carve_bedrock` works well before `erode_layered`: feed `1 - hardness` as the erodability mask and set `strata_hardness` to zero, so the beds are counted once.
+
+Compare the older noise and erosion chain with the new one on the same starting ground:
+
+```sh
+cargo run --release -p foreplay-terrain --example terrainshot -- canyon old /tmp/old.png 1024 1280
+cargo run --release -p foreplay-terrain --example terrainshot -- canyon new /tmp/new.png 1024 1280
+```
+
+The scenes are `canyon`, `alpine`, `badlands`, `highland`, `trail` and `crag`. Use `roads` in place of `new` for the routes and paths. These nodes run on the CPU; a strict GPU graph reports an error for them.
+
 ## Benchmarks still needed
 
 - Establish regional fixtures using a bare-earth DEM, its horizontal and vertical datums, source sample spacing, soil and bedrock mapping, and prevailing winds. Preserve measured grades and use a separate layer for features below the survey resolution. [USGS 3DEP](https://www.usgs.gov/3d-elevation-program) · [National Geologic Map Database](https://ngmdb.usgs.gov/nationalgeology/) · [NRCS SSURGO](https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo)

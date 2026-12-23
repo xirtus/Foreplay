@@ -802,7 +802,10 @@ impl<'a> Build<'a> {
     }
 
     pub(crate) fn pos(&self, pt: u32) -> Vec3 {
-        let p = &self.pts[pt as usize];
+        self.pos_of(&self.pts[pt as usize])
+    }
+
+    pub(crate) fn pos_of(&self, p: &NewPt) -> Vec3 {
         p.pos.unwrap_or_else(|| blend_pos(self.src, &p.blend))
     }
 

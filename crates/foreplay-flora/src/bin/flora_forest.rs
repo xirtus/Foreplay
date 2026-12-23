@@ -4,7 +4,8 @@
 //! `flora_forest` opens a window (fly with WASD + mouse or a gamepad).
 //! `flora_forest --capture DIR [--views floor,vista,...]` renders stills
 //! headless. Options: `--seed N --trees N --understory N --width W --height H
-//! --season PHASE --hour H --rain R --snow --years N --msaa N`.
+//! --season PHASE --hour H --rain R --snow --years N --msaa N
+//! --haze AMOUNT --wind STRENGTH --frames N` (with several frames each view is filmed, 15 a second).
 
 use foreplay_flora::env::Env;
 use foreplay_flora::render::{FloraRenderer, Quality, Show, View};
@@ -24,6 +25,9 @@ struct Args {
     season: Option<f32>,
     hour: Option<f32>,
     rain: Option<f32>,
+    haze: Option<f32>,
+    wind: Option<f32>,
+    frames: u32,
     snow: bool,
     years: f32,
     msaa: Option<u32>,
@@ -31,7 +35,7 @@ struct Args {
 }
 
 fn parse() -> Args {
-    let mut a = Args { width: 1280, height: 720, seed: 1, ..Default::default() };
+    let mut a = Args { width: 1280, height: 720, seed: 1, frames: 1, ..Default::default() };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < v.len() {
@@ -47,6 +51,9 @@ fn parse() -> Args {
             "--season" => a.season = next(i).parse().ok(),
             "--hour" => a.hour = next(i).parse().ok(),
             "--rain" => a.rain = next(i).parse().ok(),
+            "--haze" => a.haze = next(i).parse().ok(),
+            "--wind" => a.wind = next(i).parse().ok(),
+            "--frames" => a.frames = next(i).parse().unwrap_or(1).max(1),
             "--years" => a.years = next(i).parse().unwrap_or(0.0),
             "--msaa" => a.msaa = next(i).parse().ok(),
             "--tag" => a.tag = next(i),
@@ -127,6 +134,12 @@ fn main() {
         env.snow_pack = 0.9;
     }
     env.time = 12.0;
+    if let Some(h) = args.haze {
+        env.haze = h;
+    }
+    if let Some(w) = args.wind {
+        env.wind = w;
+    }
     let mut quality = Quality::default();
     if let Some(m) = args.msaa {
         quality.msaa = m;
@@ -139,7 +152,6 @@ fn main() {
             eprintln!("[flora] renderer ready in {:.1?}", t0.elapsed());
             std::fs::create_dir_all(&dir).expect("capture dir");
             let names: Vec<String> = if args.views.is_empty() { views::NAMES.iter().map(|s| s.to_string()).collect() } else { args.views.clone() };
-            let light = env.light();
             for name in names {
                 let Some(s) = views::spot(&forest, &name) else {
                     eprintln!("[flora] no spot for {name}");
@@ -147,11 +159,17 @@ fn main() {
                 };
                 let above = s.pos.y - forest.terrain.height(s.pos.x, s.pos.z);
                 let view = View { pos: s.pos, forward: s.forward(), fov_y: 55f32.to_radians(), width: args.width, height: args.height, above_ground: above };
-                let t0 = std::time::Instant::now();
-                let img = r.render_image(&view, &light, Show::default());
-                let file = dir.join(format!("{name}{}.png", if args.tag.is_empty() { String::new() } else { format!("_{}", args.tag) }));
-                img.save(&file).expect("save");
-                eprintln!("[flora] {} ({:.1?})", file.display(), t0.elapsed());
+                let tag = if args.tag.is_empty() { String::new() } else { format!("_{}", args.tag) };
+                let mut env = env.clone();
+                for f in 0..args.frames {
+                    let t0 = std::time::Instant::now();
+                    let img = r.render_image(&view, &env.light(), Show::default());
+                    let number = if args.frames > 1 { format!("_{f:04}") } else { String::new() };
+                    let file = dir.join(format!("{name}{tag}{number}.png"));
+                    img.save(&file).expect("save");
+                    eprintln!("[flora] {} ({:.1?})", file.display(), t0.elapsed());
+                    env.step(1.0 / 15.0);
+                }
             }
         }
         None => {

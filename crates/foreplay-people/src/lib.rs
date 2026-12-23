@@ -23,12 +23,19 @@
 //! * **Bodies** come from Meta's MHR scan space (Apache-2.0, cooked into
 //!   `data/mhr_people.fpb`): 20 body and 20 face-shape components learned
 //!   from real people, matched to the height and mass you ask for.
+//! * **Body sliders**: [`PersonRecipe::body`] changes one [`BodyArea`] at a
+//!   time (waist, hips, chest, thighs...), and [`BODY_TYPES`] holds named
+//!   builds to start from, slim to heavy to very muscular.
 //! * **Skeleton** is Genny's anatomy ([`foreplay_anatomy`]): bones, 86
 //!   muscles and a tissue cage fitted to each body, so
 //!   `foreplay_render::anatomy::GennyCharacter` can add muscle and fat
 //!   motion on top (`Person::anatomy`).
 //! * **Faces** are driven by named facial muscles ([`FaceMuscles`], FACS
 //!   action units) or ready [`Expression`]s.
+//! * **Scanned faces and expressions**: [`PersonRecipe::scan_face`] gives
+//!   faces from Google's GNM Head (Apache-2.0), learned from real
+//!   head scans, and [`Person::set_scan_expression`] whole smiles, winks and
+//!   frowns from the same scans ([`scan_face`]).
 //! * **Clothes**: [`Outfit`] paints everyday clothes and hair onto the skin
 //!   (vertex colours in [`PersonMesh::colors`]) so crowds read as dressed.
 //! * **Motion**: [`Motion::Idle`], [`Motion::Walk`], [`Motion::Run`], or any
@@ -39,13 +46,20 @@
 #![forbid(unsafe_code)]
 
 pub mod basis;
+pub mod body_shape;
+pub mod body_types;
 pub mod extremities;
 pub mod face;
 pub mod motion;
 pub mod mover;
 pub mod outfit;
 pub mod person;
+pub mod scan_cast;
+pub mod scan_face;
+pub mod scan_feature;
 
+pub use body_shape::{BodyArea, BodyShape, BodyTape};
+pub use body_types::{BODY_TYPES, BodyType, body_type};
 pub use face::{Expression, FaceMuscles};
 pub use foreplay_anatomy::pose::{PoseSpec, Side};
 pub use foreplay_motion::own::Style;
@@ -53,3 +67,6 @@ pub use motion::Motion;
 pub use mover::{MotionLibrary, Mover};
 pub use outfit::{Hair, Legs, Outfit, Region, Sleeves};
 pub use person::{Person, PersonError, PersonMesh, PersonRecipe};
+pub use scan_cast::{GroupFace, SCAN_CAST, ScanPerson, scan_person};
+pub use scan_face::{ScanExpression, ScanFaces, ScanGroup};
+pub use scan_feature::ScanFeature;

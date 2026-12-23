@@ -221,6 +221,32 @@ impl SegMap {
         let local = add(scale(along, self.k_axial), scale(radial, self.k_radial));
         add(self.big_a, mat_vec(&self.rot, local))
     }
+
+    /// The inverse as (matrix rows, offset).
+    fn inverse(&self) -> ([[f32; 3]; 3], [f32; 3]) {
+        // q -> a + (radial/k_radial + axial/k_axial) of R^T (q - A)
+        let (r, u) = (&self.rot, self.axis);
+        let kr = 1.0 / self.k_radial;
+        let ka = 1.0 / self.k_axial - kr;
+        let mut m = [[0.0f32; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, o) in row.iter_mut().enumerate() {
+                let ut = u[0] * r[j][0] + u[1] * r[j][1] + u[2] * r[j][2];
+                *o = kr * r[j][i] + ka * u[i] * ut;
+            }
+        }
+        (m, sub(self.a, mat_vec(&m, self.big_a)))
+    }
+}
+
+/// Solves `m x = v`; `None` if the matrix is close to singular.
+fn solve3(m: &[[f32; 3]; 3], v: [f32; 3]) -> Option<[f32; 3]> {
+    let col = |c: usize| [m[0][c], m[1][c], m[2][c]];
+    let (a, b, c) = (col(0), col(1), col(2));
+    let det = dot(a, cross(b, c));
+    (det.abs() > 0.2).then(|| {
+        [dot(v, cross(b, c)) / det, dot(a, cross(v, c)) / det, dot(a, cross(b, v)) / det]
+    })
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -445,8 +471,15 @@ impl GennyBody {
             }
         }
         let mut out = GennyBody { triangles: m.triangles.clone(), finger_pivots, ..Default::default() };
+        // The scan stands with its arms half lowered. The rest skin is the one
+        // whose blend in that pose gives the scan back, so shoulders and
+        // armpits keep their real shape near the poses people stand in
+        // (blending into the T-pose instead makes lowered shoulders slump).
+        let back: Vec<_> = joint_info.iter().map(|j| j.map(|(_, map)| map.inverse())).collect();
         for (vi, p) in m.positions.iter().enumerate() {
             let mut q = [0.0f32; 3];
+            let mut blend = [[0.0f32; 3]; 3];
+            let mut offset = [0.0f32; 3];
             let mut wsum = 0.0;
             let mut per_bone: Vec<(u32, f32)> = Vec::with_capacity(8);
             for k in 0..8 {
@@ -454,7 +487,14 @@ impl GennyBody {
                 if w <= 0.0 {
                     continue;
                 }
-                let Some((bi, map)) = joint_info[m.skin_joints[vi][k] as usize] else { continue };
+                let ji = m.skin_joints[vi][k] as usize;
+                let Some((bi, map)) = joint_info[ji] else { continue };
+                if let Some((inv, o)) = &back[ji] {
+                    for r in 0..3 {
+                        blend[r] = add(blend[r], scale(inv[r], w));
+                    }
+                    offset = add(offset, scale(*o, w));
+                }
                 q = add(q, scale(map.apply(*p), w));
                 wsum += w;
                 if let Some(e) = per_bone.iter_mut().find(|e| e.0 == bi) {
@@ -468,6 +508,12 @@ impl GennyBody {
                 per_bone = vec![(bone_index(asset, "sacrum").unwrap_or(0) as u32, 1.0)];
             } else {
                 q = scale(q, 1.0 / wsum);
+                let target = sub(scale(*p, wsum), offset);
+                // Scales are near 1 / k_h; bring the matrix near 1 to judge it.
+                let near = blend.map(|r| scale(r, k_h / wsum));
+                if let Some(x) = solve3(&near, scale(target, k_h / wsum)) {
+                    q = x;
+                }
             }
             per_bone.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
             per_bone.truncate(4);

@@ -260,3 +260,174 @@ fn fingers_bend_at_their_own_joints() {
     }
     assert!(stretched < 20, "{stretched} stretched edges");
 }
+
+#[test]
+fn scan_faces_change_the_head_only_and_are_the_seeds_own() {
+    use foreplay_people::ScanFaces;
+    let plain = PersonRecipe::woman(3, 1.68, 61.0);
+    let recipe = PersonRecipe {
+        scan_face: 1.0,
+        ..plain
+    };
+    let far = |a: &Person, b: &Person| -> (f32, f32) {
+        // Without the expression: scanned faces rest their lids differently.
+        let (a, b) = (&a.body.rest_positions, &b.body.rest_positions);
+        let top = a.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        let mut m = (0.0f32, 0.0f32);
+        for (p, q) in a.iter().zip(b) {
+            let d = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>().sqrt();
+            let side = if p[1] > top - 0.33 { &mut m.0 } else { &mut m.1 };
+            *side = side.max(d);
+        }
+        m
+    };
+    let a = Person::new(&recipe).unwrap();
+    assert_eq!(a.rest_skin(), Person::new(&recipe).unwrap().rest_skin());
+    let other = Person::new(&PersonRecipe { seed: 4, ..recipe }).unwrap();
+    assert!(far(&a, &other).0 > 0.003, "two seeds, two faces");
+
+    // The mean head's own numbers give the mean head back.
+    let faces = ScanFaces::builtin();
+    let bare = PersonRecipe {
+        face_variety: 0.0,
+        sculpted_head: 0.0,
+        sex: 1.0,
+        ..plain
+    };
+    let same = PersonRecipe {
+        scan_face: 1.0,
+        ..bare
+    };
+    let mean = Person::with_scan_face(&same, &faces.origin).unwrap();
+    let (head, body) = far(&Person::new(&bare).unwrap(), &mean);
+    assert!(head < 1e-3 && body < 1e-3, "{head} {body}");
+}
+
+#[test]
+fn scan_expressions_move_the_face_and_switch_off() {
+    use foreplay_people::ScanExpression;
+    let mut p = Person::new(&PersonRecipe::man(5, 1.8, 78.0)).unwrap();
+    let rest = p.rest_skin();
+    let top = rest.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+    for e in ScanExpression::ALL {
+        p.set_scan_expression(e, 1.0);
+        let mut most = 0.0f32;
+        for (a, b) in rest.iter().zip(&p.rest_skin()) {
+            let d = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+            assert!(d < 1e-4 || a[1] > top - 0.33, "{e:?} moved the body");
+            most = most.max(d);
+        }
+        assert!((0.002..0.06).contains(&most), "{e:?} moves {most} m");
+        p.set_scan_expression(e, 0.0);
+        assert_eq!(rest, p.rest_skin());
+    }
+}
+
+#[test]
+fn damaged_scan_face_files_are_errors() {
+    use foreplay_people::scan_face::{BUILTIN_SCAN_FACES as B, ScanFaces};
+    assert!(ScanFaces::from_bytes(&B[..B.len() - 1]).is_err());
+    assert!(ScanFaces::from_bytes(b"FPGF0001").is_err());
+    let mut b = B.to_vec();
+    b[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(ScanFaces::from_bytes(&b).is_err());
+}
+
+/// Cheeks and jaw widen with body mass; the skull does not follow as much.
+#[test]
+fn heavier_people_have_fuller_scanned_faces() {
+    let base = &foreplay_people::basis::Basis::builtin().base;
+    let nearest = |q: [f32; 3]| {
+        let d2 = |p: &[f32; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>();
+        (0..base.len())
+            .min_by(|&a, &b| d2(&base[a]).total_cmp(&d2(&base[b])))
+            .unwrap()
+    };
+    let (cheek, skull) = (nearest([0.06, 1.55, 0.08]), nearest([0.08, 1.68, 0.03]));
+    let faces = foreplay_people::ScanFaces::builtin();
+    assert!((20.0..30.0).contains(&faces.average_bmi));
+    for sex in [0.0, 1.0] {
+        let wide = |bmi: f32| {
+            let mut c = faces.average(sex, [1.0; 4]);
+            faces.set_weight(&mut c, bmi);
+            let mut v = base.clone();
+            faces.add_into(&mut v, &c, 1.0);
+            (v[cheek][0], v[skull][0])
+        };
+        let (lean, heavy) = (wide(19.0), wide(38.0));
+        let (grown, bone) = (heavy.0 - lean.0, heavy.1 - lean.1);
+        assert!((0.004..0.03).contains(&grown), "cheek {grown} m");
+        assert!(bone < 0.6 * grown, "skull {bone} m, cheek {grown} m");
+    }
+}
+
+/// Skin tone goes with the scanned face, and every tone still turns up.
+#[test]
+fn scanned_people_have_a_skin_tone_that_fits_their_face() {
+    use foreplay_people::ScanFaces;
+    let (mut fair, mut tan, mut deep) = (0, 0, 0);
+    for seed in 0..2000 {
+        let r = PersonRecipe::random_scanned(seed);
+        assert_eq!(r.skin_tone, ScanFaces::skin_tone(seed));
+        let g = ScanFaces::groups(seed);
+        let black = g[3] / g.iter().sum::<f32>();
+        if black < 0.05 {
+            assert!(r.skin_tone < 0.72, "seed {seed}: {}", r.skin_tone);
+        }
+        if black > 0.8 {
+            assert!(r.skin_tone > 0.6, "seed {seed}: {}", r.skin_tone);
+        }
+        match r.skin_tone {
+            t if t < 0.3 => fair += 1,
+            t if t < 0.6 => tan += 1,
+            _ => deep += 1,
+        }
+    }
+    assert!(fair > 150 && tan > 600 && deep > 300, "{fair} {tan} {deep}");
+}
+
+/// Everyone in the scanned cast builds, has a name of their own and a face
+/// of their own.
+#[test]
+fn the_scan_cast_builds_and_nobody_shares_a_face() {
+    use foreplay_people::{SCAN_CAST, scan_person};
+    let mut seen: Vec<(&str, Vec<[f32; 3]>)> = Vec::new();
+    for p in SCAN_CAST {
+        assert_eq!(scan_person(&p.name.to_uppercase()), Some(p));
+        let person = p.person().unwrap();
+        assert_eq!(person.recipe.skin_tone, p.skin_tone);
+        let skin = person.rest_skin();
+        for (name, other) in &seen {
+            assert_ne!(*name, p.name);
+            assert!(skin != *other, "{name} and {} look the same", p.name);
+        }
+        seen.push((p.name, skin));
+    }
+}
+
+/// Each scanned-face slider moves its own measurement and no other.
+#[test]
+fn scan_feature_sliders_keep_to_their_own_measurement() {
+    use foreplay_people::{ScanFaces, ScanFeature};
+    let faces = ScanFaces::builtin();
+    let measure = |c: &[f32]| {
+        let mut v = foreplay_people::basis::Basis::builtin().base.clone();
+        faces.add_into(&mut v, c, 1.0);
+        ScanFeature::ALL.map(|f| f.measure(&v))
+    };
+    let mean = faces.average(0.0, [1.0; 4]);
+    let before = measure(&mean);
+    for f in ScanFeature::ALL {
+        let mut c = mean.clone();
+        faces.shape(&mut c, &[(f, 2.0)]);
+        let after = measure(&c);
+        for g in ScanFeature::ALL {
+            let mm = (after[g as usize] - before[g as usize]) * 1000.0;
+            if g == f {
+                assert!(mm > 1.0 && mm < 8.0, "{f:?} moved {mm} mm");
+            } else {
+                assert!(mm.abs() < 0.4, "{f:?} moved {g:?} by {mm} mm");
+            }
+        }
+    }
+}

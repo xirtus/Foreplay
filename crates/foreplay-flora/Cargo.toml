@@ -18,6 +18,9 @@ gilrs = { workspace = true }
 foreplay-audio = { path = "../foreplay-audio" }
 foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
 foreplay-core = { path = "../foreplay-core" }
+foreplay-ground = { path = "../foreplay-ground" }
+foreplay-quarry = { path = "../foreplay-quarry" }
+foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }
 
 [[bin]]
 name = "flora_forest"

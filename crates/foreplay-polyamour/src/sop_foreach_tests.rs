@@ -14,7 +14,7 @@ use bevy_math::Vec3;
 use std::sync::Arc;
 
 /// Separate unit quads, one per piece, each with its own `piece` id.
-fn quads(n: usize) -> GeoDetail {
+pub(crate) fn quads(n: usize) -> GeoDetail {
     let mut g = GeoDetail::new();
     let side = (n as f64).sqrt().ceil() as usize;
     let ids: Vec<i32> = (0..n as i32).collect();
@@ -28,7 +28,7 @@ fn quads(n: usize) -> GeoDetail {
     g
 }
 
-fn set_ids(g: &mut GeoDetail, name: &str, ids: &[i32]) {
+pub(crate) fn set_ids(g: &mut GeoDetail, name: &str, ids: &[i32]) {
     g.ensure_attr(
         AttrDomain::Primitive,
         name,
@@ -104,6 +104,11 @@ fn cook(p: ForEachParams, input: GeoDetail) -> Cooked {
 
 fn by_piece(body: SopDag) -> ForEachParams {
     ForEachParams::pieces(body, AttrDomain::Primitive, "piece")
+}
+
+/// A loop over `piece` whose body hands its piece on.
+pub(crate) fn empty_body(input: &[Arc<GeoDetail>]) -> (Arc<GeoDetail>, LoopReport) {
+    cook_in(&mut SopCache::new(), by_piece(chain(vec![])), input).unwrap()
 }
 
 fn on_threads<T: Send>(n: usize, f: impl FnOnce() -> T + Send) -> T {

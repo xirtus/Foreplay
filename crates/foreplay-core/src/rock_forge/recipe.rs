@@ -11,7 +11,7 @@ use super::*;
 /// Compile local object geometry with stable piece IDs and assembly offsets.
 ///
 /// Terrain-scale placement uses this cook for its bounded outcrops. A cave or tunnel needs the
-/// terrain volume cook with the route and clearance input.
+/// route: see [`super::cook_cave_volume`].
 pub fn cook_rock_recipe(recipe: &RockRecipe) -> Result<Vec<FracturedRockPiece>, RockError> {
     recipe.validate().map_err(RockError::InvalidRecipe)?;
     if matches!(recipe.output, RockOutput::Cave | RockOutput::Tunnel) {

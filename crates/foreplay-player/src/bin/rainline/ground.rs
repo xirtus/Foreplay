@@ -218,6 +218,42 @@ fn rock(
     Ok(())
 }
 
+/// Where the granite boulder stands.
+pub const GRANITE_AT: Vec2 = Vec2::new(3.9, -3.0);
+
+/// RockForge's granite boulder on the bank below the hornbeam, whole and close to the path:
+/// the rock to look at rain on. Surface 76; the look is `rock_look` in environment.wgsl.
+/// `uv` = bed and freshness, `hinge` = openness, height above the ground, 0.
+pub fn granite_boulder() -> Result<Mesh, String> {
+    use foreplay_quarry::{Lithology, StoneSpec, quarry};
+    let spec = StoneSpec {
+        cells: 144,
+        wear: 0.6,
+        buried: 0.3,
+        chips: 4,
+        cracks: 1,
+        steps: 1,
+        ..StoneSpec::new(Lithology::Granite, Vec3::new(1.15, 0.85, 0.95), 11)
+    };
+    let mut rock = quarry(&spec)?;
+    let lod = rock.lods.swap_remove(0);
+    let foot = GRANITE_AT.extend(terrain_height(GRANITE_AT.x, GRANITE_AT.y));
+    let base = Vec3::new(foot.x, foot.z, foot.y);
+    let vertices = lod
+        .vertices
+        .iter()
+        .map(|v| {
+            let p = Vec3::from(v.pos);
+            let mut out = Vertex::new(base + p, Vec3::from(v.normal).normalize_or(Vec3::Y), [0.2; 3], 76).with_uv(v.uv[0], v.uv[1]);
+            out.hinge = [v.aux, p.y, 0.0];
+            out
+        })
+        .collect();
+    let mesh = Mesh { vertices, indices: lod.indices };
+    mesh.validate()?;
+    Ok(mesh)
+}
+
 /// Cook the exact meshes shared by the visible reach and Neptune's crest raster.
 pub fn river_obstacles() -> Result<[Mesh; 2], String> {
     let cook =

@@ -385,7 +385,7 @@ pub enum SopOp {
         rotate_deg: [f32; 3],
         scale: [f32; 3],
     },
-    /// 4. Exact BSP boolean CSG via `foreplay_core::csg`.
+    /// 4. Exact solid boolean ([`crate::ops::boolean_csg_geo`]).
     BooleanCsg { op: BooleanOp },
     /// 5. Stratified/Poisson surface scatter with optional viability mask attribute.
     Scatter {
@@ -569,6 +569,9 @@ pub enum SopOp {
     /// Footprint polygons to whole buildings: walls with cut openings, floors, trims and roof
     /// ([`crate::building_shell`]).
     BuildingShell(Box<crate::building_shell::BuildingShellParams>),
+    /// Exact solid boolean with shatter, contact graph and a choice of solver
+    /// ([`crate::solid_boolean`]).
+    SolidBoolean(crate::solid_boolean::SolidBooleanParams),
 }
 
 /// Node record inside [`SopDag`].
@@ -1409,7 +1412,10 @@ fn eval_sop_op(
                 node: node_id,
                 port: 1,
             })?;
-            Ok(boolean_csg_geo(a, b, *op))
+            boolean_csg_geo(a, b, *op).map_err(|e| SopError::Modeling {
+                node: node_id,
+                msg: format!("BooleanCsg: {e}"),
+            })
         }
         SopOp::Scatter {
             count,
@@ -1892,14 +1898,27 @@ fn eval_sop_op(
                 port: 0,
             })?;
             let second = inputs.get(1).map(|g| g.as_ref());
-            let (geo, delta) = crate::sop_layout_ops::cook(op, src, second).map_err(|e| {
-                SopError::Modeling {
+            let (geo, delta) =
+                crate::sop_layout_ops::cook(op, src, second).map_err(|e| SopError::Modeling {
                     node: node_id,
                     msg: format!("{}: {e}", op.kind_name()),
-                }
-            })?;
+                })?;
             *topo_delta = delta;
             Ok(geo)
+        }
+        SopOp::SolidBoolean(p) => {
+            let port = |port: usize| {
+                let node = node_id;
+                inputs
+                    .get(port)
+                    .ok_or(SopError::MissingInput { node, port })
+            };
+            crate::solid_boolean::solid_boolean(port(0)?, port(1)?, p).map_err(|e| {
+                SopError::Modeling {
+                    node: node_id,
+                    msg: format!("SolidBoolean: {e}"),
+                }
+            })
         }
         SopOp::BuildingShell(p) => {
             let src = inputs.first().ok_or(SopError::MissingInput {
@@ -2068,7 +2087,8 @@ fn eval_scatter(
 
     let min_r2 = min_radius.max(0.0) * min_radius.max(0.0);
     let mut placed = 0;
-    let mut grid = (min_r2 > 0.0).then(|| crate::scatter::ReachGrid::new(min_r2, count, total_area));
+    let mut grid =
+        (min_r2 > 0.0).then(|| crate::scatter::ReachGrid::new(min_r2, count, total_area));
     let mut samples: Vec<([usize; 3], [f32; 3])> = Vec::with_capacity(count);
     let max_attempts = count.saturating_mul(16).max(64);
 

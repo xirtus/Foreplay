@@ -2,7 +2,7 @@
   "id": "terrain",
   "name": "Terrain generation",
   "category": "world",
-  "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
+  "summary": "TerrainForge: terrain graph with Merkle-cached nodes, mountain synthesis, tilted rock layers that shape cliffs, valleys and rubble, roads and BMX trails that cut the land and turn its water, rough dirt roads, dirt jumps, and a network of tracks, bike trails, animal trails and goat climbs that the land finds itself, ground colour and plant cover, hydraulic, thermal and glacial erosion, aeolian dunes, cliffs, hydrology and rivers, roads routed over the terrain with grading and roadside dressing, shore contact, local edits and a CPU/GPU compute pool.",
   "status": "shipping",
   "crate": "foreplay-terrain",
   "paths": [
@@ -12,6 +12,11 @@
     "TerrainGraph",
     "HeightField",
     "synthesize_mountain",
+    "carve_bedrock",
+    "carve_with_routes",
+    "PathNetwork",
+    "Bedrock",
+    "paint_ground",
     "route_road_anisotropic",
     "grade_terrain_with_roads",
     "GpuComputePool"
@@ -26,7 +31,8 @@
   ],
   "license": "MPL-2.0",
   "docs": [
-    "docs/ai/README.md"
+    "docs/ai/README.md",
+    "docs/design/terrainforge.md"
   ],
   "repo": "",
   "notes": "Called TerrainForge in docs/ai. Authoring and level generation: a game uses it to build or edit its world, and the island level reads the same height fields. Rocks bound to terrain come from RockForge (rockforge plugin)."

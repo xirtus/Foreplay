@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: MPL-2.0
+use crate::layout::{Brief, plan, unreachable};
+use crate::model::*;
+
+fn all() -> impl Iterator<Item = Brief> {
+    Usage::ALL.into_iter().flat_map(|u| (1..4).map(move |seed| Brief { seed, ..Brief::new(u) }))
+}
+
+#[test]
+fn every_usage_plans_soundly() {
+    for brief in all() {
+        let b = plan(&brief);
+        assert_eq!(b.problems(), Vec::<String>::new(), "{:?}", brief.usage);
+        for (s, st) in b.storeys.iter().enumerate() {
+            let rooms: f64 = st.rooms.iter().map(Room::area).sum();
+            assert!((rooms - brief.width * brief.depth).abs() < 1e-6, "{:?} {s}: rooms leave gaps", brief.usage);
+            let lost = unreachable(st);
+            assert!(lost.is_empty(), "{:?} storey {s}: {} rooms without a door", brief.usage, lost.len());
+        }
+        eprintln!("{:?}: {} rooms, {} items", brief.usage, b.storeys.iter().map(|s| s.rooms.len()).sum::<usize>(), b.item_count());
+    }
+}
+
+#[test]
+fn odd_sizes_still_plan() {
+    for u in Usage::ALL {
+        for (w, d, rooms) in [(8.0, 8.0, None), (14.0, 9.0, Some(1)), (50.0, 24.0, Some(14)), (12.5, 30.0, Some(6))] {
+            let b = plan(&Brief { width: w, depth: d, rooms, storeys: 3, ..Brief::new(u) });
+            assert_eq!(b.problems(), Vec::<String>::new(), "{u:?} {w}x{d}");
+            for st in &b.storeys {
+                assert!(unreachable(st).is_empty(), "{u:?} {w}x{d} {rooms:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn same_brief_same_building() {
+    let brief = Brief::new(Usage::Office);
+    assert_eq!(plan(&brief), plan(&brief));
+}
+
+#[test]
+fn every_room_that_should_have_things_has_them() {
+    use ItemKind as I;
+    use RoomKind as K;
+    for brief in all() {
+        let b = plan(&brief);
+        for r in b.storeys.iter().flat_map(|s| &s.rooms) {
+            let has = |k: I| r.items.iter().any(|i| i.kind == k);
+            let ok = match r.kind {
+                K::Bathroom | K::Toilets => has(I::Toilet) && has(I::Basin),
+                K::Kitchen => has(I::Fridge) && has(I::BaseCabinet),
+                K::Bedroom | K::HotelRoom => has(I::Bed),
+                K::Office | K::OpenOffice => has(I::Desk) && (has(I::Monitor) || has(I::Laptop)),
+                K::Living => has(I::Sofa) && has(I::Television),
+                K::Meeting => has(I::MeetingTable) && has(I::Chair),
+                K::Classroom => has(I::Desk) && has(I::Whiteboard),
+                _ => true,
+            };
+            assert!(ok, "{:?} {:?} {:?} {:?}", brief.usage, r.kind, r.outline, r.items.iter().map(|i| i.kind).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[test]
+fn frames_have_everything_and_nothing_is_loose() {
+    use crate::frame::{Detail, build};
+    use crate::parts::{GROUND, PartKind as P};
+    for u in Usage::ALL {
+        let b = plan(&Brief::new(u));
+        let t = std::time::Instant::now();
+        let f = build(&b, Detail::for_building(&b));
+        let ms = t.elapsed().as_millis();
+        // everything hangs together with the ground
+        let mut up: Vec<u32> = (0..f.parts.len() as u32).collect();
+        fn root(up: &mut [u32], mut i: u32) -> u32 {
+            while up[i as usize] != i {
+                up[i as usize] = up[up[i as usize] as usize];
+                i = up[i as usize];
+            }
+            i
+        }
+        let mut grounded = Vec::new();
+        for j in &f.joints {
+            if j.b == GROUND {
+                grounded.push(j.a);
+            } else {
+                let (a, b) = (root(&mut up, j.a), root(&mut up, j.b));
+                up[a as usize] = b;
+            }
+        }
+        let g: std::collections::HashSet<u32> = grounded.iter().map(|&i| root(&mut up, i)).collect();
+        let mut loose = std::collections::BTreeMap::new();
+        for i in 0..f.parts.len() as u32 {
+            if !g.contains(&root(&mut up, i)) {
+                *loose.entry(name(&b, &f.parts[i as usize])).or_insert(0) += 1;
+            }
+        }
+        assert!(loose.is_empty(), "{u:?} has loose parts: {loose:?}");
+        let mut n = std::collections::BTreeMap::new();
+        for p in &f.parts {
+            *n.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
+        }
+        eprintln!("{u:?}: {} parts {} joints {:.0} t, {ms} ms, loose {loose:?}\n   {n:?}", f.parts.len(), f.joints.len(), f.mass() / 1000.0);
+        for k in [P::Drywall, P::Glass, P::Item, P::FloorFinish, P::Ceiling, P::Wire] {
+            assert!(f.parts.iter().any(|p| p.kind == k), "{u:?} has no {k:?}");
+        }
+    }
+}
+
+fn name(b: &Building, p: &crate::parts::Part) -> String {
+    let item = b.storeys.iter().flat_map(|s| &s.rooms).flat_map(|r| r.items.iter().map(move |i| (r.kind, i))).find(|(_, i)| i.id == p.owner.item);
+    match item {
+        Some((r, i)) => format!("{:?} in {r:?}", i.kind),
+        None => format!("{:?} {:?}", p.kind, p.material),
+    }
+}
+
+mod edits {
+    use super::*;
+    use crate::edit::{Edit, Project, Target, pick};
+    use crate::frame::{Detail, build};
+    use bevy_math::Vec3;
+
+    fn find(p: &Project, s: usize, k: RoomKind) -> Id {
+        p.building.storeys[s].rooms.iter().find(|r| r.kind == k).unwrap_or_else(|| panic!("no {k:?}")).id
+    }
+
+    #[test]
+    fn a_click_goes_from_the_thing_to_the_building() {
+        let p = Project::new(Brief::new(Usage::House));
+        let f = build(&p.building, Detail::for_building(&p.building));
+        let room = p.building.room(find(&p, 0, RoomKind::Living)).expect("room").1;
+        let sofa = room.items.iter().find(|i| i.kind == ItemKind::Sofa).expect("sofa");
+        let at = Vec3::new(sofa.position[0] as f32, sofa.position[1] as f32, p.building.storeys[0].elevation as f32);
+        let from = at + Vec3::Z * 1.8;
+        let hit = pick(&f.parts, from, Vec3::NEG_Z, |_| false).expect("a hit");
+        let ladder = Target::ladder(&p.building, &f.parts, &hit, Vec3::NEG_Z);
+        assert!(matches!(ladder[0], Target::Item(_)), "{ladder:?}");
+        assert_eq!(ladder[1..], [Target::Room(room.id), Target::Storey(0), Target::Building]);
+        // from the street, the wall means the room behind it
+        let hit = pick(&f.parts, Vec3::new(1.0, -20.0, 2.6), Vec3::Y, |_| false).expect("the front");
+        let ladder = Target::ladder(&p.building, &f.parts, &hit, Vec3::Y);
+        assert!(matches!(ladder[0], Target::Room(_)), "{ladder:?}");
+        for t in ladder {
+            assert!(f.parts.iter().any(|q| t.holds(&p.building, q)), "{t:?} holds nothing");
+            assert!(!p.title(t).is_empty());
+        }
+    }
+
+    #[test]
+    fn rooms_can_be_emptied_changed_divided_and_joined() {
+        let mut p = Project::new(Brief::new(Usage::House));
+        let start = p.building.clone();
+        let living = find(&p, 0, RoomKind::Living);
+        p.apply(&Edit::Empty(Target::Room(living))).expect("empty");
+        assert!(p.building.room(living).expect("room").1.items.iter().all(|i| i.kind == ItemKind::CeilingLight));
+        p.apply(&Edit::RoomKind(living, RoomKind::Office)).expect("an office");
+        assert!(p.building.room(living).expect("room").1.items.iter().any(|i| i.kind == ItemKind::Desk));
+        let n = p.building.storeys[0].rooms.len();
+        p.apply(&Edit::Split { room: living, across: false, at: 0.5 }).expect("divide");
+        assert_eq!(p.building.storeys[0].rooms.len(), n + 1);
+        let new = p.building.storeys[0].rooms.last().expect("new").id;
+        p.apply(&Edit::Merge(living, new)).expect("join");
+        assert_eq!(p.building.storeys[0].rooms.len(), n);
+        assert_eq!(p.building.room(living).expect("room").1.outline.len(), 4);
+        // the rest of the house was left alone
+        assert_eq!(p.building.storeys[1], start.storeys[1]);
+        for _ in 0..4 {
+            assert!(p.undo());
+        }
+        assert_eq!(p.building, start);
+        assert!(p.redo() && !p.building.room(living).expect("room").1.items.iter().any(|i| i.kind == ItemKind::Sofa));
+        let stair = find(&p, 0, RoomKind::StairHall);
+        assert!(p.apply(&Edit::RoomKind(stair, RoomKind::Bedroom)).is_err());
+    }
+
+    #[test]
+    fn edited_rooms_live_through_more_floors() {
+        let mut p = Project::new(Brief::new(Usage::Office));
+        let open = find(&p, 1, RoomKind::OpenOffice);
+        p.apply(&Edit::RoomKind(open, RoomKind::Classroom)).expect("classroom");
+        p.apply(&Edit::Storeys(9)).expect("more floors");
+        assert_eq!(p.building.storeys.len(), 9);
+        assert_eq!(p.building.room(open).expect("room").1.kind, RoomKind::Classroom);
+        p.apply(&Edit::StoreyHeight(4.4)).expect("taller");
+        assert_eq!(p.building.room(open).expect("room").1.kind, RoomKind::Classroom);
+        p.apply(&Edit::Usage(Usage::Hotel)).expect("a hotel");
+        assert_eq!(p.building.usage, Usage::Hotel);
+    }
+
+    /// Every control on every selection either works or says why not, and what comes out stands.
+    #[test]
+    fn every_control_leaves_a_sound_building() {
+        use crate::edit::ControlKind;
+        for u in [Usage::House, Usage::Office] {
+            let p = Project::new(Brief { storeys: 2, ..Brief::new(u) });
+            let st = &p.building.storeys[0];
+            let mut all = vec![Target::Building, Target::Storey(0)];
+            all.extend(st.rooms.iter().map(|r| Target::Room(r.id)));
+            all.extend(st.walls.iter().map(|w| Target::Wall(w.id)));
+            all.extend(st.rooms.iter().filter_map(|r| r.items.first()).map(|i| Target::Item(i.id)));
+            let (mut done, mut refused) = (0, std::collections::BTreeMap::new());
+            for t in all {
+                for c in p.controls(t) {
+                    let values = match &c.kind {
+                        ControlKind::Slider { value, min, max, step, .. } => vec![(value + 3.0 * step).min(*max), (value + min) * 0.5],
+                        ControlKind::Choice { options, .. } => (0..options.len()).map(|n| n as f64).collect(),
+                        ControlKind::Button => vec![0.0],
+                    };
+                    for v in values {
+                        let e = p.turn(t, &c.name, v).unwrap_or_else(|| panic!("{t:?} {} does nothing", c.name));
+                        let mut q = p.clone();
+                        match q.apply(&e) {
+                            Ok(()) => {
+                                done += 1;
+                                assert!(q.building.problems().is_empty(), "{e:?}");
+                            }
+                            Err(why) => *refused.entry(why).or_insert(0) += 1,
+                        }
+                    }
+                }
+            }
+            eprintln!("{u:?}: {done} edits done, refused {refused:?}");
+            assert!(done > 60);
+        }
+    }
+}
+
+#[cfg(feature = "collapse")]
+mod falls {
+    use super::*;
+    use crate::frame::{Detail, build};
+    use crate::wreck::{Limb, Wreck};
+    use bevy_math::Vec3;
+
+    fn wreck(u: Usage) -> Wreck {
+        let b = plan(&Brief::new(u));
+        Wreck::new(build(&b, Detail::for_building(&b)), crate::ground::Ground::around(&b), 1.0 / 60.0)
+    }
+
+    #[test]
+    fn left_alone_they_stand() {
+        for u in Usage::ALL {
+            let t = std::time::Instant::now();
+            let mut w = wreck(u);
+            let made = t.elapsed().as_millis();
+            let all = w.parts.len();
+            let t = std::time::Instant::now();
+            for _ in 0..60 {
+                w.step(Vec3::ZERO);
+            }
+            eprintln!("{u:?}: made in {made} ms, {} reinforced, {} of {all} stand, 60 steps {} ms", w.reinforced, w.tally.standing_parts, t.elapsed().as_millis());
+            assert_eq!(w.tally.standing_parts, all, "{u:?} lost parts by itself");
+        }
+    }
+
+    #[test]
+    fn a_giant_arm_goes_through_a_house() {
+        let mut w = wreck(Usage::House);
+        let at = |t: f32| (Vec3::new(-6.0 + 9.0 * t, 4.0, 3.5), Vec3::new(-6.0 + 9.0 * t, -6.0, 9.5));
+        let (a, b) = at(0.0);
+        w.add_limb(Limb { a, b, radius: 1.1 });
+        let all = w.parts.len();
+        let mut worst = (0.0f32, 0.0f32);
+        for i in 1..=150 {
+            let (a, b) = at((i as f32 / 60.0).min(1.6));
+            w.move_limb(0, a, b);
+            w.step(Vec3::ZERO);
+            worst = (worst.0.max(w.tally.structure_ms), worst.1.max(w.tally.pieces_ms));
+            if i % 15 == 0 {
+                eprintln!("{i}: {:?} worst {worst:?}", w.tally);
+            }
+        }
+        assert!(w.tally.standing_parts < all * 9 / 10, "nothing fell");
+        // what crumbled is no longer there; everything else must still be on the ground
+        let lost: Vec<_> = w.parts.iter().zip(&w.gone).filter(|(_, gone)| !**gone).map(|(p, _)| p).filter(|p| !(p.center.is_finite() && p.center.z > -3.0 && p.center.length() < 200.0)).map(|p| (p.kind, p.center, p.half)).collect();
+        assert!(lost.is_empty(), "{} lost: {:?}", lost.len(), &lost[..lost.len().min(6)]);
+    }
+
+    #[test]
+    fn a_house_burns_from_the_living_room() {
+        use crate::fire::Fire;
+        use crate::model::RoomKind;
+        let b = plan(&Brief::new(Usage::House));
+        let mut w = Wreck::new(build(&b, Detail::for_building(&b)), crate::ground::Ground::around(&b), 1.0 / 60.0);
+        let mut f = Fire::new(&w);
+        // an hour of fire in a minute
+        f.haste = 60.0;
+        let room = b.storeys[0].rooms.iter().find(|r| r.kind == RoomKind::Living).expect("a living room");
+        let seat = room.items.iter().find(|i| i.kind == crate::model::ItemKind::Sofa).expect("a sofa");
+        let sofa = w.parts.iter().find(|p| p.owner.item == seat.id).expect("its parts").center;
+        f.light(&w, sofa, 0.35);
+        let (lo, hi) = room.bounds();
+        let (lo, hi) = (Vec3::new(lo[0] as f32, lo[1] as f32, 0.0), Vec3::new(hi[0] as f32, hi[1] as f32, 2.4));
+        let mut slow = 0.0f32;
+        let mut hottest = 0.0f32;
+        for i in 1..=3600 {
+            if f.step(&mut w, 1.0 / 60.0) {
+                slow = slow.max(f.ms);
+            }
+            w.step(Vec3::ZERO);
+            let c = w.take_changed();
+            f.moved(&w, &c);
+            hottest = hottest.max(f.room(lo, hi));
+            if i % 600 == 0 {
+                let gone = w.gone.iter().filter(|g| **g).count();
+                eprintln!("{:>3} s: room {:>4.0} C, {} flames, {gone} gone, {} stand, fire {:.1} ms, {:?}", i / 60, f.room(lo, hi), f.flames.len(), w.tally.standing_parts, f.ms, (w.tally.structure_ms, w.tally.pieces_ms));
+            }
+        }
+        assert!(hottest > 500.0, "the room only got to {hottest} C");
+        assert!(w.tally.standing_parts < w.parts.len() * 8 / 10, "nothing burnt down");
+    }
+}

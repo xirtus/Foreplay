@@ -21,9 +21,11 @@ struct Frame {
     planes: array<vec4<f32>, 6>,
     screen: vec4<f32>,       // w, h, 1/w, 1/h
     terrain: vec4<f32>,      // size, samples per side, cell, litter
-    shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer)
+    shadow_dir: vec4<f32>,   // direction a shadow / bake view looks from (toward viewer); w = no ferns nearer than this (m)
     causal: vec4<f32>,       // moisture, temperature_c, burn_severity, char_severity
     relief: vec4<f32>,       // parallax depth in uv units: ground, bark, rock, litter (0 = flat)
+    gusts: vec4<f32>,        // xy = how far the air has moved (m), z = gustiness 0..1
+    haze: vec4<f32>,         // under the trees: per metre at the ground, that height, 1/m thinning, reach (m)
 };
 
 struct Arch {
@@ -140,17 +142,25 @@ fn fbm2(p: vec2<f32>, oct: i32) -> f32 {
     return s / (1.0 - a * 2.0 + 1e-4) * 0.5 + 0.0;
 }
 
-// Wind sway in world space for a point `h01` up a tree of height `ht`.
-fn wind_offset(h01: f32, flex: f32, phase: f32, tree_phase: f32, ht: f32, t: f32) -> vec3<f32> {
+// The gust at a point, compared with the average wind. A crown does not feel eddies smaller than
+// a few metres. The gusts are those that ground cover and particles read (foreplay-ground).
+fn tree_gust(xz: vec2<f32>) -> f32 {
+    return wind_gust(xz, frame.gusts.xy, frame.gusts.z, 3.0);
+}
+
+// How far the trunk leans with the wind at `h01` up a tree of height `ht`, in world space.
+fn trunk_lean(h01: f32, tree_phase: f32, ht: f32, t: f32, gust: f32) -> vec3<f32> {
+    let dir = vec3<f32>(frame.wind.x, 0.0, frame.wind.y);
+    return dir * (frame.wind.z * gust * 0.0065 * ht) * h01 * h01 * (0.75 + 0.25 * sin(t * 0.9 + tree_phase * 6.28));
+}
+
+// How branches and twigs swing about that lean.
+fn branch_swing(flex: f32, phase: f32, tree_phase: f32, ht: f32, t: f32, gust: f32) -> vec3<f32> {
     let w = frame.wind;
     let dir = vec3<f32>(w.x, 0.0, w.y);
     let perp = vec3<f32>(-w.y, 0.0, w.x);
-    let gust = 0.65 + 0.35 * sin(t * 0.37 + tree_phase * 3.0) * sin(t * 0.13 + tree_phase);
-    let s = w.z * gust;
-    let trunk = dir * (s * 0.010 * ht) * h01 * h01 * (0.75 + 0.25 * sin(t * 0.9 + tree_phase * 6.28));
-    let branch = (dir * 0.6 * sin(t * 1.7 + phase * 6.28 + tree_phase) + perp * 0.4 * sin(t * 2.3 + phase * 9.0)
-        + vec3<f32>(0.0, 0.35, 0.0) * sin(t * 2.0 + phase * 4.0)) * (s * 0.045 * flex * flex * min(ht, 25.0) * 0.08);
-    return trunk + branch;
+    return (dir * 0.6 * sin(t * 1.7 + phase * 6.28 + tree_phase) + perp * 0.4 * sin(t * 2.3 + phase * 9.0)
+        + vec3<f32>(0.0, 0.35, 0.0) * sin(t * 2.0 + phase * 4.0)) * (w.z * gust * 0.029 * flex * flex * min(ht, 25.0) * 0.08);
 }
 
 fn tree_rot(yaw: f32, p: vec3<f32>) -> vec3<f32> {
@@ -205,9 +215,45 @@ fn sky_ambient(n: vec3<f32>) -> vec3<f32> {
     return mix(ground, mix(frame.horizon_col.rgb, frame.sky_col.rgb, 0.6), up);
 }
 
-fn apply_fog(c: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
+// What leaves do to the light they let through, by season: green in summer, gold in autumn, and
+// hardly anything once they have fallen.
+fn leaf_light() -> vec3<f32> {
+    let leaves = mix(vec3<f32>(0.080, 0.110, 0.030), vec3<f32>(0.130, 0.090, 0.024), frame.season.z);
+    return mix(vec3<f32>(0.085, 0.088, 0.086), leaves, frame.season.y);
+}
+
+// Light in the open at `n`, and under leaves (`cover` 0..1): the canopy keeps most of the sky out
+// and lets the sun through as green light, and the sunlit floor sends some of it back up.
+fn forest_ambient(n: vec3<f32>, cover: f32) -> vec3<f32> {
+    let up = n.y * 0.5 + 0.5;
+    let sun = frame.sun_col.rgb * frame.sun_dir.w;
+    let through = sun * leaf_light() * mix(0.55, 1.0, up);
+    let back = sun * vec3<f32>(0.060, 0.045, 0.020) * (1.0 - up);
+    return sky_ambient(n) * (1.0 - 0.62 * cover * mix(0.4, 1.0, frame.season.y)) + through * cover + back;
+}
+
+// What the hazy air under the trees looks like toward `v`: green in the shade, gold toward the sun.
+fn haze_colour(v: vec3<f32>) -> vec3<f32> {
+    let s = max(dot(v, frame.sun_dir.xyz), 0.0);
+    let sun = frame.sun_col.rgb * frame.sun_dir.w;
+    let shade = (leaf_light() * 0.55 + 0.012) * mix(1.0, 2.1, smoothstep(-0.05, 0.5, v.y));
+    return frame.horizon_col.rgb * 0.16 + sun * shade + sun * vec3<f32>(1.0, 0.84, 0.50) * (0.13 * pow(s, 3.0) + 0.30 * pow(s, 16.0));
+}
+
+// Share of the light from `d` metres away along `v` that the haze under the trees takes.
+fn haze_share(v: vec3<f32>, d: f32) -> f32 {
+    let reach = min(d, frame.haze.w);
+    let k = frame.haze.z;
+    let dy = v.y * reach * k;
+    let start = exp(-max(frame.cam_pos.y - frame.haze.y, 0.0) * k);
+    let mean = select((1.0 - exp(-dy)) / dy, 1.0, abs(dy) < 1e-3);
+    return 1.0 - exp(-frame.haze.x * start * mean * reach);
+}
+
+fn apply_fog(c_in: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
     let d = distance(wp, frame.cam_pos.xyz);
     let v = normalize(wp - frame.cam_pos.xyz);
+    let c = mix(c_in, haze_colour(v), haze_share(v, d));
     // height fog: thicker in valleys
     let hf = exp(-max(wp.y + 40.0, 0.0) * 0.006);
     let f = 1.0 - exp(-d * frame.fog.w * (0.35 + hf));
@@ -500,6 +546,21 @@ fn guard_foliage_jitter(
         return prev_off + delta * (max_step / d_len);
     }
     return curr_off;
+}
+
+// How the wind moves a point of a tree: `h01` up a tree of height `ht`, at `wp` when still.
+fn tree_wind(dyn_s: FloraDynamicState, wp: vec3<f32>, h01: f32, ht: f32, flex: f32, phase: f32, hue: f32, projected_px: f32) -> vec3<f32> {
+    let gust = tree_gust(wp.xz);
+    let t = frame.cam_pos.w;
+    let swing = branch_swing(flex, phase, hue, ht, t, gust);
+    // each tree swings in its own time, as hard as the gust it stands in
+    var own = dyn_s;
+    own.wind_speed_mps *= gust;
+    own.prev_time_sec += hue * 23.0;
+    own.curr_time_sec += hue * 23.0;
+    let guarded = guard_foliage_jitter(own, h01, ht * 0.35, flex, phase, projected_px);
+    let leans = (dyn_s.instance_flags & GPU_INSTANCE_LEANS) != 0u;
+    return trunk_lean(h01, hue, ht, t, gust) + mix(swing, guarded, select(0.0, 0.85, leans));
 }
 
 fn eval_causal_flora_response(

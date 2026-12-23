@@ -15,15 +15,47 @@ let mesh = hero.mesh(&skin);                             // positions, normals, 
 Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -- OUT_DIR 10 7`
 (CPU only: a crowd idle and walking, and two faces through all expressions).
 
+## Body builds
+`cargo run --release -p foreplay-persona --example persona_body_sheet -- OUT_DIR a:build=Statue b:sex=0,waist=-2,hips=1`
+
+![Women](bodies-builds-women.jpg)
+![Men](bodies-builds-men.jpg)
+
 ## How it works
 - **Body**: Meta MHR scan space (Apache-2.0, shipped cooked in `crates/foreplay-people/data`).
   Component 1 is the female(+)/male(−) build axis (value from Persona's fitted presets); component 0
   (overall mass) is bisected to hit the requested mass at a Siri density for the body fat. The other
   components are random within the population spread, so every seed is a different person.
+- **Body sliders** (`PersonRecipe::body`, a `BodyShape`): 19 areas (`BodyArea`: shoulders, neck, ribcage, back,
+  chest, bust, waist, belly, hips, buttocks, thighs, calves, arms, leg and arm length). Each moves its own tape
+  measurement by a set number of centimetres per step and leaves the other 18 within 0.1 cm
+  (`tests/body_shape.rs`). `Person::tape` reads the measurements back. -2 to 2 is the everyday range, 5 the limit.
+  The step sizes are our estimate of one standard deviation among adults, not taken from a survey table.
+  The recipe's mass is matched before the sliders; `Person::mass_kg` reports the finished body.
+- **Named builds** (`BODY_TYPES`): Willow, Runner, Classic, Straight, Pear, Lifter, Curvy, Full (women) and Lean,
+  Everyman, Swimmer, Statue, Titan, Stocky, Dad, Giant (men). `body_type("Statue").unwrap().recipe(seed)` makes a
+  new person with that build, `recipe.with_build(b)` puts it on someone you have.
+  Bodies are adults only and smooth at the groin, as if under underwear.
+- **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
+  recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
   starts from Blender Studio's CC0 realistic female/male sculpts (Human Base Meshes, by Dan Ulrich)
   wrapped onto the MHR mesh (`data/cc0_heads.bin`, `PersonRecipe::sculpted_head`, default 1), and the
   MHR head components then vary it per person.
+- **Scanned faces** (`PersonRecipe::scan_face`, 0 to 1, default 0): faces from Google's GNM Head (Apache-2.0),
+  learned from real head scans and carried onto the MHR mesh (`foreplay_people::scan_face`). At 1 the seed picks
+  a person from the real spread of noses, jaws, eyes and ears, and it replaces the CC0 sculpt and the MHR head
+  components. The face gets fuller or leaner with the person's body mass index (`ScanFaces::set_weight`). `Person::with_scan_face(&recipe, &numbers)` takes 170 numbers of your own, for example from a fit.
+  `PersonRecipe::random_scanned(seed)` is a random person with one, and picks a skin tone that goes with the face:
+  deep tones come with a clear share of the group they are common in, other mixes run fair to tan.
+  `SCAN_CAST` holds named people we want to keep (Paloma, Freya, Marisol, Imani, Mina, Yuna, Kenji, Ren), built with
+  `scan_person("Mina")`. `ScanFaces::leaning` makes a face for one group: averages look mild, so go 1.5 to 2 times as far.
+  `ScanFaces::shape(&mut face, &[(ScanFeature::JawWidth, -2.0)])` changes one of 16 measurements (face, jaw, chin, eyes,
+  nose, mouth, brow), counted in standard deviations among real people. The other measurements stay put and the rest
+  of the face follows as it does in real people. `people_bridge::scan_person_params` gives the named people their age, brows, lips and hair.
+  `people_bridge::scan_face_offsets` puts the same face on the lod0 hero mesh.
+- **Scanned expressions**: `Person::set_scan_expression(ScanExpression::Smile, 0.9)`. 20 averages from the same
+  scans plus a closed-lip smile. Brows, eyes, cheeks and mouth move together, so they look calmer than a muscle mix.
 - **Head size**: the scan mean is about 8.4 heads tall because its skull is low. `head_size_offset`
   brings every person to an adult's 7.2 to 8 heads (`PersonRecipe::head_size`, default 1).
 - **Persona layer** (`foreplay_persona::people_bridge`): `persona_person` adds Persona's face sculpt
@@ -42,7 +74,7 @@ Proof sheet: `cargo run --release -p foreplay-people --example people_showcase -
   protocol run cycle.
 
 ## Costs (this container, one CPU core, release)
-- Build a person: ~120 ms (shape + Genny skeleton fit + rig). Do it at load time.
+- Build a person: ~120 ms (shape + Genny skeleton fit + rig), 150 to 250 ms with body sliders and muscles. Do it at load time.
 - `shapely_person`: about 0.65 s more (tape-measure fit); build on a worker thread.
 - Pose + skin 18,439 vertices: 0.13 ms; render mesh 0.25 ms (`people_bench`).
 
@@ -57,10 +89,13 @@ Persona's anatomy layer: `cargo run --release -p foreplay-persona --example cook
 `scripts/people/cook_hands_feet.py`, which writes `crates/foreplay-people/data/hands_feet.fphf`.
 
 ## Known gaps
+- Fat and muscle follow the bones; on this fast path they do not swing or press against each other
+  (`GennyCharacter` has the tissue solver).
 - Eyeballs, lashes and brows come from Persona (`people_face`); the game crowd draw path does not use
   them yet. No teeth or tongue.
 - No real hair, clothes, or textures yet: `skin_albedo` is a flat tone stand-in for Matsynth skin.
 - Face muscles are a linear control layer on learned shapes; a physical face-muscle simulation is next.
+
 
 ## In games
 - `fpkit new` projects get plugin `persona-people` (tag `sandbox`); the island showcase then turns its
@@ -82,15 +117,25 @@ let rosa = cast_person(cast_member("Rosa").unwrap())?;   // a posable `Person`
 The "cavepeople" set: Rosa, Marina, Violet, Lime, Peony, Azure, Jade (women), Basil, Sol, Cobalt, Clover, Amber,
 Ember (men), are soft and cartoonish on purpose. The "first real" set (`FIRST_REAL`: Iris, Freya, Naomi,
 Mei, Alma, Wren, Marco, Theo, Kofi, Jun, Dorian, Ellis) is the first true-to-life generation, kept as it is.
-The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) is the newest: wider eyes with a low
-inner corner, clustered lashes, and each person's own brows, features and make-up (their `Groom`).
+The "real" set (`REAL`: Nova, Sky, Amara, Yuki, Luca, Finn, Kwame, Ren) has wider eyes with a low inner corner,
+clustered lashes, and each person's own brows, features and make-up (their `Groom`). The "eighth wave" set
+(`EIGHTH_WAVE`: Carmen, Isolde, Priya, Lark, Saffron, Tamsin, Petra, Linnea, Odette, Agnes, Bruno, Milo, Rafael,
+Viktor, Edmund) sets our own controls finely over the learned head. The newest and most lifelike set is "lifelike"
+(`LIFELIKE`: Lucia, Elowen, Leila, Fern, Maeve, Astrid, Greta, Hazel, Celeste, Edith, Otto, Oscar, Diego, Stefan,
+Walter, Gordon): the same controls over scanned head shapes, from the twenties to the seventies, lean to heavy.
+Start there. Older sets stay as they are, so a game keeps its faces.
 
-`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else: each person mixes the two
-`face_form::REAL_FORMS` of their sex and adds their own variation and brows. The forms are weights of our own
-learned head plus `FaceSculpt` slider values; no outside mesh, texture or morph data is in them.
+`people_bridge::persona_person(&PersonRecipe::random(seed))` makes anyone else. A `FaceRange` places each person
+between women and men, young and old, lean and heavy, over scanned head shapes; the features lean toward groups that
+the skin tone is common in, and most people run fair to tan. All 116 `FaceSculpt` controls work on
+top of any face. `EyeShape` is `Almond` (women), `Level` (men) or `Round` (the older sets). No outside mesh, texture
+or morph data beyond the notices in `crates/foreplay-people` is in them.
 
 See a face in the portrait renderer (`--cast NAME`, `--person SEED [--expr smile]` or `--look NAME`):
 
 ```sh
 cargo run --release -p foreplay-persona --example persona_face_portrait -- out.ppm --person 21
 ```
+
+Use `--scan-cast Mina` for one of the named scanned people. Add `--scan SEED` for a scanned face on a cast member's or a generated person's styling, and
+`--scan-expr Smile=0.9` for a scanned expression.

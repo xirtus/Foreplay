@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Hometown: whole buildings as data, with everything that is really inside them.
+
+pub mod assembly;
+#[cfg(feature = "collapse")]
+pub mod creature;
+pub mod edit;
+pub mod frame;
+#[cfg(feature = "collapse")]
+pub mod fire;
+pub mod furnish;
+pub mod ground;
+pub mod items;
+pub mod layout;
+pub mod model;
+pub mod parts;
+pub mod solver;
+#[cfg(feature = "collapse")]
+pub mod wreck;
+#[cfg(feature = "render")]
+pub mod render;
+
+#[cfg(test)]
+mod tests;
