@@ -577,3 +577,69 @@ pub fn knoll(s: &mut Scene, eye: [f64; 2], look: DVec2) {
         }
     }
 }
+
+/// Ground round the Lincoln Memorial: the circle road, lawns falling gently to the Reflecting
+/// Pool (2,029 ft by 167 ft) east along +Z, rows of elms on both sides.
+pub fn west_end_height(x: f64, z: f64) -> f64 {
+    let pool = x.abs() < 25.45 && z > 66.0 && z < 66.0 + 618.0;
+    let swell = (fbm(x * 0.02 + 5.0, z * 0.02) - 0.5) * 0.7 * smooth(40.0, 90.0, x.hypot(z));
+    let ripple = (fbm(x * 0.3, z * 0.3) - 0.5) * 0.05;
+    let fall = -0.5 * smooth(60.0, 160.0, z);
+    if pool {
+        -0.55 + fall
+    } else {
+        swell + ripple + fall - 0.02
+    }
+}
+
+pub fn west_end(s: &mut Scene, eye: [f64; 2], look: DVec2) {
+    let h = west_end_height;
+    sheet(s, 900.0, [eye[0] * 0.7, eye[1] * 0.7], 0.3, 0.0, &h);
+    let p = Plants::new(s);
+    let r = Rng(Cell::new(23));
+    // the pool: granite coping and still water
+    let (z0, z1) = (66.0, 66.0 + 618.0);
+    let water = proto(s, vec![lod(&soft_box(v3(-25.45, -0.02, z0), v3(25.45, 0.0, z1), 0.0), 0.0)], mat::WATER, false);
+    put(s, water, v3(0.0, -0.32 - 0.5 * smooth(60.0, 160.0, 120.0), 0.0), 0.0, DVec3::ONE, 0.5, 0.0);
+    let cope = soft_box(v3(-0.45, -0.45, -0.9), v3(0.45, 0.06, 0.9), 0.02);
+    let cid = proto(s, vec![lod(&cope, 0.0)], mat::PAVING, false);
+    let mut z = z0;
+    while z < z1 {
+        for x in [-25.9, 25.9] {
+            put(s, cid, v3(x, h(x * 1.05, z) + 0.04, z + 0.9), 0.0, DVec3::ONE, r.next(), 0.0);
+        }
+        z += 1.8;
+    }
+    // circle road round the terrace
+    let road = soft_box(v3(-0.5, -0.2, -1.0), v3(0.5, 0.0, 1.0), 0.004);
+    let rid = proto(s, vec![lod(&road, 0.0)], mat::PAVING, false);
+    let n = 560;
+    for i in 0..n {
+        let a = TAU * f64::from(i) / f64::from(n);
+        for w in 0..9 {
+            let rr = 56.0 + 1.0 * f64::from(w);
+            let (x, z) = (a.sin() * rr, a.cos() * rr);
+            put(s, rid, v3(x, h(x, z) + 0.01, z), a + std::f64::consts::FRAC_PI_2, v3(1.02, 1.0, rr * TAU / f64::from(n) / 2.0 + 0.01), r.next(), 0.0);
+        }
+    }
+    grass(s, &p, &r, eye, look, 55.0, &h, &|x, z| { let q = x.hypot(z); (q < 55.5 || q > 65.5) && !(x.abs() < 26.5 && z > 65.0) && !(x.abs() < 41.0 && z.abs() < 30.0) && !(x.abs() < 20.0 && z > 28.0 && z < 65.0) });
+    for side in [-1.0, 1.0] {
+        let mut z = 90.0;
+        while z < 700.0 {
+            for row in [0.0, 12.0] {
+                let x = side * (52.0 + row) + r.span(-1.5, 1.5);
+                let zz = z + r.span(-2.0, 2.0);
+                p.tree(s, &r, v3(x, h(x, zz) - 0.1, zz), r.span(15.0, 20.0), r.span(13.0, 17.0), 0.0);
+            }
+            z += 12.5;
+        }
+    }
+    for i in 0..36 {
+        let a = TAU * f64::from(i) / 36.0;
+        let d = r.span(85.0, 140.0);
+        let (x, z) = (a.sin() * d, a.cos() * d);
+        if z < 40.0 {
+            p.tree(s, &r, v3(x, h(x, z) - 0.1, z), r.span(14.0, 21.0), r.span(12.0, 17.0), 0.0);
+        }
+    }
+}

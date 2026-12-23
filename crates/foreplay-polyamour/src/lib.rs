@@ -113,6 +113,7 @@ pub mod temple;
 pub mod white_house;
 pub mod us_stone;
 pub mod dc_washington_monument;
+pub mod dc_lincoln_memorial;
 pub mod winding;
 #[cfg(test)]
 mod wrangle_core_tests;

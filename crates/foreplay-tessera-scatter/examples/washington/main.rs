@@ -15,6 +15,7 @@ use std::time::Instant;
 
 use bevy_math::DVec2;
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
+use foreplay_polyamour::dc_lincoln_memorial::{LincolnSpec, lincoln_memorial};
 use foreplay_polyamour::dc_washington_monument::{MonumentSpec, washington_monument};
 use house::Scene;
 use mall::mat;
@@ -60,6 +61,17 @@ fn main() -> Res<()> {
         let t = Instant::now();
         let mut s = load(&washington_monument(&MonumentSpec::default())?, "washington monument", t);
         mall::knoll(&mut s, [-120.0, 235.0], DVec2::new(0.45, -0.89));
+        draw(&s, shader, &views, &opt)?;
+    }
+    let views = [
+        View { name: "lincoln", cam: cam([-34.0, 3.2, 112.0], [0.0, 10.0, 0.0], 36.0, 0.18, 0.5, 2000.0), sun: ([0.0, 12.0, 10.0], 60.0), reach: 160.0, exposure: 0.48 },
+        View { name: "lincoln_steps", cam: cam([-12.0, 6.0, 46.0], [0.0, 16.0, 8.0], 50.0, 0.0, 0.3, 1500.0), sun: ([0.0, 15.0, 10.0], 40.0), reach: 120.0, exposure: 0.48 },
+        View { name: "lincoln_inside", cam: cam([0.0, 10.5, 9.5], [0.0, 13.5, -8.0], 74.0, 0.0, 0.2, 500.0), sun: ([0.0, 15.0, 0.0], 40.0), reach: 100.0, exposure: 0.95 },
+    ];
+    if views.iter().any(wants) {
+        let t = Instant::now();
+        let mut s = load(&lincoln_memorial(&LincolnSpec::default())?, "lincoln memorial", t);
+        mall::west_end(&mut s, [-34.0, 112.0], DVec2::new(0.29, -0.96));
         draw(&s, shader, &views, &opt)?;
     }
     Ok(())

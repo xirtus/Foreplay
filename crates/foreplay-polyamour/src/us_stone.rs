@@ -214,3 +214,119 @@ impl Tower<'_> {
         }
     }
 }
+
+/// The four outer faces of a rectangle in plan with their lengths along: +Z, +X, -Z, -X.
+pub fn rect_faces(hx: f64, hz: f64) -> [(crate::classical_wall::Face, f64); 4] {
+    use crate::classical_wall::Face;
+    [
+        (Face::Flat { origin: v3(0.0, 0.0, hz), out: DVec3::Z }, hx),
+        (Face::Flat { origin: v3(hx, 0.0, 0.0), out: DVec3::X }, hz),
+        (Face::Flat { origin: v3(0.0, 0.0, -hz), out: DVec3::NEG_Z }, hx),
+        (Face::Flat { origin: v3(-hx, 0.0, 0.0), out: DVec3::NEG_X }, hz),
+    ]
+}
+
+/// Walls of ashlar round a rectangle, the walls along X running past the corners. `holes[f]`
+/// are the openings of face `f` in the order of [`rect_faces`].
+pub fn rect_walls(
+    m: &mut BuildingModel,
+    b: &mut crate::classical_wall::Blocks,
+    h: DVec2,
+    y: [f64; 2],
+    holes: &[Vec<crate::classical_wall::Hole>; 4],
+    s: &crate::classical_wall::AshlarSpec,
+) {
+    for (i, (f, e)) in rect_faces(h.x, h.y).into_iter().enumerate() {
+        let e = if i % 2 == 0 { e } else { e - s.thick };
+        crate::classical_wall::ashlar(m, b, &f, [-e, e], y, &holes[i], s);
+    }
+}
+
+/// Level slabs over a rectangle, laid in a grid near `size`.
+pub fn slabs(m: &mut BuildingModel, lo: DVec2, hi: DVec2, y: [f64; 2], size: f64, edge: f64, stuff: Stuff) {
+    let n = ((hi - lo) / size).round().max(DVec2::ONE);
+    let e = (hi - lo) / n;
+    let s = m.shape(
+        crate::building_trim::soft_box(
+            -v3(e.x * 0.5 - 0.0015, (y[1] - y[0]) * 0.5, e.y * 0.5 - 0.0015),
+            v3(e.x * 0.5 - 0.0015, (y[1] - y[0]) * 0.5, e.y * 0.5 - 0.0015),
+            edge,
+        ),
+        stuff,
+    );
+    for i in 0..n.x as usize {
+        for j in 0..n.y as usize {
+            m.stand(
+                s,
+                v3(lo.x + e.x * (i as f64 + 0.5), (y[0] + y[1]) * 0.5, lo.y + e.y * (j as f64 + 0.5)),
+                0.0,
+            );
+        }
+    }
+}
+
+/// Stations along a closed rectangle run starting at (-hx, +hz) and going round through +X, as
+/// [`crate::temple`] lays them: `front` columns on the X sides and `flank` on the Z sides.
+pub fn rect_axes(hx: f64, hz: f64, front: u32, flank: u32, contraction: f64) -> Vec<f64> {
+    let mut axes = Vec::new();
+    let mut from = 0.0;
+    for (n, l) in [(front, 2.0 * hx), (flank, 2.0 * hz), (front, 2.0 * hx), (flank, 2.0 * hz)] {
+        let a = crate::classical_run::column_axes(n, l, contraction);
+        axes.extend(a[..a.len() - 1].iter().map(|x| x + from));
+        from += l;
+    }
+    axes
+}
+
+/// Corners of a closed run round a rectangle at height `y`, as [`rect_axes`] counts it.
+pub fn rect_run(hx: f64, hz: f64, y: f64) -> Vec<DVec3> {
+    vec![v3(-hx, y, hz), v3(hx, y, hz), v3(hx, y, -hz), v3(-hx, y, -hz)]
+}
+
+/// Columns on the run through `pts` (on the floor) and a plain entablature over them, with a
+/// frieze free for an inscription (no triglyphs whatever the order). Returns the top of the
+/// cornice.
+#[allow(clippy::too_many_arguments)]
+pub fn columns_with_plain_frieze(
+    m: &mut BuildingModel,
+    pts: &[DVec3],
+    closed: bool,
+    axes: &[f64],
+    column: &crate::classical_column::ColumnSpec,
+    tall: f64,
+    back: f64,
+    stone: f64,
+) -> f64 {
+    use crate::classical_column::{column_shapes, stand_column};
+    use crate::classical_run::{EntablatureSpec, entablature, press_stack, yaw_of};
+    let run = crate::classical_run::Run::new(pts.to_vec(), closed);
+    let shapes = column_shapes(m, column);
+    let h = shapes.height;
+    let mut y0 = 0.0;
+    for &a in axes {
+        let (p, o) = run.at(a);
+        y0 = p.y;
+        let ids = stand_column(m, &shapes, p, yaw_of(o), DVec3::ONE);
+        press_stack(m, &ids);
+    }
+    let up = crate::classical_run::Run::new(pts.iter().map(|p| *p + DVec3::Y * h).collect(), closed);
+    let st = up.stretches();
+    let e = EntablatureSpec {
+        order: column.order,
+        diameter: column.diameter,
+        tall,
+        face: shapes.neck,
+        back,
+        stone,
+        bearings: axes
+            .iter()
+            .copied()
+            .filter(|a| !st.iter().any(|s| (s.from - a).abs() < 0.01 || (s.to - a).abs() < 0.01))
+            .collect(),
+        triglyphs: Vec::new(),
+        crown: true,
+        stuff: column.stuff,
+    };
+    entablature(m, &up, &e);
+    y0 + h + e.height()
+}
