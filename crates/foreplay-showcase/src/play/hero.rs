@@ -38,6 +38,7 @@ pub mod props;
 pub mod rig;
 pub mod sdf;
 pub mod skin;
+pub mod swimming;
 
 use foreplay_gameplay::vehicle::seat::Cockpit;
 use crate::mesh::Mesh;
@@ -270,6 +271,7 @@ impl Hero {
             self.body_model = None;
             self.person_rx = None;
             // The motion has to be fitted to the new legs.
+            self.anim.swimming = None;
             self.anim.fight = fight::Fight::new(&self.ch.sk);
             self.anim.learned = self.learned_db.clone().and_then(|db| learned::Learned::new(db, &self.ch.sk));
         }
