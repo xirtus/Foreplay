@@ -7,7 +7,7 @@ use crate::kit::{Bench, Finish, boxed, laminated, resample, rod, toughened, turn
 use crate::shape::{Curve, Mesh, ease, path};
 use crate::tailor::*;
 use crate::vehicle::Matter;
-use crate::works::{bead, beam, bench_seat, rim_of};
+use crate::works::{bead, beam, bench_seat, rim_of, smooth_max};
 use bevy_math::Vec3;
 
 pub(crate) const GAP: f32 = 0.0024;
@@ -44,7 +44,63 @@ pub(crate) struct Cut {
     pub cloth: (fn() -> Matter, f32),
     /// Bright metal along the edges of glass and arches.
     pub bright: bool,
+    /// The second pair of doors of a saloon.
+    pub behind: Option<Behind>,
+    /// An open bed in place of back seat and boot.
+    pub bed: Option<Bed>,
 }
+
+/// The box people load: the car's own surface has to be hollow there, see [`Bed::hollow`].
+#[derive(Clone, Copy)]
+pub(crate) struct Bed {
+    /// Its front wall and the inside of the tailgate, x.
+    pub from: f32,
+    pub to: f32,
+    /// Half its width, at the front between the sides of the roof and farther back, and the
+    /// height of its floor.
+    pub half: [f32; 2],
+    pub floor: f32,
+    /// Outside, inside and top of the tailgate.
+    pub gate: Zone,
+    /// The wheels stand up into it: x of the axle and the radius of their covers.
+    pub wheel: [f32; 2],
+}
+
+impl Bed {
+    fn half(&self, x: f32) -> f32 {
+        self.half[0] + (self.half[1] - self.half[0]) * ease(self.from + 0.12, self.from + 0.36, x)
+    }
+
+    /// Negative inside the hollow.
+    pub fn hollow(&self, q: Vec3) -> f32 {
+        let b = smooth_max(smooth_max(self.from - q.x, q.x - self.to, 0.02), smooth_max(q.y - self.half(q.x), self.floor - q.z, 0.030), 0.024);
+        let tub = smooth_max(bevy_math::Vec2::new(q.x - self.wheel[0], q.z - 0.30).length() - self.wheel[1], 0.480 - q.y, 0.040);
+        smooth_max(b, -tub, 0.030)
+    }
+
+    /// Which wall of it a point of the surface belongs to: floor, front, sides.
+    fn wall(&self, q: Vec3, which: usize) -> f32 {
+        let on = (self.from - 0.007 - q.x).max(q.x - self.to + 0.012).max(q.y - self.half(q.x) - 0.007).max(self.floor - 0.007 - q.z);
+        let tub = (bevy_math::Vec2::new(q.x - self.wheel[0], q.z - 0.30).length() - self.wheel[1] - 0.012).max(0.468 - q.y);
+        let side = (self.half(q.x) - 0.030 - q.y).min(tub);
+        let front = q.x - self.from - 0.030;
+        match which {
+            0 => on.max(-side).max(-front),
+            1 => on.max(front),
+            _ => on.max(side).max(-front),
+        }
+    }
+}
+
+/// A rear door with a frame round its glass, and x of the post it shuts on. The front door ends
+/// where this one begins, and wears a frame too.
+pub(crate) struct Behind {
+    pub door: Zone,
+    pub glass: Zone,
+    pub lock: f32,
+}
+
+const NOWHERE: Zone = |_| 1.0;
 
 /// What is left for a car to finish by itself.
 pub(crate) struct Skins {
@@ -72,13 +128,15 @@ impl Cut {
     pub fn dress(&self, b: &mut Bench) -> Skins {
         let f = self.coupe.form;
         let r = |p: Vec3| f.r(p);
-        let ((cloth, mm), hot) = (self.cloth, hot());
+        let (cloth, mm) = self.cloth;
         let mild = cloth();
-        let all = f.half(self.cell, 0.16, 1.42, self.wide).drop(|p| (self.arch)(r(p))).keep(|p| { let q = r(p); (self.low)(q.x) - q.z });
-        let glass = |q: Vec3| (self.screen)(q).min((self.rear)(q)).min((self.glass)(q)).min((self.quarter)(q));
+        let lowest = (0..50).map(|i| (self.low)(0.1 * i as f32) - 0.03).fold(0.16, f32::min);
+        let all = f.half(self.cell, lowest, 1.42, self.wide).drop(|p| (self.arch)(r(p))).keep(|p| { let q = r(p); (self.low)(q.x) - q.z });
+        let (door2, glass2) = self.behind.as_ref().map_or((NOWHERE, NOWHERE), |d| (d.door, d.glass));
+        let glass = |q: Vec3| (self.screen)(q).min((self.rear)(q)).min((self.glass)(q)).min((self.quarter)(q)).min(glass2(q));
         let body = all.drop(|p| glass(r(p)));
         let zone = |z: Zone| body.keep(|p| z(r(p)) + GAP);
-        let lids = |q: Vec3| (self.nose)(q).min((self.tail)(q)).min((self.hood)(q)).min((self.door)(q)).min((self.boot)(q)).min((self.scuttle)(q)).min((self.deck)(q));
+        let lids = |q: Vec3| (self.nose)(q).min((self.tail)(q)).min((self.hood)(q)).min((self.door)(q)).min(door2(q)).min((self.boot)(q)).min((self.scuttle)(q)).min((self.deck)(q)).min(self.bed.map_or(1.0, |d| (d.gate)(q).min(d.wall(q, 0)).min(d.wall(q, 1)).min(d.wall(q, 2))));
         let rest = body.drop(|p| lids(r(p)) - GAP);
         // roof and quarters are leaded together: no gap, and no fold there
         let seam = |p: Vec3| p.x.abs() > 1e-4 && (self.roof)(r(p)).abs() > 2e-3;
@@ -99,51 +157,35 @@ impl Cut {
         }
         // under the roof: one lining from screen to rear window, down over the pillars
         let lining = roof.keep(|p| { let q = r(p); (c.belt + 0.02 - q.z).max(q.x - c.quarter[2][0] - 0.05) });
-        b.rides("headlining", lining.map(|p| f.tuck(p, 0.072)).both().flipped(), Finish::Lining, 3.0, "roof");
+        b.rides("headlining", lining.map(|p| f.tuck(p, 0.045)).both().flipped(), Finish::Lining, 3.0, "roof");
         b.stage = 9;
+        if let Some(d) = self.bed {
+            self.load(b, &body, d);
+            b.stage = 9;
+        }
         let (lid, boot) = (zone(self.hood), zone(self.boot));
+        // nothing of the frame may show through the lid
+        let under = |p: Vec3| if (f.skin)(r(p)) > -0.007 { let q = f.tuck(p, 0.010); Vec3::new(p.x, q.y, q.z) } else { p };
         for (n, m, z, kg, cross) in [("hood", lid, self.hood, 20.0, 0.62f32), ("boot lid", boot, self.boot, 11.0, 0.5)] {
+            if m.tris.is_empty() { continue; }
             let (x0, x1) = m.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(r(*p).x), b.max(r(*p).x)));
             let xm = x0 + (x1 - x0) * cross;
             let ribs = |q: Vec3| (-(z(q) + 0.080)).min(((q.y - 0.10 - 0.42 * ((q.x - xm) / (x1 - x0)).abs()).abs() - 0.032).min((q.x - xm).abs() - 0.035));
-            b.sheet(&format!("{n} frame"), m.clone().offset(-0.018).keep(|p| { let q = r(p); ribs(q).max(z(q) + 0.012) }).hem(0.004, 0.008, |p| p.x.abs() > 1e-4).both(), Finish::Paint, mm, kg * 0.45 * c.kg, &mild);
+            b.sheet(&format!("{n} frame"), m.clone().offset(-0.018).keep(|p| { let q = r(p); ribs(q).max(z(q) + 0.012) }).hem(0.004, 0.008, |p| p.x.abs() > 1e-4).map(under).both(), Finish::Paint, mm, kg * 0.45 * c.kg, &mild);
             b.sheet(n, fold(m, 0.002, 0.014).both(), Finish::Paint, mm, kg * c.kg, &mild);
         }
 
-        b.stage = 6;
-        let leaf = zone(self.door);
-        b.sheet("front door ~", fold(leaf.clone(), 0.002, 0.022), Finish::Paint, mm, 17.0 * c.kg, &mild);
-        // the casing leans in to an arm rest, with a roll along the top
-        let (x0, x1) = leaf.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(r(*p).x), b.max(r(*p).x)));
-        let (rest_z, belt) = (c.floor + 0.385, c.belt);
-        let pressed = |p: Vec3| {
-            let q = r(p);
-            let along = ease(x0 + 0.30, x0 + 0.40, q.x) * ease(x1 - 0.06, x1 - 0.16, q.x);
-            let arm = 0.052 * ease(rest_z - 0.050, rest_z - 0.030, q.z) * ease(rest_z + 0.022, rest_z + 0.006, q.z) * along;
-            let roll = 0.020 * ease(belt - 0.090, belt - 0.055, q.z);
-            let u = (q.x - x0 - 0.12) / 0.045;
-            let pleat = 0.0035 * (1.0 - (u.fract() - 0.5).abs() * 2.0).max(0.0).powf(0.4) * ease(x0 + 0.08, x0 + 0.12, q.x) * ease(x1 - 0.06, x1 - 0.10, q.x) * ease(c.floor + 0.20, c.floor + 0.23, q.z) * ease(rest_z - 0.055, rest_z - 0.075, q.z);
-            p - Vec3::X * (arm + roll + pleat)
-        };
-        let casing = leaf.clone().offset(-0.058).keep(|p| (self.door)(r(p)) + 0.030);
-        b.sheet("door casing ~", casing.map(pressed).hem(0.004, 0.014, |_| true), Finish::Leather, 2.0, 4.0, &plastic());
-        let at = |x: f32, z: f32, d: f32| f.side(x, z, -d);
-        let zb = c.floor + 0.33;
-        // bars follow the panel they stiffen
-        let run = |a: f32, z: f32, h: f32, d: f32| (0..=8).map(|i| at(a + (z - a) * i as f32 / 8.0, h, d)).collect::<Vec<_>>();
-        b.sheet("door beam ~", beam(&run(x0 + 0.06, x1 - 0.05, zb, 0.047), 0.014, 0.045), Finish::Under, 1.5, 6.0, &hot);
-        b.sheet("window lift ~", beam(&run(x0 + 0.30, x1 - 0.12, belt - 0.10, 0.045), 0.008, 0.016), Finish::Under, 1.5, 2.2, &hot);
-        // pull, winder and lock on the casing
-        let inner = |x: f32, z: f32, d: f32| f.side(x, z, -0.058 - d);
-        let w = inner(x0 + 0.33, rest_z + 0.075, 0.004);
-        b.rides("window winder ~", turned(w, Vec3::NEG_X, &[[0.0, 0.020], [0.012, 0.018], [0.016, 0.0]], 28).with(&rod(w - Vec3::X * 0.014, w + Vec3::new(-0.026, 0.045, 0.075), 0.0055)).with(&turned(w + Vec3::new(-0.024, 0.045, 0.075), Vec3::NEG_X, &[[0.0, 0.0], [0.0, 0.010], [0.020, 0.012], [0.026, 0.008], [0.027, 0.0]], 20)), Finish::Chrome, 0.3, "door casing ~");
-        let w = inner(x0 + 0.52, rest_z + 0.115, 0.004);
-        b.rides("inner door handle ~", turned(w, Vec3::NEG_X, &[[0.0, 0.016], [0.012, 0.014], [0.015, 0.0]], 24).with(&beam(&[w - Vec3::X * 0.014, w + Vec3::new(-0.022, 0.004, 0.10)], 0.0035, 0.009)), Finish::Chrome, 0.2, "door casing ~");
-        b.rides("casing strip ~", bead(&(0..=40).map(|i| { let x = x0 + 0.10 + (x1 - x0 - 0.18) * i as f32 / 40.0; pressed(inner(x, rest_z + 0.050, 0.001)) }).collect::<Vec<_>>(), 0.002, 0.0035, false), Finish::Chrome, 0.1, "door casing ~");
+        self.leaf(b, &body, self.door, "", 17.0);
+        if self.behind.is_some() {
+            self.leaf(b, &body, door2, "rear ", 15.0);
+        }
         // the panes stand in a little from the skin
         let pane = |z: Zone, inset: f32| all.keep(|p| z(r(p))).offset(-inset);
         let rub = (Finish::Rubber, 0.0055);
         glaze(b, "front door glass ~", pane(self.glass, 0.011), "front door ~", 4.0, 7.0, &toughened(), rub);
+        if self.behind.is_some() {
+            glaze(b, "rear door glass ~", pane(glass2, 0.011), "rear door ~", 4.0, 6.0, &toughened(), rub);
+        }
         b.stage = 5;
         let quarter = pane(self.quarter, 0.011);
         if !quarter.tris.is_empty() {
@@ -159,6 +201,12 @@ impl Cut {
         };
         b.rides("windscreen moulding", bead(&ring(&|q| (self.screen)(q) - 0.009, 0.001, true), 0.0075, 0.0055, true), shine, 0.6, "windscreen");
         b.rides("rear window moulding", bead(&ring(&|q| (self.rear)(q) - 0.009, 0.001, true), 0.0075, 0.0055, true), shine, 0.6, "rear window");
+        if self.behind.is_some() {
+            for (n, z, on) in [("window frame ~", self.glass, "front door ~"), ("rear window frame ~", glass2, "rear door ~")] {
+                b.rides(n, bead(&ring(&|q| z(q) - 0.007, 0.002, false), 0.0085, 0.0045, true), shine, 0.6, on);
+            }
+            return self.skins(all, &body);
+        }
         let side = ring(&|q| (self.glass)(q).min((self.quarter)(q)) - 0.006, 0.002, false);
         // gutter over the glass, bright strip along the belt
         let low = |p: &Vec3| p.y < c.belt + 0.045;
@@ -174,36 +222,143 @@ impl Cut {
             let l: Vec<Vec3> = (0..=16).map(|i| { let t = i as f32 / 16.0; f.side(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, -0.006) }).collect();
             b.rides("vent window post ~", bead(&l, 0.007, 0.008, false), shine, 0.6, "front door ~");
         }
-        Skins { nose: body.keep(|p| (self.nose)(r(p)) + GAP), tail: body.keep(|p| (self.tail)(r(p)) + GAP), all }
+        self.skins(all, &body)
+    }
+
+    /// Floor, walls and tailgate of the bed.
+    fn load(&self, b: &mut Bench, body: &Mesh, d: Bed) {
+        let ((cloth, mm), k) = (self.cloth, self.coupe.kg);
+        let mild = cloth();
+        let part = |i: usize| body.keep(|p| d.wall(self.r(p), i) + GAP * 0.3);
+        b.stage = 5;
+        let ribbed = part(0).refine(0.012).map(|p| { let q = self.r(p); p + Vec3::Y * 0.007 * ease(-0.2, 0.35, (q.y * std::f32::consts::TAU / 0.115).cos()) * ease(d.from + 0.03, d.from + 0.07, q.x) * ease(d.to - 0.02, d.to - 0.06, q.x) });
+        b.sheet("bed floor", ribbed.both(), Finish::Paint, 1.1, 24.0 * k, &mild);
+        b.sheet("bed front", part(1).hem(0.002, 0.012, |p| p.x > 1e-4).both(), Finish::Paint, mm, 6.0 * k, &mild);
+        b.sheet("bed side ~", part(2), Finish::Paint, mm, 9.0 * k, &mild);
+        b.stage = 9;
+        b.sheet("tailgate", fold(body.keep(|p| (d.gate)(self.r(p)) + GAP), 0.002, 0.012).both(), Finish::Paint, 1.0, 19.0 * k, &mild);
+    }
+
+    fn skins(&self, all: Mesh, body: &Mesh) -> Skins {
+        Skins { nose: body.keep(|p| (self.nose)(self.r(p)) + GAP), tail: body.keep(|p| (self.tail)(self.r(p)) + GAP), all }
+    }
+
+    /// A door with its casing, beams and fittings. `n` is "" for the front door.
+    fn leaf(&self, b: &mut Bench, body: &Mesh, door: Zone, n: &str, kg: f32) {
+        let f = self.coupe.form;
+        let c = &self.coupe;
+        let r = |p: Vec3| f.r(p);
+        let ((cloth, mm), hot) = (self.cloth, hot());
+        let mild = cloth();
+        let (skin, casing_of) = (if n.is_empty() { "front door ~" } else { "rear door ~" }, format!("{n}door casing ~"));
+        let framed = self.behind.is_some();
+        b.stage = 6;
+        let leaf = body.keep(|p| door(r(p)) + GAP);
+        b.sheet(skin, fold(leaf.clone(), 0.002, 0.022), Finish::Paint, mm, kg * c.kg, &mild);
+        // the casing leans in to an arm rest, with a roll along the top
+        let (x0, x1) = leaf.points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(r(*p).x), b.max(r(*p).x)));
+        let (rest_z, belt) = (c.floor + 0.385, c.belt);
+        let pressed = |p: Vec3| {
+            let q = r(p);
+            let along = ease(x0 + 0.30, x0 + 0.40, q.x) * ease(x1 - 0.06, x1 - 0.16, q.x);
+            let arm = 0.052 * ease(rest_z - 0.050, rest_z - 0.030, q.z) * ease(rest_z + 0.022, rest_z + 0.006, q.z) * along;
+            let roll = 0.020 * ease(belt - 0.090, belt - 0.055, q.z);
+            let u = (q.x - x0 - 0.12) / 0.045;
+            let pleat = 0.0035 * (1.0 - (u.fract() - 0.5).abs() * 2.0).max(0.0).powf(0.4) * ease(x0 + 0.08, x0 + 0.12, q.x) * ease(x1 - 0.06, x1 - 0.10, q.x) * ease(c.floor + 0.20, c.floor + 0.23, q.z) * ease(rest_z - 0.055, rest_z - 0.075, q.z);
+            p - Vec3::X * (arm + roll + pleat)
+        };
+        let casing = leaf.clone().offset(-0.058).keep(|p| { let q = r(p); (door(q) + 0.030).max(if framed { q.z - belt - 0.004 } else { -1.0 }) });
+        b.sheet(&casing_of, casing.map(pressed).hem(0.004, 0.014, |_| true), Finish::Leather, 2.0, 4.0, &plastic());
+        let at = |x: f32, z: f32, d: f32| f.side(x, z, -d);
+        let zb = c.floor + 0.33;
+        // bars follow the panel they stiffen
+        let run = |a: f32, z: f32, h: f32, d: f32| (0..=8).map(|i| at(a + (z - a) * i as f32 / 8.0, h, d)).collect::<Vec<_>>();
+        let free = |z: f32| (0..200).map(|i| x0 + 0.1 + 0.01 * i as f32).find(|x| (self.arch)(Vec3::new(*x, 0.9, z)) < 0.05).unwrap_or(f32::MAX);
+        b.sheet(&format!("{n}door beam ~"), beam(&run(x0 + 0.06, (x1 - 0.05).min(free(zb)), zb, 0.047), 0.014, 0.045), Finish::Under, 1.5, 6.0, &hot);
+        b.sheet(&format!("{n}window lift ~"), beam(&run(x0 + 0.30, x1 - 0.12, belt - 0.10, 0.045), 0.008, 0.016), Finish::Under, 1.5, 2.2, &hot);
+        // pull, winder and lock on the casing
+        let inner = |x: f32, z: f32, d: f32| f.side(x, z, -0.058 - d);
+        let w = inner(x0 + 0.33, rest_z + 0.075, 0.004);
+        b.rides(&format!("{n}window winder ~"), turned(w, Vec3::NEG_X, &[[0.0, 0.020], [0.012, 0.018], [0.016, 0.0]], 28).with(&rod(w - Vec3::X * 0.014, w + Vec3::new(-0.026, 0.045, 0.075), 0.0055)).with(&turned(w + Vec3::new(-0.024, 0.045, 0.075), Vec3::NEG_X, &[[0.0, 0.0], [0.0, 0.010], [0.020, 0.012], [0.026, 0.008], [0.027, 0.0]], 20)), Finish::Chrome, 0.3, &casing_of);
+        let w = inner(x0 + 0.52, rest_z + 0.115, 0.004);
+        b.rides(&format!("{n}inner door handle ~"), turned(w, Vec3::NEG_X, &[[0.0, 0.016], [0.012, 0.014], [0.015, 0.0]], 24).with(&beam(&[w - Vec3::X * 0.014, w + Vec3::new(-0.022, 0.004, 0.10)], 0.0035, 0.009)), Finish::Chrome, 0.2, &casing_of);
+        b.rides(&format!("{n}casing strip ~"), bead(&(0..=40).map(|i| { let x = x0 + 0.10 + (x1 - x0 - 0.18) * i as f32 / 40.0; pressed(inner(x, rest_z + 0.050, 0.001)) }).collect::<Vec<_>>(), 0.002, 0.0035, false), Finish::Chrome, 0.1, &casing_of);
     }
 
     /// Welds, hinges and latches of the panels; nose and tail are up to the car.
     pub fn hang(&self, b: &mut Bench) {
         let c = &self.coupe;
         let f = c.form;
+        let boxy = self.bed.is_some();
         for (x, y, reach, kn) in [
             ("sill panel ~", "sill ~", 0.12, 7.0), ("sill panel ~", "quarter panel ~", 0.03, 6.0), ("sill panel ~", "front wing ~", 0.03, 6.0),
             ("deck panel", "quarter panel ~", 0.24, 7.0), ("deck panel", "roof", 0.09, 6.0), ("deck panel", "parcel shelf", 0.14, 6.0),
             ("door casing ~", "front door ~", 0.08, 2.5), ("door beam ~", "front door ~", 0.09, 9.0), ("window lift ~", "front door ~", 0.08, 7.0),
         ] {
+            if boxy && x == "deck panel" { continue; }
             b.weld(x, y, reach, 0.045, kn);
         }
         b.weld("front door glass ~", "window lift ~", 0.17, 0.10, 2.5);
+        if let Some(d) = &self.behind {
+            self.four(b, d.lock);
+        }
         b.weld("windscreen", "screen pillar ~", 0.09, 0.05, 2.5);
-        b.weld("rear window", "deck panel", 0.13, 0.05, 2.5);
+        b.weld("rear window", if boxy { "bed front" } else { "deck panel" }, 0.13, 0.05, 2.5);
         if b.parts.iter().any(|p| p.name == "quarter glass left") {
             b.weld("quarter glass ~", "rear post ~", 0.16, 0.06, 2.5);
         }
-        let lid = |n: &str, last: bool| {
+        let lid = |b: &Bench, n: &str, last: bool| {
             let m = &b.parts.iter().find(|p| p.name == n).expect("a lid").mesh;
             m.points.iter().map(|p| f.r(*p).x).fold(if last { f32::MIN } else { f32::MAX }, if last { f32::max } else { f32::min })
         };
-        let (h0, h1, t0, t1) = (lid("hood frame", false), lid("hood frame", true), lid("boot lid frame", false), lid("boot lid frame", true));
+        let (h0, h1) = (lid(b, "hood frame", false), lid(b, "hood frame", true));
         b.bolt("hood frame", "apron ~", f.top(h1 - 0.12, 0.60, -0.030), 15.0);
         b.bolt("hood frame", "scuttle panel", f.top(h1 - 0.03, 0.56, -0.025), 12.0);
         b.bolt_once("hood frame", "radiator support", f.top(h0 + 0.06, 0.0, -0.030), 9.0);
+        if let Some(d) = self.bed {
+            for (x, y, reach, kn) in [
+                ("bed floor", "bed side ~", 0.03, 8.0), ("bed floor", "bed front", 0.03, 8.0), ("bed front", "bed side ~", 0.03, 8.0), ("bed side ~", "quarter panel ~", 0.03, 8.0), ("bed front", "roof", 0.05, 7.0), ("bed front", "rear seat wall", 0.16, 6.0),
+                ("bed floor", "rear rail ~", 0.17, 9.0), ("bed floor", "boot floor", 0.14, 5.0), ("bed floor", "lower back", 0.10, 7.0), ("bed side ~", "rear wheelhouse ~", 0.12, 7.0),
+            ] {
+                b.weld(x, y, reach, 0.045, kn);
+            }
+            for y in [0.12, 0.50] {
+                b.bolt("tailgate", "bed floor", f.c(d.to + 0.005, y, d.floor + 0.012), 14.0);
+            }
+            b.bolt("tailgate", "quarter panel ~", f.side(d.to + 0.03, c.belt - 0.06, -0.10), 11.0);
+            return;
+        }
+        let (t0, t1) = (lid(b, "boot lid frame", false), lid(b, "boot lid frame", true));
         b.bolt("boot lid frame", "deck panel", f.top(t0 + 0.03, 0.45, -0.025), 12.0);
         b.bolt_once("boot lid frame", "lower back", f.top(t1 - 0.05, 0.0, -0.030), 9.0);
+    }
+
+    /// The posts between and behind the doors of a saloon, and what hangs on them.
+    fn four(&self, b: &mut Bench, lock: f32) {
+        let c = &self.coupe;
+        let f = c.form;
+        let hot = hot();
+        let at = |x: f32, z: f32, d: f32| f.tuck(f.c(x, 0.95, z), d);
+        let post = |l: Vec<Vec3>, w: f32, d: f32| Mesh::sweep(&path(&l, 0.025), &[[-w, -d], [w, -d], [w, d], [-w, d]].map(bevy_math::Vec2::from), true, false, |_| Vec3::Z, |_| 1.0);
+        let inside = |x: f32, z: f32| f.side(x, z, 0.0) - Vec3::X * 0.058;
+        let head = f.top(c.post + 0.04, 0.45, 0.0).y;
+        b.stage = 1;
+        b.sheet("centre post ~", post(vec![at(c.post + 0.064, c.belt - 0.13, 0.078), inside(c.post + 0.055, c.belt + 0.10), inside(c.post + 0.045, head - 0.095)], 0.018, 0.034), Finish::Under, 1.4, 3.6 * c.kg, &hot);
+        let rise = c.tyre.hub + 0.375;
+        b.sheet("rear lock post ~", post(vec![at(lock - 0.045, rise + 0.02, 0.070), at(lock + 0.035, c.belt - 0.05, 0.064), at(lock + 0.055, c.belt + 0.03, 0.062)], 0.022, 0.036), Finish::Under, 1.4, 2.4 * c.kg, &hot);
+        // the post the front door shuts on stands clear of the quarters here
+        b.fixes.retain(|x| !matches!(x, crate::rig::Fix::Seam { a, b, .. } if a.starts_with("lock post") && b.starts_with("quarter panel")));
+        for (x, y, reach, kn) in [
+            ("rear door casing ~", "rear door ~", 0.08, 2.5), ("rear door beam ~", "rear door ~", 0.09, 9.0), ("rear window lift ~", "rear door ~", 0.08, 7.0),
+            ("centre post ~", "lock post ~", 0.09, 11.0), ("centre post ~", "roof rail ~", 0.10, 10.0), ("rear lock post ~", "quarter panel ~", 0.09, 9.0), ("rear lock post ~", "rear wheelhouse ~", 0.14, 9.0), ("rear lock post ~", "rear post ~", 0.24, 9.0),
+        ] {
+            b.weld(x, y, reach, 0.045, kn);
+        }
+        b.weld("rear door glass ~", "rear window lift ~", 0.17, 0.10, 2.5);
+        for z in [c.floor + 0.20, c.belt - 0.20] {
+            b.bolt("rear door ~", "lock post ~", f.side(c.post + 0.060, z, -0.02), 20.0);
+        }
+        b.bolt("rear door ~", "rear lock post ~", f.side(lock - 0.020, c.belt - 0.10, -0.02), 11.0);
     }
 
     /// A bright bar swelling out of the skin between two heights.
@@ -276,8 +431,10 @@ impl Cut {
             }
         }
         let wide = c.rails + 0.17;
+        let boxy = self.bed.is_some();
         let [bx, bz] = k.back;
         let tall = (c.belt - 0.02 - bz).max(0.36);
+        if !boxy {
         let (cushion, rest) = bench_seat(bx + 0.25 - f.axle, bz, 0.50, tall, wide);
         b.lump("rear seat", cushion, Finish::Leather, 14.0, "rear seat");
         b.lump("rear seat back", rest, Finish::Leather, 13.0, "rear seat");
@@ -285,6 +442,7 @@ impl Cut {
             b.bolt("rear seat", "rear floor", f.c(bx + x, 0.35, fl + 0.05), 7.0);
         }
         b.bolt("rear seat back", "rear seat wall", f.c(bx + 0.62, 0.35, bz + 0.25), 6.0);
+        }
         let mat = |a: f32, z: f32| Mesh::grid(((z - a) / 0.02) as usize, 80, move |s, t| {
             let x = a + (z - a) * s;
             let y = (f.side(x.max(w + 0.05), fl + 0.05, 0.0).x - 0.120) * (2.0 * t - 1.0);
@@ -298,11 +456,14 @@ impl Cut {
         }), Finish::Carpet, 2.0, "bulkhead");
         // side trim by the rear seat, and what covers the inside of the sills
         let side = Mesh::grid(44, 44, |s, t| {
-            let (x, z) = (c.post + 0.075 + (bx + 0.66 - c.post) * s, fl + 0.05 + (c.belt - fl - 0.055) * t);
+            let from = self.behind.as_ref().map_or(c.post + 0.075, |d| d.lock - 0.10);
+            let (x, z) = (from + (bx + 0.735 - from) * s, fl + 0.05 + (c.belt - fl - 0.055) * t);
             f.tuck(f.c(x, 1.02, z), 0.095)
         });
         let side = side.drop(|p| { let q = f.r(p); (self.arch)(Vec3::new(q.x, 0.9, q.z)) - 0.030 });
-        b.rides("rear side trim ~", side.flipped(), Finish::Leather, 2.5, "quarter panel ~");
+        if !boxy {
+            b.rides("rear side trim ~", side.flipped(), Finish::Leather, 2.5, "quarter panel ~");
+        }
         let kick = Mesh::grid(20, 24, |s, t| f.tuck(f.c(w + 0.02 + 0.13 * s, 1.02, fl + 0.05 + 0.42 * t), 0.150));
         b.rides("kick panel ~", kick.flipped(), Finish::Leather, 0.8, "hinge post ~");
         b.rides("sill plate ~", Mesh::grid(60, 8, |s, t| {
@@ -310,6 +471,13 @@ impl Cut {
             let y = f.side(x, fl + 0.125, 0.0).x - 0.030;
             f.c(x, y - 0.085 * (1.0 - t), fl + 0.127 + 0.0015 * ((t * 40.0).sin()))
         }).flipped(), Finish::Steel, 0.8, "sill ~");
+        if let Some(d) = &self.behind {
+            b.rides("rear sill plate ~", Mesh::grid(50, 8, |s, t| {
+                let x = c.post + 0.11 + (d.lock - c.post - 0.42) * s;
+                let y = f.side(x, fl + 0.125, 0.0).x - 0.030;
+                f.c(x, y - 0.085 * (1.0 - t), fl + 0.127 + 0.0015 * ((t * 40.0).sin()))
+            }).flipped(), Finish::Steel, 0.6, "sill ~");
+        }
         // dash
         let line = Curve::new(k.dash);
         b.sheet("dash", Mesh::grid(76, 120, |s, t| {
