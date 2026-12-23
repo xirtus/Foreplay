@@ -74,6 +74,7 @@ garage! {
     damask_v2
     denim
     gingham
+    gingham_v2
     paisley
     velvet
     charmeuse
