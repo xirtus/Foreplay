@@ -11,7 +11,7 @@ Start a game with every system on: `cargo run -p foreplay-kit --bin fpkit -- new
 | Plugin | Status | What it gives a game | Code | Entry |
 |---|---|---|---|---|
 | **AI: GOAP, HTN, utility, crowds** `ai` | shipping (24278 lines) | GOAP and HTN planners, utility AI, state trees with smart objects, perception, crowds, flocks, companions, encounter director, Athena influence maps. | `crates/foreplay-ai` | `GoapWorldState`, `InfluenceMap2D` |
-| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (13544 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `living::World`, `living::street::Driver`, `living::love::Close` |
+| **Eris: the AI of every character, animal, enemy and driver** `eris` | experimental (14491 lines) | Foreplay's AI for everybody in a game. Characters decide what to do next and can say why, notice only what they see or hear, fight in turns, search, hide, flee and follow. They have drives that run down, find out by themselves what relieves them, remember, gossip, and grow habits. On top: a living town with needs, money, jobs, homes and shops with owners and rents, friends, love, family, crime, police, wild animals and traffic, where every event knows its cause. | `crates/foreplay-eris` | `brain::Brain`, `brain::Mind`, `cast::Cast`, `cast::Character`, `drives::Drives`, `drives::Lore`, `cradle::Cradle`, `living::World`, `living::street::Driver`, `living::love::Close`, `living::estate::Estate` |
 
 ## audio
 
@@ -312,6 +312,7 @@ Data-only presets (no `template.fptemplate` yet, cannot be used with `fpkit new`
 - note `eris`: entry `living::World` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `living::street::Driver` is not defined in its paths (renamed or moved?)
 - note `eris`: entry `living::love::Close` is not defined in its paths (renamed or moved?)
+- note `eris`: entry `living::estate::Estate` is not defined in its paths (renamed or moved?)
 - note `face-studio`: used_by foreplay-editor no longer exists
 - note `genny`: entry `GennyCharacter::step_protocol` is not defined in its paths (renamed or moved?)
 - note `genny`: entry `pose::protocol_pose` is not defined in its paths (renamed or moved?)

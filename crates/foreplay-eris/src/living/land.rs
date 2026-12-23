@@ -25,6 +25,7 @@ pub enum PlaceKind {
     Police,
     /// Gives out soup and beds.
     Chapel,
+    College,
     Park,
     Waterhole,
     Meadow,
@@ -140,7 +141,7 @@ pub struct Land {
 }
 
 const NOWHERE: u32 = u32::MAX;
-const SHOPS: [(PlaceKind, [&str; 6]); 11] = [
+const SHOPS: [(PlaceKind, [&str; 6]); 12] = [
     (
         PlaceKind::Diner,
         [
@@ -222,6 +223,7 @@ const SHOPS: [(PlaceKind, [&str; 6]); 11] = [
             "Bread & Butter",
         ],
     ),
+    (PlaceKind::College, ["the college"; 6]),
 ];
 const TOWNS: [&str; 12] = [
     "Selvedge",
