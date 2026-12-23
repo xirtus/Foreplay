@@ -120,12 +120,24 @@ pub struct Report {
     pub events: usize,
     /// Events that name no cause. No chain can run through them.
     pub uncaused: usize,
+    /// For each kind of event, how many there were and how many had no cause.
+    pub because: BTreeMap<What, (u32, u32)>,
     /// How often something in one area led to something in another.
     pub links: BTreeMap<(Area, Area), u32>,
     pub finds: Vec<Find>,
 }
 
 impl Report {
+    /// Kinds of event that come from nowhere, the most frequent first: how many
+    /// had no cause, of how many. A good story says "therefore" and "but", and
+    /// each of these says "and then".
+    pub fn and_then(&self) -> Vec<(What, u32, u32)> {
+        let all = self.because.iter().map(|(&w, &(n, none))| (w, none, n));
+        let mut from_nowhere: Vec<_> = all.filter(|k| k.1 > 0).collect();
+        from_nowhere.sort_by_key(|k| std::cmp::Reverse(k.1));
+        from_nowhere
+    }
+
     /// Areas that never led to each other.
     pub fn untouched(&self) -> Vec<(Area, Area)> {
         let all = Area::ALL.iter();
@@ -149,6 +161,8 @@ pub fn hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> R
         let live = |part: &[u64]| -> Vec<(u64, World)> {
             let one = |&seed| {
                 let mut w = World::small(seed);
+                // A chain with forgotten links would not be the real one.
+                w.rules.keeps = None;
                 w.advance(DAY * days);
                 (seed, w)
             };
@@ -170,6 +184,9 @@ pub fn hunt(seeds: &[u64], days: u32, most: usize, seen: &BTreeSet<String>) -> R
     for (_, w) in &towns {
         for e in &w.book.events[1..] {
             report.events += 1;
+            let kind = report.because.entry(e.what).or_default();
+            kind.0 += 1;
+            kind.1 += u32::from(e.cause == 0);
             if e.cause == 0 {
                 report.uncaused += 1;
                 continue;
@@ -247,8 +264,11 @@ mod tests {
     fn finds_are_real_chains_and_come_only_once() {
         let first = hunt(&[1, 2], 40, 5, &BTreeSet::new());
         assert_eq!(first.finds.len(), 5);
+        let none: u32 = first.and_then().iter().map(|k| k.1).sum();
+        assert_eq!(none as usize, first.uncaused);
         for f in &first.finds {
             let mut w = World::small(f.seed);
+            w.rules.keeps = None;
             w.advance(DAY * 40);
             for pair in f.events.windows(2) {
                 assert_eq!(w.book.events[pair[1] as usize].cause, pair[0]);
