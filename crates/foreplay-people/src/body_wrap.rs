@@ -44,6 +44,9 @@ pub struct WrapOptions {
     /// Sliding along the skin is what folds thin parts such as ears and
     /// fingers.
     pub along_normal: f32,
+    /// Keep our own head (and fade the wrap out up the neck), for when the
+    /// face comes from our own face tools rather than the model.
+    pub keep_head: bool,
 }
 
 impl Default for WrapOptions {
@@ -53,6 +56,7 @@ impl Default for WrapOptions {
             rounds: vec![40.0, 20.0, 10.0, 5.0, 2.5, 1.2, 0.6, 0.3],
             min_cos: 0.3,
             along_normal: 0.7,
+            keep_head: false,
         }
     }
 }
@@ -670,6 +674,11 @@ const FOLD_WEIGHT: f32 = 4.0;
 const FOLD_DEPTH: f32 = 0.07;
 const FOLD_WIDTH: f32 = 0.02;
 
+/// How hard a kept head holds on to moving only as a whole.
+const HEAD_HOLD: f32 = 4.0;
+/// Smoothing passes over where the kept head gives way to the wrap.
+const HEAD_BLEND_STEPS: usize = 24;
+
 /// Stiffness between the legs, against 1 elsewhere.
 const LEGS_STIFF: f32 = 40.0;
 /// The model-to-ours pass looks this much further than `reach_m`: it is
@@ -708,7 +717,19 @@ fn between_the_legs(p: &[[f32; 3]]) -> Vec<bool> {
 /// # Errors
 /// If our body can't be built or posed.
 pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
-    let person = fit.preset.person(1)?;
+    wrap_person(fit, &fit.preset.person(1)?, opt)
+}
+
+/// As [`wrap`], onto a person built from `fit.preset` some other way (with
+/// its own face, say). The offsets belong to that person.
+///
+/// # Errors
+/// If the person can't be posed.
+pub fn wrap_person(
+    fit: &BodyFit,
+    person: &Person,
+    opt: &WrapOptions,
+) -> Result<BodyWrap, FitError> {
     let src = &fit.source;
     let grid = TriGrid::new(&src.positions, &src.triangles, 0.02);
     // The fit only matched arm and leg angles; first turn each limb
@@ -765,6 +786,33 @@ pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
         .filter(|(t, p)| *t && p[1] < 0.84 * src_top)
         .map(|(_, p)| *p)
         .collect();
+    // How much each vertex belongs to the head: all of the skull and jaw,
+    // fading out down the neck.
+    let head_share: Option<Vec<f32>> = opt.keep_head.then(|| {
+        let skull = weight_on(person, |n| {
+            n.starts_with("skull") || n.starts_with("mandible")
+        });
+        let neck = weight_on(person, |n| n.starts_with("cervical"));
+        let mut h: Vec<f32> = skull
+            .iter()
+            .zip(&neck)
+            .map(|(s, c)| (s + 0.6 * c).min(1.0))
+            .collect();
+        // Bone weights change sharply under the jaw; spread the change out so
+        // the held head and the wrapped neck meet without a ridge.
+        for _ in 0..HEAD_BLEND_STEPS {
+            h = (0..n)
+                .map(|i| {
+                    if nb[i].is_empty() {
+                        return h[i];
+                    }
+                    let m = nb[i].iter().map(|&j| h[j as usize]).sum::<f32>() / nb[i].len() as f32;
+                    0.5 * (h[i] + m)
+                })
+                .collect();
+        }
+        h
+    });
     let before_mm = mean_distance(&base, &grid, 2.0 * opt.reach_m);
     let ours = |p: &[[f32; 3]]| FitMesh {
         positions: p.to_vec(),
@@ -861,6 +909,45 @@ pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
                     add(d[i], pull(sub(q, cur[i]), sn, opt.along_normal)),
                 );
                 w[i] += 1.0;
+            }
+        }
+        if let Some(h) = &head_share {
+            // The head keeps its own shape: it may only move and grow as a
+            // whole, to where the model's head is.
+            let (mut sw, mut c, mut m) = (0.0f32, [0.0f32; 3], [0.0f32; 3]);
+            for i in 0..n {
+                let a = h[i] * w[i];
+                if a > 0.0 {
+                    let to = add(base[i], mul(acc[i], 1.0 / w[i]));
+                    sw += a;
+                    c = add(c, mul(base[i], a));
+                    m = add(m, mul(to, a));
+                }
+            }
+            if sw > 0.0 {
+                let (c, m) = (mul(c, 1.0 / sw), mul(m, 1.0 / sw));
+                let (mut num, mut den) = (0.0f32, 0.0f32);
+                for i in 0..n {
+                    let a = h[i] * w[i];
+                    if a > 0.0 {
+                        let to = add(base[i], mul(acc[i], 1.0 / w[i]));
+                        let x = sub(base[i], c);
+                        num += a * dot(x, sub(to, m));
+                        den += a * dot(x, x);
+                    }
+                }
+                let grow = if den > 0.0 {
+                    (num / den).clamp(0.85, 1.15)
+                } else {
+                    1.0
+                };
+                for i in 0..n {
+                    if h[i] > 0.0 {
+                        let whole = sub(add(m, mul(sub(base[i], c), grow)), base[i]);
+                        acc[i] = add(mul(acc[i], 1.0 - h[i]), mul(whole, HEAD_HOLD * h[i]));
+                        w[i] = w[i] * (1.0 - h[i]) + HEAD_HOLD * h[i];
+                    }
+                }
             }
         }
         for i in 0..n {
