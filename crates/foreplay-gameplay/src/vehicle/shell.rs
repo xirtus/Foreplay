@@ -14,7 +14,7 @@ use super::{SIM_DT, Vehicle, VehicleEvent};
 use crate::WorldQuery;
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_crumple::kit::Drives;
-use foreplay_crumple::live::{Door, EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
+use foreplay_crumple::live::{Balance, Corner, Door, EASE, Face, Hold, Pattern, STEP, Scrap, Whose, Wreck};
 use std::sync::Arc;
 
 /// Closing speed (m/s) at which metal starts to give.
@@ -59,6 +59,9 @@ pub struct Shell {
     last: Quat,
     pub scraps: Vec<ShellScrap>,
     hull: (Vec3, Vec3),
+    /// Weight, and how often it has changed.
+    balance: Balance,
+    weighed: u32,
     revision: u32,
     lost: Vec<(PartKind, Vec3)>,
     /// How far each door is meant to stand open, and where it is on its way, both 0 to 1.
@@ -144,8 +147,12 @@ impl Shell {
         let hull = (p.bounds.0 - origin, p.bounds.1 - origin);
         let doors = p.doors.len();
         let cockpit = Cockpit::of(p, origin);
+        let mut balance = p.balance();
+        balance.middle -= origin;
         Self {
             cockpit,
+            balance,
+            weighed: 0,
             wreck: Wreck::new(pattern),
             origin,
             crashing: false,
@@ -196,6 +203,32 @@ impl Shell {
         self.revision
     }
 
+    /// What the car weighs as it stands, where its centre of gravity is and its inertia about that,
+    /// in the frame of the car. New numbers when a part has come off, metal has bent or a door has
+    /// swung, once that is over: see [`Shell::weighed`].
+    #[must_use]
+    pub fn balance(&self) -> &Balance {
+        &self.balance
+    }
+
+    /// Changes whenever [`Shell::balance`] does; 0 is as new.
+    #[must_use]
+    pub fn weighed(&self) -> u32 {
+        self.weighed
+    }
+
+    /// The tyres as drawn, in the frame of the car: front left, front right, rear left, rear right.
+    #[must_use]
+    pub fn corners(&self) -> [Corner; 4] {
+        self.wreck.pattern.corners.map(|c| Corner { hub: c.hub - self.origin, ..c })
+    }
+
+    fn weigh(&mut self) {
+        self.balance = self.wreck.balance();
+        self.balance.middle -= self.origin;
+        self.weighed = self.weighed.wrapping_add(1);
+    }
+
     /// Box round the bent car, in its own frame.
     #[must_use]
     pub fn hull(&self) -> (Vec3, Vec3) {
@@ -241,6 +274,9 @@ impl Shell {
                 (self.wanted[k], self.on_way[k]) = (0.0, 0.0);
             }
             self.revision = self.revision.wrapping_add(1);
+            if self.on_way[k] == self.wanted[k] {
+                self.weigh();
+            }
         }
     }
 
@@ -470,6 +506,7 @@ impl Vehicle {
         let (lo, hi) = s.wreck.bounds();
         let lost = std::mem::take(&mut s.lost);
         s.hull = (lo - s.origin, hi - s.origin);
+        s.weigh();
         let (lo, hi) = pat.bounds;
         let mid = 0.5 * (lo + hi);
         let y = pat.hubs[0].y + 0.25;

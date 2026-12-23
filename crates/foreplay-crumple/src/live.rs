@@ -20,8 +20,10 @@ use bevy_math::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod balance;
 mod doors;
 mod keep;
+pub use balance::{Balance, Corner, Load, Pivot};
 pub use doors::Door;
 pub use keep::key;
 
@@ -105,6 +107,8 @@ pub struct Part {
     pub tris: std::ops::Range<u32>,
     /// Which wheel it turns with: front left, front right, rear left, rear right.
     pub wheel: Option<u8>,
+    /// How its weight lies.
+    pub load: Load,
 }
 
 /// Everything there is to draw.
@@ -152,6 +156,10 @@ pub struct Pattern {
     core_body: u32,
     /// What opens.
     pub doors: Vec<Door>,
+    /// The tyres: front left, front right, rear left, rear right.
+    pub corners: [Corner; 4],
+    /// What the suspension turns on.
+    pub pivots: Vec<Pivot>,
 }
 
 /// Spread nodes over `points`, `apart` metres from each other, at least `least` of them.
@@ -236,6 +244,7 @@ impl Pattern {
     pub fn new(car: &Car) -> Self {
         let (pieces, fixes) = (car.make)();
         let finish: Vec<Finish> = pieces.iter().map(|p| p.finish).collect();
+        let loads: Vec<_> = pieces.par_iter().map(balance::load).collect();
         let items: Vec<Item> = pieces.into_iter().map(Item::from).collect();
         // the big solver's car knows where every weld lands
         let rig = Rig::new(items, &fixes, vec![], Vec3::ZERO, 0.05, 5.0e-6);
@@ -496,12 +505,13 @@ impl Pattern {
             skin.normals.extend(normals);
             skin.hang.extend(hang);
             skin.tris.extend(tris.iter().map(|t| t.map(|i| i + a)));
-            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32, wheel: turns(&p.name, body[i], &wheel_body) });
+            parts.push(Part { name: p.name.clone(), finish: finish[i], mass: p.mass, body: body[i], points: a..skin.points.len() as u32, tris: t..skin.tris.len() as u32, wheel: turns(&p.name, body[i], &wheel_body), load: balance::held(loads[i].0, loads[i].1, &nodes, &bodies[body[i] as usize]) });
         }
         let bounds = nodes.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
         let mass = bodies.iter().map(|b| b.mass).sum();
         let middle = nodes.iter().zip(&weight).map(|(p, w)| *p / *w).sum::<Vec3>() / weight.iter().map(|w| 1.0 / w).sum::<f32>();
-        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![] };
+        let (corners, pivots) = (balance::corners(items, &parts, &hubs, tyre), balance::pivots(&parts, &fixes, &hubs));
+        let mut p = Self { name: car.name, trim: car.trim, parts, skin, hubs, tyre, mass, middle, bounds, wheel_body, bodies, nodes, weight, body_of, struts, bends, joints, apart, ring, square, out, core, core_body, doors: vec![], corners, pivots };
         p.doors = doors::find(&p);
         p
     }
