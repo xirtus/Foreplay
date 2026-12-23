@@ -6,6 +6,7 @@ use super::look::lin;
 use super::rig::*;
 use crate::mesh::{mat, Mesh, Paint};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_people::grip::{Handle, Handles};
 use std::f32::consts::{PI, TAU};
 
 /// Surfboard tiers: 0 rental soft-top, 1 Eleni's performance shortboard, 2 the heirloom longboard.
@@ -312,6 +313,27 @@ pub fn wingsuit_membranes(g: &Globals, sk: &Skeleton, open: f32) -> Mesh {
     sheet(&mut m, crotch, lk, rk, crotch, &dark);
     m.recompute_normals();
     m
+}
+
+/// Where the right hand, or `both`, go on a held weapon, in the axes of its
+/// mesh.
+pub fn handles(kind: super::anim::Held, both: bool) -> Handles {
+    use super::anim::Held;
+    let butt = Vec3::new(0.0, 0.97, -0.25);
+    // The right palm on a gun lies behind and to the right.
+    let trigger = Vec3::new(0.85, 0.0, 0.5);
+    let [left, right] = match kind {
+        Held::None => [None, None],
+        Held::Machete => [None, Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Great => [Some(Handle::stick(Vec3::new(0.0, 0.0, -0.16), Vec3::Z, 0.0175).sliding(0.055)), Some(Handle::stick(Vec3::ZERO, Vec3::Z, 0.0175))],
+        Held::Rifle => [
+            Some(Handle::stick(Vec3::new(0.0, 0.055, 0.33), Vec3::Z, 0.031).facing(Vec3::new(-0.5, 0.85, 0.0)).sliding(0.10)),
+            Some(Handle::stick(Vec3::new(0.0, -0.025, 0.02), butt, 0.019).facing(trigger)),
+        ],
+        // The left hand closes round the right.
+        Held::Pistol => [Some(Handle::stick(Vec3::new(0.0, -0.03, 0.01), butt, 0.028).facing(Vec3::new(-0.85, 0.0, 0.5))), Some(Handle::stick(Vec3::new(0.0, -0.015, 0.0), butt, 0.017).facing(trigger))],
+    };
+    [left.filter(|_| both), right]
 }
 
 /// Hand-held weapon meshes in grip space (grip at the origin, barrel +Z).

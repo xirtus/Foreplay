@@ -12,6 +12,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_people::Side;
 use foreplay_motion::body::{BodyDriver, BodyNames, BodyPose, GENNY};
 use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkeleton};
+use foreplay_people::grip::{Grasp, Handles, Hands, Place};
 use foreplay_people::motion::curl_hand;
 use foreplay_people::mover::{body_bones, pose_spec};
 use foreplay_people::Person;
@@ -108,6 +109,9 @@ pub struct PersonBody {
     grip: f32,
     src: MotionGlobals,
     pose: BodyPose,
+    hands: Option<Hands>,
+    /// The thing in the hands, in character space.
+    holds: Option<Grasp>,
 }
 
 impl std::fmt::Debug for PersonBody {
@@ -136,20 +140,30 @@ impl PersonBody {
             }
         }
         let skull = bone("skull")?;
-        Some((Self { body, driver, joints, skull, grip: 0.0, src: MotionGlobals::default(), pose: BodyPose::default() }, sk))
+        let hands = Hands::new(&body.person);
+        Some((Self { body, driver, joints, skull, grip: 0.0, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None }, sk))
     }
 
     /// Takes over the rig's pose and draws it. `grip`: the hands hold on to
-    /// something, so they must be where the rig's are. `t`: game time.
-    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, model: Mat4, t: f32) -> Vec<DynDraw> {
+    /// something, so they must be where the rig's are. `thing`: what they hold
+    /// and where it is in character space. `t`: game time.
+    pub fn draw(&mut self, g: &Globals, pose: &Pose, grip: bool, thing: Option<(Handles, Place)>, model: Mat4, t: f32) -> Vec<DynDraw> {
         self.src.pos.clear();
         self.src.pos.extend_from_slice(&g.pos[HIPS..]);
         self.src.rot.clear();
         self.src.rot.extend((HIPS..NJ).map(|j| g.rot[j] * arm_rest(j)));
         self.grip += (f32::from(grip) - self.grip).clamp(-0.1, 0.1);
         self.driver.copy(&self.src, self.grip, &mut self.pose);
+        self.holds = thing.zip(self.hands.as_mut()).map(|((handles, place), hands)| hands.take(&self.driver, &mut self.pose, &handles, place));
         let mut spec = pose_spec(&self.driver, &self.pose, 0.0);
-        for (side, finger) in [(Side::Left, rig::L_FING1), (Side::Right, rig::R_FING1)] {
+        let busy = [0, 1].map(|k| self.holds.as_ref().is_some_and(|h| h.holds[k].is_some()));
+        if let Some(h) = &self.holds {
+            h.close(&mut spec);
+        }
+        for (side, finger, busy) in [(Side::Left, rig::L_FING1, busy[0]), (Side::Right, rig::R_FING1, busy[1])] {
+            if busy {
+                continue;
+            }
             // The rig's first finger joint bends 1.35 rad in a fist.
             curl_hand(&mut spec, side, (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.3));
         }
@@ -162,6 +176,11 @@ impl PersonBody {
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    /// Where the thing in the hands is, in character space.
+    pub fn thing(&self) -> Option<(Vec3, Quat)> {
+        self.holds.as_ref().map(|h| (h.at, h.turn))
     }
 
     /// Where the person has joint `j` of the rig, in character space.

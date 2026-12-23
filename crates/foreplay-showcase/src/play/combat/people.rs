@@ -237,8 +237,9 @@ mod tests {
             let h = &people.bodies[0].as_ref().unwrap().hero;
             let now = joints(h);
             if e.fight.acting() {
+                // A ball that stands is 23 mm up; higher, it is stepping.
                 for j in [rig::L_TOE, rig::R_TOE] {
-                    if let Some(l) = last.filter(|l| l[j].y < 0.032 && now[j].y < 0.032) {
+                    if let Some(l) = last.filter(|l| l[j].y < 0.025 && now[j].y < 0.025) {
                         slides.push((now[j] - l[j]).with_y(0.0).length() * 60.0);
                     }
                 }

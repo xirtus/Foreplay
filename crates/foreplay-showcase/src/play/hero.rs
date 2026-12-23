@@ -46,6 +46,7 @@ pub use anim::Held;
 use bevy_math::{Mat4, Quat, Vec3};
 use build::{build_character, Detail, Preset};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_people::grip::Place;
 use rig::{Globals, Pose};
 use skin::Character;
 use std::sync::Arc;
@@ -234,7 +235,7 @@ impl Hero {
         self.globals = Globals::solve(&self.ch.sk, &self.pose);
         self.anim.last = self.pose;
         match self.person.as_mut() {
-            Some(b) => b.draw(&self.globals, &self.pose, false, frame, t),
+            Some(b) => b.draw(&self.globals, &self.pose, false, None, frame, t),
             None => Vec::new(),
         }
     }
@@ -354,11 +355,13 @@ impl Hero {
             b.learned = self.anim.learned_on;
             b.stands = self.anim.learned.as_ref().map(|l| l.stands()).unwrap_or_default();
             b.update(&self.ch.sk, &pose, anim, self.anim.held, model, t, self.talking, look_at, world, dip);
-        } else if let Some(p) = self.person.as_mut() {
+        } else if self.person.is_some() {
+            let thing = self.shows(anim.mode).then(|| (props::handles(self.anim.held, self.both_hands(anim)), self.held_place()));
+            let p = self.person.as_mut().expect("just seen");
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
-            out.extend(p.draw(&self.globals, &pose, grip, model, t));
+            out.extend(p.draw(&self.globals, &pose, grip, thing, model, t));
         } else {
             Arc::make_mut(&mut self.body);
             let body = Arc::get_mut(&mut self.body).expect("unique after make_mut");
@@ -404,30 +407,55 @@ impl Hero {
             }
             _ => {}
         }
-        let held = self.anim.held;
-        let showing = match held {
-            Held::None => false,
-            Held::Machete | Held::Great => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air),
-            _ => matches!(a.mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air | AvatarMode::Slide),
-        };
-        if showing {
-            if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == held) {
+        if !self.shows(a.mode) {
+            return;
+        }
+        if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == self.anim.held) {
+            let model = if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.thing()) {
+                self.model * Mat4::from_rotation_translation(turn, at)
+            } else {
                 let (hp, hr) = self.joint_world(rig::R_HAND);
-                let (_, mr, _) = self.model.to_scale_rotation_translation();
-                let blade = matches!(held, Held::Machete | Held::Great);
-                let rot = if let Some(f) = self.anim.fight.as_ref().filter(|_| blade) {
-                    // Out by the thumb, as the fighting hand holds it.
-                    let hand = hr * person::arm_rest(rig::R_HAND);
-                    let grip = hp + hand * (foreplay_motion::combat::GRIP * f.scale);
-                    out.push(DynDraw { mesh: mesh.clone(), model: Mat4::from_rotation_translation(hand * f.blade, grip) });
-                    return;
-                } else if blade {
-                    hr * Quat::from_rotation_arc(Vec3::Z, rig::arm_dir(-1.0))
-                } else {
-                    mr * Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2))
-                };
-                let grip = hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
-                out.push(DynDraw { mesh: mesh.clone(), model: Mat4::from_rotation_translation(rot, grip) });
+                match self.held_place() {
+                    Place::InHand(turn) => {
+                        let hand = hr * person::arm_rest(rig::R_HAND);
+                        Mat4::from_rotation_translation(hand * turn, hp + hand * (foreplay_motion::combat::GRIP * self.ch.sk.scale()))
+                    }
+                    Place::At(_, turn) => {
+                        let (_, mr, _) = self.model.to_scale_rotation_translation();
+                        Mat4::from_rotation_translation(mr * turn, hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale()))
+                    }
+                }
+            };
+            out.push(DynDraw { mesh: mesh.clone(), model });
+        }
+    }
+
+    /// Is the held weapon out while moving like this?
+    fn shows(&self, mode: AvatarMode) -> bool {
+        let up = matches!(mode, AvatarMode::Walk | AvatarMode::Sprint | AvatarMode::Crouch | AvatarMode::Air);
+        match self.anim.held {
+            Held::None => false,
+            Held::Machete | Held::Great => up,
+            _ => up || mode == AvatarMode::Slide,
+        }
+    }
+
+    /// Is the left hand on the held weapon too? Not on a great sword carried
+    /// at the side, nor in a reload, a throw or a roll with a gun.
+    fn both_hands(&self, a: &AnimState) -> bool {
+        match self.anim.held {
+            Held::Great => self.anim.fight.as_ref().is_some_and(|f| f.on() && !f.free_hands()),
+            _ => !matches!(a.action_id, 1 | 2 | 3 | 5 | 6),
+        }
+    }
+
+    /// Blades go where the hand goes; guns are aimed and the hands follow.
+    fn held_place(&self) -> Place {
+        match self.anim.held {
+            Held::Machete | Held::Great => Place::InHand(self.anim.fight.as_ref().map_or_else(foreplay_motion::combat::carried, |f| f.blade)),
+            _ => {
+                let palm = self.globals.pos[rig::R_HAND] + self.globals.rot[rig::R_HAND] * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale());
+                Place::At(palm, Quat::from_rotation_x(-self.aim_pitch.clamp(-1.2, 1.2)))
             }
         }
     }

@@ -899,7 +899,8 @@ pub fn upper_layer(c: &Ctx, base: &mut Pose) {
         let recoil = if id == 4 && act >= 0.0 { (1.0 - act).powi(3) * 0.05 } else { 0.0 };
         let (grip, fore) = match c.held {
             Held::Pistol => (Vec3::new(0.02, -0.04, 0.42), Vec3::new(0.05, -0.06, 0.40)),
-            _ => (Vec3::new(-0.01, -0.07, 0.14), Vec3::new(0.06, -0.05, 0.42)),
+            // The butt in the pocket of the shoulder.
+            _ => (Vec3::new(-0.05, -0.05, 0.24), Vec3::new(0.04, -0.03, 0.50)),
         };
         let grip_w = shoulder + aim_q * (grip * s - Vec3::Z * recoil);
         let mut fore_w = shoulder + aim_q * (fore * s - Vec3::Z * recoil);

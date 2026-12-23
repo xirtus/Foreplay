@@ -57,13 +57,12 @@ fn the_rig_has_the_persons_measures() {
 }
 
 #[test]
-fn the_player_is_a_person_whose_feet_and_hands_follow_the_rig() {
+fn the_player_is_a_person_whose_feet_follow_the_rig() {
     let mut h = player();
-    h.set_held(crate::play::hero::anim::Held::Rifle);
     let dt = 1.0 / 60.0;
     for (speed, slope) in [(0.0f32, 0.0f32), (1.4, 0.0), (4.2, 0.0), (7.0, 0.0), (1.4, 0.2), (1.4, -0.2)] {
         let world = Hill(slope);
-        let (mut slide, mut planted, mut low, mut high, mut hands) = (0.0f32, 0.0f32, f32::INFINITY, f32::NEG_INFINITY, 0.0f32);
+        let (mut slide, mut planted, mut low, mut high) = (0.0f32, 0.0f32, f32::INFINITY, f32::NEG_INFINITY);
         let mut last: Option<([[Vec3; 2]; 2], [bool; 2])> = None;
         for f in 0..200 {
             let t = f as f32 * dt;
@@ -83,9 +82,6 @@ fn the_player_is_a_person_whose_feet_and_hands_follow_the_rig() {
             }
             low = low.min(sole);
             let p = h.person.as_ref().unwrap();
-            for j in [rig::L_HAND, rig::R_HAND] {
-                hands = hands.max(p.joint(j).unwrap().distance(h.globals().pos[j]));
-            }
             let feet = [[rig::L_FOOT, rig::L_TOE], [rig::R_FOOT, rig::R_TOE]].map(|f| f.map(|j| h.model().transform_point3(p.joint(j).unwrap())));
             let stands = h.anim.learned.as_ref().unwrap().stands();
             if stands.contains(&true) {
@@ -101,11 +97,10 @@ fn the_player_is_a_person_whose_feet_and_hands_follow_the_rig() {
             last = Some((feet, stands));
         }
         let slide = slide / planted.max(1e-3) * 100.0;
-        eprintln!("{speed} m/s, slope {slope}: slide {slide:.1} cm/s, soles {:.0} to {:.0} mm over the ground, hands off by {:.0} mm", low * 1000.0, high * 1000.0, hands * 1000.0);
+        eprintln!("{speed} m/s, slope {slope}: slide {slide:.1} cm/s, soles {:.0} to {:.0} mm over the ground", low * 1000.0, high * 1000.0);
         assert!(slide < 17.0, "feet slide {slide:.1} cm/s at {speed} m/s on {slope}");
         assert!(low > -0.05, "skin {:.0} mm under the ground at {speed} m/s on {slope}", -low * 1000.0);
         assert!(high < 0.04, "standing feet {:.0} mm over the ground at {speed} m/s on {slope}", high * 1000.0);
-        assert!(hands < 0.02, "hands {:.0} mm off the rig's at {speed} m/s", hands * 1000.0);
     }
 }
 
@@ -119,4 +114,89 @@ fn eyes_and_hair_ride_on_the_head() {
     let near = |d: &DynDraw| d.mesh.vertices.iter().map(|v| d.model.transform_point3(v.pos.into()).distance(eye)).fold(f32::INFINITY, f32::min);
     assert!(near(&draws[0]) < 0.04, "face {:.3} m from the eyes", near(&draws[0]));
     assert!(near(&draws[1]) < 0.04, "eyes {:.3} m from the eyes", near(&draws[1]));
+}
+
+/// Skin of each hand, left then right, by part: the palm, the thumb and the
+/// four fingers, as places in the drawn body.
+fn hand_skin(p: &Person) -> [[Vec<usize>; 6]; 2] {
+    let mesh = p.mesh(&p.body.rest_positions);
+    let used: std::collections::HashSet<u32> = mesh.indices.iter().copied().collect();
+    let mut out: [[Vec<usize>; 6]; 2] = Default::default();
+    for (i, &s) in mesh.source.iter().enumerate().filter(|(i, _)| used.contains(&(*i as u32))) {
+        let name = p.anatomy.bone_name(p.body.bones[s as usize][0] as usize).unwrap_or_default();
+        let Some((stem, side)) = name.rsplit_once('.') else { continue };
+        let part = if stem == "metacarpal_1" {
+            1
+        } else if stem.starts_with("finger_") {
+            stem[stem.len() - 1..].parse().unwrap()
+        } else if stem.starts_with("metacarpal") || stem.starts_with("carpal") {
+            0
+        } else {
+            continue;
+        };
+        out[usize::from(side == "R")][part].push(i);
+    }
+    out
+}
+
+/// Whatever is held, in every frame the palm and all fingers are on it.
+#[test]
+fn nothing_floats_outside_the_hands() {
+    use crate::play::combat::fight::Cue;
+    use crate::play::hero::anim::Held;
+    use foreplay_motion::combat::{Arms, Blow, Move, Target};
+    let mut h = player();
+    let skin = hand_skin(&h.person.as_ref().unwrap().body.person);
+    let mut t = 10.0f32;
+    let mut serial = 0;
+    let check = |h: &mut Hero, held: Held, a: &AnimState, t: f32, what: &str| {
+        let draws = h.pose(a, &Hill(0.0), t);
+        let (at, turn) = h.person.as_ref().unwrap().thing().expect("something is held");
+        let both = h.both_hands(a);
+        for (k, handle) in crate::play::hero::props::handles(held, both).into_iter().enumerate() {
+            let Some(handle) = handle else { continue };
+            let (at, along) = (at + turn * handle.at, turn * handle.along);
+            let room = |part: &[usize]| {
+                part.iter().map(|&i| (Vec3::from(draws[0].mesh.vertices[i].pos) - at).reject_from_normalized(along).length() - handle.radius).fold(f32::INFINITY, f32::min)
+            };
+            let gaps = [0, 1, 2, 3, 4, 5].map(|p| room(&skin[k][p]));
+            assert!(gaps[0] < 0.004 && gaps[1..].iter().all(|g| *g < 0.002), "{what}, hand {k}, {t:.2} s: {gaps:.3?} m off the handle");
+            assert!(gaps.iter().all(|g| *g > -0.006), "{what}, hand {k}, {t:.2} s: {gaps:.3?} m into the handle");
+        }
+    };
+    for held in [Held::Rifle, Held::Pistol, Held::Machete, Held::Great] {
+        h.set_held(held);
+        // A gun comes up to the shoulder first.
+        for _ in 0..12 {
+            t += 1.0 / 30.0;
+            h.pose(&AnimState { grounded: true, action: -1.0, ..Default::default() }, &Hill(0.0), t);
+        }
+        for speed in [0.0f32, 1.4, 4.2] {
+            for aim in [-0.6f32, 0.0, 0.7] {
+                for _ in 0..12 {
+                    t += 1.0 / 30.0;
+                    let a = AnimState { mode: AvatarMode::Walk, pos: Vec3::Z * speed * t, velocity: Vec3::Z * speed, speed, grounded: true, action: -1.0, aim_pitch: aim, ..Default::default() };
+                    check(&mut h, held, &a, t, &format!("{held:?} at {speed} m/s, aim {aim}"));
+                }
+            }
+        }
+        let arms = match held {
+            Held::Machete => Arms::Blade,
+            Held::Great => Arms::Great,
+            _ => continue,
+        };
+        for angle in [-135.0f32, -45.0, 0.0, 45.0, 90.0, 180.0] {
+            let play = std::sync::Arc::new(Move::new(Blow::Cut { angle }, arms, Target::at(1.1, 1.3), true, None));
+            serial += 1;
+            let start = Vec3::Z * 3.0;
+            for f in 0..(play.end * 30.0) as usize {
+                t += 1.0 / 30.0;
+                let cue = Cue { play: play.clone(), time: f as f32 / 30.0, pos: start, yaw: 0.0, serial, alive: t, guard: false };
+                h.set_fight(Some(&cue));
+                let a = AnimState { mode: AvatarMode::Walk, pos: start, grounded: true, action: -1.0, ..Default::default() };
+                check(&mut h, held, &a, t, &format!("{held:?} cut {angle}, {:.2} s in", cue.time));
+            }
+            h.set_fight(None);
+        }
+    }
 }

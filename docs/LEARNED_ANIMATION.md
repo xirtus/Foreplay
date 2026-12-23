@@ -200,7 +200,18 @@ melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots
 | standing foot slides | under 3 cm/s |
 | hand or foot peak speed | punches from 9 m/s, round kick from 12, blades from 15 |
 
-Missing: enemies still have their own simpler bodies; throws, ground fighting and shields.
+Enemies are Persona people with the same moves (`play/combat/people.rs`). Limbs are planned over
+the whole move inside what joints allow (`limbs.rs`), so hips and shoulders never spin round.
+
+Missing: throws, ground fighting and shields.
+
+### Holding things (`foreplay_people::grip`)
+
+`Hands::take` puts any handle in one or both hands. The hand is measured from the drawn skin, the
+handle is laid on the palm, and every finger joint and the thumb bend until the skin touches. A
+tool only lists its handles (`Handle::stick`, `facing`, `sliding`) and where it is (`Place::InHand`
+follows the hand, `Place::At` pulls the hands to it). Checked on three people for handles 22 to
+60 mm thick: fingers within 1 mm. In the showcase the sword, great sword, rifle and pistol use it.
 
 ### Joints that never break (`joints.rs`)
 
@@ -213,6 +224,13 @@ and the foot does not slide. Knees fold no further than flesh lets them.
 `joints::limit(joint, left, turn)` gives the same for any pose: rotation in, rotation out, for
 neck, shoulder, elbow, wrist, hip, knee, ankle and toes. `BodyDriver::ankles` and
 `Mover::ankles` say how far the ankles are bent, and `Ankle::is_human` checks it in tests.
+
+Arms and legs run through the same limits before feet and held hands are placed
+(`joints::hold_arm`, `hold_leg`): the further a joint is pushed the wrong way, the less it
+follows, and a hand turned too far takes its forearm along.
+
+Skin follows with dual quaternions (`foreplay_anatomy::skinning`), so a high kick or a bent elbow
+no longer folds the way plain blending does.
 
 Worst ankle bend over 14 s of standing, walking, turning, running, sprinting and stopping, on
 eight people and styles (`cargo test -p foreplay-people --test people -- --nocapture`):

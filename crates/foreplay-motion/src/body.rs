@@ -18,7 +18,7 @@
 //! Both skeletons must rest in a T-pose, face +Z, with +Y up and +X the
 //! character's left.
 
-use crate::joints::{Ankle, FOLDED, hold_foot, hold_toes};
+use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg, hold_toes};
 use crate::skeleton::{Globals, Leg, Rig, Skeleton};
 use bevy_math::{Quat, Vec3};
 
@@ -144,6 +144,8 @@ pub struct BodyDriver {
     links: Vec<Option<Link>>,
     legs: [BodyLeg; 2],
     arms: Vec<BodyArm>,
+    /// The source's arms: what they hang on, then shoulder, elbow and wrist.
+    src_arms: [Option<(usize, [usize; 3])>; 2],
     src: Rig,
     /// Source ankle to the ball of the foot, about which it rolls, at rest.
     src_ball: [Vec3; 2],
@@ -268,6 +270,10 @@ impl BodyDriver {
             leg_ratio: body_leg(&legs[0]) / src_leg,
             src_ankle,
             src_ball: rig.legs.map(|l| src.offsets[l.toe]),
+            src_arms: ["Left", "Right"].map(|w| {
+                let [arm, fore, hand] = ["Arm", "ForeArm", "Hand"].map(|j| sf(&format!("{w}{j}")));
+                Some((src.parents[arm?]?, [arm?, fore?, hand?]))
+            }),
             arms,
             bones,
             links,
@@ -411,18 +417,26 @@ impl BodyDriver {
         self.finish(pose);
     }
 
-    /// Turns every bone the way its source joints turned.
+    /// Turns every bone the way its source joints turned, as far as a
+    /// person's joints go.
     fn copy_turns(&self, g: &Globals, pose: &mut BodyPose) {
         let n = self.bones.len();
         pose.local.resize(n, Quat::IDENTITY);
         pose.world.resize(n, Quat::IDENTITY);
         pose.pos.resize(n, Vec3::ZERO);
+        let mut rot = g.rot.clone();
+        for (k, left) in [(0, true), (1, false)] {
+            if let Some((parent, arm)) = self.src_arms[k] {
+                hold_arm(&mut rot, parent, arm, left);
+            }
+            hold_leg(&mut rot, self.src.hips, [self.src.legs[k].hip, self.src.legs[k].knee], left);
+        }
         for &i in &self.order {
             pose.world[i] = match (self.links[i], self.bones[i].parent) {
-                (Some(l), _) => g.rot[l.a].slerp(g.rot[l.b], l.t) * l.align,
+                (Some(l), _) => rot[l.a].slerp(rot[l.b], l.t) * l.align,
                 (None, Some(p)) => pose.world[p],
                 // An unlinked root turns with the hips.
-                (None, None) => g.rot[self.src.hips],
+                (None, None) => rot[self.src.hips],
             };
         }
     }
@@ -494,6 +508,27 @@ impl BodyDriver {
             self.fk(pose);
             aim += target - pose.pos[a.hand];
         }
+    }
+
+    /// The bone index of a hand (0 left, 1 right).
+    #[must_use]
+    pub fn hand(&self, side: usize) -> usize {
+        self.arms[side].hand
+    }
+
+    /// Where the shoulder joint of an arm (0 left, 1 right) is.
+    #[must_use]
+    pub fn shoulder(&self, side: usize, pose: &BodyPose) -> Vec3 {
+        pose.pos[self.arms[side].upper]
+    }
+
+    /// Puts the wrist of an arm (0 left, 1 right) at `wrist` with the hand
+    /// turned `hand` from rest. The elbow stays on the side it is on.
+    pub fn reach(&self, side: usize, wrist: Vec3, hand: Quat, pose: &mut BodyPose) {
+        let arm = self.arms[side];
+        pose.world[arm.hand] = hand;
+        self.solve_arm(arm, wrist, pose);
+        self.finish(pose);
     }
 
     /// Two bones reach `target`, bending to the side the motion bends them;

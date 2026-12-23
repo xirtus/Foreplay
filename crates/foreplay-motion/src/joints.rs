@@ -126,13 +126,15 @@ pub enum Joint {
 }
 
 /// How far a bone folds (towards `fold` and away from it), leans sideways (to
-/// `fold` × bone and away from it) and spins about itself (`rad`).
+/// `fold` × bone and away from it) and spins about itself (`rad`). `opens` is
+/// how much wider the leans get per radian of fold.
 struct Range {
     bone: Vec3,
     fold: Vec3,
     folds: [f32; 2],
     leans: [f32; 2],
     spin: f32,
+    opens: f32,
 }
 
 /// `v` held in `-low..high`, free over most of the way.
@@ -148,7 +150,7 @@ fn within(v: f32, [low, high]: [f32; 2]) -> f32 {
 #[must_use]
 pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
     let out = if left { Vec3::X } else { Vec3::NEG_X };
-    let range = |bone, fold, folds, leans, spin| Range { bone, fold, folds, leans, spin };
+    let range = |bone, fold, folds, leans, spin| Range { bone, fold, folds, leans, spin, opens: if joint == Joint::Hip { 0.30 } else { 0.0 } };
     // Leans count towards the outside of the body first.
     let r = match joint {
         Joint::Ankle => return if Ankle::of(turn).eased() == Ankle::of(turn) { turn } else { Ankle::of(turn).eased().turn() },
@@ -162,10 +164,7 @@ pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
     };
     let turn = if turn.w < 0.0 { -turn } else { turn };
     let way = turn * r.bone;
-    let swing = Quat::from_rotation_arc(r.bone, way);
-    let spun = swing.inverse() * turn;
-    let spin = 2.0 * Vec3::new(spun.x, spun.y, spun.z).dot(r.bone).atan2(spun.w);
-    let spin = if spin > std::f32::consts::PI { spin - std::f32::consts::TAU } else if spin < -std::f32::consts::PI { spin + std::f32::consts::TAU } else { spin };
+    let spin = spin(turn, r.bone);
     // An arm held out in front hangs its elbow, a quarter turn from the T-pose's
     // way: the middle of its range moves there with it.
     let mid = if joint == Joint::Shoulder { -0.87 * way.z.max(0.0) * out.x } else { 0.0 };
@@ -175,14 +174,65 @@ pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
     } else {
         // Sideways is always the outside for hips, whichever leg.
         let side = if joint == Joint::Hip { out } else { r.fold.cross(r.bone) };
-        let (fold, lean) = (way.dot(r.fold).atan2(way.dot(r.bone)), way.dot(side).clamp(-1.0, 1.0).asin());
-        let (f, l) = (within(fold, r.folds), within(lean, r.leans));
-        if f == fold && l == lean { way } else { (r.bone * f.cos() + r.fold * f.sin()) * l.cos() + side * l.sin() }
+        // Fold and lean are one arc away from the bone's rest, split over two
+        // axes: no pose but the exact opposite of rest makes them jump.
+        let (x, y) = (way.dot(r.fold), way.dot(side));
+        let flat = x.hypot(y);
+        let arc = flat.atan2(way.dot(r.bone));
+        let per = if flat > 1e-6 { arc / flat } else { 1.0 };
+        let (fold, lean) = (x * per, y * per);
+        // A folded joint opens further to the side.
+        let open = 1.0 + r.opens * fold.max(0.0);
+        let (f, l) = (within(fold, r.folds), within(lean, r.leans.map(|m| m * open)));
+        if f == fold && l == lean {
+            way
+        } else {
+            let arc = f.hypot(l);
+            let per = if arc > 1e-6 { arc.sin() / arc } else { 1.0 };
+            r.bone * arc.cos() + (r.fold * f + side * l) * per
+        }
     };
     if held_way == way && (held_spin - spin).abs() < 1e-6 {
         return turn;
     }
     (Quat::from_rotation_arc(r.bone, held_way) * Quat::from_axis_angle(r.bone, held_spin)).normalize()
+}
+
+/// Holds an arm (shoulder, elbow, wrist joints of `rot`, world turns) inside
+/// what its joints can do, whatever asked for the pose. The further a joint
+/// is pushed the wrong way, the harder it pushes back, and what hangs on it
+/// comes along. A hand turned further round than a wrist goes turns its
+/// forearm instead, as a real one does.
+pub fn hold_arm(rot: &mut [Quat], parent: usize, [upper, fore, hand]: [usize; 3], left: bool) {
+    let bends = [(parent, upper), (upper, fore), (fore, hand)].map(|(a, b)| (rot[a].inverse() * rot[b]).normalize());
+    let mut elbow = bends[1];
+    let mut wrist = bends[2];
+    let bone = if left { Vec3::X } else { Vec3::NEG_X };
+    let round = spin(wrist, bone);
+    let over = round - soft_limit(round, 0.20, 0.15);
+    if over != 0.0 {
+        let q = Quat::from_axis_angle(bone, over);
+        (elbow, wrist) = (elbow * q, q.inverse() * wrist);
+    }
+    rot[upper] = (rot[parent] * limit(Joint::Shoulder, left, bends[0])).normalize();
+    rot[fore] = (rot[upper] * limit(Joint::Elbow, left, elbow)).normalize();
+    rot[hand] = (rot[fore] * limit(Joint::Wrist, left, wrist)).normalize();
+}
+
+/// The same for a leg down to the shin. The foot stays as asked, it has to
+/// fit the ground.
+pub fn hold_leg(rot: &mut [Quat], hips: usize, [thigh, shin]: [usize; 2], left: bool) {
+    let bends = [(hips, thigh), (thigh, shin)].map(|(a, b)| (rot[a].inverse() * rot[b]).normalize());
+    rot[thigh] = (rot[hips] * limit(Joint::Hip, left, bends[0])).normalize();
+    rot[shin] = (rot[thigh] * limit(Joint::Knee, left, bends[1])).normalize();
+}
+
+/// How far `turn` goes round `bone` itself, once it points where it does.
+fn spin(turn: Quat, bone: Vec3) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let spun = Quat::from_rotation_arc(bone, turn * bone).inverse() * turn;
+    let v = 2.0 * Vec3::new(spun.x, spun.y, spun.z).dot(bone).atan2(spun.w);
+    (v + PI).rem_euclid(TAU) - PI
 }
 
 /// An upper arm goes up and down freely, back about 55° and across the chest
@@ -204,4 +254,45 @@ fn shoulder(way: Vec3, out: Vec3) -> Vec3 {
     }
     let (s, c) = (held + MIDDLE).sin_cos();
     out * (flat * c) + Vec3::Y * way.y + Vec3::Z * (flat * s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pushed further and further the wrong way, a limb follows less and less
+    /// and never passes the end of its range; its easy range is left alone.
+    #[test]
+    fn joints_push_back_like_springs() {
+        let way = Vec3::new(0.4, 0.2, -1.0).normalize();
+        for (joint, axis) in [(Joint::Shoulder, Vec3::Y), (Joint::Shoulder, way), (Joint::Elbow, Vec3::Y), (Joint::Wrist, Vec3::Z), (Joint::Hip, Vec3::Z), (Joint::Hip, Vec3::Y), (Joint::Knee, Vec3::X)] {
+            let mut last: Option<f32> = None;
+            for deg in (0..130).step_by(2) {
+                for s in [1.0f32, -1.0] {
+                    let asked = Quat::from_axis_angle(axis, s * (deg as f32).to_radians());
+                    let got = limit(joint, true, asked);
+                    // Held once, it is inside: holding it again moves it little.
+                    let more = got.angle_between(limit(joint, true, got)).to_degrees();
+                    assert!(more < 9.0, "{joint:?} {axis} {deg}: {more}");
+                    if deg <= 2 {
+                        assert!(got.angle_between(asked) < 0.02, "{joint:?} at rest");
+                    }
+                    if s > 0.0 {
+                        let gone = got.angle_between(Quat::IDENTITY).to_degrees();
+                        assert!(last.is_none_or(|l| gone - l < 2.5), "{joint:?} {axis} jumps at {deg}");
+                        last = Some(gone);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_turned_too_far_takes_its_forearm_along() {
+        let q = Quat::from_rotation_x(1.2);
+        let mut rot = [Quat::IDENTITY, Quat::IDENTITY, Quat::IDENTITY, q];
+        hold_arm(&mut rot, 0, [1, 2, 3], true);
+        assert!(rot[3].angle_between(q) < 0.02, "the hand stays: {}", rot[3].angle_between(q));
+        assert!(rot[2].angle_between(rot[3]) < 0.36);
+    }
 }
