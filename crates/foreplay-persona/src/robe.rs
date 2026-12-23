@@ -299,7 +299,11 @@ impl Cloth {
                     continue;
                 }
                 // a hem that reaches the ground lies on it
-                self.p[i].y = self.p[i].y.max(self.floor + 0.006);
+                if self.p[i].y < self.floor + 0.006 {
+                    self.p[i].y = self.floor + 0.006;
+                    // and is not thrown up by it where the wearer sinks and the ground comes up
+                    self.old[i].y = self.p[i].y;
+                }
                 for b in bodies {
                     let (d, out) = b.at(self.p[i]);
                     if d < self.thick {

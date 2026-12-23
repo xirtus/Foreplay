@@ -2019,6 +2019,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-ai",
+ "foreplay-isla",
  "miniz_oxide 0.8.9",
  "postcard",
  "serde",

@@ -1,0 +1,1 @@
+    if (place(v.p.xz).w > .4) { let x0 = v.p.xz; let to0 = g.eye.xyz - v.p; let far0 = length(to0); let px0 = far0 * g.res.w; let deep0 = soak.at.w - ground(x0, max(px0 * 1.5, .02)).x + skin(x0).x; if (deep0 > .0) { return vec4f(water(vec3f(x0.x, soak.at.w, x0.y), deep0, to0 / far0, far0, px0, v.pos.xy), far0); } }

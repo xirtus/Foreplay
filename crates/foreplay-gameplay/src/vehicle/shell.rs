@@ -256,6 +256,12 @@ impl Shell {
         self.wreck.pattern.corners.map(|c| Corner { hub: c.hub - self.origin, ..c })
     }
 
+    /// Something small goes through or into the windscreen at a point in the frame of the car.
+    pub(super) fn star(&mut self, local: Vec3, size: f32) {
+        self.wreck.crack(local + self.origin, size);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Has it airbags at all?
     #[must_use]
     pub fn has_airbags(&self) -> bool {
@@ -620,6 +626,9 @@ impl Vehicle {
                 *g = GlassState::Shattered;
                 let k = pat.parts.iter().find(|p| p.body == b).map_or(Vec3::ZERO, |p| pat.skin.points[p.points.start as usize]);
                 self.events.push(VehicleEvent::GlassShattered { pane, pos: self.pos + self.rot * (k - s.origin) });
+            } else if pane == Pane::Windshield && *g == GlassState::Intact && !s.wreck.cracks().is_empty() {
+                *g = GlassState::Cracked;
+                self.events.push(VehicleEvent::GlassCracked { pane });
             }
         }
         let rest = super::mesh::wheel_hubs(&self.spec);

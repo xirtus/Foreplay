@@ -147,8 +147,8 @@ pub fn flung(p: &Puppet, t: f32, curl: f32) -> [(usize, f32); 4] {
 pub fn show(t: &mut Things, p: &Puppet, [cloak, scarf]: [[f32; 3]; 2], turn: Quat, about: Vec3, at: Vec3) {
     let put = |v: Vec3| turn * (v - about) + at;
     let base = t.vertices.len() as u32;
-    for ((q, n), c) in p.skin.iter().zip(&p.skin_normals).zip(&p.colors) {
-        t.vertices.push(ThingVertex { pos: put(*q).to_array(), normal: (turn * *n).to_array(), uv: [0.0; 2], color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
+    for (i, ((q, n), c)) in p.skin.iter().zip(&p.skin_normals).zip(&p.colors).enumerate() {
+        t.vertices.push(ThingVertex { pos: put(*q).to_array(), normal: (turn * *n).to_array(), uv: p.on_body(i), color: [c[0], c[1], c[2], 0.0], kind: [kind::PERSON, 0.0, 0.0, 0.0] });
     }
     t.indices.extend(p.triangles.iter().flatten().map(|i| i + base));
     let mut cloth = |s: &Sheet, color: [f32; 3], seed: f32| {

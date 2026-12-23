@@ -609,7 +609,7 @@
     "id": "dunes",
     "name": "Dunes and dust storms",
     "category": "terrain",
-    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air. Live games on top: walking the rims, a storm that buries the player under a crust that cracks open, dunes that rise as walls with a gap that shuts, a camel race, and a tornado that tears a camp of tents apart and carries people off.",
+    "summary": "Dry sand in the wind: sand seas with star dunes and no flat floor, knife-edge crests that footprints break, dunes that walk, slip and erode with every grain accounted for, ripples grown from hopping grains, drifts round tents and walls, sand streaming off crests, a dusty desert sky, and a storm wall that is a real 3D flow of heavy dusty air. Live games on top: walking the rims, a storm that buries the player under a crust that cracks open, dunes that rise as walls with a gap that shuts, a camel race, wet and dry quicksand with a camel to pull out, and a tornado that tears a camp of tents apart and carries people off.",
     "status": "experimental",
     "crate": "foreplay-sand",
     "paths": [
@@ -617,6 +617,7 @@
       "crates/foreplay-sand/examples/dune_sea",
       "crates/foreplay-sand/examples/sandways.rs",
       "crates/foreplay-sand/examples/camel_race.rs",
+      "crates/foreplay-sand/examples/quicksand.rs",
       "crates/foreplay-sand/src/bin/sandways_web.rs",
       "crates/foreplay-sand/web"
     ],
@@ -632,7 +633,8 @@
       "dunes::live::wall::Wall",
       "dunes::live::race::Race",
       "dunes::live::tempest::Tempest",
-      "dunes::live::tent::Tent"
+      "dunes::live::tent::Tent",
+      "dunes::live::mire::Quagmire"
     ],
     "used_by": [],
     "controls": {},
@@ -738,6 +740,7 @@
       "living::World::streets",
       "living::city::City",
       "living::plan::Plan",
+      "living::isla::plan",
       "living::player::Do"
     ],
     "used_by": [
@@ -1479,6 +1482,7 @@
       "edit::Project",
       "wreck::Wreck",
       "block::Block",
+      "creature_skin::CreatureSkin",
       "render::Painter",
       "render::debris::Debris",
       "render::gas::Gas",
@@ -1644,7 +1648,7 @@
       "crates/foreplay-isla/README.md"
     ],
     "repo": "",
-    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
+    "notes": "Fly over it or walk in it: cargo run --release -p foreplay-tessera-scatter --example isla -- --view window. B goes to a car and a house that breaks into its real pieces, E gets in, G calls our giant to it. Map picture: cargo run --release -p foreplay-isla --example isla_map -- OUT.png 1024. Growing takes about 30 s at 8 m a cell and longer at the default 4 m, on the CPU."
   },
   {
     "id": "island-renderer",

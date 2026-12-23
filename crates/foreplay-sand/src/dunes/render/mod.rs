@@ -90,6 +90,61 @@ impl Looks {
     }
 }
 
+/// A land of its own in place of dunes that repeat for ever: WGSL for the marked places of the
+/// shaders, with a buffer and two pictures for it to read (bindings 17 to 19).
+#[derive(Clone, Copy, Debug)]
+pub struct Realm<'a> {
+    /// For `land` in `look.wgsl`: `stature`, `ground`, `quick_height`, `REALM`, `dry`, `sun_past`, `night`.
+    pub land: &'a str,
+    /// Functions for the ground's own shader, and lines at its start, after its colour is known, where
+    /// a corner of its mesh has got its height, and once it is lit (`o`).
+    pub cover: &'a str,
+    pub first: &'a str,
+    pub colour: &'a str,
+    pub level: &'a str,
+    pub last: &'a str,
+    pub numbers: &'a wgpu::Buffer,
+    pub pictures: [&'a wgpu::TextureView; 2],
+}
+
+/// How the corners of [`Things`] lie in a buffer.
+pub const THING_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32x4] };
+
+/// The shader of [`Things`], for a [`Guest`] that draws more of them.
+pub const THINGS: &str = include_str!("things.wgsl");
+
+/// Puts `new` between the marks of `name`.
+fn swap(src: &str, name: &str, new: &str) -> String {
+    let (from, to) = (format!("//{{ {name}\n"), format!("//}} {name}\n"));
+    match (src.find(&from), src.find(&to)) {
+        (Some(a), Some(b)) => format!("{}{new}\n{}", &src[..a], &src[b + to.len()..]),
+        _ => src.to_string(),
+    }
+}
+
+/// What a pipeline of a [`Guest`] draws into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    /// The picture: colour (linear light) and metres from the eye in alpha; depth runs backwards.
+    Scene,
+    /// Added to the empty sky, before anything stands in front of it.
+    Sky,
+    /// The shadow map of the sun, and those of the sky (these read which one from group 1).
+    Sun,
+    Dome,
+}
+
+/// Something with pipelines of its own that stands in the same light. Group 0 is set already.
+pub trait Guest {
+    fn sky(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn scene(&self, _pass: &mut wgpu::RenderPass<'_>) {}
+    /// `dome` for the shadow maps of the sky.
+    fn shadow(&self, _pass: &mut wgpu::RenderPass<'_>, _dome: bool) {}
+}
+
+struct Nobody;
+impl Guest for Nobody {}
+
 /// The eye.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
@@ -215,6 +270,22 @@ fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, level: u32, bytes: &[u8], w: u
     );
 }
 
+/// Fills a square picture of half floats.
+pub(crate) fn fill(queue: &wgpu::Queue, t: &wgpu::Texture, a: &[[f32; 4]]) {
+    upload(queue, t, 0, bytemuck::cast_slice(&halves(a)), t.width(), t.height(), 8);
+}
+
+/// Fills a box of it: x from and up to, z from and up to.
+pub(crate) fn fill_part(queue: &wgpu::Queue, t: &wgpu::Texture, [x0, x1, z0, z1]: [usize; 4], a: &[[f32; 4]]) {
+    let (w, h) = ((x1 - x0) as u32, (z1 - z0) as u32);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d { x: x0 as u32, y: z0 as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+        bytemuck::cast_slice(&halves(a)),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+}
+
 const CLOUDS: u64 = (3 + 2 * PUFFS as u64) * 16;
 
 struct Targets {
@@ -231,6 +302,10 @@ pub struct Desert {
     globals: wgpu::Buffer,
     clouds: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
+    step_layout: wgpu::BindGroupLayout,
+    /// Head of every shader.
+    head: String,
+    realm: Option<(wgpu::Buffer, [wgpu::TextureView; 2])>,
     scene_layout: wgpu::BindGroupLayout,
     finish_layout: wgpu::BindGroupLayout,
     samplers: [wgpu::Sampler; 3],
@@ -322,6 +397,12 @@ impl Desert {
     /// within `reach` metres. Draws into `target`; `samples` squared rays for each pixel.
     #[allow(clippy::too_many_lines)]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, field: usize, drift: usize, ripples: &Ripples, things: &Things, middle: Vec3, reach: f32) -> Self {
+        Self::in_realm(device, queue, target, samples, field, drift, ripples, things, middle, reach, None)
+    }
+
+    /// The same on a land of its own.
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    pub fn in_realm(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, samples: u32, field: usize, drift: usize, ripples: &Ripples, things: &Things, middle: Vec3, reach: f32, realm: Option<&Realm<'_>>) -> Self {
         use wgpu::util::DeviceExt;
         let tex = |label: &str, w: usize, h: usize, d: u32, levels: u32, format, extra: wgpu::TextureUsages, dim| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -416,6 +497,9 @@ impl Desert {
             slots.push(entry(b, pic(if matches!(b, 9 | 11 | 12) { v3 } else { v2 })));
         }
         slots.extend([entry(16, uni), entry(13, dep(v2)), entry(14, dep(va)), entry(15, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]);
+        if realm.is_some() {
+            slots.extend([entry(17, uni), entry(18, pic(v2)), entry(19, pic(v2))]);
+        }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("desert"), entries: &slots });
         let one = |label, e: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: e });
         let scene_layout = one("desert scene", &[entry(0, pic(v2))]);
@@ -478,11 +562,16 @@ impl Desert {
         let grid = (buffer("ring", bytemuck::cast_slice(&verts), vb), buffer("ring index", bytemuck::cast_slice(&index), ib), [parts[0].clone(), parts[1].clone()]);
         let stock = (!things.indices.is_empty()).then(|| (buffer("things", bytemuck::cast_slice(&things.vertices), vb), buffer("things index", bytemuck::cast_slice(&things.indices), ib), things.indices.len() as u32));
 
-        let module = |label, src: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(format!("{}\n{src}", include_str!("look.wgsl")).into()) });
+        let (mut head, mut ground) = (include_str!("look.wgsl").to_string(), include_str!("ground.wgsl").to_string());
+        if let Some(r) = realm {
+            head = swap(&head, "land", r.land);
+            ground = swap(&ground, "cover", r.cover).replace("//@ first", r.first).replace("//@ colour", r.colour).replace("//@ level", r.level).replace("//@ last", r.last);
+        }
+        let module = |label, src: &str| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(format!("{head}\n{src}").into()) });
         let (m_ground, m_things, m_air, m_end) =
-            (module("ground", include_str!("ground.wgsl")), module("things", include_str!("things.wgsl")), module("air", include_str!("air.wgsl")), module("finish", include_str!("finish.wgsl")));
+            (module("ground", &ground), module("things", THINGS), module("air", include_str!("air.wgsl")), module("finish", include_str!("finish.wgsl")));
         let grid_v = [wgpu::VertexBufferLayout { array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x2] }];
-        let thing_v = [wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32x4] }];
+        let thing_v = [THING_LAYOUT];
         let pipe = |m: &wgpu::ShaderModule, vs, fs: Option<&str>, format, second: Option<&wgpu::BindGroupLayout>, verts: &[wgpu::VertexBufferLayout<'_>], depth: Option<(wgpu::CompareFunction, i32)>| {
             let mut ls = vec![Some(&layout)];
             ls.extend(second.map(Some));
@@ -521,7 +610,8 @@ impl Desert {
         let (puff, sky_view) = (puff_t.create_view(&Default::default()), sky_t.create_view(&Default::default()));
         let (sun_map, dome_map) = (sun_t.create_view(&Default::default()), array(&dome_t));
         let (no_sun, no_dome) = (no_sun.create_view(&Default::default()), array(&no_dome));
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, [&globals, &clouds], &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome);
+        let realm = realm.map(|r| (r.numbers.clone(), r.pictures.map(Clone::clone)));
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &layout, [&globals, &clouds], &samplers, &views, &puff, &sky_view, [&empty, &empty], sun, dome, realm.as_ref());
         let (bind, bind_dark) = (make(&sun_map, &dome_map), make(&no_sun, &no_dome));
         let mut d = Self {
             samples,
@@ -546,6 +636,9 @@ impl Desert {
             bind,
             bind_dark,
             layout,
+            step_layout,
+            head,
+            realm,
             rings,
             ring_bind,
             grid,
@@ -571,6 +664,28 @@ impl Desert {
     pub fn set_sky(&mut self, queue: &wgpu::Queue, sky: &Sky) {
         self.baked = sky.bake();
         upload(queue, &self.sky, 0, bytemuck::cast_slice(&halves(&self.baked.pixels)), sky::WIDE as u32, sky::TALL as u32, 8);
+    }
+
+    /// A sky that is worked out already.
+    pub fn set_baked(&mut self, queue: &wgpu::Queue, baked: Baked) {
+        self.baked = baked;
+        upload(queue, &self.sky, 0, bytemuck::cast_slice(&halves(&self.baked.pixels)), sky::WIDE as u32, sky::TALL as u32, 8);
+    }
+
+    /// Where the field lies and how the wind blows over it, for [`Self::set_surface`] and [`Self::set_looks`].
+    pub fn set_field(&mut self, side: usize, cell: f32, corner: [f32; 2], toward: f32) {
+        self.field = (side, cell, corner);
+        self.toward = toward;
+    }
+
+    /// Heights by themselves, row by row.
+    pub fn set_surface(&self, queue: &wgpu::Queue, height: &[f32]) {
+        let n = self.land.width() as usize;
+        assert_eq!(n * n, height.len(), "the land must keep the size the desert was made with");
+        for (l, a) in smaller(height.iter().map(|&v| [v]).collect(), n).iter().enumerate() {
+            let w = (n >> l) as u32;
+            upload(queue, &self.land, l as u32, bytemuck::cast_slice(a), w, w, 4);
+        }
     }
 
     /// The new state of the dunes, whose first corner lies at `corner` in the world.
@@ -604,6 +719,12 @@ impl Desert {
                 (from, w) = (to, w / 2);
             }
         }
+    }
+
+    /// The same with another reach, metres.
+    pub fn follow_within(&mut self, middle: Vec3, reach: f32) {
+        self.reach = reach;
+        self.follow(middle);
     }
 
     /// Moves the light and shade of the things along with someone.
@@ -703,7 +824,7 @@ impl Desert {
     fn rebind(&mut self, device: &wgpu::Device) {
         let sky = self.sky.create_view(&Default::default());
         let dust = self.storm.as_ref().map_or([&self.empty, &self.empty], |s| [&s.air[0], &s.shine]);
-        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, [&self.globals, &self.clouds], &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome);
+        let make = |sun: &wgpu::TextureView, dome: &wgpu::TextureView| bind_all(device, &self.layout, [&self.globals, &self.clouds], &self.samplers, &self.views, &self.puff, &sky, dust, sun, dome, self.realm.as_ref());
         let (a, b) = (make(&self.sun_map, &self.dome_map), make(&self.no_sun, &self.no_dome));
         (self.bind, self.bind_dark) = (a, b);
     }
@@ -734,8 +855,43 @@ impl Desert {
         self.targets = Some(Targets { size, scene, depth, air, air_bind, finish_bind });
     }
 
+    /// A pipeline that shares the light of the desert: `source` is read after `look.wgsl`.
+    pub fn pipeline(&self, device: &wgpu::Device, source: &str, vs: &str, fs: Option<&str>, buffers: &[wgpu::VertexBufferLayout<'_>], pass: Pass) -> wgpu::RenderPipeline {
+        let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(vs), source: wgpu::ShaderSource::Wgsl(format!("{}\n{source}", self.head).into()) });
+        let mut ls = vec![Some(&self.layout)];
+        ls.extend((pass == Pass::Dome).then_some(Some(&self.step_layout)));
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(vs), bind_group_layouts: &ls, immediate_size: 0 });
+        let one = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let targets = [Some(wgpu::ColorTargetState { format: HDR, blend: (pass == Pass::Sky).then_some(wgpu::BlendState { color: one, alpha: one }), write_mask: wgpu::ColorWrites::ALL })];
+        let buffers: Vec<_> = buffers.iter().cloned().map(Some).collect();
+        let bias = i32::from(pass != Pass::Scene);
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(vs),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &m, entry_point: Some(vs), compilation_options: Default::default(), buffers: &buffers },
+            primitive: Default::default(),
+            depth_stencil: (pass != Pass::Sky).then(|| wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(if pass == Pass::Scene { wgpu::CompareFunction::Greater } else { wgpu::CompareFunction::Less }),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: bias, slope_scale: bias as f32, clamp: 0.0 },
+            }),
+            multisample: Default::default(),
+            fragment: fs.map(|f| wgpu::FragmentState { module: &m, entry_point: Some(f), compilation_options: Default::default(), targets: &targets }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
     /// Draws one picture of `size` pixels into `out`.
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, size: (u32, u32), eye: &Eye, mood: &Mood) {
+        self.draw_with(device, queue, enc, out, size, eye, mood, &Nobody);
+    }
+
+    /// The same with someone else's things in it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, size: (u32, u32), eye: &Eye, mood: &Mood, guest: &dyn Guest) {
         self.resize(device, size);
         let Some(t) = &self.targets else { return };
         let b = &self.baked;
@@ -802,6 +958,11 @@ impl Desert {
                 p.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32);
                 p.draw_indexed(0..*n, 0, 0..1);
             }
+            p.set_bind_group(0, &self.bind_dark, &[]);
+            if let Some(k) = k {
+                p.set_bind_group(1, &self.dome_bind, &[k * RING_ROOM as u32]);
+            }
+            guest.shadow(&mut p, k.is_some());
         };
         shadow(enc, &self.sun_map, None);
         if !self.dome_done {
@@ -816,6 +977,7 @@ impl Desert {
             p.set_pipeline(&self.pipes[4]);
             p.set_bind_group(0, &self.bind, &[]);
             p.draw(0..3, 0..1);
+            guest.sky(&mut p);
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -825,6 +987,7 @@ impl Desert {
                 ..Default::default()
             });
             p.set_bind_group(0, &self.bind, &[]);
+            guest.scene(&mut p);
             if let Some((v, i, n)) = &self.things {
                 p.set_pipeline(&self.pipes[1]);
                 p.set_vertex_buffer(0, v.slice(..));
@@ -872,10 +1035,16 @@ fn bind_all(
     dust: [&wgpu::TextureView; 2],
     sun: &wgpu::TextureView,
     dome: &wgpu::TextureView,
+    realm: Option<&(wgpu::Buffer, [wgpu::TextureView; 2])>,
 ) -> wgpu::BindGroup {
     let sampler = |binding, s| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::Sampler(s) };
     let mut e = vec![wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }, wgpu::BindGroupEntry { binding: 16, resource: clouds.as_entire_binding() }, sampler(1, &samplers[0]), sampler(2, &samplers[1]), sampler(15, &samplers[2])];
     let all = views.iter().chain([puff, sky, dust[0], dust[1], sun, dome]);
-    e.extend((3..).zip(all).map(|(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
+    let view = |(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+    e.extend((3..).zip(all).map(view));
+    if let Some((numbers, pictures)) = realm {
+        e.push(wgpu::BindGroupEntry { binding: 17, resource: numbers.as_entire_binding() });
+        e.extend((18..).zip(pictures).map(view));
+    }
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("desert"), layout, entries: &e })
 }

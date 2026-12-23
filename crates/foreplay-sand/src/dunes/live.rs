@@ -11,9 +11,13 @@
 
 pub mod burial;
 pub mod dust;
+pub mod grit;
 pub mod ground;
+pub mod mire;
 pub mod mount;
+pub mod quick;
 pub mod race;
+pub mod soak;
 pub mod tempest;
 pub mod tent;
 pub mod wall;
@@ -120,6 +124,8 @@ pub struct Mill {
     turns: u32,
     /// The sand under the wall, cell by cell.
     under: std::collections::BTreeMap<usize, f32>,
+    /// A spring that keeps its sand wet and in place.
+    soak: Option<soak::Soak>,
     /// The clock of the game when a tornado last dug here.
     dug: f32,
 }
@@ -128,7 +134,7 @@ impl Mill {
     pub fn new(sea: &[f32]) -> Self {
         let mut dunes = Dunes::new(FIELD.0, FIELD.1);
         dunes.sand.copy_from_slice(sea);
-        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default(), dug: 0.0 };
+        let mut m = Self { dunes, looks: Looks::default(), sun: SKY.bake().sun, turns: 0, under: Default::default(), soak: None, dug: 0.0 };
         m.turn(0.0, 0.0, 1.0);
         m
     }
@@ -141,7 +147,22 @@ impl Mill {
         let w = Blow { toward: 0.45 * (self.turns as f32 * 0.021).sin(), ..wind() };
         self.turns += 1;
         self.dunes.blow(w, self.dunes.longest_step(w));
+        if let Some(s) = self.soak {
+            s.hold(&mut self.dunes);
+        }
         self.looks = Looks::of(&self.dunes, self.sun, w);
+    }
+
+    /// From now on this spring stays where it is while the dunes go by.
+    pub fn hold(&mut self, soak: soak::Soak) {
+        soak.hold(&mut self.dunes);
+        self.soak = Some(soak);
+        self.looks = Looks::of(&self.dunes, self.sun, wind());
+    }
+
+    /// The wind may have it again.
+    pub fn let_go(&mut self) {
+        self.soak = None;
     }
 
     /// Lays the wall as it stands at `clock` over the sand it rose from. While it stands the wind and
@@ -743,7 +764,7 @@ impl Sandways {
                 let at = |l: usize, k: usize| first + FALLS + l * WORKS + k % WORKS;
                 [(at(l, k), (1.0 - w) * (1.0 - v)), (at(l, k + 1), (1.0 - w) * v), (at(l + 1, k), w * (1.0 - v)), (at(l + 1, k + 1), w * v)]
             }
-            Act::Brace | Act::Swept => return None,
+            Act::Brace | Act::Swept | Act::Rise | Act::Sit => return None,
         })
     }
 
