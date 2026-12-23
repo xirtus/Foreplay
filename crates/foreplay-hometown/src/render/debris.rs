@@ -34,6 +34,19 @@ pub struct Debris {
     time: f32,
 }
 
+/// One cloud of dust, in building space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Puff {
+    /// The same puff keeps its number until it is gone; then a new one may take it.
+    pub id: u32,
+    pub at: Vec3,
+    pub radius: f32,
+    /// How much it hides at its middle, 0 to 1.
+    pub density: f32,
+    /// Linear.
+    pub colour: [f32; 3],
+}
+
 /// The colour of what a material leaves behind, and how much of it is dust (0 to 1).
 fn powder(m: Material) -> ([f32; 3], f32) {
     match m {
@@ -235,6 +248,27 @@ impl Debris {
             s.system.step(queue, &mut enc, &s.cfg, dt, self.time);
         }
         queue.submit([enc.finish()]);
+    }
+
+    /// The dust in the air now, for tools that draw it themselves (waits for the graphics card).
+    #[must_use]
+    pub fn dust(&self, dev: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Puff> {
+        let live = |p: &Particle| p.vel_life[3] > 0.0 && p.pos_age[3] < p.vel_life[3];
+        // grows and thins as `vs_dust` in Iguazu's draw.wgsl has it
+        let puff = |(id, p): (usize, Particle)| {
+            let t = (p.pos_age[3] / p.vel_life[3]).clamp(0.0, 1.0);
+            let come = (t / 0.04).min(1.0);
+            let [x, y, z, _] = p.pos_age;
+            let [r, g, b, size] = p.color_size;
+            Puff {
+                id: id as u32,
+                at: Vec3::new(x, -z, y),
+                radius: size * (0.35 + 1.65 * t.sqrt()),
+                density: come * come * (3.0 - 2.0 * come) * (1.0 - t).powf(1.6) * self.sorts[0].draw.opacity,
+                colour: [r, g, b],
+            }
+        };
+        self.sorts[0].system.read_particles(dev, queue).into_iter().enumerate().filter(|(_, p)| live(p)).map(puff).collect()
     }
 
     /// Draws over the lit picture; made for the last argument of [`Painter::draw`](super::Painter::draw).
