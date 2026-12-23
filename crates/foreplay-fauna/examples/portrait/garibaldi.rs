@@ -442,7 +442,7 @@ impl Garibaldi {
         // Along the back: twelve spines, sixteen soft rays, one long tip.
         let top: &Line = &[
             [0.190, 0.288],
-            [0.248, 0.318],
+            [0.248, 0.317],
             [0.317, 0.346],
             [0.376, 0.365],
             [0.443, 0.379],
