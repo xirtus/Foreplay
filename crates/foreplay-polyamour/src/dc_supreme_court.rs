@@ -223,7 +223,8 @@ fn wing(m: &mut BuildingModel, b: &mut Blocks, s: &CourtSpec, c: DVec2, h: DVec2
             wall(m, b, at, -out, half, [s.podium, wall_top], &holes, &inner);
         }
         // court floor
-        m.block(DVec3::new(c.x - court.x, s.podium - 0.3, cz - court.y), DVec3::new(c.x + court.x, s.podium, cz + court.y), 0.01, Stuff::Paving);
+        slabs(m, DVec2::new(c.x - court.x, cz - court.y), DVec2::new(c.x + court.x, cz + court.y), [s.podium - 0.3, s.podium], 3.0 * k, 0.01, Stuff::Paving);
+        blocks(m, DVec3::new(c.x - court.x, 0.0, cz - court.y), DVec3::new(c.x + court.x, s.podium - 0.3, cz + court.y), DVec3::splat(9.0), 0.01, Stuff::Earth);
     }
     // floors and roof: slabs round the courts
     let lo = c - h + outer.thick;
@@ -244,10 +245,11 @@ fn wing(m: &mut BuildingModel, b: &mut Blocks, s: &CourtSpec, c: DVec2, h: DVec2
     for (a, bb) in strips {
         if bb.x - a.x > 0.5 && bb.y - a.y > 0.5 {
             slabs(m, a, bb, roof, 3.0 * k, 0.01, Stuff::Concrete);
-            // dark rooms behind the windows
-            m.bears = false;
-            m.block(DVec3::new(a.x + 1.2, base, a.y + 1.2), DVec3::new(bb.x - 1.2, roof[0] - 0.01, bb.y - 1.2), 0.001, Stuff::Dark);
-            m.bears = true;
+            // the floors behind the windows on concrete columns, office by office
+            let mut levels = vec![base, s.podium];
+            levels.extend((1..s.storeys).map(|i| s.podium + story * f64::from(i)));
+            levels.push(roof[0]);
+            frame(m, a, bb, &levels, 0.3 * k, 7.0 * k, 0.3 * k, 0.0, Stuff::Concrete, true);
         }
     }
     // a low balustrade on the roof's edge
@@ -287,10 +289,8 @@ fn plaza(m: &mut BuildingModel, s: &CourtSpec, front: f64, y: f64) {
     let rise = y / 3.0;
     for i in 0..3 {
         let g = 0.42 * k * f64::from(3 - i);
-        let ring: Vec<DVec3> = outline(g).iter().map(|p| DVec3::new(p.x, rise * f64::from(i + 1), p.y)).collect();
-        let foot: Vec<DVec3> = ring.iter().map(|p| DVec3::new(p.x, rise * f64::from(i) - 0.02, p.z)).collect();
-        m.once(skin(&[foot, ring.clone()], true), Stuff::Granite);
-        m.once(lid(&ring, DVec3::Y), Stuff::Granite);
+        // each step a course of granite slabs about 3 m square
+        fill_cells(m, &outline(g), [rise * f64::from(i) - 0.02 * f64::from(u8::from(i == 0)), rise * f64::from(i + 1)], 3.0 * k, Stuff::Granite);
     }
     // paving: white squares with grey circles
     let cell = 3.0 * k;
@@ -401,8 +401,8 @@ pub fn supreme_court(s: &CourtSpec) -> Result<BuildingModel, ClassicalError> {
         m.append(&p, DVec3::new(0.0, 0.0, pc), 0.0);
     }
     slabs(&mut m, DVec2::new(-hx, zt), DVec2::new(hx, zf + 1.1 * d), [s.podium - 0.5 * k, s.podium], 2.0 * k, 0.006, st);
-    m.bears = false;
-    m.block(DVec3::new(-hx + 1.3, y0, zb + 1.3), DVec3::new(hx - 1.3, s.podium - 0.5 * k, zt), 0.01, Stuff::Concrete);
+    // the fill carries the podium floor
+    blocks(&mut m, DVec3::new(-hx + 1.3, y0, zb + 1.3), DVec3::new(hx - 1.3, s.podium - 0.5 * k, zt), DVec3::splat(9.0), 0.01, Stuff::Concrete);
     m.bears = true;
 
     // the great flight from the plaza to the portico, between the statues' blocks
@@ -458,10 +458,15 @@ pub fn supreme_court(s: &CourtSpec) -> Result<BuildingModel, ClassicalError> {
             m.block(DVec3::new(-door_w * 0.5, floor + door_h, z - n * 0.3), DVec3::new(door_w * 0.5, floor + door_h + surround, z + n * 0.2), 0.02, st);
             for side in [-1.0, 1.0] {
                 let (a, bb) = (side * 0.004, side * door_w * 0.5);
+                // door leaves hang on their hinges
+                m.bears = false;
                 m.block(DVec3::new(a.min(bb), floor, z - n * 0.5 - 0.15), DVec3::new(a.max(bb), floor + door_h, z - n * 0.5 + 0.15), 0.01, Stuff::Bronze);
+                m.bears = true;
             }
         }
     }
+    // the courtroom's ceiling deck at the cornice, on columns, carries the attic and the roof
+    frame(&mut m, DVec2::new(-bodyh.x + body.thick, bc - bodyh.y + body.thick), DVec2::new(bodyh.x - body.thick, bc + bodyh.y - body.thick), &[floor, cornice], 0.5 * k, 8.0 * k, 0.4 * k, floor - 0.5 * k, Stuff::Concrete, true);
     // pilasters along the body's sides under the entablature
     for side in [-1.0, 1.0] {
         let n = ((zt - zb) / (2.6 * d)).round().max(2.0) as usize;
@@ -531,6 +536,13 @@ pub fn supreme_court(s: &CourtSpec) -> Result<BuildingModel, ClassicalError> {
 
     // ---- the plaza ----
     plaza(&mut m, s, foot_z + 0.6 * k, y0);
+    seal_model(&mut m);
+    // the ground floor in the podium, the wings' office floors, the temple's attic over them
+    let wall_top = s.wing_height - Order::Ionic.canon().entablature() * 2.4 * k;
+    let story = (wall_top - s.podium) / f64::from(s.storeys);
+    let mut levels = vec![y0, s.podium];
+    levels.extend((1..=s.storeys).map(|i| s.podium + story * f64::from(i)));
+    storeys(&mut m, &levels);
     Ok(m)
 }
 

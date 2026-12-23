@@ -169,9 +169,9 @@ fn block(m: &mut BuildingModel, b: &mut Blocks, s: &CapitolSpec, c: DVec2, h: DV
     let lo = c - h + outer.thick;
     let hi = c + h - outer.thick;
     slabs(m, lo, hi, [top + ent - f(2.0), top + ent - f(1.0)], f(30.0), 0.01, Stuff::Lead);
-    m.bears = false;
-    m.block(DVec3::new(lo.x + 1.0, foot, lo.y + 1.0), DVec3::new(hi.x - 1.0, top + ent - f(2.0), hi.y - 1.0), 0.001, Stuff::Dark);
-    m.bears = true;
+    // brick floors on brick piers behind the windows: the ground storey, the principal floor,
+    // the attic floor and the roof deck under the lead
+    frame(m, lo, hi, &[foot, g, g + f(20.0), top + ent - f(2.0)], f(1.2), f(26.0), f(2.5), foot, Stuff::Brick, true);
     let runs = if ends {
         vec![Run::new(rect_run(h.x - f(1.2), h.y - f(1.2), top + ent).into_iter().map(|p| p + o).collect(), true)]
     } else {
@@ -323,9 +323,8 @@ fn loggia(m: &mut BuildingModel, s: &CapitolSpec, x: [f64; 2], wall_z: f64, deep
     let mut b = Blocks::default();
     wall(m, &mut b, at, DVec3::Z, half, [-f(4.0), g - f(0.8)], &holes, &rust);
     glass(m, at, DVec3::Z, &holes, rust.thick * 0.55);
-    m.bears = false;
-    m.block(DVec3::new(x[0] - 0.6 * d, -f(4.0), wall_z), DVec3::new(x[1] + 0.6 * d, g - f(0.8), front - rust.thick), 0.001, Stuff::Dark);
-    m.bears = true;
+    // brick piers under the loggia's floor
+    frame(m, DVec2::new(x[0] - 0.6 * d, wall_z), DVec2::new(x[1] + 0.6 * d, front - rust.thick), &[-f(4.0), g - f(0.8)], 0.0, f(20.0), f(2.5), -f(4.0), Stuff::Brick, false);
     slabs(m, DVec2::new(x[0] - 0.6 * d, wall_z), DVec2::new(x[1] + 0.6 * d, z + 0.9 * d), [g - f(0.8), g], f(6.0), 0.006, st);
 }
 
@@ -360,6 +359,8 @@ fn freedom(m: &mut BuildingModel, at: DVec3, k: f64) -> Result<(), ClassicalErro
         v2(2.6, 18.5), v2(0.0, 18.5),
     ];
     m.once(lathe(&ped.map(|p| p * FT * k), at, 36), iron);
+    // wreaths, helmet, crest, sword and shield are cast on: they carry nothing
+    m.bears = false;
     for i in 0..12 {
         let a = TAU * f64::from(i) / 12.0;
         let r = f(4.05);
@@ -369,15 +370,17 @@ fn freedom(m: &mut BuildingModel, at: DVec3, k: f64) -> Result<(), ClassicalErro
     }
     let spec = FigureSpec { height: f(18.2), seed: 1863, plate: f(2.2), folds: 1.3 };
     let fig = robed_figure(&spec, &freedom_pose()).map_err(|_| ClassicalError::Count { what: "freedom figure", value: 0, min: 1, max: 1 })?;
-    let mut put = |mesh: &crate::building_pieces::PieceMesh, size: f64| {
+    let put = |m: &mut BuildingModel, mesh: &crate::building_pieces::PieceMesh, size: f64| {
         let mut mesh = mesh.clone();
         for v in &mut mesh.vertices {
             v.pos = [v.pos[0] + at.x as f32, v.pos[1] + (at.y + f(18.5)) as f32, v.pos[2] + at.z as f32];
         }
-        plates(m, &mesh, size, iron);
+        plates(m, &mesh, size, 0.0095 * k, iron);
     };
-    put(&fig.robe, spec.plate);
-    put(&fig.body, spec.plate * 0.8);
+    m.bears = true;
+    put(m, &fig.robe, spec.plate);
+    put(m, &fig.body, spec.plate * 0.8);
+    m.bears = false;
     let base = at + DVec3::Y * f(18.5);
     // helmet with a crest of feathers rising from an eagle's head
     let (hc, hr) = fig.head;
@@ -406,6 +409,7 @@ fn freedom(m: &mut BuildingModel, at: DVec3, k: f64) -> Result<(), ClassicalErro
     }
     let wreath: Vec<DVec3> = (0..=12).map(|j| { let b = TAU * f64::from(j) / 12.0; lh + v3(b.cos(), b.sin(), 0.0) * hr * 0.9 }).collect();
     m.once(tube(&wreath, hr * 0.18, 6), iron);
+    m.bears = true;
     Ok(())
 }
 
@@ -542,7 +546,11 @@ pub fn capitol(s: &CapitolSpec) -> Result<BuildingModel, ClassicalError> {
         stuff: iron,
         ..LanternSpec::new(eye * 0.86, freedom_foot - y)
     });
+    // the iron post and cross plate inside the lantern that the statue is bolted to
+    let mast = f(1.2);
+    m.once(lathe(&[v2(0.0, y), v2(eye * 0.5, y), v2(eye * 0.5, y + f(0.8)), v2(mast, y + f(0.8)), v2(mast, freedom_foot), v2(0.0, freedom_foot)], DVec3::ZERO, 24), iron);
     freedom(&mut m, DVec3::Y * freedom_foot, k)?;
+    seal_model(&mut m);
     Ok(m)
 }
 
