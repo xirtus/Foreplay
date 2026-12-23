@@ -1170,7 +1170,9 @@ pub fn portal(m: &mut BuildingModel, kit: &Kit, cell: &Cell, u: f64, s: &PortalS
         let i = f64::from(k);
         let (h, z1) = (s.wide * 0.5 - step * (i + 1.0), s.z[1] - deep * i);
         let arch = Pointed { span: 2.0 * h, radius: h + c };
-        pointed_ring(m, cell, u, y, &arch, &order_section(step, [z1 - deep, z1]), 7, kit.stuff);
+        // each order reaches up behind the one before it, so that no light falls between them
+        let back = if k == 0 { step } else { step + 0.12 };
+        pointed_ring(m, cell, u, y, &arch, &order_section(back, [z1 - deep, z1]), 7, kit.stuff);
         for e in [-1.0, 1.0] {
             // jamb of the step, its plinth, column, figure and canopy
             let mid = |d: f64, y: f64, z: f64| cell.at(u + e * d, y, z);
