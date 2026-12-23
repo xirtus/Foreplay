@@ -39,6 +39,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_or(1, |i| a[i + 1].parse::<usize>().unwrap_or(1).max(1));
     let out = std::path::Path::new(&a[1]);
     std::fs::create_dir_all(out)?;
+    let mut wopt = WrapOptions::default();
+    wopt.keep_head = a.iter().any(|x| x == "--keep-head");
     let face_from = a.iter().position(|x| x == "--face-from")
         .map(|i| std::fs::read_to_string(&a[i + 1]).map(|s| BodyPreset::from_text(&s)).map_err(|e| e.to_string()));
     let mesh = read_fpm(&std::fs::read(&a[0])?)?;
@@ -51,11 +53,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         f.preset.face_warp = t.face_warp;
     }
     let mut total = Vec::new();
-    let mut w = wrap(&f, &WrapOptions::default())?;
+    let mut w = wrap(&f, &wopt)?;
     total = w.offsets.clone();
     for pass in 1..passes {
         f.preset.wrap = Some(std::sync::Arc::new(total.clone()));
-        let w2 = wrap(&f, &WrapOptions::default())?;
+        let w2 = wrap(&f, &wopt)?;
         eprintln!("pass {} after {} mm / back {} mm", pass + 1, w2.after_mm, w2.back_after_mm);
         for (t, d) in total.iter_mut().zip(&w2.offsets) { for k in 0..3 { t[k] += d[k]; } }
         w = w2;
