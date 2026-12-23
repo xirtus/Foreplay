@@ -375,7 +375,7 @@ pub fn robed_figure(s: &FigureSpec, pose: &PoseSpec) -> Result<Figure, String> {
 }
 
 /// Cuts a mesh into plates of about `size` and adds each as a piece.
-pub fn plates(m: &mut BuildingModel, mesh: &PieceMesh, size: f64, stuff: Stuff) -> usize {
+pub fn plates(m: &mut BuildingModel, mesh: &PieceMesh, size: f64, thick: f64, stuff: Stuff) -> usize {
     let mut groups: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
     for t in mesh.indices.chunks_exact(3) {
         let c = t.iter().fold(DVec3::ZERO, |s, &i| s + DVec3::from(mesh.vertices[i as usize].pos.map(f64::from))) / 3.0;
@@ -396,7 +396,7 @@ pub fn plates(m: &mut BuildingModel, mesh: &PieceMesh, size: f64, stuff: Stuff) 
             });
             p.indices.push(j);
         }
-        m.once(p, stuff);
+        m.once(crate::us_stone::solidify(&p, thick), stuff);
     }
     n
 }
