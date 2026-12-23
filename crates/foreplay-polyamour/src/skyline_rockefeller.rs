@@ -19,6 +19,7 @@
 //! The long axis runs east-west: Rockefeller Plaza is towards +x, Sixth Avenue towards -x,
 //! 50th Street towards -z, 49th Street towards +z.
 
+use crate::facade::{Cut, HeadCut, PanelCut, PierCut, WindowCut};
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_trim::tube;
 use crate::skyline_chrysler::SkylineError;
@@ -211,17 +212,18 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
         sill: 0.75,
         end: 0.9,
         depth: 0.45,
-        reveal: 0.02,
+        reveal: 0.20,
         lights: 1,
         rows: 2,
         pier: Stuff::Limestone,
         pier_tint: 0.0,
         spandrel: Stuff::Aluminium,
         spandrel_tint: 1.0,
-        spandrel_out: -0.12,
+        spandrel_out: -0.15,
         frame: Stuff::PaintedSteel,
         glass: None,
-        cut: None,
+        // the cast panels are reeded, the piers dressed plain between softened arrises
+        cut: Some((Cut { pier: PierCut::Plain, panel: PanelCut::Reeds, head: HeadCut::None, window: WindowCut::Sash, sill: false }, Stuff::Aluminium, 1.0)),
     };
     let style = move |floor: usize, _e: usize, _t: &Tier| -> Floor {
         if floor == 0 {
@@ -238,6 +240,7 @@ pub fn rockefeller(s: &RockefellerSpec) -> Result<(BuildingModel, RockefellerFac
                 spandrel: Stuff::Granite,
                 spandrel_tint: 1.0,
                 spandrel_out: 0.0,
+                cut: None,
                 frame: Stuff::Aluminium,
                 ..window
             });

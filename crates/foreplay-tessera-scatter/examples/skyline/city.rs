@@ -31,6 +31,7 @@ pub mod mat {
     pub const PARK: u32 = 39;
     pub const COPPER: u32 = 40;
     pub const CLOTH: u32 = 42;
+    pub const STAVES: u32 = 44;
     pub const SLATE: u32 = 2;
 }
 
@@ -49,7 +50,7 @@ pub fn material(s: Stuff) -> u32 {
         Stuff::Paving => mat::SIDEWALK,
         Stuff::Water => 22,
         Stuff::Earth => mat::PARK,
-        Stuff::Timber => mat::BARK,
+        Stuff::Timber => mat::STAVES,
         Stuff::Verdigris => mat::COPPER,
         Stuff::Slate => mat::SLATE,
         Stuff::Cloth => mat::CLOTH,
@@ -288,6 +289,8 @@ pub struct Town<'a> {
     pub keep_out: &'a [[f64; 4]],
     /// Buildings this near are made whole, with structure inside; the rest have modelled walls.
     pub whole: (DVec2, f64),
+    /// Where the pictures are taken from: buildings far from all of these leave out the finest detail.
+    pub eyes: &'a [DVec2],
     pub tallest: usize,
     pub seed: u32,
     /// Greatest height at a place, to keep a line of sight open.
@@ -299,7 +302,8 @@ pub struct Town<'a> {
 /// on a plaza.
 pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
     let mut city = BuildingModel::default();
-    let mut kit_far = Kit::default();
+    let mut kits = [Kit::default(), Kit::default()];
+    kits[1].tiles.coarse = true;
     let mut far = BuildingModel::default();
     let mut n = town.seed;
     let mut rnd = || {
@@ -409,7 +413,8 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         let t = StreetTower { centre: DVec2::ZERO, half: h, floors, seed, detail, kind, party };
         if detail == Detail::Skin {
             let first = far.pieces.len();
-            street_tower(&mut far, &mut kit_far, &StreetTower { centre: c, ..t });
+            let away = town.eyes.iter().all(|e| e.distance(c) > 330.0);
+            street_tower(&mut far, &mut kits[usize::from(away)], &StreetTower { centre: c, ..t });
             // it stands on the ground where it is
             for p in &mut far.pieces[first..] {
                 p.m[1][3] += (ground(c.x, c.y) + 0.08) as f32;
@@ -420,6 +425,8 @@ pub fn towers(g: &Grid, town: &Town) -> BuildingModel {
         street_tower(&mut one, &mut Kit::default(), &t);
         city.append(&one, v3(c.x, ground(c.x, c.y) + 0.08, c.y), 0.0);
     }
+    let tris: usize = far.shapes.iter().flat_map(|s| &s.lods).map(|l| l.mesh.indices.len() / 3).sum();
+    println!("town: {} shapes of {} triangles in all grades", far.shapes.len(), tris);
     city.append(&far, DVec3::ZERO, 0.0);
     city
 }

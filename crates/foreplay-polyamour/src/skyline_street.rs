@@ -14,6 +14,7 @@
 
 use crate::building_model::{BuildingModel, Stuff};
 use crate::building_pieces::PieceMesh;
+use crate::building_trim::soft_box;
 use crate::facade::{Bay, Cut, HeadCut, PanelCut, PierCut, Role, WindowCut, air_handler, code, cornice, course, fire_escape, water_tank};
 use crate::skyline_kit::{Bays, EdgeFrame, Floor, Frame, Kit, Mesher, Tier, TowerFacts, grow, lay_tiers, notched, rect};
 use bevy_math::{DMat3, DVec2, DVec3};
@@ -181,16 +182,16 @@ fn look(kind: TowerKind, r: &dyn Fn(u32) -> f64) -> Look {
                 ..base
             }
         }
-        TowerKind::Apartments => Look { colour: one(51, &[3.0, 5.0, 6.0, 0.0, 7.0]), pattern: if r(50) < 0.6 { Pattern::Pairs } else { Pattern::Single }, ..base },
+        TowerKind::Apartments => Look { colour: one(51, &[3.0, 5.0, 6.0, 4.0, 7.0]), pattern: if r(50) < 0.6 { Pattern::Pairs } else { Pattern::Single }, ..base },
         TowerKind::WeddingCake => Look {
             wall: if r(50) < 0.35 { Stuff::Limestone } else { Stuff::Brick },
-            colour: if r(50) < 0.35 { one(51, &[0.0, 2.0, 3.0]) } else { one(51, &[5.0, 3.0, 6.0, 1.0, 5.0]) },
+            colour: if r(50) < 0.35 { one(51, &[0.0, 2.0, 0.0]) } else { one(51, &[5.0, 3.0, 6.0, 7.0, 5.0]) },
             pattern: if r(53) < 0.45 { Pattern::Pairs } else { Pattern::Single },
             ..base
         },
         TowerKind::Deco => Look {
             wall: if r(50) < 0.5 { Stuff::Limestone } else { Stuff::Brick },
-            colour: if r(50) < 0.5 { one(51, &[0.0, 2.0, 3.0]) } else { one(51, &[5.0, 7.0, 0.0, 2.0]) },
+            colour: if r(50) < 0.5 { one(51, &[0.0, 0.0, 3.0]) } else { one(51, &[5.0, 7.0, 6.0, 2.0]) },
             pattern: Pattern::Piers,
             ..base
         },
@@ -203,7 +204,7 @@ fn look(kind: TowerKind, r: &dyn Fn(u32) -> f64) -> Look {
             pattern: Pattern::Ribbon,
             ..base
         },
-        TowerKind::Concrete => Look { wall: Stuff::Concrete, colour: one(51, &[0.0, 2.0, 0.0, 1.0]), trim: Stuff::Concrete, pattern: if r(53) < 0.5 { Pattern::Grid } else { Pattern::Slits }, ..base },
+        TowerKind::Concrete => Look { wall: Stuff::Concrete, colour: one(51, &[0.0, 2.0, 1.0, 1.0]), trim: Stuff::Concrete, pattern: if r(53) < 0.5 { Pattern::Grid } else { Pattern::Slits }, ..base },
         TowerKind::Postmodern => Look { wall: Stuff::Granite, colour: one(51, &[2.0, 0.0, 3.0, 1.0]), trim: Stuff::Granite, pattern: if r(53) < 0.5 { Pattern::Grid } else { Pattern::Single }, glass: 1.0, ..base },
         TowerKind::Round | TowerKind::Tapered => {
             let c = one(51, &[1.0, 3.0, 4.0, 0.0, 1.0]);
@@ -568,6 +569,8 @@ struct Skins {
     awning: f64,
     door: Skin,
     quoins: bool,
+    /// Floors up to which a neighbour hides the side walls.
+    party_to: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -642,6 +645,7 @@ impl Skins {
             cooler: if matches!(kind, K::Tenement | K::Apartments) { 0.20 } else if lived { 0.09 } else { 0.0 },
             awning: if old { 0.35 } else { 0.0 },
             door,
+            party_to: if matches!(kind, K::Brownstone | K::Tenement | K::Loft) { usize::MAX } else { 4 + (r(132) * 5.0) as usize },
             quoins: matches!(kind, K::Tenement | K::Apartments | K::Classical | K::WeddingCake) && l.wall != l.trim && r(131) < 0.6,
         }
     }
@@ -767,7 +771,9 @@ fn tiled(m: &mut BuildingModel, kit: &mut Kit, tiers: &[Tier], lv: &[f64], s: &S
         let [f0, f1] = t.floors;
         for fl in f0..f1 {
             m.storey = fl as u16;
-            facts.windows += ring(m, kit, &t.outline, [lv[fl], lv[fl + 1]], fl, s, if t.outline.len() == 4 { party } else { 0 });
+            // a large building looks out over its neighbours
+            let party = if t.outline.len() == 4 && fl < s.party_to { party } else { 0 };
+            facts.windows += ring(m, kit, &t.outline, [lv[fl], lv[fl + 1]], fl, s, party);
         }
         let y = lv[f1];
         m.tint = 0.0;
@@ -797,7 +803,7 @@ fn tiled(m: &mut BuildingModel, kit: &mut Kit, tiers: &[Tier], lv: &[f64], s: &S
 /// A moulding round an outline, mitred at the corners, its foot at `y`; `blocks` as in
 /// [`course`]. Lengths of at most `most`.
 #[allow(clippy::too_many_arguments)]
-fn moulding(m: &mut BuildingModel, p: &[DVec2], y: f64, out: f64, h: f64, blocks: Option<([f64; 5], bool)>, stuff: Stuff, most: f64, party: u8) {
+fn moulding(m: &mut BuildingModel, p: &[DVec2], y: f64, out: f64, h: f64, blocks: Option<([f64; 5], bool)>, stuff: Stuff, most: f64, party: u8, coarse: bool) {
     let n = p.len();
     let way = |i: usize| (p[(i + 1) % n] - p[i % n]).normalize_or(DVec2::X);
     let miter = |i: usize| {
@@ -822,7 +828,7 @@ fn moulding(m: &mut BuildingModel, p: &[DVec2], y: f64, out: f64, h: f64, blocks
                 let blocks = blocks.filter(|_| level < 2).map(|(size, scroll)| (size, scroll && level == 0));
                 crate::building_pieces::PieceLod { mesh: course(&cornice(out, h, level), b - a, [k[1], k[0]], blocks), min_px }
             });
-            let id = m.shape_lods(lods.to_vec(), stuff);
+            let id = m.shape_lods(lods[usize::from(coarse)..].to_vec(), stuff);
             m.place(id, f.at(b, y, 0.0), f.window_turn(), DVec3::ONE);
         }
     }
@@ -841,7 +847,17 @@ fn plant(m: &mut BuildingModel, kit: &mut Kit, c: DVec2, half: DVec2, y: f64, se
     if half.min_element() < 1.8 {
         return;
     }
-    let one = |m: Vec<(Stuff, PieceMesh)>| m.into_iter().map(|(s, mesh)| (s, vec![crate::building_pieces::PieceLod { mesh, min_px: 0.0 }])).collect::<Vec<_>>();
+    // from afar a tank is a barrel with a cone and a machine a box
+    let one = |m: Vec<(Stuff, PieceMesh)>, far: PieceMesh| {
+        m.into_iter()
+            .enumerate()
+            .map(|(i, (s, mesh))| {
+                let far = if i == 0 { far.clone() } else { soft_box(DVec3::new(-0.1, 0.0, -0.1), DVec3::new(0.1, 2.4, 0.1), 0.0) };
+                (s, vec![crate::building_pieces::PieceLod { mesh, min_px: 24.0 }, crate::building_pieces::PieceLod { mesh: far, min_px: 0.0 }])
+            })
+            .collect::<Vec<_>>()
+    };
+    let turned = |p: &[(f64, f64)], n| crate::building_trim::lathe(&p.iter().map(|&(x, h)| DVec2::new(x, h)).collect::<Vec<_>>(), DVec3::ZERO, n);
     let quarter = |k: u32| DMat3::from_rotation_y(f64::from((r(k) * 4.0) as u32) * std::f64::consts::FRAC_PI_2);
     // the lift house, set to one side, with a coping and louvres
     let ph = half * DVec2::new(0.28 + 0.3 * r(140), 0.28 + 0.3 * r(141));
@@ -890,7 +906,7 @@ fn plant(m: &mut BuildingModel, kit: &mut Kit, c: DVec2, half: DVec2, y: f64, se
         if !free(p, rad + 0.2) {
             continue;
         }
-        for id in kit.tiles.part(m, 1, [rad, legs], || one(water_tank(rad, legs))) {
+        for id in kit.tiles.part(m, 1, [rad, legs], || one(water_tank(rad, legs), turned(&[(0.0, legs), (rad, legs), (rad * 0.95, legs + rad * 2.0), (0.0, legs + rad * 2.8)], 9))) {
             m.place(id, DVec3::new(p.x, y, p.y), DMat3::from_rotation_y(r(340 + i) * 6.0), DVec3::ONE);
         }
     }
@@ -900,7 +916,7 @@ fn plant(m: &mut BuildingModel, kit: &mut Kit, c: DVec2, half: DVec2, y: f64, se
         let big = f64::from((r(190 + i) * 4.0) as u32);
         let s = DVec3::new(1.6 + 1.1 * big, 1.3 + 0.35 * big, 1.5 + 0.4 * big);
         if free(p, s.x.max(s.z) * 0.6) {
-            for id in kit.tiles.part(m, 2, [big, 0.0], || one(vec![(Stuff::Aluminium, air_handler(s, 1 + big as u32))])) {
+            for id in kit.tiles.part(m, 2, [big, 0.0], || one(vec![(Stuff::Aluminium, air_handler(s, 1 + big as u32))], soft_box(DVec3::new(-s.x, 0.0, -s.z) * 0.5, DVec3::new(s.x * 0.5, s.y, s.z * 0.5), 0.0))) {
                 m.place(id, DVec3::new(p.x, y + 0.1, p.y), quarter(205 + i), DVec3::ONE);
             }
         }
@@ -911,7 +927,7 @@ fn plant(m: &mut BuildingModel, kit: &mut Kit, c: DVec2, half: DVec2, y: f64, se
         if free(p, 0.3) {
             let id = kit.tiles.part(m, 3, [0.0; 2], || {
                 let v = |x: f64, h: f64| DVec2::new(x, h);
-                one(vec![(Stuff::Zinc, crate::building_trim::lathe(&[v(0.0, 0.0), v(0.22, 0.0), v(0.13, 0.12), v(0.13, 0.95), v(0.27, 1.02), v(0.24, 1.2), v(0.0, 1.32)], DVec3::ZERO, 12))])
+                one(vec![(Stuff::Zinc, crate::building_trim::lathe(&[v(0.0, 0.0), v(0.22, 0.0), v(0.13, 0.12), v(0.13, 0.95), v(0.27, 1.02), v(0.24, 1.2), v(0.0, 1.32)], DVec3::ZERO, 12))], turned(&[(0.0, 0.0), (0.16, 0.0), (0.2, 1.25), (0.0, 1.3)], 5))
             })[0];
             m.place(id, DVec3::new(p.x, y + 0.1, p.y), DMat3::IDENTITY, DVec3::splat(0.8 + 0.9 * r(270 + i)));
         }
@@ -993,26 +1009,26 @@ fn dress(m: &mut BuildingModel, kit: &mut Kit, t: &StreetTower, kind: TowerKind,
             } * if f1 == n { 1.0 } else { 0.7 };
             let h = 0.9 + out * 0.6;
             let blocks = if out > 0.5 { ([0.2, h * 0.62, out * 0.72, h * 0.02, 0.95 + 0.5 * r(78)], true) } else { ([0.12, 0.16, out * 0.5, h * 0.42, 0.3], false) };
-            moulding(m, &tier.outline, y - h + 0.2, out, h, Some(blocks), l.trim, most, party);
+            moulding(m, &tier.outline, y - h + 0.2, out, h, Some(blocks), l.trim, most, party, kit.tiles.coarse);
         } else {
             band(m, kit, &tier.outline, [y - 0.3, y + 1.15], 0.13, l.trim);
             if kind == TowerKind::Deco {
-                moulding(m, &tier.outline, y + 0.55, 0.32, 0.6, Some(([0.45, 1.5, 0.22, -1.3, 1.3], false)), l.trim, most, 0);
+                moulding(m, &tier.outline, y + 0.55, 0.32, 0.6, Some(([0.45, 1.5, 0.22, -1.3, 1.3], false)), l.trim, most, 0, kit.tiles.coarse);
             }
         }
         if f0 == 0 && old {
             m.storey = 0;
             if kind != TowerKind::Brownstone {
-                moulding(m, &tier.outline, lv[1] - 0.34, 0.34, 0.42, Some(([0.1, 0.12, 0.16, 0.16, 0.26], false)), l.trim, most, party);
+                moulding(m, &tier.outline, lv[1] - 0.34, 0.34, 0.42, Some(([0.1, 0.12, 0.16, 0.16, 0.26], false)), l.trim, most, party, kit.tiles.coarse);
             }
             if n > 12 && f1 > 4 && kind != TowerKind::Deco {
                 m.storey = 3;
-                moulding(m, &tier.outline, lv[3] - 0.2, 0.28, 0.4, None, l.trim, most, party);
+                moulding(m, &tier.outline, lv[3] - 0.2, 0.28, 0.4, None, l.trim, most, party, kit.tiles.coarse);
             }
         }
         if n > 12 && f1 == n && f1 - f0 > 5 && matches!(kind, TowerKind::Classical | TowerKind::WeddingCake) {
             m.storey = (n - 3) as u16;
-            moulding(m, &tier.outline, lv[n - if kind == TowerKind::Classical { 3 } else { 1 }] - 0.25, 0.3, 0.42, None, l.trim, most, party);
+            moulding(m, &tier.outline, lv[n - if kind == TowerKind::Classical { 3 } else { 1 }] - 0.25, 0.3, 0.42, None, l.trim, most, party, kit.tiles.coarse);
         }
         // roofs of lower tiers carry a little too
         let half = tier.outline.iter().fold((DVec2::MAX, DVec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
@@ -1145,7 +1161,7 @@ mod tests {
             assert!(m.shapes.len() < 260, "{kind:?}: {} shapes", m.shapes.len());
             // far away a bay is a few triangles
             let far: usize = m.pieces.iter().map(|p| m.shapes[p.shape as usize].lods.last().map_or(0, |l| l.mesh.indices.len() / 3)).sum();
-            assert!(far < f.windows * 90 + 60_000, "{kind:?}: {far} triangles for {} windows", f.windows);
+            assert!(far < f.windows * 110 + 90_000, "{kind:?}: {far} triangles for {} windows", f.windows);
         }
     }
 

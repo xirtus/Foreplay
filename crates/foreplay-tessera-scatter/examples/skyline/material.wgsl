@@ -52,6 +52,61 @@ fn along_face(w: vec3f, n: vec3f) -> f32 {
 
 // Modelled wall tiles, `foreplay_polyamour::facade`: `aux` holds 10 + role + wear, or 20 + width
 // for a pane, and `a` the stuffs and colours of the whole building.
+// 1 when the picture shows what is left after the fall: dust lies round the origin
+const RUIN: f32 = 0.0;
+
+// steel out of a fire, `aux` 7 + nearness to its melted end: mill scale, rust, temper colours and
+// a bright skin where it ran
+fn burnt_steel(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {
+    let w = s.local_pos * vec3f(1.0) + f32(s.seed % 977u);
+    let hot = clamp((s.aux - 7.0) / 0.88, 0.0, 1.0);
+    let big = fbm3(w * 1.3); let fine = fbm3(w * 9.0);
+    var c = mix(vec3f(0.055, 0.052, 0.052), vec3f(0.025, 0.025, 0.028), big);
+    c = mix(c, mix(vec3f(0.24, 0.090, 0.034), vec3f(0.36, 0.165, 0.060), fine), smoothstep(0.40, 0.62, big * 0.6 + fine * 0.45));
+    // straw, purple and blue in bands before the end, then grey slag with a skin like glass
+    let band = hot * 1.25 + 0.22 * (fine - 0.5);
+    let temper = mix(mix(vec3f(0.30, 0.20, 0.075), vec3f(0.17, 0.065, 0.12), smoothstep(0.38, 0.50, band)), vec3f(0.075, 0.105, 0.19), smoothstep(0.50, 0.62, band));
+    c = mix(c, temper, smoothstep(0.28, 0.38, band) * (1.0 - smoothstep(0.66, 0.80, band)) * 0.75);
+    let slag = smoothstep(0.68, 0.84, band);
+    c = mix(c, vec3f(0.075, 0.070, 0.068) * (0.6 + 0.9 * fine), slag);
+    (*o).albedo = c; (*o).metal = 0.25 * slag; (*o).f0 = 0.05 + 0.08 * slag;
+    (*o).rough = mix(0.82, 0.34, slag);
+    (*o).n = bump(w, n0, 14.0, 0.5 * smoothstep(90.0, 15.0, dist));
+    (*o).n = bump(w, (*o).n, 45.0, 0.25 * smoothstep(40.0, 8.0, dist));
+    // a few ends still glow deep in their cracks
+    let ember = step(0.72, h1(s.seed + 41u)) * smoothstep(0.70, 1.10, band) * (0.25 + 0.75 * smoothstep(0.40, 0.70, vnoise(w * 5.0)));
+    (*o).glow = mix(vec3f(0.55, 0.045, 0.008), vec3f(1.7, 0.42, 0.06), ember) * ember;
+}
+
+// broken masonry, `aux` 7 + depth of the broken face: fresh stone and grit inside, soot and dust
+fn broken_face(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f, dist: f32) {
+    let w = s.local_pos + f32(s.seed % 977u);
+    let deep = smoothstep(0.12, 0.55, (s.aux - 7.0) / 0.88);
+    var c = (*o).albedo;
+    // stones in the concrete, or the grain of the rock
+    let grit = vnoise(w * 26.0);
+    let core = mix(dot(c, vec3f(0.333)) * vec3f(0.92, 0.86, 0.78), vec3f(0.25, 0.23, 0.205), 0.4) * (0.62 + 0.75 * grit) * (0.8 + 0.4 * fbm3(w * 4.0));
+    c = mix(c * (0.72 + 0.4 * fbm3(w * 1.7)), core, deep);
+    (*o).n = bump(w, n0, 9.0, 0.45 * deep * smoothstep(90.0, 15.0, dist));
+    (*o).n = bump(w, (*o).n, 30.0, 0.35 * smoothstep(45.0, 8.0, dist) * (0.3 + 0.7 * deep));
+    // soot licks over some pieces
+    let own = h1(s.seed + 17u);
+    c = mix(c, vec3f(0.030, 0.027, 0.025), smoothstep(0.62 - 0.40 * own, 0.80 - 0.30 * own, fbm3(w * 0.8 + 5.0)) * 0.85);
+    (*o).albedo = c; (*o).rough = 0.92; (*o).f0 = 0.04;
+}
+
+// grey dust settles on what faces up, thick near the heap
+fn dusted(o: ptr<function, Look>, s: ScatterSurface, n0: vec3f) {
+    let w = s.world_pos;
+    let away = length(w.xz + vec2f(20.0, 0.0));
+    let fall = exp(-away * away / 16000.0) * smoothstep(80.0, 20.0, w.y);
+    let lie = smoothstep(0.15, 0.85, n0.y + 0.5 * (fbm3(w * 1.9) - 0.5)) * 0.85 + 0.18;
+    let k = clamp(fall * lie * (0.65 + 0.7 * fbm3(w * 0.5)), 0.0, 0.92);
+    (*o).albedo = mix((*o).albedo, vec3f(0.33, 0.305, 0.27) * (0.75 + 0.4 * fbm3(w * 3.1)), k);
+    (*o).rough = mix((*o).rough, 0.95, k); (*o).metal *= 1.0 - k; (*o).f0 = mix((*o).f0, 0.03, k);
+    (*o).glow *= 1.0 - 0.7 * k;
+}
+
 struct Tile { role: i32, wear: f32, glass: i32, metal: bool, id: u32, pane: f32 };
 
 fn tile_of(s: ScatterSurface) -> Tile {
@@ -482,6 +537,14 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
                 c = mix(c, vec3f(0.48, 0.47, 0.44), smoothstep(-0.2, -0.9, n0.y) * 0.25);
                 o.rough = 0.5;
             } else { o.rough = 0.85; }
+            if (n0.y > 0.9 && w.y > 6.0 && ca < 0.5) {
+                // roofs: tar, gravel, silver paint, red cap sheet, patched and ponded
+                c = array<vec3f, 6>(vec3f(0.060, 0.058, 0.057), vec3f(0.21, 0.195, 0.17), vec3f(0.36, 0.365, 0.37), vec3f(0.095, 0.088, 0.082), vec3f(0.17, 0.085, 0.06), vec3f(0.25, 0.235, 0.21))[i32(r * 5.99)];
+                let lap = h3(vec3i(i32(floor(w.x / 3.2)), i32(floor(w.z / 1.0)), 5));
+                c *= 0.80 + 0.22 * lap + 0.4 * (fbm3(w * vec3f(0.35, 0.0, 0.35)) - 0.4);
+                c = mix(c, c * 0.45, smoothstep(0.58, 0.72, vnoise(w * vec3f(0.16, 0.0, 0.16) + r * 20.0)) * 0.7);
+                o.rough = 0.8;
+            }
             o.albedo = c;
         }
         case 35u: {                                            // asphalt: uv.x across from the middle, uv.y along
@@ -541,6 +604,15 @@ fn look(s: ScatterSurface, n0: vec3f, v: vec3f, dist: f32) -> Look {
             c = mix(c, vec3f(0.12, 0.10, 0.07), smoothstep(0.62, 0.85, vnoise(vec3f(w.x * 3.0, w.y * 0.3, w.z * 3.0))) * 0.5);
             o.albedo = c * (1.0 - 0.25 * step(0.93, fract(along_face(w, n0) / 0.6))); o.rough = 0.6;
         }
+        case 44u: {                                            // cedar staves gone grey, wet and mossy below
+            let a = atan2(s.local_pos.z, s.local_pos.x) * 28.0 / 6.2831853;
+            let id = floor(a);
+            var c = mix(vec3f(0.135, 0.105, 0.080), vec3f(0.27, 0.245, 0.215), h3(vec3i(i32(id), i32(s.seed % 997u), 3)));
+            c *= 0.72 + 0.5 * vnoise(vec3f(a * 9.0, w.y * 1.1, f32(s.seed % 97u)));
+            c *= 1.0 - 0.55 * step(0.93, fract(a));
+            c = mix(c, vec3f(0.065, 0.060, 0.042), smoothstep(0.5, 0.75, vnoise(vec3f(a * 0.7, w.y * 0.25, 4.0))) * 0.7);
+            o.albedo = c; o.rough = 0.9;
+        }
         case 41u: {                                            // paint and panels: 0 black, 1 bronze, 2 green, 3 white, 4 cream, 5 cast panel, 6.. glass towers, 7 grey
             let k = clamp(i32(s.a + 0.5), 0, 10);
             var c = array<vec3f, 11>(vec3f(0.022, 0.022, 0.024), vec3f(0.085, 0.060, 0.042), vec3f(0.030, 0.062, 0.045), vec3f(0.60, 0.59, 0.55), vec3f(0.50, 0.45, 0.34),
@@ -575,6 +647,10 @@ fn aged(o: ptr<function, Look>, s: ScatterSurface, t: Tile, n0: vec3f) {
     let own = h1(t.id * 7u + 13u);
     var c = (*o).albedo;
     c *= mix(0.66, 1.06, smoothstep(0.05, 0.75, t.wear));
+    // no two owners bought the same stone, and a century of smoke turns the pale ones to honey
+    let pale = smoothstep(0.18, 0.55, dot(c, vec3f(0.33)));
+    let turned = array<vec3f, 5>(vec3f(0.88, 0.76, 0.58), vec3f(0.80, 0.71, 0.60), vec3f(0.92, 0.84, 0.70), vec3f(0.80, 0.64, 0.50), vec3f(0.72, 0.70, 0.66))[i32(own * 4.99)];
+    c *= mix(vec3f(1.0), turned, pale);
     // under a sill the rain runs off at its two ends
     let u = along_face(w, n0);
     let run = vnoise(vec3f(u * 7.0, w.y * 0.35, own * 40.0)) * 0.6 + 0.4 * vnoise(vec3f(u * 19.0, w.y * 0.8, own * 9.0));
@@ -616,6 +692,12 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
         k = look(s, n0, v, dist);
         aged(&k, s, tile, n0);
     }
+    let wrecked = s0.aux > 6.9 && s0.aux < 8.1;
+    if (wrecked) {
+        if (s.material == 31u || s.material == 7u || s.material == 33u || s.material == 9u) { burnt_steel(&k, s, n0, dist); }
+        else { broken_face(&k, s, n0, dist); }
+    }
+    if (RUIN > 0.5) { dusted(&k, s, n0); }
     let n = k.n;
     let p = s.world_pos;
     let turn = 6.2831853 * h3(vec3i(floor(p * 1931.0)));
@@ -677,7 +759,7 @@ fn scatter_gbuffer(s0: ScatterSurface, n0: vec3f) -> GBufferOut {
     let env_spec = mix(mirror, amb * 0.9 + 0.03, blur) * F * mix(open, 1.0, 0.35 * (1.0 - blur));
     var c = k.albedo * (1.0 - k.metal) * (SUN_COL * ndl * sun + amb);
     c += (SUN_COL * spec * sun + env_spec) * k.tint;
-    if (s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
+    if (wrecked || s.material == 6u || s.material == 38u || s.material == 30u || s.material == 24u) { c = c + k.glow * (1.0 - F.x); }
     if (s.material == 23u) { c = c * 0.6 + k.glow; }
     // sun through leaves and grass
     if (s.material == 17u || s.material == 18u || s.material == 27u || s.material == 39u) {

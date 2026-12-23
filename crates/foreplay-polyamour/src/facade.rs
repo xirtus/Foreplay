@@ -321,7 +321,7 @@ fn panel(cut: PanelCut, x: [f64; 2], y: [f64; 2], from: f64, field: f64, out: f6
     let fine = |cell: f64, most: usize, l: f64| ((l / cell).ceil() as usize).clamp(1, most);
     let (nx, ny) = match (cut, level) {
         (PanelCut::Plain, _) | (_, 2) => (1, 1),
-        (_, 0) => (fine(0.045, 40, w), fine(0.05, 24, y[1] - y[0])),
+        (_, 0) => (fine(0.055, 30, w), fine(0.065, 16, y[1] - y[0])),
         _ => (fine(0.13, 14, w), fine(0.16, 8, y[1] - y[0])),
     };
     let c = (x[0] + x[1]) * 0.5;
@@ -727,6 +727,8 @@ pub fn stamp(into: &mut PieceMesh, role: Role, mut m: PieceMesh) {
 /// Tiles made once and laid many times.
 #[derive(Clone, Debug, Default)]
 pub struct Tiles {
+    /// Leaves out the finest grade, for buildings nobody comes near: a third of the memory.
+    pub coarse: bool,
     bays: HashMap<(Cut, [i64; 10]), u32>,
     walls: HashMap<(u8, [i64; 3]), u32>,
     parts: HashMap<(u32, [i64; 2]), Vec<u32>>,
@@ -766,7 +768,7 @@ impl Tiles {
                 }
                 PieceLod { mesh, min_px }
             });
-            m.shape_lods(lods.to_vec(), stuff)
+            m.shape_lods(lods[usize::from(self.coarse)..].to_vec(), stuff)
         });
         m.place(id, at, turn, v3(b.width / round, 1.0, 1.0))
     }
@@ -789,6 +791,13 @@ impl Tiles {
                 let mut s = Mesher::default();
                 slab(&mut s, v3(-0.5, 0.0, -1.0), v3(0.5, 1.0, 0.0), true);
                 stamp(&mut mesh, role, s.done());
+            }
+            let mut far = PieceMesh::default();
+            if quoins {
+                let mut s = Mesher::default();
+                slab(&mut s, v3(-size.x * 0.5, 0.0, -size.z), v3(size.x * 0.5, size.y, 0.02), true);
+                stamp(&mut far, Role::Trim, s.done());
+                return m.shape_lods(vec![PieceLod { mesh, min_px: 16.0 }, PieceLod { mesh: far, min_px: 0.0 }], stuff);
             }
             m.shape(mesh, stuff)
         });
