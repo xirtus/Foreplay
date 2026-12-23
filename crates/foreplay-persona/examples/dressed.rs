@@ -110,6 +110,14 @@ impl Bolt {
         let e = (0.5 * px).max(0.25 * c.fibre);
         let slope = |d: Vec2| (at(d * e).height - at(-d * e).height) / (2.0 * e);
         let mut albedo = Vec3::from(here.albedo);
+        if matches!(c.knit, matsynth::cloth::Knit::Isle) && px > 0.0012 {
+            // a knitted picture is far bigger than a stitch, and is still seen where stitches are not
+            let k = px / 4.0;
+            albedo = (0..16).map(|i| {
+                let d = Vec2::new((i % 4) as f32 - 1.5, (i / 4) as f32 - 1.5) * k;
+                Vec3::from(look(c, &Spot { uv: (uv + d).to_array(), px: k.min(0.0006), seed: self.seed, ..Spot::default() }).albedo)
+            }).sum::<Vec3>() / 16.0;
+        }
         if self.print != Print::Plain {
             let ground = Vec3::from(c.dye[0]);
             albedo *= self.print.dye(uv, ground, px) / ground.max(Vec3::splat(1e-3));
