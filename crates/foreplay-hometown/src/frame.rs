@@ -157,6 +157,7 @@ impl Builder {
         }
         let (c, bc) = (mid(lo, hi), mid(blo, bhi));
         self.out.parts.push(Part {
+            own: 0,
             kind: k.kind,
             shape: k.shape,
             material: k.material,

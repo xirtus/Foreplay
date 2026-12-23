@@ -20,6 +20,7 @@ pub fn look(f: F, trim: &Trim) -> Look {
         F::Glass | F::Pane | F::LampGlass => Look { base: Vec3::new(0.93, 0.97, 0.95), rough: 0.02, clear: 1.0, ..Look::default() },
         F::RedLens => Look { base: Vec3::new(0.80, 0.035, 0.03), rough: 0.02, clear: 1.0, ..Look::default() },
         F::AmberLens => Look { base: Vec3::new(0.92, 0.42, 0.05), rough: 0.02, clear: 1.0, ..Look::default() },
+        F::Tape => m([0.27, 0.010, 0.018], 0.0, 0.22),
         F::Red => m([0.5, 0.01, 0.01], 0.0, 0.05),
         F::Amber => m([0.7, 0.2, 0.01], 0.0, 0.05),
         F::Tyre => Look { dust: 0.35, ..m([0.030, 0.029, 0.028], 0.0, 0.9) },

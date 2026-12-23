@@ -303,6 +303,7 @@ fn side_of(p: &[P2], keep: impl Fn(P2) -> f64) -> Vec<P2> {
 impl Project {
     #[must_use]
     pub fn new(brief: Brief) -> Self {
+        let brief = layout::settled(&brief);
         Self { brief, building: layout::plan(&brief), before: Vec::new(), after: Vec::new() }
     }
 
@@ -532,15 +533,18 @@ impl Project {
             }
             Edit::Usage(u) => {
                 let own = Brief::new(u);
-                let fits = u == Usage::House || self.brief.usage != Usage::House;
-                self.brief = Brief {
+                let fits = u.is_house() || !self.brief.usage.is_house();
+                self.brief = layout::settled(&Brief {
                     width: if fits { self.brief.width } else { self.brief.width.max(14.0) },
                     depth: if fits { self.brief.depth } else { self.brief.depth.max(12.0) },
                     storeys: self.brief.storeys,
                     seed: self.brief.seed,
                     ..own
-                };
+                });
                 self.building = layout::plan(&self.brief);
+            }
+            Edit::Storeys(_) | Edit::StoreyHeight(_) | Edit::Layout(_) | Edit::Construction(_) if self.brief.usage == Usage::Townhouse => {
+                return Err("A town house always has three brick floors and an attic. Choose another kind first.".into());
             }
             Edit::Storeys(n) => {
                 if self.brief.construction == Construction::TimberFrame && n > 4 {
@@ -597,6 +601,7 @@ impl Project {
     /// Plans again with another brief. Floors and rooms changed by hand come along where they
     /// still fit.
     fn replan(&mut self, brief: Brief) {
+        let brief = layout::settled(&brief);
         let old = std::mem::replace(&mut self.building, layout::plan(&brief));
         let same = brief.width == self.brief.width
             && brief.depth == self.brief.depth
@@ -683,9 +688,18 @@ impl Project {
         let choice = |name: &str, options: Vec<String>, chosen: Option<usize>| Control { name: name.into(), kind: ControlKind::Choice { options, chosen } };
         let button = |name: &str| Control { name: name.into(), kind: ControlKind::Button };
         let b = &self.brief;
+        let kind = choice("Kind", Usage::ALL.map(|u| u.name().to_string()).to_vec(), Usage::ALL.iter().position(|&u| u == b.usage));
         match t {
+            Target::Building if b.usage == Usage::Townhouse => vec![
+                kind,
+                slider("Width", b.width, crate::townhouse::WIDTHS[0], crate::townhouse::WIDTHS[1], crate::townhouse::MODULE, "m"),
+                slider("Rooms per floor", f64::from(b.rooms.unwrap_or(0)), 0.0, 8.0, 1.0, ""),
+                button("Another plan"),
+                button("Empty"),
+                button("Furnish"),
+            ],
             Target::Building => vec![
-                choice("Kind", Usage::ALL.map(|u| u.name().to_string()).to_vec(), Usage::ALL.iter().position(|&u| u == b.usage)),
+                kind,
                 slider("Floors", f64::from(b.storeys), 1.0, if b.construction == Construction::TimberFrame { 4.0 } else { 40.0 }, 1.0, ""),
                 slider("Floor height", b.storey_height, 2.4, 6.0, 0.05, "m"),
                 slider("Width", b.width, 8.0, 80.0, 0.5, "m"),
