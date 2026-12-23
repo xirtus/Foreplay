@@ -22,6 +22,8 @@ mod page {
         stage: Stage,
         scene: Scene,
         drawn: Drawn,
+        /// The mesh of the Eiffel Tower, once it is loaded.
+        iron: Vec<u8>,
         picture: u32,
         /// Marks handed to the card that it has not reached yet.
         waiting: Arc<AtomicU32>,
@@ -69,7 +71,7 @@ mod page {
             let scene = Scene::new(&dev, &queue, &name, cells);
             let drawn = veil.drawn(&dev, scene.gas.room().cells);
             let stage = Stage::new(&dev, &veil, (w, h), config.format);
-            Ok(Show { dev, queue, surface, config, veil, stage, scene, drawn, picture: 0, waiting: Arc::default(), trouble, card: info.name })
+            Ok(Show { dev, queue, surface, config, veil, stage, scene, drawn, iron: Vec::new(), picture: 0, waiting: Arc::default(), trouble, card: info.name })
         }
 
         /// The card's name, if the browser tells.
@@ -115,6 +117,16 @@ mod page {
             (self.config.width, self.config.height) = (w.max(1), h.max(1));
             self.surface.configure(&self.dev, &self.config);
             self.stage = Stage::new(&self.dev, &self.veil, (w.max(1), h.max(1)), self.config.format);
+            if !self.iron.is_empty() {
+                self.stage.iron(&self.dev, &self.queue, &self.veil, &self.iron);
+            }
+        }
+
+        /// Hands over the mesh of the Eiffel Tower, `eiffel.bin`. False if the file is not whole.
+        pub fn iron(&mut self, file: Vec<u8>) -> bool {
+            let fits = self.stage.iron(&self.dev, &self.queue, &self.veil, &file);
+            self.iron = if fits { file } else { Vec::new() };
+            fits
         }
 
         /// Moves on by `steps` sixtieths of a second without drawing.

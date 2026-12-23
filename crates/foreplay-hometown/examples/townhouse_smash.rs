@@ -179,7 +179,7 @@ fn main() -> Res<()> {
                     Event::Shatter { part, velocity } => (1.0, wreck.parts[part as usize].center, velocity, wreck.parts[part as usize].volume(), Material::Glass),
                     Event::Crumble { part, velocity } => (2.0, wreck.parts[part as usize].center, velocity, wreck.parts[part as usize].volume(), wreck.parts[part as usize].material),
                     Event::Ash { .. } => continue,
-                    Event::Impact { at, material, force } => (3.0, at, Vec3::ZERO, force, material),
+                    Event::Impact { at, material, force, .. } => (3.0, at, Vec3::ZERO, force, material),
                 };
                 let sort = match material {
                     Material::Brick => 1.0,

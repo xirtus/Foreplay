@@ -20,7 +20,9 @@ jobs:
         with:
           key: flame
       - name: Build
-        run: cargo build --release -p foreplay-flame --features film --bin flame
+        run: |
+          cargo build --release -p foreplay-flame --features film --bin flame
+          cargo run --release -p foreplay-polyamour --example eiffel_bake -- eiffel.bin
       - name: Tests
         run: cargo test --release -p foreplay-flame --features show -- --nocapture
       - name: Timings (1280x720)
@@ -32,6 +34,10 @@ jobs:
               $B --scene $scene --cells $cells --shrink 2 --looks 1.3 --size 1280x720 --bench 90 | tee -a bench.txt
             done
           done
+          for cells in 64 96 128; do
+            echo "== eiffel, $cells cells, every fourth pixel" | tee -a bench.txt
+            $B --scene eiffel --iron eiffel.bin --cells $cells --shrink 2 --looks 1.3 --size 1280x720 --bench 300 | tee -a bench.txt
+          done
           echo "== petrol, 128 cells, every pixel" | tee -a bench.txt
           $B --scene petrol --cells 128 --looks 1.3 --size 1280x720 --bench 90 | tee -a bench.txt
       - name: Proof pictures
@@ -39,6 +45,7 @@ jobs:
           B=target/release/flame
           $B --scene petrol --cells 128 --seconds 3 --fps 2 --out proof/petrol
           $B --scene breath --cells 160 --seconds 6 --fps 1 --out proof/breath
+          $B --scene eiffel --iron eiffel.bin --cells 128 --seconds 18 --fps 1 --out proof/eiffel
           cp bench.txt proof/
       - uses: actions/upload-artifact@v4
         if: always()
