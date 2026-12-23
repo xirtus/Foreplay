@@ -661,9 +661,12 @@ pub fn ground(s: &mut Scene, gaps: &[(f64, f64)], from: f64, to: f64) -> Result<
 }
 
 impl Scene {
-    /// Takes over a finished model. `material` gives each stuff its number in the shader.
+    /// Takes over a finished model. `material` gives each stuff its number in the shader. Nothing
+    /// is drawn ruler-straight; `FLAT=1` shows the bare drawing, to compare.
     #[allow(dead_code)]
     pub fn model(&mut self, model: &foreplay_polyamour::building_model::BuildingModel, material: impl Fn(foreplay_polyamour::building_model::Stuff) -> u32) {
+        let bent = if std::env::var_os("FLAT").is_some() { std::borrow::Cow::Borrowed(model) } else { model.in_the_world() };
+        let model = bent.as_ref();
         let base = self.protos.len() as u32;
         for s in &model.shapes {
             self.protos.push(ScatterPrototype {

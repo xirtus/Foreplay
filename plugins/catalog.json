@@ -2639,6 +2639,45 @@
     "notes": ""
   },
   {
+    "id": "rumple",
+    "name": "Rumple: nothing is ever flat",
+    "category": "geometry",
+    "summary": "Takes the ruler out of any model. One smooth field moves everything that stands in it by millimetres and centimetres, a little more than nature would, so walls wave, floors dip and towers lean while joints stay shut and buildings can still be demolished. Every landmark and every BuildingModel that is drawn gets it without asking (BuildingModel::never_flat). A flatness meter says in plain words what is still ruler-straight, and where.",
+    "status": "experimental",
+    "crate": "foreplay-rumple",
+    "paths": [
+      "crates/foreplay-rumple",
+      "crates/foreplay-polyamour/src/never_flat.rs"
+    ],
+    "entry": [
+      "Rumple::new",
+      "Mesh::bend",
+      "hand",
+      "Meter",
+      "BuildingModel::never_flat",
+      "BuildingModel::flat_faults"
+    ],
+    "used_by": [
+      "polyamour"
+    ],
+    "controls": {
+      "FLAT": "1 draws the Tessera example buildings ruler-straight, to compare",
+      "flat_check": "cargo run --release -p foreplay-polyamour --example flat_check -- [id ...]: how flat each landmark was and is"
+    },
+    "depends": [],
+    "tags": [
+      "geometry",
+      "buildings",
+      "realism"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/polymour-overhaul/BUILDING_KIT.md"
+    ],
+    "repo": "",
+    "notes": "A model of your own that is not a BuildingModel: fill a foreplay_rumple::Mesh, make one Rumple for the whole object and bend every part with it, so parts that touch stay together."
+  },
+  {
     "id": "sisko",
     "name": "Sisko combat kernel",
     "category": "gameplay",
