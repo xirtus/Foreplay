@@ -1458,6 +1458,50 @@
     "notes": "Add as a pinned git dependency: matsynth = { git = \"https://github.com/xirtus/Matsynth\", rev = \"54b17dc...\" } (Flora pins it under the name foreplay-matsynth). CLI: cargo run --release --bin matsynth -- preset NAME --out DIR grows a preset as Poly Haven-named maps; matsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
   },
   {
+    "id": "metro",
+    "name": "New York subway and city",
+    "category": "world",
+    "summary": "A stainless subway car with its whole interior and trucks, a tiled mosaic station with stairs to the street, tunnel, track and covered third rail, and a seeded city over it: granite setts, pavements, iron fronts, brick lofts and tenements with fire escapes, shops, rooms, roofs and water tanks, going on to the horizon in light far houses. Path-traced picture tool.",
+    "status": "experimental",
+    "crate": "foreplay-metro",
+    "paths": [
+      "crates/foreplay-metro"
+    ],
+    "entry": [
+      "CarSpec",
+      "car",
+      "StationSpec",
+      "station",
+      "both_tracks",
+      "tunnel",
+      "CitySpec",
+      "Grade",
+      "city",
+      "BuildingSpec",
+      "building"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "rail",
+      "crumple",
+      "polyamour",
+      "flora",
+      "terrain"
+    ],
+    "tags": [
+      "sandbox",
+      "city",
+      "trains"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "crates/foreplay-metro/README.md"
+    ],
+    "repo": "",
+    "notes": "Not in a level yet. Tests: cargo test --release -p foreplay-metro. The street follows any land through Grade::over, for example a TerrainForge map."
+  },
+  {
     "id": "motion-library",
     "name": "Motion library (locomotion blending, IK, facial)",
     "category": "character",
@@ -1943,7 +1987,7 @@
     "id": "rail",
     "name": "Railways made of their real parts",
     "category": "world",
-    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. All drawn by code, with procedural finishes and a path-traced picture tool.",
+    "summary": "Track that follows a line over the land (worn rails, bolted joints, sleepers, chairs or spiked plates, broken stone) in a European express and a New York subway build, plus wheelsets, axleboxes, leaf and coil springs, brake blocks and a complete riveted bogie whose wheels turn. A whole express steam locomotive of about 1900 with its tender: rods and valve gear that move as the real links do, and a cab with every valve and gauge. Sleeping, dining, saloon and luggage cars in varnished teak, fitted out inside: marquetry panels, buttoned velvet, laid tables, lamps, painted ceilings, beds, a piano. All drawn by code, with procedural finishes and a path-traced picture tool.",
     "status": "experimental",
     "crate": "foreplay-rail",
     "paths": [
@@ -1956,6 +2000,9 @@
       "rails",
       "BogieSpec",
       "EngineSpec",
+      "Shell",
+      "rooms",
+      "furniture",
       "WheelSpec",
       "Model"
     ],
