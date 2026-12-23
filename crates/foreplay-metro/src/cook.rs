@@ -3,7 +3,7 @@
 //! detail cut into short runs of triangles, and every piece in small groups that can be left out
 //! together.
 
-use crate::letters::READ;
+use crate::letters::{LAID, RAISED, READ};
 use crate::level::{Level, Place, Tag, Zone};
 use crate::solid::closed;
 use crate::thin::thinned;
@@ -167,15 +167,18 @@ impl Cooked {
             let fine = &s.lods[0].mesh;
             let r = fine.vertices.iter().map(|p| Vec3::from(p.pos).distance(mid)).fold(0.0, f32::max);
             // nobody sees what the heaviest lose here, not even with their nose on it
-            let start = if fine.indices.len() > HEAVY { thinned(fine, 0.0009) } else { fine.clone() };
+            let mark = fine.vertices.iter().map(|v| v.edge).fold(1.0, f32::min);
+            // low carving loses its outline long before it loses its height
+            let high = if (RAISED..READ).contains(&mark) { f64::from(mark - RAISED) } else { 1.0 };
+            let start = if fine.indices.len() > HEAVY { thinned(fine, 0.0009_f64.min(high * 0.10)) } else { fine.clone() };
             let mut lods: Vec<(f64, PieceMesh)> = vec![(0.0, start)];
             // a stroke bent by a point of the picture is seen at once
             let hold = if fine.vertices.iter().any(|v| v.edge == READ) { 0.15 } else { 0.7 };
-            for far in &FAR[1..] {
-                if *far > f64::from(r) * 0.55 || lods[lods.len() - 1].1.indices.len() <= 36 {
+            for (k, far) in FAR.iter().enumerate().skip(1) {
+                if mark == LAID && fine.indices.len() < 2400 || *far > f64::from(r) * 0.55 || lods[lods.len() - 1].1.indices.len() <= 36 {
                     break;
                 }
-                let m = thinned(&lods[lods.len() - 1].1, *far * hold);
+                let m = thinned(&lods[lods.len() - 1].1, (*far * hold).min(high * [0.0, 0.18, 0.35, 0.8, 9.0][k]));
                 if m.indices.is_empty() {
                     break;
                 }

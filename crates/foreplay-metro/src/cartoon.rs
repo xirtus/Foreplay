@@ -58,16 +58,18 @@ impl Cartoon {
     }
     /// The same drawing as carved work: how far it stands out at a place, at most `most`.
     pub(crate) fn height(&self, p: DVec2, most: f64) -> f64 {
+        // as high as it is broad, up to the broadest
+        let broad = self.strokes.iter().flat_map(|s| &s.1).copied().fold(1e-6, f64::max) * 0.85;
         self.strokes.iter().filter(|s| p.cmpge(s.3).all() && p.cmple(s.4).all()).map(|(line, wide, ..)| {
-            line.windows(2).enumerate().map(|(i, q)| {
+            let (x, r) = line.windows(2).enumerate().map(|(i, q)| {
                 let d = q[1] - q[0];
                 let t = ((p - q[0]).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0);
-                let r = wide[i] + (wide[i + 1] - wide[i]) * t;
-                let x = p.distance(q[0] + d * t) / r.max(1e-6);
-                // round, with a furrow along the middle of what is broad enough to be a leaf
-                let round = (1.0 - x * x).max(0.0).sqrt();
-                round * (r / 0.016).min(1.0) - if r > 0.012 { 0.35 * (1.0 - x * 3.5).max(0.0) } else { 0.0 }
-            }).fold(0.0, f64::max)
+                let r = (wide[i] + (wide[i + 1] - wide[i]) * t).max(1e-6);
+                (p.distance(q[0] + d * t) / r, r)
+            }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((1.0, 1e-6));
+            // round, with a furrow along the middle of what is broad enough to be a leaf
+            let round = (1.0 - x * x).max(0.0).sqrt();
+            round * (r / broad).min(1.0).powf(0.6) - if r > broad * 0.8 { 0.30 * (1.0 - x * 3.0).max(0.0) } else { 0.0 }
         }).fold(0.0, f64::max) * most
     }
     /// A stem that rolls itself up from `from`, first heading along `head`; `way` is the side it

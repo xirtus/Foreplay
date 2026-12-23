@@ -99,6 +99,42 @@ fn bond(b: &mut Bed, w: &mut Works, [z0, z1]: [f64; 2], h: f64, size: [f64; 2], 
     b.row(w, [p2(z0 + half, h), p2(z1 - half, h)], DVec2::Y, [0.0, size[0]], size[1], |_| c);
 }
 
+/// What the hall and the stairs stand on: walls of concrete a yard and a half long down to the
+/// depth of the tracks.
+pub(crate) fn footings(w: &mut Works) {
+    let c = coat(F::Concrete, 0.20, 0.19, 0.17);
+    let low = crate::station::INVERT - 0.45;
+    let mut pile = |x: [f64; 2], z: [f64; 2], top: f64| {
+        let n = ((top - low) / 1.5).ceil().max(1.0) as u32;
+        for i in 0..n {
+            let y = |i: u32| low + (top - low) * f64::from(i) / f64::from(n);
+            w.block(v(x[0], y(i), z[0]), v(x[1], y(i + 1), z[1]), 0.0, c);
+        }
+    };
+    let s = SIDE + 0.42;
+    for i in 0..5 {
+        for j in 0..5 {
+            let at = |k: i32| -s + 2.0 * s * f64::from(k) / 5.0;
+            pile([at(i), at(i + 1)], [MIDDLE + at(j), MIDDLE + at(j + 1)], HALL - 0.30);
+        }
+    }
+    // under the stairs, in steps
+    let d = DOOR + 0.26;
+    let flight = |from: f64, to: f64, line: &dyn Fn(f64) -> f64, pile: &mut dyn FnMut([f64; 2], [f64; 2], f64)| {
+        let n = ((to - from) / 0.9).ceil();
+        for i in 0..n as u32 {
+            let z = [from + (to - from) * f64::from(i) / n, from + (to - from) * f64::from(i + 1) / n];
+            for x in [[-d, 0.0], [0.0, d]] {
+                pile(x, z, line(z[0]) - 0.30);
+            }
+        }
+    };
+    let slope = |z: f64| PLATFORM + ((z - FIRST) / TREAD * RISER).clamp(0.0, HALL - PLATFORM);
+    flight(WALL + 0.42, MIDDLE - s, &slope, &mut pile);
+    let far = MIDDLE + SIDE;
+    flight(MIDDLE + s, far + 4.4, &|z| HALL + ((z - far - 1.0) / TREAD * RISER).clamp(0.0, 8.0 * RISER), &mut pile);
+}
+
 /// A straight stair under a barrel vault that rises with it, towards +Z.
 struct Flight {
     /// Where the first riser stands and how high the floor before it lies.
@@ -468,7 +504,7 @@ fn booth(w: &mut Works) {
                 for half in [0.0, 0.5] {
                     let o = p2(-a + d.x * (f64::from(i) + half), -c + d.y * (f64::from(j) + half));
                     let p = crate::laying::trim(&[o - p2(0.0, d.y * 0.5), o + p2(d.x * 0.5, 0.0), o + p2(0.0, d.y * 0.5), o - p2(d.x * 0.5, 0.0)], p2(-a, -c), p2(a, band));
-                    if p.len() > 2 {
+                    if p.len() > 2 && crate::laying::area(&p).abs() > 2e-4 {
                         b.tile(w, &p, pane, ware(F::Glass, 1.0, 1.0, 1.0));
                         w.add(came(&at, &p, 0.005, 0.004, true), k.lead);
                     }

@@ -19,7 +19,7 @@ pub mod grand;
 pub mod laying;
 pub mod letters;
 pub mod line;
-mod mezzanine;
+pub mod mezzanine;
 #[cfg(feature = "play")]
 pub mod pack;
 pub mod parked;

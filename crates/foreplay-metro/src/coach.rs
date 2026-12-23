@@ -21,7 +21,7 @@ use crate::works::{Coat, Finish as F, Works, luck, moved, pierced, round_rect};
 use bevy_math::{DMat3, DVec2, DVec3, Vec3};
 use foreplay_polyamour::building_pieces::PieceMesh;
 use foreplay_polyamour::building_trim::{join, lathe, tube};
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 pub const LENGTH: f64 = 15.6;
 pub const WIDTH: f64 = 2.80;
@@ -61,10 +61,10 @@ fn p2(x: f64, y: f64) -> DVec2 {
 const fn ware(finish: F, r: f32, g: f32, b: f32) -> Coat {
     Coat { finish, color: Vec3::new(r, g, b) }
 }
-const RED: Vec3 = Vec3::new(0.40, 0.125, 0.045);
+const RED: Vec3 = Vec3::new(0.265, 0.066, 0.027);
 const WOOD: Coat = Coat { finish: F::Varnish, color: RED };
 const POST: Coat = Coat { finish: F::VarnishUp, color: RED };
-const DARK: Coat = ware(F::Varnish, 0.20, 0.060, 0.025);
+const DARK: Coat = ware(F::Varnish, 0.13, 0.036, 0.017);
 const SATIN: Coat = ware(F::Varnish, 0.68, 0.40, 0.15);
 const BRASS: Coat = ware(F::Brass, 0.88, 0.60, 0.24);
 const GILT: Coat = ware(F::Gilt, 0.95, 0.64, 0.22);
@@ -96,20 +96,47 @@ pub(crate) const COVE: [(f64, f64); 9] = [(0.0, 0.0), (0.012, 0.0), (0.012, 0.00
 pub(crate) const BOLT: [(f64, f64); 8] = [(-0.012, 0.0), (0.012, 0.0), (0.012, 0.006), (0.006, 0.013), (0.0, 0.015), (-0.005, 0.011), (-0.009, 0.004), (-0.012, 0.003)];
 pub(crate) const LINE: [(f64, f64); 4] = [(-0.0035, 0.0), (0.0035, 0.0), (0.0035, 0.0012), (-0.0035, 0.0012)];
 
-/// Scrolls and a flower for a board `x` by `y` to each side of the middle.
+/// A running stem that rolls itself up on both sides of a flower, for a board that reaches `x`
+/// and `y` from its middle: leaves on the outside of each scroll, a flower in its heart.
 pub(crate) fn arabesque(x: f64, y: f64) -> Cartoon {
     let mut c = Cartoon::default();
-    let all = [GILT; 5];
-    let r = y * 0.80;
+    let from = y * 0.34;
+    let n = ((x - from) / (2.0 * y * 0.84)).round().max(1.0) as usize;
+    let rx = (x - from) / (2 * n) as f64 / 1.04;
+    let ry = (y * 0.80).min(rx * 1.12);
+    let u = rx.min(ry);
     for s in [-1.0, 1.0] {
-        let turn = |a: f64| if s > 0.0 { a } else { PI - a };
-        let n = ((x - y * 0.5) / (r * 1.75)).floor().max(1.0) as i32;
         for i in 0..n {
             let up = if i % 2 == 0 { 1.0 } else { -1.0 };
-            c.scroll_thin(p2(s * (y * 0.30 + f64::from(i) * r * 1.75), -up * y * 0.62), turn(up * 0.12), r, s * up, 2.1, all, GILT, y / 0.62);
+            let mid = p2(s * (from + rx * (2 * i + 1) as f64), 0.0);
+            let m = 64_u32;
+            // half a turn at full width hands over to the next scroll, the rest winds inwards
+            let line: Vec<DVec2> = (0..=m).map(|k| {
+                let turn = 1.62 * f64::from(k) / f64::from(m);
+                let r = 1.0 - 0.74 * ((turn - 0.5).max(0.0) / 1.12).powf(0.8);
+                let a = PI + turn * TAU;
+                mid + p2(s * a.cos() * rx * r, a.sin() * ry * r * up)
+            }).collect();
+            c.stroke(line.clone(), (0..=m).map(|k| u * (0.060 - 0.030 * f64::from(k) / f64::from(m))).collect(), GILT);
+            for (j, k) in (3..56).step_by(6).enumerate() {
+                let q = line[k];
+                let d = (line[k + 1] - line[k - 1]).normalize_or(DVec2::X);
+                let o = (q - mid).normalize_or(DVec2::Y);
+                let bend = 0.20 * d.perp_dot(o).signum();
+                let long = u * if j % 2 == 0 { 0.52 } else { 0.70 } * (1.0 - 0.45 * k as f64 / 64.0);
+                if k < 44 {
+                    let tip = (q + (d * 0.86 + o * 0.42) * long).clamp(p2(-x, -y), p2(x, y));
+                    c.leaf(q, tip, long * 0.40, -bend, GILT);
+                }
+                if k < 34 {
+                    c.leaf(q, q + (d * 0.80 - o * 0.55) * long * 0.80, long * 0.28, bend, GILT);
+                }
+            }
+            c.flower(line[64], u * 0.34, 7, up * 0.3, GILT, GILT);
         }
+        c.leaf(p2(0.0, s * y * 0.40), p2(0.0, s * y * 0.98), y * 0.22, 0.0, GILT);
     }
-    c.flower(DVec2::ZERO, y * 0.62, 8, 0.2, GILT, GILT);
+    c.flower(DVec2::ZERO, y * 0.36, 8, 0.2, GILT, GILT);
     c
 }
 
@@ -317,15 +344,15 @@ fn ceiling(seed: u32) -> Works {
     let vine = arabesque(0.50, 0.20);
     let long = 0.86;
     let on = |p: DVec2| { let (o, n) = low(p2(p.x, 0.5 + p.y / long)); (o + n * 0.0002, n) };
-    w.add(patch(&on, p2(-hp + 0.085, -0.31), p2(hp - 0.085, 0.31), [-0.001, 0.0010], [2, 14]), SAGE);
-    let face = |p: DVec2| { let (o, n) = on(p); (o + n * 0.0010, n) };
+    w.add(patch(&on, p2(-hp + 0.085, -0.31), p2(hp - 0.085, 0.31), [-0.001, 0.0035], [1, 72]), SAGE);
+    let face = |p: DVec2| { let (o, n) = on(p); (o + n * 0.0035, n) };
     for (a, b) in [((-1.0, -1.0), (1.0, -1.0)), ((1.0, -1.0), (1.0, 1.0)), ((1.0, 1.0), (-1.0, 1.0)), ((-1.0, 1.0), (-1.0, -1.0))] {
         for (x, y, wide) in [(hp - 0.085, 0.31, 0.010), (hp - 0.115, 0.280, 0.004)] {
             let l: Vec<DVec2> = (0..=14).map(|i| p2(a.0, a.1).lerp(p2(b.0, b.1), f64::from(i) / 14.0) * p2(x, y)).collect();
             w.add(came(&face, &l, wide, 0.0030, false), GILT);
         }
     }
-    w.add(relief(&face, p2(-hp + 0.13, -0.225), p2(hp - 0.13, 0.225), 0.0042, 0.0008, &|p| { let h = vine.height(p, 0.0040); if h < 0.0002 { -0.0007 } else { h } }), GILT);
+    w.add(relief(&face, p2(-hp + 0.13, -0.225), p2(hp - 0.13, 0.225), 0.0030, 0.0012, &|p| { let h = vine.height(p, 0.0045); if h < 0.0002 { -0.0010 } else { h } }), GILT);
     // upper deck: three gilt lines round a panel
     for (z0, z1, m) in [(0.06, DECK - 0.07, 0.085), (0.10, DECK - 0.11, 0.125)] {
         let l = |a: DVec2, b: DVec2| -> Vec<DVec2> { (0..=8).map(|i| a.lerp(b, f64::from(i) / 8.0)).collect() };
@@ -619,6 +646,7 @@ fn end(w: &mut Works, e: f64) {
         let out = DVec3::X * t;
         ring(w, v(x, (SILL + LIGHT + 0.22) * 0.5, (m0 + m1) * 0.5), DVec3::Z * ((m1 - m0) * 0.5 + 0.004), DVec3::Y * ((LIGHT + 0.10 - SILL) * 0.5 + 0.004), out, &BOLT, WOOD);
         carved(w, v(x, FLOOR + 0.48, (m0 + m1) * 0.5), DVec3::Z * 0.27, DVec3::Y * 0.24, out, WOOD, 0.014);
+        carved(w, v(x, LIGHT + 0.345, (m0 + m1) * 0.5), DVec3::Z * 0.27, DVec3::Y * 0.090, out, SATIN, 0.012);
         // the arch over the way through
         let line: Vec<_> = [stop(v(x, FLOOR, hx + 0.012), DVec3::Z, out)].into_iter().chain((0..=14).map(|i| { let a = FRAC_PI_2 * f64::from(i) / 14.0; stop(v(x, y1 - 0.16 + 0.172 * a.sin(), (hx + 0.012) * a.cos()), v(0.0, a.sin() * 2.0, a.cos()).normalize(), out) })).collect();
         w.add(run(&line, &[p2(-0.012, 0.0), p2(0.060, 0.0), p2(0.060, 0.008), p2(0.046, 0.016), p2(0.030, 0.014), p2(0.018, 0.024), p2(0.0, 0.026), p2(-0.012, 0.014)], false), WOOD);
@@ -640,6 +668,22 @@ fn end(w: &mut Works, e: f64) {
     let leafs = pierced(&[p2(0.0, FLOOR), p2(hx + 0.01, FLOOR), p2(hx + 0.01, HEAD + 0.01), p2(0.0, HEAD + 0.01)], &[vec![p2(0.0005, SILL + 0.04), p2(hx - 0.10, SILL + 0.04), p2(hx - 0.10, LIGHT + 0.20), p2(0.0005, LIGHT + 0.20)]], -0.016, 0.016);
     w.add(moved(leafs, turn, v(along(xe - 0.012), 0.0, 0.0)), POST);
     b(w, [xe - 0.014, xe - 0.009], [SILL + 0.03, LIGHT + 0.21], [0.0, hx - 0.09], 0.0, GLASS);
+    // inside of the front: boards of its own, framed and carved like the rest of the car
+    let inner = if e > 0.0 { [0.0205, 0.0320] } else { [-0.0320, -0.0205] };
+    w.add(moved(pierced(&o, &holes, inner[0], inner[1]), turn, v(along(xe), 0.0, 0.0)), POST);
+    let (xi, back) = (along(xe - 0.032), DVec3::X * -e);
+    let zm = (hx + OUT - 0.10) * 0.5;
+    ring(w, v(xi, (SILL + LIGHT + 0.24) * 0.5, zm), DVec3::Z * ((OUT - 0.34 - hx) * 0.5 + 0.004), DVec3::Y * ((LIGHT + 0.16 - SILL) * 0.5 + 0.004), back, &BOLT, WOOD);
+    carved(w, v(xi, FLOOR + 0.40, zm), DVec3::Z * 0.28, DVec3::Y * 0.24, back, WOOD, 0.014);
+    carved(w, v(xi, LIGHT + 0.345, zm - 0.02), DVec3::Z * 0.26, DVec3::Y * 0.080, back, SATIN, 0.012);
+    for (x, out) in [(x, out), (along(xe - 0.028), back)] {
+        ring(w, v(x + if out.x * e > 0.0 { -e * 0.016 } else { 0.0 }, FLOOR + 0.42, hx * 0.5), DVec3::Z * (hx * 0.5 - 0.055), DVec3::Y * 0.26, out, &BOLT, WOOD);
+    }
+    carved(w, v(xi, HEAD + 0.105, 0.215), DVec3::Z * 0.200, DVec3::Y * 0.075, back, SATIN, 0.012);
+    // a gilt spray on the panel outside
+    let spray = arabesque(0.30, 0.13);
+    let on = |p: DVec2| (v(x, FLOOR + 0.36 + p.y, (hx + OUT) * 0.5 + p.x), out);
+    w.add(relief(&on, p2(-0.31, -0.14), p2(0.31, 0.14), 0.0030, 0.0008, &|p| { let h = spray.height(p, 0.0016); if h < 0.0001 { -0.0007 } else { h } }), GILT);
     // hood, buffer beam, marker lamp
     b(w, [LENGTH * 0.5 - 0.10, LENGTH * 0.5 + 0.10], [DECK_HIGH + 0.045, DECK_HIGH + 0.085], [0.0, DECK + 0.05], 0.012, LAKE);
     b(w, [LENGTH * 0.5 - 0.12, LENGTH * 0.5 + 0.04], [FLOOR - 0.30, FLOOR - 0.092], [0.0, OUT - 0.12], 0.012, INK);
@@ -738,7 +782,7 @@ pub fn coach_parts() -> CarParts {
     for s in [-1.0, 1.0] {
         let d = arabesque(0.95, 0.15);
         let on = |p: DVec2| (v(s * 2.10 + p.x, y + 0.105 + p.y, OUT - 0.0042), DVec3::Z);
-        half.add(relief(&on, p2(-0.98, -0.17), p2(0.98, 0.17), 0.0040, 0.0008, &|p| { let h = d.height(p, 0.0018); if h < 0.0001 { -0.0007 } else { h } }), GILT);
+        half.add(relief(&on, p2(-0.98, -0.17), p2(0.98, 0.17), 0.0030, 0.0008, &|p| { let h = d.height(p, 0.0018); if h < 0.0001 { -0.0007 } else { h } }), GILT);
     }
     for (x, l) in [(0.0, 3.35), (-4.45, 1.0), (4.45, 1.0)] {
         for (d, k) in [(0.0, 1.5), (0.018, 0.8)] {

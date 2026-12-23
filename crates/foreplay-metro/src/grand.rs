@@ -218,11 +218,22 @@ fn vault_bay(w: &mut Works, sky: bool) {
         let (a, c) = (long * f64::from(j) / f64::from(n), long * f64::from(j + 1) / f64::from(n));
         for i in 0..5 {
             let (x0, x1) = (-HS + HS * 0.4 * f64::from(i), -HS + HS * 0.4 * f64::from(i + 1));
-            let m = p2((x0 + x1) * 0.5, (a + c) * 0.5) - mid;
-            if sky && (m.x / 1.30).powi(2) + (m.y / 3.1).powi(2) < 1.0 {
+            // round a skylight in smaller pieces, none of which reaches into its opening
+            let clear = |lo: DVec2, hi: DVec2| {
+                let near = mid.clamp(lo, hi) - mid;
+                (near.x.abs() / 1.64).powf(2.5) + (near.y.abs() / 3.32).powf(2.5) > 1.0
+            };
+            if !sky || clear(p2(x0, a), p2(x1, c)) {
+                w.add(patch(&at, p2(x0, a), p2(x1, c), [-0.26, -0.002], [4, 5]), k.bed);
                 continue;
             }
-            w.add(patch(&at, p2(x0, a), p2(x1, c), [-0.26, -0.002], [4, 5]), k.bed);
+            let part = |i: u32, j: u32| p2(x0 + (x1 - x0) * f64::from(i) / 8.0, a + (c - a) * f64::from(j) / 3.0);
+            for (i, j) in (0..8).flat_map(|i| (0..3).map(move |j| (i, j))) {
+                let (lo, hi) = (part(i, j), part(i + 1, j + 1));
+                if clear(lo, hi) {
+                    w.add(patch(&at, lo, hi, [-0.26, -0.002], [1, 2]), k.bed);
+                }
+            }
         }
     }
     if !sky {
@@ -1178,6 +1189,21 @@ const PORTAL: f64 = 4.05;
 /// The whole station around the middle of its curve.
 #[must_use]
 pub fn grand(name: &str) -> Works {
+    built(name, &|w| w)
+}
+
+/// [`grand`] in the pieces that would come down: tiles in panels, everything closed, and the hall
+/// on its footings.
+#[must_use]
+pub fn grand_whole(name: &str) -> Works {
+    let mut w = built(name, &|w| crate::solid::gathered(&w, 0.62));
+    crate::mezzanine::footings(&mut w);
+    let (x, z) = (half_length() + 6.0, -14.0);
+    crate::solid::dismantle(&mut w, vec![p2(-x, z), p2(x, z), p2(x, WALL + 1.0), p2(-x, WALL + 1.0)], INVERT, SPRING + RISE - INVERT);
+    w
+}
+
+fn built(name: &str, ready: &dyn Fn(Works) -> Works) -> Works {
     let mut out = Works::default();
     let place = |s: f64| (bent(s, 0.0, 0.0), s / BEND);
     let mid = |i: usize| (i as f64 - (BAYS as f64 - 1.0) * 0.5) * BAY;
@@ -1203,21 +1229,23 @@ pub fn grand(name: &str) -> Works {
             part(&|w| wall_bay(w, ACROSS, 1.0, kind, name), (0..BAYS).filter(|i| panel(*i, true) == kind).collect());
         }
     }
-    for (w, at) in &kinds {
-        out.many(w, at.iter().map(|i| place(mid(*i))));
+    for (w, at) in kinds {
+        out.many(&ready(w), at.iter().map(|i| place(mid(*i))));
     }
-    portal(&mut out, 1.0);
-    portal(&mut out, -1.0);
-    crate::mezzanine::mezzanine(&mut out, name);
+    let mut ends = Works::default();
+    portal(&mut ends, 1.0);
+    portal(&mut ends, -1.0);
+    crate::mezzanine::mezzanine(&mut ends, name);
+    out.append(&ready(ends), DVec3::ZERO, 0.0);
     // benches under the garlands, clocks over the platform
     let mut bench = Works::default();
     crate::mezzanine::bench(&mut bench);
-    out.many(&bench, (0..BAYS).filter(|i| panel(*i, false) == Panel::Urn).map(|i| place(mid(i))));
+    out.many(&ready(bench), (0..BAYS).filter(|i| panel(*i, false) == Panel::Urn).map(|i| place(mid(i))));
     let mut clock = Works::default();
     crate::mezzanine::clock(&mut clock, SPRING + (RISE - PROUD) * (1.0 - ((6.0 - ZC) / (HALF - PROUD)).powi(2)).sqrt());
-    out.many(&clock, [2, 5, 9].map(|i| place(mid(i) - BAY * 0.5)));
+    out.many(&ready(clock), [2, 5, 9].map(|i| place(mid(i) - BAY * 0.5)));
     let mut r = Works::default();
     rib(&mut r);
-    out.many(&r, (0..=BAYS).map(|i| place(mid(i) - BAY * 0.5)));
+    out.many(&ready(r), (0..=BAYS).map(|i| place(mid(i) - BAY * 0.5)));
     out
 }

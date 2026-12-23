@@ -166,10 +166,15 @@ impl Tour {
             Do::Ride(k) => {
                 let c = &g.town.trains.cars.cars[self.door / g.town.trains.cars.cars[0].plan.doors.len()].at;
                 let c = *c;
+                // from the door to the middle of the saloon, where such a train has one
+                let place = &g.town.trains.cars.cars[0].plan.doors;
+                let deep = if place.len() < 6 { let d = &place[self.door % place.len()]; ((d.lo + d.hi) * 0.5).y * 0.42 } else { 0.0 };
+                let floor = g.town.trains.cars.cars[0].plan.floor;
                 let t = self.since;
                 // along the car first, then out of the window
                 let look = if t < 7.0 || t % 40.0 > 28.0 { Vec3::new(0.3, 2.3, 30.0) } else { Vec3::new(-3.5, 2.5, 4.0) };
-                let p = g.who.pos;
+                let p = if deep == 0.0 { g.who.pos } else { c.transform_point3(Vec3::new(0.0, floor, deep)) };
+                let look = if deep > 0.0 { Vec3::new(look.x, look.y, -look.z) } else { look };
                 g.walk_to(p, Some(c.transform_point3(look)), false);
                 let run = &g.town.trains.trains[0].run;
                 self.moved |= run.speed > 3.0;
@@ -177,7 +182,9 @@ impl Tour {
             }
             Do::Leave(_) => {
                 let d = self.door(g, false);
-                g.walk_to(d[2], None, false) && !matches!(g.spot, Spot::Train(_))
+                // first back to the door
+                self.inside &= (d[0] - g.who.pos).with_y(0.0).length() > 0.3;
+                g.walk_to(if self.inside { d[0] } else { d[2] }, None, false) && !matches!(g.spot, Spot::Train(_))
             }
             Do::End => {
                 let p = g.who.pos;

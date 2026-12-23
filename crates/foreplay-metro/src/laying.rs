@@ -357,6 +357,8 @@ pub fn patch(at: &dyn Fn(DVec2) -> (DVec3, DVec3), lo: DVec2, hi: DVec2, depth: 
         face(&mut m, [id[0], id[1], id[2]]);
         face(&mut m, [id[0], id[2], id[3]]);
     }
+
+    m.vertices.iter_mut().for_each(|v| v.edge = crate::letters::LAID);
     m
 }
 
@@ -421,9 +423,30 @@ pub fn relief(at: &dyn Fn(DVec2) -> (DVec3, DVec3), lo: DVec2, hi: DVec2, step: 
         face(&mut m, [id[0], id[1], id[2]]);
         face(&mut m, [id[0], id[2], id[3]]);
     }
-    let id: Vec<u32> = rim.iter().map(|p| vert(&mut m, low(*p), -at(*p).1, DVec2::ZERO)).collect();
-    for t in triangulate_region(std::slice::from_ref(&rim)) {
-        face(&mut m, t.map(|i| id[i as usize]));
+    // the back: flat over a flat ground, bent with a bent one
+    let bent = (0..rim.len()).any(|i| {
+        let (a, b) = (rim[i], rim[(i + rim.len() / 2) % rim.len()]);
+        low((a + b) * 0.5).distance((low(a) + low(b)) * 0.5) > 2e-4
+    });
+    if bent {
+        let first = m.vertices.len() as u32;
+        for (i, j) in (0..=nv).flat_map(|j| (0..=nu).map(move |i| (i, j))) {
+            let p = grid(i, j);
+            vert(&mut m, low(p), -at(p).1, DVec2::ZERO);
+        }
+        for (i, j) in (0..nv).flat_map(|j| (0..nu).map(move |i| (i, j))) {
+            let a = first + j * (nu + 1) + i;
+            face(&mut m, [a, a + 1, a + nu + 2]);
+            face(&mut m, [a, a + nu + 2, a + nu + 1]);
+        }
+    } else {
+        let id: Vec<u32> = rim.iter().map(|p| vert(&mut m, low(*p), -at(*p).1, DVec2::ZERO)).collect();
+        for t in triangulate_region(std::slice::from_ref(&rim)) {
+            face(&mut m, t.map(|i| id[i as usize]));
+        }
     }
+
+    let high = (0..=nv).flat_map(|j| (0..=nu).map(move |i| (i, j))).map(|(i, j)| h(grid(i, j).clamp(lo, hi))).fold(0.0, f64::max);
+    m.vertices.iter_mut().for_each(|v| v.edge = crate::letters::RAISED + high.min(0.09) as f32);
     m
 }
