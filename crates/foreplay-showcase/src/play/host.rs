@@ -185,15 +185,15 @@ impl HostSession {
     /// One line on the GPU for a host's log: the features the
     /// device was made with, e.g. `ray_query=1` when the water is ray traced.
     /// Where the last [`Self::frame`] spent its render time, one line:
-    /// `internal=WxH draws= encode_ms= (ocean= cull= falls= rest= submit=) wait_ms= copy_ms=`
+    /// `internal=WxH draws= encode_ms= (prep= ocean= cull= falls= rest= hud= submit=) wait_ms= copy_ms=`
     /// (encode = CPU encode and submit, split by stage, wait = until the GPU finished the frame and the readback, copy =
     /// reading the mapped pixels).
     pub fn timing(&self) -> String {
         let s = self.renderer.last_play_stats;
         let (wait, copy) = self.renderer.last_readback_ms;
-        let ([ocean, cull, falls, rest, submit], falls_on) = self.renderer.last_encode_ms;
+        let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "internal={}x{} draws={} encode_ms={:.1} (ocean={ocean:.1} cull={cull:.1} falls={falls:.1}{} rest={rest:.1} submit={submit:.1}) wait_ms={:.1} copy_ms={:.1}",
+            "internal={}x{} draws={} encode_ms={:.1} (prep={prep:.1} ocean={ocean:.1} cull={cull:.1} falls={falls:.1}{} rest={rest:.1} hud={hud:.1} submit={submit:.1}) wait_ms={:.1} copy_ms={:.1}",
             s.internal.0,
             s.internal.1,
             s.draws,

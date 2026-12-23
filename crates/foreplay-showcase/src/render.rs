@@ -521,6 +521,10 @@ pub struct Renderer {
     /// Live play keeps the falls particles across frames, keyed by the render
     /// targets they were built for (`FP_FALLS_REBUILD=1` rebuilds every frame).
     falls_live: Option<(usize, crate::falls_fx::FallsFrame)>,
+    /// Live play: per set, the visible / shadow / near-shadow instance buffers,
+    /// reused across frames (rewritten with `write_buffer`, grown when short)
+    /// instead of three new buffers per set every frame.
+    inst_pool: Vec<[Option<wgpu::Buffer>; 3]>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -555,7 +559,7 @@ pub struct Renderer {
     /// Where the last live `encode_frame` spent its CPU time (ms): ocean + sea,
     /// culling, falls particles (0 when off or far), everything else, and the
     /// `queue.submit` of the frame; plus whether the falls ran.
-    pub last_encode_ms: ([f32; 5], bool),
+    pub last_encode_ms: ([f32; 7], bool),
     /// Per-blade ground foliage (None with `GRASS_OFF`).
     grass: Option<GrassPass>,
     /// Trample spheres `(centre, radius)` bending the grass this frame
@@ -1265,6 +1269,7 @@ impl Renderer {
         Self {
             falls_fx,
             falls_live: None,
+            inst_pool: Vec::new(),
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1287,7 +1292,7 @@ impl Renderer {
             last_play_stats: PlayStats::default(),
             last_readback_ms: (0.0, 0.0),
             skip_readback_copy: false,
-            last_encode_ms: ([0.0; 5], false),
+            last_encode_ms: ([0.0; 7], false),
             grass,
             trample: Vec::new(),
             env: Env::default(),
@@ -1519,9 +1524,13 @@ impl Renderer {
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
         self.ground_stamps.clone_from(&frame.ground_stamps);
+        let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let mut enc = self.encode_frame(&frame.view, iw, ih, true, &frame.draws, &frame.textured, overlays, target.view, target.format);
+        let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
         hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
+        self.last_encode_ms.0[5] = prep_ms;
+        self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
         let ts = std::time::Instant::now();
         self.queue.submit([enc.finish()]);
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
@@ -1879,6 +1888,7 @@ impl Renderer {
             }
         };
         let mut falls_cache = if live { self.falls_live.take() } else { None };
+        let mut inst_pool = if live { std::mem::take(&mut self.inst_pool) } else { Vec::new() };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -1991,13 +2001,28 @@ impl Renderer {
                     }
                 }
             }
-            let mk = |v: &Vec<InstanceRaw>| {
+            if live && inst_pool.len() <= k {
+                inst_pool.resize_with(k + 1, Default::default);
+            }
+            let mut mk = |slot: usize, v: &Vec<InstanceRaw>| -> wgpu::Buffer {
                 let data: &[InstanceRaw] = if v.is_empty() { std::slice::from_ref(&IDENT) } else { v };
-                this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::VERTEX })
+                let bytes: &[u8] = bytemuck::cast_slice(data);
+                if !live {
+                    return this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage: wgpu::BufferUsages::VERTEX });
+                }
+                let entry = &mut inst_pool[k][slot];
+                if entry.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
+                    let size = (bytes.len() as u64).next_power_of_two().max(256);
+                    *entry = Some(this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("live instances"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+                }
+                let b = entry.as_ref().expect("pooled instance buffer").clone();
+                this.queue.write_buffer(&b, 0, bytes);
+                b
             };
-            inst_bufs.push((k, mk(&vis), vis.len() as u32, mk(&shadow), shadow.len() as u32));
+            let (vb, sb) = (mk(0, &vis), mk(1, &shadow));
+            inst_bufs.push((k, vb, vis.len() as u32, sb, shadow.len() as u32));
             if !near.is_empty() {
-                near_bufs.push((k, mk(&near), near.len() as u32));
+                near_bufs.push((k, mk(2, &near), near.len() as u32));
             }
         }
 
@@ -2252,9 +2277,10 @@ impl Renderer {
         }
         if live {
             self.falls_live = falls_keep;
+            self.inst_pool = inst_pool;
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             let total = tp.elapsed();
-            self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0], falls_near);
+            self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0, 0.0, 0.0], falls_near);
         }
         enc
     }
