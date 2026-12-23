@@ -97,6 +97,10 @@ pub fn muscles(value: impl Fn(&str) -> f32) -> FaceMuscles {
             [up[0] - down[0], up[1] - down[1]]
         },
         tongue_out: value("tongueOut"),
+        tongue_side: value("tongueLeft") - value("tongueRight")
+            + 0.6 * (value("tongueTipLeft") - value("tongueTipRight")),
+        tongue_up: value("tongueUp") - value("tongueDown")
+            + 0.6 * (value("tongueTipUp") - value("tongueTipDown")),
     }
 }
 

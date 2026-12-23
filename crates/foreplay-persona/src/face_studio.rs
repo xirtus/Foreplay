@@ -351,7 +351,7 @@ impl FaceStudio {
             ao: vec![1.0; head.len()],
             rest_cm: self.mean_cm.clone(),
             face_n: head.len(),
-            mouth: mouth_rig.pose_tongue(&self.mean_cm, &head, m.tongue_out),
+            mouth: mouth_rig.pose_tongue(&self.mean_cm, &head, m),
             pos: head,
             nrm,
             regions: Some(sitter.rig.regions.clone()),
