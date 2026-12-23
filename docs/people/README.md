@@ -180,6 +180,10 @@ stretching/erection or labial-spread/vestibule-open test state.
   7 hidden body tris) but close-up showed long vertical sliver funnel.
   Reverted fully; anus effort stopped per lead. Record in
   [vulva-shape-pass-7.md](vulva-shape-pass-7.md).
+- Vulva pass 18 (base a308479e): smoothstep mound profile, majora shoulder
+  masked (global midline row max restored), thin low minora gaussian lips.
+  Depth 6.60/4.38/1.73/8.05 mm; row-max assert reactivated. `p18` renders.
+  Shell/BVH, state-open, collar audits still open: [pass 18](vulva-shape-pass-18.md).
 - Vulva pass 17 (base 6d1150e0): scalar base rebuilt as single central mound
   + ±4mm groove gaussians (old hood band/glans/minora scalar removed);
   measured recesses 6.69/4.42/1.71/8.01 mm vs ref 6.7/4.4/1.7/8.0. Wings gone;

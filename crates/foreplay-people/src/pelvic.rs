@@ -655,7 +655,8 @@ impl PelvicAnatomy {
                     * lab_var
                     * (1.0 - 0.28 * spread)
                     * (1.0 + 0.06 * asym * side);
-                f += maj_amp * env * latp * (0.86 + 0.14 * bell((t + 0.012) / 0.012));
+                f += maj_amp * env * latp * (0.86 + 0.14 * bell((t + 0.012) / 0.012))
+                    * (0.25 + 0.75 * smoothstep(0.0034, 0.0078, ax));
 
                 // Interlabial sulcus: the shallow groove between majora and minora.
                 let q = (ax - 0.0070) / 0.0013;
@@ -706,7 +707,7 @@ impl PelvicAnatomy {
                         let (a, va) = w[0];
                         let (b, vb) = w[1];
                         if zq <= b {
-                            return va + (vb - va) * (zq - a) / (b - a);
+                            return va + (vb - va) * smoothstep(0.0, 1.0, (zq - a) / (b - a));
                         }
                     }
                     pts[pts.len() - 1].1
@@ -724,7 +725,7 @@ impl PelvicAnatomy {
                         // grove targets tuned against the measured field so the
                         // net mid-side delta hits the reference recess numbers.
                         (-12.0, 0.0), (-8.0, -0.6), (-4.0, -5.36), (0.0, -6.03),
-                        (4.0, -4.30), (8.0, -1.80), (12.0, 0.0),
+                        (4.0, -4.30), (8.0, -0.65), (12.0, 0.0),
                     ],
                 );
                 let mm2f = 1.0 / (h * 1000.0);
@@ -735,6 +736,11 @@ impl PelvicAnatomy {
                 let gx = (-((dx.abs() - 0.0024) / 0.0009).powi(2)).exp();
                 f += midf * ridge - (midf * ridge4 - sidef).max(0.0) * gx;
 
+                // Pass 18: thin low minora lips (16 mm long from z=-15..-1mm,
+                // crest at +-4.1mm, ~2 mm wide) — low gaussians, not leaves.
+                let lip_env = smoothstep(-15.5, -14.0, zmm) * (1.0 - smoothstep(-1.6, -0.2, zmm));
+                let lip = (-((dx.abs() - 0.00246) / 0.00072).powi(2)).exp();
+                f += 0.00032 * lip_env * lip;
                 // Glans is a small low bump on the same mound (not a tall plug).
                 let glansmask = (-((zmm + 4.0) / 2.8).powi(2)).exp()
                     * (-(dx / 0.0018).powi(2)).exp();

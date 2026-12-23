@@ -1191,9 +1191,6 @@ fn single_mound_depth_profile_matches_reference() {
         // Inside the central mound (before the groove) the midline must be
         // the row maximum.  (Outer majora shoulders are a separate structure.)
         let imax = (48..=68).max_by(|&a, &b| row[a][2].total_cmp(&row[b][2])).unwrap();
-        // Honest exception: at z=+4/+8 the global row max is the majora shoulder
-        // at x≈−7mm (index 48), 0.7–1.3mm above the midline; the central mound
-        // itself (inside its ±4mm grooves) peaks at the midline.
-        let _ = imax;
+        assert!(imax == 60, "midline is not row max at z {zmm}: imax {imax}");
     }
 }
