@@ -8,6 +8,7 @@
 use crate::bogie::BogieSpec;
 use crate::engine::beam;
 use crate::letters::{on_side, write};
+use crate::rooms::leaf;
 use crate::look::{Finish, Kind, finish, of};
 use crate::model::*;
 use bevy_math::{Affine3A, Quat, Vec2, Vec3};
@@ -103,24 +104,24 @@ impl Shell {
     #[must_use]
     pub fn build(&self) -> Model {
         let mut m = Model::default();
+        for k in 0..2 {
+            m.new_bone(&format!("bogie {k}"));
+            m.append(&BogieSpec::grand_express().build(), &format!("bogie {k} "), Affine3A::IDENTITY);
+        }
+        m.bone = 0;
         both(&mut m, |m, left| {
             let w: Vec<Window> = if left { self.left.clone() } else { self.right.iter().map(|w| Window { z: -w.z, ..*w }).collect() };
-            self.side(m, w);
+            self.side(m, w, left);
         });
         for ahead in [true, false] {
             end(&mut m, ahead);
         }
         top(&mut m);
         under(&mut m);
-        for k in 0..2 {
-            m.new_bone(&format!("bogie {k}"));
-            m.append(&BogieSpec::grand_express().build(), &format!("bogie {k} "), Affine3A::IDENTITY);
-        }
-        m.bone = 0;
         m
     }
 
-    fn side(&self, m: &mut Model, mut windows: Vec<Window>) {
+    fn side(&self, m: &mut Model, mut windows: Vec<Window>, left: bool) {
         windows.sort_by(|a, b| a.z.total_cmp(&b.z));
         // matchboards below the waist, between the doors
         let (a, b) = (-DOOR + 0.42, DOOR - 0.42);
@@ -169,7 +170,7 @@ impl Shell {
             window(m, *w);
         }
         for s in [-1.0f32, 1.0] {
-            door(m, s * DOOR);
+            door(m, s * DOOR, left);
         }
         // brass letters along the board and on the matchboards
         let long = 2.0 * HALF - 1.6;
@@ -242,26 +243,29 @@ fn window(m: &mut Model, w: Window) {
     }
 }
 
-fn door(m: &mut Model, z: f32) {
+fn door(m: &mut Model, z: f32, left: bool) {
     let (z0, z1) = (z - 0.36, z + 0.36);
     // posts, leaf set back a little, its boards, panel and light
     for e in [z0 - 0.055, z1] {
         m.put("door post", boxed(v(IN, 1.17, e), v(OUT + 0.004, HEAD + 0.02, e + 0.055), 0.006), TEAK);
     }
     let x = OUT - 0.030;
-    let p = 0.62 / 7.0;
-    m.many("door board", boxed(v(x - 0.014, 1.26, 0.0006), v(x, 1.99, p - 0.0006), 0.005), TEAK, (0..7).map(|k| shift(0.0, 0.0, z - 0.31 + p * k as f32)));
-    m.put("door leaf", boxed(v(x - 0.045, 1.215, z0), v(x - 0.012, 2.05, z1), 0.002), TEAK);
-    m.put("door frame", frame([z - 0.235, z + 0.235], [2.12, 2.86], x - 0.045, x + 0.004, 0.115, 0.03), TEAK);
-    m.put("door glass", boxed(v(x - 0.024, 2.10, z - 0.25), v(x - 0.019, 2.88, z + 0.25), 0.0), of::ETCHED);
-    m.put("door kick plate", boxed(v(x, 1.27, z - 0.30), v(x + 0.003, 1.37, z + 0.30), 0.001), of::BRASS);
-    let h = z - z.signum() * 0.27;
-    m.put("door plate", boxed(v(x, 1.98, h - 0.022), v(x + 0.004, 2.10, h + 0.022), 0.002), of::BRASS);
-    m.put("door handle", turned(v(x + 0.002, 2.04, h), Vec3::X, &[[0.0, 0.0], [0.0, 0.015], [0.03, 0.010], [0.045, 0.012], [0.05, 0.0]], 16).with(&path_tube(&[v(x + 0.045, 2.04, h), v(x + 0.050, 2.035, h + z.signum() * 0.05), v(x + 0.045, 2.03, h + z.signum() * 0.11)], 0.009)), of::BRASS);
-    for y in [1.42f32, 2.0, 2.78] {
-        let e = z + z.signum() * 0.36;
-        m.put("door hinge", rod(v(x + 0.004, y - 0.045, e), v(x + 0.004, y + 0.045, e), 0.009), of::BRASS);
-    }
+    let far = z.signum();
+    m.hang(Way::Side(left), [v(x - 0.045, 1.215, z0), v(x, 2.98, z1)], v(x, 0.0, z + far * 0.36), -far * 1.45, false, |m| {
+        let p = 0.62 / 7.0;
+        m.many("door board", boxed(v(x - 0.014, 1.26, 0.0006), v(x, 1.99, p - 0.0006), 0.005), TEAK, (0..7).map(|k| shift(0.0, 0.0, z - 0.31 + p * k as f32)));
+        m.put("door leaf", boxed(v(x - 0.045, 1.215, z0), v(x - 0.012, 2.05, z1), 0.002), TEAK);
+        m.put("door frame", frame([z - 0.235, z + 0.235], [2.12, 2.86], x - 0.045, x + 0.004, 0.115, 0.03), TEAK);
+        m.put("door glass", boxed(v(x - 0.024, 2.10, z - 0.25), v(x - 0.019, 2.88, z + 0.25), 0.0), of::ETCHED);
+        m.put("door kick plate", boxed(v(x, 1.27, z - 0.30), v(x + 0.003, 1.37, z + 0.30), 0.001), of::BRASS);
+        let h = z - z.signum() * 0.27;
+        m.put("door plate", boxed(v(x, 1.98, h - 0.022), v(x + 0.004, 2.10, h + 0.022), 0.002), of::BRASS);
+        m.put("door handle", turned(v(x + 0.002, 2.04, h), Vec3::X, &[[0.0, 0.0], [0.0, 0.015], [0.03, 0.010], [0.045, 0.012], [0.05, 0.0]], 16).with(&path_tube(&[v(x + 0.045, 2.04, h), v(x + 0.050, 2.035, h + z.signum() * 0.05), v(x + 0.045, 2.03, h + z.signum() * 0.11)], 0.009)), of::BRASS);
+        for y in [1.42f32, 2.0, 2.78] {
+            let e = z + z.signum() * 0.36;
+            m.put("door hinge", rod(v(x + 0.004, y - 0.045, e), v(x + 0.004, y + 0.045, e), 0.009), of::BRASS);
+        }
+    });
 }
 
 /// End wall with the way through, its bellows, buffers and the ladder.
@@ -274,6 +278,10 @@ fn end(m: &mut Model, ahead: bool) {
         o.push(Vec2::new(-OUT, EAVES));
         let hole = rect(Vec2::new(-0.40, 1.23), Vec2::new(0.40, 3.20), 0.04);
         m.put("end wall", plate(&o, &[hole], 0.04, 0.002).moved(v(0.0, 0.0, HALF - 0.04)), TEAK);
+        // the way through: a glazed door under a fixed board
+        m.put("end door head", boxed(v(-0.40, 3.02, HALF - 0.035), v(0.40, 3.20, HALF - 0.005), 0.003), TEAK);
+        let (w, z) = (0.396, HALF - 0.020);
+        m.hang(Way::End(ahead), [v(-w, FLOOR, z - 0.016), v(w, 3.0, z + 0.016)], v(-w, 0.0, z), 1.45, false, |m| m.within(shift(0.0, 0.0, z), |m| leaf(m, w, TEAK)));
         for s in [-1.0f32, 1.0] {
             let c = s * 0.93;
             for (y0, y1) in [(1.30f32, 1.96f32), (2.10, 3.18)] {
@@ -405,7 +413,8 @@ mod tests {
         let w = vec![Window { z: 0.0, wide: 1.2, pane: Pane::Clear }, Window { z: 1.4, wide: 0.7, pane: Pane::Vented }, Window { z: -1.3, wide: 0.6, pane: Pane::Etched }];
         let s = Shell { left: w.clone(), right: w, board: "GRAND EXPRESS DAMASK", title: "SALOON CAR", number: "12" };
         let m = s.build();
-        assert_eq!(m.bones.len(), pose(0.0, [0.0; 2]).len());
+        assert_eq!(m.bones.len(), pose(0.0, [0.0; 2]).len() + m.doors.len());
+        assert_eq!(m.doors.len(), 6);
         assert_eq!(m.faults(), Vec::<String>::new());
         let (lo, hi) = m.bounds("");
         assert!(hi.x < 1.60 && lo.x > -1.60 && hi.y < 4.28, "{lo} {hi}");

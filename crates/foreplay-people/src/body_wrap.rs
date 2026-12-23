@@ -597,6 +597,14 @@ fn refine_limbs(
 /// are too thin to match one by one when the model's fingers are posed
 /// another way; they ride along on the arm instead).
 fn on_bones(person: &Person, pick: impl Fn(&str) -> bool) -> Vec<bool> {
+    weight_on(person, pick)
+        .into_iter()
+        .map(|w| w > 0.3)
+        .collect()
+}
+
+/// Each vertex's skinning weight on bones whose names pass `pick`.
+fn weight_on(person: &Person, pick: impl Fn(&str) -> bool) -> Vec<f32> {
     let names = person.anatomy.bone_names();
     let picked: Vec<bool> = names
         .iter()
@@ -612,7 +620,6 @@ fn on_bones(person: &Person, pick: impl Fn(&str) -> bool) -> Vec<bool> {
                 .filter(|&k| picked.get(b[k] as usize).copied().unwrap_or(false))
                 .map(|k| w[k])
                 .sum::<f32>()
-                > 0.3
         })
         .collect()
 }
@@ -651,6 +658,17 @@ fn near_holes(p: &[[f32; 3]], tris: &[[u32; 3]], reach: f32) -> Vec<bool> {
         .map(|&q| g.nearest(&open, q, reach, |_| true).is_some())
         .collect()
 }
+
+/// Skin of the model's this close to other skin of its own, along its
+/// normal, is the wall of a fold.
+const FOLD_GAP: f32 = 0.025;
+/// How much an armpit vertex lifted into a fold pulls, against 1 to 2 for
+/// other skin.
+const FOLD_WEIGHT: f32 = 4.0;
+/// How far above an armpit vertex a fold's top may be, and how far to the
+/// side.
+const FOLD_DEPTH: f32 = 0.07;
+const FOLD_WIDTH: f32 = 0.02;
 
 /// Stiffness between the legs, against 1 elsewhere.
 const LEGS_STIFF: f32 = 40.0;
@@ -733,6 +751,20 @@ pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
             })
             .collect::<Vec<bool>>()
     };
+    // Armpits: skin shared between the upper arm and the trunk. With the
+    // arms down, a model's armpit is often a deep narrow fold, and our
+    // skin there spans it as a web. Those vertices are lifted to the top
+    // of the fold right above them.
+    let armpit: Vec<bool> = weight_on(&person, |n| n.starts_with("humerus"))
+        .into_iter()
+        .map(|w| w > 0.08 && w < 0.92)
+        .collect();
+    let folds: Vec<[f32; 3]> = tucked(&src.positions, &src.triangles, FOLD_GAP, 0.5 * src_top)
+        .into_iter()
+        .zip(&src.positions)
+        .filter(|(t, p)| *t && p[1] < 0.84 * src_top)
+        .map(|(_, p)| *p)
+        .collect();
     let before_mm = mean_distance(&base, &grid, 2.0 * opt.reach_m);
     let ours = |p: &[[f32; 3]]| FitMesh {
         positions: p.to_vec(),
@@ -831,6 +863,27 @@ pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
                 w[i] += 1.0;
             }
         }
+        for i in 0..n {
+            if !armpit[i] || held[i] {
+                continue;
+            }
+            let c = cur[i];
+            let mut top: Option<[f32; 3]> = None;
+            for &q in &folds {
+                let (dx, dz) = (q[0] - c[0], q[2] - c[2]);
+                if q[1] > c[1]
+                    && q[1] - c[1] < FOLD_DEPTH
+                    && dx * dx + dz * dz < FOLD_WIDTH * FOLD_WIDTH
+                    && top.is_none_or(|t| q[1] > t[1])
+                {
+                    top = Some(q);
+                }
+            }
+            if let Some(q) = top {
+                acc[i] = mul(add(d[i], sub(q, c)), FOLD_WEIGHT);
+                w[i] = FOLD_WEIGHT;
+            }
+        }
         let t: Vec<[f32; 3]> = (0..n)
             .map(|i| {
                 if w[i] > 0.0 {
@@ -840,7 +893,7 @@ pub fn wrap(fit: &BodyFit, opt: &WrapOptions) -> Result<BodyWrap, FitError> {
                 }
             })
             .collect();
-        let w: Vec<f32> = w.iter().map(|&x| x.min(2.0)).collect();
+        let w: Vec<f32> = w.iter().map(|&x| x.min(FOLD_WEIGHT)).collect();
         solve(&nb, &w, &t, stiff, &k, &mut d);
     }
 
