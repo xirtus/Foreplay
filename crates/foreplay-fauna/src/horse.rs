@@ -341,13 +341,27 @@ impl Plan {
                 0.04,
             );
             part(
-                [0.080 * s, 0.205, -0.014],
-                [0.050 * s, 0.340, -0.016],
-                0.022,
-                0.012,
+                [0.088 * s, 0.200, -0.012],
+                [0.064 * s, 0.335, -0.014],
+                0.018,
+                0.008,
                 1.0,
-                0.05,
+                0.032,
             );
+            // The muscle that lifts the upper lip, from under the eye to the
+            // nostril, and the two bellies of the cheek muscle behind the
+            // corner of the mouth.
+            for (a, b, ra, rb) in [
+                // The chewing muscle again: its round front edge.
+                ([0.082, 0.150, -0.055], [0.076, 0.232, -0.085], 0.026, 0.020),
+                ([0.060, 0.250, 0.022], [0.050, 0.335, 0.024], 0.010, 0.016),
+                ([0.050, 0.335, 0.024], [0.036, 0.445, 0.030], 0.016, 0.008),
+                ([0.060, 0.300, -0.038], [0.047, 0.440, -0.030], 0.016, 0.012),
+                ([0.054, 0.300, -0.068], [0.040, 0.430, -0.056], 0.015, 0.012),
+            ] {
+                let side = |p: [f32; 3]| [p[0] * s, p[1], p[2]];
+                part(side(a), side(b), ra, rb, 1.0, 0.020);
+            }
             // The round edge of the great chewing muscle.
             part(
                 [0.064 * s, 0.085, -0.122],
@@ -358,9 +372,9 @@ impl Plan {
                 0.05,
             );
             part(
-                [0.062 * s, 0.215, -0.114],
+                [0.060 * s, 0.215, -0.112],
                 [0.034 * s, 0.400, -0.076],
-                0.046,
+                0.040,
                 0.030,
                 0.8,
                 0.05,
@@ -575,21 +589,108 @@ impl Plan {
                 rim(0.490, 0.013, 0.0),
                 rim(0.508, 0.002, 0.25),
             );
-            carve(top, mid, 0.0065, 0.0095, 0.005);
-            carve(mid, low, 0.0085, 0.0155, 0.004);
-            carve(low, h(0.022 * s, 0.470, 0.004), 0.0150, 0.0120, 0.004);
+            carve(top, mid, 0.0070, 0.0115, 0.005);
+            carve(mid, low, 0.0110, 0.0180, 0.004);
+            carve(low, h(0.022 * s, 0.470, 0.004), 0.0165, 0.0120, 0.004);
         }
         // From corner to corner round the front of the lips.
         let lip: Vec<Vec3> = (-12..=12)
             .map(|i| {
                 let a = i as f32 / 12.0;
-                let from = h(0.0, 0.500 - 0.056 * a.abs().powi(3), -0.0415);
+                let from = h(
+                    0.0,
+                    0.500 - 0.056 * a.abs().powi(3),
+                    -0.0415 - 0.006 * a * a,
+                );
                 let way = Vec3::X * (a * 1.5).sin() + down * (a * 1.5).cos();
                 surface(&skull, from, way)
             })
             .collect();
-        for w in lip.windows(2) {
-            carve(w[0], w[1], 0.0052, 0.0052, 0.006);
+        // The rolled edges of the lips above and below that line, and the chin.
+        let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone: HEAD,
+                a,
+                b,
+                ra,
+                rb,
+                wide: 1.0,
+                soft,
+            });
+        };
+        let edge = |k: usize, u: f32| {
+            let p = lip[k] + brow * u;
+            p - (p - h(0.0, 0.44, -0.0415)).normalize() * 0.0065
+        };
+        for k in 0..lip.len() - 1 {
+            raise(edge(k, 0.0105), edge(k + 1, 0.0105), 0.0088, 0.0088, 0.010);
+            raise(
+                edge(k, -0.0110),
+                edge(k + 1, -0.0110),
+                0.0125,
+                0.0125,
+                0.010,
+            );
+        }
+        // The line itself, cut where the skin now is.
+        let skull: Vec<Flesh> = flesh.iter().filter(|f| f.bone == HEAD).copied().collect();
+        let middle = h(0.0, 0.44, -0.0415);
+        let mut line: Vec<Vec3> = lip
+            .iter()
+            .map(|&p| surface(&skull, middle.lerp(p, 0.7), (p - middle).normalize()))
+            .collect();
+        for _ in 0..3 {
+            let was = line.clone();
+            for k in 1..was.len() - 1 {
+                line[k] = (was[k - 1] + was[k] * 2.0 + was[k + 1]) * 0.25;
+            }
+        }
+        for (k, w) in line.windows(2).enumerate() {
+            // Shallow towards the corners.
+            let r = |k: usize| 0.0043 - 0.0018 * (k as f32 / 12.0 - 1.0).abs().powi(4);
+            hollows.push(Flesh {
+                bone: HEAD,
+                a: w[0],
+                b: w[1],
+                ra: r(k),
+                rb: r(k + 1),
+                wide: 1.0,
+                soft: 0.0025,
+            });
+        }
+        let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+            flesh.push(Flesh {
+                bone: HEAD,
+                a,
+                b,
+                ra,
+                rb,
+                wide: 1.0,
+                soft,
+            });
+        };
+        raise(
+            h(0.0, 0.470, -0.078),
+            h(0.0, 0.448, -0.082),
+            0.029,
+            0.022,
+            0.025,
+        );
+        for s in [1.0f32, -1.0] {
+            // The vein that crosses the cheek in front of the chewing muscle.
+            let vein: Vec<Vec3> = [
+                (0.300, 0.020),
+                (0.317, -0.004),
+                (0.317, -0.030),
+                (0.300, -0.058),
+                (0.282, -0.088),
+                (0.274, -0.118),
+            ]
+            .map(|(t, u)| surface(&skull, h(0.0, t, u), Vec3::X * s) - Vec3::X * s * 0.0042)
+            .to_vec();
+            for w in vein.windows(2) {
+                raise(w[0], w[1], 0.0002, 0.0020, 0.010);
+            }
         }
 
         let mut locks = Vec::new();
@@ -651,6 +752,7 @@ impl Plan {
             flesh,
             hollows,
             legs,
+            mass: 480.0,
             hip: 1.215,
             mouth: h(0.0, 0.500, -0.088),
             eyes: [h(0.0955, 0.178, 0.018), h(-0.0955, 0.178, 0.018)],
@@ -678,6 +780,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.022,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 Gait {
                     name: "trot",
@@ -690,6 +794,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // Three beats: a hind foot, a pair, and the leading forefoot.
                 Gait {
@@ -703,6 +809,8 @@ impl Plan {
                     arch: [0.07, 0.95],
                     sway: 0.0,
                     rush: 0.25,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // Four beats, then all of it in the air, gathered.
                 Gait {
@@ -716,9 +824,13 @@ impl Plan {
                     arch: [0.11, 0.93],
                     sway: 0.0,
                     rush: 1.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
             ],
             skin: Skin::horse(seed, paint),
+            paws: None,
+            whiskers: (h(0.0, 0.500, -0.066), 0.060),
         };
         plan.sockets();
         plan.scale(0.96 + 0.09 * dice(seed, 3));

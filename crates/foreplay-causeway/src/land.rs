@@ -36,11 +36,32 @@ pub enum Tread {
     Climb = 3,
 }
 
+/// Metres between two [`Wheels`] of a ride, and how many riders the ground remembers.
+pub const EVERY: f32 = 0.25;
+pub const RIDERS: usize = 4;
+/// Metres of trail in one length of the tape; every trail begins a new one.
+pub const LENGTH: f32 = 64.0;
+
+/// Where the two tyres of a bike ran at one place of a trail, and what they did to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wheels {
+    /// Across from the trail's middle (m).
+    pub front: f32,
+    pub rear: f32,
+    /// 0 in the air, 1 rolling, more where they land.
+    pub press: f32,
+    /// How hard they braked and whether the back wheel slid, 0..1.
+    pub brake: f32,
+    pub skid: f32,
+}
+
 /// A path narrower and fainter than the road.
 #[derive(Clone, Debug)]
 pub struct Trail {
     pub tread: Tread,
     pub way: Vec<Way>,
+    /// The last riders over a bike trail, the freshest first: a [`Wheels`] every [`EVERY`] metres.
+    pub rides: Vec<Vec<Wheels>>,
 }
 
 impl Trail {
@@ -95,6 +116,8 @@ pub struct Plot {
     /// Its half width (m), 0 where none is near.
     pub half: f32,
     pub tread: Tread,
+    /// Which [`LENGTH`] of [`Land::tape`] it is on, counted from 1; 0 where no ride is known.
+    pub ride: u16,
     /// From the middle of the nearer wheel rut of the road, outward (m); [`NO_WHEEL`] where no
     /// rut was carved.
     pub wheel: f32,
@@ -130,6 +153,8 @@ pub struct Land {
     /// Distance along the road at each [`Way`].
     along: Vec<f32>,
     pub trails: Vec<Trail>,
+    /// The rides of all trails, one after the other: [`RIDERS`] for every place.
+    pub tape: Vec<[Wheels; RIDERS]>,
 }
 
 /// How far from its middle a small path's own frame is kept (m).
@@ -154,7 +179,7 @@ impl Land {
         let plots = (0..n * n)
             .map(|k| Plot { h: height[k] - base, u: 1e3, s: 0.0, water: DRY, hard: masks.hard[k], tone: masks.tone[k], wheel: NO_WHEEL, ..Plot::default() })
             .collect();
-        let mut land = Land { n, from, cell, base, plots, way, along, trails: Vec::new() };
+        let mut land = Land { n, from, cell, base, plots, way, along, trails: Vec::new(), tape: Vec::new() };
         land.ease_walls(masks.bare);
         land.find_way();
         for (k, p) in land.plots.iter_mut().enumerate() {
@@ -210,6 +235,12 @@ impl Land {
     pub fn lay_trails(&mut self, trails: Vec<Trail>) {
         let (n, cell) = (self.n, self.cell);
         for trail in &trails {
+            let long = (LENGTH / EVERY) as usize;
+            // the ground can tell 4095 lengths apart; trails beyond that go without tracks
+            let first = (!trail.rides.is_empty()).then_some(self.tape.len() / long + 1);
+            let places = trail.rides.iter().map(Vec::len).max().unwrap_or(0);
+            self.tape.extend((0..places).map(|i| std::array::from_fn(|r| trail.rides.get(r).and_then(|r| r.get(i)).copied().unwrap_or_default())));
+            self.tape.resize(self.tape.len().next_multiple_of(long), Default::default());
             let mut along = 0.0;
             for w in trail.way.windows(2) {
                 let (a, b) = (w[0], w[1]);
@@ -231,6 +262,7 @@ impl Land {
                             p.on = along + t * l;
                             p.half = half;
                             p.tread = trail.tread;
+                            p.ride = first.and_then(|f| u16::try_from(f + (p.on / LENGTH) as usize).ok()).filter(|r| *r < 4096).unwrap_or(0);
                         }
                     }
                 }
@@ -467,5 +499,12 @@ fn trail(p: &foreplay_terrain::landform::LandPath) -> Trail {
         PathKind::Animal => Tread::Animal,
         PathKind::Climb => Tread::Climb,
     };
-    Trail { tread, way: p.stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: p.half_width_m }).collect() }
+    let rides = if tread == Tread::Bike {
+        use foreplay_terrain::landform::tyres::{Rider, ride};
+        let seed = p.stations.first().map_or(0, |s| (s.center.x * 13.0 + s.center.z * 7.0) as i32 as u32);
+        (0..RIDERS as u32).map(|k| ride(p, Rider::number(k, seed)).iter().map(|t| Wheels { front: t.front, rear: t.rear, press: t.press, brake: t.brake, skid: t.skid }).collect()).collect()
+    } else {
+        Vec::new()
+    };
+    Trail { tread, rides, way: p.stations.iter().map(|s| Way { x: s.center.x, z: s.center.z, half: p.half_width_m }).collect() }
 }

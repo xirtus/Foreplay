@@ -203,7 +203,7 @@ pub struct Apart {
     /// What each piece sits on.
     pub host: Vec<Option<u32>>,
     /// What the drawing lays each piece out from: its host, but for a few.
-    from: Vec<Option<u32>>,
+    pub from: Vec<Option<u32>>,
     /// How far each piece moves from its host in the exploded drawing.
     pub away: Vec<Vec3>,
     /// Every placement as it stood, bones applied.

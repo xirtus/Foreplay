@@ -19,6 +19,7 @@
 use crate::person::Person;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{PoseSpec, Side};
+use foreplay_motion::duo::Palm;
 use foreplay_motion::body::{BodyDriver, BodyPose};
 use std::collections::HashMap;
 
@@ -203,6 +204,16 @@ impl Hand {
             *j = back * *j;
         }
         Some(Self { s, own, palm, fingers, thumb })
+    }
+
+    /// The flat of the hand in the rest axes: for a hand laid on something.
+    #[must_use]
+    pub fn flat(&self) -> Palm {
+        let mut at = 0.7 * self.knuckles();
+        let near = self.palm.iter().filter(|p| p.y < at.y && (p.x - at.x).hypot(p.z - at.z) < 0.015);
+        let (sum, n) = near.fold((0.0, 0.0), |(sum, n), p| (sum + p.y, n + 1.0));
+        at.y = if n > 0.0 { sum / n } else { at.y - 0.015 };
+        Palm { at: self.own * at, faces: self.own * Vec3::NEG_Y, fingers: self.own * Vec3::X * self.s }
     }
 
     /// The lean of a handle that runs `along`, as [`Self::hold`] has it. Past
@@ -422,6 +433,12 @@ impl Hands {
     #[must_use]
     pub fn new(person: &Person) -> Option<Self> {
         Some(Self { hands: [Hand::new(person, Side::Left)?, Hand::new(person, Side::Right)?], known: HashMap::new() })
+    }
+
+    /// The flats of both hands, [`Hand::flat`].
+    #[must_use]
+    pub fn flat(&self) -> [Palm; 2] {
+        [self.hands[0].flat(), self.hands[1].flat()]
     }
 
     /// [`Hand::hold`], worked out once for every half millimetre and every

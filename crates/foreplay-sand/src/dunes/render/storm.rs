@@ -12,6 +12,8 @@ pub struct StormSpec {
     pub cell: f32,
     /// Where the box begins, metres downwind of the origin (so below 0), and at what height.
     pub begins: f32,
+    /// Its middle across the wind, metres from the origin.
+    pub aside: f32,
     pub floor: f32,
     /// Where it blows to, radians from +X towards +Z.
     pub toward: f32,
@@ -25,7 +27,7 @@ pub struct StormSpec {
 
 impl Default for StormSpec {
     fn default() -> Self {
-        Self { cells: [176, 44, 112], cell: 8.0, begins: -760.0, floor: -4.0, toward: 0.0, wind: 17.0, tall: 175.0, thick: 0.05 }
+        Self { cells: [176, 44, 112], cell: 8.0, begins: -760.0, aside: 0.0, floor: -4.0, toward: 0.0, wind: 17.0, tall: 175.0, thick: 0.05 }
     }
 }
 
@@ -140,7 +142,7 @@ impl Storm {
             size: [size[0], size[1], size[2], s.cell],
             step: [dt, self.clock, s.wind, 1.15],
             front: [s.tall, 0.085, 0.4, 0.55],
-            land: [s.begins, s.floor, -0.5 * size[2], period],
+            land: [s.begins, s.floor, s.aside - 0.5 * size[2], period],
             toward: [cs, sn, 1.0, 0.0],
             sun: [sun[0] * cs + sun[2] * sn, sun[1], sun[2] * cs - sun[0] * sn, s.thick],
             corner: [corner[0], corner[1], 0.0, 0.0],
@@ -173,6 +175,6 @@ impl Storm {
     pub(super) fn place(&self) -> [[f32; 4]; 3] {
         let s = &self.spec;
         let size = s.cells.map(|n| n as f32 * s.cell);
-        [[s.begins, s.floor, -0.5 * size[2], 1.0], [size[0], size[1], size[2], s.thick], [s.toward.cos(), s.toward.sin(), self.clock, s.cell]]
+        [[s.begins, s.floor, s.aside - 0.5 * size[2], 1.0], [size[0], size[1], size[2], s.thick], [s.toward.cos(), s.toward.sin(), self.clock, s.cell]]
     }
 }

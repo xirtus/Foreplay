@@ -130,8 +130,18 @@ struct AirPass {
     place: [f32; 8],
 }
 
+/// A window that pictures go straight to.
+struct Screen {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    post: wgpu::RenderPipeline,
+}
+
 /// Everything that stays from picture to picture.
 pub struct Renderer {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    screen: Option<Screen>,
     q: Quality,
     thick: f32,
     /// 0 draws the low evening sun's sky and air, 1 a clear day over a city.
@@ -307,22 +317,7 @@ impl Renderer {
         let out_view = out_tex.create_view(&Default::default());
         let post_buf = uniform(208);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(format!("{SKY}\n{POST}").into()) });
-        let post = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("post"),
-            layout: None,
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_final"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: OUT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let post = post_pipeline(&device, &module, OUT);
         let clear = tex(1, 1, HDR, bound).create_view(&Default::default());
         let post_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post"),
@@ -346,7 +341,7 @@ impl Renderer {
                 [r * a.cos(), y, r * a.sin()]
             })
             .collect();
-        Ok(Self { q, thick: 0.0018, day: 0.0, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
+        Ok(Self { instance, adapter, screen: None, q, thick: 0.0018, day: 0.0, device, queue, scatter: sc, sun_view, sky_layers, env_buf, env_bind, scene, normals, depth, out_tex, out_view, post_buf, post, post_bind, air: None, readback, dirs, dusty: 0.0 })
     }
 
     /// Replaces the instances from number `first` on.
@@ -482,9 +477,66 @@ impl Renderer {
     /// Draws one picture. `sky` says which sky directions get a new shadow map; the others keep
     /// theirs. `instances` is what is on the GPU, to leave out empty draws. Returns it with the milliseconds for the shadow maps and for the picture.
     pub fn frame(&mut self, v: &View, sun_now: &Sun, streaks: &[[f32; 4]], instances: &[ScatterInstance], sky: impl Fn(usize) -> bool) -> Res<(image::RgbImage, [f64; 2])> {
+        let (w, h) = self.q.size;
+        let bpr = (w * 4).div_ceil(256) * 256;
+        let (post, bind, out) = (self.post.clone(), self.post_bind.clone(), self.out_view.clone());
+        let (mut enc, shadow_ms) = self.passes(v, sun_now, streaks, instances, sky, (&post, &bind, &out))?;
+        let start = Instant::now();
+        let (device, queue) = (&self.device, &self.queue);
+        enc.copy_texture_to_buffer(
+            self.out_tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &self.readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit([enc.finish()]);
+        self.readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        let img = {
+            let data = self.readback.slice(..).get_mapped_range().map_err(|e| format!("map: {e:?}"))?;
+            let rows: Vec<u8> = data.chunks_exact(bpr as usize).flat_map(|r| r[..w as usize * 4].iter().copied()).collect();
+            let img = image::RgbaImage::from_raw(w, h, rows).ok_or("picture size")?;
+            image::DynamicImage::ImageRgba8(img).to_rgb8()
+        };
+        self.readback.unmap();
+        Ok((img, [shadow_ms, ms]))
+    }
+
+    /// Opens a window for [`Self::show`]. It must be as large as the pictures.
+    #[allow(dead_code)]
+    pub fn open(&mut self, window: impl Into<wgpu::SurfaceTarget<'static>>) -> Res<()> {
+        let surface = self.instance.create_surface(window)?;
+        let mut config = surface.get_default_config(&self.adapter, self.q.size.0, self.q.size.1).ok_or("this window and this graphics card do not fit together")?;
+        // the picture is made for a target of the kind of OUT
+        let formats = surface.get_capabilities(&self.adapter).formats;
+        config.format = formats.iter().copied().find(|f| f.is_srgb() == OUT.is_srgb()).unwrap_or(config.format);
+        surface.configure(&self.device, &config);
+        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(format!("{SKY}\n{POST}").into()) });
+        let post = post_pipeline(&self.device, &module, config.format);
+        self.screen = Some(Screen { surface, config, post });
+        Ok(())
+    }
+
+    /// Draws one picture into the open window. Returns the milliseconds for the shadow maps.
+    #[allow(dead_code)]
+    pub fn show(&mut self, v: &View, sun_now: &Sun, instances: &[ScatterInstance], sky: impl Fn(usize) -> bool) -> Res<f64> {
+        let s = self.screen.as_ref().ok_or("no window is open")?;
+        let (wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t)) = s.surface.get_current_texture() else {
+            s.surface.configure(&self.device, &s.config);
+            return Ok(0.0);
+        };
+        let (post, bind, out) = (s.post.clone(), self.post_bind.clone(), t.texture.create_view(&Default::default()));
+        let (enc, ms) = self.passes(v, sun_now, &[], instances, sky, (&post, &bind, &out))?;
+        self.queue.submit([enc.finish()]);
+        self.queue.present(t);
+        Ok(ms)
+    }
+
+    /// Shadow maps, then everything seen from the camera up to the last pass into `out`; the
+    /// caller submits that.
+    fn passes(&mut self, v: &View, sun_now: &Sun, streaks: &[[f32; 4]], instances: &[ScatterInstance], sky: impl Fn(usize) -> bool, out: (&wgpu::RenderPipeline, &wgpu::BindGroup, &wgpu::TextureView)) -> Res<(wgpu::CommandEncoder, f64)> {
         let q = self.q;
         let (w, h) = q.size;
-        let bpr = (w * 4).div_ceil(256) * 256;
         let (device, queue) = (&self.device, &self.queue);
         let light = ScatterLight { sun_dir: sun_now.dir, ..Default::default() };
         let (centre, radius) = v.sun;
@@ -554,7 +606,6 @@ impl Renderer {
         queue.submit([enc.finish()]);
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let shadow_ms = start.elapsed().as_secs_f64() * 1e3;
-        let start = Instant::now();
         let mut enc = device.create_command_encoder(&Default::default());
         sc.encode_cull(&queue, &mut enc, &v.cam, &light);
         let target = |view| Some(wgpu::RenderPassColorAttachment {
@@ -584,29 +635,46 @@ impl Renderer {
             p.draw(0..3, 0..1);
         }
         {
-            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[target(&self.out_view)], ..Default::default() });
-            p.set_pipeline(&self.post);
-            p.set_bind_group(0, &self.post_bind, &[]);
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("post"), color_attachments: &[target(out.2)], ..Default::default() });
+            p.set_pipeline(out.0);
+            p.set_bind_group(0, out.1, &[]);
             p.draw(0..3, 0..1);
         }
-        enc.copy_texture_to_buffer(
-            self.out_tex.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &self.readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) } },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        queue.submit([enc.finish()]);
-        self.readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let ms = start.elapsed().as_secs_f64() * 1e3;
-        let img = {
-            let data = self.readback.slice(..).get_mapped_range().map_err(|e| format!("map: {e:?}"))?;
-            let rows: Vec<u8> = data.chunks_exact(bpr as usize).flat_map(|r| r[..w as usize * 4].iter().copied()).collect();
-            let img = image::RgbaImage::from_raw(w, h, rows).ok_or("picture size")?;
-            image::DynamicImage::ImageRgba8(img).to_rgb8()
-        };
-        self.readback.unmap();
-        Ok((img, [shadow_ms, ms]))
+        Ok((enc, shadow_ms))
     }
+}
+
+/// The last pass: averages the samples, adds air and tone.
+/// The last pass. Its bindings are written out, so that one bind group fits the picture and the window.
+fn post_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let texture = |sample_type| wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+    let colour = wgpu::TextureSampleType::Float { filterable: false };
+    let kinds = [
+        wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+        texture(colour),
+        texture(colour),
+        texture(wgpu::TextureSampleType::Depth),
+        texture(colour),
+    ];
+    let entries: Vec<_> = (0..).zip(kinds).map(|(binding, ty)| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty, count: None }).collect();
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &entries });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("post"), bind_group_layouts: &[Some(&group)], immediate_size: 0 });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("post"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState { module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_final"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// Noise in round heaps that repeats after `n` cells: 1 in the middle of a heap.

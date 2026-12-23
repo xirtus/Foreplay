@@ -66,13 +66,30 @@ No line of that is written in advance. Each comes from somebody's needs, purse, 
 
 ## The accident hunter
 
-`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most.
+`hunt` lives through many towns and picks the strangest chains that nobody wrote: at least four areas of life, joined by links that hardly ever happen. It also lists the areas that never touch, which is where a new rule would do the most, and the kinds of event that come from nowhere. Nothing should happen without a because.
 
 ```sh
 cargo run --release -p foreplay-eris --bin accidents -- --towns 24 --days 120 --seen seen.txt
 ```
 
 With `--seen`, a chain through the same areas in the same order is shown only once. A new kind of event needs an area in `Area::of`; a test names the ones without.
+
+## What a place still shows
+
+`clues` turns the chronicle into things a game can put into the world: a boarded window, blood, skid marks, flowers where somebody died, a mattress on the sidewalk, bins an animal turned over. Nothing is stored, and `Clue::fresh` says how far each has faded.
+
+```rust
+use foreplay_eris::clues;
+
+for clue in clues::all(&world) {
+    let seen = clues::look(&clue);                               // only what an eye can see
+    let answer = clues::ask(&world, neighbor, world.player, clue.event);
+    let said = clues::tell(&world, answer, clue.event);          // "Rosa says it was Milo. I was not there."
+    let next = clues::lead(&world, neighbor, clue.place);        // whom they would send you to
+}
+```
+
+People answer from what they saw or were told, so they can be wrong, and whoever did it admits it only to somebody they trust. `--example detective` walks through towns and counts how often asking around leads to the right person.
 
 ## In a game
 
@@ -251,6 +268,102 @@ The player has the same: `Do::PayBack`, `Do::Sorry`, `Do::Listen`, `Do::Invite`,
 ```
 cargo run --release -p foreplay-eris --example trust -- 7 60    # seed, days
 ```
+
+## What waits along the way
+
+`living::stuff`.
+
+One table of thirteen materials (liquor, glass, blood, oil, coolant, leftovers, bait,
+a lost purse and so on) says how wet, sticky, sharp, smelly, poisonous, filling or
+valuable each is. A few laws ask nothing else:
+
+- Touching passes it on, licking swallows it, and body size sets the dose.
+- Wet floors make people slip and glass cuts, more so when they are old, drunk or in the dark.
+- Noses follow smell. Bears and raccoons come for what people leave out.
+- Whoever finds a purse gives it back or keeps it.
+- It dries or rots, or somebody mops it up, and then the floor is wet.
+
+So a couple's quarrel can end in a crash, the coolant on the road in a dead cat two
+streets away, and that in a grudge. No rule says so. Cats and dogs live with people
+(`Being::owner`) and are cared for, mourned and passed on.
+
+A new material is one entry in `Stuff::matter`. `World::lying` holds what is on the
+ground, for a game to draw.
+
+Quarrels, drunk nights and illness now come from something as well: bad days, hunger,
+whoever was ill nearby, or the winter.
+
+## Dangerous places, and living off the land
+
+`living::danger`.
+
+- People learn to fear a place as animals do: from what happened to them, what they
+  saw and what they were told. It is worse in the dark and fades over weeks.
+- Whoever is afraid goes round (`Land::route_round`), takes the car, or has a friend
+  walk along. Nobody goes for fun to where they are afraid.
+- Robbers wait where many pass at night and nobody caught them before. A gang makes
+  people pay to get past its corner. The police walk where the most happened
+  (`World::streets`).
+- In the woods and meadows there are berries and mushrooms from spring to the first
+  frost, for people and bears alike. Some mushrooms are the wrong ones.
+- Some people hunt deer in autumn, or at any time when they have nothing to eat. What
+  they leave feeds others, and what was near stays away for days.
+
+## Good streets, bad streets, and a whole city
+
+`living::moving`, `living::city`, `living::fold`.
+
+- What happens in a street gives it a name (`World::rough`) that lasts for weeks.
+  Rents follow the name. Those who are afraid and can pay move away, those who are
+  short move to where it is cheap.
+- A `City` is any number of quarters, each a `World` of its own with its own shops,
+  school, police and gossip. Families move between them, for safety, work, a lower
+  rent or something better, and take their children, savings and skills along.
+- Quarters near the player live with the clock (`City::watch`, `City::open`). The
+  others are folded into bytes (`World::fold`) and live a day at a time, side by side
+  on all cores, never more than two days behind.
+- Measured: 1.2 million people in 4,000 quarters need about 75 seconds of a 4-core
+  machine for a game day (an hour of play). A quarter that has lived for five months
+  takes some 670 bytes a person, history and streets included.
+- Not yet: working or shopping in another quarter than one's own.
+
+```
+cargo run --release -p foreplay-eris --example city -- 16 60 60
+```
+
+### On a map of your own
+
+`living::plan`. A game with its own map lists its junctions, roads, buildings and
+wild places in a `Plan`. `Plan::cut(150)` makes neighborhoods of about 150 homes of
+it, and `City::on(seed, &cuts)` lets people live there.
+
+- Each neighborhood keeps to one district and takes that district's prices. Hamlets
+  join the nearest one. Houses with flats get a home on every floor.
+- Every neighborhood needs food, work, a clinic, the police and somewhere to sit in the
+  evening. Where the map has none, a house in the middle becomes one, or a house on the
+  edge for a workshop. `Cut::places` says which building each place is in, so the game
+  can hang out the right sign.
+- Roads keep their bends and every place keeps its position. Buildings on a path or on
+  a road that leads nowhere go by the nearest real road.
+
+## A million people
+
+`living::pack`.
+
+- `World::pack` writes one being into a few hundred bytes and `World::unpack` brings
+  it back. A share takes one byte, and only what is unusual about somebody is
+  written at all.
+- With `Rules::keeps` set to some days, the book lets go of small events older than
+  that. What matters for good stays, and so does what somebody still remembers.
+  Nobody behaves differently for it. Events keep their numbers, and a forgotten one
+  reads as `What::Nothing`.
+- `tests/pack.rs` fails when a person and their share of the history take more than
+  1,000 bytes after 300 days. A new feature is written down only for those it
+  happens to.
+- Every decision has its own dice (`World::own_dice`), so one small change alters
+  what follows from it and nothing else.
+
+A running `World` still holds everybody unpacked.
 
 ## Buildings, rents and owners
 

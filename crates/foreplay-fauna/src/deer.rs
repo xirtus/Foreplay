@@ -499,6 +499,7 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
+            mass: 62.0,
             hip: 0.85,
             mouth: vec3(0.0, 1.178, 0.872),
             eyes: [vec3(0.0385, 1.291, 0.7245), vec3(-0.0385, 1.291, 0.7245)],
@@ -526,6 +527,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.020,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 Gait {
                     name: "trot",
@@ -538,6 +541,8 @@ impl Plan {
                     arch: [0.0, 0.0],
                     sway: 0.0,
                     rush: 0.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
                 // A deer flies twice a stride: stretched out, and gathered.
                 Gait {
@@ -551,9 +556,13 @@ impl Plan {
                     arch: [0.24, 0.95],
                     sway: 0.0,
                     rush: 1.0,
+                    stride: 1.0,
+                    tip: 1.0,
                 },
             ],
             skin: Skin::white_tail(seed),
+            paws: None,
+            whiskers: (Vec3::ZERO, 0.0),
         };
         plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));

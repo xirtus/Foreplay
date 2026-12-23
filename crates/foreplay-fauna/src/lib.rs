@@ -6,6 +6,10 @@
 //! the walk, trot or gallop that fits its speed and size, and bends the legs
 //! the way the joints really bend. Nothing here is an animation clip.
 //!
+//! What does not stand on four legs is a [`Creature`]: birds with real feathers,
+//! sea animals, insects and a jelly. An [`Act`] and a time give its pose.
+//! Everything has bones or a shell, muscles and organs under its skin.
+//!
 //! Metres, seconds, y up, the animal faces +z.
 //!
 //! ```
@@ -18,22 +22,55 @@
 //! assert_eq!(pose.joints.len(), body.rest.len());
 //! ```
 
+#![allow(clippy::needless_range_loop)] // The index is the side or the joint.
+#![allow(clippy::too_many_arguments)]
+
+mod bear;
+mod bird;
+mod bird_inside;
+mod birds;
+mod camel;
 mod coat;
+mod creature;
 mod deer;
+mod feather;
+mod fish;
 mod flesh;
 mod gait;
+mod hide;
 mod horse;
 mod horse_coat;
+mod insect;
+mod jelly;
 mod lids;
+mod lynx;
+mod marine;
+mod monarch_wing;
+mod mouse;
 mod muscle;
+mod organs;
+mod parts;
+mod paws;
 mod plan;
+mod plumage;
+mod raccoon;
+mod scales;
 mod skeleton;
+mod wild_coat;
+mod wolf;
 
 pub use coat::Skin;
+pub use creature::{Act, Creature};
 pub use flesh::{Body, Vertex};
 pub use foreplay_eyes::AnimalEye;
 pub use gait::{Effort, Head, Intent, Pose, Walker};
+pub use hide::Hide;
 pub use horse_coat::Paint;
 pub use lids::Eyeball;
 pub use muscle::{Job, Muscle, State};
+pub use organs::{Innards, Organ, Tissue};
+pub use paws::Paw;
 pub use plan::{Bone, Flesh, Gait, Leg, Lock, Plan, bone};
+pub use plumage::{Barb, Feather3, Loft, Slice, Vane, coat};
+pub use scales::{Speck, WingSkin};
+pub use wild_coat::Wild;

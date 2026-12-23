@@ -11,9 +11,10 @@ use crate::living::life::*;
 use crate::living::nature::Season;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
+use serde::{Deserialize, Serialize};
 
 /// Something somebody has to make, whether or not anybody wants it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub who: Id,
     pub place: PlaceId,

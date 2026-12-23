@@ -174,7 +174,7 @@ struct GpuCell {
 struct GpuPlot {
     h: [f32; 4],
     share: u32,
-    /// Bare rock, and in 2 m the distance from the middle of the nearer wheel rut.
+    /// Bare rock, which length of the tape of rides, and in 2 m the distance from the middle of the nearer wheel rut.
     bare: u32,
     /// Across, in 4 m, and along, in 256 m and then over again.
     path: u32,
@@ -311,6 +311,7 @@ pub struct Loaded {
     list: wgpu::Buffer,
     cracks: wgpu::Buffer,
     plots: wgpu::Buffer,
+    tape: wgpu::Buffer,
     land: Option<std::sync::Arc<Land>>,
 }
 
@@ -473,7 +474,17 @@ impl Renderer {
             let on = (p.on / 256.0).rem_euclid(1.0) * 65535.0;
             u32::from(across.round() as i16 as u16) | u32::from(on as u16) << 16
         };
-        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: (p.bare.clamp(0.0, 1.0) * 65535.0) as u32 | u32::from(((p.wheel / 2.0).clamp(-1.0, 1.0) * 32767.0) as i16 as u16) << 16, path: path(p), worn: four([p.half / 2.0, p.trod, p.packed, f32::from(p.tread as u8) * 0.25]) }).collect();
+        let plots: Vec<GpuPlot> = land.iter().flat_map(|l| &l.plots).map(|p| GpuPlot { h: [p.h, p.u, p.s, p.water], share: four([p.hard, p.tone, p.green, p.loose]), bare: (p.bare.clamp(0.0, 1.0) * 255.0) as u32 | u32::from(if p.half > 0.0 { p.ride } else { 0 }) << 8 | (((p.wheel / 2.0).clamp(-1.0, 1.0) * 2047.0) as i32 as u32) << 20, path: path(p), worn: four([p.half / 2.0, p.trod, p.packed, f32::from(p.tread as u8) * 0.25]) }).collect();
+        // four riders at each place: across of both tyres in 2 m; press in 4, brake, skid
+        let tape: Vec<[u32; 2]> = land
+            .iter()
+            .flat_map(|l| &l.tape)
+            .flatten()
+            .map(|w| {
+                let across = |v: f32| u32::from(((v / 2.0).clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
+                [across(w.front) | across(w.rear) << 16, four([w.press / 4.0, w.brake, w.skid, 0.0])]
+            })
+            .collect();
         let q = &road.build;
         Loaded {
             road: GpuRoad {
@@ -487,6 +498,7 @@ impl Renderer {
             list: store("crack list", bytemuck::cast_slice(&b.list)),
             cracks: store("cracks", bytemuck::cast_slice(&lines)),
             plots: store("plots", bytemuck::cast_slice(&plots)),
+            tape: store("rides", bytemuck::cast_slice(&tape)),
             land,
         }
     }
@@ -614,6 +626,7 @@ impl Renderer {
                 (4, road.list.as_entire_binding()),
                 (5, road.cracks.as_entire_binding()),
                 (7, road.plots.as_entire_binding()),
+                (8, road.tape.as_entire_binding()),
             ],
         );
         let raise0 = self.group(&self.raise, 0, &[(0, view_buf.as_entire_binding())]);

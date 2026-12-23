@@ -59,6 +59,8 @@ impl Season {
 pub struct Small {
     pub mice: f32,
     pub mice_max: f32,
+    /// Berries and mushrooms, 1 when it is full of them.
+    pub berries: f32,
     /// Fish that live here all year.
     pub fish: f32,
     pub fish_max: f32,
@@ -84,6 +86,11 @@ impl Small {
             fish: fish_max * 0.8,
             fish_max,
             run: fish_max,
+            berries: if matches!(kind, PlaceKind::Woods | PlaceKind::Meadow) {
+                0.3
+            } else {
+                0.0
+            },
             ..Self::default()
         }
     }
@@ -120,6 +127,16 @@ impl Small {
             let room = 1.0 - self.mice / (self.mice_max * (0.3 + 0.7 * grass));
             self.mice += self.mice * 0.007 * season.growth() * room.max(-1.0);
             self.mice = self.mice.clamp(self.mice_max * 0.01, self.mice_max);
+        }
+        if self.mice_max > 200.0 {
+            // Only woods and meadows have them. The first frost ends it.
+            let grows = match season {
+                Season::Spring => 0.004,
+                Season::Summer => 0.012,
+                Season::Autumn => 0.015,
+                Season::Winter => -0.03,
+            };
+            self.berries = (self.berries + grows).clamp(0.0, 1.0);
         }
         if self.fish_max > 0.0 {
             let room = 1.0 - self.fish / self.fish_max;
@@ -301,7 +318,7 @@ impl World {
     }
 
     /// Friends of `id` that are here with it.
-    pub(crate) fn pack(&self, id: Id, here: PlaceId) -> usize {
+    pub(crate) fn packmates(&self, id: Id, here: PlaceId) -> usize {
         self.land.places[here as usize]
             .here
             .iter()

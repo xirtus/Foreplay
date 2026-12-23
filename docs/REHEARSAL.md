@@ -26,9 +26,11 @@ same moves, so you see whether the new one is better.
 - GLB, and glTF with its `.bin` beside it
 - FBX, binary and plain text, from version 7 on
 - BVH
-- Unreal `.uasset` animations as an editor project keeps them (checked with 5.3 to 5.5; the 4.x and
-  5.0 forms are written but not yet checked on a person). Nothing has to be exported and Unreal is not needed. Files packaged for a
+- Unreal `.uasset` animations as an editor project keeps them (checked with 4.27, 5.0 and 5.3 to
+  5.5). Nothing has to be exported and Unreal is not needed. Files packaged for a
   game hold no such keys and are refused.
+- `.fpclip` with its `.fpclip.fp` beside it: clips mounted for the engine (`port_mounts/port-archives`).
+  Leave out the ones whose `manifest.json` calls them additive.
 
 One folder may mix all of these, and any skeletons: Unreal, Mixamo, Motifect, Blender rigs and most
 others are told apart by bone names and by which way the bones run. If a file has no rest pose, the
@@ -65,6 +67,10 @@ learned from and says on its first line whether it may be published.
    in the table.
 
 ## Four-legged animals
+
+`cargo run --release -p foreplay-rehearsal -- FOLDER OUT --swings` measures how weapons are swung: speed of
+tip and hand, wind-up, turn of hips and chest, steps, elbow and the time to the next blow, for each kind of
+weapon it finds in the file names, with our own cuts below. `EACH_SWING=1` lists every single blow.
 
 `cargo run --release -p foreplay-rehearsal -- FOLDER --animals` reads every four-legged move in the folder and
 prints how the animal goes, in the terms of `foreplay-fauna`'s `Gait`: when each foot lands, how long it stands, how

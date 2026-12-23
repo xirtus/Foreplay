@@ -308,8 +308,8 @@ fn small_paths_wear_the_grass_off_and_know_their_way() {
     let line = |a: [f32; 2], b: [f32; 2], half: f32| (0..=16).map(|k| k as f32 / 16.0).map(|t| crate::Way { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, half }).collect::<Vec<_>>();
     let mut land = crate::Land::new(n, [-8.0; 2], cell, &h, &masks, line([-7.0, -7.5], [7.0, -7.5], 0.5), 0.6);
     land.lay_trails(vec![
-        Trail { tread: Tread::Bike, way: line([0.0, -6.0], [0.0, 7.0], 0.55) },
-        Trail { tread: Tread::Animal, way: line([-7.0, 4.0], [7.0, 4.0], 0.2) },
+        Trail { tread: Tread::Bike, way: line([0.0, -6.0], [0.0, 7.0], 0.55), rides: Vec::new() },
+        Trail { tread: Tread::Animal, way: line([-7.0, 4.0], [7.0, 4.0], 0.2), rides: Vec::new() },
     ]);
     let ride = land.plot(0.2, 0.0);
     assert!(ride.tread == Tread::Bike && (ride.across.abs() - 0.2).abs() < 0.06 && (ride.on - 6.0).abs() < 0.1, "{ride:?}");

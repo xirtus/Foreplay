@@ -205,7 +205,14 @@ In the showcase `play/combat/fight.rs` picks the blow and the target and keeps t
 melee rules (hit-stop included); `play/hero/fight.rs` puts it on the hero. Slots: 4 sword,
 7 fists, 8 great sword.
 
-| checked over 1,098 variants | |
+Swords also chain: `Move::after(&last, t, blow, target, turn, feet)` starts the next cut from where the
+last one left body, blade and feet, so nothing goes back to the guard in between. `Blow::Spin` goes
+once round on the front foot and `Blow::Leap` comes down on someone further away. In the showcase
+the light chain flows, the second heavy blow is the spin, and the great sword's first heavy one is
+the leap when the target is far. Stills: `--example instinct_shots -- OUT cuts|sword 2000 near`.
+How they compare with recorded sword work: `--swings`, see [REHEARSAL.md](REHEARSAL.md).
+
+| checked over 1,206 variants and 336 pairs of cuts | |
 |---|---|
 | lands within | 15 cm at worst, most cuts 2 cm, punches 7 cm |
 | standing foot slides | under 3 cm/s |
@@ -223,6 +230,25 @@ handle is laid on the palm, and every finger joint and the thumb bend until the 
 tool only lists its handles (`Handle::stick`, `facing`, `sliding`) and where it is (`Place::InHand`
 follows the hand, `Place::At` pulls the hands to it). Checked on three people for handles 22 to
 60 mm thick: fingers within 1 mm. In the showcase the sword, great sword, rifle and pistol use it.
+
+### Two people together (`duo.rs`, `foreplay_people::together`)
+
+Wave, handshake, hug, hold hands, talk and argue, without clips. `Partner::new`
+measures a person's shoulders, arms, palms and the skin of trunk and head;
+`Duo::new(kind, builds, seed)` fits the move to the two; `Duo::at(seconds, ..)`
+gives both bodies and `Partner::pose` puts them on the people. Hands go to a
+place on the other's skin, not to a joint angle, so any two people fit. Either
+can leave early (`Duo::leave`), and `join_hands` joins the hands of two who
+walk.
+
+Fitting a hug takes 0.04 to 0.2 s: make it on a worker thread as two people
+walk up to each other. The rest is quick. On real people the palms lie on the
+other's back or hand to within about 2 cm (3 cm at worst in our test). Still
+missing: chests and clothes do not give way, and nobody's face changes yet.
+
+```
+cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hug Dorian Alma 1.4
+```
 
 ### Joints that never break (`joints.rs`)
 

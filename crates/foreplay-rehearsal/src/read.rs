@@ -6,6 +6,7 @@
 //! the world, frame by frame, plus the pose the skeleton was built in.
 
 use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_core::mounted_motion::MountedMotion;
 use foreplay_motion::skeleton::Globals;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +40,7 @@ pub fn find(folder: &Path) -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 todo.push(p);
-            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["glb", "gltf", "bvh", "fbx", "uasset"].contains(&x.to_lowercase().as_str())) {
+            } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["glb", "gltf", "bvh", "fbx", "uasset", "fpclip"].contains(&x.to_lowercase().as_str())) {
                 out.push(p);
             }
         }
@@ -55,8 +56,28 @@ pub fn read(path: &Path) -> Result<Vec<Take>, String> {
         "bvh" => read_bvh(path),
         "fbx" => crate::fbx::read(path),
         "uasset" => crate::unreal::read(path),
+        "fpclip" => read_mounted(path),
         _ => read_gltf(path),
     }
+}
+
+/// A clip mounted for the engine (`foreplay_core::mounted_motion`): an index
+/// and, beside it, the cooked keys.
+fn read_mounted(path: &Path) -> Result<Vec<Take>, String> {
+    let index = std::fs::read(path).map_err(|e| e.to_string())?;
+    let keys = std::fs::read(path.with_extension("fpclip.fp")).map_err(|_| "has no keys beside it")?;
+    let mut m = MountedMotion::from_cooked(&index, &keys, false).map_err(|e| e.to_string())?;
+    let n = (m.duration as f32 * FPS).round() as usize + 1;
+    let mut world = vec![Mat4::IDENTITY; m.parents.len()];
+    let mut frames = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = (i as f64 / f64::from(FPS)).min(m.duration);
+        m.sample_world(t, false, &mut world).map_err(|e| e.to_string())?;
+        frames.push(Globals { pos: world.iter().map(|w| w.w_axis.truncate()).collect(), rot: world.iter().map(|w| w.to_scale_rotation_translation().1).collect() });
+    }
+    let joints = m.joint_names.iter().map(|n| n.to_lowercase()).collect();
+    let parents = m.parents.iter().map(|p| usize::try_from(*p).ok()).collect();
+    Ok(vec![Take { file: path.to_path_buf(), name: stem(path), joints, parents, frames, rest: None }])
 }
 
 pub fn stem(path: &Path) -> String {

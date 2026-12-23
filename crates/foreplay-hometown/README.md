@@ -18,6 +18,7 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 | Construction | `assembly`, `frame`, `parts` | Studs, joists, rafters, wires, pipes, insulation, sheetrock, siding, glass and roof layers, with a fastener at every joint. |
 | Editing | `edit` | `pick` turns a click into a thing, wall, room, storey or building; `Project` empties, refurnishes, repaints, splits, joins, moves, resizes or replaces it, with undo. `controls` lists what a target offers, for any screen. |
 | Load and collapse | `solver`, `wreck` (feature `collapse`) | The standing structure is solved every step. Fasteners bend, then break; what comes off falls, piles up and goes to pieces. |
+| One block | `block` (feature `block`) | A building, a car, fire and the giant in one place: the car breaks what cannot stop it and pays with speed and dents, a burning car lights the house, a burning house cooks the engine, the giant's foot flattens the car. |
 | Bits in flight | `chips` | Bricks, slates and short boards on their own: they bounce, slide and tumble against solid parts, limbs and the ground, but not against each other until one lies still. |
 | Giant, quake, fire | `creature`, `Wreck::step(shake)`, `fire` | Our own giant walks in and swings, the ground shakes, or a room burns and the fire spreads. |
 | Fire you can see | `render::gas` | Heat, soot and unburnt gas flow through the building on the graphics card: they burn where they find air, burst out of windows, roll under eaves and are held back by walls that still stand. |

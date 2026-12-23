@@ -40,7 +40,7 @@ use foreplay_people::{Flex, InnerRig, Load, MuscleRig};
 let rig = MuscleRig::new(&person, InnerRig::new(&person, BodyScan::builtin())?)?;   // seconds, at load
 // every frame:
 let mats = person.bone_matrices(&pose)?;
-let load = Load { hands: [12.0, 0.0], feet: None };                 // kg in the left and right hand
+let load = Load { hands: [12.0, 0.0], ..Load::default() };          // kg in the left and right hand
 let states = rig.read(&person, &mats, &Flex::default(), Some(&load)); // stretch, effort, thickness per muscle
 let skin = person.skin(&mats);
 let bulge = rig.bulge(&mats, &states);                              // offset (m) and tension (0..1) per skin vertex
@@ -50,14 +50,17 @@ let inside = rig.inner(&mats, &skin, &states);                      // every par
   is the stretch. A muscle keeps its volume, so a short one is thick; tendons hardly give.
 - **Effort.** `Flex` is effort on purpose, one number per group (`MUSCLE_GROUPS`) and side. `Load` adds what it takes to
   hold the pose: body weight, what the hands carry and the push of the ground, shared at each joint by the muscles that
-  can turn it that way.
+  can turn it that way. A hand with less than nought kilograms pushes on the floor (a push-up), `feet: Some([0.0; 2])`
+  is a body that sits or lies, and `brace` is how hard hands and feet may push against each other along the floor, which
+  is what carries wide stances. A straight knee or elbow locks and needs no muscle.
 - **Order.** Pose, these muscles, soft tissue in motion (Jiggle), living skin. Nothing here remembers the last frame, and
   in `fit_stance()` with no effort nothing moves, so the resting shape stays the body's own.
 
 What is measured and what is not: muscle sizes and paths come from the scan. Force per area (60 N/cm²), tendon give and
 the extra roundness of a tense belly (16 %) are typical values, and muscles share a load by strength and lever, not as a
 nervous system would. Read the efforts as a good estimate for games and films, not as a clinical measurement. Holding
-still is all it counts: speed and momentum are left out.
+still is all it counts: speed and momentum are left out. The shoulder blade is not a joint here, so trapezius and serratus simply take 60 % of what the
+shoulder and chest do, and that share is a guess.
 
 Pictures and film: `cargo run --release -p foreplay-persona --example muscle_film -- FRAMES`, then
 `python3 scripts/anatomy/muscle_film.py FRAMES muscles.mp4`.

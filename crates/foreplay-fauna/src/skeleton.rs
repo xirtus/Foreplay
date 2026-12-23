@@ -6,7 +6,8 @@ use crate::coat::noise;
 use crate::flesh::{Body, Net, Vertex, field, slope};
 use crate::muscle::surface;
 use crate::plan::{Bone, Flesh, Plan, bone};
-use bevy_math::{Vec3, vec3};
+use bevy_math::{IVec3, Vec3, vec3};
+use std::collections::HashMap;
 
 struct Bones<'a> {
     plan: &'a Plan,
@@ -63,6 +64,17 @@ impl Bones<'_> {
         }
     }
 
+    /// The nearest place in the middle of the tail's flesh.
+    fn tail(&self, p: Vec3) -> Vec3 {
+        let flesh = self.plan.flesh.iter().filter(|f| f.bone == bone::TAIL);
+        let near = flesh.map(|f| {
+            let ab = f.b - f.a;
+            f.a + ab * ((p - f.a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0)
+        });
+        near.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+            .unwrap_or(p)
+    }
+
     fn spine(&mut self) {
         use bone::*;
         let h = self.plan.hip;
@@ -81,6 +93,12 @@ impl Bones<'_> {
             for i in 0..count {
                 let a = head + step * (i as f32 + 0.12);
                 let b = head + step * (i as f32 + 0.88);
+                // A long tail bends more than one bone can say.
+                let (a, b) = if id == TAIL {
+                    (self.tail(a), self.tail(b))
+                } else {
+                    (a, b)
+                };
                 let thin = if id == TAIL {
                     1.0 - 0.7 * i as f32 / count as f32
                 } else {
@@ -119,6 +137,8 @@ impl Bones<'_> {
 
     fn ribs(&mut self) {
         use bone::{CHEST, LOIN};
+        // The legs lie outside the ribs.
+        let trunk: Vec<Flesh> = [LOIN, CHEST].map(|b| self.plan.on(b)).concat();
         let h = self.plan.hip;
         let (back, front) = (
             self.plan.bones[LOIN].head.z * 0.72 + self.plan.bones[LOIN].tail.z * 0.28,
@@ -135,7 +155,7 @@ impl Bones<'_> {
             let t = ((z - b.head.z) / (b.tail.z - b.head.z)).clamp(0.0, 1.0);
             let top = b.head.lerp(b.tail, t);
             // The middle of the chest here.
-            let floor = surface(&self.plan.flesh, top, Vec3::NEG_Y);
+            let floor = surface(&trunk, top, Vec3::NEG_Y);
             let mid = top.lerp(floor, 0.5);
             // The first ribs reach the breastbone, the last ones float.
             let far = 1.25 + 1.65 * (u * 1.7).min(1.0);
@@ -148,7 +168,7 @@ impl Bones<'_> {
                         continue;
                     }
                     let lean = vec3(0.0, 0.0, -0.10 * h * (1.0 - a.cos()) * (1.0 - 0.6 * u));
-                    let p = self.under(mid + lean, way, 0.052 * h);
+                    let p = self.within(&trunk, mid + lean, way, 0.052 * h);
                     points.push(p);
                 }
                 self.chain(id, &points, 0.0125 * h, 0.0100 * h);
@@ -191,6 +211,7 @@ impl Bones<'_> {
 
     fn legs(&mut self) {
         let h = self.plan.hip;
+        self.paws();
         for leg in self.plan.legs {
             let bones = &self.plan.bones;
             let (upper, lower, cannon, foot) = (
@@ -234,8 +255,14 @@ impl Bones<'_> {
                 let knee = lower.head + vec3(0.0, 0.015 * h, 0.050 * h);
                 self.put(leg.lower, knee, knee, 0.024 * h, 0.024 * h, 0.9);
                 let out = (lower.tail - lower.head).normalize();
-                let tip = cannon.head + (Vec3::Y * 0.8 - Vec3::Z * 0.4 + out * 0.2) * 0.065 * h;
+                let tip = cannon.head
+                    + ((cannon.head - cannon.tail).normalize() * 0.8 - Vec3::Z * 0.4 + out * 0.2)
+                        * 0.065
+                        * h;
                 self.put(leg.cannon, cannon.head, tip, 0.024 * h, 0.017 * h, 0.8);
+            }
+            if self.plan.paws.is_some() {
+                continue;
             }
             // Pastern bones, then what fills the hoof or paw.
             let toe = foot.tail + Vec3::Y * 0.022 * h;
@@ -260,6 +287,19 @@ impl Bones<'_> {
         }
     }
 
+    /// The bones of the hand and foot, a ray to each toe.
+    fn paws(&mut self) {
+        for (i, leg) in self.plan.legs.into_iter().enumerate() {
+            let wrist = self.plan.bones[leg.cannon].head;
+            for ([a, b, c], r) in self.plan.toes(i) {
+                let from = wrist.lerp(a, 0.25);
+                self.put(leg.cannon, from, a, r * 0.55, r * 0.60, 1.0);
+                self.put(leg.foot, a, b, r * 0.50, r * 0.46, 1.0);
+                self.put(leg.foot, b, c, r * 0.46, r * 0.34, 1.0);
+            }
+        }
+    }
+
     fn skull(&mut self) {
         use bone::HEAD;
         let Bone { head, tail, .. } = self.plan.bones[HEAD];
@@ -276,13 +316,22 @@ impl Bones<'_> {
             let (a, b) = (top(self, t), low(self, t));
             let tall = a.distance(b);
             let side = self.within(&self.head, line(t), Vec3::X, 0.02 * long);
-            let r = tall * if t < 0.45 { 0.30 } else { 0.27 };
+            let r = match (self.plan.paws, t < 0.45) {
+                // Hunters have a deep, round braincase.
+                (Some(_), true) => tall * 0.36,
+                (None, true) => tall * 0.30,
+                _ => tall * 0.27,
+            };
             let wide = (side.x / r * 0.72).clamp(0.55, 1.15);
             let at = a - up * r;
             if let Some((p, q)) = last {
                 self.put(HEAD, p, at, q, r, wide);
             }
             last = Some((at, r));
+        }
+        if self.plan.paws.is_some() {
+            self.jaws();
+            return;
         }
         for s in [-1.0f32, 1.0] {
             let out = |b: &Self, t: f32, k: f32| {
@@ -369,6 +418,152 @@ impl Bones<'_> {
     }
 }
 
+impl Bones<'_> {
+    /// Jaws, cheekbones and teeth of an animal with paws.
+    fn jaws(&mut self) {
+        use bone::HEAD;
+        let Bone { head, tail, .. } = self.plan.bones[HEAD];
+        let along = (tail - head).normalize();
+        let long = head.distance(tail);
+        let up = vec3(0.0, along.z, -along.y);
+        let low = |b: &Self, t: f32| b.within(&b.head, head.lerp(tail, t), -up, 0.022 * long);
+        let eye = self.plan.eyes[0];
+        let at = (eye - head).dot(along) / long;
+        // Gnawers have a gap where the others have their fangs.
+        let gnaws = self.plan.sight == foreplay_eyes::AnimalEye::Mouse;
+        let r = 0.024 * long;
+        // The ridge along the top of the skull, where the biting muscle holds.
+        let ridge = |b: &Self, t: f32| b.within(&b.head, head.lerp(tail, t), up, 0.012 * long);
+        let (a, b) = (ridge(self, 0.0), ridge(self, at * 0.75));
+        self.put(HEAD, a, b, r * 0.45, r * 0.25, 0.6);
+        for s in [-1.0f32, 1.0] {
+            let out = |b: &Self, t: f32, k: f32, lift: f32| {
+                let from = head.lerp(tail, t) + up * lift * long;
+                from.lerp(b.within(&b.head, from, Vec3::X * s, 0.03 * long), k)
+            };
+            // Cheekbone: a wide bow from the ear to under the eye.
+            let bow = [
+                out(self, at * 0.36, 0.70, -0.06),
+                out(self, at * 0.62, 0.96, -0.08),
+                out(self, at * 0.90, 0.94, -0.09),
+                out(self, at + 0.10, 0.80, -0.08),
+            ];
+            self.chain(HEAD, &bow, r * 0.75, r * 0.95);
+            // The rim of the eye, open behind.
+            let gaze = self.plan.look_way(s);
+            let ring = self.plan.eye_radius * 1.45;
+            let here = eye * vec3(s, 1.0, 1.0);
+            let ahead = (along - gaze * along.dot(gaze)).normalize_or(Vec3::Z);
+            let rise = gaze.cross(ahead) * -s;
+            let round: Vec<Vec3> = (0..=10)
+                .map(|i| {
+                    let (y, x) = (-2.3 + 4.6 * i as f32 / 10.0).sin_cos();
+                    here + (ahead * x + rise * y) * ring - gaze * 0.3 * ring
+                })
+                .collect();
+            self.chain(HEAD, &round, r * 0.5, r * 0.5);
+            // Lower jaw: hinge, the high wing in front of it, corner, bar.
+            let hinge = out(self, at * 0.40, 0.68, -0.12);
+            let corner = low(self, at * 0.42) + Vec3::X * s * 0.10 * long;
+            let wing = out(self, at * 0.66, 0.62, 0.02);
+            let bar = low(self, at * 0.85) + vec3(s * 0.085 * long, 0.0, 0.0);
+            for i in 0..=14 {
+                let k = i as f32 / 14.0;
+                self.put(
+                    HEAD,
+                    hinge.lerp(corner, k),
+                    wing.lerp(bar, k),
+                    r * 0.8,
+                    r * 0.8,
+                    0.5,
+                );
+            }
+            let mut p = bar;
+            for t in [at + 0.12, 0.5 * (at + 1.12), 0.93] {
+                let x = 0.080 - 0.052 * (t - at) / (0.93 - at);
+                let q = low(self, t) + Vec3::X * s * x * long;
+                self.put(HEAD, p, q, r * 1.35, r * 1.2, 0.6);
+                self.put(HEAD, p + up * r, q + up * r * 0.8, r * 1.2, r, 0.6);
+                p = q;
+            }
+            let gum = |b: &Self, t: f32, k: f32| {
+                let (lo, hi) = (low(b, t), ridge(b, t));
+                let x = 0.030 + 0.075 * ((0.96 - t) / (0.96 - at)).clamp(0.0, 1.0).powf(0.7);
+                lo.lerp(hi, k) + Vec3::X * s * x * long
+            };
+            let row = at + 0.10;
+            // The upper jaw, from the side of the nose down to the gums.
+            for i in 0..=9 {
+                let t = row - 0.03 + (0.93 - row) * i as f32 / 9.0;
+                let from = gum(self, t, 0.86) * vec3(0.8, 1.0, 1.0);
+                self.put(
+                    HEAD,
+                    from,
+                    gum(self, t, 0.58),
+                    0.034 * long,
+                    0.030 * long,
+                    0.7,
+                );
+            }
+            for i in 0..if gnaws { 3 } else { 6 } {
+                let t = row + (0.80 - row) * i as f32 / if gnaws { 9.0 } else { 5.5 };
+                let big = if gnaws { 0.7 } else { 1.0 - 0.09 * i as f32 };
+                let (a, b) = (gum(self, t, 0.56), gum(self, t, 0.40));
+                self.put(HEAD, a, b, 0.024 * long * big, 0.010 * long * big, 0.6);
+                let t = t + 0.035;
+                let (a, b) = (gum(self, t, 0.22), gum(self, t, 0.38));
+                self.put(HEAD, a, b, 0.022 * long * big, 0.009 * long * big, 0.6);
+            }
+            if gnaws {
+                // One pair of chisels above and one below, curved.
+                let x = Vec3::X * s * 0.018 * long;
+                let tip = low(self, 0.94).lerp(ridge(self, 0.94), 0.36) + x + along * 0.03 * long;
+                let root = low(self, 0.88).lerp(ridge(self, 0.88), 0.66) + x;
+                self.chain(
+                    HEAD,
+                    &[root, root + along * 0.085 * long, tip],
+                    r * 0.7,
+                    r * 0.5,
+                );
+                let root = low(self, 0.84) + x;
+                self.chain(HEAD, &[root, tip - up * 0.02 * long], r * 0.7, r * 0.45);
+            } else {
+                let fang = |b: &Self, t: f32, k: f32, x: f32| {
+                    low(b, t).lerp(ridge(b, t), k) + Vec3::X * s * x * long
+                };
+                let (a, b) = (
+                    fang(self, 0.87, 0.60, 0.050),
+                    fang(self, 0.895, 0.24, 0.056),
+                );
+                self.chain(
+                    HEAD,
+                    &[a, a.lerp(b, 0.5) + along * 0.008 * long, b],
+                    r * 0.85,
+                    r * 0.2,
+                );
+                let (a, b) = (
+                    fang(self, 0.90, 0.16, 0.040),
+                    fang(self, 0.930, 0.50, 0.046),
+                );
+                self.chain(
+                    HEAD,
+                    &[a, a.lerp(b, 0.5) + along * 0.008 * long, b],
+                    r * 0.8,
+                    r * 0.2,
+                );
+                for i in 0..3 {
+                    let x = 0.008 + 0.013 * i as f32;
+                    let t = 0.955 - 0.007 * i as f32;
+                    let (a, b) = (fang(self, t, 0.56, x), fang(self, t, 0.38, x));
+                    self.put(HEAD, a, b, r * 0.32, r * 0.22, 1.0);
+                    let (a, b) = (fang(self, t, 0.20, x), fang(self, t, 0.37, x));
+                    self.put(HEAD, a, b, r * 0.30, r * 0.2, 1.0);
+                }
+            }
+        }
+    }
+}
+
 impl Plan {
     /// The skeleton as a skinned mesh, one bone to a vertex.
     pub fn skeleton(&self, cell: f32) -> Body {
@@ -383,35 +578,50 @@ impl Plan {
         b.legs();
         b.skull();
         let bones = b.all;
-        let (points, indices) = Net::sample(&bones, &[], cell).skin();
-        let vertices = points
-            .into_iter()
-            .map(|mut p| {
-                let n = slope(&bones, p);
-                p -= n * (field(&bones, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
-                let on = bones
-                    .iter()
-                    .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
-                    .map_or(0, |f| f.bone);
-                let old = noise(p * 40.0 / self.hip, self.seed) * 0.5 + 0.5;
-                Vertex {
-                    pos: p,
-                    normal: n.normalize_or(Vec3::Y),
-                    colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
-                    rough: 0.55,
-                    hair: 0.0,
-                    grain: Vec3::Y,
-                    loose: 0.0,
-                    bones: [on as u8, 0, 0, 0],
-                    weights: [1.0, 0.0, 0.0, 0.0],
-                }
-            })
-            .collect();
-        Body {
-            vertices,
-            indices,
-            rest: self.bones.iter().map(|b| b.head).collect(),
-            ..Default::default()
-        }
+        let rest = self.bones.iter().map(|b| b.head).collect();
+        cast(&bones, cell, self.hip, self.seed, rest)
+    }
+}
+
+/// Bone over these cones, each stiff on its own joint.
+pub(crate) fn cast(bones: &[Flesh], cell: f32, unit: f32, seed: u64, rest: Vec<Vec3>) -> Body {
+    let (points, indices) = Net::sample(bones, &[], cell).skin();
+    // Only the bones close by shape each spot.
+    let size = 0.04 * unit;
+    let mut close: HashMap<IVec3, Vec<Flesh>> = HashMap::new();
+    let vertices = points
+        .into_iter()
+        .map(|mut p| {
+            let key = (p / size).floor().as_ivec3();
+            let bones = close.entry(key).or_insert_with(|| {
+                let middle = (key.as_vec3() + 0.5) * size;
+                let near = bones.iter().filter(|f| f.distance(middle) < 2.0 * size);
+                near.copied().collect()
+            });
+            let n = slope(bones, p);
+            p -= n * (field(bones, p) / n.length_squared().max(0.25)).clamp(-cell, cell);
+            let on = bones
+                .iter()
+                .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+                .map_or(0, |f| f.bone);
+            let old = noise(p * 40.0 / unit, seed) * 0.5 + 0.5;
+            Vertex {
+                pos: p,
+                normal: n.normalize_or(Vec3::Y),
+                colour: vec3(0.68, 0.61, 0.47).lerp(vec3(0.52, 0.42, 0.28), old * 0.6),
+                rough: 0.55,
+                hair: 0.0,
+                grain: Vec3::Y,
+                loose: 0.0,
+                bones: [on as u8, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            }
+        })
+        .collect();
+    Body {
+        vertices,
+        indices,
+        rest,
+        ..Default::default()
     }
 }

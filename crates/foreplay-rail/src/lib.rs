@@ -8,6 +8,7 @@
 
 pub mod alignment;
 pub mod apart;
+pub mod bench;
 pub mod bogie;
 pub mod cab;
 pub mod carriage;
